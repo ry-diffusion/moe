@@ -15,10 +15,26 @@ const PAGE_MAX: usize = 200;
 /// How much of a lean card's spec and note a snapshot keeps (the same cut `board_list` uses).
 const LEAN_CUT: usize = 300;
 
-/// The switch for the host path of the sessions (ADR 0049, phase 1.6): `MOE_HOST_SESSIONS=1` or the setting
-/// `host_sessions` = `1`. Off by default: the views read `Session::t` as before.
+/// The switch for the host path of the sessions (ADR 0049, phase 1.6): on by default since card #612 (the parity tests pass); `MOE_HOST_SESSIONS=0`
+/// or the setting `host_sessions` = `0` turns it off, and the views read `Session::t` as before. The old path leaves with #614.
+///
+/// The shell's own tests (feature `test-support`) default to off: a follower makes the Host diff every session after every message, and the
+/// 370 headless tests share one process and one database, so running them all with a follower is quadratic. The tests that exercise the host
+/// path build the follower themselves (`sync_mirror`) or set `MOE_HOST_SESSIONS=1`.
 pub fn host_sessions_enabled() -> bool {
-    std::env::var_os("MOE_HOST_SESSIONS").is_some_and(|v| v == "1") || crate::store::setting("host_sessions").as_deref() == Some("1")
+    host_sessions_from(std::env::var_os("MOE_HOST_SESSIONS").as_deref(), || crate::store::setting("host_sessions"), !cfg!(feature = "test-support"))
+}
+
+/// The rule of [`host_sessions_enabled`]: the environment wins, then the setting, then `default`.
+fn host_sessions_from(env: Option<&std::ffi::OsStr>, setting: impl FnOnce() -> Option<String>, default: bool) -> bool {
+    match env {
+        Some(v) => v != "0",
+        None => match setting().as_deref() {
+            Some("0") => false,
+            Some("1") => true,
+            _ => default,
+        },
+    }
 }
 
 /// A card as the protocol shows it. `shown` is the `board_list` rule: a stub keeps id, title and lane.
@@ -165,5 +181,23 @@ impl Host {
         };
         let id = self.resolve_session(key, None).ok()?;
         self.sessions.iter().find(|s| s.id == id && !s.transcript_loaded).map(|s| s.id)
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use std::ffi::OsStr;
+
+    use super::host_sessions_from;
+
+    #[test]
+    fn the_host_path_is_on_unless_turned_off() {
+        let none = || None;
+        assert!(host_sessions_from(None, none, true), "on by default");
+        assert!(!host_sessions_from(Some(OsStr::new("0")), none, true), "the environment turns it off");
+        assert!(host_sessions_from(Some(OsStr::new("1")), none, false), "and on");
+        assert!(!host_sessions_from(None, || Some("0".into()), true), "so does the setting");
+        assert!(host_sessions_from(None, || Some("1".into()), false));
+        assert!(host_sessions_from(Some(OsStr::new("1")), || Some("0".into()), true), "the environment wins over the setting");
     }
 }
