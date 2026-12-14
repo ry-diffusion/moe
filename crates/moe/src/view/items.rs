@@ -145,7 +145,8 @@ impl Moe {
                     return self.error_card(s, idx, err_msg, &p, cx);
                 }
                 let copy_code = i.t("act-copy-content");
-                let segs = self.get_cached_segments(sid, idx).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
+                // Only a cache entry for this exact text: one warmed at an earlier chunk would draw the answer cut (card #645).
+                let segs = self.get_cached_segments(sid, idx).filter(|_| self.has_cached_segments(sid, idx, text.len())).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
                 let live = self.voice_is_live(s, idx);
                 let face = self.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, p.acc, 26., cx);
                 let body = v_flex()
