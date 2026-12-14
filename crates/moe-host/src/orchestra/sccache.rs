@@ -13,6 +13,9 @@ use super::worktree::worktree_scripts;
 pub const WAITING_AFTER: Duration = Duration::from_secs(60);
 /// More than this many waiting clients, against a single active compilation, is a serialised server.
 pub const WAITING_LIMIT: usize = 4;
+/// A `sccache rustc -vV` probe (cargo's target-info probe) alive this long is hung: the server answers
+/// `--show-stats` yet never serves it, whatever else it runs.
+pub const PROBE_HUNG_AFTER: Duration = Duration::from_secs(30);
 
 /// Whether sccache is on for work in `dir`. Precedence, first match wins:
 /// 1. `sccache = true|false` in the `.moe/worktree.toml` of `dir` (the project's own word beats the global one);
@@ -83,6 +86,8 @@ fn base_of(token: &str) -> &str {
 pub struct Load {
     pub active: usize,
     pub waiting: usize,
+    /// Clients of a `rustc -vV` / `-V` probe older than `PROBE_HUNG_AFTER`.
+    pub hung_probes: usize,
 }
 
 /// Counts, for the one sccache server in `table`, its rustc children (active compilations) and the clients
@@ -102,12 +107,20 @@ pub fn load(table: &[Proc], now: u64) -> Option<Load> {
             t.next().is_some_and(|c| base_of(c) == "sccache") && t.next().is_some_and(|a| !a.starts_with("--")) && now.saturating_sub(p.started) >= WAITING_AFTER.as_secs()
         })
         .count();
-    Some(Load { active, waiting })
+    let hung_probes = table
+        .iter()
+        .filter(|p| {
+            let t: Vec<&str> = p.cmd.split_whitespace().collect();
+            t.len() >= 3 && base_of(t[0]) == "sccache" && base_of(t[1]).starts_with("rustc") && t[2..].iter().any(|a| *a == "-vV" || *a == "-V") && now.saturating_sub(p.started) >= PROBE_HUNG_AFTER.as_secs()
+        })
+        .count();
+    Some(Load { active, waiting, hung_probes })
 }
 
-/// The conservative rule: exactly one active compilation and more than `WAITING_LIMIT` clients waiting past a minute.
+/// The rule: a hung `rustc -vV` probe, or exactly one active compilation with more than `WAITING_LIMIT` clients
+/// waiting past a minute.
 pub fn is_serialised(l: Load) -> bool {
-    l.active == 1 && l.waiting > WAITING_LIMIT
+    l.hung_probes > 0 || (l.active == 1 && l.waiting > WAITING_LIMIT)
 }
 
 /// What the watchdog did, for the caller's log and for the tests.
@@ -141,11 +154,11 @@ pub fn watch_with(bin: &Path, table: impl FnOnce() -> Vec<Proc>, now: u64) -> Wa
     }
     match run(bin, "--stop-server") {
         Ok(_) => {
-            tracing::warn!(active = l.active, waiting = l.waiting, "sccache server ran one compilation with clients waiting over a minute: stopped it (card #637)");
+            tracing::warn!(active = l.active, waiting = l.waiting, hung_probes = l.hung_probes, "sccache server ran one compilation with clients waiting over a minute, or a hung rustc -vV probe: stopped it (card #637)");
             Watch::Stopped(l)
         }
         Err(e) => {
-            tracing::warn!(active = l.active, waiting = l.waiting, error = %e, "sccache server looks serialised but --stop-server failed (card #637)");
+            tracing::warn!(active = l.active, waiting = l.waiting, hung_probes = l.hung_probes, error = %e, "sccache server looks serialised but --stop-server failed (card #637)");
             Watch::StopFailed(l, e)
         }
     }
@@ -237,9 +250,9 @@ mod tests {
 
     #[test]
     fn load_counts_active_rustc_children_and_clients_waiting_over_a_minute() {
-        assert_eq!(load(&table(1, 6, 1_000), 1_100), Some(Load { active: 1, waiting: 6 }));
+        assert_eq!(load(&table(1, 6, 1_000), 1_100), Some(Load { active: 1, waiting: 6, hung_probes: 0 }));
         // Clients younger than a minute are not waiting yet.
-        assert_eq!(load(&table(1, 6, 1_000), 1_030), Some(Load { active: 1, waiting: 0 }));
+        assert_eq!(load(&table(1, 6, 1_000), 1_030), Some(Load { active: 1, waiting: 0, hung_probes: 0 }));
         // No server, or two, is not judged.
         assert_eq!(load(&[p(1, 0, 0, "launchd")], 10), None);
         let mut two = table(1, 0, 0);
@@ -249,10 +262,11 @@ mod tests {
 
     #[test]
     fn only_one_active_compilation_with_more_than_the_limit_waiting_is_serialised() {
-        assert!(is_serialised(Load { active: 1, waiting: WAITING_LIMIT + 1 }));
-        assert!(!is_serialised(Load { active: 1, waiting: WAITING_LIMIT }));
-        assert!(!is_serialised(Load { active: 2, waiting: 20 }), "a server running two is working");
-        assert!(!is_serialised(Load { active: 0, waiting: 20 }));
+        assert!(is_serialised(Load { active: 1, waiting: WAITING_LIMIT + 1, hung_probes: 0 }));
+        assert!(!is_serialised(Load { active: 1, waiting: WAITING_LIMIT, hung_probes: 0 }));
+        assert!(!is_serialised(Load { active: 2, waiting: 20, hung_probes: 0 }), "a server running two is working");
+        assert!(!is_serialised(Load { active: 0, waiting: 20, hung_probes: 0 }));
+        assert!(is_serialised(Load { active: 0, waiting: 1, hung_probes: 1 }), "a hung probe alone is enough");
     }
 
     /// A fake sccache: `--show-stats` answers (unless `down`), `--stop-server` leaves a marker with a line per call.
@@ -277,7 +291,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let bin = fake(&d, false);
 
-        assert_eq!(watch_with(&bin, || table(1, 6, 1_000), 1_100), Watch::Stopped(Load { active: 1, waiting: 6 }));
+        assert_eq!(watch_with(&bin, || table(1, 6, 1_000), 1_100), Watch::Stopped(Load { active: 1, waiting: 6, hung_probes: 0 }));
         assert_eq!(stops(&d), 1);
         // A server running two compilations, or with few clients waiting, is not touched.
         assert!(matches!(watch_with(&bin, || table(2, 6, 1_000), 1_100), Watch::Healthy(_)));
@@ -285,6 +299,17 @@ mod tests {
         // Clients that have not waited a minute yet.
         assert!(matches!(watch_with(&bin, || table(1, 6, 1_000), 1_020), Watch::Healthy(_)));
         assert_eq!(stops(&d), 1, "only the serialised one was stopped");
+
+        // A `sccache rustc -vV` probe hung over 30 s with no rustc child at all: the server answers but is stuck.
+        let probe = |age_start: u64| {
+            let mut t = vec![p(100, 1, 0, "/opt/homebrew/bin/sccache"), p(400, 50, age_start, "/opt/homebrew/bin/sccache rustc -vV")];
+            t.push(p(401, 50, age_start, "/opt/homebrew/bin/sccache /x/rustc -V"));
+            t
+        };
+        assert_eq!(watch_with(&bin, || probe(1_000), 1_040), Watch::Stopped(Load { active: 0, waiting: 0, hung_probes: 2 }));
+        assert_eq!(stops(&d), 2);
+        assert!(matches!(watch_with(&bin, || probe(1_000), 1_020), Watch::Healthy(_)), "a probe younger than 30 s is fine");
+        assert_eq!(stops(&d), 2);
 
         // A server that does not answer --show-stats is not judged, whatever the table says.
         let down = d.join("down");
