@@ -194,10 +194,13 @@ pub struct Moe {
     pub hub: crate::client::Hub,
     /// The board view's client and the mirror its events keep. Built on first use.
     pub(crate) board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
-    /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, only with `MOE_HOST_SESSIONS`.
+    /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, once `follow_sessions` is on (always in the app; the headless tests turn it on where they exercise the mirror).
     /// Sessions whose items a view read before the mirror had them: the next sync fetches their newest page.
     pub(crate) want_items: std::cell::RefCell<HashSet<String>>,
     pub(crate) session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
+    /// Whether the shell follows the sessions through the host (ADR 0084): true in the app. The headless tests start with it off, because a
+    /// follower makes the Host diff every session after every message and the 370 tests share one process and one database (quadratic).
+    pub(crate) follow_sessions: bool,
     /// `board_prefs` read once per board change (or every 3 s), kept by the shell: the render reads it.
     pub(in crate::app) board_prefs_cache: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, moe_host::host::BoardPrefs)>>,
     /// The commands clients sent the hub that the shell must run (they spawn GPUI work): the actor queues them, the shell drains them on `Change::Hub`.
@@ -425,6 +428,7 @@ impl Moe {
             board_client: None,
             want_items: std::cell::RefCell::default(),
             session_client: None,
+            follow_sessions: !cfg!(test),
             hub_shell: hub_shell.clone(),
             write_queue: write::WriteQueue::default(),
             board_prefs_cache: std::cell::RefCell::default(),
@@ -652,42 +656,7 @@ impl Moe {
             cx.notify();
             return;
         };
-        if moe_host::read::host_sessions_enabled() {
-            self.search_on_host(false, generation, query, 40, cx);
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(150)).await;
-            // UI thread: refresh only the changed session snapshots (Arc'd texts), then hand them off.
-            let Ok(Some(snaps)) = this.update(cx, |this, _| {
-                if this.sb_search.generation != generation {
-                    return None;
-                }
-                let snaps = std::mem::take(&mut this.sb_search.snaps);
-                let snaps = this.door_refresh_search_snapshots(snaps, false);
-                Some(snaps)
-            }) else {
-                return;
-            };
-            let q = query.clone();
-            let (hits, snaps) = cx
-                .background_spawn(async move {
-                    let hits = crate::search::search_snapshots(&snaps, &q, 40);
-                    (hits, snaps)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                // Keep the snapshot only while the search is still open.
-                if this.sb_search.generation == generation || !this.sidebar_search.read(cx).value().trim().is_empty() {
-                    this.sb_search.snaps = snaps;
-                }
-                if this.sb_search.apply(generation, query, hits) {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
+        self.search_on_host(false, generation, query, 40, cx);
     }
 
     /// The sidebar (or archived) search as a query to the host (card #612): after the same 150 ms debounce it asks `SearchSessions`, which the
@@ -731,40 +700,7 @@ impl Moe {
             cx.notify();
             return;
         };
-        if moe_host::read::host_sessions_enabled() {
-            self.search_on_host(true, generation, query, usize::MAX, cx);
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(150)).await;
-            let Ok(Some(snaps)) = this.update(cx, |this, _| {
-                if this.arch_search.generation != generation {
-                    return None;
-                }
-                let snaps = std::mem::take(&mut this.arch_search.snaps);
-                let snaps = this.door_refresh_search_snapshots(snaps, true);
-                Some(snaps)
-            }) else {
-                return;
-            };
-            let q = query.clone();
-            let (hits, snaps) = cx
-                .background_spawn(async move {
-                    let hits = crate::search::search_snapshots(&snaps, &q, usize::MAX);
-                    (hits, snaps)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.arch_search.generation == generation || !this.archived_search.read(cx).value().trim().is_empty() {
-                    this.arch_search.snaps = snaps;
-                }
-                if this.arch_search.apply(generation, query, hits) {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
+        self.search_on_host(true, generation, query, usize::MAX, cx);
     }
 
     pub fn recompute_chat_find(&mut self, jump_first: bool, cx: &mut Context<Self>) {
@@ -773,7 +709,7 @@ impl Moe {
         let matches = self
             .cur()
             .map_or_default(|s| {
-                // The rows the chat shows, over the items it shows (the mirror's window when the host path is on).
+                // The rows the chat shows, over the items it shows (the mirror's window).
                 let rows = self.chat_rows(s);
                 crate::search::matching_rows(self.items_of(s), &rows, &query)
             });
