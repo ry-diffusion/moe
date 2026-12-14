@@ -53,8 +53,9 @@ impl Moe {
     pub fn go(&mut self, back: bool, cx: &mut Context<Self>) {
         let live: HashSet<String> = self.sessions().all().map(|s| s.key().to_string()).collect();
         let Some(screen) = self.nav.go(back, |e| !matches!(e, Screen::Session(k) if !live.contains(k))) else { return };
-        self.save_nav();
         self.show_screen(&screen, cx);
+        // After the screen changed: the saved view is the one now on screen.
+        self.save_nav();
     }
 
     /// The one way to change the screen (card #450): records it in the history, then shows it. Sidebar clicks,
@@ -62,13 +63,16 @@ impl Moe {
     pub fn navigate(&mut self, to: Screen, cx: &mut Context<Self>) {
         let at = self.current_screen();
         self.nav.record(&at, to.clone());
-        self.save_nav();
         self.show_screen(&to, cx);
+        // After the screen changed: the saved view is the one now on screen.
+        self.save_nav();
     }
 
     /// Writes the history to the settings (it is small: at most 100 lines).
     pub(crate) fn save_nav(&self) {
         moe_host::store::set_setting("nav history", NAV_KEY, &self.nav.encode());
+        // The screen changes where the history is written: one more small write, so the next launch opens here (card #625).
+        self.save_last_view();
     }
 
     /// Shows a screen without touching the history.
@@ -444,7 +448,7 @@ impl Moe {
     }
 
     /// Opens a session without touching the back/forward history.
-    fn show(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub(super) fn show(&mut self, id: u64, cx: &mut Context<Self>) {
         self.board = None;
         self.door_set_current(Some(id));
         self.ensure_loaded(id, cx);
@@ -470,10 +474,10 @@ impl Moe {
             if let Some(key) = self.sessions().get(id).map(|s| s.key().to_string()) {
                 let at = self.current_screen();
                 self.nav.record(&at, Screen::Session(key));
-                self.save_nav();
             }
             self.door_set_current(Some(id));
             self.board = None;
+            self.save_nav();
         }
         id
     }
@@ -487,10 +491,10 @@ impl Moe {
             if let Some(key) = self.sessions().get(id).map(|s| s.key().to_string()) {
                 let at = self.current_screen();
                 self.nav.record(&at, Screen::Session(key));
-                self.save_nav();
             }
             self.door_set_current(Some(id));
             self.board = None;
+            self.save_nav();
         }
         cx.notify();
     }

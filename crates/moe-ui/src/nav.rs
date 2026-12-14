@@ -17,6 +17,27 @@ pub enum Screen {
     NewChat,
 }
 
+impl Screen {
+    /// One line: `s<TAB>key`, `b<TAB>path` or `n`.
+    pub fn encode(&self) -> String {
+        match self {
+            Screen::Session(k) => format!("s\t{k}"),
+            Screen::Board(p) => format!("b\t{}", p.display()),
+            Screen::NewChat => "n".into(),
+        }
+    }
+
+    /// The inverse of [`Screen::encode`]; `None` for anything unreadable.
+    pub fn decode(line: &str) -> Option<Screen> {
+        match line.split_once('\t') {
+            Some(("s", k)) if !k.is_empty() => Some(Screen::Session(k.into())),
+            Some(("b", p)) if !p.is_empty() => Some(Screen::Board(PathBuf::from(p))),
+            None if line == "n" => Some(Screen::NewChat),
+            _ => None,
+        }
+    }
+}
+
 /// Longest history kept (and saved); older entries fall off the front.
 const MAX: usize = 100;
 
@@ -78,11 +99,7 @@ impl Nav {
         let mut out = format!("{}", self.pos);
         for e in &self.entries {
             out.push('\n');
-            match e {
-                Screen::Session(k) => out.push_str(&format!("s\t{k}")),
-                Screen::Board(p) => out.push_str(&format!("b\t{}", p.display())),
-                Screen::NewChat => out.push('n'),
-            }
+            out.push_str(&e.encode());
         }
         out
     }
@@ -92,12 +109,7 @@ impl Nav {
         let mut lines = text.lines();
         let pos = lines.next().and_then(|l| l.parse::<usize>().ok()).unwrap_or(0);
         let entries: Vec<Screen> = lines
-            .filter_map(|l| match l.split_once('\t') {
-                Some(("s", k)) if !k.is_empty() => Some(Screen::Session(k.into())),
-                Some(("b", p)) if !p.is_empty() => Some(Screen::Board(PathBuf::from(p))),
-                None if l == "n" => Some(Screen::NewChat),
-                _ => None,
-            })
+            .filter_map(Screen::decode)
             .take(MAX)
             .collect();
         let pos = pos.min(entries.len().saturating_sub(1));
