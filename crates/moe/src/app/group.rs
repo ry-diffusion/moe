@@ -19,6 +19,12 @@ impl Moe {
         self.projects().iter().map(|p| Mentionable { path: p.clone(), name: self.project_name(p) }).collect()
     }
 
+    /// "Talk in <chat>" (the composer's hint in the Chat tab); a chat with no name yet is "a new chat".
+    pub(crate) fn group_placeholder(&self) -> String {
+        let name = self.current().map(|s| s.display_title().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| self.i18n.t("group-new-chat"));
+        self.i18n.ta("group-placeholder", &[("name", name.into())])
+    }
+
     /// The popup's "@" in the Chat tab: the participants a message may call (the projects first, the Fujoshi last) whose name starts with `q`.
     pub(crate) fn group_items(&self, q: &str) -> Vec<moe_core::Cmd> {
         let q = q.to_lowercase();
@@ -50,7 +56,22 @@ impl Moe {
 
     /// Sends `text` to the participant(s) it calls. The chat is the one on screen; from the empty chat it is started first (in the chats home).
     pub(crate) fn send_to_group(&mut self, text: String, cx: &mut Context<Self>) {
-        let route = route(&text, &self.mentionable());
+        // A reply that quotes a message: the quote rides at the top of the text; the routing reads what was written, and a reply to a
+        // project with no "@" of its own goes to that project.
+        let reply = self.reply_to.take();
+        let ments = self.mentionable();
+        let mut route = route(&text, &ments);
+        if let (Route::Fujoshi(ask), Some(r)) = (&route, &reply)
+            && let Some(path) = moe_host::participants::project_of(&r.author)
+            && !text.trim_start().starts_with('@')
+            && let Some(m) = ments.iter().find(|m| m.path == path)
+        {
+            route = Route::Projects(vec![moe_host::participants::ProjectAsk { path: m.path.clone(), name: m.name.clone(), ask: ask.clone() }]);
+        }
+        let text = match &reply {
+            Some(r) => moe_ui::group_chat::with_quote(&moe_ui::group_chat::Quote { name: r.name.clone(), snippet: r.snippet.clone() }, &text),
+            None => text,
+        };
         let sid = if let Some(id) = self.current_id() {
             id
         } else {

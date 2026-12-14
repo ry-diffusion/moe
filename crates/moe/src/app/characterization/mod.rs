@@ -38,6 +38,7 @@ mod create_624;
 mod queued_648;
 mod tabs_647;
 mod group_647;
+mod discord_647;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;

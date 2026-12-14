@@ -260,6 +260,21 @@ pub fn timed(duration: Duration) -> Animation {
     Animation::new(duration).with_easing(ease_move)
 }
 
+/// One beat of the three dots of "is typing…" (card #647).
+pub const TYPING: Duration = Duration::from_millis(1200);
+
+/// A dot of "is typing…": a pulse that loops (0 → 1 → 0 over [`TYPING`], 8 frames a beat); dot `n` of three lags the one before by a third
+/// of a beat, so the three ripple. The caller draws it still under Reduce motion.
+pub fn typing_dot(n: u64) -> Animation {
+    Animation::new(TYPING)
+        .repeat()
+        .with_easing(move |t| {
+            let phase = (t + 1. - n as f32 / 3.).fract();
+            1. - (2. * phase - 1.).abs()
+        })
+        .with_steps(12)
+}
+
 /// The nth item of a staggered entrance: 300 ms plus 70 ms each.
 pub fn stagger(n: usize) -> Animation {
     timed(Duration::from_millis(300 + 70 * n as u64))

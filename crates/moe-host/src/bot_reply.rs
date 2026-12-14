@@ -152,9 +152,10 @@ impl Host {
         let Some(bot) = h.participant.clone().or_else(|| self.all_bots().into_iter().find(|b| b.id == h.bot)) else { return };
         let Some(helper) = self.session(sid) else { return };
         let from = helper.t.items.iter().rposition(|i| matches!(i, Item::User { .. })).map_or(0, |i| i + 1);
-        let (mut said, mut failed) = (Vec::new(), Vec::new());
+        let (mut said, mut failed, mut tools) = (Vec::new(), Vec::new(), 0u32);
         for it in helper.t.items.iter().skip(from) {
             match it {
+                Item::Tool(_) => tools += 1,
                 Item::Agent { text, .. } if !text.trim().is_empty() => said.push(text.trim().to_string()),
                 Item::Error { text } => failed.push(text.clone()),
                 _ => {}
@@ -163,7 +164,7 @@ impl Host {
         let item = if said.is_empty() {
             Item::Error { text: format!("@{}: {}", bot.name, failed.first().map_or("no answer", String::as_str)) }
         } else {
-            Item::BotReply { bot: bot.id.clone(), name: bot.name.clone(), avatar: Some(bot.avatar.clone()).filter(|a| !a.is_empty()), text: said.join("\n\n") }
+            Item::BotReply { bot: bot.id.clone(), name: bot.name.clone(), avatar: Some(bot.avatar.clone()).filter(|a| !a.is_empty()), text: said.join("\n\n"), at: u64::try_from(crate::retry_host::now_secs()).unwrap_or(0), tools }
         };
         // `seen` stays: the next catch-up repeats the helper's own answer, which costs a few lines and loses nothing the agent said meanwhile.
         let reply = match &item {

@@ -241,13 +241,16 @@ impl Moe {
             .rounded(z(8.))
             .on_click(cx.listener(|this, _, _, cx| this.pick_images(cx)));
         // New Claude Code composer: clean floating rounded input pill + external chin bar beneath.
+        let wide = self.writing_in_group();
+        let reply_bar = if wide { self.reply_bar(&p, cx) } else { None };
+        let typing = if wide { self.typing_line(&p, cx) } else { None };
         div()
             .w_full()
-            .max_w(z(COLUMN) + gutter * 2.)
-            .mx_auto()
-            .px(gutter)
+            .when(!wide, |d| d.max_w(z(COLUMN) + gutter * 2.).mx_auto())
+            .px(if wide { z(16.) } else { gutter })
             .pt(z(6.))
             .pb(z(10.))
+            .children(reply_bar)
             .when_some(slash_list, |d, list| d.child(moe_ui::motion::leaving(list, "slash-list-in", moe_ui::motion::Kind::Slide, !slash_leaving, cx)))
             .children(self.exits.sleep.shown().map(|(snap, leaving)| moe_ui::motion::leaving(div().w_full().child(self.sleep_band(snap, &p, cx)), "sleep-band-in", moe_ui::motion::Kind::Banner, !leaving, cx)))
             .child(
@@ -314,7 +317,7 @@ impl Moe {
                             ),
                     ),
             )
-            .child(
+            .when(!wide, |d| d.child(
                 // External chin row below the composer card, matching Claude Desktop's new Code composer.
                 h_flex()
                     .w_full()
@@ -378,7 +381,8 @@ impl Moe {
                             .child(self.mode_picker(&p, cx))
                             .child(self.composer_context_ring(&p, cx)),
                     ),
-            )
+            ))
+            .children(typing)
             .into_any_element()
     }
 

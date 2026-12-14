@@ -65,6 +65,12 @@ impl FooterAction {
 }
 
 impl Moe {
+    /// The name the user's messages carry in a group chat: the footer's.
+    pub(crate) fn user_first_name(&self) -> String {
+        let login = std::env::var("USER").ok();
+        account_name(system_full_name(login.as_deref()).as_deref(), login.as_deref(), &self.i18n.t("sb-account-fallback"))
+    }
+
     /// The footer's avatar (cards #626 and #643): the mascot of the first bot, in place of the letter. It thinks while any
     /// conversation is working and goes back to idle (and eventually to sleep) when none is.
     fn footer_avatar(&self, bot: &str, cx: &mut Context<Self>) -> AnyElement {

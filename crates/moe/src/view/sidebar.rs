@@ -17,22 +17,27 @@ use super::session_index::{NO_BRANCH, SessionIndex};
 /// The project's discovered icon (Orca-style, resolved in the background), else a
 /// colored initial.
 fn project_icon(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal) -> AnyElement {
+    project_icon_sized(dir, found, p, 18.)
+}
+
+/// [`project_icon`] at `size` points (the group chat draws it as a message's avatar).
+pub(super) fn project_icon_sized(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal, size: f32) -> AnyElement {
     if let Some(f) = found {
-        return img(f.clone()).size(z(18.)).rounded(z(5.)).flex_none().into_any_element();
+        return img(f.clone()).size(z(size)).rounded(z(size * 0.28)).flex_none().into_any_element();
     }
     let name = dir.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
     let hues = [0.02, 0.08, 0.13, 0.33, 0.52, 0.6, 0.75, 0.9];
     let hue = hues[(hash(&name) % hues.len() as u64) as usize];
     let bg = gpui::hsla(hue, 0.55, if p.dark { 0.45 } else { 0.55 }, 1.);
     div()
-        .size(z(18.))
+        .size(z(size))
         .flex_none()
-        .rounded(z(5.))
+        .rounded(z(size * 0.28))
         .bg(bg)
         .flex()
         .items_center()
         .justify_center()
-        .text_size(z(11.))
+        .text_size(z(size * 0.6))
         .font_weight(FontWeight::BOLD)
         .text_color(gpui::white())
         .child(name.chars().next().map_or_default(|c| c.to_uppercase().to_string()))

@@ -1,0 +1,106 @@
+//! Card #647, step 3: the group chat looks like a channel. Messages of one author less than five minutes apart run together (no repeated
+//! avatar or name), another author or a gap starts a new run, a message has its hover bar, and a quote reads back as a reply. The rows are
+//! measured by the selectors `gm-face-N` (the avatar), `gm-head-N` (name and hour), `gm-row-N` and `gm-bar-N`.
+
+use gpui::TestAppContext;
+use moe_core::Item;
+use moe_ui::tab::MainTab;
+
+use super::{add_session, moe, settle, sync_mirror_of};
+
+type M = gpui::Entity<super::Moe>;
+type Vcx = gpui::VisualTestContext;
+
+fn user(text: &str, at: u64) -> Item {
+    Item::User { text: text.into(), images: vec![], files: vec![], at, system: None }
+}
+
+fn reply(bot: &str, name: &str, text: &str, at: u64, tools: u32) -> Item {
+    Item::BotReply { bot: bot.into(), name: name.into(), avatar: None, text: text.into(), at, tools }
+}
+
+fn open(m: &M, vcx: &mut Vcx, key: &str, items: Vec<Item>) -> u64 {
+    let id = add_session(m, vcx, key, "chat", &crate::app::tabs::chats_home().display().to_string());
+    m.update(vcx, |m, cx| {
+        m.session_mut(id).expect("session").t.items.extend(items);
+        m.sidebar_open = false;
+        m.set_tab(MainTab::Chat, cx);
+        m.select(id, cx);
+    });
+    sync_mirror_of(m, vcx, &[key]);
+    settle(m, vcx);
+    vcx.run_until_parked();
+    id
+}
+
+#[gpui::test]
+fn messages_of_one_author_run_together_and_a_gap_or_another_author_starts_a_run(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let t = 1_700_000_000;
+    open(
+        &m,
+        vcx,
+        "d647-runs",
+        vec![
+            user("first", t),
+            user("second, a minute later", t + 60),
+            user("third, ten minutes later", t + 660),
+            reply("fujoshi", "Fujoshi", "hello", t + 700, 0),
+            reply("fujoshi", "Fujoshi", "and more", t + 710, 0),
+        ],
+    );
+    let has = |vcx: &mut Vcx, sel: String| vcx.debug_bounds(Box::leak(sel.into_boxed_str())).is_some();
+    assert!(has(vcx, "gm-face-0".into()) && has(vcx, "gm-head-0".into()), "the first message has avatar and name");
+    assert!(!has(vcx, "gm-face-1".into()) && !has(vcx, "gm-head-1".into()), "the next one from the same author, a minute later, repeats neither");
+    assert!(has(vcx, "gm-face-2".into()), "ten minutes later is a new run");
+    assert!(has(vcx, "gm-face-3".into()), "another author starts a run");
+    assert!(!has(vcx, "gm-face-4".into()), "and the second from the Fujoshi runs with the first");
+    // Everything is on the left: the rows start at the left edge of the column and fill its width.
+    let r0 = vcx.debug_bounds("gm-row-0").expect("row 0");
+    let r3 = vcx.debug_bounds("gm-row-3").expect("row 3");
+    assert_eq!(r0.left(), r3.left(), "yours and the Fujoshi's start at the same place");
+    assert!(r0.size.width > gpui::px(500.), "the row uses the width of the window: {r0:?}");
+    // The hover bar is there (drawn invisible until the pointer comes).
+    assert!(has(vcx, "gm-bar-0".into()));
+}
+
+#[gpui::test]
+fn a_project_reply_with_tools_folds_them_and_a_quote_reads_as_a_reply(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let path = "/tmp/Projeto A";
+    let id = moe_host::participants::participant_id(std::path::Path::new(path));
+    let quote = moe_ui::group_chat::with_quote(&moe_ui::group_chat::Quote { name: "Projeto A".into(), snippet: "I changed the build".into() }, "thanks!");
+    open(&m, vcx, "d647-quote", vec![user("@Projeto A fix the build", 100), reply(&id, "Projeto A", "I changed the build", 120, 5), user(&quote, 130)]);
+    assert!(vcx.debug_bounds("gm-face-1").is_some(), "the project has its avatar");
+    let (who, _) = m.update(vcx, |m, _| m.who_of(&reply(&id, "Projeto A", "x", 1, 0)).expect("author"));
+    assert_eq!(who.kind, crate::view::group_chat::Kind::Project(path.into()));
+    // The quote is split off the text, so the reply shows the thin line and then only what was written.
+    let (q, rest) = moe_ui::group_chat::split_quote(&quote);
+    assert_eq!((q.map(|q| q.name), rest), (Some("Projeto A".to_string()), "thanks!"));
+    for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
+        let i = moe_i18n::I18n::new(lang);
+        for k in ["group-placeholder", "group-new-chat", "group-copy", "group-reply", "group-open-code", "group-replying", "group-typing-many"] {
+            assert_ne!(i.t(k), k, "{} has {k}", lang.code());
+        }
+        assert!(i.ta("group-tools", &[("n", 5u64.into())]).contains('5'));
+        assert!(i.ta("group-typing-one", &[("name", "Projeto A".into())]).contains("Projeto A"));
+    }
+}
+
+#[gpui::test]
+fn the_composer_says_where_you_are_talking_and_typing_shows_who_is_in_a_turn(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = open(&m, vcx, "d647-typing", vec![user("hi", 100)]);
+    m.update(vcx, |m, _| m.session_mut(id).expect("chat").title = "Planning".into());
+    m.update(vcx, |m, _| assert!(m.group_placeholder().contains("Planning") || m.group_placeholder().contains("Conversar")));
+    assert!(m.update(vcx, |m, _| m.typing_in(id).is_empty()), "nobody is in a turn");
+    // A project's session that is working is "typing".
+    let child = add_session(&m, vcx, "d647-typing-kid", "chat", "/tmp/Projeto A");
+    m.update(vcx, |m, _| {
+        let mut s = m.session_mut(child).expect("child");
+        s.parent = Some(id);
+        s.running = true;
+    });
+    sync_mirror_of(&m, vcx, &["d647-typing", "d647-typing-kid"]);
+    assert_eq!(m.update(vcx, |m, _| m.typing_in(id)), ["Projeto A"]);
+}

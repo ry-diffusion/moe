@@ -144,6 +144,8 @@ pub struct Moe {
     /// The window's tab (card #647) and the screen each tab last showed, so switching back lands where the reader left.
     pub(crate) tab: moe_ui::tab::MainTab,
     pub(crate) tab_screens: HashMap<moe_ui::tab::MainTab, moe_ui::nav::Screen>,
+    /// The message a group-chat reply quotes, until it is sent or dropped (card #647).
+    pub(crate) reply_to: Option<crate::view::group_chat::ReplyTo>,
     /// The screen and scroll of the last run, waiting for the launch load to finish before it is shown (card #625).
     pub(crate) restore_view: Option<moe_ui::last_view::LastView>,
     /// Scroll to apply once the restored session's rows are built (the key it belongs to, and the mark).
@@ -435,6 +437,7 @@ impl Moe {
             nav: moe_ui::nav::Nav::decode(&moe_host::store::setting(NAV_KEY).unwrap_or_default()),
             tab: moe_ui::tab::initial(moe_host::store::setting(moe_ui::tab::KEY).as_deref(), tabs::enabled()),
             tab_screens: HashMap::new(),
+            reply_to: None,
             restore_view: moe_host::store::setting(LAST_VIEW_KEY).and_then(|t| moe_ui::last_view::LastView::decode(&t)),
             restore_scroll: None,
             scroll_mark: None,

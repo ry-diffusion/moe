@@ -1119,3 +1119,18 @@ group-badge-fujoshi = Companhia do chat
 group-unknown = Não há projeto chamado "{ $name }" aqui.
 group-empty-ask = Escreva o que você quer de { $name } depois do nome.
 from-chat = do chat { $chat }
+
+# O chat em grupo, como um canal (card #647)
+group-placeholder = Conversar em { $name }
+group-new-chat = um novo chat
+group-copy = Copiar
+group-reply = Responder
+group-open-code = Abrir no Code
+group-replying = Respondendo a
+group-tools = { $n ->
+    [one] usou 1 ferramenta
+   *[other] usou { $n } ferramentas
+}
+group-typing-one = { $name } está digitando…
+group-typing-two = { $a } e { $b } estão digitando…
+group-typing-many = Vários estão digitando…

@@ -1119,3 +1119,18 @@ group-badge-fujoshi = Chat companion
 group-unknown = There is no project called "{ $name }" here.
 group-empty-ask = Write what you want from { $name } after its name.
 from-chat = from chat { $chat }
+
+# The group chat, like a channel (card #647)
+group-placeholder = Talk in { $name }
+group-new-chat = a new chat
+group-copy = Copy
+group-reply = Reply
+group-open-code = Open in Code
+group-replying = Replying to
+group-tools = { $n ->
+    [one] used 1 tool
+   *[other] used { $n } tools
+}
+group-typing-one = { $name } is typing…
+group-typing-two = { $a } and { $b } are typing…
+group-typing-many = Several are typing…

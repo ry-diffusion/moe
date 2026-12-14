@@ -44,7 +44,7 @@ impl Moe {
 
     /// Shows the suggestion as the composer's dimmed placeholder (only re-set when it changes).
     pub fn sync_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let want = self.suggestion().unwrap_or_else(|| self.i18n.t("composer-placeholder"));
+        let want = if self.writing_in_group() { self.group_placeholder() } else { self.suggestion().unwrap_or_else(|| self.i18n.t("composer-placeholder")) };
         if want != self.placeholder {
             self.placeholder.clone_from(&want);
             self.composer.update(cx, |c, cx| c.set_placeholder(want, window, cx));

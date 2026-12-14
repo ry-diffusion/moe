@@ -32,6 +32,7 @@ mod create;
 pub(crate) mod composer;
 mod inspector;
 mod file_chip;
+pub(crate) mod group_chat;
 mod iobox;
 pub(crate) use iobox::fence;
 pub(crate) use iobox::{dialog_body, open_dialog, open_dialog_with};
