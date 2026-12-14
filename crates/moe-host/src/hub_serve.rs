@@ -186,7 +186,17 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         if old.info != info {
             out.push(Event::SessionUpserted { session: info.clone() });
         }
+        // The item that was last when the followers were last told may have grown in this same step that appended more (the
+        // answer's last chunks and the turn's end land together): without this its text stays cut at what they saw (card #645).
+        let mut resent = None;
         if items.len() > old.items {
+            if let (Some(i), Some(seen_last)) = (old.items.checked_sub(1), old.last_item.as_ref())
+                && let Some(now) = items.get(i)
+                && now != seen_last
+            {
+                out.push(Event::ItemUpdated { session_id: key.clone(), index: i, item: now.clone() });
+                resent = Some(i);
+            }
             for (index, item) in items.iter().enumerate().skip(old.items) {
                 out.push(Event::ItemAppended { session_id: key.clone(), index, item: item.clone() });
                 // A request still waiting for an answer (the auto-answer rules have already had their say).
@@ -207,7 +217,7 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         let answered: Vec<usize> = old.open_permissions.iter().copied().filter(|i| !matches!(items.get(*i), Some(moe_proto::Item::Permission(p)) if p.answer.is_none())).collect();
         for index in answered {
             old.open_permissions.retain(|i| *i != index);
-            if index != last && let Some(item) = items.get(index) {
+            if index != last && resent != Some(index) && let Some(item) = items.get(index) {
                 out.push(Event::ItemUpdated { session_id: key.clone(), index, item: item.clone() });
             }
         }
@@ -229,6 +239,7 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
 #[cfg(test)]
 mod cost_tests {
     use super::*;
+    use moe_core::Item;
     use crate::session::Session;
     use moe_acp::AgentKind;
     use moe_core::Level;
@@ -243,6 +254,71 @@ mod cost_tests {
             })
             .collect();
         h
+    }
+
+    /// Folds events the way a follower's mirror does: an append at the end pushes, an update replaces.
+    fn fold(view: &mut Vec<Item>, evs: Vec<moe_proto::Event>) {
+        for e in evs {
+            match e {
+                moe_proto::Event::ItemAppended { index, item, .. } if index == view.len() => view.push(item),
+                moe_proto::Event::ItemUpdated { index, item, .. } => view[index] = item,
+                _ => {}
+            }
+        }
+    }
+
+    fn chunk(h: &mut Host, text: &str) {
+        h.sessions[0].t.apply(&serde_json::json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}));
+    }
+
+    /// Card #645: the answer's first chunk was seen; its later chunks and the turn's end land in one step. The followers got the new
+    /// item but never the growth of the one before it, so the answer stayed cut ("Os gerúndios (#619").
+    #[test]
+    fn an_answer_that_grows_in_the_step_that_appends_the_turn_end_reaches_followers_whole() {
+        let mut h = host_with(1);
+        let (mut seen, mut view) = (std::collections::HashMap::new(), Vec::new());
+        diff_sessions(&h, &mut seen);
+        let tool = serde_json::json!({"update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "x", "status": "completed"}});
+        h.sessions[0].t.apply(&tool);
+        chunk(&mut h, "Os gerúndios (#619");
+        fold(&mut view, diff_sessions(&h, &mut seen));
+        chunk(&mut h, ") já estão no ");
+        chunk(&mut h, "develop.");
+        h.sessions[0].t.end_turn(&serde_json::json!({"stopReason": "end_turn"}), 1);
+        fold(&mut view, diff_sessions(&h, &mut seen));
+        assert_eq!(view, h.sessions[0].t.items.to_vec());
+        assert!(matches!(&view[1], Item::Agent { text, .. } if text == "Os gerúndios (#619) já estão no develop."));
+    }
+
+    /// Card #645: a steer lands between two chunks of the final text, in the step after the first chunk was seen. Both halves reach the
+    /// follower, the first one whole.
+    #[test]
+    fn a_steer_between_two_chunks_of_the_answer_reaches_followers_whole() {
+        let mut h = host_with(1);
+        let (mut seen, mut view) = (std::collections::HashMap::new(), Vec::new());
+        diff_sessions(&h, &mut seen);
+        chunk(&mut h, "Coloquei o visual de");
+        fold(&mut view, diff_sessions(&h, &mut seen));
+        chunk(&mut h, " chat no card.");
+        h.sessions[0].t.items.push(Item::User { text: "e agora?".into(), images: vec![], files: vec![], at: 0, system: None });
+        chunk(&mut h, " Cores e espaçamento: os do Moe.");
+        fold(&mut view, diff_sessions(&h, &mut seen));
+        assert_eq!(view, h.sessions[0].t.items.to_vec());
+        assert!(matches!(&view[0], Item::Agent { text, .. } if text == "Coloquei o visual de chat no card."));
+    }
+
+    /// The same after a reattach: a follower that already saw the cut answer keeps following the same session (the host side of a reattach is the same fold).
+    #[test]
+    fn a_follower_that_saw_the_cut_answer_catches_up_after_a_reattach() {
+        let mut h = host_with(1);
+        let (mut seen, mut view) = (std::collections::HashMap::new(), Vec::new());
+        diff_sessions(&h, &mut seen);
+        chunk(&mut h, "A min");
+        fold(&mut view, diff_sessions(&h, &mut seen));
+        chunk(&mut h, "ha mudança quebrou o integrate.");
+        h.sessions[0].t.end_turn(&serde_json::json!({"stopReason": "end_turn"}), 1);
+        fold(&mut view, diff_sessions(&h, &mut seen));
+        assert_eq!(view, h.sessions[0].t.items.to_vec());
     }
 
     /// Card #630: a step over sessions that did not change builds no info and allocates nothing per session; the cost used to be quadratic
