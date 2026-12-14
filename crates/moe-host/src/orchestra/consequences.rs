@@ -73,8 +73,11 @@ pub fn spec_key(c: &Card) -> String {
     cq::spec_rev(&c.title, &c.spec)
 }
 
+/// What every go-ahead record starts with.
+pub const ACK_PREFIX: &str = "consequences acknowledged ";
+
 pub fn ack_mark(c: &Card) -> String {
-    format!("consequences acknowledged {}", spec_key(c))
+    format!("{ACK_PREFIX}{}", spec_key(c))
 }
 
 /// Whether the user's go-ahead for this card's spec is already on its log.
