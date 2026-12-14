@@ -243,6 +243,9 @@ pub struct Moe {
     pub chat_find: Entity<gpui::component::input::InputState>,
     pub chat_find_matches: Vec<usize>,
     pub chat_find_idx: usize,
+    /// The find waits for the older pages of the mirror's window: it looks through the whole transcript, as it always did, so the pages come
+    /// in (the chat asks for them each frame) and the matches are computed again when the window holds everything.
+    pub chat_find_wait: bool,
     pub feat_blast_radius: bool,
     pub start_figcraft: bool,
     /// Finished workers/reviewers archive themselves and come back when needed.
@@ -442,6 +445,7 @@ impl Moe {
             chat_find_matches: vec![],
             sb_search: crate::search::SbSearch::default(),
             chat_find_idx: 0,
+            chat_find_wait: false,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
             auto_archive: s.auto_archive.unwrap_or(true),
@@ -633,6 +637,7 @@ impl Moe {
             return;
         }
         self.chat_find_open = false;
+        self.chat_find_wait = false;
         self.chat_find_matches.clear();
         self.chat_find_idx = 0;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
@@ -764,6 +769,7 @@ impl Moe {
 
     pub fn recompute_chat_find(&mut self, jump_first: bool, cx: &mut Context<Self>) {
         let query = self.chat_find.read(cx).value().to_string();
+        self.chat_find_wait = !query.trim().is_empty() && self.cur().is_some_and(|s| self.items_of(s).has_older());
         let matches = self
             .cur()
             .map_or_default(|s| {

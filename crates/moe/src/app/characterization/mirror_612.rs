@@ -215,3 +215,51 @@ fn the_digest_of_a_long_session_has_what_the_old_part_holds(cx: &mut TestAppCont
     let again = m.update(vcx, |m, _| m.digest(m.sessions().get(id).unwrap()));
     assert!(std::rc::Rc::ptr_eq(&got, &again));
 }
+
+/// ⌘F looks through the whole transcript, as it did before the chat read a window: the only match is in an old item, far behind the newest
+/// page, and the find still finds it once the older pages came in (the chat fetches them while the find waits).
+#[gpui::test]
+fn chat_find_finds_a_match_in_an_old_item_beyond_the_first_page(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "p612-find", "chat", "/tmp/p612");
+    m.update(vcx, |m, _| {
+        m.session_mut(id).unwrap().t.items.push(Item::Agent { text: "the zzneedle sits in the oldest answer".into(), images: vec![] });
+        fill(m, id, 143);
+        m.session_mut(id).unwrap().transcript_loaded = true;
+        m.with_host(move |h| h.current = Some(id));
+    });
+    sync_mirror_of(&m, vcx, &["p612-find"]);
+    let frame = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| {
+        m.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        sync_mirror_of(m, vcx, &["p612-find"]);
+        m.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+    };
+    frame(&m, vcx);
+    m.update(vcx, |m, _| {
+        let s = m.sessions().get(id).unwrap();
+        assert!(m.items_of(s).base() > 0, "the window does not hold the old item");
+    });
+    vcx.update(|w, cx| {
+        m.update(cx, |m, cx| {
+            m.chat_find.update(cx, |s, cx| s.set_value("zzneedle", w, cx));
+            m.open_chat_find(w, cx);
+        });
+    });
+    for _ in 0..40 {
+        frame(&m, vcx);
+        if !m.update(vcx, |m, _| m.chat_find_wait) {
+            break;
+        }
+    }
+    m.update(vcx, |m, _| {
+        let s = m.sessions().get(id).unwrap();
+        assert_eq!(m.items_of(s).base(), 0, "the find brought every page in");
+        assert!(!m.chat_find_wait);
+        // The same rows the whole transcript gives, and the match is the row of item 0.
+        let want = crate::search::matching_rows(ItemWindow::whole(&s.transcript().items), &crate::view::transcript_rows(&s.transcript().items), "zzneedle");
+        assert_eq!(want, vec![0]);
+        assert_eq!(m.chat_find_matches, want);
+    });
+}

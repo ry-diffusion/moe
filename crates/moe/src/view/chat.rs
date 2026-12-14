@@ -269,6 +269,13 @@ impl Moe {
             self.list.splice(at..old, new);
         }
         self.list_head = head;
+        if self.chat_find_open && self.chat_find_wait {
+            // ⌘F looks through the whole transcript: fetch the older pages (one at a time) and search again when they are all here.
+            if !self.ask_older(sid) {
+                self.chat_find_wait = false;
+                self.recompute_chat_find(true, cx);
+            }
+        }
         // Scrolling up drops the tail-follow (list does it); reaching the bottom again brings it back.
         self.follow = self.list.is_following_tail();
         let p_copy = p;
