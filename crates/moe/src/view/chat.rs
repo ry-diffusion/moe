@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, IntoElement, div,
-    img, relative};
+    AnyElement, Context, FontWeight, IntoElement, div,
+    img};
 use crate::shimmer::ShimmerText;
 use gpui::component::{h_flex, v_flex};
 use moe_core::{Img, Item};
@@ -10,7 +10,7 @@ use moe_core::{Img, Item};
 use crate::app::Moe;
 use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_MD, TXT_MD, TXT_BASE, TXT_HEAD, LEAD_BASE};
+use crate::theme::{SP_1, SP_2, SP_4, RAD_MD, TXT_MD, TXT_BASE, TXT_HEAD};
 use super::*;
 use moe_proto::client::ItemWindow;
 
@@ -171,10 +171,10 @@ impl Moe {
         } else if matches!(it, Item::Tool(_)) {
             match it {
                 Item::Tool(tool) if end - start == 1 => self.ui.tool(&self.i18n, self, s, start, tool, p, cx),
-                _ => self.steps(s, start, end, p, cx),
+                _ => self.ui.steps(&self.i18n, self, s, start, end, p, cx),
             }
         } else {
-            self.item(s, start, joined.as_ref().unwrap_or(it), p, cx)
+            self.ui.item(&self.i18n, self, s, start, joined.as_ref().unwrap_or(it), p, cx)
         };
         let row = if start >= animate_from { enter(row, eid("row", key(sid, start))).into_any_element() } else { row };
         let top = if first { 24. } else if group { if continued { 0. } else { 14. } } else if matches!(it, Item::User { .. }) { 18. } else { 9. };
@@ -227,33 +227,9 @@ impl Moe {
         let group = format!("qmsg-{mid}");
         v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(SP_1))
             // A full-width row like a sent message's, so the bubble keeps its 85 % width and the label sits under it, not beside it.
-            .child(h_flex().w_full().justify_end().opacity(0.60).child(self.user_bubble(eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
+            .child(h_flex().w_full().justify_end().opacity(0.60).child(self.ui.user_bubble(&self.i18n, eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
             .child(self.ui.queued_controls(&self.i18n, sid, mid, message.changing, group, p, cx))
             .into_any_element()
-    }
-
-    pub(super) fn user_bubble(&self, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
-        let i = &self.i18n;
-        v_flex()
-            .debug_selector(|| "ub".into())
-            .max_w(relative(0.85))
-            .min_w_0()
-            .gap(z(SP_2))
-            .items_end()
-            .when(!images.is_empty(), |d| {
-                d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(images.iter().map(|im| match &im.design {
-                    Some(m) => self.ui.design_chip(&self.i18n, m, Some(im), false, None, p, cx),
-                    None => self.thumb(im, 200., p),
-                })))
-            })
-            .when(!files.is_empty(), |d| {
-                d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(files.iter().enumerate().map(|(n, f)| super::file_chip::file_chip(ElementId::Name(format!("{id:?}-file-{n}").into()), f, i, p, None))))
-            })
-            .when(!text.is_empty(), |d| {
-                d.child(div().max_w_full().min_w_0().px(z(SP_4)).py(z(SP_3)).rounded(z(RAD_MD))
-                    .border_1().border_color(p.acc.opacity(0.20)).bg(p.sel).text_size(z(TXT_BASE)).line_height(z(LEAD_BASE))
-                    .child(self.md_view(id, text, cx)))
-            })
     }
 
     /// The one image thumbnail (it is `impl Ui` now, card #659; this keeps the callers' spelling).

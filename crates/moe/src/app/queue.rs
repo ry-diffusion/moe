@@ -121,6 +121,30 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::queue_action(self, sid, mid, action, window, cx);
     }
 
+    fn fork_at(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
+        Moe::fork_at(self, sid, idx, cx);
+    }
+
+    fn retry(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
+        Moe::retry(self, sid, idx, cx);
+    }
+
+    fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::edit_message(self, sid, idx, window, cx);
+    }
+
+    fn open_rewind_dialog(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::open_rewind_dialog(self, sid, idx, window, cx);
+    }
+
+    fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
+        Moe::send_suggestion(self, sid, idx, cx);
+    }
+
+    fn permission_card(&self, sid: u64, idx: usize, perm: &moe_core::Permission, p: &moe_ui::theme::Pal, cx: &mut Context<Self>) -> gpui::AnyElement {
+        Moe::permission(self, sid, idx, perm, p, cx)
+    }
+
     fn step_chat_find(&mut self, forward: bool, cx: &mut Context<Self>) {
         Moe::step_chat_find(self, forward, cx);
     }

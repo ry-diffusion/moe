@@ -81,14 +81,6 @@ impl Moe {
         self.rows_cache.get_mut().retain(|sid, _| !ids.contains(sid));
     }
 
-    pub fn has_cached_segments(&self, sid: u64, idx: usize, len: usize) -> bool {
-        self.ui.has_cached_segments(sid, idx, len)
-    }
-
-    pub fn get_cached_segments(&self, sid: u64, idx: usize) -> Option<Arc<Vec<moe_core::Segment>>> {
-        self.ui.get_cached_segments(sid, idx)
-    }
-
     /// Keeps the `Ui`'s card titles (what `#123` links against) in step with the board's cards, copying only when the cards changed.
     pub fn sync_card_titles(&mut self) {
         let cards = self.door_cards_by_id();

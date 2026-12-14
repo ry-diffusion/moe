@@ -1,33 +1,39 @@
+//! The transcript's rows as `impl Ui` (card #660): one item of the chat (a message, a thought, a plan, an error, a divider), a step group, and
+//! the user's bubble. What needs the shell (open rows, the view mode, the card of a permission, a message's actions) goes through
+//! [`ShellReads`] and [`ShellActions`]; the shell passes itself as `shell` (the same borrow `tool` and `artifact_card` take).
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, div,
-    relative};
-use gpui::component::button::Button;
-use crate::shimmer::ShimmerText;
+use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::text::TextView;
-use gpui::component::{Icon, h_flex, v_flex};
-use moe_core::{Decision, Item, Next, Segment, Step, StepStatus, Tool};
+use gpui::component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
+use gpui::{div, prelude::*, relative, AnimationExt as _, AnyElement, Context, ElementId, FontWeight, IntoElement};
+use moe_core::{ph, Decision, Img, Item, Next, Segment, Step, StepStatus, Tool};
+use moe_i18n::I18n;
+use moe_proto::SessionRead;
 
-use crate::app::{Moe, TranscriptView};
-use moe_host::plugin_glue::decision_text;
-use crate::ph;
-use moe_host::session::ago;
-use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, RAD_LG, TXT_SM, TXT_MD, TXT_BASE, LEAD_MD, LEAD_BASE, GLYPH_LG};
-use super::*;
+use crate::artifacts::{chart_view, mermaid_view, svg_view};
+use crate::chat::legacy_error_text;
+use crate::kit::{cds_icon_btn, eid, icon, key, reveal, secs_text, thinking_glyph, thinking_verb_label, tokens_text};
+use crate::shell::{ShellActions, ShellReads};
+use crate::shimmer::ShimmerText;
+use crate::theme::{z, Pal};
+use crate::theme::{GLYPH_LG, LEAD_BASE, LEAD_MD, RAD_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_MD, TXT_SM};
+use crate::tools::{steps_summary, tool_label};
+use crate::ui::{TranscriptView, Ui};
 
-impl Moe {
-    pub(super) fn item(&self, s: &dyn SessionRead, idx: usize, it: &Item, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let i = &self.i18n;
+const IC_SM: f32 = 14.;
+
+impl Ui {
+    pub fn item<V: ShellActions + ShellReads>(&self, i: &I18n, shell: &V, s: &dyn SessionRead, idx: usize, it: &Item, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let k = key(s.id(), idx);
         let sid = s.id();
         let p = *p;
         match it {
             Item::User { text, system: Some(kind), .. } => {
                 // Moe's own messages to the agent: one compact, expandable row.
-                let open = self.open.contains(&(sid, idx));
+                let open = shell.is_open(sid, idx);
                 let label = match kind.as_str() {
                     "orchestrator" => i.t("sys-orchestrator"),
                     "worker" => i.t("sys-worker"),
@@ -37,16 +43,16 @@ impl Moe {
                 let more = kind != "note" || text.lines().count() > 1;
                 // "[moe] card #N … moved A → B: note" reads as a card; queued notes (joined with
                 // "\n[moe] ") get one card each. Any other line keeps the compact row.
-                let moves: Vec<Option<moe_host::moe_cards::Moved>> = if kind == "note" {
-                    text.split("\n[moe] ").enumerate().map(|(n, seg)| moe_host::moe_cards::moved(&if n == 0 { seg.to_string() } else { format!("[moe] {seg}") })).collect()
+                let moves: Vec<Option<moe_core::moe_cards::Moved>> = if kind == "note" {
+                    text.split("\n[moe] ").enumerate().map(|(n, seg)| moe_core::moe_cards::moved(&if n == 0 { seg.to_string() } else { format!("[moe] {seg}") })).collect()
                 } else {
                     vec![]
                 };
-                let mcards: Vec<moe_host::moe_cards::MoeCard> = if !moves.is_empty() && moves.iter().all(Option::is_some) {
+                let mcards: Vec<moe_core::moe_cards::MoeCard> = if !moves.is_empty() && moves.iter().all(Option::is_some) {
                     moves
                         .into_iter()
                         .flatten()
-                        .map(|m| moe_host::moe_cards::MoeCard {
+                        .map(|m| moe_core::moe_cards::MoeCard {
                             icon: ph!("columns"),
                             key: "mc-moved".into(),
                             args: vec![("n", format!("#{}", m.id))],
@@ -55,14 +61,14 @@ impl Moe {
                             detail: m.note,
                             failed: false,
                             live: false,
-                            target: Some(moe_host::moe_cards::Target::Card(m.id)),
+                            target: Some(moe_core::moe_cards::Target::Card(m.id)),
                         })
                         .collect()
                 } else {
                     vec![]
                 };
                 if !mcards.is_empty() {
-                    let cards: Vec<AnyElement> = mcards.iter().enumerate().map(|(n, c)| self.ui.moe_card_header(&self.i18n, c, k.wrapping_add(n as u64 * 1_000_003), open, sid, idx, &p, cx)).collect();
+                    let cards: Vec<AnyElement> = mcards.iter().enumerate().map(|(n, c)| self.moe_card_header(i, c, k.wrapping_add(n as u64 * 1_000_003), open, sid, idx, &p, cx)).collect();
                     return v_flex().w_full().gap(z(SP_2)).children(cards).into_any_element();
                 }
                 v_flex()
@@ -88,7 +94,7 @@ impl Moe {
                     .into_any_element()
             }
             Item::User { text, images, files, at, .. } => {
-                let ago_text = (*at > 0).then(|| ago(std::time::UNIX_EPOCH + Duration::from_secs(*at)));
+                let ago_text = (*at > 0).then(|| shell.ago(std::time::UNIX_EPOCH + Duration::from_secs(*at)));
                 let copy_text = text.clone();
                 let act = |id: &'static str, ic: &'static str, tip: String| {
                     div()
@@ -108,7 +114,7 @@ impl Moe {
                     .w_full()
                     .items_end()
                     .gap(z(SP_1))
-                    .child(self.user_bubble(eid("umd", k), text, images, files, &p, cx))
+                    .child(self.user_bubble(i, eid("umd", k), text, images, files, &p, cx))
                     // Claude's footer under your message, on hover: time, fork, retry, edit, copy.
                     .child(
                         h_flex()
@@ -131,15 +137,15 @@ impl Moe {
                 if images.is_empty()
                     && let Some(err_msg) = legacy_error_text(text)
                 {
-                    return self.error_card(s, idx, err_msg, &p, cx);
+                    return self.error_card(i, shell, s, idx, err_msg, &p, cx);
                 }
                 let copy_code = i.t("act-copy-content");
                 // Only a cache entry for this exact text: one warmed at an earlier chunk would draw the answer cut (card #645).
                 // Card #621: while the answer is being revealed only its first `shown` bytes are drawn (the whole text otherwise).
                 let text = &text[..self.revealed_len(sid, idx, text)];
                 let segs = self.get_cached_segments(sid, idx).filter(|_| self.has_cached_segments(sid, idx, text.len())).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
-                let live = self.ui.voice_is_live(self, s, idx);
-                let face = self.ui.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, 26., cx);
+                let live = self.voice_is_live(shell, s, idx);
+                let face = self.voice_avatar(sid, live, crate::avatar::Character::Moe, 26., cx);
                 let body = v_flex()
                     .flex_1()
                     .min_w_0()
@@ -151,7 +157,7 @@ impl Moe {
                         // The id is stable: the row is redrawn (list splice) when the text grows, so the view keeps its state and the tip's fade plays.
                         Segment::Text(t) => self.md_view(gpui::ElementId::Name(format!("md-{}", k * 64 + n as u64).into()), t, cx)
                             // The tip's fade: only with the reveal on, which keeps asking for frames until it has played out (card #621).
-                            .stream_fade(self.ui.reveal_on)
+                            .stream_fade(self.reveal_on)
                             .code_block_actions({
                                 let copy_code = copy_code.clone();
                                 move |block, _, _| {
@@ -166,7 +172,7 @@ impl Moe {
                         Segment::Svg(svg) => svg_view(svg, 420.),
                         Segment::Mermaid(src) => mermaid_view(src, &p, cx.theme().mono_font_family.clone()),
                     }))
-                    .when(!images.is_empty(), |d| d.child(h_flex().gap(z(SP_2)).flex_wrap().children(images.iter().map(|im| self.thumb(im, 360., &p)))));
+                    .when(!images.is_empty(), |d| d.child(h_flex().gap(z(SP_2)).flex_wrap().children(images.iter().map(|im| self.thumb(i, im, 360., &p)))));
                 // The chibi beside the answer (card #626): alive for the newest one, a still frame for the rest.
                 h_flex().w_full().min_w_0().items_start().gap(z(SP_3)).child(div().flex_none().pt(z(SP_1)).child(face)).child(body).into_any_element()
             }
@@ -174,9 +180,9 @@ impl Moe {
                 // A bot's answer (card #616): its avatar and name above the text, the conversation's own agent is not the author.
                 let badge = avatar.clone().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| name.chars().next().map_or_default(|c| c.to_uppercase().to_string()));
                 // Moe and Fujoshi are drawn (card #626); other bots keep their letter or emoji.
-                let chibi = moe_ui::avatar_stage::is_chibi(name).then(|| {
-                    let live = self.ui.voice_is_live(self, s, idx);
-                    self.ui.voice_avatar(sid, live, moe_ui::avatar::Character::of_bot(name), 26., cx)
+                let chibi = crate::avatar_stage::is_chibi(name).then(|| {
+                    let live = self.voice_is_live(shell, s, idx);
+                    self.voice_avatar(sid, live, crate::avatar::Character::of_bot(name), 26., cx)
                 });
                 v_flex()
                     .w_full()
@@ -195,10 +201,10 @@ impl Moe {
                     .child(div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(self.md_view(eid("botmd", k), text, cx)))
                     .into_any_element()
             }
-            Item::Thought { text } => self.thought(s, idx, text, &p, cx),
-            Item::Tool(t) => self.ui.tool(&self.i18n, self, s, idx, t, &p, cx),
-            Item::Plan(steps) => self.plan(k, steps, &p),
-            Item::Permission(perm) => self.permission(sid, idx, perm, &p, cx),
+            Item::Thought { text } => self.thought(i, shell, s, idx, text, &p, cx),
+            Item::Tool(t) => self.tool(i, shell, s, idx, t, &p, cx),
+            Item::Plan(steps) => self.plan(i, k, steps, &p),
+            Item::Permission(perm) => shell.permission_card(sid, idx, perm, &p, cx),
             Item::Orchestrator { decision: Decision::Done, .. } => div().into_any_element(),
             Item::Orchestrator { decision, sent } => {
                 let color = match decision {
@@ -213,29 +219,29 @@ impl Moe {
                     .text_size(z(TXT_MD))
                     .text_color(color)
                     .child(icon(ph!("tree-structure"), 14., color))
-                    .child(div().flex_1().min_w_0().child(decision_text(i, decision)))
+                    .child(div().flex_1().min_w_0().child(shell.decision_text(i, decision)))
                     .when(matches!(decision, Decision::Continue(_)) && !*sent, |d| {
                         d.child(Button::new(eid("orch-send", k)).primary().xsmall().label(i.t("orch-send")).on_click(cx.listener(move |this, _, _, cx| this.send_suggestion(sid, idx, cx))))
                     })
                     .into_any_element()
             }
-            Item::Artifact { id, version } => self.ui.artifact_card(&self.i18n, self, s, id, *version, &p, cx),
+            Item::Artifact { id, version } => self.artifact_card(i, shell, s, id, *version, &p, cx),
             Item::Compact { done: false, idle, .. } => h_flex()
                 .gap(z(SP_2))
                 .text_size(z(TXT_BASE))
                 .text_color(p.subtle)
                 .child(thinking_glyph(eid("cglyph", k), p.acc))
-                .child(ShimmerText::new(self.i18n.t(if *idle { "compacting-idle" } else { "compacting" })).id(eid("compact-sh", k)).highlight_color(p.text).duration(Duration::from_millis(3000)))
+                .child(ShimmerText::new(i.t(if *idle { "compacting-idle" } else { "compacting" })).id(eid("compact-sh", k)).highlight_color(p.text).duration(Duration::from_millis(3000)))
                 .into_any_element(),
             Item::Compact { from, to, idle, .. } => {
                 let saved = to.and_then(|t| (*from > t).then_some(*from - t));
                 let label = match (*idle, saved, *from) {
-                    (true, Some(s), _) => self.i18n.ta("compacted-idle-saved", &[("tokens", tokens_text(s).into())]),
-                    (true, None, f) if f > 0 => self.i18n.ta("compacted-idle-from", &[("tokens", tokens_text(f).into())]),
-                    (true, None, _) => self.i18n.t("compacted-idle"),
-                    (false, Some(s), _) => self.i18n.ta("compacted-saved", &[("tokens", tokens_text(s).into())]),
-                    (false, None, f) if f > 0 => self.i18n.ta("compacted-from", &[("tokens", tokens_text(f).into())]),
-                    (false, None, _) => self.i18n.t("compacted"),
+                    (true, Some(s), _) => i.ta("compacted-idle-saved", &[("tokens", tokens_text(s).into())]),
+                    (true, None, f) if f > 0 => i.ta("compacted-idle-from", &[("tokens", tokens_text(f).into())]),
+                    (true, None, _) => i.t("compacted-idle"),
+                    (false, Some(s), _) => i.ta("compacted-saved", &[("tokens", tokens_text(s).into())]),
+                    (false, None, f) if f > 0 => i.ta("compacted-from", &[("tokens", tokens_text(f).into())]),
+                    (false, None, _) => i.t("compacted"),
                 };
                 h_flex()
                     .gap(z(SP_2))
@@ -256,7 +262,7 @@ impl Moe {
                         .text_size(z(TXT_MD))
                         .text_color(p.subtle)
                         .child(icon(ph!("arrows-left-right"), 12., p.subtle))
-                        .child(self.i18n.ta("migrated-divider", &[("from", from.clone().into()), ("to", to.clone().into())])),
+                        .child(i.ta("migrated-divider", &[("from", from.clone().into()), ("to", to.clone().into())])),
                 )
                 .child(div().flex_1().h(z(1.)).bg(p.line))
                 .into_any_element(),
@@ -277,9 +283,9 @@ impl Moe {
                 )
                 .child(div().flex_1().h(z(1.)).bg(p.line))
                 .into_any_element(),
-            Item::Error { text } => self.error_card(s, idx, text, &p, cx),
+            Item::Error { text } => self.error_card(i, shell, s, idx, text, &p, cx),
             Item::TurnEnd { secs, stop } => {
-                let plan = self.items_of(s).range(0..idx).rev().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::Plan(p) = x { Some(p) } else { None });
+                let plan = shell.items_of(s).range(0..idx).rev().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::Plan(p) = x { Some(p) } else { None });
                 h_flex()
                     .gap(z(SP_2))
                     .text_size(z(TXT_MD))
@@ -296,8 +302,7 @@ impl Moe {
     }
 
     /// Styled, deduplicated error callout (rate limits, connection failures, turn errors).
-    fn error_card(&self, s: &dyn SessionRead, idx: usize, text: &str, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let i = &self.i18n;
+    fn error_card<V: ShellActions + ShellReads>(&self, i: &I18n, shell: &V, s: &dyn SessionRead, idx: usize, text: &str, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let (sid, k, p) = (s.id(), key(s.id(), idx), *p);
         let lower = text.to_lowercase();
         let is_limit = lower.contains("limit") || lower.contains("credits") || lower.contains("quota") || lower.contains("rate");
@@ -317,7 +322,7 @@ impl Moe {
             _ => (text.trim().to_string(), vec![]),
         };
         let retry_idx = (!s.running()).then(|| {
-            self.items_of(s).rposition_in(0..idx, |it| matches!(it, Item::User { system: None, .. }))
+            shell.items_of(s).rposition_in(0..idx, |it| matches!(it, Item::User { system: None, .. }))
         }).flatten();
         let copy_str = text.trim().to_string();
         h_flex()
@@ -399,23 +404,22 @@ impl Moe {
 
     /// Thought disclosure: hidden when empty & settled (cleans up legacy empty thoughts),
     /// shimmering live while streaming, and always expandable with selectable Markdown body.
-    fn thought(&self, s: &dyn SessionRead, idx: usize, text: &str, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let i = &self.i18n;
+    fn thought<V: ShellActions + ShellReads>(&self, i: &I18n, shell: &V, s: &dyn SessionRead, idx: usize, text: &str, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let (sid, k, p) = (s.id(), key(s.id(), idx), *p);
         let trimmed = text.trim();
-        let streaming = s.running() && idx + 1 == self.items_of(s).len();
+        let streaming = s.running() && idx + 1 == shell.items_of(s).len();
         if trimmed.is_empty() && !streaming {
             return div().into_any_element();
         }
-        let expanded = self.thinking_expanded || self.view_mode != TranscriptView::Normal;
-        let open = !trimmed.is_empty() && ((streaming || expanded) ^ self.open.contains(&(sid, idx)));
+        let expanded = shell.thinking_expanded() || shell.view_mode() != TranscriptView::Normal;
+        let open = !trimmed.is_empty() && ((streaming || expanded) ^ shell.is_open(sid, idx));
         let preview = |t: &str, last: bool| {
             let mut parts = t.split('\n').map(str::trim).filter(|x| !x.is_empty());
             let x = if last { parts.next_back() } else { parts.next() };
             x.map_or_else(|| i.t("thought"), str::to_string)
         };
         let label: AnyElement = if streaming && trimmed.is_empty() {
-            div().min_w_0().truncate().child(thinking_verb_label(eid("think-verbs", k), i.lang, self.thinking_seed(s), p.text)).into_any_element()
+            div().min_w_0().truncate().child(thinking_verb_label(eid("think-verbs", k), i.lang, crate::chat::thinking_seed(shell.items_of(s), s.id()), p.text)).into_any_element()
         } else if streaming {
             div()
                 .min_w_0()
@@ -472,10 +476,9 @@ impl Moe {
     }
 
     /// A disclosure for consecutive tool calls. The live group shows its current step.
-    pub(super) fn steps(&self, s: &dyn SessionRead, from: usize, to: usize, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let i = &self.i18n;
+    pub fn steps<V: ShellActions + ShellReads>(&self, i: &I18n, shell: &V, s: &dyn SessionRead, from: usize, to: usize, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let (sid, k, p) = (s.id(), key(s.id(), from), *p);
-        let win = self.items_of(s);
+        let win = shell.items_of(s);
                 let tools: Vec<&Tool> = win.range(from..to).filter_map(|x| if let Item::Tool(t) = x { Some(t) } else { None }).collect();
         // The turn this group belongs to ended if a TurnEnd follows before the next user message.
         let ended = win.skip_to(to).take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::TurnEnd { secs, .. } = x { Some(*secs) } else { None });
@@ -483,7 +486,7 @@ impl Moe {
         let live = ended.is_none() && s.running() && to == win.len();
         // Groups share the first row's transcript index, but disclosure states are independent.
         let group = usize::MAX - 4 - from;
-        let open = self.open.contains(&(sid, group)) ^ (self.view_mode == TranscriptView::Verbose);
+        let open = shell.is_open(sid, group) ^ (shell.view_mode() == TranscriptView::Verbose);
         let base = format!("{}/", s.cwd().display());
         // Claude: live → the current step, shimmering; settled → a summary of what was done
         // ("Ran 4 commands, read 2 files, used backboard"). Time only past a minute.
@@ -520,7 +523,7 @@ impl Moe {
         if open {
             for (n, it) in win.range(from..to).enumerate() {
                 if let Item::Tool(t) = it {
-                    list = list.child(self.ui.tool(&self.i18n, self, s, from + n, t, &p, cx));
+                    list = list.child(self.tool(i, shell, s, from + n, t, &p, cx));
                 }
             }
         }
@@ -528,8 +531,7 @@ impl Moe {
     }
 
     /// The plan card with a progress ring like Antigravity's, steps like Claude's task list.
-    pub(super) fn plan(&self, k: u64, steps: &[Step], p: &Pal) -> AnyElement {
-        let i = &self.i18n;
+    pub fn plan(&self, i: &I18n, k: u64, steps: &[Step], p: &Pal) -> AnyElement {
         let p = *p;
         let done = steps.iter().filter(|s| s.status == StepStatus::Done).count();
         let total = steps.len().max(1);
@@ -554,14 +556,14 @@ impl Moe {
             .child(
                 div().h(z(SP_1)).my(z(SP_1)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(p.green).with_animation(
                     eid("planbar", k * 100 + done as u64),
-                    moe_ui::motion::timed(moe_ui::motion::FILL),
+                    crate::motion::timed(crate::motion::FILL),
                     move |el, v| el.w(relative(from + (to - from) * v)),
                 )),
             )
             .children(steps.iter().enumerate().map(|(n, st)| {
                 let marker: AnyElement = match st.status {
-                    StepStatus::Done => crate::view::status_icon("", 15., moe_ui::status::Status::Ok, &p),
-                    StepStatus::Running => crate::view::status_icon(eid("stepsp", k * 100 + n as u64), 15., moe_ui::status::Status::Running, &p),
+                    StepStatus::Done => crate::status::status_icon("", 15., crate::status::Status::Ok, &p),
+                    StepStatus::Running => crate::status::status_icon(eid("stepsp", k * 100 + n as u64), 15., crate::status::Status::Running, &p),
                     StepStatus::Pending => div().size(z(SP_3)).m(z(SP_1)).rounded_full().border_1().border_color(p.subtle).into_any_element(),
                 };
                 h_flex()
@@ -572,6 +574,29 @@ impl Moe {
                     .child(div().when(st.status == StepStatus::Done, |d| d.line_through().text_color(p.subtle)).when(st.status == StepStatus::Running, |d| d.font_weight(FontWeight::MEDIUM)).child(st.content.clone()))
             }))
             .into_any_element()
+    }
+
+    pub fn user_bubble<V: ShellActions>(&self, i: &I18n, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], p: &Pal, cx: &mut Context<V>) -> impl IntoElement {
+        v_flex()
+            .debug_selector(|| "ub".into())
+            .max_w(relative(0.85))
+            .min_w_0()
+            .gap(z(SP_2))
+            .items_end()
+            .when(!images.is_empty(), |d| {
+                d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(images.iter().map(|im| match &im.design {
+                    Some(m) => self.design_chip(i, m, Some(im), false, None, p, cx),
+                    None => self.thumb(i, im, 200., p),
+                })))
+            })
+            .when(!files.is_empty(), |d| {
+                d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(files.iter().enumerate().map(|(n, f)| crate::file_chip::file_chip(ElementId::Name(format!("{id:?}-file-{n}").into()), f, i, p, None))))
+            })
+            .when(!text.is_empty(), |d| {
+                d.child(div().max_w_full().min_w_0().px(z(SP_4)).py(z(SP_3)).rounded(z(RAD_MD))
+                    .border_1().border_color(p.acc.opacity(0.20)).bg(p.sel).text_size(z(TXT_BASE)).line_height(z(LEAD_BASE))
+                    .child(self.md_view(id, text, cx)))
+            })
     }
 }
 

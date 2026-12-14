@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use gpui::{AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, SharedString, div};
+use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, SharedString, div};
 use gpui::component::button::Button;
 use gpui::component::menu::PopupMenuItem;
 use gpui::component::{Icon, TitleBar, h_flex};
@@ -18,38 +18,7 @@ fn installed_editors(cx: &gpui::App) -> &'static [&'static str] {
     EDITORS.get_or_init(|| moe_ui::platform::platform(cx).installed_editors())
 }
 
-/// Claude Desktop-sized ghost icon button (32px control, 20px md icon).
-pub(super) fn cds_icon_btn(
-    id: impl Into<ElementId>,
-    ic: &'static str,
-    ic_size: f32,
-    active: bool,
-    enabled: bool,
-    tip: String,
-    p: Pal,
-) -> gpui::Stateful<gpui::Div> {
-    let fg = if !enabled {
-        p.subtle.opacity(0.45)
-    } else if active {
-        p.text
-    } else {
-        p.muted
-    };
-    div()
-        .id(id)
-        .size(z(GLYPH_LG))
-        .flex_none()
-        .rounded(z(RAD_SM))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(active, |d| d.bg(p.fill))
-        .when(enabled, |d| {
-            d.cursor_pointer().hover(move |st| st.bg(p.hover).text_color(p.text))
-        })
-        .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-        .child(icon(ic, ic_size, fg))
-}
+pub(super) use moe_ui::kit::cds_icon_btn;
 
 impl Moe {
     // ---- top ---------------------------------------------------------------

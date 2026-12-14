@@ -17,7 +17,7 @@ use super::*;
 use moe_host::edit::AskEdit;
 
 impl Moe {
-    pub(super) fn permission(&self, sid: u64, idx: usize, perm: &Permission, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn permission(&self, sid: u64, idx: usize, perm: &Permission, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
         let (k, p) = (key(sid, idx), *p);
         let mono = cx.theme().mono_font_family.clone();

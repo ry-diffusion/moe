@@ -1,7 +1,11 @@
 //! The small drawing helpers every screen shares (card #659): a phosphor icon, a named element id, a stable per-row key. They used to sit in
 //! the shell's `view` module; the screens that moved to `moe-ui` need them there.
 
-use gpui::{ElementId, Hsla, Styled as _, svg};
+use std::time::Duration;
+
+use gpui::{Animation, AnimationExt as _, AnyElement, Div, ElementId, FontWeight, Hsla, IntoElement, Stateful, Styled as _, div, prelude::*, svg};
+
+use crate::theme::{Pal, GLYPH_LG, RAD_SM, SP_2, SP_4};
 
 use crate::theme::z;
 
@@ -18,4 +22,89 @@ pub fn eid(name: &'static str, n: u64) -> ElementId {
 /// Stable per-row key across sessions.
 pub fn key(sid: u64, idx: usize) -> u64 {
     sid * 1_000_000 + idx as u64
+}
+
+pub fn secs_text(s: u64) -> String {
+    if s >= 3600 { format!("{}h{:02}m", s / 3600, s / 60 % 60) } else if s >= 60 { format!("{}m{:02}s", s / 60, s % 60) } else { format!("{s}s") }
+}
+
+pub fn tokens_text(n: u64) -> String {
+    if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else if n >= 1000 { format!("{:.1}k", n as f64 / 1e3) } else { n.to_string() }
+}
+
+pub fn thinking_glyph(id: ElementId, color: Hsla) -> impl IntoElement {
+    div().w(z(SP_4)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(GLYPH_CYCLE_MS)).repeat().with_steps(GLYPH_FRAMES.len()), |el, v| el.child(glyph_frame(v)))
+}
+
+/// Steps in one cycle of the rotating "thinking" verbs (~44 min before the sequence repeats).
+pub const VERB_STEPS: usize = 1024;
+
+/// The live "thinking" word: a gerund from the whole list, a new one every 2.6 s, the same sequence for the same `seed` (a turn).
+pub fn thinking_verb_label(id: ElementId, lang: moe_i18n::Lang, seed: u64, highlight: Hsla) -> AnyElement {
+    div()
+        .with_animation(id, verbs_animation(VERB_STEPS), move |el, v| {
+            let n = ((v * VERB_STEPS as f32) as u64).min(VERB_STEPS as u64 - 1);
+            el.child(crate::shimmer::ShimmerText::new(format!("{}…", lang.thinking_verb(seed, n))).id("working").highlight_color(highlight).duration(Duration::from_millis(moe_i18n::THINKING_VERB_MS)))
+        })
+        .into_any_element()
+}
+
+/// The rotating "thinking" verbs: one step per verb of a 2600 ms-per-verb cycle (card #332).
+pub fn verbs_animation(len: usize) -> Animation {
+    Animation::new(Duration::from_millis(moe_i18n::THINKING_VERB_MS * len as u64)).repeat().with_steps(len)
+}
+
+pub const GLYPH_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+pub const GLYPH_CYCLE_MS: u64 = 1200;
+
+/// The glyph drawn at animation progress `v` (0..1).
+pub fn glyph_frame(v: f32) -> &'static str {
+    GLYPH_FRAMES[((v * GLYPH_FRAMES.len() as f32) as usize).min(GLYPH_FRAMES.len() - 1)]
+}
+
+/// Claude Desktop-sized ghost icon button (32px control, 20px md icon).
+pub fn cds_icon_btn(
+    id: impl Into<ElementId>,
+    ic: &'static str,
+    ic_size: f32,
+    active: bool,
+    enabled: bool,
+    tip: String,
+    p: Pal,
+) -> Stateful<Div> {
+    let fg = if !enabled {
+        p.subtle.opacity(0.45)
+    } else if active {
+        p.text
+    } else {
+        p.muted
+    };
+    div()
+        .id(id)
+        .size(z(GLYPH_LG))
+        .flex_none()
+        .rounded(z(RAD_SM))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(active, |d| d.bg(p.fill))
+        .when(enabled, |d| {
+            d.cursor_pointer().hover(move |st| st.bg(p.hover).text_color(p.text))
+        })
+        .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+        .child(icon(ic, ic_size, fg))
+}
+
+
+/// Expanded content at its full height, fading and sliding in as it opens. A measured
+/// height reveal clipped text that grew after it was measured (streamed, selectable).
+pub fn reveal(id: ElementId, open: bool, content: impl IntoElement) -> AnyElement {
+    if !open {
+        return div().into_any_element();
+    }
+    div()
+        .w_full()
+        .child(content)
+        .with_animation(id, crate::motion::timed(crate::motion::STEP_IN), |el, v| el.opacity(v).mt(z(-SP_2) * (1. - v)))
+        .into_any_element()
 }

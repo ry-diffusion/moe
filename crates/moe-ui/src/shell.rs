@@ -41,6 +41,18 @@ pub trait ShellActions: Sized + 'static {
     fn select_session(&mut self, id: u64, cx: &mut Context<Self>);
     /// A click on an artifact: show it (the version, or the newest) in the artifact pane.
     fn show_artifact(&mut self, sid: u64, id: String, version: Option<u32>, cx: &mut Context<Self>);
+    /// Your message's footer: fork the session from message `idx`.
+    fn fork_at(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>);
+    /// Your message's footer: send it again.
+    fn retry(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>);
+    /// Your message's footer: take it back into the composer to edit.
+    fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>);
+    /// Your message's footer: the dialog to rewind the session to it.
+    fn open_rewind_dialog(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>);
+    /// The orchestrator's suggestion row: send it.
+    fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>);
+    /// The card of a permission request (or the questions of an ask), still drawn by the shell.
+    fn permission_card(&self, sid: u64, idx: usize, perm: &moe_core::Permission, p: &crate::theme::Pal, cx: &mut Context<Self>) -> gpui::AnyElement;
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
 }
@@ -59,6 +71,14 @@ pub trait ShellReads {
     fn is_open(&self, sid: u64, idx: usize) -> bool;
     /// The title of card `id` on the board, when it is there.
     fn card_title(&self, id: i64) -> Option<String>;
+    /// The "show thinking" setting: thoughts draw open.
+    fn thinking_expanded(&self) -> bool;
+    /// How much of the work the chat shows.
+    fn view_mode(&self) -> crate::ui::TranscriptView;
+    /// The label of an orchestrator decision.
+    fn decision_text(&self, i: &moe_i18n::I18n, d: &moe_core::Decision) -> String;
+    /// "<1m", "18m", "11h", "3d" since `t`.
+    fn ago(&self, t: std::time::SystemTime) -> String;
     /// The panes `sid` shows (the artifact pane reads which artifact is picked).
     fn layout_of(&self, sid: u64) -> Option<&crate::tiles::Layout>;
 }
