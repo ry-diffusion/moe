@@ -1,6 +1,6 @@
 # Bots: @Moe, @Fujoshi or a custom bot answer inside any conversation
 
-Status: accepted
+Status: accepted (amended by [ADR 0090](0090-the-chat-tab-is-a-group-chat-the-fujoshi-and-the-projects-me.md))
 Date: 2026-12-14
 Card: #616
 
