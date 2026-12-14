@@ -31,6 +31,7 @@ mod settings_permissions;
 mod local_auth;
 mod settings_push;
 mod settings_remote;
+mod settings_bots;
 mod settings_signature;
 mod settings_rules;
 mod settings_window;

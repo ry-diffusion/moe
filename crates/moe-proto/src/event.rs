@@ -50,10 +50,14 @@ pub enum Event {
         /// Base64 bytes.
         data: String,
     },
+    /// A process Moe started listens on `port` (card #607): an offer to forward, never a forward. `session` is the session whose tree it
+    /// is in (absent for a terminal's).
     PortDetected {
         port: u16,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         process: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
     },
     StreamData {
         stream: u32,

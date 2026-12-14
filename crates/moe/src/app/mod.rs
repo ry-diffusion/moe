@@ -158,6 +158,9 @@ pub struct Moe {
     pub list: ListState,
     /// What the list was last reset for (session, thinking expanded, view mode).
     pub list_key: Option<(u64, bool, TranscriptView)>,
+    /// Where the list's rows came from last time (the mirror's window or the session's own items) and the item index its first row
+    /// started at: a switch of source resets the list, an older page entering the mirror's window splices rows in before the first one.
+    pub list_head: (bool, usize),
     /// The chat follows new output (mirrors the list's tail-follow). Scrolling up drops it (so a
     /// running turn never pulls the user back down); reaching the bottom again, sending or
     /// switching session brings it back.
@@ -168,13 +171,15 @@ pub struct Moe {
     /// Texture per image address. The `Arc<[u8]>` is kept so the address can't be reused while cached.
     textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// Inspector "Review" totals per session, keyed by a cheap transcript fingerprint.
-    review_cache: std::cell::RefCell<HashMap<u64, (cache::ReviewKey, std::rc::Rc<Vec<(String, usize, usize)>>)>>,
     /// Per session: the items revision and the positions of its subagent tool calls (the inspector's list).
     /// Per session: the items revision and the chat rows built from them.
     /// The band's analysis, kept while its payload is the same `Arc`.
     band_cache: std::cell::RefCell<Option<std::rc::Rc<crate::view::BandInfo>>>,
-    rows_cache: std::cell::RefCell<HashMap<u64, (u64, std::rc::Rc<Vec<(usize, usize)>>)>>,
-    agent_tools_cache: std::cell::RefCell<HashMap<u64, (u64, std::rc::Rc<Vec<usize>>)>>,
+    rows_cache: std::cell::RefCell<HashMap<u64, ((bool, u64), std::rc::Rc<Vec<(usize, usize)>>)>>,
+    /// What the inspector derives from a whole transcript, per session (card #612): the digest, the item revision it was computed for, and
+    /// the revision of a request in flight (the host path asks `GetSessionDigest` once per change, never per frame).
+    digest_cache: std::cell::RefCell<HashMap<u64, cache::DigestEntry>>,
+    digest_client: std::cell::RefCell<Option<crate::client::Transport>>,
     segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
     composer_empty: bool,
     notify_scheduled: bool,
@@ -190,7 +195,9 @@ pub struct Moe {
     /// The board view's client and the mirror its events keep. Built on first use.
     pub(crate) board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
     /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, only with `MOE_HOST_SESSIONS`.
-    session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
+    /// Sessions whose items a view read before the mirror had them: the next sync fetches their newest page.
+    pub(crate) want_items: std::cell::RefCell<HashSet<String>>,
+    pub(crate) session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
     /// `board_prefs` read once per board change (or every 3 s), kept by the shell: the render reads it.
     pub(in crate::app) board_prefs_cache: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, moe_host::host::BoardPrefs)>>,
     /// The commands clients sent the hub that the shell must run (they spawn GPUI work): the actor queues them, the shell drains them on `Change::Hub`.
@@ -236,6 +243,9 @@ pub struct Moe {
     pub chat_find: Entity<gpui::component::input::InputState>,
     pub chat_find_matches: Vec<usize>,
     pub chat_find_idx: usize,
+    /// The find waits for the older pages of the mirror's window: it looks through the whole transcript, as it always did, so the pages come
+    /// in (the chat asks for them each frame) and the matches are computed again when the window holds everything.
+    pub chat_find_wait: bool,
     pub feat_blast_radius: bool,
     pub start_figcraft: bool,
     /// Finished workers/reviewers archive themselves and come back when needed.
@@ -387,13 +397,14 @@ impl Moe {
             git_changes: HashMap::new(),
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.)),
             list_key: None,
+            list_head: (false, 0),
             follow: true,
             open: HashSet::new(),
             toasts: crate::toast::Toasts::new(s.progress_in_header.unwrap_or(true)),
             textures: HashMap::new(),
-            review_cache: std::cell::RefCell::default(),
-            agent_tools_cache: std::cell::RefCell::default(),
-            rows_cache: std::cell::RefCell::default(),
+                    digest_cache: std::cell::RefCell::default(),
+            digest_client: std::cell::RefCell::new(None),
+                    rows_cache: std::cell::RefCell::default(),
             band_cache: std::cell::RefCell::default(),
             segments_cache: HashMap::new(),
             composer_empty: true,
@@ -412,6 +423,7 @@ impl Moe {
             board_version: 0,
             hub,
             board_client: None,
+            want_items: std::cell::RefCell::default(),
             session_client: None,
             hub_shell: hub_shell.clone(),
             write_queue: write::WriteQueue::default(),
@@ -433,6 +445,7 @@ impl Moe {
             chat_find_matches: vec![],
             sb_search: crate::search::SbSearch::default(),
             chat_find_idx: 0,
+            chat_find_wait: false,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
             auto_archive: s.auto_archive.unwrap_or(true),
@@ -624,6 +637,7 @@ impl Moe {
             return;
         }
         self.chat_find_open = false;
+        self.chat_find_wait = false;
         self.chat_find_matches.clear();
         self.chat_find_idx = 0;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
@@ -638,6 +652,10 @@ impl Moe {
             cx.notify();
             return;
         };
+        if moe_host::read::host_sessions_enabled() {
+            self.search_on_host(false, generation, query, 40, cx);
+            return;
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(150)).await;
             // UI thread: refresh only the changed session snapshots (Arc'd texts), then hand them off.
@@ -672,6 +690,39 @@ impl Moe {
         cx.notify();
     }
 
+    /// The sidebar (or archived) search as a query to the host (card #612): after the same 150 ms debounce it asks `SearchSessions`, which the
+    /// host answers over every item of every session, and applies the hits unless a newer keystroke superseded them. The view holds no
+    /// snapshot of the texts.
+    fn search_on_host(&mut self, archived: bool, generation: u64, query: String, limit: usize, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            let Ok(Some(task)) = this.update(cx, |this, cx| {
+                let current = if archived { this.arch_search.generation } else { this.sb_search.generation };
+                (current == generation).then(|| this.read_command(&moe_proto::Command::SearchSessions { query: query.clone(), archived_only: archived, limit }, None, cx))
+            }) else {
+                return;
+            };
+            let Ok(reply) = task.await else { return };
+            let Ok(found) = reply.into_response::<moe_proto::SearchHits>() else { return };
+            let _ = this.update(cx, |this, cx| {
+                let hits: Vec<crate::search::SessionHit> = found
+                    .hits
+                    .into_iter()
+                    .filter_map(|h| {
+                        let sid = this.sessions().by_key(&h.session_id)?.id();
+                        Some(crate::search::SessionHit { sid, title: h.title, snippet: h.snippet, archived: h.archived, match_count: h.match_count })
+                    })
+                    .collect();
+                let applied = if archived { this.arch_search.apply(generation, query, hits) } else { this.sb_search.apply(generation, query, hits) };
+                if applied {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Same as `sidebar_search_changed`, scoped to archived sessions (#326): only their snapshots are
     /// kept, and the hits are not capped at 40 because the list renders lazily.
     pub fn archived_search_changed(&mut self, cx: &mut Context<Self>) {
@@ -680,6 +731,10 @@ impl Moe {
             cx.notify();
             return;
         };
+        if moe_host::read::host_sessions_enabled() {
+            self.search_on_host(true, generation, query, usize::MAX, cx);
+            return;
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(150)).await;
             let Ok(Some(snaps)) = this.update(cx, |this, _| {
@@ -714,11 +769,13 @@ impl Moe {
 
     pub fn recompute_chat_find(&mut self, jump_first: bool, cx: &mut Context<Self>) {
         let query = self.chat_find.read(cx).value().to_string();
+        self.chat_find_wait = !query.trim().is_empty() && self.cur().is_some_and(|s| self.items_of(s).has_older());
         let matches = self
             .cur()
             .map_or_default(|s| {
-                let rows = crate::view::transcript_rows(&s.t.items);
-                crate::search::matching_rows(&s.t.items, &rows, &query)
+                // The rows the chat shows, over the items it shows (the mirror's window when the host path is on).
+                let rows = self.chat_rows(s);
+                crate::search::matching_rows(self.items_of(s), &rows, &query)
             });
         self.chat_find_matches = matches;
         if self.chat_find_matches.is_empty() {

@@ -99,8 +99,9 @@ impl Moe {
         let text = self.composer.read(cx).value().to_string();
         let Some((mark, q)) = popup(&text) else { return vec![] };
         if mark == '@' {
-            let Some((_, files)) = self.mention_cache.get(&self.mention_dir()) else { return vec![] };
-            return crate::mention::filter(files, q).into_iter().map(|p| Cmd { name: p.clone(), ..Cmd::default() }).collect();
+            // The bots come first and need no listing; the files wait for theirs (card #616).
+            let cached = self.mention_cache.get(&self.mention_dir());
+            return crate::mention::items(self.door_bots(), cached.map_or(&[][..], |(_, f)| f.as_slice()), q, &self.i18n.t("bot-badge"));
         }
         // /clear, /remember, and /map work on the whole composer input, so they are offered when "/" starts it.
         let own = if text.starts_with('/') {

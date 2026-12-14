@@ -1,0 +1,35 @@
+{
+  "data": {
+    "data": {
+      "agent_tools": [
+        {
+          "index": 3,
+          "tool": {
+            "command": null,
+            "diffs": [],
+            "id": "t1",
+            "images": [],
+            "kind": "other",
+            "output": "",
+            "status": "Done",
+            "title": "Agent: explore"
+          }
+        }
+      ],
+      "review_files": [
+        {
+          "added": 4,
+          "path": "src/a.rs",
+          "removed": 1
+        }
+      ],
+      "total": 120
+    },
+    "id": "c-1",
+    "kind": "session_digest"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

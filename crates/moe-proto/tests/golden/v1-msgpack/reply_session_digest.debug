@@ -1,0 +1,44 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: SessionDigest(
+            SessionDigest {
+                total: 120,
+                agent_tools: [
+                    IndexedTool {
+                        index: 3,
+                        tool: Tool {
+                            id: "t1",
+                            title: "Agent: explore",
+                            kind: "other",
+                            status: Done,
+                            command: None,
+                            output: "",
+                            diffs: [],
+                            images: [],
+                            server: None,
+                            name: None,
+                            input: None,
+                            activity: None,
+                            subagent_steps: [],
+                        },
+                    },
+                ],
+                review_files: [
+                    ReviewFile {
+                        path: "src/a.rs",
+                        added: 4,
+                        removed: 1,
+                    },
+                ],
+            },
+        ),
+    },
+}

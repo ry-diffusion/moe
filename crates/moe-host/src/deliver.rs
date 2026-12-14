@@ -162,6 +162,7 @@ impl Host {
     /// A turn ended (the agent answered, failed, or was closed locally): everything that follows it runs here, on the actor (card #534).
     pub fn turn_ended(&mut self, sid: u64, result: Result<Value, AcpError>) {
         self.turn_done(sid, result);
+        self.bot_turn_done(sid);
         self.changes.notify(Change::Sessions);
     }
 

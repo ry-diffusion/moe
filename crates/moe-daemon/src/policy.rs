@@ -47,6 +47,8 @@ pub fn need(c: &Command) -> Need {
         | Command::ListSessions { .. }
         | Command::GetSession { .. }
         | Command::GetTranscriptPage { .. }
+        | Command::GetSessionDigest { .. }
+        | Command::SearchSessions { .. }
         | Command::BoardSnapshot { .. }
         | Command::GetCard { .. }
         | Command::GetBlob { .. }
@@ -101,6 +103,7 @@ pub fn target_of(c: &Command) -> Option<String> {
     match c {
         Command::GetSession { session_id, .. }
         | Command::GetTranscriptPage { session_id, .. }
+        | Command::GetSessionDigest { session_id }
         | Command::Send { session_id, .. }
         | Command::Steer { session_id, .. }
         | Command::Cancel { session_id }

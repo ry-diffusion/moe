@@ -48,10 +48,10 @@ impl Moe {
 
     /// Stopping once the Host has checked the caller and named the target: the Host does it (the desktop and the daemon run the same code),
     /// the window shows what changed.
-    pub(super) fn stop_planned(&mut self, id: u64, target: moe_host::write::StopTarget, end: bool, reason: &str, cx: &mut Context<Self>) -> String {
-        let text = moe_host::write::stop_message(id, &target, end);
+    pub(super) fn stop_planned(&mut self, id: u64, target: moe_host::write::StopTarget, end: bool, reason: &str, lane: Option<moe_host::write::StopLane>, cx: &mut Context<Self>) -> String {
+        let text = moe_host::write::stop_message(id, &target, end, lane);
         let reason = reason.to_string();
-        let moved = self.hcall_async("stop_planned", move |host| host.stop_planned(id, &target, end, &reason).1);
+        let moved = self.hcall_async("stop_planned", move |host| host.stop_planned(id, &target, end, &reason, lane).1);
         cx.spawn(async move |this, cx| {
             if let Some(Some(moved)) = moved.await {
                 let _ = this.update(cx, |this, cx| this.after_card_moved(moved, cx));
@@ -141,9 +141,9 @@ impl Moe {
     fn apply_write(&mut self, cmd: &Command, plan: moe_host::write::WritePlan, cx: &mut Context<Self>) -> Result<Reply, Failure> {
         use moe_host::write::WritePlan;
         match (cmd, plan) {
-            (Command::Cancel { .. }, WritePlan::Stop { id, target }) => Ok(MessageReply { message: self.stop_planned(id, target, false, "", cx) }.into()),
-            (Command::Stop { end, reason, .. }, WritePlan::Stop { id, target }) => {
-                let text = self.stop_planned(id, target, end.unwrap_or(false), reason.as_deref().unwrap_or("stopped by its orchestrator"), cx);
+            (Command::Cancel { .. }, WritePlan::Stop { id, target, .. }) => Ok(MessageReply { message: self.stop_planned(id, target, false, "", None, cx) }.into()),
+            (Command::Stop { end, reason, .. }, WritePlan::Stop { id, target, lane }) => {
+                let text = self.stop_planned(id, target, end.unwrap_or(false), reason.as_deref().unwrap_or("stopped by its orchestrator"), lane, cx);
                 Ok(MessageReply { message: text }.into())
             }
             (Command::Archive { .. }, WritePlan::Archive { ids }) => {
@@ -326,14 +326,14 @@ mod tests {
         let stranger = add_session(&m, vcx, "wq-worker", "worker", "/tmp/w347");
         // The role gate: a worker may only stop itself.
         let e = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka}), "wq-worker").unwrap_err();
-        let moe_proto::ProtoError { code, message: msg } = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: None, reason: None }, Some(stranger)).unwrap_err();
+        let moe_proto::ProtoError { code, message: msg } = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: None, reason: None, lane: None }, Some(stranger)).unwrap_err();
         assert_eq!((code, norm(&msg, b)), (ErrorCode::Forbidden, norm(&e, a)));
         // Cancel, then end.
         let mcp = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka}), "wq-boss").unwrap();
-        let ours = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: None, reason: None }, Some(boss)).unwrap();
+        let ours = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: None, reason: None, lane: None }, Some(boss)).unwrap();
         assert_eq!(norm(&mcp, a), norm(ours["message"].as_str().unwrap(), b));
         let mcp = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka, "end": true}), "wq-boss").unwrap();
-        let ours = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: Some(true), reason: None }, Some(boss)).unwrap();
+        let ours = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: Some(true), reason: None, lane: None }, Some(boss)).unwrap();
         assert_eq!(norm(&mcp, a), norm(ours["message"].as_str().unwrap(), b));
         let state = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id| m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).map(|s| (s.archived, s.running)).unwrap()));
         assert_eq!((state(&m, vcx, a), state(&m, vcx, b)), ((true, false), (true, false)));

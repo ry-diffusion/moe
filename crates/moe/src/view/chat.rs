@@ -14,11 +14,19 @@ use crate::ph;
 use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
 use super::*;
+use moe_proto::client::ItemWindow;
 
 /// Transcript rows as item ranges: a run of tool calls is one row ("Worked for …"), turn ends have none.
+#[cfg(test)]
 pub(crate) fn transcript_rows(items: &moe_core::Items) -> Vec<(usize, usize)> {
+    rows_in(ItemWindow::whole(items))
+}
+
+/// [`transcript_rows`] over a window: the rows of the items it holds, with absolute indices. A window that does not start at 0
+/// can begin with the tail of a row whose head is older; the caller decides what to do with that first row.
+pub(crate) fn rows_in(items: ItemWindow<'_>) -> Vec<(usize, usize)> {
     let mut rows = vec![];
-    let mut i = 0;
+    let mut i = items.base();
     while i < items.len() {
         let start = i;
         // A Moe card is its own row; it also ends the group of other tools before it.
@@ -50,7 +58,7 @@ pub(crate) fn transcript_rows(items: &moe_core::Items) -> Vec<(usize, usize)> {
 /// Where the answer that starts at `from` (an `Item::Agent`) ends. One answer can be stored as two or more
 /// `Item::Agent`s (a late chunk after the turn's end opens a new one); only items that draw nothing sit
 /// between them, so the pieces are one markdown, not two (card #574). Old, already split transcripts qualify too.
-fn agent_run_end(items: &moe_core::Items, from: usize) -> usize {
+fn agent_run_end(items: ItemWindow<'_>, from: usize) -> usize {
     let invisible = |it: &Item| matches!(it, Item::TurnEnd { .. } | Item::Orchestrator { decision: Decision::Done, .. });
     let mut end = from + 1;
     let mut j = end;
@@ -68,7 +76,13 @@ fn agent_run_end(items: &moe_core::Items, from: usize) -> usize {
 }
 
 /// The text and images of the `Item::Agent`s of one row, as one item (a row of a single item is that item).
+#[cfg(test)]
 pub(super) fn joined_agent(items: &moe_core::Items, start: usize, end: usize) -> Item {
+    joined_in(ItemWindow::whole(items), start, end)
+}
+
+/// [`joined_agent`] over a window.
+pub(super) fn joined_in(items: ItemWindow<'_>, start: usize, end: usize) -> Item {
     let (mut text, mut images) = (String::new(), vec![]);
     for it in items.range(start..end) {
         if let Item::Agent { text: t, images: im } = it {
@@ -205,16 +219,24 @@ impl Moe {
     }
 
     pub(super) fn chat(&mut self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
+        // The mirror (when the host path is on) catches up with the events and pages that arrived since the last frame.
+        if self.session_client.is_some() {
+            if let Some(key) = self.current_id().and_then(|id| self.sessions().get(id).map(|s| s.key().to_string())) {
+                self.want_items.borrow_mut().insert(key); // the open conversation: its newest page is fetched now
+            }
+            self.sync_session_mirror(cx);
+        }
         let Some(sid) = self.current_id() else { return self.hero(p, cx) };
         let Some(s) = self.sessions().get(sid) else { return self.hero(p, cx) };
         if !s.transcript_loaded() {
             return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();
         }
-        if s.transcript().items.is_empty() && !s.connecting() {
+        let win = self.items_of(s);
+        if win.is_empty() && !s.connecting() {
             return self.hero(p, cx);
         }
         // An orchestrator nobody has talked to yet (or just /clear-ed): its own welcome.
-        if s.role() == "coordinator" && !s.running() && !s.connecting() && s.transcript().items.iter().all(|it| matches!(it, Item::User { system: Some(_), .. })) {
+        if s.role() == "coordinator" && !s.running() && !s.connecting() && win.iter().all(|it| matches!(it, Item::User { system: Some(_), .. })) {
             let cwd = s.cwd().to_path_buf();
             return self.orchestrator_empty(cwd, p, cx);
         }
@@ -227,13 +249,32 @@ impl Moe {
         }; // once per transcript change; the row builder below reuses it
         let count = rows.len() + 1; // + the footer (working indicator, queued messages)
         let key = (sid, self.thinking_expanded, self.view_mode);
-        if self.list_key != Some(key) {
+        let (from_mirror, _) = self.items_rev(s);
+        let head = (from_mirror, rows.first().map_or_else(|| self.items_of(s).len(), |r| r.0));
+        if self.list_key != Some(key) || self.list_head.0 != from_mirror {
             self.list_key = Some(key);
             self.list.reset(count);
             self.list.set_follow_mode(gpui::FollowMode::Tail);
+        } else if head.1 < self.list_head.1 {
+            // An older page entered the window: its rows go in before the first one, and the list keeps the row it was showing where it
+            // was (the splice moves the scroll anchor), so the reading position does not move.
+            let added = rows.iter().take_while(|r| r.0 < self.list_head.1).count();
+            let _g = crate::slow::guard("list_prepend");
+            self.list.splice(0..0, added);
+            if let Some((at, old, new)) = list_splice(self.list.item_count(), count) {
+                self.list.splice(at..old, new);
+            }
         } else if let Some((at, old, new)) = list_splice(self.list.item_count(), count) {
             let _g = crate::slow::guard("list_splice");
             self.list.splice(at..old, new);
+        }
+        self.list_head = head;
+        if self.chat_find_open && self.chat_find_wait {
+            // ⌘F looks through the whole transcript: fetch the older pages (one at a time) and search again when they are all here.
+            if !self.ask_older(sid) {
+                self.chat_find_wait = false;
+                self.recompute_chat_find(true, cx);
+            }
         }
         // Scrolling up drops the tail-follow (list does it); reaching the bottom again brings it back.
         self.follow = self.list.is_following_tail();
@@ -250,7 +291,11 @@ impl Moe {
                 let is_match = this.chat_find_open && this.chat_find_matches.contains(&ix);
                 let is_active_match = this.chat_find_open && this.chat_find_matches.get(this.chat_find_idx) == Some(&ix);
                 let inner = match rows.get(ix) {
-                    Some(&(start, end)) => this.chat_row(sid, start, end, ix == 0, &p, cx),
+                    Some(&(start, end)) => {
+                        let row = this.chat_row(sid, start, end, ix == 0, &p, cx);
+                        // The top row of a window that is not the whole transcript: scrolling here asks for the page before it.
+                        if ix == 0 && this.ask_older(sid) { this.chat_older_header(row, &p) } else { row }
+                    }
                     None => this.chat_footer(sid, &p, cx),
                 };
                 div().w_full().flex().justify_center().child(
@@ -372,8 +417,9 @@ impl Moe {
         let mut imgs: Vec<Img> = vec![];
         let mut segs: Vec<(usize, String)> = vec![];
         let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
-        let joined = (end - start > 1 && matches!(s.transcript().items[start], Item::Agent { .. })).then(|| joined_agent(&s.transcript().items, start, end));
-        for (idx, it) in s.transcript().items.iter().enumerate().take(end).skip(start) {
+        let win = self.items_of(s);
+        let joined = (end - start > 1 && matches!(win[start], Item::Agent { .. })).then(|| joined_in(win, start, end));
+        for (idx, it) in (start..end).zip(win.range(start..end)) {
             let it = if idx == start { joined.as_ref().unwrap_or(it) } else if joined.is_some() { continue } else { it };
             match it {
                 Item::User { images, .. } => imgs.extend(images.iter().cloned()),
@@ -395,7 +441,7 @@ impl Moe {
             self.cached_segments(sid, idx, &text);
         }
         let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
-        let items = &s.transcript().items;
+        let items = self.items_of(s);
         let total = items.len();
         let animate_from = if s.running() { total.saturating_sub(2) } else { total };
         let it = &items[start];
@@ -412,6 +458,11 @@ impl Moe {
         div().pt(z(top)).child(row).into_any_element()
     }
 
+    /// The first row with the "older messages" line over it.
+    fn chat_older_header(&self, row: AnyElement, p: &Pal) -> AnyElement {
+        v_flex().w_full().child(div().h(z(16.)).flex().justify_center().text_size(z(11.)).text_color(p.subtle).child(self.i18n.t("chat-older"))).child(row).into_any_element()
+    }
+
     /// Last list row: the "thinking" indicator and queued messages.
     fn chat_footer(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
@@ -419,7 +470,7 @@ impl Moe {
 
         // Claude shows its own indicator only when nothing else on screen is moving:
         // not while a tool runs, thinking streams or the answer is being written.
-        let busy_elsewhere = match s.transcript().items.last() {
+        let busy_elsewhere = match self.items_of(s).last() {
             Some(Item::Tool(t)) => matches!(t.status, ToolStatus::Running | ToolStatus::Pending),
             Some(Item::Thought { text }) => (s.running() || s.transcript().awake.is_some()) && !text.trim().is_empty(),
             Some(Item::Agent { .. }) => s.running() || s.transcript().awake.is_some(),

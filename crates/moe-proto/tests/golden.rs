@@ -121,6 +121,8 @@ fn commands() -> Vec<Command> {
         Command::ListSessions { all: Some(true), status: Some(SessionStatus::Idle), project: Some(s("demo")), session_id: Some(s("a1b2c3")) },
         Command::GetSession { session_id: s("a1b2c3"), since_item: Some(10) },
         Command::GetTranscriptPage { session_id: s("a1b2c3"), before: Some(50), limit: 25 },
+        Command::GetSessionDigest { session_id: s("a1b2c3") },
+        Command::SearchSessions { query: s("oauth"), archived_only: true, limit: 40 },
         Command::BoardSnapshot { project: Some(s("/work/demo")), card: Some(7), lanes: vec![Lane::Building, Lane::Ready], all: Some(false) },
         Command::GetCard { card: 7, project: Some(s("/work/demo")) },
         Command::GetBlob { sha256: image.sha256.clone() },
@@ -138,7 +140,7 @@ fn commands() -> Vec<Command> {
         Command::Steer { session_id: s("a1b2c3"), message: s("Use the other approach.") },
         Command::Cancel { session_id: s("a1b2c3") },
         Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: Some(s("allow")), answers: None, remember: None },
-        Command::Stop { session_id: s("a1b2c3"), end: Some(true), reason: Some(s("No longer needed")) },
+        Command::Stop { session_id: s("a1b2c3"), end: Some(true), reason: Some(s("No longer needed")), lane: None },
         Command::Archive { session_id: s("a1b2c3"), session_ids: vec![] },
         Command::UploadBlob { mime: s("image/png"), data: s("iVBORw0KGgo=") },
         Command::MoveCard { card: 7, lane: Lane::Ready, note: Some(s("Verified.")), depends_on: Some(vec![3]), project: Some(s("/work/demo")) },
@@ -173,6 +175,12 @@ fn replies() -> Vec<Reply> {
         Reply::Sessions(SessionsReply { note: Some(s("1 of 3 sessions shown")), sessions: vec![session()] }),
         Reply::Session(SessionReply { session: session(), items: vec![item()], loaded: true }),
         Reply::TranscriptPage(TranscriptPage { items: vec![item()], total: 5, has_more: true, loaded: true }),
+        Reply::SessionDigest(SessionDigest {
+            total: 120,
+            agent_tools: vec![IndexedTool { index: 3, tool: moe_core::Tool { id: s("t1"), title: s("Agent: explore"), kind: s("other"), status: moe_core::ToolStatus::Done, command: None, output: s(""), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] } }],
+            review_files: vec![ReviewFile { path: s("src/a.rs"), added: 4, removed: 1 }],
+        }),
+        Reply::SearchHits(SearchHits { hits: vec![SearchHit { session_id: s("a1b2c3"), title: s("Fix auth"), snippet: Some(s("…OAuth token…")), archived: false, match_count: 2 }] }),
         Reply::BoardSnapshot(BoardSnapshotReply { version: 88, cards: vec![card()] }),
         Reply::Card(Box::new(card())),
         Reply::DirListing(DirListing { entries: vec![DirEntry { name: s("src"), dir: true }, DirEntry { name: s("README.md"), dir: false }] }),
@@ -209,7 +217,7 @@ fn events() -> Vec<Event> {
         Event::Notice { level: NoticeLevel::Warn, title: s("Disk is low"), body: Some(s("2 GB left.")), session_id: Some(s("a1b2c3")) },
         Event::ResourceSample { cpu_percent: 12.5, mem_bytes: 1_073_741_824, processes: 214 },
         Event::TermOutput { tab: s("t-1"), data: s("aGkK") },
-        Event::PortDetected { port: 3000, process: Some(s("node")) },
+        Event::PortDetected { port: 3000, process: Some(s("node")), session: None },
         Event::StreamData { stream: 1, data: s("aGkK") },
         Event::StreamClosed { stream: 1, reason: Some(s("peer closed")) },
         Event::StreamCredit { stream: 1, bytes: 32_768 },
@@ -330,7 +338,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     let kinds: Vec<_> = events().iter().map(Event::kind).collect();
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
-    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped"].map(s).into();
+    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
@@ -370,6 +378,17 @@ fn an_item_with_an_image_goes_by_hash() {
     assert_eq!(img["mime"], "image/png");
     assert_eq!(img["sha256"].as_str().unwrap().len(), 64);
     assert!(img.get("data").is_none(), "bytes must not ride in the item");
+}
+
+/// Card #616 (ADR 0083): a bot's answer is a new transcript variant, so only it gets a fixture; the existing items keep theirs. The avatar is
+/// optional, so a reply saved without one reads and is written back without the field.
+#[test]
+fn a_bot_reply_is_a_new_item_variant() {
+    let item = Item::BotReply { bot: s("fujoshi"), name: s("Fujoshi"), avatar: Some(s("F")), text: s("Oi!") };
+    golden("event_item_appended_bot_reply", &ev(Event::ItemAppended { session_id: s("a1b2c3"), index: 5, item }));
+    let no_avatar: Item = serde_json::from_str(r#"{"BotReply":{"bot":"moe","name":"Moe","text":"ok"}}"#).unwrap();
+    assert_eq!(no_avatar, Item::BotReply { bot: s("moe"), name: s("Moe"), avatar: None, text: s("ok") });
+    assert!(serde_json::to_value(&no_avatar).unwrap()["BotReply"].get("avatar").is_none(), "an absent avatar is not written");
 }
 
 /// Card #478: the board extras are additive. A card from before them decodes with the defaults, a card without them

@@ -8,6 +8,17 @@ use moe_host::orchestra::{base_branch, effective_pick, project_pick, wip_limit};
 
 use super::*;
 
+/// A session's digest as the inspector holds it.
+#[derive(Default)]
+pub struct DigestEntry {
+    /// The digest and the items revision (`Moe::items_rev`) it answers.
+    have: Option<((bool, u64), std::rc::Rc<moe_proto::SessionDigest>)>,
+    /// The folder the paths of `have` are relative to (the host path gets paths already cut by the host).
+    cwd: PathBuf,
+    /// The request in flight and the revision it was sent for.
+    asked: Option<(moe_proto::RequestId, (bool, u64))>,
+}
+
 /// What the task manager needs of a card to offer cleaning up its worktree.
 pub struct CardBrief {
     pub project: PathBuf,
@@ -78,8 +89,7 @@ impl Moe {
     /// Drops the caches of sessions that are gone or were cleared; textures keep only images some session still shows.
     pub fn forget_session_caches(&mut self, ids: &HashSet<u64>) {
         self.segments_cache.retain(|(sid, _), _| !ids.contains(sid));
-        self.review_cache.get_mut().retain(|sid, _| !ids.contains(sid));
-        self.agent_tools_cache.get_mut().retain(|sid, _| !ids.contains(sid));
+        self.digest_cache.get_mut().retain(|sid, _| !ids.contains(sid));
         self.rows_cache.get_mut().retain(|sid, _| !ids.contains(sid));
         evict_dead(&mut self.textures);
     }
@@ -113,29 +123,6 @@ impl Moe {
         self.door_frame_after(Duration::from_millis(16));
     }
 }
-
-/// What a cached review was derived from: the transcript's revision (card #481: every change to the items bumps it, tools
-/// that grow in place included) and the folder the paths are relative to.
-pub type ReviewKey = (u64, std::path::PathBuf);
-
-/// Per-file (path, added, removed) over every diff of the session, paths relative to `cwd`.
-pub fn review_files(t: &moe_core::Transcript, cwd: &std::path::Path) -> Vec<(String, usize, usize)> {
-    let prefix = format!("{}/", cwd.display());
-    let mut files: Vec<(String, usize, usize)> = vec![];
-    for d in t.tools().flat_map(|t| &t.diffs) {
-        let (r, a) = d.stats();
-        let path = d.path.replace(&prefix, "");
-        match files.iter_mut().find(|f| f.0 == path) {
-            Some(f) => {
-                f.1 += a;
-                f.2 += r;
-            }
-            None => files.push((path, a, r)),
-        }
-    }
-    files
-}
-
 
 impl Moe {
     /// Settings live in SQLite, so they're read once per board change (or every 3 s, for the global picks the
@@ -179,28 +166,22 @@ impl Moe {
         self.door_project_cards(project)
     }
 
-    pub fn review(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<(String, usize, usize)>> {
-        let rev = s.transcript().items.rev();
-        if let Some(((r, cwd), f)) = self.review_cache.borrow().get(&s.id())
-            && *r == rev
-            && cwd == s.cwd()
-        {
-            return f.clone();
-        }
-        let f = std::rc::Rc::new(review_files(s.transcript(), s.cwd()));
-        self.review_cache.borrow_mut().insert(s.id(), ((rev, s.cwd().to_path_buf()), f.clone()));
-        f
-    }
-
     /// The chat's rows (`view::chat::transcript_rows`) of a session, walked again only when its items change.
     pub fn chat_rows(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<(usize, usize)>> {
-        let rev = s.transcript().items.rev();
+        let rev = self.items_rev(s);
         if let Some((r, rows)) = self.rows_cache.borrow().get(&s.id())
             && *r == rev
         {
             return rows.clone();
         }
-        let rows = std::rc::Rc::new(crate::view::transcript_rows(&s.transcript().items));
+        let win = self.items_of(s);
+        let mut rows = crate::view::rows_in(win);
+        // A window that starts mid-transcript can open with the tail of a run (tools, an answer) whose head is older: drawn alone it would
+        // be a wrong row that changes when the older page lands. It stays out until the head is here.
+        if win.has_older() && rows.first().is_some_and(|&(a, _)| matches!(win.get(a), Some(moe_core::Item::Tool(_) | moe_core::Item::Agent { .. }))) {
+            rows.remove(0);
+        }
+        let rows = std::rc::Rc::new(rows);
         self.rows_cache.borrow_mut().insert(s.id(), (rev, rows.clone()));
         rows
     }
@@ -217,18 +198,54 @@ impl Moe {
         info
     }
 
-    /// Positions of the session's subagent (`Agent: …`) tool calls in its items, derived again only when the items change.
-    pub fn agent_tools(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<usize>> {
-        let t = s.transcript();
-        let rev = t.items.rev();
-        if let Some((r, ix)) = self.agent_tools_cache.borrow().get(&s.id())
-            && *r == rev
-        {
-            return ix.clone();
+    /// What the inspector derives from the whole transcript: its subagent calls and the files its diffs touched.
+    ///
+    /// With the host path on, the host computes it over every item (`GetSessionDigest`), so a long session shows the same as before even
+    /// though the mirror holds one page; the request goes out when the session's revision changed and none is in flight, and until the
+    /// answer lands the previous digest stays (empty the first time). Without it, it is derived here from the session's own transcript.
+    pub fn digest(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<moe_proto::SessionDigest> {
+        use moe_proto::client::Client;
+        let rev = self.items_rev(s);
+        let sid = s.id();
+        if !rev.0 && self.session_client.is_none() {
+            if let Some(e) = self.digest_cache.borrow().get(&sid)
+                && let Some((r, d)) = &e.have
+                && *r == rev
+                && e.cwd == s.cwd()
+            {
+                return d.clone();
+            }
+            let d = std::rc::Rc::new(moe_host::search::digest_of_transcript(s.transcript(), s.cwd()));
+            let mut cache = self.digest_cache.borrow_mut();
+            let e = cache.entry(sid).or_default();
+            e.have = Some((rev, d.clone()));
+            e.cwd = s.cwd().to_path_buf();
+            return d;
         }
-        let ix = std::rc::Rc::new(t.items.iter().enumerate().filter(|(_, it)| matches!(it, moe_core::Item::Tool(t) if t.title.starts_with("Agent: "))).map(|(i, _)| i).collect::<Vec<_>>());
-        self.agent_tools_cache.borrow_mut().insert(s.id(), (rev, ix.clone()));
-        ix
+        let mut client = self.digest_client.borrow_mut();
+        let t = client.get_or_insert_with(|| self.hub.connect());
+        let mut cache = self.digest_cache.borrow_mut();
+        for env in t.poll() {
+            if let moe_proto::Event::Reply { id, reply } = env.event {
+                for e in cache.values_mut() {
+                    if let Some((asked, r)) = e.asked
+                        && asked == id
+                    {
+                        e.asked = None;
+                        match reply.clone().into_response::<moe_proto::SessionDigest>() {
+                            Ok(d) => e.have = Some((r, std::rc::Rc::new(d))),
+                            Err(err) => tracing::error!(error = %err, "session digest did not decode"),
+                        }
+                    }
+                }
+            }
+        }
+        let e = cache.entry(sid).or_default();
+        if e.asked.is_none() && e.have.as_ref().is_none_or(|(r, _)| *r != rev) {
+            let id = t.send(moe_proto::Command::GetSessionDigest { session_id: s.key().to_string() });
+            e.asked = Some((id, rev));
+        }
+        e.have.as_ref().map_or_else(|| std::rc::Rc::new(moe_proto::SessionDigest { total: 0, agent_tools: vec![], review_files: vec![] }), |(_, d)| d.clone())
     }
 }
 
@@ -242,6 +259,7 @@ fn evict_dead<V>(m: &mut HashMap<usize, (Arc<[u8]>, V)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use moe_host::search::review_files;
 
     #[test]
     fn eviction_keeps_only_live_images() {
