@@ -21,6 +21,8 @@ use crate::ph;
 
 /// Avatar size of a message, in points.
 const FACE: f32 = 36.;
+/// Width of the members list at the right of a chat.
+pub(super) const MEMBERS_W: f32 = 200.;
 /// Width of the left gutter that holds the avatar (or the hour of a continued message).
 const GUTTER_W: f32 = 52.;
 
@@ -271,6 +273,80 @@ impl Moe {
         if let Some(id) = found {
             self.select(id, cx);
         }
+    }
+
+    /// Everyone in chat `sid`: you, the Fujoshi and each project that joined (a child session of the chat in the project's folder), with whether they are in a turn.
+    pub(crate) fn members_of(&self, sid: u64) -> Vec<(Who, bool)> {
+        let typing = self.typing_in(sid);
+        let mut out = vec![
+            (Who { id: "you".into(), name: self.user_first_name(), kind: Kind::You }, false),
+            (Who { id: moe_host::bots::FUJOSHI.into(), name: moe_host::participants::FUJOSHI_NAME.into(), kind: Kind::Fujoshi }, typing.iter().any(|n| n == moe_host::participants::FUJOSHI_NAME)),
+        ];
+        for s in self.sessions().all().filter(|s| s.parent() == Some(sid) && s.role() == "chat" && !s.archived()) {
+            let path = s.cwd().to_path_buf();
+            if out.iter().any(|(w, _)| w.kind == Kind::Project(path.clone())) {
+                continue;
+            }
+            let name = self.project_name(&path);
+            let working = self.sessions().all().any(|c| c.parent() == Some(sid) && c.cwd() == path && c.working());
+            out.push((Who { id: moe_host::participants::participant_id(&path), name, kind: Kind::Project(path) }, working));
+        }
+        out
+    }
+
+    /// The members list at the right of a group chat: collapsible, each member with a dot (green free, amber working).
+    pub(super) fn members_panel(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let members = self.members_of(sid);
+        let mut col = v_flex()
+            .id("members")
+            .debug_selector(|| "members".into())
+            .w(z(MEMBERS_W))
+            .h_full()
+            .flex_none()
+            .px(z(10.))
+            .pt(z(12.))
+            .gap(z(2.))
+            .bg(p.card)
+            .border_l_1()
+            .border_color(p.line)
+            .child(div().px(z(6.)).pb(z(6.)).text_size(z(12.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.subtle).child(self.i18n.ta("group-members", &[("n", (members.len() as u64).into())])));
+        for (n, (who, working)) in members.into_iter().enumerate() {
+            let color = name_color(&who, &p);
+            let dot = if working { p.amber } else { p.green };
+            let tip = self.i18n.t(if working { "group-working" } else { "group-free" });
+            let path = if let Kind::Project(path) = &who.kind { Some(path.clone()) } else { None };
+            col = col.child(
+                h_flex()
+                    .id(eid("member", n as u64))
+                    .debug_selector(move || format!("member-{n}"))
+                    .h(z(36.))
+                    .px(z(6.))
+                    .gap(z(8.))
+                    .items_center()
+                    .rounded(z(7.))
+                    .when(path.is_some(), |d| d.cursor_pointer().hover(move |st| st.bg(p.hover)))
+                    .child(div().relative().size(z(28.)).flex_none().child(self.face_sized(sid, false, &who, 28., &p, cx)).child(
+                        div().id(eid("member-dot", n as u64)).debug_selector(move || format!("member-dot-{n}")).absolute().right(z(-2.)).bottom(z(-2.)).size(z(10.)).rounded_full().bg(dot).border_2().border_color(p.card).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)),
+                    ))
+                    .child(div().flex_1().min_w_0().truncate().text_size(z(13.5)).font_weight(gpui::FontWeight::MEDIUM).text_color(color).child(who.name.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(path) = &path {
+                            this.open_participant_session(sid, path, cx);
+                        }
+                    })),
+            );
+        }
+        col.into_any_element()
+    }
+
+    /// The participants of a chat as small overlapping avatars (the sidebar's channel row).
+    pub(super) fn channel_faces(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let mut row = h_flex().flex_none().items_center();
+        for (n, (who, _)) in self.members_of(sid).into_iter().skip(1).enumerate() {
+            row = row.child(div().when(n > 0, |d| d.ml(z(-5.))).rounded_full().border_1().border_color(p.chrome).child(self.face_sized(sid, false, &who, 15., p, cx)));
+        }
+        row.into_any_element()
     }
 
     /// The participants in a turn right now, by name: the project sessions and the Fujoshi's helper that are working, children of chat `sid`.

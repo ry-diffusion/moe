@@ -1141,3 +1141,6 @@ bot-failed = @{ $name }: { $why }
 bot-no-answer = sem resposta
 bot-hops-stopped = Pararam depois de { $n } repasses; escreva de novo para continuar.
 bot-same-again = @{ $from } pediu a @{ $to } a mesma coisa de novo; parei.
+group-members = Membros — { $n }
+group-working = Trabalhando
+group-free = Livre

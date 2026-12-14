@@ -90,6 +90,12 @@ impl Moe {
     }
 
     pub fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
+        // In a group chat the right side is the members list (card #647).
+        if self.current_id().is_some_and(|id| self.is_group_chat(id)) {
+            self.members_open = !self.members_open;
+            cx.notify();
+            return;
+        }
         self.inspector_open = !self.inspector_open;
         self.inspector_anim += 1;
         self.save_settings();

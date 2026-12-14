@@ -359,7 +359,11 @@ impl Render for Moe {
             chat_width -= z(SIDEBAR_W);
         }
         if let (Some(sid), None) = (self.current_id(), &board) {
-            if self.inspector_open {
+            if self.is_group_chat(sid) {
+                if self.members_open {
+                    chat_width -= z(group_chat::MEMBERS_W);
+                }
+            } else if self.inspector_open {
                 chat_width -= Self::inspector_width(viewport);
             }
             let layout = self.layout_mut(sid);
@@ -447,7 +451,11 @@ impl Render for Moe {
                     .child(self.sidebar(&p, cx))
                     .child(main_area)
                     .when(self.current_id().is_some() && board.is_none(), |d| {
-                        d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.inspector(&p, viewport, cx))))
+                        match self.current_id().filter(|&sid| self.is_group_chat(sid)) {
+                            // A group chat has its members at the right, where a session has its overview (card #647).
+                            Some(sid) => d.when(self.members_open, |d| d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.members_panel(sid, &p, cx))))),
+                            None => d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.inspector(&p, viewport, cx)))),
+                        }
                     }),
             )
             .child(div().debug_selector(|| "tb-wrap".into()).absolute().top_0().left_0().right_0().child(self.title_bar(&p, viewport, cx)))

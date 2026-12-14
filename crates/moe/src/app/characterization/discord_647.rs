@@ -104,3 +104,42 @@ fn the_composer_says_where_you_are_talking_and_typing_shows_who_is_in_a_turn(cx:
     sync_mirror_of(&m, vcx, &["d647-typing", "d647-typing-kid"]);
     assert_eq!(m.update(vcx, |m, _| m.typing_in(id)), ["Projeto A"]);
 }
+
+/// Step 4: the members at the right (you, the Fujoshi, each project that joined, with a status dot), folded away by the inspector's toggle; and the
+/// Chat tab's sidebar as channels, each with the small avatars of its participants.
+#[gpui::test]
+fn the_members_list_and_the_channel_sidebar(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = open(&m, vcx, "d647-members", vec![user("hi", 100)]);
+    m.update(vcx, |m, _| m.sidebar_open = true);
+    let kid = add_session(&m, vcx, "d647-members-kid", "chat", "/tmp/Projeto A");
+    m.update(vcx, |m, cx| {
+        m.session_mut(kid).expect("project session").parent = Some(id);
+        m.session_mut(kid).expect("project session").title = "work".into();
+        cx.notify();
+    });
+    sync_mirror_of(&m, vcx, &["d647-members", "d647-members-kid"]);
+    settle(&m, vcx);
+    vcx.run_until_parked();
+    let names: Vec<String> = m.update(vcx, |m, _| m.members_of(id).into_iter().map(|(w, _)| w.name).collect());
+    assert_eq!(names.len(), 3, "you, the Fujoshi and the project: {names:?}");
+    assert_eq!(names[1], "Fujoshi");
+    assert_eq!(names[2], "Projeto A");
+    assert!(vcx.debug_bounds("members").is_some(), "the members list is at the right");
+    for n in 0..3 {
+        let sel: &'static str = Box::leak(format!("member-dot-{n}").into_boxed_str());
+        assert!(vcx.debug_bounds(sel).is_some(), "member {n} has its dot");
+    }
+    let (list, win) = (vcx.debug_bounds("members").unwrap(), vcx.debug_bounds("gm-row-0").expect("a message"));
+    assert!(list.left() >= win.right() - gpui::px(1.), "the members sit beside the messages, not over them: {list:?} {win:?}");
+    // The sidebar lists the chat as a channel.
+    let ch: &'static str = Box::leak(format!("channel-{id}").into_boxed_str());
+    assert!(vcx.debug_bounds(ch).is_some(), "the chat is a channel in the sidebar");
+    // The inspector's toggle folds the list away.
+    m.update(vcx, super::Moe::toggle_inspector);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("members").is_none(), "folded");
+    m.update(vcx, super::Moe::toggle_inspector);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("members").is_some(), "and back");
+}

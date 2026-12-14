@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use gpui::component::menu::ContextMenuExt as _;
 use gpui::component::{h_flex, v_flex};
 use gpui::{Context, FontWeight, IntoElement, div, prelude::*};
 use moe_proto::SessionRead;
@@ -61,6 +62,32 @@ impl Moe {
         row
     }
 
+    /// One chat as a channel: its name and the small avatars of who is in it (the Fujoshi and the projects that joined).
+    fn channel_row(&self, s: &dyn SessionRead, visible: &Arc<Vec<u64>>, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, on) = (s.id(), self.current_id() == Some(s.id()));
+        let title = if s.display_title().is_empty() { self.i18n.t("group-new-chat") } else { s.display_title().to_string() };
+        let vis = visible.clone();
+        let faces = self.channel_faces(id, &p, cx);
+        h_flex()
+            .id(("channel", id as usize))
+            .debug_selector(move || format!("channel-{id}"))
+            .w_full()
+            .h(z(ROW_H))
+            .px(z(8.))
+            .gap(z(8.))
+            .items_center()
+            .rounded(z(7.))
+            .cursor_pointer()
+            .text_size(z(13.5))
+            .when(on, |d| d.bg(p.sel).text_color(p.text).font_weight(FontWeight::MEDIUM))
+            .when(!on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
+            .child(icon(ph!("chat-circle"), 15., if on { p.acc } else { p.subtle }))
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(faces)
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.click_session(id, ev.modifiers(), &vis, cx)))
+            .context_menu(self.session_menu(s, None, cx))
+    }
+
     /// The Chat tab's list: every unarchived chat of the chats home, newest activity first as the list keeps them.
     pub(super) fn chat_channels(&self, ix: &SessionIndex<'_>, visible: &Arc<Vec<u64>>, p: Pal, cx: &mut Context<Self>) -> gpui::Div {
         let _ = ix;
@@ -70,7 +97,7 @@ impl Moe {
             return list.child(div().px(z(10.)).py(z(8.)).text_size(z(12.5)).text_color(p.subtle).child(self.i18n.t("chats-empty")));
         }
         for s in chats {
-            list = list.child(self.session_row(s, 8., visible, p, cx));
+            list = list.child(self.channel_row(s, visible, p, cx));
         }
         list
     }
