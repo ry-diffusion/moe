@@ -35,7 +35,7 @@ impl Render for ProgressList {
         let close = moe.read(cx).i18n.t("progress-close");
         v_flex()
             .w(z(300.))
-            .p(z(10.))
+            .p(z(12.))
             .gap(z(8.))
             .rounded(z(10.))
             .bg(p.chrome)
@@ -116,7 +116,7 @@ pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, 
         .tooltip(tip)
         .child(
             h_flex()
-                .gap(z(6.))
+                .gap(z(8.))
                 .items_center()
                 .child(moe_ui::spinner::ispinner("tb-progress-sp", crate::view::IC_SM, color))
                 .children(text.map(|t| div().min_w_0().max_w(z(180.)).truncate().text_size(z(12.)).text_color(p.muted).child(t))),

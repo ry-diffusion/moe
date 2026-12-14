@@ -52,7 +52,7 @@ pub(super) fn tool_label(i: &moe_i18n::I18n, t: &Tool, base: &str, p: &Pal, id: 
         ToolStatus::Done => verb.to_string(),
     });
     h_flex()
-        .gap(z(5.))
+        .gap(z(4.))
         .min_w_0()
         .child(div().flex_none().text_color(p.subtle).when(live, |d| d.child(shimmer(verb.clone()))).when(!live, |d| d.child(verb.clone())))
         .child(div().min_w_0().truncate().text_color(p.text).child(meta))
@@ -119,7 +119,7 @@ impl Moe {
         let glyph = if c.failed { moe_ui::status::Status::Failed.icon().unwrap_or(c.icon) } else { c.icon };
         let chip = |lane: &str| {
             let a = crate::board_view::lane_accent(lane, &p);
-            div().flex_none().px(z(7.)).rounded_full().text_size(z(12.)).text_color(a).bg(p.tint(a)).child(i.t(&format!("lane-{lane}")))
+            div().flex_none().px(z(8.)).rounded_full().text_size(z(12.)).text_color(a).bg(p.tint(a)).child(i.t(&format!("lane-{lane}")))
         };
         let target = c.target.clone();
         let headline_el: AnyElement = if c.live {
@@ -133,7 +133,7 @@ impl Moe {
             .min_w_0()
             .gap(z(8.))
             .when(target.is_some(), gpui::Styled::cursor_pointer)
-            .child(icon(glyph, 15., tint))
+            .child(icon(glyph, 16., tint))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if c.failed { p.red } else { p.text }).child(headline_el))
             .when_some(c.title.clone(), |d, t| d.child(div().min_w_0().truncate().text_color(p.muted).child(t)))
             .when_some(c.lane.clone(), |d, (from, to)| {
@@ -150,9 +150,9 @@ impl Moe {
         v_flex()
             .debug_selector(|| "mc-card".into())
             .w_full()
-            .gap(z(3.))
-            .px(z(10.))
-            .py(z(6.))
+            .gap(z(4.))
+            .px(z(12.))
+            .py(z(8.))
             .rounded(z(8.))
             .border_1()
             .border_color(if c.failed { p.red.opacity(0.5) } else { p.line })
@@ -169,7 +169,7 @@ impl Moe {
                 ),
             )
             .when_some(c.detail.clone(), |d, t| {
-                d.child(div().debug_selector(|| "mc-detail".into()).ml(z(23.)).text_size(z(13.)).line_height(z(18.)).text_color(if c.failed { p.red } else { p.subtle }).when(!open, |d| d.line_clamp(2).text_ellipsis()).child(t)).when(!has_more, |d| d)
+                d.child(div().debug_selector(|| "mc-detail".into()).ml(z(24.)).text_size(z(13.)).line_height(z(18.)).text_color(if c.failed { p.red } else { p.subtle }).when(!open, |d| d.line_clamp(2).text_ellipsis()).child(t)).when(!has_more, |d| d)
             })
             .into_any_element()
     }
@@ -250,8 +250,8 @@ impl Moe {
         let body = v_flex()
             .w_full()
             .min_w_0()
-            .mt(z(6.))
-            .gap(z(6.))
+            .mt(z(8.))
+            .gap(z(8.))
             .when(!t.subagent_steps.is_empty(), |d| {
                 let steps_title = i.ta("subagent-steps", &[("n", (t.subagent_steps.len() as i64).into())]);
                 let mono_s = mono.clone();
@@ -301,7 +301,7 @@ impl Moe {
             })
             .when(!t.diffs.is_empty() || !t.images.is_empty(), |d| {
                 d.child(card().children(t.diffs.iter().map(|df| diff_view(df, rel(&df.path), &p)))
-                    .when(!t.images.is_empty(), |d| d.child(h_flex().p(z(10.)).gap(z(8.)).flex_wrap().children(t.images.iter().map(|im| self.thumb(im, 320., &p))))))
+                    .when(!t.images.is_empty(), |d| d.child(h_flex().p(z(12.)).gap(z(8.)).flex_wrap().children(t.images.iter().map(|im| self.thumb(im, 320., &p))))))
             });
         v_flex().w_full().child(header).child(body).into_any_element()
     }
