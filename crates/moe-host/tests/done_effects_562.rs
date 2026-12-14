@@ -469,6 +469,8 @@ fn worker_scenario(door: Door, brief: Brief, launches: usize) -> WorkerOutcome {
     moe_host::store::with("test: lease", |db| db.lease(id, &key, None, None, Duration::from_secs(600))).unwrap();
     moe_host::store::with("test: needs_you", |db| db.move_card(id, "needs_you", None, None)).unwrap();
     moe_host::store::log_card("test: brief", id, "brief", "the brief");
+    // The resume reads the brief on the read-only connection, which does not wait for queued writes: land it first.
+    moe_host::store::flush();
     let mut host = door.host();
     host.put_card_in_cache(&moe_host::store::with("test: card", |db| db.card(id)).unwrap());
     let mut w = Session::new(1, AgentKind::Claude, p.dir.to_path_buf(), Level::Off);
@@ -588,6 +590,8 @@ fn an_interrupted_council_is_noted_once_in_the_app_and_the_daemon() {
         let p = Project::new("council");
         let id = p.card("building");
         moe_host::store::log_card("test: council", id, "council", moe_host::orchestra::resume::COUNCIL_PENDING);
+        // The resume reads the card's events on the read-only connection, which does not wait for queued writes: land this one first.
+        moe_host::store::flush();
         let actor = HostActor::start(door.host());
         let h = actor.handle();
         for _ in 0..launches {
