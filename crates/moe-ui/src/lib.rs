@@ -15,6 +15,7 @@ pub mod mention;
 pub mod motion;
 pub mod nav;
 pub mod platform;
+pub mod read_cache;
 pub mod reveal;
 pub mod shell;
 pub mod scale;

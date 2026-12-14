@@ -57,6 +57,10 @@ pub struct Ui {
     pub chat_find_idx: usize,
     /// The find waits for the older pages of the mirror's window.
     pub chat_find_wait: bool,
+    /// GPU textures of chat images by where their bytes live (card #657); see `read_cache`.
+    pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
+    /// `moe_core::segments` of each answer by (session, item index), with the text length it was cut for.
+    pub(crate) segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
 }
 
 impl Default for Ui {
@@ -83,6 +87,8 @@ impl Default for Ui {
             chat_find_matches: Vec::new(),
             chat_find_idx: 0,
             chat_find_wait: false,
+            textures: HashMap::new(),
+            segments_cache: HashMap::new(),
         }
     }
 }

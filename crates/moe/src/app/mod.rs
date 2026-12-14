@@ -199,8 +199,6 @@ pub struct Moe {
     pub(crate) exit_wake: exits::ExitWake,
     /// What leaves in the view: bands, the `/` list, popovers, the outgoing tab.
     pub(crate) exits: exits::ViewExits,
-    /// Texture per image address. The `Arc<[u8]>` is kept so the address can't be reused while cached.
-    textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// Inspector "Review" totals per session, keyed by a cheap transcript fingerprint.
     /// Per session: the items revision and the positions of its subagent tool calls (the inspector's list).
     /// Per session: the items revision and the chat rows built from them.
@@ -211,7 +209,6 @@ pub struct Moe {
     /// the revision of a request in flight (the host path asks `GetSessionDigest` once per change, never per frame).
     digest_cache: std::cell::RefCell<HashMap<u64, cache::DigestEntry>>,
     digest_client: std::cell::RefCell<Option<crate::client::Transport>>,
-    segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
     composer_empty: bool,
     notify_scheduled: bool,
     pub selected_sessions: HashSet<u64>,
@@ -438,12 +435,10 @@ impl Moe {
             exit_wake: exits::ExitWake::default(),
             exits: exits::ViewExits::default(),
             toasts: crate::toast::Toasts::new(s.progress_in_header.unwrap_or(true)),
-            textures: HashMap::new(),
                     digest_cache: std::cell::RefCell::default(),
             digest_client: std::cell::RefCell::new(None),
                     rows_cache: std::cell::RefCell::default(),
             band_cache: std::cell::RefCell::default(),
-            segments_cache: HashMap::new(),
             composer_empty: true,
             notify_scheduled: false,
             selected_sessions: HashSet::new(),
