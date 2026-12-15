@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::{AnyWindowHandle, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, prelude::*, px, svg};
 use gpui::component::ActiveTheme as _;
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::setting::{SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings};
+use gpui::component::setting::{SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, SettingSection, Settings, SettingsState};
 use gpui::component::switch::Switch;
 use gpui::component::{Icon, Sizable as _, h_flex, v_flex};
 use moe_acp::AgentKind;
@@ -122,8 +122,11 @@ pub struct SettingsWindow {
     #[cfg(debug_assertions)]
     connect_ui: Option<Entity<crate::settings_connect::ConnectSection>>,
     last_fp: Option<SettingsFingerprint>,
+    /// The panel's page and search, kept here so the search can be driven from outside (card #684).
+    pub(crate) state: Entity<SettingsState>,
     _sub: Subscription,
     _sub_focus: Subscription,
+    _sub_state: Subscription,
 }
 
 impl SettingsWindow {
@@ -172,6 +175,9 @@ impl SettingsWindow {
             });
         })
         .detach();
+        let state = cx.new(|cx| SettingsState::new(window, cx));
+        // The page and the search live in `state`, outside this view: redraw when they change.
+        let _sub_state = cx.observe(&state, |_, _, cx| cx.notify());
         Self {
             main,
             main_window,
@@ -185,8 +191,10 @@ impl SettingsWindow {
             #[cfg(debug_assertions)]
             connect_ui: None,
             last_fp: None,
+            state,
             _sub,
             _sub_focus,
+            _sub_state,
         }
     }
 
@@ -294,6 +302,35 @@ fn badge(text: impl Into<SharedString>, bg: gpui::Hsla, fg: gpui::Hsla) -> impl 
         .child(text.into())
 }
 
+/// The theme as three icon buttons in one pill (system, light, dark), like Claude Desktop's: the same three values the dropdown had.
+fn appearance_segmented(p: Pal, now: String, labels: [String; 3], on_pick: impl Fn(&'static str, &mut gpui::App) + Clone + 'static) -> impl IntoElement {
+    let modes = [("system", ph!("laptop")), ("light", ph!("sun")), ("dark", ph!("moon"))];
+    h_flex().gap(px(2.)).p(px(2.)).rounded(px(9.)).bg(p.fill).children(modes.into_iter().zip(labels).map(|((mode, icon), label)| {
+        let on = now == mode;
+        let pick = on_pick.clone();
+        h_flex()
+            .id(SharedString::from(format!("appearance-{mode}")))
+            .debug_selector(move || format!("appearance-{mode}"))
+            .size(px(28.))
+            .items_center()
+            .justify_center()
+            .rounded(px(7.))
+            .cursor_pointer()
+            .when(on, |d| d.bg(p.card))
+            .child(svg().path(icon).size(px(15.)).text_color(if on { p.text } else { p.subtle }))
+            .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(label.clone()).build(window, cx))
+            .on_click(move |_, _, cx| pick(mode, cx))
+    }))
+}
+
+/// An on/off switch field: the library's switch, drawn here so the control can be found by name (`switch-<key>`) when a test clicks it.
+fn switch_field(key: &'static str, get: impl Fn(&gpui::App) -> bool + 'static, set: impl Fn(bool, &mut gpui::App) + Clone + 'static) -> SettingField<SharedString> {
+    SettingField::render(move |_, _, cx| {
+        let set = set.clone();
+        div().debug_selector(move || format!("switch-{key}")).child(Switch::new(SharedString::from(format!("sw-{key}"))).checked(get(cx)).on_click(move |v: &bool, _, cx| set(*v, cx)))
+    })
+}
+
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
@@ -339,8 +376,31 @@ impl Render for SettingsWindow {
         let (fc_get, fc_set) = (self.main.clone(), self.main.clone());
         let (ap_get, ap_set) = (self.main.clone(), self.main.clone());
         let (ka_get, ka_set) = (self.main.clone(), self.main.clone());
-        let general = SettingPage::new(i.t("set-general")).icon(Icon::empty().path(ph!("gear-six"))).group(
-            SettingGroup::new()
+        let general = SettingPage::new(i.t("set-general")).icon(Icon::empty().path(ph!("gear-six")))
+        .group(
+            SettingGroup::new().title(i.t("set-grp-look"))
+                .item(SettingItem::new(
+                    i.t("set-appearance"),
+                    SettingField::render({
+                        let (ap_get, ap_set) = (ap_get, ap_set);
+                        let labels = [i.t("set-appearance-system"), i.t("set-appearance-light"), i.t("set-appearance-dark")];
+                        move |_, _, cx| {
+                            let (get, set, labels) = (ap_get.clone(), ap_set.clone(), labels.clone());
+                            let now = get.read(cx).appearance.clone();
+                            appearance_segmented(p, now, labels, move |v, cx| {
+                                set.update(cx, |m, cx| {
+                                    m.appearance = v.to_string();
+                                    m.save_settings();
+                                    cx.notify();
+                                });
+                                // Deferred like the language: re-theme once this click is dispatched.
+                                cx.defer(move |cx| {
+                                    let _ = main_window.update(cx, |_, window, cx| crate::theme::apply_theme(Some(window), cx));
+                                });
+                            })
+                        }
+                    }),
+                ))
                 .item(SettingItem::new(
                     i.t("set-language"),
                     SettingField::dropdown(
@@ -356,24 +416,9 @@ impl Render for SettingsWindow {
                         },
                     ),
                 ))
-                .item(SettingItem::new(
-                    i.t("set-appearance"),
-                    SettingField::dropdown(
-                        vec![("system".into(), i.t("set-appearance-system").into()), ("light".into(), i.t("set-appearance-light").into()), ("dark".into(), i.t("set-appearance-dark").into())],
-                        move |cx| SharedString::from(ap_get.read(cx).appearance.clone()),
-                        move |v, cx| {
-                            ap_set.update(cx, |m, cx| {
-                                m.appearance = v.to_string();
-                                m.save_settings();
-                                cx.notify();
-                            });
-                            // Deferred like the language: re-theme once this click is dispatched.
-                            cx.defer(move |cx| {
-                                let _ = main_window.update(cx, |_, window, cx| crate::theme::apply_theme(Some(window), cx));
-                            });
-                        },
-                    ),
-                ))
+        )
+        .group(
+            SettingGroup::new().title(i.t("set-grp-system"))
                 .item(
                     SettingItem::new(
                         i.t("set-keep-awake"),
@@ -391,19 +436,46 @@ impl Render for SettingsWindow {
                 )
                 .item(
                     SettingItem::new(
-                        i.t("set-orchestrator"),
-                        SettingField::dropdown(
-                            Level::ALL.iter().map(|l| (SharedString::from(l.code()), SharedString::from(i.t(&format!("lvl-name-{}", l.code()))))).collect(),
-                            move |cx| SharedString::from(lvl_get.read(cx).level.code()),
+                        i.t("set-notifications"),
+                        switch_field("set-notifications", 
+                            move |cx| nt_get.read(cx).notifications,
                             move |v, cx| {
-                                if let Some(l) = Level::ALL.into_iter().find(|l| l.code() == v.as_ref()) {
-                                    lvl_set.update(cx, |m, cx| m.set_level(l, cx));
-                                }
+                                nt_set.update(cx, |m, cx| {
+                                    m.notifications = v;
+                                    m.save_settings();
+                                    cx.notify();
+                                });
                             },
                         ),
                     )
-                    .description(Level::ALL.iter().map(|l| format!("{} — {}", l.code(), i.t(&format!("lvl-{}", l.code())))).collect::<Vec<_>>().join("\n")),
+                    .description(i.t("set-notifications-hint")),
                 )
+                .item(
+                    SettingItem::new(
+                        i.t("set-progress-in-header"),
+                        switch_field("set-progress-in-header", 
+                            move |cx| ph_get.read(cx).toasts.header(),
+                            move |v, cx| {
+                                ph_set.update(cx, |m, cx| {
+                                    m.toasts.set_header(v);
+                                    m.save_settings();
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    )
+                    .description(i.t("set-progress-in-header-hint")),
+                )
+                .item(SettingItem::new(
+                    i.t("set-about"),
+                    SettingField::render(move |_, _, _| {
+                        div().text_size(px(12.)).text_color(p.subtle).child(format!("Moe {} · {}", moe_core::version::full(), env!("MOE_GIT")))
+                    }),
+                )),
+        );
+        let work = SettingPage::new(i.t("set-work")).icon(Icon::empty().path(ph!("list-checks")))
+        .group(
+            SettingGroup::new().title(i.t("set-grp-chat"))
                 .item(
                     SettingItem::new(
                         i.t("set-thinking-display"),
@@ -423,7 +495,7 @@ impl Render for SettingsWindow {
                 .item(
                     SettingItem::new(
                         i.t("set-thinking"),
-                        SettingField::switch(
+                        switch_field("set-thinking", 
                             move |cx| th_get.read(cx).thinking_expanded,
                             move |v, cx| {
                                 th_set.update(cx, |m, cx| {
@@ -436,29 +508,28 @@ impl Render for SettingsWindow {
                     )
                     .description(i.t("set-thinking-hint")),
                 )
+        )
+        .group(
+            SettingGroup::new().title(i.t("set-grp-flow"))
                 .item(
                     SettingItem::new(
-                        i.t("set-notifications"),
-                        SettingField::switch(
-                            move |cx| nt_get.read(cx).notifications,
+                        i.t("set-orchestrator"),
+                        SettingField::dropdown(
+                            Level::ALL.iter().map(|l| (SharedString::from(l.code()), SharedString::from(i.t(&format!("lvl-name-{}", l.code()))))).collect(),
+                            move |cx| SharedString::from(lvl_get.read(cx).level.code()),
                             move |v, cx| {
-                                nt_set.update(cx, |m, cx| {
-                                    m.notifications = v;
-                                    m.save_settings();
-                                    cx.notify();
-                                });
+                                if let Some(l) = Level::ALL.into_iter().find(|l| l.code() == v.as_ref()) {
+                                    lvl_set.update(cx, |m, cx| m.set_level(l, cx));
+                                }
                             },
                         ),
                     )
-                    .description(i.t("set-notifications-hint")),
+                    .description(Level::ALL.iter().map(|l| format!("{} — {}", l.code(), i.t(&format!("lvl-{}", l.code())))).collect::<Vec<_>>().join("\n")),
                 )
-                .item(push_item)
-                .item(remote_item)
-                .items(connect_item)
                 .item(
                     SettingItem::new(
                         i.t("set-blast-radius"),
-                        SettingField::switch(
+                        switch_field("set-blast-radius", 
                             move |cx| br_get.read(cx).feat_blast_radius,
                             move |v, cx| {
                                 br_set.update(cx, |m, cx| {
@@ -474,7 +545,7 @@ impl Render for SettingsWindow {
                 .item(
                     SettingItem::new(
                         i.t("set-auto-archive"),
-                        SettingField::switch(
+                        switch_field("set-auto-archive", 
                             move |cx| aa_get.read(cx).auto_archive,
                             move |v, cx| {
                                 aa_set.update(cx, |m, cx| {
@@ -490,7 +561,7 @@ impl Render for SettingsWindow {
                 .item(
                     SettingItem::new(
                         i.t("set-io-warning"),
-                        SettingField::switch(
+                        switch_field("set-io-warning", 
                             move |cx| iw_get.read(cx).io_warning,
                             move |v, cx| {
                                 iw_set.update(cx, |m, cx| {
@@ -505,24 +576,8 @@ impl Render for SettingsWindow {
                 )
                 .item(
                     SettingItem::new(
-                        i.t("set-progress-in-header"),
-                        SettingField::switch(
-                            move |cx| ph_get.read(cx).toasts.header(),
-                            move |v, cx| {
-                                ph_set.update(cx, |m, cx| {
-                                    m.toasts.set_header(v);
-                                    m.save_settings();
-                                    cx.notify();
-                                });
-                            },
-                        ),
-                    )
-                    .description(i.t("set-progress-in-header-hint")),
-                )
-                .item(
-                    SettingItem::new(
                         i.t("set-auto-continue"),
-                        SettingField::switch(
+                        switch_field("set-auto-continue", 
                             move |cx| ac_get.read(cx).door_auto_continue(),
                             move |v, cx| {
                                 ac_set.update(cx, |m, cx| {
@@ -538,7 +593,7 @@ impl Render for SettingsWindow {
                 .item(
                     SettingItem::new(
                         i.t("set-figcraft"),
-                        SettingField::switch(
+                        switch_field("set-figcraft", 
                             move |cx| fc_get.read(cx).start_figcraft,
                             move |v, cx| {
                                 fc_set.update(cx, |m, cx| {
@@ -551,12 +606,13 @@ impl Render for SettingsWindow {
                     )
                     .description(i.t("set-figcraft-hint")),
                 )
-                .item(SettingItem::new(
-                    i.t("set-about"),
-                    SettingField::render(move |_, _, _| {
-                        div().text_size(px(12.)).text_color(p.subtle).child(format!("Moe {} · {}", moe_core::version::full(), env!("MOE_GIT")))
-                    }),
-                )),
+        );
+        let connections = SettingPage::new(i.t("set-connections")).icon(Icon::empty().path(ph!("globe-simple")))
+        .group(
+            SettingGroup::new()
+                .item(push_item)
+                .item(remote_item)
+                .items(connect_item)
         );
 
         // Plugins: clean cards with semantic icons, deduplicated capability pills (hover for full paths), and toggle.
@@ -987,9 +1043,9 @@ impl Render for SettingsWindow {
                 SettingField::switch(move |_| moe_host::orchestra::notices::batching_enabled(&get_p), move |v, _| moe_host::orchestra::notices::set_batching(&set_p, v)),
             ));
         }
-        let mut agent_groups = vec![roles_group, limit_group, notices_group, crate::settings_signature::group(i, &projects), agents];
-        agent_groups.extend(crate::settings_bots::groups(&self.main, i, p, cx));
-        let agents_page = SettingPage::new(i.t("set-agents")).icon(Icon::empty().path(ph!("terminal-window"))).groups(agent_groups);
+        let agent_groups = vec![roles_group, limit_group, notices_group, crate::settings_signature::group(i, &projects), agents];
+        let agents_page = SettingPage::new(i.t("set-engines")).icon(Icon::empty().path(ph!("terminal-window"))).groups(agent_groups);
+        let bots_page = SettingPage::new(i.t("set-bots-page")).icon(Icon::empty().path(ph!("chat-circle"))).groups(crate::settings_bots::groups(&self.main, i, p, cx));
 
         let sidebar_style = gpui::StyleRefinement::default()
             .bg(p.chrome)
@@ -1003,8 +1059,11 @@ impl Render for SettingsWindow {
                 .sidebar_width(px(210.))
                 .sidebar_style(&sidebar_style)
                 .header_style(&header_style)
+                .state(&self.state)
                 .default_selected_index(SelectIndex { page_ix: 0, group_ix: None })
-                .pages([general, plugins_page, agents_page, rules_page, perms_page]),
+                .section(SettingSection::new(i.t("set-sec-app")).pages([general, work]))
+                .section(SettingSection::new(i.t("set-sec-agents")).pages([agents_page, bots_page, rules_page, plugins_page]))
+                .section(SettingSection::new(i.t("set-sec-access")).pages([connections, perms_page])),
         )
     }
 }
