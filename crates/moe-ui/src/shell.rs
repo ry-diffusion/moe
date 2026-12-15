@@ -153,6 +153,10 @@ pub trait ShellActions: Sized + 'static {
     fn setup_confirm(&mut self, id: moe_core::starter::SetupId, cx: &mut Context<Self>);
     /// Leaves the setup list for the new project's board.
     fn create_open_board(&mut self, cx: &mut Context<Self>);
+
+    // ---- The board (card #701). One block. ----
+    /// The "Details" switch of the board: show or hide the lanes, gates and pickers behind the plain words.
+    fn toggle_board_details(&mut self, cx: &mut Context<Self>);
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.

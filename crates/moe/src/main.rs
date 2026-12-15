@@ -12,7 +12,6 @@ mod app;
 mod autopilot_dialog;
 mod assets;
 mod design_ref;
-mod board_plain;
 mod board_view;
 mod create;
 mod client;

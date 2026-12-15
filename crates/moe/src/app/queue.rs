@@ -432,6 +432,11 @@ impl moe_ui::shell::ShellActions for Moe {
     fn create_open_board(&mut self, cx: &mut Context<Self>) {
         Moe::create_open_board(self, cx);
     }
+
+    fn toggle_board_details(&mut self, cx: &mut Context<Self>) {
+        self.board_details = !self.board_details;
+        cx.notify();
+    }
 }
 
 #[cfg(test)]

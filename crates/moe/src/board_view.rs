@@ -549,7 +549,7 @@ impl Moe {
             });
         // ---- Header ---------------------------------------------------------------------
         let details = self.board_details;
-        let plain = crate::board_plain::summary(&cards);
+        let plain = moe_ui::board_plain::summary(&cards);
         let wip_label = i.ta("board-wip", &[("n", wip.into()), ("max", wip_max.into()), ("waiting", waiting.into()), ("gates", gates.into())]);
         let header = h_flex()
             .w_full()
@@ -657,44 +657,7 @@ impl Moe {
             );
 
         // ---- Plain-words strip and the Details switch (card #624) -------------------------
-        let plain_line = |key: &str, titles: &[String], color: gpui::Hsla| -> Option<AnyElement> {
-            (!titles.is_empty()).then(|| div().text_size(z(TXT_BASE)).text_color(color).child(i.ta(key, &[("what", titles.join(", ").into())])).into_any_element())
-        };
-        let plain_strip = h_flex()
-            .id("board-plain")
-            .debug_selector(|| "board-plain".into())
-            .w_full()
-            .items_start()
-            .gap(z(SP_3))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(z(SP_1))
-                    .children(plain_line("plain-doing", &plain.doing, p.text))
-                    .children(plain_line("plain-ready", &plain.ready, p.green))
-                    .children(plain_line("plain-need-you", &plain.need_you, p.amber))
-                    .when(plain.doing.is_empty() && plain.ready.is_empty() && plain.need_you.is_empty(), |d| d.child(div().text_size(z(TXT_BASE)).text_color(p.muted).child(i.t("plain-idle"))))
-                    .when(plain.done > 0, |d| d.child(div().text_size(z(TXT_MD)).text_color(p.muted).child(i.ta("plain-done", &[("n", plain.done.into())])))),
-            )
-            .child(
-                div()
-                    .id("board-details-toggle")
-                    .debug_selector(|| "board-details-toggle".into())
-                    .flex_none()
-                    .px(z(SP_3))
-                    .py(z(SP_1))
-                    .rounded(z(RAD_MD))
-                    .cursor_pointer()
-                    .text_size(z(TXT_MD))
-                    .text_color(p.muted)
-                    .hover(move |s| s.bg(p.hover))
-                    .child(i.t(if details { "plain-hide-details" } else { "plain-details" }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.board_details = !this.board_details;
-                        cx.notify();
-                    })),
-            );
+        let plain_strip = self.ui.plain_strip(self, &self.i18n, &plain, &p, cx);
         // ---- Orchestrator status strip --------------------------------------------------
         let status_bg = if is_error {
             p.red.opacity(if p.dark { 0.10 } else { 0.07 })
