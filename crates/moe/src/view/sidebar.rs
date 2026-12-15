@@ -187,7 +187,7 @@ impl Moe {
     }
 
     fn badge_for_card(&self, card_id: i64, role: &str, p: &Pal) -> Option<AnyElement> {
-        use super::card_badge::{Badge, badge_kind};
+        use moe_ui::card_badge::{Badge, badge_kind};
         let (lane_code, back, reviewing, integrating) = self.card_badge_state(card_id)?;
         let kind = badge_kind(role, &lane_code, back, integrating, reviewing)?;
         let lane = |l: &str| (self.i18n.t(&format!("lane-{l}")), crate::board_view::lane_accent(l, p));
@@ -266,7 +266,7 @@ impl Moe {
                 vis_ids.extend(drawn_order(&self.agent_groups(&ix, cid)));
             }
             let wts = self.worktrees_of(proj);
-            for (dir, b, _) in ix.chat_groups(proj, &wts) {
+            for (dir, b, _) in ix.chat_groups(proj, &wts.iter().map(|w| w.path.as_path()).collect::<Vec<_>>()) {
                 for s in ix.chats_in_group(&dir, &b) {
                     vis_ids.push(s.id());
                     vis_ids.extend(ix.children(s.id()).iter().map(|c| c.id()));
@@ -524,14 +524,14 @@ impl Moe {
                 }
             }
             // Sessions grouped by (folder, branch): the main checkout first, then worktrees.
-            let groups = ix.chat_groups(proj, &wts);
+            let groups = ix.chat_groups(proj, &wts.iter().map(|w| w.path.as_path()).collect::<Vec<_>>());
             for (dir, b, main) in groups {
                 let in_group = ix.chats_in_group(&dir, &b);
                 let last = in_group.iter().filter(|s| s.has_activity()).map(|s| s.last_activity()).max();
                 if b != NO_BRANCH || !main {
                     list = list.child(self.branch_row(hash(&format!("{}{b}", dir.display())), &b, main, last, dir.clone(), p, cx));
                 }
-                let marks = if classic() { vec![] } else { sidebar_recent::headers(&now, &in_group.iter().map(|s| s.has_activity().then(|| s.last_activity())).collect::<Vec<_>>()) };
+                let marks = if classic() { vec![] } else { moe_ui::sidebar_recent::headers(&now, &in_group.iter().map(|s| s.has_activity().then(|| s.last_activity())).collect::<Vec<_>>()) };
                 for (row, &s) in in_group.iter().enumerate() {
                     if let Some((_, r)) = marks.iter().find(|(at, _)| *at == row) {
                         list = list.child(

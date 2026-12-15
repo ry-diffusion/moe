@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use jiff::{Timestamp, ZonedDateTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Recency {
+pub enum Recency {
     Today,
     Yesterday,
     Week,
@@ -16,7 +16,7 @@ pub(super) enum Recency {
 }
 
 impl Recency {
-    pub(super) fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Self::Today => "sb-today",
             Self::Yesterday => "sb-yesterday",
@@ -27,7 +27,7 @@ impl Recency {
 }
 
 /// The bucket of `t` by calendar day in `now`'s time zone. A moment in the future counts as today.
-pub(super) fn bucket(now: &ZonedDateTime, t: SystemTime) -> Recency {
+pub fn bucket(now: &ZonedDateTime, t: SystemTime) -> Recency {
     let Ok(ts) = Timestamp::try_from(t) else { return Recency::Older };
     let days = ts.to_zoned_datetime(now.time_zone().clone()).date().until(now.date()).map_or(i32::MAX, |s| s.get_days());
     match days {
@@ -40,7 +40,7 @@ pub(super) fn bucket(now: &ZonedDateTime, t: SystemTime) -> Recency {
 
 /// `(index, bucket)`: draw a header before row `index`. `at` is each row's last activity (`None`: never active, which
 /// is new, so it counts as now). Empty unless the rows are newest-first and span at least two buckets.
-pub(super) fn headers(now: &ZonedDateTime, at: &[Option<SystemTime>]) -> Vec<(usize, Recency)> {
+pub fn headers(now: &ZonedDateTime, at: &[Option<SystemTime>]) -> Vec<(usize, Recency)> {
     let b: Vec<Recency> = at.iter().map(|t| t.map_or(Recency::Today, |t| bucket(now, t))).collect();
     if b.windows(2).any(|w| w[0] > w[1]) || b.first() == b.last() {
         return vec![];

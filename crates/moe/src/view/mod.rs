@@ -20,7 +20,6 @@ use moe_proto::SessionRead;
 
 pub(crate) mod avatars;
 mod bands;
-mod card_badge;
 mod chat;
 pub(crate) use bands::BandInfo;
 pub(crate) use chat::rows_in;
@@ -41,7 +40,6 @@ mod session_index;
 pub(crate) mod sidebar;
 mod sidebar_footer;
 mod sidebar_menus;
-mod sidebar_recent;
 mod sidebar_tabs;
 mod sidebar_top;
 
