@@ -172,7 +172,7 @@ impl Ui {
                         Segment::Svg(svg) => svg_view(svg, 420.),
                         Segment::Mermaid(src) => mermaid_view(src, &p, cx.theme().mono_font_family.clone()),
                     }))
-                    .when(!images.is_empty(), |d| d.child(h_flex().gap(z(SP_2)).flex_wrap().children(images.iter().map(|im| self.thumb(i, im, 360., &p)))));
+                    .when(!images.is_empty(), |d| d.child(h_flex().gap(z(SP_2)).flex_wrap().children(images.iter().map(|im| self.image_block(i, im, crate::chat::COLUMN, &p)))));
                 // The chibi beside the answer (card #626): alive for the newest one, a still frame for the rest.
                 // The face is centered on the answer's first line (a box one line tall), not hung below it.
                 h_flex().w_full().min_w_0().items_start().gap(z(SP_3)).child(div().flex_none().h(z(LEAD_BASE)).flex().items_center().child(face)).child(body).into_any_element()
@@ -587,7 +587,7 @@ impl Ui {
             .when(!images.is_empty(), |d| {
                 d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(images.iter().map(|im| match &im.design {
                     Some(m) => self.design_chip(i, m, Some(im), false, None, p, cx),
-                    None => self.thumb(i, im, 200., p),
+                    None => self.image_block(i, im, crate::chat::COLUMN * 0.85, p),
                 })))
             })
             .when(!files.is_empty(), |d| {

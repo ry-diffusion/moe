@@ -312,7 +312,7 @@ impl Ui {
             })
             .when(!t.diffs.is_empty() || !t.images.is_empty(), |d| {
                 d.child(card().children(t.diffs.iter().map(|df| diff_view(df, rel(&df.path), &p)))
-                    .when(!t.images.is_empty(), |d| d.child(h_flex().p(z(SP_3)).gap(z(SP_2)).flex_wrap().children(t.images.iter().map(|im| self.thumb(i, im, 320., &p))))))
+                    .when(!t.images.is_empty(), |d| d.child(h_flex().p(z(SP_3)).gap(z(SP_2)).flex_wrap().children(t.images.iter().map(|im| self.image_block(i, im, crate::chat::COLUMN - 2. * SP_3, &p))))))
             });
         let body = if recent { crate::motion::reveal(body.into_any_element(), eid("tool-body", k), open, cx) } else { body.into_any_element() };
         v_flex().w_full().child(header).child(body).into_any_element()

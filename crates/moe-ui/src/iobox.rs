@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use moe_core::ph;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_2, SP_3, RAD_MD, TXT_BASE};
+use crate::theme::{SP_2, SP_3, RAD_MD, RAD_SM, TXT_BASE};
 use crate::kit::eid;
 use crate::ui::Ui;
 
@@ -334,7 +334,7 @@ pub fn open_preview_dialog(
 }
 
 impl Ui {
-    /// The one image thumbnail: hover shows a larger preview, click opens an in-app dialog
+    /// The composer's attachment tile (card C-2 replaces it); conversation images use `image_block`. Hover shows a larger preview, click opens an in-app dialog
     /// with Open (system viewer) and Download (save as).
     /// An image the decoder has no texture for falls back to the "[Image]" text.
     pub fn thumb(&self, i: &I18n, image: &Img, max: f32, p: &Pal) -> AnyElement {
@@ -365,9 +365,65 @@ impl Ui {
     }
 }
 
+/// Tallest an image in the conversation grows (logical px, before zoom): Claude's own cap.
+pub const IMAGE_MAX_H: f32 = 448.;
+
+/// The box a conversation image takes in a column `col` px wide: aspect kept, never cut, never past
+/// [`IMAGE_MAX_H`], never enlarged past its natural size. `None` when the header can't be read.
+pub fn image_box(bytes: &[u8], col: f32) -> Option<(f32, f32)> {
+    let sz = imagesize::blob_size(bytes).ok().filter(|s| s.width > 0 && s.height > 0)?;
+    Some(crate::morph::fit_size((sz.width as f32, sz.height as f32), (col, IMAGE_MAX_H)))
+}
+
+impl Ui {
+    /// The one conversation image (agent reply, user message, tool result, artifact): a box of the
+    /// picture's own proportions in a column `col` px wide, at most 448 px tall, `contain` (never
+    /// cropped), a 1 px ring instead of a coloured border and the small corner radius. The box keeps
+    /// its ratio while the texture is not there yet, so nothing jumps when it lands. Hover shows a
+    /// larger preview (a Moe extra); click opens the dialog with the morph.
+    pub fn image_block(&self, i: &I18n, image: &Img, col: f32, p: &Pal) -> AnyElement {
+        let boxed = image_box(&image.bytes, col);
+        let Some(t) = self.texture_cached(image) else {
+            return match boxed {
+                Some((w, h)) => div().debug_selector(|| "image-block".to_string()).flex_none().w(z(w)).max_w_full().aspect_ratio(w / h).rounded(z(RAD_SM)).bg(p.fill).into_any_element(),
+                None => div().text_color(p.muted).child(i.ta("queue-images", &[("n", 1u64.into())])).into_any_element(),
+            };
+        };
+        let (preview, dlg_tex, pal, file) = (t.clone(), t.clone(), *p, image.clone());
+        let (dlg_title, open_l, dl_l) = (i.t("img-dialog-title"), i.t("img-open"), i.t("img-download"));
+        let key = (Arc::as_ptr(&image.bytes).cast::<u8>() as u64).wrapping_mul(31).wrapping_add(col as u64);
+        let trigger = format!("thumb-{key}");
+        let tracker = crate::morph::tracker(trigger.clone());
+        let frame = div().id(eid("thumb", key)).debug_selector(|| "image-block".to_string()).relative().flex_none().rounded(z(RAD_SM)).overflow_hidden().cursor_pointer();
+        let frame = match boxed {
+            Some((w, h)) => frame.w(z(w)).max_w_full().aspect_ratio(w / h).child(img(t).size_full().object_fit(ObjectFit::Contain)),
+            None => frame.child(img(t).max_w(z(col)).max_h(z(IMAGE_MAX_H)).object_fit(ObjectFit::Contain)),
+        };
+        frame
+            // The ring is painted over the picture: it takes no room and never shifts the box.
+            .child(div().absolute().size_full().rounded(z(RAD_SM)).border_1().border_color(p.line))
+            .child(tracker)
+            .tooltip(move |_, cx| cx.new(|_| crate::artifacts::ImgPreview(preview.clone(), pal)).into())
+            .on_click(move |_, window, cx| {
+                open_image_dialog(window, cx, &trigger, dlg_tex.clone(), file.clone(), dlg_title.clone(), open_l.clone(), dl_l.clone());
+            })
+            .into_any_element()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{Context, Render, TestAppContext, px, size};
+
+    /// A PNG header declaring `w`x`h` (enough for `imagesize`; the pixels never decode).
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut b = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+        b.extend(w.to_be_bytes());
+        b.extend(h.to_be_bytes());
+        b.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        b
+    }
 
     fn tool(kind: &str, title: &str) -> Tool {
         Tool { id: String::new(), title: title.into(), kind: kind.into(), status: moe_core::ToolStatus::Done, command: None, output: String::new(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] }
@@ -384,6 +440,61 @@ mod tests {
         mcp.server = Some("board".into());
         assert_eq!(lang_for(&mcp, "{\"a\": 1}", true), "json");
         assert_eq!(lang_for(&mcp, "plain words", false), "");
+    }
+
+    /// A wide picture takes the column's width, a tall one stops at the cap, a tiny one stays tiny.
+    #[test]
+    fn image_box_wide_tall_and_tiny() {
+        let wide = png(2000, 500);
+        assert_eq!(image_box(&wide, 744.), Some((744., 186.)));
+        let tall = png(600, 1800);
+        let (w, h) = image_box(&tall, 744.).unwrap();
+        assert_eq!(h, IMAGE_MAX_H);
+        assert!((w / h - 1. / 3.).abs() < 1e-4);
+        assert_eq!(image_box(&png(16, 12), 744.), Some((16., 12.)));
+        assert_eq!(image_box(b"not an image", 744.), None);
+    }
+
+    struct BlockHost {
+        ui: Ui,
+        image: moe_core::Img,
+        col: f32,
+    }
+
+    impl Render for BlockHost {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let p = Pal::of(cx);
+            div().w(z(self.col)).child(self.ui.image_block(&I18n::new(moe_i18n::Lang::En), &self.image, self.col, &p))
+        }
+    }
+
+    /// Painted, the box is the computed one — in a narrow column too, and the same before and after
+    /// the texture lands (no jump).
+    #[gpui::test]
+    fn image_block_paints_the_computed_box(cx: &mut TestAppContext) {
+        cx.update(gpui::component::init);
+        for (iw, ih, col) in [(2000, 500, 744.), (600, 1800, 744.), (16, 12, 744.), (2000, 500, 300.)] {
+            let bytes = png(iw, ih);
+            let want = image_box(&bytes, col).unwrap();
+            let image = moe_core::Img::new("image/png", bytes);
+            for warm in [false, true] {
+                let img = image.clone();
+                let (_, vcx) = cx.add_window_view(move |_, _| {
+                    let mut ui = Ui::default();
+                    if warm {
+                        ui.texture(&img);
+                    }
+                    BlockHost { ui, image: img, col }
+                });
+                vcx.simulate_resize(size(px(1000.), px(800.)));
+                vcx.run_until_parked();
+                vcx.update(|w, cx| w.draw(cx).clear(cx));
+                let got = vcx.debug_bounds("image-block").expect("block painted");
+                let z = f32::from(z(1.));
+                let (gw, gh) = (f32::from(got.size.width) / z, f32::from(got.size.height) / z);
+                assert!((gw - want.0).abs() < 1. && (gh - want.1).abs() < 1., "{iw}x{ih} in {col} (warm {warm}): {gw}x{gh}, want {want:?}");
+            }
+        }
     }
 
     #[test]
