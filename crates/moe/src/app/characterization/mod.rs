@@ -41,6 +41,7 @@ mod group_647;
 mod density_642;
 mod discord_647;
 mod code_hides_chat_670;
+mod settings_684;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;
@@ -177,6 +178,15 @@ pub(crate) fn sync_mirror_of(m: &Entity<Moe>, vcx: &mut VisualTestContext, keys:
 /// A headless `Moe` in a test window. Every test passes its own project paths: the in-memory
 /// database is shared by the whole test binary.
 pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
+    moe_in(cx, false)
+}
+
+/// The same, with the window wrapped in the component `Root` as the app does, so dialogs (Settings, card #684) have a layer to open in.
+pub(crate) fn moe_rooted(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
+    moe_in(cx, true)
+}
+
+fn moe_in(cx: &mut TestAppContext, rooted: bool) -> (Entity<Moe>, &mut VisualTestContext) {
     // One test at a time: they share the in-memory database, and `pending_queues` is one setting (ADR 0038).
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     static HOLDER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -217,7 +227,7 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     // The screen another test left (card #625) is not where this one starts: a launch would open it.
     moe_host::store::set_setting("test: no last view", "last_view", "");
     moe_host::store::flush();
-    let (view, vcx) = launch(cx);
+    let (view, vcx) = launch(cx, rooted);
     // Sessions other tests saved into the shared database are not this test's.
     view.update(vcx, |m, _| {
         m.with_host(move |h| h.sessions.clear());
@@ -233,13 +243,25 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
 /// not be used afterwards; nothing is cleared, so the launch restores what the last run left.
 pub(crate) fn restart(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
     moe_host::store::flush();
-    let (view, vcx) = launch(cx);
+    let (view, vcx) = launch(cx, false);
     vcx.run_until_parked();
     (view, vcx)
 }
 
-fn launch(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
-    let (view, vcx) = cx.add_window_view(Moe::new);
+fn launch(cx: &mut TestAppContext, rooted: bool) -> (Entity<Moe>, &mut VisualTestContext) {
+    let (view, vcx) = if rooted {
+        let made = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = made.clone();
+        let (_root, vcx) = cx.add_window_view(move |window, cx| {
+            let view = gpui::AppContext::new(cx, |cx| Moe::new(window, cx));
+            *slot.borrow_mut() = Some(view.clone());
+            gpui::component::Root::new(view, window, cx)
+        });
+        let view = made.borrow_mut().take().expect("the Moe entity was built");
+        (view, vcx)
+    } else {
+        cx.add_window_view(Moe::new)
+    };
     // The launch load of this `Moe` (sessions, pending queues, transcripts) lands on its own, from a background read: when it does,
     // `finish_launch` delivers and saves the queues of what it restored. Left to land mid-test, it saves another test's leftovers over
     // this one's queue (card #549). Wait for it here, on a channel the shell's own notify answers (no sleep): from here on the entity is

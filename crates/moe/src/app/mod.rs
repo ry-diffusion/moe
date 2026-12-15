@@ -109,6 +109,8 @@ pub struct Moe {
     pub row_hover: HashMap<(&'static str, u64), bool>,
     pub inspector_open: bool,
     pub inspector_anim: u64,
+    /// The Settings panel while it is open (⌘, closes it again): weak, so it reads as gone once the dialog has unmounted (card #684).
+    pub settings_view: Option<gpui::WeakEntity<crate::settings_window::SettingsWindow>>,
     /// Show thinking expanded (Claude's "thinking" transcript view), not just while streaming.
     pub thinking_expanded: bool,
     /// macOS notifications and the Dock badge.
@@ -394,6 +396,7 @@ impl Moe {
             row_hover: HashMap::new(),
             inspector_open: s.inspector.unwrap_or(true),
             inspector_anim: 0,
+            settings_view: None,
             thinking_expanded: s.thinking.unwrap_or(false),
             notifications: s.notifications.unwrap_or(true),
             push_url: s.push_url.clone().filter(|u| crate::push::valid_url(u).is_ok()),
