@@ -56,6 +56,8 @@ fn rig(stem: &str, uname: &str, fake_hash: Option<&str>, expected: Option<&str>)
     let (lp, tp) = (pair_srv.addr().port(), main_srv.addr().port());
 
     let mut setup = Setup::new("me@devbox", Artifact { path: bin, sha256: expected.map_or(sha.clone(), String::from), signature: None }, d.join("state"), "test mac").unwrap();
+    // Never the real Keychain: a file store inside the test's own directory.
+    setup.tokens = std::sync::Arc::new(moe_host::token_store::TokenStore::file_only(d.join("state").join("secrets")));
     setup.pair_local_port = Some(lp);
     setup.tunnel_local_port = Some(tp);
     setup.pair_remote_port = Some(23456);
@@ -95,10 +97,14 @@ fn the_whole_flow_installs_pairs_stores_the_token_and_lists_the_projects() {
     let l = log(&r);
     assert!(l.find("pair --port").unwrap() < l.find("install --listen").unwrap(), "{l}");
     assert!(l.contains("BatchMode=yes"));
-    // the token: 0600 file, no copy in the log
-    let token = std::fs::read_to_string(&added.token_file).unwrap();
+    // the token: in the store (the 0600 file here), no copy in the log, none in the old plain place
+    assert_eq!(added.stored_in, "file");
+    let token = r.setup.tokens.get("me@devbox").unwrap().unwrap().expose().to_string();
     assert_eq!(token.len(), 43);
     assert!(!l.contains(&token));
+    assert!(!r.dir.path().join("state/devboxes").exists(), "nothing in the old token file place");
+    devbox::forget(&r.setup.tokens, &r.setup.state_dir, "me@devbox").unwrap();
+    assert!(r.setup.tokens.get("me@devbox").unwrap().is_none(), "unpairing deletes the local token");
     assert_eq!(added.scope, "control");
     assert_eq!(added.projects, vec!["/home/dev/app".to_string()]);
     assert!(added.tunnel.is_running());

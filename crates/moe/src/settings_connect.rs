@@ -5,8 +5,10 @@
 //! host's sessions with the transcript of the one picked, the board's cards per lane, and a box to send or steer. It reads only through the
 //! client, never through this process's own Host, so the same drawing would serve a local one.
 //!
-//! The token is typed into a masked field, moved into a `Secret` when "Connect" is pressed, and the field is emptied at once. Nothing here
-//! saves the address or the token, and nothing logs them. [`ConnectSection::lines`] is the whole text of the screen as data, for the test.
+//! The token is typed into a masked field, moved into a `Secret` when "Connect" is pressed, and the field is emptied at once. After the
+//! host accepts it, the token goes to the [`TokenStore`] (Keychain / Secret Service, else a strict `0600` file; card #542, ADR 0091) under
+//! the address, so the next "Connect" with an empty token field reuses it. A refused token, or "Forget this device", deletes it. The
+//! address is not saved, and nothing logs the token. [`ConnectSection::lines`] is the whole text of the screen as data, for the test.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,6 +18,7 @@ use gpui::component::input::{Input, InputState};
 use gpui::component::{Sizable as _, h_flex, v_flex};
 use gpui::{AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, px};
 use moe_host::remote_view::{Action, Outcome, RemoteView};
+use moe_host::token_store::{StoreError, TokenStore};
 use moe_host::ws_client::{Link, Refusal, Secret, WsConfig};
 use moe_i18n::I18n;
 use moe_proto::ErrorCode;
@@ -29,8 +32,25 @@ pub enum Note {
     Failed(ErrorCode, String),
 }
 
+/// What the secret store said last, in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoreNote {
+    /// Kept in "keychain" or "file".
+    Saved(&'static str),
+    Forgotten,
+    /// The token the host refused was deleted from this device: pair again.
+    PairAgain,
+    Failed(StoreError),
+}
+
 pub struct ConnectSection {
     i18n: Arc<I18n>,
+    tokens: Arc<TokenStore>,
+    /// The address and the typed token of the connection in progress, kept until the host accepts it and the token can be saved.
+    unsaved: Option<(String, Secret)>,
+    /// The address of the connection in progress, for "forget" and for a refusal.
+    addr: String,
+    store_note: Option<StoreNote>,
     address: Entity<InputState>,
     token: Entity<InputState>,
     message: Entity<InputState>,
@@ -40,12 +60,12 @@ pub struct ConnectSection {
 }
 
 impl ConnectSection {
-    pub fn new(i18n: Arc<I18n>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(i18n: Arc<I18n>, tokens: Arc<TokenStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (a, t, m) = (i18n.t("set-connect-address"), i18n.t("set-connect-token"), i18n.t("set-connect-message"));
         let address = cx.new(|cx| InputState::new(window, cx).placeholder(a));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t));
         let message = cx.new(|cx| InputState::new(window, cx).placeholder(m));
-        Self { i18n, address, token, message, view: None, selected: None, note: None }
+        Self { i18n, tokens, unsaved: None, addr: String::new(), store_note: None, address, token, message, view: None, selected: None, note: None }
     }
 
     pub fn set_i18n(&mut self, i18n: Arc<I18n>) {
@@ -55,11 +75,32 @@ impl ConnectSection {
     /// "Connect": builds the client from the two fields and empties the token field.
     pub fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let addr = self.address.read(cx).value().trim().to_string();
-        let token = Secret::new(self.token.read(cx).value().trim().to_string());
+        let typed = Secret::new(self.token.read(cx).value().trim().to_string());
         self.token.update(cx, |s, cx| s.set_value("", window, cx));
-        if addr.is_empty() || token.is_empty() {
+        if addr.is_empty() {
             return;
         }
+        self.store_note = None;
+        // An empty field means "use the one saved for this address".
+        let token = if typed.is_empty() {
+            match self.tokens.get(&addr) {
+                Ok(Some(saved)) => saved,
+                Ok(None) => {
+                    self.store_note = Some(StoreNote::PairAgain);
+                    cx.notify();
+                    return;
+                }
+                Err(e) => {
+                    self.store_note = Some(StoreNote::Failed(e));
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            self.unsaved = Some((addr.clone(), typed.clone()));
+            typed
+        };
+        self.addr.clone_from(&addr);
         self.note = None;
         self.selected = None;
         self.view = Some(RemoteView::connect(WsConfig::new(addr, token), None));
@@ -78,14 +119,72 @@ impl ConnectSection {
     }
 
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.unsaved = None;
         self.view = None;
         self.selected = None;
         self.note = None;
         cx.notify();
     }
 
+    /// Unpair on this device: deletes the saved token (every store) and closes the connection. The host still lists the device until it
+    /// revokes it; this device can no longer present the token.
+    pub fn forget(&mut self, cx: &mut Context<Self>) {
+        let addr = self.address_text(cx);
+        self.store_note = Some(match self.tokens.delete(&addr) {
+            Ok(()) => StoreNote::Forgotten,
+            Err(e) => StoreNote::Failed(e),
+        });
+        self.unsaved = None;
+        self.view = None;
+        self.selected = None;
+        self.note = None;
+        cx.notify();
+    }
+
+    fn address_text(&self, cx: &Context<Self>) -> String {
+        let typed = self.address.read(cx).value().trim().to_string();
+        if typed.is_empty() { self.addr.clone() } else { typed }
+    }
+
+    /// The token is kept only once the host accepted it, and deleted as soon as the host refuses it (revoked, expired or unknown).
+    fn settle_token(&mut self) {
+        match self.view.as_ref().and_then(RemoteView::link) {
+            Some(Link::Connected { .. }) => {
+                if let Some((addr, token)) = self.unsaved.take() {
+                    self.store_note = Some(match self.tokens.set(&addr, &token) {
+                        Ok(kept) => StoreNote::Saved(kept),
+                        Err(e) => StoreNote::Failed(e),
+                    });
+                }
+            }
+            Some(Link::Refused(Refusal::Token)) => {
+                self.unsaved = None;
+                if self.store_note != Some(StoreNote::PairAgain) {
+                    self.store_note = Some(match self.tokens.delete(&self.addr) {
+                        Ok(()) => StoreNote::PairAgain,
+                        Err(e) => StoreNote::Failed(e),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn store_text(&self, n: &StoreNote) -> String {
+        let i = &self.i18n;
+        match n {
+            StoreNote::Saved("keychain") => i.t("set-connect-saved-keychain"),
+            StoreNote::Saved(_) => i.t("set-connect-saved-file"),
+            StoreNote::Forgotten => i.t("set-connect-forgotten"),
+            StoreNote::PairAgain => i.t(moe_host::token_store::pair_again_key()),
+            StoreNote::Failed(StoreError::Permissions(_)) => i.ta("set-connect-store-error", &[("why", i.t("set-connect-store-open").into())]),
+            StoreNote::Failed(e) => i.ta("set-connect-store-error", &[("why", e.to_string().into())]),
+        }
+    }
+
     /// Folds in what arrived; false once there is nothing to pump.
     fn pump(&mut self, cx: &mut Context<Self>) -> bool {
+        self.settle_token();
         let Some(view) = self.view.as_mut() else { return false };
         let (arrived, outcomes) = view.pump();
         if let Some(o) = outcomes.into_iter().last() {
@@ -161,6 +260,9 @@ impl ConnectSection {
         if let Some(n) = &self.note {
             v.push(self.note_text(n));
         }
+        if let Some(n) = &self.store_note {
+            v.push(self.store_text(n));
+        }
         if let Some(view) = self.view.as_mut() {
             let rows: Vec<String> = view.sessions().iter().map(|s| format!("{} · {:?}", s.title, s.status)).collect();
             v.push(self.i18n.t("set-connect-sessions"));
@@ -188,20 +290,26 @@ impl Render for ConnectSection {
         let connected = self.view.is_some();
         let mut col = v_flex().w_full().gap(px(6.));
         if connected {
-            let stop = this.clone();
+            let (stop, forget) = (this.clone(), this.clone());
             col = col.child(
                 h_flex()
                     .gap(px(8.))
                     .items_center()
                     .child(div().flex_1().child(self.link_text()))
-                    .child(Button::new("connect-stop").small().label(i.t("set-connect-stop")).on_click(move |_, _, cx| stop.update(cx, Self::disconnect))),
+                    .child(Button::new("connect-stop").small().label(i.t("set-connect-stop")).on_click(move |_, _, cx| stop.update(cx, Self::disconnect)))
+                    .child(Button::new("connect-forget").small().label(i.t("set-connect-forget")).on_click(move |_, _, cx| forget.update(cx, Self::forget))),
             );
         } else {
-            let go = this.clone();
+            let (go, forget) = (this.clone(), this.clone());
             col = col
                 .child(Input::new(&self.address).small())
                 .child(h_flex().gap(px(8.)).items_center().child(div().flex_1().child(Input::new(&self.token).small())).child(Button::new("connect-go").small().primary().label(i.t("set-connect-go")).on_click(move |_, window, cx| go.update(cx, |s, cx| s.connect(window, cx)))))
-                .child(div().text_size(px(12.)).text_color(p.subtle).child(self.link_text()));
+                .child(div().text_size(px(12.)).text_color(p.subtle).child(self.link_text()))
+                .child(Button::new("connect-forget-idle").small().label(i.t("set-connect-forget")).on_click(move |_, _, cx| forget.update(cx, Self::forget)));
+        }
+        if let Some(n) = self.store_note.clone() {
+            let color = if matches!(n, StoreNote::Saved(_) | StoreNote::Forgotten) { p.green } else { p.red };
+            col = col.child(div().text_size(px(12.)).text_color(color).child(self.store_text(&n)));
         }
         if let Some(n) = self.note.clone() {
             let color = if matches!(n, Note::Done(_)) { p.green } else { p.red };
@@ -247,6 +355,11 @@ impl Render for ConnectSection {
     }
 }
 
+/// The Keychain / Secret Service, then a `0600` file in Moe's data directory.
+fn system_store() -> TokenStore {
+    TokenStore::system(&moe_db::data_dir())
+}
+
 /// The Settings item: the section as an entity, created once.
 pub fn item(w: &mut crate::settings_window::SettingsWindow, i: &Arc<I18n>, window: &mut Window, cx: &mut Context<crate::settings_window::SettingsWindow>) -> gpui::component::setting::SettingItem {
     use gpui::component::setting::{SettingField, SettingItem};
@@ -254,7 +367,7 @@ pub fn item(w: &mut crate::settings_window::SettingsWindow, i: &Arc<I18n>, windo
         v.update(cx, |s, _| s.set_i18n(i.clone()));
         v
     } else {
-        let v = cx.new(|cx| ConnectSection::new(i.clone(), window, cx));
+        let v = cx.new(|cx| ConnectSection::new(i.clone(), Arc::new(system_store()), window, cx));
         *w.connect_ui_mut() = Some(v.clone());
         v
     };
@@ -272,9 +385,10 @@ mod tests {
     #[gpui::test]
     fn the_screen_starts_off_and_speaks_plainly(cx: &mut gpui::TestAppContext) {
         cx.update(gpui::component::init);
+        let tmp = moe_tmp::TempPath::dir("connect-542-a");
         for (lang, none, unavailable) in [(Lang::En, "Not connected", "That is not possible remotely yet."), (Lang::PtBr, "Sem conexão", "Ainda não dá para fazer isso remotamente.")] {
             let i18n = Arc::new(I18n::new(lang));
-            let (section, vcx) = cx.add_window_view(|window, cx| ConnectSection::new(i18n.clone(), window, cx));
+            let (section, vcx) = cx.add_window_view(|window, cx| ConnectSection::new(i18n.clone(), Arc::new(TokenStore::file_only(tmp.path().join("secrets"))), window, cx));
             assert_eq!(section.update(vcx, |s, _| s.lines()), vec![none.to_string()]);
             let text = section.update(vcx, |s, _| s.note_text(&Note::Failed(ErrorCode::NotAvailable, "send_message: not available in the daemon yet".into())));
             assert_eq!(text, unavailable);
@@ -299,6 +413,99 @@ mod tests {
                 assert!(std::time::Instant::now() < end, "never refused: {lines:?}");
                 std::thread::sleep(Duration::from_millis(20));
             }
+        }
+    }
+
+    const TOKEN: &str = "tok-0123456789abcdefghijklmnopqrstuvwxyzABCDEFG";
+
+    /// Waits (with a ceiling) until the section's link line satisfies `done`, pumping as the screen's own timer does.
+    fn wait_link(section: &Entity<ConnectSection>, vcx: &mut gpui::VisualTestContext, done: impl Fn(&mut ConnectSection) -> bool) {
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if section.update(vcx, |s, cx| {
+                s.pump(cx);
+                done(s)
+            }) {
+                return;
+            }
+            assert!(std::time::Instant::now() < end, "the link never got there");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A typed token is kept only after the host accepts it; the next Connect with an empty field reuses it; "Forget" deletes it. The host
+    /// is the daemon's own server on a loopback port, the store a file in a temporary directory (never the Keychain).
+    #[gpui::test]
+    fn a_token_is_saved_once_accepted_reused_and_forgotten(cx: &mut gpui::TestAppContext) {
+        use moe_daemon::auth::{Auth, AuthConfig, system_clock};
+        use moe_daemon::net::{self, Config, Role};
+        use moe_daemon::policy::Scope;
+        cx.update(gpui::component::init);
+        let tmp = moe_tmp::TempPath::dir("connect-542-b");
+        let auth = Auth::new(moe_db::Db::memory().unwrap(), system_clock(), AuthConfig::default(), None);
+        let (code, _) = auth.issue_code(Scope::Read).unwrap();
+        let paired = auth.pair(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), &code.expose(), "t").unwrap();
+        let token = paired.token.expose().to_string();
+        let srv = net::start(moe_host::hub::Hub::default(), 0, Config::new(auth.clone(), Role::Main)).unwrap();
+        let addr = srv.addr().to_string();
+        let store = Arc::new(TokenStore::file_only(tmp.path().join("secrets")));
+        let (section, vcx) = cx.add_window_view(|window, cx| ConnectSection::new(Arc::new(I18n::new(Lang::En)), store.clone(), window, cx));
+
+        section.update_in(vcx, |s, window, cx| {
+            s.address.update(cx, |a, cx| a.set_value(addr.clone(), window, cx));
+            s.token.update(cx, |t, cx| t.set_value(token.clone(), window, cx));
+            s.connect(window, cx);
+        });
+        assert_eq!(store.get(&addr).unwrap(), None, "nothing is saved before the host accepts the token");
+        wait_link(&section, vcx, |s| matches!(s.view.as_ref().and_then(RemoteView::link), Some(Link::Connected { .. })) && s.store_note.is_some());
+        assert_eq!(store.get(&addr).unwrap().unwrap().expose(), token);
+        assert!(section.update(vcx, |s, _| s.lines()).iter().any(|l| l.contains("private file")), "it says where it kept the token");
+
+        // Disconnect, then Connect again with the field empty: the saved token is used.
+        section.update(vcx, ConnectSection::disconnect);
+        section.update_in(vcx, ConnectSection::connect);
+        wait_link(&section, vcx, |s| matches!(s.view.as_ref().and_then(RemoteView::link), Some(Link::Connected { .. })));
+
+        // Forget: gone from the store, the screen says to pair again.
+        section.update(vcx, ConnectSection::forget);
+        assert_eq!(store.get(&addr).unwrap(), None);
+        let lines = section.update(vcx, |s, _| s.lines());
+        assert!(lines.iter().any(|l| l.contains("Pair this device again")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains(&token)));
+    }
+
+    /// A token the host refuses (here: a host that answers 401) is deleted from the store and the screen asks to pair again, in both languages.
+    #[gpui::test]
+    fn a_refused_token_is_deleted_and_the_screen_asks_to_pair_again(cx: &mut gpui::TestAppContext) {
+        use std::io::{Read as _, Write as _};
+        cx.update(gpui::component::init);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten().take(20) {
+                let mut stream = stream;
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            }
+        });
+        for (lang, expect) in [(Lang::En, "Pair this device again"), (Lang::PtBr, "Pareie este dispositivo de novo")] {
+            let tmp = moe_tmp::TempPath::dir("connect-542-c");
+            let store = Arc::new(TokenStore::file_only(tmp.path().join("secrets")));
+            store.set(&addr, &Secret::new(TOKEN)).unwrap();
+            let (section, vcx) = cx.add_window_view(|window, cx| ConnectSection::new(Arc::new(I18n::new(lang)), store.clone(), window, cx));
+            section.update_in(vcx, |s, window, cx| {
+                s.address.update(cx, |a, cx| a.set_value(addr.clone(), window, cx));
+                s.connect(window, cx);
+            });
+            wait_link(&section, vcx, |s| s.store_note == Some(StoreNote::PairAgain));
+            assert_eq!(store.get(&addr).unwrap(), None, "the refused token is gone from the store");
+            let lines = section.update(vcx, |s, _| s.lines());
+            assert!(lines.iter().any(|l| l.contains(expect)), "{lines:?}");
+            assert!(!lines.iter().any(|l| l.contains(TOKEN)));
+            // Connect with nothing typed and nothing saved: the same words, no connection made.
+            section.update_in(vcx, ConnectSection::connect);
+            assert!(section.update(vcx, |s, _| s.lines()).iter().any(|l| l.contains(expect)));
         }
     }
 }

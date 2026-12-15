@@ -1130,6 +1130,13 @@ set-connect-unavailable = Ainda não dá para fazer isso remotamente.
 set-connect-forbidden = Este dispositivo só pode ler.
 set-connect-notfound = Essa sessão ou card não está no host.
 set-connect-failed = Não deu certo: { $why }
+set-connect-forget = Esquecer este dispositivo
+set-connect-saved-keychain = Token guardado no chaveiro do sistema.
+set-connect-saved-file = Sem chaveiro: token guardado num arquivo privado que só você lê.
+set-connect-forgotten = Esquecido. Pareie este dispositivo de novo para reconectar.
+set-connect-store-error = Não deu para usar o token guardado: { $why }
+set-connect-store-open = o arquivo do token está aberto para outros usuários, então o Moe não vai usá-lo
+token-pair-again = O token guardado não foi achado ou foi recusado. Pareie este dispositivo de novo e digite o novo token.
 
 # As abas Chat | Code (card #647)
 tab-chat = Chat
