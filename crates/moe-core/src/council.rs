@@ -11,8 +11,6 @@ use std::fmt::Write as _;
 /// A vote below this confidence counts as low; a council whose winning side is low falls back
 /// to the conservative option.
 pub const LOW_CONFIDENCE: u8 = 50;
-/// Default daily token budget per project (estimated: prompt and answer chars / 4).
-pub const DEFAULT_BUDGET: i64 = 200_000;
 
 pub const ROLES: [&str; 3] = ["product", "engineering", "risk"];
 
@@ -205,11 +203,6 @@ pub fn tokens(prompt: &str, answer: &str) -> i64 {
     ((prompt.len() + answer.len()) / 4) as i64
 }
 
-/// Whether a council (about 7 calls) still fits the day's budget.
-pub fn within_budget(spent: i64, budget: i64, estimate: i64) -> bool {
-    spent + estimate <= budget
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
     Claude,
@@ -335,11 +328,5 @@ mod tests {
         assert_eq!(r[0], roster(true, true)[0], "other roles keep the default");
         let codex_pick = |_: &str| Some((Engine::Codex, String::new()));
         assert_eq!(roster_with(true, false, codex_pick), roster(true, false), "no codex CLI: defaults stay");
-    }
-
-    #[test]
-    fn the_budget_caps_a_council() {
-        assert!(within_budget(100, 1000, 900));
-        assert!(!within_budget(101, 1000, 900));
     }
 }

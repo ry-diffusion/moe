@@ -921,6 +921,7 @@ impl Host {
     /// The probes landed: every project that has Autopilot on is decided, then the end of the tick (the build and the restart) runs.
     fn autopilot_decide(&mut self, snapshot: Snapshot, reads: &TickReads) {
         let (projects, data_free) = self.autopilot_probed(snapshot);
+        self.council_limit_reset(moe_db::now());
         for project in projects {
             // The project may have switched autopilot off while the snapshot was gathered.
             if self.autopilot_on(&project) {
