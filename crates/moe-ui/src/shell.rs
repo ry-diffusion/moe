@@ -75,6 +75,28 @@ pub trait ShellActions: Sized + 'static {
     fn open_participant_session(&mut self, sid: u64, project: &Path, cx: &mut Context<Self>);
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
+    /// The create screen's example chip: fill the field with the start of a sentence.
+    fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>);
+    /// "See the plan": make the plan from the words in the field (nothing is written).
+    fn create_see_plan(&mut self, cx: &mut Context<Self>);
+    /// "Edit" on the plan: back to the idea.
+    fn create_edit_idea(&mut self, cx: &mut Context<Self>);
+    /// "Change folder": where new projects go.
+    fn create_change_parent(&mut self, cx: &mut Context<Self>);
+    /// "Looks good, start": the user said yes, the Host writes the folder.
+    fn create_confirm(&mut self, cx: &mut Context<Self>);
+    /// The create screen's link to the advanced "new project" dialog.
+    fn new_project(&mut self, cx: &mut Context<Self>);
+    /// A setup step's button: open the page or run the command in a terminal tab.
+    fn setup_act(&mut self, id: moe_core::starter::SetupId, cx: &mut Context<Self>);
+    /// "Stop" on the step that runs in a terminal tab.
+    fn setup_stop(&mut self, cx: &mut Context<Self>);
+    /// The small "copy the command" link.
+    fn setup_copy(&mut self, id: moe_core::starter::SetupId, cx: &mut Context<Self>);
+    /// "I did it", for the steps Moe cannot see.
+    fn setup_confirm(&mut self, id: moe_core::starter::SetupId, cx: &mut Context<Self>);
+    /// Leaves the setup list for the new project's board.
+    fn create_open_board(&mut self, cx: &mut Context<Self>);
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
@@ -137,4 +159,10 @@ pub trait ShellReads {
     fn fujoshi_name(&self) -> &'static str;
     /// The panes `sid` shows (the artifact pane reads which artifact is picked).
     fn layout_of(&self, sid: u64) -> Option<&crate::tiles::Layout>;
+    /// The create screen's state, while it is open.
+    fn create_flow(&self) -> Option<&crate::create::CreateFlow>;
+    /// The idea field of the create screen.
+    fn create_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState>;
+    /// The "show details" switch of the board screens (the setup list reads it for the copy link).
+    fn board_details(&self) -> bool;
 }

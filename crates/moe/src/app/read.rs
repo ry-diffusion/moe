@@ -16,6 +16,18 @@ use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SessionMirror};
 /// The screens' reads of the shell (card #657): the same borrows the inherent methods hand out, through the trait the `Ui` screens take.
 impl moe_ui::shell::ShellReads for Moe {
+    fn create_flow(&self) -> Option<&moe_ui::create::CreateFlow> {
+        self.create.as_ref()
+    }
+
+    fn create_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState> {
+        &self.create_input
+    }
+
+    fn board_details(&self) -> bool {
+        self.board_details
+    }
+
     fn ui(&self) -> &moe_ui::ui::Ui {
         &self.ui
     }

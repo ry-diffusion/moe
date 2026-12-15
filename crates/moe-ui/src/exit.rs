@@ -7,7 +7,8 @@
 //! The wait is a deadline, not a frame count: [`Exits::next_deadline`] and [`Lingering::deadline`] tell the owner when to wake
 //! (one timer of the exit's own length). Nothing renders while it waits, so the CPU idles through it.
 
-use std::{collections::HashMap, hash::Hash, time::Instant};
+use crate::time::Instant;
+use std::{collections::HashMap, hash::Hash};
 
 use crate::motion::exit_duration;
 

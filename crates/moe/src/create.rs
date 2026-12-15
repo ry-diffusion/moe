@@ -2,55 +2,17 @@
 //! user can do outside Moe. The decisions are the Host's (`moe_host::starter`); this is the screen's state and its handlers.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{Context, Window};
-use moe_host::starter::{self, Created, Plan, SetupAction, SetupId, SetupState};
+use moe_host::starter::{self, Created, Plan, SetupAction, SetupId};
 
 use crate::app::Moe;
 
 /// How often Moe looks again at the steps the user is doing (a localhost connection and a few file checks, off the UI thread).
 const RECHECK: Duration = Duration::from_secs(2);
 
-pub(crate) enum Stage {
-    /// Writing the idea.
-    Idea,
-    /// The plan is shown; nothing exists yet.
-    Plan(Plan),
-    /// The folder is being made.
-    Working,
-    /// The folder exists; these are the steps left for the user.
-    Setup(SetupView),
-}
-
-pub(crate) struct SetupView {
-    pub created: Created,
-    /// Each step and what Moe last saw (`None` before the first look).
-    pub states: Vec<(SetupId, Option<SetupState>)>,
-    /// Steps the user said they did (the ones Moe cannot see).
-    pub confirmed: HashSet<SetupId>,
-    pub copied: Option<SetupId>,
-    /// The terminal tab Moe opened for `rojo serve`: the session it belongs to and the tab.
-    pub serve_tab: Option<(u64, u32)>,
-}
-
-impl SetupView {
-    pub fn is_done(&self, id: SetupId) -> bool {
-        self.confirmed.contains(&id) || self.states.iter().any(|(s, st)| *s == id && *st == Some(SetupState::Done))
-    }
-
-    pub fn all_done(&self) -> bool {
-        self.states.iter().all(|(s, _)| self.is_done(*s))
-    }
-}
-
-pub(crate) struct CreateFlow {
-    pub parent: PathBuf,
-    pub stage: Stage,
-    /// A sentence for the user (already translated) when the last step could not go on.
-    pub error: Option<String>,
-}
+pub(crate) use moe_ui::create::{CreateFlow, SetupView, Stage};
 
 impl Moe {
     /// The sidebar's "Start from an idea", the empty Moe's button and ⇧⌘N all come here.
@@ -193,7 +155,7 @@ impl Moe {
                     Ok(Some(ids)) => ids,
                     _ => return,
                 };
-                let seen = cx.background_executor().spawn(async move { ids.into_iter().map(|i| (i, i.check())).collect::<Vec<_>>() }).await;
+                let seen = cx.background_executor().spawn(async move { ids.into_iter().map(|i| (i, moe_host::starter::check(i))).collect::<Vec<_>>() }).await;
                 let alive = this
                     .update(cx, |this, cx| {
                         let Some(Stage::Setup(s)) = this.create.as_mut().map(|c| &mut c.stage) else { return false };

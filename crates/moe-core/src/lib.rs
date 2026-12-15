@@ -19,6 +19,7 @@ pub mod persona;
 pub mod repomap;
 pub mod search;
 pub mod sleep;
+pub mod starter;
 pub mod text;
 pub mod transcript;
 pub mod version;
