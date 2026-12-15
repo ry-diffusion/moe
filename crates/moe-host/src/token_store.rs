@@ -132,8 +132,10 @@ mod private {
         Ok(create)
     }
 
-    pub fn file_is_private(_: &Path) -> Result<bool, StoreError> {
-        Ok(true)
+    /// No mode bits to check here, but a missing file is still `Io(NotFound)`, exactly as on unix.
+    pub fn file_is_private(path: &Path) -> Result<bool, StoreError> {
+        let m = std::fs::symlink_metadata(path).map_err(|e| io(&e))?;
+        Ok(m.is_file())
     }
 
     pub fn create(path: &Path) -> Result<std::fs::File, StoreError> {
@@ -471,6 +473,16 @@ mod tests {
         assert!(files(&d.path().join("secrets")).is_empty(), "no file left");
         assert_eq!(store.get("box").unwrap(), None);
         store.delete("box").unwrap();
+    }
+
+    #[test]
+    fn a_missing_account_file_in_an_existing_secrets_dir_is_no_token() {
+        let d = moe_tmp::TempPath::dir("tok-missing");
+        let dir = d.path().join("secrets");
+        let store = TokenStore::file_only(&dir);
+        store.set("other", &Secret::new(TOKEN)).unwrap();
+        assert!(dir.is_dir());
+        assert_eq!(store.get("never-saved").unwrap(), None);
     }
 
     #[cfg(unix)]
