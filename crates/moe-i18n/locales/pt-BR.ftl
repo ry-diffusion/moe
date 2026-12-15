@@ -48,6 +48,8 @@ queue-images = { $n ->
     [one] [Imagem]
    *[other] [{ $n } imagens]
     }
+image-loading = Carregando imagem…
+image-failed = Imagem indisponível
 queue-label = Na fila
 queue-edit = Editar
 queue-edit-tip = Voltar para o campo de mensagem
