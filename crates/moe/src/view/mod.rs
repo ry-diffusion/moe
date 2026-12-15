@@ -73,7 +73,7 @@ pub(crate) use moe_ui::kit::IC_MD;
 /// Keys in `Moe::open` for the inspector's expandable sections (never a transcript index).
 const CTX_KEY: usize = usize::MAX - 1;
 
-pub(crate) use moe_ui::kit::{secs_text, tokens_text, thinking_glyph};
+pub(crate) use moe_ui::kit::{secs_text, tokens_text};
 
 const MCP_KEY: usize = usize::MAX - 2;
 
@@ -145,21 +145,12 @@ pub(crate) fn notice_color_of(p: &Pal, c: moe_core::notice::Color) -> Hsla {
 }
 
 
-/// Claude Code's working glyph: ·✢✳✶✻✽ and back, 120 ms a frame.
-///
-/// The animation is stepped (one step per glyph frame), so gpui re-renders the owning view only when
-/// the glyph changes (a timer, 8.3 Hz) and not on every display-link frame (card #332): before, a
-/// working agent forced a full-window layout 60-120 times a second.
-pub(crate) fn glyph(id: &'static str, color: Hsla) -> impl IntoElement {
-    thinking_glyph(ElementId::Name(id.into()), color)
-}
-
 pub(super) use moe_ui::sidebar_list::pulse_animation;
 
 #[cfg(test)]
 mod glyph_tests {
     use super::*;
-    use moe_ui::kit::{glyph_frame, thinking_verb_label};
+    use moe_ui::kit::{glyph_frame, thinking_glyph, thinking_verb_label};
     use std::{cell::Cell, rc::Rc, time::Duration};
     use crate::theme::SP_1;
 

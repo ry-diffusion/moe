@@ -197,6 +197,38 @@ pub trait ShellActions: Sized + 'static {
     fn session_menu(&self, sid: u64, bulk: Option<Vec<u64>>, cx: &Context<Self>) -> crate::sidebar::MenuFn;
     /// The context menu of a project row (the orchestrator's items continue it when `has_coord`).
     fn project_menu(&self, entity: gpui::Entity<Self>, project: &Path, has_coord: bool) -> crate::sidebar::MenuFn;
+
+    // ---- The board (card #701). One block. ----
+    /// The "Details" switch of the board: show or hide the lanes, gates and pickers behind the plain words.
+    fn toggle_board_details(&mut self, cx: &mut Context<Self>);
+    /// The orchestrator's strip and the empty board's button: open the coordinator's session of `project`, or start it.
+    fn board_open_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>);
+    /// A click in one of the board's menus (a pick, the WIP limit, the restart).
+    fn board_act(&mut self, project: &Path, act: crate::board::BoardAct, cx: &mut Context<Self>);
+    /// A card dropped on (or moved by the menu to) lane `lane`: the write goes to the Host, the board shows the lane at once.
+    fn board_move_card(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String>;
+    /// The Autopilot button: the settings dialog (Autopilot, the consequence gate, the agent council) of `project`.
+    fn open_autopilot_dialog(&mut self, project: &Path, window: &mut Window, cx: &mut Context<Self>);
+    /// The inbox's watcher button: opens or closes the panel (and reads the watchers again).
+    fn watcher_toggle_panel(&mut self, cx: &mut Context<Self>);
+    /// A watcher's pause or resume.
+    fn watcher_pause(&mut self, id: String, paused: bool, cx: &mut Context<Self>);
+    /// A watcher's remove.
+    fn watcher_remove(&mut self, id: String, cx: &mut Context<Self>);
+    /// The watcher panel's "watch": reads the field and the ticked triggers and asks the Host.
+    fn watcher_add(&mut self, project: &Path, window: &mut Window, cx: &mut Context<Self>);
+    /// "Link design" on a card: lists the frames of the open design document (off the UI thread) into `Ui::board.design_pick`.
+    fn design_pick_open(&mut self, card: i64, cx: &mut Context<Self>);
+    /// A frame picked in that popup: link it to the card.
+    fn design_link(&mut self, card: i64, doc: String, frame: i64, cx: &mut Context<Self>);
+    /// A card's "design changed" chip: compare the frame.
+    fn design_compare(&mut self, doc: String, frame: i64, window: &mut Window, cx: &mut Context<Self>);
+    /// A settings change (Autopilot, the gate, the council, a council pick) as a protocol command.
+    fn set_setting(&mut self, cmd: moe_proto::Command, cx: &mut Context<Self>);
+    /// The council's decision `id`, overturned.
+    fn council_overturn_decision(&mut self, id: i64, cx: &mut Context<Self>);
+    /// "Seen" in a card's menu: the design change is acknowledged.
+    fn design_seen(&mut self, card: i64, cx: &mut Context<Self>);
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
@@ -335,4 +367,22 @@ pub trait ShellReads {
     fn persona_name(&self, card_id: i64) -> Option<String>;
     /// Now in the user's time zone (this crate has no clock that works on wasm32).
     fn now_zoned(&self) -> jiff::ZonedDateTime;
+
+    // ---- The board (card #701). One block. ----
+    /// What the board's header says for `project`, whose cards are `cards`.
+    fn board_head(&self, project: &Path, cards: &[moe_proto::CardView]) -> crate::board_view::BoardHead;
+    /// The entries of one of the header's engine menus, read when it opens.
+    fn board_picker_entries(&self, project: &Path, which: crate::board_view::Picker) -> Vec<crate::board::MenuEntry>;
+    /// The live footer of a card whose worker has a session.
+    fn worker_footer_of(&self, card: &moe_proto::CardView) -> Option<crate::board_view::WorkerFooter>;
+    /// The project's watchers.
+    fn watcher_rows_of(&self, project: &Path) -> Vec<crate::board_view::WatcherRowView>;
+    /// What the Autopilot dialog shows for `project`.
+    fn autopilot_model(&self, project: &Path) -> crate::autopilot_dialog::AutopilotModel;
+    /// The design frame of card `id` that changed under it (document, frame), if one did.
+    fn design_changed_of(&self, id: i64) -> Option<(String, i64)>;
+    /// The watcher panel's field.
+    fn watcher_input(&self) -> &gpui::Entity<gpui::component::input::InputState>;
+    /// The board's lanes scroll horizontally together.
+    fn board_lanes_scroll(&self) -> &gpui::ScrollHandle;
 }

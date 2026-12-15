@@ -154,6 +154,38 @@ impl moe_ui::shell::ShellReads for Moe {
         jiff::ZonedDateTime::now()
     }
 
+    fn board_head(&self, project: &std::path::Path, cards: &[moe_proto::CardView]) -> moe_ui::board_view::BoardHead {
+        self.board_head_of(project, cards)
+    }
+
+    fn board_picker_entries(&self, project: &std::path::Path, which: moe_ui::board_view::Picker) -> Vec<moe_ui::board::MenuEntry> {
+        self.board_picker_entries_of(project, which)
+    }
+
+    fn worker_footer_of(&self, card: &moe_proto::CardView) -> Option<moe_ui::board_view::WorkerFooter> {
+        self.worker_footer(card)
+    }
+
+    fn watcher_rows_of(&self, project: &std::path::Path) -> Vec<moe_ui::board_view::WatcherRowView> {
+        self.watcher_rows_view(project)
+    }
+
+    fn autopilot_model(&self, project: &std::path::Path) -> moe_ui::autopilot_dialog::AutopilotModel {
+        self.autopilot_model_of(project)
+    }
+
+    fn design_changed_of(&self, id: i64) -> Option<(String, i64)> {
+        self.design_changed.get(&id).cloned()
+    }
+
+    fn watcher_input(&self) -> &gpui::Entity<gpui::component::input::InputState> {
+        &self.watcher_input
+    }
+
+    fn board_lanes_scroll(&self) -> &gpui::ScrollHandle {
+        &self.board_lanes_scroll
+    }
+
     fn ui(&self) -> &moe_ui::ui::Ui {
         &self.ui
     }

@@ -527,6 +527,73 @@ impl moe_ui::shell::ShellActions for Moe {
     fn create_open_board(&mut self, cx: &mut Context<Self>) {
         Moe::create_open_board(self, cx);
     }
+
+    fn board_open_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>) {
+        match self.coordinator(&project) {
+            Some(id) => self.select(id, cx),
+            None => {
+                self.start_orchestrator(project, cx);
+            }
+        }
+    }
+
+    fn board_act(&mut self, project: &std::path::Path, act: moe_ui::board::BoardAct, cx: &mut Context<Self>) {
+        self.run_board_act(project, act, cx);
+    }
+
+    fn board_move_card(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        self.move_card_via_client(id, lane, cx)
+    }
+
+    fn open_autopilot_dialog(&mut self, project: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let (entity, title) = (cx.entity(), self.i18n.t("autopilot-settings-title"));
+        moe_ui::autopilot_dialog::open(window, cx, entity, project, title);
+    }
+
+    fn watcher_toggle_panel(&mut self, cx: &mut Context<Self>) {
+        self.toggle_watcher_panel(cx);
+    }
+
+    fn watcher_pause(&mut self, id: String, paused: bool, cx: &mut Context<Self>) {
+        self.pause_watcher(id, paused, cx);
+    }
+
+    fn watcher_remove(&mut self, id: String, cx: &mut Context<Self>) {
+        self.remove_watcher(id, cx);
+    }
+
+    fn watcher_add(&mut self, project: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_watcher(project, window, cx);
+    }
+
+    fn design_pick_open(&mut self, card: i64, cx: &mut Context<Self>) {
+        self.pick_design_frame(card, cx);
+    }
+
+    fn design_link(&mut self, card: i64, doc: String, frame: i64, cx: &mut Context<Self>) {
+        self.link_designs(card, vec![moe_host::design_link::DesignRef { doc, frame }], cx);
+    }
+
+    fn design_compare(&mut self, doc: String, frame: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.compare_design(doc, frame, window, cx);
+    }
+
+    fn design_seen(&mut self, card: i64, cx: &mut Context<Self>) {
+        Moe::design_seen(self, card, cx);
+    }
+
+    fn set_setting(&mut self, cmd: moe_proto::Command, cx: &mut Context<Self>) {
+        self.set_setting_via_client(cmd, cx);
+    }
+
+    fn council_overturn_decision(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.overturn_via_client(id, cx);
+    }
+
+    fn toggle_board_details(&mut self, cx: &mut Context<Self>) {
+        self.board_details = !self.board_details;
+        cx.notify();
+    }
 }
 
 #[cfg(test)]

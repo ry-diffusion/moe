@@ -8,19 +8,7 @@ use moe_host::watchers::Trigger;
 
 use super::Moe;
 
-/// The panel's view state.
-pub struct WatcherPanel {
-    /// Which of [`Trigger::ALL`] are ticked.
-    pub triggers: [bool; 4],
-    pub error: Option<String>,
-}
-
-impl Default for WatcherPanel {
-    fn default() -> Self {
-        // The same default as `watch_pr`: checks finished and closed.
-        Self { triggers: [true, false, false, true], error: None }
-    }
-}
+use moe_ui::board_view::WatcherPanel;
 
 impl Moe {
     /// Reads the watchers from the Host (off the UI thread) and repaints.
@@ -40,7 +28,8 @@ impl Moe {
     }
 
     pub(crate) fn toggle_watcher_panel(&mut self, cx: &mut Context<Self>) {
-        self.watcher_panel = if self.watcher_panel.is_some() { None } else { Some(WatcherPanel::default()) };
+        let b = &mut self.ui.board;
+        b.watcher_panel = if b.watcher_panel.is_some() { None } else { Some(WatcherPanel::default()) };
         self.refresh_watchers(cx);
         cx.notify();
     }
@@ -48,13 +37,13 @@ impl Moe {
     /// "Vigiar": registers the pasted target for the project's board with the ticked triggers.
     pub(crate) fn add_watcher(&mut self, project: &Path, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let text = self.watcher_input.read(cx).value().to_string();
-        let ticked: Vec<Trigger> = self.watcher_panel.as_ref().map_or_default(|p| Trigger::ALL.iter().zip(p.triggers).filter_map(|(t, on)| on.then_some(*t)).collect());
+        let ticked: Vec<Trigger> = self.ui.board.watcher_panel.as_ref().map_or_default(|p| Trigger::ALL.iter().zip(p.triggers).filter_map(|(t, on)| on.then_some(*t)).collect());
         let project = moe_host::orchestra::project_key(project);
         let answer = self.hcall_async("watcher_add_for_board", move |host| host.watcher_add_for_board(&project, &text, &ticked).map(|_| ()));
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await.unwrap_or_else(|| Err("Moe is closing".into()));
             this.update_in(cx, |this, window, cx| {
-                if let Some(panel) = this.watcher_panel.as_mut() {
+                if let Some(panel) = this.ui.board.watcher_panel.as_mut() {
                     panel.error = answer.clone().err();
                 }
                 if answer.is_ok() {

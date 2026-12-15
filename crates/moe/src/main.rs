@@ -9,11 +9,9 @@
 use moe_core::{ph, text};
 use moe_ui::{slow, spinner, tiles};
 mod app;
-mod autopilot_dialog;
 mod assets;
 mod design_ref;
-mod board_plain;
-mod board_view;
+mod board_shell;
 mod create;
 mod client;
 mod mention;

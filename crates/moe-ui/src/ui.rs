@@ -65,6 +65,8 @@ pub struct Ui {
     pub tasks: crate::tasks::TasksState,
     /// The Alterações pane (card #687).
     pub changes: crate::changes::ChangesState,
+    /// The board: open Consequences, the watcher panel, the "link design" popup (card #701).
+    pub board: crate::board_view::BoardState,
     pub card_titles: HashMap<i64, String>,
     /// Hover state of the sidebar rows that carry hover-only actions (card #683).
     pub row_hover: HashMap<(&'static str, u64), bool>,
@@ -100,6 +102,7 @@ impl Default for Ui {
             avatars: crate::avatar_stage::Avatars::default(),
             tasks: crate::tasks::TasksState::default(),
             changes: crate::changes::ChangesState::default(),
+            board: crate::board_view::BoardState::default(),
             card_titles: HashMap::new(),
             row_hover: HashMap::new(),
             textures: HashMap::new(),
