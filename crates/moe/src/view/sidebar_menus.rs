@@ -3,7 +3,7 @@ use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use moe_acp::AgentKind;
 
 use crate::app::Moe;
-use crate::board_view::{EngineModel, ModelClick, PickSpec, pick_menu};
+use crate::board_shell::{EngineModel, ModelClick, PickSpec, pick_menu};
 use crate::theme::z;
 use super::*;
 
@@ -136,7 +136,7 @@ impl Moe {
         });
         let rsub = {
             let (e, p, models, rm, auto) = (entity.clone(), proj.clone(), rev_models.clone(), rev_model.clone(), rev_auto.clone());
-            PopupMenu::build(window, cx, move |m, _, _| crate::board_view::reviewer_menu(m.max_h(z(420.)).scrollable(true), &e, &p, rev_cur, (rev_agent, rm.clone()), models.clone(), auto.clone()))
+            PopupMenu::build(window, cx, move |m, _, _| crate::board_shell::reviewer_menu(m.max_h(z(420.)).scrollable(true), &e, &p, rev_cur, (rev_agent, rm.clone()), models.clone(), auto.clone()))
         };
         let build_batch_sub = |scope: moe_core::migrate::BatchScope, window: &mut Window, cx: &mut gpui::App| {
             let (em, mopts) = (entity.clone(), mig_models.clone());

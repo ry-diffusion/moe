@@ -69,6 +69,8 @@ pub struct Ui {
     pub taskmgr: crate::taskmgr::TaskMgrState,
     /// The dock: drags and entrance counters (card #703).
     pub dock: crate::dock::DockState,
+    /// The board: open Consequences, the watcher panel, the "link design" popup (card #701).
+    pub board: crate::board_view::BoardState,
     pub card_titles: HashMap<i64, String>,
     pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// `moe_core::segments` of each answer by (session, item index), with the text length it was cut for.
@@ -104,6 +106,7 @@ impl Default for Ui {
             changes: crate::changes::ChangesState::default(),
             taskmgr: crate::taskmgr::TaskMgrState::default(),
             dock: crate::dock::DockState::default(),
+            board: crate::board_view::BoardState::default(),
             card_titles: HashMap::new(),
             textures: HashMap::new(),
             segments_cache: HashMap::new(),

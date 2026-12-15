@@ -141,15 +141,6 @@ impl Render for DragSession {
     }
 }
 
-/// Claude Code's working glyph: ·✢✳✶✻✽ and back, 120 ms a frame.
-///
-/// The animation is stepped (one step per glyph frame), so gpui re-renders the owning view only when
-/// the glyph changes (a timer, 8.3 Hz) and not on every display-link frame (card #332): before, a
-/// working agent forced a full-window layout 60-120 times a second.
-pub(crate) fn glyph(id: &'static str, color: Hsla) -> impl IntoElement {
-    thinking_glyph(ElementId::Name(id.into()), color)
-}
-
 /// The running-row pulse dot: 1100 ms, 11 steps (100 ms), so it re-renders 10 times a second, not per display frame (card #332).
 pub(super) fn pulse_animation() -> Animation {
     Animation::new(Duration::from_millis(1100)).repeat().with_easing(gpui::pulsating_between(0.4, 1.)).with_steps(11)
