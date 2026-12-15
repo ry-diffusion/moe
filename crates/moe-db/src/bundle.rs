@@ -1,4 +1,4 @@
-//! Card bundles (card #696, ADR 0094): a bundle is a card whose members are the cards with `pack_id` = its id. The members stay visible with
+//! Card bundles (card #696, ADR 0095): a bundle is a card whose members are the cards with `pack_id` = its id. The members stay visible with
 //! their own spec and log but do not run alone; the bundle takes one worker, one branch, one gate and one integrate for all of them.
 //!
 //! The bundle's dependencies are *derived*: the union of its members' dependencies that are not members themselves, written into

@@ -176,7 +176,7 @@ async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: boo
     Served { text: Ok(format!("card #{id} added to the inbox")), effects: vec![UiEffect::BoardChanged { after }] }
 }
 
-/// `board_bundle` (card #696, ADR 0094): creates a bundle of inbox cards, or adds members to one / takes them out.
+/// `board_bundle` (card #696, ADR 0095): creates a bundle of inbox cards, or adds members to one / takes them out.
 async fn board_bundle(h: &HostHandle, project: &std::path::Path, a: &Value) -> Served {
     let ids = |k: &str| -> Vec<i64> { a[k].as_array().map_or_default(|arr| arr.iter().filter_map(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim_start_matches('#').parse().ok()))).collect()) };
     let (cards, add, remove) = (ids("cards"), ids("add"), ids("remove"));
