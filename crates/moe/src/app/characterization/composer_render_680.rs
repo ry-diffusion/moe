@@ -104,8 +104,8 @@ fn the_box_has_claudes_padding_and_the_same_rectangles_in_light_and_dark(cx: &mu
     assert!(attach.top() - boxb.top() >= z(BOX_PAD), "and at least one padding from the top (the text may be taller than the button)");
     near(chin.top() - boxb.bottom(), z(DOCK_GAP), 1., "the chin is one xs gap under the box");
     assert!(boxb.size.width <= z(moe_ui::chat::COLUMN) + gpui::px(1.), "the box is no wider than the column: {:?}", boxb.size.width);
-    let want = z(2. * BOX_PAD + moe_ui::scale::GLYPH_LG);
-    assert!(boxb.size.height >= want && boxb.size.height <= want + z(12.), "one line: two paddings and a button ({:?} for {want:?})", boxb.size.height);
+    let want = z(BOX_PAD) * 2. + z(moe_ui::scale::GLYPH_LG);
+    assert!(boxb.size.height >= want && boxb.size.height <= want + z(moe_ui::scale::SP_3), "one line: two paddings and a button ({:?} for {want:?})", boxb.size.height);
 }
 
 /// The warm palette stays: the colours the box draws with (card, text, accent, border) have a warm hue in both modes, not Claude's grey.

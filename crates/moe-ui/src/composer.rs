@@ -19,7 +19,7 @@ use moe_proto::ModelOpt;
 use crate::chat::COLUMN;
 use crate::context_ring::{ContextPopover, context_ring_img};
 use crate::kit::{cds_icon_btn, eid, icon};
-use crate::scale::*;
+use crate::scale::{GLYPH_LG, GLYPH_MD, LEAD_MD, RAD_LG, RAD_MD, RAD_SM, ROW_LIST, SP_1, SP_2, SP_3, SP_4, TXT_BASE, TXT_MD};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 use crate::ui::Ui;

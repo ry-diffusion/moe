@@ -15,7 +15,7 @@ use moe_core::permrules::Verdict;
 use moe_core::{ph, one_line, Permission};
 
 use crate::kit::{eid, icon, key};
-use crate::scale::*;
+use crate::scale::{RAD_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4, TXT_BASE, TXT_MD, TXT_SM};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 use crate::ui::Ui;
@@ -70,7 +70,7 @@ pub fn tool_kind(perm: &Permission) -> ToolKind {
     }
 }
 
-/// `mcp__github__create_issue` → ("github", "create_issue").
+/// `mcp__github__create_issue` → (`github`, `create_issue`).
 pub fn mcp_parts(tool: &str) -> (String, String) {
     let rest = tool.strip_prefix("mcp__").unwrap_or(tool);
     match rest.split_once("__") {
@@ -120,7 +120,7 @@ impl Ui {
         let kind = tool_kind(perm);
         let (glyph, heading, subject) = match kind {
             ToolKind::Command => (ph!("terminal-window"), i.t("perm-run"), String::new()),
-            ToolKind::Edit => (ph!("pencil-simple"), i.t("perm-edit"), perm.target.as_deref().map(|t| t.replace(&base, "")).unwrap_or_else(|| title.clone())),
+            ToolKind::Edit => (ph!("pencil-simple"), i.t("perm-edit"), perm.target.as_deref().map_or_else(|| title.clone(), |t| t.replace(&base, ""))),
             ToolKind::Mcp => {
                 let (server, name) = mcp_parts(perm.tool.as_deref().unwrap_or_default());
                 (ph!("wrench"), i.t("perm-mcp"), if server.is_empty() { name } else { format!("{server} · {name}") })
@@ -129,7 +129,7 @@ impl Ui {
         };
         // The body: the command (a command), the change (an edit), the arguments (an MCP call), or the command the old card showed.
         let body_text = match kind {
-            ToolKind::Command => perm.command.as_deref().map(moe_core::text::display_command).unwrap_or_else(|| title.clone()),
+            ToolKind::Command => perm.command.as_deref().map_or_else(|| title.clone(), moe_core::text::display_command),
             _ => perm.command.clone().unwrap_or_default(),
         };
         let fade = tall(&body_text);
@@ -344,5 +344,39 @@ impl Ui {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn perm(tool: Option<&str>, command: Option<&str>) -> Permission {
+        serde_json::from_value(serde_json::json!({"rpc_id": 1, "title": "t", "command": command, "answer": null, "tool": tool, "options": []})).unwrap()
+    }
+
+    #[test]
+    fn the_tool_picks_the_layout() {
+        assert_eq!(tool_kind(&perm(Some("Bash"), Some("ls"))), ToolKind::Command);
+        assert_eq!(tool_kind(&perm(Some("Edit"), None)), ToolKind::Edit);
+        assert_eq!(tool_kind(&perm(Some("MultiEdit"), None)), ToolKind::Edit);
+        assert_eq!(tool_kind(&perm(Some("mcp__github__create_issue"), Some("{}"))), ToolKind::Mcp);
+        assert_eq!(tool_kind(&perm(None, Some("ls"))), ToolKind::Command, "an adapter that names no tool but sends a command");
+        assert_eq!(tool_kind(&perm(Some("WebFetch"), None)), ToolKind::Other);
+        assert_eq!(tool_kind(&perm(None, None)), ToolKind::Other);
+    }
+
+    #[test]
+    fn an_mcp_tool_name_splits_into_server_and_tool() {
+        assert_eq!(mcp_parts("mcp__github__create_issue"), ("github".into(), "create_issue".into()));
+        assert_eq!(mcp_parts("mcp__moe__board__move"), ("moe".into(), "board__move".into()));
+        assert_eq!(mcp_parts("mcp__lonely"), (String::new(), "lonely".into()));
+    }
+
+    #[test]
+    fn the_fade_is_for_bodies_that_can_pass_the_ceiling() {
+        assert!(!tall("ls -la"));
+        assert!(tall(&"line\n".repeat(12)));
+        assert!(tall(&"x".repeat(1000)));
     }
 }

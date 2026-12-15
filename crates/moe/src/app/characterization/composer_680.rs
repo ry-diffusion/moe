@@ -121,7 +121,7 @@ fn the_send_button_sends_to_an_idle_session(cx: &mut gpui::TestAppContext) {
     click(&m, vcx, "composer-send");
     assert_eq!(value(&m, vcx), "");
     assert!(queued(&m, vcx, id).is_empty(), "an idle session does not queue");
-    let sent = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).map_or(false, |s| s.t.items.iter().any(|i| matches!(i, moe_core::Item::User { text, .. } if text == "hello there")))));
+    let sent = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).is_some_and(|s| s.t.items.iter().any(|i| matches!(i, moe_core::Item::User { text, .. } if text == "hello there")))));
     assert!(sent, "the message reached the session's transcript");
 }
 
@@ -134,7 +134,7 @@ fn an_empty_composer_sends_nothing(cx: &mut gpui::TestAppContext) {
     // Spaces are not a message either: still no send button while it runs.
     type_text(&m, vcx, "   ");
     assert!(!drawn(vcx, "composer-send"), "spaces count as empty");
-    assert!(queued(&m, vcx, id).is_empty());
+    assert_eq!(queued(&m, vcx, id).len(), 0);
     // Idle and empty: the button is drawn but dead.
     let (m2, vcx2, id2) = (m.clone(), &mut *vcx, id);
     m2.update(vcx2, |m, _| m.with_host(move |h| h.sessions.iter_mut().find(|s| s.id == id2).unwrap().running = false));
@@ -210,7 +210,7 @@ fn the_slash_list_takes_down_escape_and_enter(cx: &mut gpui::TestAppContext) {
     assert!(drawn(vcx, "slash-0"));
     click(&m, vcx, "slash-0");
     assert!(value(&m, vcx).starts_with('/') && value(&m, vcx).len() > 1, "the picked command fills the box: {:?}", value(&m, vcx));
-    assert!(queued(&m, vcx, id).is_empty());
+    assert_eq!(queued(&m, vcx, id).len(), 0);
 }
 
 /// An account asleep: the band shows over the box with "Wake now"; the click wakes it and the band goes.

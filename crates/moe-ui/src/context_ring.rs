@@ -11,7 +11,7 @@ use moe_proto::SessionRead;
 
 use crate::kit::{secs_text, tokens_text};
 use crate::theme::{Pal, z};
-use crate::scale::*;
+use crate::scale::{GLYPH_LG, RAD_LG, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, TXT_MD, TXT_SM};
 
 /// Authoritative context window usage: prefers `get_context_usage` (`s.t.context`) over raw
 /// `usage_update` so the ring percentage and token breakdown never disagree.
