@@ -522,10 +522,6 @@ mod tests {
         // The button path (answer_with_rule) is the same command.
         m.update(vcx, |m, cx| m.answer_with_rule(id, 2, moe_core::permrules::Verdict::Allow, cx));
         assert!(answer_of(&m, vcx, id, 2).is_some());
-        m.update(vcx, |m, _| {
-            m.with_host(move |h| h.perm_rules.clear());
-            moe_host::perm::save_rules(&m.with_host(move |h| h.perm_rules.clone()));
-        });
     }
 
     /// `Archive` through the client is the UI's archive, single and bulk: a mixed set archives all (#294), a set

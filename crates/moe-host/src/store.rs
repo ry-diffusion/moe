@@ -1365,11 +1365,16 @@ pub fn begin_pending_scenario(name: &str) {
 
 /// The settings key a Host made now saves its queues under (and reads at restore): [`PENDING_KEY`], except in a test scenario.
 pub fn pending_key() -> String {
+    scoped_key(PENDING_KEY)
+}
+
+/// `base`, or `base#<scenario>` while a test scenario is set (card #713: `perm_rules` is a whole-list row like `pending_queues`).
+pub fn scoped_key(base: &str) -> String {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(name) = SCENARIO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_deref() {
-        return format!("{PENDING_KEY}#{name}");
+        return format!("{base}#{name}");
     }
-    PENDING_KEY.to_string()
+    base.to_string()
 }
 
 /// The text moe-io wrote last (or loaded at startup) per key; only moe-io's closure compares and sets it.
