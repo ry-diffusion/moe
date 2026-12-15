@@ -137,6 +137,14 @@ impl moe_ui::shell::ShellReads for Moe {
         &self.panels.res.data
     }
 
+    fn plugins_busy(&self) -> bool {
+        !self.busy_plugins().is_empty()
+    }
+
+    fn plugin_is_busy(&self, plugin: &str) -> bool {
+        Moe::plugin_is_busy(self, plugin)
+    }
+
     fn term_view(&self, sid: u64) -> Option<moe_ui::terminal::TermView> {
         Moe::local_term_view(self, sid)
     }

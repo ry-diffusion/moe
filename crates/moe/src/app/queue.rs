@@ -151,6 +151,10 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::local_res_remove_worktree(self, wt, window, cx);
     }
 
+    fn plugin_action(&mut self, plugin: &str, action: String) {
+        Moe::plugin_action(self, plugin, action);
+    }
+
     fn term_prepare(&mut self, sid: u64, rows: u16, cols: u16, cx: &mut Context<Self>) -> Result<(), String> {
         Moe::local_term_prepare(self, sid, rows, cols, cx)
     }

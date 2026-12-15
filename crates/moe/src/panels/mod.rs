@@ -13,7 +13,7 @@ use gpui::component::input::{InputState, TextareaState};
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
-use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui::component::{Disableable as _, Sizable as _};
 
 use crate::app::Moe;
 

@@ -332,14 +332,14 @@ impl Moe {
     }
 
     /// The icon and title a pane shows in its header (a plugin pane shows its active view's).
-    fn pane_heading(&self, sid: u64, pane: Pane, plugin_views: &[((String, String), moe_plugins::wit_ui::View)]) -> (&'static str, String) {
+    fn pane_heading(&self, sid: u64, pane: Pane, plugin_views: &[moe_ui::plugin::PluginViewEntry]) -> (&'static str, String) {
         match (pane == Pane::Plugin).then(|| self.active_plugin_view(sid, plugin_views)).flatten() {
             Some((_, v)) => (plugin_icon_path(v.icon.as_deref()), v.title.clone()),
             None => (pane_icon(pane), self.i18n.t(pane_key(pane))),
         }
     }
 
-    fn pane_body(&mut self, sid: u64, pane: Pane, plugin_views: &[((String, String), moe_plugins::wit_ui::View)], p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn pane_body(&mut self, sid: u64, pane: Pane, plugin_views: &[moe_ui::plugin::PluginViewEntry], p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match pane {
             Pane::Picker => self.picker(sid, plugin_views, p, cx),
             Pane::Terminal => moe_ui::Ui::terminal_panel(self, sid, p, window, cx),
@@ -350,7 +350,7 @@ impl Moe {
             Pane::Design => self.design_panel(sid, p, window, cx),
             Pane::Resources => moe_ui::Ui::taskmgr_panel(self, p, cx),
             Pane::Artifact => self.ui.artifact_panel(&self.i18n, self, sid, p, cx).unwrap_or_else(|| div().into_any_element()),
-            Pane::Plugin => self.plugin_view_panel(sid, plugin_views, p, cx),
+            Pane::Plugin => moe_ui::Ui::plugin_view_panel(self, sid, plugin_views, p, cx),
             Pane::Chat => div().into_any_element(),
         }
     }
@@ -477,7 +477,7 @@ impl Moe {
         let busy_plugins = self.busy_plugins();
         let active_view = self.active_plugin_view(sid, &plugin_views).map(|(k, _)| k.clone());
         // One tab per pane; the plugin pane gets one tab per plugin view, so there's a single bar.
-        let mut tabs: Vec<(String, &'static str, String, bool, Option<(String, String)>, bool, Option<moe_plugins::wit_ui::Color>, Pane)> = vec![];
+        let mut tabs: Vec<(String, &'static str, String, bool, Option<(String, String)>, bool, Option<moe_ui::plugin::Color>, Pane)> = vec![];
         for pane in panes.iter().copied() {
             if pane == Pane::Plugin && !plugin_views.is_empty() {
                 for ((pl, id), v) in &plugin_views {
@@ -516,7 +516,7 @@ impl Moe {
                     .when(!is_on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
                     .child(leading)
                     .child(div().max_w(z(120.)).truncate().child(label))
-                    .when_some(badge, |d, c| d.child(div().size(z(SP_1)).flex_none().rounded_full().bg(crate::view::color_of(&p, c))))
+                    .when_some(badge, |d, c| d.child(div().size(z(SP_1)).flex_none().rounded_full().bg(moe_ui::plugin::color_of(&p, c))))
                     .child(
                         div()
                             .id(SharedString::from(format!("dock-tab-x-{key}")))
@@ -624,7 +624,7 @@ impl Moe {
                             .child(leading)
                             .child(div().max_w(z(130.)).truncate().child(v.title.clone()))
                             .when_some(v.badge.as_ref(), |d, b| {
-                                d.child(div().size(z(SP_1)).flex_none().rounded_full().bg(crate::view::color_of(&p, b.color)))
+                                d.child(div().size(z(SP_1)).flex_none().rounded_full().bg(moe_ui::plugin::color_of(&p, b.color)))
                             })
                             .on_click(cx.listener(move |this, _, _, cx| this.show_plugin_view(sid, pl_c.clone(), id_c.clone(), cx)))
                     }))
@@ -651,7 +651,7 @@ impl Moe {
                             .child(leading)
                             .child(div().min_w_0().truncate().child(v.title.clone())),
                     )
-                    .when_some(v.badge.as_ref(), |d, b| d.child(plugin_badge(b, &p)))
+                    .when_some(v.badge.as_ref(), |d, b| d.child(moe_ui::plugin::plugin_badge(b, &p)))
                     .into_any_element()
             } else {
                 h_flex()
@@ -780,7 +780,7 @@ impl Moe {
     }
 
     /// No pane chosen: the list, centered, with shortcuts.
-    fn picker(&self, sid: u64, plugin_views: &[((String, String), moe_plugins::wit_ui::View)], p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+    fn picker(&self, sid: u64, plugin_views: &[moe_ui::plugin::PluginViewEntry], p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let mut list = v_flex().gap(z(SP_1)).w_full().max_w(z(340.)).px(z(SP_3));
         for q in self.pane_choices(sid) {
@@ -833,7 +833,7 @@ impl Moe {
                                     d.child(div().text_size(z(TXT_SM)).text_color(p.subtle).truncate().child(sub))
                                 }),
                         )
-                        .when_some(v.badge.as_ref(), |d, b| d.child(plugin_badge(b, &p)))
+                        .when_some(v.badge.as_ref(), |d, b| d.child(moe_ui::plugin::plugin_badge(b, &p)))
                         .on_click(cx.listener(move |this, _, _, cx| this.show_plugin_view(sid, pl_c.clone(), id_c.clone(), cx))),
                 );
             }

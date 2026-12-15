@@ -116,6 +116,10 @@ pub trait ShellActions: Sized + 'static {
     /// A confirmed removal of a done card's worktree (the shell refuses one whose card is not done).
     fn res_remove_worktree(&mut self, wt: crate::taskmgr::ResWt, window: &mut Window, cx: &mut Context<Self>);
 
+    // ---- The plugin view pane (card #703). ----
+    /// A click on something a plugin drew: `action` goes back to `plugin` (the plugin host decides what it may run).
+    fn plugin_action(&mut self, plugin: &str, action: String);
+
     // ---- The permission and question cards (card #682, A-5). One block. ----
     /// A button of a permission card: option `option` of permission item `idx`.
     fn ask_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>);
@@ -277,6 +281,10 @@ pub trait ShellReads {
     fn browser_picking(&self) -> bool;
     /// Where the webview area was last painted (the pane compares it with the new paint).
     fn web_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>;
+    /// Whether any plugin has work in flight.
+    fn plugins_busy(&self) -> bool;
+    /// Whether `plugin` has work in flight.
+    fn plugin_is_busy(&self, plugin: &str) -> bool;
     /// What the Task Manager last sampled.
     fn res_data(&self) -> &crate::taskmgr::ResData;
     /// The create screen's state, while it is open.

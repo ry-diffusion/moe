@@ -34,6 +34,7 @@ pub mod morph;
 pub mod motion;
 pub mod nav;
 pub mod platform;
+pub mod plugin;
 pub mod read_cache;
 pub mod reveal;
 pub mod shell;
