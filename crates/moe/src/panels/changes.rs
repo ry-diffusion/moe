@@ -1,38 +1,16 @@
+//! What the Alterações pane needs from the machine (card #687). The pane itself is `impl Ui` in `moe_ui::changes`; git runs here, in the
+//! background, and its answers wait in `Panels` for the pane to read through `ShellReads::changes_view`.
+
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, ClipboardItem, Context, IntoElement, SharedString, div};
-use gpui::component::button::Button;
-use gpui::component::input::Textarea;
-use gpui::component::text::{TextView, TextViewStyle};
-use gpui::component::{Icon, h_flex, v_flex};
+use gpui::{Context, Window};
+use moe_ui::changes::{ChangesView, GitStatusInfo};
 
 use crate::app::Moe;
-use crate::ph;
-use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, ROW_LIST, TXT_SM, TXT_MD, GLYPH_MD};
-use super::*;
-use super::diff;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct GitStatusInfo {
-    pub branch: String,
-    pub has_upstream: bool,
-    pub ahead: u64,
-    pub behind: u64,
-    pub remote_url: Option<String>,
-    pub staged: HashSet<String>,
-    pub untracked: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PrCli {
-    GitHub,
-    GitLab,
-}
-
-pub(super) fn git_out(cwd: &Path, args: &[&str]) -> String {
+pub(crate) fn git_out(cwd: &Path, args: &[&str]) -> String {
     std::process::Command::new("git")
         .arg("-C")
         .arg(cwd)
@@ -72,7 +50,7 @@ fn parse_numstat(out: &str) -> Vec<(String, u64, u64)> {
 
 /// Parses `git status --porcelain=v1 --branch` into branch, upstream, ahead/behind, staged set,
 /// and untracked files.
-pub(super) fn parse_branch_status(out: &str) -> (String, bool, u64, u64, HashSet<String>, Vec<String>) {
+pub(crate) fn parse_branch_status(out: &str) -> (String, bool, u64, u64, HashSet<String>, Vec<String>) {
     let (mut branch, mut has_upstream, mut ahead, mut behind) = (String::new(), false, 0, 0);
     let (mut staged, mut untracked) = (HashSet::new(), Vec::new());
     for line in out.lines() {
@@ -115,44 +93,6 @@ pub(super) fn parse_branch_status(out: &str) -> (String, bool, u64, u64, HashSet
     (branch, has_upstream, ahead, behind, staged, untracked)
 }
 
-pub(super) fn is_base_branch(branch: &str, configured_base: Option<&str>) -> bool {
-    if configured_base.is_some_and(|b| b == branch) {
-        return true;
-    }
-    matches!(branch, "main" | "master" | "develop")
-}
-
-pub(super) fn pr_cli_for_remote(remote_url: &str) -> Option<PrCli> {
-    let lower = remote_url.to_ascii_lowercase();
-    if lower.contains("gitlab") {
-        Some(PrCli::GitLab)
-    } else if lower.contains("github") {
-        Some(PrCli::GitHub)
-    } else {
-        None
-    }
-}
-
-pub(super) fn commit_args(message: &str) -> Vec<String> {
-    vec!["commit".into(), "-m".into(), message.to_string()]
-}
-
-/// Never force-pushes.
-pub(super) fn push_args(branch: &str, has_upstream: bool) -> Vec<String> {
-    if has_upstream {
-        vec!["push".into()]
-    } else {
-        vec!["push".into(), "-u".into(), "origin".into(), branch.to_string()]
-    }
-}
-
-pub(super) fn pr_command(remote_url: &str) -> Option<(&'static str, Vec<String>)> {
-    match pr_cli_for_remote(remote_url)? {
-        PrCli::GitHub => Some(("gh", vec!["pr".into(), "create".into(), "--fill".into(), "--web".into()])),
-        PrCli::GitLab => Some(("glab", vec!["mr".into(), "create".into(), "--fill".into(), "--web".into()])),
-    }
-}
-
 fn fetch_git_status(cwd: &Path) -> GitStatusInfo {
     let status = git_out(cwd, &["status", "--porcelain=v1", "--branch"]);
     let (branch, has_upstream, ahead, behind, staged, untracked) = parse_branch_status(&status);
@@ -161,45 +101,18 @@ fn fetch_git_status(cwd: &Path) -> GitStatusInfo {
     GitStatusInfo { branch, has_upstream, ahead, behind, remote_url, staged, untracked }
 }
 
-/// Why a commit click is refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Deny {
-    NoStaged,
-    NoMessage,
-    /// On a base branch without a confirmation for *this* branch yet.
-    ConfirmBase,
-}
-
-/// The commit rules, in order: staged files, a message, then a second click on a base branch.
-/// `confirmed_branch` is the branch the pending warning was shown for; it only counts when it is
-/// the branch we are on now.
-pub(super) fn commit_gate(has_staged: bool, msg: &str, on_base: bool, confirmed_branch: Option<&str>, branch: &str) -> Result<(), Deny> {
-    if !has_staged {
-        return Err(Deny::NoStaged);
-    }
-    if msg.trim().is_empty() {
-        return Err(Deny::NoMessage);
-    }
-    if on_base && confirmed_branch != Some(branch) {
-        return Err(Deny::ConfirmBase);
-    }
-    Ok(())
-}
-
 impl Moe {
-    // ---- Alterações ----------------------------------------------------------------------
-
-    fn trigger_changes_refresh(&mut self) {
+    pub(crate) fn trigger_changes_refresh(&mut self) {
         self.panels.changes = None;
     }
 
-    fn run_git_action(&mut self, cwd: std::path::PathBuf, bin: &'static str, args: Vec<String>, ok_msg: String, clear_commit: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn run_git_action(&mut self, cwd: std::path::PathBuf, bin: &'static str, args: Vec<String>, ok_msg: String, clear_commit: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.panels.git_action_busy {
             return;
         }
         self.panels.git_action_busy = true;
-        self.panels.git_action_msg = None;
-        self.panels.confirm_base_commit = None;
+        self.ui.changes.git_action_msg = None;
+        self.ui.changes.confirm_base = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx.background_executor().spawn(async move { run_cmd(&cwd, bin, &args) }).await;
@@ -208,7 +121,7 @@ impl Moe {
                 match res {
                     Ok(out) => {
                         let msg = if out.is_empty() { ok_msg } else { out.lines().next().unwrap_or(&ok_msg).to_string() };
-                        this.panels.git_action_msg = Some((false, msg));
+                        this.ui.changes.git_action_msg = Some((false, msg));
                         if clear_commit {
                             this.panels.commit_input.update(cx, |s, cx| {
                                 s.set_value(String::new(), window, cx);
@@ -217,7 +130,7 @@ impl Moe {
                         this.trigger_changes_refresh();
                     }
                     Err(e) => {
-                        this.panels.git_action_msg = Some((true, e));
+                        this.ui.changes.git_action_msg = Some((true, e));
                     }
                 }
                 cx.notify();
@@ -226,544 +139,77 @@ impl Moe {
         .detach();
     }
 
-    pub(super) fn changes_panel(&mut self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let p = *p;
+
+    /// The pane moved to another session or folder: the git data of the old one is dropped. True when it did.
+    pub(crate) fn changes_scope(&mut self, sid: u64) -> bool {
         let cwd = self.sessions().get(sid).map_or_else(|| self.cwd.clone(), |s| s.cwd().to_path_buf());
-        let scope = (sid, cwd.clone());
-        if self.panels.changes_scope.as_ref() != Some(&scope) {
-            self.panels.changes_scope = Some(scope);
-            self.panels.changes = None;
-            self.panels.git_info = None;
-            self.panels.change_open = None;
-            self.panels.comment_edit = None;
-            self.panels.git_action_msg = None;
-            self.panels.confirm_base_commit = None;
+        let scope = (sid, cwd);
+        if self.panels.changes_scope.as_ref() == Some(&scope) {
+            return false;
         }
-        let open = self.panels.change_open.clone();
-        // git runs in the background (never in render): on the 3 s staleness check, and when the open file changes.
+        self.panels.changes_scope = Some(scope);
+        self.panels.changes = None;
+        self.panels.git_info = None;
+        true
+    }
+
+    /// git runs in the background (never in render): on the 3 s staleness check, and when the open file changes.
+    pub(crate) fn changes_refresh(&mut self, sid: u64, open: Option<String>, cx: &mut Context<Self>) {
+        let cwd = self.sessions().get(sid).map_or_else(|| self.cwd.clone(), |s| s.cwd().to_path_buf());
         let stale = self.panels.changes.as_ref().is_none_or(|(t, _)| t.elapsed() > Duration::from_secs(3));
         let need_diff = open.as_ref().is_some_and(|f| self.panels.change_diff.as_ref().is_none_or(|(d, _)| d != f));
-        if (stale || need_diff) && !self.panels.changes_busy {
-            self.panels.changes_busy = true;
-            let (scope, file) = ((sid, cwd.clone()), open.clone());
-            let cwd = cwd.clone();
-            cx.spawn(async move |this, cx| {
-                let (files, info, diff) = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let mut files = parse_numstat(&git_out(&cwd, &["diff", "--numstat", "HEAD"]));
-                        let info = fetch_git_status(&cwd);
-                        for u in &info.untracked {
-                            if !files.iter().any(|(f, _, _)| f == u) {
-                                files.push((u.clone(), 0, 0));
-                            }
+        if !(stale || need_diff) || self.panels.changes_busy {
+            return;
+        }
+        self.panels.changes_busy = true;
+        let (scope, file) = ((sid, cwd.clone()), open);
+        cx.spawn(async move |this, cx| {
+            let (files, info, diff) = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut files = parse_numstat(&git_out(&cwd, &["diff", "--numstat", "HEAD"]));
+                    let info = fetch_git_status(&cwd);
+                    for u in &info.untracked {
+                        if !files.iter().any(|(f, _, _)| f == u) {
+                            files.push((u.clone(), 0, 0));
                         }
-                        let diff = file.map(|f| {
-                            let text = git_out(&cwd, &["diff", "HEAD", "--", &f]);
-                            (f, text)
-                        });
-                        (files, info, diff)
-                    })
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.panels.changes_busy = false;
-                    // The panel moved to another session or folder meanwhile: drop the stale answer.
-                    if this.panels.changes_scope.as_ref() == Some(&scope) {
-                        this.panels.changes = Some((Instant::now(), files));
-                        this.panels.git_info = Some(info);
-                        this.panels.change_diff = diff;
                     }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-        let loaded = self.panels.changes.is_some();
-        let files = self.panels.changes.as_ref().map_or_default(|(_, f)| f.clone());
-        let info = self.panels.git_info.clone().unwrap_or_default();
-        let busy = self.panels.git_action_busy;
-        let project_root = self.project_of(sid).unwrap_or_else(|| cwd.clone());
-        let configured_base = moe_host::orchestra::base_branch(&project_root);
-        let on_base = !info.branch.is_empty() && is_base_branch(&info.branch, configured_base.as_deref());
-
-        // ---- Branch + Push + PR/MR header -----------------------------------------
-        let pr_cli = info.remote_url.as_deref().and_then(pr_cli_for_remote);
-        let pr_label = match pr_cli {
-            Some(PrCli::GitLab) => self.i18n.t("changes-open-mr"),
-            _ => self.i18n.t("changes-open-pr"),
-        };
-        let push_label = self.i18n.t("changes-push");
-        let pushed_msg = self.i18n.t("changes-pushed");
-        let pr_opened_msg = self.i18n.t("changes-pr-opened");
-        let (cwd_push, cwd_pr) = (cwd.clone(), cwd.clone());
-        let (br_push, up_push) = (info.branch.clone(), info.has_upstream);
-        let remote_for_pr = info.remote_url.clone();
-
-        let has_changes = !files.is_empty();
-        let blast_busy = self.panels.blast_busy;
-        let cwd_blast = cwd.clone();
-        let files_blast = files.clone();
-        let blast_label = self.i18n.t("br-btn");
-        let header = h_flex()
-            .debug_selector(|| "chg-header".into())
-            .w_full()
-            .px(z(SP_2))
-            .pt(z(SP_2))
-            .pb(z(SP_1))
-            .gap(z(SP_2))
-            .items_center()
-            .flex_wrap()
-            .when(!info.branch.is_empty(), |d| {
-                d.child(
-                    h_flex()
-                        .gap(z(SP_1))
-                        .px(z(SP_2))
-                        .py(z(SP_1))
-                        .rounded(z(RAD_SM))
-                        .bg(p.fill)
-                        .items_center()
-                        .text_size(z(TXT_SM))
-                        .text_color(p.text)
-                        .child(crate::view::icon(ph!("git-branch"), 12., p.subtle))
-                        .child(info.branch.clone())
-                        .when(info.ahead > 0, |d| d.child(div().text_color(p.green).child(format!("↑{}", info.ahead))))
-                        .when(info.behind > 0, |d| d.child(div().text_color(p.amber).child(format!("↓{}", info.behind)))),
-                )
-            })
-            .child(div().flex_1())
-            .when(self.feat_blast_radius && has_changes, |d| {
-                d.child(
-                    Button::new("chg-blast")
-                        .outline()
-                        .xsmall()
-                        .icon(gpui::component::Icon::empty().path(ph!("tree-structure")))
-                        .label(blast_label)
-                        .disabled(blast_busy)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_blast_radius(cwd_blast.clone(), files_blast.clone(), window, cx);
-                        })),
-                )
-            })
-            .child(
-                Button::new("chg-push")
-                    .outline()
-                    .xsmall()
-                    .label(push_label)
-                    .disabled(busy || info.branch.is_empty())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let args = push_args(&br_push, up_push);
-                        this.run_git_action(cwd_push.clone(), "git", args, pushed_msg.clone(), false, window, cx);
-                    })),
-            )
-            .when(pr_cli.is_some(), |d| {
-                d.child(
-                    Button::new("chg-pr")
-                        .outline()
-                        .xsmall()
-                        .label(pr_label.clone())
-                        .disabled(busy || info.branch.is_empty())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(url) = &remote_for_pr
-                                && let Some((bin, args)) = pr_command(url)
-                            {
-                                this.run_git_action(cwd_pr.clone(), bin, args, pr_opened_msg.clone(), false, window, cx);
-                            }
-                        })),
-                )
-            });
-
-        // ---- Commit box (message + Suggest + Commit + base-branch warning) --------
-        let commit_box = (!files.is_empty()).then(|| {
-            let (commit_l, suggest_l, stage_all_l, unstage_all_l) = (
-                self.i18n.t("changes-commit"),
-                self.i18n.t("changes-commit-suggest"),
-                self.i18n.t("changes-stage-all"),
-                self.i18n.t("changes-unstage-all"),
-            );
-            let (stage_needed, msg_needed, committed_msg) = (
-                self.i18n.t("changes-stage-needed"),
-                self.i18n.t("changes-msg-needed"),
-                self.i18n.t("changes-committed"),
-            );
-            let base_warn = self.i18n.ta("changes-base-warn", &[("branch", info.branch.clone().into())]);
-            let all_staged = !files.is_empty() && files.iter().all(|(f, _, _)| info.staged.contains(f));
-            let has_staged = !info.staged.is_empty();
-            let (cwd_commit, cwd_stage) = (cwd.clone(), cwd.clone());
-            let branch_now = info.branch.clone();
-            let mut box_el = v_flex()
-                .debug_selector(|| "chg-commit-box".into())
-                .px(z(SP_2))
-                .py(z(SP_1))
-                .gap(z(SP_2))
-                .child(
-                    div()
-                        .rounded(z(RAD_MD))
-                        .border_1()
-                        .border_color(p.border)
-                        .bg(p.card)
-                        .px(z(SP_2))
-                        .py(z(SP_1))
-                        .text_size(z(TXT_MD))
-                        .child(Textarea::new(&self.panels.commit_input).appearance(false)),
-                )
-                .child(
-                    h_flex()
-                        .gap(z(SP_2))
-                        .items_center()
-                        .child(
-                            Button::new("chg-commit")
-                                .primary()
-                                .xsmall()
-                                .label(commit_l)
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let msg = this.panels.commit_input.read(cx).value().trim().to_string();
-                                    let confirmed = this.panels.confirm_base_commit.clone();
-                                    match commit_gate(has_staged, &msg, on_base, confirmed.as_deref(), &branch_now) {
-                                        Ok(()) => {}
-                                        Err(Deny::NoStaged) => {
-                                            this.panels.git_action_msg = Some((true, stage_needed.clone()));
-                                            cx.notify();
-                                            return;
-                                        }
-                                        Err(Deny::NoMessage) => {
-                                            this.panels.git_action_msg = Some((true, msg_needed.clone()));
-                                            cx.notify();
-                                            return;
-                                        }
-                                        Err(Deny::ConfirmBase) => {
-                                            this.panels.confirm_base_commit = Some(branch_now.clone());
-                                            this.panels.git_action_msg = Some((true, base_warn.clone()));
-                                            cx.notify();
-                                            return;
-                                        }
-                                    }
-                                    this.run_git_action(cwd_commit.clone(), "git", commit_args(&msg), committed_msg.clone(), true, window, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("chg-suggest")
-                                .ghost()
-                                .xsmall()
-                                .label(suggest_l)
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.send_review(
-                                        sid,
-                                        "Suggest a concise, clear git commit message (one subject line, optional short body) for the current changes in this repository. Reply with only the commit message.".into(),
-                                        cx,
-                                    );
-                                })),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            Button::new("chg-stage-toggle")
-                                .ghost()
-                                .xsmall()
-                                .label(if all_staged { unstage_all_l } else { stage_all_l })
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let args: Vec<String> = if all_staged {
-                                        vec!["reset".into(), "HEAD".into()]
-                                    } else {
-                                        vec!["add".into(), "-A".into()]
-                                    };
-                                    this.run_git_action(cwd_stage.clone(), "git", args, String::new(), false, window, cx);
-                                })),
-                        ),
-                );
-            if let Some((is_err, msg)) = &self.panels.git_action_msg {
-                box_el = box_el.child(
-                    div()
-                        .px(z(SP_2))
-                        .py(z(SP_1))
-                        .rounded(z(RAD_SM))
-                        .bg(if *is_err { p.red.opacity(0.1) } else { p.green.opacity(0.1) })
-                        .text_size(z(TXT_SM))
-                        .text_color(if *is_err { p.red } else { p.green })
-                        .child(msg.clone()),
-                );
-            }
-            box_el
-        });
-
-        let status_banner = (files.is_empty())
-            .then(|| self.panels.git_action_msg.clone())
-            .flatten()
-            .map(|(is_err, msg)| {
-                div()
-                    .mx(z(SP_2))
-                    .px(z(SP_2))
-                    .py(z(SP_1))
-                    .rounded(z(RAD_SM))
-                    .bg(if is_err { p.red.opacity(0.1) } else { p.green.opacity(0.1) })
-                    .text_size(z(TXT_SM))
-                    .text_color(if is_err { p.red } else { p.green })
-                    .child(msg)
-            });
-
-        // ---- File list with stage checkboxes --------------------------------------
-        let mut list = v_flex().gap(z(SP_1)).p(z(SP_2));
-        if loaded && files.is_empty() {
-            list = list.child(div().p(z(SP_3)).text_size(z(TXT_MD)).text_color(p.subtle).child(self.i18n.t("changes-none")));
-        }
-        for (f, a, r) in &files {
-            let fp = f.clone();
-            let fp_stage = f.clone();
-            let cwd_file = cwd.clone();
-            let on = open.as_deref() == Some(f.as_str());
-            let is_staged = info.staged.contains(f);
-            let is_untracked = info.untracked.contains(f);
-            list = list.child(
-                h_flex()
-                    .id(SharedString::from(format!("chg-{f}")))
-                    .debug_selector({
-                        let f = f.clone();
-                        move || format!("chg-row-{f}")
-                    })
-                    .h(z(ROW_LIST))
-                    .px(z(SP_2))
-                    .gap(z(SP_2))
-                    .rounded(z(RAD_SM))
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(p.sel))
-                    .hover(move |st| st.bg(p.hover))
-                    .text_size(z(TXT_MD))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("chg-stg-{f}")))
-                            .debug_selector({
-                                let f = f.clone();
-                                move || format!("chg-stage-{f}")
-                            })
-                            .size(z(SP_4))
-                            .flex_none()
-                            .rounded(z(RAD_SM))
-                            .border_1()
-                            .border_color(if is_staged { p.acc } else { p.border })
-                            .when(is_staged, |d| d.bg(p.acc))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(is_staged, |d| d.child(crate::view::icon(ph!("check"), 10., gpui::white())))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                let args: Vec<String> = if is_staged {
-                                    vec!["restore".into(), "--staged".into(), "--".into(), fp_stage.clone()]
-                                } else {
-                                    vec!["add".into(), "--".into(), fp_stage.clone()]
-                                };
-                                this.run_git_action(cwd_file.clone(), "git", args, String::new(), false, window, cx);
-                            })),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(f.clone()))
-                    .when(is_untracked, |d| d.child(div().text_size(z(TXT_SM)).text_color(p.amber).child("U")))
-                    .when(!is_untracked, |d| {
-                        d.child(div().text_color(p.green).child(format!("+{a}")))
-                            .child(div().text_color(p.red).child(format!("−{r}")))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.panels.change_open = if this.panels.change_open.as_deref() == Some(fp.as_str()) { None } else { Some(fp.clone()) };
-                        cx.notify();
-                    })),
-            );
-        }
-
-        let diff_el = open.and_then(|f| {
-            let (_, out) = self.panels.change_diff.as_ref().filter(|(d, _)| *d == f)?;
-            let raw = out.clone();
-            let select_mode = self.panels.diff_select_mode;
-            let copy_l = self.i18n.t("changes-copy-diff");
-            let mode_l = self.i18n.t(if select_mode { "changes-comment-mode" } else { "changes-select-text" });
-            let raw_copy = raw.clone();
-            let toolbar = h_flex()
-                .px(z(SP_3))
-                .pb(z(SP_1))
-                .gap(z(SP_2))
-                .items_center()
-                .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_SM)).text_color(p.subtle).child(f.clone()))
-                .child(
-                    Button::new("chg-diff-mode")
-                        .ghost()
-                        .xsmall()
-                        .label(mode_l)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.panels.diff_select_mode = !this.panels.diff_select_mode;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("chg-diff-copy")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::empty().path(ph!("copy-simple")))
-                        .label(copy_l)
-                        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(raw_copy.clone()))),
-                );
-            let body = if select_mode {
-                let block = gpui::StyleRefinement::default().rounded(z(RAD_MD));
-                div()
-                    .px(z(SP_2))
-                    .pb(z(SP_3))
-                    .child(
-                        TextView::markdown(SharedString::from(format!("chg-sel-{sid}-{f}")), crate::view::fence(&raw, "diff"))
-                            .style(TextViewStyle::default().code_block(block))
-                            .selectable(true),
-                    )
-                    .into_any_element()
-            } else {
-                self.diff_lines(sid, &f, diff::parse(&raw), &p, cx)
-            };
-            Some(v_flex().debug_selector(|| "chg-diff".into()).w_full().child(toolbar).child(body).into_any_element())
-        });
-
-        let pending = self.panels.comments.get(&sid).map_or(0, Vec::len);
-        let send = (pending > 0).then(|| {
-            let label = self.i18n.ta("changes-send-review", &[("n", pending.into())]);
-            div().debug_selector(|| "chg-send".into()).px(z(SP_2)).pt(z(SP_2)).child(Button::new("chg-send-review").small().primary().label(label).on_click(cx.listener(move |this, _, _, cx| {
-                let comments = this.panels.comments.remove(&sid).unwrap_or_default();
-                this.panels.comment_edit = None;
-                if !comments.is_empty() {
-                    tracing::info!(sid, n = comments.len(), "send review comments");
-                    this.send_review(sid, diff::review_prompt(&comments), cx);
+                    let diff = file.map(|f| {
+                        let text = git_out(&cwd, &["diff", "HEAD", "--", &f]);
+                        (f, text)
+                    });
+                    (files, info, diff)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.panels.changes_busy = false;
+                // The panel moved to another session or folder meanwhile: drop the stale answer.
+                if this.panels.changes_scope.as_ref() == Some(&scope) {
+                    this.panels.changes = Some((Instant::now(), files));
+                    this.panels.git_info = Some(info);
+                    this.panels.change_diff = diff;
                 }
                 cx.notify();
-            })))
-        });
-        div()
-            .id("changes")
-            .size_full()
-            .overflow_y_scroll()
-            .child(header)
-            .children(commit_box)
-            .children(status_banner)
-            .children(send)
-            .child(list)
-            .when_some(diff_el, gpui::ParentElement::child)
-            .into_any_element()
+            });
+        })
+        .detach();
     }
 
-    /// The open file's diff, one row per line: "+" on hover, pending comments under their lines.
-    fn diff_lines(&mut self, sid: u64, file: &str, lines: Vec<diff::DLine>, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let p = *p;
-        let mono = cx.theme().mono_font_family.clone();
-        let mut col = v_flex().px(z(SP_3)).pb(z(SP_3)).text_size(z(TXT_SM)).font_family(mono).bg(p.code_bg).rounded(z(RAD_MD)).py(z(SP_2));
-        for (i, l) in lines.into_iter().enumerate() {
-            let color = match l.kind {
-                diff::Kind::Add => p.green,
-                diff::Kind::Del => p.red,
-                diff::Kind::Hunk => p.subtle,
-                _ => p.muted,
-            };
-            let gid = SharedString::from(format!("chg-line-{i}"));
-            let mut row = h_flex().id(gid.clone()).debug_selector({
-                let gid = gid.clone();
-                move || gid.to_string()
-            }).group(gid.clone()).items_start().gap(z(SP_1)).child(
-                div().w(z(GLYPH_MD)).flex_none().when(l.commentable(), |d| {
-                    let (file, l, tip) = (file.to_string(), l.clone(), self.i18n.t("changes-comment"));
-                    let existing = self.panels.comments.get(&sid).and_then(|v| v.iter().find(|c| c.at(&file, &l)).cloned());
-                    d.child(
-                        div().id(SharedString::from(format!("chg-add-{i}"))).invisible().group_hover(gid.clone(), gpui::Styled::visible).cursor_pointer().text_color(p.acc).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)).child("+").on_click(cx.listener(move |this, _, window, cx| {
-                            let c = existing.clone().unwrap_or_else(|| diff::Comment { file: file.clone(), kind: l.kind, no: l.no, line: l.text.clone(), body: String::new() });
-                            let ph = this.i18n.t("changes-comment-placeholder");
-                            this.panels.comment_input.update(cx, |s, cx| {
-                                s.set_placeholder(ph, window, cx);
-                                s.set_value(c.body.clone(), window, cx);
-                                s.focus(window, cx);
-                            });
-                            this.panels.comment_edit = Some(c);
-                            cx.notify();
-                        })),
-                    )
-                }),
-            );
-            row = row.child(div().flex_1().min_w_0().text_color(color).child(if l.text.is_empty() { " ".to_string() } else { l.text.clone() }));
-            col = col.child(row);
-            if !l.commentable() {
-                continue;
-            }
-            let mine = |c: &diff::Comment| c.at(file, &l);
-            if self.panels.comment_edit.as_ref().is_some_and(mine) {
-                col = col.child(self.comment_editor(sid, &p, cx));
-            } else if let Some(c) = self.panels.comments.get(&sid).and_then(|v| v.iter().find(|c| mine(c))).cloned() {
-                col = col.child(self.comment_marker(sid, i, c, &p, cx));
-            }
+    /// What the pane draws for `sid`: git's last answer, the busy flags and the project's base branch.
+    pub(crate) fn changes_view(&self, sid: u64) -> ChangesView {
+        let cwd = self.sessions().get(sid).map_or_else(|| self.cwd.clone(), |s| s.cwd().to_path_buf());
+        let project_root = self.project_of(sid).unwrap_or_else(|| cwd.clone());
+        ChangesView {
+            loaded: self.panels.changes.is_some(),
+            files: self.panels.changes.as_ref().map_or_default(|(_, f)| f.clone()),
+            info: self.panels.git_info.clone().unwrap_or_default(),
+            busy: self.panels.git_action_busy,
+            blast_busy: self.panels.blast_busy,
+            diff: self.panels.change_diff.clone(),
+            cwd,
+            base_branch: moe_host::orchestra::base_branch(&project_root),
+            blast_enabled: self.feat_blast_radius,
         }
-        col.into_any_element()
-    }
-
-    fn comment_editor(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let (save_t, cancel_t) = (self.i18n.t("changes-comment-save"), self.i18n.t("changes-comment-cancel"));
-        v_flex()
-            .debug_selector(|| "chg-comment-editor".into())
-            .ml(z(SP_5))
-            .my(z(SP_1))
-            .gap(z(SP_2))
-            .child(div().rounded(z(RAD_MD)).border_1().border_color(p.border).bg(p.card).px(z(SP_2)).py(z(SP_1)).child(Textarea::new(&self.panels.comment_input).appearance(false)))
-            .child(
-                h_flex()
-                    .gap(z(SP_2))
-                    .child(Button::new("chg-comment-save").small().primary().label(save_t).on_click(cx.listener(move |this, _, _, cx| {
-                        let body = this.panels.comment_input.read(cx).value().trim().to_string();
-                        if let Some(mut c) = this.panels.comment_edit.take() {
-                            let v = this.panels.comments.entry(sid).or_default();
-                            v.retain(|o| !(o.file == c.file && o.kind == c.kind && o.no == c.no));
-                            if !body.is_empty() {
-                                c.body = body;
-                                v.push(c);
-                                v.sort_by(|a, b| (&a.file, a.no, a.kind as u8).cmp(&(&b.file, b.no, b.kind as u8)));
-                            }
-                        }
-                        cx.notify();
-                    })))
-                    .child(Button::new("chg-comment-cancel").small().outline().label(cancel_t).on_click(cx.listener(|this, _, _, cx| {
-                        this.panels.comment_edit = None;
-                        cx.notify();
-                    }))),
-            )
-            .into_any_element()
-    }
-
-    fn comment_marker(&self, sid: u64, i: usize, c: diff::Comment, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let (edit, key) = (c.clone(), c.clone());
-        h_flex()
-            .debug_selector(|| "chg-comment-marker".into())
-            .ml(z(SP_5))
-            .my(z(SP_1))
-            .px(z(SP_2))
-            .py(z(SP_1))
-            .gap(z(SP_2))
-            .rounded(z(RAD_SM))
-            .border_l_2()
-            .border_color(p.acc)
-            .bg(p.hover)
-            .font_family(cx.theme().font_family.clone())
-            .child(
-                div()
-                    .id(SharedString::from(format!("chg-cm-{i}")))
-                    .flex_1()
-                    .min_w_0()
-                    .cursor_pointer()
-                    .child(c.body)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.panels.comment_input.update(cx, |s, cx| {
-                            s.set_value(edit.body.clone(), window, cx);
-                            s.focus(window, cx);
-                        });
-                        this.panels.comment_edit = Some(edit.clone());
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new(SharedString::from(format!("chg-rm-{i}"))).ghost().xsmall().label("×").tooltip(self.i18n.t("changes-comment-remove")).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(v) = this.panels.comments.get_mut(&sid) {
-                        v.retain(|o| !(o.file == key.file && o.kind == key.kind && o.no == key.no));
-                    }
-                    cx.notify();
-                })),
-            )
-            .into_any_element()
     }
 }
 
@@ -786,56 +232,11 @@ mod tests {
     }
 
     #[test]
-    fn git_and_pr_commands_never_force_push_and_match_remote() {
-        assert_eq!(commit_args("feat: x"), vec!["commit", "-m", "feat: x"]);
-        let p1 = push_args("feat/x", true);
-        let p2 = push_args("feat/x", false);
-        assert_eq!(p1, vec!["push"]);
-        assert_eq!(p2, vec!["push", "-u", "origin", "feat/x"]);
-        assert!(!p1.iter().any(|a| a.contains("force") || a == "-f"));
-        assert!(!p2.iter().any(|a| a.contains("force") || a == "-f"));
-
-        assert_eq!(pr_command("git@github.com:org/repo.git").map(|(b, _)| b), Some("gh"));
-        assert_eq!(pr_command("https://gitlab.example.com/org/repo.git").map(|(b, _)| b), Some("glab"));
-        assert_eq!(pr_command("https://git.internal.local/repo.git"), None);
-
-        assert!(is_base_branch("main", None));
-        assert!(is_base_branch("develop", None));
-        assert!(is_base_branch("trunk", Some("trunk")));
-        assert!(!is_base_branch("feat/abc", Some("develop")));
-    }
-
-    #[test]
-    fn commit_gate_needs_staged_then_message() {
-        assert_eq!(commit_gate(false, "m", false, None, "feat/x"), Err(Deny::NoStaged));
-        assert_eq!(commit_gate(true, "  ", false, None, "feat/x"), Err(Deny::NoMessage));
-        assert_eq!(commit_gate(true, "m", false, None, "feat/x"), Ok(()));
-    }
-
-    #[test]
-    fn commit_gate_base_branch_needs_a_second_click() {
-        assert_eq!(commit_gate(true, "m", true, None, "main"), Err(Deny::ConfirmBase));
-        assert_eq!(commit_gate(true, "m", true, Some("main"), "main"), Ok(()));
-    }
-
-    #[test]
-    fn commit_gate_confirmation_is_for_one_branch() {
-        // Warned on main, then a terminal switched to develop: the old confirmation must not count.
-        assert_eq!(commit_gate(true, "m", true, Some("main"), "develop"), Err(Deny::ConfirmBase));
-    }
-
-    #[test]
-    fn commit_gate_checks_staged_before_message_before_confirm() {
-        assert_eq!(commit_gate(false, "", true, None, "main"), Err(Deny::NoStaged));
-        assert_eq!(commit_gate(true, "", true, None, "main"), Err(Deny::NoMessage));
-    }
-
-    #[test]
     fn detached_head_has_no_branch_so_push_and_pr_are_disabled() {
         let (br, up, ..) = parse_branch_status("## HEAD (no branch)\nM  a.rs\n");
         assert!(br.is_empty() && !up);
         // The panel disables Push and PR on `busy || branch.is_empty()`, and on_base needs a branch.
-        let on_base = !br.is_empty() && is_base_branch(&br, None);
+        let on_base = !br.is_empty() && moe_ui::changes::is_base_branch(&br, None);
         assert!(!on_base);
     }
 }

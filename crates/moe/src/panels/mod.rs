@@ -23,7 +23,6 @@ mod browser;
 mod blast;
 mod changes;
 mod design;
-mod diff;
 mod layout;
 mod plugin;
 mod side;
@@ -66,23 +65,16 @@ pub struct Panels {
     /// Main session → its side conversation.
     pub side: HashMap<u64, u64>,
     pub side_input: gpui::Entity<TextareaState>,
-    /// Alterações: (when read, files with +/−), and the file whose diff is open.
+    /// Alterações: (when read, files with +/−). What the pane remembers is `Ui::changes`.
     pub changes: Option<(Instant, Vec<(String, u64, u64)>)>,
-    pub change_open: Option<String>,
     /// `git diff HEAD -- file` of the open file, fetched in the background: (file, text).
     change_diff: Option<(String, String)>,
     changes_busy: bool,
-    /// Pending review comments per session; the line being commented/edited, and its input.
-    comments: HashMap<u64, Vec<diff::Comment>>,
-    comment_edit: Option<diff::Comment>,
-    comment_input: gpui::Entity<TextareaState>,
-    commit_input: gpui::Entity<TextareaState>,
-    git_info: Option<changes::GitStatusInfo>,
+    /// The input of a review comment.
+    pub comment_input: gpui::Entity<TextareaState>,
+    pub commit_input: gpui::Entity<TextareaState>,
+    git_info: Option<moe_ui::changes::GitStatusInfo>,
     git_action_busy: bool,
-    git_action_msg: Option<(bool, String)>,
-    /// Branch the pending base-branch commit warning was shown for (flag and branch can't drift).
-    confirm_base_commit: Option<String>,
-    diff_select_mode: bool,
     blast_busy: bool,
     changes_scope: Option<(u64, std::path::PathBuf)>,
     last_save: Option<Instant>,
@@ -119,18 +111,12 @@ impl Panels {
             side: HashMap::new(),
             side_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder(placeholder)),
             changes: None,
-            change_open: None,
             change_diff: None,
             changes_busy: false,
-            comments: HashMap::new(),
-            comment_edit: None,
             comment_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6)),
             commit_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 5)),
             git_info: None,
             git_action_busy: false,
-            git_action_msg: None,
-            confirm_base_commit: None,
-            diff_select_mode: false,
             blast_busy: false,
             changes_scope: None,
             last_save: None,
@@ -143,33 +129,17 @@ impl Panels {
     }
 }
 
-#[cfg(test)]
-pub(crate) use diff::{Comment, Kind as DiffKind};
-
-/// Test seams of the Changes pane: what a git read and a click would have left in it.
+/// Test seams of the Changes pane: what a git read would have left in it.
 #[cfg(test)]
 impl Panels {
     pub(crate) fn set_changes_for_test(&mut self, scope: (u64, std::path::PathBuf), files: Vec<(String, u64, u64)>, branch: String, staged: HashSet<String>, untracked: Vec<String>) {
         self.changes_scope = Some(scope);
         self.changes = Some((Instant::now(), files));
-        self.git_info = Some(changes::GitStatusInfo { branch, staged, untracked, ..Default::default() });
+        self.git_info = Some(moe_ui::changes::GitStatusInfo { branch, staged, untracked, ..Default::default() });
     }
 
     pub(crate) fn set_change_diff_for_test(&mut self, file: &str, text: &str) {
         self.change_diff = Some((file.to_string(), text.to_string()));
-    }
-
-    pub(crate) fn set_comment_for_test(&mut self, sid: u64, c: diff::Comment, editing: bool) {
-        if editing {
-            self.comment_edit = Some(c);
-        } else {
-            self.comments.entry(sid).or_default().push(c);
-        }
-    }
-
-    pub(crate) fn clear_comments_for_test(&mut self, sid: u64) {
-        self.comments.remove(&sid);
-        self.comment_edit = None;
     }
 }
 

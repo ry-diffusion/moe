@@ -63,6 +63,8 @@ pub struct Ui {
     pub avatars: crate::avatar_stage::Avatars,
     /// The Tarefas pane (card #687).
     pub tasks: crate::tasks::TasksState,
+    /// The Alterações pane (card #687).
+    pub changes: crate::changes::ChangesState,
     pub card_titles: HashMap<i64, String>,
     pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// `moe_core::segments` of each answer by (session, item index), with the text length it was cut for.
@@ -95,6 +97,7 @@ impl Default for Ui {
             chat_find_wait: false,
             avatars: crate::avatar_stage::Avatars::default(),
             tasks: crate::tasks::TasksState::default(),
+            changes: crate::changes::ChangesState::default(),
             card_titles: HashMap::new(),
             textures: HashMap::new(),
             segments_cache: HashMap::new(),

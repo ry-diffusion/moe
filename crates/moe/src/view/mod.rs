@@ -32,7 +32,6 @@ mod create;
 pub(crate) mod composer;
 mod inspector;
 mod file_chip;
-pub(crate) use moe_ui::iobox::fence;
 pub(crate) use moe_ui::iobox::{dialog_body, open_dialog, open_dialog_with};
 pub(crate) use moe_ui::iobox::open_preview_dialog;
 use moe_ui::iobox;

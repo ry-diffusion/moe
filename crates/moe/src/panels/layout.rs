@@ -345,7 +345,7 @@ impl Moe {
             Pane::Terminal => self.terminal_panel(sid, p, window, cx),
             Pane::Browser => self.browser_panel(p, window, cx),
             Pane::Side => self.ui.side_panel(&self.i18n, self, sid, p),
-            Pane::Changes => self.changes_panel(sid, p, cx),
+            Pane::Changes => moe_ui::Ui::changes_panel(self, sid, p, cx),
             Pane::Tasks => self.ui.tasks_panel(&self.i18n, self, sid, p, cx),
             Pane::Design => self.design_panel(sid, p, window, cx),
             Pane::Resources => self.resources_panel(p, cx),

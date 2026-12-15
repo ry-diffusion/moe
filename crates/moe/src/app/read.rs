@@ -101,6 +101,18 @@ impl moe_ui::shell::ShellReads for Moe {
         (kids.into_iter().map(|(id, title, status, busy)| moe_ui::tasks::TaskKid { id, title, status, busy }).collect(), tasks)
     }
 
+    fn changes_view(&self, sid: u64) -> moe_ui::changes::ChangesView {
+        Moe::changes_view(self, sid)
+    }
+
+    fn commit_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState> {
+        &self.panels.commit_input
+    }
+
+    fn comment_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState> {
+        &self.panels.comment_input
+    }
+
     fn side_of(&self, sid: u64) -> Option<u64> {
         self.panels.side.get(&sid).copied()
     }

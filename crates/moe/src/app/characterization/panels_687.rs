@@ -160,7 +160,7 @@ fn the_changes_pane_draws_in_light_and_dark_and_its_rows_answer(cx: &mut TestApp
         });
         vcx.run_until_parked();
         seed_changes(&m, vcx, sid, "feat/x", &["a.rs"]);
-        m.update(vcx, |m, _| m.panels.change_open = None);
+        m.update(vcx, |m, _| m.ui.changes.open = None);
         vcx.run_until_parked();
         for sel in ["chg-header", "chg-commit-box", "chg-row-a.rs", "chg-row-b.rs", "chg-row-new.md", "chg-stage-a.rs"] {
             assert!(vcx.debug_bounds(sel).is_some(), "{mode}: {sel} draws");
@@ -169,16 +169,16 @@ fn the_changes_pane_draws_in_light_and_dark_and_its_rows_answer(cx: &mut TestApp
         // A click on a row opens its file; the diff the shell read of that file (already there: no git runs) is on screen with its lines.
         m.update(vcx, |m, _| m.panels.set_change_diff_for_test("a.rs", "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n x\n-old\n+new\n"));
         click(vcx, "chg-row-a.rs");
-        assert_eq!(m.update(vcx, |m, _| m.panels.change_open.clone()).as_deref(), Some("a.rs"), "{mode}: the click opens the file");
+        assert_eq!(m.update(vcx, |m, _| m.ui.changes.open.clone()).as_deref(), Some("a.rs"), "{mode}: the click opens the file");
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("chg-diff").is_some(), "{mode}: the diff draws");
         let lines = (0..9).filter(|i| vcx.debug_bounds(format!("chg-line-{i}").leak()).is_some()).count();
         assert_eq!(lines, 7, "{mode}: one row per diff line");
         // A pending review comment sits under its line, the send bar shows, and the editor opens on another line.
-        let comment = |kind, no, line: &str, body: &str| crate::panels::Comment { file: "a.rs".into(), kind, no, line: line.into(), body: body.into() };
+        let comment = |kind, no, line: &str, body: &str| moe_ui::diff::Comment { file: "a.rs".into(), kind, no, line: line.into(), body: body.into() };
         m.update(vcx, |m, cx| {
-            m.panels.set_comment_for_test(sid, comment(crate::panels::DiffKind::Add, 2, "+new", "rename"), false);
-            m.panels.set_comment_for_test(sid, comment(crate::panels::DiffKind::Del, 2, "-old", ""), true);
+            m.ui.changes.comments.entry(sid).or_default().push(comment(moe_ui::diff::Kind::Add, 2, "+new", "rename"));
+            m.ui.changes.comment_edit = Some(comment(moe_ui::diff::Kind::Del, 2, "-old", ""));
             cx.notify();
         });
         vcx.run_until_parked();
@@ -186,12 +186,13 @@ fn the_changes_pane_draws_in_light_and_dark_and_its_rows_answer(cx: &mut TestApp
         assert!(vcx.debug_bounds("chg-comment-marker").is_some(), "{mode}: the comment sits under its line");
         assert!(vcx.debug_bounds("chg-comment-editor").is_some(), "{mode}: the editor opens under the line being commented");
         m.update(vcx, |m, cx| {
-            m.panels.clear_comments_for_test(sid);
+            m.ui.changes.comments.remove(&sid);
+            m.ui.changes.comment_edit = None;
             cx.notify();
         });
         vcx.run_until_parked();
         // The second click closes it.
         click(vcx, "chg-row-a.rs");
-        assert_eq!(m.update(vcx, |m, _| m.panels.change_open.clone()), None, "{mode}: the second click closes the file");
+        assert_eq!(m.update(vcx, |m, _| m.ui.changes.open.clone()), None, "{mode}: the second click closes the file");
     }
 }
