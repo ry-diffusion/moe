@@ -54,6 +54,7 @@ impl Moe {
             .flex_none()
             .px(z(SP_4))
             .pt(z(SP_2))
+            .debug_selector(|| "insp".into())
             .bg(p.card)
             .border_l_1()
             .border_color(p.line)
@@ -65,6 +66,7 @@ impl Moe {
             .child(
                 h_flex()
                     .id("insp-ctx")
+                    .debug_selector(|| "insp-ctx".into())
                     .h(z(ROW_MAIN))
                     .px(z(SP_1))
                     .gap(z(SP_3))
@@ -113,6 +115,7 @@ impl Moe {
             .child(
                 h_flex()
                     .id("insp-mcp")
+                    .debug_selector(|| "insp-mcp".into())
                     .h(z(ROW_MAIN))
                     .px(z(SP_1))
                     .gap(z(SP_3))
@@ -138,7 +141,7 @@ impl Moe {
                         .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(i.ta("files-n", &[("n", n.into())]))),
                 )
                 .when(n > 0, |d| {
-                    d.child(div().px(z(SP_1)).pt(z(SP_1)).child(Button::new("commit").small().w_full().label(i.t("commit-changes")).on_click(cx.listener(|this, _, _, cx| this.commit_changes(cx)))))
+                    d.child(div().debug_selector(|| "insp-commit".into()).px(z(SP_1)).pt(z(SP_1)).child(Button::new("commit").small().w_full().label(i.t("commit-changes")).on_click(cx.listener(|this, _, _, cx| this.commit_changes(cx)))))
                 })
             })
             .when(!s.transcript().artifacts.is_empty(), |d| {
@@ -152,6 +155,10 @@ impl Moe {
                     let (sid, id) = (s.id(), a.id.clone());
                     h_flex()
                         .id(SharedString::from(format!("insp-art-{}", a.id)))
+                        .debug_selector({
+                            let aid = a.id.clone();
+                            move || format!("insp-art-{aid}")
+                        })
                         .h(z(ROW_MAIN))
                         .px(z(SP_1))
                         .gap(z(SP_3))
@@ -169,6 +176,7 @@ impl Moe {
             .when(!files.is_empty(), |d| {
                 d.child(div().h(z(1.)).my(z(SP_2)).bg(p.line)).child(
                     h_flex()
+                        .debug_selector(|| "insp-review".into())
                         .h(z(ROW_LIST))
                         .px(z(SP_1))
                         .gap(z(SP_3))
@@ -235,6 +243,10 @@ impl Moe {
                         let mut block = v_flex().w_full().child(
                             h_flex()
                                 .id(eid("subown", tid_hash))
+                        .debug_selector({
+                            let tid = tid.clone();
+                            move || format!("insp-subown-{tid}")
+                        })
                                 .w_full()
                                 .h(z(ROW_H))
                                 .pl(z(SP_1))
@@ -294,6 +306,7 @@ impl Moe {
                 content = content.child(
                     h_flex()
                         .id(eid("subs-more", sid))
+                        .debug_selector(|| "insp-subs-more".into())
                         .w_full()
                         .h(z(ROW_H))
                         .pl(z(SP_5))
@@ -322,6 +335,10 @@ impl Moe {
                     .child(
                         h_flex()
                             .id(SharedString::from(format!("panel-{plugin}")))
+                            .debug_selector({
+                                let plugin = plugin.clone();
+                                move || format!("insp-panel-{plugin}")
+                            })
                             .px(z(SP_1))
                             .pt(z(SP_2))
                             .pb(z(SP_2))
@@ -345,6 +362,10 @@ impl Moe {
                         let act = it.action.clone();
                         rows.push(h_flex()
                             .id(SharedString::from(format!("panel-{plugin}-{n}")))
+                            .debug_selector({
+                                let plugin = plugin.clone();
+                                move || format!("insp-panel-{plugin}-{n}")
+                            })
                             .h(z(GLYPH_LG))
                             .px(z(SP_1))
                             .gap(z(SP_2))
@@ -369,6 +390,7 @@ impl Moe {
             .overflow_hidden()
             .flex()
             .justify_end()
+            .debug_selector(|| "insp-box".into())
             .child(div().id("inspector").h_full().overflow_y_scroll().child(content))
             .with_animation(eid("inspector", self.inspector_anim), moe_ui::motion::timed(moe_ui::motion::PANEL), move |el, v| {
                 let t = if open { v } else { 1. - v };
@@ -394,7 +416,7 @@ impl Moe {
             "Skills" => p.amber,
             _ => p.subtle,
         };
-        let mut bar = h_flex().w_full().h(z(SP_2)).rounded_full().bg(p.fill).overflow_hidden();
+        let mut bar = h_flex().w_full().h(z(SP_2)).rounded_full().bg(p.fill).overflow_hidden().debug_selector(|| "insp-ctx-bar".into());
         for (name, tokens, kind) in &c.categories {
             if kind == "used" && *tokens > 0 {
                 bar = bar.child(div().h_full().w(relative((*tokens as f64 / max) as f32)).bg(color(name)));
@@ -452,6 +474,10 @@ impl Moe {
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("mcp-{}", m.name)))
+                    .debug_selector({
+                        let n = m.name.clone();
+                        move || format!("insp-mcp-{n}")
+                    })
                     .h(z(ROW_LIST))
                     .px(z(SP_1))
                     .gap(z(SP_3))
@@ -468,6 +494,7 @@ impl Moe {
             list = list.child(
                 div()
                     .id("mcp-more")
+                    .debug_selector(|| "insp-mcp-more".into())
                     .px(z(SP_1))
                     .py(z(SP_1))
                     .text_size(z(TXT_MD))
