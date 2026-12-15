@@ -144,7 +144,7 @@ pub struct StepCount {
 pub fn step_counts(tools: &[&Tool]) -> (Vec<StepCount>, Option<StepCount>) {
     let mut parts: Vec<(StepCount, std::collections::HashSet<String>)> = vec![];
     for t in tools {
-        let created = t.diffs.iter().any(|d| d.old.is_none());
+        let created = !t.diffs.is_empty() && t.diffs.iter().all(|d| d.old.is_none());
         let work = match t.kind.as_str() {
             _ if let Some(s) = &t.server => StepWork::Server(s.clone()),
             _ if t.title.starts_with("Agent: ") => StepWork::Subagents,

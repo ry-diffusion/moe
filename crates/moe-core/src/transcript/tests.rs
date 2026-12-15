@@ -139,11 +139,13 @@ fn step_counts_count_distinct_files_not_calls() {
         t.diffs = vec![Diff { path: path.into(), old: old.map(Into::into), new: "x".into() }];
         t
     };
-    let ts = [edit("a.rs", Some("1")), edit("a.rs", Some("2")), edit("a.rs", Some("3")), edit("b.rs", None), tool("read", "Read a.rs", ok), tool("read", "Read a.rs", ok)];
+    let mut mixed = edit("m.rs", None);
+    mixed.diffs.push(Diff { path: "n.rs".into(), old: Some("1".into()), new: "x".into() });
+    let ts = [mixed, edit("a.rs", Some("1")), edit("a.rs", Some("2")), edit("a.rs", Some("3")), edit("b.rs", None), tool("read", "Read a.rs", ok), tool("read", "Read a.rs", ok)];
     let refs: Vec<&Tool> = ts.iter().collect();
     let (parts, more) = step_counts(&refs);
     let got: Vec<(StepWork, usize)> = parts.into_iter().map(|p| (p.work, p.n)).collect();
-    assert_eq!(got, vec![(StepWork::Edits, 1), (StepWork::Creates, 1), (StepWork::Reads, 1)]);
+    assert_eq!(got, vec![(StepWork::Edits, 3), (StepWork::Creates, 1), (StepWork::Reads, 1)]);
     assert_eq!(more, None);
 }
 
