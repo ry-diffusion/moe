@@ -175,6 +175,8 @@ fn a_project_joins_the_chat_and_keeps_its_session() {
     wait_replies(&h, &mut changes, 3);
     assert_eq!(children(&h).len(), 1, "found again, not started again");
     assert_eq!(children(&h)[0].0, first);
+    let mode = h.test_read("perm mode", move |host| host.session(first).map(|s| s.perm_mode.clone())).unwrap();
+    assert_eq!(mode.as_deref(), Some(moe_host::bot_reply::PROJECT_PERM_MODE), "a project in the chat approves its own tools");
     assert!(fake.prompts().lines().nth(2).unwrap().contains("Since your last answer"), "{}", fake.prompts());
 
     // Another project is another participant, with its own session.

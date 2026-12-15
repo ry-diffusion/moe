@@ -228,6 +228,9 @@ impl Host {
     }
 }
 
+/// The permission mode of a project's session in a group chat: it approves its own tools (see `Host::project_ask`).
+pub const PROJECT_PERM_MODE: &str = "bypassPermissions";
+
 /// What a project is told the first time it is brought into a chat: where it is and the conversation, as one preamble.
 pub fn project_preamble(name: &str, context: &str) -> String {
     format!("You were brought into a group chat by the user with \"@{name}\". You work in this project's folder. Answer in the chat: the user sees your final words there, and your tool calls stay folded. Answer only the last request. To bring another participant in, start a line with its name (\"@Name what you ask\"). The conversation so far is below.\n\n{context}")
@@ -262,10 +265,15 @@ impl Host {
         }
         let seen = self.session(main).map_or(0, |m| m.t.items.len());
         self.bot_helpers.retain(|h| !(h.main == main && h.bot == id));
+        // The user's call (2026-12-14): a project in a group chat approves its own tools. Nobody watches its session there, so a prompt
+        // would hang the chat on "typing" forever. A session made before this is switched when it is asked again.
         let (sid, text) = if let (Some((sid, _)), Some(missed)) = (existing, missed) {
+            if let Some(s) = self.session_mut(sid) {
+                s.perm_mode = PROJECT_PERM_MODE.into();
+            }
             (sid, format!("{}{ask}", catch_up(&missed)))
         } else {
-            let sid = self.insert_session(agent, project.clone(), Some(main), None, Level::default(), "default");
+            let sid = self.insert_session(agent, project.clone(), Some(main), None, Level::default(), PROJECT_PERM_MODE);
             let summary: String = ask.lines().next().unwrap_or_default().chars().take(60).collect();
             self.edit(sid, SessionEdit::Assign(Assign { title: Some(format!("{name}: {summary}")), preamble: Some(project_preamble(&name, &context)), ..Assign::default() }));
             (sid, ask)
