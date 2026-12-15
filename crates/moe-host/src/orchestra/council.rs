@@ -26,10 +26,6 @@ pub fn ts() -> u64 {
 
 pub const PERMISSION_QUESTION: &str = "The worker asks to run the tool ";
 pub const TIMEOUT: Duration = Duration::from_secs(150);
-/// One council: a framing call and two rounds of three members.
-pub const CALLS: i64 = 7;
-/// What one call is assumed to cost when budgeting, before the real size is known.
-pub const CALL_ESTIMATE: i64 = 3_000;
 /// A card that already had this many live council decisions waits for the user.
 pub const MAX_PER_CARD: usize = 3;
 
@@ -63,21 +59,15 @@ pub fn set_fsd(project: &Path, on: bool) {
 }
 
 
-pub fn budget(project: &Path) -> i64 {
-    store::setting(&format!("fsd_budget:{}", project_key(project))).and_then(|v| v.parse().ok()).unwrap_or(cn::DEFAULT_BUDGET)
+/// The plan's usage limit as a council sees it (card #707): the reset moment (unix seconds) when `msg` is a plan limit.
+/// The same checks and the same reset parser the sessions use (`moe_core::sleep`), not a second one.
+pub fn limit_until(msg: &str, now: i64) -> Option<i64> {
+    (moe_core::sleep::is_plan_limit(msg) || moe_core::sleep::is_codex_plan_limit(msg)).then(|| moe_core::sleep::choose_until(None, moe_core::sleep::parse_reset(msg, now, None), now))
 }
 
-pub fn spent_key(project: &Path) -> String {
-    format!("fsd_spent:{}:{}", project_key(project), moe_db::now() / 86_400)
-}
-
-pub fn spent_today(project: &Path) -> i64 {
-    store::setting(&spent_key(project)).and_then(|v| v.parse().ok()).unwrap_or(0)
-}
-
-pub fn add_spent(project: &Path, tokens: i64) {
-    // One SQL UPDATE: councils finishing in parallel must not overwrite each other's total.
-    store::add_to_setting("fsd spent", &spent_key(project), tokens);
+/// "the plan's usage limit is reached (resets 13:00)": why a question stays with the user.
+pub fn limit_note(until: i64) -> String {
+    format!("the plan's usage limit is reached (resets {})", moe_core::sleep::clock(until, None))
 }
 
 // ---- the model calls ---------------------------------------------------------------------
@@ -86,12 +76,6 @@ pub fn add_spent(project: &Path, tokens: i64) {
 pub fn output_path(role: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::env::temp_dir().join(format!("moe-council-{}-{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed), role))
-}
-
-/// Whether one more council fits today's budget, counting the ones still running (their spend is written only when they finish).
-pub fn council_fits(spent: i64, inflight: usize, budget: i64) -> bool {
-    let one = CALLS * CALL_ESTIMATE;
-    cn::within_budget(spent + inflight as i64 * one, budget, one)
 }
 
 pub fn run_member(m: &Member, prompt: &str) -> Result<String, String> {
@@ -125,6 +109,10 @@ pub fn run_member(m: &Member, prompt: &str) -> Result<String, String> {
 /// The head of codex's output is its banner and the echoed prompt, which say nothing about the cause.
 pub fn failure_reason(status: &str, stdout: &str, stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().chain(stdout.lines()).map(str::trim).filter(|l| !l.is_empty()).collect();
+    // The plan's limit says so in its own words (and when it resets): keep that line, `council_finished` reads it.
+    if let Some(l) = lines.iter().find(|l| l.len() < 400 && limit_until(l, 0).is_some()) {
+        return (*l).to_owned();
+    }
     let is_error = |l: &&str| {
         let l = l.to_ascii_lowercase();
         l.starts_with("error") || l.starts_with("fatal") || l.starts_with("warning: ") || l.contains("rate limit") || l.contains("unauthorized") || l.contains("timed out")
@@ -185,7 +173,7 @@ pub struct Outcome {
 }
 
 /// One round: every member answers in parallel; a member that fails or answers badly is out.
-pub fn round(roster: &[Member], q: &Question, f: &Framing, previous: &[(String, Answer)], tokens: &mut i64) -> Vec<(String, Answer)> {
+pub fn round(roster: &[Member], q: &Question, f: &Framing, previous: &[(String, Answer)], tokens: &mut i64, limit: &mut Option<String>) -> Vec<(String, Answer)> {
     let results: Vec<_> = std::thread::scope(|s| {
         let handles: Vec<_> = roster
             .iter()
@@ -205,7 +193,12 @@ pub fn round(roster: &[Member], q: &Question, f: &Framing, previous: &[(String, 
         *tokens += used;
         match r {
             Ok(a) => votes.push((role.to_owned(), a)),
-            Err(e) => tracing::warn!(role, error = %e, "council: member out"),
+            Err(e) => {
+                tracing::warn!(role, error = %e, "council: member out");
+                if limit_until(&e, 0).is_some() {
+                    limit.get_or_insert(e);
+                }
+            }
         }
     }
     votes
@@ -237,10 +230,18 @@ pub fn deliberate(roster: &[Member], q: &Question, preset: Option<Framing>) -> R
     if framing.guarded {
         return Err("an option is irreversible or outward-facing: the user decides".into());
     }
-    let first_round = round(roster, q, &framing, &[], &mut tokens);
+    // A member that hit the plan's usage limit ends the council: it does not decide with the rest (card #707).
+    let mut limit = None;
+    let first_round = round(roster, q, &framing, &[], &mut tokens, &mut limit);
+    if let Some(e) = limit {
+        return Err(e);
+    }
     // Only members that answered get a rebuttal round: one that timed out would just time out again.
     let answered: Vec<Member> = roster.iter().filter(|m| first_round.iter().any(|(r, _)| r == m.role)).cloned().collect();
-    let votes = if first_round.len() < 2 { first_round } else { round(&answered, q, &framing, &first_round, &mut tokens) };
+    let votes = if first_round.len() < 2 { first_round } else { round(&answered, q, &framing, &first_round, &mut tokens, &mut limit) };
+    if let Some(e) = limit {
+        return Err(e);
+    }
     // A member that fell out in the rebuttal round keeps its first answer.
     let votes: Vec<_> = roster.iter().filter_map(|m| votes.iter().find(|(r, _)| r == m.role).cloned()).collect();
     let verdict = cn::tally(&votes, &framing).ok_or("fewer than two members answered")?;
@@ -290,15 +291,12 @@ pub struct Run {
 }
 
 impl Run {
-    /// The model calls and the spend upsert, blocking: run it on a background thread.
+    /// The model calls, blocking: run it on a background thread.
     pub fn deliberate(self) -> (Job, Result<Outcome, String>) {
         let Run { job, roster } = self;
         let (title, spec) = job.card.as_ref().map_or((String::new(), String::new()), |c| (c.title.clone(), short(&c.spec, 3000)));
         let q = Question { card_title: &title, card_spec: &spec, question: &job.question, adrs: &job.adrs };
         let r = deliberate(&roster, &q, preset(&job.subject));
-        if let Ok(o) = &r {
-            add_spent(&job.project, o.tokens);
-        }
         (job, r)
     }
 }
@@ -344,8 +342,8 @@ pub struct OverturnPlan {
 }
 
 impl Host {
-    /// Sends a question that is waiting for the user to the council, when FSD is on and the guardrails, the budget and
-    /// the per-card limit allow (ADR 0029, ADR 0043). Counts the council as running until [`Host::council_finished`].
+    /// Sends a question that is waiting for the user to the council, when FSD is on and the guardrails and
+    /// the per-card limit allow (ADR 0029; the plan's own usage limit is the only ceiling, ADR 0043 amended). Counts the council as running until [`Host::council_finished`].
     pub fn council_admit(&mut self, project: &Path, card: Option<Card>, subject: Subject, question: String) -> Admit {
         if super::is_worker_worktree(project) || !fsd_enabled(project, self.coordinator(project).is_some()) {
             return Admit::Ignore;
@@ -369,8 +367,11 @@ impl Host {
         if id != 0 && live >= MAX_PER_CARD {
             return stays("this card already had several council decisions");
         }
-        if !council_fits(spent_today(project), self.council.inflight, budget(project)) {
-            return stays("the daily council budget is spent");
+        // The limit is the plan's (card #707): when a member already came back with the usage limit, no more calls until it resets.
+        let now = moe_db::now();
+        if let Some(until) = self.council.limit_until.filter(|u| *u > now) {
+            self.council_limited(card.as_ref(), &subject, until);
+            return stays(&limit_note(until));
         }
         let adrs = super::list_adrs(project).into_iter().filter(|(_, _, status, _)| status == "accepted").map(|(n, title, _, _)| format!("ADR {n:04} {title}")).collect();
         let roster = council_roster(project);
@@ -384,6 +385,34 @@ impl Host {
         Admit::Run(Run { job, roster })
     }
 
+    /// A question of `card` stays with the user because of the plan's limit: remember to hand it back when the limit resets.
+    /// Only escalations and gate holds are the card's own waiting in `needs_you`; a form or a permission prompt is not.
+    fn council_limited(&mut self, card: Option<&Card>, subject: &Subject, until: i64) {
+        if let Some(c) = card.filter(|_| matches!(subject, Subject::Escalation | Subject::Gate)) {
+            self.council.limited.insert(c.id, (until, c.lease_epoch));
+        }
+    }
+
+    /// The plan's limit reset (called by every Autopilot tick): a card that went to `needs_you` only because the council could not run
+    /// goes back to the inbox with a note and may be asked again. A card the user or anyone else moved meanwhile is left alone.
+    pub fn council_limit_reset(&mut self, now: i64) {
+        if self.council.limit_until.is_some_and(|u| u <= now) {
+            self.council.limit_until = None;
+        }
+        let due: Vec<(i64, i64)> = self.council.limited.iter().filter(|(_, (until, _))| *until <= now).map(|(id, (_, epoch))| (*id, *epoch)).collect();
+        for (id, epoch) in due {
+            self.council.limited.remove(&id);
+            let Some(c) = self.cached_card(id) else { continue };
+            if c.lane != "needs_you" || c.lease_epoch != epoch {
+                continue;
+            }
+            self.council.asked.retain(|(card, _)| *card != id);
+            if self.council_moves(id, "inbox", Some("The plan's usage limit was reset: the council can answer this question again")) {
+                tracing::info!(card = id, "council: the plan's limit reset, the card is back in the inbox");
+            }
+        }
+    }
+
     /// A council ended: stores its verdict and decides what the shell applies. The council can take minutes, so the
     /// outcome applies to the card as it is now, not as it was when asked (the lane and the lease epoch must still match).
     pub fn council_finished(&mut self, job: Job, r: Result<Outcome, String>) -> Action {
@@ -395,6 +424,16 @@ impl Host {
         let project = job.project.display().to_string();
         let o = match r {
             Ok(o) => o,
+            Err(e) if limit_until(&e, moe_db::now()).is_some() => {
+                let until = limit_until(&e, moe_db::now()).unwrap_or_default();
+                tracing::warn!(card = id, until, "council: the plan's usage limit is reached; the user decides until it resets");
+                self.council.limit_until = Some(until);
+                self.council_limited(job.card.as_ref(), &job.subject, until);
+                if id != 0 {
+                    store::log_card("council note", id, "note", &format!("Council not used: {}", limit_note(until)));
+                }
+                return Action::Failed;
+            }
             Err(e) => {
                 tracing::warn!(card = id, error = %e, "council: no decision; the user decides");
                 if id != 0 {
@@ -465,8 +504,8 @@ impl Host {
         self.council_start(&project, Some(card), subject, question);
     }
 
-    /// The whole council on the actor (card #511, ADR 0052): [`Self::council_admit`] decides (guardrails, per-card limit, the daily budget
-    /// of ADR 0043), the model calls run on a blocking thread, and the end comes back as a mailbox message ([`Self::council_done`]). Nothing
+    /// The whole council on the actor (card #511, ADR 0052): [`Self::council_admit`] decides (guardrails, per-card limit, the plan's
+    /// usage limit), the model calls run on a blocking thread, and the end comes back as a mailbox message ([`Self::council_done`]). Nothing
     /// here waits and the shell is told only through [`crate::work::Done`].
     pub fn council_start(&mut self, project: &Path, card: Option<Card>, subject: Subject, question: String) {
         let Admit::Run(run) = self.council_admit(project, card, subject, question) else { return };
@@ -619,14 +658,13 @@ mod host_tests {
     use moe_core::Level;
 
     /// A host whose project has an orchestrator (so FSD's Autopilot condition holds) and FSD on, over temp state only.
-    fn fsd_host(tag: &str, budget_tokens: i64) -> (Host, PathBuf) {
+    fn fsd_host(tag: &str) -> (Host, PathBuf) {
         let project = std::env::temp_dir().join(format!("moe-council-host-test-{tag}-{}", std::process::id()));
         let mut h = Host::new();
         let mut s = crate::session::Session::new(2, AgentKind::Claude, project.clone(), Level::default());
         s.role = "coordinator".into();
         h.sessions = vec![s];
         set_fsd(&project, true);
-        store::set_setting("test budget", &format!("fsd_budget:{}", project_key(&project)), &budget_tokens.to_string());
         store::flush();
         (h, project)
     }
@@ -639,51 +677,57 @@ mod host_tests {
         Outcome { framing: preset(&Subject::Gate).unwrap(), votes: vec![], verdict: cn::Verdict { choice, basis: "majority", dissent: vec![] }, tokens: 0 }
     }
 
+    const LIMIT: &str = "You've hit your usage limit. Try again at 7:08 PM.";
+
+    /// Card #707: no daily budget. Councils are admitted one after another (each its own question) however many are in flight.
     #[test]
-    fn the_budget_admits_one_council_and_counts_the_one_still_running() {
+    fn no_daily_budget_stops_a_council_only_the_plan_limit_does() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let one = CALLS * CALL_ESTIMATE;
-        let (mut h, project) = fsd_host("budget", one);
-        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "which way?".into()), Admit::Run(_)));
-        assert_eq!(h.council.inflight, 1);
-        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "another way?".into()), Admit::StaysWithUser), "one in flight takes the whole budget");
-        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "which way?".into()), Admit::Ignore), "the same question is not asked twice");
-        assert_eq!(h.council.inflight, 1);
+        let (mut h, project) = fsd_host("nobudget");
+        for n in 0..5 {
+            assert!(matches!(h.council_admit(&project, None, Subject::Escalation, format!("which way {n}?")), Admit::Run(_)));
+        }
+        assert_eq!(h.council.inflight, 5);
+        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "which way 0?".into()), Admit::Ignore), "the same question is not asked twice");
     }
 
-    /// ADR 0043 on the actor: councils share one budget, decided by one message at a time. Admissions racing from several threads
-    /// never admit more than the budget allows.
+    /// A member with the usage limit leaves the question with the user and says when it resets; nothing is counted in flight.
     #[test]
-    fn the_council_budget_holds_on_the_actor() {
-        use crate::actor::HostActor;
+    fn a_member_at_the_plan_limit_leaves_the_question_with_the_user_with_the_note() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let one = CALLS * CALL_ESTIMATE;
-        let (h, project) = fsd_host("budget-actor", one);
-        let actor = HostActor::start(h);
-        let handle = actor.handle();
-        let admitted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let threads: Vec<_> = (0..4)
-            .map(|t| {
-                let (handle, project, admitted) = (handle.clone(), project.clone(), admitted.clone());
-                std::thread::spawn(move || {
-                    let a = handle.test_call("admit", move |h| h.council_admit(&project, None, Subject::Escalation, format!("which way {t}?"))).unwrap();
-                    if matches!(a, Admit::Run(_)) {
-                        admitted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    }
-                })
-            })
-            .collect();
-        for t in threads {
-            t.join().unwrap();
-        }
-        assert_eq!(admitted.load(std::sync::atomic::Ordering::SeqCst), 1, "one budget admits one council, however the callers race");
-        assert_eq!(handle.test_read("inflight", |h| h.council.inflight).unwrap(), 1);
+        let (mut h, project) = fsd_host("limit");
+        let held = card(777_101, &project, "needs_you");
+        let Admit::Run(run) = h.council_admit(&project, Some(held), Subject::Escalation, "q1".into()) else { panic!("admitted") };
+        assert!(matches!(h.council_finished(run.job, Err(LIMIT.into())), Action::Failed));
+        assert_eq!(h.council.inflight, 0);
+        let until = h.council.limit_until.expect("the limit is remembered");
+        assert!(until > moe_db::now());
+        let ev = store::read("events", |db| db.events(777_101)).unwrap_or_default();
+        store::flush();
+        let note = format!("Council not used: {}", limit_note(until));
+        assert!(note.contains("the plan's usage limit is reached (resets "), "{note}");
+        assert!(store::read("events", |db| db.events(777_101)).unwrap_or_default().iter().chain(ev.iter()).any(|e| e.kind == "note" && e.text == note));
+        // Until it resets no member is called: the next question stays with the user, with the same reason.
+        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "q2".into()), Admit::StaysWithUser));
+        assert_eq!(h.council.inflight, 0);
+    }
+
+    /// The other brakes hold while the plan is at its limit: no loop of asking, guardrail first, the per-card cap, one question once.
+    #[test]
+    fn the_other_brakes_hold_when_the_plan_runs_out() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut h, project) = fsd_host("brakes");
+        h.council.limit_until = Some(moe_db::now() + 3_600);
+        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "should we git push --force to main and delete the production database?".into()), Admit::StaysWithUser), "guardrail");
+        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "q".into()), Admit::StaysWithUser));
+        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "q".into()), Admit::Ignore), "asked: once");
+        assert_eq!(h.council.inflight, 0, "inflight: nothing ran");
     }
 
     #[test]
     fn fsd_off_or_a_guardrail_keeps_the_question_with_the_user() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (mut h, project) = fsd_host("off", 1_000_000);
+        let (mut h, project) = fsd_host("off");
         set_fsd(&project, false);
         store::flush();
         assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "q".into()), Admit::Ignore));
@@ -694,9 +738,9 @@ mod host_tests {
     }
 
     #[test]
-    fn a_failed_council_changes_nothing_and_frees_its_budget_slot() {
+    fn a_failed_council_changes_nothing_and_frees_its_slot() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (mut h, project) = fsd_host("fail", 1_000_000);
+        let (mut h, project) = fsd_host("fail");
         let Admit::Run(run) = h.council_admit(&project, None, Subject::Escalation, "q1".into()) else { panic!("admitted") };
         assert_eq!(h.council.inflight, 1);
         assert!(matches!(h.council_finished(run.job, Err("no cli".into())), Action::Failed));
@@ -706,7 +750,7 @@ mod host_tests {
     #[test]
     fn a_gate_yes_acknowledges_and_starts_the_card_only_while_it_still_waits() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (mut h, project) = fsd_host("gate", 1_000_000);
+        let (mut h, project) = fsd_host("gate");
         let held = card(777_001, &project, "needs_you");
         h.put_card_in_cache(&held);
         let job = || Job { subject: Subject::Gate, project: project.clone(), card: Some(held.clone()), question: "start?".into(), adrs: vec![] };
@@ -725,7 +769,7 @@ mod host_tests {
     #[test]
     fn an_answered_escalation_resumes_the_live_worker_else_the_inbox() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (mut h, project) = fsd_host("resume", 1_000_000);
+        let (mut h, project) = fsd_host("resume");
         let mut c = card(777_002, &project, "needs_you");
         c.session_key = Some("w".into());
         let plan = h.resume_plan(&c);
@@ -743,7 +787,7 @@ mod host_tests {
     #[test]
     fn an_overturn_is_refused_when_unknown_or_done_and_the_flip_is_atomic() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (h, project) = fsd_host("overturn", 1_000_000);
+        let (h, project) = fsd_host("overturn");
         assert_eq!(h.overturn_check(999_999_999).err(), Some(OverturnRefusal::NoSuchDecision));
         let p = project_key(&project);
         let id = store::with("test: decision", |db| db.add_council_decision(0, &p, "q", "A) x", "rec")).expect("stored");
@@ -758,7 +802,7 @@ mod host_tests {
     #[test]
     fn an_overturn_sends_the_card_back_to_the_user_and_the_worker_to_wait() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (mut h, project) = fsd_host("overturned", 1_000_000);
+        let (mut h, project) = fsd_host("overturned");
         let mut c = card(777_003, &project, "building");
         c.session_key = Some("w".into());
         h.put_card_in_cache(&c);
@@ -810,7 +854,7 @@ mod host_tests {
     #[test]
     fn only_the_orchestrators_plain_single_question_form_is_the_councils() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (mut h, _project) = fsd_host("form-which", 1_000_000);
+        let (mut h, _project) = fsd_host("form-which");
         with_form(&mut h, "coordinator", form(serde_json::json!([ask("Scope", false)])));
         let (q, options) = h.form_question(2, 0).expect("an ordinary orchestrator form goes to the council");
         assert!(q.contains("A) Yes: go") && q.contains("B) No: wait"), "{q}");
@@ -832,7 +876,7 @@ mod host_tests {
     #[test]
     fn a_form_is_admitted_with_fsd_on_and_stays_with_the_user_on_a_guardrail_or_with_fsd_off() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (mut h, project) = fsd_host("form-admit", 1_000_000);
+        let (mut h, project) = fsd_host("form-admit");
         with_form(&mut h, "coordinator", form(serde_json::json!([ask("Scope", false)])));
         let (q, options) = h.form_question(2, 0).unwrap();
         let subject = Subject::Form { sid: 2, idx: 0, options };
@@ -850,7 +894,7 @@ mod host_tests {
     #[test]
     fn a_clear_majority_answers_the_form_and_anything_else_leaves_it_with_the_user() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (mut h, project) = fsd_host("form-finish", 1_000_000);
+        let (mut h, project) = fsd_host("form-finish");
         let subject = Subject::Form { sid: 2, idx: 0, options: vec!["Yes: go".into(), "No: wait".into()] };
         let job = || Job { subject: subject.clone(), project: project.clone(), card: None, question: "Start?".into(), adrs: vec![] };
         let votes = |a, b, c| vec![("product".to_owned(), vote(a, 80)), ("engineering".to_owned(), vote(b, 80)), ("risk".to_owned(), vote(c, 80))];
@@ -873,7 +917,7 @@ mod host_tests {
     #[test]
     fn the_council_answers_a_form_once_and_keeps_the_record() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (mut h, _project) = fsd_host("form-edit", 1_000_000);
+        let (mut h, _project) = fsd_host("form-edit");
         with_form(&mut h, "coordinator", form(serde_json::json!([ask("Scope", false)])));
         let edit = |pick, note: &str| crate::edit::SessionEdit::CouncilForm { idx: 0, pick, note: note.into() };
         h.edit(2, edit(5, "out of range"));
@@ -888,7 +932,7 @@ mod host_tests {
     #[test]
     fn the_orchestrator_prompt_names_the_user_marker_only_with_fsd_on() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (_h, project) = fsd_host("form-prompt", 1_000_000);
+        let (_h, project) = fsd_host("form-prompt");
         let on = super::super::prompts::coordinator_prompt(&project, &serde_json::json!({}));
         assert!(on.contains("Usuário") && on.contains("answers your AskUserQuestion forms"));
         set_fsd(&project, false);

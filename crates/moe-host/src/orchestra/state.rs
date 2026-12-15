@@ -144,5 +144,9 @@ pub struct Council {
     /// Questions already sent to a council (card, question): a worker repeating itself is not re-asked.
     pub asked: HashSet<(i64, String)>,
     pub inflight: usize,
+    /// When a member last came back with the plan's usage limit: no council runs before it (unix seconds).
+    pub limit_until: Option<i64>,
+    /// Cards left in `needs_you` only because of that limit: reset moment and the lease epoch they were left at.
+    pub limited: std::collections::BTreeMap<i64, (i64, i64)>,
 }
 

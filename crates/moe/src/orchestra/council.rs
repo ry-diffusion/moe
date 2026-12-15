@@ -4,7 +4,7 @@ use moe_proto::{ErrorCode, Overturned, ProtoError, Reply, RequestId, SettingsVal
 use crate::app::Moe;
 use moe_host::store;
 use moe_host::orchestra::autopilot_enabled;
-use moe_host::orchestra::council::{set_fsd, budget, OverturnRefusal, ts};
+use moe_host::orchestra::council::{set_fsd, OverturnRefusal, ts};
 
 impl Moe {
     /// Turns FSD on or off and says right away what changes, since it applies to running workers too.
@@ -12,7 +12,7 @@ impl Moe {
         use moe_core::notice::{Color, Notification, Progress};
         set_fsd(project, on);
         let title = self.i18n.t(if on { "fsd-toast-on" } else { "fsd-toast-off" });
-        let mut body = if on { self.i18n.ta("fsd-toast-on-body", &[("k", (budget(project) / 1000).into())]) } else { self.i18n.t("fsd-toast-off-body") };
+        let mut body = if on { self.i18n.t("fsd-toast-on-body") } else { self.i18n.t("fsd-toast-off-body") };
         if on && !autopilot_enabled(project, self.coordinator(project).is_some()) {
             body = format!("{body} {}", self.i18n.t("fsd-toast-needs-autopilot"));
         }
@@ -157,15 +157,6 @@ mod tests {
         assert_eq!(live_count(&db.council_decisions("p").unwrap(), 5), 1);
     }
 
-    #[test]
-    fn the_budget_counts_councils_still_running() {
-        let one = CALLS * CALL_ESTIMATE;
-        assert!(council_fits(0, 0, one));
-        assert!(!council_fits(0, 1, one), "one in flight already takes the whole budget");
-        assert!(council_fits(0, 4, 5 * one));
-        assert!(!council_fits(0, 5, 5 * one), "five concurrent escalations no longer all pass");
-        assert!(!council_fits(one, 0, one));
-    }
 
     #[test]
     fn output_paths_differ_per_call() {
