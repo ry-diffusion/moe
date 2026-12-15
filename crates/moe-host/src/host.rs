@@ -163,6 +163,8 @@ pub struct Host {
     /// The last `pending_queues` text written (ADR 0038), to skip identical writes.
     /// The last staged snapshot was empty (the write itself is deduplicated on moe-io).
     pub pending_empty: bool,
+    /// The settings key this Host saves its queues under: `pending_queues` in the app, one per scenario in a test (card #706).
+    pending_key: String,
     /// Automatic "continue" after a transient turn failure (card #458). Off until validated: setting `auto_continue`.
     pub auto_continue: bool,
     /// Per session id: the pending automatic continue and the tries of the last hour (stored in `pending_queues`).
@@ -336,6 +338,7 @@ impl Host {
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             coord_later: HashMap::new(),
             pending_empty: false,
+            pending_key: crate::store::pending_key(),
             auto_continue: false,
             retries: HashMap::new(),
             retry_last_pass: 0,
@@ -454,15 +457,15 @@ impl Host {
             return;
         }
         self.pending_empty = empty;
-        crate::store::save_pending(staged);
+        crate::store::save_pending(&self.pending_key, staged);
         self.changes.notify(Change::Pending);
     }
 
     /// Puts back what a previous run left pending (once, after the sessions load). The digest
     /// held for the timer is folded into the coordinator's queue once, so it is not sent twice.
     pub fn restore_pending(&mut self) {
-        let snap = crate::store::load_pending();
-        crate::store::note_pending_saved(snap.to_json());
+        let snap = crate::store::load_pending_of(&self.pending_key);
+        crate::store::note_pending_saved(&self.pending_key, snap.to_json());
         self.pending_empty = snap.is_empty();
         apply_pending(&snap, &mut self.sessions, &mut self.coord_queue);
         self.restore_retries(&snap);
@@ -594,6 +597,56 @@ pub(crate) mod tests {
         b.persist_pending();
         crate::store::flush();
         assert!(pending::Snapshot::from_json(&crate::store::pending_json()).is_empty());
+    }
+
+    /// Card #706, the cause of the flaky `actions_keep_the_order_they_were_made_in`: the test store is one database per process, and
+    /// `pending_queues` is one row in it. A Host saves its whole snapshot, so a second Host in the same binary that saves after the
+    /// first (a leftover of an earlier scenario, say) replaces the first one's queue, and a read of the row no longer finds it.
+    #[test]
+    fn two_hosts_on_one_key_overwrite_each_other_and_scenario_keys_keep_them_apart() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
+        let queue_of = |key: &str, text: &str| {
+            let mut h = Host::new();
+            h.sessions = vec![session(1, key)];
+            h.sessions[0].queued.push(crate::session::PendingMessage::new(text.into(), vec![], None));
+            h
+        };
+        let default_key = crate::store::pending_key();
+        assert_eq!(default_key, "pending_queues", "no scenario: production's key");
+
+        // Same key (what production has: one owner). The later save replaces the earlier: the queue "mine" is gone.
+        let mut mine = queue_of("mine", "m0");
+        let mut other = queue_of("other", "o0");
+        mine.persist_pending();
+        crate::store::flush();
+        assert!(crate::store::load_pending_of(&default_key).queued.contains_key("mine"));
+        other.persist_pending();
+        crate::store::flush();
+        let stored = crate::store::load_pending_of(&default_key);
+        assert!(!stored.queued.contains_key("mine"), "the other Host's snapshot replaced it: one row for every Host");
+        assert!(stored.queued.contains_key("other"));
+
+        // A Host of another scenario has a row of its own, so the same two saves leave both queues where they were saved.
+        let mut mine = queue_of("mine", "m0");
+        mine.pending_key = "pending_queues#mine".into();
+        let mut other = queue_of("other", "o0");
+        other.pending_key = "pending_queues#other".into();
+        mine.persist_pending();
+        other.persist_pending();
+        crate::store::flush();
+        assert_eq!(crate::store::load_pending_of("pending_queues#mine").queued.keys().collect::<Vec<_>>(), ["mine"]);
+        assert_eq!(crate::store::load_pending_of("pending_queues#other").queued.keys().collect::<Vec<_>>(), ["other"]);
+        // Emptying one scenario's queue is not the other's business, and the dedupe is per key too.
+        other.sessions[0].queued.clear();
+        other.persist_pending();
+        crate::store::flush();
+        assert!(crate::store::load_pending_of("pending_queues#other").is_empty());
+        assert!(crate::store::load_pending_of("pending_queues#mine").queued.contains_key("mine"));
+        mine.sessions[0].queued.clear();
+        mine.persist_pending();
+        other.persist_pending();
+        crate::store::flush();
     }
 
     /// Card #504: the save is off the UI thread, and of two back-to-back saves the second is what the database holds.
