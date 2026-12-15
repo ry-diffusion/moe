@@ -14,20 +14,13 @@ use std::time::Duration;
 
 use moe_i18n::{I18n, Lang};
 
+pub use moe_core::starter::{CardSeed, Created, Kind, Plan, SetupAction, SetupId, SetupState};
+
 /// The default port of `rojo serve`.
 pub const ROJO_PORT: u16 = 34872;
 /// The Rojo version the project pins (rokit.toml). The Studio plugin must be the same major.
 const ROJO_VERSION: &str = "7.7.1";
 const SETTING_PARENT: &str = "create_parent";
-
-/// What the idea is about; it picks the tools.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Roblox,
-    Site,
-    App,
-    Other,
-}
 
 /// Reads the kind off the idea ("um jogo no Roblox…", "a site for…", "um app para…").
 pub fn detect(idea: &str) -> Kind {
@@ -98,40 +91,6 @@ pub fn set_default_parent(p: &Path) {
     crate::store::set_setting("create parent", SETTING_PARENT, &p.display().to_string());
 }
 
-/// One card the plan opens: Fluent keys of its title and spec (the spec gets `idea`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CardSeed {
-    pub title: &'static str,
-    pub spec: &'static str,
-}
-
-/// What the plan shows, in order. The texts are Fluent keys; each gets `name`, `folder` and `idea`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Plan {
-    pub kind: Kind,
-    pub idea: String,
-    pub name: String,
-    pub parent: PathBuf,
-    pub steps: Vec<&'static str>,
-    pub cards: Vec<CardSeed>,
-}
-
-impl Plan {
-    pub fn folder(&self) -> PathBuf {
-        self.parent.join(&self.name)
-    }
-
-    /// The Fluent arguments every plan text may use.
-    pub fn args(&self) -> [(&'static str, String); 3] {
-        [("idea", self.idea.clone()), ("name", self.name.clone()), ("folder", self.folder().display().to_string())]
-    }
-
-    pub fn text(&self, i: &I18n, key: &str) -> String {
-        let a = self.args();
-        i.ta(key, &[("idea", a[0].1.as_str().into()), ("name", a[1].1.as_str().into()), ("folder", a[2].1.as_str().into())])
-    }
-}
-
 /// The plan for an idea, saved under `parent` with a name that is free there. Nothing is written.
 pub fn plan(idea: &str, parent: &Path) -> Plan {
     let idea = idea.trim().to_string();
@@ -164,15 +123,6 @@ pub enum CreateError {
     Io(String),
     #[error("git: {0}")]
     Git(String),
-}
-
-/// What was made.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Created {
-    pub folder: PathBuf,
-    pub plan: Plan,
-    /// The titles of the cards that were opened.
-    pub cards: Vec<String>,
 }
 
 /// The files of a project of this kind, as `(relative path, contents)`, in the language `i`.
@@ -304,80 +254,15 @@ pub fn brief(plan: &Plan, i: &I18n, titles: &[String]) -> String {
 // ---------------------------------------------------------------------------------------------------------------------
 // Steps that depend on the user, outside Moe (item 3 of the card): what to do, the button, and the check Moe makes alone.
 
-/// A thing the user has to do outside Moe.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SetupId {
-    Studio,
-    Rojo,
-    Plugin,
-    Serve,
-    Connect,
-}
-
-/// What the step's button does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SetupAction {
-    /// Opens the page in the browser.
-    Open(&'static str),
-    /// Moe types the command in a terminal tab of its own, in the project folder (visible, and the user can stop it).
-    Run(&'static str),
-}
-
-/// Where the step stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SetupState {
-    Done,
-    /// Moe checked and it is not there yet.
-    Todo,
-    /// Moe cannot see it from here: the user says when it is done.
-    AskUser,
-}
-
-impl SetupId {
-    /// The steps a kind of project needs, in order. Only Roblox projects have any.
-    pub fn for_kind(kind: Kind) -> &'static [SetupId] {
-        match kind {
-            Kind::Roblox => &[SetupId::Studio, SetupId::Rojo, SetupId::Plugin, SetupId::Serve, SetupId::Connect],
-            _ => &[],
-        }
-    }
-
-    /// Fluent key prefix: `<prefix>-title`, `-body`, `-button`.
-    pub fn key(self) -> &'static str {
-        match self {
-            SetupId::Studio => "setup-studio",
-            SetupId::Rojo => "setup-rojo",
-            SetupId::Plugin => "setup-plugin",
-            SetupId::Serve => "setup-serve",
-            SetupId::Connect => "setup-connect",
-        }
-    }
-
-    pub fn action(self) -> Option<SetupAction> {
-        Some(match self {
-            SetupId::Studio => SetupAction::Open("https://create.roblox.com/docs/studio/setup"),
-            SetupId::Rojo => SetupAction::Open("https://rojo.space/docs/v7/getting-started/installation/"),
-            SetupId::Plugin => SetupAction::Open("https://create.roblox.com/marketplace/asset/13916111004/Rojo"),
-            SetupId::Serve => SetupAction::Run("rojo serve"),
-            SetupId::Connect => return None,
-        })
-    }
-
-    /// The command for a small "copy" link in the details, for the user who prefers their own terminal (`{folder}` is the project folder).
-    pub fn copy_command(self) -> Option<&'static str> {
-        (self == SetupId::Serve).then_some("cd \"{folder}\" && rojo serve")
-    }
-
-    /// Moe's own look at this step. Steps that live inside Studio (the plugin from the Creator Store, the Connect click) are `AskUser`.
-    pub fn check(self) -> SetupState {
-        let done = |b: bool| if b { SetupState::Done } else { SetupState::Todo };
-        match self {
-            SetupId::Studio => done(studio_installed()),
-            SetupId::Rojo => done(rojo_installed()),
-            SetupId::Plugin => if rojo_plugin_file().is_some() { SetupState::Done } else { SetupState::AskUser },
-            SetupId::Serve => done(rojo_serving(ROJO_PORT)),
-            SetupId::Connect => SetupState::AskUser,
-        }
+/// Moe's own look at this step. Steps that live inside Studio (the plugin from the Creator Store, the Connect click) are `AskUser`.
+pub fn check(id: SetupId) -> SetupState {
+    let done = |b: bool| if b { SetupState::Done } else { SetupState::Todo };
+    match id {
+        SetupId::Studio => done(studio_installed()),
+        SetupId::Rojo => done(rojo_installed()),
+        SetupId::Plugin => if rojo_plugin_file().is_some() { SetupState::Done } else { SetupState::AskUser },
+        SetupId::Serve => done(rojo_serving(ROJO_PORT)),
+        SetupId::Connect => SetupState::AskUser,
     }
 }
 

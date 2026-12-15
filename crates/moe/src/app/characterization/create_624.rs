@@ -110,3 +110,38 @@ fn the_serve_step_runs_in_a_moe_terminal_tab_and_can_be_stopped(cx: &mut TestApp
         assert!(s.serve_tab.is_none());
     });
 }
+
+/// Card #685: the screen is `impl Ui` in moe-ui; every stage draws in the light and the dark theme, with the buttons of its step.
+#[gpui::test]
+fn every_stage_draws_in_light_and_dark(cx: &mut TestAppContext) {
+    use crate::create::{SetupView, Stage};
+    use moe_host::starter::{self, Created, SetupId};
+    let (m, vcx) = moe(cx);
+    let plan = starter::plan("um jogo no Roblox sobre gatos", std::path::Path::new("/tmp/c685-none"));
+    for mode in ["light", "dark"] {
+        m.update_in(vcx, |m, window, cx| {
+            moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
+            m.open_create(cx);
+            m.create.as_mut().unwrap().stage = Stage::Idea;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("create-idea-screen").is_some(), "{mode}: the idea stage draws");
+        m.update(vcx, |m, cx| {
+            m.create.as_mut().unwrap().stage = Stage::Plan(plan.clone());
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("create-plan-screen").is_some(), "{mode}: the plan stage draws");
+        m.update(vcx, |m, cx| {
+            let created = Created { folder: plan.folder(), plan: plan.clone(), cards: vec![] };
+            let states = SetupId::for_kind(plan.kind).iter().map(|i| (*i, None)).collect();
+            m.create.as_mut().unwrap().stage = Stage::Setup(SetupView { created, states, confirmed: std::collections::HashSet::new(), copied: None, serve_tab: None });
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        for sel in ["create-setup-screen", "setup-step-0", "setup-step-4"] {
+            assert!(vcx.debug_bounds(sel).is_some(), "{mode}: setup stage draws {sel}");
+        }
+    }
+}

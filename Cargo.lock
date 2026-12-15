@@ -5586,6 +5586,7 @@ version = "2026.11.1"
 dependencies = [
  "base64 0.22.1",
  "jiff 1.0.3",
+ "moe-i18n",
  "moe-tmp",
  "serde",
  "serde_json",

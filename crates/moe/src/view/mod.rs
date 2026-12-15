@@ -28,7 +28,6 @@ pub(crate) use chat::rows_in;
 #[cfg(test)]
 pub(crate) use chat::transcript_rows;
 mod chrome;
-mod create;
 pub(crate) mod composer;
 mod inspector;
 mod file_chip;
@@ -325,7 +324,7 @@ impl Render for Moe {
         let gutter = if chat_width <= z(560.) { z(SP_4) } else { z(GUTTER) };
         let creating = self.create.is_some();
         let chat = match &board {
-            _ if creating => self.create_view(&p, cx),
+            _ if creating => self.ui.create_view(self, &p, cx),
             Some(project) => self.board_view(project, &p, cx),
             None => self.chat(&p, gutter, cx),
         };
