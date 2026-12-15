@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use moe_core::ph;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_2, SP_3, RAD_MD, RAD_SM, TXT_BASE};
+use crate::theme::{SP_1, SP_2, SP_3, RAD_MD, RAD_SM, TXT_BASE, TXT_SM};
 use crate::kit::eid;
 use crate::ui::Ui;
 
@@ -371,23 +371,57 @@ pub const IMAGE_MAX_H: f32 = 448.;
 /// The box a conversation image takes in a column `col` px wide: aspect kept, never cut, never past
 /// [`IMAGE_MAX_H`], never enlarged past its natural size. `None` when the header can't be read.
 pub fn image_box(bytes: &[u8], col: f32) -> Option<(f32, f32)> {
-    let sz = imagesize::blob_size(bytes).ok().filter(|s| s.width > 0 && s.height > 0)?;
-    Some(crate::morph::fit_size((sz.width as f32, sz.height as f32), (col, IMAGE_MAX_H)))
+    image_box_in(bytes, col, IMAGE_MAX_H)
 }
 
+/// Box of a picture that fits `col` x `max_h`, aspect kept, never enlarged.
+pub fn image_box_in(bytes: &[u8], col: f32, max_h: f32) -> Option<(f32, f32)> {
+    let sz = imagesize::blob_size(bytes).ok().filter(|s| s.width > 0 && s.height > 0)?;
+    Some(crate::morph::fit_size((sz.width as f32, sz.height as f32), (col, max_h)))
+}
+
+/// Tallest a picture in a strip of several grows, and the empty box of an unreadable one.
+pub const STRIP_H: f32 = 240.;
+const PLACEHOLDER_W: f32 = 240.;
+const PLACEHOLDER_H: f32 = 160.;
+
 impl Ui {
+    /// Pictures that come together (card #676, I-2): one picture is the plain `image_block`; several are
+    /// one horizontal strip that scrolls sideways (no wrapping), each picture whole in a cell of at most
+    /// `col` x [`STRIP_H`], and an optional caption under it. Reverting the layout means calling
+    /// `image_block` in a wrapping row again from the three callers.
+    pub fn image_strip(&self, i: &I18n, images: &[Img], col: f32, caption: Option<&str>, p: &Pal) -> AnyElement {
+        let body = match images {
+            [one] => self.image_block(i, one, col, p),
+            _ => h_flex().debug_selector(|| "image-strip".to_string()).id("image-strip").w_full().min_w_0().gap(z(SP_2)).items_start().overflow_x_scroll()
+                .children(images.iter().map(|im| self.image_cell(i, im, col, STRIP_H, p))).into_any_element(),
+        };
+        match caption {
+            Some(c) => v_flex().w_full().min_w_0().gap(z(SP_1)).child(body).child(div().debug_selector(|| "image-caption".to_string()).text_size(z(TXT_SM)).text_color(p.muted).child(c.to_string())).into_any_element(),
+            None => body,
+        }
+    }
+
     /// The one conversation image (agent reply, user message, tool result, artifact): a box of the
     /// picture's own proportions in a column `col` px wide, at most 448 px tall, `contain` (never
     /// cropped), a 1 px ring instead of a coloured border and the small corner radius. The box keeps
     /// its ratio while the texture is not there yet, so nothing jumps when it lands. Hover shows a
     /// larger preview (a Moe extra); click opens the dialog with the morph.
     pub fn image_block(&self, i: &I18n, image: &Img, col: f32, p: &Pal) -> AnyElement {
-        let boxed = image_box(&image.bytes, col);
+        self.image_cell(i, image, col, IMAGE_MAX_H, p)
+    }
+
+    /// `image_block` in a box of at most `col` x `max_h` px (the strip's slide size).
+    fn image_cell(&self, i: &I18n, image: &Img, col: f32, max_h: f32, p: &Pal) -> AnyElement {
+        let boxed = image_box_in(&image.bytes, col, max_h);
         let Some(t) = self.texture_cached(image) else {
-            return match boxed {
-                Some((w, h)) => div().debug_selector(|| "image-block".to_string()).flex_none().w(z(w)).max_w_full().aspect_ratio(w / h).rounded(z(RAD_SM)).bg(p.fill).into_any_element(),
-                None => div().text_color(p.muted).child(i.ta("queue-images", &[("n", 1u64.into())])).into_any_element(),
-            };
+            // Loading, or the bytes are no picture: a box of the picture's proportions (160x240 when the header is unreadable) with a short caption.
+            let known = boxed.is_some();
+            let (w, h) = boxed.unwrap_or((PLACEHOLDER_W.min(col), PLACEHOLDER_H.min(max_h)));
+            let caption = i.t(if known { "image-loading" } else { "image-failed" });
+            return div().debug_selector(|| "image-block".to_string()).flex_none().w(z(w)).max_w_full().aspect_ratio(w / h).rounded(z(RAD_SM)).bg(p.fill)
+                .border_1().border_color(p.line).flex().items_center().justify_center().overflow_hidden()
+                .child(div().px(z(SP_2)).text_size(z(TXT_SM)).text_color(p.muted).child(caption)).into_any_element();
         };
         let (preview, dlg_tex, pal, file) = (t.clone(), t.clone(), *p, image.clone());
         let (dlg_title, open_l, dl_l) = (i.t("img-dialog-title"), i.t("img-open"), i.t("img-download"));
@@ -397,7 +431,7 @@ impl Ui {
         let frame = div().id(eid("thumb", key)).debug_selector(|| "image-block".to_string()).relative().flex_none().rounded(z(RAD_SM)).overflow_hidden().cursor_pointer();
         let frame = match boxed {
             Some((w, h)) => frame.w(z(w)).max_w_full().aspect_ratio(w / h).child(img(t).size_full().object_fit(ObjectFit::Contain)),
-            None => frame.child(img(t).max_w(z(col)).max_h(z(IMAGE_MAX_H)).object_fit(ObjectFit::Contain)),
+            None => frame.child(img(t).max_w(z(col)).max_h(z(max_h)).object_fit(ObjectFit::Contain)),
         };
         frame
             // The ring is painted over the picture: it takes no room and never shifts the box.
@@ -495,6 +529,80 @@ mod tests {
                 assert!((gw - want.0).abs() < 1. && (gh - want.1).abs() < 1., "{iw}x{ih} in {col} (warm {warm}): {gw}x{gh}, want {want:?}");
             }
         }
+    }
+
+    struct StripHost {
+        ui: Ui,
+        images: Vec<moe_core::Img>,
+    }
+
+    impl Render for StripHost {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let p = Pal::of(cx);
+            div().w(z(600.)).child(self.ui.image_strip(&I18n::new(moe_i18n::Lang::En), &self.images, 600., Some("legenda"), &p))
+        }
+    }
+
+    /// Paints `images` in a 600 px column; returns (strip bounds, block bounds, caption bounds) in logical px (w, h).
+    fn paint_strip(cx: &mut TestAppContext, images: Vec<moe_core::Img>, warm: bool) -> (Option<(f32, f32)>, Option<(f32, f32)>, Option<(f32, f32)>) {
+        cx.update(gpui::component::init);
+        let (_, vcx) = cx.add_window_view(move |_, _| {
+            let mut ui = Ui::default();
+            if warm {
+                images.iter().for_each(|im| drop(ui.texture(im)));
+            }
+            StripHost { ui, images }
+        });
+        vcx.simulate_resize(size(px(1000.), px(800.)));
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let k = f32::from(z(1.));
+        let mut get = |sel: &'static str| vcx.debug_bounds(sel).map(|b| (f32::from(b.size.width) / k, f32::from(b.size.height) / k));
+        (get("image-strip"), get("image-block"), get("image-caption"))
+    }
+
+    fn pics(n: usize) -> Vec<moe_core::Img> {
+        // Alternating landscape / portrait / square so every cell shape is met.
+        (0..n).map(|k| { let (w, h) = [(2000, 500), (600, 1800), (400, 400)][k % 3]; moe_core::Img::new("image/png", png(w, h)) }).collect()
+    }
+
+    /// One picture is the plain block (no strip); the caption slot sits under it.
+    #[gpui::test]
+    fn strip_of_one_is_the_plain_block(cx: &mut TestAppContext) {
+        let (strip, block, cap) = paint_strip(cx, pics(1), true);
+        assert!(strip.is_none());
+        let (w, h) = block.expect("block");
+        assert!((w - 600.).abs() < 1. && (h - 150.).abs() < 1., "{w}x{h}");
+        assert!(cap.is_some());
+    }
+
+    /// Three and nine pictures stay one row: the strip is as wide as the column and never taller than a
+    /// cell (so nothing wrapped); every picture is whole (a cell is its own box, never cut).
+    #[gpui::test]
+    fn strip_of_three_and_nine_is_one_row(cx: &mut TestAppContext) {
+        for n in [3, 9] {
+            for warm in [false, true] {
+                let (strip, _, cap) = paint_strip(cx, pics(n), warm);
+                let (w, h) = strip.unwrap_or_else(|| panic!("{n} images: strip"));
+                assert!((w - 600.).abs() < 1., "{n}: strip width {w}");
+                assert!(h <= STRIP_H + 1. && h > 100., "{n} (warm {warm}): strip height {h}");
+                assert!(cap.is_some());
+            }
+        }
+        // Cell boxes: landscape and portrait both fit the 600 x 240 slide.
+        assert_eq!(image_box_in(&png(2000, 500), 600., STRIP_H), Some((600., 150.)));
+        let (w, h) = image_box_in(&png(600, 1800), 600., STRIP_H).unwrap();
+        assert!((h - STRIP_H).abs() < 1e-3 && (w / h - 1. / 3.).abs() < 1e-4);
+    }
+
+    /// A texture that never comes (bytes with no readable header) is a 240 x 160 box with a caption, not nothing.
+    #[gpui::test]
+    fn failed_texture_is_a_captioned_box(cx: &mut TestAppContext) {
+        let bad = moe_core::Img::new("image/png", b"not an image".to_vec());
+        let (strip, block, _) = paint_strip(cx, vec![bad], false);
+        assert!(strip.is_none());
+        let (w, h) = block.expect("placeholder painted");
+        assert!((w - PLACEHOLDER_W).abs() < 1. && (h - PLACEHOLDER_H).abs() < 1., "{w}x{h}");
     }
 
     #[test]

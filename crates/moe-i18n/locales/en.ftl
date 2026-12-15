@@ -48,6 +48,8 @@ queue-images = { $n ->
     [one] [Image]
    *[other] [{ $n } images]
     }
+image-loading = Loading image…
+image-failed = Image unavailable
 queue-label = Queued
 queue-edit = Edit
 queue-edit-tip = Move it back to the composer
