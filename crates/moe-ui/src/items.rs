@@ -174,7 +174,8 @@ impl Ui {
                     }))
                     .when(!images.is_empty(), |d| d.child(h_flex().gap(z(SP_2)).flex_wrap().children(images.iter().map(|im| self.thumb(i, im, 360., &p)))));
                 // The chibi beside the answer (card #626): alive for the newest one, a still frame for the rest.
-                h_flex().w_full().min_w_0().items_start().gap(z(SP_3)).child(div().flex_none().pt(z(SP_1)).child(face)).child(body).into_any_element()
+                // The face is centered on the answer's first line (a box one line tall), not hung below it.
+                h_flex().w_full().min_w_0().items_start().gap(z(SP_3)).child(div().flex_none().h(z(LEAD_BASE)).flex().items_center().child(face)).child(body).into_any_element()
             }
             Item::BotReply { name, avatar, text, .. } => {
                 // A bot's answer (card #616): its avatar and name above the text, the conversation's own agent is not the author.
