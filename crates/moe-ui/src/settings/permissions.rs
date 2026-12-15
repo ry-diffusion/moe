@@ -118,7 +118,7 @@ pub fn permissions_page<V: ShellReads + ShellActions>(w: &SettingsView<V>, p: Pa
     let groups = grouped(&rules);
 
     let body = SettingItem::render(move |_, _, _| {
-        let mut col = v_flex().w_full().gap(px(12.));
+        let mut col = v_flex().debug_selector(|| "perm-rules".into()).w_full().gap(px(12.));
         if groups.is_empty() {
             col = col.child(div().text_size(px(13.)).text_color(p.muted).child(empty_t.clone()));
         }

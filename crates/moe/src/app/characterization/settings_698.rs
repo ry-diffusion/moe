@@ -136,3 +136,267 @@ fn opening_settings_leaves_the_listener_off(cx: &mut gpui::TestAppContext) {
     assert_eq!(prompt.0.load(Ordering::SeqCst), 0, "no prompt was shown");
     moe_host::settings::set_remote_enabled(false);
 }
+
+// ---- Render tests, in light and dark ----
+
+fn theme(vcx: &mut gpui::VisualTestContext, dark: bool) {
+    vcx.update(|w, cx| moe_ui::theme::apply_theme_with(Some(if dark { "dark" } else { "light" }), Some(w), cx));
+    for _ in 0..3 {
+        frame(vcx);
+    }
+}
+
+/// The page index and one control each page draws (the debug selector it is found by).
+const PAGES: [(usize, &str, &str); 8] = [
+    (0, "general", "appearance-dark"),
+    (1, "work", "switch-set-thinking"),
+    (2, "engines", "cli-claude"),
+    (3, "bots", "bot-add"),
+    (4, "rules", "rules-body"),
+    (5, "plugins", "open-plugins"),
+    (6, "connections", "push-row"),
+    (7, "permissions", "perm-rules"),
+];
+
+/// Narrows the open page to the rows that match `query` (the Engines page is longer than the panel, and the library draws only what fits).
+fn search(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, query: &str) {
+    let view = m.read_with(vcx, |m, _| m.settings_view.clone()).and_then(|w| w.upgrade()).expect("the panel is open");
+    let state = view.read_with(vcx, |v, _| v.state.clone());
+    let query = query.to_string();
+    state.update_in(vcx, |s, window, cx| s.set_query(query, window, cx));
+}
+
+/// A moe whose panel is open, with motion off (the dialog's slide would move the first frame) and the CLI probe settled.
+fn opened(cx: &mut gpui::TestAppContext) -> (gpui::Entity<Moe>, &mut gpui::VisualTestContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    open(&m, vcx);
+    for _ in 0..10 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(16));
+        frame(vcx);
+    }
+    (m, vcx)
+}
+
+fn settle_page(vcx: &mut gpui::VisualTestContext) {
+    for _ in 0..30 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(16));
+        frame(vcx);
+    }
+}
+
+#[gpui::test]
+fn every_page_draws_its_controls_with_the_same_geometry_in_light_and_dark(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = opened(cx);
+    for (ix, name, sel) in PAGES {
+        let mut seen = Vec::new();
+        for dark in [false, true] {
+            theme(vcx, dark);
+            search(&m, vcx, if ix == 2 { "Claude" } else { "" });
+            page(&m, vcx, ix);
+            settle_page(vcx);
+            let at = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{name}: {sel} is drawn (dark={dark})"));
+            seen.push(at);
+        }
+        assert_eq!(seen[0], seen[1], "{name}: light and dark lay the page out the same");
+    }
+}
+
+#[gpui::test]
+fn the_pages_draw_in_both_languages(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = opened(cx);
+    for lang in [moe_i18n::Lang::PtBr, moe_i18n::Lang::En] {
+        m.update(vcx, |m, cx| {
+            m.i18n = moe_i18n::I18n::new(lang);
+            cx.notify();
+        });
+        for (ix, name, sel) in PAGES {
+            search(&m, vcx, if ix == 2 { "Claude" } else { "" });
+            page(&m, vcx, ix);
+            settle_page(vcx);
+            assert!(vcx.debug_bounds(sel).is_some(), "{name} draws in {}", lang.code());
+        }
+    }
+}
+
+// ---- A device that cannot serve the native rows (the browser) ----
+
+/// On such a device the Engines status and the Connections rows are disabled lines with a warning, never a panic, and nothing native runs.
+#[gpui::test]
+fn native_rows_draw_disabled_with_a_warning_where_the_device_has_none(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    m.update(vcx, |m, _| m.settings_shell.native = false);
+    open(&m, vcx);
+    for dark in [false, true] {
+        theme(vcx, dark);
+        for (ix, name, native_sel, query) in [(2, "engines", "cli-claude", "CLI"), (6, "connections", "push-row", "")] {
+            search(&m, vcx, query);
+            page(&m, vcx, ix);
+            settle_page(vcx);
+            assert!(vcx.debug_bounds("native-only").is_some(), "{name}: a disabled row says it is native only (dark={dark})");
+            assert!(vcx.debug_bounds(native_sel).is_none(), "{name}: the native row is not drawn (dark={dark})");
+        }
+    }
+    // The pages that need nothing native are the same as ever.
+    search(&m, vcx, "");
+    page(&m, vcx, 0);
+    assert!(vcx.debug_bounds("appearance-dark").is_some());
+    // And the words exist in both languages.
+    for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
+        assert_ne!(moe_i18n::I18n::new(lang).t("set-native-only"), "set-native-only");
+    }
+}
+
+// ---- The panel's reads and writes, as the shell serves them (the keys and effects are the old window's) ----
+
+use moe_ui::settings::{BotField, SettingKey};
+use moe_ui::shell::{ShellActions as _, ShellReads as _};
+
+#[gpui::test]
+fn a_pick_in_a_dropdown_sets_the_field_the_old_window_set(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    // The first option of each list that is not the current value.
+    let other = |m: &Moe, key: &SettingKey| m.setting_options(key).into_iter().map(|(v, _)| v).find(|v| *v != m.setting_text(key)).expect("another option");
+    let orch = m.read_with(vcx, |m, _| other(m, &SettingKey::Orchestrator));
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::Orchestrator, orch.clone(), cx));
+    assert_eq!(m.read_with(vcx, |m, _| m.level.code().to_string()), orch);
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_text(&SettingKey::Orchestrator)), orch);
+
+    let engine = m.read_with(vcx, |m, _| other(m, &SettingKey::DefaultEngine));
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::DefaultEngine, engine.clone(), cx));
+    assert_eq!(m.read_with(vcx, |m, _| m.agent.code().to_string()), engine);
+
+    let display = m.read_with(vcx, |m, _| other(m, &SettingKey::ThinkingDisplay));
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::ThinkingDisplay, display.clone(), cx));
+    super::settle(&m, vcx);
+    assert_eq!(m.read_with(vcx, |m, _| m.thinking_display().to_string()), display);
+
+    // The language needs the window it re-draws.
+    vcx.update(|window, cx| m.update(cx, |m, cx| m.set_setting_text_in(&SettingKey::Language, "pt-BR".into(), window, cx)));
+    assert_eq!(m.read_with(vcx, |m, _| m.i18n.lang), moe_i18n::Lang::PtBr);
+    vcx.update(|window, cx| m.update(cx, |m, cx| m.set_setting_text_in(&SettingKey::Language, "en".into(), window, cx)));
+    assert_eq!(m.read_with(vcx, |m, _| m.i18n.lang), moe_i18n::Lang::En);
+    // Unknown values change nothing.
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::Orchestrator, "nope".into(), cx));
+    assert_eq!(m.read_with(vcx, |m, _| m.level.code().to_string()), orch);
+}
+
+#[gpui::test]
+fn the_role_picks_are_stored_cached_and_the_worker_model_follows_its_engine(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_text(&SettingKey::OrchAgent)), "", "no pick: the default");
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::OrchAgent, "codex".into(), cx));
+    assert_eq!(moe_host::orchestra::global_pick("orch_agent").as_deref(), Some("codex"));
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_text(&SettingKey::OrchAgent)), "codex");
+    // Picking an engine clears the model that belonged to the old one.
+    assert_eq!(moe_host::orchestra::global_pick("orch_model"), None);
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::OrchAgent, String::new(), cx));
+    assert_eq!(moe_host::orchestra::global_pick("orch_agent"), None);
+    // The worker model row shows only once the workers have an engine of their own.
+    assert!(!m.read_with(vcx, |m, _| m.settings_worker_model_shown()));
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::WorkerAgent, "claude".into(), cx));
+    assert_eq!(moe_host::orchestra::global_pick("worker_agent").as_deref(), Some("claude"));
+    assert!(m.read_with(vcx, |m, _| m.settings_worker_model_shown()));
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::WorkerAgent, String::new(), cx));
+    assert!(!m.read_with(vcx, |m, _| m.settings_worker_model_shown()));
+}
+
+#[gpui::test]
+fn the_signature_and_the_notices_write_through_the_host(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let project = std::path::PathBuf::from("/nonexistent/698-project");
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_text(&SettingKey::SignMode(None))), "none");
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_text(&SettingKey::SignMode(Some(project.clone())))), "follow");
+    // The project row also offers "follow"; the global one does not.
+    let has_follow = |m: &Moe, p: Option<std::path::PathBuf>| m.setting_options(&SettingKey::SignMode(p)).iter().any(|(v, _)| v == "follow");
+    assert!(m.read_with(vcx, |m, _| has_follow(m, Some(project.clone()))) && !m.read_with(vcx, |m, _| has_follow(m, None)));
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::SignMode(None), "custom".into(), cx));
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::SignCommit, "Co-Authored-By: Me <me@x>".into(), cx));
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::SignPr, "made with Moe".into(), cx));
+    assert_eq!(m.read_with(vcx, |m, _| (m.setting_text(&SettingKey::SignMode(None)), m.setting_text(&SettingKey::SignCommit), m.setting_text(&SettingKey::SignPr))), ("custom".into(), "Co-Authored-By: Me <me@x>".into(), "made with Moe".into()));
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::SignMode(Some(project.clone())), "agent".into(), cx));
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_text(&SettingKey::SignMode(Some(project.clone())))), "agent");
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::SignMode(Some(project.clone())), "follow".into(), cx));
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::SignMode(None), "none".into(), cx));
+
+    let key = SettingKey::Notices(project.clone());
+    let before = m.read_with(vcx, |m, _| m.setting_flag(&key));
+    m.update(vcx, |m, cx| m.set_setting_flag(&key, !before, cx));
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_flag(&key)), !before);
+    assert_eq!(moe_host::orchestra::notices::batching_enabled(&project), !before);
+    m.update(vcx, |m, cx| m.set_setting_flag(&key, before, cx));
+}
+
+#[gpui::test]
+fn the_bots_are_added_renamed_and_deleted_through_the_host(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let custom = |m: &Moe| m.settings_bots().custom.len();
+    assert_eq!(m.read_with(vcx, |m, _| custom(m)), 0);
+    let name = m.read_with(vcx, |m, _| m.settings_bots().next_name);
+    assert_eq!(name, "Bot1");
+    m.update(vcx, |m, cx| m.settings_bot_add(name, cx));
+    super::settle(&m, vcx);
+    assert_eq!(m.read_with(vcx, |m, _| custom(m)), 1);
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_text(&SettingKey::Bot(0, BotField::Name))), "Bot1");
+    // An engine and an account: choosing an engine starts on its default account; the board tools switch.
+    // Each edit is read back from what the Host published, so one at a time.
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::Bot(0, BotField::Engine), "codex".into(), cx));
+    super::settle(&m, vcx);
+    m.update(vcx, |m, cx| m.set_setting_flag(&SettingKey::Bot(0, BotField::Board), true, cx));
+    super::settle(&m, vcx);
+    m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::Bot(0, BotField::Instructions), "be brief".into(), cx));
+    super::settle(&m, vcx);
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_text(&SettingKey::Bot(0, BotField::Engine))), "codex");
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_text(&SettingKey::Bot(0, BotField::Account))), "default");
+    assert!(m.read_with(vcx, |m, _| m.setting_flag(&SettingKey::Bot(0, BotField::Board))));
+    assert_eq!(m.read_with(vcx, |m, _| m.setting_text(&SettingKey::Bot(0, BotField::Instructions))), "be brief");
+    assert!(m.read_with(vcx, |m, _| m.settings_bots().custom[0].has_engine));
+    m.update(vcx, |m, cx| m.settings_bot_delete(0, cx));
+    super::settle(&m, vcx);
+    assert_eq!(m.read_with(vcx, |m, _| custom(m)), 0);
+    // The two built-in bots are listed and read only.
+    assert_eq!(m.read_with(vcx, |m, _| m.settings_bots().builtin.len()), 2);
+}
+
+#[gpui::test]
+fn permission_rules_and_rules_files_go_through_the_shell(cx: &mut gpui::TestAppContext) {
+    use moe_core::permrules::{PermRule, Verdict};
+    let (m, vcx) = moe(cx);
+    let rule = PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("ls*".into()), project: None };
+    m.update(vcx, |m, cx| m.settings_set_perm_rules(vec![rule.clone()], cx));
+    super::settle(&m, vcx);
+    assert_eq!(m.read_with(vcx, |m, _| m.settings_perm_rules()), vec![rule.clone()]);
+    m.update(vcx, |m, cx| m.settings_set_perm_rules(Vec::new(), cx));
+    super::settle(&m, vcx);
+    assert!(m.read_with(vcx, |m, _| m.settings_perm_rules()).is_empty());
+
+    // The Rules page lists the two global files first, and saves like the old window: a change on disk since it was opened is a conflict.
+    let files = m.read_with(vcx, |m, _| m.settings_rule_files());
+    assert!(files[0].path.ends_with(".claude/CLAUDE.md") && files[1].path.ends_with(".codex/AGENTS.md"));
+    assert!(files[0].label.starts_with("Global · ~/"), "{}", files[0].label);
+    let dir = moe_tmp::TempPath::dir("settings-698-rules");
+    let file = dir.path().join("CLAUDE.md");
+    assert_eq!(m.read_with(vcx, |m, _| m.settings_rule_read(&file)).unwrap(), None);
+    assert_eq!(m.update(vcx, |m, _| m.settings_rule_save(&file, "one", None, false)).unwrap(), moe_ui::settings::Saved::Done);
+    std::fs::write(&file, "other").unwrap();
+    assert_eq!(m.update(vcx, |m, _| m.settings_rule_save(&file, "two", Some("one"), false)).unwrap(), moe_ui::settings::Saved::Conflict);
+    assert_eq!(m.update(vcx, |m, _| m.settings_rule_save(&file, "two", Some("one"), true)).unwrap(), moe_ui::settings::Saved::Done);
+    assert_eq!(m.read_with(vcx, |m, _| m.settings_rule_read(&file)).unwrap().as_deref(), Some("two"));
+}
+
+#[gpui::test]
+fn the_panel_draws_again_only_when_what_it_shows_changed(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let stamp = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| m.read_with(vcx, |m, _| m.settings_stamp());
+    let before = stamp(&m, vcx);
+    // Something the panel does not show (the sidebar's width) leaves it alone.
+    m.update(vcx, |m, cx| {
+        m.sidebar_anim += 1;
+        cx.notify();
+    });
+    assert_eq!(stamp(&m, vcx), before);
+    // A setting it shows moves it.
+    m.update(vcx, |m, cx| m.set_setting_flag(&SettingKey::AutoArchive, !m.auto_archive, cx));
+    assert_ne!(stamp(&m, vcx), before);
+}

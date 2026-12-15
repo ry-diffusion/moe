@@ -148,7 +148,7 @@ pub fn rules_page<V: ShellReads + ShellActions>(w: &mut SettingsView<V>, p: Pal,
 
     let body = SettingItem::render(move |_, _, _| {
         let this = this.clone();
-        let mut col = v_flex().w_full().gap(px(10.));
+        let mut col = v_flex().debug_selector(|| "rules-body".into()).w_full().gap(px(10.));
         col = col.child(
             h_flex()
                 .w_full()

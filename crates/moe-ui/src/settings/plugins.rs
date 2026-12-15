@@ -173,14 +173,14 @@ pub fn plugins_page<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: 
             .justify_between()
             .gap(px(10.))
             .flex_wrap()
-            .child(
+            .child(div().debug_selector(|| "open-plugins".into()).child(
                 Button::new("open-plugins")
                     .small()
                     .outline()
                     .icon(Icon::empty().path(ph!("folder-simple")))
                     .label(open_t.clone())
                     .on_click(move |_, _, cx| main.update(cx, ShellActions::settings_open_plugins_dir)),
-            )
+            ))
             .child(
                 h_flex()
                     .gap(px(6.))

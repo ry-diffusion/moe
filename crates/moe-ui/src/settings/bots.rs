@@ -34,7 +34,7 @@ pub fn bots_page<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &Ap
         h_flex()
             .gap(px(10.))
             .items_center()
-            .child(Button::new("bot-add").small().label(add_t.clone()).disabled(at_cap).on_click(move |_, _, cx| main.update(cx, |m, cx| m.settings_bot_add(name.clone(), cx))))
+            .child(div().debug_selector(|| "bot-add".into()).child(Button::new("bot-add").small().label(add_t.clone()).disabled(at_cap).on_click(move |_, _, cx| main.update(cx, |m, cx| m.settings_bot_add(name.clone(), cx)))))
             .child(div().text_size(px(12.)).text_color(p.subtle).child(cap_t.clone()))
     })));
 

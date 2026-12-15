@@ -100,6 +100,10 @@ fn cli_group<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &App) -
                 let ok = path.is_some();
                 let (main, code) = (add_main.clone(), code.clone());
                 h_flex()
+                    .debug_selector({
+                        let code = code.clone();
+                        move || format!("cli-{code}")
+                    })
                     .gap(px(8.))
                     .items_center()
                     .when_some(path.clone(), |d, bp| d.child(div().font_family(mono_cli.clone()).text_size(px(12.)).text_color(p.subtle).child(bp)))

@@ -1,7 +1,7 @@
 //! Settings → General: the ntfy topic URL for phone pushes (off while empty). The URL is a secret:
 //! the field is masked, the value is validated before saving and never logged.
 
-use gpui::{AppContext as _, Context, Entity, ParentElement as _, Styled as _, Window, div, px};
+use gpui::{AppContext as _, Context, Entity, InteractiveElement as _, ParentElement as _, Styled as _, Window, div, px};
 use gpui::component::button::Button;
 use gpui::component::input::{Input, InputState};
 use gpui::component::setting::SettingItem;
@@ -56,7 +56,7 @@ pub fn item(m: &mut Moe, i: &I18n, p: Pal, window: &mut Window, cx: &mut Context
         i.t("set-push"),
         gpui::component::setting::SettingField::render(move |_, _, _| {
             let this = this.clone();
-            let mut col = v_flex().w_full().gap(px(6.)).child(
+            let mut col = v_flex().debug_selector(|| "push-row".into()).w_full().gap(px(6.)).child(
                 h_flex()
                     .gap(px(8.))
                     .items_center()
