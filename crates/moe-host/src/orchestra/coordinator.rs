@@ -17,8 +17,12 @@ impl Host {
         if let Some((_, items)) = self.coord_later.remove(&cid) {
             q.push(notices::digest(&items));
         }
-        if urgent {
-            q.insert(0, format!("URGENT: {text}"));
+        // The same text still waiting is not queued twice (card #694): the coordinator reads one copy.
+        let text = if urgent { format!("URGENT: {text}") } else { text };
+        if q.contains(&text) {
+            tracing::debug!("coordinator notice already queued; not repeated");
+        } else if urgent {
+            q.insert(0, text);
         } else {
             q.push(text);
         }
@@ -171,6 +175,20 @@ mod notice_tests {
         s.key = "coord".into();
         h.sessions = vec![s];
         h
+    }
+
+    /// Card #694: a notice with the same text as one still waiting is not queued again; other texts and kinds keep their order.
+    #[test]
+    fn an_identical_undelivered_notice_is_queued_once() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = host_with_coordinator();
+        h.queue_notice(2, "a".into(), false);
+        h.queue_notice(2, "a".into(), false);
+        h.queue_notice(2, "b".into(), false);
+        h.queue_notice(2, "u".into(), true);
+        h.queue_notice(2, "u".into(), true);
+        h.queue_notice(2, "a".into(), false);
+        assert_eq!(h.coord_queue[&2], vec!["URGENT: u", "a", "b"]);
     }
 
     #[test]

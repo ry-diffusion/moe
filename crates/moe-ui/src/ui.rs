@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use crate::time::Instant;
 
 /// How much of the work the chat shows (Claude's "transcript view").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

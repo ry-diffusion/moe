@@ -123,25 +123,36 @@ impl Moe {
         cx.notify();
     }
 
-    /// Settings (⌘,) as a dialog over the main window, like Claude's.
+    /// Settings (⌘,): a large rounded panel over the app with the title and a ×; ⌘, again or Esc closes it (card #684).
+    /// It enters and leaves through `open_dialog_with`, so Reduce motion opens it without the slide.
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use gpui::{ParentElement as _, Styled as _};
         use gpui::component::WindowExt as _;
+        if self.settings_view.as_ref().is_some_and(|w| w.upgrade().is_some()) && window.has_active_dialog(cx) {
+            tracing::info!("settings closed (⌘,)");
+            self.settings_view = None;
+            window.close_dialog(cx);
+            return;
+        }
         if window.has_active_dialog(cx) {
             return;
         }
         let main = cx.entity();
         let view = cx.new(|cx| crate::settings_window::SettingsWindow::new(main, window.window_handle(), window, cx));
+        self.settings_view = Some(view.downgrade());
         tracing::info!("settings opened");
         let bg = crate::theme::Pal::of(cx).content;
-        // Solid + full-bleed (p_0 + overflow_hidden, no top title bar) so the Settings sidebar runs
-        // edge-to-edge top-to-bottom like macOS System Settings; the × close button stays top-right.
+        let title = self.i18n.t("set-title");
+        // Solid (the theme background is transparent so the window blur shows behind the sidebar), no padding: the navigation runs
+        // edge to edge under the title row.
         crate::view::open_dialog_with(window, cx, move |d, _, cx| {
             d.bg(bg)
+                .title(title.clone())
                 .p_0()
                 .overflow_hidden()
-                .w(crate::theme::z(820.))
-                .child(crate::view::dialog_body(gpui::div().h(crate::theme::z(580.)).child(view.clone()), cx))
+                .rounded(crate::theme::z(moe_ui::scale::RAD_LG))
+                .w(crate::theme::z(940.))
+                .child(crate::view::dialog_body(gpui::div().h(crate::theme::z(600.)).child(view.clone()), cx))
         });
     }
 

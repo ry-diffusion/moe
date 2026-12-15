@@ -261,6 +261,50 @@ impl moe_ui::shell::ShellActions for Moe {
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut gpui::App) -> gpui::AnyView>> {
         self.card_tooltip_for(id)
     }
+
+    fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::create_example(self, key, window, cx);
+    }
+
+    fn create_see_plan(&mut self, cx: &mut Context<Self>) {
+        Moe::create_see_plan(self, cx);
+    }
+
+    fn create_edit_idea(&mut self, cx: &mut Context<Self>) {
+        Moe::create_edit_idea(self, cx);
+    }
+
+    fn create_change_parent(&mut self, cx: &mut Context<Self>) {
+        Moe::create_change_parent(self, cx);
+    }
+
+    fn create_confirm(&mut self, cx: &mut Context<Self>) {
+        Moe::create_confirm(self, cx);
+    }
+
+    fn new_project(&mut self, cx: &mut Context<Self>) {
+        Moe::new_project(self, cx);
+    }
+
+    fn setup_act(&mut self, id: moe_core::starter::SetupId, cx: &mut Context<Self>) {
+        Moe::setup_act(self, id, cx);
+    }
+
+    fn setup_stop(&mut self, cx: &mut Context<Self>) {
+        Moe::setup_stop(self, cx);
+    }
+
+    fn setup_copy(&mut self, id: moe_core::starter::SetupId, cx: &mut Context<Self>) {
+        Moe::setup_copy(self, id, cx);
+    }
+
+    fn setup_confirm(&mut self, id: moe_core::starter::SetupId, cx: &mut Context<Self>) {
+        Moe::setup_confirm(self, id, cx);
+    }
+
+    fn create_open_board(&mut self, cx: &mut Context<Self>) {
+        Moe::create_open_board(self, cx);
+    }
 }
 
 #[cfg(test)]

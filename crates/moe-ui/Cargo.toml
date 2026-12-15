@@ -15,6 +15,7 @@ serde.workspace = true
 serde_json.workspace = true
 imagesize = "0.14" # reads an image's size from its header (pure Rust, builds for wasm32)
 tracing.workspace = true
+web-time = "1" # Instant and SystemTime that work on wasm32 (std panics there); already in the lockfile
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

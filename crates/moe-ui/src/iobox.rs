@@ -251,7 +251,7 @@ pub fn open_image_dialog(
                             .label(dl_l)
                             .on_click(move |_, _, cx| {
                                 let bytes = im_dl.bytes.clone();
-                                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                                let now = crate::time::SystemTime::now().duration_since(crate::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                                 let name = suggested_image_name(&im_dl.mime, now);
                                 let platform = crate::platform::platform(cx);
                                 let rx = platform.pick_new_path(cx, &platform.downloads_dir(), Some(&name));

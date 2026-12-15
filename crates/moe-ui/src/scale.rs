@@ -34,8 +34,12 @@ pub const TXT_HEAD: f32 = 20.;
 /// Line heights that go with the text sizes (about 1.5): small, medium, base, title.
 pub const LEAD_SM: f32 = 18.;
 pub const LEAD_MD: f32 = 20.;
-pub const LEAD_BASE: f32 = 22.;
+/// 21, as Claude Desktop's answer prose (card #678). The face beside an answer is centred in a box this tall.
+pub const LEAD_BASE: f32 = 21.;
 pub const LEAD_TITLE: f32 = 24.;
+
+/// The space between two chat rows: half an answer line (10.5), as Claude Desktop (card #678).
+pub const ROW_GAP: f32 = LEAD_BASE / 2.;
 
 /// Icons, avatars and dots between the space steps. 16 and 24 are `SP_4` and `SP_5`; these are the two in the gaps.
 pub const GLYPH_MD: f32 = 20.;
@@ -53,5 +57,7 @@ mod tests {
         assert_eq!([RAD_SM, RAD_MD, RAD_LG], [6., 10., 14.]);
         assert_eq!([ROW_LIST, ROW_MAIN], [32., 36.]);
         assert_eq!([TXT_SM, TXT_MD, TXT_BASE], [12., 13., 14.]);
+        assert_eq!(LEAD_BASE, 21.);
+        assert_eq!(ROW_GAP * 2., LEAD_BASE, "the rhythm is half a line");
     }
 }

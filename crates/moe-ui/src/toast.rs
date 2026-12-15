@@ -1,7 +1,7 @@
 //! The toast model: notifications from plugins (`ui.notify`) and from Moe itself (`Moe::notify`): stacking, expiry, "+N more",
 //! routing to the title bar (ADR 0014, ADR 0059). Pure, window-free; the drawing is in `crates/moe/src/toast.rs`.
 
-use std::time::Instant;
+use crate::time::Instant;
 
 use moe_core::notice::{NoteOp, Notification, Progress};
 

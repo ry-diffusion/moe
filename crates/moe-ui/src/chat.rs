@@ -3,7 +3,8 @@
 //! What needs the shell's data (sessions, textures, markdown, avatars) stays in the shell and hands this module what it reads; what the
 //! chat asks of the shell goes through [`ShellActions`].
 
-use std::time::{Duration, Instant};
+use crate::time::Instant;
+use std::time::Duration;
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{h_flex, v_flex, Disableable as _, Sizable as _};
@@ -20,7 +21,7 @@ use crate::motion;
 use crate::shimmer::ShimmerText;
 use crate::reveal::{next_shown, Reveal, FADE_TAIL, MIN_DT};
 use crate::shell::{QueueOp, ShellActions, ShellReads};
-use crate::theme::{z, Pal, RAD_MD, RAD_SM, ROW_LIST, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_SM};
+use crate::theme::{z, Pal, RAD_MD, RAD_SM, ROW_GAP, ROW_LIST, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_SM};
 use crate::ui::{TranscriptView, Ui};
 
 /// Normal icon size of the shell (`IC_MD`).
@@ -358,7 +359,7 @@ impl Ui {
     }
 
     /// The buttons and the label under a queued message (card #648): send now, edit, remove. They show on hover and when one has the keyboard focus.
-    pub fn queued_controls<V: ShellActions>(&self, i: &I18n, sid: u64, mid: u64, changing: bool, group: String, p: &Pal, cx: &mut Context<V>) -> Div {
+    pub fn queued_controls<V: ShellActions>(&self, i: &I18n, sid: u64, mid: u64, changing: bool, steering: bool, group: String, p: &Pal, cx: &mut Context<V>) -> Div {
         let act = |id: &'static str, label: &str, tip: &str, op: QueueOp, cx: &mut Context<V>| {
             let (label, tip) = (label.to_string(), tip.to_string());
             div().debug_selector(move || format!("{id}-{mid}")).child(
@@ -377,10 +378,11 @@ impl Ui {
         h_flex()
             .gap(z(SP_1))
             .items_center()
-            .child(act("queue-now", &i.t("queue-now"), &i.t("queue-now-tip"), QueueOp::SendNow, cx))
+            // A steer is already on its way into the turn: "send now" has nothing left to do (card #695).
+            .when(!steering, |d| d.child(act("queue-now", &i.t("queue-now"), &i.t("queue-now-tip"), QueueOp::SendNow, cx)))
             .child(act("queue-edit", &i.t("queue-edit"), &i.t("queue-edit-tip"), QueueOp::Edit, cx))
             .child(act("queue-remove", &i.t("queue-remove"), &i.t("queue-remove-tip"), QueueOp::Remove, cx))
-            .child(div().pl(z(SP_1)).text_size(z(TXT_SM)).text_color(p.muted).child(i.t("queue-label")))
+            .child(div().pl(z(SP_1)).text_size(z(TXT_SM)).text_color(p.muted).child(i.t(if steering { "queue-joining" } else { "queue-label" })))
     }
 
     /// The top row of a window that is not the whole transcript, with "older messages load as you scroll" over it.
@@ -494,7 +496,7 @@ impl Ui {
             self.item(i, shell, s, start, joined.as_ref().unwrap_or(it), p, cx)
         };
         let row = if start >= animate_from { step_in(row, eid("row", key(sid, start))).into_any_element() } else { row };
-        let top = if first { 24. } else if group { if continued { 0. } else { 14. } } else if matches!(it, Item::User { .. }) { 18. } else { 9. };
+        let top = row_gap(first, group, continued);
         div().pt(z(top)).child(row).into_any_element()
     }
 
@@ -540,13 +542,25 @@ impl Ui {
         v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(SP_1))
             // A full-width row like a sent message's, so the bubble keeps its 85 % width and the label sits under it, not beside it.
             .child(h_flex().w_full().justify_end().opacity(0.60).child(self.user_bubble(i, eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
-            .child(self.queued_controls(i, sid, mid, message.changing, group, p, cx))
+            .child(self.queued_controls(i, sid, mid, message.changing, message.steering, group, p, cx))
             .into_any_element()
     }
 }
 
-/// The width of the chat's column.
-pub const COLUMN: f32 = 744.;
+/// The width of the chat's column: Claude Desktop's 48 rem (card #678).
+pub const COLUMN: f32 = 768.;
+
+/// Space above a chat row, in design units: the list's top inset for the first row, nothing for a message that continues its
+/// author's run in a group chat, else half a line ([`ROW_GAP`]) for every row, whoever spoke before.
+pub fn row_gap(first: bool, group: bool, continued: bool) -> f32 {
+    if first {
+        24.
+    } else if group && continued {
+        0.
+    } else {
+        ROW_GAP
+    }
+}
 
 impl Ui {
     /// The chat of the open session: the hero, the loading or the orchestrator's welcome when there is nothing to list, else the list of rows
@@ -658,5 +672,33 @@ impl Ui {
             .when_some(find_bar, gpui::ParentElement::child)
             .when_some(latest, gpui::ParentElement::child)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod row_rhythm_tests {
+    use super::*;
+    use crate::theme::LEAD_BASE;
+
+    /// Card #678: every row sits half an answer line under the one before, whoever spoke; only the first row and a continued
+    /// run in a group chat differ.
+    #[test]
+    fn rows_are_half_a_line_apart() {
+        assert_eq!(COLUMN, 768.);
+        assert_eq!(ROW_GAP, 10.5);
+        assert_eq!(ROW_GAP * 2., LEAD_BASE);
+        // (first, group, continued)
+        for (group, continued) in [(false, false), (true, false), (true, true)] {
+            let g = row_gap(false, group, continued);
+            assert_eq!(g, if group && continued { 0. } else { ROW_GAP }, "group={group} continued={continued}");
+        }
+        assert_eq!(row_gap(true, false, false), 24., "the list's top inset");
+        assert_eq!(row_gap(true, true, true), 24., "the first row keeps the inset even in a group");
+    }
+
+    /// The face beside an answer is centred in a box as tall as the answer's line; both read `LEAD_BASE`, so they cannot drift.
+    #[test]
+    fn the_answer_line_is_21() {
+        assert_eq!(LEAD_BASE, 21.);
     }
 }

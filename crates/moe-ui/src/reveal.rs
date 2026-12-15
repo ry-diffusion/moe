@@ -1,7 +1,8 @@
 //! Card #621, the pure half (moved here by card #654): how an answer that streams in is paced, word by word. The shell's `view/reveal.rs`
 //! holds the part that reads the transcript.
 
-use std::time::{Duration, Instant};
+use crate::time::Instant;
+use std::time::Duration;
 
 /// Reading speed when nothing is queued up, in bytes per second.
 pub const BASE_BPS: f64 = 110.;

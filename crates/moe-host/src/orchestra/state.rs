@@ -8,6 +8,12 @@ use std::time::{Duration, Instant};
 
 use super::{base_branch, git};
 
+/// What the orchestrator was last told about a held card: when, and the reason plus diff revision it was about.
+pub struct Held {
+    pub at: Instant,
+    pub sig: String,
+}
+
 #[derive(Default)]
 pub struct Autopilot {
     pub ticking: bool,
@@ -22,7 +28,7 @@ pub struct Autopilot {
     pub briefless_told: HashSet<i64>,
     pub held_told: HashSet<i64>,
     /// Ready cards held for the orchestrator to read their diff, with when it was last told (card #618).
-    pub read_held: HashMap<i64, Instant>,
+    pub read_held: HashMap<i64, Held>,
     /// Cards whose worker could not start (worktree failed): not retried until they leave the inbox.
     pub spawn_failed: HashSet<i64>,
     /// Cards that landed (id, title, in the Moe project) since the last batch toast.
