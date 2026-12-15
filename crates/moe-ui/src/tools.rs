@@ -78,7 +78,7 @@ pub fn steps_summary(i: &I18n, tools: &[&Tool]) -> String {
         .iter()
         .map(|c| {
             let n = ("n", c.n.into());
-            let meta = match &c.work {
+            match &c.work {
                 W::Commands => i.ta("sum-ran", &[n]),
                 W::Reads => i.ta("sum-read", &[n]),
                 W::Edits => i.ta("sum-edited", &[n]),
@@ -88,8 +88,7 @@ pub fn steps_summary(i: &I18n, tools: &[&Tool]) -> String {
                 W::Subagents => i.ta("sum-agents", &[n]),
                 W::Server(s) => i.ta("sum-used", &[n, ("name", s.clone().into())]),
                 W::Tools => i.ta("sum-other", &[n]),
-            };
-            meta
+            }
         })
         .collect();
     let failed = parts.iter().map(|c| c.failed).sum::<usize>() + more.as_ref().map_or(0, |m| m.failed);
