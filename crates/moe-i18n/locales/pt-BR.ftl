@@ -329,7 +329,7 @@ board-wip = { $n }/{ $max } trabalhando{ $waiting ->
        *[other] {" · "}{ $waiting } esperando você
     }{ $gates ->
         [0] {""}
-       *[other] {" · "}{ $gates } gates rodando
+       *[other] {" · "}gates { $gates }/{ $gates_max }
     }
 orch-start = Ligar orquestrador
 orch-open = Abrir orquestrador
@@ -584,7 +584,7 @@ tray-header = { $n ->
    *[other] { $n } sessões rodando
 } · { $w }/{ $l } workers{ $g ->
     [0] {""}
-   *[other] {" · "}{ $g } gates rodando
+   *[other] {" · "}gates { $g }/{ $gl }
 }
 tray-idle = Nenhuma sessão rodando
 tray-needs = Precisa de você: #{ $id } { $title }

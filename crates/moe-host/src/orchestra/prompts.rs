@@ -128,7 +128,7 @@ Base branch: {base}. Workers start from it and integrate merges into it. If it i
 
 ADRs so far: {adr_list}.
 
-Rails Moe enforces: at most {wip} workers at once; workers cannot spawn workers; a worker that goes silent loses its card (lease) and it returns to the inbox; anything that needs a human goes to needs_you with one clear question.
+Rails Moe enforces: at most {wip} workers at once (gate runs do not take a worker slot: they wait in their own gate queue, and a spawn refusal reads 'workers W/L, gates G/C'); workers cannot spawn workers; a worker that goes silent loses its card (lease) and it returns to the inbox; anything that needs a human goes to needs_you with one clear question.
 
 To free a worker's slot, stop_session with end=true. Pass lane=\"needs_you\" to park its card there in the same step that drops the lease; without lane the card goes to the inbox, and Autopilot will not restart it until you move it or call spawn_worker (ADR 0082).
 
