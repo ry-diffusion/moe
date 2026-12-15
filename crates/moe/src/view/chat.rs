@@ -2,7 +2,7 @@ use gpui::{
     AnyElement, Context, FontWeight, IntoElement, div,
     img};
 use gpui::component::v_flex;
-use moe_core::{Img, Item};
+use moe_core::Item;
 
 use crate::app::Moe;
 use crate::spinner::ispinner;
@@ -38,11 +38,6 @@ impl Moe {
     /// The chat of the open session (the `Ui` draws it; see [`moe_ui::Ui::chat`]).
     pub(super) fn chat(&mut self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
         moe_ui::Ui::chat(self, p, gutter, cx)
-    }
-
-    /// The one image thumbnail (it is `impl Ui` now, card #659; this keeps the callers' spelling).
-    pub(crate) fn thumb(&self, image: &Img, max: f32, p: &Pal) -> AnyElement {
-        self.ui.thumb(&self.i18n, image, max, p)
     }
 
     /// Startup screen while plugins compile/load.

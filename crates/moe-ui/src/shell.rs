@@ -63,8 +63,6 @@ pub trait ShellActions: Sized + 'static {
     fn open_rewind_dialog(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>);
     /// The orchestrator's suggestion row: send it.
     fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>);
-    /// The card of a permission request (or the questions of an ask), still drawn by the shell.
-    fn permission_card(&self, sid: u64, idx: usize, perm: &moe_core::Permission, p: &crate::theme::Pal, cx: &mut Context<Self>) -> gpui::AnyElement;
     /// One message of a group chat (`idx` an absolute item index): the row, and whether it continues the author's run above it.
     fn group_row(&self, sid: u64, idx: usize, p: &crate::theme::Pal, cx: &mut Context<Self>) -> (gpui::AnyElement, bool);
     /// "Reply" on a message of a group chat: the composer will quote it.
@@ -85,6 +83,54 @@ pub trait ShellActions: Sized + 'static {
     fn open_blast_radius(&mut self, cwd: PathBuf, files: Vec<(String, u64, u64)>, window: &mut Window, cx: &mut Context<Self>);
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
+
+    // ---- The permission and question cards (card #682, A-5). One block. ----
+    /// A button of a permission card: option `option` of permission item `idx`.
+    fn ask_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>);
+    /// "Always in this project" (`Allow`) or "Never" (`Deny`) on a permission card.
+    fn ask_answer_rule(&mut self, sid: u64, idx: usize, verdict: moe_core::permrules::Verdict, cx: &mut Context<Self>);
+    /// Picks option `o` of the question on screen ("Other" takes the keyboard to its field).
+    fn ask_pick(&mut self, sid: u64, idx: usize, o: usize, window: &mut Window, cx: &mut Context<Self>);
+    /// Next, Submit, Skip, a page, the highlight; `focus`: a button was clicked, the card keeps the keyboard afterwards.
+    fn ask_step(&mut self, sid: u64, idx: usize, step: crate::ask::AskStep, focus: bool, window: &mut Window, cx: &mut Context<Self>);
+    /// The council's answer, overruled: this message goes to the session.
+    fn ask_overrule(&mut self, sid: u64, text: String, cx: &mut Context<Self>);
+
+    // ---- The composer (card #680, C-1). One block: what the box, its buttons and its pickers ask of the shell. ----
+    /// The send button, Enter and ⌘Enter reach the shell through the box's own event; this is the button.
+    fn composer_submit(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The stop button: cancel the running turn.
+    fn composer_stop(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The "+" button: pick pictures.
+    fn composer_pick_images(&mut self, cx: &mut Context<Self>);
+    /// The chin's folder: pick the working folder (only before a conversation exists).
+    fn composer_pick_folder(&mut self, cx: &mut Context<Self>);
+    /// Paths dropped on the box.
+    fn composer_attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>);
+    /// A paste: true when it took an image or files (the box then does not paste text).
+    fn composer_paste(&mut self, cx: &mut Context<Self>) -> bool;
+    /// The × of attached picture `n`.
+    fn composer_remove_image(&mut self, n: usize, cx: &mut Context<Self>);
+    /// The × of file chip `n`.
+    fn composer_remove_file(&mut self, n: usize, cx: &mut Context<Self>);
+    /// A key the "/" list or the suggestion takes before the box does.
+    fn composer_key(&mut self, key: crate::composer::ComposerKey, window: &mut Window, cx: &mut Context<Self>);
+    /// A click on row `n` of the "/" list.
+    fn composer_slash_pick(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>);
+    /// A click outside the "/" list.
+    fn composer_slash_close(&mut self, cx: &mut Context<Self>);
+    /// "Wake now" on the sleep band of `sid`.
+    fn composer_wake(&mut self, sid: u64, cx: &mut Context<Self>);
+    /// The model picker: choose an engine (by its code) for a conversation that has not started.
+    fn composer_set_agent(&mut self, code: &str, cx: &mut Context<Self>);
+    /// The model picker of a locked session: migrate it to another engine.
+    fn composer_migrate(&mut self, sid: u64, code: &str, cx: &mut Context<Self>);
+    /// The model picker: a model and an effort.
+    fn composer_set_choice(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>);
+    /// The mode picker.
+    fn composer_set_mode(&mut self, mode: String, cx: &mut Context<Self>);
+    /// The context ring's popover asks to open or close.
+    fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>);
     /// The create screen's example chip: fill the field with the start of a sentence.
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>);
     /// "See the plan": make the plan from the words in the field (nothing is written).
@@ -167,6 +213,10 @@ pub trait ShellReads {
     fn fujoshi_id(&self) -> &'static str;
     /// The Fujoshi's name as the user types it.
     fn fujoshi_name(&self) -> &'static str;
+    /// The question card's focus: it takes the keys 1-9, the arrows and Enter while it has it.
+    fn ask_focus(&self) -> &gpui::FocusHandle;
+    /// The question card's "Other" field.
+    fn ask_other(&self) -> &gpui::Entity<gpui::component::input::InputState>;
     /// The panes `sid` shows (the artifact pane reads which artifact is picked).
     fn layout_of(&self, sid: u64) -> Option<&crate::tiles::Layout>;
     /// The children of `sid` and its own background tasks (the Tarefas pane).

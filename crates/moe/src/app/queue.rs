@@ -207,10 +207,6 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::send_suggestion(self, sid, idx, cx);
     }
 
-    fn permission_card(&self, sid: u64, idx: usize, perm: &moe_core::Permission, p: &moe_ui::theme::Pal, cx: &mut Context<Self>) -> gpui::AnyElement {
-        Moe::permission(self, sid, idx, perm, p, cx)
-    }
-
     fn step_chat_find(&mut self, forward: bool, cx: &mut Context<Self>) {
         Moe::step_chat_find(self, forward, cx);
     }
@@ -260,6 +256,137 @@ impl moe_ui::shell::ShellActions for Moe {
 
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut gpui::App) -> gpui::AnyView>> {
         self.card_tooltip_for(id)
+    }
+
+    // ---- The permission and question cards (card #682, A-5): each a line to what the old card called. ----
+    fn ask_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>) {
+        self.answer_permission(sid, idx, option, cx);
+    }
+
+    fn ask_answer_rule(&mut self, sid: u64, idx: usize, verdict: moe_core::permrules::Verdict, cx: &mut Context<Self>) {
+        self.answer_with_rule(sid, idx, verdict, cx);
+    }
+
+    fn ask_pick(&mut self, sid: u64, idx: usize, o: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_answer(sid, idx, o, window, cx);
+    }
+
+    fn ask_step(&mut self, sid: u64, idx: usize, step: moe_ui::ask::AskStep, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        use moe_host::edit::AskEdit;
+        use moe_ui::ask::AskStep;
+        let edit = match step {
+            AskStep::Next => AskEdit::Next,
+            AskStep::Skip => AskEdit::Skip,
+            AskStep::Go(n) => AskEdit::Go(n),
+            AskStep::Cursor { down } => AskEdit::Cursor { down },
+        };
+        if focus {
+            self.ask_focused(sid, idx, window, cx, edit);
+        } else {
+            self.ask(sid, idx, window, cx, edit);
+        }
+    }
+
+    fn ask_overrule(&mut self, sid: u64, text: String, cx: &mut Context<Self>) {
+        self.send_user(sid, text, vec![], cx);
+    }
+
+    // ---- The composer (card #680, C-1): one block, each a line to what the old composer called. ----
+    fn composer_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit(window, cx);
+    }
+
+    fn composer_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop(window, cx);
+    }
+
+    fn composer_pick_images(&mut self, cx: &mut Context<Self>) {
+        self.pick_images(cx);
+    }
+
+    fn composer_pick_folder(&mut self, cx: &mut Context<Self>) {
+        self.pick_folder(cx);
+    }
+
+    fn composer_attach_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        self.attach_paths(paths, cx);
+    }
+
+    fn composer_paste(&mut self, cx: &mut Context<Self>) -> bool {
+        self.paste_image(cx)
+    }
+
+    fn composer_remove_image(&mut self, n: usize, cx: &mut Context<Self>) {
+        if n < self.attachments.len() {
+            self.attachments.remove(n);
+        }
+        cx.notify();
+    }
+
+    fn composer_remove_file(&mut self, n: usize, cx: &mut Context<Self>) {
+        if n < self.files.len() {
+            self.files.remove(n);
+        }
+        cx.notify();
+    }
+
+    fn composer_key(&mut self, key: moe_ui::composer::ComposerKey, window: &mut Window, cx: &mut Context<Self>) {
+        use moe_ui::composer::ComposerKey as K;
+        match key {
+            K::Up => self.slash_key(cx, |t, cx| t.slash_move(-1, cx)),
+            K::Down => self.slash_key(cx, |t, cx| t.slash_move(1, cx)),
+            K::Escape => self.slash_key(cx, |t, cx| {
+                t.ui.slash_open = false;
+                cx.notify();
+            }),
+            K::Enter => {
+                let sel = self.ui.slash_sel;
+                self.slash_key(cx, |t, cx| t.slash_pick(sel, window, cx));
+            }
+            K::Tab => {
+                let sel = self.ui.slash_sel;
+                self.slash_key(cx, |t, cx| t.slash_pick(sel, window, cx));
+                self.suggest_accept(window, cx); // no-op unless empty with no popup
+            }
+            K::Right => self.suggest_accept(window, cx),
+        }
+    }
+
+    fn composer_slash_pick(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.slash_pick(n, window, cx);
+    }
+
+    fn composer_slash_close(&mut self, cx: &mut Context<Self>) {
+        self.ui.slash_open = false;
+        cx.notify();
+    }
+
+    fn composer_wake(&mut self, sid: u64, cx: &mut Context<Self>) {
+        self.wake_now(sid, cx);
+    }
+
+    fn composer_set_agent(&mut self, code: &str, cx: &mut Context<Self>) {
+        if let Some(a) = moe_acp::AgentKind::from_code(code) {
+            self.set_agent(a, cx);
+        }
+    }
+
+    fn composer_migrate(&mut self, sid: u64, code: &str, cx: &mut Context<Self>) {
+        if let Some(a) = moe_acp::AgentKind::from_code(code) {
+            self.migrate_session(sid, a, None, cx);
+        }
+    }
+
+    fn composer_set_choice(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>) {
+        self.set_choice(model, effort, cx);
+    }
+
+    fn composer_set_mode(&mut self, mode: String, cx: &mut Context<Self>) {
+        self.set_perm_mode(mode, cx);
+    }
+
+    fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.pop_set(crate::app::exits::Pop::Ctx, open, cx);
     }
 
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {

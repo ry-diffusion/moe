@@ -11,7 +11,7 @@ use gpui::{
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
 use gpui::component::menu::ContextMenuExt as _;
-use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
@@ -19,7 +19,6 @@ use crate::theme::{SP_1, SP_3, SP_4, SP_6, RAD_MD, ROW_LIST, TXT_BASE, GLYPH_MD}
 use moe_proto::SessionRead;
 
 pub(crate) mod avatars;
-mod ask;
 mod bands;
 mod card_badge;
 mod chat;
@@ -30,7 +29,6 @@ pub(crate) use chat::transcript_rows;
 mod chrome;
 pub(crate) mod composer;
 mod inspector;
-mod file_chip;
 pub(crate) use moe_ui::iobox::{dialog_body, open_dialog, open_dialog_with};
 pub(crate) use moe_ui::iobox::open_preview_dialog;
 use moe_ui::iobox;
@@ -52,7 +50,6 @@ use popovers::LimitRow;
 use moe_ui::artifacts::artifact_icon;
 use chrome::cds_icon_btn;
 use popovers::context_ring;
-use popovers::context_ring_img;
 use markdown::leading_card_id;
 use popovers::render_limit_rows;
 use popovers::session_context_usage;
@@ -90,11 +87,6 @@ const MCP_MORE_KEY: usize = usize::MAX - 3;
 
 pub(super) fn eid(name: &'static str, n: u64) -> ElementId {
     ElementId::NamedInteger(name.into(), n)
-}
-
-/// Stable per-row key across sessions.
-pub(super) fn key(sid: u64, idx: usize) -> u64 {
-    sid * 1_000_000 + idx as u64
 }
 
 pub(super) fn hash(s: &str) -> u64 {

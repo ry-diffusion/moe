@@ -621,6 +621,9 @@ set-rules-conflict = Este arquivo mudou no disco desde que você o abriu.
 
 perm-by-rule-allow = Permitido pela regra { $rule }
 perm-by-rule-deny = Negado pela regra { $rule }
+perm-run = Executar este comando?
+perm-edit = Editar este arquivo?
+perm-mcp = Usar uma ferramenta conectada?
 perm-always-project = Sempre neste projeto
 perm-never = Nunca
 set-permissions-page = Permissões
