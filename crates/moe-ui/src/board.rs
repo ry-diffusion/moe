@@ -1,0 +1,364 @@
+//! The board's pieces that need nothing from the shell but their inputs (card #701): the card being dragged, the orchestrator's status
+//! strip, the empty-board callout, the Consequences section of a card and the project's badge. The lanes and the cards come next.
+//! Clicks on the strip and the callout reach the shell through [`ShellActions::board_open_orchestrator`].
+
+use std::path::{Path, PathBuf};
+
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
+use gpui::component::{h_flex, v_flex, ActiveTheme as _};
+use gpui::{div, img, prelude::*, AnyElement, Context, ElementId, Entity, FontWeight, Hsla, Render, Window};
+use moe_core::ph;
+use moe_i18n::I18n;
+
+use crate::kit::{icon, thinking_glyph};
+use crate::shell::ShellActions;
+use crate::theme::{z, Pal};
+use crate::theme::{GLYPH_LG, LEAD_SM, RAD_MD, RAD_SM, ROW_LIST, SP_1, SP_2, SP_3, SP_4, TXT_BASE, TXT_MD, TXT_SM};
+use crate::ui::Ui;
+
+/// Normal icon size of the shell (`IC_MD`).
+const IC_MD: f32 = 17.;
+
+/// Most cards drawn in the done lane (#326).
+pub const DONE_LANE_MAX: usize = 30;
+
+/// Cards left out of a lane of `count` cards.
+pub fn lane_older(count: usize) -> usize {
+    count.saturating_sub(DONE_LANE_MAX)
+}
+
+/// A card being dragged to another lane, and its drag preview.
+#[derive(Clone)]
+pub struct DragCard {
+    pub id: i64,
+    pub title: String,
+}
+
+impl Render for DragCard {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Pal::of(cx);
+        let mono = cx.theme().mono_font_family.clone();
+        v_flex()
+            .w(z(248.))
+            .px(z(SP_3))
+            .py(z(SP_3))
+            .gap(z(SP_1))
+            .rounded(z(RAD_MD))
+            .bg(p.card)
+            .border_1()
+            .border_color(p.acc.opacity(0.65))
+            .shadow_md()
+            .child(div().font_family(mono).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("#{}", self.id)))
+            .child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(p.text).line_clamp(2).child(self.title.clone()))
+    }
+}
+
+/// Strips raw inline markdown (`**`, `__`, `` ` ``, leading `# `) from a single-line status
+/// snippet and detects legacy `Error:` / `Erro:` prefixes so raw `**Error:**` never leaks.
+pub fn clean_status_line(raw: &str) -> (String, bool) {
+    let line = raw
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default()
+        .trim();
+    if line.is_empty() {
+        return (String::new(), false);
+    }
+    let cleaned = line
+        .trim_start_matches('#')
+        .trim_start()
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "");
+    let trimmed = cleaned.trim();
+    for prefix in ["Error:", "Erro:", "ERROR:", "ERRO:"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return (rest.trim().to_string(), true);
+        }
+    }
+    (trimmed.to_string(), false)
+}
+
+/// The Consequences section of a card: who is affected, the five axes with their reasons, mitigations.
+/// Every row wraps inside the lane (`min_w_0`).
+pub fn consequences_section(r: &moe_core::consequences::Report, i: &I18n, p: &Pal) -> gpui::Div {
+    let line = |label: String, text: String, color: Hsla| {
+        div().w_full().min_w_0().text_size(z(TXT_SM)).line_height(z(LEAD_SM)).text_color(p.muted).child(div().child(format!("{label} {text}")).text_color(color))
+    };
+    let head = |key: &str| div().w_full().min_w_0().pt(z(SP_1)).text_size(z(TXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(i.t(key));
+    let mut d = v_flex().w_full().min_w_0().gap(z(SP_1)).p(z(SP_2)).rounded(z(RAD_MD)).bg(p.fill).child(head("consequences-title"));
+    if r.irreversible {
+        d = d.child(div().w_full().min_w_0().text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.red).child(i.t("consequences-irreversible")));
+    }
+    if !r.affected.is_empty() {
+        d = d.child(head("consequences-affected"));
+        for a in &r.affected {
+            d = d.child(line(format!("{}:", a.who), a.how.clone(), p.muted));
+        }
+    }
+    d = d.child(head("consequences-friction"));
+    for (name, a) in moe_core::consequences::AXES.iter().zip(&r.axes) {
+        let color = if a.score >= 4 { p.red } else if a.score >= 2 { p.amber } else { p.muted };
+        d = d.child(line(format!("{} {}/5", i.t(&format!("consequences-axis-{name}")), a.score), a.reason.clone(), color));
+    }
+    if !r.mitigations.is_empty() {
+        d = d.child(head("consequences-mitigations"));
+        for m in &r.mitigations {
+            d = d.child(line("•".into(), m.clone(), p.muted));
+        }
+    }
+    d
+}
+
+/// The project's icon file, else its initial on a tinted square.
+pub fn project_badge(dir: &Path, icon_file: Option<PathBuf>, p: &Pal) -> AnyElement {
+    if let Some(f) = icon_file {
+        return img(f).size(z(GLYPH_LG)).rounded(z(RAD_SM)).flex_none().into_any_element();
+    }
+    let initial = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|s| s.chars().next())
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
+    div()
+        .size(z(GLYPH_LG))
+        .rounded(z(RAD_SM))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(p.acc.opacity(if p.dark { 0.18 } else { 0.14 }))
+        .border_1()
+        .border_color(p.acc.opacity(0.32))
+        .text_size(z(TXT_MD))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.acc)
+        .child(initial)
+        .into_any_element()
+}
+
+/// What a click in one of the board's menus asks of the shell (the engine and model pickers, the WIP limit, the restart). The shell
+/// decides what each does (settings, protocol commands); the menus only carry it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BoardAct {
+    /// A role's `<key>_agent` and `<key>_model` together (a council role goes through the protocol).
+    Pick { key: String, agent: Option<String>, model: Option<String> },
+    /// Only a role's `<key>_model`.
+    PickModel { key: String, model: Option<String> },
+    /// The workers' "lean" switch, to this value.
+    Lean(bool),
+    /// The project's WIP limit.
+    WipLimit(i64),
+    /// Stop the orchestrator and start it again.
+    RestartOrchestrator,
+}
+
+/// One line of a board menu, as data: a remote client draws the same menu from the same entries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuEntry {
+    Label(String),
+    Separator,
+    Item { label: String, checked: bool, disabled: bool, act: Option<BoardAct> },
+}
+
+impl MenuEntry {
+    pub fn item(label: impl Into<String>, checked: bool, act: BoardAct) -> Self {
+        Self::Item { label: label.into(), checked, disabled: false, act: Some(act) }
+    }
+    pub fn note(label: impl Into<String>) -> Self {
+        Self::Item { label: label.into(), checked: false, disabled: true, act: None }
+    }
+}
+
+/// Puts `entries` in `menu`; a click on an item runs [`ShellActions::board_act`] for `project`.
+pub fn fill_menu<V: ShellActions>(mut menu: PopupMenu, entity: &Entity<V>, project: &Path, entries: Vec<MenuEntry>) -> PopupMenu {
+    for e in entries {
+        menu = match e {
+            MenuEntry::Label(l) => menu.label(l),
+            MenuEntry::Separator => menu.separator(),
+            MenuEntry::Item { label, checked, disabled, act } => {
+                let (entity, project) = (entity.clone(), project.to_path_buf());
+                let mut item = PopupMenuItem::new(label).checked(checked).disabled(disabled);
+                if let Some(act) = act {
+                    item = item.on_click(move |_, _, cx| {
+                        let (project, act) = (project.clone(), act.clone());
+                        entity.update(cx, |m, cx| m.board_act(&project, act, cx));
+                    });
+                }
+                menu.item(item)
+            }
+        };
+    }
+    menu
+}
+
+/// What the orchestrator's strip says (the shell works it out from the coordinator's session).
+pub struct OrchStatus {
+    /// "Working", "Idle", "Error", "Off", "Starting".
+    pub state: String,
+    /// The sanitized last line of its output.
+    pub line: String,
+    pub is_error: bool,
+    pub busy: bool,
+    /// A coordinator session exists.
+    pub running: bool,
+}
+
+impl Ui {
+    /// The orchestrator's state and last line: a click opens its session, or starts it.
+    pub fn orch_status_strip<V: ShellActions>(&self, i: &I18n, project: &Path, st: OrchStatus, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+        let p = *p;
+        let (is_error, coord_busy) = (st.is_error, st.busy);
+        let cta = if st.running { i.t("orch-open") } else { i.t("orch-start") };
+        let status_bg = if is_error {
+            p.red.opacity(if p.dark { 0.10 } else { 0.07 })
+        } else if coord_busy {
+            p.acc.opacity(if p.dark { 0.10 } else { 0.08 })
+        } else {
+            p.chrome
+        };
+        let status_border = if is_error {
+            p.red.opacity(0.32)
+        } else if coord_busy {
+            p.acc.opacity(0.35)
+        } else {
+            p.line
+        };
+        let status_icon: AnyElement = if coord_busy {
+            thinking_glyph(ElementId::Name("orch-glyph".into()), p.acc).into_any_element()
+        } else if is_error {
+            icon(ph!("warning-circle"), IC_MD, p.red).into_any_element()
+        } else {
+            icon(ph!("tree-structure"), IC_MD, if st.running { p.muted } else { p.subtle }).into_any_element()
+        };
+        let state_color = if is_error {
+            p.red
+        } else if coord_busy {
+            p.text
+        } else {
+            p.muted
+        };
+        let has_line = !st.line.is_empty();
+        let proj = project.to_path_buf();
+        h_flex()
+            .id("orch-status")
+            .debug_selector(|| "orch-status".into())
+            .w_full()
+            .min_w_0()
+            .gap(z(SP_3))
+            .px(z(SP_3))
+            .py(z(SP_2))
+            .items_center()
+            .rounded(z(RAD_MD))
+            .bg(status_bg)
+            .border_1()
+            .border_color(status_border)
+            .cursor_pointer()
+            .hover(move |s| s.bg(if is_error { p.red.opacity(if p.dark { 0.14 } else { 0.10 }) } else { p.hover }))
+            .on_click(cx.listener(move |this, _, _, cx| this.board_open_orchestrator(proj.clone(), cx)))
+            .child(status_icon)
+            .child(div().flex_none().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(state_color).child(st.state))
+            .when(has_line, |d| {
+                d.child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle.opacity(0.6)).child("·"))
+                    .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).text_color(if is_error { p.text.opacity(0.88) } else { p.subtle }).child(st.line))
+            })
+            .when(!has_line, |d| d.child(div().flex_1()))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap(z(SP_1))
+                    .items_center()
+                    .text_size(z(TXT_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if is_error { p.red } else { p.acc })
+                    .child(cta)
+                    .child(icon(ph!("caret-right"), 11., if is_error { p.red } else { p.acc })),
+            )
+            .into_any_element()
+    }
+
+    /// The compact callout of a board with no cards, with the button that opens or starts the orchestrator.
+    pub fn board_empty_banner<V: ShellActions>(&self, i: &I18n, project: &Path, orch_running: bool, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+        let p = *p;
+        let proj = project.to_path_buf();
+        h_flex()
+            .w_full()
+            .px(z(SP_4))
+            .py(z(SP_3))
+            .gap(z(SP_3))
+            .items_center()
+            .rounded(z(RAD_MD))
+            .bg(p.card)
+            .border_1()
+            .border_color(p.line)
+            .child(
+                div()
+                    .size(z(ROW_LIST))
+                    .flex_none()
+                    .rounded(z(RAD_MD))
+                    .bg(p.acc.opacity(0.12))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(ph!("columns"), IC_MD, p.acc)),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(z(SP_1))
+                    .child(div().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(i.t("board-empty")))
+                    .child(div().text_size(z(TXT_SM)).line_height(z(LEAD_SM)).text_color(p.subtle).child(i.t("board-empty-hint"))),
+            )
+            .child(
+                h_flex()
+                    .id("board-empty-cta")
+                    .flex_none()
+                    .h(z(GLYPH_LG))
+                    .px(z(SP_3))
+                    .gap(z(SP_1))
+                    .items_center()
+                    .rounded(z(RAD_SM))
+                    .bg(p.fill)
+                    .border_1()
+                    .border_color(p.border)
+                    .cursor_pointer()
+                    .hover(move |st| st.bg(p.hover).border_color(p.acc.opacity(0.5)))
+                    .text_size(z(TXT_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text)
+                    .child(if orch_running { i.t("orch-open") } else { i.t("orch-start") })
+                    .on_click(cx.listener(move |this, _, _, cx| this.board_open_orchestrator(proj.clone(), cx))),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn done_lane_leaves_out_only_the_oldest() {
+        assert_eq!(lane_older(0), 0);
+        assert_eq!(lane_older(30), 0);
+        assert_eq!(lane_older(31), 1);
+        assert_eq!(lane_older(500), 470);
+    }
+
+    #[test]
+    fn clean_status_line_strips_markdown_and_detects_errors() {
+        assert_eq!(
+            clean_status_line("**Error:** You've hit your 5-hour limit"),
+            ("You've hit your 5-hour limit".into(), true)
+        );
+        assert_eq!(
+            clean_status_line("line 1\n\n### Working on `auth.rs` now"),
+            ("Working on auth.rs now".into(), false)
+        );
+        assert_eq!(clean_status_line("   \n  "), (String::new(), false));
+    }
+}
