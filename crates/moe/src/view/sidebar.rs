@@ -251,11 +251,13 @@ impl Moe {
         let (open, w) = (self.sidebar_open, SIDEBAR_W);
         let p = *p;
         // Pre-collect visible session order so Shift+Click selects the exact contiguous visual range.
-        let ix = SessionIndex::build(self.sessions().all());
         let mut vis_ids: Vec<u64> = vec![];
         // The Chat tab lists chats, not projects (card #647).
         let chat_tab = self.tab() == moe_ui::tab::MainTab::Chat;
-        let projects: &[PathBuf] = if chat_tab { &[] } else { self.projects() };
+        let code_projects = if chat_tab { vec![] } else { self.code_projects() };
+        let projects: &[PathBuf] = &code_projects;
+        // Code leaves out what belongs to the Chat tab: the chats folder, the chats, their project sessions and helpers (card #670).
+        let ix = SessionIndex::build(self.sessions().all().filter(|s| chat_tab || !self.hidden_from_code(s.id())));
         for proj in projects {
             if self.collapsed.contains(proj) {
                 continue;
@@ -276,9 +278,9 @@ impl Moe {
         let archived_ids: Vec<u64> = if !self.show_archived {
             vec![]
         } else if aq.is_empty() {
-            archived_newest_first(self.sessions().all().filter(|s| s.archived()).map(moe_proto::SessionRead::id))
+            archived_newest_first(self.sessions().all().filter(|s| s.archived() && (chat_tab || !self.hidden_from_code(s.id()))).map(moe_proto::SessionRead::id))
         } else {
-            archived_newest_first(self.arch_search.view(&aq).0.iter().map(|h| h.sid))
+            archived_newest_first(self.arch_search.view(&aq).0.iter().map(|h| h.sid).filter(|&sid| chat_tab || !self.hidden_from_code(sid)))
         };
         let archived_shown = archived_rows_to_build(archived_ids.len(), self.archived_pages);
         vis_ids.extend(archived_ids.iter().take(archived_shown));
@@ -549,19 +551,15 @@ impl Moe {
                     }
                 }
             }
-            // The project's sessions that came from a group chat sit here too, marked with the chat they belong to (card #647).
-            if super::sidebar_tabs::shown() {
-                for s in self.sessions().all().filter(|s| !s.archived() && s.cwd() == proj.as_path() && s.parent().is_some_and(|c| self.is_group_chat(c))) {
-                    let chat = s.parent().and_then(|c| ix.get(c)).map_or_else(String::new, |c| c.display_title().to_string());
-                    let title = format!("{} · {}", s.display_title(), i.ta("from-chat", &[("chat", chat.into())]));
-                    list = list.child(self.session_row_inner(s, 12., Some(title), false, &visible, p, cx));
-                }
-            }
         }
         if chat_tab {
             list = self.chat_channels(&ix, &visible, p, cx);
         }
-        let running_n = self.sessions().all().filter(|s| s.working() && !s.archived() && !moe_core::is_side(s.role())).count();
+        let running_n = if chat_tab {
+            self.sessions().all().filter(|s| s.working() && !s.archived() && !moe_core::is_side(s.role())).count()
+        } else {
+            self.code_running_count()
+        };
         let sel_count = self.selected_sessions.len();
         let sel_ids: Vec<u64> = self.selected_sessions.iter().copied().collect();
         let content = v_flex()
@@ -716,13 +714,14 @@ impl Moe {
                 } else {
                     // Cached by `sidebar_search_changed` (debounced); render never searches (#284).
                     let (hits, searching) = self.sb_search.view(&q);
+                    let hits: Vec<_> = hits.iter().filter(|h| chat_tab || !self.hidden_from_code(h.sid)).collect();
                     let mut res = v_flex().id("sb-search-results").flex_1().min_h_0().overflow_y_scroll().gap(z(SP_1)).pb(z(SP_3));
                     if hits.is_empty() && searching {
                         // Debounce window: nothing to show yet.
                     } else if hits.is_empty() {
                         res = res.child(div().px(z(SP_3)).py(z(SP_4)).text_size(z(TXT_MD)).text_color(p.subtle).child(i.t("search-no-results")));
                     } else {
-                        for h in hits.iter().cloned() {
+                        for h in hits.into_iter().cloned() {
                             let (hit_sid, hit_q) = (h.sid, q.clone());
                             let active = self.current_id() == Some(h.sid) && self.board.is_none();
                             res = res.child(

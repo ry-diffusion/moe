@@ -40,6 +40,7 @@ mod tabs_647;
 mod group_647;
 mod density_642;
 mod discord_647;
+mod code_hides_chat_670;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;

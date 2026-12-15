@@ -42,6 +42,23 @@ impl Moe {
         self.sessions().get(id).is_some_and(|s| tab::tab_of_cwd(s.cwd(), &chats_home()) == MainTab::Chat && s.role() == "chat" && s.parent().is_none())
     }
 
+    /// Whether a session is Chat-tab material that Code must not list: the single filter behind the Code sidebar, its "N working" count and
+    /// its search (card #670). Always false with the tabs off, where the one screen shows everything.
+    pub(crate) fn hidden_from_code(&self, id: u64) -> bool {
+        enabled() && tab::hidden_from_code(id, &chats_home(), |i| self.sessions().get(i).map(|s| tab::Node { cwd: s.cwd(), parent: s.parent() }))
+    }
+
+    /// The "N working" of the Code sidebar: unarchived, not a side chat, and not Chat-tab material.
+    pub(crate) fn code_running_count(&self) -> usize {
+        self.sessions().all().filter(|s| s.working() && !s.archived() && !moe_core::is_side(s.role()) && !self.hidden_from_code(s.id())).count()
+    }
+
+    /// The projects Code lists: the mirror's, without the chats folder (a data folder, not a project).
+    pub(crate) fn code_projects(&self) -> Vec<PathBuf> {
+        let home = chats_home();
+        self.projects().iter().filter(|p| !(enabled() && p.starts_with(&home))).cloned().collect()
+    }
+
     /// The tab a screen belongs to; the empty chat belongs to whichever tab is open.
     fn tab_of(&self, screen: &Screen) -> MainTab {
         match screen {
