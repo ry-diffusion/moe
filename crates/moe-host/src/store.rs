@@ -1348,31 +1348,55 @@ fn backup_unreadable_transcript(dir: &std::path::Path, key: &str, raw: &str) -> 
     Ok(path)
 }
 
-/// Settings key holding the pending queues (ADR 0038).
+/// Settings key holding the pending queues (ADR 0038). Production has this one key, always.
 const PENDING_KEY: &str = "pending_queues";
 
-/// The text moe-io wrote last (or loaded at startup); only moe-io's closure compares and sets it.
-static PENDING_LAST: Mutex<Option<String>> = Mutex::new(None);
+/// Test harness only (card #706): the in-memory database is one per process, so `pending_queues` would be one row for every `Host` the
+/// binary ever made, and a Host left over from an earlier scenario could save over the scenario that runs now. A scenario names a
+/// suffix; every Host made while it is set keeps its queues under `pending_queues#<suffix>` for its whole life.
+#[cfg(any(test, feature = "test-support"))]
+static SCENARIO: Mutex<Option<String>> = Mutex::new(None);
 
-/// Records what the database already holds, so the first save of an unchanged queue is skipped.
-pub fn note_pending_saved(json: String) {
+/// Starts a test scenario: Hosts made from now on (and `load_pending`) use a pending row of their own. Hosts made before keep theirs.
+#[cfg(any(test, feature = "test-support"))]
+pub fn begin_pending_scenario(name: &str) {
+    *SCENARIO.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name.to_string());
+}
+
+/// The settings key a Host made now saves its queues under (and reads at restore): [`PENDING_KEY`], except in a test scenario.
+pub fn pending_key() -> String {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(name) = SCENARIO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_deref() {
+        return format!("{PENDING_KEY}#{name}");
+    }
+    PENDING_KEY.to_string()
+}
+
+/// The text moe-io wrote last (or loaded at startup) per key; only moe-io's closure compares and sets it.
+static PENDING_LAST: Mutex<Option<std::collections::HashMap<String, String>>> = Mutex::new(None);
+
+/// Records what the database already holds under `key`, so the first save of an unchanged queue is skipped.
+pub fn note_pending_saved(key: &str, json: String) {
+    let key = key.to_string();
     // On moe-io, in order with the saves already queued, so it cannot overtake one and desync the dedupe.
     send("note pending saved", move |_| {
-        *PENDING_LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(json);
+        PENDING_LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_default().insert(key, json);
         Ok(())
     });
 }
 
-/// Saves the pending queues (card #504): base64, JSON and the write run on moe-io, in queue order with every other
+/// Saves the pending queues under `key` (card #504): base64, JSON and the write run on moe-io, in queue order with every other
 /// op, so of two saves the later one is what the database holds. An empty snapshot clears them; an unchanged
 /// text is skipped. Before the first non-empty write, moe.db is copied once to
 /// backups/moe-pre-pending-<secs>.db (ADR 0038). Quit's `flush` drains it.
-pub fn save_pending(staged: crate::pending::Staged) {
+pub fn save_pending(key: &str, staged: crate::pending::Staged) {
+    let key = key.to_string();
     send("save pending queues", move |db| {
         let snap = staged.finish();
         let json = snap.to_json();
         let mut last = PENDING_LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if last.as_deref() == Some(json.as_str()) {
+        let last = last.get_or_insert_default();
+        if last.get(&key).map(String::as_str) == Some(json.as_str()) {
             return Ok(());
         }
         if !snap.is_empty() && db.setting("pending_backup")?.is_none() {
@@ -1384,8 +1408,8 @@ pub fn save_pending(staged: crate::pending::Staged) {
                 Err(e) => tracing::warn!(error = %e, "database backup before pending queues failed; saving anyway"),
             }
         }
-        db.set_setting(PENDING_KEY, &json)?;
-        *last = Some(json);
+        db.set_setting(&key, &json)?;
+        last.insert(key, json);
         Ok(())
     });
 }
@@ -1393,11 +1417,19 @@ pub fn save_pending(staged: crate::pending::Staged) {
 /// The stored `pending_queues` text ("{}" when none), read after the writer's queue drained (tests, via `flush`).
 #[cfg(test)]
 pub fn pending_json() -> String {
-    read("test: pending json", |db| db.setting(PENDING_KEY)).flatten().unwrap_or_else(|| "{}".into())
+    let key = pending_key();
+    read("test: pending json", move |db| db.setting(&key)).flatten().unwrap_or_else(|| "{}".into())
 }
 
+/// The queues under the current key (what a Host made now restores).
 pub fn load_pending() -> crate::pending::Snapshot {
-    read("load pending queues", |db| db.setting(PENDING_KEY)).flatten().map_or_default(|t| crate::pending::Snapshot::from_json(&t))
+    load_pending_of(&pending_key())
+}
+
+/// The queues saved under `key`.
+pub fn load_pending_of(key: &str) -> crate::pending::Snapshot {
+    let key = key.to_string();
+    read("load pending queues", move |db| db.setting(&key)).flatten().map_or_default(|t| crate::pending::Snapshot::from_json(&t))
 }
 
 /// Tests that write sessions through the shared store take this, so they do not interleave with the quit tests.

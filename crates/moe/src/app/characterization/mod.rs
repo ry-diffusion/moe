@@ -195,6 +195,7 @@ pub(crate) fn moe_rooted(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTe
 fn moe_in(cx: &mut TestAppContext, rooted: bool) -> (Entity<Moe>, &mut VisualTestContext) {
     // One test at a time: they share the in-memory database, and `pending_queues` is one setting (ADR 0038).
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static SCENARIOS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static HOLDER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
     thread_local! {
         static HELD: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
@@ -232,6 +233,9 @@ fn moe_in(cx: &mut TestAppContext, rooted: bool) -> (Entity<Moe>, &mut VisualTes
     moe_host::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
     // The screen another test left (card #625) is not where this one starts: a launch would open it.
     moe_host::store::set_setting("test: no last view", "last_view", "");
+    // A row of its own for this scenario's queues (card #706): a Host left over from an earlier test keeps saving to the row it was made
+    // with, so it cannot replace the queue this test reads back. `restart` makes its Host under the same name, so it still restores it.
+    moe_host::store::begin_pending_scenario(&format!("s{}", SCENARIOS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     moe_host::store::flush();
     let (view, vcx) = launch(cx, rooted);
     // Sessions other tests saved into the shared database are not this test's.

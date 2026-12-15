@@ -92,6 +92,23 @@ fn wait_idle(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedRece
     }
 }
 
+/// Waits until what was queued for coordinator `cid` is handed to its agent and that turn is over: the agent writes a prompt down before it
+/// answers, so once the turn has ended `prompts()` holds it. An idle coordinator is not proof the note went out (it may not have started its
+/// turn yet), so the queue has to be empty first (card #706).
+fn wait_notified(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, cid: u64) {
+    loop {
+        if h.test_read("notified", move |host| host.coord_queue.get(&cid).is_none_or(Vec::is_empty)).unwrap() {
+            break;
+        }
+        let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
+            smol::Timer::after(std::time::Duration::from_secs(30)).await;
+            None
+        }));
+        assert!(next.is_some(), "the notice for session {cid} never went out");
+    }
+    wait_idle(h, changes, cid);
+}
+
 /// The two ways a Host is driven: the app posts one tick; the daemon's minute thread posts the whole minute pass.
 #[derive(Clone, Copy, Debug)]
 enum Door {
@@ -169,7 +186,7 @@ fn retry_scenario(door: Door) -> Outcome {
     assert!(h.test_read("booked", |host| host.retries[&1].due == Some(NOW + 30)).unwrap(), "{door:?}: the continue is booked 30 s ahead");
     h.post_named("probed", |host| host.retry_probed(NOW + 30, true));
     wait_idle(&h, &mut changes, 1);
-    wait_idle(&h, &mut changes, 2);
+    wait_notified(&h, &mut changes, 2);
     // A second pass sends nothing more.
     h.post_named("probed_again", |host| host.retry_probed(NOW + 31, true));
     barrier(&h);
@@ -265,7 +282,7 @@ fn sleep_scenario(door: Door) -> Slept {
 
     h.post_named("limit", |host| host.turn_failed(2, "You've hit your usage limit", None, NOW));
     h.post_named("limit_again", |host| host.turn_failed(2, "You've hit your usage limit", None, NOW + 1));
-    wait_idle(&h, &mut changes, 1);
+    wait_notified(&h, &mut changes, 1);
     let until = h.test_read("until", |host| host.sleeps.until("claude")).unwrap().expect("the agent sleeps");
     assert!(until > NOW);
     let asleep_in_between = until > NOW;
@@ -277,6 +294,7 @@ fn sleep_scenario(door: Door) -> Slept {
     wait_idle(&h, &mut changes, 2);
     wait_idle(&h, &mut changes, 3);
     barrier(&h);
+    wait_notified(&h, &mut changes, 1);
     let awake_after = h.test_read("until", |host| host.sleeps.until("claude")).unwrap().is_none();
     let out = Slept { coordinator: coordinator.prompts(), cut: cut.prompts(), queued: queued.prompts(), asleep_in_between, awake_after };
     drop(actor);
