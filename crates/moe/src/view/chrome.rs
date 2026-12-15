@@ -215,7 +215,8 @@ impl Moe {
                         .child(tool("toggle-sidebar", ph!("sidebar-simple"), open, true, format!("{} (⌃⌘S)", i.t("sidebar"))).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))))
                         .when(!open, |d| d.child(div().flex_none().debug_selector(|| "tb-new".into()).child(super::sidebar_top::new_button("tb-new", i.t("new-menu"), p, super::sidebar_top::new_menu(cx.entity())))))
                         .child(tool("tb-back", ph!("caret-left"), false, back, format!("{} (⌘[)", i.t("m-back"))).when(back, |d| d.on_click(cx.listener(|this, _, _, cx| this.go(true, cx)))))
-                        .child(tool("tb-fwd", ph!("caret-right"), false, fwd, format!("{} (⌘])", i.t("m-forward"))).when(fwd, |d| d.on_click(cx.listener(|this, _, _, cx| this.go(false, cx))))),
+                        .child(tool("tb-fwd", ph!("caret-right"), false, fwd, format!("{} (⌘])", i.t("m-forward"))).when(fwd, |d| d.on_click(cx.listener(|this, _, _, cx| this.go(false, cx)))))
+                        .when(super::sidebar_tabs::shown(), |d| d.child(self.tab_switch(p, cx))),
                 )
                 .child(
                     h_flex().debug_selector(|| "tb-mid".into()).flex_1().min_w_0().h_full().pl(z(SP_3)).pr(z(SP_3)).gap(z(SP_2))

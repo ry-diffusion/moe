@@ -4,13 +4,13 @@
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui::component::{Sizable as _, h_flex};
+use gpui::component::{Icon, Sizable as _, h_flex};
 use gpui::{AnyElement, Context, Entity, IntoElement, Window, div, prelude::*};
 
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, TXT_BASE};
+use crate::theme::{ROW_MAIN, SP_1, SP_2, SP_5, TXT_MD};
 use super::{IC_MD, icon};
 
 /// The name shown in the footer: the first name of the system's full user name, else the login with a capital, else `fallback`.
@@ -76,7 +76,7 @@ impl Moe {
     /// conversation is working and goes back to idle (and eventually to sleep) when none is.
     fn footer_avatar(&self, bot: &str, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.sessions().all().any(moe_proto::SessionRead::working);
-        let v = self.ui.avatar_view(moe_ui::avatar_stage::Slot::Footer, moe_ui::avatar::Character::of_bot(bot), 26., cx);
+        let v = self.ui.avatar_view(moe_ui::avatar_stage::Slot::Footer, moe_ui::avatar::Character::of_bot(bot), SP_5, cx);
         v.update(cx, |v, cx| {
             use moe_ui::avatar::Mood;
             if busy {
@@ -125,7 +125,12 @@ fn menu(entity: Entity<Moe>, archived: usize) -> impl Fn(PopupMenu, &mut Window,
         };
         let item = |label: String, a: FooterAction, menu: PopupMenu| {
             let e = entity.clone();
-            menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| e.update(cx, |m, cx| a.run(m, window, cx))))
+            let ic = match a {
+                FooterAction::Archived => ph!("archive"),
+                FooterAction::Settings => ph!("gear-six"),
+                FooterAction::TalkTo(_) => ph!("paper-plane-tilt"),
+            };
+            menu.item(PopupMenuItem::new(label).icon(Icon::empty().path(ic)).on_click(move |_, window, cx| e.update(cx, |m, cx| a.run(m, window, cx))))
         };
         // In the tabs window the Fujoshi is already in every chat (card #647): "Talk to a bot" is only for the rollback screen.
         if !crate::app::tabs_enabled() {
@@ -155,6 +160,7 @@ impl Moe {
             .ghost()
             .small()
             .w_full()
+            .h(z(ROW_MAIN))
             .tooltip(if tabs { name.clone() } else { format!("{name} · {bot}") })
             .child(
                 h_flex()
@@ -162,13 +168,14 @@ impl Moe {
                     .gap(z(SP_2))
                     .items_center()
                     .child(self.footer_avatar(&bot, cx))
-                    .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_BASE)).text_color(p.text).child(if tabs { name.clone() } else { format!("{name} · {bot}") }))
+                    .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).text_color(p.text).child(if tabs { name.clone() } else { format!("{name} · {bot}") }))
                     .child(icon(ph!("caret-down"), 11., p.muted)),
             )
             .dropdown_menu_with_anchor(gpui::Anchor::BottomLeft, menu(cx.entity(), archived));
         let devices = Button::new("sb-devices")
             .ghost()
             .small()
+            .h(z(ROW_MAIN))
             .tooltip(i.t("sb-devices"))
             .child(icon(ph!("laptop"), IC_MD, p.muted))
             .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)));

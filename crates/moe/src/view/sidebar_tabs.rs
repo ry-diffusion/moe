@@ -1,4 +1,4 @@
-//! The Chat | Code switcher at the top of the sidebar (card #647), like the Claude app's, and the Chat tab's list of chats.
+//! The Chat | Code switcher in the title bar (cards #647 and #668), like the Claude app's, and the Chat tab's list of chats.
 
 use std::sync::Arc;
 
@@ -12,8 +12,8 @@ use super::session_index::SessionIndex;
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, RAD_SM, RAD_MD, ROW_MAIN, TXT_MD, TXT_BASE};
-use super::{ROW_H, icon};
+use crate::theme::{SP_1, SP_2, SP_3, RAD_SM, GLYPH_LG, TXT_MD, TXT_BASE};
+use super::{IC_MD, ROW_H, icon};
 
 /// The switcher exists unless `MOE_CHAT_TAB=0` rolled the window back to the single screen.
 pub(super) fn shown() -> bool {
@@ -30,33 +30,33 @@ fn label_key(t: MainTab) -> &'static str {
 fn tab_icon(t: MainTab) -> &'static str {
     match t {
         MainTab::Chat => ph!("chat-circle"),
-        MainTab::Code => ph!("terminal-window"),
+        MainTab::Code => ph!("code"),
     }
 }
 
 impl Moe {
-    /// Two equal segments; the one on screen is filled. Clicking the other one switches tab.
-    pub(super) fn tab_row(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The Chat | Code switcher of the title bar, icons only like the Claude app's: a speech bubble and `</>`. The segment
+    /// on screen is filled; the tooltip names each one. Clicking the other one switches tab.
+    pub(super) fn tab_switch(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let now = self.tab();
-        let mut row = h_flex().id("sb-tabs").debug_selector(|| "sb-tabs".into()).w_full().p(z(SP_1)).gap(z(SP_1)).rounded(z(RAD_MD)).bg(p.fill);
+        let mut row = h_flex().id("sb-tabs").debug_selector(|| "sb-tabs".into()).flex_none().h(z(GLYPH_LG)).rounded(z(RAD_SM)).bg(p.fill);
         for t in MainTab::ALL {
             let on = t == now;
+            let tip = self.i18n.t(label_key(t));
             row = row.child(
                 h_flex()
                     .id(("sb-tab", t as usize))
                     .debug_selector(move || format!("sb-tab-{}", t.encode()))
-                    .flex_1()
-                    .h(z(ROW_MAIN))
-                    .gap(z(SP_2))
+                    .size(z(GLYPH_LG))
+                    .flex_none()
                     .items_center()
                     .justify_center()
                     .rounded(z(RAD_SM))
                     .cursor_pointer()
-                    .text_size(z(TXT_MD))
-                    .when(on, |d| d.bg(p.sel).text_color(p.text).font_weight(FontWeight::MEDIUM))
-                    .when(!on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
-                    .child(icon(tab_icon(t), 14., if on { p.acc } else { p.muted }))
-                    .child(div().child(self.i18n.t(label_key(t))))
+                    .when(on, |d| d.bg(p.sel))
+                    .when(!on, |d| d.hover(move |st| st.bg(p.hover)))
+                    .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                    .child(icon(tab_icon(t), IC_MD, if on { p.acc } else { p.muted }))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_tab(t, cx))),
             );
         }

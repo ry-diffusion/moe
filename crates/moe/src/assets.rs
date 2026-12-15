@@ -9,6 +9,8 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         let own: Option<&'static [u8]> = match path {
+            "phosphor/archive.svg" => Some(include_bytes!("../../../assets/icons/phosphor/archive.svg")),
+            "phosphor/code.svg" => Some(include_bytes!("../../../assets/icons/phosphor/code.svg")),
             "phosphor/arrow-clockwise.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrow-clockwise.svg")),
             "phosphor/arrow-down.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrow-down.svg")),
             "phosphor/arrows-out.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrows-out.svg")),
