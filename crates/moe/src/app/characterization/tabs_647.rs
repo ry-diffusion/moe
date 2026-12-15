@@ -101,3 +101,28 @@ fn the_sidebar_draws_the_switcher_and_the_chat_list(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// Card #668: the switcher lives in the title bar, right of back and forward, not in the sidebar; clicking a segment switches tab.
+#[gpui::test]
+fn the_switcher_is_in_the_title_bar_and_a_click_switches_tab(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    m.update(vcx, |m, cx| {
+        m.sidebar_open = true;
+        m.set_tab(MainTab::Code, cx);
+    });
+    vcx.run_until_parked();
+    let bar = vcx.debug_bounds("tb-row").expect("title bar drawn");
+    let (chat, code) = (vcx.debug_bounds("sb-tab-chat").expect("chat segment"), vcx.debug_bounds("sb-tab-code").expect("code segment"));
+    for (name, b) in [("chat", chat), ("code", code)] {
+        assert!(b.origin.y >= bar.origin.y && b.bottom() <= bar.bottom(), "{name} inside the title bar's strip: {b:?} vs {bar:?}");
+    }
+    assert!(chat.origin.x < code.origin.x, "Chat first, then Code");
+    let top = vcx.debug_bounds("sb-top").expect("sidebar top drawn");
+    assert!(top.origin.y >= bar.bottom() - gpui::px(1.), "the search starts under the title bar, with no tab row above it");
+    vcx.simulate_click(chat.center(), gpui::Modifiers::none());
+    assert_eq!(m.update(vcx, |m, _| m.tab()), MainTab::Chat);
+    vcx.run_until_parked();
+    let code = vcx.debug_bounds("sb-tab-code").expect("code segment");
+    vcx.simulate_click(code.center(), gpui::Modifiers::none());
+    assert_eq!(m.update(vcx, |m, _| m.tab()), MainTab::Code);
+}

@@ -571,7 +571,6 @@ impl Moe {
             .gap(z(SP_1))
             .border_r_1()
             .border_color(p.line)
-            .when(super::sidebar_tabs::shown(), |d| d.child(self.tab_row(p, cx)))
             .child({
                 let q_now = self.sidebar_search.read(cx).value().to_string();
                 let plus = sidebar_top::new_button("sb-new", i.t("new-menu"), p, sidebar_top::new_menu(cx.entity()));
