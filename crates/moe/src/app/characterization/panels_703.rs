@@ -81,3 +81,41 @@ fn the_terminal_draws_in_light_and_dark_switches_tabs_and_types_into_the_shell(c
         m.update(vcx, |m, cx| m.select(sid, cx));
     }
 }
+
+#[gpui::test]
+fn the_browser_draws_its_toolbar_or_says_why_not_in_light_and_dark(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let cwd = "/tmp/c703-web";
+    let sid = add_session(&m, vcx, "c703-web", "worker", cwd);
+    m.update(vcx, |m, _| {
+        m.with_host(move |h| {
+            h.projects = vec![cwd.into()];
+            for s in &mut h.sessions {
+                s.transcript_loaded = true;
+            }
+            h.current = Some(sid);
+        });
+    });
+    for mode in ["light", "dark"] {
+        m.update_in(vcx, |m, window, cx| {
+            moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
+            if !m.layout_mut(sid).has(Pane::Browser) {
+                m.toggle_pane(Pane::Browser, window, cx);
+            }
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let opened = m.update(vcx, |m, _| m.panels.web.is_some());
+        let toolbar = ["web-back", "web-fwd", "web-reload", "web-pick"].map(|s| vcx.debug_bounds(s).is_some());
+        // Whether a webview can be made depends on the window: with one, the whole toolbar draws; without, none of it does (a sentence does).
+        assert_eq!(toolbar, [opened; 4], "{mode}: the toolbar draws exactly when the webview opened");
+        if opened {
+            click(vcx, "web-pick");
+            vcx.run_until_parked();
+            assert!(m.update(vcx, |m, _| m.panels.web_picking), "{mode}: the pick button turns picking on");
+            click(vcx, "web-pick");
+            vcx.run_until_parked();
+            assert!(!m.update(vcx, |m, _| m.panels.web_picking), "{mode}: and off");
+        }
+    }
+}

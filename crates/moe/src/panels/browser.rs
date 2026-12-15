@@ -47,6 +47,7 @@ impl Moe {
         let nav = |id: &'static str, ic: &'static str, cx: &mut Context<Self>, f: fn(&moe_web::Web)| {
             div()
                 .id(id)
+                .debug_selector(move || id.to_string())
                 .size(z(GLYPH_LG))
                 .rounded(z(RAD_SM))
                 .flex()
@@ -82,6 +83,7 @@ impl Moe {
                     .child(
                         div()
                             .id("web-pick")
+                            .debug_selector(|| "web-pick".into())
                             .size(z(GLYPH_LG))
                             .rounded(z(RAD_SM))
                             .flex()
