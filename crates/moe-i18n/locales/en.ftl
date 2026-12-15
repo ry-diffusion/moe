@@ -51,6 +51,7 @@ queue-images = { $n ->
 image-loading = Loading image…
 image-failed = Image unavailable
 queue-label = Queued
+queue-joining = Joining the turn
 queue-edit = Edit
 queue-edit-tip = Move it back to the composer
 queue-now = Send now

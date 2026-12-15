@@ -358,7 +358,7 @@ impl Ui {
     }
 
     /// The buttons and the label under a queued message (card #648): send now, edit, remove. They show on hover and when one has the keyboard focus.
-    pub fn queued_controls<V: ShellActions>(&self, i: &I18n, sid: u64, mid: u64, changing: bool, group: String, p: &Pal, cx: &mut Context<V>) -> Div {
+    pub fn queued_controls<V: ShellActions>(&self, i: &I18n, sid: u64, mid: u64, changing: bool, steering: bool, group: String, p: &Pal, cx: &mut Context<V>) -> Div {
         let act = |id: &'static str, label: &str, tip: &str, op: QueueOp, cx: &mut Context<V>| {
             let (label, tip) = (label.to_string(), tip.to_string());
             div().debug_selector(move || format!("{id}-{mid}")).child(
@@ -377,10 +377,11 @@ impl Ui {
         h_flex()
             .gap(z(SP_1))
             .items_center()
-            .child(act("queue-now", &i.t("queue-now"), &i.t("queue-now-tip"), QueueOp::SendNow, cx))
+            // A steer is already on its way into the turn: "send now" has nothing left to do (card #695).
+            .when(!steering, |d| d.child(act("queue-now", &i.t("queue-now"), &i.t("queue-now-tip"), QueueOp::SendNow, cx)))
             .child(act("queue-edit", &i.t("queue-edit"), &i.t("queue-edit-tip"), QueueOp::Edit, cx))
             .child(act("queue-remove", &i.t("queue-remove"), &i.t("queue-remove-tip"), QueueOp::Remove, cx))
-            .child(div().pl(z(SP_1)).text_size(z(TXT_SM)).text_color(p.muted).child(i.t("queue-label")))
+            .child(div().pl(z(SP_1)).text_size(z(TXT_SM)).text_color(p.muted).child(i.t(if steering { "queue-joining" } else { "queue-label" })))
     }
 
     /// The top row of a window that is not the whole transcript, with "older messages load as you scroll" over it.
@@ -540,7 +541,7 @@ impl Ui {
         v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(SP_1))
             // A full-width row like a sent message's, so the bubble keeps its 85 % width and the label sits under it, not beside it.
             .child(h_flex().w_full().justify_end().opacity(0.60).child(self.user_bubble(i, eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
-            .child(self.queued_controls(i, sid, mid, message.changing, group, p, cx))
+            .child(self.queued_controls(i, sid, mid, message.changing, message.steering, group, p, cx))
             .into_any_element()
     }
 }
