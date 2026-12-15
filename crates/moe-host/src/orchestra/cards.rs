@@ -160,11 +160,11 @@ pub fn reviewer_pick(agent_code: Option<&str>, model: Option<String>, orch: Agen
     (agent, model)
 }
 
-/// The spawn refusal when every worker slot is busy. Cards in validating/ready do not count as workers, but
-/// the gate runs holding a gate slot do count as busy: each is a heavy cargo build next to the workers.
+/// The spawn refusal when every worker slot is busy. Only workers in building count (ADR 0092): a gate run holds a gate slot,
+/// not a worker's, so it never blocks a spawn. The message still shows both counts, separately: `gates` running of `gate_cap`.
 /// (A card bounced from validating back to building never goes through this check, as #239 decided.)
-pub fn wip_refusal(wip: i64, gates: i64, limit: i64) -> Option<String> {
-    (wip + gates >= limit).then(|| format!("WIP limit reached ({wip} workers + {gates} gate runs busy, limit {limit}). Wait for one to finish, or do it yourself."))
+pub fn wip_refusal(wip: i64, limit: i64, gates: usize, gate_cap: usize) -> Option<String> {
+    (wip >= limit).then(|| format!("WIP limit reached (workers {wip}/{limit} · gates {gates}/{gate_cap}). Wait for one to finish, or do it yourself."))
 }
 
 /// Cards whose gates are running now (in memory: a restart re-runs them anyway).
@@ -392,15 +392,16 @@ mod tests {
             let e = db.lease(id, &format!("s{n}"), None, None, ttl).unwrap();
             ids.push((id, e));
         }
-        assert!(super::wip_refusal(db.wip("p").unwrap(), 0, 3).is_some());
+        assert!(super::wip_refusal(db.wip("p").unwrap(), 3, 0, 1).is_some());
         db.move_card(ids[0].0, "validating", Some(ids[0].1), None).unwrap();
-        assert!(super::wip_refusal(db.wip("p").unwrap(), 0, 3).is_none(), "a validating card frees its slot");
+        assert!(super::wip_refusal(db.wip("p").unwrap(), 3, 0, 1).is_none(), "a validating card frees its slot");
     }
 
     #[test]
-    fn running_gates_count_as_busy_for_the_spawn_check() {
-        assert!(super::wip_refusal(2, 1, 3).is_some(), "2 workers + 1 gate at limit 3");
-        assert!(super::wip_refusal(2, 0, 3).is_none(), "2 workers + 0 gates at limit 3");
+    fn running_gates_do_not_count_as_workers_and_the_refusal_names_both_counts() {
+        assert!(super::wip_refusal(2, 3, 2, 2).is_none(), "2 workers of 3 with 2 gates running: room for a third");
+        assert_eq!(super::wip_refusal(3, 3, 1, 2).unwrap(), "WIP limit reached (workers 3/3 · gates 1/2). Wait for one to finish, or do it yourself.");
+        assert!(super::wip_refusal(3, 3, 0, 1).is_some(), "workers alone fill the limit");
     }
 
     #[test]
@@ -619,7 +620,7 @@ mod multi_repo_tests {
 
 use crate::host::Host;
 use crate::orchestra::notices::{Wake, move_wake};
-use crate::orchestra::{personas as pe, project_key, wip_limit, blockers_list, gates_running, short};
+use crate::orchestra::{personas as pe, project_key, wip_limit, blockers_list, gate_slots, gates_running, short};
 
 /// What the personas owe a move (ADR 0046); the shell runs it, the learning reads git off the UI thread.
 #[derive(Debug, PartialEq)]
@@ -834,7 +835,7 @@ impl Host {
         }
         let key = project_key(project);
         let wip = self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64;
-        if let Some(e) = wip_refusal(wip, gates_running() as i64, wip_limit(project)) {
+        if let Some(e) = wip_refusal(wip, wip_limit(project), gates_running(), gate_slots()) {
             return Err(e);
         }
         if let Some(list) = blockers_list(id) {
@@ -982,6 +983,47 @@ mod plan_tests {
         let p = h.plan_card_move(&before, &after, None);
         assert_eq!((p.stop_worker, p.free_target), (Some(1), Some(PathBuf::from("/tmp/wt"))));
         assert!(p.notice.is_some());
+    }
+
+    /// Card #711, through the real gate queue: two gates hold their slots and one worker is building; the spawn is accepted.
+    #[test]
+    fn a_spawn_is_accepted_with_two_gates_running_and_one_worker() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+        use std::sync::Arc;
+        let _q = crate::orchestra::queue_test_lock();
+        let (release, held) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+        let gates: Vec<_> = (0..2)
+            .map(|_| {
+                let (release, held) = (release.clone(), held.clone());
+                crate::orchestra::run_in_gate_slot(|| {}, move || {
+                    held.fetch_add(1, SeqCst);
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                    while !release.load(SeqCst) && std::time::Instant::now() < until {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                })
+            })
+            .collect();
+        while held.load(SeqCst) < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(gates_running(), 2);
+        let project = Path::new("/tmp/card-711-actor");
+        let mut worker_card = card("building");
+        worker_card.project = project_key(project);
+        worker_card.id = 1;
+        worker_card.session_key = Some("w1".into());
+        let mut h = Host::new();
+        h.cards_sorted = std::sync::Arc::new(vec![worker_card]);
+        assert_eq!(h.cards_sorted.iter().filter(|c| c.in_wip()).count(), 1, "one worker building");
+        let mut next = card("inbox");
+        next.id = 2;
+        let res = h.spawn_refusal(project, &next, None);
+        release.store(true, SeqCst);
+        for g in gates {
+            futures::executor::block_on(g).unwrap();
+        }
+        assert_eq!(res, Ok(()), "gates hold gate slots, not worker slots");
     }
 
     #[test]

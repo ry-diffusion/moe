@@ -234,14 +234,14 @@ mod tests {
         for lang in [Lang::En, Lang::PtBr] {
             let i = I18n::new(lang);
             for id in ids(lang.source().0) {
-                let s = i.ta(&id, &[("n", 2.into()), ("secs", 12.into()), ("what", "x".into()), ("done", 1.into()), ("total", 3.into()), ("name", "x".into()), ("step", "x".into()), ("waiting", 1.into()), ("gates", 1.into()), ("g", 1.into()), ("reason", "x".into()), ("title", "x".into())]);
+                let s = i.ta(&id, &[("n", 2.into()), ("secs", 12.into()), ("what", "x".into()), ("done", 1.into()), ("total", 3.into()), ("name", "x".into()), ("step", "x".into()), ("waiting", 1.into()), ("gates", 1.into()), ("gates_max", 1.into()), ("g", 1.into()), ("gl", 1.into()), ("reason", "x".into()), ("title", "x".into())]);
                 assert_ne!(s, id, "{id} missing in {lang:?}");
             }
         }
         assert_eq!(I18n::new(Lang::PtBr).ta("worked-for", &[("secs", "12s".into())]), "Trabalhou por 12s");
-        let wip = |w: usize, g: usize| I18n::new(Lang::PtBr).ta("board-wip", &[("n", 3.into()), ("max", 3.into()), ("waiting", w.into()), ("gates", g.into())]);
+        let wip = |w: usize, g: usize| I18n::new(Lang::PtBr).ta("board-wip", &[("n", 3.into()), ("max", 3.into()), ("waiting", w.into()), ("gates", g.into()), ("gates_max", 2.into())]);
         assert_eq!(wip(0, 0), "3/3 trabalhando");
         assert_eq!(wip(1, 0), "3/3 trabalhando · 1 esperando você");
-        assert_eq!(wip(0, 2), "3/3 trabalhando · 2 gates rodando");
+        assert_eq!(wip(0, 2), "3/3 trabalhando · gates 2/2");
     }
 }
