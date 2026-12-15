@@ -116,6 +116,24 @@ pub trait ShellActions: Sized + 'static {
     /// A confirmed removal of a done card's worktree (the shell refuses one whose card is not done).
     fn res_remove_worktree(&mut self, wt: crate::taskmgr::ResWt, window: &mut Window, cx: &mut Context<Self>);
 
+    // ---- The dock (card #703). One block: the shell owns the saved layouts and what a placement changes; the dock draws and drags. ----
+    /// The layout of `sid`'s panes, loaded on first use (the dock edits it, then asks for it to be saved).
+    fn layout_mut(&mut self, sid: u64) -> &mut crate::tiles::Layout;
+    /// Saves `sid`'s layout (`force`: now, else at most every 400 ms, while a drag is going).
+    fn save_layout(&mut self, sid: u64, force: bool);
+    /// Opens or closes `pane` in the current session (focus goes where the pane wants it).
+    fn toggle_pane(&mut self, pane: crate::tiles::Pane, window: &mut Window, cx: &mut Context<Self>);
+    /// Moves a pane between dock, tile and popup (and, for a plugin pane, picks the view it shows).
+    fn place_pane(&mut self, sid: u64, pane: crate::tiles::Pane, to: crate::tiles::Placement, view: Option<(String, String)>, window: &mut Window, cx: &mut Context<Self>);
+    /// Shows plugin view `id` of `plugin` in the dock, opening the plugin pane if needed.
+    fn show_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>);
+    /// Like [`Self::show_plugin_view`], but closes the pane when that view is already the one shown.
+    fn toggle_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>);
+    /// The Browser pane is not on screen: hide the native webview (it ignores GPUI's clipping).
+    fn hide_browser(&mut self);
+    /// The Design pane, which is not `impl Ui` yet.
+    fn design_pane(&mut self, sid: u64, p: &crate::theme::Pal, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement;
+
     // ---- The plugin view pane (card #703). ----
     /// A click on something a plugin drew: `action` goes back to `plugin` (the plugin host decides what it may run).
     fn plugin_action(&mut self, plugin: &str, action: String);
@@ -281,6 +299,12 @@ pub trait ShellReads {
     fn browser_picking(&self) -> bool;
     /// Where the webview area was last painted (the pane compares it with the new paint).
     fn web_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>;
+    /// The plugins' views, as the dock and the plugin pane draw them.
+    fn plugin_views(&self) -> Vec<crate::plugin::PluginViewEntry>;
+    /// The focus a popup takes (Esc closes it while it has it).
+    fn popup_focus(&self) -> &gpui::FocusHandle;
+    /// The panes the "+" menu and the picker offer for `sid`.
+    fn pane_choices(&self, sid: u64) -> Vec<crate::tiles::Pane>;
     /// Whether any plugin has work in flight.
     fn plugins_busy(&self) -> bool;
     /// Whether `plugin` has work in flight.

@@ -22,6 +22,7 @@ pub mod browser;
 pub mod blast;
 pub mod changes;
 pub mod diff;
+pub mod dock;
 pub mod chat;
 pub mod avatar_art;
 pub mod avatar_stage;

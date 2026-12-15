@@ -79,7 +79,7 @@ impl Moe {
         layout.plugin_view = Some((plugin, id));
         if !layout.shows(Pane::Plugin) {
             layout.toggle(Pane::Plugin, flex);
-            *self.panels.opened.entry(Pane::Plugin).or_default() += 1;
+            *self.ui.dock.opened.entry(Pane::Plugin).or_default() += 1;
         }
         self.save_layout(sid, true);
         cx.notify();
@@ -102,25 +102,8 @@ impl Moe {
         self.with_plugin_shared(|sh| sh.views.iter().map(|(k, v)| (k.clone(), view_of(v))).collect())
     }
 
-    pub(super) fn active_plugin_view<'a>(
-        &self,
-        sid: u64,
-        views: &'a [ui::PluginViewEntry],
-    ) -> Option<&'a ui::PluginViewEntry> {
-        ui::active_plugin_view(self.layout_of(sid), views)
-    }
-
-    /// Key of the plugin view the toolbar and pane show right now: `None` while the plugin pane
-    /// is closed. Resolved through `active_plugin_view`, so a stale `layout.plugin_view` (after a
-    /// plugin reload) falls back to the first live view instead of matching nothing.
-    pub(crate) fn shown_plugin_key(
-        &self,
-        sid: u64,
-        views: &[ui::PluginViewEntry],
-    ) -> Option<(String, String)> {
-        if !self.layout_of(sid).is_some_and(|l| l.shows(Pane::Plugin)) {
-            return None;
-        }
-        self.active_plugin_view(sid, views).map(|(k, _)| k.clone())
+    /// Key of the plugin view the toolbar and pane show right now (`None` while the plugin pane is closed).
+    pub(crate) fn shown_plugin_key(&self, sid: u64, views: &[ui::PluginViewEntry]) -> Option<(String, String)> {
+        moe_ui::dock::shown_plugin_key(self.layout_of(sid), views)
     }
 }

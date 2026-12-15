@@ -137,6 +137,22 @@ impl moe_ui::shell::ShellReads for Moe {
         &self.panels.res.data
     }
 
+    fn plugin_views(&self) -> Vec<moe_ui::plugin::PluginViewEntry> {
+        self.plugin_views_snapshot()
+    }
+
+    fn popup_focus(&self) -> &gpui::FocusHandle {
+        &self.panels.popup_focus
+    }
+
+    fn pane_choices(&self, sid: u64) -> Vec<moe_ui::tiles::Pane> {
+        let mut panes = moe_ui::tiles::Pane::MENU.to_vec();
+        if self.sessions().get(sid).is_some_and(|s| !s.transcript().artifacts.is_empty()) {
+            panes.push(moe_ui::tiles::Pane::Artifact);
+        }
+        panes
+    }
+
     fn plugins_busy(&self) -> bool {
         !self.busy_plugins().is_empty()
     }

@@ -181,7 +181,7 @@ fn pop_card(p: &Pal, id: (&'static str, usize), at: (f32, f32), left: bool, size
 }
 
 impl Moe {
-    pub(super) fn design_panel(&mut self, sid: u64, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn design_panel(&mut self, sid: u64, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let root = self.project_of(sid).unwrap_or_else(|| self.cwd.clone());
         let scope = (sid, root.clone());

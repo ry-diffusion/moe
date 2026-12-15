@@ -151,6 +151,38 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::local_res_remove_worktree(self, wt, window, cx);
     }
 
+    fn layout_mut(&mut self, sid: u64) -> &mut moe_ui::tiles::Layout {
+        Moe::layout_mut(self, sid)
+    }
+
+    fn save_layout(&mut self, sid: u64, force: bool) {
+        Moe::save_layout(self, sid, force);
+    }
+
+    fn toggle_pane(&mut self, pane: moe_ui::tiles::Pane, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::toggle_pane(self, pane, window, cx);
+    }
+
+    fn place_pane(&mut self, sid: u64, pane: moe_ui::tiles::Pane, to: moe_ui::tiles::Placement, view: Option<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::place_pane(self, sid, pane, to, view, window, cx);
+    }
+
+    fn show_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>) {
+        Moe::show_plugin_view(self, sid, plugin, id, cx);
+    }
+
+    fn toggle_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>) {
+        Moe::toggle_plugin_view(self, sid, plugin, id, cx);
+    }
+
+    fn hide_browser(&mut self) {
+        Moe::hide_browser(self);
+    }
+
+    fn design_pane(&mut self, sid: u64, p: &moe_ui::theme::Pal, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.design_panel(sid, p, window, cx)
+    }
+
     fn plugin_action(&mut self, plugin: &str, action: String) {
         Moe::plugin_action(self, plugin, action);
     }

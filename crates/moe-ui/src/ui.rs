@@ -67,6 +67,8 @@ pub struct Ui {
     pub changes: crate::changes::ChangesState,
     /// The Task Manager pane (card #703).
     pub taskmgr: crate::taskmgr::TaskMgrState,
+    /// The dock: drags and entrance counters (card #703).
+    pub dock: crate::dock::DockState,
     pub card_titles: HashMap<i64, String>,
     pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// `moe_core::segments` of each answer by (session, item index), with the text length it was cut for.
@@ -101,6 +103,7 @@ impl Default for Ui {
             tasks: crate::tasks::TasksState::default(),
             changes: crate::changes::ChangesState::default(),
             taskmgr: crate::taskmgr::TaskMgrState::default(),
+            dock: crate::dock::DockState::default(),
             card_titles: HashMap::new(),
             textures: HashMap::new(),
             segments_cache: HashMap::new(),
