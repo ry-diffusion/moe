@@ -185,3 +185,84 @@ fn the_task_manager_draws_in_light_and_dark_rows_open_and_the_sort_changes(cx: &
         assert_eq!(m.update(vcx, |m, _| format!("{:?}", m.ui.taskmgr.sort).to_lowercase()).as_str(), "cpu", "{mode}: back to cpu");
     }
 }
+
+fn vbtn(label: &str, action: &str, style: moe_plugins::wit_ui::ButtonStyle) -> moe_plugins::wit_ui::ViewButton {
+    moe_plugins::wit_ui::ViewButton { label: label.into(), action: action.into(), style, icon: Some("plus".into()), disabled: false }
+}
+
+/// A plugin's view with one block of every kind.
+fn plugin_view() -> moe_plugins::wit_ui::View {
+    use moe_plugins::wit_ui::{Badge, Banner, Block, ButtonStyle, Chip, Color, CodeBlock, EmptyState, Kv, Row, Section, Stat, View};
+    View {
+        title: "Deploys".into(),
+        subtitle: Some("three environments".into()),
+        icon: Some("globe-simple".into()),
+        badge: Some(Badge { text: "2".into(), color: Color::Amber }),
+        header_actions: vec![vbtn("Refresh", "refresh", ButtonStyle::Ghost)],
+        sections: vec![Section {
+            title: Some("Now".into()),
+            meta: Some("v1".into()),
+            blocks: vec![
+                Block::Chips(vec![Chip { label: "prod".into(), on: true, action: "env:prod".into() }, Chip { label: "dev".into(), on: false, action: "env:dev".into() }]),
+                Block::Banner(Banner { title: "Protected".into(), detail: Some("confirm first".into()), color: Color::Red, buttons: vec![vbtn("Confirm", "confirm", ButtonStyle::Danger)] }),
+                Block::Stats(vec![Stat { label: "Version".into(), value: "1.2".into(), sub: None, color: Some(Color::Green) }, Stat { label: "Pods".into(), value: "3".into(), sub: Some("ready".into()), color: None }]),
+                Block::Actions(vec![vbtn("Deploy", "deploy", ButtonStyle::Primary), vbtn("Roll back", "rollback", ButtonStyle::Secondary)]),
+                Block::Rows(vec![Row { title: "api".into(), subtitle: Some("main".into()), meta: Some("2m".into()), badge: None, dot: Some(Color::Green), selected: true, action: Some("pick:api".into()), actions: vec![vbtn("Logs", "logs:api", ButtonStyle::Ghost)] }]),
+                Block::Kvs(vec![Kv { key: "Region".into(), value: "us".into(), mono: true }]),
+                Block::Code(CodeBlock { title: Some("diff".into()), text: "+ added\n- removed\n~ changed".into() }),
+                Block::Text("just words".into()),
+                Block::Empty(EmptyState { icon: None, title: "Nothing else".into(), body: Some("all quiet".into()), status: None, actions: vec![] }),
+            ],
+        }],
+    }
+}
+
+#[gpui::test]
+fn a_plugin_view_draws_every_block_in_light_and_dark_and_its_buttons_click(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let cwd = "/tmp/c703-plugin";
+    let sid = add_session(&m, vcx, "c703-plugin", "worker", cwd);
+    m.update(vcx, |m, _| {
+        m.with_host(move |h| {
+            h.projects = vec![cwd.into()];
+            for s in &mut h.sessions {
+                s.transcript_loaded = true;
+            }
+            h.current = Some(sid);
+        });
+    });
+    for mode in ["light", "dark"] {
+        // No view yet: the empty pane says so.
+        m.update_in(vcx, |m, window, cx| {
+            moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
+            m.door_plugin_shared().lock().unwrap().views.clear();
+            m.layout_mut(sid).plugin_view = None;
+            if !m.layout_mut(sid).shows(Pane::Plugin) {
+                m.toggle_pane(Pane::Plugin, window, cx);
+            }
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("plugin-view-empty").is_some(), "{mode}: no view, the empty pane draws");
+        m.update(vcx, |m, cx| {
+            m.door_plugin_shared().lock().unwrap().views.insert(("deploy".into(), "main".into()), plugin_view());
+            m.show_plugin_view(sid, "deploy".into(), "main".into(), cx);
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("plugin-view-empty").is_none(), "{mode}: a view replaces the empty pane");
+        for sel in ["plugin-view-deploy-main", "pv-deploy-main-s0-b0", "pv-deploy-main-s0-b0-ch0", "pv-deploy-main-s0-b1", "pv-deploy-main-s0-b1-bb0", "pv-deploy-main-s0-b2", "pv-deploy-main-s0-b3", "pv-deploy-main-s0-b3-ab1", "pv-deploy-main-s0-b4", "pv-deploy-main-s0-b4-r0", "pv-deploy-main-s0-b4-r0-a0", "pv-deploy-main-s0-b5", "pv-deploy-main-s0-b6", "pv-deploy-main-s0-b7", "pv-deploy-main-s0-b8"] {
+            assert!(vcx.debug_bounds(sel).is_some(), "{mode}: {sel} draws");
+        }
+        // Clicks reach the plugin host (nothing is loaded here to answer); the pane keeps drawing.
+        for sel in ["pv-deploy-main-s0-b0-ch1", "pv-deploy-main-s0-b3-ab0", "pv-deploy-main-s0-b4-r0"] {
+            click(vcx, sel);
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds("plugin-view-deploy-main").is_some(), "{mode}: the pane survives a click on {sel}");
+        }
+        m.update(vcx, |m, cx| {
+            m.door_plugin_shared().lock().unwrap().views.clear();
+            m.layout_mut(sid).plugin_view = None;
+            cx.notify();
+        });
+    }
+}

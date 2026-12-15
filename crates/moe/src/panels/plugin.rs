@@ -63,6 +63,12 @@ pub(super) fn plugin_badge(b: &moe_plugins::wit_ui::Badge, p: &Pal) -> AnyElemen
         .into_any_element()
 }
 
+/// A debug selector's closure for `key`.
+fn selector(key: &str) -> impl Fn() -> String + 'static {
+    let key = key.to_string();
+    move || key.clone()
+}
+
 /// Centered spinner over a loading caption.
 fn loading_block(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: &Pal) -> gpui::Div {
     v_flex()
@@ -101,8 +107,10 @@ fn plugin_view_btn(
         ButtonStyle::Secondary => (p.chrome, p.hover, p.text, p.border),
         ButtonStyle::Ghost => (gpui::transparent_black(), p.hover, p.muted, gpui::transparent_black()),
     };
+    let sel_id = id.clone();
     let mut el = h_flex()
         .id(SharedString::from(id))
+        .debug_selector(move || sel_id.clone())
         .flex_none()
         .h(z(if compact { SP_5 } else { GLYPH_LG }))
         .px(z(if compact { SP_2 } else { SP_3 }))
@@ -199,6 +207,7 @@ impl Moe {
             let busy = self.busy_plugins();
             return div()
                 .id("plugin-view-empty")
+                .debug_selector(|| "plugin-view-empty".into())
                 .size_full()
                 .flex()
                 .items_center()
@@ -299,6 +308,10 @@ impl Moe {
 
         div()
             .id(SharedString::from(format!("plugin-view-{plugin}-{view_id}")))
+            .debug_selector({
+                let k = format!("plugin-view-{plugin}-{view_id}");
+                move || k.clone()
+            })
             .size_full()
             .min_w_0()
             .overflow_y_scroll()
@@ -319,6 +332,7 @@ impl Moe {
         let p = *p;
         match block {
             Block::Chips(chips) => h_flex()
+                .debug_selector(selector(bkey))
                 .flex_wrap()
                 .gap(z(SP_2))
                 .children(chips.iter().enumerate().map(|(ci, ch)| {
@@ -327,6 +341,7 @@ impl Moe {
                     let on = ch.on;
                     div()
                         .id(SharedString::from(format!("{bkey}-ch{ci}")))
+                        .debug_selector(selector(&format!("{bkey}-ch{ci}")))
                         .px(z(SP_3))
                         .py(z(SP_1))
                         .rounded(z(RAD_SM))
@@ -349,6 +364,7 @@ impl Moe {
             Block::Banner(bn) => {
                 let c = crate::view::color_of(&p, bn.color);
                 v_flex()
+                    .debug_selector(selector(bkey))
                     .w_full()
                     .min_w_0()
                     .p(z(SP_3))
@@ -394,7 +410,7 @@ impl Moe {
             }
 
             Block::Stats(stats) => {
-                let mut grid = v_flex().w_full().min_w_0().gap(z(SP_2));
+                let mut grid = v_flex().debug_selector(selector(bkey)).w_full().min_w_0().gap(z(SP_2));
                 for pair in stats.chunks(2) {
                     let mut row = h_flex().w_full().min_w_0().gap(z(SP_2));
                     for st in pair {
@@ -437,6 +453,7 @@ impl Moe {
             }
 
             Block::Actions(buttons) => h_flex()
+                .debug_selector(selector(bkey))
                 .flex_wrap()
                 .gap(z(SP_2))
                 .children(buttons.iter().enumerate().map(|(bi, bt)| {
@@ -445,6 +462,7 @@ impl Moe {
                 .into_any_element(),
 
             Block::Rows(rows) => v_flex()
+                .debug_selector(selector(bkey))
                 .w_full()
                 .min_w_0()
                 .gap(z(SP_1))
@@ -455,6 +473,7 @@ impl Moe {
                     let sel = r.selected;
                     let mut card = h_flex()
                         .id(SharedString::from(format!("{bkey}-r{ri}")))
+                        .debug_selector(selector(&format!("{bkey}-r{ri}")))
                         .w_full()
                         .min_w_0()
                         .px(z(SP_3))
@@ -524,6 +543,7 @@ impl Moe {
                 .into_any_element(),
 
             Block::Kvs(kvs) => v_flex()
+                .debug_selector(selector(bkey))
                 .w_full()
                 .min_w_0()
                 .rounded(z(RAD_MD))
@@ -556,6 +576,7 @@ impl Moe {
                 .into_any_element(),
 
             Block::Code(cb) => v_flex()
+                .debug_selector(selector(bkey))
                 .w_full()
                 .min_w_0()
                 .rounded(z(RAD_MD))
@@ -602,6 +623,7 @@ impl Moe {
                 .into_any_element(),
 
             Block::Text(t) => div()
+                .debug_selector(selector(bkey))
                 .w_full()
                 .min_w_0()
                 .px(z(SP_1))
@@ -611,6 +633,7 @@ impl Moe {
                 .into_any_element(),
 
             Block::Empty(em) => v_flex()
+                .debug_selector(selector(bkey))
                 .w_full()
                 .py(z(SP_6))
                 .px(z(SP_4))
