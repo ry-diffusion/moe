@@ -197,7 +197,10 @@ impl Host {
                 store::send("heal reset", move |db| db.reset_heal_attempts(id));
                 // Written before the reviewer starts: a restart in between re-spawns the reviewer instead of re-running the gates.
                 if let Some(sha) = card.worktree.as_deref().and_then(|w| git(Path::new(w), &["rev-parse", "HEAD"]).ok()) {
-                    store::log_card("gate log", id, "gate", &format!("{}{sha}", super::resume::GATES_PASSED));
+                    // The tree rides on the same line as the sha (ADR 0043 amendment): the integrate reads it to skip a second gate on the same tree.
+                    let tree = git(Path::new(card.worktree.as_deref().unwrap_or_default()), &["rev-parse", "HEAD^{tree}"]).unwrap_or_default();
+                    let tree = if tree.is_empty() { String::new() } else { format!("{}{tree}", super::resume::GATES_TREE) };
+                    store::log_card("gate log", id, "gate", &format!("{}{sha}{tree}", super::resume::GATES_PASSED));
                 }
                 store::log_card("gate log", id, "gate", "gates passed; clean-context review started");
                 self.spawn_reviewer(&card);
