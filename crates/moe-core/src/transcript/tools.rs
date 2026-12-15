@@ -120,6 +120,8 @@ pub enum StepWork {
     Commands,
     Reads,
     Edits,
+    /// Files a step wrote for the first time (an edit with no old text).
+    Creates,
     Searches,
     Fetches,
     Subagents,
@@ -135,31 +137,48 @@ pub struct StepCount {
     pub failed: usize,
 }
 
-/// A settled group's caption parts, in first-seen order, like Claude Code's: past 3 parts
-/// (when 2 or more would remain) the rest fold into the returned "and N more actions" count.
+/// A settled group's caption parts, like Claude's rule: ordered by count (largest first; the generic
+/// "used a tool" and per-server buckets lose ties), at most 3 kinds, or 2 plus an "and N more steps"
+/// fold when there are more. File work counts distinct files, not calls (five edits of one file are one
+/// file edited). `failed` counts failed calls; the caption shows their total as a tail.
 pub fn step_counts(tools: &[&Tool]) -> (Vec<StepCount>, Option<StepCount>) {
-    let mut parts: Vec<StepCount> = vec![];
+    let mut parts: Vec<(StepCount, std::collections::HashSet<String>)> = vec![];
     for t in tools {
+        let created = !t.diffs.is_empty() && t.diffs.iter().all(|d| d.old.is_none());
         let work = match t.kind.as_str() {
             _ if let Some(s) = &t.server => StepWork::Server(s.clone()),
             _ if t.title.starts_with("Agent: ") => StepWork::Subagents,
             "execute" => StepWork::Commands,
             "read" => StepWork::Reads,
+            "edit" if created => StepWork::Creates,
             "edit" | "delete" | "move" => StepWork::Edits,
             "search" => StepWork::Searches,
             "fetch" => StepWork::Fetches,
             _ => StepWork::Tools,
         };
         let failed = usize::from(t.status == ToolStatus::Failed);
-        match parts.iter_mut().find(|p| p.work == work) {
-            Some(p) => (p.n, p.failed) = (p.n + 1, p.failed + failed),
-            None => parts.push(StepCount { work, n: 1, failed }),
+        let idx = parts.iter().position(|(p, _)| p.work == work).unwrap_or_else(|| {
+            parts.push((StepCount { work: work.clone(), n: 0, failed: 0 }, std::collections::HashSet::default()));
+            parts.len() - 1
+        });
+        let (p, files) = &mut parts[idx];
+        p.failed += failed;
+        if matches!(work, StepWork::Reads | StepWork::Edits | StepWork::Creates) {
+            // Distinct files: the diff paths when there are any, else the row title ("Read a.rs").
+            let keys: Vec<String> = if t.diffs.is_empty() { vec![t.title.clone()] } else { t.diffs.iter().map(|d| d.path.clone()).collect() };
+            files.extend(keys);
+            p.n = files.len();
+        } else {
+            p.n += 1;
         }
     }
-    if parts.len() < 3 + 2 {
+    let mut parts: Vec<StepCount> = parts.into_iter().map(|(p, _)| p).collect();
+    let generic = |w: &StepWork| matches!(w, StepWork::Server(_) | StepWork::Tools);
+    parts.sort_by_key(|p| (std::cmp::Reverse(p.n), generic(&p.work)));
+    if parts.len() <= 3 {
         return (parts, None);
     }
-    let rest = parts.split_off(3);
+    let rest = parts.split_off(2);
     let more = StepCount { work: StepWork::Tools, n: rest.iter().map(|p| p.n).sum(), failed: rest.iter().map(|p| p.failed).sum() };
     (parts, Some(more))
 }
