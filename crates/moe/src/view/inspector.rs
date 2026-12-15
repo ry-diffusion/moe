@@ -95,7 +95,7 @@ impl Moe {
                     ),
             )
             .when(ctx_open, |d| d.child(self.context_breakdown(s, &p)))
-            .when_some(self.idle_compact_row(s), |d, (lbl, val, accent)| {
+            .when_some(self.idle_compact_text(s), |d, (lbl, val, accent)| {
                 d.child(
                     h_flex()
                         .px(z(SP_1))
@@ -106,7 +106,7 @@ impl Moe {
                         .child(div().text_color(if accent { p.acc } else { p.muted }).child(val)),
                 )
             })
-            .when_some(self.limit_rows().filter(|rows| !rows.is_empty()), |d, rows| {
+            .when_some(self.limit_rows_of_current().filter(|rows| !rows.is_empty()), |d, rows| {
                 d.child(div().h(z(1.)).my(z(SP_3)).bg(p.line))
                     .child(label_row(i.t("limits-title")))
                     .child(render_limit_rows(&rows, &p))
