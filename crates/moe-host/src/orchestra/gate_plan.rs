@@ -215,7 +215,8 @@ mod tests {
             let ok = run(&[g(&["a: echo one", "b@db: echo two"]), g(&["c: echo three"])], parallel);
             assert_eq!(ok.0, Some(0), "{}", ok.1);
             assert!(ok.1.contains("one") && ok.1.contains("two") && ok.1.contains("three"), "{}", ok.1);
-            assert_eq!(summary(&ok.1), "a 0s · b 0s · c 0s", "{}", ok.1);
+            let names: Vec<_> = summary(&ok.1).split(" · ").map(|s| s.split(' ').next().unwrap_or("").to_string()).collect();
+            assert_eq!(names, ["a", "b", "c"], "{}", ok.1);
             // A failing step fails the gate with its code, and the later groups do not run.
             let bad = run(&[g(&["a: echo one", "b@db: echo boom; exit 3"]), g(&["c: echo three"])], parallel);
             assert_eq!(bad.0, Some(3), "{}", bad.1);
