@@ -93,6 +93,17 @@ pub trait ShellActions: Sized + 'static {
     /// A key pressed in the pane: the shell turns it into bytes for the shell on screen (or, when that shell ended, opens a new one).
     fn term_key(&mut self, sid: u64, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>);
 
+    // ---- The Navegador pane (card #703). One block: the shell owns the webview; the pane draws the bar over it. ----
+    /// The pane is on screen: makes the webview when there is none and keeps the address bar on the page it shows. The error is a sentence
+    /// for the pane (no webview on this device, or it could not start).
+    fn browser_prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String>;
+    /// Back, forward or reload.
+    fn browser_nav(&mut self, to: crate::browser::BrowserNav);
+    /// The pick-element button: starts or stops picking (a picked element goes to the composer).
+    fn browser_pick(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The webview's area was painted at `bounds`: move the native view onto it.
+    fn browser_place(&mut self, bounds: gpui::Bounds<gpui::Pixels>);
+
     // ---- The permission and question cards (card #682, A-5). One block. ----
     /// A button of a permission card: option `option` of permission item `idx`.
     fn ask_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>);
@@ -248,6 +259,12 @@ pub trait ShellReads {
     fn term_focus(&self) -> &gpui::FocusHandle;
     /// Where the pane was last painted (its grid is sized from it).
     fn term_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>;
+    /// The address bar's input.
+    fn web_url(&self) -> &gpui::Entity<gpui::component::input::InputState>;
+    /// Whether pick-element mode is on.
+    fn browser_picking(&self) -> bool;
+    /// Where the webview area was last painted (the pane compares it with the new paint).
+    fn web_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>;
     /// The create screen's state, while it is open.
     fn create_flow(&self) -> Option<&crate::create::CreateFlow>;
     /// The idea field of the create screen.

@@ -115,6 +115,22 @@ impl moe_ui::shell::ShellActions for Moe {
         &mut self.ui
     }
 
+    fn browser_prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        Moe::local_browser_prepare(self, window, cx)
+    }
+
+    fn browser_nav(&mut self, to: moe_ui::browser::BrowserNav) {
+        Moe::local_browser_nav(self, to);
+    }
+
+    fn browser_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::toggle_web_pick(self, window, cx);
+    }
+
+    fn browser_place(&mut self, bounds: gpui::Bounds<gpui::Pixels>) {
+        Moe::local_browser_place(self, bounds);
+    }
+
     fn term_prepare(&mut self, sid: u64, rows: u16, cols: u16, cx: &mut Context<Self>) -> Result<(), String> {
         Moe::local_term_prepare(self, sid, rows, cols, cx)
     }

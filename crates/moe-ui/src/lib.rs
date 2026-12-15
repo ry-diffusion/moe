@@ -18,6 +18,7 @@ pub mod kit;
 pub mod mirror;
 pub mod artifacts;
 pub mod avatar;
+pub mod browser;
 pub mod blast;
 pub mod changes;
 pub mod diff;

@@ -121,6 +121,18 @@ impl moe_ui::shell::ShellReads for Moe {
         (kids.into_iter().map(|(id, title, status, busy)| moe_ui::tasks::TaskKid { id, title, status, busy }).collect(), tasks)
     }
 
+    fn web_url(&self) -> &gpui::Entity<gpui::component::input::InputState> {
+        &self.panels.web_url
+    }
+
+    fn browser_picking(&self) -> bool {
+        self.panels.web_picking
+    }
+
+    fn web_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>> {
+        self.panels.web_bounds.clone()
+    }
+
     fn term_view(&self, sid: u64) -> Option<moe_ui::terminal::TermView> {
         Moe::local_term_view(self, sid)
     }

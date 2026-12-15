@@ -343,7 +343,7 @@ impl Moe {
         match pane {
             Pane::Picker => self.picker(sid, plugin_views, p, cx),
             Pane::Terminal => moe_ui::Ui::terminal_panel(self, sid, p, window, cx),
-            Pane::Browser => self.browser_panel(p, window, cx),
+            Pane::Browser => moe_ui::Ui::browser_panel(self, p, window, cx),
             Pane::Side => self.ui.side_panel(&self.i18n, self, sid, p),
             Pane::Changes => moe_ui::Ui::changes_panel(self, sid, p, cx),
             Pane::Tasks => self.ui.tasks_panel(&self.i18n, self, sid, p, cx),
