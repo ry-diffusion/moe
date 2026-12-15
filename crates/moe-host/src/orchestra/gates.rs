@@ -166,13 +166,30 @@ pub fn gates_timeout(dir: &Path) -> Duration {
 pub struct GateConfig {
     pub cmd: Option<String>,
     pub timeout: Duration,
+    /// The staged plan (ADR 0093) when the project turned it on and it parses; it replaces `cmd` for the run.
+    pub plan: Option<super::gate_plan::GatePlan>,
 }
 
 impl GateConfig {
     /// `root` is the project checkout; `dir` is where the gates will run (the guess uses its manifests).
     pub fn read(root: &Path, dir: &Path) -> Self {
-        Self { cmd: gates_cmd_from(root, dir), timeout: gates_timeout(root) }
+        Self { cmd: gates_cmd_from(root, dir), timeout: gates_timeout(root), plan: staged_plan(root) }
     }
+}
+
+/// The staged plan of `root`'s `.moe/worktree.toml` when `gate_steps_on` is set (the base branch's file, so a worker cannot edit it). Decides
+/// here, once per run, whether its steps may run together: only with room on the disk (ADR 0093). A broken plan falls back to `gates`.
+fn staged_plan(root: &Path) -> Option<super::gate_plan::GatePlan> {
+    let s = worktree_scripts(root).filter(|s| s.gate_steps_on == Some(true))?;
+    let mut plan = match super::gate_plan::parse(&s.gate_steps.unwrap_or_default()) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(root = %root.display(), error = %e, "gate_steps is invalid; running the gates command instead");
+            return None;
+        }
+    };
+    plan.parallel = super::gate_plan::parallel_allowed(super::autopilot::integrate_free_bytes(root), super::gate_disk::gate_estimate(root), super::autopilot::min_free_bytes(root));
+    Some(plan)
 }
 
 /// How many gate runs (cargo builds) may run at once when nothing says otherwise. Others wait their turn in validating.
@@ -679,8 +696,13 @@ fn run_gates_within(dir: &Path, config: &GateConfig) -> (bool, String) {
 
 fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, String)>) -> (bool, String) {
     let timeout = config.timeout;
-    let Some(cmd) = config.cmd.clone() else { return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into()) };
-    tracing::info!(dir = %dir.display(), %cmd, "gates running");
+    // A staged plan replaces the single command: `cmd` is what runs (one sh line), `label` what the card shows.
+    let (cmd, label) = match &config.plan {
+        Some(p) => (Some(p.script()), Some(p.describe())),
+        None => (config.cmd.clone(), config.cmd.clone()),
+    };
+    let (Some(cmd), Some(label)) = (cmd, label) else { return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into()) };
+    tracing::info!(dir = %dir.display(), cmd = %label, parallel = config.plan.as_ref().is_some_and(|p| p.parallel), "gates running");
     let started = std::time::Instant::now();
     let mut command = crate::platform::shell_command(&format!("({cmd}) 2>&1{}", crate::resources::gate_marker(dir)), true);
     command.current_dir(dir).env("PATH", moe_acp::search_path());
@@ -703,6 +725,12 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
         (s, out, String::new())
     });
     let tail = |text: &str| text.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+    // Per-step times of a staged plan, from the whole output (the tail below cuts early lines): in moe.log and in the card's gate event.
+    let steps = r.as_ref().ok().map(|(_, out, _)| super::gate_plan::summary(out)).filter(|s| !s.is_empty());
+    let steps_line = steps.as_ref().map_or_else(String::new, |s| format!("\nsteps: {s}"));
+    if let Some(s) = &steps {
+        tracing::info!(dir = %dir.display(), steps = %s, "gate steps");
+    }
     let ok = r.as_ref().is_ok_and(|(s, ..)| s.success());
     let exit = r.as_ref().ok().map(|(s, ..)| GateExit::of(*s));
     tracing::info!(dir = %dir.display(), ok, secs = started.elapsed().as_secs(), status = %exit.map_or_else(|| "none (timeout or did not start)".to_string(), |e| e.to_string()), "gates finished");
@@ -714,9 +742,9 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     match r {
         Ok((_, out, _)) if !ok && ran_out_of_space(&out) => {
             let free = super::autopilot::free_bytes(dir).map_or_else(|| "?".into(), |f| format!("{:.1}", f as f64 / (1u64 << 30) as f64));
-            (false, format!("{NO_SPACE}: {free} GB livres (gates: {cmd})"))
+            (false, format!("{NO_SPACE}: {free} GB livres (gates: {label})"))
         }
-        Ok((_, out, _)) if ok => (true, format!("$ {cmd}\n{}", tail(&out))),
+        Ok((_, out, _)) if ok => (true, format!("$ {label}{steps_line}\n{}", tail(&out))),
         Ok((_, out, _)) => {
             // Failure path only: sysinfo is sampled here so successful runs pay nothing.
             let exit = exit.unwrap_or(GateExit::Unknown);
@@ -725,7 +753,7 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
                 sys.refresh_memory();
                 (sys.available_memory() as f64 / (1u64 << 30) as f64, sysinfo::System::load_average().one)
             });
-            (false, format!("$ {cmd}\n{summary}"))
+            (false, format!("$ {label}{steps_line}\n{summary}"))
         }
         Err(e) if e.contains("timed out after") => {
             // Only a timeout kills the process group (done by the platform runner, ADR 0021); a gate that ends by
@@ -735,7 +763,7 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
             // The whole process group was killed (so the slot frees now); this is not a code failure.
             let last = last_cmd.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
             tracing::warn!(dir = %dir.display(), last = ?last, "gates timed out; process group killed");
-            (false, format!("{TIMED_OUT} {} s (killed)\n$ {cmd}{}", timeout.as_secs(), last.map_or_else(String::new, |l| format!("\nlast command: {l}"))))
+            (false, format!("{TIMED_OUT} {} s (killed)\n$ {label}{}", timeout.as_secs(), last.map_or_else(String::new, |l| format!("\nlast command: {l}"))))
         }
         Err(e) => (false, format!("gates failed to run: {e}")),
     }
@@ -758,7 +786,7 @@ mod tests {
     #[test]
     fn a_failing_first_step_reports_its_stderr() {
         let dir = std::env::temp_dir();
-        let config = GateConfig { cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()), timeout: Duration::from_secs(30) };
+        let config = GateConfig { cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()), timeout: Duration::from_secs(30), plan: None };
         let (ok, summary) = run_gates_with(&dir, &config, vec![]);
         assert!(!ok);
         assert!(summary.contains("boom"), "{summary}");
@@ -1092,7 +1120,7 @@ mod tests {
         let cfg = "gates = 'start /B ping.exe -n 30 127.0.0.1 & ping.exe -n 30 127.0.0.1'";
         std::fs::write(d.join(".moe/worktree.toml"), cfg).unwrap();
         let t = std::time::Instant::now();
-        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(1) });
+        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(1), plan: None });
         assert!(!ok && out.contains("timed out"), "{out}");
         assert!(t.elapsed() < Duration::from_secs(10), "the join must not wait for the grandchild");
         let _ = std::fs::remove_dir_all(&d);
@@ -1184,7 +1212,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/worktree.toml"), "gates = 'echo No space left on device; exit 1'").unwrap();
-        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(10) });
+        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(10), plan: None });
         assert!(!ok && out.starts_with(NO_SPACE) && out.contains("GB livres"), "{out}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1278,7 +1306,7 @@ mod tests {
         // The shell records the pid of a long sleeper it started, then waits on it.
         let cmd = format!("sh -c 'echo $$ > {}; sleep 300' & wait", pidfile.display());
         let dir = d.to_path_buf();
-        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5) }, vec![]));
+        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5), plan: None }, vec![]));
         let started = std::time::Instant::now();
         let (ok, out) = futures::executor::block_on(rx).unwrap();
         assert!(!ok && is_timeout(&out) && out.contains("(killed)"), "{out}");

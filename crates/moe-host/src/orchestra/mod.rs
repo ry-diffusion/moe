@@ -18,6 +18,7 @@ pub mod move_exec;
 pub mod consequences;
 pub mod gate_disk;
 pub mod gate_guard;
+pub mod gate_plan;
 pub mod gates;
 pub mod integrate;
 pub mod notices;
