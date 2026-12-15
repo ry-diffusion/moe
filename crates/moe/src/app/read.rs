@@ -121,6 +121,18 @@ impl moe_ui::shell::ShellReads for Moe {
         (kids.into_iter().map(|(id, title, status, busy)| moe_ui::tasks::TaskKid { id, title, status, busy }).collect(), tasks)
     }
 
+    fn term_view(&self, sid: u64) -> Option<moe_ui::terminal::TermView> {
+        Moe::local_term_view(self, sid)
+    }
+
+    fn term_focus(&self) -> &gpui::FocusHandle {
+        &self.panels.term_focus
+    }
+
+    fn term_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>> {
+        self.panels.term_bounds.clone()
+    }
+
     fn changes_view(&self, sid: u64) -> moe_ui::changes::ChangesView {
         Moe::changes_view(self, sid)
     }

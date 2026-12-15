@@ -1,13 +1,9 @@
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, KeyDownEvent, SharedString, Window, div, px};
-use gpui::component::{h_flex, v_flex};
+use gpui::{Context, KeyDownEvent, Window};
 
 use crate::app::Moe;
-use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, TXT_SM};
 use crate::tiles::Pane;
-use super::*;
 
 /// One tab of a session's Terminal pane, after Claude's (the agent can open, type into,
 /// read and stop tabs; the user sees and controls the same tabs).
@@ -20,29 +16,14 @@ pub struct TermTab {
     size: (u16, u16),
 }
 
-pub(super) fn rgb(c: moe_term::Rgb) -> Hsla {
-    gpui::Rgba { r: f32::from(c.r) / 255., g: f32::from(c.g) / 255., b: f32::from(c.b) / 255., a: 1. }.into()
-}
-
 impl Moe {
     // ---- Terminal -----------------------------------------------------------------------
 
-    pub(super) fn terminal_panel(&mut self, sid: u64, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = *p;
-        let mono = cx.theme().mono_font_family.clone();
-        // Grid size from the space the panel has (cell ≈ 0.6em wide, 1.35em tall).
-        let font = z(SP_3);
-        let (cw, lh) = (f32::from(font) * 0.6, f32::from(font) * 1.35);
-        // Grid from the tile's last painted size.
-        let b = self.panels.term_bounds.get();
-        let (bw, bh) = if b.size.width > px(0.) { (f32::from(b.size.width), f32::from(b.size.height)) } else { (f32::from(z(480.)), f32::from(window.viewport_size().height) * 0.6) };
-        let cols = ((bw - f32::from(z(SP_5))) / cw).max(20.) as u16;
-        let rows = ((bh - f32::from(z(SP_5))) / lh).max(5.) as u16;
+    /// The pane is drawn at `rows` × `cols`: opens the user's shell when the session has none, sizes the one on screen, keeps the redraw ticking.
+    pub(crate) fn local_term_prepare(&mut self, sid: u64, rows: u16, cols: u16, cx: &mut Context<Self>) -> Result<(), String> {
         let cwd = self.sessions().get(sid).map_or_else(|| self.cwd.clone(), |s| s.cwd().to_path_buf());
-        if self.panels.terms.get(&sid).is_none_or(Vec::is_empty)
-            && let Err(e) = self.open_term_tab(sid, &cwd, None, false, rows, cols)
-        {
-            return div().p(z(SP_4)).text_color(p.red).child(format!("{e}")).into_any_element();
+        if self.panels.terms.get(&sid).is_none_or(Vec::is_empty) {
+            self.open_term_tab(sid, &cwd, None, false, rows, cols).map_err(|e| e.to_string())?;
         }
         let active = self.panels.term_tab.get(&sid).copied();
         let tabs = self.panels.terms.get_mut(&sid).expect("opened above");
@@ -51,88 +32,34 @@ impl Moe {
             tabs[idx].term.resize(rows, cols);
             tabs[idx].size = (rows, cols);
         }
-        let grid = tabs[idx].term.snapshot();
-        let exited = tabs[idx].term.exited();
-        let active_id = tabs[idx].id;
-        let strip: Vec<(u32, String, bool)> = tabs.iter().map(|t| (t.id, t.term.title().unwrap_or_else(|| t.title.clone()), t.term.exited())).collect();
         self.ensure_term_ticking(cx);
-        let mut lines = v_flex().font_family(mono).text_size(font).line_height(px(lh));
-        for (r, row) in grid.rows.iter().enumerate() {
-            // Runs of cells with the same look become one span.
-            let mut line = h_flex().h(px(lh));
-            let mut run = String::new();
-            let mut style: Option<(Hsla, Option<Hsla>, bool)> = None;
-            let flush = |line: gpui::Div, run: &mut String, style: &Option<(Hsla, Option<Hsla>, bool)>| {
-                if run.is_empty() {
-                    return line;
-                }
-                let (fg, bg, bold) = style.unwrap_or((p.text, None, false));
-                let t = std::mem::take(run);
-                line.child(div().text_color(fg).when_some(bg, gpui::Styled::bg).when(bold, |d| d.font_weight(FontWeight::BOLD)).child(t))
-            };
-            for (c, cell) in row.iter().enumerate() {
-                let cursor = grid.cursor_visible && grid.cursor == (r as u16, c as u16);
-                let (mut fg, mut bg) = (rgb(cell.fg), cell.bg.map(rgb));
-                if cell.inverse {
-                    let old = fg;
-                    fg = bg.unwrap_or(p.content);
-                    bg = Some(old);
-                }
-                if cursor {
-                    bg = Some(p.text.opacity(0.75));
-                    fg = p.content;
-                }
-                let st = Some((fg, bg, cell.bold));
-                if st != style {
-                    line = flush(line, &mut run, &style);
-                    style = st;
-                }
-                run.push(if cell.ch == '\0' { ' ' } else { cell.ch });
-            }
-            line = flush(line, &mut run, &style);
-            lines = lines.child(line);
-        }
-        if exited {
-            lines = lines.child(div().pt(z(SP_2)).text_color(p.subtle).child(self.i18n.t("term-exited")));
-        }
-        let cell = self.panels.term_bounds.clone();
-        // Tabs show once there is more than one (the agent's own runs, dev servers, …).
-        let tab_strip = (strip.len() > 1).then(|| {
-            h_flex().flex_none().gap(z(SP_1)).px(z(SP_2)).py(z(SP_1)).bg(gpui::rgb(0x161616)).children(strip.into_iter().map(|(id, title, dead)| {
-                let on = id == active_id;
-                h_flex()
-                    .id(SharedString::from(format!("term-tab-{id}")))
-                    .debug_selector(move || format!("term-tab-{id}"))
-                    .px(z(SP_2))
-                    .h(z(SP_5))
-                    .rounded(z(RAD_SM))
-                    .text_size(z(TXT_SM))
-                    .max_w(z(180.))
-                    .text_color(if on { p.text } else { p.muted })
-                    .when(on, |d| d.bg(p.fill))
-                    .hover(|d| d.bg(p.hover))
-                    .child(div().truncate().when(dead, gpui::Styled::line_through).child(title))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.panels.term_tab.insert(sid, id);
-                        window.focus(&this.panels.term_focus, cx);
-                        cx.notify();
-                    }))
-            }))
-        });
-        v_flex().size_full().children(tab_strip).child(div()
-            .id("terminal")
-            .debug_selector(|| "term-area".into())
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .child(gpui::canvas(move |b, _, _| cell.set(b), |_, (), _, _| {}).absolute().size_full())
-            .p(z(SP_3))
-            .bg(gpui::rgb(0x111111))
-            .track_focus(&self.panels.term_focus)
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.panels.term_focus, cx)))
-            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| this.term_key(sid, ev, cx)))
-            .child(lines))
-            .into_any_element()
+        Ok(())
+    }
+
+    /// What the Terminal pane draws for `sid`: the tabs and the screen of the one on show.
+    pub(crate) fn local_term_view(&self, sid: u64) -> Option<moe_ui::terminal::TermView> {
+        use moe_ui::terminal::{TermCell, TermGrid, TermRgb, TermTabView, TermView};
+        let tabs = self.panels.terms.get(&sid).filter(|t| !t.is_empty())?;
+        let active = self.panels.term_tab.get(&sid).copied();
+        let idx = tabs.iter().position(|t| Some(t.id) == active).unwrap_or(0);
+        let grid = tabs[idx].term.snapshot();
+        let c = |c: moe_term::Rgb| TermRgb { r: c.r, g: c.g, b: c.b };
+        Some(TermView {
+            tabs: tabs.iter().map(|t| TermTabView { id: t.id, title: t.term.title().unwrap_or_else(|| t.title.clone()), dead: t.term.exited() }).collect(),
+            active: tabs[idx].id,
+            exited: tabs[idx].term.exited(),
+            grid: TermGrid {
+                rows: grid.rows.iter().map(|r| r.iter().map(|x| TermCell { ch: x.ch, fg: c(x.fg), bg: x.bg.map(c), bold: x.bold, inverse: x.inverse }).collect()).collect(),
+                cursor: grid.cursor,
+                cursor_visible: grid.cursor_visible,
+            },
+        })
+    }
+
+    /// A click on tab `id`: show it and give it the keyboard.
+    pub(crate) fn local_term_select(&mut self, sid: u64, id: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.panels.term_tab.insert(sid, id);
+        window.focus(&self.panels.term_focus, cx);
     }
 
     /// Opens a Terminal tab for `sid` running the user's login shell in `cwd`.
@@ -236,7 +163,7 @@ impl Moe {
         result
     }
 
-    fn term_key(&mut self, sid: u64, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(crate) fn local_term_key(&mut self, sid: u64, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         // The shell ended (exit, ^D): any key opens a new one.
         if self.active_term(sid).is_some_and(moe_term::Term::exited) {
             let active = self.panels.term_tab.remove(&sid);

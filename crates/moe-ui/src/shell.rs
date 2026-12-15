@@ -84,6 +84,15 @@ pub trait ShellActions: Sized + 'static {
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
 
+    // ---- The Terminal pane (card #703). One block: the shell owns the shells (a local PTY, or a `term` stream, ADR 0081); the pane draws them. ----
+    /// The pane is drawn at `rows` × `cols`: opens the user's shell for `sid` when it has none, sizes the one on screen, keeps the redraw
+    /// ticking while it writes. The error is a sentence for the pane (the shell could not start).
+    fn term_prepare(&mut self, sid: u64, rows: u16, cols: u16, cx: &mut Context<Self>) -> Result<(), String>;
+    /// A click on tab `id` of the strip: show it and give it the keyboard.
+    fn term_select(&mut self, sid: u64, id: u32, window: &mut Window, cx: &mut Context<Self>);
+    /// A key pressed in the pane: the shell turns it into bytes for the shell on screen (or, when that shell ended, opens a new one).
+    fn term_key(&mut self, sid: u64, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>);
+
     // ---- The permission and question cards (card #682, A-5). One block. ----
     /// A button of a permission card: option `option` of permission item `idx`.
     fn ask_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>);
@@ -233,6 +242,12 @@ pub trait ShellReads {
     fn side_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState>;
     /// Milliseconds since the Unix epoch: the shell's clock (this crate has none that works on wasm32).
     fn now_ms(&self) -> u64;
+    /// What the Terminal pane draws for `sid`; none when this device has no terminal (the pane says so).
+    fn term_view(&self, sid: u64) -> Option<crate::terminal::TermView>;
+    /// The pane's focus: it takes the keys while it has it.
+    fn term_focus(&self) -> &gpui::FocusHandle;
+    /// Where the pane was last painted (its grid is sized from it).
+    fn term_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>;
     /// The create screen's state, while it is open.
     fn create_flow(&self) -> Option<&crate::create::CreateFlow>;
     /// The idea field of the create screen.

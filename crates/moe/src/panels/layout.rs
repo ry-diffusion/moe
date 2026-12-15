@@ -342,7 +342,7 @@ impl Moe {
     fn pane_body(&mut self, sid: u64, pane: Pane, plugin_views: &[((String, String), moe_plugins::wit_ui::View)], p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match pane {
             Pane::Picker => self.picker(sid, plugin_views, p, cx),
-            Pane::Terminal => self.terminal_panel(sid, p, window, cx),
+            Pane::Terminal => moe_ui::Ui::terminal_panel(self, sid, p, window, cx),
             Pane::Browser => self.browser_panel(p, window, cx),
             Pane::Side => self.ui.side_panel(&self.i18n, self, sid, p),
             Pane::Changes => moe_ui::Ui::changes_panel(self, sid, p, cx),

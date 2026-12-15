@@ -46,6 +46,7 @@ pub mod spinner;
 pub mod status;
 pub mod suggest;
 pub mod tasks;
+pub mod terminal;
 pub mod tab;
 pub mod theme;
 pub mod tiles;

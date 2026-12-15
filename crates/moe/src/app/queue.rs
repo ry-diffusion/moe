@@ -115,6 +115,18 @@ impl moe_ui::shell::ShellActions for Moe {
         &mut self.ui
     }
 
+    fn term_prepare(&mut self, sid: u64, rows: u16, cols: u16, cx: &mut Context<Self>) -> Result<(), String> {
+        Moe::local_term_prepare(self, sid, rows, cols, cx)
+    }
+
+    fn term_select(&mut self, sid: u64, id: u32, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::local_term_select(self, sid, id, window, cx);
+    }
+
+    fn term_key(&mut self, sid: u64, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        Moe::local_term_key(self, sid, ev, cx);
+    }
+
     fn changes_scope(&mut self, sid: u64) -> bool {
         Moe::changes_scope(self, sid)
     }
