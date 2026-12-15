@@ -113,3 +113,8 @@ pub fn reveal(id: ElementId, open: bool, content: impl IntoElement) -> AnyElemen
 pub fn step_in(el: impl IntoElement, id: ElementId) -> impl IntoElement {
     div().relative().w_full().child(el).with_animation(id, crate::motion::timed(crate::motion::STEP_IN), |el, v| el.opacity(v).top(z(SP_1) * (1. - v)))
 }
+
+// Claude Desktop (CDS) icon scale calibrated for Moe's ZOOM (1.2): md = 20px, sm = 16px, xs = 12-13px on screen.
+pub const IC_XS: f32 = 11.5;
+pub const IC_SM: f32 = 14.;
+pub const IC_MD: f32 = 17.;

@@ -115,6 +115,30 @@ impl moe_ui::shell::ShellActions for Moe {
         &mut self.ui
     }
 
+    fn set_tab(&mut self, to: moe_ui::tab::MainTab, cx: &mut Context<Self>) {
+        Moe::set_tab(self, to, cx);
+    }
+
+    fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::new_session(self, window, cx);
+    }
+
+    fn pick_folder(&mut self, cx: &mut Context<Self>) {
+        Moe::pick_folder(self, cx);
+    }
+
+    fn new_chat_with_bot(&mut self, bot: &str, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::new_chat_with_bot(self, bot, window, cx);
+    }
+
+    fn toggle_archived(&mut self, cx: &mut Context<Self>) {
+        Moe::toggle_archived(self, cx);
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::open_settings(self, window, cx);
+    }
+
     fn changes_scope(&mut self, sid: u64) -> bool {
         Moe::changes_scope(self, sid)
     }

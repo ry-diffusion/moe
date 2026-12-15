@@ -153,6 +153,20 @@ pub trait ShellActions: Sized + 'static {
     fn setup_confirm(&mut self, id: moe_core::starter::SetupId, cx: &mut Context<Self>);
     /// Leaves the setup list for the new project's board.
     fn create_open_board(&mut self, cx: &mut Context<Self>);
+
+    // ---- The sidebar (card #683, S-1). One block: what its title-bar switcher, top row and footer ask of the shell. ----
+    /// The Chat | Code switcher: go to tab `to`.
+    fn set_tab(&mut self, to: crate::tab::MainTab, cx: &mut Context<Self>);
+    /// ⌘N: the new-chat screen.
+    fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// ⌘O: pick a folder and open it as a project.
+    fn pick_folder(&mut self, cx: &mut Context<Self>);
+    /// A new chat whose composer starts with "@bot ".
+    fn new_chat_with_bot(&mut self, bot: &str, window: &mut Window, cx: &mut Context<Self>);
+    /// The footer menu's "Archived": show or hide the archive list.
+    fn toggle_archived(&mut self, cx: &mut Context<Self>);
+    /// The footer's devices button and "Settings".
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>);
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
@@ -239,4 +253,12 @@ pub trait ShellReads {
     fn create_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState>;
     /// The "show details" switch of the board screens (the setup list reads it for the copy link).
     fn board_details(&self) -> bool;
+
+    // ---- The sidebar (card #683, S-1). ----
+    /// The tab on screen.
+    fn tab(&self) -> crate::tab::MainTab;
+    /// False when `MOE_CHAT_TAB=0` rolled the window back to the single screen.
+    fn tabs_enabled(&self) -> bool;
+    /// The names of the bots the footer and the "+" menu offer to talk to, the first being the default.
+    fn door_bot_names(&self) -> Vec<String>;
 }

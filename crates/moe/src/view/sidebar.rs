@@ -573,7 +573,7 @@ impl Moe {
             .border_color(p.line)
             .child({
                 let q_now = self.sidebar_search.read(cx).value().to_string();
-                let plus = sidebar_top::new_button("sb-new", i.t("new-menu"), p, sidebar_top::new_menu(cx.entity()));
+                let plus = moe_ui::sidebar_top::new_button("sb-new", i.t("new-menu"), p, moe_ui::sidebar_top::new_menu(cx.entity()));
                 let search_focus = gpui::Focusable::focus_handle(self.sidebar_search.read(cx), cx);
                 let search_box = h_flex()
                     .w_full()
@@ -606,7 +606,7 @@ impl Moe {
                                 })),
                         )
                     });
-                sidebar_top::top_row(search_box, plus)
+                moe_ui::sidebar_top::top_row(search_box, plus)
             })
             .child({
                 let q_raw = self.sidebar_search.read(cx).value().to_string();
@@ -798,7 +798,7 @@ impl Moe {
                         ),
                 )
             })
-            .when(!classic(), |d| d.child(v_flex().py(z(SP_2)).border_t_1().border_color(p.line).child(self.sidebar_footer(p, cx))))
+            .when(!classic(), |d| d.child(v_flex().py(z(SP_2)).border_t_1().border_color(p.line).child(moe_ui::sidebar_footer::sidebar_footer(self, p, cx))))
             .when(classic(), |d| d.child(
                 v_flex()
                     .py(z(SP_2))

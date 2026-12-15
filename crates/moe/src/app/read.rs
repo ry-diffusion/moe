@@ -36,6 +36,18 @@ impl moe_ui::shell::ShellReads for Moe {
         self.board_details
     }
 
+    fn tab(&self) -> moe_ui::tab::MainTab {
+        Moe::tab(self)
+    }
+
+    fn tabs_enabled(&self) -> bool {
+        super::tabs_enabled()
+    }
+
+    fn door_bot_names(&self) -> Vec<String> {
+        self.door_bots().iter().map(|b| b.name.clone()).collect()
+    }
+
     fn ui(&self) -> &moe_ui::ui::Ui {
         &self.ui
     }

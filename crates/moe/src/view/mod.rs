@@ -68,11 +68,11 @@ const ROW_H: f32 = ROW_LIST;
 
 // Claude Desktop (CDS) icon scale calibrated for Moe's ZOOM (1.2):
 // md = 20px (z(SP_4) ≈ 20.4px), sm = 16px (z(SP_4) ≈ 16.8px), xs = 12-13px (z(SP_3) ≈ 13.8px).
-pub(crate) const IC_XS: f32 = 11.5;
+pub(crate) use moe_ui::kit::IC_XS;
 
-pub(crate) const IC_SM: f32 = 14.;
+pub(crate) use moe_ui::kit::IC_SM;
 
-pub(crate) const IC_MD: f32 = 17.;
+pub(crate) use moe_ui::kit::IC_MD;
 
 /// Keys in `Moe::open` for the inspector's expandable sections (never a transcript index).
 const CTX_KEY: usize = usize::MAX - 1;
