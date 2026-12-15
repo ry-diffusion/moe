@@ -1,5 +1,5 @@
 //! `handle_mcp` / `handle_mcp_step` through a headless `Moe`: tool shapes and the role gate
-//! (card #343, area 1). Callers are tokenless sessions, which keep their real role by key.
+//! (card #343, area 1). `req` carries the token `add_session` minted for the caller's key (card #664).
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_core::sleep;
@@ -8,8 +8,11 @@ use serde_json::{Value, json};
 use crate::app::characterization::{add_session, adopt_card, db_card, moe, new_card};
 use crate::app::{McpStep, Moe};
 
-fn req(tool: &str, args: Value, from: Option<&str>) -> moe_mcp::Request {
-    moe_mcp::Request { tool: tool.into(), args, from: from.map(Into::into), token: None }
+/// The request `from` sends, with the token `add_session` minted for its key: a session's agent always carries it, and a token minted later
+/// (a notice that connects the coordinator, card #664) would make a bare key stop proving the caller between two calls.
+pub(crate) fn req(tool: &str, args: Value, from: Option<&str>) -> moe_mcp::Request {
+    let token = from.and_then(|f| moe_host::store::read("tokens", moe_db::Db::session_tokens).and_then(|t| t.into_iter().find(|(k, _)| k == f)).map(|(_, t)| t));
+    moe_mcp::Request { tool: tool.into(), args, from: from.map(Into::into), token }
 }
 
 /// The answer the caller would get: `Now` at once, `Later` once started.
@@ -355,6 +358,20 @@ fn board_add_and_decide(cx: &mut TestAppContext) {
         let keys = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().map(|s| (s.id, s.key.clone())).collect::<Vec<_>>()));
         panic!("board_decide without text answered {last:?}; sessions {keys:?}, tokens {:?}", moe_host::store::read("tokens", moe_db::Db::session_tokens));
     }
+}
+
+/// Card #664: a notice that connects the coordinator mints its token on moe-io, whenever that lands. The caller is still proven after it,
+/// because the test's calls carry the token `add_session` gave the key (a bare key stops proving a session that has one).
+#[gpui::test]
+fn a_notice_that_connects_the_coordinator_does_not_unprove_its_calls(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    add_session(&m, vcx, "nc-coord", "coordinator", "/nonexistent/664-nc");
+    m.update(vcx, |m, _| m.with_host(move |h| h.notify_coordinator(std::path::Path::new("/nonexistent/664-nc"), "a notice".into(), false)));
+    assert!(m.update(vcx, |m, _| m.barrier()));
+    moe_host::store::flush();
+    let tokens = moe_host::store::read("tokens", moe_db::Db::session_tokens).unwrap();
+    assert_eq!(tokens.iter().filter(|(k, _)| k == "nc-coord").count(), 1, "one token for the key, however many times it was minted");
+    assert_eq!(call(&m, vcx, &req("board_decide", json!({"card": 1}), Some("nc-coord"))).unwrap_err(), "text is required");
 }
 
 /// A worker's `board_move`: only its own card, only to building / validating / `needs_you`, never from done,
