@@ -215,26 +215,38 @@ fn an_artifact_row_opens_the_artifact_pane(cx: &mut TestAppContext) {
     }
 }
 
+/// Puts what git said for the folder (`None`: nothing) and draws. The shell asks git in the background when a session opens, and that
+/// answer (here: "not a repository", nothing) may land late, under load, over what a test put: the put is repeated until it is what stays.
+fn git_says(m: &Entity<Moe>, vcx: &mut VisualTestContext, said: Option<(u64, u64, usize)>) {
+    for _ in 0..50 {
+        m.update(vcx, |m, cx| {
+            cx.notify(); // the map is written directly: the frame is asked for here
+            let _ = match said {
+                Some(v) => m.git_changes.insert(CWD.into(), v),
+                None => m.git_changes.remove(std::path::Path::new(CWD)),
+            };
+        });
+        frames(vcx, 2);
+        if m.update(vcx, |m, _| m.git_changes.get(std::path::Path::new(CWD)).copied()) == said {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("git's own answer kept replacing {said:?}");
+}
+
 #[gpui::test]
 fn the_commit_button_asks_the_agent_and_shows_only_with_changes(cx: &mut TestAppContext) {
     let (m, vcx, sid) = setup(cx);
     for dark in [false, true] {
         appearance(vcx, dark);
+        git_says(&m, vcx, Some((3, 1, 2)));
         assert!(drawn(vcx, "insp-commit"), "dark={dark}: two changed files: the button shows");
-        m.update(vcx, |m, _| {
-            let _ = m.git_changes.insert(CWD.into(), (0, 0, 0));
-        });
-        frames(vcx, 2);
+        git_says(&m, vcx, Some((0, 0, 0)));
         assert!(!drawn(vcx, "insp-commit"), "dark={dark}: no files: no button");
-        m.update(vcx, |m, _| {
-            let _ = m.git_changes.remove(std::path::Path::new(CWD));
-        });
-        frames(vcx, 2);
+        git_says(&m, vcx, None);
         assert!(!drawn(vcx, "insp-commit") && drawn(vcx, "insp-ctx"), "dark={dark}: no git answer: no changes block, the rest stays");
-        m.update(vcx, |m, _| {
-            let _ = m.git_changes.insert(CWD.into(), (3, 1, 2));
-        });
-        frames(vcx, 2);
+        git_says(&m, vcx, Some((3, 1, 2)));
     }
     let before = m.update(vcx, |m, _| m.sessions().get(sid).map(|s| s.transcript().items.len()));
     click(vcx, "insp-commit");
