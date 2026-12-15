@@ -51,6 +51,7 @@ mod panels_687;
 mod panels_703;
 mod board_701;
 mod settings_684;
+mod settings_698;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;
