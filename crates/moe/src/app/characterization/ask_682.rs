@@ -200,6 +200,7 @@ fn the_keys_pick_and_go_on(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_card_is_drawn_above_the_composer(cx: &mut gpui::TestAppContext) {
     let (_m, vcx, _id) = setup(cx, "a682-pos", perm("Bash", Some("ls"), Some("ls")));
+    super::settle_layout(vcx, &["perm-card", "composer-box"]);
     let (card, boxb) = (vcx.debug_bounds("perm-card").unwrap(), vcx.debug_bounds("composer-box").unwrap());
     assert!(card.bottom() <= boxb.top(), "the card is above the composer's box");
 }
