@@ -17,6 +17,11 @@ fn color(c: moe_plugins::wit_ui::Color) -> ui::Color {
     }
 }
 
+/// A plugin colour as the screens in moe-ui know it (the inspector's sections read it through `ShellReads::inspector_panels`).
+pub(crate) fn plugin_color(c: moe_plugins::wit_ui::Color) -> ui::Color {
+    color(c)
+}
+
 fn badge(b: &moe_plugins::wit_ui::Badge) -> ui::Badge {
     ui::Badge { text: b.text.clone(), color: color(b.color) }
 }
