@@ -1,7 +1,8 @@
 //! Main-thread stall detector: a guard that logs a warning when the step it covers takes
 //! longer than 100 ms (a frame is 16 ms; beyond this the window visibly hangs).
 
-use std::time::{Duration, Instant};
+use crate::time::Instant;
+use std::time::Duration;
 
 const LIMIT: Duration = Duration::from_millis(100);
 

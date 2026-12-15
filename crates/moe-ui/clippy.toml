@@ -1,0 +1,4 @@
+# A crate-level clippy.toml replaces the workspace one, so the thread rule is repeated here.
+# `Instant::now` can't be listed: on native web-time re-exports std's type, so clippy sees the same
+# path. tests/clock.rs guards it by reading the sources instead.
+disallowed-methods = [{ path = "std::thread::spawn", reason = "name the thread: std::thread::Builder::new().name(\"moe-<job>\".into()).spawn(..)" }]

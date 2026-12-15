@@ -3,7 +3,8 @@
 //! What needs the shell's data (sessions, textures, markdown, avatars) stays in the shell and hands this module what it reads; what the
 //! chat asks of the shell goes through [`ShellActions`].
 
-use std::time::{Duration, Instant};
+use crate::time::Instant;
+use std::time::Duration;
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{h_flex, v_flex, Disableable as _, Sizable as _};
