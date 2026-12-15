@@ -33,6 +33,7 @@ mod optimistic_536;
 mod optimistic_552;
 mod held_host_554;
 mod composer_545;
+mod composer_680;
 mod held_host_545;
 mod create_624;
 mod queued_648;

@@ -91,11 +91,11 @@ impl Moe {
     fn sleep_band(&self, snap: &(u64, String), p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let (sid, at) = (snap.0, snap.1.clone());
         let i = &self.i18n;
-        h_flex().w_full().items_center().gap(z(SP_2)).px(z(SP_3)).py(z(SP_2)).text_size(z(TXT_MD)).text_color(p.muted)
+        h_flex().debug_selector(|| "sleep-band".into()).w_full().items_center().gap(z(SP_2)).px(z(SP_3)).py(z(SP_2)).text_size(z(TXT_MD)).text_color(p.muted)
             .child(icon(ph!("clock"), 13., p.amber))
             .child(div().flex_1().min_w_0().truncate().child(i.ta("sleep-composer", &[("at", at.into())])))
-            .child(Button::new("wake-now").ghost().xsmall().label(i.t("sleep-wake-now"))
-                .on_click(cx.listener(move |this, _, _, cx| this.wake_now(sid, cx))))
+            .child(div().debug_selector(|| "wake-now".into()).child(Button::new("wake-now").ghost().xsmall().label(i.t("sleep-wake-now"))
+                .on_click(cx.listener(move |this, _, _, cx| this.wake_now(sid, cx)))))
             .into_any_element()
     }
 
@@ -108,6 +108,7 @@ impl Moe {
         let stop_tip = i.t("m-stop");
         let stop = div()
             .id("stop")
+            .debug_selector(|| "composer-stop".into())
             .size(z(GLYPH_LG))
             .flex_none()
             .rounded(z(RAD_MD))
@@ -124,6 +125,7 @@ impl Moe {
             .on_click(cx.listener(|this, _, window, cx| this.stop(window, cx)));
         let send = div()
             .id("send")
+            .debug_selector(|| "composer-send".into())
             .size(z(GLYPH_LG))
             .flex_none()
             .rounded(z(RAD_MD))
@@ -148,6 +150,7 @@ impl Moe {
                     .child(
                         div()
                             .id(eid("rm", n as u64))
+                            .debug_selector(move || format!("att-rm-{n}"))
                             .absolute()
                             .top(z(-SP_2))
                             .right(z(-SP_2))
@@ -173,6 +176,7 @@ impl Moe {
         for (n, f) in self.files.iter().enumerate() {
             let rm = div()
                 .id(eid("frm", n as u64))
+                .debug_selector(move || format!("file-rm-{n}"))
                 .size(z(GLYPH_MD))
                 .flex_none()
                 .rounded_full()
@@ -241,6 +245,7 @@ impl Moe {
         let cur_branch = self.current().and_then(|s| s.branch_name().map(str::to_string));
         let can_pick_folder = self.current().is_none();
         let attach_btn = cds_icon_btn("attach", ph!("plus"), IC_MD, false, true, i.t("attach"), p)
+            .debug_selector(|| "composer-attach".into())
             .size(z(GLYPH_LG))
             .rounded(z(RAD_MD))
             .on_click(cx.listener(|this, _, _, cx| this.pick_images(cx)));
@@ -260,6 +265,7 @@ impl Moe {
             .child(
                 v_flex()
                     .id("composer")
+                    .debug_selector(|| "composer-box".into())
                     .key_context("Composer")
                     .rounded(z(RAD_LG))
                     .border_1()
@@ -324,6 +330,7 @@ impl Moe {
             .when(!wide, |d| d.child(
                 // External chin row below the composer card, matching Claude Desktop's new Code composer.
                 h_flex()
+                    .debug_selector(|| "composer-chin".into())
                     .w_full()
                     .min_w_0()
                     .h(z(GLYPH_LG))
@@ -381,9 +388,9 @@ impl Moe {
                             .flex_none()
                             .items_center()
                             .gap(z(SP_1))
-                            .child(self.model_picker(&p, cx))
-                            .child(self.mode_picker(&p, cx))
-                            .child(self.composer_context_ring(&p, cx)),
+                            .child(div().debug_selector(|| "composer-model".into()).child(self.model_picker(&p, cx)))
+                            .child(div().debug_selector(|| "composer-mode".into()).child(self.mode_picker(&p, cx)))
+                            .child(div().debug_selector(|| "composer-ring".into()).child(self.composer_context_ring(&p, cx))),
                     ),
             ))
             .children(typing)
