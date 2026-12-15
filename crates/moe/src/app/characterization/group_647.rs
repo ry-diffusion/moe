@@ -31,7 +31,7 @@ fn say(m: &M, vcx: &mut Vcx, text: &str) {
     settle(m, vcx);
 }
 
-/// (the chat's id, its user messages and errors, the helpers as (bot id, session), the chat's child sessions' folders)
+/// (the chat's id, its user messages and errors, the helpers as (bot id, session), the folders of the orchestrators (coordinators))
 type Seen = (u64, Vec<String>, Vec<String>, Vec<(String, u64)>, Vec<std::path::PathBuf>);
 
 fn seen(m: &M, vcx: &mut Vcx) -> Seen {
@@ -42,7 +42,9 @@ fn seen(m: &M, vcx: &mut Vcx) -> Seen {
             let users = items.iter().filter_map(|i| if let Item::User { text, .. } = i { Some(text.clone()) } else { None }).collect();
             let errors = items.iter().filter_map(|i| if let Item::Error { text } = i { Some(text.clone()) } else { None }).collect();
             let helpers = h.bot_helpers.iter().filter(|b| b.main == chat).map(|b| (b.bot.clone(), b.sid)).collect();
-            let kids = h.sessions.iter().filter(|s| s.parent == Some(chat) && s.role == "chat").map(|s| s.cwd.clone()).collect();
+            // Card #669: a project's participant is its orchestrator (a coordinator), not a session of the chat's own; nothing is a child of the chat.
+            assert!(h.sessions.iter().all(|s| s.parent != Some(chat) || s.role != "chat"), "no project session is a child of the chat");
+            let kids = h.sessions.iter().filter(|s| s.role == "coordinator").map(|s| s.cwd.clone()).collect();
             (chat, users, errors, helpers, kids)
         })
     })
@@ -68,10 +70,8 @@ fn a_project_joins_the_same_chat_and_the_next_ask_continues_its_session(cx: &mut
     say(&m, vcx, "@Projeto A faz isso");
     let (chat, users, _, helpers, kids) = seen(&m, vcx);
     assert_eq!(users, ["@Projeto A faz isso"], "the message is in this chat, no other chat was opened");
-    assert_eq!(kids, [std::path::PathBuf::from(PROJECT)], "a session in the project's folder, linked to the chat");
-    assert_eq!(helpers.len(), 1, "and no Fujoshi over it: {helpers:?}");
-    assert_eq!(helpers[0].0, moe_host::participants::participant_id(std::path::Path::new(PROJECT)));
-    let first = helpers[0].1;
+    assert_eq!(kids, [std::path::PathBuf::from(PROJECT)], "the project's orchestrator was made, in the project's folder");
+    assert!(helpers.is_empty(), "and no Fujoshi over it: {helpers:?}");
 
     // The next message with the project goes to the same session.
     say(&m, vcx, "@Projeto A e agora?");
@@ -79,12 +79,12 @@ fn a_project_joins_the_same_chat_and_the_next_ask_continues_its_session(cx: &mut
     assert_eq!(chat2, chat, "still the same chat");
     assert_eq!(users.len(), 2);
     assert_eq!(kids.len(), 1, "continued, not started again");
-    assert_eq!(helpers.iter().map(|h| h.1).collect::<Vec<_>>(), [first]);
+    assert!(helpers.is_empty(), "{helpers:?}");
 
     // A message with no "@" afterwards is the Fujoshi's again.
     say(&m, vcx, "e você, Fujoshi?");
     let (_, _, _, helpers, _) = seen(&m, vcx);
-    assert!(helpers.iter().any(|h| h.0 == "fujoshi") && helpers.len() == 2, "{helpers:?}");
+    assert!(helpers.iter().any(|h| h.0 == "fujoshi") && helpers.len() == 1, "{helpers:?}");
 }
 
 #[gpui::test]

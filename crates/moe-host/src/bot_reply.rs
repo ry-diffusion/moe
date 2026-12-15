@@ -5,7 +5,6 @@
 
 use moe_acp::AgentKind;
 use moe_core::{Item, Level};
-use std::path::PathBuf;
 
 use crate::bots::{Bot, BotTools};
 use crate::edit::{Assign, SessionEdit};
@@ -24,9 +23,6 @@ pub struct BotHelper {
     pub sid: u64,
     /// How many items of the conversation the helper has been told about.
     pub seen: usize,
-    /// A project that joined the chat (card #647): its own visible session (a child of the chat, in the project's folder) answers, and this
-    /// stands in for the [`Bot`] it is not. `None` for a bot.
-    pub participant: Option<Bot>,
 }
 
 /// How many times bots may hand the conversation to each other after one message of the user (card #616): the chain ends there.
@@ -96,7 +92,7 @@ impl Host {
         } else {
             let sid = self.start_bot_helper(main, &bot, agent, &title, &context);
             self.bot_helpers.retain(|h| !(h.main == main && h.bot == bot.id));
-            self.bot_helpers.push(BotHelper { main, bot: bot.id.clone(), sid, seen, participant: None });
+            self.bot_helpers.push(BotHelper { main, bot: bot.id.clone(), sid, seen });
             (sid, ask)
         };
         tracing::info!(main, helper = sid, bot = %bot.id, "bot asked");
@@ -149,18 +145,10 @@ impl Host {
     /// The words the helper said since the request go into the conversation under the bot's name (or the failure does).
     pub fn bot_collect(&mut self, sid: u64) {
         let Some(h) = self.bot_helpers.iter().find(|h| h.sid == sid).cloned() else { return };
-        let Some(bot) = h.participant.clone().or_else(|| self.all_bots().into_iter().find(|b| b.id == h.bot)) else { return };
+        let Some(bot) = self.all_bots().into_iter().find(|b| b.id == h.bot) else { return };
         let Some(helper) = self.session(sid) else { return };
         let from = helper.t.items.iter().rposition(|i| matches!(i, Item::User { .. })).map_or(0, |i| i + 1);
-        let (mut said, mut failed, mut tools) = (Vec::new(), Vec::new(), 0u32);
-        for it in helper.t.items.iter().skip(from) {
-            match it {
-                Item::Tool(_) => tools += 1,
-                Item::Agent { text, .. } if !text.trim().is_empty() => said.push(text.trim().to_string()),
-                Item::Error { text } => failed.push(text.clone()),
-                _ => {}
-            }
-        }
+        let (said, failed, tools) = crate::chat_ask::said_in(helper.t.items.iter().skip(from));
         let item = if said.is_empty() {
             Item::Error { text: self.i18n.ta("bot-failed", &[("name", bot.name.clone().into()), ("why", failed.first().cloned().unwrap_or_else(|| self.i18n.t("bot-no-answer")).into())]) }
         } else {
@@ -206,7 +194,7 @@ impl Host {
 
     /// A bot's answer that starts a line with "@Other request" hands the conversation to that bot: bots talk to each other, at most
     /// [`MAX_HOPS`] times after one message of the user, and never the same ask three times (the guard of #560, `LoopGuard`).
-    fn bot_chain(&mut self, main: u64, from: &Bot, reply: &str) {
+    pub(crate) fn bot_chain(&mut self, main: u64, from: &Bot, reply: &str) {
         let bots = self.all_bots();
         let found = reply.lines().find_map(|l| crate::bots::parse_mention(l, &bots).filter(|(b, _)| b.id != from.id)).map(|(b, ask)| (b.id.clone(), ask.to_string()));
         // A line that starts with a project's name hands the chat to that project (card #647).
@@ -228,74 +216,7 @@ impl Host {
     }
 }
 
-/// The permission mode of a project's session in a group chat: it approves its own tools (see `Host::project_ask`).
-pub const PROJECT_PERM_MODE: &str = "bypassPermissions";
-
-/// What a project is told the first time it is brought into a chat: where it is and the conversation, as one preamble.
-pub fn project_preamble(name: &str, context: &str) -> String {
-    format!("You were brought into a group chat by the user with \"@{name}\". You work in this project's folder. Answer in the chat: the user sees your final words there, and your tool calls stay folded. Answer only the last request. To bring another participant in, start a line with its name (\"@Name what you ask\"). The conversation so far is below.\n\n{context}")
-}
-
 impl Host {
-    /// A project joins chat `main` (card #647): "@Project text". Its agent is a normal session in the project's folder, a child of the chat;
-    /// the first ask starts it with the chat so far, the next ones go to the same session with what the chat did since. Its answer lands in
-    /// the chat under the project's name (`bot_collect`). `shown` is the user's message to put in the chat (`None` for a hand-over).
-    pub fn project_ask(&mut self, main: u64, project: PathBuf, name: String, shown: Option<String>, ask: String) {
-        if shown.is_some() {
-            self.bot_hops.remove(&main);
-        }
-        let id = participant_id(&project);
-        let who = Bot { id: id.clone(), name: name.clone(), avatar: String::new(), agent: None, profile_id: None, instructions: String::new(), tools: BotTools::None, builtin: false };
-        let Some(m) = self.session(main).filter(|m| m.transcript_loaded) else {
-            tracing::warn!(main, "project_ask: the chat is not loaded");
-            return;
-        };
-        let (agent, context) = (m.agent, transcript_context(m));
-        let existing = self.project_session(main, &id, &project);
-        if let Some((sid, _)) = existing
-            && self.session(sid).is_some_and(|s| s.running)
-        {
-            self.push_item(main, Item::Error { text: self.i18n.ta("bot-still-answering", &[("name", name.clone().into())]) });
-            return;
-        }
-        let now = u64::try_from(crate::retry_host::now_secs()).unwrap_or(0);
-        let missed = existing.map(|(_, seen)| items_markdown(self.session(main).map(|m| m.t.items.iter().skip(seen)).into_iter().flatten()));
-        if let Some(shown) = shown {
-            self.push_item(main, Item::User { text: shown, images: vec![], files: vec![], at: now, system: None });
-        }
-        let seen = self.session(main).map_or(0, |m| m.t.items.len());
-        self.bot_helpers.retain(|h| !(h.main == main && h.bot == id));
-        // The user's call (2026-12-14): a project in a group chat approves its own tools. Nobody watches its session there, so a prompt
-        // would hang the chat on "typing" forever. A session made before this is switched when it is asked again.
-        let (sid, text) = if let (Some((sid, _)), Some(missed)) = (existing, missed) {
-            if let Some(s) = self.session_mut(sid) {
-                s.perm_mode = PROJECT_PERM_MODE.into();
-            }
-            (sid, format!("{}{ask}", catch_up(&missed)))
-        } else {
-            let sid = self.insert_session(agent, project.clone(), Some(main), None, Level::default(), PROJECT_PERM_MODE);
-            let summary: String = ask.lines().next().unwrap_or_default().chars().take(60).collect();
-            self.edit(sid, SessionEdit::Assign(Assign { title: Some(format!("{name}: {summary}")), preamble: Some(project_preamble(&name, &context)), ..Assign::default() }));
-            (sid, ask)
-        };
-        self.bot_helpers.push(BotHelper { main, bot: id, sid, seen, participant: Some(who) });
-        tracing::info!(main, session = sid, project = %project.display(), "project asked in the chat");
-        self.send_prompt(sid, text, vec![], vec![], None);
-    }
-
-    /// The session that answers for the project in chat `main`, and how many of the chat's items it has been told about: the one in use, or,
-    /// after a restart, the chat's child session in that folder (told about the chat up to the project's last reply).
-    fn project_session(&self, main: u64, id: &str, project: &std::path::Path) -> Option<(u64, usize)> {
-        if let Some(h) = self.bot_helpers.iter().find(|h| h.main == main && h.bot == id)
-            && self.session(h.sid).is_some_and(|s| !s.archived)
-        {
-            return Some((h.sid, h.seen));
-        }
-        let sid = self.sessions.iter().find(|s| s.parent == Some(main) && s.role == "chat" && !s.archived && s.cwd == project)?.id;
-        let seen = self.session(main).and_then(|m| m.t.items.iter().rposition(|i| matches!(i, Item::BotReply { bot, .. } if bot == id))).map_or(0, |i| i + 1);
-        Some((sid, seen))
-    }
-
     /// Puts the user's message and a note in chat `main`, with nobody asked: an unknown name, an empty ask.
     pub fn group_note(&mut self, main: u64, shown: String, note: String) {
         let now = u64::try_from(crate::retry_host::now_secs()).unwrap_or(0);
