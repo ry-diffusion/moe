@@ -251,6 +251,10 @@ impl Moe {
         let mut out = v_flex().child(
             h_flex()
                 .id(key.clone())
+                .debug_selector({
+                    let key = key.clone();
+                    move || key.to_string()
+                })
                 .h(z(ROW_LIST))
                 .w_full()
                 .px(z(SP_2))
@@ -311,6 +315,10 @@ impl Moe {
                         .child(
                             h_flex()
                                 .id(SharedString::from(format!("res-name-{}", pr.pid)))
+                                .debug_selector({
+                                    let pid = pr.pid;
+                                    move || format!("res-name-{pid}")
+                                })
                                 .flex_1()
                                 .min_w_0()
                                 .overflow_hidden()
@@ -349,7 +357,7 @@ impl Moe {
         let busy = r.disk.values().any(Option::is_none);
 
         let sort_btn = |id: &'static str, by: SortBy, w: Option<f32>, text: String, cx: &mut Context<Self>| {
-            let d = h_flex().id(id).flex_none().justify_end().gap(z(SP_1)).cursor_pointer().text_color(if sort == by { p.text } else { p.subtle }).child(text);
+            let d = h_flex().id(id).debug_selector(move || id.to_string()).flex_none().justify_end().gap(z(SP_1)).cursor_pointer().text_color(if sort == by { p.text } else { p.subtle }).child(text);
             let d = match w {
                 Some(w) => d.w(z(w)),
                 None => d,
@@ -510,6 +518,28 @@ impl Moe {
             );
         }
         div().id("resources").size_full().overflow_y_scroll().child(body).into_any_element()
+    }
+}
+
+/// Test seams of the Task Manager: what a sample would have left in it (no sampler runs).
+#[cfg(test)]
+impl Panels {
+    pub(crate) fn set_res_for_test(&mut self, snap: Vec<Entry>, sessions: Vec<(u64, &str, &str, PathBuf)>) {
+        self.res.ticking = true;
+        self.res.snap = snap;
+        self.res.sessions = sessions.into_iter().map(|(sid, key, title, project)| SessMeta { sid, key: key.into(), title: title.into(), project, worktree: None }).collect();
+    }
+
+    pub(crate) fn res_sort_for_test(&self) -> &'static str {
+        match self.res.sort {
+            SortBy::Cpu => "cpu",
+            SortBy::Mem => "mem",
+            SortBy::Disk => "disk",
+        }
+    }
+
+    pub(crate) fn res_is_open_for_test(&self, owner: &Owner) -> bool {
+        self.res.open.contains(owner)
     }
 }
 
