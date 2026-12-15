@@ -369,7 +369,7 @@ fn permission_rules_and_rules_files_go_through_the_shell(cx: &mut gpui::TestAppC
     assert_eq!(m.read_with(vcx, |m, _| m.settings_perm_rules()), vec![rule.clone()]);
     m.update(vcx, |m, cx| m.settings_set_perm_rules(Vec::new(), cx));
     super::settle(&m, vcx);
-    assert!(m.read_with(vcx, |m, _| m.settings_perm_rules()).is_empty());
+    assert_eq!(m.read_with(vcx, |m, _| m.settings_perm_rules()), Vec::new());
 
     // The Rules page lists the two global files first, and saves like the old window: a change on disk since it was opened is a conflict.
     let files = m.read_with(vcx, |m, _| m.settings_rule_files());
