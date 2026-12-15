@@ -70,7 +70,38 @@ pub fn update_branch(wt: &Path, base: &str) -> Result<(), String> {
     }
 }
 
+/// The tree a card's own gate passed on, read from its `gates passed at <sha> tree <tree>` log line. Card #716, ADR 0043 amendment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatedTree {
+    pub card: i64,
+    pub tree: String,
+    /// Unix seconds of the log line.
+    pub at: i64,
+}
+
+/// The newest tree a card's gate passed on, from its events; none for lines written before the amendment.
+pub fn gated_tree(card: i64, events: &[moe_db::CardEvent]) -> Option<GatedTree> {
+    let e = events.iter().rev().find(|e| e.kind == "gate" && resume::parse_gates_passed(&e.text).is_some())?;
+    let (_, tree) = resume::parse_gates_passed(&e.text)?;
+    Some(GatedTree { card, tree: tree?.to_string(), at: e.at })
+}
+
+/// pt-BR "how long ago" for the skip note.
+fn ago(secs: i64) -> String {
+    match secs.max(0) {
+        s if s < 90 => format!("há {s} s"),
+        s if s < 5400 => format!("há {} min", s / 60),
+        s => format!("há {} h", s / 3600),
+    }
+}
+
 pub fn integrate_with(project: &Path, branch: &str, base: Option<String>, revision: Option<&DiffRevision>, gates: impl FnOnce(&Path) -> (bool, String)) -> Result<String, String> {
+    integrate_with_gated(project, branch, base, revision, None, gates)
+}
+
+/// [`integrate_with`], skipping the gates when the merge's tree is exactly `gated` and the card already contained the base (ADR 0043,
+/// amended: a result is tied to the tree it tested). Any other tree, or a base that moved since the card's gate, runs the gates as always.
+pub fn integrate_with_gated(project: &Path, branch: &str, base: Option<String>, revision: Option<&DiffRevision>, gated: Option<&GatedTree>, gates: impl FnOnce(&Path) -> (bool, String)) -> Result<String, String> {
     let current = git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
     if let Some(base) = base
         && current != base
@@ -99,6 +130,15 @@ pub fn integrate_with(project: &Path, branch: &str, base: Option<String>, revisi
         return Err(format!("merge conflict: {e}"));
     }
     let merged = git(project, &["rev-parse", "HEAD"])?;
+    // Skip only on exact tree equality, and only if the base had not moved: the card branch already held the base HEAD (ADR 0043, amended by docs/adr/0094-a-gate-result-is-tied-to-the-tested-tree-and-an-integrate-whose-merge-has-that-tree-skips-its-gate-amends-adr-0043.md).
+    if let Some(g) = gated
+        && git(project, &["merge-base", "--is-ancestor", &head, target]).is_ok()
+        && git(project, &["rev-parse", "HEAD^{tree}"]).is_ok_and(|t| t == g.tree)
+    {
+        let note = format!("gate do integrate pulada: árvore idêntica a {} que passou {}", g.tree, ago(crate::limits::now_secs() - g.at));
+        crate::store::log_card("gate log", g.card, "gate", &note);
+        return Ok(note);
+    }
     let (ok, out) = gates(project);
     if !ok {
         // Gates run for minutes: undo only if the checkout is still exactly as the merge left
@@ -134,6 +174,8 @@ pub struct IntegrateJob {
     pub branch: String,
     pub worktree: Option<PathBuf>,
     pub revision: DiffRevision,
+    /// The tree the card's own gate passed on, when it logged one.
+    pub gated: Option<GatedTree>,
 }
 
 impl IntegrateJob {
@@ -165,7 +207,7 @@ impl IntegrateJob {
             move || {
                 let base = base_branch(&self.project);
                 let gates = make_gates(&self.project);
-                let r = integrate_with(&self.project, &self.branch, base.clone(), Some(&self.revision), gates);
+                let r = integrate_with_gated(&self.project, &self.branch, base.clone(), Some(&self.revision), self.gated.as_ref(), gates);
                 resolve_conflict_retry(r, &self.branch, self.worktree.as_deref(), base)
             },
         );
@@ -229,9 +271,10 @@ impl Host {
             let record = moe_core::consequences::read_record(id, "<your decision>");
             return Err(Said(format!("card #{id} is held until the orchestrator reads its diff ({}). Read it, then board_decide card={id} text \"{record}\"; integrate works after that.", why.join("; "))));
         }
+        let gated = crate::store::read("events", |db| db.events(id)).and_then(|ev| gated_tree(id, &ev));
         self.integrating = Some(id);
         crate::store::log_card("gate log", id, "gate", &format!("{}base={} head={}", resume::INTEGRATE_STARTED, revision.base, revision.head));
-        Ok(IntegrateJob { card: id, project: project.to_path_buf(), worktree: card.worktree.clone().map(PathBuf::from), branch, revision })
+        Ok(IntegrateJob { card: id, project: project.to_path_buf(), worktree: card.worktree.clone().map(PathBuf::from), branch, revision, gated })
     }
 
     /// Why a ready card waits for the orchestrator to read its diff (card #618); empty when it is common or already decided. The one gate
@@ -536,6 +579,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    fn gated(d: &Path, rev: &str) -> GatedTree {
+        GatedTree { card: 4, tree: sh(d, &["rev-parse", &format!("{rev}^{{tree}}")]), at: crate::limits::now_secs() - 120 }
+    }
+
+    #[test]
+    fn a_merge_with_the_gated_tree_skips_the_second_gate() {
+        let d = repo("skip");
+        let g = gated(&d, "feat");
+        let out = integrate_with_gated(&d, "feat", Some("main".into()), None, Some(&g), |_| panic!("the gate must be skipped")).unwrap();
+        assert!(out.contains(&format!("árvore idêntica a {}", g.tree)) && out.contains("há 2 min"), "{out}");
+        assert_ne!(sh(&d, &["rev-parse", "HEAD"]), sh(&d, &["rev-parse", "feat"]), "the merge commit is still made");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn develop_ahead_of_the_gated_card_runs_the_gate() {
+        let d = repo("ahead");
+        let g = gated(&d, "feat");
+        std::fs::write(d.join("c"), "c").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "develop moved"]);
+        let ran = std::cell::Cell::new(false);
+        integrate_with_gated(&d, "feat", Some("main".into()), None, Some(&g), |_| {
+            ran.set(true);
+            (true, "ok".into())
+        })
+        .unwrap();
+        assert!(ran.get(), "develop moved since the card's gate: the full gate runs");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gated_tree_comes_from_the_latest_gate_pass_line() {
+        let ev = |at, text: &str| moe_db::CardEvent { id: at, card_id: 4, at, kind: "gate".into(), text: text.into() };
+        assert_eq!(gated_tree(4, &[ev(1, "gates passed at a tree t1"), ev(2, "gates passed at b tree t2"), ev(3, "gates passed; clean-context review started")]), Some(GatedTree { card: 4, tree: "t2".into(), at: 2 }));
+        assert_eq!(gated_tree(4, &[ev(1, "gates passed at a")]), None);
+    }
+
     #[test]
     fn failed_gates_undo_the_merge_when_nothing_else_happened() {
         let d = repo("undo");
@@ -586,7 +667,7 @@ mod tests {
 
     fn job_for(d: &Path) -> IntegrateJob {
         let revision = DiffRevision { base: git(d, &["rev-parse", "HEAD"]).unwrap(), head: git(d, &["rev-parse", "feat"]).unwrap() };
-        IntegrateJob { card: 4, project: d.to_path_buf(), branch: "feat".into(), worktree: None, revision }
+        IntegrateJob { card: 4, project: d.to_path_buf(), branch: "feat".into(), worktree: None, revision, gated: None }
     }
 
     /// Card #451: integrate never blocks the UI. The merge and a slow gate run on a gate slot thread, the caller's

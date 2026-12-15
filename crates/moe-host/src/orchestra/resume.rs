@@ -11,6 +11,18 @@ use super::git;
 
 /// Logged (kind "gate") when the gates pass, before the reviewer starts: `gates passed at <sha>`.
 pub const GATES_PASSED: &str = "gates passed at ";
+/// Between the sha and the tree hash of that same line: `gates passed at <sha> tree <tree>`. The tree is what ADR 0043 (amended) ties the
+/// result to, so an integrate whose merge has the identical tree skips its second gate.
+pub const GATES_TREE: &str = " tree ";
+
+/// (sha, tree) of a `gates passed at ...` line; the tree is absent on lines written before the amendment.
+pub fn parse_gates_passed(text: &str) -> Option<(&str, Option<&str>)> {
+    let rest = text.strip_prefix(GATES_PASSED)?;
+    Some(match rest.split_once(GATES_TREE) {
+        Some((sha, tree)) => (sha.trim(), Some(tree.trim()).filter(|t| !t.is_empty())),
+        None => (rest.trim(), None),
+    })
+}
 /// Logged (kind "gate") each time startup re-runs gates or re-spawns a reviewer for a card.
 pub const RESUMED: &str = "resumed at startup";
 /// Logged (kind "gate") before an integrate merges: `integrate started base=<sha> head=<sha>`.
@@ -66,9 +78,9 @@ pub fn plan_validating(lane: &str, events: &[Ev], head: Option<&str>, reviewer_l
     if resumes >= MAX_RESUMES {
         return ValidatingPlan::NeedsYou(format!("Moe restarted {resumes} times with this card in validating and it never finished; a person needs to look."));
     }
-    let passed = recent.iter().rev().find_map(|(k, t)| (k == "gate").then(|| t.strip_prefix(GATES_PASSED)).flatten());
+    let passed = recent.iter().rev().find_map(|(k, t)| (k == "gate").then(|| parse_gates_passed(t).map(|(sha, _)| sha)).flatten());
     match (passed, head) {
-        (Some(sha), Some(head)) if sha.trim() == head => ValidatingPlan::Reviewer(head.to_string()),
+        (Some(sha), Some(head)) if sha == head => ValidatingPlan::Reviewer(head.to_string()),
         _ => ValidatingPlan::Regate,
     }
 }
@@ -169,6 +181,15 @@ mod tests {
 
     fn ev(k: &str, t: &str) -> Ev {
         (k.into(), t.into())
+    }
+
+    #[test]
+    fn gates_passed_line_carries_the_tree_and_old_lines_still_parse() {
+        assert_eq!(parse_gates_passed("gates passed at abc tree def"), Some(("abc", Some("def"))));
+        assert_eq!(parse_gates_passed("gates passed at abc"), Some(("abc", None)));
+        assert_eq!(parse_gates_passed("gates passed; clean-context review started"), None);
+        let e = [ev("move", "→ validating"), ev("gate", "gates passed at abc tree def")];
+        assert_eq!(plan_validating("validating", &e, Some("abc"), false, false), ValidatingPlan::Reviewer("abc".into()));
     }
 
     #[test]
