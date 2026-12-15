@@ -20,6 +20,9 @@ const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>] [--li
        moe-daemon devbox add <ssh-host> --binary <file> --sha256 <hex>
                                                      (fallback when the download or verification fails: a binary you built yourself, see the daemon README)
 
+       moe-daemon devbox forget <ssh-host>
+                                                     (unpair: deletes this Mac's token for that devbox from the keychain and the token file; pair again to reconnect)
+
        moe-daemon proto dump <file>   print a protocol frame saved as bytes (a golden fixture, a captured frame) as readable Debug text
 
 Runs Moe's core with no window: the Host, the store, plugins and the sessions MCP socket. No network listener is opened unless you pass
@@ -171,6 +174,14 @@ fn init_tracing() {
 /// `moe-daemon devbox add`: shows the exact commands, asks, then runs the flow of [`moe_daemon::devbox`] (card #605).
 fn devbox_add(args: &[String]) -> Result<()> {
     use moe_daemon::devbox::{self, Artifact, Setup};
+    if let (Some("forget"), Some(host)) = (args.first().map(String::as_str), args.get(1)) {
+        let state_dir = moe_db::data_dir();
+        let host = devbox::check_host(host).map_err(|e| eyre!(e))?;
+        let setup_store = devbox::system_store(&state_dir);
+        devbox::forget(&setup_store, &state_dir, host).map_err(|e| eyre!(e))?;
+        println!("The token for {host} is deleted from this Mac. Pair again to reconnect; on the devbox, `moe-daemon revoke` removes this device there.");
+        return Ok(());
+    }
     let (Some("add"), Some(host)) = (args.first().map(String::as_str), args.get(1)) else { return Err(eyre!(USAGE)) };
     let (mut binary, mut sha, mut version) = (None, None, None);
     let mut rest = args[2..].iter();
@@ -212,7 +223,7 @@ fn devbox_add(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let added = devbox::run(&setup, &plan.confirm()).map_err(|e| eyre!(e))?;
-    println!("Paired (scope {}). Token file: {}", added.scope, added.token_file.display());
+    println!("Paired (scope {}). The device token is kept in the {}.", added.scope, if added.stored_in == "keychain" { "system keychain" } else { "private token file (no keychain found)" });
     println!("Tunnel on 127.0.0.1:{} (Ctrl-C to close). Projects on the devbox:", added.tunnel.local_port);
     for p in &added.projects {
         println!("  {p}");

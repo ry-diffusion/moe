@@ -24,7 +24,7 @@ futures.workspace = true
 moe-acp.workspace = true
 moe-core.workspace = true
 moe-db.workspace = true
-moe-host.workspace = true
+moe-host = { workspace = true, features = ["os-keyring"] }
 moe-i18n.workspace = true
 moe-mcp.workspace = true
 moe-plugins.workspace = true

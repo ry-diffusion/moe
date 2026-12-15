@@ -12,17 +12,22 @@
 //! - [`Plan`] lists the exact command lines, and [`Plan::confirm`] is the only way to a [`Confirmed`], which [`run`] requires.
 //! - The binary's SHA-256 is checked locally before any byte leaves, and again on the devbox after the upload; a different hash removes
 //!   the upload and aborts before anything is installed.
-//! - The device token is stored in a `0600` file under a `0700` directory (no #542 store exists yet) and is never logged: no type here
-//!   prints it.
+//! - The device token goes to [`moe_host::token_store::TokenStore`] (card #542): the Keychain on macOS, the Secret Service on Linux, a strict
+//!   `0600` file when there is none. It is never logged: no type here prints it. A token an older build left in `devboxes/<host>.token` is moved
+//!   there on first read ([`saved_token`]) and the file is deleted; [`forget`] deletes it again when the user unpairs.
 
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, BufReader};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use moe_proto::pair::{PairFrame, PairRequest, PairedFrame};
 use moe_proto::{ClientKind, CommandFrame, Envelope, Event, Hello, HelloFrame, PROTOCOL, ProtoVersion, Reply, RequestId};
+
+use moe_host::token_store::{Migration, TokenStore};
+use moe_host::ws_client::Secret;
 
 use crate::secret::sha256_hex;
 
@@ -90,8 +95,10 @@ pub struct Setup {
     pub verify_key: Option<ed25519_dalek::VerifyingKey>,
     pub host: String,
     pub artifact: Artifact,
-    /// Where the token file goes (`<state_dir>/devboxes/<host>.token`).
+    /// The data directory: the fallback token file goes under `<state_dir>/secrets`, and an older build's token under `<state_dir>/devboxes`.
     pub state_dir: PathBuf,
+    /// Where the device token is kept. The system one by default (OS keychain, then a `0600` file); tests give a file-only store.
+    pub tokens: Arc<TokenStore>,
     /// The name this device gives itself on the devbox.
     pub device_name: String,
     /// The port of the devbox daemon's listener (`install --listen`).
@@ -111,6 +118,7 @@ impl Setup {
             verify_key: None,
             host: host.to_string(),
             artifact,
+            tokens: Arc::new(system_store(&state_dir)),
             state_dir,
             device_name: device_name.to_string(),
             listen_port: crate::service::DEFAULT_LISTEN_PORT,
@@ -205,9 +213,9 @@ impl Plan {
     }
 }
 
-/// What a successful setup leaves: the token file and the open tunnel.
+/// What a successful setup leaves: where the token was kept ("keychain" or "file") and the open tunnel.
 pub struct Added {
-    pub token_file: PathBuf,
+    pub stored_in: &'static str,
     pub scope: String,
     pub tunnel: Tunnel,
     /// The projects the devbox listed through the tunnel with the new token.
@@ -307,7 +315,7 @@ pub fn run(setup: &Setup, _confirmed: &Confirmed) -> Result<Added, Error> {
 
     // 3. pair over the one session that also carries the forward
     let (token, scope) = pair(setup)?;
-    let token_file = store_token(&setup.state_dir, &setup.host, &token)?;
+    let stored_in = store_token(setup, &token)?;
 
     // 4. the listener
     ssh_output(setup, "install --listen", &format!("{REMOTE_BIN} install --listen {}", setup.listen_port), None)?;
@@ -329,7 +337,7 @@ pub fn run(setup: &Setup, _confirmed: &Confirmed) -> Result<Added, Error> {
         tracing::warn!(host = %setup.host, error = %e, "the devbox paired but did not list its projects through the tunnel");
         Vec::new()
     });
-    Ok(Added { token_file, scope, tunnel, projects })
+    Ok(Added { stored_in, scope, tunnel, projects })
 }
 
 fn pair(setup: &Setup) -> Result<(String, String), Error> {
@@ -405,45 +413,39 @@ fn connect_retry(port: u16, within: Duration) -> Result<TcpStream, Error> {
     }
 }
 
-/// The token in a `0600` file inside a `0700` directory; replaced atomically. The value is never logged.
-pub fn store_token(state_dir: &Path, host: &str, token: &str) -> Result<PathBuf, Error> {
-    let dir = state_dir.join("devboxes");
-    private_dir(&dir)?;
+/// The store `moe-daemon devbox` uses: the OS keychain, then a `0600` file under `<state_dir>/secrets`.
+pub fn system_store(state_dir: &Path) -> TokenStore {
+    TokenStore::system(state_dir)
+}
+
+/// Keeps the new token and drops a copy an older build may have left in its plain file. Returns where it is kept. The value is never logged.
+pub fn store_token(setup: &Setup, token: &str) -> Result<&'static str, Error> {
+    let kept = setup.tokens.set(&setup.host, &Secret::new(token)).map_err(io)?;
+    let _ = std::fs::remove_file(legacy_token_file(&setup.state_dir, &setup.host));
+    Ok(kept)
+}
+
+/// Where builds before card #542 kept the token: a plain `0600` file, `<state_dir>/devboxes/<host>.token`.
+pub fn legacy_token_file(state_dir: &Path, host: &str) -> PathBuf {
     let name: String = host.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
-    let file = dir.join(format!("{name}.token"));
-    let tmp = dir.join(format!("{name}.token.tmp"));
-    let _ = std::fs::remove_file(&tmp);
-    let mut f = create_private_file(&tmp)?;
-    f.write_all(token.as_bytes()).map_err(io)?;
-    f.sync_all().map_err(io)?;
-    std::fs::rename(&tmp, &file).map_err(io)?;
-    Ok(file)
+    state_dir.join("devboxes").join(format!("{name}.token"))
 }
 
-/// A `0700` directory on Unix. On Windows there are no mode bits: the directory lives under the user's profile, whose ACL already keeps
-/// other users out (ADR 0021), so it is just created.
-#[cfg(unix)]
-fn private_dir(dir: &Path) -> Result<(), Error> {
-    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(io)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(io)
+/// The paired token for `host`, moving it out of an older build's plain file first if that is where it still is. `Migration::PairAgain`
+/// means the old token could not be moved: the caller asks the user to pair again (`token-pair-again`).
+pub fn saved_token(tokens: &TokenStore, state_dir: &Path, host: &str) -> Result<(Option<Secret>, Migration), Error> {
+    tokens.get_or_migrate(host, &legacy_token_file(state_dir, host)).map_err(io)
 }
 
-#[cfg(not(unix))]
-fn private_dir(dir: &Path) -> Result<(), Error> {
-    std::fs::create_dir_all(dir).map_err(io)
-}
-
-/// A new `0600` file on Unix; on Windows a new file inheriting the profile directory's ACL (see [`private_dir`]).
-#[cfg(unix)]
-fn create_private_file(path: &Path) -> Result<std::fs::File, Error> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map_err(io)
-}
-
-#[cfg(not(unix))]
-fn create_private_file(path: &Path) -> Result<std::fs::File, Error> {
-    std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(io)
+/// Unpair: deletes the local token from every store and the old plain file. The devbox still lists this device until it revokes it
+/// (`moe-daemon revoke <device>` there); this Mac can no longer present the token either way.
+pub fn forget(tokens: &TokenStore, state_dir: &Path, host: &str) -> Result<(), Error> {
+    let old = match std::fs::remove_file(legacy_token_file(state_dir, host)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(e)),
+        _ => Ok(()),
+    };
+    tokens.delete(host).map_err(io)?;
+    old
 }
 
 /// Handshake and `ListProjects` over the tunnel with the device's token: the proof that the devbox answers and its projects appear.
@@ -480,7 +482,7 @@ pub fn list_projects(local_port: u16, token: &str, within: Duration) -> Result<V
 /// How to undo it, shown with the plan and in the manual note.
 pub const UNINSTALL_HELP: &str = "To remove a devbox: on the devbox run `moe-daemon revoke all` (or `revoke <device>`), then `moe-daemon uninstall`, then \
 `rm -rf ~/.local/share/moe/bin`; its data (store, audit log) is in `~/.local/share/moe` and is yours to keep or delete. \
-On this Mac delete `<Moe data dir>/devboxes/<host>.token` and stop the tunnel (`ssh -N -L` process).";
+On this Mac run `moe-daemon devbox forget <host>` (it deletes the token from the Keychain / Secret Service and any token file) and stop the tunnel (`ssh -N -L` process). The device must pair again after that.";
 
 #[cfg(test)]
 mod tests {
@@ -496,16 +498,49 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    fn setup_in(dir: &Path) -> Setup {
+        let artifact = Artifact { path: dir.join("bin"), sha256: String::new(), signature: None };
+        let mut s = Setup::new("me@box", artifact, dir.to_path_buf(), "test mac").unwrap();
+        s.tokens = Arc::new(TokenStore::file_only(dir.join("secrets")));
+        s
+    }
+
     #[test]
-    fn the_token_file_is_0600_in_a_0700_directory() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = moe_tmp::TempPath::dir("devbox-token");
-        let f = store_token(dir.path(), "me@box", "TOK").unwrap();
-        assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::metadata(f.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "TOK");
-        store_token(dir.path(), "me@box", "TOK2").unwrap();
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "TOK2");
+    fn a_new_token_is_kept_in_the_store_and_a_pairing_again_drops_the_old_file() {
+        let dir = moe_tmp::TempPath::dir("devbox-store");
+        let s = setup_in(dir.path());
+        let old = legacy_token_file(dir.path(), "me@box");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "OLD").unwrap();
+        assert_eq!(store_token(&s, "TOK").unwrap(), "file");
+        assert!(!old.exists(), "no second copy in the old place");
+        assert_eq!(s.tokens.get("me@box").unwrap().unwrap().expose(), "TOK");
+    }
+
+    #[test]
+    fn a_token_from_an_older_build_moves_on_first_read_and_forget_deletes_it() {
+        let dir = moe_tmp::TempPath::dir("devbox-migrate");
+        let s = setup_in(dir.path());
+        let old = legacy_token_file(dir.path(), "me@box");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "TOK").unwrap();
+        let (got, m) = saved_token(&s.tokens, dir.path(), "me@box").unwrap();
+        assert_eq!((got.unwrap().expose(), m), ("TOK", Migration::Moved));
+        assert!(!old.exists());
+        forget(&s.tokens, dir.path(), "me@box").unwrap();
+        assert_eq!(saved_token(&s.tokens, dir.path(), "me@box").unwrap().0, None);
+        // forgetting something that was never saved is fine
+        forget(&s.tokens, dir.path(), "me@box").unwrap();
+    }
+
+    #[test]
+    fn forget_also_removes_a_token_file_that_was_never_migrated() {
+        let dir = moe_tmp::TempPath::dir("devbox-forget-old");
+        let s = setup_in(dir.path());
+        let old = legacy_token_file(dir.path(), "me@box");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "TOK").unwrap();
+        forget(&s.tokens, dir.path(), "me@box").unwrap();
+        assert!(!old.exists());
     }
 }

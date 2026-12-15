@@ -1130,6 +1130,13 @@ set-connect-unavailable = That is not possible remotely yet.
 set-connect-forbidden = This device may only read.
 set-connect-notfound = That session or card is not on the host.
 set-connect-failed = It did not go through: { $why }
+set-connect-forget = Forget this device
+set-connect-saved-keychain = Token saved in the system keychain.
+set-connect-saved-file = No keychain found: token saved in a private file only you can read.
+set-connect-forgotten = Forgotten. Pair this device again to reconnect.
+set-connect-store-error = The saved token could not be used: { $why }
+set-connect-store-open = the token file is open to other users, so Moe will not use it
+token-pair-again = The saved token was not found or was refused. Pair this device again and enter the new token.
 
 # The Chat | Code tabs (card #647)
 tab-chat = Chat
