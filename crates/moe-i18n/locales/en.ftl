@@ -329,7 +329,7 @@ board-wip = { $n }/{ $max } working{ $waiting ->
        *[other] {" · "}{ $waiting } waiting on you
     }{ $gates ->
         [0] {""}
-       *[other] {" · "}{ $gates } gate runs
+       *[other] {" · "}gates { $gates }/{ $gates_max }
     }
 orch-start = Start orchestrator
 orch-open = Open orchestrator
@@ -584,7 +584,7 @@ tray-header = { $n ->
    *[other] { $n } sessions running
 } · { $w }/{ $l } workers{ $g ->
     [0] {""}
-   *[other] {" · "}{ $g } gate runs
+   *[other] {" · "}gates { $g }/{ $gl }
 }
 tray-idle = No sessions running
 tray-needs = Needs you: #{ $id } { $title }
