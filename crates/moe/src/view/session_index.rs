@@ -1,6 +1,7 @@
 //! The sessions the sidebar draws, indexed once per frame (card #481): the index itself is `moe_ui::session_index`; the tests that
 //! build real `Session`s stay here.
 
+#[cfg(test)]
 pub(crate) use moe_ui::session_index::{NO_BRANCH, SessionIndex};
 #[cfg(test)]
 use std::path::{Path, PathBuf};

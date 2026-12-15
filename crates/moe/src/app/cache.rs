@@ -32,11 +32,6 @@ impl Moe {
         self.door_card_brief(id)
     }
 
-    /// The title of a card, from the cards cache.
-    pub fn card_title(&self, id: i64) -> Option<String> {
-        self.door_card_title(id)
-    }
-
     /// A card's lane and the flags its badge shows: (lane, sent back, in review, being integrated).
     pub fn card_badge_state(&self, id: i64) -> Option<(String, bool, bool, bool)> {
         self.door_card_badge_state(id)

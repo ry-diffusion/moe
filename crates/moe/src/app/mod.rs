@@ -103,7 +103,6 @@ pub struct Moe {
     /// Projects whose discovered worktrees are expanded.
     pub show_worktrees: HashSet<PathBuf>,
     /// Sidebar rows with hover-only actions: last hover state per (kind, id). Absent = never hovered (no slide on first paint).
-    pub row_hover: HashMap<(&'static str, u64), bool>,
     pub inspector_open: bool,
     pub inspector_anim: u64,
     /// The Settings panel while it is open (⌘, closes it again): weak, so it reads as gone once the dialog has unmounted (card #684).
@@ -390,7 +389,6 @@ impl Moe {
             sidebar_anim: 0,
             collapsed: s.collapsed.iter().cloned().collect(),
             show_worktrees: HashSet::new(),
-            row_hover: HashMap::new(),
             inspector_open: s.inspector.unwrap_or(true),
             inspector_anim: 0,
             settings_view: None,

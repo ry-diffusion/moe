@@ -9,7 +9,6 @@ use gpui::{
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
-use gpui::component::menu::ContextMenuExt as _;
 use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
@@ -45,7 +44,6 @@ mod sidebar_top;
 use popovers::ContextPopover;
 use popovers::LimitRow;
 use moe_ui::artifacts::artifact_icon;
-use chrome::cds_icon_btn;
 use popovers::context_ring;
 use markdown::leading_card_id;
 use popovers::render_limit_rows;
@@ -67,7 +65,6 @@ const ROW_H: f32 = ROW_LIST;
 
 // Claude Desktop (CDS) icon scale calibrated for Moe's ZOOM (1.2):
 // md = 20px (z(SP_4) ≈ 20.4px), sm = 16px (z(SP_4) ≈ 16.8px), xs = 12-13px (z(SP_3) ≈ 13.8px).
-pub(crate) use moe_ui::kit::IC_XS;
 
 pub(crate) use moe_ui::kit::IC_SM;
 

@@ -48,6 +48,112 @@ impl moe_ui::shell::ShellReads for Moe {
         self.door_bots().iter().map(|b| b.name.clone()).collect()
     }
 
+    fn sidebar_open(&self) -> bool {
+        self.sidebar_open
+    }
+
+    fn sidebar_anim(&self) -> u64 {
+        self.sidebar_anim
+    }
+
+    fn code_projects(&self) -> Vec<std::path::PathBuf> {
+        Moe::code_projects(self)
+    }
+
+    fn hidden_from_code(&self, id: u64) -> bool {
+        Moe::hidden_from_code(self, id)
+    }
+
+    fn code_running_count(&self) -> usize {
+        Moe::code_running_count(self)
+    }
+
+    fn coordinator(&self, project: &std::path::Path) -> Option<u64> {
+        Moe::coordinator(self, project)
+    }
+
+    fn worktrees_of(&self, project: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
+        Moe::worktrees_of(self, project).into_iter().map(|w| (w.path, w.branch)).collect()
+    }
+
+    fn is_collapsed(&self, project: &std::path::Path) -> bool {
+        self.collapsed.contains(project)
+    }
+
+    fn worktrees_shown(&self, project: &std::path::Path) -> bool {
+        self.show_worktrees.contains(project)
+    }
+
+    fn agents_open(&self, coordinator: u64) -> bool {
+        self.panels.agents_open.contains(&coordinator)
+    }
+
+    fn selected_sessions(&self) -> &std::collections::HashSet<u64> {
+        &self.selected_sessions
+    }
+
+    fn show_archived(&self) -> bool {
+        self.show_archived
+    }
+
+    fn archived_pages(&self) -> usize {
+        self.archived_pages
+    }
+
+    fn archived_load_guard(&self) -> f32 {
+        self.archived_load_guard
+    }
+
+    fn projects_scroll(&self) -> &gpui::ScrollHandle {
+        &self.projects_scroll
+    }
+
+    fn sidebar_search(&self) -> &gpui::Entity<gpui::component::input::InputState> {
+        &self.sidebar_search
+    }
+
+    fn archived_search(&self) -> &gpui::Entity<gpui::component::input::InputState> {
+        &self.archived_search
+    }
+
+    fn sb_search(&self) -> &moe_ui::search::SbSearch {
+        &self.sb_search
+    }
+
+    fn arch_search(&self) -> &moe_ui::search::SbSearch {
+        &self.arch_search
+    }
+
+    fn board_open(&self) -> bool {
+        self.board.is_some()
+    }
+
+    fn sleeping_until(&self, sid: u64) -> Option<i64> {
+        Moe::sleeping_until(self, sid)
+    }
+
+    fn sleep_clock(&self, until: i64) -> String {
+        Moe::sleep_clock(until)
+    }
+
+    fn card_popover(&self, id: i64) -> Option<std::rc::Rc<dyn Fn(&mut gpui::App) -> gpui::AnyView>> {
+        use gpui::AppContext as _;
+        let pop = self.card_popover_for(id)?;
+        Some(std::rc::Rc::new(move |cx| cx.new(|_| pop.clone()).into()))
+    }
+
+    fn card_badge(&self, card_id: i64, role: &str, p: &moe_ui::theme::Pal) -> Option<gpui::AnyElement> {
+        self.badge_for_card(card_id, role, p)
+    }
+
+    fn persona_name(&self, card_id: i64) -> Option<String> {
+        Moe::persona_name(self, card_id)
+    }
+
+    fn now_zoned(&self) -> jiff::ZonedDateTime {
+        jiff::ZonedDateTime::now()
+    }
+
     fn ui(&self) -> &moe_ui::ui::Ui {
         &self.ui
     }

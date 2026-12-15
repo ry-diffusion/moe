@@ -5,6 +5,7 @@
 //! Views that still read the shell's `Moe` entity stay in `crates/moe` until card #355.
 
 pub mod ask;
+pub mod sidebar;
 pub mod sidebar_list;
 pub mod sidebar_footer;
 pub mod sidebar_tabs;

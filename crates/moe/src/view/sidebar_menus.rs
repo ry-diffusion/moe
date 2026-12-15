@@ -27,7 +27,7 @@ fn migrate_options(moe: &Moe) -> Vec<MigrateOpt> {
 
 impl Moe {
     /// Right-click menu of a session row (single, or bulk archive/delete when several are selected).
-    pub(super) fn session_menu(&self, s: &dyn SessionRead, bulk_ids: Option<Vec<u64>>, cx: &Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static + use<> {
+    pub(crate) fn session_menu(&self, s: &dyn SessionRead, bulk_ids: Option<Vec<u64>>, cx: &Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static + use<> {
         let id = s.id();
     let entity = cx.entity();
     let archived = s.archived();
@@ -200,7 +200,7 @@ impl Moe {
     }
 
     /// Right-click menu of a project row: project items, then the orchestrator's, then Remove.
-    pub(super) fn project_menu(entity: gpui::Entity<Moe>, proj: &std::path::Path, has_coord: bool) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static + use<> {
+    pub(crate) fn project_menu(entity: gpui::Entity<Moe>, proj: &std::path::Path, has_coord: bool) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static + use<> {
     let proj = proj.to_path_buf();
     let orch_menu = Self::orch_menu(entity.clone(), &proj, has_coord);
     move |menu, window, cx| {

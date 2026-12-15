@@ -211,7 +211,7 @@ impl Moe {
             for r in rows {
                 content = match r.key {
                     SubKey::Session(id) => match children.iter().find(|c| c.id() == id) {
-                        Some(c) => content.child(self.session_row(*c, 4., &child_ids, p, cx)),
+                        Some(c) => content.child(self.ui.session_row(self, *c, 4., &child_ids, p, cx)),
                         None => content,
                     },
                     SubKey::Own(tid) => {
