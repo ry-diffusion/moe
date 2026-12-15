@@ -227,6 +227,7 @@ fn the_sleep_band_shows_and_wake_now_ends_it(cx: &mut gpui::TestAppContext) {
     frame(vcx);
     assert!(m.update(vcx, |m, _| m.sleeping_until(id).is_some()), "the snapshot has the sleep");
     assert!(drawn(vcx, "sleep-band"), "the band is over the box");
+    super::settle_layout(vcx, &["sleep-band", "composer-box"]);
     let (band, boxb) = (vcx.debug_bounds("sleep-band").unwrap(), vcx.debug_bounds("composer-box").unwrap());
     assert!(band.bottom() <= boxb.top() + gpui::px(1.), "the band sits above the box");
     click(&m, vcx, "wake-now");
@@ -238,6 +239,7 @@ fn the_sleep_band_shows_and_wake_now_ends_it(cx: &mut gpui::TestAppContext) {
 fn the_box_carries_attach_and_send_and_the_chin_carries_the_pickers(cx: &mut gpui::TestAppContext) {
     let (m, vcx, _id) = setup(cx, "c680-chin", false);
     type_text(&m, vcx, "x");
+    super::settle_layout(vcx, &["composer-box", "composer-attach", "composer-send", "composer-chin", "composer-model", "composer-mode", "composer-ring"]);
     let get = |vcx: &mut VisualTestContext, s: &'static str| vcx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is drawn"));
     let (boxb, attach, send, chin) = (get(vcx, "composer-box"), get(vcx, "composer-attach"), get(vcx, "composer-send"), get(vcx, "composer-chin"));
     let (model, mode, ring) = (get(vcx, "composer-model"), get(vcx, "composer-mode"), get(vcx, "composer-ring"));
