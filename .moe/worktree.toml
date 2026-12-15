@@ -14,3 +14,14 @@ gates_timeout = 2400
 # gate_slot_wait_factor = 1.5
 # Gates wait for disk instead of failing, run one at a time when it is tight, and go back to the queue on ENOSPC (ADR 0088, card #638).
 gate_disk_queue = true
+# Staged gate (ADR 0093, card #714): the same checks as `gates` above, timed per step, with clippy, wasm and linux together (wasm and linux in
+# their own target sub-dirs) when the disk has room, then test, daemon (kept: its process tests need a build without moe-host/test-support,
+# which --workspace unifies in) and the bins build (replaces the separate `cargo build --workspace`, run last). Off until a real card's gate
+# has run it; flip `gate_steps_on` to true, and back to false to return to `gates`. A gate already running is not changed (the file is read when a run starts).
+gate_steps_on = false
+gate_steps = [
+  ["clippy: cargo clippy --workspace --all-targets --quiet -- -D warnings", "wasm@gate-wasm: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui --quiet", "linux@gate-linux: sh scripts/check-linux.sh"],
+  ["test: cargo test --workspace --quiet"],
+  ["daemon: cargo test -p moe-daemon --quiet"],
+  ["bins: cargo build --workspace --bins --quiet"],
+]
