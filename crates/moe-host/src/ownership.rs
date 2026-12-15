@@ -79,7 +79,8 @@ pub fn acquire(dir: &Path, me: Owner) -> Result<Ownership, OwnershipError> {
     }
 }
 
-#[cfg(test)]
+// Unix only: on Windows the held lock file cannot be read, so the holder's name and pid are not known (shortcut: say so in the message there).
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -94,7 +95,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)] // on Windows the held lock file cannot be read, so the holder's name and pid are not known (shortcut: say so in the message there)
     fn a_second_owner_is_refused_and_told_who_holds_the_store() {
         let dir = moe_tmp::TempPath::dir("moe-owner-487");
         let first = acquire(&dir, Owner::Desktop).expect("free store");

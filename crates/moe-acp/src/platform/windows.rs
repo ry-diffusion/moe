@@ -210,7 +210,7 @@ pub fn login_path() -> &'static str {
 /// `agy`, `codex`, and `claude` resolve even when launched from Explorer or Start Menu.
 pub fn search_path() -> String {
     let home = home_dir();
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map_or_default(|p| std::env::split_paths(&p).collect());
     dirs.extend([
         home.join(".local").join("bin"),
         home.join(".bun").join("bin"),
@@ -225,21 +225,20 @@ pub fn search_path() -> String {
     }
     let mut seen = std::collections::HashSet::new();
     dirs.retain(|d| !d.as_os_str().is_empty() && seen.insert(d.clone()));
-    std::env::join_paths(dirs).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+    std::env::join_paths(dirs).map_or_default(|p| p.to_string_lossy().into_owned())
 }
 
 fn pathext() -> Vec<String> {
     let list: Vec<String> = std::env::var("PATHEXT")
         .ok()
-        .map(|s| {
+        .map_or_default(|s| {
             s.split(';')
                 .filter_map(|e| {
                     let lower = e.trim().to_ascii_lowercase();
                     matches!(lower.as_str(), ".com" | ".exe" | ".bat" | ".cmd").then_some(lower)
                 })
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        });
     if list.is_empty() {
         [".com", ".exe", ".bat", ".cmd"].into_iter().map(str::to_string).collect()
     } else {

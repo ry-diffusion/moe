@@ -7,9 +7,11 @@
 use moe_daemon::remote::{LocalAuth, LocalAuthResult};
 
 /// `LAError` codes that mean "the person said no" (user cancel, system cancel, app cancel), not "it could not run".
+#[cfg(any(target_os = "macos", test))] // only the macOS prompt reads the system's answer
 const CANCEL_CODES: [i64; 3] = [-2, -4, -9];
 
 /// What the system said: `success`, and when it did not succeed the `NSError` code and text.
+#[cfg(any(target_os = "macos", test))]
 pub fn classify(success: bool, error: Option<(i64, String)>) -> LocalAuthResult {
     match (success, error) {
         (true, _) => LocalAuthResult::Approved,

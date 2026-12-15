@@ -461,7 +461,7 @@ mod windows_tray {
         }
         let keys = cx.update(|cx| {
             let moe = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade());
-            let loaded: Vec<String> = moe.map(|m| m.read(cx).session_keys()).unwrap_or_default();
+            let loaded: Vec<String> = moe.map_or_default(|m| m.read(cx).session_keys());
             let mut all = loaded.clone();
             if let Some(m) = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade()) {
                 m.read(cx).stop_all_agents();
