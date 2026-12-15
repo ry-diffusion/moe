@@ -76,6 +76,8 @@ pub trait SessionRead {
     fn turn_active(&self) -> bool;
     /// A turn in flight, or the agent woken by a background task.
     fn working(&self) -> bool;
+    /// The group chats whose "@Project" request this orchestrator is answering in its running turn (card #669).
+    fn handling_chats(&self) -> &[u64];
     /// Real conversation or activity, not an empty shell.
     fn has_activity(&self) -> bool;
     fn failed(&self) -> bool;

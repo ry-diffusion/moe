@@ -226,6 +226,10 @@ pub struct Host {
     pub bots: Vec<crate::bots::Bot>,
     /// The hidden sessions that answer for a bot in a conversation.
     pub bot_helpers: Vec<crate::bot_reply::BotHelper>,
+    /// The "@Project" requests of group chats that wait on a project's orchestrator (card #669, `chat_ask.rs`).
+    pub chat_asks: Vec<crate::chat_ask::ChatAsk>,
+    /// How many items of a chat a project's orchestrator was told about, by (chat, participant id).
+    pub chat_seen: std::collections::HashMap<(u64, String), usize>,
     /// Hand-overs between bots since the user's last message, by conversation (`bot_reply::MAX_HOPS`).
     pub bot_hops: std::collections::HashMap<u64, u8>,
     /// Usage limits keyed by `(agent, profile_id)` (`None` = default CLI profile).
@@ -365,6 +369,8 @@ impl Host {
             agent_profiles: Vec::new(),
             bots: Vec::new(),
             bot_helpers: Vec::new(),
+            chat_asks: Vec::new(),
+            chat_seen: std::collections::HashMap::new(),
             bot_hops: std::collections::HashMap::new(),
             profile_limits: HashMap::new(),
             limits_fetched: None,

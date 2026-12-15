@@ -94,15 +94,14 @@ fn the_composer_says_where_you_are_talking_and_typing_shows_who_is_in_a_turn(cx:
     m.update(vcx, |m, _| m.session_mut(id).expect("chat").title = "Planning".into());
     m.update(vcx, |m, _| assert!(m.group_placeholder().contains("Planning") || m.group_placeholder().contains("Conversar")));
     assert!(m.update(vcx, |m, _| m.ui.typing_in(m, id).is_empty()), "nobody is in a turn");
-    // A project's session that is working is "typing".
-    let child = add_session(&m, vcx, "d647-typing-kid", "chat", "/tmp/Projeto A");
-    m.update(vcx, |m, _| {
-        let mut s = m.session_mut(child).expect("child");
-        s.parent = Some(id);
-        s.running = true;
-    });
-    sync_mirror_of(&m, vcx, &["d647-typing", "d647-typing-kid"]);
-    assert_eq!(m.update(vcx, |m, _| m.ui.typing_in(m, id)), ["Projeto A"]);
+    // A project's orchestrator that is busy with its own work is not "typing" (card #669): only one answering this chat is.
+    let coord = add_session(&m, vcx, "d647-typing-coord", "coordinator", "/tmp/Projeto A");
+    m.update(vcx, |m, _| m.session_mut(coord).expect("coordinator").running = true);
+    sync_mirror_of(&m, vcx, &["d647-typing", "d647-typing-coord"]);
+    assert!(m.update(vcx, |m, _| m.ui.typing_in(m, id).is_empty()), "busy with something else");
+    m.update(vcx, |m, _| m.session_mut(coord).expect("coordinator").handling_chats = vec![id]);
+    sync_mirror_of(&m, vcx, &["d647-typing", "d647-typing-coord"]);
+    assert_eq!(m.update(vcx, |m, _| m.ui.typing_in(m, id)), ["Projeto A"], "its turn is the answer to this chat");
 }
 
 /// Step 4: the members at the right (you, the Fujoshi, each project that joined, with a status dot), folded away by the inspector's toggle; and the
@@ -112,13 +111,13 @@ fn the_members_list_and_the_channel_sidebar(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = open(&m, vcx, "d647-members", vec![user("hi", 100)]);
     m.update(vcx, |m, _| m.sidebar_open = true);
-    let kid = add_session(&m, vcx, "d647-members-kid", "chat", "/tmp/Projeto A");
+    // The project is in the chat because its orchestrator is answering it (a reply of its own would also bring it in).
+    let coord = add_session(&m, vcx, "d647-members-coord", "coordinator", "/tmp/Projeto A");
     m.update(vcx, |m, cx| {
-        m.session_mut(kid).expect("project session").parent = Some(id);
-        m.session_mut(kid).expect("project session").title = "work".into();
+        m.session_mut(coord).expect("orchestrator").handling_chats = vec![id];
         cx.notify();
     });
-    sync_mirror_of(&m, vcx, &["d647-members", "d647-members-kid"]);
+    sync_mirror_of(&m, vcx, &["d647-members", "d647-members-coord"]);
     settle(&m, vcx);
     vcx.run_until_parked();
     let names: Vec<String> = m.update(vcx, |m, _| m.ui.members_of(m, id).into_iter().map(|(w, _)| w.name).collect());

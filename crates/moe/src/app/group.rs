@@ -16,9 +16,9 @@ impl Moe {
         cx.notify();
     }
 
-    /// Opens, in the Code tab, the session that answers for `project` in chat `sid` (the same conversation the chat shows its answers from).
-    pub(crate) fn open_participant_session(&mut self, sid: u64, project: &std::path::Path, cx: &mut Context<Self>) {
-        let found = self.sessions().all().find(|s| s.parent() == Some(sid) && s.cwd() == project && !s.archived() && s.role() == "chat").map(moe_proto::SessionRead::id);
+    /// Opens, in the Code tab, the session that answers for `project`: its orchestrator (card #669), the same conversation the chat's replies come from.
+    pub(crate) fn open_participant_session(&mut self, _chat: u64, project: &std::path::Path, cx: &mut Context<Self>) {
+        let found = self.sessions().all().find(|s| s.role() == "coordinator" && s.cwd() == project && !s.archived()).map(moe_proto::SessionRead::id);
         if let Some(id) = found {
             self.select(id, cx);
         }

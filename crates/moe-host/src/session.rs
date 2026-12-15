@@ -36,6 +36,9 @@ pub struct Session {
     pub connecting: bool,
     /// A reattach to a held agent is in flight (card #318): nothing may spawn a fresh holder meanwhile.
     pub reattaching: bool,
+    /// Group chats (their session ids) whose "@Project" request this session, a project's orchestrator, is answering in its running turn
+    /// (card #669). Not stored: it is the "is typing" line of the chat.
+    pub handling_chats: Vec<u64>,
     pub running: bool,
     pub turn_started: Option<Instant>,
     /// The next prompt is waiting for the Antigravity model selection to be acknowledged.
@@ -354,6 +357,7 @@ impl Session {
             acp_id: None,
             connecting: false,
             reattaching: false,
+            handling_chats: Vec::new(),
             running: false,
             turn_started: None,
             applying_model: false,
@@ -413,6 +417,7 @@ impl Session {
             acp_id: self.acp_id.clone(),
             connecting: self.connecting,
             reattaching: self.reattaching,
+            handling_chats: self.handling_chats.clone(),
             running: self.running,
             turn_started: self.turn_started,
             applying_model: self.applying_model,
@@ -700,6 +705,9 @@ impl moe_proto::SessionRead for Session {
     }
     fn working(&self) -> bool {
         Session::working(self)
+    }
+    fn handling_chats(&self) -> &[u64] {
+        &self.handling_chats
     }
     fn has_activity(&self) -> bool {
         Session::has_activity(self)

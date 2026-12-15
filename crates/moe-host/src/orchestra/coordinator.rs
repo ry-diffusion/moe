@@ -111,6 +111,7 @@ impl Host {
 
     /// After a restart: sends what the coordinators had waiting in their queues (restored from `pending_queues`).
     pub fn flush_restored_coordinators(&mut self) {
+        self.archive_project_children();
         let coords: Vec<u64> = self.coord_queue.keys().copied().collect();
         for cid in coords {
             self.flush_coordinator(cid);
@@ -121,6 +122,7 @@ impl Host {
     pub fn forget_coordinator(&mut self, cid: u64) {
         self.coord_queue.remove(&cid);
         self.coord_later.remove(&cid);
+        self.drop_chat_asks(cid);
         self.persist_pending();
     }
 }

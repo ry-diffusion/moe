@@ -17,8 +17,8 @@ use crate::orchestra::cards::{CardMoved, MoveArgs, move_precheck, move_write, mo
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 22] = [
-    "send_message", "list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session",
+pub const SERVED: [&str; 23] = [
+    "send_message", "list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session", "chat_reply",
     // Card #561: the board and admin tools and `start_session`, served over the Host for the app and the daemon.
     "board_list", "board_add", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate", "start_session", "spawn_task",
 ];
@@ -100,6 +100,10 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
                 None => Served::text(Err(CLOSING.into())),
                 Some(deleted) => Served { text: Ok(format!("session {id} dismissed")), effects: vec![UiEffect::Deleted(deleted)] },
             },
+        },
+        "chat_reply" => match from {
+            None => Served::text(Err("this tool only works from inside a Moe session".into())),
+            Some(sid) => Served::text(h.call_async("mcp_chat_reply", move |host| host.chat_reply(sid, &args)).await.unwrap_or_else(|| Err(CLOSING.into()))),
         },
         "send_message" => send_message(&h, from, &args, prep).await,
         "board_move" => board_move(&h, from, &prep.auth.role, &args).await,

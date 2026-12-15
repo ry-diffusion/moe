@@ -15,6 +15,8 @@ use super::{BOT, BOT_BOARD, UNTRUSTED, git};
 pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Option<&str>) -> Result<(), String> {
     let role = if matches!(role, "coordinator" | "chat" | "side" | "worker" | "reviewer" | BOT | BOT_BOARD) { role } else { UNTRUSTED };
     let r = match role {
+        // Card #669: a group chat is answered by the project's orchestrator and by nobody else (a chat session may do the rest, not this).
+        _ if tool == "chat_reply" && role != "coordinator" => Err("only the project's orchestrator answers a group chat with chat_reply".into()),
         // A bot without the board tools (card #616, ADR 0083): conversation only; it cannot touch the board, other sessions or the app.
         // A bot never creates cards or touches sessions itself (ADR 0007: the orchestrator decides which cards exist). The one that may reach
         // the orchestrator (Moe) sends it the request with `send_message`; the others cannot even do that.
