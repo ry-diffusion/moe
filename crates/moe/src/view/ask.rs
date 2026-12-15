@@ -29,6 +29,7 @@ impl Moe {
         // Once answered, a permission is history: one quiet line, not a card.
         if let Some(a) = &perm.answer {
             return h_flex()
+                .debug_selector(|| "perm-done".into())
                 .gap(z(SP_2))
                 .text_size(z(TXT_MD))
                 .text_color(p.subtle)
@@ -37,6 +38,7 @@ impl Moe {
                 .into_any_element();
         }
         let card = v_flex()
+            .debug_selector(|| "perm-card".into())
             .gap(z(SP_2))
             .p(z(SP_4))
             .rounded(z(RAD_LG))
@@ -58,12 +60,12 @@ impl Moe {
                     .gap(z(SP_2))
                     .children(perm.options.iter().enumerate().map(|(n, o)| {
                         let b = Button::new(eid("perm", k * 10 + n as u64)).small().label(o.name.clone()).on_click(cx.listener(move |this, _, _, cx| this.answer_permission(sid, idx, n, cx)));
-                        if o.kind == "allow_once" { b.primary() } else { b.ghost() }
+                        div().debug_selector(move || format!("perm-opt-{n}")).child(if o.kind == "allow_once" { b.primary() } else { b.ghost() })
                     }))
                     // Persistent rules need the tool the request came from.
                     .when(perm.tool.as_deref().is_some_and(|t| perm.target.is_some() || !moe_core::permrules::takes_argument(t)), |d| {
-                        d.child(Button::new(eid("permalways", k)).small().ghost().label(i.t("perm-always-project")).on_click(cx.listener(move |this, _, _, cx| this.answer_with_rule(sid, idx, Verdict::Allow, cx))))
-                            .child(Button::new(eid("permnever", k)).small().ghost().label(i.t("perm-never")).on_click(cx.listener(move |this, _, _, cx| this.answer_with_rule(sid, idx, Verdict::Deny, cx))))
+                        d.child(div().debug_selector(|| "perm-always".into()).child(Button::new(eid("permalways", k)).small().ghost().label(i.t("perm-always-project")).on_click(cx.listener(move |this, _, _, cx| this.answer_with_rule(sid, idx, Verdict::Allow, cx)))))
+                            .child(div().debug_selector(|| "perm-never".into()).child(Button::new(eid("permnever", k)).small().ghost().label(i.t("perm-never")).on_click(cx.listener(move |this, _, _, cx| this.answer_with_rule(sid, idx, Verdict::Deny, cx)))))
                     })
                     .into_any_element(),
             });
@@ -123,6 +125,7 @@ impl Moe {
             let on = perm.is_picked(page, o);
             let row = h_flex()
                 .id(eid("askopt", k * 100 + o as u64))
+                .debug_selector(move || format!("ask-opt-{o}"))
                 .w_full()
                 .items_start()
                 .gap(z(SP_3))
@@ -159,6 +162,7 @@ impl Moe {
         });
         v_flex()
             .id(eid("askcard", k))
+            .debug_selector(|| "ask-card".into())
             .key_context("AskCard")
             .track_focus(&self.ask_focus)
             .w_full()
@@ -194,7 +198,7 @@ impl Moe {
                     .child(div().flex_1().min_w_0().text_size(z(TXT_BASE)).text_color(p.text).child(x.question.clone()))
                     .children(pager)
                     .when_some(dismiss, |d, o| {
-                        d.child(Button::new(eid("askx", k)).ghost().xsmall().icon(Icon::empty().path(ph!("x"))).tooltip(i.t("ask-dismiss")).on_click(cx.listener(move |this, _, _, cx| this.answer_permission(sid, idx, o, cx))))
+                        d.child(div().debug_selector(|| "ask-x".into()).child(Button::new(eid("askx", k)).ghost().xsmall().icon(Icon::empty().path(ph!("x"))).tooltip(i.t("ask-dismiss")).on_click(cx.listener(move |this, _, _, cx| this.answer_permission(sid, idx, o, cx)))))
                     }),
             )
             .children(rows)
@@ -205,15 +209,17 @@ impl Moe {
                     .px(z(SP_4))
                     .pt(z(SP_3))
                     .pb(z(SP_4))
-                    .child(Button::new(eid("askskip", k)).small().outline().label(i.t("ask-skip")).on_click(cx.listener(move |this, _, window, cx| this.ask_focused(sid, idx, window, cx, AskEdit::Skip))))
+                    .child(div().debug_selector(|| "ask-skip".into()).child(Button::new(eid("askskip", k)).small().outline().label(i.t("ask-skip")).on_click(cx.listener(move |this, _, window, cx| this.ask_focused(sid, idx, window, cx, AskEdit::Skip)))))
                     .child(
-                        Button::new(eid("asksend", k))
-                            .small()
-                            .primary()
-                            .label(i.t(if last { "ask-submit" } else { "ask-next" }))
-                            .disabled(!ready)
-                            .when(!ready, |b| b.tooltip(reason))
-                            .on_click(cx.listener(move |this, _, window, cx| this.ask_focused(sid, idx, window, cx, AskEdit::Next))),
+                        div().debug_selector(|| "ask-send".into()).child(
+                            Button::new(eid("asksend", k))
+                                .small()
+                                .primary()
+                                .label(i.t(if last { "ask-submit" } else { "ask-next" }))
+                                .disabled(!ready)
+                                .when(!ready, |b| b.tooltip(reason))
+                                .on_click(cx.listener(move |this, _, window, cx| this.ask_focused(sid, idx, window, cx, AskEdit::Next))),
+                        ),
                     ),
             )
             .into_any_element()
