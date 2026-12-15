@@ -150,7 +150,7 @@ impl Moe {
                 .title(title.clone())
                 .p_0()
                 .overflow_hidden()
-                .rounded(crate::theme::z(14.))
+                .rounded(crate::theme::z(moe_ui::scale::RAD_LG))
                 .w(crate::theme::z(940.))
                 .child(crate::view::dialog_body(gpui::div().h(crate::theme::z(600.)).child(view.clone()), cx))
         });
