@@ -190,14 +190,14 @@ impl Moe {
         use super::card_badge::{Badge, badge_kind};
         let (lane_code, back, reviewing, integrating) = self.card_badge_state(card_id)?;
         let kind = badge_kind(role, &lane_code, back, integrating, reviewing)?;
-        let lane = |l: &str| (self.i18n.t(&format!("lane-{l}")), crate::board_view::lane_accent(l, p));
+        let lane = |l: &str| (self.i18n.t(&format!("lane-{l}")), moe_ui::status::lane_accent(l, p));
         let (ic, (label, color)) = match kind {
             Badge::Building => (ph!("wrench"), lane("building")),
             Badge::Validating => (ph!("list-checks"), lane("validating")),
-            Badge::Review => (ph!("shield"), (self.i18n.t("badge-review"), crate::board_view::lane_accent("validating", p))),
+            Badge::Review => (ph!("shield"), (self.i18n.t("badge-review"), moe_ui::status::lane_accent("validating", p))),
             Badge::Ready => (moe_ui::status::Status::Ok.icon().unwrap_or_default(), lane("ready")),
             Badge::NeedsYou => (ph!("chat-circle"), lane("needs_you")),
-            Badge::Integrating => (ph!("git-merge"), (self.i18n.t("badge-integrating"), crate::board_view::lane_accent("ready", p))),
+            Badge::Integrating => (ph!("git-merge"), (self.i18n.t("badge-integrating"), moe_ui::status::lane_accent("ready", p))),
             Badge::Failed => (moe_ui::status::Status::Failed.icon().unwrap_or_default(), (self.i18n.t("badge-failed"), moe_ui::status::Status::Failed.color(p))),
         };
         // Icon-sized rows; the hover card carries the full lane label. Review keeps its word.

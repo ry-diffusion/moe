@@ -125,6 +125,14 @@ fn the_autopilot_button_opens_the_dialog_and_its_switch_turns_it_on(cx: &mut Tes
     frame(vcx);
     let path = std::path::Path::new(project);
     let had = moe_host::orchestra::autopilot_enabled(path, false);
+    // The dialog draws in both themes (the light one first, then the dark one on top of it).
+    for mode in ["dark", "light"] {
+        m.update_in(vcx, |_, window, cx| {
+            moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
+            cx.notify();
+        });
+        frame(vcx);
+    }
     click(vcx, "board-autopilot");
     // The dialog arrives a frame or two after the click, however loaded the machine is, and its entrance moves it: draw until its
     // switch holds still for a few frames.

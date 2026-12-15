@@ -4,8 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::{h_flex, v_flex, ActiveTheme as _};
-use gpui::{div, img, prelude::*, AnyElement, Context, ElementId, FontWeight, Hsla, Render, Window};
+use gpui::{div, img, prelude::*, AnyElement, Context, ElementId, Entity, FontWeight, Hsla, Render, Window};
 use moe_core::ph;
 use moe_i18n::I18n;
 
@@ -137,6 +138,61 @@ pub fn project_badge(dir: &Path, icon_file: Option<PathBuf>, p: &Pal) -> AnyElem
         .text_color(p.acc)
         .child(initial)
         .into_any_element()
+}
+
+/// What a click in one of the board's menus asks of the shell (the engine and model pickers, the WIP limit, the restart). The shell
+/// decides what each does (settings, protocol commands); the menus only carry it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BoardAct {
+    /// A role's `<key>_agent` and `<key>_model` together (a council role goes through the protocol).
+    Pick { key: String, agent: Option<String>, model: Option<String> },
+    /// Only a role's `<key>_model`.
+    PickModel { key: String, model: Option<String> },
+    /// The workers' "lean" switch, to this value.
+    Lean(bool),
+    /// The project's WIP limit.
+    WipLimit(i64),
+    /// Stop the orchestrator and start it again.
+    RestartOrchestrator,
+}
+
+/// One line of a board menu, as data: a remote client draws the same menu from the same entries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuEntry {
+    Label(String),
+    Separator,
+    Item { label: String, checked: bool, disabled: bool, act: Option<BoardAct> },
+}
+
+impl MenuEntry {
+    pub fn item(label: impl Into<String>, checked: bool, act: BoardAct) -> Self {
+        Self::Item { label: label.into(), checked, disabled: false, act: Some(act) }
+    }
+    pub fn note(label: impl Into<String>) -> Self {
+        Self::Item { label: label.into(), checked: false, disabled: true, act: None }
+    }
+}
+
+/// Puts `entries` in `menu`; a click on an item runs [`ShellActions::board_act`] for `project`.
+pub fn fill_menu<V: ShellActions>(mut menu: PopupMenu, entity: &Entity<V>, project: &Path, entries: Vec<MenuEntry>) -> PopupMenu {
+    for e in entries {
+        menu = match e {
+            MenuEntry::Label(l) => menu.label(l),
+            MenuEntry::Separator => menu.separator(),
+            MenuEntry::Item { label, checked, disabled, act } => {
+                let (entity, project) = (entity.clone(), project.to_path_buf());
+                let mut item = PopupMenuItem::new(label).checked(checked).disabled(disabled);
+                if let Some(act) = act {
+                    item = item.on_click(move |_, _, cx| {
+                        let (project, act) = (project.clone(), act.clone());
+                        entity.update(cx, |m, cx| m.board_act(&project, act, cx));
+                    });
+                }
+                menu.item(item)
+            }
+        };
+    }
+    menu
 }
 
 /// What the orchestrator's strip says (the shell works it out from the coordinator's session).

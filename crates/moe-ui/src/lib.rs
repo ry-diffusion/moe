@@ -20,6 +20,8 @@ pub mod artifacts;
 pub mod avatar;
 pub mod blast;
 pub mod board;
+pub mod board_view;
+pub mod autopilot_dialog;
 pub mod board_plain;
 pub mod changes;
 pub mod diff;
