@@ -280,6 +280,11 @@ pub(crate) fn add_session(moe: &Entity<Moe>, vcx: &mut VisualTestContext, key: &
         let mut s = Session::new(id, AgentKind::Claude, cwd.into(), Level::default());
         s.key = key.into();
         s.role = role.into();
+        // The token a session has from the moment it exists (card #664): Moe mints one when a message first connects the session (a notice
+        // to the coordinator, from a consequences pass that lands whenever it lands), and from then on a bare key proves nobody. Minting
+        // it here, once, means the token never changes under a test, and `mcp::req` carries it like a real session's agent does.
+        let k = key.to_string();
+        moe_host::store::with("test: session token", move |db| db.ensure_session_token(&k, &moe_mcp::new_token())).expect("token minted");
         m.with_host(move |h| h.sessions.push(s));
         id
     })
@@ -311,7 +316,7 @@ pub(crate) fn db_card(id: i64) -> moe_db::Card {
     moe_host::store::with("test: read card", |db| db.card(id)).expect("card read")
 }
 
-/// A sessions-MCP call by the tokenless session `from`, answered as its caller would see it (see `mcp.rs`).
+/// A sessions-MCP call by the session `from`, answered as its caller would see it (see `mcp.rs`).
 pub(crate) fn mcp_call(moe: &Entity<Moe>, vcx: &mut VisualTestContext, tool: &str, args: serde_json::Value, from: &str) -> Result<String, String> {
-    super::mcp::characterization::characterization_call(moe, vcx, &moe_mcp::Request { tool: tool.into(), args, from: Some(from.into()), token: None })
+    super::mcp::characterization::characterization_call(moe, vcx, &super::mcp::characterization::req(tool, args, Some(from)))
 }
