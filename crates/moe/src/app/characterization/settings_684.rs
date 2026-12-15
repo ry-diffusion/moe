@@ -104,3 +104,34 @@ fn changing_a_setting_in_the_panel_has_todays_effect(cx: &mut gpui::TestAppConte
     click(vcx, "switch-set-notifications");
     assert_eq!(m.read_with(vcx, |m, _| m.notifications), before);
 }
+
+#[gpui::test]
+fn esc_closes_the_panel(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    toggle(&m, vcx);
+    assert!(open_dialog(vcx));
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(!open_dialog(vcx), "Esc closes the panel");
+}
+
+/// Where a control sits on the first frame after opening and once everything has settled.
+fn first_and_rest(cx: &mut gpui::TestAppContext, reduce: bool) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, reduce));
+    let (m, vcx) = moe(cx);
+    toggle(&m, vcx);
+    let first = vcx.debug_bounds("appearance-dark").expect("drawn on the first frame");
+    for _ in 0..60 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(16));
+        frame(vcx);
+    }
+    (first, vcx.debug_bounds("appearance-dark").expect("still drawn"))
+}
+
+#[gpui::test]
+fn reduce_motion_skips_the_slide(cx: &mut gpui::TestAppContext) {
+    let (first, rest) = first_and_rest(cx, true);
+    assert_eq!(first, rest, "under Reduce motion the panel is at its place on the first frame");
+    let (first, rest) = first_and_rest(cx, false);
+    assert_ne!(first, rest, "without it the panel slides in (so the check above means something)");
+}
