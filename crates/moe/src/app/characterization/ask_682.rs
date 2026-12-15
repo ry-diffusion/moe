@@ -44,6 +44,10 @@ pub(super) fn ask(n: usize) -> Item {
 pub(super) fn setup<'a>(cx: &'a mut gpui::TestAppContext, key: &str, item: Item) -> (Entity<Moe>, &'a mut VisualTestContext, u64) {
     cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
     let (m, vcx) = moe(cx);
+    // Another test may have left the Chat tab open (the tab is saved with the last view): these are the Code tab's composer. The tab
+    // first: switching it picks the session on screen.
+    m.update(vcx, |m, cx| m.set_tab(moe_ui::tab::MainTab::Code, cx));
+    settle(&m, vcx);
     let key = key.to_string();
     let id = m.update(vcx, |m, _| {
         let id = m.with_host(|h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
@@ -57,8 +61,22 @@ pub(super) fn setup<'a>(cx: &'a mut gpui::TestAppContext, key: &str, item: Item)
         m.with_host(move |h| h.current = Some(id));
         id
     });
+    m.update(vcx, |m, cx| {
+        m.refresh_snapshot(cx);
+        cx.notify();
+    });
     settle(&m, vcx);
-    frame(vcx);
+    assert!(m.update(vcx, |m, _| m.sessions().get(id).is_some()), "the shell sees the session");
+    // The chat draws its rows once the mirror has delivered them: frames until the card (or its line) is on screen.
+    let skey = m.update(vcx, |m, _| m.sessions().get(id).map(|s| s.key().to_string())).expect("the session is there");
+    for _ in 0..60 {
+        super::sync_mirror_of(&m, vcx, &[skey.as_str()]);
+        frame(vcx);
+        if ["perm-card", "ask-card", "perm-done"].iter().any(|s| vcx.debug_bounds(s).is_some()) {
+            break;
+        }
+        settle(&m, vcx);
+    }
     (m, vcx, id)
 }
 
@@ -95,7 +113,9 @@ fn drawn(vcx: &mut VisualTestContext, sel: &'static str) -> bool {
 #[gpui::test]
 fn allow_answers_the_agent_and_the_card_becomes_a_line(cx: &mut gpui::TestAppContext) {
     let (m, vcx, id) = setup(cx, "a682-allow", perm("Bash", Some("ls -la"), Some("ls")));
-    assert!(drawn(vcx, "perm-card") && drawn(vcx, "perm-opt-0") && drawn(vcx, "perm-opt-1"));
+    let seen: Vec<_> = ["perm-card", "perm-opt-0", "perm-opt-1", "perm-done", "composer-box"].iter().map(|s| (*s, drawn(vcx, s))).collect();
+    let items = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).map(|s| s.t.items.len())));
+    assert!(drawn(vcx, "perm-card") && drawn(vcx, "perm-opt-0") && drawn(vcx, "perm-opt-1"), "{seen:?} items={items:?} answer={:?}", answer(&m, vcx, id));
     assert!(drawn(vcx, "perm-always") && drawn(vcx, "perm-never"), "Bash takes a persistent rule");
     assert!(!drawn(vcx, "perm-done"));
     click(&m, vcx, "perm-opt-0");

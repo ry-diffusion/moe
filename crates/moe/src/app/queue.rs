@@ -262,6 +262,104 @@ impl moe_ui::shell::ShellActions for Moe {
         self.card_tooltip_for(id)
     }
 
+    // ---- The composer (card #680, C-1): one block, each a line to what the old composer called. ----
+    fn composer_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit(window, cx);
+    }
+
+    fn composer_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop(window, cx);
+    }
+
+    fn composer_pick_images(&mut self, cx: &mut Context<Self>) {
+        self.pick_images(cx);
+    }
+
+    fn composer_pick_folder(&mut self, cx: &mut Context<Self>) {
+        self.pick_folder(cx);
+    }
+
+    fn composer_attach_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        self.attach_paths(paths, cx);
+    }
+
+    fn composer_paste(&mut self, cx: &mut Context<Self>) -> bool {
+        self.paste_image(cx)
+    }
+
+    fn composer_remove_image(&mut self, n: usize, cx: &mut Context<Self>) {
+        if n < self.attachments.len() {
+            self.attachments.remove(n);
+        }
+        cx.notify();
+    }
+
+    fn composer_remove_file(&mut self, n: usize, cx: &mut Context<Self>) {
+        if n < self.files.len() {
+            self.files.remove(n);
+        }
+        cx.notify();
+    }
+
+    fn composer_key(&mut self, key: moe_ui::composer::ComposerKey, window: &mut Window, cx: &mut Context<Self>) {
+        use moe_ui::composer::ComposerKey as K;
+        match key {
+            K::Up => self.slash_key(cx, |t, cx| t.slash_move(-1, cx)),
+            K::Down => self.slash_key(cx, |t, cx| t.slash_move(1, cx)),
+            K::Escape => self.slash_key(cx, |t, cx| {
+                t.ui.slash_open = false;
+                cx.notify();
+            }),
+            K::Enter => {
+                let sel = self.ui.slash_sel;
+                self.slash_key(cx, |t, cx| t.slash_pick(sel, window, cx));
+            }
+            K::Tab => {
+                let sel = self.ui.slash_sel;
+                self.slash_key(cx, |t, cx| t.slash_pick(sel, window, cx));
+                self.suggest_accept(window, cx); // no-op unless empty with no popup
+            }
+            K::Right => self.suggest_accept(window, cx),
+        }
+    }
+
+    fn composer_slash_pick(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.slash_pick(n, window, cx);
+    }
+
+    fn composer_slash_close(&mut self, cx: &mut Context<Self>) {
+        self.ui.slash_open = false;
+        cx.notify();
+    }
+
+    fn composer_wake(&mut self, sid: u64, cx: &mut Context<Self>) {
+        self.wake_now(sid, cx);
+    }
+
+    fn composer_set_agent(&mut self, code: &str, cx: &mut Context<Self>) {
+        if let Some(a) = moe_acp::AgentKind::from_code(code) {
+            self.set_agent(a, cx);
+        }
+    }
+
+    fn composer_migrate(&mut self, sid: u64, code: &str, cx: &mut Context<Self>) {
+        if let Some(a) = moe_acp::AgentKind::from_code(code) {
+            self.migrate_session(sid, a, None, cx);
+        }
+    }
+
+    fn composer_set_choice(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>) {
+        self.set_choice(model, effort, cx);
+    }
+
+    fn composer_set_mode(&mut self, mode: String, cx: &mut Context<Self>) {
+        self.set_perm_mode(mode, cx);
+    }
+
+    fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.pop_set(crate::app::exits::Pop::Ctx, open, cx);
+    }
+
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         Moe::create_example(self, key, window, cx);
     }

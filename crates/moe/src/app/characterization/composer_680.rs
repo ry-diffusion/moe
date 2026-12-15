@@ -22,6 +22,10 @@ fn frame(vcx: &mut VisualTestContext) {
 /// A session on screen: Agy (cannot steer, so what is sent while it runs waits in the queue), running or not.
 fn setup<'a>(cx: &'a mut gpui::TestAppContext, key: &str, running: bool) -> (Entity<Moe>, &'a mut VisualTestContext, u64) {
     let (m, vcx) = moe(cx);
+    // Another test may have left the Chat tab open (the tab is saved with the last view): these are the Code tab's composer. The tab
+    // first: switching it picks the session on screen.
+    m.update(vcx, |m, cx| m.set_tab(moe_ui::tab::MainTab::Code, cx));
+    settle(&m, vcx);
     let key = key.to_string();
     let id = m.update(vcx, |m, _| {
         let id = m.with_host(|h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
@@ -34,8 +38,22 @@ fn setup<'a>(cx: &'a mut gpui::TestAppContext, key: &str, running: bool) -> (Ent
         m.with_host(move |h| h.current = Some(id));
         id
     });
-    vcx.run_until_parked();
-    frame(vcx);
+    // The shell reads the sessions from the snapshot the Host publishes: wait for the one that has this session, running or not.
+    m.update(vcx, |m, cx| {
+        m.refresh_snapshot(cx);
+        cx.notify();
+    });
+    settle(&m, vcx);
+    assert_eq!(m.update(vcx, |m, _| m.sessions().get(id).map(moe_proto::SessionRead::turn_active)), Some(running), "the shell sees the session as the test made it");
+    let skey = m.update(vcx, |m, _| m.sessions().get(id).map(|s| s.key().to_string())).expect("the session is there");
+    for _ in 0..60 {
+        super::sync_mirror_of(&m, vcx, &[skey.as_str()]);
+        frame(vcx);
+        if vcx.debug_bounds("composer-box").is_some() {
+            break;
+        }
+        settle(&m, vcx);
+    }
     (m, vcx, id)
 }
 
@@ -61,6 +79,11 @@ fn value(m: &Entity<Moe>, vcx: &mut VisualTestContext) -> String {
     m.update(vcx, |m, cx| m.composer.read(cx).value().to_string())
 }
 
+fn state(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64) -> String {
+    let v = value(m, vcx);
+    m.update(vcx, |m, _| format!("host={:?} shell(turn_active,can_send)={:?} value={v:?}", m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).map(|s| (s.running, s.connecting, s.queued.len(), s.t.items.len(), s.transcript_loaded))), m.sessions().get(id).map(|s| (s.turn_active(), s.can_send()))))
+}
+
 fn queued(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64) -> Vec<String> {
     m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| q.text.clone()).collect())))
 }
@@ -84,7 +107,8 @@ fn the_send_button_queues_while_the_agent_runs_and_empties_the_box(cx: &mut gpui
     type_text(&m, vcx, "do it next");
     assert!(drawn(vcx, "composer-send") && drawn(vcx, "composer-stop"), "running with text: both buttons");
     click(&m, vcx, "composer-send");
-    assert_eq!(queued(&m, vcx, id), ["do it next"]);
+    let why = state(&m, vcx, id);
+    assert_eq!(queued(&m, vcx, id), ["do it next"], "{why}");
     assert_eq!(value(&m, vcx), "", "the box is empty after a send");
 }
 
@@ -145,7 +169,8 @@ fn enter_sends_and_cmd_enter_defers(cx: &mut gpui::TestAppContext) {
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     settle(&m, vcx);
-    assert_eq!(queued(&m, vcx, id), ["first"], "Enter in the box sends");
+    let why = state(&m, vcx, id);
+    assert_eq!(queued(&m, vcx, id), ["first"], "Enter in the box sends: {why}");
     assert_eq!(value(&m, vcx), "");
     type_text(&m, vcx, "second");
     vcx.update(|w, cx| m.update(cx, |m, cx| m.composer.update(cx, |s, cx| s.focus(w, cx))));

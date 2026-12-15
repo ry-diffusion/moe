@@ -85,6 +85,42 @@ pub trait ShellActions: Sized + 'static {
     fn open_blast_radius(&mut self, cwd: PathBuf, files: Vec<(String, u64, u64)>, window: &mut Window, cx: &mut Context<Self>);
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
+
+    // ---- The composer (card #680, C-1). One block: what the box, its buttons and its pickers ask of the shell. ----
+    /// The send button, Enter and ⌘Enter reach the shell through the box's own event; this is the button.
+    fn composer_submit(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The stop button: cancel the running turn.
+    fn composer_stop(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The "+" button: pick pictures.
+    fn composer_pick_images(&mut self, cx: &mut Context<Self>);
+    /// The chin's folder: pick the working folder (only before a conversation exists).
+    fn composer_pick_folder(&mut self, cx: &mut Context<Self>);
+    /// Paths dropped on the box.
+    fn composer_attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>);
+    /// A paste: true when it took an image or files (the box then does not paste text).
+    fn composer_paste(&mut self, cx: &mut Context<Self>) -> bool;
+    /// The × of attached picture `n`.
+    fn composer_remove_image(&mut self, n: usize, cx: &mut Context<Self>);
+    /// The × of file chip `n`.
+    fn composer_remove_file(&mut self, n: usize, cx: &mut Context<Self>);
+    /// A key the "/" list or the suggestion takes before the box does.
+    fn composer_key(&mut self, key: crate::composer::ComposerKey, window: &mut Window, cx: &mut Context<Self>);
+    /// A click on row `n` of the "/" list.
+    fn composer_slash_pick(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>);
+    /// A click outside the "/" list.
+    fn composer_slash_close(&mut self, cx: &mut Context<Self>);
+    /// "Wake now" on the sleep band of `sid`.
+    fn composer_wake(&mut self, sid: u64, cx: &mut Context<Self>);
+    /// The model picker: choose an engine (by its code) for a conversation that has not started.
+    fn composer_set_agent(&mut self, code: &str, cx: &mut Context<Self>);
+    /// The model picker of a locked session: migrate it to another engine.
+    fn composer_migrate(&mut self, sid: u64, code: &str, cx: &mut Context<Self>);
+    /// The model picker: a model and an effort.
+    fn composer_set_choice(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>);
+    /// The mode picker.
+    fn composer_set_mode(&mut self, mode: String, cx: &mut Context<Self>);
+    /// The context ring's popover asks to open or close.
+    fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>);
     /// The create screen's example chip: fill the field with the start of a sentence.
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>);
     /// "See the plan": make the plan from the words in the field (nothing is written).
