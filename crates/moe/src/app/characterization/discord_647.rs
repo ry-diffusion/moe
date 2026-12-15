@@ -72,8 +72,8 @@ fn a_project_reply_with_tools_folds_them_and_a_quote_reads_as_a_reply(cx: &mut T
     let quote = moe_ui::group_chat::with_quote(&moe_ui::group_chat::Quote { name: "Projeto A".into(), snippet: "I changed the build".into() }, "thanks!");
     open(&m, vcx, "d647-quote", vec![user("@Projeto A fix the build", 100), reply(&id, "Projeto A", "I changed the build", 120, 5), user(&quote, 130)]);
     assert!(vcx.debug_bounds("gm-face-1").is_some(), "the project has its avatar");
-    let (who, _) = m.update(vcx, |m, _| m.who_of(&reply(&id, "Projeto A", "x", 1, 0)).expect("author"));
-    assert_eq!(who.kind, crate::view::group_chat::Kind::Project(path.into()));
+    let (who, _) = m.update(vcx, |m, _| m.ui.who_of(m, &reply(&id, "Projeto A", "x", 1, 0)).expect("author"));
+    assert_eq!(who.kind, moe_ui::group_chat::Kind::Project(path.into()));
     // The quote is split off the text, so the reply shows the thin line and then only what was written.
     let (q, rest) = moe_ui::group_chat::split_quote(&quote);
     assert_eq!((q.map(|q| q.name), rest), (Some("Projeto A".to_string()), "thanks!"));
@@ -93,7 +93,7 @@ fn the_composer_says_where_you_are_talking_and_typing_shows_who_is_in_a_turn(cx:
     let id = open(&m, vcx, "d647-typing", vec![user("hi", 100)]);
     m.update(vcx, |m, _| m.session_mut(id).expect("chat").title = "Planning".into());
     m.update(vcx, |m, _| assert!(m.group_placeholder().contains("Planning") || m.group_placeholder().contains("Conversar")));
-    assert!(m.update(vcx, |m, _| m.typing_in(id).is_empty()), "nobody is in a turn");
+    assert!(m.update(vcx, |m, _| m.ui.typing_in(m, id).is_empty()), "nobody is in a turn");
     // A project's session that is working is "typing".
     let child = add_session(&m, vcx, "d647-typing-kid", "chat", "/tmp/Projeto A");
     m.update(vcx, |m, _| {
@@ -102,7 +102,7 @@ fn the_composer_says_where_you_are_talking_and_typing_shows_who_is_in_a_turn(cx:
         s.running = true;
     });
     sync_mirror_of(&m, vcx, &["d647-typing", "d647-typing-kid"]);
-    assert_eq!(m.update(vcx, |m, _| m.typing_in(id)), ["Projeto A"]);
+    assert_eq!(m.update(vcx, |m, _| m.ui.typing_in(m, id)), ["Projeto A"]);
 }
 
 /// Step 4: the members at the right (you, the Fujoshi, each project that joined, with a status dot), folded away by the inspector's toggle; and the
@@ -121,7 +121,7 @@ fn the_members_list_and_the_channel_sidebar(cx: &mut TestAppContext) {
     sync_mirror_of(&m, vcx, &["d647-members", "d647-members-kid"]);
     settle(&m, vcx);
     vcx.run_until_parked();
-    let names: Vec<String> = m.update(vcx, |m, _| m.members_of(id).into_iter().map(|(w, _)| w.name).collect());
+    let names: Vec<String> = m.update(vcx, |m, _| m.ui.members_of(m, id).into_iter().map(|(w, _)| w.name).collect());
     assert_eq!(names.len(), 3, "you, the Fujoshi and the project: {names:?}");
     assert_eq!(names[1], "Fujoshi");
     assert_eq!(names[2], "Projeto A");

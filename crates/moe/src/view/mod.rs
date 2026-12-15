@@ -32,7 +32,6 @@ mod create;
 pub(crate) mod composer;
 mod inspector;
 mod file_chip;
-pub(crate) mod group_chat;
 pub(crate) use moe_ui::iobox::fence;
 pub(crate) use moe_ui::iobox::{dialog_body, open_dialog, open_dialog_with};
 pub(crate) use moe_ui::iobox::open_preview_dialog;
@@ -43,7 +42,7 @@ pub(crate) use moe_ui::morph;
 mod popovers;
 mod progress_chip;
 mod session_index;
-mod sidebar;
+pub(crate) mod sidebar;
 mod sidebar_footer;
 mod sidebar_menus;
 mod sidebar_recent;
@@ -311,7 +310,7 @@ impl Render for Moe {
         if let (Some(sid), None) = (self.current_id(), &board) {
             if self.is_group_chat(sid) {
                 if self.members_open {
-                    chat_width -= z(group_chat::MEMBERS_W);
+                    chat_width -= z(moe_ui::group_view::MEMBERS_W);
                 }
             } else if self.inspector_open {
                 chat_width -= Self::inspector_width(viewport);
@@ -403,7 +402,7 @@ impl Render for Moe {
                     .when(self.current_id().is_some() && board.is_none(), |d| {
                         match self.current_id().filter(|&sid| self.is_group_chat(sid)) {
                             // A group chat has its members at the right, where a session has its overview (card #647).
-                            Some(sid) => d.when(self.members_open, |d| d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.members_panel(sid, &p, cx))))),
+                            Some(sid) => d.when(self.members_open, |d| d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.ui.members_panel(self, sid, &p, cx))))),
                             None => d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.inspector(&p, viewport, cx)))),
                         }
                     }),

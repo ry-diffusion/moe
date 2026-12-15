@@ -95,6 +95,45 @@ impl moe_ui::shell::ShellReads for Moe {
     fn layout_of(&self, sid: u64) -> Option<&moe_ui::tiles::Layout> {
         Moe::layout_of(self, sid)
     }
+
+    fn reply_to(&self) -> Option<&moe_ui::group_chat::ReplyTo> {
+        self.reply_to.as_ref()
+    }
+
+    fn user_first_name(&self) -> String {
+        Moe::user_first_name(self)
+    }
+
+    fn clock(&self, at: u64) -> String {
+        let Ok(secs) = i64::try_from(at) else { return String::new() };
+        if secs == 0 {
+            return String::new();
+        }
+        jiff::Timestamp::from_second(secs).map_or_default(|t| {
+            let z = t.to_zoned_datetime(jiff::tz::TimeZone::system());
+            format!("{:02}:{:02}", z.hour(), z.minute())
+        })
+    }
+
+    fn project_icon(&self, project: &std::path::Path, p: &moe_ui::theme::Pal, size: f32) -> gpui::AnyElement {
+        crate::view::sidebar::project_icon_sized(project, self.project_icon_file(project).as_ref(), p, size)
+    }
+
+    fn project_of(&self, id: &str) -> Option<std::path::PathBuf> {
+        moe_host::participants::project_of(id)
+    }
+
+    fn participant_id(&self, project: &std::path::Path) -> String {
+        moe_host::participants::participant_id(project)
+    }
+
+    fn fujoshi_id(&self) -> &'static str {
+        moe_host::bots::FUJOSHI
+    }
+
+    fn fujoshi_name(&self) -> &'static str {
+        moe_host::participants::FUJOSHI_NAME
+    }
 }
 
 #[cfg(test)]

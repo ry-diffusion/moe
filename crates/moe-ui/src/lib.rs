@@ -8,6 +8,7 @@ pub mod design_chip;
 pub mod exit;
 pub mod file_chip;
 pub mod group_chat;
+pub mod group_view;
 pub mod kit;
 pub mod mirror;
 pub mod artifacts;

@@ -151,7 +151,20 @@ impl moe_ui::shell::ShellActions for Moe {
     }
 
     fn group_row(&self, sid: u64, idx: usize, p: &moe_ui::theme::Pal, cx: &mut Context<Self>) -> (gpui::AnyElement, bool) {
-        Moe::group_row(self, sid, idx, p, cx)
+        self.ui.group_row(self, sid, idx, p, cx)
+    }
+
+    fn start_reply(&mut self, to: moe_ui::group_chat::ReplyTo, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::start_reply(self, to, window, cx);
+    }
+
+    fn cancel_reply(&mut self, cx: &mut Context<Self>) {
+        self.reply_to = None;
+        cx.notify();
+    }
+
+    fn open_participant_session(&mut self, sid: u64, project: &std::path::Path, cx: &mut Context<Self>) {
+        Moe::open_participant_session(self, sid, project, cx);
     }
 
     fn fork_at(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {

@@ -4,17 +4,8 @@
 //! drawn; [`next_shown`] moves it forward a frame at a time (a base reading speed that speeds up so the picture is never
 //! more than [`MAX_LAG`] behind, and drains the rest within [`FINISH`] once the turn is over). On by default; `MOE_STREAM_REVEAL=0` turns it off, and it is off under Reduce motion. An answer seen for the first time (an old session) is drawn whole.
 
-use crate::app::Moe;
-
 #[cfg(test)]
 pub use moe_ui::reveal::*;
-
-impl Moe {
-    /// Bytes of `text` (the answer at `idx`) to draw: all of it unless a reveal is under way.
-    pub(crate) fn revealed_len(&self, sid: u64, idx: usize, text: &str) -> usize {
-        self.ui.revealed_len(sid, idx, text)
-    }
-}
 
 #[cfg(test)]
 mod tests {

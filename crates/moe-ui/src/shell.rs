@@ -67,6 +67,12 @@ pub trait ShellActions: Sized + 'static {
     fn permission_card(&self, sid: u64, idx: usize, perm: &moe_core::Permission, p: &crate::theme::Pal, cx: &mut Context<Self>) -> gpui::AnyElement;
     /// One message of a group chat (`idx` an absolute item index): the row, and whether it continues the author's run above it.
     fn group_row(&self, sid: u64, idx: usize, p: &crate::theme::Pal, cx: &mut Context<Self>) -> (gpui::AnyElement, bool);
+    /// "Reply" on a message of a group chat: the composer will quote it.
+    fn start_reply(&mut self, to: crate::group_chat::ReplyTo, window: &mut Window, cx: &mut Context<Self>);
+    /// The reply bar's cross: drop the pending reply.
+    fn cancel_reply(&mut self, cx: &mut Context<Self>);
+    /// Opens, in the Code tab, the session that answers for `project` in chat `sid`.
+    fn open_participant_session(&mut self, sid: u64, project: &Path, cx: &mut Context<Self>);
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
 }
@@ -113,6 +119,22 @@ pub trait ShellReads {
     fn ago(&self, t: std::time::SystemTime) -> String;
     /// Whether `sid` is a chat of the Chat tab (a group chat: its messages are drawn as a channel).
     fn is_group_chat(&self, sid: u64) -> bool;
+    /// The reply waiting above the composer.
+    fn reply_to(&self) -> Option<&crate::group_chat::ReplyTo>;
+    /// The name the user's messages carry in a group chat.
+    fn user_first_name(&self) -> String;
+    /// "14:05" in the user's time zone; empty for a message with no time.
+    fn clock(&self, at: u64) -> String;
+    /// A project's icon at `size` points (its logo, else its initial on a tinted square).
+    fn project_icon(&self, project: &Path, p: &crate::theme::Pal, size: f32) -> gpui::AnyElement;
+    /// The project a participant id names, if it is one (`project:<path>`).
+    fn project_of(&self, id: &str) -> Option<PathBuf>;
+    /// The participant id of a project.
+    fn participant_id(&self, project: &Path) -> String;
+    /// The Fujoshi's bot id.
+    fn fujoshi_id(&self) -> &'static str;
+    /// The Fujoshi's name as the user types it.
+    fn fujoshi_name(&self) -> &'static str;
     /// The panes `sid` shows (the artifact pane reads which artifact is picked).
     fn layout_of(&self, sid: u64) -> Option<&crate::tiles::Layout>;
 }
