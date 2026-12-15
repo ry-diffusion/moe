@@ -490,7 +490,13 @@ pub fn apply_pending(snap: &pending::Snapshot, sessions: &mut [Session], coord_q
     }
     for (key, notes) in &snap.coord_queue {
         if let Some(id) = id_of(sessions, key) {
-            coord_queue.entry(id).or_default().extend(notes.iter().cloned());
+            // Copies already stored (card #694) collapse to the first one, in order.
+            let q = coord_queue.entry(id).or_default();
+            for n in notes {
+                if !q.contains(n) {
+                    q.push(n.clone());
+                }
+            }
         } else {
             tracing::warn!(key, "pending coordinator notices for a session that no longer exists; dropped");
         }
@@ -535,6 +541,17 @@ pub(crate) mod tests {
     // The store is one in-memory database per process (never the real moe.db), so tests that
     // write `pending_queues` run one at a time.
     pub(crate) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// Card #694: copies of one notice already stored in `pending_queues` collapse to one when the queues load.
+    #[test]
+    fn stored_duplicate_notices_collapse_on_load() {
+        let mut snap = pending::Snapshot::default();
+        snap.coord_queue.insert("coord".into(), vec!["x".into(), "y".into(), "x".into(), "x".into()]);
+        let mut sessions = vec![session(2, "coord")];
+        let mut q = HashMap::new();
+        apply_pending(&snap, &mut sessions, &mut q);
+        assert_eq!(q[&2], vec!["x", "y"]);
+    }
 
     /// Handoff test (card #353): what the owner of `pending_queues` saves, a fresh owner reloads and gets the same.
     #[test]

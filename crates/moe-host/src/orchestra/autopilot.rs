@@ -537,7 +537,9 @@ impl Host {
             self.autopilot_skip(project, "low disk: integrate waits");
         } else if self.integrating.is_none() {
             let open: Vec<&Card> = cards.iter().filter(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision_in(c, &self.consequences, &reads.revs).is_some() && reads.blockers.get(&c.id).is_none_or(Vec::is_empty)).collect();
-            self.autopilot.read_held.retain(|id, _| cards.iter().any(|c| c.id == *id && c.lane == "ready"));
+            // A card that left ready is forgotten only once its reminder would be due anyway: one that flickers out of ready for a tick
+            // (a gate pass, a stale read) must not be told as new again on every return (card #694).
+            self.autopilot.read_held.retain(|id, held| held.at.elapsed() < READ_REMIND || cards.iter().any(|c| c.id == *id && c.lane == "ready"));
             // A sensitive card waits for the orchestrator's decision that it read the diff (card #618); a common one goes on as before.
             for c in open {
                 let why = self.read_hold(c);
@@ -554,12 +556,16 @@ impl Host {
     /// (ADR 0066, so an idle one wakes), and told again every [`READ_REMIND`] while the card sits.
     pub fn read_hold_notice(&mut self, project: &Path, card: &Card, why: &[String]) {
         let id = card.id;
+        let why = why.join("; ");
+        // What this notice is about: a different reason or a new diff revision tells again at once.
+        let sig = format!("{}|{why}", self.consequences.resolved.get(&id).map_or_default(super::state::DiffRevision::key));
         let first = !self.autopilot.read_held.contains_key(&id);
-        if !first && self.autopilot.read_held[&id].elapsed() < READ_REMIND {
+        let changed = self.autopilot.read_held.get(&id).is_some_and(|h| h.sig != sig);
+        if !first && !changed && self.autopilot.read_held[&id].at.elapsed() < READ_REMIND {
             return;
         }
-        self.autopilot.read_held.insert(id, std::time::Instant::now());
-        let why = why.join("; ");
+        self.autopilot.read_held.insert(id, super::state::Held { at: std::time::Instant::now(), sig });
+        let first = first || changed;
         tracing::info!(card = id, %why, first, "autopilot: ready card held until the orchestrator reads its diff");
         if first {
             store::log_card("read hold", id, "note", &format!("{READ_HOLD_NOTE}: {why}"));
@@ -1234,16 +1240,88 @@ mod host_tests {
         let log = store::read("events", |db| db.events(880_101)).unwrap_or_default();
         assert!(log.iter().any(|e| e.kind == "note" && e.text.starts_with(READ_HOLD_NOTE)), "the card carries the note");
         // told once: the next tick does not log or notify again before the reminder is due
-        let told = h.autopilot.read_held[&880_101];
+        let told = h.autopilot.read_held[&880_101].at;
         h.autopilot_integrate_step(&p, &clean, &cards, &reads);
-        assert_eq!(h.autopilot.read_held[&880_101], told);
-        h.autopilot.read_held.insert(880_101, std::time::Instant::now().checked_sub(READ_REMIND + Duration::from_secs(1)).expect("an instant 30 minutes back"));
+        assert_eq!(h.autopilot.read_held[&880_101].at, told);
+        h.autopilot.read_held.get_mut(&880_101).unwrap().at = std::time::Instant::now().checked_sub(READ_REMIND + Duration::from_secs(1)).expect("an instant 30 minutes back");
         h.autopilot_integrate_step(&p, &clean, &cards, &reads);
-        assert!(h.autopilot.read_held[&880_101].elapsed() < READ_REMIND, "the reminder went out and restarted the clock");
+        assert!(h.autopilot.read_held[&880_101].at.elapsed() < READ_REMIND, "the reminder went out and restarted the clock");
         // the structured decision releases it
         store::log_card("test: decision", 880_101, "decision", &moe_core::consequences::read_record(880_101, "read it"));
         store::flush();
         assert_eq!(h.autopilot_integrate_step(&p, &clean, &[sensitive], &TickReads { cards: vec![], revs: reads.revs.clone(), ..TickReads::default() }), Some(880_101));
+    }
+
+    /// Card #694: many ticks with a sensitive card sitting in ready and no decision tell the orchestrator once, and again only after
+    /// `READ_REMIND`, a new reason or a new diff revision.
+    #[test]
+    fn many_ticks_on_a_held_card_queue_one_notice_then_a_reminder() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let p = PathBuf::from("/p694");
+        let mut s = crate::session::Session::new(2, moe_acp::AgentKind::Claude, p.clone(), moe_core::Level::default());
+        s.role = "coordinator".into();
+        s.key = "coord694".into();
+        h.sessions = vec![s];
+        h.sessions[0].running = true;
+        let rev = DiffRevision { base: "b".into(), head: "h".into() };
+        let mut sensitive = card(880_201, &p, "ready");
+        sensitive.branch = Some("moe/card-s".into());
+        h.consequences.resolved.insert(sensitive.id, rev.clone());
+        store_diff_report(sensitive.id, &rev, moe_core::consequences::Report { sensitive: Some(true), ..Default::default() });
+        let cards = vec![sensitive.clone()];
+        let reads = TickReads { cards: cards.clone(), revs: HashMap::from([((sensitive.id, "diff".to_string()), rev.key())]).into(), ..TickReads::default() };
+        let clean = ProjectProbe { checked: true, head: "develop".into(), base: Some("develop".into()), free: Some(50 << 30), min_free: 1 << 30, integrate_min_free: 1 << 30, ..ProjectProbe::default() };
+        let held = |h: &Host| h.coord_queue.get(&2).map_or(0, |q| q.iter().filter(|n| n.contains("#880201")).count());
+        // The card leaves ready for a tick now and then (a gate pass, a stale read) and comes back: still one notice.
+        let mut away = sensitive.clone();
+        away.lane = "validating".into();
+        for i in 0..50 {
+            if i % 2 == 1 {
+                h.autopilot_integrate_step(&p, &clean, &[away.clone()], &reads);
+            }
+            h.autopilot_integrate_step(&p, &clean, &cards, &reads);
+        }
+        assert_eq!(held(&h), 1, "fifty ticks, one notice");
+        h.autopilot.read_held.get_mut(&880_201).unwrap().at = std::time::Instant::now().checked_sub(READ_REMIND + Duration::from_secs(1)).expect("an instant back");
+        for _ in 0..50 {
+            h.autopilot_integrate_step(&p, &clean, &cards, &reads);
+        }
+        let q = &h.coord_queue[&2];
+        assert_eq!(held(&h), 2, "the reminder adds one: {q:?}");
+        assert!(q[1].contains("reminder"));
+    }
+
+    /// Card #694: a different reason or a new diff revision tells the orchestrator again at once, before `READ_REMIND`.
+    #[test]
+    fn a_held_card_is_told_again_when_the_reason_or_the_revision_changes() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let p = PathBuf::from("/p694b");
+        let mut s = crate::session::Session::new(2, moe_acp::AgentKind::Claude, p.clone(), moe_core::Level::default());
+        s.role = "coordinator".into();
+        s.key = "coord694b".into();
+        s.running = true;
+        h.sessions = vec![s];
+        let mut c = card(880_202, &p, "ready");
+        c.branch = Some("moe/card-t".into());
+        let rev = DiffRevision { base: "b".into(), head: "h1".into() };
+        h.consequences.resolved.insert(c.id, rev);
+        let count = |h: &Host| h.coord_queue.get(&2).map_or(0, Vec::len);
+        let (a, b) = (vec!["review 4/5".to_string()], vec!["touches the schema".to_string()]);
+        for _ in 0..5 {
+            h.read_hold_notice(&p, &c, &a);
+        }
+        assert_eq!(count(&h), 1);
+        h.read_hold_notice(&p, &c, &b);
+        assert_eq!(count(&h), 2, "another reason");
+        // delivered meanwhile (an identical copy still waiting would be the same notice)
+        h.coord_queue.clear();
+        h.consequences.resolved.insert(c.id, DiffRevision { base: "b".into(), head: "h2".into() });
+        for _ in 0..5 {
+            h.read_hold_notice(&p, &c, &b);
+        }
+        assert_eq!(count(&h), 1, "a new diff revision, once");
     }
 
     fn quiet(idle_s: u64) -> Quiet {
