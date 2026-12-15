@@ -313,6 +313,17 @@ pub(crate) fn add_session(moe: &Entity<Moe>, vcx: &mut VisualTestContext, key: &
     })
 }
 
+/// Sets the projects the Host lists, and brings the mirror to them. A test must not write `m.mirror.projects` itself: the mirror is a copy of
+/// the Host's snapshot, and any snapshot that lands later (an actor that published late under load) copies the Host's own list over it,
+/// the shared database's, whatever an earlier test left there (card #700).
+pub(crate) fn set_projects(m: &Entity<Moe>, vcx: &mut VisualTestContext, projects: &[std::path::PathBuf]) {
+    let projects = projects.to_vec();
+    m.update(vcx, |m, _| {
+        m.with_host(move |h| h.projects = projects);
+        m.sync_mirror();
+    });
+}
+
 /// A card in the shared in-memory database; returns its id.
 pub(crate) fn new_card(project: &str, title: &str) -> i64 {
     moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.into(), title: title.into(), ..Default::default() })).expect("card added")

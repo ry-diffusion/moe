@@ -15,9 +15,9 @@ type Vcx = gpui::VisualTestContext;
 const PROJECT: &str = "/tmp/Projeto A";
 
 fn group(m: &M, vcx: &mut Vcx) {
+    super::set_projects(m, vcx, &[PROJECT.into()]);
     m.update(vcx, |m, cx| {
         m.with_host(|h| h.agent_command = Some(moe_host::host::AgentCommand { bin: "/bin/sh".into(), args: vec!["-c".into(), "exit 0".into()] }));
-        m.mirror.projects = vec![std::path::PathBuf::from(PROJECT)].into();
         m.set_tab(MainTab::Chat, cx);
     });
 }

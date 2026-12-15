@@ -4,7 +4,7 @@
 use gpui::TestAppContext;
 use moe_ui::tab::MainTab;
 
-use super::{add_session, moe, sync_mirror};
+use super::{add_session, moe, set_projects, sync_mirror};
 
 const PROJECT: &str = "/tmp/Projeto 670";
 
@@ -32,7 +32,7 @@ fn code_hides_the_chats_folder_the_chats_their_project_sessions_and_helpers(cx: 
     for id in [chat, kid, helper, own, own_helper] {
         run(&m, vcx, id);
     }
-    m.update(vcx, |m, _| m.mirror.projects = vec![PROJECT.into(), home.clone()].into());
+    set_projects(&m, vcx, &[PROJECT.into(), home.clone()]);
     sync_mirror(&m, vcx);
     m.update(vcx, |m, cx| m.set_tab(MainTab::Code, cx));
 

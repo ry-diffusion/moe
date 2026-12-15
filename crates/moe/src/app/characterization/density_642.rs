@@ -69,10 +69,8 @@ fn density_of_the_code_tab_with_a_conversation_and_the_slash_list(cx: &mut gpui:
 fn density_of_the_chat_tab(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
     let (m, vcx) = moe(cx);
-    m.update(vcx, |m, cx| {
-        m.mirror.projects = vec![std::path::PathBuf::from("/tmp/Projeto 642")].into();
-        m.set_tab(MainTab::Chat, cx);
-    });
+    super::set_projects(&m, vcx, &["/tmp/Projeto 642".into()]);
+    m.update(vcx, |m, cx| m.set_tab(MainTab::Chat, cx));
     settle(&m, vcx);
     frame(vcx);
     report(vcx, "chat", &["tb-wrap", "tb-row", "sb-top", "sb-tabs", "sb-footer", "members", "channel-0", "gm-head-0", "gm-row-0", "gm-bar-0", "gm-face-0", "member-0"]);
