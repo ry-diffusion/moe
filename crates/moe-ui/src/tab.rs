@@ -55,6 +55,32 @@ pub fn tab_of_cwd(cwd: &Path, chats_home: &Path) -> MainTab {
     if cwd == chats_home { MainTab::Chat } else { MainTab::Code }
 }
 
+/// What the Chat-tab filter needs to know of a session: its folder and the session that started it.
+#[derive(Clone, Copy, Debug)]
+pub struct Node<'a> {
+    pub cwd: &'a Path,
+    pub parent: Option<u64>,
+}
+
+/// Whether a session belongs to the Chat tab and so stays out of Code's lists (sidebar, "N working" count, search; card #670). The one rule:
+/// a session whose folder is the chats home or inside it, or whose root (following `parent`) is a chat of the chats home, so the project
+/// sessions a group chat started and the bots helping it go with their chat even though their folder is a real project.
+pub fn hidden_from_code<'a>(id: u64, chats_home: &Path, node: impl Fn(u64) -> Option<Node<'a>>) -> bool {
+    let mut at = id;
+    // The bound is a guard against a parent cycle, no real chain is this long.
+    for _ in 0..64 {
+        let Some(n) = node(at) else { return false };
+        if n.cwd.starts_with(chats_home) {
+            return true;
+        }
+        match n.parent {
+            Some(p) => at = p,
+            None => return false,
+        }
+    }
+    false
+}
+
 /// Where group chats run: one folder under the app's data directory (no project, nothing to commit).
 pub fn chats_home(data_dir: &Path) -> PathBuf {
     data_dir.join("chats")
@@ -82,6 +108,15 @@ mod tests {
         assert_eq!(initial(Some("chat"), false), MainTab::Code, "rolled back: today's screen");
         assert_eq!(initial(None, true), MainTab::Code);
         assert_eq!(initial(Some("zzz"), true), MainTab::Code);
+    }
+
+    #[test]
+    fn a_session_of_a_chat_is_hidden_from_code_wherever_its_folder_is() {
+        let home = chats_home(Path::new("/d"));
+        let all = [(1, home.clone(), None), (2, PathBuf::from("/p/a"), Some(1)), (3, PathBuf::from("/p/a"), Some(2)), (4, PathBuf::from("/p/a"), None), (5, home.join("x"), None)];
+        let hidden = |id| hidden_from_code(id, &home, |i| all.iter().find(|a| a.0 == i).map(|a| Node { cwd: &a.1, parent: a.2 }));
+        assert!([1, 2, 3, 5].into_iter().all(hidden), "the chat, its project session, a helper of that, a folder inside the home");
+        assert!(!hidden(4) && !hidden(99), "a project's own session and an unknown one stay");
     }
 
     #[test]
