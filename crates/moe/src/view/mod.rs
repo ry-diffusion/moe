@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, Context, ElementId, Hsla, IntoElement, Render, Window, div,
+    AnimationExt as _, Context, ElementId, Hsla, IntoElement, Render, Window, div,
     prelude::*, svg};
 
 use gpui::component::button::ButtonVariants as _;
@@ -15,7 +15,7 @@ use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_3, SP_4, SP_6, RAD_MD, ROW_LIST, TXT_BASE, GLYPH_MD};
+use crate::theme::{SP_1, SP_4, SP_6, ROW_LIST};
 use moe_proto::SessionRead;
 
 pub(crate) mod avatars;
@@ -87,9 +87,6 @@ pub(super) fn eid(name: &'static str, n: u64) -> ElementId {
     ElementId::NamedInteger(name.into(), n)
 }
 
-pub(super) fn hash(s: &str) -> u64 {
-    s.bytes().fold(1469598103934665603u64, |h, b| (h ^ u64::from(b)).wrapping_mul(1099511628211))
-}
 
 pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
     svg().path(path).size(z(size)).flex_none().text_color(color)
@@ -126,10 +123,7 @@ pub(crate) fn busy_badge(id: impl Into<ElementId>, size: f32, color: Hsla, bg: H
         .child(crate::spinner::ispinner(id, f32::from(z(sp)), color))
 }
 
-/// Fixed 18×18 centered slot so leading sidebar icons and labels share one vertical grid.
-pub(super) fn icon_slot(el: impl IntoElement) -> gpui::Div {
-    div().size(z(GLYPH_MD)).flex_none().flex().items_center().justify_center().child(el)
-}
+pub(super) use moe_ui::kit::icon_slot;
 
 pub(crate) fn color_of(p: &Pal, c: moe_plugins::wit_ui::Color) -> Hsla {
     use moe_plugins::wit_ui::Color;
@@ -154,19 +148,6 @@ pub(crate) fn notice_color_of(p: &Pal, c: moe_core::notice::Color) -> Hsla {
     }
 }
 
-/// What a dragged session row carries, and its drag preview.
-#[derive(Clone)]
-pub struct DragSession {
-    id: u64,
-    title: String,
-}
-
-impl Render for DragSession {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Pal::of(cx);
-        div().px(z(SP_3)).py(z(SP_1)).rounded(z(RAD_MD)).bg(p.card).border_1().border_color(p.border).shadow_md().text_size(z(TXT_BASE)).text_color(p.text).child(self.title.clone())
-    }
-}
 
 /// Claude Code's working glyph: ·✢✳✶✻✽ and back, 120 ms a frame.
 ///
@@ -177,10 +158,7 @@ pub(crate) fn glyph(id: &'static str, color: Hsla) -> impl IntoElement {
     thinking_glyph(ElementId::Name(id.into()), color)
 }
 
-/// The running-row pulse dot: 1100 ms, 11 steps (100 ms), so it re-renders 10 times a second, not per display frame (card #332).
-pub(super) fn pulse_animation() -> Animation {
-    Animation::new(Duration::from_millis(1100)).repeat().with_easing(gpui::pulsating_between(0.4, 1.)).with_steps(11)
-}
+pub(super) use moe_ui::sidebar_list::pulse_animation;
 
 #[cfg(test)]
 mod glyph_tests {

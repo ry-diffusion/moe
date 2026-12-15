@@ -177,7 +177,7 @@ impl moe_ui::shell::ShellReads for Moe {
     }
 
     fn project_icon(&self, project: &std::path::Path, p: &moe_ui::theme::Pal, size: f32) -> gpui::AnyElement {
-        crate::view::sidebar::project_icon_sized(project, self.project_icon_file(project).as_ref(), p, size)
+        moe_ui::sidebar_list::project_icon_sized(project, self.project_icon_file(project).as_ref(), p, size)
     }
 
     fn project_of(&self, id: &str) -> Option<std::path::PathBuf> {
