@@ -40,11 +40,6 @@ impl Moe {
         moe_ui::Ui::chat(self, p, gutter, cx)
     }
 
-    /// The seed of the thinking verbs: the session and its latest user message (by absolute index, so paging does not change it).
-    pub(crate) fn thinking_seed(&self, s: &dyn moe_proto::SessionRead) -> u64 {
-        moe_ui::chat::thinking_seed(self.items_of(s), s.id())
-    }
-
     /// The one image thumbnail (it is `impl Ui` now, card #659; this keeps the callers' spelling).
     pub(crate) fn thumb(&self, image: &Img, max: f32, p: &Pal) -> AnyElement {
         self.ui.thumb(&self.i18n, image, max, p)

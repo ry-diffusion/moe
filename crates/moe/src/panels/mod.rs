@@ -168,7 +168,3 @@ pub(super) fn grow(mut d: gpui::Div, w: f32) -> gpui::Div {
     d.style().flex_grow = Some(w);
     d
 }
-
-pub(super) fn relative_85() -> gpui::DefiniteLength {
-    gpui::relative(0.85)
-}

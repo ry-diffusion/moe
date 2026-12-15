@@ -101,6 +101,14 @@ impl moe_ui::shell::ShellReads for Moe {
         (kids.into_iter().map(|(id, title, status, busy)| moe_ui::tasks::TaskKid { id, title, status, busy }).collect(), tasks)
     }
 
+    fn side_of(&self, sid: u64) -> Option<u64> {
+        self.panels.side.get(&sid).copied()
+    }
+
+    fn side_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState> {
+        &self.panels.side_input
+    }
+
     fn now_ms(&self) -> u64 {
         moe_core::now_ms()
     }

@@ -1,56 +1,10 @@
+//! The Conversa paralela pane is `impl Ui` in `moe_ui::side` (card #687); what stays here is the send: it forks a session.
 
-use gpui::{AnyElement, Context, IntoElement, SharedString, Window, div};
-use gpui::component::input::Textarea;
-use gpui::component::text::TextView;
-use gpui::component::{h_flex, v_flex};
-use moe_core::Item;
+use gpui::{Context, Window};
 
 use crate::app::Moe;
-use crate::theme::{Pal, z};
-use crate::theme::{SP_2, SP_3, SP_4, SP_5, RAD_LG, TXT_MD, TXT_BASE, LEAD_BASE};
-use super::*;
 
 impl Moe {
-    // ---- Conversa paralela ------------------------------------------------------------
-
-    pub(super) fn side_panel(&mut self, sid: u64, p: &Pal, _cx: &mut Context<Self>) -> AnyElement {
-        let p = *p;
-        let i = &self.i18n;
-        let side = self.panels.side.get(&sid).and_then(|id| self.sessions().get(*id));
-        let mut col = v_flex().gap(z(SP_3)).p(z(SP_4));
-        match side {
-            None => {
-                col = col.child(div().debug_selector(|| "side-empty".into()).pt(z(SP_5)).text_center().text_size(z(TXT_BASE)).text_color(p.subtle).child(i.t("side-empty")));
-            }
-            Some(s) => {
-                for (n, it) in self.items_of(s).iter().enumerate().map(|(n, it)| (n + self.items_of(s).base(), it)) {
-                    let k = (s.id() << 20) as usize + n;
-                    match it {
-                        Item::User { text, .. } => {
-                            col = col.child(h_flex().debug_selector(move || format!("side-user-{n}")).justify_end().child(div().max_w(relative_85()).px(z(SP_3)).py(z(SP_2)).rounded(z(RAD_LG)).bg(p.fill).text_size(z(TXT_BASE)).child(text.clone())));
-                        }
-                        Item::Agent { text, .. } => {
-                            col = col.child(div().debug_selector(move || format!("side-agent-{n}")).text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(TextView::markdown(SharedString::from(format!("side-md-{k}")), text.clone()).selectable(true)));
-                        }
-                        Item::Tool(t) => {
-                            col = col.child(div().debug_selector(move || format!("side-tool-{n}")).text_size(z(TXT_MD)).text_color(p.subtle).truncate().child(t.title.clone()));
-                        }
-                        Item::Error { text } => col = col.child(div().text_size(z(TXT_MD)).text_color(p.red).child(text.clone())),
-                        _ => {}
-                    }
-                }
-                if s.turn_active() {
-                    col = col.child(h_flex().gap(z(SP_2)).text_size(z(TXT_MD)).text_color(p.subtle).child(crate::view::glyph("side-glyph", p.acc)).child(crate::view::thinking_verb_label(gpui::ElementId::Name(format!("side-verbs-{}", s.id()).into()), i.lang, self.thinking_seed(s), p.text)));
-                }
-            }
-        }
-        v_flex()
-            .size_full()
-            .child(div().id("side-scroll").debug_selector(|| "side-scroll".into()).flex_1().min_h_0().overflow_y_scroll().child(col))
-            .child(div().p(z(SP_3)).child(div().debug_selector(|| "side-input".into()).rounded(z(RAD_LG)).border_1().border_color(p.border).bg(p.card).px(z(SP_3)).py(z(SP_2)).text_size(z(TXT_BASE)).child(Textarea::new(&self.panels.side_input).appearance(false))))
-            .into_any_element()
-    }
-
     /// A message in the side chat: its own session (hidden from the sidebar) that got the
     /// main conversation as context and is told not to change anything unless asked.
     pub fn side_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {

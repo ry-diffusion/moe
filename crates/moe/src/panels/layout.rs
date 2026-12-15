@@ -344,7 +344,7 @@ impl Moe {
             Pane::Picker => self.picker(sid, plugin_views, p, cx),
             Pane::Terminal => self.terminal_panel(sid, p, window, cx),
             Pane::Browser => self.browser_panel(p, window, cx),
-            Pane::Side => self.side_panel(sid, p, cx),
+            Pane::Side => self.ui.side_panel(&self.i18n, self, sid, p),
             Pane::Changes => self.changes_panel(sid, p, cx),
             Pane::Tasks => self.ui.tasks_panel(&self.i18n, self, sid, p, cx),
             Pane::Design => self.design_panel(sid, p, window, cx),

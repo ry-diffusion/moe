@@ -31,6 +31,7 @@ pub mod shell;
 pub mod scale;
 pub mod search;
 pub mod shimmer;
+pub mod side;
 pub mod slash;
 pub mod slow;
 pub mod spinner;
