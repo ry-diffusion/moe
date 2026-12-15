@@ -1,16 +1,8 @@
-use moe_proto::SessionRead;
 
 #[cfg(test)]
 use moe_ui::markdown::{table_has_long_word, table_style};
 
-pub(super) fn leading_card_id(s: &dyn SessionRead) -> Option<i64> {
-    if let Some(id) = s.card_id() {
-        return Some(id);
-    }
-    let rest = s.display_title().trim_start().strip_prefix('#')?;
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    if digits.is_empty() { None } else { digits.parse().ok() }
-}
+pub(super) use moe_ui::card_badge::leading_card_id;
 
 #[cfg(test)]
 mod table_tests {

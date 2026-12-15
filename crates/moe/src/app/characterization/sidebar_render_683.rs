@@ -1,0 +1,70 @@
+//! Card #683 (S-1): render tests of the sidebar, now drawn by `moe_ui::sidebar`, in light and dark. The boxes (top row, search, footer,
+//! Chat | Code switcher) are read from the debug selectors; their geometry must be the same in both modes, with the footer at the bottom.
+
+use std::time::Duration;
+
+use gpui::{Bounds, Entity, Pixels, VisualTestContext};
+
+use super::{moe, settle};
+use crate::app::Moe;
+
+fn frame(vcx: &mut VisualTestContext) {
+    vcx.executor().advance_clock(Duration::from_millis(16));
+    vcx.run_until_parked();
+    vcx.update(gpui::Window::simulate_next_frame);
+}
+
+fn setup(cx: &mut gpui::TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    m.update(vcx, |m, cx| {
+        m.sidebar_open = true;
+        m.set_tab(moe_ui::tab::MainTab::Code, cx);
+    });
+    settle(&m, vcx);
+    for _ in 0..30 {
+        frame(vcx);
+        if vcx.debug_bounds("sb-footer").is_some() && vcx.debug_bounds("sb-search-wrap").is_some() {
+            break;
+        }
+    }
+    (m, vcx)
+}
+
+fn appearance(vcx: &mut VisualTestContext, dark: bool) {
+    vcx.update(|w, cx| moe_ui::theme::apply_theme_with(Some(if dark { "dark" } else { "light" }), Some(w), cx));
+    for _ in 0..3 {
+        frame(vcx);
+    }
+}
+
+fn rects(vcx: &mut VisualTestContext) -> Vec<(&'static str, Bounds<Pixels>)> {
+    ["sb-top", "sb-new", "sb-search-wrap", "sb-footer", "sb-account", "sb-devices"]
+        .into_iter()
+        .filter_map(|s| vcx.debug_bounds(s).map(|b| (s, b)))
+        .collect()
+}
+
+#[gpui::test]
+fn the_sidebar_has_the_same_geometry_in_light_and_dark(cx: &mut gpui::TestAppContext) {
+    let (_m, vcx) = setup(cx);
+    appearance(vcx, false);
+    let light = rects(vcx);
+    appearance(vcx, true);
+    let dark = rects(vcx);
+    for name in ["sb-top", "sb-new", "sb-search-wrap", "sb-footer"] {
+        assert!(light.iter().any(|(n, _)| *n == name), "{name} is drawn in light");
+    }
+    assert_eq!(light, dark, "light and dark lay the sidebar out the same");
+}
+
+#[gpui::test]
+fn the_footer_sits_below_the_search_and_the_search_shares_a_row_with_the_plus(cx: &mut gpui::TestAppContext) {
+    let (_m, vcx) = setup(cx);
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        let (top, search, new, footer) = (vcx.debug_bounds("sb-top").unwrap(), vcx.debug_bounds("sb-search-wrap").unwrap(), vcx.debug_bounds("sb-new").unwrap(), vcx.debug_bounds("sb-footer").unwrap());
+        assert!(footer.top() > top.bottom(), "dark={dark}: the footer is below the top row");
+        assert!(search.right() <= new.left() + gpui::px(1.), "dark={dark}: search and + share a row");
+    }
+}

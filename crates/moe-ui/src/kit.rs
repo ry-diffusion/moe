@@ -113,3 +113,18 @@ pub fn reveal(id: ElementId, open: bool, content: impl IntoElement) -> AnyElemen
 pub fn step_in(el: impl IntoElement, id: ElementId) -> impl IntoElement {
     div().relative().w_full().child(el).with_animation(id, crate::motion::timed(crate::motion::STEP_IN), |el, v| el.opacity(v).top(z(SP_1) * (1. - v)))
 }
+
+// Claude Desktop (CDS) icon scale calibrated for Moe's ZOOM (1.2): md = 20px, sm = 16px, xs = 12-13px on screen.
+pub const IC_XS: f32 = 11.5;
+pub const IC_SM: f32 = 14.;
+pub const IC_MD: f32 = 17.;
+
+/// A stable hash of a string (FNV-1a): ids for rows that have no number.
+pub fn hash(s: &str) -> u64 {
+    s.bytes().fold(1469598103934665603u64, |h, b| (h ^ u64::from(b)).wrapping_mul(1099511628211))
+}
+
+/// Fixed 18×18 centered slot so leading sidebar icons and labels share one vertical grid.
+pub fn icon_slot(el: impl IntoElement) -> Div {
+    div().size(z(crate::theme::GLYPH_MD)).flex_none().flex().items_center().justify_center().child(el)
+}

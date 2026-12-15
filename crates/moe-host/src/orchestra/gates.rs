@@ -175,8 +175,11 @@ impl GateConfig {
     }
 }
 
-/// How many gate runs (cargo builds) may run at once. Others wait their turn in validating.
-pub const MAX_CONCURRENT_GATES: usize = 2;
+/// How many gate runs (cargo builds) may run at once when nothing says otherwise. Others wait their turn in validating.
+/// One until the disk cost of two gates is measured (ADR 0092); the `gate_slots` setting (1..=4) raises it. Gates no longer
+/// hold a worker's WIP slot, so this is the only limit they have. Unit tests start at 2 (the cap their overlap checks need).
+pub const DEFAULT_GATE_SLOTS: usize = 1;
+const MAX_GATE_SLOTS: usize = 4;
 
 /// FIFO admission to a fixed number of gate slots. Pure bookkeeping (no I/O), so it is tested alone.
 #[derive(Debug)]
@@ -219,6 +222,14 @@ impl GateQueue {
         }
     }
 
+    pub fn set_cap(&mut self, cap: usize) {
+        self.cap = cap.max(1);
+    }
+
+    pub const fn cap(&self) -> usize {
+        self.cap
+    }
+
     pub fn finish(&mut self) {
         self.running = self.running.saturating_sub(1);
     }
@@ -232,7 +243,7 @@ impl GateQueue {
     }
 }
 
-static GATE_QUEUE: (std::sync::Mutex<GateQueue>, std::sync::Condvar) = (std::sync::Mutex::new(GateQueue::new(MAX_CONCURRENT_GATES)), std::sync::Condvar::new());
+static GATE_QUEUE: (std::sync::Mutex<GateQueue>, std::sync::Condvar) = (std::sync::Mutex::new(GateQueue::new(if cfg!(test) { 2 } else { DEFAULT_GATE_SLOTS })), std::sync::Condvar::new());
 
 fn gate_queue() -> std::sync::MutexGuard<'static, GateQueue> {
     GATE_QUEUE.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -270,6 +281,9 @@ fn deliver_after_release<T>(slot: GateSlot, out: T, send: impl FnOnce(T)) {
 /// leaked by some path other than the gate timeout) and the wait goes on.
 fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, mut disk: Option<DiskCheck>) -> GateSlot {
     let mut q = gate_queue();
+    if let Some(n) = gate_slots_setting() {
+        q.set_cap(n);
+    }
     let waits = q.would_wait();
     let ticket = q.enqueue();
     let began = std::time::Instant::now();
@@ -334,19 +348,35 @@ fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn Fn
     GateSlot
 }
 
-/// Gate runs (and integrates) holding a gate slot right now. They are heavy cargo processes, so a worker
-/// spawn counts them as busy next to the WIP cards. The slots are machine-wide, so this is too.
+/// The `gate_slots` setting, when it is set to a number in range.
+fn gate_slots_setting() -> Option<usize> {
+    crate::store::setting("gate_slots").and_then(|v| v.parse().ok()).filter(|n| (1..=MAX_GATE_SLOTS).contains(n))
+}
+
+/// How many gates may run at once now (machine-wide). Shown next to [`gates_running`] as "gates 1/1".
+pub fn gate_slots() -> usize {
+    gate_slots_setting().unwrap_or_else(|| gate_queue().cap())
+}
+
+/// Sets the cap in the running queue (waiting gates are woken to look again).
+pub fn set_gate_slots(n: usize) {
+    gate_queue().set_cap(n.clamp(1, MAX_GATE_SLOTS));
+    GATE_QUEUE.1.notify_all();
+}
+
+/// Gate runs (and integrates) holding a gate slot right now. They have their own limit ([`gate_slots`]) and do not count
+/// in a project's WIP (ADR 0092). The slots are machine-wide, so this is too.
 pub fn gates_running() -> usize {
     gate_queue().running()
 }
 
 /// The note a queued card shows while it waits for a gate slot.
 pub fn waiting_for_slot_note() -> String {
-    format!("waiting for a gate slot (other gates are running; at most {MAX_CONCURRENT_GATES} at once)")
+    format!("waiting for a gate slot (other gates are running; at most {} at once)", gate_slots())
 }
 
 /// Runs `job` on a dedicated std thread, never on the shared background executor (a gate can run for 20
-/// minutes). At most `MAX_CONCURRENT_GATES` jobs run at once, FIFO; `on_wait` is called once if this one has to
+/// minutes). At most [`gate_slots`] jobs run at once, FIFO; `on_wait` is called once if this one has to
 /// queue. The gate timeout only starts when the gate process starts, so queue time is not counted.
 pub fn run_in_gate_slot<T: Send + 'static>(on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
     run_in_gate_slot_watched(None, on_wait, job)
@@ -722,6 +752,9 @@ pub(crate) fn queue_test_lock() -> std::sync::MutexGuard<'static, ()> {
 mod tests {
     use super::*;
 
+    /// The cap the test binary starts the global queue with.
+    const TEST_SLOTS: usize = 2;
+
     #[test]
     fn a_failing_first_step_reports_its_stderr() {
         let dir = std::env::temp_dir();
@@ -806,7 +839,7 @@ mod tests {
                         // Hold the slot until a second job overlaps and the third has queued (a loaded machine may start the threads far apart),
                         // bounded so a broken cap cannot hang the test.
                         let until = std::time::Instant::now() + Duration::from_secs(20);
-                        while (peak.load(SeqCst) < MAX_CONCURRENT_GATES || waited.load(SeqCst) < 1) && std::time::Instant::now() < until {
+                        while (peak.load(SeqCst) < TEST_SLOTS || waited.load(SeqCst) < 1) && std::time::Instant::now() < until {
                             std::thread::sleep(Duration::from_millis(10));
                         }
                         std::thread::sleep(Duration::from_millis(100));
@@ -818,7 +851,7 @@ mod tests {
         for rx in rxs {
             futures::executor::block_on(rx).unwrap();
         }
-        assert_eq!(peak.load(SeqCst), MAX_CONCURRENT_GATES, "never more than the cap, and it did overlap");
+        assert_eq!(peak.load(SeqCst), TEST_SLOTS, "never more than the cap, and it did overlap");
         assert!(waited.load(SeqCst) >= 1, "the third one was told it queued");
     }
 
@@ -879,6 +912,51 @@ mod tests {
             futures::executor::block_on(rx).unwrap();
         }
         assert_eq!(peak.load(SeqCst), 1, "never two at once while the disk is under 2x the estimate");
+    }
+
+    /// Peak overlap of `n` gates started together, with the disk check on (`Some(free GB)`) or off (`None`).
+    fn peak_of(n: usize, disk_free_gb: Option<u64>) -> usize {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+        use std::sync::Arc;
+        const GB: u64 = 1 << 30;
+        let free = Arc::new(AtomicU64::new(disk_free_gb.unwrap_or(0) * GB));
+        let (now, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let rxs: Vec<_> = (0..n)
+            .map(|_| {
+                let (now, peak) = (now.clone(), peak.clone());
+                let disk = disk_free_gb.map(|_| fake_disk(&free, 8 * GB, 2 * GB, None));
+                run_in_gate_slot_disk(None, disk, || {}, move || {
+                    let c = now.fetch_add(1, SeqCst) + 1;
+                    peak.fetch_max(c, SeqCst);
+                    std::thread::sleep(Duration::from_millis(80));
+                    now.fetch_sub(1, SeqCst);
+                })
+            })
+            .collect();
+        for rx in rxs {
+            futures::executor::block_on(rx).unwrap();
+        }
+        peak.load(SeqCst)
+    }
+
+    /// Card #711: the gate queue's own limit holds with `gate_disk_queue` off (no disk check) and on (roomy disk and tight disk).
+    #[test]
+    fn the_gate_queue_respects_its_own_limit_with_the_disk_queue_off_and_on() {
+        let _q = queue_test_lock();
+        let idle_by = std::time::Instant::now() + Duration::from_secs(30);
+        while (gates_running() > 0 || gate_queue().waiting() > 0) && std::time::Instant::now() < idle_by {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        set_gate_slots(1);
+        assert_eq!(gate_slots(), 1);
+        assert_eq!(peak_of(3, None), 1, "limit 1, disk queue off");
+        assert_eq!(peak_of(3, Some(100)), 1, "limit 1, disk queue on with room for many");
+        set_gate_slots(2);
+        assert_eq!(peak_of(3, None), 2, "limit 2, disk queue off");
+        assert_eq!(peak_of(3, Some(100)), 2, "limit 2, disk queue on, roomy disk: the limit is the cap");
+        assert_eq!(peak_of(3, Some(12)), 1, "limit 2, disk queue on, tight disk (under 2x the estimate): ADR 0088 serialises");
+        set_gate_slots(2);
+        assert_eq!(DEFAULT_GATE_SLOTS, 1, "production default stays 1 until the disk is measured");
     }
 
     #[test]
@@ -1269,7 +1347,7 @@ mod tests {
         let _q = queue_test_lock();
         // Fill both slots (held until released), then queue a watched job whose limit is short.
         let (release, held) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
-        let holders: Vec<_> = (0..MAX_CONCURRENT_GATES)
+        let holders: Vec<_> = (0..TEST_SLOTS)
             .map(|_| {
                 let (release, held) = (release.clone(), held.clone());
                 run_in_gate_slot(|| {}, move || {
@@ -1281,7 +1359,7 @@ mod tests {
                 })
             })
             .collect();
-        while held.load(SeqCst) < MAX_CONCURRENT_GATES {
+        while held.load(SeqCst) < TEST_SLOTS {
             std::thread::sleep(Duration::from_millis(10));
         }
         let stuck = Arc::new(AtomicUsize::new(0));

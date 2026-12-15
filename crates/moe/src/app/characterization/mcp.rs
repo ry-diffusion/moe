@@ -435,7 +435,7 @@ fn spawn_worker_refusals(cx: &mut TestAppContext) {
     let next = new_card(project, "waiting");
     adopt_card(&m, vcx, next);
     let e = call(&m, vcx, &req("spawn_worker", json!({"card": next, "brief": "go"}), Some("sp-coord"))).unwrap_err();
-    assert_eq!(e, "WIP limit reached (3 workers + 0 gate runs busy, limit 3). Wait for one to finish, or do it yourself.");
+    assert_eq!(e, "WIP limit reached (workers 3/3 · gates 0/1). Wait for one to finish, or do it yourself.");
     // A card past building is refused before the limit is looked at.
     let ready = new_card(project, "in review");
     moe_host::store::with("test: ready", |db| db.move_card(ready, "ready", None, None)).unwrap();

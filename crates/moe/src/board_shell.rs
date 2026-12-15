@@ -272,6 +272,7 @@ impl Moe {
             wip_max: r.prefs.wip_max,
             waiting,
             gates: moe_host::orchestra::gates_running(),
+            gates_max: moe_host::orchestra::gate_slots(),
             orchestrator: PickerView { icon: Some(r.orch_agent.code().to_string()), label: orch_engine_label },
             workers: PickerView { icon: r.worker_agent.map(|a| a.code().to_string()), label: worker_engine_label },
             reviewers: PickerView { icon: Some(r.rev_agent.code().to_string()), label: reviewer_label_s },

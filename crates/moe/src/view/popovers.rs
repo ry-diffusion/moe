@@ -13,7 +13,7 @@ use moe_ui::context_ring::usage_color;
 
 /// Rich hover popover for `#<id>` task/card references in chat, sidebar, and title bar.
 #[derive(Clone)]
-pub(super) struct CardPopover {
+pub(crate) struct CardPopover {
     pub(super) id: i64,
     pub(super) title: String,
     pub(super) lane: String,
@@ -209,7 +209,7 @@ impl Moe {
         Some(Box::new(move |cx| cx.new(|_| pop).into()))
     }
 
-    pub(super) fn card_popover_for(&self, id: i64) -> Option<CardPopover> {
+    pub(crate) fn card_popover_for(&self, id: i64) -> Option<CardPopover> {
         let card = &self.door_card(id)?;
         let i = &self.i18n;
         let lane_label = i.t(&format!("lane-{}", card.lane));
