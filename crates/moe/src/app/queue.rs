@@ -433,6 +433,15 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::create_open_board(self, cx);
     }
 
+    fn board_open_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>) {
+        match self.coordinator(&project) {
+            Some(id) => self.select(id, cx),
+            None => {
+                self.start_orchestrator(project, cx);
+            }
+        }
+    }
+
     fn toggle_board_details(&mut self, cx: &mut Context<Self>) {
         self.board_details = !self.board_details;
         cx.notify();

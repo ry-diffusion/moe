@@ -19,6 +19,7 @@ pub mod mirror;
 pub mod artifacts;
 pub mod avatar;
 pub mod blast;
+pub mod board;
 pub mod board_plain;
 pub mod changes;
 pub mod diff;

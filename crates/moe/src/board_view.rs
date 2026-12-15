@@ -4,7 +4,7 @@
 use moe_ui::status::Status;
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, Render, SharedString, Window, div, img, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, SharedString, div, img, prelude::*, px};
 use gpui::component::ActiveTheme as _;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -14,19 +14,12 @@ use moe_core::Item;
 use moe_db::LANES;
 use moe_proto::CardView as Card;
 
-/// Most cards drawn in the done lane (#326).
-const DONE_LANE_MAX: usize = 30;
-
-/// Cards left out of a lane of `count` cards.
-fn lane_older(count: usize) -> usize {
-    count.saturating_sub(DONE_LANE_MAX)
-}
-
+use moe_ui::board::{DONE_LANE_MAX, DragCard, OrchStatus, clean_status_line, consequences_section, lane_older, project_badge};
 
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, SP_6, RAD_SM, RAD_MD, RAD_LG, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE, TXT_HEAD, LEAD_SM, GLYPH_LG};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, SP_6, RAD_SM, RAD_MD, RAD_LG, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE, TXT_HEAD, LEAD_SM};
 
 /// "Reviewers" label: the engine and model a card's reviewer opens with.
 pub(crate) fn reviewer_label(a: AgentKind, m: Option<&str>, models: &[moe_host::session::ModelOpt], t: &str) -> String {
@@ -173,123 +166,11 @@ pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &
     menu
 }
 
-/// A card being dragged to another lane, and its drag preview.
-#[derive(Clone)]
-pub struct DragCard {
-    id: i64,
-    title: String,
-}
-
-impl Render for DragCard {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Pal::of(cx);
-        let mono = cx.theme().mono_font_family.clone();
-        v_flex()
-            .w(z(248.))
-            .px(z(SP_3))
-            .py(z(SP_3))
-            .gap(z(SP_1))
-            .rounded(z(RAD_MD))
-            .bg(p.card)
-            .border_1()
-            .border_color(p.acc.opacity(0.65))
-            .shadow_md()
-            .child(div().font_family(mono).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("#{}", self.id)))
-            .child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(p.text).line_clamp(2).child(self.title.clone()))
-    }
-}
-
 fn eid(name: &'static str, n: i64) -> gpui::ElementId {
     gpui::ElementId::NamedInteger(name.into(), n as u64)
 }
 
-/// Strips raw inline markdown (`**`, `__`, `` ` ``, leading `# `) from a single-line status
-/// snippet and detects legacy `Error:` / `Erro:` prefixes so raw `**Error:**` never leaks.
-fn clean_status_line(raw: &str) -> (String, bool) {
-    let line = raw
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or_default()
-        .trim();
-    if line.is_empty() {
-        return (String::new(), false);
-    }
-    let cleaned = line
-        .trim_start_matches('#')
-        .trim_start()
-        .replace("**", "")
-        .replace("__", "")
-        .replace('`', "");
-    let trimmed = cleaned.trim();
-    for prefix in ["Error:", "Erro:", "ERROR:", "ERRO:"] {
-        if let Some(rest) = trimmed.strip_prefix(prefix) {
-            return (rest.trim().to_string(), true);
-        }
-    }
-    (trimmed.to_string(), false)
-}
-
 pub(crate) use moe_ui::status::lane_accent;
-
-/// The Consequences section of a card: who is affected, the five axes with their reasons, mitigations.
-/// Every row wraps inside the lane (`min_w_0`).
-fn consequences_section(r: &moe_core::consequences::Report, i: &moe_i18n::I18n, p: &Pal) -> gpui::Div {
-    let line = |label: String, text: String, color: Hsla| {
-        div().w_full().min_w_0().text_size(z(TXT_SM)).line_height(z(LEAD_SM)).text_color(p.muted).child(div().child(format!("{label} {text}")).text_color(color))
-    };
-    let head = |key: &str| div().w_full().min_w_0().pt(z(SP_1)).text_size(z(TXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(i.t(key));
-    let mut d = v_flex().w_full().min_w_0().gap(z(SP_1)).p(z(SP_2)).rounded(z(RAD_MD)).bg(p.fill).child(head("consequences-title"));
-    if r.irreversible {
-        d = d.child(div().w_full().min_w_0().text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.red).child(i.t("consequences-irreversible")));
-    }
-    if !r.affected.is_empty() {
-        d = d.child(head("consequences-affected"));
-        for a in &r.affected {
-            d = d.child(line(format!("{}:", a.who), a.how.clone(), p.muted));
-        }
-    }
-    d = d.child(head("consequences-friction"));
-    for (name, a) in moe_core::consequences::AXES.iter().zip(&r.axes) {
-        let color = if a.score >= 4 { p.red } else if a.score >= 2 { p.amber } else { p.muted };
-        d = d.child(line(format!("{} {}/5", i.t(&format!("consequences-axis-{name}")), a.score), a.reason.clone(), color));
-    }
-    if !r.mitigations.is_empty() {
-        d = d.child(head("consequences-mitigations"));
-        for m in &r.mitigations {
-            d = d.child(line("•".into(), m.clone(), p.muted));
-        }
-    }
-    d
-}
-
-fn board_project_badge(dir: &Path, icon_file: Option<PathBuf>, p: &Pal) -> AnyElement {
-    if let Some(f) = icon_file {
-        return img(f).size(z(GLYPH_LG)).rounded(z(RAD_SM)).flex_none().into_any_element();
-    }
-    let initial = dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .and_then(|s| s.chars().next())
-        .unwrap_or('?')
-        .to_uppercase()
-        .to_string();
-    div()
-        .size(z(GLYPH_LG))
-        .rounded(z(RAD_SM))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(p.acc.opacity(if p.dark { 0.18 } else { 0.14 }))
-        .border_1()
-        .border_color(p.acc.opacity(0.32))
-        .text_size(z(TXT_MD))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.acc)
-        .child(initial)
-        .into_any_element()
-}
 
 impl Moe {
     pub fn open_board(&mut self, project: PathBuf, cx: &mut Context<Self>) {
@@ -349,8 +230,6 @@ impl Moe {
         };
 
         let proj_for_btn = project.to_path_buf();
-        let proj_for_strip = project.to_path_buf();
-        let proj_for_empty = project.to_path_buf();
         let orch_cta_label = if coord.is_some() { i.t("orch-open") } else { i.t("orch-start") };
 
         // ---- Per-project Engine & Model pickers (Orchestrator + Workers) ----------------
@@ -556,7 +435,7 @@ impl Moe {
             .items_center()
             .gap(z(SP_2))
             .flex_wrap()
-            .child(board_project_badge(project, icon_file, &p))
+            .child(project_badge(project, icon_file, &p))
             .child(
                 div()
                     .text_size(z(TXT_HEAD))
@@ -658,133 +537,9 @@ impl Moe {
 
         // ---- Plain-words strip and the Details switch (card #624) -------------------------
         let plain_strip = self.ui.plain_strip(self, &self.i18n, &plain, &p, cx);
-        // ---- Orchestrator status strip --------------------------------------------------
-        let status_bg = if is_error {
-            p.red.opacity(if p.dark { 0.10 } else { 0.07 })
-        } else if coord_busy {
-            p.acc.opacity(if p.dark { 0.10 } else { 0.08 })
-        } else {
-            p.chrome
-        };
-        let status_border = if is_error {
-            p.red.opacity(0.32)
-        } else if coord_busy {
-            p.acc.opacity(0.35)
-        } else {
-            p.line
-        };
-        let status_icon: AnyElement = if coord_busy {
-            crate::view::glyph("orch-glyph", p.acc).into_any_element()
-        } else if is_error {
-            crate::view::icon(ph!("warning-circle"), crate::view::IC_MD, p.red).into_any_element()
-        } else {
-            crate::view::icon(ph!("tree-structure"), crate::view::IC_MD, if coord.is_some() { p.muted } else { p.subtle }).into_any_element()
-        };
-        let state_color = if is_error {
-            p.red
-        } else if coord_busy {
-            p.text
-        } else {
-            p.muted
-        };
-        let has_line = !line.is_empty();
-        let status = h_flex()
-            .id("orch-status")
-            .debug_selector(|| "orch-status".into())
-            .w_full()
-            .min_w_0()
-            .gap(z(SP_3))
-            .px(z(SP_3))
-            .py(z(SP_2))
-            .items_center()
-            .rounded(z(RAD_MD))
-            .bg(status_bg)
-            .border_1()
-            .border_color(status_border)
-            .cursor_pointer()
-            .hover(move |st| st.bg(if is_error { p.red.opacity(if p.dark { 0.14 } else { 0.10 }) } else { p.hover }))
-            .on_click(cx.listener(move |this, _, _, cx| match coord_id {
-                Some(id) => this.select(id, cx),
-                None => {
-                    this.start_orchestrator(proj_for_strip.clone(), cx);
-                }
-            }))
-            .child(status_icon)
-            .child(div().flex_none().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(state_color).child(state))
-            .when(has_line, |d| {
-                d.child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle.opacity(0.6)).child("·"))
-                    .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).text_color(if is_error { p.text.opacity(0.88) } else { p.subtle }).child(line))
-            })
-            .when(!has_line, |d| d.child(div().flex_1()))
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap(z(SP_1))
-                    .items_center()
-                    .text_size(z(TXT_SM))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if is_error { p.red } else { p.acc })
-                    .child(orch_cta_label)
-                    .child(crate::view::icon(ph!("caret-right"), 11., if is_error { p.red } else { p.acc })),
-            );
-
-        // ---- Compact empty-board callout (no giant floating void) -----------------------
-        let empty_banner = cards.is_empty().then(|| {
-            h_flex()
-                .w_full()
-                .px(z(SP_4))
-                .py(z(SP_3))
-                .gap(z(SP_3))
-                .items_center()
-                .rounded(z(RAD_MD))
-                .bg(p.card)
-                .border_1()
-                .border_color(p.line)
-                .child(
-                    div()
-                        .size(z(ROW_LIST))
-                        .flex_none()
-                        .rounded(z(RAD_MD))
-                        .bg(p.acc.opacity(0.12))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(crate::view::icon(ph!("columns"), crate::view::IC_MD, p.acc)),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(z(SP_1))
-                        .child(div().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(i.t("board-empty")))
-                        .child(div().text_size(z(TXT_SM)).line_height(z(LEAD_SM)).text_color(p.subtle).child(i.t("board-empty-hint"))),
-                )
-                .child(
-                    h_flex()
-                        .id("board-empty-cta")
-                        .flex_none()
-                        .h(z(GLYPH_LG))
-                        .px(z(SP_3))
-                        .gap(z(SP_1))
-                        .items_center()
-                        .rounded(z(RAD_SM))
-                        .bg(p.fill)
-                        .border_1()
-                        .border_color(p.border)
-                        .cursor_pointer()
-                        .hover(move |st| st.bg(p.hover).border_color(p.acc.opacity(0.5)))
-                        .text_size(z(TXT_SM))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text)
-                        .child(if coord.is_some() { i.t("orch-open") } else { i.t("orch-start") })
-                        .on_click(cx.listener(move |this, _, _, cx| match coord_id {
-                            Some(id) => this.select(id, cx),
-                            None => {
-                                this.start_orchestrator(proj_for_empty.clone(), cx);
-                            }
-                        })),
-                )
-        });
+        // ---- Orchestrator status strip and the empty-board callout (moe_ui::board) ---------
+        let status = self.ui.orch_status_strip(&self.i18n, project, OrchStatus { state, line, is_error, busy: coord_busy, running: coord.is_some() }, &p, cx);
+        let empty_banner = cards.is_empty().then(|| self.ui.board_empty_banner(&self.i18n, project, coord.is_some(), &p, cx));
 
         // ---- Full-height Kanban lanes (min_w 224px so titles never truncate) ------------
         let lanes_scroll = self.board_lanes_scroll.clone();
@@ -1499,32 +1254,6 @@ impl Moe {
                 .child(body)
                 .into_any_element(),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn done_lane_leaves_out_only_the_oldest() {
-        assert_eq!(super::lane_older(0), 0);
-        assert_eq!(super::lane_older(30), 0);
-        assert_eq!(super::lane_older(31), 1);
-        assert_eq!(super::lane_older(500), 470);
-    }
-
-    use super::*;
-
-    #[test]
-    fn clean_status_line_strips_markdown_and_detects_errors() {
-        assert_eq!(
-            clean_status_line("**Error:** You've hit your 5-hour limit"),
-            ("You've hit your 5-hour limit".into(), true)
-        );
-        assert_eq!(
-            clean_status_line("line 1\n\n### Working on `auth.rs` now"),
-            ("Working on auth.rs now".into(), false)
-        );
-        assert_eq!(clean_status_line("   \n  "), (String::new(), false));
     }
 }
 
