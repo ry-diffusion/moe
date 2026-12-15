@@ -51,6 +51,7 @@ queue-images = { $n ->
 image-loading = Carregando imagem…
 image-failed = Imagem indisponível
 queue-label = Na fila
+queue-joining = Entrando no turno
 queue-edit = Editar
 queue-edit-tip = Voltar para o campo de mensagem
 queue-now = Enviar agora
