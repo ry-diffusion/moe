@@ -174,7 +174,7 @@ fn enter_sends_and_cmd_enter_defers(cx: &mut gpui::TestAppContext) {
     assert_eq!(value(&m, vcx), "");
     type_text(&m, vcx, "second");
     vcx.update(|w, cx| m.update(cx, |m, cx| m.composer.update(cx, |s, cx| s.focus(w, cx))));
-    vcx.simulate_keystrokes("cmd-enter");
+    vcx.simulate_keystrokes("secondary-enter"); // ⌘ on macOS, Ctrl on Windows and Linux
     vcx.run_until_parked();
     settle(&m, vcx);
     assert_eq!(queued(&m, vcx, id), ["first", "second"], "⌘Enter sends too, behind the first");
