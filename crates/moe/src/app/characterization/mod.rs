@@ -42,6 +42,7 @@ mod group_647;
 mod density_642;
 mod discord_647;
 mod code_hides_chat_670;
+mod panels_687;
 mod settings_684;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};

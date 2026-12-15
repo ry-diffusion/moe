@@ -257,7 +257,7 @@ impl Moe {
                 Err(e) => tracing::warn!(sid, idx, error = %e, "file checkpoint restore failed; rewinding conversation only"),
             }
             self.panels.changes = None;
-            self.panels.change_open = None;
+            self.ui.changes.open = None;
         }
         self.door_rewind_session(sid, idx);
         self.ui.list_key = None;

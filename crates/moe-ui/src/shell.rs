@@ -73,6 +73,16 @@ pub trait ShellActions: Sized + 'static {
     fn cancel_reply(&mut self, cx: &mut Context<Self>);
     /// Opens, in the Code tab, the session that answers for `project` in chat `sid`.
     fn open_participant_session(&mut self, sid: u64, project: &Path, cx: &mut Context<Self>);
+    /// The Alterações pane is on `sid`: true when it moved to another session or folder since the last frame (the shell dropped its git data).
+    fn changes_scope(&mut self, sid: u64) -> bool;
+    /// Reads git again in the background when the data is stale or the open file's diff is not there yet.
+    fn changes_refresh(&mut self, sid: u64, open: Option<String>, cx: &mut Context<Self>);
+    /// Runs `bin args` in `cwd` in the background (a push, a commit, staging); its answer lands in `Ui::changes.git_action_msg`.
+    fn run_git_action(&mut self, cwd: PathBuf, bin: &'static str, args: Vec<String>, ok_msg: String, clear_commit: bool, window: &mut Window, cx: &mut Context<Self>);
+    /// Sends the review comments (or a request) to the session's agent, queued while it works.
+    fn send_review(&mut self, sid: u64, text: String, cx: &mut Context<Self>);
+    /// The blast radius button: works the report out in the background and opens its dialog.
+    fn open_blast_radius(&mut self, cwd: PathBuf, files: Vec<(String, u64, u64)>, window: &mut Window, cx: &mut Context<Self>);
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
     /// The create screen's example chip: fill the field with the start of a sentence.
@@ -159,6 +169,20 @@ pub trait ShellReads {
     fn fujoshi_name(&self) -> &'static str;
     /// The panes `sid` shows (the artifact pane reads which artifact is picked).
     fn layout_of(&self, sid: u64) -> Option<&crate::tiles::Layout>;
+    /// The children of `sid` and its own background tasks (the Tarefas pane).
+    fn tasks_of(&self, sid: u64) -> (Vec<crate::tasks::TaskKid>, Vec<moe_core::BgTask>);
+    /// What git said for the Alterações pane of `sid`.
+    fn changes_view(&self, sid: u64) -> crate::changes::ChangesView;
+    /// The commit message input.
+    fn commit_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState>;
+    /// The input of a review comment.
+    fn comment_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState>;
+    /// The side conversation a session has, if one was started.
+    fn side_of(&self, sid: u64) -> Option<u64>;
+    /// The input of the side pane.
+    fn side_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState>;
+    /// Milliseconds since the Unix epoch: the shell's clock (this crate has none that works on wasm32).
+    fn now_ms(&self) -> u64;
     /// The create screen's state, while it is open.
     fn create_flow(&self) -> Option<&crate::create::CreateFlow>;
     /// The idea field of the create screen.

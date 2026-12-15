@@ -23,7 +23,6 @@ mod browser;
 mod blast;
 mod changes;
 mod design;
-mod diff;
 mod layout;
 mod plugin;
 mod side;
@@ -66,37 +65,25 @@ pub struct Panels {
     /// Main session → its side conversation.
     pub side: HashMap<u64, u64>,
     pub side_input: gpui::Entity<TextareaState>,
-    /// Alterações: (when read, files with +/−), and the file whose diff is open.
+    /// Alterações: (when read, files with +/−). What the pane remembers is `Ui::changes`.
     pub changes: Option<(Instant, Vec<(String, u64, u64)>)>,
-    pub change_open: Option<String>,
     /// `git diff HEAD -- file` of the open file, fetched in the background: (file, text).
     change_diff: Option<(String, String)>,
     changes_busy: bool,
-    /// Pending review comments per session; the line being commented/edited, and its input.
-    comments: HashMap<u64, Vec<diff::Comment>>,
-    comment_edit: Option<diff::Comment>,
-    comment_input: gpui::Entity<TextareaState>,
-    commit_input: gpui::Entity<TextareaState>,
-    git_info: Option<changes::GitStatusInfo>,
+    /// The input of a review comment.
+    pub comment_input: gpui::Entity<TextareaState>,
+    pub commit_input: gpui::Entity<TextareaState>,
+    git_info: Option<moe_ui::changes::GitStatusInfo>,
     git_action_busy: bool,
-    git_action_msg: Option<(bool, String)>,
-    /// Branch the pending base-branch commit warning was shown for (flag and branch can't drift).
-    confirm_base_commit: Option<String>,
-    diff_select_mode: bool,
     blast_busy: bool,
     changes_scope: Option<(u64, std::path::PathBuf)>,
     last_save: Option<Instant>,
-    /// Tarefas: background tasks expanded to their summary, and "Concluído" folded.
-    pub tasks_open: HashSet<String>,
-    pub tasks_done_closed: bool,
     /// Sessions whose Subagentes list is expanded past `SUBS_SHOWN` rows.
     pub subs_open: HashSet<u64>,
     /// Expanded subagent tool rows in the Inspector (`(session_id, tool_id)`).
     pub sub_detail_open: HashSet<(u64, String)>,
     /// Orchestrators whose agent list in the sidebar is expanded past `SUBS_SHOWN`.
     pub agents_open: HashSet<u64>,
-    /// A 1 s redraw is pending for the live elapsed times.
-    tasks_tick: bool,
     /// Design: the `FigCraft` document on screen and its cached frame images.
     design: design::State,
     /// Task Manager: samples, expanded rows, sort, cached disk sizes.
@@ -124,30 +111,35 @@ impl Panels {
             side: HashMap::new(),
             side_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder(placeholder)),
             changes: None,
-            change_open: None,
             change_diff: None,
             changes_busy: false,
-            comments: HashMap::new(),
-            comment_edit: None,
             comment_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6)),
             commit_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 5)),
             git_info: None,
             git_action_busy: false,
-            git_action_msg: None,
-            confirm_base_commit: None,
-            diff_select_mode: false,
             blast_busy: false,
             changes_scope: None,
             last_save: None,
-            tasks_open: HashSet::new(),
-            tasks_done_closed: false,
             subs_open: HashSet::new(),
             sub_detail_open: HashSet::new(),
             agents_open: HashSet::new(),
-            tasks_tick: false,
             design: design::State::default(),
             res: taskmgr::State::default(),
         }
+    }
+}
+
+/// Test seams of the Changes pane: what a git read would have left in it.
+#[cfg(test)]
+impl Panels {
+    pub(crate) fn set_changes_for_test(&mut self, scope: (u64, std::path::PathBuf), files: Vec<(String, u64, u64)>, branch: String, staged: HashSet<String>, untracked: Vec<String>) {
+        self.changes_scope = Some(scope);
+        self.changes = Some((Instant::now(), files));
+        self.git_info = Some(moe_ui::changes::GitStatusInfo { branch, staged, untracked, ..Default::default() });
+    }
+
+    pub(crate) fn set_change_diff_for_test(&mut self, file: &str, text: &str) {
+        self.change_diff = Some((file.to_string(), text.to_string()));
     }
 }
 
@@ -175,8 +167,4 @@ struct PopupDrag {
 pub(super) fn grow(mut d: gpui::Div, w: f32) -> gpui::Div {
     d.style().flex_grow = Some(w);
     d
-}
-
-pub(super) fn relative_85() -> gpui::DefiniteLength {
-    gpui::relative(0.85)
 }

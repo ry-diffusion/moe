@@ -115,6 +115,26 @@ impl moe_ui::shell::ShellActions for Moe {
         &mut self.ui
     }
 
+    fn changes_scope(&mut self, sid: u64) -> bool {
+        Moe::changes_scope(self, sid)
+    }
+
+    fn changes_refresh(&mut self, sid: u64, open: Option<String>, cx: &mut Context<Self>) {
+        Moe::changes_refresh(self, sid, open, cx);
+    }
+
+    fn run_git_action(&mut self, cwd: PathBuf, bin: &'static str, args: Vec<String>, ok_msg: String, clear_commit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::run_git_action(self, cwd, bin, args, ok_msg, clear_commit, window, cx);
+    }
+
+    fn send_review(&mut self, sid: u64, text: String, cx: &mut Context<Self>) {
+        Moe::send_review(self, sid, text, cx);
+    }
+
+    fn open_blast_radius(&mut self, cwd: PathBuf, files: Vec<(String, u64, u64)>, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::open_blast_radius(self, cwd, files, window, cx);
+    }
+
     fn sync_open_session_mirror(&mut self, cx: &mut Context<Self>) {
         if self.session_client.is_some() {
             if let Some(key) = self.current_id().and_then(|id| self.sessions().get(id).map(|s| s.key().to_string())) {
