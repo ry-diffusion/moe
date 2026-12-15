@@ -38,7 +38,7 @@ pub enum DbError {
     BadLane { lane: String },
     #[error("card #{card} cannot depend on #{depends_on}: {reason}")]
     BadDep { card: i64, depends_on: i64, reason: &'static str },
-    /// A bundle rule refused the change (card #696, ADR 0093): the text says what to do instead.
+    /// A bundle rule refused the change (card #696, ADR 0094): the text says what to do instead.
     #[error("{0}")]
     Bundle(String),
 }
@@ -187,7 +187,7 @@ pub struct Card {
     pub note: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
-    /// The bundle this card is a member of (card #696, ADR 0093); `None` for every card that never joined one.
+    /// The bundle this card is a member of (card #696, ADR 0094); `None` for every card that never joined one.
     pub pack_id: Option<i64>,
     /// A bundle: a card whose members are the cards with `pack_id` = its id. One worker, one branch, one gate for all of them.
     pub bundle: bool,
@@ -413,7 +413,7 @@ const MIGRATIONS: &[Migration] = &[
         conn.execute_batch(WATCHERS_SCHEMA)?;
         Ok(())
     },
-    // 9 -> 10: `cards.pack_id` and `cards.bundle` (card #696, ADR 0093). Additive: every existing card keeps pack_id NULL and bundle 0, so it
+    // 9 -> 10: `cards.pack_id` and `cards.bundle` (card #696, ADR 0094). Additive: every existing card keeps pack_id NULL and bundle 0, so it
     // behaves as before; only the orchestrator's `board_bundle` makes a bundle.
     |conn| {
         add_column(conn, "cards", "pack_id", "INTEGER")?;

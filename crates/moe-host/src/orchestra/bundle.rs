@@ -1,4 +1,4 @@
-//! Card bundles on the Host (card #696, ADR 0093): the worker's brief with the members, the reviewer's checklist, what the board shows,
+//! Card bundles on the Host (card #696, ADR 0094): the worker's brief with the members, the reviewer's checklist, what the board shows,
 //! and the landing that sends the completed members to done together with the bundle and the others back to the inbox.
 //!
 //! The data rules (membership, the six-member limit, derived dependencies, the refused member move) live in `moe_db::bundle`.

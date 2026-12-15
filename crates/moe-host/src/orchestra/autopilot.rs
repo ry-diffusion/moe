@@ -612,7 +612,7 @@ impl Host {
     pub fn spawn_pass(&mut self, fresh: &[Card], reads: &TickReads, cli: bool) -> SpawnPass {
         let mut notices = vec![];
         forget_moved(&mut self.autopilot.spawn_failed, fresh.iter().filter(|c| c.lane == "inbox").map(|c| c.id));
-        // A bundle's members never start on their own: only the bundle does (card #696, ADR 0093).
+        // A bundle's members never start on their own: only the bundle does (card #696, ADR 0094).
         let pending_ids: HashSet<i64> = fresh.iter().filter(|c| c.pack_id.is_none() && self.consequences.pending_with(cli, c, &reads.revs)).map(|c| c.id).collect();
         let mut cands: Vec<Candidate> = fresh
             .iter()
