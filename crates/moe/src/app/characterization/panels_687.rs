@@ -75,3 +75,48 @@ fn the_tasks_pane_draws_in_light_and_dark_and_its_rows_fold(cx: &mut TestAppCont
         vcx.run_until_parked();
     }
 }
+
+#[gpui::test]
+fn the_side_pane_draws_in_light_and_dark_empty_and_with_a_conversation(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let cwd = "/tmp/c687-side";
+    let main = add_session(&m, vcx, "c687-main", "worker", cwd);
+    let side = add_session(&m, vcx, "c687-side", "side", cwd);
+    m.update(vcx, |m, _| {
+        m.with_host(move |h| {
+            h.projects = vec![cwd.into()];
+            for s in &mut h.sessions {
+                s.transcript_loaded = true;
+            }
+            h.current = Some(main);
+        });
+    });
+    for mode in ["light", "dark"] {
+        m.update_in(vcx, |m, window, cx| {
+            moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
+            m.panels.side.remove(&main);
+            if !m.layout_mut(main).has(Pane::Side) {
+                m.toggle_pane(Pane::Side, window, cx);
+            }
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        for sel in ["side-scroll", "side-input", "side-empty"] {
+            assert!(vcx.debug_bounds(sel).is_some(), "{mode}: {sel} draws with no side conversation");
+        }
+        m.update(vcx, |m, cx| {
+            m.with_host(move |h| {
+                let s = h.sessions.iter_mut().find(|s| s.id == side).expect("side session");
+                if s.t.items.is_empty() {
+                    s.t.push_user("what is this?".into(), vec![]);
+                }
+            });
+            m.panels.side.insert(main, side);
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("side-empty").is_none(), "{mode}: a conversation replaces the empty text");
+        assert!(vcx.debug_bounds("side-user-0").is_some(), "{mode}: the user's message draws");
+        assert!(vcx.debug_bounds("side-input").is_some(), "{mode}: the input stays");
+    }
+}

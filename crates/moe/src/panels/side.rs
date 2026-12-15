@@ -20,20 +20,20 @@ impl Moe {
         let mut col = v_flex().gap(z(SP_3)).p(z(SP_4));
         match side {
             None => {
-                col = col.child(div().pt(z(SP_5)).text_center().text_size(z(TXT_BASE)).text_color(p.subtle).child(i.t("side-empty")));
+                col = col.child(div().debug_selector(|| "side-empty".into()).pt(z(SP_5)).text_center().text_size(z(TXT_BASE)).text_color(p.subtle).child(i.t("side-empty")));
             }
             Some(s) => {
                 for (n, it) in self.items_of(s).iter().enumerate().map(|(n, it)| (n + self.items_of(s).base(), it)) {
                     let k = (s.id() << 20) as usize + n;
                     match it {
                         Item::User { text, .. } => {
-                            col = col.child(h_flex().justify_end().child(div().max_w(relative_85()).px(z(SP_3)).py(z(SP_2)).rounded(z(RAD_LG)).bg(p.fill).text_size(z(TXT_BASE)).child(text.clone())));
+                            col = col.child(h_flex().debug_selector(move || format!("side-user-{n}")).justify_end().child(div().max_w(relative_85()).px(z(SP_3)).py(z(SP_2)).rounded(z(RAD_LG)).bg(p.fill).text_size(z(TXT_BASE)).child(text.clone())));
                         }
                         Item::Agent { text, .. } => {
-                            col = col.child(div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(TextView::markdown(SharedString::from(format!("side-md-{k}")), text.clone()).selectable(true)));
+                            col = col.child(div().debug_selector(move || format!("side-agent-{n}")).text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(TextView::markdown(SharedString::from(format!("side-md-{k}")), text.clone()).selectable(true)));
                         }
                         Item::Tool(t) => {
-                            col = col.child(div().text_size(z(TXT_MD)).text_color(p.subtle).truncate().child(t.title.clone()));
+                            col = col.child(div().debug_selector(move || format!("side-tool-{n}")).text_size(z(TXT_MD)).text_color(p.subtle).truncate().child(t.title.clone()));
                         }
                         Item::Error { text } => col = col.child(div().text_size(z(TXT_MD)).text_color(p.red).child(text.clone())),
                         _ => {}
@@ -46,8 +46,8 @@ impl Moe {
         }
         v_flex()
             .size_full()
-            .child(div().id("side-scroll").flex_1().min_h_0().overflow_y_scroll().child(col))
-            .child(div().p(z(SP_3)).child(div().rounded(z(RAD_LG)).border_1().border_color(p.border).bg(p.card).px(z(SP_3)).py(z(SP_2)).text_size(z(TXT_BASE)).child(Textarea::new(&self.panels.side_input).appearance(false))))
+            .child(div().id("side-scroll").debug_selector(|| "side-scroll".into()).flex_1().min_h_0().overflow_y_scroll().child(col))
+            .child(div().p(z(SP_3)).child(div().debug_selector(|| "side-input".into()).rounded(z(RAD_LG)).border_1().border_color(p.border).bg(p.card).px(z(SP_3)).py(z(SP_2)).text_size(z(TXT_BASE)).child(Textarea::new(&self.panels.side_input).appearance(false))))
             .into_any_element()
     }
 
