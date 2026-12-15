@@ -118,27 +118,44 @@ fn tool(kind: &str, title: &str, status: ToolStatus) -> Tool {
 }
 
 #[test]
-fn step_counts_group_by_verb_in_first_seen_order() {
+fn step_counts_sort_by_count_and_generic_buckets_lose_ties() {
     let ok = ToolStatus::Done;
     let mut mcp = tool("other", "backboard: list tasks", ok);
     mcp.server = Some("backboard".into());
-    let ts = [tool("execute", "ls", ok), tool("read", "Read a", ok), tool("execute", "cargo test", ToolStatus::Failed), tool("read", "Read b", ok), tool("other", "ToolSearch", ok), mcp];
+    let ts = [mcp, tool("other", "ToolSearch", ok), tool("execute", "ls", ok), tool("read", "Read a", ok), tool("execute", "cargo test", ToolStatus::Failed), tool("read", "Read b", ok)];
     let refs: Vec<&Tool> = ts.iter().collect();
     let (parts, more) = step_counts(&refs);
     let got: Vec<(StepWork, usize, usize)> = parts.into_iter().map(|p| (p.work, p.n, p.failed)).collect();
-    assert_eq!(got, vec![(StepWork::Commands, 2, 1), (StepWork::Reads, 2, 0), (StepWork::Tools, 1, 0), (StepWork::Server("backboard".into()), 1, 0)]);
-    assert_eq!(more, None, "4 parts: one left over is shown, not folded");
+    assert_eq!(got, vec![(StepWork::Commands, 2, 1), (StepWork::Reads, 2, 0)]);
+    let more = more.expect("4 kinds: two shown and a fold");
+    assert_eq!((more.n, more.failed), (2, 0));
 }
 
 #[test]
-fn step_counts_fold_the_rest_into_more_actions() {
-    let f = ToolStatus::Failed;
-    let ts = [tool("execute", "ls", ToolStatus::Done), tool("read", "Read a", ToolStatus::Done), tool("edit", "Edit a", ToolStatus::Done), tool("search", "Grep x", f), tool("fetch", "Fetch u", ToolStatus::Done), tool("fetch", "Fetch v", f), tool("other", "Agent: look around", ToolStatus::Done)];
+fn step_counts_count_distinct_files_not_calls() {
+    let ok = ToolStatus::Done;
+    let edit = |path: &str, old: Option<&str>| {
+        let mut t = tool("edit", &format!("Edit {path}"), ok);
+        t.diffs = vec![Diff { path: path.into(), old: old.map(Into::into), new: "x".into() }];
+        t
+    };
+    let ts = [edit("a.rs", Some("1")), edit("a.rs", Some("2")), edit("a.rs", Some("3")), edit("b.rs", None), tool("read", "Read a.rs", ok), tool("read", "Read a.rs", ok)];
     let refs: Vec<&Tool> = ts.iter().collect();
     let (parts, more) = step_counts(&refs);
-    assert_eq!(parts.iter().map(|p| p.work.clone()).collect::<Vec<_>>(), vec![StepWork::Commands, StepWork::Reads, StepWork::Edits]);
+    let got: Vec<(StepWork, usize)> = parts.into_iter().map(|p| (p.work, p.n)).collect();
+    assert_eq!(got, vec![(StepWork::Edits, 1), (StepWork::Creates, 1), (StepWork::Reads, 1)]);
+    assert_eq!(more, None);
+}
+
+#[test]
+fn step_counts_fold_the_rest_into_more_steps() {
+    let f = ToolStatus::Failed;
+    let ts = [tool("execute", "ls", ToolStatus::Done), tool("execute", "pwd", ToolStatus::Done), tool("read", "Read a", ToolStatus::Done), tool("read", "Read b", ToolStatus::Done), tool("edit", "Edit a", ToolStatus::Done), tool("search", "Grep x", f), tool("fetch", "Fetch u", ToolStatus::Done), tool("fetch", "Fetch v", f), tool("other", "Agent: look around", ToolStatus::Done)];
+    let refs: Vec<&Tool> = ts.iter().collect();
+    let (parts, more) = step_counts(&refs);
+    assert_eq!(parts.iter().map(|p| p.work.clone()).collect::<Vec<_>>(), vec![StepWork::Commands, StepWork::Reads]);
     let more = more.unwrap();
-    assert_eq!((more.n, more.failed), (4, 2));
+    assert_eq!((more.n, more.failed), (5, 2));
 }
 
 #[test]

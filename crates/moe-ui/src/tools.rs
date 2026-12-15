@@ -69,11 +69,10 @@ pub fn tool_label(i: &I18n, t: &Tool, base: &str, p: &Pal, id: &ElementId) -> An
         .into_any_element()
 }
 
-/// Claude Code's caption for a settled group of steps: "Ran 3 commands, read 2 files, used a tool",
-/// a failure as "(1 failed)" on its part, past 3 parts "and 4 more actions".
+/// The caption for a settled group of steps: "Ran 3 commands, read 2 files, used a tool", at most
+/// 3 kinds (or 2 and "and 4 more steps"), the failures as one tail: "Ran 3 commands, read 2 files, 1 failed".
 pub fn steps_summary(i: &I18n, tools: &[&Tool]) -> String {
     use moe_core::StepWork as W;
-    let failed = |meta: String, n: usize| if n == 0 { meta } else { i.ta("sum-failed", &[("meta", meta.into()), ("n", n.into())]) };
     let (parts, more) = moe_core::step_counts(tools);
     let mut words: Vec<String> = parts
         .iter()
@@ -83,16 +82,21 @@ pub fn steps_summary(i: &I18n, tools: &[&Tool]) -> String {
                 W::Commands => i.ta("sum-ran", &[n]),
                 W::Reads => i.ta("sum-read", &[n]),
                 W::Edits => i.ta("sum-edited", &[n]),
+                W::Creates => i.ta("sum-created", &[n]),
                 W::Searches => i.t("sum-searched"),
                 W::Fetches => i.ta("sum-fetched", &[n]),
                 W::Subagents => i.ta("sum-agents", &[n]),
                 W::Server(s) => i.ta("sum-used", &[n, ("name", s.clone().into())]),
                 W::Tools => i.ta("sum-other", &[n]),
             };
-            failed(meta, c.failed)
+            meta
         })
         .collect();
-    words.extend(more.map(|m| failed(i.ta("sum-more", &[("n", m.n.into())]), m.failed)));
+    let failed = parts.iter().map(|c| c.failed).sum::<usize>() + more.as_ref().map_or(0, |m| m.failed);
+    words.extend(more.map(|m| i.ta("sum-more", &[("n", m.n.into())])));
+    if failed > 0 {
+        words.push(i.ta("sum-failed", &[("n", failed.into())]));
+    }
     let s = words.join(", ");
     let mut c = s.chars();
     c.next().map_or(s.clone(), |f| f.to_uppercase().chain(c).collect())
@@ -326,14 +330,32 @@ mod tests {
     fn steps_summary_reads_like_claude() {
         use moe_core::{Tool, ToolStatus};
         use moe_i18n::{I18n, Lang};
-        let t = |kind: &str, status| Tool { id: String::new(), title: "x".into(), kind: kind.into(), status, command: None, output: String::new(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] };
+        let n = std::cell::Cell::new(0);
+        let t = |kind: &str, status| Tool { id: String::new(), title: { n.set(n.get() + 1); format!("{kind} {}", n.get()) }, kind: kind.into(), status, command: None, output: String::new(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] };
         let ok = ToolStatus::Done;
         let ts = [t("execute", ok), t("read", ok), t("execute", ToolStatus::Failed), t("read", ok), t("execute", ok), t("other", ok)];
-        let refs: Vec<&Tool> = ts.iter().collect();
-        assert_eq!(super::steps_summary(&I18n::new(Lang::En), &refs), "Ran 3 commands (1 failed), read 2 files, used a tool");
-        assert_eq!(super::steps_summary(&I18n::new(Lang::PtBr), &refs), "Executou 3 comandos (1 com falha), leu 2 arquivos, usou 1 ferramenta");
+        let en = |ts: &[Tool]| super::steps_summary(&I18n::new(Lang::En), &ts.iter().collect::<Vec<_>>());
+        let pt = |ts: &[Tool]| super::steps_summary(&I18n::new(Lang::PtBr), &ts.iter().collect::<Vec<_>>());
+        assert_eq!(en(&ts), "Ran 3 commands, read 2 files, used a tool, 1 failed");
+        assert_eq!(pt(&ts), "Executou 3 comandos, leu 2 arquivos, usou 1 ferramenta, 1 com falha");
+        // More than three kinds: the two biggest and a fold; ties keep first-seen order.
         let many = [t("execute", ok), t("read", ok), t("edit", ok), t("search", ok), t("fetch", ok)];
-        let refs: Vec<&Tool> = many.iter().collect();
-        assert_eq!(super::steps_summary(&I18n::new(Lang::PtBr), &refs), "Executou 1 comando, leu 1 arquivo, editou 1 arquivo, e mais 2 ações");
+        assert_eq!(pt(&many), "Executou 1 comando, leu 1 arquivo, e mais 3 etapas");
+        assert_eq!(en(&many), "Ran a command, read a file, and 3 more steps");
+        // Biggest first, whatever came first; the generic bucket loses a tie.
+        let mixed = [t("other", ok), t("read", ok), t("execute", ok), t("execute", ok)];
+        assert_eq!(en(&mixed), "Ran 2 commands, read a file, used a tool");
+        // Distinct files: five edits of one file read as one file edited; a new file is "created".
+        let edit = |path: &str, new: bool| {
+            let mut x = t("edit", ok);
+            x.diffs = vec![moe_core::Diff { path: path.into(), old: (!new).then(|| "a".into()), new: "b".into() }];
+            x
+        };
+        let edits = [edit("a.rs", false), edit("a.rs", false), edit("a.rs", false), edit("b.rs", false), edit("c.rs", true)];
+        assert_eq!(en(&edits), "Edited 2 files, created a file");
+        // Failures are a tail, also when they sit in the folded part.
+        let mut f = many.to_vec();
+        f[4].status = ToolStatus::Failed;
+        assert_eq!(en(&f), "Ran a command, read a file, and 3 more steps, 1 failed");
     }
 }

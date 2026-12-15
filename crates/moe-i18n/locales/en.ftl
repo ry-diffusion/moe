@@ -228,6 +228,10 @@ sum-edited = { $n ->
     [one] edited a file
    *[other] edited { $n } files
 }
+sum-created = { $n ->
+    [one] created a file
+   *[other] created { $n } files
+}
 sum-searched = searched code
 sum-fetched = { $n ->
     [one] fetched a page
@@ -246,10 +250,10 @@ sum-other = { $n ->
    *[other] used { $n } tools
 }
 sum-more = { $n ->
-    [one] and { $n } more action
-   *[other] and { $n } more actions
+    [one] and { $n } more step
+   *[other] and { $n } more steps
 }
-sum-failed = { $meta } ({ $n } failed)
+sum-failed = { $n } failed
 perm-default = Manual
 perm-acceptEdits = Accept edits
 perm-plan = Plan
