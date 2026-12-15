@@ -31,6 +31,18 @@ impl Moe {
         ModelPick { agent: AgentOpt { code: agent.code().to_string(), name: agent.name().to_string() }, agents: Self::agent_opts(), models, current, effort, locked: self.current_id().filter(|_| locked) }
     }
 
+    /// The request waiting for an answer in the open session (the oldest one), drawn for the composer's dock (card #682): pinned above the
+    /// box, not in the flow of the chat. The answered ones stay in the flow as a line.
+    fn pending_card(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = self.current()?;
+        let items = self.items_of(s);
+        let (idx, perm) = items.iter().enumerate().find_map(|(n, it)| match it {
+            moe_core::Item::Permission(perm) if perm.answer.is_none() => Some((items.base() + n, perm.clone())),
+            _ => None,
+        })?;
+        Some(self.ui.permission_card(self, s.id(), idx, &perm, moe_ui::ask::Place::Dock, p, cx))
+    }
+
     /// The composer: the shell gathers what one frame reads; the box itself is `moe_ui`'s (card #680).
     pub(super) fn composer(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
         let running = self.current().is_some_and(moe_proto::SessionRead::running);
@@ -61,7 +73,7 @@ impl Moe {
             mode: self.current().map_or_else(|| self.new_perm_mode.clone(), |s| s.perm_mode().to_string()),
             ring: self.context_popover(),
             ring_open: self.pop_state(crate::app::exits::Pop::Ctx),
-            dock: None,
+            dock: self.pending_card(p, cx),
         };
         self.ui.composer(self, props, p, cx)
     }

@@ -63,8 +63,6 @@ pub trait ShellActions: Sized + 'static {
     fn open_rewind_dialog(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>);
     /// The orchestrator's suggestion row: send it.
     fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>);
-    /// The card of a permission request (or the questions of an ask), still drawn by the shell.
-    fn permission_card(&self, sid: u64, idx: usize, perm: &moe_core::Permission, p: &crate::theme::Pal, cx: &mut Context<Self>) -> gpui::AnyElement;
     /// One message of a group chat (`idx` an absolute item index): the row, and whether it continues the author's run above it.
     fn group_row(&self, sid: u64, idx: usize, p: &crate::theme::Pal, cx: &mut Context<Self>) -> (gpui::AnyElement, bool);
     /// "Reply" on a message of a group chat: the composer will quote it.
@@ -85,6 +83,18 @@ pub trait ShellActions: Sized + 'static {
     fn open_blast_radius(&mut self, cwd: PathBuf, files: Vec<(String, u64, u64)>, window: &mut Window, cx: &mut Context<Self>);
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
+
+    // ---- The permission and question cards (card #682, A-5). One block. ----
+    /// A button of a permission card: option `option` of permission item `idx`.
+    fn ask_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>);
+    /// "Always in this project" (`Allow`) or "Never" (`Deny`) on a permission card.
+    fn ask_answer_rule(&mut self, sid: u64, idx: usize, verdict: moe_core::permrules::Verdict, cx: &mut Context<Self>);
+    /// Picks option `o` of the question on screen ("Other" takes the keyboard to its field).
+    fn ask_pick(&mut self, sid: u64, idx: usize, o: usize, window: &mut Window, cx: &mut Context<Self>);
+    /// Next, Submit, Skip, a page, the highlight; `focus`: a button was clicked, the card keeps the keyboard afterwards.
+    fn ask_step(&mut self, sid: u64, idx: usize, step: crate::ask::AskStep, focus: bool, window: &mut Window, cx: &mut Context<Self>);
+    /// The council's answer, overruled: this message goes to the session.
+    fn ask_overrule(&mut self, sid: u64, text: String, cx: &mut Context<Self>);
 
     // ---- The composer (card #680, C-1). One block: what the box, its buttons and its pickers ask of the shell. ----
     /// The send button, Enter and ⌘Enter reach the shell through the box's own event; this is the button.
@@ -203,6 +213,10 @@ pub trait ShellReads {
     fn fujoshi_id(&self) -> &'static str;
     /// The Fujoshi's name as the user types it.
     fn fujoshi_name(&self) -> &'static str;
+    /// The question card's focus: it takes the keys 1-9, the arrows and Enter while it has it.
+    fn ask_focus(&self) -> &gpui::FocusHandle;
+    /// The question card's "Other" field.
+    fn ask_other(&self) -> &gpui::Entity<gpui::component::input::InputState>;
     /// The panes `sid` shows (the artifact pane reads which artifact is picked).
     fn layout_of(&self, sid: u64) -> Option<&crate::tiles::Layout>;
     /// The children of `sid` and its own background tasks (the Tarefas pane).

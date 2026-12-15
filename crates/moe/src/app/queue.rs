@@ -207,10 +207,6 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::send_suggestion(self, sid, idx, cx);
     }
 
-    fn permission_card(&self, sid: u64, idx: usize, perm: &moe_core::Permission, p: &moe_ui::theme::Pal, cx: &mut Context<Self>) -> gpui::AnyElement {
-        Moe::permission(self, sid, idx, perm, p, cx)
-    }
-
     fn step_chat_find(&mut self, forward: bool, cx: &mut Context<Self>) {
         Moe::step_chat_find(self, forward, cx);
     }
@@ -260,6 +256,39 @@ impl moe_ui::shell::ShellActions for Moe {
 
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut gpui::App) -> gpui::AnyView>> {
         self.card_tooltip_for(id)
+    }
+
+    // ---- The permission and question cards (card #682, A-5): each a line to what the old card called. ----
+    fn ask_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>) {
+        self.answer_permission(sid, idx, option, cx);
+    }
+
+    fn ask_answer_rule(&mut self, sid: u64, idx: usize, verdict: moe_core::permrules::Verdict, cx: &mut Context<Self>) {
+        self.answer_with_rule(sid, idx, verdict, cx);
+    }
+
+    fn ask_pick(&mut self, sid: u64, idx: usize, o: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_answer(sid, idx, o, window, cx);
+    }
+
+    fn ask_step(&mut self, sid: u64, idx: usize, step: moe_ui::ask::AskStep, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        use moe_host::edit::AskEdit;
+        use moe_ui::ask::AskStep;
+        let edit = match step {
+            AskStep::Next => AskEdit::Next,
+            AskStep::Skip => AskEdit::Skip,
+            AskStep::Go(n) => AskEdit::Go(n),
+            AskStep::Cursor { down } => AskEdit::Cursor { down },
+        };
+        if focus {
+            self.ask_focused(sid, idx, window, cx, edit);
+        } else {
+            self.ask(sid, idx, window, cx, edit);
+        }
+    }
+
+    fn ask_overrule(&mut self, sid: u64, text: String, cx: &mut Context<Self>) {
+        self.send_user(sid, text, vec![], cx);
     }
 
     // ---- The composer (card #680, C-1): one block, each a line to what the old composer called. ----

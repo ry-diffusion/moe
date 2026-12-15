@@ -61,12 +61,9 @@ mod host_sessions;
 
 pub use sessions::*;
 
-actions!(moe, [NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, Quit, Hide, HideOthers, ShowAll, FocusComposer, GoBack, GoForward, RenameSession, ForkSession, ArchiveSession, DeleteSession, Minimize, Zoom, OpenLogs, OpenPluginsDir, OpenBoard, RestartMoe, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, AskUp, AskDown, AskEnter, AskSubmit, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind]);
+actions!(moe, [NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, Quit, Hide, HideOthers, ShowAll, FocusComposer, GoBack, GoForward, RenameSession, ForkSession, ArchiveSession, DeleteSession, Minimize, Zoom, OpenLogs, OpenPluginsDir, OpenBoard, RestartMoe, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind]);
 
-/// Picks option N (0-based) of the question card on screen; N = option count is "Other".
-#[derive(Clone, gpui::Action, PartialEq, Eq)]
-#[action(namespace = moe, no_json)]
-pub struct AskPick(pub usize);
+pub use moe_ui::ask::{AskDown, AskEnter, AskPick, AskSubmit, AskUp};
 
 pub use moe_ui::ui::TranscriptView;
 

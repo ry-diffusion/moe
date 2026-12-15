@@ -205,7 +205,7 @@ impl Ui {
             Item::Thought { text } => self.thought(i, shell, s, idx, text, &p, cx),
             Item::Tool(t) => self.tool(i, shell, s, idx, t, &p, cx),
             Item::Plan(steps) => self.plan(i, k, steps, &p),
-            Item::Permission(perm) => shell.permission_card(sid, idx, perm, &p, cx),
+            Item::Permission(perm) => self.permission_card(shell, sid, idx, perm, crate::ask::Place::Flow, &p, cx),
             Item::Orchestrator { decision: Decision::Done, .. } => div().into_any_element(),
             Item::Orchestrator { decision, sent } => {
                 let color = match decision {

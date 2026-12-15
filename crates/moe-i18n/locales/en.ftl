@@ -621,6 +621,9 @@ set-rules-conflict = This file changed on disk since you opened it.
 
 perm-by-rule-allow = Allowed by rule { $rule }
 perm-by-rule-deny = Denied by rule { $rule }
+perm-run = Run this command?
+perm-edit = Edit this file?
+perm-mcp = Use a connected tool?
 perm-always-project = Always in this project
 perm-never = Never
 set-permissions-page = Permissions
