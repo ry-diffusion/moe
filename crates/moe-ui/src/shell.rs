@@ -84,6 +84,60 @@ pub trait ShellActions: Sized + 'static {
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
 
+    // ---- The Terminal pane (card #703). One block: the shell owns the shells (a local PTY, or a `term` stream, ADR 0081); the pane draws them. ----
+    /// The pane is drawn at `rows` × `cols`: opens the user's shell for `sid` when it has none, sizes the one on screen, keeps the redraw
+    /// ticking while it writes. The error is a sentence for the pane (the shell could not start).
+    fn term_prepare(&mut self, sid: u64, rows: u16, cols: u16, cx: &mut Context<Self>) -> Result<(), String>;
+    /// A click on tab `id` of the strip: show it and give it the keyboard.
+    fn term_select(&mut self, sid: u64, id: u32, window: &mut Window, cx: &mut Context<Self>);
+    /// A key pressed in the pane: the shell turns it into bytes for the shell on screen (or, when that shell ended, opens a new one).
+    fn term_key(&mut self, sid: u64, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>);
+
+    // ---- The Navegador pane (card #703). One block: the shell owns the webview; the pane draws the bar over it. ----
+    /// The pane is on screen: makes the webview when there is none and keeps the address bar on the page it shows. The error is a sentence
+    /// for the pane (no webview on this device, or it could not start).
+    fn browser_prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String>;
+    /// Back, forward or reload.
+    fn browser_nav(&mut self, to: crate::browser::BrowserNav);
+    /// The pick-element button: starts or stops picking (a picked element goes to the composer).
+    fn browser_pick(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The webview's area was painted at `bounds`: move the native view onto it.
+    fn browser_place(&mut self, bounds: gpui::Bounds<gpui::Pixels>);
+
+    // ---- The Task Manager pane (card #703). One block: the shell samples the machine and does the killing; the pane draws and asks first. ----
+    /// The pane is on screen: starts the 2 s sampling loop if it is not running (it ends by itself when the pane is hidden).
+    fn res_start(&mut self, cx: &mut Context<Self>);
+    /// "Measure": works out the apparent size of every listed worktree in the background.
+    fn res_measure(&mut self, cx: &mut Context<Self>);
+    /// A confirmed kill of `procs` (`(pid, name)`, a process and what runs below it) owned by `owner` (a label for the log).
+    fn res_kill(&mut self, owner: &str, procs: Vec<(u32, String)>, cx: &mut Context<Self>);
+    /// A confirmed stop of the agent of session `sid`.
+    fn res_stop_session(&mut self, sid: u64, cx: &mut Context<Self>);
+    /// A confirmed removal of a done card's worktree (the shell refuses one whose card is not done).
+    fn res_remove_worktree(&mut self, wt: crate::taskmgr::ResWt, window: &mut Window, cx: &mut Context<Self>);
+
+    // ---- The dock (card #703). One block: the shell owns the saved layouts and what a placement changes; the dock draws and drags. ----
+    /// The layout of `sid`'s panes, loaded on first use (the dock edits it, then asks for it to be saved).
+    fn layout_mut(&mut self, sid: u64) -> &mut crate::tiles::Layout;
+    /// Saves `sid`'s layout (`force`: now, else at most every 400 ms, while a drag is going).
+    fn save_layout(&mut self, sid: u64, force: bool);
+    /// Opens or closes `pane` in the current session (focus goes where the pane wants it).
+    fn toggle_pane(&mut self, pane: crate::tiles::Pane, window: &mut Window, cx: &mut Context<Self>);
+    /// Moves a pane between dock, tile and popup (and, for a plugin pane, picks the view it shows).
+    fn place_pane(&mut self, sid: u64, pane: crate::tiles::Pane, to: crate::tiles::Placement, view: Option<(String, String)>, window: &mut Window, cx: &mut Context<Self>);
+    /// Shows plugin view `id` of `plugin` in the dock, opening the plugin pane if needed.
+    fn show_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>);
+    /// Like [`Self::show_plugin_view`], but closes the pane when that view is already the one shown.
+    fn toggle_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>);
+    /// The Browser pane is not on screen: hide the native webview (it ignores GPUI's clipping).
+    fn hide_browser(&mut self);
+    /// The Design pane, which is not `impl Ui` yet.
+    fn design_pane(&mut self, sid: u64, p: &crate::theme::Pal, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement;
+
+    // ---- The plugin view pane (card #703). ----
+    /// A click on something a plugin drew: `action` goes back to `plugin` (the plugin host decides what it may run).
+    fn plugin_action(&mut self, plugin: &str, action: String);
+
     // ---- The permission and question cards (card #682, A-5). One block. ----
     /// A button of a permission card: option `option` of permission item `idx`.
     fn ask_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>);
@@ -309,6 +363,30 @@ pub trait ShellReads {
     fn side_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState>;
     /// Milliseconds since the Unix epoch: the shell's clock (this crate has none that works on wasm32).
     fn now_ms(&self) -> u64;
+    /// What the Terminal pane draws for `sid`; none when this device has no terminal (the pane says so).
+    fn term_view(&self, sid: u64) -> Option<crate::terminal::TermView>;
+    /// The pane's focus: it takes the keys while it has it.
+    fn term_focus(&self) -> &gpui::FocusHandle;
+    /// Where the pane was last painted (its grid is sized from it).
+    fn term_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>;
+    /// The address bar's input.
+    fn web_url(&self) -> &gpui::Entity<gpui::component::input::InputState>;
+    /// Whether pick-element mode is on.
+    fn browser_picking(&self) -> bool;
+    /// Where the webview area was last painted (the pane compares it with the new paint).
+    fn web_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>;
+    /// The plugins' views, as the dock and the plugin pane draw them.
+    fn plugin_views(&self) -> Vec<crate::plugin::PluginViewEntry>;
+    /// The focus a popup takes (Esc closes it while it has it).
+    fn popup_focus(&self) -> &gpui::FocusHandle;
+    /// The panes the "+" menu and the picker offer for `sid`.
+    fn pane_choices(&self, sid: u64) -> Vec<crate::tiles::Pane>;
+    /// Whether any plugin has work in flight.
+    fn plugins_busy(&self) -> bool;
+    /// Whether `plugin` has work in flight.
+    fn plugin_is_busy(&self, plugin: &str) -> bool;
+    /// What the Task Manager last sampled.
+    fn res_data(&self) -> &crate::taskmgr::ResData;
     /// The create screen's state, while it is open.
     fn create_flow(&self) -> Option<&crate::create::CreateFlow>;
     /// The idea field of the create screen.

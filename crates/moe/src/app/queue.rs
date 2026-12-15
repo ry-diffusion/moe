@@ -115,6 +115,90 @@ impl moe_ui::shell::ShellActions for Moe {
         &mut self.ui
     }
 
+    fn browser_prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        Moe::local_browser_prepare(self, window, cx)
+    }
+
+    fn browser_nav(&mut self, to: moe_ui::browser::BrowserNav) {
+        Moe::local_browser_nav(self, to);
+    }
+
+    fn browser_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::toggle_web_pick(self, window, cx);
+    }
+
+    fn browser_place(&mut self, bounds: gpui::Bounds<gpui::Pixels>) {
+        Moe::local_browser_place(self, bounds);
+    }
+
+    fn res_start(&mut self, cx: &mut Context<Self>) {
+        Moe::local_res_start(self, cx);
+    }
+
+    fn res_measure(&mut self, cx: &mut Context<Self>) {
+        Moe::local_res_measure(self, cx);
+    }
+
+    fn res_kill(&mut self, owner: &str, procs: Vec<(u32, String)>, cx: &mut Context<Self>) {
+        Moe::local_res_kill(self, owner, procs, cx);
+    }
+
+    fn res_stop_session(&mut self, sid: u64, cx: &mut Context<Self>) {
+        Moe::stop_session_agent(self, sid, cx);
+    }
+
+    fn res_remove_worktree(&mut self, wt: moe_ui::taskmgr::ResWt, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::local_res_remove_worktree(self, wt, window, cx);
+    }
+
+    fn layout_mut(&mut self, sid: u64) -> &mut moe_ui::tiles::Layout {
+        Moe::layout_mut(self, sid)
+    }
+
+    fn save_layout(&mut self, sid: u64, force: bool) {
+        Moe::save_layout(self, sid, force);
+    }
+
+    fn toggle_pane(&mut self, pane: moe_ui::tiles::Pane, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::toggle_pane(self, pane, window, cx);
+    }
+
+    fn place_pane(&mut self, sid: u64, pane: moe_ui::tiles::Pane, to: moe_ui::tiles::Placement, view: Option<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::place_pane(self, sid, pane, to, view, window, cx);
+    }
+
+    fn show_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>) {
+        Moe::show_plugin_view(self, sid, plugin, id, cx);
+    }
+
+    fn toggle_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>) {
+        Moe::toggle_plugin_view(self, sid, plugin, id, cx);
+    }
+
+    fn hide_browser(&mut self) {
+        Moe::hide_browser(self);
+    }
+
+    fn design_pane(&mut self, sid: u64, p: &moe_ui::theme::Pal, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.design_panel(sid, p, window, cx)
+    }
+
+    fn plugin_action(&mut self, plugin: &str, action: String) {
+        Moe::plugin_action(self, plugin, action);
+    }
+
+    fn term_prepare(&mut self, sid: u64, rows: u16, cols: u16, cx: &mut Context<Self>) -> Result<(), String> {
+        Moe::local_term_prepare(self, sid, rows, cols, cx)
+    }
+
+    fn term_select(&mut self, sid: u64, id: u32, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::local_term_select(self, sid, id, window, cx);
+    }
+
+    fn term_key(&mut self, sid: u64, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        Moe::local_term_key(self, sid, ev, cx);
+    }
+
     fn set_tab(&mut self, to: moe_ui::tab::MainTab, cx: &mut Context<Self>) {
         Moe::set_tab(self, to, cx);
     }

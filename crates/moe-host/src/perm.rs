@@ -13,14 +13,29 @@ use crate::session::Session;
 
 const KEY: &str = "perm_rules";
 
+/// The settings key a Host made now keeps its rules under: `perm_rules`, or one per scenario in a test (card #713).
+pub fn rules_key() -> String {
+    crate::store::scoped_key(KEY)
+}
+
 pub fn load_rules() -> Vec<PermRule> {
-    let text = crate::store::read("load permission rules", |db| db.setting(KEY)).flatten();
+    load_rules_of(&rules_key())
+}
+
+pub fn load_rules_of(key: &str) -> Vec<PermRule> {
+    let key = key.to_string();
+    let text = crate::store::read("load permission rules", move |db| db.setting(&key)).flatten();
     text.and_then(|t| serde_json::from_str(&t).map_err(|e| tracing::warn!(error = %e, "permission rules unreadable")).ok()).unwrap_or_default()
 }
 
 pub fn save_rules(rules: &[PermRule]) {
+    save_rules_to(&rules_key(), rules);
+}
+
+pub fn save_rules_to(key: &str, rules: &[PermRule]) {
     let json = serde_json::to_string(rules).unwrap_or_else(|_| "[]".into());
-    crate::store::send("save permission rules", move |db| db.set_setting(KEY, &json));
+    let key = key.to_string();
+    crate::store::send("save permission rules", move |db| db.set_setting(&key, &json));
 }
 
 /// Answers permission `idx` with the first option of `verdict`'s kind; returns whether it was answered.
@@ -121,7 +136,7 @@ impl Host {
         answer_verdict(s, idx, verdict, || note);
         if !self.perm_rules.contains(&rule) {
             self.perm_rules.push(rule);
-            save_rules(&self.perm_rules);
+            save_rules_to(&self.perm_key, &self.perm_rules);
         }
         true
     }
@@ -129,7 +144,7 @@ impl Host {
     /// Replaces the rule list (the settings window edits it) and saves it.
     pub fn set_perm_rules(&mut self, rules: Vec<PermRule>) {
         self.perm_rules = rules;
-        save_rules(&self.perm_rules);
+        save_rules_to(&self.perm_key, &self.perm_rules);
     }
 }
 
@@ -140,6 +155,7 @@ mod tests {
     /// Handoff test (card #449, card #66): the saved permission rules reload identical, in order, with their scope.
     #[test]
     fn permission_rules_save_reload_compare() {
+        let _one = crate::host::tests::ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let rules = vec![
             PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("cargo test*".into()), project: Some("/p/a".into()) },
             PermRule { verdict: Verdict::Deny, tool: "Bash".into(), pattern: Some("rm -rf*".into()), project: None },
@@ -151,6 +167,38 @@ mod tests {
         save_rules(&[]);
         crate::store::flush();
         assert_eq!(load_rules(), Vec::<PermRule>::new());
+    }
+
+    /// Card #713, the cause of the flaky `answers_and_remember_are_answered_through_the_client` ("expected 1 rule"): the test store is one
+    /// database per process and `perm_rules` is one whole-list row in it, so a Host left over from another scenario that saves its rules
+    /// replaces (or adds to) the ones the running scenario reads. A row per scenario keeps them apart. (#710 was another cause, a gate slot.)
+    #[test]
+    fn two_hosts_on_one_key_overwrite_each_other_and_scenario_keys_keep_them_apart() {
+        let _one = crate::host::tests::ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rule = |t: &str| PermRule { verdict: Verdict::Deny, tool: t.into(), pattern: None, project: None };
+        assert_eq!(rules_key(), "perm_rules", "no scenario: production's key");
+        let hosts = |ka: &str, kb: &str| {
+            let (mut a, mut b) = (Host::new(), Host::new());
+            (a.perm_key, b.perm_key) = (ka.into(), kb.into());
+            (a, b)
+        };
+        // One key: the leftover's later save is what the next boot loads, and the running test's rule is gone.
+        let (mut running, mut leftover) = hosts("perm_rules", "perm_rules");
+        running.set_perm_rules(vec![rule("Bash")]);
+        leftover.set_perm_rules(vec![rule("Read"), rule("Write")]);
+        crate::store::flush();
+        assert_eq!(load_rules_of("perm_rules"), vec![rule("Read"), rule("Write")]);
+        // A key each: both keep what they saved.
+        let (mut running, mut leftover) = hosts("perm_rules#a", "perm_rules#b");
+        running.set_perm_rules(vec![rule("Bash")]);
+        leftover.set_perm_rules(vec![rule("Read"), rule("Write")]);
+        crate::store::flush();
+        assert_eq!(load_rules_of("perm_rules#a"), vec![rule("Bash")]);
+        assert_eq!(load_rules_of("perm_rules#b"), vec![rule("Read"), rule("Write")]);
+        for k in ["perm_rules", "perm_rules#a", "perm_rules#b"] {
+            save_rules_to(k, &[]);
+        }
+        crate::store::flush();
     }
 
     #[test]

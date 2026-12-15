@@ -177,6 +177,7 @@ mod tests {
         use moe_core::permrules::{PermRule, Verdict};
         use std::collections::BTreeMap;
         let _g = crate::store::STORE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = crate::host::tests::ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = Host::new();
         h.plugin_overrides.insert("tool".into(), true);
         h.plugin_approved.insert("tool".into(), vec!["read:/".into(), "exec:/bin/sh".into()]);
@@ -195,7 +196,7 @@ mod tests {
         let mut h2 = Host::new();
         h2.plugin_overrides = loaded.plugins;
         h2.plugin_approved = loaded.plugin_approved;
-        h2.perm_rules = crate::perm::load_rules();
+        h2.perm_rules = crate::perm::load_rules_of(&h2.perm_key);
         assert_eq!(h2.plugin_approved, BTreeMap::from([("quiet".to_string(), vec![]), ("tool".to_string(), vec!["read:/".to_string(), "exec:/bin/sh".to_string()])]));
         assert_eq!(h2.plugin_overrides.get("tool"), Some(&true));
         assert_eq!(h2.perm_rules, rules);

@@ -88,36 +88,7 @@ pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
     svg().path(path).size(z(size)).flex_none().text_color(color)
 }
 
-/// Badge geometry for a busy icon: (spinner size, disc size, offset past the icon's corner), all in
-/// unzoomed units and derived from the icon size so the layout box never changes.
-pub(crate) fn busy_badge_metrics(icon_size: f32) -> (f32, f32, f32) {
-    let spinner = icon_size * 0.55;
-    let disc = icon_size * 0.72;
-    (spinner, disc, -(disc - icon_size * 0.5).max(0.) * 0.35)
-}
-
-/// The icon at its normal size; while `busy` a small spinner badge sits over its bottom-right corner
-/// on a `bg` disc. The badge is absolute, so toggling `busy` never changes the box.
-pub(crate) fn icon_busy(id: impl Into<ElementId>, path: &'static str, size: f32, color: Hsla, busy: bool, bg: Hsla) -> gpui::Div {
-    let el = div().relative().size(z(size)).flex_none().child(icon(path, size, color));
-    if busy { el.child(busy_badge(id, size, color, bg)) } else { el }
-}
-
-/// The spinner badge itself: absolute, bottom-right of a `size` icon box, on a `bg` disc.
-pub(crate) fn busy_badge(id: impl Into<ElementId>, size: f32, color: Hsla, bg: Hsla) -> gpui::Div {
-    let (sp, disc, off) = busy_badge_metrics(size);
-    div()
-        .absolute()
-        .bottom(z(off))
-        .right(z(off))
-        .size(z(disc))
-        .rounded_full()
-        .bg(bg)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(crate::spinner::ispinner(id, f32::from(z(sp)), color))
-}
+pub(crate) use moe_ui::kit::icon_busy;
 
 pub(super) use moe_ui::kit::icon_slot;
 
@@ -273,7 +244,7 @@ impl Render for Moe {
             if layout.side_open()
                 && let Some(flex) = layout.side_flex()
             {
-                chat_width = (chat_width - gpui::px(crate::panels::SPLITTER_LINE)) / (1. + flex);
+                chat_width = (chat_width - gpui::px(moe_ui::dock::SPLITTER_LINE)) / (1. + flex);
             }
         }
         let gutter = if chat_width <= z(560.) { z(SP_4) } else { z(GUTTER) };
@@ -302,7 +273,7 @@ impl Render for Moe {
             let id = if was.is_board() { "tab-board" } else { "tab-chat" };
             div().absolute().top(z(BAR_H)).left_0().right_0().bottom_0().child(moe_ui::motion::leaving(div().size_full().min_w_0().overflow_hidden().bg(p.content).child(body), id, moe_ui::motion::Kind::Crossfade, false, cx))
         });
-        let main_area = if let (Some(sid), None) = (self.current_id(), &board) { div().relative().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).children(outgoing).into_any_element() } else {
+        let main_area = if let (Some(sid), None) = (self.current_id(), &board) { div().relative().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(moe_ui::Ui::tiles_view(self, sid, chat_col, &p, window, cx)).children(outgoing).into_any_element() } else {
             self.hide_browser();
             div().relative().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(chat_col).children(outgoing).into_any_element()
         };
@@ -370,7 +341,7 @@ impl Render for Moe {
 
 #[cfg(test)]
 mod busy_badge_tests {
-    use super::busy_badge_metrics;
+    use moe_ui::kit::busy_badge_metrics;
 
     #[test]
     fn badge_is_a_fraction_of_the_icon() {

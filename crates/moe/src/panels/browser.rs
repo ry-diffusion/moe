@@ -1,14 +1,8 @@
 use std::rc::Rc;
 
-use gpui::{AnyElement, Bounds, Context, IntoElement, Window, div, px};
-use gpui::component::input::Input;
-use gpui::component::{h_flex, v_flex};
+use gpui::{Bounds, Context, Window};
 
 use crate::app::Moe;
-use crate::ph;
-use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_4, RAD_SM, GLYPH_LG};
-use super::*;
 
 impl Moe {
     pub fn hide_browser(&mut self) {
@@ -24,17 +18,17 @@ impl Moe {
 
     // ---- Navegador ----------------------------------------------------------------------
 
-    pub(super) fn browser_panel(&mut self, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = *p;
+    /// The pane is on screen: makes the webview when there is none and keeps the address bar on the page it shows.
+    pub(crate) fn local_browser_prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         if self.panels.web.is_none() {
             let url = self.panels.web_url.read(cx).value().to_string();
-            // A placeholder rect: the canvas below moves the view onto the tile once painted.
+            // A placeholder rect: the pane's canvas moves the view onto the tile once painted.
             match moe_web::Web::new(&*window, moe_web::Rect { x: 0., y: 0., w: 1., h: 1. }, &url) {
                 Ok(w) => {
                     tracing::info!(%url, "browser pane opened");
                     self.panels.web = Some(Rc::new(w));
                 }
-                Err(e) => return div().p(z(SP_4)).text_color(p.red).child(format!("{e}")).into_any_element(),
+                Err(e) => return Err(e.to_string()),
             }
         }
         if let Some(u) = self.panels.web.as_ref().and_then(|w| w.url())
@@ -44,77 +38,26 @@ impl Moe {
         {
             self.panels.web_url.update(cx, |s, cx| s.set_value(u, window, cx));
         }
-        let nav = |id: &'static str, ic: &'static str, cx: &mut Context<Self>, f: fn(&moe_web::Web)| {
-            div()
-                .id(id)
-                .size(z(GLYPH_LG))
-                .rounded(z(RAD_SM))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |st| st.bg(p.hover))
-                .child(crate::view::icon(ic, 16., p.muted))
-                .on_click(cx.listener(move |this, _, _, _| {
-                    if let Some(w) = &this.panels.web {
-                        f(w);
-                    }
-                }))
-        };
-        let web = self.panels.web.clone();
-        let last = self.panels.web_bounds.clone();
-        let picking = self.panels.web_picking;
-        let pick_tip = if picking { self.i18n.t("web-pick-stop") } else { self.i18n.t("web-pick") };
-        v_flex()
-            .size_full()
-            .child(
-                h_flex()
-                    .h(z(40.))
-                    .flex_none()
-                    .px(z(SP_2))
-                    .gap(z(SP_1))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(nav("web-back", ph!("caret-left"), cx, moe_web::Web::back))
-                    .child(nav("web-fwd", ph!("caret-right"), cx, moe_web::Web::forward))
-                    .child(nav("web-reload", ph!("arrow-clockwise"), cx, moe_web::Web::reload))
-                    .child(div().flex_1().child(Input::new(&self.panels.web_url).small()))
-                    .child(
-                        div()
-                            .id("web-pick")
-                            .size(z(GLYPH_LG))
-                            .rounded(z(RAD_SM))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .when(picking, |d| d.bg(p.acc.opacity(0.18)))
-                            .hover(move |st| st.bg(p.hover))
-                            .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(pick_tip.clone()).build(window, cx))
-                            .child(crate::view::icon(ph!("arrows-out"), 16., if picking { p.acc } else { p.muted }))
-                            .on_click(cx.listener(|this, _, window, cx| this.toggle_web_pick(window, cx))),
-                    ),
-            )
-            // The native WKWebView sits over this area. Its frame is set after the frame is
-            // painted (cx.defer): moving a native view mid-paint re-enters GPUI.
-            // shortcut: the native WKWebView ignores GPUI clipping, so it sits 4px inside the card
-            // to keep its square corners off the 12px rounded ones; round its layer if this shows.
-            .child(div().flex_1().min_h_0().px(px(4.)).pb(px(4.)).child(gpui::canvas(
-                move |b, _, _| b,
-                move |b, _, _, cx| {
-                    if last.get() != b {
-                        last.set(b);
-                        let web = web.clone();
-                        cx.defer(move |_| {
-                            if let Some(w) = web {
-                                w.set_bounds(moe_web::Rect { x: f64::from(f32::from(b.left())), y: f64::from(f32::from(b.top())), w: f64::from(f32::from(b.size.width)), h: f64::from(f32::from(b.size.height)) });
-                                w.set_visible(true);
-                            }
-                        });
-                    }
-                },
-            ).size_full()))
-            .into_any_element()
+        Ok(())
+    }
+
+    pub(crate) fn local_browser_nav(&mut self, to: moe_ui::browser::BrowserNav) {
+        use moe_ui::browser::BrowserNav;
+        if let Some(w) = &self.panels.web {
+            match to {
+                BrowserNav::Back => w.back(),
+                BrowserNav::Forward => w.forward(),
+                BrowserNav::Reload => w.reload(),
+            }
+        }
+    }
+
+    /// The webview's area was painted at `b`: the native view goes onto it.
+    pub(crate) fn local_browser_place(&mut self, b: Bounds<gpui::Pixels>) {
+        if let Some(w) = &self.panels.web {
+            w.set_bounds(moe_web::Rect { x: f64::from(f32::from(b.left())), y: f64::from(f32::from(b.top())), w: f64::from(f32::from(b.size.width)), h: f64::from(f32::from(b.size.height)) });
+            w.set_visible(true);
+        }
     }
 
     /// Enter in the address bar.

@@ -286,6 +286,13 @@ fn take_slot(q: &mut GateQueue, ticket: u64) -> bool {
     started
 }
 
+/// Hands a finished gate's result over. The slot is released first (card #710): a caller that has the result must find the slot free,
+/// or the next gate it starts counts this one as still running, logs "waiting for a gate slot" and queues behind a gate that is over.
+fn deliver_after_release<T>(slot: GateSlot, out: T, send: impl FnOnce(T)) {
+    drop(slot);
+    send(out);
+}
+
 /// Blocks (on the calling dedicated thread) until it is this caller's turn. `on_wait` runs once, before blocking,
 /// when no slot is free. `stuck` is `(limit, on_stuck)`: once the wait passes `limit`, `on_stuck` runs once (a slot
 /// leaked by some path other than the gate timeout) and the wait goes on.
@@ -402,8 +409,11 @@ pub fn run_in_gate_slot_watched<T: Send + 'static>(stuck: Option<(Duration, Box<
 pub fn run_in_gate_slot_disk<T: Send + 'static>(stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, disk: Option<DiskCheck>, on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
     let (tx, rx) = futures::channel::oneshot::channel();
     let spawned = std::thread::Builder::new().name("moe-gates".into()).spawn(move || {
-        let _slot = acquire_gate_slot(on_wait, stuck, disk);
-        let _ = tx.send(job());
+        let slot = acquire_gate_slot(on_wait, stuck, disk);
+        let out = job();
+        deliver_after_release(slot, out, |out| {
+            let _ = tx.send(out);
+        });
     });
     if let Err(e) = spawned {
         tracing::error!(error = %e, "could not start the gates thread");
@@ -1393,5 +1403,22 @@ mod tests {
         for h in holders {
             futures::executor::block_on(h).unwrap();
         }
+    }
+
+    /// Card #710: the flaky `a_second_launch_resume_does_nothing`. The result of a gate was sent before its slot was released, so a test (or
+    /// the Host) that had the result could start the next gate while this one still held a slot; with the other slot busy too, that gate
+    /// logged "waiting for a gate slot" on its card and two runs of the same scenario no longer compared equal. The result is delivered
+    /// only after the slot is free.
+    #[test]
+    fn a_gate_result_is_delivered_after_its_slot_is_released() {
+        let _q = queue_test_lock();
+        let slot = acquire_gate_slot(|| {}, None, None);
+        assert_eq!(gates_running(), 1, "the slot is held while the gate runs");
+        let mut running_when_delivered = None;
+        deliver_after_release(slot, 7, |out| {
+            assert_eq!(out, 7);
+            running_when_delivered = Some(gates_running());
+        });
+        assert_eq!(running_when_delivered, Some(0), "whoever gets the result finds the slot free");
     }
 }

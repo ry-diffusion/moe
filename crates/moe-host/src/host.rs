@@ -165,6 +165,8 @@ pub struct Host {
     pub pending_empty: bool,
     /// The settings key this Host saves its queues under: `pending_queues` in the app, one per scenario in a test (card #706).
     pending_key: String,
+    /// The settings key this Host saves its permission rules under: `perm_rules` in the app, one per scenario in a test (card #713).
+    pub(crate) perm_key: String,
     /// Automatic "continue" after a transient turn failure (card #458). Off until validated: setting `auto_continue`.
     pub auto_continue: bool,
     /// Per session id: the pending automatic continue and the tries of the last hour (stored in `pending_queues`).
@@ -339,6 +341,7 @@ impl Host {
             coord_later: HashMap::new(),
             pending_empty: false,
             pending_key: crate::store::pending_key(),
+            perm_key: crate::perm::rules_key(),
             auto_continue: false,
             retries: HashMap::new(),
             retry_last_pass: 0,
