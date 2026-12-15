@@ -126,7 +126,16 @@ fn the_autopilot_button_opens_the_dialog_and_its_switch_turns_it_on(cx: &mut Tes
     let path = std::path::Path::new(project);
     let had = moe_host::orchestra::autopilot_enabled(path, false);
     click(vcx, "board-autopilot");
-    for _ in 0..30 {
+    // The dialog arrives a frame or two after the click, however loaded the machine is, and its entrance moves it: draw until its
+    // switch holds still for a few frames.
+    let (mut last, mut still) = (None, 0);
+    for _ in 0..400 {
+        let now = vcx.debug_bounds("ap-dlg-autopilot");
+        still = if now.is_some() && now == last { still + 1 } else { 0 };
+        if still >= 5 {
+            break;
+        }
+        last = now;
         vcx.executor().advance_clock(std::time::Duration::from_millis(16));
         vcx.run_until_parked();
         vcx.update(gpui::Window::simulate_next_frame);
