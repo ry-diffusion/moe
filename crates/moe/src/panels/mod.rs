@@ -8,16 +8,15 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{AnimationExt as _, Bounds, Context, FocusHandle, Pixels, Window, prelude::*};
+use gpui::{Bounds, Context, FocusHandle, Pixels, Window, prelude::*};
 use gpui::component::input::{InputState, TextareaState};
 
 use gpui::component::button::ButtonVariants as _;
-use gpui::component::menu::DropdownMenu as _;
-use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui::component::Sizable as _;
 
 use crate::app::Moe;
 
-use crate::tiles::Pane;
+
 
 mod browser;
 mod blast;
@@ -37,9 +36,6 @@ pub use plugin::*;
 pub(crate) use tasks::*;
 pub use terminal::*;
 
-/// Column splitters keep a generous grab area; row splitters are one hairline that overlaps its neighbours.
-pub(crate) const SPLITTER_HIT: f32 = 10.;
-pub(crate) const SPLITTER_LINE: f32 = 1.;
 
 /// State the panes keep across renders.
 pub struct Panels {
@@ -48,13 +44,8 @@ pub struct Panels {
     /// Session → the tab on screen.
     pub term_tab: HashMap<u64, u32>,
     next_tab: u32,
-    /// Pane → how many times it was opened (keys its entrance animation).
-    pub opened: HashMap<Pane, u64>,
-    split_drag: Option<SplitDrag>,
-    popup_drag: Option<PopupDrag>,
-    /// The content area popups float in (measured while drawing) and the focus Esc listens on.
-    popup_area: Rc<Cell<Bounds<Pixels>>>,
-    popup_focus: FocusHandle,
+    /// The focus a popup takes (Esc closes it while it has it).
+    pub(crate) popup_focus: FocusHandle,
     pub term_focus: FocusHandle,
     pub term_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub ticking: bool,
@@ -87,7 +78,7 @@ pub struct Panels {
     /// Design: the `FigCraft` document on screen and its cached frame images.
     design: design::State,
     /// Task Manager: samples, expanded rows, sort, cached disk sizes.
-    res: taskmgr::State,
+    pub(crate) res: taskmgr::State,
 }
 
 impl Panels {
@@ -96,10 +87,6 @@ impl Panels {
             terms: HashMap::new(),
             term_tab: HashMap::new(),
             next_tab: 1,
-            opened: HashMap::new(),
-            split_drag: None,
-            popup_drag: None,
-            popup_area: Rc::new(Cell::new(Bounds::default())),
             popup_focus: cx.focus_handle(),
             term_focus: cx.focus_handle(),
             term_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -141,30 +128,4 @@ impl Panels {
     pub(crate) fn set_change_diff_for_test(&mut self, file: &str, text: &str) {
         self.change_diff = Some((file.to_string(), text.to_string()));
     }
-}
-
-/// The divider's initial position and the pointer position when pressed.
-#[derive(Clone, Copy)]
-struct SplitDrag {
-    session: u64,
-    stack: u64,
-    index: usize,
-    start: Pixels,
-    fraction: f32,
-}
-
-/// A popup being moved or resized: the pointer where it was pressed and the frame it had then.
-#[derive(Clone, Copy)]
-struct PopupDrag {
-    session: u64,
-    pane: Pane,
-    resize: bool,
-    start: gpui::Point<Pixels>,
-    from: (f32, f32, f32, f32),
-}
-
-/// flex-grow with a weight (GPUI only has `flex_grow()` = 1).
-pub(super) fn grow(mut d: gpui::Div, w: f32) -> gpui::Div {
-    d.style().flex_grow = Some(w);
-    d
 }

@@ -1176,3 +1176,4 @@ bot-same-again = @{ $from } pediu a @{ $to } a mesma coisa de novo; parei.
 group-members = Membros — { $n }
 group-working = Trabalhando
 group-free = Livre
+term-unavailable = O terminal não está disponível neste dispositivo.

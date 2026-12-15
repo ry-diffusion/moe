@@ -271,6 +271,58 @@ impl moe_ui::shell::ShellReads for Moe {
         (kids.into_iter().map(|(id, title, status, busy)| moe_ui::tasks::TaskKid { id, title, status, busy }).collect(), tasks)
     }
 
+    fn web_url(&self) -> &gpui::Entity<gpui::component::input::InputState> {
+        &self.panels.web_url
+    }
+
+    fn browser_picking(&self) -> bool {
+        self.panels.web_picking
+    }
+
+    fn web_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>> {
+        self.panels.web_bounds.clone()
+    }
+
+    fn res_data(&self) -> &moe_ui::taskmgr::ResData {
+        &self.panels.res.data
+    }
+
+    fn plugin_views(&self) -> Vec<moe_ui::plugin::PluginViewEntry> {
+        self.plugin_views_snapshot()
+    }
+
+    fn popup_focus(&self) -> &gpui::FocusHandle {
+        &self.panels.popup_focus
+    }
+
+    fn pane_choices(&self, sid: u64) -> Vec<moe_ui::tiles::Pane> {
+        let mut panes = moe_ui::tiles::Pane::MENU.to_vec();
+        if self.sessions().get(sid).is_some_and(|s| !s.transcript().artifacts.is_empty()) {
+            panes.push(moe_ui::tiles::Pane::Artifact);
+        }
+        panes
+    }
+
+    fn plugins_busy(&self) -> bool {
+        !self.busy_plugins().is_empty()
+    }
+
+    fn plugin_is_busy(&self, plugin: &str) -> bool {
+        Moe::plugin_is_busy(self, plugin)
+    }
+
+    fn term_view(&self, sid: u64) -> Option<moe_ui::terminal::TermView> {
+        Moe::local_term_view(self, sid)
+    }
+
+    fn term_focus(&self) -> &gpui::FocusHandle {
+        &self.panels.term_focus
+    }
+
+    fn term_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>> {
+        self.panels.term_bounds.clone()
+    }
+
     fn changes_view(&self, sid: u64) -> moe_ui::changes::ChangesView {
         Moe::changes_view(self, sid)
     }

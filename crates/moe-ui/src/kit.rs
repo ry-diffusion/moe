@@ -114,6 +114,37 @@ pub fn step_in(el: impl IntoElement, id: ElementId) -> impl IntoElement {
     div().relative().w_full().child(el).with_animation(id, crate::motion::timed(crate::motion::STEP_IN), |el, v| el.opacity(v).top(z(SP_1) * (1. - v)))
 }
 
+/// Badge geometry for a busy icon: (spinner size, disc size, offset past the icon's corner), all in
+/// unzoomed units and derived from the icon size so the layout box never changes.
+pub fn busy_badge_metrics(icon_size: f32) -> (f32, f32, f32) {
+    let spinner = icon_size * 0.55;
+    let disc = icon_size * 0.72;
+    (spinner, disc, -(disc - icon_size * 0.5).max(0.) * 0.35)
+}
+
+/// The icon at its normal size; while `busy` a small spinner badge sits over its bottom-right corner
+/// on a `bg` disc. The badge is absolute, so toggling `busy` never changes the box.
+pub fn icon_busy(id: impl Into<ElementId>, path: &'static str, size: f32, color: Hsla, busy: bool, bg: Hsla) -> gpui::Div {
+    let el = div().relative().size(z(size)).flex_none().child(icon(path, size, color));
+    if busy { el.child(busy_badge(id, size, color, bg)) } else { el }
+}
+
+/// The spinner badge itself: absolute, bottom-right of a `size` icon box, on a `bg` disc.
+pub fn busy_badge(id: impl Into<ElementId>, size: f32, color: Hsla, bg: Hsla) -> gpui::Div {
+    let (sp, disc, off) = busy_badge_metrics(size);
+    div()
+        .absolute()
+        .bottom(z(off))
+        .right(z(off))
+        .size(z(disc))
+        .rounded_full()
+        .bg(bg)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(crate::spinner::ispinner(id, f32::from(z(sp)), color))
+}
+
 // Claude Desktop (CDS) icon scale calibrated for Moe's ZOOM (1.2): md = 20px, sm = 16px, xs = 12-13px on screen.
 pub const IC_XS: f32 = 11.5;
 pub const IC_SM: f32 = 14.;

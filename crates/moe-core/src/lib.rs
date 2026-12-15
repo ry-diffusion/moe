@@ -17,6 +17,7 @@ pub mod orchestrator;
 pub mod permrules;
 pub mod persona;
 pub mod repomap;
+pub mod resources;
 pub mod search;
 pub mod sleep;
 pub mod starter;
