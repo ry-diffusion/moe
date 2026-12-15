@@ -26,14 +26,12 @@ mod layout;
 mod plugin;
 mod side;
 mod taskmgr;
-mod tasks;
 mod terminal;
 
 #[cfg(test)]
 pub(crate) use design::MAX_RENDER_SIDE;
 pub(crate) use design::render_cap;
 pub use plugin::*;
-pub(crate) use tasks::*;
 pub use terminal::*;
 
 
