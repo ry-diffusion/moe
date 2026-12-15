@@ -47,11 +47,11 @@ fn drawn(vcx: &mut VisualTestContext, sel: &str) -> bool {
 
 /// Whether the Subagentes list of `sid` is open past its first rows, and whether the own tool `tid` of `sid` shows its steps.
 fn subs_open(m: &Entity<Moe>, vcx: &mut VisualTestContext, sid: u64) -> bool {
-    m.update(vcx, |m, _| m.panels.subs_open.contains(&sid))
+    m.update(vcx, |m, _| m.ui.inspector.subs_open.contains(&sid))
 }
 
 fn detail_open(m: &Entity<Moe>, vcx: &mut VisualTestContext, sid: u64, tid: &str) -> bool {
-    m.update(vcx, |m, _| m.panels.sub_detail_open.contains(&(sid, tid.to_string())))
+    m.update(vcx, |m, _| m.ui.inspector.sub_detail_open.contains(&(sid, tid.to_string())))
 }
 
 fn is_open(m: &Entity<Moe>, vcx: &mut VisualTestContext, sid: u64, key: usize) -> bool {

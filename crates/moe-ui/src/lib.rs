@@ -38,6 +38,7 @@ pub mod dock;
 pub mod chat;
 pub mod avatar_art;
 pub mod avatar_stage;
+pub mod inspector;
 pub mod iobox;
 pub mod items;
 pub mod last_view;

@@ -213,7 +213,7 @@ impl Moe {
                 .collect();
             entries.extend(children.iter().map(|c| SubEntry { key: SubKey::Session(c.id()), running: c.working(), at: c.last_activity() }));
             let total = entries.len();
-            let open = self.panels.subs_open.contains(&s.id());
+            let open = self.ui.inspector.subs_open.contains(&s.id());
             let (rows, hidden) = fold_subs(entries, open);
             content = content.child(div().h(z(1.)).my(z(SP_2)).bg(p.line)).child(section(i.ta("subagents", &[("n", total.into())])));
             for r in rows {
@@ -225,7 +225,7 @@ impl Moe {
                     SubKey::Own(tid) => {
                         let Some(t) = own.iter().find(|t| t.id == tid) else { continue };
                         let has_steps = !t.subagent_steps.is_empty();
-                        let expanded = has_steps && self.panels.sub_detail_open.contains(&(s.id(), tid.clone()));
+                        let expanded = has_steps && self.ui.inspector.sub_detail_open.contains(&(s.id(), tid.clone()));
                         let tid_hash = {
                             use std::hash::{Hash, Hasher};
                             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -265,8 +265,8 @@ impl Moe {
                                 .when(has_steps, |d| {
                                     d.on_click(cx.listener(move |this, _, _, cx| {
                                         let key = (sid, tid_click.clone());
-                                        if !this.panels.sub_detail_open.remove(&key) {
-                                            this.panels.sub_detail_open.insert(key);
+                                        if !this.ui.inspector.sub_detail_open.remove(&key) {
+                                            this.ui.inspector.sub_detail_open.insert(key);
                                         }
                                         cx.notify();
                                     }))
@@ -316,8 +316,8 @@ impl Moe {
                         .hover(move |st| st.text_color(p.text))
                         .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.panels.subs_open.remove(&sid) {
-                                this.panels.subs_open.insert(sid);
+                            if !this.ui.inspector.subs_open.remove(&sid) {
+                                this.ui.inspector.subs_open.insert(sid);
                             }
                             cx.notify();
                         })),
