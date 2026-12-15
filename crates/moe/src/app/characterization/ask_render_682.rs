@@ -6,16 +6,15 @@ use moe_ui::ask::BODY_MAX;
 use moe_ui::composer::DOCK_GAP;
 use moe_ui::theme::z;
 
+use super::settle_layout;
 use super::ask_682::{answer, ask, click, perm, setup};
 use moe_core::Item;
 
 fn appearance(vcx: &mut VisualTestContext, dark: bool) {
     vcx.update(|w, cx| moe_ui::theme::apply_theme_with(Some(if dark { "dark" } else { "light" }), Some(w), cx));
-    for _ in 0..3 {
-        vcx.executor().advance_clock(std::time::Duration::from_millis(16));
-        vcx.run_until_parked();
-        vcx.update(gpui::Window::simulate_next_frame);
-    }
+    // The theme change and the dock's arrival lay out over several frames, however loaded the machine is (card #715): measure only once
+    // the dock and the box hold still.
+    settle_layout(vcx, &["composer-dock", "composer-box"]);
 }
 
 fn b(vcx: &mut VisualTestContext, sel: &'static str) -> Bounds<Pixels> {
