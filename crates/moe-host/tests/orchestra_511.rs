@@ -20,39 +20,73 @@ fn events(card: i64) -> Vec<(String, String)> {
     moe_host::store::with("test: events", |db| db.events(card)).unwrap().into_iter().map(|e| (e.kind, e.text)).collect()
 }
 
-/// FSD on for `project` (it needs Autopilot) with a daily budget of `budget` tokens.
-fn fsd_on(project: &str, budget: i64) {
+/// FSD on for `project` (it needs Autopilot).
+fn fsd_on(project: &str) {
     moe_host::store::set_setting("test: autopilot", &format!("autopilot:{project}"), "1");
     moe_host::store::set_setting("test: fsd", &format!("fsd:{project}"), "1");
-    moe_host::store::set_setting("test: budget", &format!("fsd_budget:{project}"), &budget.to_string());
 }
 
 // ---- council ----
 
-/// The daily budget (ADR 0043) is checked on the actor before a council starts: past it the question stays with the user, nothing is
-/// counted in flight, and the card's log says why.
+/// The plan's usage limit (card #707): a council whose member came back with it ends on the actor with the question left to the user,
+/// the right note on the card, and nothing in flight.
 #[test]
-fn the_daily_council_budget_is_respected_on_the_actor() {
-    let project = "/tmp/p-511-council-budget";
-    fsd_on(project, 1_000);
-    let id = new_card(project, "asks too much");
-    let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
+fn a_council_at_the_plan_limit_leaves_the_question_with_the_user_on_the_actor() {
+    let project = "/tmp/p-511-council-limit";
+    fsd_on(project);
+    let id = new_card(project, "asks at the limit");
+    let mut card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
+    card.lane = "needs_you".into();
     let actor = HostActor::start(Host::new());
     let h = actor.handle();
-    h.post(move |host| host.council_consider(card, Subject::Escalation, "may I use a new crate?".into()));
+    let job = Job { subject: Subject::Escalation, project: std::path::PathBuf::from(project), card: Some(card), question: "may I use a new crate?".into(), adrs: vec![] };
+    h.post(move |host| {
+        host.council.inflight = 1;
+        host.council_done(job, Err("You've hit your usage limit. Try again at 7:08 PM.".into()));
+    });
     barrier(&h);
-    assert_eq!(h.test_read("inflight", |host| host.council.inflight).unwrap(), 0, "no council was admitted");
-    assert!(events(id).iter().any(|(k, t)| k == "note" && t.contains("the daily council budget is spent")), "{:?}", events(id));
+    assert_eq!(h.test_read("inflight", |host| host.council.inflight).unwrap(), 0);
+    assert!(events(id).iter().any(|(k, t)| k == "note" && t.starts_with("Council not used: the plan's usage limit is reached (resets ")), "{:?}", events(id));
 }
 
-/// Spend that landed today counts against the budget: the upsert adds, it never overwrites, so what was spent before stays spent.
+/// At the reset the card that waited only for the limit goes back to the inbox with a note and may be asked again; a card someone else
+/// moved meanwhile is left alone.
 #[test]
-fn the_spend_of_today_adds_up_and_keeps_what_was_there() {
-    let project = std::path::Path::new("/tmp/p-511-council-spent");
-    moe_host::store::set_setting("test: spent", &moe_host::orchestra::council::spent_key(project), "700");
-    moe_host::orchestra::council::add_spent(project, 300);
-    moe_host::store::flush();
-    assert_eq!(moe_host::orchestra::council::spent_today(project), 1_000);
+fn at_the_reset_the_card_that_waited_only_for_the_limit_goes_back_to_the_inbox() {
+    let project = "/tmp/p-511-council-reset";
+    let (a, b) = (new_card(project, "waited for the limit"), new_card(project, "moved by the user"));
+    let load = |id| {
+        let mut c = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
+        c.lane = "needs_you".into();
+        c
+    };
+    let (ca, cb) = (load(a), load(b));
+    let actor = HostActor::start(Host::new());
+    let h = actor.handle();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let now = moe_db::now();
+    h.post(move |host| {
+        host.put_card_in_cache(&ca);
+        host.put_card_in_cache(&cb);
+        host.council.limit_until = Some(now + 100);
+        host.council.limited.insert(a, (now + 100, ca.lease_epoch));
+        host.council.limited.insert(b, (now + 100, cb.lease_epoch));
+        host.council.asked.insert((a, "q".into()));
+        host.put_card_in_cache(&moe_db::Card { lane: "building".into(), ..cb });
+        host.council_limit_reset(now + 50);
+        assert!(host.council.limit_until.is_some(), "not yet");
+        host.council_limit_reset(now + 101);
+    });
+    let done = loop {
+        let Some(Change::Done) = futures::executor::block_on(changes.next()) else { continue };
+        let done = h.test_read("take", Host::take_done).unwrap();
+        if !done.card_moves.is_empty() {
+            break done;
+        }
+    };
+    assert_eq!(done.card_moves.iter().map(|m| (m.card.id, m.card.lane.clone())).collect::<Vec<_>>(), vec![(a, "inbox".to_string())]);
+    assert!(h.test_read("state", |host| host.council.limit_until.is_none() && host.council.limited.is_empty() && host.council.asked.is_empty()).unwrap());
+    assert!(events(a).iter().any(|(k, t)| k == "note" && t.contains("usage limit was reset")) || events(a).iter().any(|(_, t)| t.contains("usage limit was reset")), "{:?}", events(a));
 }
 
 fn approved_gate_job(card: moe_db::Card) -> Job {

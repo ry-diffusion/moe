@@ -48,6 +48,8 @@ pub struct BoardHead {
     pub wip_max: i64,
     pub waiting: usize,
     pub gates: usize,
+    /// How many gates may run at once (the gate queue's own limit, not part of the worker WIP).
+    pub gates_max: usize,
     pub orchestrator: PickerView,
     pub workers: PickerView,
     pub reviewers: PickerView,
@@ -361,7 +363,7 @@ impl Ui {
             .when(head.extras_on, |d| {
                 d.child(div().id("board-autopilot-extras").size(z(SP_2)).rounded_full().bg(p.acc).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(extras_tip.clone()).build(window, cx)))
             });
-        let wip_label = i.ta("board-wip", &[("n", wip.into()), ("max", head.wip_max.into()), ("waiting", waiting.into()), ("gates", head.gates.into())]);
+        let wip_label = i.ta("board-wip", &[("n", wip.into()), ("max", head.wip_max.into()), ("waiting", waiting.into()), ("gates", head.gates.into()), ("gates_max", head.gates_max.into())]);
         let (running, proj_btn) = (head.status.running, project.to_path_buf());
         h_flex()
             .w_full()

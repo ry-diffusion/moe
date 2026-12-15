@@ -72,6 +72,8 @@ pub struct Ui {
     /// The board: open Consequences, the watcher panel, the "link design" popup (card #701).
     pub board: crate::board_view::BoardState,
     pub card_titles: HashMap<i64, String>,
+    /// Hover state of the sidebar rows that carry hover-only actions (card #683).
+    pub row_hover: HashMap<(&'static str, u64), bool>,
     pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// `moe_core::segments` of each answer by (session, item index), with the text length it was cut for.
     pub(crate) segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
@@ -108,6 +110,7 @@ impl Default for Ui {
             dock: crate::dock::DockState::default(),
             board: crate::board_view::BoardState::default(),
             card_titles: HashMap::new(),
+            row_hover: HashMap::new(),
             textures: HashMap::new(),
             segments_cache: HashMap::new(),
         }

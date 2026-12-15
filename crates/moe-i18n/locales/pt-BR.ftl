@@ -329,7 +329,7 @@ board-wip = { $n }/{ $max } trabalhando{ $waiting ->
        *[other] {" · "}{ $waiting } esperando você
     }{ $gates ->
         [0] {""}
-       *[other] {" · "}{ $gates } gates rodando
+       *[other] {" · "}gates { $gates }/{ $gates_max }
     }
 orch-start = Ligar orquestrador
 orch-open = Abrir orquestrador
@@ -584,7 +584,7 @@ tray-header = { $n ->
    *[other] { $n } sessões rodando
 } · { $w }/{ $l } workers{ $g ->
     [0] {""}
-   *[other] {" · "}{ $g } gates rodando
+   *[other] {" · "}gates { $g }/{ $gl }
 }
 tray-idle = Nenhuma sessão rodando
 tray-needs = Precisa de você: #{ $id } { $title }
@@ -825,9 +825,9 @@ council-allowed = O conselho permitiu desta vez: { $choice }
 council-rejected = O conselho recusou: { $choice }
 fsd-on = Conselho de agentes
 fsd-off = Conselho desligado
-fsd-tip = Conselho de agentes: três agentes (produto, engenharia, risco) responde às perguntas que esperariam por você, dentro de um orçamento diário de tokens. Ações irreversíveis ou que atingem o mundo externo ficam sempre com você. Precisa do Autopilot.
+fsd-tip = Conselho de agentes: três agentes (produto, engenharia, risco) responde às perguntas que esperariam por você. O limite é o do seu plano. Ações irreversíveis ou que atingem o mundo externo ficam sempre com você. Precisa do Autopilot.
 fsd-toast-on = Conselho de agentes ligado
-fsd-toast-on-body = A partir de agora o conselho responde às perguntas e pedidos de permissão dos workers, inclusive os que já estão rodando, até { $k } mil tokens por dia. Shell, rede, MCP e ações irreversíveis continuam com você.
+fsd-toast-on-body = A partir de agora o conselho responde às perguntas e pedidos de permissão dos workers, inclusive os que já estão rodando. O limite é o do uso do seu plano. Shell, rede, MCP e ações irreversíveis continuam com você.
 fsd-toast-off = Conselho de agentes desligado
 fsd-toast-off-body = As perguntas e pedidos de permissão dos workers voltam a chegar para você.
 fsd-toast-needs-autopilot = Ligue o Autopilot também: o conselho de agentes só funciona com ele.

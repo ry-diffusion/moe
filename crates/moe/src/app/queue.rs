@@ -199,6 +199,101 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::local_term_key(self, sid, ev, cx);
     }
 
+    fn set_tab(&mut self, to: moe_ui::tab::MainTab, cx: &mut Context<Self>) {
+        Moe::set_tab(self, to, cx);
+    }
+
+    fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::new_session(self, window, cx);
+    }
+
+    fn pick_folder(&mut self, cx: &mut Context<Self>) {
+        Moe::pick_folder(self, cx);
+    }
+
+    fn new_chat_with_bot(&mut self, bot: &str, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::new_chat_with_bot(self, bot, window, cx);
+    }
+
+    fn toggle_archived(&mut self, cx: &mut Context<Self>) {
+        Moe::toggle_archived(self, cx);
+    }
+
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::open_settings(self, window, cx);
+    }
+
+    fn click_session(&mut self, id: u64, modifiers: gpui::Modifiers, visible: &[u64], cx: &mut Context<Self>) {
+        Moe::click_session(self, id, modifiers, visible, cx);
+    }
+
+    fn move_session(&mut self, moved: u64, before: u64, cx: &mut Context<Self>) {
+        Moe::move_session(self, moved, before, cx);
+    }
+
+    fn select_project(&mut self, project: std::path::PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::select_project(self, project, window, cx);
+    }
+
+    fn start_orchestrator(&mut self, project: std::path::PathBuf, cx: &mut Context<Self>) {
+        Moe::start_orchestrator(self, project, cx);
+    }
+
+    fn toggle_project(&mut self, project: std::path::PathBuf, cx: &mut Context<Self>) {
+        Moe::toggle_project(self, project, cx);
+    }
+
+    fn new_in(&mut self, dir: std::path::PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::new_in(self, dir, window, cx);
+    }
+
+    fn toggle_agents_open(&mut self, coordinator: u64, cx: &mut Context<Self>) {
+        if !self.panels.agents_open.remove(&coordinator) {
+            self.panels.agents_open.insert(coordinator);
+        }
+        cx.notify();
+    }
+
+    fn toggle_worktrees_shown(&mut self, project: std::path::PathBuf, cx: &mut Context<Self>) {
+        if !self.show_worktrees.remove(&project) {
+            self.show_worktrees.insert(project);
+        }
+        cx.notify();
+    }
+
+    fn archived_load_more(&mut self, max: f32, cx: &mut Context<Self>) {
+        self.archived_load_guard = max;
+        self.archived_pages += 1;
+        cx.notify();
+    }
+
+    fn archive_via_client(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
+        Moe::archive_via_client(self, ids, cx);
+    }
+
+    fn delete_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
+        Moe::delete_sessions(self, ids, cx);
+    }
+
+    fn clear_session_selection(&mut self, cx: &mut Context<Self>) {
+        Moe::clear_session_selection(self, cx);
+    }
+
+    fn open_search_hit(&mut self, sid: u64, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::open_search_hit(self, sid, query, window, cx);
+    }
+
+    fn session_menu(&self, sid: u64, bulk: Option<Vec<u64>>, cx: &Context<Self>) -> moe_ui::sidebar::MenuFn {
+        match self.sessions().get(sid) {
+            Some(s) => std::rc::Rc::new(Moe::session_menu(self, s, bulk, cx)),
+            None => std::rc::Rc::new(|m, _, _| m),
+        }
+    }
+
+    fn project_menu(&self, entity: gpui::Entity<Self>, project: &std::path::Path, has_coord: bool) -> moe_ui::sidebar::MenuFn {
+        std::rc::Rc::new(Moe::project_menu(entity, project, has_coord))
+    }
+
     fn changes_scope(&mut self, sid: u64) -> bool {
         Moe::changes_scope(self, sid)
     }

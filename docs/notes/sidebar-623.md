@@ -44,8 +44,8 @@ status that needs a legend.
    bots: opens a new chat with "@Bot " typed), "Archived (N)" and "Settings", plus the devices icon at the right
    (opens Settings, where the paired devices are). The name is the first name of the system's full user name (`id -F` on macOS, the passwd GECOS on Linux), else the
    login with a capital, "You" when unknown: Moe has no account name of its own yet. The bot shown is the first bot (Moe, the default, ADR 0083).
-7. **Old structure kept:** `MOE_SIDEBAR=classic` draws the previous sidebar (old footer, old "+", no headers, `#id`
-   names). Remove it, and `classic()` in `view/sidebar.rs`, once the review passes (contract step).
+7. **Old structure removed (card #683):** `MOE_SIDEBAR=classic` and `classic()` are gone; the sidebar is drawn by `moe_ui::sidebar`
+   (`sidebar_top`, `sidebar_tabs`, `sidebar_footer`, `sidebar_list`, `sidebar_recent`, `card_badge`, `session_index`). The menus stay in the shell.
 
 Not touched: sidebar search, the mirror reads of sessions (#612), drag-reorder, multi-select, context menus.
 
@@ -98,4 +98,4 @@ Look:
 - [ ] Light and dark: headers, times, chip and footer readable. Numbers checked in the test: text, muted, subtle and accent
       are all at least 4.5:1 on the sidebar surface; selected rows use `muted` for the time.
 - [ ] Narrow sidebar: the footer name truncates, the devices button stays.
-- [ ] `MOE_SIDEBAR=classic` still draws the old sidebar.
+- [x] (card #683) `MOE_SIDEBAR=classic` is removed on purpose; the headless render tests `sidebar_render_683` check the layout in light and dark.

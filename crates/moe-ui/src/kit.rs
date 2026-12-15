@@ -144,3 +144,18 @@ pub fn busy_badge(id: impl Into<ElementId>, size: f32, color: Hsla, bg: Hsla) ->
         .justify_center()
         .child(crate::spinner::ispinner(id, f32::from(z(sp)), color))
 }
+
+// Claude Desktop (CDS) icon scale calibrated for Moe's ZOOM (1.2): md = 20px, sm = 16px, xs = 12-13px on screen.
+pub const IC_XS: f32 = 11.5;
+pub const IC_SM: f32 = 14.;
+pub const IC_MD: f32 = 17.;
+
+/// A stable hash of a string (FNV-1a): ids for rows that have no number.
+pub fn hash(s: &str) -> u64 {
+    s.bytes().fold(1469598103934665603u64, |h, b| (h ^ u64::from(b)).wrapping_mul(1099511628211))
+}
+
+/// Fixed 18×18 centered slot so leading sidebar icons and labels share one vertical grid.
+pub fn icon_slot(el: impl IntoElement) -> Div {
+    div().size(z(crate::theme::GLYPH_MD)).flex_none().flex().items_center().justify_center().child(el)
+}

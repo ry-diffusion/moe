@@ -677,10 +677,6 @@ impl Moe {
         Some(super::cache::CardBrief { project: std::path::PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" })
     }
 
-    pub(crate) fn door_card_title(&self, id: i64) -> Option<String> {
-        self.snap.cards_by_id.get(&id).map(|c| c.title.clone())
-    }
-
     /// (lane, sent back, in review, being integrated)
     pub(crate) fn door_card_badge_state(&self, id: i64) -> Option<(String, bool, bool, bool)> {
         let c = self.snap.cards_by_id.get(&id)?;

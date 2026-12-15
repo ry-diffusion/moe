@@ -329,7 +329,7 @@ board-wip = { $n }/{ $max } working{ $waiting ->
        *[other] {" · "}{ $waiting } waiting on you
     }{ $gates ->
         [0] {""}
-       *[other] {" · "}{ $gates } gate runs
+       *[other] {" · "}gates { $gates }/{ $gates_max }
     }
 orch-start = Start orchestrator
 orch-open = Open orchestrator
@@ -584,7 +584,7 @@ tray-header = { $n ->
    *[other] { $n } sessions running
 } · { $w }/{ $l } workers{ $g ->
     [0] {""}
-   *[other] {" · "}{ $g } gate runs
+   *[other] {" · "}gates { $g }/{ $gl }
 }
 tray-idle = No sessions running
 tray-needs = Needs you: #{ $id } { $title }
@@ -825,9 +825,9 @@ council-allowed = Council allowed this once: { $choice }
 council-rejected = Council rejected this: { $choice }
 fsd-on = Agent council
 fsd-off = Agent council off
-fsd-tip = Agent council: three agents (product, engineering, risk) answers the questions that wait for you, using a daily token budget. Irreversible or outward-facing actions always stay with you. Needs Autopilot.
+fsd-tip = Agent council: three agents (product, engineering, risk) answers the questions that wait for you. Its limit is your plan's. Irreversible or outward-facing actions always stay with you. Needs Autopilot.
 fsd-toast-on = Agent council is on
-fsd-toast-on-body = From now on the council answers your workers' questions and permission prompts, including the workers already running, up to { $k }k tokens a day. Shell, network, MCP and irreversible actions still come to you.
+fsd-toast-on-body = From now on the council answers your workers' questions and permission prompts, including the workers already running. Its limit is your plan's usage limit. Shell, network, MCP and irreversible actions still come to you.
 fsd-toast-off = Agent council is off
 fsd-toast-off-body = Workers' questions and permission prompts come to you again.
 fsd-toast-needs-autopilot = Turn Autopilot on too: the agent council only works with it.

@@ -97,7 +97,7 @@ impl Snapshot {
             i.ta("tray-detached", &[("n", self.holders.into())])
         } else if n == 0 && w == 0 && g == 0 {
             i.t("tray-idle")
-        } else { i.ta("tray-header", &[("n", n.into()), ("w", w.into()), ("l", self.wip_limit.into()), ("g", g.into())]) };
+        } else { i.ta("tray-header", &[("n", n.into()), ("w", w.into()), ("l", self.wip_limit.into()), ("g", g.into()), ("gl", moe_host::orchestra::gate_slots().into())]) };
         let mut entries = vec![Entry::Header(header)];
         for s in self.sessions.iter().filter(|s| s.active || s.waiting) {
             let label = if s.waiting { i.ta("tray-session-needs", &[("title", s.title.as_str().into())]) } else { s.title.clone() };
