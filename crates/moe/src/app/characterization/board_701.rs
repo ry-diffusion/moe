@@ -1,0 +1,141 @@
+//! Card #701: the board and the Autopilot dialog become `impl Ui` in moe-ui, one screen at a time. Each test here was written against the
+//! shell's own board and stays green after it moves: the same selectors draw in the light and the dark theme, and the same drag, click and
+//! switch change the same state.
+
+use gpui::TestAppContext;
+use moe_proto::Lane;
+
+use super::{add_session, board_cards, moe, moe_rooted, new_card, settle};
+
+fn click(vcx: &mut gpui::VisualTestContext, sel: &str) {
+    let at = vcx.debug_bounds(sel.to_string().leak()).unwrap_or_else(|| panic!("{sel} drew nothing")).center();
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+fn frame(vcx: &mut gpui::VisualTestContext) {
+    for _ in 0..4 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(300));
+        vcx.run_until_parked();
+        vcx.update(gpui::Window::simulate_next_frame);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    vcx.run_until_parked();
+}
+
+fn lane_of(m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext, project: &str, id: i64) -> Option<Lane> {
+    board_cards(m, vcx, project).iter().find(|c| c.id == id).map(|c| c.lane)
+}
+
+/// The board of `project`, shown and drawn, with the cards `titles` in the inbox. Returns their ids.
+fn show(m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext, project: &str, titles: &[&str]) -> Vec<i64> {
+    let ids: Vec<i64> = titles.iter().map(|t| new_card(project, t)).collect();
+    for id in &ids {
+        super::adopt_card(m, vcx, *id);
+    }
+    m.update(vcx, |m, cx| {
+        m.booting = false;
+        m.open_board(project.into(), cx);
+    });
+    settle(m, vcx);
+    let _ = board_cards(m, vcx, project);
+    frame(vcx);
+    ids
+}
+
+#[gpui::test]
+fn the_board_draws_in_light_and_dark_and_the_details_switch_flips(cx: &mut TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/701-render";
+    let ids = show(&m, vcx, project, &["a loja", "o placar"]);
+    for mode in ["light", "dark"] {
+        m.update_in(vcx, |_, window, cx| {
+            moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
+            cx.notify();
+        });
+        frame(vcx);
+        for sel in ["board-plain", "board-details-toggle", "orch-status", "lanes", "lane-inbox", "lane-building", "lane-validating", "lane-needs_you", "lane-ready", "lane-done", "lane-list-inbox"] {
+            assert!(vcx.debug_bounds(sel).is_some(), "{mode}: {sel} draws");
+        }
+        for id in &ids {
+            assert!(vcx.debug_bounds(format!("card-{id}").leak()).is_some(), "{mode}: card {id} draws in a lane");
+        }
+        let was = m.read_with(vcx, |m, _| m.board_details);
+        click(vcx, "board-details-toggle");
+        assert_eq!(m.read_with(vcx, |m, _| m.board_details), !was, "{mode}: the toggle flips the details");
+        click(vcx, "board-details-toggle");
+        assert_eq!(m.read_with(vcx, |m, _| m.board_details), was, "{mode}: and flips back");
+    }
+}
+
+/// A card dragged onto another lane is moved there (the write goes to the Host, the board shows the lane at once).
+#[gpui::test]
+fn dragging_a_card_onto_a_lane_moves_it(cx: &mut TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/701-drag";
+    let id = show(&m, vcx, project, &["arrastar"])[0];
+    assert_eq!(lane_of(&m, vcx, project, id), Some(Lane::Inbox));
+    let from = vcx.debug_bounds(format!("card-{id}").leak()).expect("the card draws").center();
+    let to = vcx.debug_bounds("lane-building").expect("the lane draws").center();
+    vcx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for step in 1..=8 {
+        let t = step as f32 / 8.;
+        vcx.simulate_mouse_move(from + (to - from) * t, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    }
+    vcx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(&m, vcx);
+    assert_eq!(lane_of(&m, vcx, project, id), Some(Lane::Building), "the drop moved the card");
+}
+
+/// A click on a card with a worker opens the worker's session.
+#[gpui::test]
+fn clicking_a_card_opens_its_worker_session(cx: &mut TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/701-open";
+    let id = new_card(project, "abrir");
+    let w = add_session(&m, vcx, "c701-worker", "worker", project);
+    moe_host::store::with("test: lease", |db| db.lease(id, "c701-worker", None, None, std::time::Duration::from_secs(600))).unwrap();
+    m.update(vcx, |m, _| m.session_mut(w).unwrap().card_id = Some(id));
+    super::adopt_card(&m, vcx, id);
+    m.update(vcx, |m, cx| m.open_board(project.into(), cx));
+    settle(&m, vcx);
+    let _ = board_cards(&m, vcx, project);
+    frame(vcx);
+    assert_ne!(m.update(vcx, |m, _| m.door_current_id()), Some(w));
+    click(vcx, &format!("card-{id}"));
+    settle(&m, vcx);
+    assert_eq!(m.update(vcx, |m, _| m.door_current_id()), Some(w), "the click selected the worker");
+}
+
+/// The Autopilot button opens the dialog, and its switch turns the Autopilot on for the project.
+#[gpui::test]
+fn the_autopilot_button_opens_the_dialog_and_its_switch_turns_it_on(cx: &mut TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe_rooted(cx);
+    let project = "/nonexistent/701-autopilot";
+    show(&m, vcx, project, &["ligar"]);
+    m.update(vcx, |m, cx| {
+        m.board_details = true;
+        cx.notify();
+    });
+    frame(vcx);
+    let path = std::path::Path::new(project);
+    let had = moe_host::orchestra::autopilot_enabled(path, false);
+    click(vcx, "board-autopilot");
+    for _ in 0..30 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(16));
+        vcx.run_until_parked();
+        vcx.update(gpui::Window::simulate_next_frame);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    for sel in ["ap-dlg-autopilot", "ap-dlg-gate", "ap-dlg-council"] {
+        assert!(vcx.debug_bounds(sel).is_some(), "the dialog draws {sel}");
+    }
+    click(vcx, "ap-dlg-autopilot");
+    settle(&m, vcx);
+    assert_ne!(moe_host::orchestra::autopilot_enabled(path, false), had, "the switch wrote the setting");
+}

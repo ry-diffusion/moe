@@ -524,6 +524,7 @@ impl Moe {
         let (entity_ap, proj_ap) = (entity.clone(), project.to_path_buf());
         let autopilot_toggle = h_flex()
             .id("board-autopilot")
+            .debug_selector(|| "board-autopilot".into())
             .flex_none()
             .h(z(ROW_LIST))
             .px(z(SP_3))
@@ -661,6 +662,7 @@ impl Moe {
         };
         let plain_strip = h_flex()
             .id("board-plain")
+            .debug_selector(|| "board-plain".into())
             .w_full()
             .items_start()
             .gap(z(SP_3))
@@ -678,6 +680,7 @@ impl Moe {
             .child(
                 div()
                     .id("board-details-toggle")
+                    .debug_selector(|| "board-details-toggle".into())
                     .flex_none()
                     .px(z(SP_3))
                     .py(z(SP_1))
@@ -724,6 +727,7 @@ impl Moe {
         let has_line = !line.is_empty();
         let status = h_flex()
             .id("orch-status")
+            .debug_selector(|| "orch-status".into())
             .w_full()
             .min_w_0()
             .gap(z(SP_3))
@@ -821,7 +825,7 @@ impl Moe {
 
         // ---- Full-height Kanban lanes (min_w 224px so titles never truncate) ------------
         let lanes_scroll = self.board_lanes_scroll.clone();
-        let mut lanes = h_flex().id("lanes").items_stretch().gap(z(SP_3)).w_full().flex_1().min_h_0().overflow_x_scroll().restrict_scroll_to_axis().track_scroll(&lanes_scroll);
+        let mut lanes = h_flex().id("lanes").debug_selector(|| "lanes".into()).items_stretch().gap(z(SP_3)).w_full().flex_1().min_h_0().overflow_x_scroll().restrict_scroll_to_axis().track_scroll(&lanes_scroll);
         for lane in LANES {
             let mut in_lane: Vec<&Card> = cards.iter().filter(|c| c.lane.code() == lane).collect();
             let count = in_lane.len();
@@ -837,6 +841,7 @@ impl Moe {
             let lane_h_scroll = lanes_scroll.clone();
             let mut list = v_flex()
                 .id(SharedString::from(format!("lane-list-{lane}")))
+                .debug_selector(move || format!("lane-list-{lane}"))
                 .flex_1()
                 .min_h_0()
                 .p(z(SP_2))
@@ -953,6 +958,7 @@ impl Moe {
             lanes = lanes.child(
                 v_flex()
                     .id(SharedString::from(format!("lane-{lane}")))
+                    .debug_selector(move || format!("lane-{lane}"))
                     .flex_1()
                     .min_w(z(224.))
                     .h_full()
@@ -1375,6 +1381,7 @@ impl Moe {
         let entity = cx.entity();
         v_flex()
             .id(eid("card", id))
+            .debug_selector(move || format!("card-{id}"))
             .w_full()
             .min_w_0()
             // The lane scrolls; a card must keep its height instead of shrinking under the clip.

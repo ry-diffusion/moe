@@ -39,7 +39,7 @@ pub(crate) fn open(window: &mut Window, cx: &mut gpui::App, main: Entity<Moe>, p
     });
 }
 
-fn row(p: &Pal, title: String, desc: String, switch: Switch) -> gpui::Div {
+fn row(p: &Pal, sel: &'static str, title: String, desc: String, switch: Switch) -> gpui::Div {
     h_flex()
         .w_full()
         .gap(z(SP_4))
@@ -52,7 +52,7 @@ fn row(p: &Pal, title: String, desc: String, switch: Switch) -> gpui::Div {
                 .child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
                 .child(div().text_size(z(TXT_MD)).line_height(z(LEAD_SM)).text_color(p.muted).child(desc)),
         )
-        .child(div().pt(z(SP_1)).flex_none().child(switch))
+        .child(div().debug_selector(move || sel.into()).pt(z(SP_1)).flex_none().child(switch))
 }
 
 impl Render for AutopilotDialog {
@@ -72,17 +72,17 @@ impl Render for AutopilotDialog {
         let roles: Vec<String> = moe_core::council::ROLES.iter().map(|r| i.t(&format!("council-role-{r}"))).collect();
 
         let (m_a, p_a) = (main.clone(), project.clone());
-        let auto_row = row(&p, t_auto, d_auto, Switch::new("ap-dlg-autopilot").checked(auto_on).on_click(move |checked: &bool, _, cx| {
+        let auto_row = row(&p, "ap-dlg-autopilot", t_auto, d_auto, Switch::new("ap-dlg-autopilot").checked(auto_on).on_click(move |checked: &bool, _, cx| {
             let cmd = Command::SetAutopilot { project: p_a.display().to_string(), on: *checked };
             m_a.update(cx, |this, cx| this.set_setting_via_client(cmd, cx));
         }));
         let m_g = main.clone();
-        let gate_row = row(&p, t_gate, d_gate, Switch::new("ap-dlg-gate").checked(gate_on).on_click(move |checked: &bool, _, cx| {
+        let gate_row = row(&p, "ap-dlg-gate", t_gate, d_gate, Switch::new("ap-dlg-gate").checked(gate_on).on_click(move |checked: &bool, _, cx| {
             let cmd = Command::SetGate { on: *checked };
             m_g.update(cx, |this, cx| this.set_setting_via_client(cmd, cx));
         }));
         let (m_c, p_c) = (main.clone(), project.clone());
-        let council_row = row(&p, t_council, d_council, Switch::new("ap-dlg-council").checked(fsd_on).on_click(move |checked: &bool, _, cx| {
+        let council_row = row(&p, "ap-dlg-council", t_council, d_council, Switch::new("ap-dlg-council").checked(fsd_on).on_click(move |checked: &bool, _, cx| {
             let cmd = Command::SetFsd { project: p_c.display().to_string(), on: *checked };
             m_c.update(cx, |this, cx| this.set_setting_via_client(cmd, cx));
         }));
