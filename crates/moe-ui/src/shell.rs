@@ -104,6 +104,18 @@ pub trait ShellActions: Sized + 'static {
     /// The webview's area was painted at `bounds`: move the native view onto it.
     fn browser_place(&mut self, bounds: gpui::Bounds<gpui::Pixels>);
 
+    // ---- The Task Manager pane (card #703). One block: the shell samples the machine and does the killing; the pane draws and asks first. ----
+    /// The pane is on screen: starts the 2 s sampling loop if it is not running (it ends by itself when the pane is hidden).
+    fn res_start(&mut self, cx: &mut Context<Self>);
+    /// "Measure": works out the apparent size of every listed worktree in the background.
+    fn res_measure(&mut self, cx: &mut Context<Self>);
+    /// A confirmed kill of `procs` (`(pid, name)`, a process and what runs below it) owned by `owner` (a label for the log).
+    fn res_kill(&mut self, owner: &str, procs: Vec<(u32, String)>, cx: &mut Context<Self>);
+    /// A confirmed stop of the agent of session `sid`.
+    fn res_stop_session(&mut self, sid: u64, cx: &mut Context<Self>);
+    /// A confirmed removal of a done card's worktree (the shell refuses one whose card is not done).
+    fn res_remove_worktree(&mut self, wt: crate::taskmgr::ResWt, window: &mut Window, cx: &mut Context<Self>);
+
     // ---- The permission and question cards (card #682, A-5). One block. ----
     /// A button of a permission card: option `option` of permission item `idx`.
     fn ask_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>);
@@ -265,6 +277,8 @@ pub trait ShellReads {
     fn browser_picking(&self) -> bool;
     /// Where the webview area was last painted (the pane compares it with the new paint).
     fn web_bounds(&self) -> std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>;
+    /// What the Task Manager last sampled.
+    fn res_data(&self) -> &crate::taskmgr::ResData;
     /// The create screen's state, while it is open.
     fn create_flow(&self) -> Option<&crate::create::CreateFlow>;
     /// The idea field of the create screen.

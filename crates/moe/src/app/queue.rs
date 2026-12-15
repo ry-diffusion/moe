@@ -131,6 +131,26 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::local_browser_place(self, bounds);
     }
 
+    fn res_start(&mut self, cx: &mut Context<Self>) {
+        Moe::local_res_start(self, cx);
+    }
+
+    fn res_measure(&mut self, cx: &mut Context<Self>) {
+        Moe::local_res_measure(self, cx);
+    }
+
+    fn res_kill(&mut self, owner: &str, procs: Vec<(u32, String)>, cx: &mut Context<Self>) {
+        Moe::local_res_kill(self, owner, procs, cx);
+    }
+
+    fn res_stop_session(&mut self, sid: u64, cx: &mut Context<Self>) {
+        Moe::stop_session_agent(self, sid, cx);
+    }
+
+    fn res_remove_worktree(&mut self, wt: moe_ui::taskmgr::ResWt, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::local_res_remove_worktree(self, wt, window, cx);
+    }
+
     fn term_prepare(&mut self, sid: u64, rows: u16, cols: u16, cx: &mut Context<Self>) -> Result<(), String> {
         Moe::local_term_prepare(self, sid, rows, cols, cx)
     }

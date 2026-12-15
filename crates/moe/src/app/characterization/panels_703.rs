@@ -158,7 +158,7 @@ fn the_task_manager_draws_in_light_and_dark_rows_open_and_the_sort_changes(cx: &
             cx.notify();
         });
         vcx.run_until_parked();
-        let row = format!("res-{:?}", session_owner);
+        let row = format!("res-{session_owner:?}");
         for sel in ["res-Moe".to_string(), row.clone(), "res-sort-cpu".into(), "res-sort-mem".into(), "res-sort-disk".into()] {
             assert!(vcx.debug_bounds(sel.clone().leak()).is_some(), "{mode}: {sel} draws");
         }
@@ -168,20 +168,20 @@ fn the_task_manager_draws_in_light_and_dark_rows_open_and_the_sort_changes(cx: &
         vcx.run_until_parked();
         click(vcx, row.clone().leak());
         vcx.run_until_parked();
-        assert!(m.update(vcx, |m, _| m.panels.res_is_open_for_test(&session_owner)), "{mode}: a click opens the row");
+        assert!(m.update(vcx, |m, _| m.ui.taskmgr.open.contains(&session_owner)), "{mode}: a click opens the row");
         assert!(vcx.debug_bounds("res-name-10").is_some() && vcx.debug_bounds("res-name-11").is_some(), "{mode}: its processes draw");
         click(vcx, row.leak());
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("res-name-11").is_none(), "{mode}: the second click folds it");
-        assert_eq!(m.update(vcx, |m, _| m.panels.res_sort_for_test()), "cpu", "{mode}: sort starts on cpu");
+        assert_eq!(m.update(vcx, |m, _| format!("{:?}", m.ui.taskmgr.sort).to_lowercase()).as_str(), "cpu", "{mode}: sort starts on cpu");
         click(vcx, "res-sort-mem");
         vcx.run_until_parked();
-        assert_eq!(m.update(vcx, |m, _| m.panels.res_sort_for_test()), "mem", "{mode}: the header picks the sort");
+        assert_eq!(m.update(vcx, |m, _| format!("{:?}", m.ui.taskmgr.sort).to_lowercase()).as_str(), "mem", "{mode}: the header picks the sort");
         click(vcx, "res-sort-disk");
         vcx.run_until_parked();
-        assert_eq!(m.update(vcx, |m, _| m.panels.res_sort_for_test()), "disk", "{mode}: and again");
+        assert_eq!(m.update(vcx, |m, _| format!("{:?}", m.ui.taskmgr.sort).to_lowercase()).as_str(), "disk", "{mode}: and again");
         click(vcx, "res-sort-cpu");
         vcx.run_until_parked();
-        assert_eq!(m.update(vcx, |m, _| m.panels.res_sort_for_test()), "cpu", "{mode}: back to cpu");
+        assert_eq!(m.update(vcx, |m, _| format!("{:?}", m.ui.taskmgr.sort).to_lowercase()).as_str(), "cpu", "{mode}: back to cpu");
     }
 }

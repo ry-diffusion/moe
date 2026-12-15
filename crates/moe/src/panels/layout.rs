@@ -348,7 +348,7 @@ impl Moe {
             Pane::Changes => moe_ui::Ui::changes_panel(self, sid, p, cx),
             Pane::Tasks => self.ui.tasks_panel(&self.i18n, self, sid, p, cx),
             Pane::Design => self.design_panel(sid, p, window, cx),
-            Pane::Resources => self.resources_panel(p, cx),
+            Pane::Resources => moe_ui::Ui::taskmgr_panel(self, p, cx),
             Pane::Artifact => self.ui.artifact_panel(&self.i18n, self, sid, p, cx).unwrap_or_else(|| div().into_any_element()),
             Pane::Plugin => self.plugin_view_panel(sid, plugin_views, p, cx),
             Pane::Chat => div().into_any_element(),

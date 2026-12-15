@@ -46,6 +46,7 @@ pub mod slow;
 pub mod spinner;
 pub mod status;
 pub mod suggest;
+pub mod taskmgr;
 pub mod tasks;
 pub mod terminal;
 pub mod tab;

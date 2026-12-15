@@ -87,7 +87,7 @@ pub struct Panels {
     /// Design: the `FigCraft` document on screen and its cached frame images.
     design: design::State,
     /// Task Manager: samples, expanded rows, sort, cached disk sizes.
-    res: taskmgr::State,
+    pub(crate) res: taskmgr::State,
 }
 
 impl Panels {

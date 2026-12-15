@@ -133,6 +133,10 @@ impl moe_ui::shell::ShellReads for Moe {
         self.panels.web_bounds.clone()
     }
 
+    fn res_data(&self) -> &moe_ui::taskmgr::ResData {
+        &self.panels.res.data
+    }
+
     fn term_view(&self, sid: u64) -> Option<moe_ui::terminal::TermView> {
         Moe::local_term_view(self, sid)
     }
