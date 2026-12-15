@@ -69,6 +69,7 @@ impl Moe {
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("task-{id}")))
+                    .debug_selector(move || format!("task-kid-{id}"))
                     .h(z(ROW_LIST))
                     .px(z(SP_2))
                     .gap(z(SP_2))
@@ -102,7 +103,7 @@ impl Moe {
                 continue;
             }
             let closed = !running && self.panels.tasks_done_closed;
-            let mut head = h_flex().id(if running { "bg-running" } else { "bg-finished" }).h(z(SP_5)).px(z(SP_2)).gap(z(SP_1)).text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.subtle).child(self.i18n.t(if running { "tasks-running" } else { "tasks-finished" }));
+            let mut head = h_flex().id(if running { "bg-running" } else { "bg-finished" }).debug_selector(move || (if running { "bg-running" } else { "bg-finished" }).into()).h(z(SP_5)).px(z(SP_2)).gap(z(SP_1)).text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.subtle).child(self.i18n.t(if running { "tasks-running" } else { "tasks-finished" }));
             if !running {
                 head = head.cursor_pointer().child(crate::view::icon(if closed { ph!("caret-right") } else { ph!("caret-down") }, 12., p.subtle)).on_click(cx.listener(|this, _, _, cx| {
                     this.panels.tasks_done_closed = !this.panels.tasks_done_closed;
@@ -145,6 +146,10 @@ impl Moe {
         let tid = t.id.clone();
         let row = h_flex()
             .id(SharedString::from(format!("bg-{}", t.id)))
+            .debug_selector({
+                let id = t.id.clone();
+                move || format!("bg-row-{id}")
+            })
             .h(z(ROW_MAIN))
             .w_full()
             .min_w_0()
