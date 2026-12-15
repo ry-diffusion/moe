@@ -83,7 +83,7 @@ pub(crate) const IC_MD: f32 = 17.;
 /// Keys in `Moe::open` for the inspector's expandable sections (never a transcript index).
 const CTX_KEY: usize = usize::MAX - 1;
 
-pub(crate) use moe_ui::kit::{secs_text, tokens_text, thinking_glyph, thinking_verb_label};
+pub(crate) use moe_ui::kit::{secs_text, tokens_text, thinking_glyph};
 
 const MCP_KEY: usize = usize::MAX - 2;
 
@@ -196,7 +196,7 @@ pub(super) fn pulse_animation() -> Animation {
 #[cfg(test)]
 mod glyph_tests {
     use super::*;
-    use moe_ui::kit::glyph_frame;
+    use moe_ui::kit::{glyph_frame, thinking_verb_label};
     use std::{cell::Cell, rc::Rc};
 
     struct Host {
