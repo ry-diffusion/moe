@@ -24,6 +24,15 @@ use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 use crate::ui::Ui;
 
+/// The box's inner padding on every side, Claude Desktop's "md" padding step (12), where the old box kept 8 around its buttons.
+pub const BOX_PAD: f32 = SP_3;
+/// The gap between what sits in the box's row (the plus, the text, the buttons): Claude's "sm" gap (12).
+pub const BOX_GAP: f32 = SP_3;
+/// The space between the dock and the box, and between the box and the chin (Claude's "xs" gap, 8).
+pub const DOCK_GAP: f32 = SP_2;
+/// The box's text: the body size with its 20 px line.
+pub const BOX_LEAD: f32 = LEAD_MD;
+
 const IC_XS: f32 = 11.5;
 const IC_SM: f32 = 14.;
 const IC_MD: f32 = 17.;
@@ -379,7 +388,7 @@ impl Ui {
             .pb(z(SP_3))
             .children(reply_bar)
             // The dock: where an approval card is pinned (A-5). Empty, it takes no room.
-            .children(dock.map(|d| div().id("composer-dock").debug_selector(|| "composer-dock".into()).w_full().mb(z(SP_2)).child(d)))
+            .children(dock.map(|d| div().id("composer-dock").debug_selector(|| "composer-dock".into()).w_full().mb(z(DOCK_GAP)).child(d)))
             .when_some(slash_list, |d, list| d.child(crate::motion::leaving(list, "slash-list-in", crate::motion::Kind::Slide, !slash_leaving, cx)))
             .children(sleep_band)
             .child(
@@ -417,11 +426,10 @@ impl Ui {
                             .min_w_0()
                             .when(multiline, gpui::Styled::items_end)
                             .when(!multiline, gpui::Styled::items_center)
-                            .gap(z(SP_2))
-                            .px(z(SP_2))
-                            .py(z(SP_2))
+                            .gap(z(BOX_GAP))
+                            .p(z(BOX_PAD))
                             .child(attach_btn)
-                            .child(div().flex_1().min_w_0().text_size(z(TXT_BASE)).child(Textarea::new(&input).appearance(false)))
+                            .child(div().flex_1().min_w_0().text_size(z(TXT_BASE)).line_height(z(BOX_LEAD)).child(Textarea::new(&input).appearance(false)))
                             .child(
                                 h_flex()
                                     .flex_none()
@@ -444,7 +452,7 @@ impl Ui {
                         .justify_between()
                         .gap(z(SP_2))
                         .px(z(SP_1))
-                        .pt(z(SP_1))
+                        .mt(z(DOCK_GAP))
                         .child(
                             h_flex()
                                 .min_w_0()
