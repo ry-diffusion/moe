@@ -1,2 +1,5 @@
 # Locale files only ever gain lines at the end: keep both sides when two branches add keys.
 *.ftl merge=union
+
+# Golden wire fixtures are compared byte for byte: never convert their line endings (Windows checkouts turned .debug into CRLF).
+crates/moe-proto/tests/golden/** -text
