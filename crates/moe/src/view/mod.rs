@@ -2,7 +2,6 @@
 //! the left, an Overview inspector on the right, thinking shown while it streams.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use gpui::{
     AnimationExt as _, Context, ElementId, Hsla, IntoElement, Render, Window, div,
@@ -15,7 +14,7 @@ use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_4, SP_6, ROW_LIST};
+use crate::theme::{SP_4, SP_6, ROW_LIST};
 use moe_proto::SessionRead;
 
 pub(crate) mod avatars;
@@ -164,7 +163,8 @@ pub(super) use moe_ui::sidebar_list::pulse_animation;
 mod glyph_tests {
     use super::*;
     use moe_ui::kit::{glyph_frame, thinking_verb_label};
-    use std::{cell::Cell, rc::Rc};
+    use std::{cell::Cell, rc::Rc, time::Duration};
+    use crate::theme::SP_1;
 
     struct Host {
         renders: Rc<Cell<usize>>,

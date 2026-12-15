@@ -13,7 +13,7 @@ use crate::theme::{Pal, z};
 use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE, GLYPH_MD, GLYPH_LG};
 use super::*;
 use super::session_index::{NO_BRANCH, SessionIndex};
-use moe_ui::sidebar_list::*;
+use moe_ui::sidebar_list::{AgentGroup, DragSession, archived_newest_first, archived_rows_to_build, drawn_order, hash, live_cwds, order_agent_groups, plain_card_name, project_icon, pulse_animation, should_load_next_page, trailing_with_actions};
 
 /// The old sidebar structure (separate Archived/Settings rows, "+" menu, no recency headers, `#id` card names) stays
 /// reachable with `MOE_SIDEBAR=classic` until the redesign (card #623) passes review.
