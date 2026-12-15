@@ -232,6 +232,7 @@ impl Moe {
         let corner_grab = Self::popup_grab(sid, pane, true, (x, y, w, h), cx);
         v_flex()
             .id(SharedString::from(format!("popup-{pane:?}")))
+            .debug_selector(move || format!("popup-{pane:?}"))
             .absolute()
             .left(px(x))
             .top(px(y))
@@ -257,6 +258,7 @@ impl Moe {
             .child(
                 h_flex()
                     .id(SharedString::from(format!("popup-head-{pane:?}")))
+                    .debug_selector(move || format!("popup-head-{pane:?}"))
                     .h(z(ROW_MAIN))
                     .flex_none()
                     .px(z(SP_3))
@@ -381,6 +383,7 @@ impl Moe {
                         let fraction = before / total;
                         let handle = div()
                             .id(SharedString::from(format!("split-{stack}-{i}")))
+                            .debug_selector(move || format!("split-{stack}-{i}"))
                             .flex_none()
                             .self_stretch()
                             .occlude()
@@ -504,6 +507,10 @@ impl Moe {
                 let (menu_entity, menu_tr, menu_view) = (tab_entity.clone(), tab_tr.clone(), view.clone());
                 h_flex()
                     .id(SharedString::from(format!("dock-tab-{key}")))
+                    .debug_selector({
+                        let key = key.clone();
+                        move || format!("dock-tab-{key}")
+                    })
                     .h(z(SP_5))
                     .flex_none()
                     .px(z(SP_2))
@@ -788,6 +795,7 @@ impl Moe {
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("pick-{q:?}")))
+                    .debug_selector(move || format!("pick-{q:?}"))
                     .h(z(ROW_MAIN))
                     .px(z(SP_3))
                     .gap(z(SP_3))

@@ -266,3 +266,82 @@ fn a_plugin_view_draws_every_block_in_light_and_dark_and_its_buttons_click(cx: &
         });
     }
 }
+
+#[gpui::test]
+fn the_dock_tabs_splits_picks_and_pops_out_panes_in_light_and_dark(cx: &mut TestAppContext) {
+    use moe_ui::tiles::{Layout, Placement};
+    let (m, vcx) = moe(cx);
+    let cwd = "/tmp/c703-dock";
+    let sid = add_session(&m, vcx, "c703-dock", "worker", cwd);
+    m.update(vcx, |m, _| {
+        m.with_host(move |h| {
+            h.projects = vec![cwd.into()];
+            for s in &mut h.sessions {
+                s.transcript_loaded = true;
+            }
+            h.current = Some(sid);
+        });
+    });
+    for mode in ["light", "dark"] {
+        m.update_in(vcx, |m, window, cx| {
+            moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
+            *m.layout_mut(sid) = Layout::default();
+            m.toggle_pane(Pane::Tasks, window, cx);
+            m.toggle_pane(Pane::Side, window, cx);
+        });
+        vcx.run_until_parked();
+        vcx.executor().advance_clock(Duration::from_secs(2));
+        vcx.run_until_parked();
+        // Two panes in the dock: one tab bar, the last opened on show.
+        assert!(vcx.debug_bounds("dock-tab-Tasks").is_some() && vcx.debug_bounds("dock-tab-Side").is_some(), "{mode}: a tab per pane");
+        assert_eq!(m.update(vcx, |m, _| m.layout_mut(sid).active_side_pane()), Some(Pane::Side), "{mode}: the last opened shows");
+        assert!(vcx.debug_bounds("side-input").is_some(), "{mode}: its body draws");
+        click(vcx, "dock-tab-Tasks");
+        vcx.run_until_parked();
+        assert_eq!(m.update(vcx, |m, _| m.layout_mut(sid).active_side_pane()), Some(Pane::Tasks), "{mode}: a click on a tab shows that pane");
+        assert!(vcx.debug_bounds("side-input").is_none(), "{mode}: and hides the other body");
+        // Side by side: both bodies, no tabs.
+        m.update(vcx, |m, cx| {
+            m.layout_mut(sid).toggle_side_split();
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("side-input").is_some() && vcx.debug_bounds("dock-tab-Tasks").is_none(), "{mode}: split shows both bodies and no tabs");
+        m.update(vcx, |m, cx| {
+            m.layout_mut(sid).toggle_side_split();
+            cx.notify();
+        });
+        // A pane floats: its header drags it, "dock back" returns it.
+        m.update_in(vcx, |m, window, cx| m.place_pane(sid, Pane::Side, Placement::Popup, None, window, cx));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("popup-Side").is_some() && vcx.debug_bounds("popup-head-Side").is_some(), "{mode}: the popup draws");
+        assert!(vcx.debug_bounds("dock-tab-Side").is_none(), "{mode}: the popup left the dock");
+        let from = m.update(vcx, |m, _| m.layout_mut(sid).popups[0].frame.pos);
+        let at = vcx.debug_bounds("popup-head-Side").expect("head").center();
+        let to = gpui::point(at.x + gpui::px(60.), at.y + gpui::px(40.));
+        vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        vcx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        vcx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        let after = m.update(vcx, |m, _| m.layout_mut(sid).popups[0].frame.pos);
+        assert!(after.is_some() && after != from, "{mode}: dragging the header moves the popup ({from:?} -> {after:?})");
+        m.update_in(vcx, |m, window, cx| m.place_pane(sid, Pane::Side, Placement::Dock, None, window, cx));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("popup-Side").is_none(), "{mode}: docked back");
+        // The picker lists the panes; a row opens one.
+        m.update_in(vcx, |m, window, cx| {
+            *m.layout_mut(sid) = Layout::default();
+            m.toggle_pane(Pane::Picker, window, cx);
+        });
+        vcx.run_until_parked();
+        vcx.executor().advance_clock(Duration::from_secs(2));
+        vcx.run_until_parked();
+        for q in ["Changes", "Terminal", "Browser", "Side", "Tasks"] {
+            assert!(vcx.debug_bounds(format!("pick-{q}").leak()).is_some(), "{mode}: the picker lists {q}");
+        }
+        click(vcx, "pick-Tasks");
+        vcx.run_until_parked();
+        assert!(m.update(vcx, |m, _| m.layout_mut(sid).has(Pane::Tasks)), "{mode}: a picker row opens the pane");
+    }
+}
