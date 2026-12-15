@@ -410,10 +410,23 @@ fn open_type_see_the_output_resize_and_close() {
 
     c.mux.resize_term(s, 120, 40).unwrap();
     c.flush();
-    // The resize command goes on the socket before the next input, and the daemon handles both in order.
+    // The resize command goes on the socket before the next input, and the daemon handles both in order (one socket loop, a synchronous
+    // TIOCSWINSZ). What the test cannot see is the shell side, so it asks again each time an answer comes back with the old size, until
+    // `WAIT` runs out: the claim is "the terminal ends up 40x120", not "the first stty after the resize sees it" (card #665).
+    let mut asked = 1;
     type_line(&mut c, s, "stty size");
-    read_until(&mut c, s, &mut seen, "the new size", |t| {
-        t.contains("\r\n40 120\r\n")
+    c.until("the new size", |c| {
+        seen.push_str(&String::from_utf8_lossy(&c.mux.read(s, usize::MAX)));
+        if seen.contains("\r\n40 120\r\n") {
+            return true;
+        }
+        // One answer per ask; every one so far was the old size, so ask once more.
+        let answers = seen.matches("\r\n24 80\r\n").count();
+        if answers > asked {
+            asked += 1;
+            type_line(c, s, "stty size");
+        }
+        false
     });
 
     assert!(c.errors().is_empty(), "{:?}", c.errors());
