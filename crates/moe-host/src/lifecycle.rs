@@ -244,6 +244,62 @@ pub fn quit_save_within(host: &crate::actor::HostHandle, budget: Duration) -> (c
     (stats, took, path)
 }
 
+/// How long a quit that the system asked for (a Quit `AppleEvent` from loginwindow or the Dock, a stop signal) may take in all before the
+/// process goes on and dies: the actor budget plus a bounded writer flush, never the 30 s of [`crate::store::flush`] (card #671).
+pub const QUIT_EXTERNAL_BOUND: Duration = Duration::from_secs(5);
+
+/// [`quit_save`] for a quit the app does not drive itself (`AppKit`'s `terminate:`, a signal), with the reason logged and the wait bounded at `bound`: the
+/// save runs on its own thread and, past the bound, the caller gives up on waiting (the thread keeps writing) so a shutdown never hangs
+/// on a stuck store. Returns `None` on timeout. Card #671: `loginwindow`'s logout sweep quit Moe through `AppKit`'s `terminate:`, which
+/// never reached the Quit action, so nothing was saved and nothing was logged.
+pub fn quit_save_bounded(host: &crate::actor::HostHandle, why: &str, bound: Duration) -> Option<(crate::store::QuitStats, Duration)> {
+    tracing::warn!(why, bound_ms = u64::try_from(bound.as_millis()).unwrap_or(u64::MAX), "quit: saving before the process ends");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let host = host.clone();
+    let spawned = std::thread::Builder::new().name("moe-quit-save".into()).spawn(move || {
+        tx.send(quit_save(&host)).ok();
+    });
+    if let Err(e) = spawned {
+        tracing::error!(why, error = %e, "quit save thread did not start");
+        return None;
+    }
+    if let Ok((stats, took)) = rx.recv_timeout(bound) {
+        tracing::info!(why, ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX), ?stats, "quit save done");
+        Some((stats, took))
+    } else {
+        tracing::error!(why, bound_ms = u64::try_from(bound.as_millis()).unwrap_or(u64::MAX), "quit save did not finish in time; exiting without waiting for it");
+        None
+    }
+}
+
+/// The name of a termination signal, for the log.
+#[must_use]
+pub fn signal_name(sig: i32) -> &'static str {
+    match sig {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        15 => "SIGTERM",
+        _ => "signal",
+    }
+}
+
+/// Unix: SIGTERM, SIGINT and SIGHUP stop the app like a Cmd+Q does (card #671). Their default action kills the process unsaved and unlogged.
+/// A thread reads them: it logs which one arrived, runs [`quit_save_bounded`], then calls `exit(128 + signal)`. Agents keep running under
+/// their holders (ADR 0003). `exit` is a parameter so a test can observe it instead of dying.
+#[cfg(unix)]
+pub fn watch_stop_signals(host: crate::actor::HostHandle, exit: impl Fn(i32) + Send + 'static) -> std::io::Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGINT, SIGHUP])?;
+    std::thread::Builder::new().name("moe-stop-signals".into()).spawn(move || {
+        if let Some(sig) = signals.forever().next() {
+            tracing::warn!(signal = sig, name = signal_name(sig), "stop signal received: quitting like Cmd+Q");
+            quit_save_bounded(&host, signal_name(sig), QUIT_EXTERNAL_BOUND);
+            exit(128 + sig);
+        }
+    })?;
+    Ok(())
+}
+
 /// The sessions of a published snapshot to the writer, as [`Host::save_all`] does for the live ones.
 pub fn save_snapshot(snap: &crate::actor::Snapshot) -> crate::store::QuitStats {
     let parents: Vec<Option<String>> = snap.sessions.iter().map(|s| s.parent.and_then(|p| snap.sessions.iter().find(|q| q.id == p)).map(|p| p.key.clone())).collect();

@@ -127,6 +127,35 @@ pub fn save_sessions(cx: &mut App) {
     tracing::info!(ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX), ?stats, "quit save done");
 }
 
+/// The save for a quit that never went through our Quit action (card #671): loginwindow's logout sweep, `osascript`, the Dock's Quit
+/// and Activity Monitor's Quit send `AppKit` a terminate, which ends the process without `Action Quit`. Runs from gpui's `on_app_quit`
+/// (so after the explicit paths too: the save is idempotent and the writer skips what it already wrote), bounded so a shutdown never hangs.
+fn save_on_app_quit(cx: &mut App) {
+    let Some(handle) = cx.try_global::<tray::CurrentMoe>().and_then(|g| g.0.upgrade()).map(|m| m.read(cx).host_handle()) else {
+        tracing::warn!("app is quitting before a window existed: nothing to save");
+        return;
+    };
+    moe_host::lifecycle::quit_save_bounded(&handle, "app quit (AppKit terminate)", moe_host::lifecycle::QUIT_EXTERNAL_BOUND);
+}
+
+/// Once per process: the system-quit save, and (Unix) the stop-signal watcher. Both need the Host, so they start with the first window.
+fn install_quit_paths(cx: &mut App) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        cx.on_app_quit(|cx| {
+            save_on_app_quit(cx);
+            async {}
+        })
+        .detach();
+        #[cfg(unix)]
+        if let Some(handle) = cx.try_global::<tray::CurrentMoe>().and_then(|g| g.0.upgrade()).map(|m| m.read(cx).host_handle())
+            && let Err(e) = moe_host::lifecycle::watch_stop_signals(handle, |code| std::process::exit(code))
+        {
+            tracing::error!(error = %e, "could not install the stop-signal handlers: a SIGTERM would kill Moe unsaved");
+        }
+    });
+}
+
 /// Relaunches Moe (after it rebuilt itself): a detached launcher reopens the app once
 /// this process is gone. Agents survive because each runs under its own `moe hold`.
 pub fn restart(cx: &mut App) {
@@ -189,6 +218,7 @@ fn open_main_window(cx: &mut App) {
                 let view = cx.new(|cx| Moe::new(window, cx));
                 platform::motion_pref::install(&view, window, cx);
                 cx.set_global(tray::CurrentMoe(view.downgrade()));
+                install_quit_paths(cx);
                 cx.new(|cx| Root::new(view, window, cx))
             },
         );
