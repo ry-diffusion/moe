@@ -102,6 +102,7 @@ impl Moe {
                 let on = id == active_id;
                 h_flex()
                     .id(SharedString::from(format!("term-tab-{id}")))
+                    .debug_selector(move || format!("term-tab-{id}"))
                     .px(z(SP_2))
                     .h(z(SP_5))
                     .rounded(z(RAD_SM))
@@ -120,6 +121,7 @@ impl Moe {
         });
         v_flex().size_full().children(tab_strip).child(div()
             .id("terminal")
+            .debug_selector(|| "term-area".into())
             .relative()
             .size_full()
             .overflow_hidden()
