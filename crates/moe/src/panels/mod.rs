@@ -143,6 +143,36 @@ impl Panels {
     }
 }
 
+#[cfg(test)]
+pub(crate) use diff::{Comment, Kind as DiffKind};
+
+/// Test seams of the Changes pane: what a git read and a click would have left in it.
+#[cfg(test)]
+impl Panels {
+    pub(crate) fn set_changes_for_test(&mut self, scope: (u64, std::path::PathBuf), files: Vec<(String, u64, u64)>, branch: String, staged: HashSet<String>, untracked: Vec<String>) {
+        self.changes_scope = Some(scope);
+        self.changes = Some((Instant::now(), files));
+        self.git_info = Some(changes::GitStatusInfo { branch, staged, untracked, ..Default::default() });
+    }
+
+    pub(crate) fn set_change_diff_for_test(&mut self, file: &str, text: &str) {
+        self.change_diff = Some((file.to_string(), text.to_string()));
+    }
+
+    pub(crate) fn set_comment_for_test(&mut self, sid: u64, c: diff::Comment, editing: bool) {
+        if editing {
+            self.comment_edit = Some(c);
+        } else {
+            self.comments.entry(sid).or_default().push(c);
+        }
+    }
+
+    pub(crate) fn clear_comments_for_test(&mut self, sid: u64) {
+        self.comments.remove(&sid);
+        self.comment_edit = None;
+    }
+}
+
 /// The divider's initial position and the pointer position when pressed.
 #[derive(Clone, Copy)]
 struct SplitDrag {

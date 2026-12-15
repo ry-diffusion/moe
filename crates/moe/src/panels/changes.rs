@@ -305,6 +305,7 @@ impl Moe {
         let files_blast = files.clone();
         let blast_label = self.i18n.t("br-btn");
         let header = h_flex()
+            .debug_selector(|| "chg-header".into())
             .w_full()
             .px(z(SP_2))
             .pt(z(SP_2))
@@ -390,6 +391,7 @@ impl Moe {
             let (cwd_commit, cwd_stage) = (cwd.clone(), cwd.clone());
             let branch_now = info.branch.clone();
             let mut box_el = v_flex()
+                .debug_selector(|| "chg-commit-box".into())
                 .px(z(SP_2))
                 .py(z(SP_1))
                 .gap(z(SP_2))
@@ -515,6 +517,10 @@ impl Moe {
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("chg-{f}")))
+                    .debug_selector({
+                        let f = f.clone();
+                        move || format!("chg-row-{f}")
+                    })
                     .h(z(ROW_LIST))
                     .px(z(SP_2))
                     .gap(z(SP_2))
@@ -526,6 +532,10 @@ impl Moe {
                     .child(
                         div()
                             .id(SharedString::from(format!("chg-stg-{f}")))
+                            .debug_selector({
+                                let f = f.clone();
+                                move || format!("chg-stage-{f}")
+                            })
                             .size(z(SP_4))
                             .flex_none()
                             .rounded(z(RAD_SM))
@@ -604,13 +614,13 @@ impl Moe {
             } else {
                 self.diff_lines(sid, &f, diff::parse(&raw), &p, cx)
             };
-            Some(v_flex().w_full().child(toolbar).child(body).into_any_element())
+            Some(v_flex().debug_selector(|| "chg-diff".into()).w_full().child(toolbar).child(body).into_any_element())
         });
 
         let pending = self.panels.comments.get(&sid).map_or(0, Vec::len);
         let send = (pending > 0).then(|| {
             let label = self.i18n.ta("changes-send-review", &[("n", pending.into())]);
-            div().px(z(SP_2)).pt(z(SP_2)).child(Button::new("chg-send-review").small().primary().label(label).on_click(cx.listener(move |this, _, _, cx| {
+            div().debug_selector(|| "chg-send".into()).px(z(SP_2)).pt(z(SP_2)).child(Button::new("chg-send-review").small().primary().label(label).on_click(cx.listener(move |this, _, _, cx| {
                 let comments = this.panels.comments.remove(&sid).unwrap_or_default();
                 this.panels.comment_edit = None;
                 if !comments.is_empty() {
@@ -646,7 +656,10 @@ impl Moe {
                 _ => p.muted,
             };
             let gid = SharedString::from(format!("chg-line-{i}"));
-            let mut row = h_flex().id(gid.clone()).group(gid.clone()).items_start().gap(z(SP_1)).child(
+            let mut row = h_flex().id(gid.clone()).debug_selector({
+                let gid = gid.clone();
+                move || gid.to_string()
+            }).group(gid.clone()).items_start().gap(z(SP_1)).child(
                 div().w(z(GLYPH_MD)).flex_none().when(l.commentable(), |d| {
                     let (file, l, tip) = (file.to_string(), l.clone(), self.i18n.t("changes-comment"));
                     let existing = self.panels.comments.get(&sid).and_then(|v| v.iter().find(|c| c.at(&file, &l)).cloned());
@@ -683,6 +696,7 @@ impl Moe {
     fn comment_editor(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let (save_t, cancel_t) = (self.i18n.t("changes-comment-save"), self.i18n.t("changes-comment-cancel"));
         v_flex()
+            .debug_selector(|| "chg-comment-editor".into())
             .ml(z(SP_5))
             .my(z(SP_1))
             .gap(z(SP_2))
@@ -714,6 +728,7 @@ impl Moe {
     fn comment_marker(&self, sid: u64, i: usize, c: diff::Comment, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let (edit, key) = (c.clone(), c.clone());
         h_flex()
+            .debug_selector(|| "chg-comment-marker".into())
             .ml(z(SP_5))
             .my(z(SP_1))
             .px(z(SP_2))
