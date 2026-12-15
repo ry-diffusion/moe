@@ -210,6 +210,9 @@ impl Host {
     pub fn request_integrate(&mut self, id: i64, project: &Path) -> Result<IntegrateJob, IntegrateRefusal> {
         use IntegrateRefusal::Said;
         let card = self.cached_card(id).ok_or_else(|| Said("no such card".into()))?;
+        if let Some(pack) = card.pack_id.filter(|p| self.cached_card(*p).is_some_and(|k| k.lane != "done")) {
+            return Err(Said(format!("card #{id} is a member of bundle #{pack}: members are not integrated alone. Integrate the bundle (#{pack}); its completed members go to done with it")));
+        }
         if card.lane != "ready" {
             return Err(Said(format!("card #{id} is in {}, not ready: only ready cards are integrated", card.lane)));
         }
@@ -377,6 +380,8 @@ impl Host {
             IntegrateOutcome::Landed { .. } => {
                 self.autopilot_landed(id, project);
                 self.integrate_moves(id, "done", Some("merged and gates pass on the whole"));
+                // A bundle lands as one: its completed members follow it to done, the others go back to the inbox (card #696).
+                self.bundle_landed(id);
                 if let Some(Sweep { project, worktree, branch }) = self.integrated_cleanup(id, project) {
                     self.runtime.spawn(async move { smol::unblock(move || { let _ = super::remove_worktree(&project, &worktree, &branch, id); }).await }).detach();
                 }

@@ -9,6 +9,7 @@ use crate::store;
 
 pub mod adr;
 pub mod autopilot;
+pub mod bundle;
 pub mod cards;
 pub mod coordinator;
 pub mod council;

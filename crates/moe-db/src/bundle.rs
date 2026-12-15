@@ -42,15 +42,20 @@ fn log(conn: &Connection, id: i64, kind: &str, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// A member of a bundle that has not landed cannot be moved by itself: the bundle moves, or the member is taken out of it first.
+/// Why a member cannot be moved by itself: its bundle is open. `pack_lane` is the bundle's lane (`None`: it is gone). A member of a bundle that
+/// landed follows it to done, so that is allowed. The one rule the database and the Host's cache both apply.
+pub fn member_move_refusal(card: &Card, pack_lane: Option<&str>) -> Option<String> {
+    let pack = card.pack_id?;
+    if matches!(pack_lane, Some("done") | None) {
+        return None;
+    }
+    Some(format!("card #{} is a member of bundle #{pack}: move the bundle (#{pack}), or take the card out of it first with board_bundle (bundle={pack}, remove=[{}])", card.id, card.id))
+}
+
 pub(crate) fn refuse_member_move(conn: &Connection, card: &Card) -> Result<()> {
     let Some(pack) = card.pack_id else { return Ok(()) };
     let lane: Option<String> = conn.query_row("SELECT lane FROM cards WHERE id = ?1", [pack], |r| r.get(0)).optional()?;
-    match lane.as_deref() {
-        // The bundle landed (the members follow it to done) or is gone: nothing holds the member.
-        Some("done") | None => Ok(()),
-        Some(_) => Err(bad(format!("card #{} is a member of bundle #{pack}: move the bundle (#{pack}), or take the card out of it first with board_bundle (bundle={pack}, remove=[{}])", card.id, card.id))),
-    }
+    member_move_refusal(card, lane.as_deref()).map_or(Ok(()), |e| Err(bad(e)))
 }
 
 /// What `set_card_deps` must refuse about the card itself: a bundle's dependencies come from its members, and a member cannot wait on its own bundle.
@@ -114,8 +119,11 @@ pub fn compose_spec(own: &str, members: &[Card]) -> String {
     if members.is_empty() {
         return own.to_string();
     }
-    let list: String = members.iter().map(|m| format!("\n\n### #{} {}\n{}", m.id, m.title, m.spec.trim())).collect();
-    format!("{own}{SPEC_MARK}{list}")
+    let mut out = format!("{own}{SPEC_MARK}");
+    for m in members {
+        out += &format!("\n\n### #{} {}\n{}", m.id, m.title, m.spec.trim());
+    }
+    out
 }
 
 fn refresh_spec(conn: &Connection, pack: i64) -> Result<()> {
@@ -216,9 +224,6 @@ impl Db {
         if !bundle.bundle {
             return Err(bad(format!("card #{pack} is not a bundle")));
         }
-        if bundle.lane == "done" {
-            return Err(bad(format!("bundle #{pack} is done")));
-        }
         for &m in ids {
             if get(&self.conn, m)?.pack_id != Some(pack) {
                 return Err(bad(format!("card #{m} is not a member of bundle #{pack}")));
@@ -308,8 +313,10 @@ mod tests {
         db.move_card(pack, "done", None, None).unwrap();
         assert_eq!(db.move_card(a, "done", None, Some("landed with the bundle")).unwrap().lane, "done", "the bundle landed: the members follow");
         assert_eq!(db.card(a).unwrap().pack_id, Some(pack), "the bundle stays on the done member as history");
-        // A member that left is a plain card again.
-        db.bundle_remove_members(pack, &[b], None).unwrap_err();
+        // A member the bundle landed without leaves it, and is a plain card again.
+        db.bundle_remove_members(pack, &[b], Some("not completed")).unwrap();
+        assert_eq!(db.card(b).unwrap().pack_id, None);
+        assert_eq!(db.move_card(b, "building", None, None).unwrap().lane, "building");
     }
 
     #[test]

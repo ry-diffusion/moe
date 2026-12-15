@@ -275,7 +275,7 @@ pub struct CardFrame {
     pub linked_at: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CardEvent {
     pub id: i64,
     pub card_id: i64,
@@ -545,7 +545,7 @@ fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
 }
 
 mod bundle;
-pub use bundle::MAX_MEMBERS;
+pub use bundle::{MAX_MEMBERS, SPEC_MARK, compose_spec, member_move_refusal};
 
 const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle";
 
