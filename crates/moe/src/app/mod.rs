@@ -43,6 +43,7 @@ mod send;
 mod sessions;
 mod settings;
 mod settings_write;
+pub(crate) mod settings_shell;
 mod sleep;
 pub(crate) mod tabs;
 pub(crate) use tabs::enabled as tabs_enabled;
@@ -106,7 +107,9 @@ pub struct Moe {
     pub inspector_open: bool,
     pub inspector_anim: u64,
     /// The Settings panel while it is open (⌘, closes it again): weak, so it reads as gone once the dialog has unmounted (card #684).
-    pub settings_view: Option<gpui::WeakEntity<crate::settings_window::SettingsWindow>>,
+    pub settings_view: Option<gpui::WeakEntity<moe_ui::settings::SettingsView<Moe>>>,
+    /// What the Settings panel caches and the native rows keep (card #698).
+    pub(crate) settings_shell: settings_shell::SettingsShell,
     /// Show thinking expanded (Claude's "thinking" transcript view), not just while streaming.
     pub thinking_expanded: bool,
     /// macOS notifications and the Dock badge.
@@ -389,6 +392,7 @@ impl Moe {
             inspector_open: s.inspector.unwrap_or(true),
             inspector_anim: 0,
             settings_view: None,
+            settings_shell: settings_shell::SettingsShell::default(),
             thinking_expanded: s.thinking.unwrap_or(false),
             notifications: s.notifications.unwrap_or(true),
             push_url: s.push_url.clone().filter(|u| crate::push::valid_url(u).is_ok()),

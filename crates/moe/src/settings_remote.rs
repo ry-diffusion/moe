@@ -258,17 +258,17 @@ impl Render for RemoteSection {
 }
 
 /// The Settings item: the section as an entity, created once, whose texts follow the language of the window.
-pub fn item(w: &mut crate::settings_window::SettingsWindow, i: &Arc<I18n>, cx: &mut Context<crate::settings_window::SettingsWindow>) -> gpui::component::setting::SettingItem {
+pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, cx: &mut Context<crate::app::Moe>) -> gpui::component::setting::SettingItem {
     use gpui::component::setting::{SettingField, SettingItem};
-    let view = match w.remote_ui_mut().clone() {
+    let view = match w.settings_shell.remote_ui.clone() {
         Some(v) => {
             v.update(cx, |s, _| s.set_i18n(i.clone()));
             Some(v)
         }
-        None => match w.main_handle().read(cx).remote() {
+        None => match w.remote() {
             Ok(remote) => {
                 let v = cx.new(|_| RemoteSection::new(remote, i.clone()));
-                *w.remote_ui_mut() = Some(v.clone());
+                w.settings_shell.remote_ui = Some(v.clone());
                 Some(v)
             }
             Err(e) => {

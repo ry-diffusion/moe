@@ -138,8 +138,10 @@ impl Moe {
             return;
         }
         let main = cx.entity();
-        let view = cx.new(|cx| crate::settings_window::SettingsWindow::new(main, window.window_handle(), window, cx));
+        let view = cx.new(|cx| moe_ui::settings::SettingsView::new(main, window.window_handle(), window, cx));
         self.settings_view = Some(view.downgrade());
+        // The CLIs, the accounts and the stored picks are read off the UI thread; the panel opens at once and fills in.
+        self.ss_probe(cx);
         tracing::info!("settings opened");
         let bg = crate::theme::Pal::of(cx).content;
         let title = self.i18n.t("set-title");

@@ -48,13 +48,14 @@ fn click(vcx: &mut gpui::VisualTestContext, sel: &'static str) {
     frame(vcx);
 }
 
+type Get = fn(&Moe) -> bool;
+
 #[gpui::test]
 fn every_switch_of_the_general_and_work_pages_sets_its_field(cx: &mut gpui::TestAppContext) {
     let (m, vcx) = moe(cx);
     open(&m, vcx);
     let view = m.read_with(vcx, |m, _| m.settings_view.clone()).and_then(|w| w.upgrade()).expect("the panel is open");
     let state = view.read_with(vcx, |v, _| v.state.clone());
-    type Get = fn(&Moe) -> bool;
     // The label each switch carries (the search narrows the page to it, so the switch is on screen however long the page is).
     let switches: [(&'static str, &'static str, Get); 8] = [
         ("switch-set-notifications", "set-notifications", |m| m.notifications),
