@@ -41,8 +41,8 @@ fn the_tasks_pane_draws_in_light_and_dark_and_its_rows_fold(cx: &mut TestAppCont
     for mode in ["light", "dark"] {
         m.update_in(vcx, |m, window, cx| {
             moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
-            m.panels.tasks_open.clear();
-            m.panels.tasks_done_closed = false;
+            m.ui.tasks.open.clear();
+            m.ui.tasks.done_closed = false;
             if !m.layout_mut(boss).has(Pane::Tasks) {
                 m.toggle_pane(Pane::Tasks, window, cx);
             }
@@ -57,15 +57,15 @@ fn the_tasks_pane_draws_in_light_and_dark_and_its_rows_fold(cx: &mut TestAppCont
         let before = vcx.debug_bounds("bg-row-end").expect("row").size;
         click(vcx, "bg-row-end");
         vcx.run_until_parked();
-        assert!(m.update(vcx, |m, _| m.panels.tasks_open.contains("end")), "{mode}: the click opens the task");
+        assert!(m.update(vcx, |m, _| m.ui.tasks.open.contains("end")), "{mode}: the click opens the task");
         assert_eq!(vcx.debug_bounds("bg-row-end").expect("row").size, before, "{mode}: the row keeps its size");
         click(vcx, "bg-row-end");
         vcx.run_until_parked();
-        assert!(!m.update(vcx, |m, _| m.panels.tasks_open.contains("end")), "{mode}: the second click closes it");
+        assert!(!m.update(vcx, |m, _| m.ui.tasks.open.contains("end")), "{mode}: the second click closes it");
         // "Concluído" folds: its rows leave.
         click(vcx, "bg-finished");
         vcx.run_until_parked();
-        assert!(m.update(vcx, |m, _| m.panels.tasks_done_closed), "{mode}: the finished section folds");
+        assert!(m.update(vcx, |m, _| m.ui.tasks.done_closed), "{mode}: the finished section folds");
         assert!(vcx.debug_bounds("bg-row-end").is_none(), "{mode}: a folded section hides its rows");
         // A click on the child session goes to it.
         click(vcx, format!("task-kid-{kid}").leak());

@@ -346,7 +346,7 @@ impl Moe {
             Pane::Browser => self.browser_panel(p, window, cx),
             Pane::Side => self.side_panel(sid, p, cx),
             Pane::Changes => self.changes_panel(sid, p, cx),
-            Pane::Tasks => self.tasks_panel(sid, p, cx),
+            Pane::Tasks => self.ui.tasks_panel(&self.i18n, self, sid, p, cx),
             Pane::Design => self.design_panel(sid, p, window, cx),
             Pane::Resources => self.resources_panel(p, cx),
             Pane::Artifact => self.ui.artifact_panel(&self.i18n, self, sid, p, cx).unwrap_or_else(|| div().into_any_element()),

@@ -96,6 +96,15 @@ impl moe_ui::shell::ShellReads for Moe {
         Moe::layout_of(self, sid)
     }
 
+    fn tasks_of(&self, sid: u64) -> (Vec<moe_ui::tasks::TaskKid>, Vec<moe_core::BgTask>) {
+        let (kids, tasks) = self.door_tasks_panel(sid);
+        (kids.into_iter().map(|(id, title, status, busy)| moe_ui::tasks::TaskKid { id, title, status, busy }).collect(), tasks)
+    }
+
+    fn now_ms(&self) -> u64 {
+        moe_core::now_ms()
+    }
+
     fn reply_to(&self) -> Option<&moe_ui::group_chat::ReplyTo> {
         self.reply_to.as_ref()
     }

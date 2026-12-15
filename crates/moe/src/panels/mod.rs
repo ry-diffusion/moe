@@ -86,17 +86,12 @@ pub struct Panels {
     blast_busy: bool,
     changes_scope: Option<(u64, std::path::PathBuf)>,
     last_save: Option<Instant>,
-    /// Tarefas: background tasks expanded to their summary, and "Concluído" folded.
-    pub tasks_open: HashSet<String>,
-    pub tasks_done_closed: bool,
     /// Sessions whose Subagentes list is expanded past `SUBS_SHOWN` rows.
     pub subs_open: HashSet<u64>,
     /// Expanded subagent tool rows in the Inspector (`(session_id, tool_id)`).
     pub sub_detail_open: HashSet<(u64, String)>,
     /// Orchestrators whose agent list in the sidebar is expanded past `SUBS_SHOWN`.
     pub agents_open: HashSet<u64>,
-    /// A 1 s redraw is pending for the live elapsed times.
-    tasks_tick: bool,
     /// Design: the `FigCraft` document on screen and its cached frame images.
     design: design::State,
     /// Task Manager: samples, expanded rows, sort, cached disk sizes.
@@ -139,12 +134,9 @@ impl Panels {
             blast_busy: false,
             changes_scope: None,
             last_save: None,
-            tasks_open: HashSet::new(),
-            tasks_done_closed: false,
             subs_open: HashSet::new(),
             sub_detail_open: HashSet::new(),
             agents_open: HashSet::new(),
-            tasks_tick: false,
             design: design::State::default(),
             res: taskmgr::State::default(),
         }

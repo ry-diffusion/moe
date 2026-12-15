@@ -137,4 +137,8 @@ pub trait ShellReads {
     fn fujoshi_name(&self) -> &'static str;
     /// The panes `sid` shows (the artifact pane reads which artifact is picked).
     fn layout_of(&self, sid: u64) -> Option<&crate::tiles::Layout>;
+    /// The children of `sid` and its own background tasks (the Tarefas pane).
+    fn tasks_of(&self, sid: u64) -> (Vec<crate::tasks::TaskKid>, Vec<moe_core::BgTask>);
+    /// Milliseconds since the Unix epoch: the shell's clock (this crate has none that works on wasm32).
+    fn now_ms(&self) -> u64;
 }
