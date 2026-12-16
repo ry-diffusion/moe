@@ -1,11 +1,21 @@
 //! The toast model: notifications from plugins (`ui.notify`) and from Moe itself (`Moe::notify`): stacking, expiry, "+N more",
-//! routing to the title bar (ADR 0014, ADR 0059). Pure, window-free; the drawing is in `crates/moe/src/toast.rs`.
+//! routing to the title bar (ADR 0014, ADR 0059). The model is pure and window-free; the stack in the corner is `Ui::toast_stack` (card #691).
 
 use crate::time::Instant;
 
 use moe_core::notice::{NoteOp, Notification, Progress};
 
 use crate::exit::Exits;
+
+use std::time::Duration;
+
+use gpui::component::{h_flex, v_flex};
+use gpui::{Animation, AnimationExt as _, Context, FontWeight, IntoElement, SharedString, div, prelude::*, relative, svg};
+use moe_core::ph;
+
+use crate::scale::{RAD_LG, RAD_SM, SP_1, SP_2, SP_3, SP_4, TXT_MD, TXT_SM};
+use crate::shell::{ShellActions, ShellReads};
+use crate::theme::{Pal, z};
 
 /// How long a non-sticky toast without progress stays.
 pub const LIFETIME_MS: u64 = 6000;
@@ -150,6 +160,110 @@ impl Toasts {
         (all.into_iter().take(MAX_VISIBLE).collect(), more)
     }
 }
+
+// ---- The stack (card #691): drawn by the frame, from the shell's `Toasts`. ----
+
+impl crate::Ui {
+    /// The stack, anchored bottom-right above the composer: the corner the eye is already on
+    /// while typing, clear of the title bar and the inspector.
+    pub fn toast_stack<V: ShellActions + ShellReads>(&self, shell: &V, p: &Pal, cx: &mut Context<V>) -> impl IntoElement + use<V> {
+        let toasts = shell.toasts();
+        let (shown, more) = toasts.visible();
+        let p = *p;
+        let i = shell.i18n();
+        let mut col = v_flex().absolute().right(z(SP_4)).bottom(z(110.)).w(z(320.)).gap(z(SP_2)).items_end();
+        for t in shown {
+            let (plugin, id) = (t.plugin.clone(), t.id.clone());
+            let color = crate::progress_chip::notice_color_of(&p, t.n.color);
+            let key = format!("toast-{plugin}-{id}");
+            let leaving = toasts.is_leaving(&plugin, &id);
+            let mut card = v_flex()
+                .w_full()
+                .px(z(SP_3))
+                .py(z(SP_3))
+                .gap(z(SP_2))
+                .rounded(z(RAD_LG))
+                .bg(p.card)
+                .border_1()
+                .border_color(p.border)
+                .shadow_md()
+                .child(
+                    h_flex()
+                        .gap(z(SP_2))
+                        .items_start()
+                        .child(div().mt(z(SP_1)).size(z(SP_2)).flex_none().rounded_full().bg(color))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(plugin.clone()))
+                                .child(div().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t.n.title.clone()))
+                                .children(t.n.body.clone().map(|b| div().text_size(z(TXT_SM)).text_color(p.muted).child(b))),
+                        )
+                        .child({
+                            let (pl, i2) = (plugin.clone(), id.clone());
+                            div()
+                                .id(SharedString::from(format!("{key}-x")))
+                                .debug_selector({
+                                    let sel = format!("toast-x-{id}");
+                                    move || sel
+                                })
+                                .cursor_pointer()
+                                .p(z(SP_1))
+                                .rounded(z(RAD_SM))
+                                .hover(move |s| s.bg(p.hover))
+                                .on_click(cx.listener(move |this, _, _, cx| this.dismiss_toast(&pl, &i2, cx)))
+                                .child(svg().path(ph!("x")).size(z(SP_3)).text_color(p.subtle))
+                        }),
+                );
+            card = match t.n.progress {
+                Progress::None => card,
+                Progress::Fraction(f) => card.child(bar(p.fill).child(div().h_full().w(relative(f.clamp(0., 1.) as f32)).rounded_full().bg(color))),
+                Progress::Indeterminate => card.child(
+                    bar(p.fill).child(div().absolute().top_0().h_full().w(relative(0.3)).rounded_full().bg(color).with_animation(
+                        SharedString::from(format!("{key}-bar")),
+                        // Stepped (~20 Hz) like #332: an unstepped repeat redraws the whole window every display frame.
+                        Animation::new(Duration::from_millis(1200)).repeat().with_steps(24),
+                        |el, v| el.left(relative(-0.3 + 1.3 * v)),
+                    )),
+                ),
+            };
+            if !t.n.buttons.is_empty() {
+                card = card.child(h_flex().gap(z(SP_2)).justify_end().children(t.n.buttons.iter().enumerate().map(|(n, b)| {
+                    let (pl, tid, action) = (plugin.clone(), id.clone(), b.action.clone());
+                    div()
+                        .id(SharedString::from(format!("{key}-b{n}")))
+                        .cursor_pointer()
+                        .px(z(SP_2))
+                        .py(z(SP_1))
+                        .rounded(z(RAD_SM))
+                        .text_size(z(TXT_SM))
+                        .text_color(color)
+                        .hover(move |s| s.bg(p.hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if pl == APP {
+                                this.app_toast_action(&tid, &action, cx);
+                            } else {
+                                this.plugin_action(&pl, action.clone());
+                            }
+                        }))
+                        .child(b.label.clone())
+                })));
+            }
+            col = col.child(crate::motion::leaving(card, SharedString::from(format!("{key}-in")), crate::motion::Kind::Banner, !leaving, cx));
+        }
+        if more > 0 {
+            col = col.child(div().px(z(SP_3)).py(z(SP_1)).rounded_full().bg(p.card).text_size(z(TXT_SM)).text_color(p.subtle).child(i.ta("toast-more", &[("n", (more as i64).into())])));
+        }
+        col
+    }
+}
+
+/// The progress track.
+fn bar(track: gpui::Hsla) -> gpui::Div {
+    div().relative().w_full().h(z(SP_1)).rounded_full().bg(track).overflow_hidden()
+}
+
 
 #[cfg(test)]
 mod tests {

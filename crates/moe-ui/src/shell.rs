@@ -370,6 +370,36 @@ pub trait ShellActions: Sized + 'static {
     fn set_view_mode(&mut self, mode: crate::ui::TranscriptView, cx: &mut Context<Self>);
     /// The slow I/O popover asks to open or close (a close starts its exit).
     fn slow_io_pop_set(&mut self, open: bool, cx: &mut Context<Self>);
+
+    // ---- The frame (card #691). One block: what the window's frame asks of the shell. ----
+    /// Everything a frame needs ready before it draws and that is not drawing: the exits catch up, the placeholder and the card titles refresh, a new
+    /// question takes the keyboard, the attachments get their textures. Called once at the top of the frame.
+    fn begin_frame(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The cards of `project`'s board, read through the client.
+    fn board_cards(&mut self, project: &Path, cx: &mut Context<Self>) -> std::sync::Arc<Vec<moe_proto::CardView>>;
+    /// What the composer shows now (the shell gathers it, the box is `Ui::composer`).
+    fn composer_props(&self, p: &crate::theme::Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> crate::composer::ComposerProps;
+    /// A design element dropped on the chat lands in the composer.
+    fn add_design_ref(&mut self, d: &crate::design_ref::DesignDrag, cx: &mut Context<Self>);
+    /// The × of a toast.
+    fn dismiss_toast(&mut self, plugin: &str, id: &str, cx: &mut Context<Self>);
+    /// A button of an app toast (not a plugin's).
+    fn app_toast_action(&mut self, id: &str, action: &str, cx: &mut Context<Self>);
+    /// The window's key actions (⌘ shortcuts), one method each.
+    fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    fn toggle_lang(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    fn copy_last(&mut self, cx: &mut Context<Self>);
+    /// ⌘B: the board of the project the open session belongs to.
+    fn open_current_board(&mut self, cx: &mut Context<Self>);
+    fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    fn open_chat_find(&mut self, window: &mut Window, cx: &mut Context<Self>);
+}
+
+/// The tab that is leaving under the frame's new one (card #633, #691): the Board keeps its project to draw it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutgoingTab {
+    Chat,
+    Board(PathBuf),
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
@@ -633,4 +663,20 @@ pub trait ShellReads {
     fn rename_input(&self) -> &gpui::Entity<gpui::component::input::InputState>;
     /// The slow I/O popover: whether it is asked open, and whether it is drawn leaving.
     fn slow_io_pop(&self) -> (bool, bool);
+
+    // ---- The frame (card #691). ----
+    /// The project whose board is on screen.
+    fn board_project(&self) -> Option<PathBuf>;
+    /// The "start a project" flow replaces the chat.
+    fn creating(&self) -> bool;
+    /// The group chat's members panel is open.
+    fn members_open(&self) -> bool;
+    /// The startup screen is up while plugins compile.
+    fn booting(&self) -> bool;
+    /// The tab that left, until its exit is over.
+    fn outgoing_tab(&self) -> Option<OutgoingTab>;
+    /// The window's root focus handle (the key context).
+    fn frame_focus(&self) -> &gpui::FocusHandle;
+    /// The plugin that is loading now, for the splash.
+    fn loading_plugin(&self) -> Option<String>;
 }

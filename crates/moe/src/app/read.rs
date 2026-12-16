@@ -566,6 +566,38 @@ impl moe_ui::shell::ShellReads for Moe {
     fn plugins_loading(&self) -> moe_ui::bands::PluginsLoading {
         self.with_plugin_shared(|sh| (!sh.ready).then(|| sh.loading.clone()))
     }
+
+    // ---- The frame (card #691). ----
+    fn board_project(&self) -> Option<std::path::PathBuf> {
+        self.board.clone()
+    }
+
+    fn creating(&self) -> bool {
+        self.create.is_some()
+    }
+
+    fn members_open(&self) -> bool {
+        self.members_open
+    }
+
+    fn booting(&self) -> bool {
+        self.booting
+    }
+
+    fn outgoing_tab(&self) -> Option<moe_ui::shell::OutgoingTab> {
+        self.exits.tab.leaving.shown().map(|(was, _)| match was {
+            crate::app::exits::Tab::Board(project) => moe_ui::shell::OutgoingTab::Board(project.clone()),
+            crate::app::exits::Tab::Chat => moe_ui::shell::OutgoingTab::Chat,
+        })
+    }
+
+    fn frame_focus(&self) -> &gpui::FocusHandle {
+        &self.focus
+    }
+
+    fn loading_plugin(&self) -> Option<String> {
+        self.door_plugins_loading()
+    }
 }
 
 #[cfg(test)]

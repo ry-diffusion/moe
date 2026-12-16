@@ -44,7 +44,7 @@ impl Moe {
     }
 
     /// The composer: the shell gathers what one frame reads; the box itself is `moe_ui`'s (card #680).
-    pub(super) fn composer(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn composer_props(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> ComposerProps {
         let running = self.current().is_some_and(moe_proto::SessionRead::running);
         let typed = self.composer.read(cx).value().to_string();
         let empty = typed.trim().is_empty() && self.attachments.is_empty() && self.files.is_empty() && self.ui.design_refs.list.is_empty();
@@ -54,7 +54,7 @@ impl Moe {
             || self.cwd.file_name().map_or_else(|| self.cwd.display().to_string(), |n| n.to_string_lossy().into_owned()),
             moe_proto::SessionRead::folder,
         );
-        let props = ComposerProps {
+        ComposerProps {
             input: self.composer.clone(),
             running,
             empty,
@@ -74,7 +74,12 @@ impl Moe {
             ring: self.context_popover(),
             ring_open: self.pop_state(crate::app::exits::Pop::Ctx),
             dock: self.pending_card(p, cx),
-        };
+        }
+    }
+
+    /// The composer, drawn (until the frame moves, card #691).
+    pub(super) fn composer(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
+        let props = self.composer_props(p, gutter, cx);
         self.ui.composer(self, props, p, cx)
     }
 

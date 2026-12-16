@@ -4,7 +4,9 @@
 //! `wasm32-unknown-unknown`. Anything the browser cannot do goes through [`platform::Platform`].
 //! Views that still read the shell's `Moe` entity stay in `crates/moe` until card #355.
 
+pub mod actions;
 pub mod ask;
+pub mod frame;
 pub mod bands;
 pub mod sidebar;
 pub mod sidebar_list;
@@ -66,6 +68,7 @@ pub mod side;
 pub mod slash;
 pub mod slow;
 pub mod spinner;
+pub mod splash;
 pub mod status;
 pub mod suggest;
 pub mod taskmgr;

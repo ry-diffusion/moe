@@ -38,7 +38,7 @@ fn theme(m: &Entity<Moe>, vcx: &mut VisualTestContext, mode: &str) {
 fn record(out: &mut String, state: &str, mode: &str, vcx: &mut VisualTestContext) {
     for sel in SELECTORS {
         let b = vcx.debug_bounds(sel);
-        let _ = writeln!(out, "{state} {mode} {sel} {}", b.map_or_else(|| "-".into(), |b| format!("{:?}", b)));
+        let _ = writeln!(out, "{state} {mode} {sel} {}", b.map_or_else(|| "-".into(), |b| format!("{b:?}")));
     }
 }
 

@@ -848,6 +848,68 @@ impl moe_ui::shell::ShellActions for Moe {
     fn slow_io_pop_set(&mut self, open: bool, cx: &mut Context<Self>) {
         self.pop_set(crate::app::exits::Pop::SlowIo, open, cx);
     }
+
+    // ---- The frame (card #691). ----
+    fn begin_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_card_titles();
+        self.sync_exits(cx);
+        self.sync_placeholder(window, cx);
+        // A new question card takes the keyboard, unless the user is mid-message (Claude yields to a draft too).
+        if self.ask_autofocus.is_some() && self.ask_autofocus == self.current_id() {
+            self.ask_autofocus = None;
+            if self.composer.read(cx).value().trim().is_empty() {
+                window.focus(&self.ask_focus, cx);
+            }
+        }
+        for im in self.attachments.iter().cloned().chain(self.ui.design_refs.list.iter().filter_map(|r| r.img.clone())).collect::<Vec<_>>() {
+            self.texture(&im);
+        }
+    }
+
+    fn board_cards(&mut self, project: &std::path::Path, cx: &mut Context<Self>) -> std::sync::Arc<Vec<moe_proto::CardView>> {
+        self.board_cards_via_client(project, cx)
+    }
+
+    fn composer_props(&self, p: &crate::theme::Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> moe_ui::composer::ComposerProps {
+        Moe::composer_props(self, p, gutter, cx)
+    }
+
+    fn add_design_ref(&mut self, d: &moe_ui::design_ref::DesignDrag, cx: &mut Context<Self>) {
+        Moe::add_design_ref(self, d, cx);
+    }
+
+    fn dismiss_toast(&mut self, plugin: &str, id: &str, cx: &mut Context<Self>) {
+        Moe::dismiss_toast(self, plugin, id, cx);
+    }
+
+    fn app_toast_action(&mut self, id: &str, action: &str, cx: &mut Context<Self>) {
+        Moe::app_toast_action(self, id, action, cx);
+    }
+
+    fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::stop(self, window, cx);
+    }
+
+    fn toggle_lang(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::toggle_lang(self, window, cx);
+    }
+
+    fn copy_last(&mut self, cx: &mut Context<Self>) {
+        Moe::copy_last(self, cx);
+    }
+
+    fn open_current_board(&mut self, cx: &mut Context<Self>) {
+        let project = self.current().map_or_else(|| self.cwd.clone(), |s| s.card_id().and_then(|c| moe_host::store::read("card", |db| db.card(c))).map_or_else(|| s.cwd().to_path_buf(), |c| std::path::PathBuf::from(c.project)));
+        self.open_board(project, cx);
+    }
+
+    fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    fn open_chat_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::open_chat_find(self, window, cx);
+    }
 }
 
 #[cfg(test)]

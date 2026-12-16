@@ -62,7 +62,9 @@ mod host_sessions;
 
 pub use sessions::*;
 
-actions!(moe, [NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, Quit, Hide, HideOthers, ShowAll, FocusComposer, GoBack, GoForward, RenameSession, ForkSession, ArchiveSession, DeleteSession, Minimize, Zoom, OpenLogs, OpenPluginsDir, OpenBoard, RestartMoe, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind]);
+actions!(moe, [Quit, Hide, HideOthers, ShowAll, RenameSession, ForkSession, ArchiveSession, DeleteSession, OpenLogs, OpenPluginsDir, RestartMoe]);
+// The ones the frame handles live in moe-ui (card #691).
+pub use moe_ui::actions::*;
 
 pub use moe_ui::ask::{AskDown, AskEnter, AskPick, AskSubmit, AskUp};
 
