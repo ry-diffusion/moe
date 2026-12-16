@@ -47,7 +47,7 @@ impl Moe {
     pub(super) fn composer(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
         let running = self.current().is_some_and(moe_proto::SessionRead::running);
         let typed = self.composer.read(cx).value().to_string();
-        let empty = typed.trim().is_empty() && self.attachments.is_empty() && self.files.is_empty() && self.design_refs.list.is_empty();
+        let empty = typed.trim().is_empty() && self.attachments.is_empty() && self.files.is_empty() && self.ui.design_refs.list.is_empty();
         let slash_leaving = self.exits.slash.is_leaving();
         let slash = self.exits.slash.shown().map(|(snap, _)| SlashList { cmds: snap.cmds.clone(), sel: snap.sel, mark: snap.mark, leaving: slash_leaving });
         let folder = self.current().map_or_else(
@@ -63,7 +63,7 @@ impl Moe {
             gutter,
             images: self.attachments.clone(),
             files: self.files.clone(),
-            design_chips: self.design_chips(p, cx),
+            design_chips: self.ui.design_chips(&self.i18n, p, cx),
             slash,
             sleep: self.exits.sleep.shown().map(|(snap, leaving)| SleepBand { sid: snap.0, at: snap.1.clone(), leaving }),
             folder,

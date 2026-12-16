@@ -25,7 +25,7 @@ pub(crate) use chat::rows_in;
 pub(crate) use chat::transcript_rows;
 mod chrome;
 pub(crate) mod composer;
-pub(crate) use moe_ui::iobox::{dialog_body, open_dialog, open_dialog_with};
+pub(crate) use moe_ui::iobox::{dialog_body, open_dialog_with};
 pub(crate) use moe_ui::iobox::open_preview_dialog;
 use moe_ui::iobox;
 mod markdown;
@@ -208,7 +208,7 @@ impl Render for Moe {
                 window.focus(&self.ask_focus, cx);
             }
         }
-        for im in self.attachments.iter().cloned().chain(self.design_refs.list.iter().filter_map(|r| r.img.clone())).collect::<Vec<_>>() {
+        for im in self.attachments.iter().cloned().chain(self.ui.design_refs.list.iter().filter_map(|r| r.img.clone())).collect::<Vec<_>>() {
             self.texture(&im);
         }
         let board = self.board.clone();
@@ -246,7 +246,7 @@ impl Render for Moe {
         // The chat column is the session's main tile; panes open beside it (crate::tiles).
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
-        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none() && !creating, |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
+        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<moe_ui::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &moe_ui::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none() && !creating, |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
         // Orchestrator ⇄ Board: the incoming tab fades in (the id differs per tab, so it plays on a switch only, not on a session change).
         let chat_col = moe_ui::motion::toggle(div().size_full().child(chat_col), if board.is_some() { "tab-board" } else { "tab-chat" }, moe_ui::motion::Kind::Crossfade, true, cx);
         // The tab that just left fades out under it, closed to input, until its exit is over (card #633).

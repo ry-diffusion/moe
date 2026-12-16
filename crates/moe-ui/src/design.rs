@@ -1236,7 +1236,7 @@ mod tests {
                 current_page: Some(4),
                 revision: 12,
             }),
-            ..State::default()
+            ..DesignState::default()
         };
         let layer = Layer { id: 15, name: "Pay button".into(), kind: "button".into(), x: 0., y: 0., w: 10., h: 10. };
 
@@ -1264,7 +1264,7 @@ mod tests {
             last: Some(Instant::now()),
             loading: HashSet::from([cache_key("doc-1", 1, 1, 1.0)]),
             layers_loading: HashSet::from([("doc-1".into(), 1, 1)]),
-            ..State::default()
+            ..DesignState::default()
         };
         let target = DesignMeta { doc: "doc-2".into(), frame: 7, frame_name: "Home".into(), ..Default::default() };
 

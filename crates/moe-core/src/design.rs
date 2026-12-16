@@ -104,7 +104,7 @@ pub struct DocInfo {
 pub struct Outline {
     pub pages: Vec<Page>,
     pub current_page: Option<i64>,
-    /// Changes when the document does (best effort: FigCraft has no revision number).
+    /// Changes when the document does (best effort: `FigCraft` has no revision number).
     pub revision: u64,
 }
 
@@ -113,12 +113,12 @@ pub struct Comment {
     pub id: i64,
     pub text: String,
     pub author: String,
-    /// Seconds since 1970 (FigCraft's `created`), 0 when absent.
+    /// Seconds since 1970 (`FigCraft`'s `created`), 0 when absent.
     pub created: i64,
     pub resolved: bool,
     /// The top-level frame it sits in.
     pub frame: Option<i64>,
-    /// Page coordinates of the pin, when FigCraft reports them.
+    /// Page coordinates of the pin, when `FigCraft` reports them.
     pub pos: Option<(f64, f64)>,
     pub replies: Vec<Reply>,
 }

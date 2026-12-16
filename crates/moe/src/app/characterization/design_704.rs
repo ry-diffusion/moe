@@ -205,3 +205,31 @@ fn a_chip_reference_opens_the_lightbox_on_its_layer_once_the_document_is_there(c
     frames(vcx, 2);
     assert_eq!(m.update(vcx, |m, _| m.design_snap().doc).as_deref(), Some("d1"), "an unknown document leaves the panel on its own");
 }
+
+#[gpui::test]
+fn a_refresh_answer_fills_the_pane_and_a_failure_says_why(cx: &mut TestAppContext) {
+    use moe_core::design::{DesignFail, DesignRead};
+    use moe_ui::ui::Ui;
+    let (m, vcx, sid) = setup(cx);
+    show(&m, vcx, sid);
+    let s = seed();
+    let read = DesignRead { docs: s.docs.clone(), doc: "d1".into(), outline: s.outline.clone(), comments: s.comments.clone(), is_app: true };
+    // A late answer (another scope since) changes nothing.
+    m.update(vcx, |m, cx| Ui::design_refreshed(m, 99, Err(DesignFail::NoFigcraft), cx));
+    assert_eq!(m.update(vcx, |m, _| m.design_snap().error), None, "an answer for an old epoch is dropped");
+    // A failure says why, in the words of the language; the document already read stays on screen.
+    for (fail, key) in [(DesignFail::NoFigcraft, "design-no-figcraft"), (DesignFail::NoCli, "design-no-cli")] {
+        m.update(vcx, |m, cx| Ui::design_refreshed(m, 1, Err(fail), cx));
+        let (got, want) = m.update(vcx, |m, _| (m.design_snap().error, moe_ui::shell::ShellReads::i18n(m).t(key)));
+        assert_eq!(got, Some(want), "{key}");
+        assert_eq!(m.update(vcx, |m, _| m.design_snap().page), Some(1), "the pane keeps what it had");
+    }
+    m.update(vcx, |m, cx| Ui::design_refreshed(m, 1, Err(DesignFail::Other("boom".into())), cx));
+    assert!(m.update(vcx, |m, _| m.design_snap().error).is_some_and(|e| e.contains("boom")));
+    // A good answer clears the sentence and re-picks the page and frame.
+    m.update(vcx, |m, cx| Ui::design_refreshed(m, 1, Ok(read), cx));
+    let snap = m.update(vcx, |m, _| m.design_snap());
+    assert_eq!((snap.error, snap.page, snap.frame, snap.doc.as_deref()), (None, Some(1), Some(10), Some("d1")));
+    frames(vcx, 2);
+    assert!(drawn(vcx, "dz-th-10"), "and the grid draws it");
+}

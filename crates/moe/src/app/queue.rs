@@ -179,10 +179,6 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::hide_browser(self);
     }
 
-    fn design_pane(&mut self, sid: u64, p: &moe_ui::theme::Pal, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        self.design_panel(sid, p, window, cx)
-    }
-
     fn plugin_action(&mut self, plugin: &str, action: String) {
         Moe::plugin_action(self, plugin, action);
     }

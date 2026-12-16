@@ -4,13 +4,17 @@
 //! callback; a late answer (another scope or document since) is dropped here by its epoch, before the source is touched.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
+use moe_core::DesignMeta;
+use moe_ui::tiles::Pane;
 use moe_core::design::{CommentOp, DesignFail, DesignRead};
 use moe_figcraft::{Error, Source};
 use moe_ui::design::{Key, LayerKey};
 use moe_ui::ui::Ui;
+
+const WATCH_IDLE: Duration = Duration::from_secs(30);
 
 use crate::app::Moe;
 
@@ -157,6 +161,212 @@ impl Moe {
             s.set_value(if cur.trim().is_empty() { line } else { format!("{}\n{line}", cur.trim_end()) }, window, cx);
             s.focus(window, cx);
         });
+    }
+
+    /// The one `FigCraft` events loop (comment events on their own connection: the app holds the poll
+    /// up to 20 s), running for the whole app, not just while the Design tab shows. Each wake-up
+    /// runs [`moe_host::design_link::sync`] (comment notes, "design changed", ready-for-dev proposals)
+    /// and hands the Design tab its document's comments, so the tab and the cards share one cursor.
+    pub fn start_design_watch(&mut self, cx: &mut Context<Self>) {
+        // Tests never connect to the user's running FigCraft (card #343).
+        if cfg!(test) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let mut after = None;
+            let mut source: Option<Arc<Source>> = None;
+            loop {
+                let started = Instant::now();
+                if source.is_none() {
+                    let found = cx.background_executor().spawn(async { Source::detect(std::path::Path::new("")).ok().filter(Source::is_app).map(Arc::new) }).await;
+                    source = found;
+                    after = None;
+                }
+                let Some(src) = source.clone() else {
+                    cx.background_executor().timer(WATCH_IDLE).await;
+                    continue;
+                };
+                let Ok((projects, panel_doc)) = this.update(cx, |this, _| (this.projects().to_vec(), this.ui.design.doc.clone())) else { return };
+                let first = after.is_none();
+                let res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let (cursor, events) = src.wait_events(after)?;
+                        let synced = moe_host::design_link::sync(&src, &projects, events || first, panel_doc.as_deref())?;
+                        Ok::<_, Error>((cursor, panel_doc, synced))
+                    })
+                    .await;
+                match res {
+                    Ok((cursor, panel_doc, synced)) => {
+                        after = Some(cursor);
+                        let applied = this.update(cx, |this, cx| this.design_synced(panel_doc, synced, cx));
+                        if applied.is_err() {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        tracing::debug!(error = %e, "design events failed");
+                        source = None;
+                        cx.background_executor().timer(WATCH_IDLE).await;
+                    }
+                }
+                // A poll that answers at once must not spin.
+                if started.elapsed() < Duration::from_secs(1) {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn design_synced(&mut self, panel_doc: Option<String>, s: moe_host::design_link::Synced, cx: &mut Context<Self>) {
+        if let Some(c) = s.panel
+            && self.ui.design.doc == panel_doc
+        {
+            self.ui.design.comments = c;
+        }
+        for (project, text) in s.notes {
+            self.notify_coordinator(std::path::Path::new(&project), text, false, cx);
+        }
+        self.design_changed = s.changed;
+        if s.touched {
+            self.board_changed(cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens the lightbox on a card's linked frame: shows the Design tab, switches to the frame's
+    /// document and waits for it to load (a few seconds at most).
+    pub fn compare_design(&mut self, doc: String, frame: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(sid) = self.current_id()
+            && !self.design_visible(sid)
+        {
+            self.toggle_pane(Pane::Design, window, cx);
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..50 {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                match this.update_in(cx, |this, window, cx| Ui::design_open_frame(this, &doc, frame, window, cx)) {
+                    Ok(false) => {}
+                    _ => return,
+                }
+            }
+            tracing::warn!(doc, frame, "compare: the design document did not load");
+        })
+        .detach();
+    }
+
+    fn design_visible(&self, sid: u64) -> bool {
+        self.layout_of(sid).is_some_and(|l| l.visible(Pane::Design))
+    }
+
+    /// Open the Design pane on a chat reference, loading its document first when needed. The pane's state is `moe_ui::design`; the layout
+    /// (showing the pane, saving it) is the shell's.
+    pub fn design_open_ref(&mut self, m: &DesignMeta, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sid) = self.current_id() else { return };
+        let root = self.project_of(sid).unwrap_or_else(|| self.cwd.clone());
+        Ui::design_aim_at_ref(self, (sid, root), m);
+
+        let pane_flex = self.pane_flex;
+        let layout = self.layout_mut(sid);
+        let changed = if layout.visible(Pane::Design) {
+            false
+        } else if layout.has(Pane::Design) {
+            layout.focus_tab(Pane::Design);
+            true
+        } else {
+            layout.toggle(Pane::Design, pane_flex);
+            true
+        };
+        if changed {
+            self.save_layout(sid, true);
+        }
+        Ui::design_open_ref_ready(self, m, changed, window, cx);
+    }
+}
+
+/// What the characterization tests (card #704) read of the pane's state; plain values, so they stay valid wherever the state lives.
+#[cfg(test)]
+#[derive(Debug, PartialEq)]
+pub(crate) struct DesignSnap {
+    pub doc: Option<String>,
+    pub page: Option<i64>,
+    pub frame: Option<i64>,
+    pub error: Option<String>,
+    pub lightbox: Option<LbSnap>,
+}
+
+#[cfg(test)]
+#[derive(Debug, PartialEq)]
+pub(crate) struct LbSnap {
+    pub frame: i64,
+    pub zoom: f32,
+    pub pan: (f32, f32),
+    pub hover: Option<i64>,
+    pub picked: Option<i64>,
+    pub comment_mode: bool,
+    pub pin: Option<(f64, f64)>,
+    pub open_comment: Option<i64>,
+}
+
+/// A document to seed into the pane, as `FigCraft` would have answered.
+#[cfg(test)]
+pub(crate) struct SeedDoc {
+    pub docs: Vec<moe_core::design::DocInfo>,
+    pub doc: String,
+    pub outline: moe_core::design::Outline,
+    pub comments: Vec<moe_core::design::Comment>,
+    /// Layer boxes per frame (the first is the frame's own).
+    pub layers: Vec<(i64, Vec<moe_core::design::Layer>)>,
+}
+
+#[cfg(test)]
+impl Moe {
+    /// Puts a read of `FigCraft` in the pane for `sid` as if the first refresh had just answered (no source: nothing is fetched).
+    pub(crate) fn design_seed(&mut self, sid: u64, seed: SeedDoc) {
+        let root = self.project_of(sid).unwrap_or_else(|| self.cwd.clone());
+        let rev = seed.outline.revision;
+        let page = seed.outline.pages.first().map(|p| p.id);
+        let frame = seed.outline.pages.first().and_then(|p| p.frames.first()).map(|f| f.id);
+        let layers = seed.layers.into_iter().map(|(f, l)| ((seed.doc.clone(), f, rev), Arc::new(l))).collect();
+        self.ui.design = moe_ui::design::DesignState {
+            scope: Some((sid, root)),
+            epoch: 1,
+            last: Some(moe_ui::time::Instant::now()),
+            docs: seed.docs,
+            doc: Some(seed.doc),
+            outline: Some(seed.outline),
+            page,
+            frame,
+            comments: seed.comments,
+            layers,
+            ..moe_ui::design::DesignState::default()
+        };
+    }
+
+    /// Keeps the seeded read fresh (a refresh waits for 5 s after `last`).
+    pub(crate) fn design_touch(&mut self) {
+        self.ui.design.last = Some(moe_ui::time::Instant::now());
+    }
+
+    pub(crate) fn design_snap(&self) -> DesignSnap {
+        let d = &self.ui.design;
+        DesignSnap {
+            doc: d.doc.clone(),
+            page: d.page,
+            frame: d.frame,
+            error: d.error.clone(),
+            lightbox: d.lb.as_ref().map(|lb| LbSnap {
+                frame: lb.frame,
+                zoom: lb.zoom,
+                pan: lb.pan,
+                hover: lb.hover.and_then(|i| d.layers.get(&lb.key).and_then(|l| l.get(i)).map(|l| l.id)),
+                picked: lb.picked.as_ref().map(|l| l.id),
+                comment_mode: lb.comment_mode,
+                pin: lb.pin,
+                open_comment: lb.open_comment,
+            }),
+        }
     }
 }
 

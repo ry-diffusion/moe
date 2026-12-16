@@ -131,8 +131,6 @@ pub trait ShellActions: Sized + 'static {
     fn toggle_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>);
     /// The Browser pane is not on screen: hide the native webview (it ignores GPUI's clipping).
     fn hide_browser(&mut self);
-    /// The Design pane, which is not `impl Ui` yet.
-    fn design_pane(&mut self, sid: u64, p: &crate::theme::Pal, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement;
 
     // ---- The plugin view pane (card #703). ----
     /// A click on something a plugin drew: `action` goes back to `plugin` (the plugin host decides what it may run).

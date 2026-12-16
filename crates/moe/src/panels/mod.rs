@@ -11,8 +11,6 @@ use std::time::Instant;
 use gpui::{Bounds, Context, FocusHandle, Pixels, Window, prelude::*};
 use gpui::component::input::{InputState, TextareaState};
 
-use gpui::component::button::ButtonVariants as _;
-use gpui::component::Sizable as _;
 
 use crate::app::Moe;
 
@@ -21,7 +19,6 @@ use crate::app::Moe;
 mod browser;
 mod blast;
 mod changes;
-mod design;
 mod figcraft;
 mod layout;
 mod plugin;
@@ -30,10 +27,8 @@ mod taskmgr;
 mod terminal;
 
 #[cfg(test)]
-pub(crate) use design::MAX_RENDER_SIDE;
-pub(crate) use design::render_cap;
 #[cfg(test)]
-pub(crate) use design::SeedDoc;
+pub(crate) use figcraft::SeedDoc;
 pub use plugin::*;
 pub use terminal::*;
 
@@ -72,8 +67,6 @@ pub struct Panels {
     last_save: Option<Instant>,
     /// Orchestrators whose agent list in the sidebar is expanded past `SUBS_SHOWN`.
     pub agents_open: HashSet<u64>,
-    /// Design: the `FigCraft` document on screen and its cached frame images.
-    design: design::State,
     /// The connection to `FigCraft` for the pane's scope (card #704): the state it draws is `Ui::design`.
     pub(crate) design_source: Option<std::sync::Arc<moe_figcraft::Source>>,
     /// Task Manager: samples, expanded rows, sort, cached disk sizes.
@@ -107,7 +100,6 @@ impl Panels {
             changes_scope: None,
             last_save: None,
             agents_open: HashSet::new(),
-            design: design::State::default(),
             design_source: None,
             res: taskmgr::State::default(),
         }

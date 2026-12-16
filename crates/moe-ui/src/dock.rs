@@ -1,8 +1,8 @@
 //! The dock (card #703): the session's chat with the panes around it. The panes are tabs of a side dock, tiles beside the chat split by
 //! draggable splitters, or floating popups; each has a header (what it is, place, add, close), and with no pane chosen the dock lists them,
 //! like Claude's. The geometry is `crate::tiles`; this is what draws it. `tiles_view` is `impl Ui`: the layout (which the shell saves per
-//! session) is read and written through [`ShellActions::layout_mut`] and [`ShellActions::save_layout`], the panes that are not `impl Ui`
-//! yet (the Design pane) through [`ShellActions::design_pane`], and the pane's own drag state lives in [`Ui::dock`].
+//! session) is read and written through [`ShellActions::layout_mut`] and [`ShellActions::save_layout`], every pane is `impl Ui` (the chat
+//! is the one the shell passes in), and the dock's own drag state lives in [`Ui::dock`].
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -322,7 +322,7 @@ impl Ui {
             Pane::Side => shell.ui().side_panel(shell.i18n(), &*shell, sid, p),
             Pane::Changes => Ui::changes_panel(shell, sid, p, cx),
             Pane::Tasks => shell.ui().tasks_panel(shell.i18n(), &*shell, sid, p, cx),
-            Pane::Design => shell.design_pane(sid, p, window, cx),
+            Pane::Design => Ui::design_panel(shell, sid, p, window, cx),
             Pane::Resources => Ui::taskmgr_panel(shell, p, cx),
             Pane::Artifact => shell.ui().artifact_panel(shell.i18n(), &*shell, sid, p, cx).unwrap_or_else(|| div().into_any_element()),
             Pane::Plugin => Ui::plugin_view_panel(&*shell, sid, plugin_views, p, cx),

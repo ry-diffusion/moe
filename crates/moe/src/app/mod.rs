@@ -92,8 +92,6 @@ pub struct Moe {
     pub attachments: Vec<Img>,
     /// Files and folders attached by path, shown as chips (card #493); sent as `resource_link`s.
     pub files: Vec<moe_core::FileRef>,
-    /// Design frames/layers dragged into the composer (`design_ref.rs`).
-    pub design_refs: crate::design_ref::Refs,
     pub agent: AgentKind,
     pub cwd: PathBuf,
     pub level: Level,
@@ -378,7 +376,6 @@ impl Moe {
             composer,
             attachments: vec![],
             files: vec![],
-            design_refs: crate::design_ref::Refs::default(),
             agent: s.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(AgentKind::Claude),
             cwd,
             level: s.level.as_deref().and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l)).unwrap_or_default(),
