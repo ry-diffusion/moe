@@ -539,7 +539,7 @@ impl Ui {
         let working = s.running() && !win.skip_to(idx + 1).any(|x| matches!(x, Item::Plan(_)));
         let (done, total) = (steps.iter().filter(|s| s.status == StepStatus::Done).count(), steps.len());
         let working = working && done < total;
-        let current = plan_current(steps).and_then(|n| steps.get(n)).map(|st| st.content.clone()).unwrap_or_default();
+        let current = plan_current(steps).and_then(|n| steps.get(n)).map_or_default(|st| st.content.clone());
         let frac = if total == 0 { 0. } else { done as f32 / total as f32 };
         let from = if total == 0 { 0. } else { done.saturating_sub(1) as f32 / total as f32 };
         let fill = div().debug_selector(|| "plan-fill".into()).h_full().rounded_full().bg(p.green);
