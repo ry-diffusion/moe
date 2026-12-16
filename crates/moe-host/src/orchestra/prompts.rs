@@ -84,6 +84,10 @@ pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &Boar
                 "depends_on": deps, "blocked_by": blockers,
                 "note": c.note.as_deref().map(cut), "external_id": c.external_id, "consequences": super::report_json(c),
             });
+            // Bundles (card #696): extra fields only on a bundle and on its members, so no other card changes shape.
+            for (k, extra) in super::bundle::board_fields(c, cards) {
+                v[k] = extra;
+            }
             if full {
                 let log = crate::store::read("card events", |db| db.events(c.id)).unwrap_or_default();
                 v["log"] = json!(log.iter().map(|e| json!({"at": e.at, "kind": e.kind, "text": e.text})).collect::<Vec<_>>());
@@ -131,6 +135,8 @@ ADRs so far: {adr_list}.
 Rails Moe enforces: at most {wip} workers at once (gate runs do not take a worker slot: they wait in their own gate queue, and a spawn refusal reads 'workers W/L, gates G/C'); workers cannot spawn workers; a worker that goes silent loses its card (lease) and it returns to the inbox; anything that needs a human goes to needs_you with one clear question.
 
 To free a worker's slot, stop_session with end=true. Pass lane=\"needs_you\" to park its card there in the same step that drops the lease; without lane the card goes to the inbox, and Autopilot will not restart it until you move it or call spawn_worker (ADR 0082).
+
+Bundles: cards of one set that touch the same files (a split in several steps, sibling cards) go in a bundle with board_bundle (1 to 6 inbox cards): one worker, one branch, one gate, one review and one integrate for all, instead of paying that once per card and merging siblings three times. Members stay on the board but never run alone: spawn_worker, Autopilot and integrate take the bundle, and board_move of a member is refused (move the bundle, or board_bundle remove it first). board_list shows `bundle.members` on the bundle and `bundle_of` on a member. When the bundle lands, the members its worker listed as `complete:` go to done with it and the rest return to the inbox.
 
 Tools (Moe's sessions MCP): board_list, board_add, board_move, board_decide, adr, spawn_worker, integrate, set_base_branch, plus list_sessions (live sessions and your workers, last_message cut; all:true, status, project or session_id for more)/get_session/send_message to talk to workers.
 For GitHub CI waits: call watch_pr once with repo, pr and a reminder in on_finish, then END YOUR TURN. Moe monitors in background and notifies this session when checks finish, including the head SHA. Do not loop on gh, get_session or watch_pr. Verify the SHA before a merge the user authorized.

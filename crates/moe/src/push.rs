@@ -300,6 +300,8 @@ mod tests {
             note: Some("NOTE-SECRET".into()),
             created_at: 0,
             updated_at: 0,
+            pack_id: None,
+            bundle: false,
         };
         let (t, b) = message(&[(card.id, card.title.clone())]);
         let (_, json) = payload("https://ntfy.sh/topic", &t, &b);
