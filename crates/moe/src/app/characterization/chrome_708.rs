@@ -142,7 +142,12 @@ fn the_slow_io_chip_and_its_popover_follow_the_pop_state(cx: &mut TestAppContext
         frames(vcx, 3);
         assert!(!drawn(vcx, "tb-slow-io-list"), "dark={dark}: closed at first");
         m.update(vcx, |m, cx| m.pop_set(Pop::SlowIo, true, cx));
-        frames(vcx, 3);
+        // The toast tick re-reads the real I/O stats (quiet in a test) and may clear the flag between two frames when the machine is loaded;
+        // the test owns the flag, so it puts it back before each frame.
+        for _ in 0..3 {
+            m.update(vcx, |m, _| m.io_slow = true);
+            frame(vcx);
+        }
         assert!(drawn(vcx, "tb-slow-io-list"), "dark={dark}: open when asked");
         m.update(vcx, |m, cx| {
             m.pop_set(Pop::SlowIo, false, cx);
