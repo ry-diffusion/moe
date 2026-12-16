@@ -163,78 +163,13 @@ impl Moe {
         cx.notify();
     }
 
-    /// Opens a confirmation dialog to rewind the conversation (and optionally files) to user message `idx` (ADR 0020).
-    pub fn open_rewind_dialog(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        use gpui::prelude::*;
-        use gpui::component::WindowExt as _;
-        use gpui::component::button::{Button, ButtonVariants as _};
-        use gpui::component::{Sizable as _, h_flex, v_flex};
-
-        let Some((cwd, key, excerpt)) = self.sessions().get(sid).and_then(|s| {
-            let Item::User { text, .. } = s.transcript().items.get(idx)? else { return None };
-            let line = text.lines().next().unwrap_or_default().chars().take(90).collect::<String>();
-            Some((s.cwd().to_path_buf(), s.key().to_string(), line))
-        }) else {
-            return;
-        };
-        let ckpt = moe_host::checkpoint::ref_name(&key, idx);
-        let has_ckpt = moe_host::checkpoint::exists(&cwd, &ckpt);
-        let title = self.i18n.t("rewind-title");
-        let body = if has_ckpt { self.i18n.t("rewind-body-files") } else { self.i18n.t("rewind-body-chat") };
-        let lbl_both = self.i18n.t("rewind-both");
-        let lbl_chat = self.i18n.t("rewind-chat-only");
-        let lbl_cancel = self.i18n.t("rewind-cancel");
-        let moe = cx.entity();
-
-        crate::view::open_dialog_with(window, cx, move |d, _, cx| {
-            let (m1, m2) = (moe.clone(), moe.clone());
-            let (b_txt, exc, l_both, l_chat, l_cancel) = (body.clone(), excerpt.clone(), lbl_both.clone(), lbl_chat.clone(), lbl_cancel.clone());
-            d.title(title.clone()).w(gpui::px(440.)).child(crate::view::dialog_body(
-                v_flex()
-                    .gap(gpui::px(12.))
-                    .child(gpui::div().text_size(gpui::px(13.)).child(b_txt))
-                    .child(
-                        gpui::div()
-                            .px(gpui::px(10.))
-                            .py(gpui::px(6.))
-                            .rounded(gpui::px(6.))
-                            .text_size(gpui::px(12.))
-                            .child(format!("“{exc}”")),
-                    )
-                    .child(
-                        h_flex()
-                            .justify_end()
-                            .gap(gpui::px(8.))
-                            .child(
-                                Button::new("rewind-cancel")
-                                    .ghost()
-                                    .small()
-                                    .label(l_cancel)
-                                    .on_click(|_, window, cx| window.close_dialog(cx)),
-                            )
-                            .child(
-                                Button::new("rewind-chat")
-                                    .small()
-                                    .label(l_chat)
-                                    .on_click(move |_, window, cx| {
-                                        window.close_dialog(cx);
-                                        m1.update(cx, |this, cx| this.perform_rewind(sid, idx, false, window, cx));
-                                    }),
-                            )
-                            .when(has_ckpt, |row| {
-                                row.child(
-                                    Button::new("rewind-both")
-                                        .primary()
-                                        .small()
-                                        .label(l_both)
-                                        .on_click(move |_, window, cx| {
-                                            window.close_dialog(cx);
-                                            m2.update(cx, |this, cx| this.perform_rewind(sid, idx, true, window, cx));
-                                        }),
-                                )
-                            }),
-                    ), cx))
-        });
+    /// What the rewind dialog says of your message `idx`: its first line, and whether its files have a checkpoint (ADR 0020).
+    pub(crate) fn rewind_info(&self, sid: u64, idx: usize) -> Option<moe_ui::dialogs::RewindInfo> {
+        let s = self.sessions().get(sid)?;
+        let Item::User { text, .. } = s.transcript().items.get(idx)? else { return None };
+        let excerpt = text.lines().next().unwrap_or_default().chars().take(90).collect::<String>();
+        let ckpt = moe_host::checkpoint::ref_name(s.key(), idx);
+        Some(moe_ui::dialogs::RewindInfo { excerpt, has_checkpoint: moe_host::checkpoint::exists(s.cwd(), &ckpt) })
     }
 
     /// Rewinds session `sid` to user message `idx`, optionally restoring worktree files from its

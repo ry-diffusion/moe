@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::component::menu::PopupMenu;
-use gpui::{AnyElement, Context};
+use gpui::Context;
 use moe_acp::AgentKind;
 use moe_core::Item;
 use moe_proto::CardView as Card;
@@ -13,6 +13,7 @@ use moe_ui::board::{BoardAct, MenuEntry, OrchStatus, clean_status_line};
 use moe_ui::board_view::{BoardHead, DesignPickItem, Picker, PickerView, WatcherRowView, WorkerFooter};
 
 use crate::app::Moe;
+#[cfg(test)]
 use crate::theme::Pal;
 
 /// "Reviewers" label: the engine and model a card's reviewer opens with.
@@ -189,13 +190,6 @@ impl Moe {
         self.refresh_board_async(cx);
         self.refresh_watchers(cx);
         cx.notify();
-    }
-
-    /// The board of `project`: the cards come from the read model, the screen is `moe_ui::board_view` (card #701).
-    pub fn board_view(&mut self, project: &Path, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        // Read through the in-process client (ADR 0049, phase 1.3), before anything borrows `self`.
-        let cards = self.board_cards_via_client(project, cx);
-        self.ui.board_view(self, project, &cards, p, cx)
     }
 
     /// The engines and models of the project's three roles, as the Host's picks and the installed models give them.

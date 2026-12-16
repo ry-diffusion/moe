@@ -6,8 +6,9 @@
 //! - `moe mcp`: the sessions MCP server agents get (forwards to the running app).
 //! - `moe acp claude|codex`: Moe's own ACP adapters for those CLIs.
 
-use moe_core::ph;
-use moe_ui::{slow, spinner, tiles};
+use moe_ui::{slow, tiles};
+#[cfg(test)]
+use moe_ui::spinner;
 mod app;
 mod assets;
 mod design_ref;

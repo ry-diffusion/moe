@@ -59,8 +59,12 @@ pub trait ShellActions: Sized + 'static {
     fn retry(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>);
     /// Your message's footer: take it back into the composer to edit.
     fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>);
-    /// Your message's footer: the dialog to rewind the session to it.
-    fn open_rewind_dialog(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>);
+    /// The rewind dialog's button: the session goes back to your message `idx`, with its files too when `restore_files`.
+    fn perform_rewind(&mut self, sid: u64, idx: usize, restore_files: bool, window: &mut Window, cx: &mut Context<Self>);
+    /// The edit-project dialog: the name is saved, the icon is picked or goes back to the discovered one.
+    fn rename_project(&mut self, project: &Path, name: &str, cx: &mut Context<Self>);
+    fn pick_project_icon(&mut self, project: PathBuf, cx: &mut Context<Self>);
+    fn set_project_icon(&mut self, project: &Path, icon: Option<PathBuf>, cx: &mut Context<Self>);
     /// The orchestrator's suggestion row: send it.
     fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>);
     /// One message of a group chat (`idx` an absolute item index): the row, and whether it continues the author's run above it.
@@ -370,6 +374,36 @@ pub trait ShellActions: Sized + 'static {
     fn set_view_mode(&mut self, mode: crate::ui::TranscriptView, cx: &mut Context<Self>);
     /// The slow I/O popover asks to open or close (a close starts its exit).
     fn slow_io_pop_set(&mut self, open: bool, cx: &mut Context<Self>);
+
+    // ---- The frame (card #691). One block: what the window's frame asks of the shell. ----
+    /// Everything a frame needs ready before it draws and that is not drawing: the exits catch up, the placeholder and the card titles refresh, a new
+    /// question takes the keyboard, the attachments get their textures. Called once at the top of the frame.
+    fn begin_frame(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The cards of `project`'s board, read through the client.
+    fn board_cards(&mut self, project: &Path, cx: &mut Context<Self>) -> std::sync::Arc<Vec<moe_proto::CardView>>;
+    /// What the composer shows now (the shell gathers it, the box is `Ui::composer`).
+    fn composer_props(&self, p: &crate::theme::Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> crate::composer::ComposerProps;
+    /// A design element dropped on the chat lands in the composer.
+    fn add_design_ref(&mut self, d: &crate::design_ref::DesignDrag, cx: &mut Context<Self>);
+    /// The × of a toast.
+    fn dismiss_toast(&mut self, plugin: &str, id: &str, cx: &mut Context<Self>);
+    /// A button of an app toast (not a plugin's).
+    fn app_toast_action(&mut self, id: &str, action: &str, cx: &mut Context<Self>);
+    /// The window's key actions (⌘ shortcuts), one method each.
+    fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    fn toggle_lang(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    fn copy_last(&mut self, cx: &mut Context<Self>);
+    /// ⌘B: the board of the project the open session belongs to.
+    fn open_current_board(&mut self, cx: &mut Context<Self>);
+    fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    fn open_chat_find(&mut self, window: &mut Window, cx: &mut Context<Self>);
+}
+
+/// The tab that is leaving under the frame's new one (card #633, #691): the Board keeps its project to draw it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutgoingTab {
+    Chat,
+    Board(PathBuf),
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
@@ -392,6 +426,10 @@ pub trait ShellReads {
     fn items_rev(&self, s: &dyn SessionRead) -> (bool, u64);
     /// The name of a project folder.
     fn project_name(&self, project: &Path) -> String;
+    /// The project's icon file: the user's pick, else the discovered one.
+    fn project_icon_file(&self, project: &Path) -> Option<PathBuf>;
+    /// What the rewind dialog says of your message `idx` (`None`: it is not a message of yours).
+    fn rewind_info(&self, sid: u64, idx: usize) -> Option<crate::dialogs::RewindInfo>;
     /// The name of the working folder a new conversation starts in (the hero says it).
     fn cwd_name(&self) -> String;
     /// The sessions the screens read.
@@ -526,8 +564,8 @@ pub trait ShellReads {
     fn sleep_clock(&self, until: i64) -> String;
     /// The hover card of a card, built when asked.
     fn card_popover(&self, id: i64) -> Option<std::rc::Rc<dyn Fn(&mut App) -> AnyView>>;
-    /// The lane badge of card `card_id` for a session with `role` (the board's label and colour), if the card is on the board.
-    fn card_badge(&self, card_id: i64, role: &str, p: &crate::theme::Pal) -> Option<gpui::AnyElement>;
+    /// A card's lane and the flags its badge shows: (lane, sent back, in review, being integrated).
+    fn card_badge_state(&self, card_id: i64) -> Option<(String, bool, bool, bool)>;
     /// The persona a worker of card `card_id` goes by (ADR 0046).
     fn persona_name(&self, card_id: i64) -> Option<String>;
     /// Now in the user's time zone (this crate has no clock that works on wasm32).
@@ -595,8 +633,6 @@ pub trait ShellReads {
     fn settings_notice_projects(&self) -> Vec<PathBuf>;
     /// The plugins, as their cards show them.
     fn settings_plugins(&self) -> Vec<crate::settings::PluginCard>;
-    /// Where the plugins live.
-    fn settings_plugins_dir(&self) -> PathBuf;
     /// What the probe of the CLIs and accounts found.
     fn settings_cli(&self) -> crate::settings::CliProbe;
     /// Some engines have no control over the signature: the page says so.
@@ -633,4 +669,20 @@ pub trait ShellReads {
     fn rename_input(&self) -> &gpui::Entity<gpui::component::input::InputState>;
     /// The slow I/O popover: whether it is asked open, and whether it is drawn leaving.
     fn slow_io_pop(&self) -> (bool, bool);
+
+    // ---- The frame (card #691). ----
+    /// The project whose board is on screen.
+    fn board_project(&self) -> Option<PathBuf>;
+    /// The "start a project" flow replaces the chat.
+    fn creating(&self) -> bool;
+    /// The group chat's members panel is open.
+    fn members_open(&self) -> bool;
+    /// The startup screen is up while plugins compile.
+    fn booting(&self) -> bool;
+    /// The tab that left, until its exit is over.
+    fn outgoing_tab(&self) -> Option<OutgoingTab>;
+    /// The window's root focus handle (the key context).
+    fn frame_focus(&self) -> &gpui::FocusHandle;
+    /// The plugin that is loading now, for the splash.
+    fn loading_plugin(&self) -> Option<String>;
 }

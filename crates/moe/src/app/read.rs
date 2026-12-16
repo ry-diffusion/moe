@@ -142,8 +142,16 @@ impl moe_ui::shell::ShellReads for Moe {
         Some(std::rc::Rc::new(move |cx| cx.new(|_| pop.clone()).into()))
     }
 
-    fn card_badge(&self, card_id: i64, role: &str, p: &moe_ui::theme::Pal) -> Option<gpui::AnyElement> {
-        self.badge_for_card(card_id, role, p)
+    fn project_icon_file(&self, project: &std::path::Path) -> Option<std::path::PathBuf> {
+        Moe::project_icon_file(self, project)
+    }
+
+    fn rewind_info(&self, sid: u64, idx: usize) -> Option<moe_ui::dialogs::RewindInfo> {
+        Moe::rewind_info(self, sid, idx)
+    }
+
+    fn card_badge_state(&self, card_id: i64) -> Option<(String, bool, bool, bool)> {
+        Moe::card_badge_state(self, card_id)
     }
 
     fn persona_name(&self, card_id: i64) -> Option<String> {
@@ -482,10 +490,6 @@ impl moe_ui::shell::ShellReads for Moe {
         self.ss_plugins()
     }
 
-    fn settings_plugins_dir(&self) -> std::path::PathBuf {
-        moe_plugins::plugins_dir()
-    }
-
     fn settings_cli(&self) -> moe_ui::settings::CliProbe {
         self.ss_cli()
     }
@@ -565,6 +569,38 @@ impl moe_ui::shell::ShellReads for Moe {
 
     fn plugins_loading(&self) -> moe_ui::bands::PluginsLoading {
         self.with_plugin_shared(|sh| (!sh.ready).then(|| sh.loading.clone()))
+    }
+
+    // ---- The frame (card #691). ----
+    fn board_project(&self) -> Option<std::path::PathBuf> {
+        self.board.clone()
+    }
+
+    fn creating(&self) -> bool {
+        self.create.is_some()
+    }
+
+    fn members_open(&self) -> bool {
+        self.members_open
+    }
+
+    fn booting(&self) -> bool {
+        self.booting
+    }
+
+    fn outgoing_tab(&self) -> Option<moe_ui::shell::OutgoingTab> {
+        self.exits.tab.leaving.shown().map(|(was, _)| match was {
+            crate::app::exits::Tab::Board(project) => moe_ui::shell::OutgoingTab::Board(project.clone()),
+            crate::app::exits::Tab::Chat => moe_ui::shell::OutgoingTab::Chat,
+        })
+    }
+
+    fn frame_focus(&self) -> &gpui::FocusHandle {
+        &self.focus
+    }
+
+    fn loading_plugin(&self) -> Option<String> {
+        self.door_plugins_loading()
     }
 }
 

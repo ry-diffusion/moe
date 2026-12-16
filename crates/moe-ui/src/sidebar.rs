@@ -86,7 +86,7 @@ impl Ui {
         } else {
             indicator.into_any_element()
         };
-        let badge = show_badge.then(|| leading_card_id(s).and_then(|card_id| reads.card_badge(card_id, s.role(), &p))).flatten();
+        let badge = show_badge.then(|| leading_card_id(s).and_then(|card_id| crate::card_badge::badge_element(reads, card_id, s.role(), &p))).flatten();
         let vis = visible.clone();
         let bulk_ids: Option<Vec<u64>> = (multi_on && selected.len() > 1).then(|| selected.iter().copied().collect());
         let menu = reads.session_menu(id, bulk_ids, cx);
@@ -375,7 +375,7 @@ impl Ui {
                         AgentGroup::Card { card_id, sessions } => {
                             let first = sessions.first().and_then(|sid| ix.get(*sid)).map(|s| s.display_title().to_string());
                             let card_title = plain_card_name(card_id, reads.card_title(card_id).as_deref(), first.as_deref());
-                            let badge = reads.card_badge(card_id, "worker", &p).or_else(|| reads.card_badge(card_id, "reviewer", &p));
+                            let badge = crate::card_badge::badge_element(reads, card_id, "worker", &p).or_else(|| crate::card_badge::badge_element(reads, card_id, "reviewer", &p));
                             let first_sid = sessions.first().copied();
                             list = list.child(
                                 h_flex()
