@@ -204,7 +204,7 @@ impl Ui {
             }
             Item::Thought { text, ms, .. } => self.thought(i, shell, s, idx, text, *ms, &p, cx),
             Item::Tool(t) => self.tool(i, shell, s, idx, t, &p, cx),
-            Item::Plan(steps) => self.plan(i, k, steps, &p),
+            Item::Plan(steps) => self.plan(i, shell, s, idx, steps, &p, cx),
             Item::Permission(perm) => self.permission_card(shell, sid, idx, perm, crate::ask::Place::Flow, &p, cx),
             Item::Orchestrator { decision: Decision::Done, .. } => div().into_any_element(),
             Item::Orchestrator { decision, sent } => {
@@ -479,8 +479,10 @@ impl Ui {
         // Only the newest group is live; earlier ones in a running turn are settled.
         let live = ended.is_none() && s.running() && to == win.len();
         // Groups share the first row's transcript index, but disclosure states are independent.
-        let group = usize::MAX - 4 - from;
-        let open = shell.is_open(sid, group) ^ (shell.view_mode() == TranscriptView::Verbose);
+        let group = crate::chat::group_key(from);
+        // Scrolled far away in a long transcript, a group the person left open is drawn folded; their own flag stays, so it is open again on return.
+        let folded = shell.view_mode() == TranscriptView::Normal && self.folded.contains(&(sid, group));
+        let open = (shell.is_open(sid, group) ^ (shell.view_mode() == TranscriptView::Verbose)) && !folded;
         let base = format!("{}/", s.cwd().display());
         // Claude: live → the current step, shimmering; settled → a summary of what was done
         // ("Ran 4 commands, read 2 files, used backboard"). Time only past a minute.
@@ -524,37 +526,57 @@ impl Ui {
         v_flex().w_full().child(header).child(reveal(eid("stepsc", key(sid, from)), open, list)).into_any_element()
     }
 
-    /// The plan card with a progress ring like Antigravity's, steps like Claude's task list.
-    pub fn plan(&self, i: &I18n, k: u64, steps: &[Step], p: &Pal) -> AnyElement {
-        let p = *p;
-        let done = steps.iter().filter(|s| s.status == StepStatus::Done).count();
-        let total = steps.len().max(1);
-        let (from, to) = (done.saturating_sub(1) as f32 / total as f32, done as f32 / total as f32);
-        v_flex()
-            .gap(z(SP_1))
-            .p(z(SP_4))
-            .rounded(z(RAD_LG))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.card)
-            .child(
-                h_flex()
-                    .gap(z(SP_2))
-                    .text_size(z(TXT_BASE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(icon(ph!("list-checks"), 15., p.muted))
-                    .child(i.t("plan"))
-                    .child(div().flex_1())
-                    .child(div().text_color(p.subtle).font_weight(FontWeight::NORMAL).child(i.ta("steps", &[("done", done.into()), ("total", steps.len().into())]))),
+    /// The agent's plan as a quiet strip (card #679, research doc #672 sections 2.1.8 and 3): the step it is on in the text colour, the
+    /// done/total count and a thin bar that, while the agent works, carries a soft moving band (still under Reduce motion). A click opens
+    /// the whole list under it. The warm palette stays.
+    pub fn plan<V: ShellActions + ShellReads>(&self, i: &I18n, shell: &V, s: &dyn SessionRead, idx: usize, steps: &[Step], p: &Pal, cx: &mut Context<V>) -> AnyElement {
+        let (sid, p) = (s.id(), *p);
+        let k = key(sid, idx);
+        let open = shell.is_open(sid, idx);
+        let reduce = crate::motion::Motion::reduce(cx);
+        let win = shell.items_of(s);
+        // Only the newest plan of a running turn is being worked on.
+        let working = s.running() && !win.skip_to(idx + 1).any(|x| matches!(x, Item::Plan(_)));
+        let (done, total) = (steps.iter().filter(|s| s.status == StepStatus::Done).count(), steps.len());
+        let working = working && done < total;
+        let current = plan_current(steps).and_then(|n| steps.get(n)).map_or_default(|st| st.content.clone());
+        let frac = if total == 0 { 0. } else { done as f32 / total as f32 };
+        let from = if total == 0 { 0. } else { done.saturating_sub(1) as f32 / total as f32 };
+        let fill = div().debug_selector(|| "plan-fill".into()).h_full().rounded_full().bg(p.green);
+        let fill: AnyElement = if reduce {
+            fill.w(relative(frac)).into_any_element()
+        } else {
+            fill.with_animation(eid("planbar", k * 100 + done as u64), crate::motion::timed(crate::motion::FILL), move |el, v| el.w(relative(from + (frac - from) * v))).into_any_element()
+        };
+        let band = (working && !reduce).then(|| {
+            div().debug_selector(|| "plan-band".into()).absolute().top_0().h_full().w(relative(0.3)).rounded_full().bg(p.acc.opacity(0.75)).with_animation(
+                eid("planband", k),
+                gpui::Animation::new(std::time::Duration::from_millis(1600)).repeat().with_easing(gpui::ease_in_out),
+                |el, v| el.left(relative(-0.3 + 1.3 * v)),
             )
-            .child(
-                div().h(z(SP_1)).my(z(SP_1)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(p.green).with_animation(
-                    eid("planbar", k * 100 + done as u64),
-                    crate::motion::timed(crate::motion::FILL),
-                    move |el, v| el.w(relative(from + (to - from) * v)),
-                )),
-            )
-            .children(steps.iter().enumerate().map(|(n, st)| {
+        });
+        let track = div().debug_selector(|| "plan-track".into()).relative().overflow_hidden().w(z(56.)).h(z(SP_1)).flex_none().rounded_full().bg(p.fill).child(fill).children(band);
+        let header = h_flex()
+            .id(eid("plan", k))
+            .debug_selector(|| "plan-strip".into())
+            .gap(z(SP_2))
+            .items_center()
+            .rounded(z(RAD_SM))
+            .py(z(SP_1))
+            .cursor_pointer()
+            .text_size(z(TXT_BASE))
+            .line_height(z(LEAD_MD))
+            .text_color(p.muted)
+            .hover(move |st| st.bg(p.hover))
+            .child(icon(ph!("list-checks"), 14., p.subtle))
+            .child(div().flex_1().min_w_0().truncate().text_color(p.text).font_weight(FontWeight::MEDIUM).child(if current.is_empty() { i.t("plan") } else { current }))
+            .child(div().debug_selector(|| "plan-count".into()).flex_none().text_color(p.subtle).child(i.ta("steps", &[("done", done.into()), ("total", total.into())])))
+            .child(track)
+            .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, idx, cx)));
+        let mut list = v_flex().pt(z(SP_1)).pl(z(SP_3)).gap(z(SP_1)).border_l_1().border_color(p.line);
+        if open {
+            list = list.children(steps.iter().enumerate().map(|(n, st)| {
                 let marker: AnyElement = match st.status {
                     StepStatus::Done => crate::status::status_icon("", 15., crate::status::Status::Ok, &p),
                     StepStatus::Running => crate::status::status_icon(eid("stepsp", k * 100 + n as u64), 15., crate::status::Status::Running, &p),
@@ -566,8 +588,9 @@ impl Ui {
                     .text_size(z(TXT_BASE))
                     .child(div().w(z(SP_4)).flex().justify_center().child(marker))
                     .child(div().when(st.status == StepStatus::Done, |d| d.line_through().text_color(p.subtle)).when(st.status == StepStatus::Running, |d| d.font_weight(FontWeight::MEDIUM)).child(st.content.clone()))
-            }))
-            .into_any_element()
+            }));
+        }
+        v_flex().w_full().child(header).child(reveal(eid("planc", k), open, list)).into_any_element()
     }
 
     pub fn user_bubble<V: ShellActions>(&self, i: &I18n, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], p: &Pal, cx: &mut Context<V>) -> impl IntoElement {
@@ -592,6 +615,11 @@ impl Ui {
                     .child(self.md_view(id, text, cx)))
             })
     }
+}
+
+/// The step a plan strip names: the one running, else the first still pending, else (all done) the last one.
+pub fn plan_current(steps: &[Step]) -> Option<usize> {
+    steps.iter().position(|s| s.status == StepStatus::Running).or_else(|| steps.iter().position(|s| s.status == StepStatus::Pending)).or_else(|| steps.len().checked_sub(1))
 }
 
 /// A settled thought's row label: the caption alone when open, else the caption and a one-line preview of what it thought.
