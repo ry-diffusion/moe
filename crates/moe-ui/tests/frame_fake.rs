@@ -12,6 +12,7 @@ use gpui::component::input::{InputState, TextareaState};
 use gpui::{AppContext as _, AnyView, App, Context, Entity, FocusHandle, IntoElement, ListState, Render, ScrollHandle, TestAppContext, Window};
 use moe_proto::client::ItemWindow;
 use moe_proto::{SessionRead, SessionsRead};
+use gpui::{ParentElement as _, Styled as _};
 use moe_ui::Ui;
 use moe_ui::shell::{OutgoingTab, QueueOp, ShellActions, ShellReads};
 
@@ -42,6 +43,9 @@ struct Fake {
     search: moe_ui::search::SbSearch,
     toasts: moe_ui::toast::Toasts,
     res: moe_ui::taskmgr::ResData,
+    /// Card #699: when set, the window draws this one item of this session instead of the frame, and the shell calls below are recorded.
+    row: Option<(moe_host::session::Session, moe_core::Item)>,
+    calls: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
 }
 
 impl Fake {
@@ -58,13 +62,20 @@ impl Fake {
             search: moe_ui::search::SbSearch::default(),
             toasts: moe_ui::toast::Toasts::default(),
             res: moe_ui::taskmgr::ResData::default(),
+            row: None,
+            calls: Default::default(),
         }
     }
 }
 
 impl Render for Fake {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        Ui::frame(self, window, cx)
+        if let Some((s, item)) = &self.row {
+            let p = moe_ui::theme::Pal::of(cx);
+            let el = self.ui.item(&self.i18n, self, s, 0, item, &p, cx);
+            return gpui::div().w(gpui::px(900.)).child(el).into_any_element();
+        }
+        Ui::frame(self, window, cx).into_any_element()
     }
 }
 
@@ -196,8 +207,8 @@ impl ShellActions for Fake {
     fn design_seen(&mut self, card: i64, cx: &mut Context<Self>) {}
     fn commit_changes(&mut self, cx: &mut Context<Self>) {}
     fn present_probe(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>) {}
-    fn present_open(&mut self, sid: u64, path: String, cx: &mut Context<Self>) {}
-    fn present_download(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>) {}
+    fn present_open(&mut self, sid: u64, path: String, cx: &mut Context<Self>) { self.calls.borrow_mut().push(format!("open {sid} {path}")); }
+    fn present_download(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>) { self.calls.borrow_mut().push(format!("download {sid} {paths:?}")); }
     fn design_refresh(&mut self, root: PathBuf, want: Option<String>, epoch: u64, cx: &mut Context<Self>) {}
     fn design_drop_source(&mut self) {}
     fn design_render(&mut self, key: moe_ui::design::Key, node: i64, scale: f32, epoch: u64, cx: &mut Context<Self>) {}
@@ -432,4 +443,36 @@ fn the_frame_draws_the_window_from_a_fake_shell_in_light_and_dark(cx: &mut TestA
             assert!(vcx.debug_bounds(sel).is_some(), "{mode}: {sel} draws from the fake shell");
         }
     }
+}
+
+/// Card #699: a chat row with presented files, drawn by `Ui::item` over a recording shell. Open and Download reach `ShellActions` with the session
+/// and the exact path (as `String`s, so nothing is a command line), and Download all with every path.
+#[gpui::test]
+fn open_and_download_reach_the_shell_with_the_exact_paths(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui::component::init(cx);
+        moe_ui::motion::Motion::set_reduce(cx, true);
+    });
+    let name = "a; rm -rf ~ $(id).3mf";
+    let (a, b) = (format!("/work/out/{name}"), "/work/out/notes.pdf".to_string());
+    let file = |path: &str, name: &str| moe_core::FileRef { path: path.into(), name: name.into(), size: 10, kind: moe_core::FileKind::File, unreachable: false };
+    let item = moe_core::Item::Files { caption: String::new(), files: vec![file(&a, name), file(&b, "notes.pdf")] };
+    let session = moe_host::session::Session::new(7, moe_acp::AgentKind::Claude, "/work".into(), moe_core::Level::Off);
+    let (fake, vcx) = cx.add_window_view(Fake::new);
+    fake.update(vcx, |f, _| {
+        for p in [&a, &b] {
+            f.ui.presented.insert(p.clone(), moe_ui::present::Presented::File);
+        }
+        f.row = Some((session, item));
+    });
+    vcx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    // Two cards share the selector names; the debug selector resolves to the last one drawn, the second file's.
+    for sel in ["file-open", "file-download", "download-all"] {
+        let b = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} drawn"));
+        vcx.simulate_click(b.center(), gpui::Modifiers::default());
+    }
+    let calls = fake.read_with(vcx, |f, _| f.calls.borrow().clone());
+    assert_eq!(calls, [format!("open 7 {b}"), format!("download 7 {:?}", vec![&b]), format!("download 7 {:?}", vec![&a, &b])]);
 }
