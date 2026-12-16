@@ -2,6 +2,7 @@
 //! strip, the empty-board callout, the Consequences section of a card and the project's badge. The lanes and the cards come next.
 //! Clicks on the strip and the callout reach the shell through [`ShellActions::board_open_orchestrator`].
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use gpui::component::menu::{PopupMenu, PopupMenuItem};
@@ -32,6 +33,10 @@ pub fn lane_older(count: usize) -> usize {
 pub struct DragCard {
     pub id: i64,
     pub title: String,
+    /// The bundle the card is dragged out of (it is a member shown inside that bundle's card); `None` for a card of a lane.
+    pub pack: Option<i64>,
+    /// The card may join a bundle now (`moe_core::bundle::join_refusal` found nothing): a bundle in the inbox accepts the drop.
+    pub free: bool,
 }
 
 impl Render for DragCard {
@@ -154,6 +159,18 @@ pub enum BoardAct {
     WipLimit(i64),
     /// Stop the orchestrator and start it again.
     RestartOrchestrator,
+    /// A change of bundles (card #697): the Host writes it through the same function as the MCP's `board_bundle`.
+    Bundle(BundleOp),
+    /// Open the details of a bundle: its spec and log, and each member's (read off the UI thread into `Ui::board.pack_detail`).
+    BundleDetail(i64),
+}
+
+/// What the board asks of a bundle: the three gestures (the "Bundle" menu, a card dropped on a bundle, a member dragged out).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BundleOp {
+    Create { title: String, cards: Vec<i64> },
+    Add { pack: i64, cards: Vec<i64> },
+    Remove { pack: i64, card: i64 },
 }
 
 /// One line of a board menu, as data: a remote client draws the same menu from the same entries.
@@ -361,4 +378,61 @@ mod tests {
         );
         assert_eq!(clean_status_line("   \n  "), (String::new(), false));
     }
+}
+
+// ---- Bundles (card #697, ADR 0095). The rule is `moe_core::bundle`'s, the one the database and the MCP apply. ----
+
+use moe_core::bundle::{join_refusal, MAX_MEMBERS};
+use moe_proto::CardView;
+
+/// The title a bundle made from the board gets: the first card's, with how many more joined.
+pub fn default_bundle_title(i: &I18n, titles: &[&str]) -> String {
+    let first = titles.first().copied().unwrap_or_default();
+    let title = i.ta("bundle-default-title", &[("first", first.into())]);
+    match titles.len() {
+        0 | 1 => title,
+        n => i.ta("bundle-default-more", &[("title", title.into()), ("n", (n - 1).into())]),
+    }
+}
+
+/// The cards of `picked` plus `card` that may join a new bundle (inbox, no worker, no bundle), by id.
+pub fn joinable_selection(cards: &[CardView], picked: &HashSet<i64>, card: &CardView) -> Vec<i64> {
+    let mut ids: Vec<i64> = cards.iter().filter(|c| (picked.contains(&c.id) || c.id == card.id) && join_refusal(*c, &card.project, 0).is_none()).map(|c| c.id).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// The "Bundle" entries of an inbox card's menu; empty when the card cannot join (so nothing else changes in the menu).
+pub fn join_menu(i: &I18n, cards: &[CardView], picked: &HashSet<i64>, card: &CardView) -> Vec<MenuEntry> {
+    if join_refusal(card, &card.project, 0).is_some() {
+        return vec![];
+    }
+    let ids = joinable_selection(cards, picked, card);
+    if ids.len() > MAX_MEMBERS {
+        return vec![MenuEntry::note(i.ta("bundle-join-max", &[("max", MAX_MEMBERS.into())]))];
+    }
+    let label = if ids.len() > 1 { i.ta("bundle-join-n", &[("n", ids.len().into())]) } else { i.t("bundle-join") };
+    let titles: Vec<&str> = ids.iter().filter_map(|id| cards.iter().find(|c| c.id == *id)).map(|c| c.title.as_str()).collect();
+    vec![MenuEntry::item(label, false, BoardAct::Bundle(BundleOp::Create { title: default_bundle_title(i, &titles), cards: ids }))]
+}
+
+/// The entry of a member's menu: take it out of its bundle (a member already done stays with the bundle's history).
+pub fn member_menu(i: &I18n, member: &CardView) -> Vec<MenuEntry> {
+    match member.pack_id {
+        Some(pack) if member.lane != moe_proto::Lane::Done => vec![MenuEntry::item(i.t("bundle-take-out"), false, BoardAct::Bundle(BundleOp::Remove { pack, card: member.id }))],
+        _ => vec![],
+    }
+}
+
+/// What dropping `dragged` on bundle `pack` asks: add it, when it is free to join and the bundle has not started. `None` otherwise (a member
+/// dropped on a bundle, even its own, changes nothing: take it out first).
+pub fn drop_on_bundle(pack: &CardView, dragged: &DragCard) -> Option<BundleOp> {
+    (pack.bundle && pack.lane == moe_proto::Lane::Inbox && dragged.pack.is_none() && dragged.free && dragged.id != pack.id).then(|| BundleOp::Add { pack: pack.id, cards: vec![dragged.id] })
+}
+
+/// What dropping a member dragged out of its bundle on lane `lane` asks: taking it out, when it is dropped on the inbox, outside the bundle's card.
+/// A drop on another lane changes nothing (a member does not run alone).
+pub fn drop_out_on_lane(dragged: &DragCard, lane: &str) -> Option<BundleOp> {
+    let pack = dragged.pack?;
+    (lane == "inbox").then_some(BundleOp::Remove { pack, card: dragged.id })
 }
