@@ -258,6 +258,15 @@ pub enum Item {
     Chapter { title: String },
     /// An artifact version the agent published (card in the chat).
     Artifact { id: String, version: u32 },
+    /// Files the agent presents (the `present_files` tool, card #699, ADR 0098): pictures are drawn in the chat, the rest are cards to open or
+    /// download. Only paths and facts are kept (inside the session's folder, checked by [`crate::present`]), never the bytes.
+    Files {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        caption: String,
+        files: Vec<FileRef>,
+    },
+    /// An item a newer build wrote and this one does not know ([`lenient_item`]): kept so the indices stay the same, drawn as nothing.
+    Unknown,
     Error { text: String },
     /// Context compaction: running until `done`, then a marker (`from` = tokens before, `to` = after).
     Compact {
@@ -285,6 +294,37 @@ pub struct Usage {
 }
 
 /// A slash command or skill the agent advertises (ACP `available_commands_update`).
+/// Reads one item, and an item of a kind this build does not know (a newer build's) as [`Item::Unknown`] instead of failing the whole transcript
+/// or message it is in. Used by `#[serde(deserialize_with)]` wherever an item comes from storage or the wire. A genuinely broken item is
+/// swallowed the same way, and logged.
+pub fn lenient_item<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Item, D::Error> {
+    Lenient::deserialize(d).map(Lenient::into_item)
+}
+
+/// [`lenient_item`] for a list.
+pub fn lenient_items<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Item>, D::Error> {
+    Vec::<Lenient>::deserialize(d).map(|v| v.into_iter().map(Lenient::into_item).collect())
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Lenient {
+    Known(Item),
+    Other(serde::de::IgnoredAny),
+}
+
+impl Lenient {
+    fn into_item(self) -> Item {
+        match self {
+            Lenient::Known(i) => i,
+            Lenient::Other(_) => {
+                tracing::warn!("an item this build does not know was read as Unknown");
+                Item::Unknown
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(from = "CmdRepr")]
 pub struct Cmd {
@@ -336,4 +376,38 @@ pub(super) fn merge_commands(old: &[Cmd], update: &Value) -> Vec<Cmd> {
 
 fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
     *n == T::default()
+}
+
+#[cfg(test)]
+mod present_tests {
+    use super::*;
+
+    fn files() -> Item {
+        Item::Files {
+            caption: "the model".into(),
+            files: vec![FileRef { path: "/w/preview.png".into(), name: "preview.png".into(), size: 12, kind: FileKind::File, unreachable: false }],
+        }
+    }
+
+    #[test]
+    fn the_files_item_round_trips_and_an_empty_caption_is_not_written() {
+        let it = files();
+        assert_eq!(serde_json::from_str::<Item>(&serde_json::to_string(&it).unwrap()).unwrap(), it);
+        let bare = Item::Files { caption: String::new(), files: vec![] };
+        assert!(!serde_json::to_string(&bare).unwrap().contains("caption"));
+        assert_eq!(serde_json::from_str::<Item>(&serde_json::to_string(&bare).unwrap()).unwrap(), bare);
+    }
+
+    /// A transcript a newer build wrote (an item kind this build lacks) still opens: the item is `Unknown` and the rest is intact.
+    #[test]
+    fn an_item_of_a_kind_this_build_lacks_is_unknown_in_a_list() {
+        let json = r#"[{"Chapter":{"title":"a"}},{"Hologram":{"depth":3}},"Sparkle",{"Chapter":{"title":"b"}}]"#;
+        let items: Items = serde_json::from_str(json).unwrap();
+        assert_eq!(items.to_vec(), [Item::Chapter { title: "a".into() }, Item::Unknown, Item::Unknown, Item::Chapter { title: "b".into() }]);
+        assert_eq!(serde_json::from_str::<Item>("\"Unknown\"").unwrap(), Item::Unknown);
+        assert_eq!(serde_json::to_string(&Item::Unknown).unwrap(), "\"Unknown\"");
+        #[derive(Deserialize)]
+        struct One(#[serde(deserialize_with = "lenient_item")] Item);
+        assert_eq!(serde_json::from_str::<One>(r#"{"Hologram":1}"#).unwrap().0, Item::Unknown);
+    }
 }

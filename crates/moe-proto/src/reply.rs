@@ -197,6 +197,7 @@ pub struct SessionsReply {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct IndexedItem {
     pub index: usize,
+    #[serde(deserialize_with = "moe_core::lenient_item")]
     pub item: Item,
 }
 

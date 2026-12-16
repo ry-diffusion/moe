@@ -195,6 +195,24 @@ impl Host {
         Ok(format!("Artifact {} v{} ({}) is shown in Moe as a card; update it with id \"{}\".", art.title, art.version, art.kind, art.id))
     }
 
+    /// `present_files` (card #699, ADR 0098): shows files the agent made in the calling session's chat. Every path is checked against the session's
+    /// folder by [`moe_core::present`]; the item keeps paths and facts only. `MOE_NO_PRESENT_FILES=1` turns the tool off without touching saved
+    /// transcripts (the items already in them are still drawn).
+    pub fn present_files(&mut self, from: Option<u64>, a: &Value) -> Result<String, String> {
+        if !self.present_files_on {
+            return Err("present_files is turned off in this Moe".into());
+        }
+        let sid = from.ok_or("present_files works from inside a Moe session")?;
+        let paths: Vec<String> = a["paths"].as_array().ok_or("paths is required: a list of file paths")?.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
+        let caption: String = a["caption"].as_str().unwrap_or_default().trim().chars().take(500).collect();
+        let s = self.session_mut(sid).ok_or("calling session is gone")?;
+        let files = moe_core::present::describe_all(&s.cwd, &paths).map_err(|e| e.to_string())?;
+        let n = files.len();
+        tracing::info!(sid, files = n, "files presented");
+        s.t.items.push(Item::Files { caption, files });
+        Ok(format!("{n} file{} shown in the chat.", if n == 1 { "" } else { "s" }))
+    }
+
     /// `update_plan`, `mark_chapter` and `wrap_up`: they edit the calling session's transcript.
     pub fn transcript_tool(&mut self, tool: &str, from: Option<u64>, a: &Value) -> Result<String, String> {
         let sid = from.ok_or("this tool only works from inside a Moe session")?;
@@ -223,6 +241,8 @@ mod tests {
         assert_eq!(h.publish_artifact(None, &json!({"content": "x"})).unwrap_err(), "artifacts are published from inside a Moe session");
         assert_eq!(h.transcript_tool("mark_chapter", None, &json!({})).unwrap_err(), "this tool only works from inside a Moe session");
         assert_eq!(h.transcript_tool("mark_chapter", Some(9), &json!({})).unwrap_err(), "calling session is gone");
+        assert_eq!(h.present_files(None, &json!({"paths": ["a"]})).unwrap_err(), "present_files works from inside a Moe session");
+        assert_eq!(h.present_files(Some(9), &json!({"paths": ["a"]})).unwrap_err(), "calling session is gone");
         assert_eq!(h.session_data(9).unwrap_err(), "no such session");
         assert_eq!(h.may_dismiss(None, 9).unwrap_err(), "no such session");
         assert_eq!(h.project_of(9), None);

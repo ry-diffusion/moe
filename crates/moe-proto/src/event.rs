@@ -21,8 +21,8 @@ pub enum NoticeLevel {
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Event {
     SessionUpserted { session: SessionInfo },
-    ItemAppended { session_id: String, index: usize, item: Item },
-    ItemUpdated { session_id: String, index: usize, item: Item },
+    ItemAppended { session_id: String, index: usize, #[serde(deserialize_with = "moe_core::lenient_item")] item: Item },
+    ItemUpdated { session_id: String, index: usize, #[serde(deserialize_with = "moe_core::lenient_item")] item: Item },
     StatusChanged { session_id: String, status: SessionStatus },
     PermissionRequested { session_id: String, index: usize, permission: Permission },
     CardChanged { card: CardView },
