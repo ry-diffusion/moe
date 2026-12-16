@@ -347,6 +347,29 @@ pub trait ShellActions: Sized + 'static {
     fn progress_pop_set(&mut self, open: bool, cx: &mut Context<Self>);
     /// A press on the agent's own band (Claude Code mods), sent back to its engine by the handle it was drawn with.
     fn agent_ui_press(&self, plugin: &str, handle: u64);
+    /// The title bar's sidebar button.
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>);
+    /// The title bar's activity button: the inspector opens or closes.
+    fn toggle_inspector(&mut self, cx: &mut Context<Self>);
+    /// The title bar's panes button: the side area opens or closes.
+    fn toggle_side_area(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The history buttons: back (or forward) to the session or board visited before.
+    fn go(&mut self, back: bool, cx: &mut Context<Self>);
+    /// A double click on the title, or the session menu's "Rename": the title becomes an input.
+    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The session menu's "Fork", "Share", "Archive" and "Delete".
+    fn fork(&mut self, cx: &mut Context<Self>);
+    fn share(&mut self, cx: &mut Context<Self>);
+    fn archive(&mut self, cx: &mut Context<Self>);
+    fn delete_current(&mut self, cx: &mut Context<Self>);
+    /// The session menu's "Open in": the folder in the file manager (`None`), Terminal or an editor.
+    fn open_in(&self, app: Option<&str>, cx: &App);
+    /// The session menu's keep-awake choice.
+    fn set_keep_awake_mode(&mut self, mode: moe_core::keep_awake::KeepAwakeMode, cx: &mut Context<Self>);
+    /// The session menu's transcript view choice.
+    fn set_view_mode(&mut self, mode: crate::ui::TranscriptView, cx: &mut Context<Self>);
+    /// The slow I/O popover asks to open or close (a close starts its exit).
+    fn slow_io_pop_set(&mut self, open: bool, cx: &mut Context<Self>);
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
@@ -604,4 +627,10 @@ pub trait ShellReads {
     fn plugin_bands(&self) -> Vec<crate::bands::PluginBand>;
     /// What the plugins are loading ([`crate::bands::PluginsLoading`]).
     fn plugins_loading(&self) -> crate::bands::PluginsLoading;
+    /// What the title bar draws.
+    fn title_bar_model(&self, p: &crate::theme::Pal) -> crate::chrome::TitleBarModel;
+    /// The title's input while it is being renamed.
+    fn rename_input(&self) -> &gpui::Entity<gpui::component::input::InputState>;
+    /// The slow I/O popover: whether it is asked open, and whether it is drawn leaving.
+    fn slow_io_pop(&self) -> (bool, bool);
 }

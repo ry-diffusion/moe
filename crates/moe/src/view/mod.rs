@@ -7,9 +7,7 @@ use gpui::{
     AnimationExt as _, Context, ElementId, Hsla, IntoElement, Render, Window, div,
     prelude::*, svg};
 
-use gpui::component::button::ButtonVariants as _;
-use gpui::component::menu::DropdownMenu as _;
-use gpui::component::{Sizable as _, h_flex, v_flex};
+use gpui::component::{h_flex, v_flex};
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
@@ -33,7 +31,6 @@ mod session_index;
 pub(crate) mod sidebar;
 mod sidebar_footer;
 mod sidebar_menus;
-mod sidebar_tabs;
 mod sidebar_top;
 
 use popovers::ContextPopover;
@@ -41,19 +38,17 @@ use popovers::LimitRow;
 use markdown::leading_card_id;
 use popovers::session_context_usage;
 
+use moe_ui::chrome::{BAR_H, SIDEBAR_W};
+
 // Workspace dimensions shared by the rail, toolbar, and transcript.
 const GUTTER: f32 = SP_6;
 
-const SIDEBAR_W: f32 = 248.;
 
-const BAR_H: f32 = 40.;
 
 // Claude Desktop (CDS) icon scale calibrated for Moe's ZOOM (1.2):
 // md = 20px (z(SP_4) ≈ 20.4px), sm = 16px (z(SP_4) ≈ 16.8px), xs = 12-13px (z(SP_3) ≈ 13.8px).
 
-pub(crate) use moe_ui::kit::IC_SM;
 
-pub(crate) use moe_ui::kit::IC_MD;
 
 pub(crate) use moe_ui::kit::tokens_text;
 
@@ -63,7 +58,6 @@ pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
     svg().path(path).size(z(size)).flex_none().text_color(color)
 }
 
-pub(crate) use moe_ui::kit::icon_busy;
 
 #[cfg(test)]
 pub(super) use moe_ui::sidebar_list::pulse_animation;
@@ -298,7 +292,7 @@ impl Render for Moe {
                         }
                     }),
             )
-            .child(div().debug_selector(|| "tb-wrap".into()).absolute().top_0().left_0().right_0().child(self.title_bar(&p, viewport, cx)))
+            .child(div().debug_selector(|| "tb-wrap".into()).absolute().top_0().left_0().right_0().child(self.ui.title_bar(self, &p, viewport, cx)))
             .child(self.toast_stack(&p, cx))
             .child(morph::layer(cx))
             .when(booting, |d| d.child(self.splash(&p)))

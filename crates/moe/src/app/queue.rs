@@ -795,6 +795,59 @@ impl moe_ui::shell::ShellActions for Moe {
     fn agent_ui_press(&self, plugin: &str, handle: u64) {
         Moe::agent_ui_press(self, plugin, handle);
     }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        Moe::toggle_sidebar(self, cx);
+    }
+
+    fn toggle_inspector(&mut self, cx: &mut Context<Self>) {
+        Moe::toggle_inspector(self, cx);
+    }
+
+    fn toggle_side_area(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::toggle_side_area(self, window, cx);
+    }
+
+    fn go(&mut self, back: bool, cx: &mut Context<Self>) {
+        Moe::go(self, back, cx);
+    }
+
+    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::start_rename(self, window, cx);
+    }
+
+    fn fork(&mut self, cx: &mut Context<Self>) {
+        Moe::fork(self, cx);
+    }
+
+    fn share(&mut self, cx: &mut Context<Self>) {
+        Moe::share(self, cx);
+    }
+
+    fn archive(&mut self, cx: &mut Context<Self>) {
+        Moe::archive(self, cx);
+    }
+
+    fn delete_current(&mut self, cx: &mut Context<Self>) {
+        Moe::delete_current(self, cx);
+    }
+
+    fn open_in(&self, app: Option<&str>, cx: &gpui::App) {
+        Moe::open_in(self, app, cx);
+    }
+
+    fn set_keep_awake_mode(&mut self, mode: moe_core::keep_awake::KeepAwakeMode, cx: &mut Context<Self>) {
+        Moe::set_keep_awake_mode(self, mode, cx);
+    }
+
+    fn set_view_mode(&mut self, mode: moe_ui::ui::TranscriptView, cx: &mut Context<Self>) {
+        self.view_mode = mode;
+        cx.notify();
+    }
+
+    fn slow_io_pop_set(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.pop_set(crate::app::exits::Pop::SlowIo, open, cx);
+    }
 }
 
 #[cfg(test)]

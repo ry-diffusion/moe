@@ -551,6 +551,18 @@ impl moe_ui::shell::ShellReads for Moe {
         })
     }
 
+    fn title_bar_model(&self, p: &crate::theme::Pal) -> moe_ui::chrome::TitleBarModel {
+        self.title_bar_data(p)
+    }
+
+    fn rename_input(&self) -> &gpui::Entity<gpui::component::input::InputState> {
+        &self.rename_input
+    }
+
+    fn slow_io_pop(&self) -> (bool, bool) {
+        self.pop_state(crate::app::exits::Pop::SlowIo)
+    }
+
     fn plugins_loading(&self) -> moe_ui::bands::PluginsLoading {
         self.with_plugin_shared(|sh| (!sh.ready).then(|| sh.loading.clone()))
     }

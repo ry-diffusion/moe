@@ -12,6 +12,7 @@ pub mod sidebar_footer;
 pub mod sidebar_tabs;
 pub mod sidebar_top;
 pub mod card_badge;
+pub mod chrome;
 pub mod session_index;
 pub mod settings;
 pub mod sidebar_recent;
