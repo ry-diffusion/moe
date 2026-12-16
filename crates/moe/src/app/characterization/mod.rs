@@ -50,6 +50,7 @@ mod code_hides_chat_670;
 mod panels_687;
 mod panels_703;
 mod inspector_702;
+mod design_704;
 mod board_701;
 mod settings_684;
 mod settings_698;

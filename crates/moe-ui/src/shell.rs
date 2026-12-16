@@ -131,8 +131,6 @@ pub trait ShellActions: Sized + 'static {
     fn toggle_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>);
     /// The Browser pane is not on screen: hide the native webview (it ignores GPUI's clipping).
     fn hide_browser(&mut self);
-    /// The Design pane, which is not `impl Ui` yet.
-    fn design_pane(&mut self, sid: u64, p: &crate::theme::Pal, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement;
 
     // ---- The plugin view pane (card #703). ----
     /// A click on something a plugin drew: `action` goes back to `plugin` (the plugin host decides what it may run).
@@ -287,6 +285,28 @@ pub trait ShellActions: Sized + 'static {
     // ---- The inspector (card #702). One block. ----
     /// The "Commit" button: the agent is asked to review, group and commit the changes in its folder.
     fn commit_changes(&mut self, cx: &mut Context<Self>);
+
+    // ---- The design pane (card #704). One block: the shell holds the connection to `FigCraft` (the control socket, or `figcraft-cli` headless, ADR 0026)
+    // and reads off the UI thread; every answer goes back to the matching `Ui::design_*` callback with the `epoch` it was asked at. ----
+    /// Finds or reconnects to `FigCraft` for `root` and reads the documents, the outline of `want` (or the active one) and its comments.
+    /// Answers `Ui::design_refreshed`.
+    fn design_refresh(&mut self, root: PathBuf, want: Option<String>, epoch: u64, cx: &mut Context<Self>);
+    /// The pane left its scope (another session or folder): the shell drops the source it held.
+    fn design_drop_source(&mut self);
+    /// Renders frame `node` of the open document at `scale`. Answers `Ui::design_rendered` with the PNG bytes.
+    fn design_render(&mut self, key: crate::design::Key, node: i64, scale: f32, epoch: u64, cx: &mut Context<Self>);
+    /// Reads the layer boxes of a frame. Answers `Ui::design_layers_loaded`.
+    fn design_layers(&mut self, key: crate::design::LayerKey, epoch: u64, cx: &mut Context<Self>);
+    /// Selects layer `layer` in `FigCraft` and reads its style facts. Answers `Ui::design_picked`.
+    fn design_pick(&mut self, doc: String, layer: i64, epoch: u64, cx: &mut Context<Self>);
+    /// Runs a comment command, then reads the comments again. Answers `Ui::design_commented`.
+    fn design_comment(&mut self, op: moe_core::design::CommentOp, doc: String, epoch: u64, cx: &mut Context<Self>);
+    /// Opens the document as a running preview in `FigCraft`. A failure answers `Ui::design_preview_failed`.
+    fn design_preview(&mut self, doc: String, epoch: u64, cx: &mut Context<Self>);
+    /// The grid's thumbnail height changed: the shell keeps it and saves it once the scrolling stops.
+    fn design_set_thumb_h(&mut self, h: f32, cx: &mut Context<Self>);
+    /// Appends `line` to the composer and focuses it.
+    fn design_to_composer(&mut self, line: String, window: &mut Window, cx: &mut Context<Self>);
 
     // ---- The settings (card #698). One block: what the panel asks of the shell; the keys and effects are the ones the old window had. ----
     /// A switch of the panel (`key` names the field; the shell sets it and saves).
@@ -520,6 +540,12 @@ pub trait ShellReads {
     fn limit_rows(&self) -> Option<Vec<crate::context_ring::LimitRow>>;
     /// Seconds the turn running now has lasted (0 when none).
     fn turn_secs(&self, s: &dyn SessionRead) -> u64;
+
+    // ---- The design pane (card #704). ----
+    /// The folder the pane reads `FigCraft` for (the session's project, else the working folder).
+    fn design_root(&self, sid: u64) -> PathBuf;
+    /// The grid's thumbnail height the user chose, if they did.
+    fn design_thumb_h(&self) -> Option<f32>;
 
     // ---- The settings (card #698). One block. ----
     /// A switch of the panel.

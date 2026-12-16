@@ -179,10 +179,6 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::hide_browser(self);
     }
 
-    fn design_pane(&mut self, sid: u64, p: &moe_ui::theme::Pal, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        self.design_panel(sid, p, window, cx)
-    }
-
     fn plugin_action(&mut self, plugin: &str, action: String) {
         Moe::plugin_action(self, plugin, action);
     }
@@ -670,6 +666,44 @@ impl moe_ui::shell::ShellActions for Moe {
 
     fn commit_changes(&mut self, cx: &mut Context<Self>) {
         Moe::commit_changes(self, cx);
+    }
+
+    // ---- The design pane (card #704): each a line to the shell's `FigCraft` half (panels/figcraft.rs). ----
+
+    fn design_refresh(&mut self, root: std::path::PathBuf, want: Option<String>, epoch: u64, cx: &mut Context<Self>) {
+        self.fig_refresh(root, want, epoch, cx);
+    }
+
+    fn design_drop_source(&mut self) {
+        self.panels.design_source = None;
+    }
+
+    fn design_render(&mut self, key: moe_ui::design::Key, node: i64, scale: f32, epoch: u64, cx: &mut Context<Self>) {
+        self.fig_render(key, node, scale, epoch, cx);
+    }
+
+    fn design_layers(&mut self, key: moe_ui::design::LayerKey, epoch: u64, cx: &mut Context<Self>) {
+        self.fig_layers(key, epoch, cx);
+    }
+
+    fn design_pick(&mut self, doc: String, layer: i64, epoch: u64, cx: &mut Context<Self>) {
+        self.fig_pick(doc, layer, epoch, cx);
+    }
+
+    fn design_comment(&mut self, op: moe_core::design::CommentOp, doc: String, epoch: u64, cx: &mut Context<Self>) {
+        self.fig_comment(op, doc, epoch, cx);
+    }
+
+    fn design_preview(&mut self, doc: String, epoch: u64, cx: &mut Context<Self>) {
+        self.fig_preview(doc, epoch, cx);
+    }
+
+    fn design_set_thumb_h(&mut self, h: f32, cx: &mut Context<Self>) {
+        self.fig_set_thumb_h(h, cx);
+    }
+
+    fn design_to_composer(&mut self, line: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.fig_to_composer(line, window, cx);
     }
 
     fn set_setting(&mut self, cmd: moe_proto::Command, cx: &mut Context<Self>) {

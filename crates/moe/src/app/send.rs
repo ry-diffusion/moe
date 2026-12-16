@@ -92,7 +92,7 @@ impl Moe {
 
     pub(crate) fn submit_message(&mut self, window: &mut Window, defer: bool, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if text.is_empty() && self.attachments.is_empty() && self.files.is_empty() && self.design_refs.list.is_empty() {
+        if text.is_empty() && self.attachments.is_empty() && self.files.is_empty() && self.ui.design_refs.list.is_empty() {
             return;
         }
         // Typed into a session whose transcript has not loaded: keep the text, nothing goes out yet.
@@ -100,8 +100,8 @@ impl Moe {
             return;
         }
         let own_cmd = crate::slash::moe_command(&text);
-        if own_cmd.is_none() && self.design_refs.has_pending_no_preview() {
-            self.design_refs.defer_send(window.window_handle(), self.current_id(), defer);
+        if own_cmd.is_none() && self.ui.design_refs.has_pending_no_preview() {
+            self.ui.design_refs.defer_send(window.window_handle(), self.current_id(), defer);
             cx.notify();
             return;
         }

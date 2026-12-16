@@ -239,6 +239,16 @@ impl moe_ui::shell::ShellReads for Moe {
         s.turn_started().map_or(0, |t| t.elapsed().as_secs())
     }
 
+    // ---- The design pane (card #704). ----
+
+    fn design_root(&self, sid: u64) -> std::path::PathBuf {
+        self.project_of(sid).unwrap_or_else(|| self.cwd.clone())
+    }
+
+    fn design_thumb_h(&self) -> Option<f32> {
+        self.design_thumb_h
+    }
+
     fn ui(&self) -> &moe_ui::ui::Ui {
         &self.ui
     }

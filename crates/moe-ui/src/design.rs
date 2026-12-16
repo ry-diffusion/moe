@@ -1,28 +1,31 @@
-//! Design: the `FigCraft` document next to the chat (ADR 0026). A thumbnail strip of the page's
-//! top-level frames, the selected one large, and the document's comments. Every read of
-//! `FigCraft` runs on the background executor; render only looks things up in the cache.
+//! Design: the `FigCraft` document next to the chat (ADR 0026), card #704. A thumbnail strip of the page's top-level frames, the selected
+//! one large (the lightbox), and the document's comments. The pane is `impl Ui`: what it draws is [`DesignState`], plain data. The
+//! conversation with `FigCraft` (the control socket, or `figcraft-cli` headless) stays in the shell behind [`ShellActions`] (the
+//! "design pane" block): it reads off the UI thread and hands every answer back to the `Ui::design_*` callbacks below, so render only
+//! looks things up in the cache. The zoom, pan and hit-test arithmetic is `moe_core::design`.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, Window, div, img};
-use gpui::component::{WindowExt as _, h_flex, v_flex};
-use gpui::{MouseButton, Point};
-use gpui::component::input::{Input, InputEvent};
-use moe_figcraft::{Comment, DocInfo, Error, Layer, Outline, Source, ZOOM_MAX_REAL, cache_key, clamp_pan, clamp_zoom, fractions, hit, to_page, to_view, zoom_at};
-
-use crate::app::Moe;
-use crate::design_ref::DesignDrag;
-use crate::ph;
-use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_5, RAD_SM, RAD_MD, TXT_SM, GLYPH_MD};
-use crate::tiles::Pane;
+use gpui::component::input::{Input, InputEvent, InputState};
+use gpui::component::button::ButtonVariants as _;
+use gpui::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui::{AnyElement, Bounds, Context, FontWeight, IntoElement, MouseButton, ObjectFit, Pixels, Point, SharedString, Window, div, img, prelude::*};
 use moe_core::DesignMeta;
-use super::*;
+use moe_core::design::{Comment, CommentOp, DesignFail, DesignRead, DocInfo, Layer, Outline, ZOOM_MAX_REAL, cache_key, clamp_pan, clamp_zoom, fractions, hit, to_page, to_view, zoom_at};
+use moe_core::ph;
 
-const WATCH_IDLE: Duration = Duration::from_secs(30);
+use crate::design_ref::DesignDrag;
+use crate::shell::{ShellActions, ShellReads};
+use crate::theme::{GLYPH_MD, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_5, TXT_SM};
+use crate::theme::{Pal, z};
+use crate::time::Instant;
+use crate::ui::Ui;
+
 const POLL: Duration = Duration::from_secs(5);
 /// Renders in flight at once: `FigCraft` draws on its UI thread, so more only queue up there.
 const IN_FLIGHT: usize = 3;
@@ -30,71 +33,101 @@ const IN_FLIGHT: usize = 3;
 /// components would flood the app; upgrade to load by scroll position when that bites.
 const MAX_THUMBS: usize = 40;
 
-type Key = (String, i64, u64, u32);
+pub type Key = (String, i64, u64, u32);
 /// A frame's layer boxes are cached by (doc, frame, revision).
-type LayerKey = (String, i64, u64);
+pub type LayerKey = (String, i64, u64);
 
 /// The open lightbox: what the pointer is over, the picked layer and the comment being placed.
-struct Lightbox {
-    frame: i64,
-    key: LayerKey,
-    hover: Option<usize>,
-    picked: Option<Layer>,
+pub struct Lightbox {
+    pub frame: i64,
+    pub key: LayerKey,
+    pub hover: Option<usize>,
+    pub picked: Option<Layer>,
     /// A layer to pick once the frame's boxes load (opened from a chip).
-    want: Option<i64>,
+    pub want: Option<i64>,
     /// Style facts of the picked layer; arrive after the click.
-    facts: Option<String>,
-    comment_mode: bool,
+    pub facts: Option<String>,
+    pub comment_mode: bool,
     /// Page coordinates of the pending comment.
-    pin: Option<(f64, f64)>,
-    error: Option<String>,
+    pub pin: Option<(f64, f64)>,
+    pub error: Option<String>,
     /// 1.0 fits the window; the image is panned by `pan` (logical px, <= 0) when zoomed.
-    zoom: f32,
-    pan: (f32, f32),
+    pub zoom: f32,
+    pub pan: (f32, f32),
     /// Fitted size in logical px and the frame's width in page units (for the render scale).
-    size: (f32, f32),
-    frame_w: f64,
-    frame_h: f64,
+    pub size: (f32, f32),
+    pub frame_w: f64,
+    pub frame_h: f64,
     /// The comment whose popover is open.
-    open_comment: Option<i64>,
+    pub open_comment: Option<i64>,
     /// Resolved threads show as pins too when on.
-    show_resolved: bool,
+    pub show_resolved: bool,
     /// Reply box of the open popover.
-    reply: gpui::Entity<InputState>,
+    pub reply: gpui::Entity<InputState>,
     /// Takes the ⌘+ / ⌘- / ⌘0 keys.
-    focus: gpui::FocusHandle,
-    input: gpui::Entity<InputState>,
+    pub focus: gpui::FocusHandle,
+    pub input: gpui::Entity<InputState>,
     /// Where the image is drawn (measured while painting), to map the mouse onto the frame.
-    bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub bounds: Rc<Cell<Bounds<Pixels>>>,
     _subs: [gpui::Subscription; 2],
 }
 
+/// What the pane remembers between frames.
 #[derive(Default)]
-pub(super) struct State {
-    scope: Option<(u64, PathBuf)>,
+pub struct DesignState {
+    pub scope: Option<(u64, PathBuf)>,
     /// Bumped on every scope change so late answers and the event loop of the old scope stop.
-    epoch: u64,
-    source: Option<Arc<Source>>,
-    error: Option<String>,
-    busy: bool,
-    last: Option<Instant>,
-    docs: Vec<DocInfo>,
-    doc: Option<String>,
-    outline: Option<Outline>,
-    page: Option<i64>,
-    frame: Option<i64>,
-    comments: Vec<Comment>,
-    images: HashMap<Key, Arc<gpui::Image>>,
-    loading: HashSet<Key>,
-    failed: HashSet<Key>,
-    ticking: bool,
-    layers: HashMap<LayerKey, Arc<Vec<Layer>>>,
-    layers_loading: HashSet<LayerKey>,
+    pub epoch: u64,
+    /// The shell holds a source for this scope, and whether it is the running app (not the CLI on a file).
+    pub source_is_app: Option<bool>,
+    pub error: Option<String>,
+    pub busy: bool,
+    pub last: Option<Instant>,
+    pub docs: Vec<DocInfo>,
+    pub doc: Option<String>,
+    pub outline: Option<Outline>,
+    pub page: Option<i64>,
+    pub frame: Option<i64>,
+    pub comments: Vec<Comment>,
+    pub images: HashMap<Key, Arc<gpui::Image>>,
+    pub loading: HashSet<Key>,
+    pub failed: HashSet<Key>,
+    pub ticking: bool,
+    pub layers: HashMap<LayerKey, Arc<Vec<Layer>>>,
+    pub layers_loading: HashSet<LayerKey>,
     /// Frames whose layer boxes could not be read (their comment pins cannot be placed).
-    layers_failed: HashSet<LayerKey>,
+    pub layers_failed: HashSet<LayerKey>,
     /// A chat chip whose document needs to load before its lightbox can open.
-    pending_ref: Option<DesignMeta>,
-    lb: Option<Lightbox>,
+    pub pending_ref: Option<DesignMeta>,
+    pub lb: Option<Lightbox>,
+}
+
+impl DesignState {
+    /// Another document of the same source: everything is read again, the source and the document list stay.
+    fn switch_doc(&mut self, doc: String) {
+        *self = Self { scope: self.scope.take(), epoch: self.epoch + 1, source_is_app: self.source_is_app, docs: std::mem::take(&mut self.docs), doc: Some(doc), ..Self::default() };
+    }
+
+    /// The document of the open lightbox, as `FigCraft`'s `DocInfo`.
+    fn doc_info(&self) -> Option<&DocInfo> {
+        self.doc.as_ref().and_then(|id| self.docs.iter().find(|x| &x.id == id))
+    }
+
+    /// The cached boxes of the open lightbox's frame, when its root is there.
+    fn lb_layers(&self) -> Option<Arc<Vec<Layer>>> {
+        let lb = self.lb.as_ref()?;
+        let layers = self.layers.get(&lb.key)?;
+        layers.first().is_some_and(|l| l.id == lb.frame).then(|| layers.clone())
+    }
+
+    /// A window position inside the drawn image as page coordinates.
+    fn lb_point(&self, pos: Point<Pixels>) -> Option<(f64, f64)> {
+        let layers = self.lb_layers()?;
+        let root = layers.first()?;
+        let b = self.lb.as_ref()?.bounds.get();
+        let f = |p: Pixels| f64::from(f32::from(p));
+        Some(to_page((root.x, root.y), (root.w, root.h), (f(b.size.width), f(b.size.height)), (f(pos.x - b.origin.x), f(pos.y - b.origin.y))))
+    }
 }
 
 const THUMB_H: f32 = 96.;
@@ -118,10 +151,10 @@ fn any_scale<'a, V>(images: &'a HashMap<Key, V>, doc: &str, id: i64, rev: u64) -
 
 /// The longest side of a render, in px: keeps a tall page under the GPU texture limit (16384) and
 /// a PNG of a few hundred MB at most.
-pub(crate) const MAX_RENDER_SIDE: f64 = 8192.;
+pub const MAX_RENDER_SIDE: f64 = 8192.;
 
 /// The most a frame of `w`×`h` is rendered at.
-pub(crate) fn render_cap(w: f64, h: f64) -> f32 {
+pub fn render_cap(w: f64, h: f64) -> f32 {
     let side = w.max(h);
     if side <= 0. { 4. } else { (MAX_RENDER_SIDE / side).min(4.) as f32 }
 }
@@ -139,7 +172,7 @@ fn large_scale(w: f64, h: f64) -> f32 {
 }
 
 /// What dragging a frame (or one of its layers) from the Design tab carries; None if stale.
-fn drag_payload(d: &State, frame: i64, layer: Option<&Layer>, preview: Option<Arc<gpui::Image>>) -> Option<DesignDrag> {
+fn drag_payload(d: &DesignState, frame: i64, layer: Option<&Layer>, preview: Option<Arc<gpui::Image>>) -> Option<DesignDrag> {
     let o = d.outline.as_ref()?;
     let doc = d.doc.clone()?;
     let f = o.pages.iter().flat_map(|p| p.frames.iter()).find(|f| f.id == frame)?;
@@ -150,12 +183,26 @@ fn drag_payload(d: &State, frame: i64, layer: Option<&Layer>, preview: Option<Ar
 }
 
 /// "3 min ago" for `FigCraft`'s `created` (seconds since 1970; milliseconds are told apart by size).
-fn ago_secs(created: i64) -> String {
+fn ago_secs(reads: &impl ShellReads, created: i64) -> String {
     if created <= 0 {
         return String::new();
     }
     let secs = if created > 100_000_000_000 { created / 1000 } else { created };
-    moe_host::session::ago(std::time::UNIX_EPOCH + Duration::from_secs(secs.unsigned_abs()))
+    reads.ago(std::time::UNIX_EPOCH + Duration::from_secs(secs.unsigned_abs()))
+}
+
+/// What the pane says for a failed read: the two ways `FigCraft` is not there have their own sentence.
+fn read_error(i: &moe_i18n::I18n, e: &DesignFail) -> String {
+    match e {
+        DesignFail::NoFigcraft => i.t("design-no-figcraft"),
+        DesignFail::NoCli => i.t("design-no-cli"),
+        DesignFail::Other(m) => i.ta("design-error", &[("error", m.clone().into())]),
+    }
+}
+
+/// What a failed change says (every failure is the plain error).
+fn op_error(i: &moe_i18n::I18n, e: &DesignFail) -> String {
+    i.ta("design-error", &[("error", e.to_string().into())])
 }
 
 /// A popover card anchored at the viewport point `at`, opening to the left on the right half of
@@ -180,27 +227,31 @@ fn pop_card(p: &Pal, id: (&'static str, usize), at: (f32, f32), left: bool, size
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-impl Moe {
-    pub(crate) fn design_panel(&mut self, sid: u64, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+impl Ui {
+    pub fn design_panel<V: ShellActions + ShellReads>(shell: &mut V, sid: u64, p: &Pal, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
         let p = *p;
-        let root = self.project_of(sid).unwrap_or_else(|| self.cwd.clone());
+        let root = shell.design_root(sid);
         let scope = (sid, root.clone());
-        if self.panels.design.scope.as_ref() != Some(&scope) {
-            let epoch = self.panels.design.epoch + 1;
-            self.panels.design = State { scope: Some(scope), epoch, ..State::default() };
+        if shell.ui().design.scope.as_ref() != Some(&scope) {
+            let epoch = shell.ui().design.epoch + 1;
+            shell.ui_mut().design = DesignState { scope: Some(scope), epoch, ..DesignState::default() };
+            shell.design_drop_source();
         }
-        if !self.panels.design.busy && self.panels.design.last.is_none_or(|t| t.elapsed() >= POLL) {
-            self.design_refresh(root, cx);
+        let d = &shell.ui().design;
+        if !d.busy && d.last.is_none_or(|t| t.elapsed() >= POLL) {
+            Self::design_refresh(shell, root, cx);
         }
-        self.design_open_pending_ref(window, cx);
-        self.design_load_images(cx);
-        let i = &self.i18n;
-        let th_ = self.design_thumb_h.unwrap_or(THUMB_H);
-        let d = &self.panels.design;
+        Self::design_open_pending_ref(shell, window, cx);
+        Self::design_load_images(shell, cx);
+        let i = shell.i18n();
+        let th_ = shell.design_thumb_h().unwrap_or(THUMB_H);
+        let d = &shell.ui().design;
 
         let chip = |id: SharedString, label: String, on: bool| {
+            let sel = id.to_string();
             div()
                 .id(id)
+                .debug_selector(move || sel.clone())
                 .px(z(SP_2))
                 .h(z(SP_5))
                 .flex()
@@ -217,9 +268,8 @@ impl Moe {
         if d.docs.len() > 1 {
             for doc in &d.docs {
                 let id = doc.id.clone();
-                bar = bar.child(chip(format!("dz-doc-{id}").into(), doc.name.clone(), d.doc.as_ref() == Some(&id)).on_click(cx.listener(move |this, _, _, cx| {
-                    let d = &mut this.panels.design;
-                    *d = State { scope: d.scope.take(), epoch: d.epoch + 1, source: d.source.take(), docs: std::mem::take(&mut d.docs), doc: Some(id.clone()), ..State::default() };
+                bar = bar.child(chip(format!("dz-doc-{id}").into(), doc.name.clone(), d.doc.as_ref() == Some(&id)).on_click(cx.listener(move |this: &mut V, _, _, cx| {
+                    this.ui_mut().design.switch_doc(id.clone());
                     cx.notify();
                 })));
             }
@@ -227,40 +277,39 @@ impl Moe {
         let outline = d.outline.as_ref();
         for pg in outline.map_or_default(|o| o.pages.as_slice()) {
             let id = pg.id;
-            bar = bar.child(chip(format!("dz-page-{id}").into(), pg.name.clone(), d.page == Some(id)).on_click(cx.listener(move |this, _, _, cx| {
-                let d = &mut this.panels.design;
+            bar = bar.child(chip(format!("dz-page-{id}").into(), pg.name.clone(), d.page == Some(id)).on_click(cx.listener(move |this: &mut V, _, _, cx| {
+                let d = &mut this.ui_mut().design;
                 d.page = Some(id);
                 d.frame = d.outline.as_ref().and_then(|o| o.pages.iter().find(|p| p.id == id)).and_then(|p| p.frames.first().map(|f| f.id));
                 cx.notify();
             })));
         }
-        let is_app = d.source.as_ref().is_some_and(|s| s.is_app());
+        let is_app = d.source_is_app == Some(true);
         let action = |id: &'static str, ic: &'static str, tip: String| {
             gpui::component::button::Button::new(id).ghost().small().icon(gpui::component::Icon::empty().path(ic)).tooltip(tip)
         };
         bar = bar
             .child(div().flex_1())
-            .child(action("dz-thumb-smaller", ph!("arrow-down"), i.t("design-thumb-smaller")).on_click(cx.listener(|this, _, _, cx| this.design_thumb_step(0.8, cx))))
-            .child(action("dz-thumb-bigger", ph!("arrow-up"), i.t("design-thumb-bigger")).on_click(cx.listener(|this, _, _, cx| this.design_thumb_step(1.25, cx))))
-            .child(action("dz-refresh", ph!("arrow-clockwise"), i.t("design-refresh")).on_click(cx.listener(|this, _, _, cx| {
-                let d = &mut this.panels.design;
+            .child(action("dz-thumb-smaller", ph!("arrow-down"), i.t("design-thumb-smaller")).on_click(cx.listener(|this: &mut V, _, _, cx| Ui::design_thumb_step(this, 0.8, cx))))
+            .child(action("dz-thumb-bigger", ph!("arrow-up"), i.t("design-thumb-bigger")).on_click(cx.listener(|this: &mut V, _, _, cx| Ui::design_thumb_step(this, 1.25, cx))))
+            .child(action("dz-refresh", ph!("arrow-clockwise"), i.t("design-refresh")).on_click(cx.listener(|this: &mut V, _, _, cx| {
+                let d = &mut this.ui_mut().design;
                 d.images.clear();
                 d.failed.clear();
                 d.last = None;
                 cx.notify();
             })))
-            .when(d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).is_some_and(|x| x.path.is_some()), |b| {
-                b.child(action("dz-open", ph!("arrow-square-out"), i.t("design-open")).on_click(cx.listener(|this, _, _, cx| {
-                    let d = &this.panels.design;
-                    if let Some(path) = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).and_then(|x| x.path.clone())
-                        && let Err(e) = moe_ui::platform::platform(cx).open_path(path.as_os_str())
+            .when(d.doc_info().is_some_and(|x| x.path.is_some()), |b| {
+                b.child(action("dz-open", ph!("arrow-square-out"), i.t("design-open")).on_click(cx.listener(|this: &mut V, _, _, cx| {
+                    if let Some(path) = this.ui().design.doc_info().and_then(|x| x.path.clone())
+                        && let Err(e) = crate::platform::platform(cx).open_path(path.as_os_str())
                     {
                         tracing::warn!(error = %e, "could not open the design file");
                     }
                 })))
             })
-            .when(is_app, |b| b.child(action("dz-preview", ph!("play"), i.t("design-preview")).on_click(cx.listener(|this, _, _, cx| this.design_preview(cx)))))
-            .when(d.frame.is_some(), |b| b.child(action("dz-send", ph!("paper-plane-tilt"), i.t("design-send")).on_click(cx.listener(|this, _, window, cx| this.design_send(None, window, cx)))));
+            .when(is_app, |b| b.child(action("dz-preview", ph!("play"), i.t("design-preview")).on_click(cx.listener(|this: &mut V, _, _, cx| Ui::design_preview(this, cx)))))
+            .when(d.frame.is_some(), |b| b.child(action("dz-send", ph!("paper-plane-tilt"), i.t("design-send")).on_click(cx.listener(|this: &mut V, _, window, cx| Ui::design_send(this, None, window, cx)))));
 
         let frames = outline.zip(d.page).and_then(|(o, pg)| o.pages.iter().find(|x| x.id == pg)).map_or_default(|x| x.frames.clone());
         let (doc, rev) = (d.doc.clone().unwrap_or_default(), outline.map_or(0, |o| o.revision));
@@ -283,12 +332,13 @@ impl Moe {
             strip = strip.child(
                 v_flex()
                     .id(SharedString::from(format!("dz-th-{fid}")))
+                    .debug_selector(move || format!("dz-th-{fid}"))
                     .w(z(tw))
                     .flex_none()
                     .gap(z(SP_1))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.design_lightbox(fid, window, cx);
+                    .on_click(cx.listener(move |this: &mut V, _, window, cx| {
+                        Ui::design_lightbox(this, fid, window, cx);
                         cx.notify();
                     }))
                     .when_some(drag, |t, dr| t.on_drag(dr, |dr, _, _, cx| cx.new(|_| dr.clone())))
@@ -332,10 +382,10 @@ impl Moe {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
+                    .on_scroll(cx.listener(|this: &mut V, ev: &gpui::ScrollEvent, _, cx| {
                         // ⌘/Ctrl + wheel over the grid resizes the thumbnails.
                         if ev.modifiers.platform || ev.modifiers.control {
-                            this.design_thumb_step((f32::from(ev.delta.pixel_delta(gpui::px(16.)).y) / 200.).exp(), cx);
+                            Ui::design_thumb_step(this, (f32::from(ev.delta.pixel_delta(gpui::px(16.)).y) / 200.).exp(), cx);
                             cx.stop_propagation();
                         }
                     }))
@@ -349,14 +399,15 @@ impl Moe {
                             col = col.child(
                                 div()
                                     .id(("dz-unpinned", n))
+                                    .debug_selector(move || format!("dz-unpinned-{n}"))
                                     .truncate()
                                     .text_size(z(TXT_SM))
                                     .text_color(p.text)
                                     .when(frame.is_some(), gpui::Styled::cursor_pointer)
                                     .child(text.clone())
-                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                    .on_click(cx.listener(move |this: &mut V, _, window, cx| {
                                         if let Some(f) = frame {
-                                            this.design_lightbox(f, window, cx);
+                                            Ui::design_lightbox(this, f, window, cx);
                                         }
                                     })),
                             );
@@ -368,21 +419,10 @@ impl Moe {
             .into_any_element()
     }
 
-    /// Grows or shrinks the grid thumbnails by `factor`, within `THUMB_RANGE`.
-    fn design_thumb_step(&mut self, factor: f32, cx: &mut Context<Self>) {
-        self.design_thumb_h = Some((self.design_thumb_h.unwrap_or(THUMB_H) * factor).clamp(THUMB_RANGE.0, THUMB_RANGE.1));
-        // Saved once the scrolling stops, not on every tick.
-        self.design_thumb_gen = self.design_thumb_gen.wrapping_add(1);
-        let gen_ = self.design_thumb_gen;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(500)).await;
-            let _ = this.update(cx, |this, _| {
-                if this.design_thumb_gen == gen_ {
-                    this.save_settings();
-                }
-            });
-        })
-        .detach();
+    /// Grows or shrinks the grid thumbnails by `factor`, within `THUMB_RANGE`; the shell keeps the height and saves it once the scrolling stops.
+    fn design_thumb_step<V: ShellActions + ShellReads>(shell: &mut V, factor: f32, cx: &mut Context<V>) {
+        let h = (shell.design_thumb_h().unwrap_or(THUMB_H) * factor).clamp(THUMB_RANGE.0, THUMB_RANGE.1);
+        shell.design_set_thumb_h(h, cx);
         cx.notify();
     }
 
@@ -390,18 +430,18 @@ impl Moe {
     /// (wheel with ⌘/Ctrl, the buttons) and pannable (wheel). Hovering outlines the layer under the
     /// pointer, a click picks it (and selects it in `FigCraft`), comment mode pins a comment, and
     /// the frame's comments show as pins that open a popover. The render and layer boxes load while it is open.
-    fn design_lightbox(&mut self, frame: i64, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let d = &mut self.panels.design;
+    pub fn design_lightbox<V: ShellActions + ShellReads>(shell: &mut V, frame: i64, window: &mut Window, cx: &mut Context<V>) -> bool {
+        let d = &mut shell.ui_mut().design;
         let Some((page, f)) = d.outline.as_ref().and_then(|o| o.pages.iter().find_map(|p| p.frames.iter().find(|f| f.id == frame).map(|f| (p.id, f.clone())))) else { return false };
         let (doc, rev) = (d.doc.clone().unwrap_or_default(), d.outline.as_ref().map_or(0, |o| o.revision));
         (d.page, d.frame) = (Some(page), Some(frame));
         let lkey: LayerKey = (doc.clone(), frame, rev);
         let ratio = if f.height > 0. && f.width > 0. { (f.width / f.height) as f32 } else { 16. / 9. };
-        let ph = self.i18n.t("design-comment-ph");
+        let ph = shell.i18n().t("design-comment-ph");
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
-        let _sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
+        let _sub = cx.subscribe_in(&input, window, |this: &mut V, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
-                this.lb_submit(window, cx);
+                Ui::lb_submit(this, window, cx);
             }
         });
 
@@ -410,36 +450,36 @@ impl Moe {
         let (max_w, max_h) = (f32::from(vp.width) / zoom * 0.86, f32::from(vp.height) / zoom * 0.72);
         // Fit the frame inside the window, keeping its proportions; the border hugs it.
         let (w, h) = if max_w / ratio <= max_h { (max_w, max_w / ratio) } else { (max_h * ratio, max_h) };
-        let reply_ph = self.i18n.t("design-comment-reply-ph");
+        let reply_ph = shell.i18n().t("design-comment-reply-ph");
         let reply = cx.new(|cx| InputState::new(window, cx).placeholder(reply_ph));
-        let _sub2 = cx.subscribe_in(&reply, window, |this, _, ev: &InputEvent, window, cx| {
+        let _sub2 = cx.subscribe_in(&reply, window, |this: &mut V, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
-                this.lb_reply(window, cx);
+                Ui::lb_reply(this, window, cx);
             }
         });
         let focus = cx.focus_handle();
         let focus_after = focus.clone();
-        self.panels.design.lb = Some(Lightbox {
+        shell.ui_mut().design.lb = Some(Lightbox {
             frame, key: lkey.clone(), hover: None, picked: None, want: None, facts: None, comment_mode: false, pin: None, error: None, zoom: 1., pan: (0., 0.), size: (w, h), frame_w: f.width, frame_h: f.height, open_comment: None, show_resolved: false, reply, focus, input, bounds: Rc::default(), _subs: [_sub, _sub2],
         });
-        self.design_load_layers(lkey.clone(), cx);
+        Self::design_load_layers(shell, lkey.clone(), cx);
 
         let base = cache_key(&doc, frame, rev, large_scale(f.width, f.height));
         let entity = cx.entity();
-        let i = &self.i18n;
+        let i = shell.i18n();
         let (loading, open_l, send_l, cmt_l, add_l, hint_l) = (i.t("design-loading"), i.t("design-open"), i.t("design-send"), i.t("design-comment-mode"), i.t("design-comment-add"), i.t("design-comment-hint"));
         let fit_l = i.t("design-zoom-fit-label");
         let (zin_l, zout_l, zfit_l, z100_l) = (i.t("design-zoom-in"), i.t("design-zoom-out"), i.t("design-zoom-fit"), i.t("design-zoom-100"));
         let (reply_l, resolve_l, reopen_l, showres_l) = (i.t("design-comment-reply"), i.t("design-comment-resolve"), i.t("design-comment-reopen"), i.t("design-comment-show-resolved"));
-        crate::view::open_dialog(window, cx, f.name.clone(), w + 48., move |_, cx| {
+        crate::iobox::open_dialog(window, cx, f.name.clone(), w + 48., move |_, cx| {
             let p = Pal::of(cx);
             let me = entity.read(cx);
-            let d = &me.panels.design;
+            let d = &me.ui().design;
             let Some(lb) = d.lb.as_ref().filter(|l| l.frame == frame) else { return div().into_any_element() };
             let (zoom, pan, lb_w) = (lb.zoom, lb.pan, lb.frame_w);
             let (zw, zh) = (w * zoom, h * zoom);
             let pic = d.images.get(&cache_key(&doc, frame, rev, lb_scale(lb.frame_w, lb.frame_h, zoom))).or_else(|| d.images.get(&base)).cloned();
-            let has_path = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).is_some_and(|x| x.path.is_some());
+            let has_path = d.doc_info().is_some_and(|x| x.path.is_some());
             let layers = d.layers.get(&lkey).cloned().unwrap_or_default();
             let root = layers.first().filter(|l| l.id == frame).cloned();
             let (hover, picked, comment_mode, pin, error, open_comment, show_resolved) = (lb.hover, lb.picked.clone(), lb.comment_mode, lb.pin, lb.error.clone(), lb.open_comment, lb.show_resolved);
@@ -459,6 +499,7 @@ impl Moe {
                 (fx as f32, fy as f32)
             };
             let mut shot = div()
+                .debug_selector(|| "dz-lb-image".into())
                 .absolute()
                 .left(z(pan.0))
                 .top(z(pan.1))
@@ -475,10 +516,10 @@ impl Moe {
             if can_pick {
                 shot = shot
                     .on_mouse_move(move |ev, _, cx| {
-                        e_move.update(cx, |m, cx| m.lb_hover(ev.position, cx));
+                        e_move.update(cx, |m, cx| Ui::lb_hover(m, ev.position, cx));
                     })
                     .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
-                        e_down.update(cx, |m, cx| m.lb_click(ev.position, window, cx));
+                        e_down.update(cx, |m, cx| Ui::lb_click(m, ev.position, window, cx));
                     });
             }
             if let Some(l) = picked.as_ref().filter(|_| root.is_some()) {
@@ -503,10 +544,10 @@ impl Moe {
                 .bg(p.fill)
                 .child(shot)
                 .on_scroll(move |ev, _, cx| {
-                    e_wheel.update(cx, |m, cx| m.lb_wheel(ev, cx));
+                    e_wheel.update(cx, |m, cx| Ui::lb_wheel(m, ev, cx));
                 })
                 .on_pinch(move |ev, _, cx| {
-                    e_pinch.update(cx, |m, cx| m.lb_zoom_by(1. + ev.delta, Some(ev.position), cx));
+                    e_pinch.update(cx, |m, cx| Ui::lb_zoom_by(m, 1. + ev.delta, Some(ev.position), cx));
                 });
             // The frame's comments as numbered pins, outside `shot` so they keep their size when zoomed.
             let threads: Vec<&Comment> = d.comments.iter().filter(|c| c.frame == Some(frame)).collect();
@@ -525,6 +566,7 @@ impl Moe {
                 view = view.child(
                     div()
                         .id(("dz-pin", n))
+                        .debug_selector(move || format!("dz-pin-{n}"))
                         .absolute()
                         .left(z(px_ - 9.))
                         .top(z(py_ - 9.))
@@ -542,12 +584,12 @@ impl Moe {
                         .child((n + 1).to_string())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, _, cx| {
-                            e_pin.update(cx, |m, cx| m.lb_toggle_popover(cid, cx));
+                            e_pin.update(cx, |m, cx| Ui::lb_toggle_popover(m, cid, cx));
                         }),
                 );
                 if open_comment == Some(c.id) {
                     let mut card = pop_card(&p, ("dz-pop", n), (px_, py_), fx > 0.55, (w, h)).child(
-                        h_flex().gap(z(SP_2)).child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).text_color(p.text).child(c.author.clone())).child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(ago_secs(c.created))),
+                        h_flex().gap(z(SP_2)).child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).text_color(p.text).child(c.author.clone())).child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(ago_secs(me, c.created))),
                     );
                     card = card.child(div().text_color(p.text).child(c.text.clone()));
                     for r in &c.replies {
@@ -556,7 +598,7 @@ impl Moe {
                                 .pl(z(SP_2))
                                 .border_l_1()
                                 .border_color(p.line)
-                                .child(h_flex().gap(z(SP_2)).child(div().flex_1().truncate().text_size(z(TXT_SM)).text_color(p.muted).child(r.author.clone())).child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(ago_secs(r.created))))
+                                .child(h_flex().gap(z(SP_2)).child(div().flex_1().truncate().text_size(z(TXT_SM)).text_color(p.muted).child(r.author.clone())).child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(ago_secs(me, r.created))))
                                 .child(div().text_color(p.text).child(r.text.clone())),
                         );
                     }
@@ -568,10 +610,10 @@ impl Moe {
                                 h_flex()
                                     .gap(z(SP_2))
                                     .child(gpui::component::button::Button::new("dz-reply").primary().small().label(reply_l.clone()).on_click(move |_, window, cx| {
-                                        e_rep.update(cx, |m, cx| m.lb_reply(window, cx));
+                                        e_rep.update(cx, |m, cx| Ui::lb_reply(m, window, cx));
                                     }))
                                     .child(gpui::component::button::Button::new("dz-resolve").outline().small().label(if resolved { reopen_l.clone() } else { resolve_l.clone() }).on_click(move |_, _, cx| {
-                                        e_res.update(cx, |m, cx| m.lb_resolve(cid, !resolved, cx));
+                                        e_res.update(cx, |m, cx| Ui::lb_resolve(m, cid, !resolved, cx));
                                     })),
                             )
                             .into_any_element(),
@@ -587,7 +629,7 @@ impl Moe {
                     pop_card(&p, ("dz-pop-new", 0), (px_, py_), fx > 0.55, (w, h))
                         .child(div().child(Input::new(&input).small()))
                         .child(gpui::component::button::Button::new("dz-lb-add").primary().small().label(add_l.clone()).on_click(move |_, window, cx| {
-                            e_add.update(cx, |m, cx| m.lb_submit(window, cx));
+                            e_add.update(cx, |m, cx| Ui::lb_submit(m, window, cx));
                         }))
                         .into_any_element(),
                 );
@@ -603,6 +645,7 @@ impl Moe {
                     let drag = drag_payload(d, frame, Some(l), preview);
                     div()
                         .id("dz-lb-layer")
+                        .debug_selector(|| "dz-lb-layer".into())
                         .truncate()
                         .text_size(z(TXT_SM))
                         .text_color(p.muted)
@@ -625,7 +668,7 @@ impl Moe {
                 .gap(z(SP_3))
                 .track_focus(&focus)
                 .on_key_down(move |ev, _, cx| {
-                    e_key.update(cx, |m, cx| m.lb_key(ev, cx));
+                    e_key.update(cx, |m, cx| Ui::lb_key(m, ev, cx));
                 })
                 .child(view)
                 .child(
@@ -634,32 +677,31 @@ impl Moe {
                         .gap(z(SP_2))
                         .child(div().flex_1().min_w_0().child(status))
                         .child(zicon("dz-lb-zout", ph!("magnifying-glass-minus"), zout_l.clone()).on_click(move |_, _, cx| {
-                            e_zout.update(cx, |m, cx| m.lb_zoom_by(1. / 1.5, None, cx));
+                            e_zout.update(cx, |m, cx| Ui::lb_zoom_by(m, 1. / 1.5, None, cx));
                         }))
                         .child(zlabel("dz-lb-zfit", if fit { fit_l.clone() } else { pct.clone() }, zfit_l.clone()).on_click(move |_, _, cx| {
-                            e_zfit.update(cx, |m, cx| m.lb_zoom_by(0., None, cx));
+                            e_zfit.update(cx, |m, cx| Ui::lb_zoom_by(m, 0., None, cx));
                         }))
                         .child(zicon("dz-lb-zin", ph!("magnifying-glass-plus"), zin_l.clone()).on_click(move |_, _, cx| {
-                            e_zin.update(cx, |m, cx| m.lb_zoom_by(1.5, None, cx));
+                            e_zin.update(cx, |m, cx| Ui::lb_zoom_by(m, 1.5, None, cx));
                         }))
                         .child(zlabel("dz-lb-z100", "100%".into(), z100_l.clone()).on_click(move |_, _, cx| {
-                            e_z100.update(cx, |m, cx| m.lb_zoom_reset(true, cx));
+                            e_z100.update(cx, |m, cx| Ui::lb_zoom_reset(m, true, cx));
                         }))
                         .child({ let b = gpui::component::button::Button::new("dz-lb-showres").small().label(showres_l.clone()); if show_resolved { b.outline() } else { b.ghost() } }.on_click(move |_, _, cx| {
-                            e_res.update(cx, Moe::lb_show_resolved);
+                            e_res.update(cx, Ui::lb_show_resolved);
                         }))
                         .when(can_pick, |r| {
                             let b = gpui::component::button::Button::new("dz-lb-comment").small().icon(gpui::component::Icon::empty().path(ph!("chat-circle"))).label(cmt_l.clone());
                             r.child(if comment_mode { b.primary() } else { b.outline() }.on_click(move |_, _, cx| {
-                                e_cmt.update(cx, Moe::lb_toggle_comment);
+                                e_cmt.update(cx, Ui::lb_toggle_comment);
                             }))
                         })
                         .when(has_path, |r| {
                             r.child(gpui::component::button::Button::new("dz-lb-open").outline().small().icon(gpui::component::Icon::empty().path(ph!("arrow-square-out"))).label(open_l.clone()).on_click(move |_, _, cx| {
                                 let me = e_open.read(cx);
-                                let d = &me.panels.design;
-                                if let Some(path) = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).and_then(|x| x.path.clone())
-                                    && let Err(e) = moe_ui::platform::platform(cx).open_path(path.as_os_str())
+                                if let Some(path) = me.ui().design.doc_info().and_then(|x| x.path.clone())
+                                    && let Err(e) = crate::platform::platform(cx).open_path(path.as_os_str())
                                 {
                                     tracing::warn!(error = %e, "could not open the design file");
                                 }
@@ -667,8 +709,8 @@ impl Moe {
                         })
                         .child(gpui::component::button::Button::new("dz-lb-send").primary().small().icon(gpui::component::Icon::empty().path(ph!("paper-plane-tilt"))).label(send_l.clone()).on_click(move |_, window, cx| {
                             e_send.update(cx, |m, cx| {
-                                let pick = m.panels.design.lb.as_ref().and_then(|lb| lb.picked.clone().map(|l| (l, lb.facts.clone().unwrap_or_default())));
-                                m.design_send(pick, window, cx);
+                                let pick = m.ui().design.lb.as_ref().and_then(|lb| lb.picked.clone().map(|l| (l, lb.facts.clone().unwrap_or_default())));
+                                Ui::design_send(m, pick, window, cx);
                             });
                             window.close_dialog(cx);
                         })),
@@ -681,60 +723,57 @@ impl Moe {
         true
     }
 
-    fn lb_toggle_popover(&mut self, id: i64, cx: &mut Context<Self>) {
-        if let Some(lb) = self.panels.design.lb.as_mut() {
+    fn lb_toggle_popover<V: ShellActions + ShellReads>(shell: &mut V, id: i64, cx: &mut Context<V>) {
+        if let Some(lb) = shell.ui_mut().design.lb.as_mut() {
             lb.open_comment = if lb.open_comment == Some(id) { None } else { Some(id) };
             lb.pin = None;
             cx.notify();
         }
     }
 
-    fn lb_show_resolved(&mut self, cx: &mut Context<Self>) {
-        if let Some(lb) = self.panels.design.lb.as_mut() {
+    fn lb_show_resolved<V: ShellActions + ShellReads>(shell: &mut V, cx: &mut Context<V>) {
+        if let Some(lb) = shell.ui_mut().design.lb.as_mut() {
             lb.show_resolved = !lb.show_resolved;
             cx.notify();
         }
     }
 
     /// Replies to the open thread as the user, then reloads the comments.
-    fn lb_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.panels.design.lb.as_ref().and_then(|l| l.open_comment) else { return };
-        let Some(lb) = self.panels.design.lb.as_ref() else { return };
+    fn lb_reply<V: ShellActions + ShellReads>(shell: &mut V, window: &mut Window, cx: &mut Context<V>) {
+        let Some(lb) = shell.ui().design.lb.as_ref() else { return };
+        let Some(id) = lb.open_comment else { return };
         let text = lb.reply.read(cx).value().trim().to_string();
         if text.is_empty() {
             return;
         }
         lb.reply.update(cx, |s, cx| s.set_value("", window, cx));
-        self.lb_comment_op(move |src, doc| src.reply_comment(doc, id, &text, None), cx);
+        Self::lb_comment_op(shell, CommentOp::Reply { id, text }, cx);
     }
 
-    fn lb_resolve(&mut self, id: i64, resolved: bool, cx: &mut Context<Self>) {
-        self.lb_comment_op(move |src, doc| src.resolve_comment(doc, id, resolved, None), cx);
+    fn lb_resolve<V: ShellActions + ShellReads>(shell: &mut V, id: i64, resolved: bool, cx: &mut Context<V>) {
+        Self::lb_comment_op(shell, CommentOp::Resolve { id, resolved }, cx);
     }
 
-    /// Runs a comment command off the UI thread, then re-reads the comments (errors show in the lightbox).
-    fn lb_comment_op(&mut self, op: impl FnOnce(&Source, &str) -> Result<(), Error> + Send + 'static, cx: &mut Context<Self>) {
-        let d = &mut self.panels.design;
-        let (Some(source), Some(doc)) = (d.source.clone(), d.doc.clone()) else { return };
+    /// Asks the shell to run a comment command off the UI thread; its answer (the comments again, or the error the lightbox shows) lands in
+    /// [`Self::design_commented`].
+    fn lb_comment_op<V: ShellActions + ShellReads>(shell: &mut V, op: CommentOp, cx: &mut Context<V>) {
+        let d = &shell.ui().design;
+        let (true, Some(doc)) = (d.source_is_app.is_some(), d.doc.clone()) else { return };
         let epoch = d.epoch;
-        cx.spawn(async move |this, cx| {
-            let res = cx.background_executor().spawn(async move { op(&source, &doc)?; source.comments(&doc) }).await;
-            let _ = this.update(cx, |this, cx| this.design_comment_result(epoch, res, cx));
-        })
-        .detach();
+        shell.design_comment(op, doc, epoch, cx);
     }
 
-    fn design_comment_result(&mut self, epoch: u64, res: Result<Vec<Comment>, Error>, cx: &mut Context<Self>) {
-        let d = &mut self.panels.design;
-        if d.epoch != epoch {
+    /// A comment command answered: the comments again, or the sentence the lightbox shows.
+    pub fn design_commented<V: ShellActions + ShellReads>(shell: &mut V, epoch: u64, res: Result<Vec<Comment>, DesignFail>, cx: &mut Context<V>) {
+        if shell.ui().design.epoch != epoch {
             return;
         }
         match res {
-            Ok(c) => d.comments = c,
+            Ok(c) => shell.ui_mut().design.comments = c,
             Err(e) => {
                 tracing::warn!(error = %e, "design comment failed");
-                let msg = self.i18n.ta("design-error", &[("error", e.to_string().into())]);
-                if let Some(lb) = self.panels.design.lb.as_mut() {
+                let msg = op_error(shell.i18n(), &e);
+                if let Some(lb) = shell.ui_mut().design.lb.as_mut() {
                     lb.error = Some(msg);
                 }
             }
@@ -749,8 +788,8 @@ impl Moe {
 
     /// Zooms to `zoom` (clamped) keeping the point under `at` (window px; the view's centre when
     /// None) where it is; the pan stays inside the image.
-    fn lb_zoom_to(&mut self, zoom: f32, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        let Some(lb) = self.panels.design.lb.as_mut() else { return };
+    fn lb_zoom_to<V: ShellActions + ShellReads>(shell: &mut V, zoom: f32, at: Option<Point<Pixels>>, cx: &mut Context<V>) {
+        let Some(lb) = shell.ui_mut().design.lb.as_mut() else { return };
         let (size, old) = (lb.size, lb.zoom);
         let new = clamp_zoom(zoom, Self::lb_zoom_max(lb));
         // Viewport coordinates: the image's box origin is the viewport origin + pan.
@@ -767,83 +806,68 @@ impl Moe {
         cx.notify();
     }
 
-    fn lb_zoom_by(&mut self, factor: f32, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        if let Some(z0) = self.panels.design.lb.as_ref().map(|l| l.zoom) {
-            self.lb_zoom_to(z0 * factor, at, cx);
+    fn lb_zoom_by<V: ShellActions + ShellReads>(shell: &mut V, factor: f32, at: Option<Point<Pixels>>, cx: &mut Context<V>) {
+        if let Some(z0) = shell.ui().design.lb.as_ref().map(|l| l.zoom) {
+            Self::lb_zoom_to(shell, z0 * factor, at, cx);
         }
     }
 
     /// Back to fit (`zoom` 1), or to 100%: one image pixel per logical pixel.
-    fn lb_zoom_reset(&mut self, actual: bool, cx: &mut Context<Self>) {
-        let z1 = self.panels.design.lb.as_ref().map_or(1., |l| if actual { l.frame_w as f32 / l.size.0.max(1.) } else { 1. });
-        self.lb_zoom_to(z1, None, cx);
+    fn lb_zoom_reset<V: ShellActions + ShellReads>(shell: &mut V, actual: bool, cx: &mut Context<V>) {
+        let z1 = shell.ui().design.lb.as_ref().map_or(1., |l| if actual { l.frame_w as f32 / l.size.0.max(1.) } else { 1. });
+        Self::lb_zoom_to(shell, z1, None, cx);
     }
 
     /// ⌘/Ctrl + wheel zooms under the pointer, the plain wheel (two-finger drag) pans.
-    fn lb_wheel(&mut self, ev: &gpui::ScrollEvent, cx: &mut Context<Self>) {
+    fn lb_wheel<V: ShellActions + ShellReads>(shell: &mut V, ev: &gpui::ScrollEvent, cx: &mut Context<V>) {
         let delta = ev.delta.pixel_delta(gpui::px(16.));
         if ev.modifiers.platform || ev.modifiers.control {
-            self.lb_zoom_by((f32::from(delta.y) / 120.).exp(), Some(ev.position), cx);
-        } else if let Some(lb) = self.panels.design.lb.as_mut() {
+            Self::lb_zoom_by(shell, (f32::from(delta.y) / 120.).exp(), Some(ev.position), cx);
+        } else if let Some(lb) = shell.ui_mut().design.lb.as_mut() {
             let k = f32::from(z(SP_1));
             lb.pan = clamp_pan((lb.pan.0 + f32::from(delta.x) / k, lb.pan.1 + f32::from(delta.y) / k), lb.size, lb.zoom);
             cx.notify();
         }
     }
 
-    fn lb_key(&mut self, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+    fn lb_key<V: ShellActions + ShellReads>(shell: &mut V, ev: &gpui::KeyDownEvent, cx: &mut Context<V>) {
         if !(ev.keystroke.modifiers.platform || ev.keystroke.modifiers.control) {
             return;
         }
         match ev.keystroke.key.as_str() {
-            "=" | "+" => self.lb_zoom_by(1.25, None, cx),
-            "-" => self.lb_zoom_by(0.8, None, cx),
-            "0" => self.lb_zoom_reset(false, cx),
+            "=" | "+" => Self::lb_zoom_by(shell, 1.25, None, cx),
+            "-" => Self::lb_zoom_by(shell, 0.8, None, cx),
+            "0" => Self::lb_zoom_reset(shell, false, cx),
             _ => {}
         }
     }
 
-    /// The cached boxes of the open lightbox's frame, when its root is there.
-    fn lb_layers(&self) -> Option<Arc<Vec<Layer>>> {
-        let d = &self.panels.design;
-        let lb = d.lb.as_ref()?;
-        let layers = d.layers.get(&lb.key)?;
-        layers.first().is_some_and(|l| l.id == lb.frame).then(|| layers.clone())
-    }
-
-    /// A window position inside the drawn image as page coordinates.
-    fn lb_point(&self, pos: Point<Pixels>) -> Option<(f64, f64)> {
-        let layers = self.lb_layers()?;
-        let root = layers.first()?;
-        let b = self.panels.design.lb.as_ref()?.bounds.get();
-        let f = |p: Pixels| f64::from(f32::from(p));
-        Some(to_page((root.x, root.y), (root.w, root.h), (f(b.size.width), f(b.size.height)), (f(pos.x - b.origin.x), f(pos.y - b.origin.y))))
-    }
-
     /// Hit-tests the cached boxes only: no I/O while the mouse moves.
-    fn lb_hover(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
-        let over = match (self.panels.design.lb.as_ref().is_some_and(|l| !l.comment_mode), self.lb_point(pos), self.lb_layers()) {
+    fn lb_hover<V: ShellActions + ShellReads>(shell: &mut V, pos: Point<Pixels>, cx: &mut Context<V>) {
+        let d = &shell.ui().design;
+        let over = match (d.lb.as_ref().is_some_and(|l| !l.comment_mode), d.lb_point(pos), d.lb_layers()) {
             (true, Some((x, y)), Some(layers)) => hit(&layers, x, y),
             _ => None,
         };
-        if let Some(lb) = self.panels.design.lb.as_mut().filter(|l| l.hover != over) {
+        if let Some(lb) = shell.ui_mut().design.lb.as_mut().filter(|l| l.hover != over) {
             lb.hover = over;
             cx.notify();
         }
     }
 
-    fn lb_toggle_comment(&mut self, cx: &mut Context<Self>) {
-        if let Some(lb) = self.panels.design.lb.as_mut() {
+    fn lb_toggle_comment<V: ShellActions + ShellReads>(shell: &mut V, cx: &mut Context<V>) {
+        if let Some(lb) = shell.ui_mut().design.lb.as_mut() {
             lb.comment_mode = !lb.comment_mode;
             (lb.hover, lb.pin, lb.error) = (None, None, None);
             cx.notify();
         }
     }
 
-    /// Comment mode pins the point; otherwise the layer under it is picked and selected in `FigCraft`.
-    fn lb_click(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some((x, y)), Some(layers)) = (self.lb_point(pos), self.lb_layers()) else { return };
-        let d = &mut self.panels.design;
+    /// Comment mode pins the point; otherwise the layer under it is picked and selected in `FigCraft` (the shell does that, and answers
+    /// into [`Self::design_picked`]).
+    fn lb_click<V: ShellActions + ShellReads>(shell: &mut V, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<V>) {
+        let (Some((x, y)), Some(layers)) = (shell.ui().design.lb_point(pos), shell.ui().design.lb_layers()) else { return };
+        let d = &mut shell.ui_mut().design;
         let Some(lb) = d.lb.as_mut() else { return };
         (lb.error, lb.open_comment) = (None, None);
         if lb.comment_mode {
@@ -853,41 +877,35 @@ impl Moe {
             return;
         }
         let Some(layer) = hit(&layers, x, y).map(|i| layers[i].clone()) else { return };
-        let (id, doc, epoch, source) = (layer.id, lb.key.0.clone(), d.epoch, d.source.clone());
+        let (id, doc, epoch, source) = (layer.id, lb.key.0.clone(), d.epoch, d.source_is_app.is_some());
         lb.picked = Some(layer);
         lb.facts = None;
         cx.notify();
-        let Some(source) = source else { return };
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    source.select(&doc, id)?;
-                    source.layer_facts(&doc, id)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                let d = &mut this.panels.design;
-                if d.epoch != epoch {
-                    return;
-                }
-                let Some(lb) = d.lb.as_mut().filter(|l| l.picked.as_ref().is_some_and(|p| p.id == id)) else { return };
-                match res {
-                    Ok(f) => lb.facts = Some(f),
-                    Err(e) => {
-                        tracing::warn!(error = %e, layer = id, "design layer select failed");
-                        lb.error = Some(this.i18n.ta("design-error", &[("error", e.to_string().into())]));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        if source {
+            shell.design_pick(doc, id, epoch, cx);
+        }
+    }
+
+    /// The shell selected layer `id` in `FigCraft` and read its style facts (or failed).
+    pub fn design_picked<V: ShellActions + ShellReads>(shell: &mut V, epoch: u64, id: i64, res: Result<String, DesignFail>, cx: &mut Context<V>) {
+        if shell.ui().design.epoch != epoch {
+            return;
+        }
+        let err = res.as_ref().err().map(|e| op_error(shell.i18n(), e));
+        let Some(lb) = shell.ui_mut().design.lb.as_mut().filter(|l| l.picked.as_ref().is_some_and(|p| p.id == id)) else { return };
+        match (res, err) {
+            (Ok(f), _) => lb.facts = Some(f),
+            (Err(e), msg) => {
+                tracing::warn!(error = %e, layer = id, "design layer select failed");
+                lb.error = msg;
+            }
+        }
+        cx.notify();
     }
 
     /// Creates the pending comment as the user, then reloads the tab's comment list.
-    fn lb_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let d = &mut self.panels.design;
+    fn lb_submit<V: ShellActions + ShellReads>(shell: &mut V, window: &mut Window, cx: &mut Context<V>) {
+        let d = &mut shell.ui_mut().design;
         let (Some(lb), Some(page)) = (d.lb.as_mut(), d.page) else { return };
         let text = lb.input.read(cx).value().trim().to_string();
         let Some((x, y)) = lb.pin.filter(|_| !text.is_empty()) else { return };
@@ -895,98 +913,68 @@ impl Moe {
         lb.input.update(cx, |s, cx| s.set_value("", window, cx));
         let frame = lb.frame;
         cx.notify();
-        self.lb_comment_op(move |src, doc| src.add_comment(doc, page, frame, x, y, &text, None), cx);
+        Self::lb_comment_op(shell, CommentOp::Add { page, frame, x, y, text }, cx);
     }
 
-    /// Fetches the frame's layer boxes once per (doc, frame, revision), off the UI thread.
-    fn design_load_layers(&mut self, key: LayerKey, cx: &mut Context<Self>) {
-        let d = &mut self.panels.design;
-        let Some(source) = d.source.clone().filter(|s| s.is_app()) else { return };
-        if d.layers.contains_key(&key) || !d.layers_loading.insert(key.clone()) {
+    /// Asks for the frame's layer boxes once per (doc, frame, revision); the shell reads them off the UI thread ([`Self::design_layers_loaded`]).
+    fn design_load_layers<V: ShellActions + ShellReads>(shell: &mut V, key: LayerKey, cx: &mut Context<V>) {
+        let d = &mut shell.ui_mut().design;
+        if d.source_is_app != Some(true) || d.layers.contains_key(&key) || !d.layers_loading.insert(key.clone()) {
             return;
         }
         let epoch = d.epoch;
-        cx.spawn(async move |this, cx| {
-            let k = key.clone();
-            let res = cx.background_executor().spawn(async move { source.layers(&k.0, k.1) }).await;
-            let _ = this.update(cx, |this, cx| {
-                let d = &mut this.panels.design;
-                if d.epoch != epoch {
-                    return;
-                }
-                d.layers_loading.remove(&key);
-                match res {
-                    Ok(l) => {
-                        let picked = d.lb.as_mut().filter(|lb| lb.key == key).and_then(|lb| lb.want.take()).and_then(|id| l.iter().find(|layer| layer.id == id).cloned());
-                        if let Some(picked) = picked
-                            && let Some(lb) = d.lb.as_mut().filter(|lb| lb.key == key)
-                        {
-                            lb.picked = Some(picked);
-                        }
-                        d.layers.insert(key, Arc::new(l));
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "design layers failed");
-                        d.layers_failed.insert(key);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        shell.design_layers(key, epoch, cx);
     }
 
-    fn design_visible(&self, sid: u64) -> bool {
-        self.layout_of(sid).is_some_and(|l| l.visible(Pane::Design))
+    /// The shell read a frame's layer boxes (or failed).
+    pub fn design_layers_loaded<V: ShellActions + ShellReads>(shell: &mut V, epoch: u64, key: LayerKey, res: Result<Vec<Layer>, DesignFail>, cx: &mut Context<V>) {
+        let d = &mut shell.ui_mut().design;
+        if d.epoch != epoch {
+            return;
+        }
+        d.layers_loading.remove(&key);
+        match res {
+            Ok(l) => {
+                let picked = d.lb.as_mut().filter(|lb| lb.key == key).and_then(|lb| lb.want.take()).and_then(|id| l.iter().find(|layer| layer.id == id).cloned());
+                if let Some(picked) = picked
+                    && let Some(lb) = d.lb.as_mut().filter(|lb| lb.key == key)
+                {
+                    lb.picked = Some(picked);
+                }
+                d.layers.insert(key, Arc::new(l));
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "design layers failed");
+                d.layers_failed.insert(key);
+            }
+        }
+        cx.notify();
     }
 
-    /// Reads docs, outline and comments in the background (finding or reconnecting to `FigCraft` first).
-    fn design_refresh(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        let d = &mut self.panels.design;
+    /// Asks the shell to read docs, outline and comments in the background (it finds or reconnects to `FigCraft` first).
+    fn design_refresh<V: ShellActions + ShellReads>(shell: &mut V, root: PathBuf, cx: &mut Context<V>) {
+        let d = &mut shell.ui_mut().design;
         d.busy = true;
-        let (epoch, source, want) = (d.epoch, d.source.clone(), d.doc.clone());
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let source = match source {
-                        Some(s) => s,
-                        None => Arc::new(Source::detect(&root)?),
-                    };
-                    let docs = source.docs()?;
-                    let doc = want.filter(|w| docs.iter().any(|x| &x.id == w)).or_else(|| docs.iter().find(|x| x.active).or(docs.first()).map(|x| x.id.clone())).ok_or(Error::NoFigcraft)?;
-                    let outline = source.outline(&doc)?;
-                    let comments = source.comments(&doc).unwrap_or_default();
-                    Ok::<_, Error>((source, docs, doc, outline, comments))
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.panels.design.epoch != epoch {
-                    return;
-                }
-                this.design_refreshed(res, cx);
-                cx.notify();
-            });
-        })
-        .detach();
+        let (epoch, want) = (d.epoch, d.doc.clone());
+        shell.design_refresh(root, want, epoch, cx);
     }
 
-    fn design_refreshed(&mut self, res: Result<(Arc<Source>, Vec<DocInfo>, String, Outline, Vec<Comment>), Error>, cx: &mut Context<Self>) {
-        let i = &self.i18n;
-        let d = &mut self.panels.design;
+    /// A refresh answered. Then the slow poll: one wake-up per interval; render only refreshes while the tab shows.
+    pub fn design_refreshed<V: ShellActions + ShellReads>(shell: &mut V, epoch: u64, res: Result<DesignRead, DesignFail>, cx: &mut Context<V>) {
+        if shell.ui().design.epoch != epoch {
+            return;
+        }
+        let err = res.as_ref().err().map(|e| read_error(shell.i18n(), e));
+        let d = &mut shell.ui_mut().design;
         d.busy = false;
         d.last = Some(Instant::now());
-        match res {
-            Err(e) => {
+        match (res, err) {
+            (Err(e), msg) => {
                 tracing::debug!(error = %e, "design refresh failed");
-                d.error = Some(match e {
-                    Error::NoFigcraft => i.t("design-no-figcraft"),
-                    Error::NoCli => i.t("design-no-cli"),
-                    e => i.ta("design-error", &[("error", e.to_string().into())]),
-                });
-                d.source = None;
+                d.error = msg;
+                d.source_is_app = None;
             }
-            Ok((source, docs, doc, outline, comments)) => {
+            (Ok(DesignRead { docs, doc, outline, comments, is_app }), _) => {
                 d.error = None;
                 d.images.retain(|k, _| k.0 == doc && k.2 == outline.revision);
                 d.failed.retain(|k| k.0 == doc && k.2 == outline.revision);
@@ -994,146 +982,36 @@ impl Moe {
                 d.page = d.page.filter(|p| outline.pages.iter().any(|x| x.id == *p)).or(outline.current_page.filter(|p| outline.pages.iter().any(|x| x.id == *p))).or(outline.pages.first().map(|p| p.id));
                 let frames = outline.pages.iter().find(|p| Some(p.id) == d.page).map_or_default(|p| p.frames.as_slice());
                 d.frame = d.frame.filter(|f| frames.iter().any(|x| x.id == *f)).or(frames.first().map(|f| f.id));
-                d.source = Some(source);
+                d.source_is_app = Some(is_app);
                 d.docs = docs;
                 d.doc = Some(doc);
                 d.outline = Some(outline);
                 d.comments = comments;
             }
         }
-        // The slow poll: one wake-up per interval; render only refreshes while the tab shows.
-        if !self.panels.design.ticking {
-            self.panels.design.ticking = true;
-            let epoch = self.panels.design.epoch;
+        if !d.ticking {
+            d.ticking = true;
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(POLL).await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.panels.design.epoch == epoch {
-                        this.panels.design.ticking = false;
+                    let d = &mut this.ui_mut().design;
+                    if d.epoch == epoch {
+                        d.ticking = false;
                         cx.notify();
                     }
                 });
             })
             .detach();
         }
-    }
-
-    /// The one `FigCraft` events loop (comment events on their own connection: the app holds the poll
-    /// up to 20 s), running for the whole app, not just while the Design tab shows. Each wake-up
-    /// runs [`moe_host::design_link::sync`] (comment notes, "design changed", ready-for-dev proposals)
-    /// and hands the Design tab its document's comments, so the tab and the cards share one cursor.
-    pub fn start_design_watch(&mut self, cx: &mut Context<Self>) {
-        // Tests never connect to the user's running FigCraft (card #343).
-        if cfg!(test) {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let mut after = None;
-            let mut source: Option<Arc<Source>> = None;
-            loop {
-                let started = Instant::now();
-                if source.is_none() {
-                    let found = cx.background_executor().spawn(async { Source::detect(std::path::Path::new("")).ok().filter(Source::is_app).map(Arc::new) }).await;
-                    source = found;
-                    after = None;
-                }
-                let Some(src) = source.clone() else {
-                    cx.background_executor().timer(WATCH_IDLE).await;
-                    continue;
-                };
-                let Ok((projects, panel_doc)) = this.update(cx, |this, _| (this.projects().to_vec(), this.panels.design.doc.clone())) else { return };
-                let first = after.is_none();
-                let res = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let (cursor, events) = src.wait_events(after)?;
-                        let synced = moe_host::design_link::sync(&src, &projects, events || first, panel_doc.as_deref())?;
-                        Ok::<_, Error>((cursor, panel_doc, synced))
-                    })
-                    .await;
-                match res {
-                    Ok((cursor, panel_doc, synced)) => {
-                        after = Some(cursor);
-                        let applied = this.update(cx, |this, cx| this.design_synced(panel_doc, synced, cx));
-                        if applied.is_err() {
-                            return;
-                        }
-                    }
-                    Err(e) => {
-                        tracing::debug!(error = %e, "design events failed");
-                        source = None;
-                        cx.background_executor().timer(WATCH_IDLE).await;
-                    }
-                }
-                // A poll that answers at once must not spin.
-                if started.elapsed() < Duration::from_secs(1) {
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn design_synced(&mut self, panel_doc: Option<String>, s: moe_host::design_link::Synced, cx: &mut Context<Self>) {
-        if let Some(c) = s.panel
-            && self.panels.design.doc == panel_doc
-        {
-            self.panels.design.comments = c;
-        }
-        for (project, text) in s.notes {
-            self.notify_coordinator(std::path::Path::new(&project), text, false, cx);
-        }
-        self.design_changed = s.changed;
-        if s.touched {
-            self.board_changed(cx);
-        }
         cx.notify();
-    }
-
-    /// Opens the lightbox on a card's linked frame: shows the Design tab, switches to the frame's
-    /// document and waits for it to load (a few seconds at most).
-    pub fn compare_design(&mut self, doc: String, frame: i64, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(sid) = self.current_id()
-            && !self.design_visible(sid)
-        {
-            self.toggle_pane(Pane::Design, window, cx);
-        }
-        cx.spawn_in(window, async move |this, cx| {
-            for _ in 0..50 {
-                cx.background_executor().timer(Duration::from_millis(200)).await;
-                match this.update_in(cx, |this, window, cx| this.design_open_frame(&doc, frame, window, cx)) {
-                    Ok(false) => {}
-                    _ => return,
-                }
-            }
-            tracing::warn!(doc, frame, "compare: the design document did not load");
-        })
-        .detach();
-    }
-
-    /// One step of [`Self::compare_design`]; true when it is over (opened, or the frame is gone).
-    fn design_open_frame(&mut self, doc: &str, frame: i64, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let d = &mut self.panels.design;
-        let Some(id) = d.docs.iter().find(|x| x.id == doc || x.path.as_ref().is_some_and(|p| p.to_string_lossy() == doc)).map(|x| x.id.clone()) else { return false };
-        if d.doc.as_ref() != Some(&id) {
-            *d = State { scope: d.scope.take(), epoch: d.epoch + 1, source: d.source.take(), docs: std::mem::take(&mut d.docs), doc: Some(id), ..State::default() };
-            cx.notify();
-            return false;
-        }
-        if d.outline.is_none() {
-            return false;
-        }
-        let shown = self.design_lightbox(frame, window, cx);
-        cx.notify();
-        shown || self.panels.design.outline.is_some()
     }
 
     /// Starts the renders the view needs and the cache lacks: the large frame first, then thumbnails.
-    fn design_load_images(&mut self, cx: &mut Context<Self>) {
-        let d = &mut self.panels.design;
-        let (Some(source), Some(outline), Some(doc)) = (d.source.clone(), d.outline.as_ref(), d.doc.clone()) else { return };
+    fn design_load_images<V: ShellActions + ShellReads>(shell: &mut V, cx: &mut Context<V>) {
+        let th = shell.design_thumb_h().unwrap_or(THUMB_H);
+        let d = &mut shell.ui_mut().design;
+        let (true, Some(outline), Some(doc)) = (d.source_is_app.is_some(), d.outline.as_ref(), d.doc.clone()) else { return };
         let Some(page) = outline.pages.iter().find(|p| Some(p.id) == d.page) else { return };
-        let th = self.design_thumb_h.unwrap_or(THUMB_H);
         let big = page.frames.iter().find(|f| d.frame == Some(f.id)).map(|f| (f.id, large_scale(f.width, f.height)));
         // The open lightbox's frame at the zoomed scale too, so zooming in sharpens the picture.
         let zoomed = d.lb.as_ref().map(|l| (l.frame, lb_scale(l.frame_w, l.frame_h, l.zoom)));
@@ -1153,79 +1031,65 @@ impl Moe {
         }
         let epoch = d.epoch;
         for (key, id, scale) in want {
-            let d = &mut self.panels.design;
+            let d = &mut shell.ui_mut().design;
             if d.loading.len() >= IN_FLIGHT {
                 break;
             }
             d.loading.insert(key.clone());
-            let (source, doc) = (source.clone(), doc.clone());
-            cx.spawn(async move |this, cx| {
-                let png = cx.background_executor().spawn(async move { source.render(&doc, id, scale) }).await;
-                let _ = this.update(cx, |this, cx| {
-                    let d = &mut this.panels.design;
-                    if d.epoch != epoch {
-                        return;
-                    }
-                    d.loading.remove(&key);
-                    match png {
-                        // gpui decodes the PNG on its own asset thread when the image is first drawn.
-                        Ok(bytes) => {
-                            d.images.insert(key, Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)));
-                        }
-                        Err(e) => {
-                            tracing::warn!(error = %e, frame = id, "design frame render failed");
-                            d.failed.insert(key);
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
+            shell.design_render(key, id, scale, epoch, cx);
         }
     }
 
-    fn design_preview(&mut self, cx: &mut Context<Self>) {
-        let d = &self.panels.design;
-        let (Some(source), Some(doc)) = (d.source.clone(), d.doc.clone()) else { return };
+    /// A render answered: the PNG (gpui decodes it on its own asset thread when the image is first drawn), or a failure.
+    pub fn design_rendered<V: ShellActions + ShellReads>(shell: &mut V, epoch: u64, key: Key, node: i64, res: Result<Vec<u8>, DesignFail>, cx: &mut Context<V>) {
+        let d = &mut shell.ui_mut().design;
+        if d.epoch != epoch {
+            return;
+        }
+        d.loading.remove(&key);
+        match res {
+            Ok(bytes) => {
+                d.images.insert(key, Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)));
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, frame = node, "design frame render failed");
+                d.failed.insert(key);
+            }
+        }
+        cx.notify();
+    }
+
+    fn design_preview<V: ShellActions + ShellReads>(shell: &mut V, cx: &mut Context<V>) {
+        let d = &shell.ui().design;
+        let (true, Some(doc)) = (d.source_is_app.is_some(), d.doc.clone()) else { return };
         let epoch = d.epoch;
-        cx.spawn(async move |this, cx| {
-            let res = cx.background_executor().spawn(async move { source.preview(&doc) }).await;
-            let _ = this.update(cx, |this, cx| {
-                if let (Err(e), true) = (res, this.panels.design.epoch == epoch) {
-                    this.panels.design.error = Some(this.i18n.ta("design-error", &[("error", e.to_string().into())]));
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        shell.design_preview(doc, epoch, cx);
     }
 
-    /// Open the Design pane on a chat reference, loading its document first when needed.
-    pub fn design_open_ref(&mut self, m: &DesignMeta, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sid) = self.current_id() else { return };
-        let root = self.project_of(sid).unwrap_or_else(|| self.cwd.clone());
-        let scope = (sid, root);
-        if self.panels.design.scope.as_ref() != Some(&scope) {
-            let epoch = self.panels.design.epoch.wrapping_add(1);
-            self.panels.design = State { scope: Some(scope), epoch, doc: Some(m.doc.clone()), pending_ref: Some(m.clone()), ..State::default() };
+    /// "Preview" failed in `FigCraft`: the pane says why.
+    pub fn design_preview_failed<V: ShellActions + ShellReads>(shell: &mut V, epoch: u64, e: &DesignFail, cx: &mut Context<V>) {
+        if shell.ui().design.epoch == epoch {
+            let msg = op_error(shell.i18n(), e);
+            shell.ui_mut().design.error = Some(msg);
+            cx.notify();
         }
+    }
 
-        let pane_flex = self.pane_flex;
-        let layout = self.layout_mut(sid);
-        let changed = if layout.visible(Pane::Design) {
-            false
-        } else if layout.has(Pane::Design) {
-            layout.focus_tab(Pane::Design);
-            true
-        } else {
-            layout.toggle(Pane::Design, pane_flex);
-            true
-        };
-        if changed {
-            self.save_layout(sid, true);
+    /// The state half of opening the pane on a chat reference: scope the pane to `scope` (the open session and its folder) and aim it at
+    /// the reference's document. The shell then shows the pane (its layout is the shell's) and calls [`Self::design_open_ref_ready`].
+    pub fn design_aim_at_ref<V: ShellActions + ShellReads>(shell: &mut V, scope: (u64, PathBuf), m: &DesignMeta) {
+        let d = &mut shell.ui_mut().design;
+        if d.scope.as_ref() != Some(&scope) {
+            let epoch = d.epoch.wrapping_add(1);
+            *d = DesignState { scope: Some(scope), epoch, doc: Some(m.doc.clone()), pending_ref: Some(m.clone()), ..DesignState::default() };
+            shell.design_drop_source();
         }
+    }
 
-        let d = &self.panels.design;
+    /// The rest of opening on a chat reference, once the pane is shown (`changed`: the shell just showed it): the lightbox when the document
+    /// and frame are loaded, else the pane reloads for the reference's document and opens it when the read lands.
+    pub fn design_open_ref_ready<V: ShellActions + ShellReads>(shell: &mut V, m: &DesignMeta, changed: bool, window: &mut Window, cx: &mut Context<V>) {
+        let d = &shell.ui().design;
         if !d.docs.is_empty() && !d.docs.iter().any(|doc| doc.id == m.doc) {
             tracing::info!(doc = %m.doc, frame = m.frame, "design chip: document is not available in the open FigCraft source");
             if changed {
@@ -1233,43 +1097,41 @@ impl Moe {
             }
             return;
         }
-        let ready = d.doc.as_deref() == Some(&m.doc)
-            && d.outline.as_ref().is_some_and(|o| o.pages.iter().any(|p| p.frames.iter().any(|f| f.id == m.frame)));
+        let ready = d.doc.as_deref() == Some(&m.doc) && d.outline.as_ref().is_some_and(|o| o.pages.iter().any(|p| p.frames.iter().any(|f| f.id == m.frame)));
         if ready {
-            self.panels.design.pending_ref = None;
-            if self.design_open_ref_now(m, window, cx) {
+            shell.ui_mut().design.pending_ref = None;
+            if Self::design_open_ref_now(shell, m, window, cx) {
                 return;
             }
         }
-
-        reset_for_ref(&mut self.panels.design, m);
+        reset_for_ref(&mut shell.ui_mut().design, m);
         cx.notify();
     }
 
-    fn design_open_pending_ref(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(m) = self.panels.design.pending_ref.clone() else { return };
-        if self.panels.design.busy {
+    fn design_open_pending_ref<V: ShellActions + ShellReads>(shell: &mut V, window: &mut Window, cx: &mut Context<V>) {
+        let d = &shell.ui().design;
+        let Some(m) = d.pending_ref.clone() else { return };
+        if d.busy {
             return;
         }
-        let ready = self.panels.design.doc.as_deref() == Some(&m.doc)
-            && self.panels.design.outline.as_ref().is_some_and(|o| o.pages.iter().any(|p| p.frames.iter().any(|f| f.id == m.frame)));
+        let ready = d.doc.as_deref() == Some(&m.doc) && d.outline.as_ref().is_some_and(|o| o.pages.iter().any(|p| p.frames.iter().any(|f| f.id == m.frame)));
         if ready {
-            self.panels.design.pending_ref = None;
-            if !self.design_open_ref_now(&m, window, cx) {
+            shell.ui_mut().design.pending_ref = None;
+            if !Self::design_open_ref_now(shell, &m, window, cx) {
                 tracing::info!(doc = %m.doc, frame = m.frame, "design chip: frame is no longer available");
             }
-        } else if self.panels.design.last.is_some() {
-            self.panels.design.pending_ref = None;
+        } else if d.last.is_some() {
+            shell.ui_mut().design.pending_ref = None;
             tracing::info!(doc = %m.doc, frame = m.frame, "design chip: frame is not available in FigCraft");
         }
     }
 
-    fn design_open_ref_now(&mut self, m: &DesignMeta, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.panels.design.doc.as_deref() != Some(&m.doc) || !self.design_lightbox(m.frame, window, cx) {
+    fn design_open_ref_now<V: ShellActions + ShellReads>(shell: &mut V, m: &DesignMeta, window: &mut Window, cx: &mut Context<V>) -> bool {
+        if shell.ui().design.doc.as_deref() != Some(&m.doc) || !Self::design_lightbox(shell, m.frame, window, cx) {
             return false;
         }
         if let Some(id) = m.layer.as_ref().map(|l| l.0) {
-            let d = &mut self.panels.design;
+            let d = &mut shell.ui_mut().design;
             let cached = d.lb.as_ref().and_then(|lb| d.layers.get(&lb.key)).and_then(|ls| ls.iter().find(|x| x.id == id).cloned());
             if let Some(lb) = d.lb.as_mut() {
                 (lb.picked, lb.want) = if cached.is_some() { (cached, None) } else { (None, Some(id)) };
@@ -1279,44 +1141,60 @@ impl Moe {
         true
     }
 
+    /// One step of the shell's "compare" (a card's linked frame): opens the lightbox on `frame` of `doc`; true when it is over (opened, or
+    /// the frame is gone), false while the document still loads.
+    pub fn design_open_frame<V: ShellActions + ShellReads>(shell: &mut V, doc: &str, frame: i64, window: &mut Window, cx: &mut Context<V>) -> bool {
+        let d = &mut shell.ui_mut().design;
+        let Some(id) = d.docs.iter().find(|x| x.id == doc || x.path.as_ref().is_some_and(|p| p.to_string_lossy() == doc)).map(|x| x.id.clone()) else { return false };
+        if d.doc.as_ref() != Some(&id) {
+            d.switch_doc(id);
+            cx.notify();
+            return false;
+        }
+        if d.outline.is_none() {
+            return false;
+        }
+        let shown = Self::design_lightbox(shell, frame, window, cx);
+        cx.notify();
+        shown || shell.ui().design.outline.is_some()
+    }
+
     /// Puts a short reference in the composer: the picked layer (with its style facts) when the
     /// lightbox has one, else the selected frame.
-    fn design_send(&mut self, layer: Option<(Layer, String)>, window: &mut Window, cx: &mut Context<Self>) {
-        let d = &self.panels.design;
+    fn design_send<V: ShellActions + ShellReads>(shell: &mut V, layer: Option<(Layer, String)>, window: &mut Window, cx: &mut Context<V>) {
+        let d = &shell.ui().design;
         let Some(frame) = d.outline.as_ref().zip(d.page).and_then(|(o, pg)| o.pages.iter().find(|p| p.id == pg)).and_then(|p| p.frames.iter().find(|f| d.frame == Some(f.id))) else { return };
-        let name = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).map_or_else(String::new, |x| x.name.clone());
+        let name = d.doc_info().map_or_else(String::new, |x| x.name.clone());
+        let i = shell.i18n();
         let line = match layer {
             Some((l, facts)) => {
                 let facts = if facts.is_empty() { facts } else { format!(", {facts}") };
-                self.i18n.ta("design-ref-layer", &[("doc", name.into()), ("frame", frame.name.clone().into()), ("fid", frame.id.to_string().into()), ("layer", l.name.into()), ("id", l.id.to_string().into()), ("facts", facts.into())])
+                i.ta("design-ref-layer", &[("doc", name.into()), ("frame", frame.name.clone().into()), ("fid", frame.id.to_string().into()), ("layer", l.name.into()), ("id", l.id.to_string().into()), ("facts", facts.into())])
             }
-            None => self.i18n.ta("design-ref", &[("doc", name.into()), ("frame", frame.name.clone().into()), ("id", frame.id.to_string().into())]),
+            None => i.ta("design-ref", &[("doc", name.into()), ("frame", frame.name.clone().into()), ("id", frame.id.to_string().into())]),
         };
-        self.composer.update(cx, |s, cx| {
-            let cur = s.value().to_string();
-            s.set_value(if cur.trim().is_empty() { line } else { format!("{}\n{line}", cur.trim_end()) }, window, cx);
-            s.focus(window, cx);
-        });
+        shell.design_to_composer(line, window, cx);
     }
 }
 
 /// Resets `Design` state for loading another document/ref while preserving scope, source, and
 /// known docs, clearing `ticking`, `loading`, and `layers_loading` so the poll loop and renders restart.
-fn reset_for_ref(d: &mut State, m: &DesignMeta) {
-    *d = State {
+fn reset_for_ref(d: &mut DesignState, m: &DesignMeta) {
+    *d = DesignState {
         scope: d.scope.take(),
         epoch: d.epoch.wrapping_add(1),
-        source: d.source.take(),
+        source_is_app: d.source_is_app,
         docs: std::mem::take(&mut d.docs),
         doc: Some(m.doc.clone()),
         pending_ref: Some(m.clone()),
-        ..State::default()
+        ..DesignState::default()
     };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use moe_core::design::Frame;
 
     #[test]
     fn thumb_scale_moves_in_steps_not_per_pixel() {
@@ -1350,15 +1228,15 @@ mod tests {
 
     #[test]
     fn drag_payload_captures_frame_and_picked_layer_identity() {
-        let state = State {
+        let state = DesignState {
             doc: Some("doc-1".into()),
             docs: vec![DocInfo { id: "doc-1".into(), name: "Prototype".into(), path: None, active: true }],
             outline: Some(Outline {
-                pages: vec![moe_figcraft::Page { id: 4, name: "Page".into(), frames: vec![moe_figcraft::Frame { id: 9, name: "Checkout".into(), width: 400., height: 800. }] }],
+                pages: vec![moe_core::design::Page { id: 4, name: "Page".into(), frames: vec![Frame { id: 9, name: "Checkout".into(), width: 400., height: 800. }] }],
                 current_page: Some(4),
                 revision: 12,
             }),
-            ..State::default()
+            ..DesignState::default()
         };
         let layer = Layer { id: 15, name: "Pay button".into(), kind: "button".into(), x: 0., y: 0., w: 10., h: 10. };
 
@@ -1376,7 +1254,7 @@ mod tests {
 
     #[test]
     fn reset_for_ref_clears_ticking_and_in_flight_slots() {
-        let mut state = State {
+        let mut state = DesignState {
             scope: Some((1, PathBuf::from("/tmp/repo"))),
             epoch: 3,
             docs: vec![DocInfo { id: "doc-2".into(), name: "Mobile".into(), path: None, active: false }],
@@ -1386,7 +1264,7 @@ mod tests {
             last: Some(Instant::now()),
             loading: HashSet::from([cache_key("doc-1", 1, 1, 1.0)]),
             layers_loading: HashSet::from([("doc-1".into(), 1, 1)]),
-            ..State::default()
+            ..DesignState::default()
         };
         let target = DesignMeta { doc: "doc-2".into(), frame: 7, frame_name: "Home".into(), ..Default::default() };
 
