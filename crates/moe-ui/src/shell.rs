@@ -339,6 +339,37 @@ pub trait ShellActions: Sized + 'static {
     fn settings_set_perm_rules(&mut self, rules: Vec<moe_core::permrules::PermRule>, cx: &mut Context<Self>);
     /// A row only the desktop can serve (the listener and pairing, the push topic, the remote client), drawn by the shell.
     fn settings_native_item(&mut self, row: crate::settings::NativeRow, window: &mut Window, cx: &mut Context<Self>) -> gpui::component::setting::SettingItem;
+
+    // ---- The bands, chrome and popovers (card #708). One block: what the title bar, the progress chip and the plugin bands ask of the shell. ----
+    /// The × of a row of the progress list: that notice goes.
+    fn dismiss_progress(&mut self, plugin: &str, id: &str, cx: &mut Context<Self>);
+    /// The progress popover asks to open or close (a close starts its exit).
+    fn progress_pop_set(&mut self, open: bool, cx: &mut Context<Self>);
+    /// A press on the agent's own band (Claude Code mods), sent back to its engine by the handle it was drawn with.
+    fn agent_ui_press(&self, plugin: &str, handle: u64);
+    /// The title bar's sidebar button.
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>);
+    /// The title bar's activity button: the inspector opens or closes.
+    fn toggle_inspector(&mut self, cx: &mut Context<Self>);
+    /// The title bar's panes button: the side area opens or closes.
+    fn toggle_side_area(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The history buttons: back (or forward) to the session or board visited before.
+    fn go(&mut self, back: bool, cx: &mut Context<Self>);
+    /// A double click on the title, or the session menu's "Rename": the title becomes an input.
+    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The session menu's "Fork", "Share", "Archive" and "Delete".
+    fn fork(&mut self, cx: &mut Context<Self>);
+    fn share(&mut self, cx: &mut Context<Self>);
+    fn archive(&mut self, cx: &mut Context<Self>);
+    fn delete_current(&mut self, cx: &mut Context<Self>);
+    /// The session menu's "Open in": the folder in the file manager (`None`), Terminal or an editor.
+    fn open_in(&self, app: Option<&str>, cx: &App);
+    /// The session menu's keep-awake choice.
+    fn set_keep_awake_mode(&mut self, mode: moe_core::keep_awake::KeepAwakeMode, cx: &mut Context<Self>);
+    /// The session menu's transcript view choice.
+    fn set_view_mode(&mut self, mode: crate::ui::TranscriptView, cx: &mut Context<Self>);
+    /// The slow I/O popover asks to open or close (a close starts its exit).
+    fn slow_io_pop_set(&mut self, open: bool, cx: &mut Context<Self>);
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
@@ -584,4 +615,22 @@ pub trait ShellReads {
     fn settings_native(&self) -> bool;
     /// What the panel shows of the shell, as one number: when it changes the panel draws again (the main window's other changes are ignored).
     fn settings_stamp(&self) -> u64;
+
+    // ---- The bands, chrome and popovers (card #708). ----
+    /// The notices plugins raised: the title bar lists the ones with progress.
+    fn toasts(&self) -> &crate::toast::Toasts;
+    /// The progress popover: whether it is asked open, and whether it is drawn leaving.
+    fn progress_pop(&self) -> (bool, bool);
+    /// The agent's band as the shell last saw it: the tree and whether it is drawn leaving (it keeps its last tree while it leaves).
+    fn agent_band_shown(&self) -> Option<(std::sync::Arc<serde_json::Value>, bool)>;
+    /// The plugins' bands, in a fixed order.
+    fn plugin_bands(&self) -> Vec<crate::bands::PluginBand>;
+    /// What the plugins are loading ([`crate::bands::PluginsLoading`]).
+    fn plugins_loading(&self) -> crate::bands::PluginsLoading;
+    /// What the title bar draws.
+    fn title_bar_model(&self, p: &crate::theme::Pal) -> crate::chrome::TitleBarModel;
+    /// The title's input while it is being renamed.
+    fn rename_input(&self) -> &gpui::Entity<gpui::component::input::InputState>;
+    /// The slow I/O popover: whether it is asked open, and whether it is drawn leaving.
+    fn slow_io_pop(&self) -> (bool, bool);
 }

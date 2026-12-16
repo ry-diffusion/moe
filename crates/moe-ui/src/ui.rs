@@ -77,6 +77,8 @@ pub struct Ui {
     pub design: crate::design::DesignState,
     /// The design elements waiting in the composer as chips (card #704).
     pub design_refs: crate::design_ref::Refs,
+    /// The agent band's analysis: rebuilt only when its payload is a different one (card #481, #708).
+    pub(crate) band_cache: RefCell<Option<std::rc::Rc<crate::bands::BandInfo>>>,
     pub card_titles: HashMap<i64, String>,
     /// Hover state of the sidebar rows that carry hover-only actions (card #683).
     pub row_hover: HashMap<(&'static str, u64), bool>,
@@ -118,6 +120,7 @@ impl Default for Ui {
             inspector: crate::inspector::InspectorState::default(),
             design: crate::design::DesignState::default(),
             design_refs: crate::design_ref::Refs::default(),
+            band_cache: RefCell::default(),
             card_titles: HashMap::new(),
             row_hover: HashMap::new(),
             textures: HashMap::new(),

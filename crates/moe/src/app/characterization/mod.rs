@@ -54,6 +54,7 @@ mod design_704;
 mod board_701;
 mod settings_684;
 mod settings_698;
+mod chrome_708;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;

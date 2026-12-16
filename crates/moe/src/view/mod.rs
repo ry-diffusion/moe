@@ -4,12 +4,10 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AnimationExt as _, Context, ElementId, Hsla, IntoElement, Render, Window, div,
+    AnimationExt as _, Context, Hsla, IntoElement, Render, Window, div,
     prelude::*, svg};
 
-use gpui::component::button::ButtonVariants as _;
-use gpui::component::menu::DropdownMenu as _;
-use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui::component::{h_flex, v_flex};
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
@@ -17,9 +15,7 @@ use crate::theme::{SP_4, SP_6};
 use moe_proto::SessionRead;
 
 pub(crate) mod avatars;
-mod bands;
 mod chat;
-pub(crate) use bands::BandInfo;
 pub(crate) use chat::rows_in;
 #[cfg(test)]
 pub(crate) use chat::transcript_rows;
@@ -27,53 +23,41 @@ mod chrome;
 pub(crate) mod composer;
 pub(crate) use moe_ui::iobox::{dialog_body, open_dialog_with};
 pub(crate) use moe_ui::iobox::open_preview_dialog;
-use moe_ui::iobox;
 mod markdown;
 pub(crate) mod reveal;
 pub(crate) use moe_ui::morph;
 mod popovers;
-mod progress_chip;
 mod session_index;
 pub(crate) mod sidebar;
 mod sidebar_footer;
 mod sidebar_menus;
-mod sidebar_tabs;
 mod sidebar_top;
 
 use popovers::ContextPopover;
 use popovers::LimitRow;
 use markdown::leading_card_id;
 use popovers::session_context_usage;
-use moe_ui::artifacts::svg_for_theme;
+
+use moe_ui::chrome::{BAR_H, SIDEBAR_W};
 
 // Workspace dimensions shared by the rail, toolbar, and transcript.
-const COLUMN: f32 = moe_ui::chat::COLUMN;
-
 const GUTTER: f32 = SP_6;
 
-const SIDEBAR_W: f32 = 248.;
 
-const BAR_H: f32 = 40.;
 
 // Claude Desktop (CDS) icon scale calibrated for Moe's ZOOM (1.2):
 // md = 20px (z(SP_4) ≈ 20.4px), sm = 16px (z(SP_4) ≈ 16.8px), xs = 12-13px (z(SP_3) ≈ 13.8px).
 
-pub(crate) use moe_ui::kit::IC_SM;
 
-pub(crate) use moe_ui::kit::IC_MD;
 
 pub(crate) use moe_ui::kit::tokens_text;
 
-pub(super) fn eid(name: &'static str, n: u64) -> ElementId {
-    ElementId::NamedInteger(name.into(), n)
-}
 
 
 pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
     svg().path(path).size(z(size)).flex_none().text_color(color)
 }
 
-pub(crate) use moe_ui::kit::icon_busy;
 
 #[cfg(test)]
 pub(super) use moe_ui::sidebar_list::pulse_animation;
@@ -89,23 +73,15 @@ pub(crate) fn color_of(p: &Pal, c: moe_plugins::wit_ui::Color) -> Hsla {
     }
 }
 
-/// [`color_of`] for the neutral notification colour (toasts and the title-bar chip).
-pub(crate) fn notice_color_of(p: &Pal, c: moe_core::notice::Color) -> Hsla {
-    use moe_core::notice::Color;
-    match c {
-        Color::Accent => p.acc,
-        Color::Red => p.red,
-        Color::Amber => p.amber,
-        Color::Green => p.green,
-        Color::Muted => p.subtle,
-    }
-}
+/// The neutral notification colour (toasts and the title-bar chip), drawn by `moe_ui::progress_chip`.
+pub(crate) use moe_ui::progress_chip::notice_color_of;
 
 
 
 #[cfg(test)]
 mod glyph_tests {
     use super::*;
+    use gpui::ElementId;
     use moe_ui::kit::{glyph_frame, thinking_glyph, thinking_verb_label};
     use std::{cell::Cell, rc::Rc, time::Duration};
     use crate::theme::SP_1;
@@ -246,7 +222,7 @@ impl Render for Moe {
         // The chat column is the session's main tile; panes open beside it (crate::tiles).
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
-        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<moe_ui::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &moe_ui::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none() && !creating, |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
+        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<moe_ui::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &moe_ui::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none() && !creating, |d| d.child(self.ui.bands(self, &p, gutter, cx)).child(self.ui.agent_band(self, &p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
         // Orchestrator ⇄ Board: the incoming tab fades in (the id differs per tab, so it plays on a switch only, not on a session change).
         let chat_col = moe_ui::motion::toggle(div().size_full().child(chat_col), if board.is_some() { "tab-board" } else { "tab-chat" }, moe_ui::motion::Kind::Crossfade, true, cx);
         // The tab that just left fades out under it, closed to input, until its exit is over (card #633).
@@ -317,7 +293,7 @@ impl Render for Moe {
                         }
                     }),
             )
-            .child(div().debug_selector(|| "tb-wrap".into()).absolute().top_0().left_0().right_0().child(self.title_bar(&p, viewport, cx)))
+            .child(div().debug_selector(|| "tb-wrap".into()).absolute().top_0().left_0().right_0().child(self.ui.title_bar(self, &p, viewport, cx)))
             .child(self.toast_stack(&p, cx))
             .child(morph::layer(cx))
             .when(booting, |d| d.child(self.splash(&p)))

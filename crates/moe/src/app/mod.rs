@@ -199,8 +199,6 @@ pub struct Moe {
     /// Inspector "Review" totals per session, keyed by a cheap transcript fingerprint.
     /// Per session: the items revision and the positions of its subagent tool calls (the inspector's list).
     /// Per session: the items revision and the chat rows built from them.
-    /// The band's analysis, kept while its payload is the same `Arc`.
-    band_cache: std::cell::RefCell<Option<std::rc::Rc<crate::view::BandInfo>>>,
     rows_cache: std::cell::RefCell<HashMap<u64, ((bool, u64), std::rc::Rc<Vec<(usize, usize)>>)>>,
     /// What the inspector derives from a whole transcript, per session (card #612): the digest, the item revision it was computed for, and
     /// the revision of a request in flight (the host path asks `GetSessionDigest` once per change, never per frame).
@@ -433,7 +431,6 @@ impl Moe {
                     digest_cache: std::cell::RefCell::default(),
             digest_client: std::cell::RefCell::new(None),
                     rows_cache: std::cell::RefCell::default(),
-            band_cache: std::cell::RefCell::default(),
             card_titles_src: None,
             composer_empty: true,
             notify_scheduled: false,

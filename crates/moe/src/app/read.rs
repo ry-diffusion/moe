@@ -521,6 +521,51 @@ impl moe_ui::shell::ShellReads for Moe {
     fn settings_stamp(&self) -> u64 {
         self.ss_stamp()
     }
+
+    // ---- The bands, chrome and popovers (card #708). ----
+    fn toasts(&self) -> &moe_ui::toast::Toasts {
+        &self.toasts
+    }
+
+    fn progress_pop(&self) -> (bool, bool) {
+        self.pop_state(crate::app::exits::Pop::Progress)
+    }
+
+    fn agent_band_shown(&self) -> Option<(std::sync::Arc<serde_json::Value>, bool)> {
+        self.exits.agent.shown().map(|(a, l)| (a.1.clone(), l))
+    }
+
+    fn plugin_bands(&self) -> Vec<moe_ui::bands::PluginBand> {
+        self.with_plugin_shared(|sh| {
+            sh.bands
+                .iter()
+                .map(|((plugin, id), b)| moe_ui::bands::PluginBand {
+                    plugin: plugin.clone(),
+                    id: id.clone(),
+                    chips: b.chips.iter().map(|c| (c.label.clone(), c.on, c.action.clone())).collect(),
+                    buttons: b.buttons.iter().map(|x| (x.label.clone(), x.action.clone())).collect(),
+                    metrics: b.metrics.iter().map(|m| (m.label.clone(), m.value.clone(), m.sub.clone())).collect(),
+                    notice: b.notice.as_ref().map(|n| (n.text.clone(), n.buttons.iter().map(|x| (x.label.clone(), x.action.clone())).collect())),
+                })
+                .collect()
+        })
+    }
+
+    fn title_bar_model(&self, p: &crate::theme::Pal) -> moe_ui::chrome::TitleBarModel {
+        self.title_bar_data(p)
+    }
+
+    fn rename_input(&self) -> &gpui::Entity<gpui::component::input::InputState> {
+        &self.rename_input
+    }
+
+    fn slow_io_pop(&self) -> (bool, bool) {
+        self.pop_state(crate::app::exits::Pop::SlowIo)
+    }
+
+    fn plugins_loading(&self) -> moe_ui::bands::PluginsLoading {
+        self.with_plugin_shared(|sh| (!sh.ready).then(|| sh.loading.clone()))
+    }
 }
 
 #[cfg(test)]

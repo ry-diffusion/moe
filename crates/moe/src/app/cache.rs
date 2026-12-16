@@ -160,15 +160,9 @@ impl Moe {
     }
 
     /// The analysis of the current band, rebuilt only when its payload is a different one.
-    pub fn band_info(&self, tree: &Arc<serde_json::Value>) -> std::rc::Rc<crate::view::BandInfo> {
-        if let Some(info) = self.band_cache.borrow().as_ref()
-            && Arc::ptr_eq(info.payload(), tree)
-        {
-            return info.clone();
-        }
-        let info = std::rc::Rc::new(crate::view::BandInfo::new(tree.clone()));
-        *self.band_cache.borrow_mut() = Some(info.clone());
-        info
+    #[cfg(test)]
+    pub fn band_info(&self, tree: &Arc<serde_json::Value>) -> std::rc::Rc<moe_ui::bands::BandInfo> {
+        self.ui.band_info(tree)
     }
 
     /// What the inspector derives from the whole transcript: its subagent calls and the files its diffs touched.
