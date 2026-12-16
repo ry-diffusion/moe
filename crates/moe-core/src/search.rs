@@ -5,7 +5,7 @@ use crate::Item;
 /// Extracts searchable plain text from a transcript item.
 pub fn item_text(it: &Item) -> Option<String> {
     match it {
-        Item::User { text, system: None, .. } | Item::Agent { text, .. } | Item::Thought { text } | Item::Error { text } => {
+        Item::User { text, system: None, .. } | Item::Agent { text, .. } | Item::Thought { text, .. } | Item::Error { text } => {
             (!text.is_empty()).then(|| text.clone())
         }
         Item::Tool(t) => {
@@ -53,7 +53,7 @@ pub fn contains_ci(hay: &str, needle_lower: &str) -> bool {
 /// True when any searchable text of `it` contains `q_lower`, without cloning item text.
 pub fn item_matches(it: &Item, q_lower: &str) -> bool {
     match it {
-        Item::User { text, system: None, .. } | Item::Agent { text, .. } | Item::Thought { text } | Item::Error { text } => contains_ci(text, q_lower),
+        Item::User { text, system: None, .. } | Item::Agent { text, .. } | Item::Thought { text, .. } | Item::Error { text } => contains_ci(text, q_lower),
         Item::Tool(t) => {
             if q_lower.contains('\n') {
                 // The query may span the joined parts; take the allocating path.

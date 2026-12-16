@@ -208,7 +208,7 @@ fn events() -> Vec<Event> {
     vec![
         Event::SessionUpserted { session: session() },
         Event::ItemAppended { session_id: s("a1b2c3"), index: 4, item: Item::Agent { text: s("Done."), images: vec![] } },
-        Event::ItemUpdated { session_id: s("a1b2c3"), index: 4, item: Item::Thought { text: s("Hmm.") } },
+        Event::ItemUpdated { session_id: s("a1b2c3"), index: 4, item: Item::Thought { text: s("Hmm."), at: 0, ms: 0 } },
         Event::StatusChanged { session_id: s("a1b2c3"), status: SessionStatus::Idle },
         Event::PermissionRequested { session_id: s("a1b2c3"), index: 5, permission: permission() },
         Event::CardChanged { card: card() },

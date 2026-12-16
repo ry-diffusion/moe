@@ -410,7 +410,8 @@ fn empty_thoughts_are_ignored_and_errors_deduplicate_preceding_agent_text() {
     t.apply(&json!({"update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": ""}}}));
     assert!(t.items.is_empty(), "empty thought chunk must not push an empty Thought item");
     t.apply(&json!({"update": {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Checking files..."}}}));
-    assert_eq!(t.items, vec![Item::Thought { text: "Checking files...".into() }]);
+    assert_eq!(t.items.len(), 1);
+    assert!(matches!(&t.items[0], Item::Thought { text, .. } if text == "Checking files..."));
 
     let msg = "You've hit your 5-hour limit · resets 9pm";
     t.apply(&json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": msg}}}));
@@ -622,4 +623,27 @@ fn the_reserved_header_marks_a_question_as_the_users() {
     assert!(p.council_answerable());
     p.questions[0] = q("User");
     assert!(!p.council_answerable());
+}
+
+#[test]
+fn a_thought_takes_its_time_from_the_chunk_stamps_and_without_them_has_none() {
+    let chunk = |text: &str, at: Option<u64>| {
+        let mut u = json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": text}});
+        if let Some(at) = at {
+            u["_meta"] = json!({"moe": {"at": at}});
+        }
+        json!({"update": u})
+    };
+    let fold = |chunks: &[Value]| {
+        let mut t = Transcript::default();
+        chunks.iter().for_each(|c| t.apply(c));
+        t.items[0].clone()
+    };
+    let stamped = [chunk("a", Some(10_000)), chunk("b", Some(12_500)), chunk("c", Some(16_000))];
+    assert!(matches!(fold(&stamped), Item::Thought { at: 10_000, ms: 6_000, .. }));
+    assert_eq!(fold(&stamped), fold(&stamped), "the same events fold to the same thought");
+    // No stamps (an old adapter, or a saved transcript): no time, nothing panics.
+    assert!(matches!(fold(&[chunk("a", None), chunk("b", None)]), Item::Thought { at: 0, ms: 0, .. }));
+    // A stamp that goes backwards never underflows.
+    assert!(matches!(fold(&[chunk("a", Some(9)), chunk("b", Some(3))]), Item::Thought { ms: 0, .. }));
 }

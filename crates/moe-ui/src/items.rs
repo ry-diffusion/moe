@@ -202,7 +202,7 @@ impl Ui {
                     .child(div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(self.md_view(eid("botmd", k), text, cx)))
                     .into_any_element()
             }
-            Item::Thought { text } => self.thought(i, shell, s, idx, text, &p, cx),
+            Item::Thought { text, ms, .. } => self.thought(i, shell, s, idx, text, *ms, &p, cx),
             Item::Tool(t) => self.tool(i, shell, s, idx, t, &p, cx),
             Item::Plan(steps) => self.plan(i, k, steps, &p),
             Item::Permission(perm) => self.permission_card(shell, sid, idx, perm, crate::ask::Place::Flow, &p, cx),
@@ -405,7 +405,7 @@ impl Ui {
 
     /// Thought disclosure: hidden when empty & settled (cleans up legacy empty thoughts),
     /// shimmering live while streaming, and always expandable with selectable Markdown body.
-    fn thought<V: ShellActions + ShellReads>(&self, i: &I18n, shell: &V, s: &dyn SessionRead, idx: usize, text: &str, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+    fn thought<V: ShellActions + ShellReads>(&self, i: &I18n, shell: &V, s: &dyn SessionRead, idx: usize, text: &str, ms: u64, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let (sid, k, p) = (s.id(), key(s.id(), idx), *p);
         let trimmed = text.trim();
         let streaming = s.running() && idx + 1 == shell.items_of(s).len();
@@ -427,15 +427,8 @@ impl Ui {
                 .truncate()
                 .child(ShimmerText::new(preview(trimmed, true)).id(eid("think-sh", k)).highlight_color(p.text).duration(Duration::from_millis(3000)))
                 .into_any_element()
-        } else if open {
-            div().min_w_0().truncate().child(i.t("thought")).into_any_element()
         } else {
-            h_flex()
-                .min_w_0()
-                .gap(z(SP_2))
-                .child(div().flex_none().text_color(p.muted).child(i.t("thought")))
-                .child(div().min_w_0().truncate().text_color(p.subtle).child(preview(trimmed, false)))
-                .into_any_element()
+            settled_thought_label(i, ms, open, &preview(trimmed, false), &p)
         };
         v_flex()
             .w_full()
@@ -601,8 +594,35 @@ impl Ui {
     }
 }
 
+/// A settled thought's row label: the caption alone when open, else the caption and a one-line preview of what it thought.
+pub fn settled_thought_label(i: &I18n, ms: u64, open: bool, preview: &str, p: &Pal) -> AnyElement {
+    let caption = thought_caption(i, ms);
+    if open {
+        return div().debug_selector(|| "thought-label".into()).min_w_0().truncate().child(caption).into_any_element();
+    }
+    h_flex()
+        .debug_selector(|| "thought-label".into())
+        .min_w_0()
+        .gap(z(SP_2))
+        .child(div().flex_none().text_color(p.muted).child(caption))
+        .child(div().min_w_0().truncate().text_color(p.subtle).child(preview.to_string()))
+        .into_any_element()
+}
+
+/// The label of a settled thought: "Thought for 5s" once it streamed at least a second, plain "Thought" when it has no time
+/// (a transcript from before thoughts were timed, or a replay that came all at once). While it streams the row shimmers instead.
+pub fn thought_caption(i: &I18n, ms: u64) -> String {
+    let secs = ms / 1000;
+    if secs == 0 {
+        return i.t("thought");
+    }
+    let time = if secs >= 60 { i.ta("thought-time-ms", &[("m", (secs / 60).into()), ("s", (secs % 60).into())]) } else { i.ta("thought-time-s", &[("s", secs.into())]) };
+    i.ta("thought-for", &[("time", time.into())])
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn legacy_error_text_deduplicates_and_preserves_normal_text() {
@@ -611,5 +631,48 @@ mod tests {
         assert_eq!(super::legacy_error_text("**Error:** Connection lost"), Some("Connection lost"));
         assert_eq!(super::legacy_error_text("Normal answer\n\n**Error:** Different"), None);
         assert_eq!(super::legacy_error_text("Just normal markdown"), None);
+    }
+
+    #[test]
+    fn a_settled_thought_shows_its_time_and_a_missing_time_shows_none() {
+        use moe_i18n::{I18n, Lang};
+        let (en, pt) = (I18n::new(Lang::En), I18n::new(Lang::PtBr));
+        assert_eq!(super::thought_caption(&en, 5_400), "Thought for 5s");
+        assert_eq!(super::thought_caption(&en, 83_000), "Thought for 1m 23s");
+        assert_eq!(super::thought_caption(&pt, 5_400), "Pensou por 5s");
+        assert_eq!(super::thought_caption(&pt, 125_000), "Pensou por 2min 5s");
+        // No timestamp (old transcript, or a replay in a blink): no time, no panic.
+        assert_eq!(super::thought_caption(&en, 0), "Thought");
+        assert_eq!(super::thought_caption(&en, 999), "Thought");
+        assert_eq!(super::thought_caption(&pt, 0), "Pensou");
+        assert!(super::thought_caption(&en, u64::MAX).starts_with("Thought for "));
+    }
+
+    #[test]
+    fn an_old_thought_without_timing_loads_and_is_saved_without_it() {
+        let old: moe_core::Item = serde_json::from_str(r#"{"Thought":{"text":"hm"}}"#).or_else(|_| serde_json::from_str(r#"{"type":"Thought","text":"hm"}"#)).expect("old shape loads");
+        assert!(matches!(&old, moe_core::Item::Thought { at: 0, ms: 0, .. }));
+        let saved = serde_json::to_string(&old).unwrap();
+        assert!(!saved.contains("\"ms\"") && !saved.contains("\"at\""), "{saved}");
+    }
+
+    /// The settled row, drawn with a time and without one.
+    struct Row(u64, bool);
+    impl gpui::Render for Row {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let p = Pal::new(false);
+            super::settled_thought_label(&I18n::new(moe_i18n::Lang::En), self.0, self.1, "checking the files", &p)
+        }
+    }
+
+    #[gpui::test]
+    fn the_settled_thought_row_draws_with_and_without_a_time(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui::component::init);
+        for (ms, open) in [(0, false), (7_000, false), (7_000, true)] {
+            let (_, vcx) = cx.add_window_view(|_, _| Row(ms, open));
+            vcx.run_until_parked();
+            let b = vcx.debug_bounds("thought-label").unwrap_or_else(|| panic!("ms={ms} open={open} draws"));
+            assert!(f32::from(b.size.width) > 0., "{b:?}");
+        }
     }
 }

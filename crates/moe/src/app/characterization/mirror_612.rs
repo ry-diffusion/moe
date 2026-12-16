@@ -33,7 +33,7 @@ fn fill(m: &mut Moe, id: u64, turns: usize) {
     let t = &mut m.session_mut(id).unwrap().t;
     for i in 0..turns {
         t.push_user(format!("question {i}"), vec![]);
-        t.items.push(Item::Thought { text: format!("thinking {i}") });
+        t.items.push(Item::Thought { text: format!("thinking {i}"), at: 0, ms: 0 });
         t.items.push(tool(i * 3));
         t.items.push(tool(i * 3 + 1));
         t.items.push(Item::Agent { text: format!("answer {i} part one. "), images: vec![] });
