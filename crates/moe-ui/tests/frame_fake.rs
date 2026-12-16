@@ -90,7 +90,10 @@ impl ShellActions for Fake {
     fn fork_at(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {}
     fn retry(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {}
     fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {}
-    fn open_rewind_dialog(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {}
+    fn perform_rewind(&mut self, sid: u64, idx: usize, restore_files: bool, window: &mut Window, cx: &mut Context<Self>) {}
+    fn rename_project(&mut self, project: &Path, name: &str, cx: &mut Context<Self>) {}
+    fn pick_project_icon(&mut self, project: PathBuf, cx: &mut Context<Self>) {}
+    fn set_project_icon(&mut self, project: &Path, icon: Option<PathBuf>, cx: &mut Context<Self>) {}
     fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {}
     fn group_row(&self, sid: u64, idx: usize, p: &moe_ui::theme::Pal, cx: &mut Context<Self>) -> (gpui::AnyElement, bool) { unimplemented!("fake shell: group_row") }
     fn start_reply(&mut self, to: moe_ui::group_chat::ReplyTo, window: &mut Window, cx: &mut Context<Self>) {}
@@ -271,6 +274,8 @@ impl ShellReads for Fake {
     fn chat_rows(&self, s: &dyn SessionRead) -> std::rc::Rc<Vec<(usize, usize)>> { std::rc::Rc::default() }
     fn items_rev(&self, s: &dyn SessionRead) -> (bool, u64) { (false, 0) }
     fn project_name(&self, project: &Path) -> String { String::new() }
+    fn project_icon_file(&self, project: &Path) -> Option<PathBuf> { None }
+    fn rewind_info(&self, sid: u64, idx: usize) -> Option<moe_ui::dialogs::RewindInfo> { None }
     fn cwd_name(&self) -> String { String::new() }
     fn sessions(&self) -> &dyn SessionsRead { &NoSessions }
     fn items_of<'a>(&'a self, s: &'a dyn SessionRead) -> ItemWindow<'a> { unimplemented!("fake shell: items_of") }
@@ -341,7 +346,7 @@ impl ShellReads for Fake {
     fn sleeping_until(&self, sid: u64) -> Option<i64> { None }
     fn sleep_clock(&self, until: i64) -> String { String::new() }
     fn card_popover(&self, id: i64) -> Option<std::rc::Rc<dyn Fn(&mut App) -> AnyView>> { None }
-    fn card_badge(&self, card_id: i64, role: &str, p: &moe_ui::theme::Pal) -> Option<gpui::AnyElement> { None }
+    fn card_badge_state(&self, card_id: i64) -> Option<(String, bool, bool, bool)> { None }
     fn persona_name(&self, card_id: i64) -> Option<String> { None }
     fn now_zoned(&self) -> jiff::ZonedDateTime { jiff::ZonedDateTime::now() }
     fn board_head(&self, project: &Path, cards: &[moe_proto::CardView]) -> moe_ui::board_view::BoardHead { unimplemented!("fake shell: board_head") }
@@ -372,7 +377,6 @@ impl ShellReads for Fake {
     fn settings_projects(&self) -> Vec<PathBuf> { vec![] }
     fn settings_notice_projects(&self) -> Vec<PathBuf> { vec![] }
     fn settings_plugins(&self) -> Vec<moe_ui::settings::PluginCard> { vec![] }
-    fn settings_plugins_dir(&self) -> PathBuf { PathBuf::new() }
     fn settings_cli(&self) -> moe_ui::settings::CliProbe { Default::default() }
     fn settings_signature_limited(&self) -> bool { false }
     fn settings_bots(&self) -> moe_ui::settings::BotsModel { Default::default() }

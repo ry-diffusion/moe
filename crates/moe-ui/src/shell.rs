@@ -59,8 +59,12 @@ pub trait ShellActions: Sized + 'static {
     fn retry(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>);
     /// Your message's footer: take it back into the composer to edit.
     fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>);
-    /// Your message's footer: the dialog to rewind the session to it.
-    fn open_rewind_dialog(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>);
+    /// The rewind dialog's button: the session goes back to your message `idx`, with its files too when `restore_files`.
+    fn perform_rewind(&mut self, sid: u64, idx: usize, restore_files: bool, window: &mut Window, cx: &mut Context<Self>);
+    /// The edit-project dialog: the name is saved, the icon is picked or goes back to the discovered one.
+    fn rename_project(&mut self, project: &Path, name: &str, cx: &mut Context<Self>);
+    fn pick_project_icon(&mut self, project: PathBuf, cx: &mut Context<Self>);
+    fn set_project_icon(&mut self, project: &Path, icon: Option<PathBuf>, cx: &mut Context<Self>);
     /// The orchestrator's suggestion row: send it.
     fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>);
     /// One message of a group chat (`idx` an absolute item index): the row, and whether it continues the author's run above it.
@@ -422,6 +426,10 @@ pub trait ShellReads {
     fn items_rev(&self, s: &dyn SessionRead) -> (bool, u64);
     /// The name of a project folder.
     fn project_name(&self, project: &Path) -> String;
+    /// The project's icon file: the user's pick, else the discovered one.
+    fn project_icon_file(&self, project: &Path) -> Option<PathBuf>;
+    /// What the rewind dialog says of your message `idx` (`None`: it is not a message of yours).
+    fn rewind_info(&self, sid: u64, idx: usize) -> Option<crate::dialogs::RewindInfo>;
     /// The name of the working folder a new conversation starts in (the hero says it).
     fn cwd_name(&self) -> String;
     /// The sessions the screens read.
@@ -556,8 +564,8 @@ pub trait ShellReads {
     fn sleep_clock(&self, until: i64) -> String;
     /// The hover card of a card, built when asked.
     fn card_popover(&self, id: i64) -> Option<std::rc::Rc<dyn Fn(&mut App) -> AnyView>>;
-    /// The lane badge of card `card_id` for a session with `role` (the board's label and colour), if the card is on the board.
-    fn card_badge(&self, card_id: i64, role: &str, p: &crate::theme::Pal) -> Option<gpui::AnyElement>;
+    /// A card's lane and the flags its badge shows: (lane, sent back, in review, being integrated).
+    fn card_badge_state(&self, card_id: i64) -> Option<(String, bool, bool, bool)>;
     /// The persona a worker of card `card_id` goes by (ADR 0046).
     fn persona_name(&self, card_id: i64) -> Option<String>;
     /// Now in the user's time zone (this crate has no clock that works on wasm32).
@@ -625,8 +633,6 @@ pub trait ShellReads {
     fn settings_notice_projects(&self) -> Vec<PathBuf>;
     /// The plugins, as their cards show them.
     fn settings_plugins(&self) -> Vec<crate::settings::PluginCard>;
-    /// Where the plugins live.
-    fn settings_plugins_dir(&self) -> PathBuf;
     /// What the probe of the CLIs and accounts found.
     fn settings_cli(&self) -> crate::settings::CliProbe;
     /// Some engines have no control over the signature: the page says so.

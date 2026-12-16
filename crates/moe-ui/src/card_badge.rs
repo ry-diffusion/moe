@@ -34,6 +34,40 @@ pub fn badge_kind(role: &str, lane: &str, sent_back: bool, integrating: bool, re
     })
 }
 
+/// The badge of a worker or reviewer row: an icon, and the word "Review" for a review. `None` when the row has none.
+pub fn badge_element(reads: &impl crate::shell::ShellReads, card_id: i64, role: &str, p: &crate::theme::Pal) -> Option<gpui::AnyElement> {
+    use gpui::{IntoElement as _, div, prelude::*};
+    use gpui::component::h_flex;
+    use moe_core::ph;
+
+    use crate::scale::{SP_1, TXT_SM};
+    use crate::status::{Status, lane_accent};
+    use crate::theme::z;
+
+    let (lane_code, back, reviewing, integrating) = reads.card_badge_state(card_id)?;
+    let kind = badge_kind(role, &lane_code, back, integrating, reviewing)?;
+    let i = reads.i18n();
+    let lane = |l: &str| (i.t(&format!("lane-{l}")), lane_accent(l, p));
+    let (ic, (label, color)) = match kind {
+        Badge::Building => (ph!("wrench"), lane("building")),
+        Badge::Validating => (ph!("list-checks"), lane("validating")),
+        Badge::Review => (ph!("shield"), (i.t("badge-review"), lane_accent("validating", p))),
+        Badge::Ready => (Status::Ok.icon().unwrap_or_default(), lane("ready")),
+        Badge::NeedsYou => (ph!("chat-circle"), lane("needs_you")),
+        Badge::Integrating => (ph!("git-merge"), (i.t("badge-integrating"), lane_accent("ready", p))),
+        Badge::Failed => (Status::Failed.icon().unwrap_or_default(), (i.t("badge-failed"), Status::Failed.color(p))),
+    };
+    // Icon-sized rows; the hover card carries the full lane label. Review keeps its word.
+    Some(
+        h_flex()
+            .flex_none()
+            .gap(z(SP_1))
+            .child(crate::kit::icon(ic, 12., color))
+            .when(kind == Badge::Review, |d| d.child(div().text_size(z(TXT_SM)).text_color(color).child(label)))
+            .into_any_element(),
+    )
+}
+
 /// The card a session works on: its own card id, else the number its title starts with (`#123 ...`).
 pub fn leading_card_id(s: &dyn moe_proto::SessionRead) -> Option<i64> {
     if let Some(id) = s.card_id() {

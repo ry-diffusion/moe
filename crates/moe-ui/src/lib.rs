@@ -2,7 +2,8 @@
 //!
 //! Depends only on `gpui`, `moe-proto`, `moe-core`, `moe-i18n` (and `serde`): it must compile for
 //! `wasm32-unknown-unknown`. Anything the browser cannot do goes through [`platform::Platform`].
-//! Views that still read the shell's `Moe` entity stay in `crates/moe` until card #355.
+//! Every screen, and the frame that composes them (`Ui::frame`), lives here (ADR 0097); the shell reads the Host through `shell::ShellReads` and
+//! acts through `shell::ShellActions`.
 
 pub mod actions;
 pub mod ask;
@@ -24,6 +25,7 @@ pub mod popovers;
 pub mod progress_chip;
 pub mod create;
 pub mod design;
+pub mod dialogs;
 pub mod design_chip;
 pub mod design_ref;
 pub mod time;

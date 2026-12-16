@@ -1,12 +1,12 @@
-//! Rendering: projects → branches → sessions on
-//! the left, an Overview inspector on the right, thinking shown while it streams.
+//! What the shell gathers for the screens (ADR 0097): the window's frame is `moe_ui::Ui::frame`; here are the data it asks for (the title bar's
+//! model, the composer's props, the menus) and the tests that need a whole `Moe`.
 
 use gpui::{
     Context, Hsla, IntoElement, Render, Window,
-    prelude::*, svg};
+    prelude::*};
 
 use crate::app::Moe;
-use crate::theme::{Pal, z};
+use crate::theme::Pal;
 use moe_proto::SessionRead;
 
 pub(crate) mod avatars;
@@ -18,18 +18,15 @@ mod chrome;
 pub(crate) mod composer;
 pub(crate) use moe_ui::iobox::{dialog_body, open_dialog_with};
 pub(crate) use moe_ui::iobox::open_preview_dialog;
-mod markdown;
-pub(crate) mod reveal;
 mod popovers;
 mod session_index;
-pub(crate) mod sidebar;
 mod sidebar_footer;
 mod sidebar_menus;
 mod sidebar_top;
 
+use moe_ui::card_badge::leading_card_id;
 use popovers::ContextPopover;
 use popovers::LimitRow;
-use markdown::leading_card_id;
 use popovers::session_context_usage;
 
 
@@ -44,9 +41,6 @@ pub(crate) use moe_ui::kit::tokens_text;
 
 
 
-pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
-    svg().path(path).size(z(size)).flex_none().text_color(color)
-}
 
 
 #[cfg(test)]
@@ -72,7 +66,7 @@ mod glyph_tests {
     use gpui::{AnimationExt as _, ElementId, div};
     use moe_ui::kit::{glyph_frame, thinking_glyph, thinking_verb_label};
     use std::{cell::Cell, rc::Rc, time::Duration};
-    use crate::theme::SP_1;
+    use crate::theme::{SP_1, z};
 
     struct Host {
         renders: Rc<Cell<usize>>,

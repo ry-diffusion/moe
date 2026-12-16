@@ -219,7 +219,7 @@ impl Moe {
         });
         let (e2, p2, e3, p3, e4, p4) = (entity.clone(), proj.clone(), entity.clone(), proj.clone(), entity.clone(), proj.clone());
         let (e5, p5) = (entity.clone(), proj.clone());
-        let menu = menu.item(PopupMenuItem::new(tr.4.clone()).on_click(move |_, window, cx| e5.update(cx, |m, cx| m.edit_project(p5.clone(), window, cx))))
+        let menu = menu.item(PopupMenuItem::new(tr.4.clone()).on_click(move |_, window, cx| e5.update(cx, |m, cx| moe_ui::dialogs::edit_project(m, p5.clone(), window, cx))))
             .item(PopupMenuItem::submenu(tr.0.clone(), sub))
             .item(PopupMenuItem::new(tr.3.clone()).on_click(move |_, _, cx| e4.update(cx, |m, cx| m.open_board(p4.clone(), cx))))
             .item(PopupMenuItem::new(tr.1.clone()).on_click(move |_, _, cx| {

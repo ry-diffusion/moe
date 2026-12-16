@@ -374,8 +374,20 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::edit_message(self, sid, idx, window, cx);
     }
 
-    fn open_rewind_dialog(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        Moe::open_rewind_dialog(self, sid, idx, window, cx);
+    fn perform_rewind(&mut self, sid: u64, idx: usize, restore_files: bool, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::perform_rewind(self, sid, idx, restore_files, window, cx);
+    }
+
+    fn rename_project(&mut self, project: &std::path::Path, name: &str, cx: &mut Context<Self>) {
+        Moe::rename_project(self, project, name, cx);
+    }
+
+    fn pick_project_icon(&mut self, project: PathBuf, cx: &mut Context<Self>) {
+        Moe::pick_project_icon(self, project, cx);
+    }
+
+    fn set_project_icon(&mut self, project: &std::path::Path, icon: Option<PathBuf>, cx: &mut Context<Self>) {
+        Moe::set_project_icon(self, project, icon, cx);
     }
 
     fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {

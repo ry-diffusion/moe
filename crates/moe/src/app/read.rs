@@ -142,8 +142,16 @@ impl moe_ui::shell::ShellReads for Moe {
         Some(std::rc::Rc::new(move |cx| cx.new(|_| pop.clone()).into()))
     }
 
-    fn card_badge(&self, card_id: i64, role: &str, p: &moe_ui::theme::Pal) -> Option<gpui::AnyElement> {
-        self.badge_for_card(card_id, role, p)
+    fn project_icon_file(&self, project: &std::path::Path) -> Option<std::path::PathBuf> {
+        Moe::project_icon_file(self, project)
+    }
+
+    fn rewind_info(&self, sid: u64, idx: usize) -> Option<moe_ui::dialogs::RewindInfo> {
+        Moe::rewind_info(self, sid, idx)
+    }
+
+    fn card_badge_state(&self, card_id: i64) -> Option<(String, bool, bool, bool)> {
+        Moe::card_badge_state(self, card_id)
     }
 
     fn persona_name(&self, card_id: i64) -> Option<String> {
@@ -480,10 +488,6 @@ impl moe_ui::shell::ShellReads for Moe {
 
     fn settings_plugins(&self) -> Vec<moe_ui::settings::PluginCard> {
         self.ss_plugins()
-    }
-
-    fn settings_plugins_dir(&self) -> std::path::PathBuf {
-        moe_plugins::plugins_dir()
     }
 
     fn settings_cli(&self) -> moe_ui::settings::CliProbe {
