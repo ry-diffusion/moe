@@ -11,7 +11,7 @@ use moe_i18n::I18n;
 
 use crate::kit::icon;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_2, RAD_MD, TXT_SM, TXT_MD, GLYPH_MD};
+use crate::theme::{SP_2, SP_3, RAD_MD, TXT_SM, TXT_MD, GLYPH_MD};
 
 const DATA: &[&str] = &["csv", "tsv", "json", "jsonl", "sqlite", "db", "parquet", "xlsx", "xls", "sql"];
 const CODE: &[&str] = &[
@@ -43,6 +43,15 @@ pub fn file_detail(f: &FileRef, i: &I18n) -> String {
 
 /// One chip. `trailing` is the composer's remove button; the transcript passes `None`.
 pub fn file_chip(id: ElementId, f: &FileRef, i: &I18n, p: &Pal, trailing: Option<AnyElement>) -> AnyElement {
+    chip(id, f, i, p, trailing, false)
+}
+
+/// The composer's piece for a file: the same chip, as a pill (fully rounded) in the attachments row (card #681, C-2).
+pub fn file_pill(id: ElementId, f: &FileRef, i: &I18n, p: &Pal, trailing: Option<AnyElement>) -> AnyElement {
+    chip(id, f, i, p, trailing, true)
+}
+
+fn chip(id: ElementId, f: &FileRef, i: &I18n, p: &Pal, trailing: Option<AnyElement>, pill: bool) -> AnyElement {
     let (path, parent) = (f.path.clone(), Path::new(&f.path).parent().map(Path::to_path_buf));
     let tip = if f.unreachable { format!("{}\n{}", f.path, i.t("file-unreachable")) } else { f.path.clone() };
     let reveal_tip = i.t("file-reveal");
@@ -54,7 +63,8 @@ pub fn file_chip(id: ElementId, f: &FileRef, i: &I18n, p: &Pal, trailing: Option
         .py(z(SP_2))
         .items_center()
         .max_w(z(300.))
-        .rounded(z(RAD_MD))
+        .when(pill, |d| d.rounded_full().pl(z(SP_3)))
+        .when(!pill, |d| d.rounded(z(RAD_MD)))
         .border_1()
         .border_color(if warn { p.amber } else { p.border })
         .bg(p.hover.opacity(0.4))
