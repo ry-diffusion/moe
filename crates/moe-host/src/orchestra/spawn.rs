@@ -172,7 +172,14 @@ impl Host {
         let mitigations = super::shown_report(&card).map_or_default(|(_, r)| r.brief_block());
         // The orchestrator's decisions on the card come after the brief, whoever wrote it (card #635).
         let log = store::read("events", |db| db.events(id)).unwrap_or_default();
-        let brief = super::autopilot::brief_with_decisions(&brief, &log, super::autopilot::BRIEF_CAP);
+        let brief = if card.bundle {
+            // A bundle's worker gets the bundle's brief, then each member in order with its own decisions (card #696).
+            let members = store::read("bundle members", |db| db.bundle_members(id)).unwrap_or_default();
+            let with_log: Vec<_> = members.into_iter().map(|m| { let l = store::read("events", |db| db.events(m.id)).unwrap_or_default(); (m, l) }).collect();
+            super::bundle::bundle_brief(&brief, &log, &with_log)
+        } else {
+            super::autopilot::brief_with_decisions(&brief, &log, super::autopilot::BRIEF_CAP)
+        };
         let (brief, persona) = (format!("{brief}{mitigations}"), super::personas::for_card(id));
         // FigCraft is read alongside the worktree setup, with its own timeout: it never delays or blocks the spawn.
         let frames = store::read("card frames", |db| db.card_frames(id)).unwrap_or_default();
@@ -258,6 +265,7 @@ impl Host {
         tracing::info!(card = card.id, sid, "clean-context reviewer started");
         let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
         let prompt = super::reviewer_prompt(card, &base, card.lease_epoch, &super::consequences::spec_mitigations(card), super::personas::for_card(card.id).as_ref().map(|p| p.name.as_str())) + &crate::design_link::review_instructions(&frames);
+        let prompt = if card.bundle { prompt + &super::bundle::reviewer_block(&store::read("bundle members", |db| db.bundle_members(card.id)).unwrap_or_default()) } else { prompt };
         self.send_system(sid, prompt, "worker");
         self.board_dirty();
     }
