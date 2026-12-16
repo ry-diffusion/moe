@@ -345,6 +345,8 @@ pub trait ShellActions: Sized + 'static {
     fn dismiss_progress(&mut self, plugin: &str, id: &str, cx: &mut Context<Self>);
     /// The progress popover asks to open or close (a close starts its exit).
     fn progress_pop_set(&mut self, open: bool, cx: &mut Context<Self>);
+    /// A press on the agent's own band (Claude Code mods), sent back to its engine by the handle it was drawn with.
+    fn agent_ui_press(&self, plugin: &str, handle: u64);
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
@@ -596,4 +598,10 @@ pub trait ShellReads {
     fn toasts(&self) -> &crate::toast::Toasts;
     /// The progress popover: whether it is asked open, and whether it is drawn leaving.
     fn progress_pop(&self) -> (bool, bool);
+    /// The agent's band as the shell last saw it: the tree and whether it is drawn leaving (it keeps its last tree while it leaves).
+    fn agent_band_shown(&self) -> Option<(std::sync::Arc<serde_json::Value>, bool)>;
+    /// The plugins' bands, in a fixed order.
+    fn plugin_bands(&self) -> Vec<crate::bands::PluginBand>;
+    /// What the plugins are loading ([`crate::bands::PluginsLoading`]).
+    fn plugins_loading(&self) -> crate::bands::PluginsLoading;
 }

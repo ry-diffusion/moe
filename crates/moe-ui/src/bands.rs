@@ -1,17 +1,43 @@
 
-use moe_ui::status::Status;
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, div,
-    img};
-use gpui::component::button::Button;
-use gpui::component::menu::PopupMenuItem;
-use gpui::component::{Icon, h_flex, v_flex};
+//! The plugin bands above the composer and the agent's own band (cards #481, #633, #708): `impl Ui`. The plugin bands come as plain data
+//! ([`PluginBand`], from `ShellReads::plugin_bands`, so the plugin host stays in the shell); the agent's band is the tree Claude Code's engine
+//! renders for Claude Desktop (Box / Text / Button / Svg), and a press goes back by `ShellActions::agent_ui_press`.
 
-use crate::app::Moe;
-use crate::ph;
+use std::rc::Rc;
+
+use gpui::component::Sizable as _;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui::{AnimationExt as _, AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, div, img, prelude::*};
+use moe_core::ph;
+
+use crate::artifacts::svg_for_theme;
+use crate::chat::COLUMN;
+use crate::kit::eid;
+use crate::scale::{LEAD_MD, LEAD_SM, RAD_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_6, TXT_BASE, TXT_MD, TXT_SM};
+use crate::shell::{ShellActions, ShellReads};
+use crate::status::Status;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_6, RAD_SM, RAD_MD, RAD_LG, TXT_SM, TXT_MD, TXT_BASE, LEAD_SM, LEAD_MD};
-use super::*;
+use crate::ui::Ui;
+
+/// One plugin's band, as the shell read it from the plugin host: chips, buttons, metrics and a notice, with the action each press sends back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PluginBand {
+    pub plugin: String,
+    pub id: String,
+    /// (label, on, action)
+    pub chips: Vec<(String, bool, String)>,
+    /// (label, action)
+    pub buttons: Vec<(String, String)>,
+    /// (label, value, sub)
+    pub metrics: Vec<(String, String, Option<String>)>,
+    /// (text, buttons as (label, action))
+    pub notice: Option<(String, Vec<(String, String)>)>,
+}
+
+/// What the plugins are doing while no band is up: `Some(None)` = loading, `Some(Some(name))` = loading that plugin, `None` = ready.
+pub type PluginsLoading = Option<Option<String>>;
 
 fn solid(v: &serde_json::Value) -> bool {
     v.as_str().is_none_or(|s| !s.trim().is_empty())
@@ -149,16 +175,16 @@ fn has_rich_node(v: &serde_json::Value) -> bool {
 /// markdown); the answers only change when the payload does. Keyed by the node's address, which is stable because the
 /// entry keeps the payload alive and nothing mutates it; a node it does not know (a clone `note_title` made) is
 /// worked out on the spot.
-pub(crate) struct BandInfo {
+pub struct BandInfo {
     root: std::sync::Arc<serde_json::Value>,
     facts: std::collections::HashMap<*const serde_json::Value, Facts>,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Facts {
-    pub(crate) rich: bool,
-    pub(crate) is_note: bool,
-    pub(crate) text_row: bool,
+pub struct Facts {
+    pub rich: bool,
+    pub is_note: bool,
+    pub text_row: bool,
 }
 
 /// A `Box` that is a row of only copy: drawn as one wrapping paragraph.
@@ -169,7 +195,7 @@ fn is_text_row(node: &serde_json::Value) -> bool {
 }
 
 impl BandInfo {
-    pub(crate) fn new(root: std::sync::Arc<serde_json::Value>) -> Self {
+    pub fn new(root: std::sync::Arc<serde_json::Value>) -> Self {
         fn walk(v: &serde_json::Value, out: &mut std::collections::HashMap<*const serde_json::Value, Facts>) -> bool {
             let mut rich = matches!(v["type"].as_str(), Some("Markdown" | "Code" | "Svg"));
             for c in v["children"].as_array().into_iter().flatten() {
@@ -184,17 +210,16 @@ impl BandInfo {
         Self { root, facts }
     }
 
-    pub(crate) fn payload(&self) -> &std::sync::Arc<serde_json::Value> {
+    pub fn payload(&self) -> &std::sync::Arc<serde_json::Value> {
         &self.root
     }
 
     /// The facts of a node, as computed now (what the cache holds when it knows the node).
-    #[cfg(test)]
-    pub(crate) fn facts_of(&self, v: &serde_json::Value) -> Facts {
+    pub fn facts_of(&self, v: &serde_json::Value) -> Facts {
         self.facts.get(&std::ptr::from_ref(v)).copied().unwrap_or_else(|| Facts { rich: has_rich_node(v), is_note: note_split(v).is_some(), text_row: is_text_row(v) })
     }
 
-    pub(crate) fn rich(&self, v: &serde_json::Value) -> bool {
+    pub fn rich(&self, v: &serde_json::Value) -> bool {
         self.facts.get(&std::ptr::from_ref(v)).map_or_else(|| has_rich_node(v), |f| f.rich)
     }
 
@@ -207,18 +232,18 @@ impl BandInfo {
     }
 }
 
-impl Moe {
+impl Ui {
     // ---- bottom: plugin bands + composer -----------------------------------
 
     /// Bands plugins drew (chips, buttons, metrics, notice), above the composer.
     /// The agent's plugin band, drawn from the tree Claude Code's engine renders for
     /// Claude Desktop (Box / Text / Button / Svg); presses go back by handle.
-    pub(super) fn agent_band(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        // Drawn from what `sync_exits` saw: the band keeps its last tree while it leaves (card #633).
-        let Some(((_, tree), leaving)) = self.exits.agent.shown().map(|(a, l)| (a.clone(), l)) else { return div().into_any_element() };
+    pub fn agent_band<V: ShellActions + ShellReads>(&self, shell: &V, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<V>) -> AnyElement {
+        // Drawn from what the shell saw: the band keeps its last tree while it leaves (card #633).
+        let Some((tree, leaving)) = shell.agent_band_shown() else { return div().into_any_element() };
         let info = self.band_info(&tree);
         let mut n = 0;
-        let Some(body) = self.ui_node(&info, &tree, &mut n, p, cx) else { return div().into_any_element() };
+        let Some(body) = self.ui_node(shell, &info, &tree, &mut n, p, cx) else { return div().into_any_element() };
         let band = div()
             .w_full()
             .max_w(z(COLUMN) + gutter * 2.)
@@ -228,7 +253,7 @@ impl Moe {
             // Desktop: body 0.875rem, at most 11 lines + 40px tall, scrolling past that.
             .child(div().id("agent-band").debug_selector(|| "agent-band".into()).w_full().min_w_0().rounded(z(RAD_MD)).border_1().border_color(p.line).bg(p.fill).px(z(SP_3)).py(z(SP_2)).max_h(z(LEAD_MD) * 11. + z(SP_6)).overflow_y_scroll().text_size(z(TXT_BASE)).line_height(z(LEAD_MD)).text_color(p.text).child(body));
         // A band that appears drops in (the id is the band's, so an update of its content does not replay it).
-        moe_ui::motion::leaving(band, "agent-band-in", moe_ui::motion::Kind::Banner, !leaving, cx)
+        crate::motion::leaving(band, "agent-band-in", crate::motion::Kind::Banner, !leaving, cx)
     }
 
     /// Claude Desktop's note layout (band-layout.js m_/s_/o_): a row of texts then buttons, or a
@@ -236,7 +261,7 @@ impl Moe {
     /// wrapping under the copy when narrow). role=dismiss leaves the actions as the × at the
     /// right; for the you-should-know plugin (Desktop's keepsButtonsInView) dimColor buttons go
     /// into a ⋯ menu and the first word run becomes the title line above text-secondary copy.
-    fn ui_note(&self, info: &BandInfo, node: &serde_json::Value, n: &mut u64, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn ui_note<V: ShellActions + ShellReads>(&self, shell: &V, info: &BandInfo, node: &serde_json::Value, n: &mut u64, p: &Pal, cx: &mut Context<V>) -> Option<AnyElement> {
         use serde_json::Value;
         let (copy, btns) = note_split(node)?;
         let keeps = btns.iter().any(|b| b["press"]["plugin"].as_str().is_some_and(|s| s.contains("you-should-know")));
@@ -244,12 +269,12 @@ impl Moe {
         let (more, acts): (Vec<&Value>, Vec<&Value>) = btns.iter().filter(|b| b["props"]["role"] != "dismiss").partition(|b| keeps && b["props"]["dimColor"] == true);
 
         let gap = z(SP_2); // --cds-gap-sm
-        let mut actions = h_flex().flex_none().flex_wrap().items_center().gap(gap).max_w_full().children(acts.iter().filter_map(|b| self.ui_node(info, b, n, p, cx)));
+        let mut actions = h_flex().flex_none().flex_wrap().items_center().gap(gap).max_w_full().children(acts.iter().filter_map(|b| self.ui_node(shell, info, b, n, p, cx)));
         if !more.is_empty() {
             *n += 1;
             let entity = cx.entity();
             let items: Vec<(String, String, u64)> = more.iter().filter_map(|b| Some((ui_text(b), b["press"]["plugin"].as_str()?.to_string(), b["press"]["handle"].as_u64()?))).collect();
-            actions = actions.child(Button::new(eid("agent-more", *n)).ghost().xsmall().icon(Icon::empty().path(ph!("dots-three"))).tooltip(self.i18n.t("band-more")).dropdown_menu(move |mut menu, _, _| {
+            actions = actions.child(Button::new(eid("agent-more", *n)).ghost().xsmall().icon(Icon::empty().path(ph!("dots-three"))).tooltip(shell.i18n().t("band-more")).dropdown_menu(move |mut menu, _, _| {
                 for (label, plugin, h) in &items {
                     let (e, plugin, h) = (entity.clone(), plugin.clone(), *h);
                     menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| e.read(cx).agent_ui_press(&plugin, h)));
@@ -270,13 +295,13 @@ impl Moe {
                 .overflow_y_scroll()
                 .text_color(p.muted)
                 .child(if info.rich(&first) {
-                    self.ui_node(info, &first, n, p, cx).unwrap_or_else(|| ui_paragraph(&[&first], p))
+                    self.ui_node(shell, info, &first, n, p, cx).unwrap_or_else(|| ui_paragraph(&[&first], p))
                 } else {
                     ui_paragraph(&[&first], p)
                 });
             for c in &copy[1..] {
                 if info.rich(c) {
-                    if let Some(el) = self.ui_node(info, c, n, p, cx) {
+                    if let Some(el) = self.ui_node(shell, info, c, n, p, cx) {
                         body = body.child(el);
                     }
                 } else {
@@ -290,7 +315,7 @@ impl Moe {
             let mut body = v_flex().id(eid("note-copy", *n)).w_full().min_w_0().gap(z(SP_2)).max_h(z(180.)).overflow_y_scroll();
             for c in &copy {
                 if info.rich(c) {
-                    if let Some(el) = self.ui_node(info, c, n, p, cx) {
+                    if let Some(el) = self.ui_node(shell, info, c, n, p, cx) {
                         body = body.child(el);
                     }
                 } else {
@@ -303,20 +328,20 @@ impl Moe {
         }
         let inner = inner.child(actions).into_any_element();
         Some(match dismiss {
-            Some(x) => h_flex().w_full().items_start().gap(z(SP_1)).child(inner).child(div().flex_none().ml(z(SP_1)).children(self.ui_node(info, x, n, p, cx))).into_any_element(),
+            Some(x) => h_flex().w_full().items_start().gap(z(SP_1)).child(inner).child(div().flex_none().ml(z(SP_1)).children(self.ui_node(shell, info, x, n, p, cx))).into_any_element(),
             None => inner,
         })
     }
 
-    fn ui_node(&self, info: &BandInfo, node: &serde_json::Value, n: &mut u64, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn ui_node<V: ShellActions + ShellReads>(&self, shell: &V, info: &BandInfo, node: &serde_json::Value, n: &mut u64, p: &Pal, cx: &mut Context<V>) -> Option<AnyElement> {
         if let Some(s) = node.as_str() {
             return Some(div().child(s.to_string()).into_any_element());
         }
         let props = &node["props"];
-        let kids = |me: &Self, n: &mut u64, cx: &mut Context<Self>| -> Vec<AnyElement> { node["children"].as_array().into_iter().flatten().filter_map(|c| me.ui_node(info, c, n, p, cx)).collect() };
+        let kids = |n: &mut u64, cx: &mut Context<V>| -> Vec<AnyElement> { node["children"].as_array().into_iter().flatten().filter_map(|c| self.ui_node(shell, info, c, n, p, cx)).collect() };
         if node["type"] == "Box"
             && info.is_note(node)
-            && let Some(note) = self.ui_note(info, node, n, p, cx)
+            && let Some(note) = self.ui_note(shell, info, node, n, p, cx)
         {
             return Some(note);
         }
@@ -334,7 +359,7 @@ impl Moe {
                 let d = if row { h_flex().flex_wrap().gap(gap) } else { v_flex().gap(gap) };
                 d.when(props["flexGrow"].as_f64().unwrap_or(0.) > 0., gpui::Styled::flex_1)
                     .when(props["alignItems"] == "center", gpui::Styled::items_center)
-                    .children(kids(self, n, cx))
+                    .children(kids(n, cx))
                     .into_any_element()
             }
             "Text" => {
@@ -361,7 +386,7 @@ impl Moe {
                 let (plugin, handle) = (node["press"]["plugin"].as_str().unwrap_or_default().to_string(), node["press"]["handle"].as_u64());
                 let content: Vec<AnyElement> = match props["label"].as_str() {
                     Some(l) if node["children"].as_array().is_none_or(Vec::is_empty) => vec![div().child(l.to_string()).into_any_element()],
-                    _ => kids(self, n, cx),
+                    _ => kids(n, cx),
                 };
                 let color = if primary { p.content } else if props["dimColor"] == true { p.subtle } else { p.text };
                 let p2 = *p;
@@ -412,7 +437,7 @@ impl Moe {
                     .font_family(mono)
                     .text_size(z(TXT_MD))
                     .line_height(z(LEAD_SM))
-                    .child(super::iobox::code_inline(eid("band-code", *n), &src, lang))
+                    .child(crate::iobox::code_inline(eid("band-code", *n), &src, lang))
                     .into_any_element()
             }
             "Svg" => {
@@ -422,21 +447,22 @@ impl Moe {
                 let image = std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Svg, src.into_bytes()));
                 img(image).w_full().max_w(z(w)).h(z(h)).object_fit(ObjectFit::Contain).into_any_element()
             }
-            _ => v_flex().children(kids(self, n, cx)).into_any_element(),
+            _ => v_flex().children(kids(n, cx)).into_any_element(),
         };
         Some(el)
     }
 
-    pub(super) fn bands(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let bands: Vec<((String, String), moe_plugins::wit_ui::Band)> = self.with_plugin_shared(|sh| sh.bands.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+    /// The plugins' bands above the composer (a spinner line while the plugins load and none is up yet).
+    pub fn bands<V: ShellActions + ShellReads>(&self, shell: &V, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<V>) -> AnyElement {
+        let bands = shell.plugin_bands();
+        let i = shell.i18n();
         if bands.is_empty() {
             // Plugins load in the background: say so while they do, so the missing bands read as "not yet".
-            let loading = self.with_plugin_shared(|sh| (!sh.ready).then(|| sh.loading.clone()));
-            return match loading {
+            return match shell.plugins_loading() {
                 Some(name) => {
                     let text = match name {
-                        Some(name) => self.i18n.ta("boot-plugin", &[("name", name.into())]),
-                        None => self.i18n.t("plugins-loading"),
+                        Some(name) => i.ta("boot-plugin", &[("name", name.into())]),
+                        None => i.t("plugins-loading"),
                     };
                     h_flex().w_full().max_w(z(COLUMN) + gutter * 2.).mx_auto().px(gutter).gap(z(SP_2)).items_center().text_size(z(TXT_SM)).text_color(p.subtle).child(crate::spinner::ispinner("plugins-loading-spinner", 12., p.subtle)).child(text).into_any_element()
                 }
@@ -445,7 +471,7 @@ impl Moe {
         }
         let p = *p;
         let mono = cx.theme().mono_font_family.clone();
-        let click = |plugin: String, action: String, id: String, cx: &mut Context<Self>| {
+        let click = |plugin: String, action: String, id: String, cx: &mut Context<V>| {
             let sel = id.clone();
             div().id(SharedString::from(id)).debug_selector(move || sel.clone()).cursor_pointer().on_click(cx.listener(move |this, _, _, _| this.plugin_action(&plugin, action.clone())))
         };
@@ -455,16 +481,17 @@ impl Moe {
             .mx_auto()
             .px(gutter)
             .gap(z(SP_2))
-            .children(bands.into_iter().map(|((plugin, id), b)| {
+            .children(bands.into_iter().map(|b| {
+                let (plugin, id) = (b.plugin.clone(), b.id.clone());
                 let mut top = h_flex().flex_wrap().gap(z(SP_3)).font_family(mono.clone()).text_size(z(TXT_MD));
-                for (n, c) in b.chips.iter().enumerate() {
-                    let el = click(plugin.clone(), c.action.clone(), format!("{plugin}-{id}-chip-{n}"), cx);
-                    top = top.child(el.when(c.on, |d| d.text_color(p.acc).font_weight(FontWeight::BOLD).child(format!("[ {} ]", c.label))).when(!c.on, |d| d.text_color(p.subtle).child(c.label.clone())));
+                for (n, (label, on, action)) in b.chips.iter().enumerate() {
+                    let el = click(plugin.clone(), action.clone(), format!("{plugin}-{id}-chip-{n}"), cx);
+                    top = top.child(el.when(*on, |d| d.text_color(p.acc).font_weight(FontWeight::BOLD).child(format!("[ {label} ]"))).when(!*on, |d| d.text_color(p.subtle).child(label.clone())));
                 }
                 top = top.child(div().flex_1());
-                for (n, bt) in b.buttons.iter().enumerate() {
-                    let el = click(plugin.clone(), bt.action.clone(), format!("{plugin}-{id}-btn-{n}"), cx);
-                    top = top.child(el.text_color(p.muted).hover(move |st| st.text_color(p.text)).child(bt.label.clone()));
+                for (n, (label, action)) in b.buttons.iter().enumerate() {
+                    let el = click(plugin.clone(), action.clone(), format!("{plugin}-{id}-btn-{n}"), cx);
+                    top = top.child(el.text_color(p.muted).hover(move |st| st.text_color(p.text)).child(label.clone()));
                 }
                 let has_top = !b.chips.is_empty() || !b.buttons.is_empty();
                 let band_sel = format!("band-{plugin}-{id}");
@@ -477,25 +504,37 @@ impl Moe {
                     .gap(z(SP_2))
                     .when(has_top, |d| d.child(top))
                     .when(!b.metrics.is_empty(), |d| {
-                        d.child(h_flex().items_start().font_family(mono.clone()).text_size(z(TXT_SM)).children(b.metrics.iter().map(|m| {
+                        d.child(h_flex().items_start().font_family(mono.clone()).text_size(z(TXT_SM)).children(b.metrics.iter().map(|(label, value, sub)| {
                             v_flex()
                                 .flex_1()
-                                .child(div().text_color(p.subtle).child(m.label.clone()))
-                                .child(div().child(m.value.clone()))
-                                .when_some(m.sub.clone(), |d, s| d.child(div().text_color(p.subtle).child(s)))
+                                .child(div().text_color(p.subtle).child(label.clone()))
+                                .child(div().child(value.clone()))
+                                .when_some(sub.clone(), |d, s| d.child(div().text_color(p.subtle).child(s)))
                         })))
                     })
-                    .when_some(b.notice.clone(), |d, n| {
-                        let mut row = h_flex().gap(z(SP_3)).text_size(z(TXT_MD)).child(div().text_color(p.acc).child("✦")).child(div().flex_1().child(n.text));
-                        for (k, bt) in n.buttons.iter().enumerate() {
-                            let el = click(plugin.clone(), bt.action.clone(), format!("{plugin}-{id}-n-{k}"), cx);
-                            row = row.child(el.text_color(p.muted).hover(move |st| st.text_color(p.text)).child(bt.label.clone()));
+                    .when_some(b.notice.clone(), |d, (text, buttons)| {
+                        let mut row = h_flex().gap(z(SP_3)).text_size(z(TXT_MD)).child(div().text_color(p.acc).child("✦")).child(div().flex_1().child(text));
+                        for (k, (label, action)) in buttons.iter().enumerate() {
+                            let el = click(plugin.clone(), action.clone(), format!("{plugin}-{id}-n-{k}"), cx);
+                            row = row.child(el.text_color(p.muted).hover(move |st| st.text_color(p.text)).child(label.clone()));
                         }
                         d.child(row)
                     })
-                    .with_animation(SharedString::from(format!("band-{plugin}-{id}")), moe_ui::motion::timed(moe_ui::motion::STEP_IN), gpui::Styled::opacity)
+                    .with_animation(SharedString::from(format!("band-{plugin}-{id}")), crate::motion::timed(crate::motion::STEP_IN), gpui::Styled::opacity)
             }))
             .into_any_element()
+    }
+
+    /// The analysis of the band's payload, worked out again only when it is a different one.
+    pub fn band_info(&self, tree: &std::sync::Arc<serde_json::Value>) -> Rc<BandInfo> {
+        if let Some(info) = self.band_cache.borrow().as_ref()
+            && std::sync::Arc::ptr_eq(info.payload(), tree)
+        {
+            return info.clone();
+        }
+        let info = Rc::new(BandInfo::new(tree.clone()));
+        *self.band_cache.borrow_mut() = Some(info.clone());
+        info
     }
 }
 

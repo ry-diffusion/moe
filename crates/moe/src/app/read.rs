@@ -530,6 +530,30 @@ impl moe_ui::shell::ShellReads for Moe {
     fn progress_pop(&self) -> (bool, bool) {
         self.pop_state(crate::app::exits::Pop::Progress)
     }
+
+    fn agent_band_shown(&self) -> Option<(std::sync::Arc<serde_json::Value>, bool)> {
+        self.exits.agent.shown().map(|(a, l)| (a.1.clone(), l))
+    }
+
+    fn plugin_bands(&self) -> Vec<moe_ui::bands::PluginBand> {
+        self.with_plugin_shared(|sh| {
+            sh.bands
+                .iter()
+                .map(|((plugin, id), b)| moe_ui::bands::PluginBand {
+                    plugin: plugin.clone(),
+                    id: id.clone(),
+                    chips: b.chips.iter().map(|c| (c.label.clone(), c.on, c.action.clone())).collect(),
+                    buttons: b.buttons.iter().map(|x| (x.label.clone(), x.action.clone())).collect(),
+                    metrics: b.metrics.iter().map(|m| (m.label.clone(), m.value.clone(), m.sub.clone())).collect(),
+                    notice: b.notice.as_ref().map(|n| (n.text.clone(), n.buttons.iter().map(|x| (x.label.clone(), x.action.clone())).collect())),
+                })
+                .collect()
+        })
+    }
+
+    fn plugins_loading(&self) -> moe_ui::bands::PluginsLoading {
+        self.with_plugin_shared(|sh| (!sh.ready).then(|| sh.loading.clone()))
+    }
 }
 
 #[cfg(test)]

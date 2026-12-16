@@ -791,6 +791,10 @@ impl moe_ui::shell::ShellActions for Moe {
     fn progress_pop_set(&mut self, open: bool, cx: &mut Context<Self>) {
         self.pop_set(crate::app::exits::Pop::Progress, open, cx);
     }
+
+    fn agent_ui_press(&self, plugin: &str, handle: u64) {
+        Moe::agent_ui_press(self, plugin, handle);
+    }
 }
 
 #[cfg(test)]

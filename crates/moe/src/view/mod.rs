@@ -9,7 +9,7 @@ use gpui::{
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
-use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui::component::{Sizable as _, h_flex, v_flex};
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
@@ -17,9 +17,7 @@ use crate::theme::{SP_4, SP_6};
 use moe_proto::SessionRead;
 
 pub(crate) mod avatars;
-mod bands;
 mod chat;
-pub(crate) use bands::BandInfo;
 pub(crate) use chat::rows_in;
 #[cfg(test)]
 pub(crate) use chat::transcript_rows;
@@ -27,7 +25,6 @@ mod chrome;
 pub(crate) mod composer;
 pub(crate) use moe_ui::iobox::{dialog_body, open_dialog_with};
 pub(crate) use moe_ui::iobox::open_preview_dialog;
-use moe_ui::iobox;
 mod markdown;
 pub(crate) mod reveal;
 pub(crate) use moe_ui::morph;
@@ -43,11 +40,8 @@ use popovers::ContextPopover;
 use popovers::LimitRow;
 use markdown::leading_card_id;
 use popovers::session_context_usage;
-use moe_ui::artifacts::svg_for_theme;
 
 // Workspace dimensions shared by the rail, toolbar, and transcript.
-const COLUMN: f32 = moe_ui::chat::COLUMN;
-
 const GUTTER: f32 = SP_6;
 
 const SIDEBAR_W: f32 = 248.;
@@ -63,9 +57,6 @@ pub(crate) use moe_ui::kit::IC_MD;
 
 pub(crate) use moe_ui::kit::tokens_text;
 
-pub(super) fn eid(name: &'static str, n: u64) -> ElementId {
-    ElementId::NamedInteger(name.into(), n)
-}
 
 
 pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
@@ -236,7 +227,7 @@ impl Render for Moe {
         // The chat column is the session's main tile; panes open beside it (crate::tiles).
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
-        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<moe_ui::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &moe_ui::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none() && !creating, |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
+        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<moe_ui::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &moe_ui::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none() && !creating, |d| d.child(self.ui.bands(self, &p, gutter, cx)).child(self.ui.agent_band(self, &p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
         // Orchestrator ⇄ Board: the incoming tab fades in (the id differs per tab, so it plays on a switch only, not on a session change).
         let chat_col = moe_ui::motion::toggle(div().size_full().child(chat_col), if board.is_some() { "tab-board" } else { "tab-chat" }, moe_ui::motion::Kind::Crossfade, true, cx);
         // The tab that just left fades out under it, closed to input, until its exit is over (card #633).
