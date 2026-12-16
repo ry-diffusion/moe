@@ -582,7 +582,9 @@ impl Moe {
                 .background_executor()
                 .spawn(async move {
                     let mut map = HashMap::new();
-                    let codex = moe_host::session::codex_cached_models();
+                    // Headless tests never read the real Codex cache either: it lands whenever the thread finishes, and under load that
+                    // is in the middle of a test that pins the composer's model label (card #675: frame_691 failed on a loaded gate).
+                    let codex = if cfg!(test) { Vec::new() } else { moe_host::session::codex_cached_models() };
                     if !codex.is_empty() {
                         map.insert(AgentKind::Codex, codex);
                     }
