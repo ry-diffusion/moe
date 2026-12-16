@@ -17,63 +17,10 @@ use crate::discover::{control_dir, discover};
 use crate::layers::{Layer, facts, parse_layers};
 use crate::proto::Error;
 
+pub use moe_core::design::{Comment, DocInfo, Frame, Outline, Page, Reply, cache_key};
+
 const QUICK: Duration = Duration::from_secs(10);
 const RENDER: Duration = Duration::from_secs(40);
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Frame {
-    pub id: i64,
-    pub name: String,
-    pub width: f64,
-    pub height: f64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Page {
-    pub id: i64,
-    pub name: String,
-    pub frames: Vec<Frame>,
-}
-
-/// A document the source can read: the app's open file (`id`) or the headless file.
-#[derive(Clone, Debug, PartialEq)]
-pub struct DocInfo {
-    pub id: String,
-    pub name: String,
-    pub path: Option<PathBuf>,
-    /// The tab in front in the app.
-    pub active: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Outline {
-    pub pages: Vec<Page>,
-    pub current_page: Option<i64>,
-    /// Changes when the document does (best effort: FigCraft has no revision number).
-    pub revision: u64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Comment {
-    pub id: i64,
-    pub text: String,
-    pub author: String,
-    /// Seconds since 1970 (FigCraft's `created`), 0 when absent.
-    pub created: i64,
-    pub resolved: bool,
-    /// The top-level frame it sits in.
-    pub frame: Option<i64>,
-    /// Page coordinates of the pin, when FigCraft reports them.
-    pub pos: Option<(f64, f64)>,
-    pub replies: Vec<Reply>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Reply {
-    pub author: String,
-    pub text: String,
-    pub created: i64,
-}
 
 /// A frame marked ready for dev in FigCraft (`inspect.readyForDev`).
 #[derive(Clone, Debug, PartialEq)]
@@ -89,12 +36,6 @@ pub struct ReadyFrame {
 pub enum Source {
     App { main: Client, events: Arc<Client> },
     Headless { cli: PathBuf, file: PathBuf },
-}
-
-/// Thumbnail/frame image cache key: a frame is re-rendered only when its document, node,
-/// revision or scale (in 1/100) changes.
-pub fn cache_key(doc: &str, node: i64, revision: u64, scale: f32) -> (String, i64, u64, u32) {
-    (doc.to_string(), node, revision, (scale * 100.).round() as u32)
 }
 
 impl Source {

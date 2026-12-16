@@ -7,6 +7,7 @@ pub mod blast_radius;
 pub mod budget;
 pub mod consequences;
 pub mod council;
+pub mod design;
 pub mod icon;
 pub mod keep_awake;
 pub mod loopguard;

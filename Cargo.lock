@@ -5773,6 +5773,7 @@ dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
  "moe-acp",
+ "moe-core",
  "moe-tmp",
  "serde_json",
  "thiserror 2.0.21",

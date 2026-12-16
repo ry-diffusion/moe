@@ -3,23 +3,7 @@
 
 use serde_json::Value;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Layer {
-    pub id: i64,
-    pub name: String,
-    pub kind: String,
-    /// Page coordinates (`absoluteBounds`).
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-impl Layer {
-    fn contains(&self, x: f64, y: f64) -> bool {
-        x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
-    }
-}
+pub use moe_core::design::{Layer, fractions, hit, to_page};
 
 /// The subtree in paint order (a parent before its children, siblings back to front). A hidden
 /// layer takes its whole subtree with it; a node without `absoluteBounds` is skipped.
@@ -37,29 +21,6 @@ pub fn parse_layers(root: &Value) -> Vec<Layer> {
     let mut out = vec![];
     walk(root, &mut out);
     out
-}
-
-/// The layer under a page point: the last box in paint order that holds it, which is the deepest
-/// layer of the front-most branch.
-pub fn hit(layers: &[Layer], x: f64, y: f64) -> Option<usize> {
-    layers.iter().rposition(|l| l.contains(x, y))
-}
-
-/// A point inside the drawn image (`local`, in the image's own pixels, `shown` its size) to page
-/// coordinates, given the frame's absolute origin and size.
-pub fn to_page(origin: (f64, f64), frame: (f64, f64), shown: (f64, f64), local: (f64, f64)) -> (f64, f64) {
-    if shown.0 <= 0. || shown.1 <= 0. {
-        return origin;
-    }
-    (origin.0 + local.0 * frame.0 / shown.0, origin.1 + local.1 * frame.1 / shown.1)
-}
-
-/// A layer's box as fractions (0..1) of the frame's box `root`: left, top, width, height.
-pub fn fractions(root: &Layer, l: &Layer) -> (f64, f64, f64, f64) {
-    if root.w <= 0. || root.h <= 0. {
-        return (0., 0., 0., 0.);
-    }
-    ((l.x - root.x) / root.w, (l.y - root.y) / root.h, l.w / root.w, l.h / root.h)
 }
 
 /// One line of key style facts from a `node.get` of the layer: size, fills, text, font, radius.
