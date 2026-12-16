@@ -73,6 +73,10 @@ pub struct Ui {
     pub board: crate::board_view::BoardState,
     /// The inspector: the Subagentes list's folds (card #702).
     pub inspector: crate::inspector::InspectorState,
+    /// The Design pane (card #704).
+    pub design: crate::design::DesignState,
+    /// The design elements waiting in the composer as chips (card #704).
+    pub design_refs: crate::design_ref::Refs,
     pub card_titles: HashMap<i64, String>,
     /// Hover state of the sidebar rows that carry hover-only actions (card #683).
     pub row_hover: HashMap<(&'static str, u64), bool>,
@@ -112,6 +116,8 @@ impl Default for Ui {
             dock: crate::dock::DockState::default(),
             board: crate::board_view::BoardState::default(),
             inspector: crate::inspector::InspectorState::default(),
+            design: crate::design::DesignState::default(),
+            design_refs: crate::design_ref::Refs::default(),
             card_titles: HashMap::new(),
             row_hover: HashMap::new(),
             textures: HashMap::new(),

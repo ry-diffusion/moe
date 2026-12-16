@@ -22,6 +22,7 @@ mod browser;
 mod blast;
 mod changes;
 mod design;
+mod figcraft;
 mod layout;
 mod plugin;
 mod side;
@@ -73,6 +74,8 @@ pub struct Panels {
     pub agents_open: HashSet<u64>,
     /// Design: the `FigCraft` document on screen and its cached frame images.
     design: design::State,
+    /// The connection to `FigCraft` for the pane's scope (card #704): the state it draws is `Ui::design`.
+    pub(crate) design_source: Option<std::sync::Arc<moe_figcraft::Source>>,
     /// Task Manager: samples, expanded rows, sort, cached disk sizes.
     pub(crate) res: taskmgr::State,
 }
@@ -105,6 +108,7 @@ impl Panels {
             last_save: None,
             agents_open: HashSet::new(),
             design: design::State::default(),
+            design_source: None,
             res: taskmgr::State::default(),
         }
     }

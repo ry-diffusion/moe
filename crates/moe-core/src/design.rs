@@ -136,6 +136,48 @@ pub fn cache_key(doc: &str, node: i64, revision: u64, scale: f32) -> (String, i6
     (doc.to_string(), node, revision, (scale * 100.).round() as u32)
 }
 
+// ---- What crosses between the pane and whoever talks to `FigCraft` (the shell's socket client, later the daemon). ----
+
+/// Why `FigCraft` could not answer. The pane words it ([`Display`](std::fmt::Display) is the plain English the log keeps).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DesignFail {
+    /// Not running and no `.figcraft` file in the project.
+    NoFigcraft,
+    /// `figcraft-cli` was not found.
+    NoCli,
+    /// Anything else, as the connection said it.
+    Other(String),
+}
+
+impl std::fmt::Display for DesignFail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoFigcraft => f.write_str("FigCraft is not running and no .figcraft file was found in this project"),
+            Self::NoCli => f.write_str("figcraft-cli was not found (looked on PATH and in ~/.local/bin)"),
+            Self::Other(m) => f.write_str(m),
+        }
+    }
+}
+
+/// One refresh: the documents, the one on screen, its outline and comments, and whether the source is the running app (layers and
+/// comments need it; a `.figcraft` file read through the CLI has neither).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DesignRead {
+    pub docs: Vec<DocInfo>,
+    pub doc: String,
+    pub outline: Outline,
+    pub comments: Vec<Comment>,
+    pub is_app: bool,
+}
+
+/// A change to the comments of a document, as the lightbox asks for it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CommentOp {
+    Reply { id: i64, text: String },
+    Resolve { id: i64, resolved: bool },
+    Add { page: i64, frame: i64, x: f64, y: f64, text: String },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
