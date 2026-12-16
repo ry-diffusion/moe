@@ -1,15 +1,19 @@
-//! Settings → Permissions: the persistent permission rules (card #66), per scope, with edit and remove.
+//! The Permissions page (card #698, #66): the persistent permission rules, per scope, with edit and remove. The rules come from the shell
+//! ([`ShellReads::settings_perm_rules`]) and are written back whole ([`ShellActions::settings_set_perm_rules`]); the rule being edited is
+//! this page's state, in the panel's view.
 
-use gpui::{Context, Entity, ParentElement as _, Styled as _, Window, div, prelude::*, px};
+use std::path::Path;
+
 use gpui::component::button::Button;
 use gpui::component::input::{Input, InputState};
 use gpui::component::setting::{SettingGroup, SettingItem, SettingPage};
-use gpui::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui::component::{h_flex, v_flex, Icon, Sizable as _};
+use gpui::{div, prelude::*, px, Entity, SharedString, Window};
 use moe_core::permrules::{PermRule, Verdict};
-use moe_i18n::I18n;
+use moe_core::ph;
 
-use crate::ph;
-use crate::settings_window::SettingsWindow;
+use super::view::SettingsView;
+use crate::shell::{ShellActions, ShellReads};
 use crate::theme::Pal;
 
 /// The rule being edited (index into the rules) and its fields.
@@ -20,11 +24,6 @@ pub struct Edit {
     pub project: Option<String>,
     pub tool: Entity<InputState>,
     pub pattern: Entity<InputState>,
-}
-
-#[derive(Default)]
-pub struct Perms {
-    pub edit: Option<Edit>,
 }
 
 /// Rule indexes per scope: global first, then each project in first-seen order.
@@ -62,20 +61,14 @@ pub fn edited(rules: &[PermRule], ix: usize, verdict: Verdict, tool: &str, patte
     Some(out)
 }
 
-impl SettingsWindow {
-    /// Projects a rule can be scoped to: the sidebar's, plus any a stored rule already names.
-    fn scopes(&self, cx: &gpui::App, rules: &[PermRule]) -> Vec<String> {
-        let mut out: Vec<String> = self.main_handle().read(cx).mirror.projects.iter().map(|p| p.display().to_string()).collect();
-        for p in rules.iter().filter_map(|r| r.project.clone()) {
-            if !out.contains(&p) {
-                out.push(p);
-            }
-        }
-        out
-    }
+/// The folder's name as a scope shows it (the whole text when it has none).
+pub fn scope_name(project: &str) -> String {
+    Path::new(project).file_name().map_or_else(|| project.to_string(), |n| n.to_string_lossy().into_owned())
+}
 
-    fn start_edit(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(r) = self.main_rules(cx).get(ix).cloned() else { return };
+impl<V: ShellReads + ShellActions> SettingsView<V> {
+    fn start_edit(&mut self, ix: usize, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let Some(r) = self.main().read(cx).settings_perm_rules().get(ix).cloned() else { return };
         let (tool, pattern) = (r.tool.clone(), r.pattern.clone().unwrap_or_default());
         let tool = cx.new(|cx| {
             let mut s = InputState::new(window, cx);
@@ -87,48 +80,50 @@ impl SettingsWindow {
             s.set_value(pattern, window, cx);
             s
         });
-        self.perms_mut().edit = Some(Edit { ix, verdict: r.verdict, project: r.project.clone(), tool, pattern });
+        self.perm_edit = Some(Edit { ix, verdict: r.verdict, project: r.project.clone(), tool, pattern });
         cx.notify();
     }
 
-    fn save_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(e) = self.perms_mut().edit.as_ref() else { return };
+    fn save_edit(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(e) = self.perm_edit.as_ref() else { return };
         let (ix, verdict, project, tool, pattern) = (e.ix, e.verdict, e.project.clone(), e.tool.read(cx).value().to_string(), e.pattern.read(cx).value().to_string());
-        if let Some(rules) = edited(&self.main_rules(cx), ix, verdict, &tool, &pattern, project) {
-            self.main_handle().update(cx, |m, cx| m.set_perm_rules(rules, cx));
-            self.perms_mut().edit = None;
+        if let Some(rules) = edited(&self.main().read(cx).settings_perm_rules(), ix, verdict, &tool, &pattern, project) {
+            self.main().clone().update(cx, |m, cx| m.settings_set_perm_rules(rules, cx));
+            self.perm_edit = None;
         }
         cx.notify();
     }
 
-    fn remove_rule(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let mut rules = self.main_rules(cx);
+    fn remove_rule(&mut self, ix: usize, cx: &mut gpui::Context<Self>) {
+        let mut rules = self.main().read(cx).settings_perm_rules();
         if ix < rules.len() {
             rules.remove(ix);
-            self.main_handle().update(cx, |m, cx| m.set_perm_rules(rules, cx));
+            self.main().clone().update(cx, |m, cx| m.settings_set_perm_rules(rules, cx));
         }
-        self.perms_mut().edit = None;
+        self.perm_edit = None;
         cx.notify();
     }
 }
 
-pub fn page(w: &mut SettingsWindow, i: &I18n, p: Pal, cx: &mut Context<SettingsWindow>) -> SettingPage {
-    let rules = w.main_rules(cx);
+pub fn permissions_page<V: ShellReads + ShellActions>(w: &SettingsView<V>, p: Pal, cx: &mut gpui::Context<SettingsView<V>>) -> SettingPage {
+    let m = w.main().read(cx);
+    let i = m.i18n();
+    let rules = m.settings_perm_rules();
+    let scopes = m.settings_perm_scopes();
     let this = cx.entity();
-    let editing = w.perms_mut().edit.as_ref().map(|e| (e.ix, e.verdict, e.project.clone(), e.tool.clone(), e.pattern.clone()));
-    let scopes = w.scopes(cx, &rules);
-    let t = |k: &str| gpui::SharedString::from(i.t(k));
+    let editing = w.perm_edit.as_ref().map(|e| (e.ix, e.verdict, e.project.clone(), e.tool.clone(), e.pattern.clone()));
+    let t = |k: &str| SharedString::from(i.t(k));
     let (allow_t, deny_t, edit_t, remove_t, save_t, cancel_t, empty_t, global_t) =
         (t("set-permissions-allow"), t("set-permissions-deny"), t("set-permissions-edit"), t("set-permissions-remove"), t("set-permissions-save"), t("set-permissions-cancel"), t("set-permissions-empty"), t("set-permissions-global"));
     let groups = grouped(&rules);
 
     let body = SettingItem::render(move |_, _, _| {
-        let mut col = v_flex().w_full().gap(px(12.));
+        let mut col = v_flex().debug_selector(|| "perm-rules".into()).w_full().gap(px(12.));
         if groups.is_empty() {
             col = col.child(div().text_size(px(13.)).text_color(p.muted).child(empty_t.clone()));
         }
         for (scope, ixs) in &groups {
-            let name = scope.as_deref().map_or_else(|| global_t.to_string(), moe_host::perm::scope_name);
+            let name = scope.as_deref().map_or_else(|| global_t.to_string(), scope_name);
             let mut sec = v_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(p.muted).child(name));
             for &ix in ixs {
                 let r = &rules[ix];
@@ -137,22 +132,20 @@ pub fn page(w: &mut SettingsWindow, i: &I18n, p: Pal, cx: &mut Context<SettingsW
                 if let Some((eix, verdict, project, tool, pattern)) = editing.clone().filter(|e| e.0 == ix) {
                     let (v1, s1, c1, g1) = (this.clone(), this.clone(), this.clone(), this.clone());
                     let scopes = scopes.clone();
-                    let scope_label = project.as_deref().map_or_else(|| global_t.to_string(), moe_host::perm::scope_name);
+                    let scope_label = project.as_deref().map_or_else(|| global_t.to_string(), scope_name);
                     let (vw, vc) = if verdict == Verdict::Allow { (allow_t.clone(), p.green) } else { (deny_t.clone(), p.red) };
                     sec = sec.child(
-                        row.child(
-                            Button::new(gpui::ElementId::Integer(eix as u64 + 70_000)).small().outline().label(vw).text_color(vc).on_click(move |_, _, cx| {
-                                v1.update(cx, |s, cx| {
-                                    if let Some(e) = s.perms_mut().edit.as_mut() {
-                                        e.verdict = if e.verdict == Verdict::Allow { Verdict::Deny } else { Verdict::Allow };
-                                    }
-                                    cx.notify();
-                                });
-                            }),
-                        )
+                        row.child(Button::new(gpui::ElementId::Integer(eix as u64 + 70_000)).small().outline().label(vw).text_color(vc).on_click(move |_, _, cx| {
+                            v1.update(cx, |s, cx| {
+                                if let Some(e) = s.perm_edit.as_mut() {
+                                    e.verdict = if e.verdict == Verdict::Allow { Verdict::Deny } else { Verdict::Allow };
+                                }
+                                cx.notify();
+                            });
+                        }))
                         .child(Button::new(gpui::ElementId::Integer(eix as u64 + 75_000)).small().outline().label(scope_label).on_click(move |_, _, cx| {
                             g1.update(cx, |s, cx| {
-                                if let Some(e) = s.perms_mut().edit.as_mut() {
+                                if let Some(e) = s.perm_edit.as_mut() {
                                     e.project = next_scope(&scopes, e.project.as_deref());
                                 }
                                 cx.notify();
@@ -160,10 +153,10 @@ pub fn page(w: &mut SettingsWindow, i: &I18n, p: Pal, cx: &mut Context<SettingsW
                         }))
                         .child(div().w(px(120.)).child(Input::new(&tool).small()))
                         .child(div().flex_1().child(Input::new(&pattern).small()))
-                        .child(Button::new(gpui::ElementId::Integer(eix as u64 + 71_000)).small().label(save_t.clone()).on_click(move |_, _, cx| s1.update(cx, SettingsWindow::save_edit)))
+                        .child(Button::new(gpui::ElementId::Integer(eix as u64 + 71_000)).small().label(save_t.clone()).on_click(move |_, _, cx| s1.update(cx, SettingsView::save_edit)))
                         .child(Button::new(gpui::ElementId::Integer(eix as u64 + 72_000)).small().outline().label(cancel_t.clone()).on_click(move |_, _, cx| {
                             c1.update(cx, |s, cx| {
-                                s.perms_mut().edit = None;
+                                s.perm_edit = None;
                                 cx.notify();
                             });
                         })),

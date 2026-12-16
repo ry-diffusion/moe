@@ -287,6 +287,38 @@ pub trait ShellActions: Sized + 'static {
     // ---- The inspector (card #702). One block. ----
     /// The "Commit" button: the agent is asked to review, group and commit the changes in its folder.
     fn commit_changes(&mut self, cx: &mut Context<Self>);
+
+    // ---- The settings (card #698). One block: what the panel asks of the shell; the keys and effects are the ones the old window had. ----
+    /// A switch of the panel (`key` names the field; the shell sets it and saves).
+    fn set_setting_flag(&mut self, key: &crate::settings::SettingKey, on: bool, cx: &mut Context<Self>);
+    /// A pick or a typed text of the panel (a dropdown's value, an input's text).
+    fn set_setting_text(&mut self, key: &crate::settings::SettingKey, value: String, cx: &mut Context<Self>);
+    /// Like [`Self::set_setting_text`] for the keys that re-draw the window ([`crate::settings::SettingKey::needs_window`]).
+    fn set_setting_text_in(&mut self, key: &crate::settings::SettingKey, value: String, window: &mut Window, cx: &mut Context<Self>);
+    /// A plugin's switch.
+    fn settings_plugin_enabled(&mut self, name: &str, on: bool, cx: &mut Context<Self>);
+    /// "Open the plugins folder": made if missing, then shown by the system.
+    fn settings_open_plugins_dir(&mut self, cx: &mut Context<Self>);
+    /// Looks at the CLIs and accounts again, off the UI thread (the panel opens, comes to the front, or an account was added).
+    fn settings_probe(&mut self, cx: &mut Context<Self>);
+    /// What the panel shows changed ([`ShellReads::settings_stamp`]): the shell looks again at what it caches for it (a new account → the probe).
+    fn settings_seen(&mut self, cx: &mut Context<Self>);
+    /// "Add account" under an engine (by its code).
+    fn settings_add_profile(&mut self, engine: &str, cx: &mut Context<Self>);
+    /// "Sign in" on an account: its CLI's login runs in the system's terminal.
+    fn settings_sign_in(&mut self, profile: &str);
+    /// "Remove" on an account.
+    fn settings_remove_profile(&mut self, profile: &str, cx: &mut Context<Self>);
+    /// "Add bot": a bot of the user with `name`.
+    fn settings_bot_add(&mut self, name: String, cx: &mut Context<Self>);
+    /// "Delete" on the n-th bot of the user.
+    fn settings_bot_delete(&mut self, n: usize, cx: &mut Context<Self>);
+    /// Saves a rules file (unless `force`, refused when the disk no longer holds `opened`).
+    fn settings_rule_save(&mut self, path: &Path, text: &str, opened: Option<&str>, force: bool) -> std::io::Result<crate::settings::Saved>;
+    /// The permission rules, replaced as a whole (an edit or a removal).
+    fn settings_set_perm_rules(&mut self, rules: Vec<moe_core::permrules::PermRule>, cx: &mut Context<Self>);
+    /// A row only the desktop can serve (the listener and pairing, the push topic, the remote client), drawn by the shell.
+    fn settings_native_item(&mut self, row: crate::settings::NativeRow, window: &mut Window, cx: &mut Context<Self>) -> gpui::component::setting::SettingItem;
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
@@ -488,4 +520,42 @@ pub trait ShellReads {
     fn limit_rows(&self) -> Option<Vec<crate::context_ring::LimitRow>>;
     /// Seconds the turn running now has lasted (0 when none).
     fn turn_secs(&self, s: &dyn SessionRead) -> u64;
+
+    // ---- The settings (card #698). One block. ----
+    /// A switch of the panel.
+    fn setting_flag(&self, key: &crate::settings::SettingKey) -> bool;
+    /// The value of a dropdown or an input of the panel.
+    fn setting_text(&self, key: &crate::settings::SettingKey) -> String;
+    /// The `(value, label)` choices of a dropdown, in the language of the window.
+    fn setting_options(&self, key: &crate::settings::SettingKey) -> Vec<(String, String)>;
+    /// "Moe 2026.12.1 · abc123".
+    fn settings_about(&self) -> String;
+    /// The worker's model row shows only when the workers have an engine of their own.
+    fn settings_worker_model_shown(&self) -> bool;
+    /// The projects of the sidebar (rule files, signature rows).
+    fn settings_projects(&self) -> Vec<PathBuf>;
+    /// The projects whose notices can be batched (a worker's folder is not one).
+    fn settings_notice_projects(&self) -> Vec<PathBuf>;
+    /// The plugins, as their cards show them.
+    fn settings_plugins(&self) -> Vec<crate::settings::PluginCard>;
+    /// Where the plugins live.
+    fn settings_plugins_dir(&self) -> PathBuf;
+    /// What the probe of the CLIs and accounts found.
+    fn settings_cli(&self) -> crate::settings::CliProbe;
+    /// Some engines have no control over the signature: the page says so.
+    fn settings_signature_limited(&self) -> bool;
+    /// The bots, built-in and the user's.
+    fn settings_bots(&self) -> crate::settings::BotsModel;
+    /// The files of the Rules page, global first.
+    fn settings_rule_files(&self) -> Vec<crate::settings::RuleOption>;
+    /// A rules file: `None` when it does not exist.
+    fn settings_rule_read(&self, path: &Path) -> std::io::Result<Option<String>>;
+    /// The permission rules.
+    fn settings_perm_rules(&self) -> Vec<moe_core::permrules::PermRule>;
+    /// The folders a permission rule can be scoped to (the sidebar's, plus any a stored rule names).
+    fn settings_perm_scopes(&self) -> Vec<String>;
+    /// False on a device that cannot serve the native rows (the browser): they draw disabled, with a warning.
+    fn settings_native(&self) -> bool;
+    /// What the panel shows of the shell, as one number: when it changes the panel draws again (the main window's other changes are ignored).
+    fn settings_stamp(&self) -> u64;
 }

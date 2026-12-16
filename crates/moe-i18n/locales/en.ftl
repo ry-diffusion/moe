@@ -1177,3 +1177,6 @@ group-members = Members — { $n }
 group-working = Working
 group-free = Free
 term-unavailable = The terminal is not available on this device.
+
+# Settings: a row only the desktop can serve, on a device that cannot (card #698)
+set-native-only = Only available in the Moe desktop app. This device cannot do it.

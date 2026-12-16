@@ -361,14 +361,14 @@ fn system_store() -> TokenStore {
 }
 
 /// The Settings item: the section as an entity, created once.
-pub fn item(w: &mut crate::settings_window::SettingsWindow, i: &Arc<I18n>, window: &mut Window, cx: &mut Context<crate::settings_window::SettingsWindow>) -> gpui::component::setting::SettingItem {
+pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, window: &mut Window, cx: &mut Context<crate::app::Moe>) -> gpui::component::setting::SettingItem {
     use gpui::component::setting::{SettingField, SettingItem};
-    let view = if let Some(v) = w.connect_ui_mut().clone() {
+    let view = if let Some(v) = w.settings_shell.connect_ui.clone() {
         v.update(cx, |s, _| s.set_i18n(i.clone()));
         v
     } else {
         let v = cx.new(|cx| ConnectSection::new(i.clone(), Arc::new(system_store()), window, cx));
-        *w.connect_ui_mut() = Some(v.clone());
+        w.settings_shell.connect_ui = Some(v.clone());
         v
     };
     SettingItem::new(i.t("set-connect"), SettingField::render(move |_, _, _| div().w_full().child(view.clone()).into_any_element())).description(i.t("set-connect-hint"))
