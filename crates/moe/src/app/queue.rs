@@ -718,6 +718,69 @@ impl moe_ui::shell::ShellActions for Moe {
         self.board_details = !self.board_details;
         cx.notify();
     }
+
+    // ---- The settings (card #698). One block, delegating to app/settings_shell.rs. ----
+    fn set_setting_flag(&mut self, key: &moe_ui::settings::SettingKey, on: bool, cx: &mut Context<Self>) {
+        self.ss_set_flag(key, on, cx);
+    }
+
+    fn set_setting_text(&mut self, key: &moe_ui::settings::SettingKey, value: String, cx: &mut Context<Self>) {
+        self.ss_set_text(key, value, cx);
+    }
+
+    fn set_setting_text_in(&mut self, key: &moe_ui::settings::SettingKey, value: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.ss_set_text_in(key, value, window, cx);
+    }
+
+    fn settings_plugin_enabled(&mut self, name: &str, on: bool, cx: &mut Context<Self>) {
+        self.set_plugin_enabled(name, on, cx);
+    }
+
+    fn settings_open_plugins_dir(&mut self, cx: &mut Context<Self>) {
+        self.ss_open_plugins_dir(cx);
+    }
+
+    fn settings_probe(&mut self, cx: &mut Context<Self>) {
+        self.ss_probe(cx);
+    }
+
+    fn settings_seen(&mut self, cx: &mut Context<Self>) {
+        self.ss_seen(cx);
+    }
+
+    fn settings_add_profile(&mut self, engine: &str, cx: &mut Context<Self>) {
+        if let Some(a) = moe_acp::AgentKind::from_code(engine) {
+            self.add_agent_profile(a, cx);
+        }
+    }
+
+    fn settings_sign_in(&mut self, profile: &str) {
+        self.ss_sign_in(profile);
+    }
+
+    fn settings_remove_profile(&mut self, profile: &str, cx: &mut Context<Self>) {
+        self.remove_agent_profile(profile, cx);
+    }
+
+    fn settings_bot_add(&mut self, name: String, cx: &mut Context<Self>) {
+        self.ss_bot_add(name, cx);
+    }
+
+    fn settings_bot_delete(&mut self, n: usize, cx: &mut Context<Self>) {
+        self.ss_bot_delete(n, cx);
+    }
+
+    fn settings_rule_save(&mut self, path: &std::path::Path, text: &str, opened: Option<&str>, force: bool) -> std::io::Result<moe_ui::settings::Saved> {
+        Moe::ss_rule_save(path, text, opened, force)
+    }
+
+    fn settings_set_perm_rules(&mut self, rules: Vec<moe_core::permrules::PermRule>, cx: &mut Context<Self>) {
+        self.set_perm_rules(rules, cx);
+    }
+
+    fn settings_native_item(&mut self, row: moe_ui::settings::NativeRow, window: &mut Window, cx: &mut Context<Self>) -> gpui::component::setting::SettingItem {
+        self.ss_native_item(row, window, cx)
+    }
 }
 
 #[cfg(test)]

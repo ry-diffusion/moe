@@ -1177,3 +1177,6 @@ group-members = Membros — { $n }
 group-working = Trabalhando
 group-free = Livre
 term-unavailable = O terminal não está disponível neste dispositivo.
+
+# Settings: a row only the desktop can serve, on a device that cannot (card #698)
+set-native-only = Só disponível no app Moe para desktop. Este dispositivo não faz isso.

@@ -448,6 +448,79 @@ impl moe_ui::shell::ShellReads for Moe {
     fn fujoshi_name(&self) -> &'static str {
         moe_host::participants::FUJOSHI_NAME
     }
+
+    // ---- The settings (card #698). One block, delegating to app/settings_shell.rs. ----
+    fn setting_flag(&self, key: &moe_ui::settings::SettingKey) -> bool {
+        self.ss_flag(key)
+    }
+
+    fn setting_text(&self, key: &moe_ui::settings::SettingKey) -> String {
+        self.ss_text(key)
+    }
+
+    fn setting_options(&self, key: &moe_ui::settings::SettingKey) -> Vec<(String, String)> {
+        self.ss_options(key)
+    }
+
+    fn settings_about(&self) -> String {
+        format!("Moe {} · {}", moe_core::version::full(), env!("MOE_GIT"))
+    }
+
+    fn settings_worker_model_shown(&self) -> bool {
+        self.ss_roles_worker_agent().is_some()
+    }
+
+    fn settings_projects(&self) -> Vec<std::path::PathBuf> {
+        self.mirror.projects.to_vec()
+    }
+
+    fn settings_notice_projects(&self) -> Vec<std::path::PathBuf> {
+        super::settings_shell::notice_projects(&self.mirror.projects)
+    }
+
+    fn settings_plugins(&self) -> Vec<moe_ui::settings::PluginCard> {
+        self.ss_plugins()
+    }
+
+    fn settings_plugins_dir(&self) -> std::path::PathBuf {
+        moe_plugins::plugins_dir()
+    }
+
+    fn settings_cli(&self) -> moe_ui::settings::CliProbe {
+        self.ss_cli()
+    }
+
+    fn settings_signature_limited(&self) -> bool {
+        moe_acp::AgentKind::ALL.into_iter().any(|a| !moe_host::attribution::engine_honours(a))
+    }
+
+    fn settings_bots(&self) -> moe_ui::settings::BotsModel {
+        self.ss_bots()
+    }
+
+    fn settings_rule_files(&self) -> Vec<moe_ui::settings::RuleOption> {
+        self.ss_rule_files()
+    }
+
+    fn settings_rule_read(&self, path: &Path) -> std::io::Result<Option<String>> {
+        crate::settings_rules::read(path)
+    }
+
+    fn settings_perm_rules(&self) -> Vec<moe_core::permrules::PermRule> {
+        self.mirror.perm_rules.to_vec()
+    }
+
+    fn settings_perm_scopes(&self) -> Vec<String> {
+        self.ss_perm_scopes()
+    }
+
+    fn settings_native(&self) -> bool {
+        self.settings_shell.native
+    }
+
+    fn settings_stamp(&self) -> u64 {
+        self.ss_stamp()
+    }
 }
 
 #[cfg(test)]
