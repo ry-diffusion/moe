@@ -298,9 +298,10 @@ impl Ui {
                         move |this, d: &DragCard, _, cx| {
                         // A member dragged out of its bundle: dropped on the inbox it leaves the bundle; a member never moves lane by itself.
                         if d.pack.is_some() {
-                            match drop_out_on_lane(d, lane) {
-                                Some(op) => this.board_act(&project, BoardAct::Bundle(op), cx),
-                                None => tracing::info!(card = d.id, lane, "a member of a bundle stays in it unless it is dropped on the inbox"),
+                            if let Some(op) = drop_out_on_lane(d, lane) {
+                                this.board_act(&project, BoardAct::Bundle(op), cx);
+                            } else {
+                                tracing::info!(card = d.id, lane, "a member of a bundle stays in it unless it is dropped on the inbox");
                             }
                             return;
                         }
@@ -902,7 +903,7 @@ impl Ui {
             .bg(p.card)
             .border_1()
             .border_color(if picked { p.acc } else if c.urgent { p.red.opacity(0.45) } else if c.bundle { p.acc.opacity(0.4) } else { p.border })
-            .when(c.bundle, |d| d.border_l_4())
+            .when(c.bundle, gpui::Styled::border_l_4)
             .when(picked, |d| d.bg(p.tint(p.acc)))
             .cursor_pointer()
             .hover(move |st| st.border_color(p.acc.opacity(0.65)).bg(p.card))

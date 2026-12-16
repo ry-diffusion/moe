@@ -396,14 +396,14 @@ pub fn default_bundle_title(i: &I18n, titles: &[&str]) -> String {
 }
 
 /// The cards of `picked` plus `card` that may join a new bundle (inbox, no worker, no bundle), by id.
-pub fn joinable_selection(cards: &[CardView], picked: &HashSet<i64>, card: &CardView) -> Vec<i64> {
+pub fn joinable_selection<S: std::hash::BuildHasher>(cards: &[CardView], picked: &HashSet<i64, S>, card: &CardView) -> Vec<i64> {
     let mut ids: Vec<i64> = cards.iter().filter(|c| (picked.contains(&c.id) || c.id == card.id) && join_refusal(*c, &card.project, 0).is_none()).map(|c| c.id).collect();
     ids.sort_unstable();
     ids
 }
 
 /// The "Bundle" entries of an inbox card's menu; empty when the card cannot join (so nothing else changes in the menu).
-pub fn join_menu(i: &I18n, cards: &[CardView], picked: &HashSet<i64>, card: &CardView) -> Vec<MenuEntry> {
+pub fn join_menu<S: std::hash::BuildHasher>(i: &I18n, cards: &[CardView], picked: &HashSet<i64, S>, card: &CardView) -> Vec<MenuEntry> {
     if join_refusal(card, &card.project, 0).is_some() {
         return vec![];
     }
@@ -426,7 +426,7 @@ pub fn member_menu(i: &I18n, member: &CardView) -> Vec<MenuEntry> {
 
 /// The cards the lane `lane` draws: its own, less the members drawn inside their bundle's card. A member whose bundle is not among `cards`
 /// stays in its lane, so hiding members never loses a card.
-pub fn lane_cards<'a>(cards: &'a [CardView], lane: &str, packs: &HashSet<i64>) -> Vec<&'a CardView> {
+pub fn lane_cards<'a, S: std::hash::BuildHasher>(cards: &'a [CardView], lane: &str, packs: &HashSet<i64, S>) -> Vec<&'a CardView> {
     cards.iter().filter(|c| c.lane.code() == lane && !moe_core::bundle::is_hidden_member(*c, packs)).collect()
 }
 
@@ -503,8 +503,8 @@ mod bundle_tests {
         let m = member(4, 2, Lane::Inbox);
         assert_eq!(member_menu(&en, &m), vec![MenuEntry::item("Take out of bundle", false, BoardAct::Bundle(BundleOp::Remove { pack: 2, card: 4 }))]);
         assert!(matches!(&member_menu(&pt, &m)[0], MenuEntry::Item { label, .. } if label == "Tirar do pacote"));
-        assert!(member_menu(&en, &member(4, 2, Lane::Done)).is_empty());
-        assert!(member_menu(&en, &card(4, Lane::Inbox)).is_empty());
+        assert_eq!(member_menu(&en, &member(4, 2, Lane::Done)), vec![]);
+        assert_eq!(member_menu(&en, &card(4, Lane::Inbox)), vec![]);
     }
 
     #[test]

@@ -411,7 +411,7 @@ impl Moe {
                 Some(Err(e)) => tracing::warn!(error = %e, "bundle change refused"),
                 None => tracing::warn!("bundle change was not written"),
             }
-            this.update(cx, |m, _| m.hpost("bundle_dirty", moe_host::host::Host::board_dirty)).ok();
+            this.update(cx, |m, _| m.hpost("bundle_dirty", |h| { h.board_dirty(); })).ok();
         })
         .detach();
     }

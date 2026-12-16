@@ -52,7 +52,7 @@ pub fn bundle_ids<C: Packed>(cards: &[C]) -> HashSet<i64> {
 
 /// The card is drawn inside its bundle's card, not in a lane: it has a bundle and that bundle is one of `drawn`. A member whose bundle is
 /// not drawn stays in its lane, so hiding members never loses a card.
-pub fn is_hidden_member<C: Packed>(card: &C, drawn: &HashSet<i64>) -> bool {
+pub fn is_hidden_member<C: Packed, S: std::hash::BuildHasher>(card: &C, drawn: &HashSet<i64, S>) -> bool {
     card.pack_id().is_some_and(|p| drawn.contains(&p))
 }
 
