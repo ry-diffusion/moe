@@ -80,7 +80,7 @@ mod list_tests {
 
     #[test]
     fn what_the_user_sees_between_two_answers_keeps_them_apart() {
-        let thought = Item::Thought { text: "hm".into() };
+        let thought = Item::Thought { text: "hm".into(), at: 0, ms: 0 };
         assert_eq!(transcript_rows(&vec![agent("a"), tool(), agent("b")].into()), vec![(0, 1), (1, 2), (2, 3)]);
         assert_eq!(transcript_rows(&vec![agent("a"), thought, agent("b")].into()), vec![(0, 1), (1, 2), (2, 3)]);
         let user = Item::User { text: "q".into(), images: vec![], files: vec![], at: 0, system: None };

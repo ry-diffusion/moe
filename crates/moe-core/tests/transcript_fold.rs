@@ -57,7 +57,7 @@ fn a_recorded_turn_folds_into_items() {
         })
         .collect();
     assert_eq!(kinds, ["user", "thought", "agent", "tool", "tool", "plan", "permission", "turn_end"]);
-    assert!(matches!(&t.items[1], Item::Thought { text } if text == "hmm ok"), "chunks of one kind merge");
+    assert!(matches!(&t.items[1], Item::Thought { text, .. } if text == "hmm ok"), "chunks of one kind merge");
     assert!(matches!(&t.items[2], Item::Agent { text, .. } if text == "Looking at it."));
     let Item::Tool(sh) = &t.items[3] else { unreachable!() };
     assert_eq!((sh.id.as_str(), sh.kind.as_str(), sh.status, sh.command.as_deref(), sh.output.as_str()), ("t1", "execute", ToolStatus::Done, Some("cargo test"), "2 passed"));

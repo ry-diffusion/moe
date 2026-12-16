@@ -240,7 +240,15 @@ pub enum Item {
         #[serde(default, skip_serializing_if = "is_zero")]
         tools: u32,
     },
-    Thought { text: String },
+    /// The agent's reasoning. `at` is the unix ms of its first chunk and `ms` how long it streamed (to the last chunk);
+    /// both are 0 in thoughts saved before they were timed, and then the row shows no time (card #675).
+    Thought {
+        text: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        at: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        ms: u64,
+    },
     Tool(Tool),
     Plan(Vec<Step>),
     Permission(Permission),

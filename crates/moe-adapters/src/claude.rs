@@ -781,7 +781,8 @@ impl Translate {
                     (Some("content_block_delta"), Some("thinking_delta")) => {
                         if let Some(t) = e["delta"]["thinking"].as_str().filter(|t| !t.is_empty()) {
                             self.streamed_thinking = true;
-                            self.up(json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": t}}));
+                            // `at` stamps the chunk so the reasoning time is the same wherever the transcript is folded (card #675).
+                            self.up(json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": t}, "_meta": {"moe": {"at": now_ms()}}}));
                         }
                     }
                     _ => {}

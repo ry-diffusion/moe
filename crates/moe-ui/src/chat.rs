@@ -459,7 +459,7 @@ pub fn thinking_seed(items: ItemWindow<'_>, sid: u64) -> u64 {
 pub fn busy_elsewhere(s: &dyn SessionRead, last: Option<&Item>) -> bool {
     match last {
         Some(Item::Tool(t)) => matches!(t.status, ToolStatus::Running | ToolStatus::Pending),
-        Some(Item::Thought { text }) => (s.running() || s.transcript().awake.is_some()) && !text.trim().is_empty(),
+        Some(Item::Thought { text, .. }) => (s.running() || s.transcript().awake.is_some()) && !text.trim().is_empty(),
         Some(Item::Agent { .. }) => s.running() || s.transcript().awake.is_some(),
         Some(Item::Permission(p)) => p.answer.is_none(),
         Some(Item::Compact { done, .. }) => !done,

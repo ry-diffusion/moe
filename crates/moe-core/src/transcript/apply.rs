@@ -49,10 +49,16 @@ impl Transcript {
                 if text.is_empty() {
                     return;
                 }
-                if let Some(Item::Thought { text: t }) = self.items.last_mut() {
+                // The time comes from the chunk's own stamp, never the clock, so every fold of the same events agrees;
+                // a chunk without one (an older adapter, a replay) leaves the thought untimed.
+                let now = u["_meta"]["moe"]["at"].as_u64().unwrap_or(0);
+                if let Some(Item::Thought { text: t, at, ms }) = self.items.last_mut() {
                     t.push_str(&text);
+                    if *at > 0 && now > 0 {
+                        *ms = now.saturating_sub(*at);
+                    }
                 } else {
-                    self.items.push(Item::Thought { text });
+                    self.items.push(Item::Thought { text, at: now, ms: 0 });
                 }
             }
             "error" => {

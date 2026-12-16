@@ -35,32 +35,51 @@ fn tool_text(i: &I18n, t: &Tool, base: &str) -> String {
     i.ta(key, &[("label", title.into())])
 }
 
+/// The verb a step wears, as the base of its i18n keys (None: the row is one text). Only kinds the engine already reports in
+/// `Tool.kind`: a page fetch is "fetch" and a web search is "fetch" too, told apart by its title ("Search q"; card #675).
+pub fn verb_key(t: &Tool) -> Option<&'static str> {
+    match t.kind.as_str() {
+        _ if t.server.is_some() => None,
+        _ if t.title.starts_with("Agent: ") => Some("verb-agent"),
+        "execute" => Some("verb-ran"),
+        "read" => Some("verb-read"),
+        "edit" => Some("verb-edited"),
+        "search" => Some("verb-searched"),
+        "fetch" if t.title.starts_with("Search ") => Some("verb-websearched"),
+        "fetch" => Some("verb-fetched"),
+        _ => None,
+    }
+}
+
+/// The i18n key of a verb in a state: "doing" while it runs, "did" when done, "failed to" when it failed.
+pub fn verb_id(verb: &str, status: ToolStatus) -> String {
+    match status {
+        ToolStatus::Failed => format!("{verb}-failed"),
+        ToolStatus::Pending | ToolStatus::Running => format!("{verb}-live"),
+        ToolStatus::Done => verb.to_string(),
+    }
+}
+
 /// A step's label like Claude Code's: a quiet verb ("Ran", "Read", "Failed to read"; shimmering
 /// while it runs) and the subject in full ink: a command's description or the command, a file, a
 /// subagent's description. Other tools (MCP calls say "Used …" themselves) are one text.
 pub fn tool_label(i: &I18n, t: &Tool, base: &str, p: &Pal, id: &ElementId) -> AnyElement {
     let text = tool_text(i, t, base);
     let agent = t.title.strip_prefix("Agent: ");
-    let (verb, meta) = match t.kind.as_str() {
-        _ if t.server.is_some() => (None, text),
-        _ if let Some(d) = agent => (Some("verb-agent"), one_line(d)),
-        "execute" => (Some("verb-ran"), text),
-        "read" | "edit" => {
-            let meta = text.split_once(' ').map_or(text.as_str(), |(_, r)| r).to_string();
-            (Some(if t.kind == "read" { "verb-read" } else { "verb-edited" }), meta)
-        }
-        _ => (None, text),
+    let verb = verb_key(t);
+    let meta = match t.kind.as_str() {
+        _ if t.server.is_some() => text,
+        _ if let Some(d) = agent => one_line(d),
+        // "Read a.rs", "Grep x", "Fetch url", "Search q": the first word is the old verb; the subject is what is left.
+        "read" | "edit" | "search" | "fetch" => text.split_once(' ').map_or(text.as_str(), |(_, r)| r).to_string(),
+        _ => text,
     };
     let live = matches!(t.status, ToolStatus::Pending | ToolStatus::Running);
     let shimmer = |s: String| ShimmerText::new(s).id(id.clone()).highlight_color(p.text).duration(Duration::from_millis(3000));
     let Some(verb) = verb else {
         return div().min_w_0().truncate().when(live, |d| d.child(shimmer(meta.clone()))).when(!live, |d| d.child(meta.clone())).into_any_element();
     };
-    let verb = i.t(&match t.status {
-        ToolStatus::Failed => format!("{verb}-failed"),
-        ToolStatus::Pending | ToolStatus::Running => format!("{verb}-live"),
-        ToolStatus::Done => verb.to_string(),
-    });
+    let verb = i.t(&verb_id(verb, t.status));
     h_flex()
         .gap(z(SP_1))
         .min_w_0()
@@ -324,6 +343,7 @@ impl Ui {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{div, prelude::*};
 
     #[test]
     fn steps_summary_reads_like_claude() {
@@ -356,5 +376,61 @@ mod tests {
         let mut f = many.to_vec();
         f[4].status = ToolStatus::Failed;
         assert_eq!(en(&f), "Ran a command, read a file, and 3 more steps, 1 failed");
+    }
+
+    fn tool(kind: &str, title: &str, status: moe_core::ToolStatus) -> moe_core::Tool {
+        moe_core::Tool { id: String::new(), title: title.into(), kind: kind.into(), status, command: None, output: String::new(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] }
+    }
+
+    #[test]
+    fn each_kind_picks_its_verb_in_each_state() {
+        use moe_core::ToolStatus::{Done, Failed, Running};
+        use moe_i18n::{I18n, Lang};
+        let (en, pt) = (I18n::new(Lang::En), I18n::new(Lang::PtBr));
+        // (kind, title, [done, live, failed] in en, [done, live, failed] in pt-BR)
+        let rows: [(&str, &str, [&str; 3], [&str; 3]); 6] = [
+            ("read", "Read a.rs", ["Read", "Reading", "Failed to read"], ["Leu", "Lendo", "Falha ao ler"]),
+            ("search", "Grep foo", ["Searched", "Searching", "Failed to search"], ["Buscou", "Buscando", "Falha ao buscar"]),
+            ("fetch", "Fetch https://a.b", ["Read page", "Reading page", "Failed to read page"], ["Abriu a página", "Abrindo a página", "Falha ao abrir a página"]),
+            ("fetch", "Search rust news", ["Searched the web", "Searching the web", "Failed to search the web"], ["Buscou na web", "Buscando na web", "Falha ao buscar na web"]),
+            ("execute", "ls", ["Ran", "Running", "Failed to run"], ["Executou", "Executando", "Falha ao executar"]),
+            ("edit", "Edit a.rs", ["Edited", "Editing", "Failed to edit"], ["Editou", "Editando", "Falha ao editar"]),
+        ];
+        for (kind, title, e, p) in rows {
+            for (n, st) in [Done, Running, Failed].into_iter().enumerate() {
+                let t = tool(kind, title, st);
+                let id = super::verb_id(super::verb_key(&t).unwrap_or_else(|| panic!("{kind} has a verb")), st);
+                assert_eq!(en.t(&id), e[n], "{title} en {st:?}");
+                assert_eq!(pt.t(&id), p[n], "{title} pt {st:?}");
+            }
+        }
+        // An unknown kind and an MCP call keep one plain text.
+        assert_eq!(super::verb_key(&tool("other", "x", Done)), None);
+        let mut m = tool("fetch", "Search q", Done);
+        m.server = Some("srv".into());
+        assert_eq!(super::verb_key(&m), None);
+    }
+
+    /// A view that draws one step's label, for the three states.
+    struct Label(moe_core::Tool);
+    impl gpui::Render for Label {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let p = crate::theme::Pal::new(false);
+            div().debug_selector(|| "label".into()).child(super::tool_label(&moe_i18n::I18n::new(moe_i18n::Lang::En), &self.0, "", &p, &gpui::ElementId::Name("l".into())))
+        }
+    }
+
+    #[gpui::test]
+    fn the_label_draws_live_done_and_failed(cx: &mut gpui::TestAppContext) {
+        use moe_core::ToolStatus::{Done, Failed, Running};
+        cx.update(gpui::component::init);
+        for kind_title in [("search", "Grep foo"), ("fetch", "Fetch https://a.b"), ("fetch", "Search rust news")] {
+            for st in [Running, Done, Failed] {
+                let (_, vcx) = cx.add_window_view(|_, _| Label(tool(kind_title.0, kind_title.1, st)));
+                vcx.run_until_parked();
+                let b = vcx.debug_bounds("label").unwrap_or_else(|| panic!("{kind_title:?} {st:?} draws"));
+                assert!(f32::from(b.size.width) > 0. && f32::from(b.size.height) > 0., "{kind_title:?} {st:?}: {b:?}");
+            }
+        }
     }
 }

@@ -42,7 +42,7 @@ mod tests {
         let items = vec![
             Item::User { text: "Olá MUNDO".into(), images: vec![], files: vec![], at: 0, system: None },
             Item::Agent { text: "Ação concluída".into(), images: vec![] },
-            Item::Thought { text: "thinking".into() },
+            Item::Thought { text: "thinking".into(), at: 0, ms: 0 },
         ];
         for q in ["mundo", "AÇÃO", "acao", "think", "zzz"] {
             let ql = q.to_lowercase();

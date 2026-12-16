@@ -9,6 +9,8 @@ Envelope {
         index: 4,
         item: Thought {
             text: "Hmm.",
+            at: 0,
+            ms: 0,
         },
     },
 }

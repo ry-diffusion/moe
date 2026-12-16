@@ -566,7 +566,8 @@ impl Translate {
                 self.up(json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": p["delta"]}}));
             }
             "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
-                self.up(json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": p["delta"]}}));
+                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                self.up(json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": p["delta"]}, "_meta": {"moe": {"at": at}}}));
             }
             "item/commandExecution/outputDelta" => {
                 let id = p["itemId"].as_str().unwrap_or_default().to_string();
