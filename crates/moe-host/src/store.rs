@@ -2265,7 +2265,7 @@ mod tests {
             files: vec![moe_core::FileRef { path: "/w/out/model.3mf".into(), name: "model.3mf".into(), size: 4, kind: moe_core::FileKind::File, unreachable: false }],
         };
         let slice = serde_json::to_string(&[user("a"), files.clone(), user("b")]).unwrap();
-        assert_eq!(merge_items(vec![], &[slice.clone()]).unwrap()[1], files);
+        assert_eq!(merge_items(vec![], std::slice::from_ref(&slice)).unwrap()[1], files);
         let newer = slice.replace("\"Files\"", "\"Hologram\"");
         assert_ne!(newer, slice);
         let got = merge_items(vec![], &[newer]).unwrap();

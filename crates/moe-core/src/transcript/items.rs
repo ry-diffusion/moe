@@ -389,6 +389,9 @@ mod present_tests {
         }
     }
 
+    #[derive(Deserialize)]
+    struct One(#[serde(deserialize_with = "lenient_item")] Item);
+
     #[test]
     fn the_files_item_round_trips_and_an_empty_caption_is_not_written() {
         let it = files();
@@ -406,8 +409,6 @@ mod present_tests {
         assert_eq!(items.to_vec(), [Item::Chapter { title: "a".into() }, Item::Unknown, Item::Unknown, Item::Chapter { title: "b".into() }]);
         assert_eq!(serde_json::from_str::<Item>("\"Unknown\"").unwrap(), Item::Unknown);
         assert_eq!(serde_json::to_string(&Item::Unknown).unwrap(), "\"Unknown\"");
-        #[derive(Deserialize)]
-        struct One(#[serde(deserialize_with = "lenient_item")] Item);
         assert_eq!(serde_json::from_str::<One>(r#"{"Hologram":1}"#).unwrap().0, Item::Unknown);
     }
 }

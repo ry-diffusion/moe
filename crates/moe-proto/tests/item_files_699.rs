@@ -1,4 +1,4 @@
-//! Card #699: the files item crosses the wire (JSON and MessagePack) and an item kind this build lacks reads as `Item::Unknown` inside a known event
+//! Card #699: the files item crosses the wire (JSON and `MessagePack`) and an item kind this build lacks reads as `Item::Unknown` inside a known event
 //! instead of turning the event into an error, so an old client keeps its index and ignores what it cannot draw.
 
 use moe_core::{FileKind, FileRef, Item};

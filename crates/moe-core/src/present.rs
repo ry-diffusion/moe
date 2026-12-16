@@ -103,7 +103,7 @@ pub fn image_mime(name: &str) -> Option<&'static str> {
 
 /// The lower-case extension of a file name, empty when it has none.
 pub fn extension(name: &str) -> String {
-    Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+    Path::new(name).extension().map_or_else(String::new, |e| e.to_string_lossy().to_ascii_lowercase())
 }
 
 /// The type shown on a card: the extension in capitals ("3MF", "PDF"); "FILE" when there is none.

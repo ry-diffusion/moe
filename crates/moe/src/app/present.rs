@@ -27,7 +27,7 @@ pub fn probe(root: &Path, paths: &[String]) -> Vec<(String, Presented)> {
                     Presented::Missing
                 }
                 Ok((real, _)) => {
-                    let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let name = real.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
                     match present::image_mime(&name) {
                         Some(mime) => std::fs::read(&real).map_or(Presented::Missing, |bytes| Presented::Image(Img::new(mime, bytes))),
                         None => Presented::File,
@@ -93,7 +93,7 @@ impl Moe {
     /// `ShellActions::present_open`.
     pub(crate) fn present_open_local(&mut self, sid: u64, path: String, cx: &mut Context<Self>) {
         let Some(root) = self.present_root(sid) else { return };
-        let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = Path::new(&path).file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         let opened = present::check(&root, &path).map_err(|e| e.to_string()).and_then(|(real, _)| moe_ui::platform::platform(cx).open_path(real.as_os_str()).map_err(|e| e.to_string()));
         if let Err(why) = opened {
             tracing::warn!(path, %why, "could not open a presented file");
@@ -109,7 +109,7 @@ impl Moe {
         let downloads = platform.downloads_dir();
         let one = (paths.len() == 1).then(|| paths[0].clone());
         let ask = one.as_ref().map(|p| {
-            let name = Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = Path::new(p).file_name().map_or_default(|n| n.to_string_lossy().into_owned());
             platform.pick_new_path(cx, &downloads, Some(&name))
         });
         cx.spawn(async move |this, cx| {
@@ -126,7 +126,7 @@ impl Moe {
                     let mut saved: Vec<PathBuf> = vec![];
                     let mut failed: Vec<(String, String)> = vec![];
                     for path in &paths {
-                        let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let name = Path::new(path).file_name().map_or_default(|n| n.to_string_lossy().into_owned());
                         let dest = dest_one.clone().unwrap_or_else(|| free_name(&downloads, &name));
                         match copy_checked(&root, path, &dest) {
                             Ok(_) => saved.push(dest),
@@ -142,7 +142,7 @@ impl Moe {
                     let t = this.i18n.ta("present-save-failed", &[("name", name.into()), ("why", why.into())]);
                     this.present_note("present-save", t, Color::Red, cx);
                 } else if let Some(first) = saved.first() {
-                    let place = if saved.len() == 1 { first.display().to_string() } else { first.parent().map(|d| d.display().to_string()).unwrap_or_default() };
+                    let place = if saved.len() == 1 { first.display().to_string() } else { first.parent().map_or_default(|d| d.display().to_string()) };
                     let t = this.i18n.ta("present-saved", &[("where", place.into())]);
                     this.present_note("present-save", t, Color::Green, cx);
                 }
