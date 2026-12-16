@@ -1192,3 +1192,25 @@ term-unavailable = The terminal is not available on this device.
 
 # Settings: a row only the desktop can serve, on a device that cannot (card #698)
 set-native-only = Only available in the Moe desktop app. This device cannot do it.
+
+# Card bundles on the board (card #697, ADR 0095)
+bundle-label = Bundle
+bundle-progress = { $done }/{ $n } done
+bundle-state-todo = To do
+bundle-state-done = Done
+bundle-state-back = Back in the inbox
+bundle-take-out = Take out of bundle
+bundle-join = Bundle selected cards
+bundle-join-n = Bundle { $n } cards
+bundle-join-max = Bundle (up to { $max } cards)
+bundle-default-title = Bundle: { $first }
+bundle-default-more = { $title } +{ $n }
+bundle-open = Details
+bundle-collapse = Collapse
+bundle-expand = Expand
+bundle-detail-title = Bundle #{ $id }
+bundle-detail-spec = Spec
+bundle-detail-log = Log
+bundle-detail-loading = Loading…
+bundle-detail-empty = Nothing logged yet.
+bundle-select-tip = Ctrl/⌘-click selects cards to bundle

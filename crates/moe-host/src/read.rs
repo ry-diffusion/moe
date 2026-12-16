@@ -40,6 +40,8 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
         design_checked: false,
         sent_back: false,
         persona: None,
+        pack_id: c.pack_id,
+        bundle: c.bundle,
     }
 }
 

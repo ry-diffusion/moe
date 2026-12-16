@@ -155,6 +155,33 @@ pub struct CardView {
     /// The persona working the card (ADR 0046). Additive in v1: absent means none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<PersonaRef>,
+    /// The bundle this card is a member of (ADR 0095, card #697). Additive in v1: absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_id: Option<i64>,
+    /// This card is a bundle: its members are the cards with `pack_id` = its id. Additive in v1.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bundle: bool,
+}
+
+impl moe_core::bundle::Packed for CardView {
+    fn id(&self) -> i64 {
+        self.id
+    }
+    fn project(&self) -> &str {
+        &self.project
+    }
+    fn lane(&self) -> &str {
+        self.lane.code()
+    }
+    fn held(&self) -> bool {
+        self.worker.is_some()
+    }
+    fn is_bundle(&self) -> bool {
+        self.bundle
+    }
+    fn pack_id(&self) -> Option<i64> {
+        self.pack_id
+    }
 }
 
 /// A card this one waits for.
