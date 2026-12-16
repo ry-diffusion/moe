@@ -199,8 +199,10 @@ impl Moe {
         let d = &self.panels.design;
 
         let chip = |id: SharedString, label: String, on: bool| {
+            let sel = id.to_string();
             div()
                 .id(id)
+                .debug_selector(move || sel.clone())
                 .px(z(SP_2))
                 .h(z(SP_5))
                 .flex()
@@ -283,6 +285,7 @@ impl Moe {
             strip = strip.child(
                 v_flex()
                     .id(SharedString::from(format!("dz-th-{fid}")))
+                    .debug_selector(move || format!("dz-th-{fid}"))
                     .w(z(tw))
                     .flex_none()
                     .gap(z(SP_1))
@@ -349,6 +352,7 @@ impl Moe {
                             col = col.child(
                                 div()
                                     .id(("dz-unpinned", n))
+                                    .debug_selector(move || format!("dz-unpinned-{n}"))
                                     .truncate()
                                     .text_size(z(TXT_SM))
                                     .text_color(p.text)
@@ -459,6 +463,7 @@ impl Moe {
                 (fx as f32, fy as f32)
             };
             let mut shot = div()
+                .debug_selector(|| "dz-lb-image".into())
                 .absolute()
                 .left(z(pan.0))
                 .top(z(pan.1))
@@ -525,6 +530,7 @@ impl Moe {
                 view = view.child(
                     div()
                         .id(("dz-pin", n))
+                        .debug_selector(move || format!("dz-pin-{n}"))
                         .absolute()
                         .left(z(px_ - 9.))
                         .top(z(py_ - 9.))
@@ -603,6 +609,7 @@ impl Moe {
                     let drag = drag_payload(d, frame, Some(l), preview);
                     div()
                         .id("dz-lb-layer")
+                        .debug_selector(|| "dz-lb-layer".into())
                         .truncate()
                         .text_size(z(TXT_SM))
                         .text_color(p.muted)
@@ -1312,6 +1319,91 @@ fn reset_for_ref(d: &mut State, m: &DesignMeta) {
         pending_ref: Some(m.clone()),
         ..State::default()
     };
+}
+
+/// What the characterization tests (card #704) read of the panel's state; plain values, so they stay valid when the state moves.
+#[cfg(test)]
+#[derive(Debug, PartialEq)]
+pub(crate) struct DesignSnap {
+    pub doc: Option<String>,
+    pub page: Option<i64>,
+    pub frame: Option<i64>,
+    pub error: Option<String>,
+    pub lightbox: Option<LbSnap>,
+}
+
+#[cfg(test)]
+#[derive(Debug, PartialEq)]
+pub(crate) struct LbSnap {
+    pub frame: i64,
+    pub zoom: f32,
+    pub pan: (f32, f32),
+    pub hover: Option<i64>,
+    pub picked: Option<i64>,
+    pub comment_mode: bool,
+    pub pin: Option<(f64, f64)>,
+    pub open_comment: Option<i64>,
+}
+
+/// A document to seed into the panel, as `FigCraft` would have answered.
+#[cfg(test)]
+pub(crate) struct SeedDoc {
+    pub docs: Vec<DocInfo>,
+    pub doc: String,
+    pub outline: Outline,
+    pub comments: Vec<Comment>,
+    /// Layer boxes per frame (the first is the frame's own).
+    pub layers: Vec<(i64, Vec<Layer>)>,
+}
+
+#[cfg(test)]
+impl Moe {
+    /// Puts a read of `FigCraft` in the panel for `sid` as if the first refresh had just answered (no source: nothing is fetched).
+    pub(crate) fn design_seed(&mut self, sid: u64, seed: SeedDoc) {
+        let root = self.project_of(sid).unwrap_or_else(|| self.cwd.clone());
+        let rev = seed.outline.revision;
+        let page = seed.outline.pages.first().map(|p| p.id);
+        let frame = seed.outline.pages.first().and_then(|p| p.frames.first()).map(|f| f.id);
+        let layers = seed.layers.into_iter().map(|(f, l)| ((seed.doc.clone(), f, rev), Arc::new(l))).collect();
+        self.panels.design = State {
+            scope: Some((sid, root)),
+            epoch: 1,
+            last: Some(Instant::now()),
+            docs: seed.docs,
+            doc: Some(seed.doc),
+            outline: Some(seed.outline),
+            page,
+            frame,
+            comments: seed.comments,
+            layers,
+            ..State::default()
+        };
+    }
+
+    /// Keeps the seeded read fresh (a refresh waits for 5 s after `last`).
+    pub(crate) fn design_touch(&mut self) {
+        self.panels.design.last = Some(Instant::now());
+    }
+
+    pub(crate) fn design_snap(&self) -> DesignSnap {
+        let d = &self.panels.design;
+        DesignSnap {
+            doc: d.doc.clone(),
+            page: d.page,
+            frame: d.frame,
+            error: d.error.clone(),
+            lightbox: d.lb.as_ref().map(|lb| LbSnap {
+                frame: lb.frame,
+                zoom: lb.zoom,
+                pan: lb.pan,
+                hover: lb.hover.and_then(|i| d.layers.get(&lb.key).and_then(|l| l.get(i)).map(|l| l.id)),
+                picked: lb.picked.as_ref().map(|l| l.id),
+                comment_mode: lb.comment_mode,
+                pin: lb.pin,
+                open_comment: lb.open_comment,
+            }),
+        }
+    }
 }
 
 #[cfg(test)]

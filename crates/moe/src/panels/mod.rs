@@ -31,6 +31,8 @@ mod terminal;
 #[cfg(test)]
 pub(crate) use design::MAX_RENDER_SIDE;
 pub(crate) use design::render_cap;
+#[cfg(test)]
+pub(crate) use design::SeedDoc;
 pub use plugin::*;
 pub use terminal::*;
 
