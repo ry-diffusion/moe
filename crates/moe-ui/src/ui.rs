@@ -86,6 +86,8 @@ pub struct Ui {
     /// Hover state of the sidebar rows that carry hover-only actions (card #683).
     pub row_hover: HashMap<(&'static str, u64), bool>,
     pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
+    /// What the shell found about each presented file by path (card #699): the picture it read, or that the file is gone.
+    pub presented: HashMap<String, crate::present::Presented>,
     /// `moe_core::segments` of each answer by (session, item index), with the text length it was cut for.
     pub(crate) segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
 }
@@ -128,6 +130,7 @@ impl Default for Ui {
             card_titles: HashMap::new(),
             row_hover: HashMap::new(),
             textures: HashMap::new(),
+            presented: HashMap::new(),
             segments_cache: HashMap::new(),
         }
     }

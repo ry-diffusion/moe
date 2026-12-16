@@ -286,6 +286,15 @@ pub trait ShellActions: Sized + 'static {
     /// "Seen" in a card's menu: the design change is acknowledged.
     fn design_seen(&mut self, card: i64, cx: &mut Context<Self>);
 
+    // ---- Files the agent presents (card #699, ADR 0098). One block. Paths are the ones in the item; the shell checks them again against the
+    // session's folder (`moe_core::present`) before it reads, opens or copies anything, and never builds a shell string from a name. ----
+    /// Looks at presented paths of session `sid` once (off the UI thread): a picture is read, a missing file is marked. Answers into [`crate::ui::Ui::presented`].
+    fn present_probe(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>);
+    /// "Open": the file with the system's default app.
+    fn present_open(&mut self, sid: u64, path: String, cx: &mut Context<Self>);
+    /// "Download" (one path: asks where to save) and "Download all" (several: into the Downloads folder).
+    fn present_download(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>);
+
     // ---- The inspector (card #702). One block. ----
     /// The "Commit" button: the agent is asked to review, group and commit the changes in its folder.
     fn commit_changes(&mut self, cx: &mut Context<Self>);
@@ -410,6 +419,11 @@ pub enum OutgoingTab {
 /// Reads only, no `&mut`: a screen that is `impl Ui` takes `&impl ShellReads` next to its own `&Ui`, so a test can hand it a fake and the
 /// shell never has to be a `gpui` entity to be read. What a read needs to warm (textures, segments) lives in the `Ui` itself.
 pub trait ShellReads {
+    /// Whether the files of presented items are on this machine (card #699). A remote client has no approved way to read the host's files yet
+    /// (ADR 0064), so it answers false and the cards show Open and Download disabled, with a note.
+    fn files_local(&self) -> bool {
+        true
+    }
     /// The screen state, to read.
     fn ui(&self) -> &crate::ui::Ui;
     /// The language of the texts.

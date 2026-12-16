@@ -676,6 +676,29 @@ impl moe_ui::shell::ShellActions for Moe {
 
     // ---- The inspector (card #702). ----
 
+    fn present_probe(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>) {
+        if moe_ui::shell::ShellReads::files_local(self) {
+            self.present_probe_local(sid, paths, cx);
+        } else {
+            // A remote client has no approved way to read the host's files: nothing is read, the cards say so.
+            for p in paths {
+                self.ui.presented.insert(p, moe_ui::present::Presented::File);
+            }
+        }
+    }
+
+    fn present_open(&mut self, sid: u64, path: String, cx: &mut Context<Self>) {
+        if moe_ui::shell::ShellReads::files_local(self) {
+            self.present_open_local(sid, path, cx);
+        }
+    }
+
+    fn present_download(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>) {
+        if moe_ui::shell::ShellReads::files_local(self) {
+            self.present_download_local(sid, paths, cx);
+        }
+    }
+
     fn commit_changes(&mut self, cx: &mut Context<Self>) {
         Moe::commit_changes(self, cx);
     }

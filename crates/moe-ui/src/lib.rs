@@ -31,6 +31,7 @@ pub mod design_ref;
 pub mod time;
 pub mod exit;
 pub mod file_chip;
+pub mod present;
 pub mod group_chat;
 pub mod group_view;
 pub mod kit;

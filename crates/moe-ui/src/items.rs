@@ -227,6 +227,15 @@ impl Ui {
                     .into_any_element()
             }
             Item::Artifact { id, version } => self.artifact_card(i, shell, s, id, *version, &p, cx),
+            Item::Files { caption, files } => {
+                let on: crate::present::OnPresent = std::rc::Rc::new(cx.listener(move |this: &mut V, act: &crate::present::PresentAct, _, cx| match act {
+                    crate::present::PresentAct::Open(path) => this.present_open(sid, path.clone(), cx),
+                    crate::present::PresentAct::Download(paths) => this.present_download(sid, paths.clone(), cx),
+                }));
+                self.presented_files(i, k, caption, files, crate::chat::COLUMN, shell.files_local(), on, &p)
+            }
+            // An item of a kind a newer build wrote: nothing to draw.
+            Item::Unknown => div().into_any_element(),
             Item::Compact { done: false, idle, .. } => h_flex()
                 .gap(z(SP_2))
                 .text_size(z(TXT_BASE))

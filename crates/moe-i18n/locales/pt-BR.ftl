@@ -1192,3 +1192,15 @@ term-unavailable = O terminal não está disponível neste dispositivo.
 
 # Settings: a row only the desktop can serve, on a device that cannot (card #698)
 set-native-only = Só disponível no app Moe para desktop. Este dispositivo não faz isso.
+
+# Arquivos que o agente apresenta no chat (card #699)
+present-open = Abrir
+present-download = Baixar
+present-download-all = Baixar tudo
+present-missing = Arquivo não encontrado
+present-remote = Abrir e baixar precisam que este computador tenha o arquivo; conecte-se ao host que o guarda para usar aqui.
+present-remote-short = Indisponível em uma conexão remota
+present-saved = Salvo em { $where }
+present-save-failed = Não foi possível salvar { $name }: { $why }
+present-open-failed = Não foi possível abrir { $name }: { $why }
+present-loading = Carregando…

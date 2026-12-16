@@ -112,21 +112,6 @@ pub fn type_label(name: &str) -> String {
     if e.is_empty() { "FILE".to_string() } else { e.to_ascii_uppercase() }
 }
 
-/// A short size for a card: "812 B", "4.2 KB", "1.5 MB".
-pub fn size_text(bytes: u64) -> String {
-    const KB: f64 = 1024.;
-    let b = bytes as f64;
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if b < KB * KB {
-        format!("{:.1} KB", b / KB)
-    } else if b < KB * KB * KB {
-        format!("{:.1} MB", b / (KB * KB))
-    } else {
-        format!("{:.1} GB", b / (KB * KB * KB))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,8 +219,5 @@ mod tests {
         assert_eq!(image_mime("a.pdf"), None);
         assert_eq!(type_label("model.3mf"), "3MF");
         assert_eq!(type_label("Makefile"), "FILE");
-        assert_eq!(size_text(812), "812 B");
-        assert_eq!(size_text(4300), "4.2 KB");
-        assert_eq!(size_text(1_572_864), "1.5 MB");
     }
 }
