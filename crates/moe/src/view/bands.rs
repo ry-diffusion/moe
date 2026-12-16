@@ -226,7 +226,7 @@ impl Moe {
             .px(gutter)
             .pb(z(SP_2))
             // Desktop: body 0.875rem, at most 11 lines + 40px tall, scrolling past that.
-            .child(div().id("agent-band").w_full().min_w_0().rounded(z(RAD_MD)).border_1().border_color(p.line).bg(p.fill).px(z(SP_3)).py(z(SP_2)).max_h(z(LEAD_MD) * 11. + z(SP_6)).overflow_y_scroll().text_size(z(TXT_BASE)).line_height(z(LEAD_MD)).text_color(p.text).child(body));
+            .child(div().id("agent-band").debug_selector(|| "agent-band".into()).w_full().min_w_0().rounded(z(RAD_MD)).border_1().border_color(p.line).bg(p.fill).px(z(SP_3)).py(z(SP_2)).max_h(z(LEAD_MD) * 11. + z(SP_6)).overflow_y_scroll().text_size(z(TXT_BASE)).line_height(z(LEAD_MD)).text_color(p.text).child(body));
         // A band that appears drops in (the id is the band's, so an update of its content does not replay it).
         moe_ui::motion::leaving(band, "agent-band-in", moe_ui::motion::Kind::Banner, !leaving, cx)
     }
@@ -446,7 +446,8 @@ impl Moe {
         let p = *p;
         let mono = cx.theme().mono_font_family.clone();
         let click = |plugin: String, action: String, id: String, cx: &mut Context<Self>| {
-            div().id(SharedString::from(id)).cursor_pointer().on_click(cx.listener(move |this, _, _, _| this.plugin_action(&plugin, action.clone())))
+            let sel = id.clone();
+            div().id(SharedString::from(id)).debug_selector(move || sel.clone()).cursor_pointer().on_click(cx.listener(move |this, _, _, _| this.plugin_action(&plugin, action.clone())))
         };
         v_flex()
             .w_full()
@@ -466,7 +467,9 @@ impl Moe {
                     top = top.child(el.text_color(p.muted).hover(move |st| st.text_color(p.text)).child(bt.label.clone()));
                 }
                 let has_top = !b.chips.is_empty() || !b.buttons.is_empty();
+                let band_sel = format!("band-{plugin}-{id}");
                 v_flex()
+                    .debug_selector(move || band_sel.clone())
                     .px(z(SP_3))
                     .py(z(SP_2))
                     .rounded(z(RAD_LG))

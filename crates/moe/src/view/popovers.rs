@@ -46,6 +46,7 @@ impl Render for CardPopover {
         let body_spec = if self.note.is_none() { self.spec.clone() } else { None };
         v_flex()
             .w(z(316.))
+            .debug_selector(|| "card-popover".into())
             .p(z(SP_3))
             .gap(z(SP_2))
             .rounded(z(RAD_MD))
@@ -296,6 +297,7 @@ impl Render for SlowIoPopover {
         let p = Pal::of(cx);
         v_flex()
             .w(z(268.))
+            .debug_selector(|| "tb-slow-io-list".into())
             .p(z(SP_3))
             .gap(z(SP_2))
             .rounded(z(RAD_MD))

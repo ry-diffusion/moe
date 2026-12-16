@@ -70,7 +70,7 @@ impl Moe {
         .map(|k| i.t(k))
         .collect();
         let tool = |id: &'static str, ic: &'static str, on: bool, enabled: bool, tip: String| {
-            cds_icon_btn(id, ic, IC_MD, on, enabled, tip, p)
+            cds_icon_btn(id, ic, IC_MD, on, enabled, tip, p).debug_selector(move || id.into())
         };
         let title_el: AnyElement = if self.renaming.is_some() {
             div().w(z(320.)).max_w_full().child(gpui::component::input::Input::new(&self.rename_input).small()).into_any_element()
@@ -248,7 +248,7 @@ impl Moe {
                         })
                         .when_some(orch_switch, |d, (proj, on_board)| {
                             let seg = |id: &'static str, label: String, on: bool| {
-                                div().id(id).flex_none().h(z(SP_5)).px(z(SP_3)).flex().items_center().rounded(z(RAD_SM)).text_size(z(TXT_SM)).cursor_pointer()
+                                div().id(id).debug_selector(move || id.into()).flex_none().h(z(SP_5)).px(z(SP_3)).flex().items_center().rounded(z(RAD_SM)).text_size(z(TXT_SM)).cursor_pointer()
                                     .when(on, |d| d.bg(p.fill).text_color(p.text).font_weight(FontWeight::SEMIBOLD))
                                     .when(!on, |d| d.text_color(p.muted).hover(move |st| st.text_color(p.text)))
                                     .child(label)
@@ -272,9 +272,11 @@ impl Moe {
                             h_flex().flex_none().gap(z(SP_1))
                                 .children(plugin_buttons.into_iter().map(|(pl, id, label, ic, dot, on, busy)| {
                                     let btn_id = SharedString::from(format!("tb-pl-{pl}-{id}"));
+                                    let btn_sel = btn_id.clone();
                                     let fg = if on { p.text } else { p.muted };
                                     let mut btn = div()
                                         .id(btn_id)
+                                        .debug_selector(move || btn_sel.to_string())
                                         .size(z(GLYPH_LG))
                                         .flex_none()
                                         .rounded(z(RAD_SM))

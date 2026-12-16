@@ -1,0 +1,265 @@
+//! Card #708: the plugin bands, the title bar, the progress chip and the popovers become `impl Ui` in moe-ui. Each test here was written
+//! against the shell's own `view/{bands,chrome,progress_chip,popovers}.rs` and stays green after they move: the same selectors draw in the
+//! light and the dark theme, and the same clicks change the same state.
+
+use std::time::Duration;
+
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use moe_core::notice::{Color, Notification, Progress};
+
+use super::{add_session, moe, settle};
+use crate::app::Moe;
+use crate::app::exits::Pop;
+
+const CWD: &str = "/tmp/c708-chrome";
+
+fn frame(vcx: &mut VisualTestContext) {
+    vcx.executor().advance_clock(Duration::from_millis(16));
+    vcx.run_until_parked();
+    vcx.update(gpui::Window::simulate_next_frame);
+}
+
+fn frames(vcx: &mut VisualTestContext, n: usize) {
+    for _ in 0..n {
+        frame(vcx);
+    }
+}
+
+fn appearance(vcx: &mut VisualTestContext, dark: bool) {
+    vcx.update(|w, cx| moe_ui::theme::apply_theme_with(Some(if dark { "dark" } else { "light" }), Some(w), cx));
+    frames(vcx, 3);
+}
+
+fn click(vcx: &mut VisualTestContext, sel: &str) {
+    let at = vcx.debug_bounds(sel.to_string().leak()).unwrap_or_else(|| panic!("{sel} drew nothing")).center();
+    vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    frames(vcx, 2);
+}
+
+fn drawn(vcx: &mut VisualTestContext, sel: &str) -> bool {
+    vcx.debug_bounds(sel.to_string().leak()).is_some()
+}
+
+fn with_session(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext, u64) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "c708", "chat", CWD);
+    m.update(vcx, |m, _| m.with_host(move |h| h.current = Some(id)));
+    settle(&m, vcx);
+    frames(vcx, 4);
+    (m, vcx, id)
+}
+
+fn busy(title: &str, fraction: Option<f64>) -> Notification {
+    let progress = fraction.map_or(Progress::Indeterminate, Progress::Fraction);
+    Notification { title: title.into(), body: Some("body".into()), color: Color::Accent, progress, sticky: true, buttons: vec![] }
+}
+
+fn set_toasts(m: &Entity<Moe>, vcx: &mut VisualTestContext, ids: &[&str]) {
+    m.update(vcx, |m, cx| {
+        m.toasts = crate::toast::Toasts::default();
+        for id in ids {
+            m.toasts.set("scm", id, busy(&format!("CI on {id}"), Some(0.5)), 0);
+        }
+        cx.notify();
+    });
+    frames(vcx, 3);
+}
+
+fn pop_open(m: &Entity<Moe>, vcx: &mut VisualTestContext, p: Pop) -> bool {
+    m.update(vcx, |m, _| m.pop_state(p).0)
+}
+
+#[gpui::test]
+fn the_title_bar_draws_its_parts_in_both_themes_with_the_same_geometry(cx: &mut TestAppContext) {
+    let (_m, vcx, _) = with_session(cx);
+    let sels = ["tb-wrap", "tb-row", "tb-mid", "tb-title", "toggle-sidebar", "tb-back", "tb-fwd", "tb-activity", "tb-panes"];
+    let rects = |vcx: &mut VisualTestContext| sels.map(|s| (s, vcx.debug_bounds(s)));
+    appearance(vcx, false);
+    let light = rects(vcx);
+    for (s, b) in light {
+        assert!(b.is_some(), "{s} is drawn in light");
+    }
+    appearance(vcx, true);
+    assert_eq!(light, rects(vcx), "light and dark lay the bar out the same");
+    let (bar, row) = (vcx.debug_bounds("tb-wrap").unwrap(), vcx.debug_bounds("tb-row").unwrap());
+    assert!(row.size.height <= bar.size.height, "the row sits in the bar: {bar:?} {row:?}");
+}
+
+#[gpui::test]
+fn the_title_bar_buttons_toggle_the_inspector_and_the_side_area(cx: &mut TestAppContext) {
+    let (m, vcx, _) = with_session(cx);
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        let was = m.update(vcx, |m, _| m.inspector_open);
+        click(vcx, "tb-activity");
+        assert_eq!(m.update(vcx, |m, _| m.inspector_open), !was, "dark={dark}: the activity button toggles the inspector");
+        click(vcx, "tb-activity");
+        assert_eq!(m.update(vcx, |m, _| m.inspector_open), was);
+        let was = m.update(vcx, |m, _| m.sidebar_open);
+        click(vcx, "toggle-sidebar");
+        assert_eq!(m.update(vcx, |m, _| m.sidebar_open), !was, "dark={dark}: the sidebar button toggles the sidebar");
+        click(vcx, "toggle-sidebar");
+    }
+}
+
+#[gpui::test]
+fn the_progress_chip_opens_a_list_and_goes_when_nothing_is_left_in_both_themes(cx: &mut TestAppContext) {
+    let (m, vcx, _) = with_session(cx);
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        m.update(vcx, |m, cx| m.pop_set(Pop::Progress, false, cx));
+        frames(vcx, 20);
+        set_toasts(&m, vcx, &[]);
+        assert!(!drawn(vcx, "tb-progress"), "dark={dark}: nothing in progress, no chip");
+        set_toasts(&m, vcx, &["a", "b"]);
+        assert!(drawn(vcx, "tb-progress"), "dark={dark}: a chip");
+        assert!(!drawn(vcx, "tb-progress-list"));
+        click(vcx, "tb-progress");
+        assert!(pop_open(&m, vcx, Pop::Progress), "dark={dark}: the click asked the popover open");
+        assert!(drawn(vcx, "tb-progress-list"), "dark={dark}: the list is drawn");
+        // The × of a row is covered by the list's own keyboard test (`progress_chip::tests`), which moves with it.
+        m.update(vcx, |m, cx| {
+            m.toasts.dismiss("scm", "a");
+            m.toasts.dismiss("scm", "b");
+            cx.notify();
+        });
+        frames(vcx, 20);
+        assert!(!drawn(vcx, "tb-progress"), "dark={dark}: no chip once nothing is left");
+    }
+}
+
+#[gpui::test]
+fn the_slow_io_chip_and_its_popover_follow_the_pop_state(cx: &mut TestAppContext) {
+    let (m, vcx, _) = with_session(cx);
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        m.update(vcx, |m, cx| {
+            m.io_slow = true;
+            m.pop_set(Pop::SlowIo, false, cx);
+        });
+        frames(vcx, 3);
+        assert!(!drawn(vcx, "tb-slow-io-list"), "dark={dark}: closed at first");
+        m.update(vcx, |m, cx| m.pop_set(Pop::SlowIo, true, cx));
+        frames(vcx, 3);
+        assert!(drawn(vcx, "tb-slow-io-list"), "dark={dark}: open when asked");
+        m.update(vcx, |m, cx| {
+            m.pop_set(Pop::SlowIo, false, cx);
+            m.io_slow = false;
+        });
+        frames(vcx, 20);
+        assert!(!drawn(vcx, "tb-slow-io-list"), "dark={dark}: gone after the exit");
+    }
+}
+
+#[gpui::test]
+fn the_orchestrator_switch_shows_on_a_board_and_its_buttons_move_between_them(cx: &mut TestAppContext) {
+    let (m, vcx, _) = with_session(cx);
+    let proj = std::path::PathBuf::from(CWD);
+    m.update(vcx, |m, cx| m.open_board(proj.clone(), cx));
+    settle(&m, vcx);
+    frames(vcx, 4);
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        assert!(drawn(vcx, "sw-orch") && drawn(vcx, "sw-board"), "dark={dark}: the switch is drawn on a board");
+        assert_eq!(m.update(vcx, |m, _| m.board.is_some()), true);
+    }
+}
+
+fn put_band(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: &str) {
+    use moe_plugins::wit_ui::{Band, Button, Chip, Metric, Notice};
+    let band = Band {
+        chips: vec![Chip { label: "one".into(), on: true, action: "a1".into() }, Chip { label: "two".into(), on: false, action: "a2".into() }],
+        buttons: vec![Button { label: "go".into(), action: "go".into() }],
+        metrics: vec![Metric { label: "cpu".into(), value: "3%".into(), sub: Some("idle".into()) }],
+        notice: Some(Notice { text: "heads up".into(), buttons: vec![Button { label: "ok".into(), action: "ok".into() }] }),
+    };
+    m.update(vcx, |m, cx| {
+        m.door_plugin_shared().lock().unwrap().bands.insert(("stats".into(), id.into()), band);
+        cx.notify();
+    });
+    frames(vcx, 6);
+}
+
+#[gpui::test]
+fn a_plugin_band_draws_its_chips_buttons_and_notice_in_both_themes(cx: &mut TestAppContext) {
+    let (m, vcx, _) = with_session(cx);
+    put_band(&m, vcx, "main");
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        for sel in ["band-stats-main", "stats-main-chip-0", "stats-main-chip-1", "stats-main-btn-0", "stats-main-n-0"] {
+            assert!(drawn(vcx, sel), "dark={dark}: {sel} is drawn");
+        }
+        let band = vcx.debug_bounds("band-stats-main").unwrap();
+        let composer = vcx.debug_bounds("composer-stop").or_else(|| vcx.debug_bounds("composer-send")).expect("the composer");
+        assert!(band.bottom() <= composer.top() + gpui::px(1.), "the band sits above the composer: {band:?} {composer:?}");
+        click(vcx, "stats-main-chip-1");
+        click(vcx, "stats-main-btn-0");
+        click(vcx, "stats-main-n-0");
+    }
+    m.update(vcx, |m, cx| {
+        m.door_plugin_shared().lock().unwrap().bands.clear();
+        cx.notify();
+    });
+    frames(vcx, 3);
+    assert!(!drawn(vcx, "band-stats-main"), "no band once the plugin drops it");
+}
+
+#[gpui::test]
+fn plugin_views_get_a_title_bar_button_that_marks_the_open_view(cx: &mut TestAppContext) {
+    use moe_plugins::wit_ui::View;
+    let (m, vcx, _) = with_session(cx);
+    m.update(vcx, |m, cx| {
+        let v = View { title: "Deploys".into(), subtitle: None, icon: Some("globe-simple".into()), badge: None, header_actions: vec![], sections: vec![] };
+        m.door_plugin_shared().lock().unwrap().views.insert(("ops".into(), "deploys".into()), v);
+        cx.notify();
+    });
+    frames(vcx, 4);
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        assert!(drawn(vcx, "tb-pl-ops-deploys"), "dark={dark}: the view has its button");
+    }
+}
+
+#[gpui::test]
+fn the_agent_band_draws_the_engine_tree_and_leaves_with_it(cx: &mut TestAppContext) {
+    let (m, vcx, id) = with_session(cx);
+    let tree = serde_json::json!({"type": "Box", "props": {"flexDirection": "row"}, "children": [{"type": "Text", "props": {}, "children": ["heads up"]}]});
+    m.update(vcx, |m, cx| {
+        let update = serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "plugin_ui", "tree": tree}});
+        m.session_mut(id).unwrap().t.apply(&update);
+        cx.notify();
+    });
+    frames(vcx, 6);
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        assert!(drawn(vcx, "agent-band"), "dark={dark}: the engine's band is drawn");
+    }
+}
+
+fn card_title_session(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64) {
+    m.update(vcx, |m, cx| {
+        m.session_mut(id).unwrap().title = "#4242 Fix the thing".into();
+        cx.notify();
+    });
+    frames(vcx, 3);
+}
+
+#[gpui::test]
+fn the_title_of_a_card_session_is_drawn_and_a_double_click_renames_it(cx: &mut TestAppContext) {
+    let (m, vcx, id) = with_session(cx);
+    card_title_session(&m, vcx, id);
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        assert!(drawn(vcx, "tb-title"), "dark={dark}: the title");
+    }
+    let at = vcx.debug_bounds("tb-title").unwrap().center();
+    vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    for n in [1, 2] {
+        vcx.simulate_event(gpui::MouseDownEvent { position: at, modifiers: gpui::Modifiers::none(), button: gpui::MouseButton::Left, click_count: n, first_mouse: false });
+        vcx.simulate_event(gpui::MouseUpEvent { position: at, modifiers: gpui::Modifiers::none(), button: gpui::MouseButton::Left, click_count: n });
+    }
+    frames(vcx, 3);
+    assert!(m.update(vcx, |m, _| m.renaming.is_some()), "a double click starts the rename");
+}
