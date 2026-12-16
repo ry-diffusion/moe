@@ -15,9 +15,9 @@ use gpui::{div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight,
 use moe_core::ph;
 use moe_proto::{CardView as Card, Lane};
 
-use moe_core::bundle::{bundle_ids, done_count, join_refusal, member_state, members_of, MemberState};
+use moe_core::bundle::{done_count, join_refusal, member_state, members_of, MemberState};
 
-use crate::board::{consequences_section, drop_on_bundle, drop_out_on_lane, fill_menu, join_menu, lane_cards, lane_older, member_menu, project_badge, BoardAct, DragCard, OrchStatus, DONE_LANE_MAX};
+use crate::board::{consequences_section, drop_on_bundle, drop_out_on_lane, drawn_bundles, fill_menu, join_menu, lane_cards, lane_older, member_menu, project_badge, BoardAct, DragCard, OrchStatus, DONE_LANE_MAX};
 use crate::kit::icon;
 use crate::shell::{ShellActions, ShellReads};
 use crate::status::{lane_accent, Status};
@@ -160,7 +160,7 @@ impl Ui {
         let status = self.orch_status_strip(i, project, head.status, &p, cx);
         let empty_banner = cards.is_empty().then(|| self.board_empty_banner(i, project, running, &p, cx));
 
-        let packs = bundle_ids(cards);
+        let packs = drawn_bundles(cards);
         // ---- Full-height Kanban lanes (min_w 224px so titles never truncate) ------------
         let lanes_scroll = shell.board_lanes_scroll().clone();
         let mut lanes = h_flex().id("lanes").debug_selector(|| "lanes".into()).items_stretch().gap(z(SP_3)).w_full().flex_1().min_h_0().overflow_x_scroll().restrict_scroll_to_axis().track_scroll(&lanes_scroll);
@@ -833,7 +833,7 @@ impl Ui {
                     MemberState::Todo => (div().flex_none().size(z(SP_2)).rounded_full().border_1().border_color(p.subtle).into_any_element(), p.subtle),
                 };
                 let mtitle = m.title.clone();
-                let draggable = state == MemberState::Todo;
+                let draggable = true; // taking a member out has no rule of its own: the database judges it, as for the MCP
                 let menu_entries = member_menu(i, m);
                 let (entity, proj) = (cx.entity(), project.to_path_buf());
                 h_flex()

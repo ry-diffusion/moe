@@ -416,12 +416,21 @@ pub fn join_menu<S: std::hash::BuildHasher>(i: &I18n, cards: &[CardView], picked
     vec![MenuEntry::item(label, false, BoardAct::Bundle(BundleOp::Create { title: default_bundle_title(i, &titles), cards: ids }))]
 }
 
-/// The entry of a member's menu: take it out of its bundle (a member already done stays with the bundle's history).
+/// The entry of a member's menu: take it out of its bundle. No rule of its own: the write is the MCP's `remove`, which the database judges.
 pub fn member_menu(i: &I18n, member: &CardView) -> Vec<MenuEntry> {
     match member.pack_id {
-        Some(pack) if member.lane != moe_proto::Lane::Done => vec![MenuEntry::item(i.t("bundle-take-out"), false, BoardAct::Bundle(BundleOp::Remove { pack, card: member.id }))],
+        Some(pack) => vec![MenuEntry::item(i.t("bundle-take-out"), false, BoardAct::Bundle(BundleOp::Remove { pack, card: member.id }))],
         _ => vec![],
     }
+}
+
+/// The bundles the board really draws: every bundle, except the done ones the done lane leaves out (it draws only the newest
+/// [`DONE_LANE_MAX`]). Only members of these are hidden, so a member of a bundle that is not drawn stays in its lane.
+pub fn drawn_bundles(cards: &[CardView]) -> HashSet<i64> {
+    let mut done: Vec<i64> = cards.iter().filter(|c| c.lane == moe_proto::Lane::Done && c.pack_id.is_none()).map(|c| c.id).collect();
+    done.sort_unstable_by_key(|id| std::cmp::Reverse(*id));
+    let cut = done.get(DONE_LANE_MAX.saturating_sub(1)).copied();
+    cards.iter().filter(|c| c.bundle && (c.lane != moe_proto::Lane::Done || cut.is_none_or(|cut| c.id >= cut))).map(|c| c.id).collect()
 }
 
 /// The cards the lane `lane` draws: its own, less the members drawn inside their bundle's card. A member whose bundle is not among `cards`
@@ -498,12 +507,12 @@ mod bundle_tests {
     }
 
     #[test]
-    fn a_member_menu_takes_it_out_unless_it_is_done() {
+    fn a_member_menu_takes_it_out() {
         let (en, pt) = (I18n::new(Lang::En), I18n::new(Lang::PtBr));
         let m = member(4, 2, Lane::Inbox);
         assert_eq!(member_menu(&en, &m), vec![MenuEntry::item("Take out of bundle", false, BoardAct::Bundle(BundleOp::Remove { pack: 2, card: 4 }))]);
         assert!(matches!(&member_menu(&pt, &m)[0], MenuEntry::Item { label, .. } if label == "Tirar do pacote"));
-        assert_eq!(member_menu(&en, &member(4, 2, Lane::Done)), vec![]);
+        assert_eq!(member_menu(&en, &member(4, 2, Lane::Done)).len(), 1, "the menu adds no rule: the database judges the remove, as it does for the MCP");
         assert_eq!(member_menu(&en, &card(4, Lane::Inbox)), vec![]);
     }
 
@@ -530,6 +539,17 @@ mod bundle_tests {
         drawn.sort_unstable();
         assert_eq!(drawn, [1, 2, 3, 4, 5, 6, 7], "every card is in a lane or inside the bundle that is in one, exactly once");
         assert_eq!(lane_cards(&all, "inbox", &packs).iter().map(|c| c.id).collect::<Vec<_>>(), [1, 5], "the orphan member stays in the inbox lane");
+    }
+
+    #[test]
+    fn a_member_of_a_bundle_the_done_lane_leaves_out_stays_in_its_lane() {
+        let mut all = vec![pack(1, Lane::Done), member(2, 1, Lane::Inbox)];
+        all.extend((10..10 + DONE_LANE_MAX as i64).map(|i| card(i, Lane::Done)));
+        let drawn = drawn_bundles(&all);
+        assert!(!drawn.contains(&1), "the old done bundle is not drawn");
+        assert_eq!(lane_cards(&all, "inbox", &drawn).iter().map(|c| c.id).collect::<Vec<_>>(), [2], "its member is not lost");
+        all.remove(2);
+        assert!(drawn_bundles(&all).contains(&1), "with room in the done lane the bundle is drawn and holds its member");
     }
 
     #[test]
