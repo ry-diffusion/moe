@@ -479,8 +479,10 @@ impl Ui {
         // Only the newest group is live; earlier ones in a running turn are settled.
         let live = ended.is_none() && s.running() && to == win.len();
         // Groups share the first row's transcript index, but disclosure states are independent.
-        let group = usize::MAX - 4 - from;
-        let open = shell.is_open(sid, group) ^ (shell.view_mode() == TranscriptView::Verbose);
+        let group = crate::chat::group_key(from);
+        // Scrolled far away in a long transcript, a group the person left open is drawn folded; their own flag stays, so it is open again on return.
+        let folded = shell.view_mode() == TranscriptView::Normal && self.folded.contains(&(sid, group));
+        let open = (shell.is_open(sid, group) ^ (shell.view_mode() == TranscriptView::Verbose)) && !folded;
         let base = format!("{}/", s.cwd().display());
         // Claude: live → the current step, shimmering; settled → a summary of what was done
         // ("Ran 4 commands, read 2 files, used backboard"). Time only past a minute.

@@ -33,6 +33,9 @@ pub struct Ui {
     pub list_head: (bool, usize),
     /// The transcript revision the chat list last drew (card #645).
     pub list_rev: u64,
+    /// Step groups the person opened that are folded while they are scrolled far away (card #677): (session, group key). Their own open
+    /// flag is not touched, so they are open again when the list comes back.
+    pub folded: HashSet<(u64, usize)>,
     /// Rows the user just opened or closed ((session, index) → when): they keep their reveal wrapper for `ENTER_WINDOW`.
     pub toggled: HashMap<(u64, usize), Instant>,
     /// Chat rows that just arrived live ((session, first item) → when): only these enter with a rise (card #620).
@@ -97,6 +100,7 @@ impl Default for Ui {
             list_key: None,
             list_head: (false, 0),
             list_rev: 0,
+            folded: HashSet::new(),
             toggled: HashMap::new(),
             fresh_rows: RefCell::default(),
             reveals: RefCell::default(),

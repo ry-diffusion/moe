@@ -4,6 +4,7 @@
 //! chat asks of the shell goes through [`ShellActions`].
 
 use crate::time::Instant;
+use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::component::button::{Button, ButtonVariants as _};
@@ -157,7 +158,44 @@ pub struct ChatFrame<'a> {
     pub revealed: Vec<usize>,
 }
 
+/// A transcript with at least this many rows folds the step groups the person left open once they are scrolled away (card #677).
+pub const LONG_TRANSCRIPT_ROWS: usize = 40;
+/// Rows on each side of the top row that keep their open groups open.
+pub const KEEP_OPEN_ROWS: usize = 12;
+
+/// The disclosure key of the step group that starts at item `from` (groups share the row's transcript index, so they get their own).
+pub fn group_key(from: usize) -> usize {
+    usize::MAX - 4 - from
+}
+
+/// The rows (by index) whose open step groups fold: far from `top` in a long transcript, in `Normal` view only (Verbose opens
+/// everything, and it wins).
+pub fn rows_to_fold(view: TranscriptView, top: usize, rows: usize, is_open_group: impl Fn(usize) -> bool) -> Vec<usize> {
+    if view != TranscriptView::Normal || rows < LONG_TRANSCRIPT_ROWS {
+        return Vec::new();
+    }
+    (0..rows).filter(|&ix| ix.abs_diff(top) > KEEP_OPEN_ROWS && is_open_group(ix)).collect()
+}
+
 impl Ui {
+    /// Folds the open step groups far from the top row and opens them again when the list returns. Only `folded` changes: the person's
+    /// own open flag stays, so the group is as they left it when they come back. Rows whose drawing changed are redrawn.
+    pub fn sync_folds(&mut self, list: &ListState, sid: u64, view: TranscriptView, rows: &[(usize, usize)], top: usize, is_open_group: impl Fn(usize) -> bool) {
+        let want: HashSet<(u64, usize)> = rows_to_fold(view, top, rows.len(), |ix| is_open_group(rows[ix].0)).into_iter().map(|ix| (sid, group_key(rows[ix].0))).collect();
+        let was: HashSet<(u64, usize)> = self.folded.iter().filter(|k| k.0 == sid).copied().collect();
+        if want == was {
+            return;
+        }
+        for (ix, &(start, _)) in rows.iter().enumerate() {
+            let k = (sid, group_key(start));
+            if want.contains(&k) != was.contains(&k) && ix < list.item_count() {
+                list.splice(ix..ix + 1, 1);
+            }
+        }
+        self.folded.retain(|k| k.0 != sid);
+        self.folded.extend(want);
+    }
+
     /// Bytes of `text` (the answer at `idx`) to draw: all of it unless a reveal is under way.
     pub fn revealed_len(&self, sid: u64, idx: usize, text: &str) -> usize {
         let len = text.len();
@@ -593,6 +631,11 @@ impl Ui {
             shell.chat_rows(s)
         }; // once per transcript change; the row builder below reuses it
         let key = (sid, shell.thinking_expanded(), shell.view_mode());
+        // The step groups the person has open (by their first item): what may fold when the list is scrolled away.
+        let open_groups: HashSet<usize> = {
+            let items = shell.items_of(s);
+            rows.iter().map(|r| r.0).filter(|&start| matches!(items.get(start), Some(Item::Tool(_))) && shell.is_open(sid, group_key(start))).collect()
+        };
         let (from_mirror, rev) = shell.items_rev(s);
         let ui = shell.ui();
         let revealed = ui.tick_reveals(sid, s.working(), shell.items_of(s), motion::Motion::reduce(cx), ui.reveal_clock.get().unwrap_or_else(Instant::now));
@@ -606,6 +649,11 @@ impl Ui {
             shell.ui_mut().sync_chat_list(&list, ChatFrame { sid, key, from_mirror, rev, rows: &rows, items_len, tail_kinds, queued_now, revealed });
         }
         shell.apply_restore_scroll(sid, &rows, n_items);
+        {
+            let top = list.logical_scroll_top().item_ix;
+            let view = shell.view_mode();
+            shell.ui_mut().sync_folds(&list, sid, view, &rows, top, |start| open_groups.contains(&start));
+        }
         if shell.ui().chat_find_open && shell.ui().chat_find_wait {
             // ⌘F looks through the whole transcript: fetch the older pages (one at a time) and search again when they are all here.
             if !shell.ask_older(sid) {
