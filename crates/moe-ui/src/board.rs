@@ -424,6 +424,12 @@ pub fn member_menu(i: &I18n, member: &CardView) -> Vec<MenuEntry> {
     }
 }
 
+/// The cards the lane `lane` draws: its own, less the members drawn inside their bundle's card. A member whose bundle is not among `cards`
+/// stays in its lane, so hiding members never loses a card.
+pub fn lane_cards<'a>(cards: &'a [CardView], lane: &str, packs: &HashSet<i64>) -> Vec<&'a CardView> {
+    cards.iter().filter(|c| c.lane.code() == lane && !moe_core::bundle::is_hidden_member(*c, packs)).collect()
+}
+
 /// What dropping `dragged` on bundle `pack` asks: add it, when it is free to join and the bundle has not started. `None` otherwise (a member
 /// dropped on a bundle, even its own, changes nothing: take it out first).
 pub fn drop_on_bundle(pack: &CardView, dragged: &DragCard) -> Option<BundleOp> {
@@ -435,4 +441,118 @@ pub fn drop_on_bundle(pack: &CardView, dragged: &DragCard) -> Option<BundleOp> {
 pub fn drop_out_on_lane(dragged: &DragCard, lane: &str) -> Option<BundleOp> {
     let pack = dragged.pack?;
     (lane == "inbox").then_some(BundleOp::Remove { pack, card: dragged.id })
+}
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::*;
+    use moe_core::bundle::MAX_MEMBERS;
+    use moe_i18n::Lang;
+    use moe_proto::Lane;
+
+    fn card(id: i64, lane: Lane) -> CardView {
+        serde_json::from_value(serde_json::json!({"id": id, "title": format!("card {id}"), "lane": lane, "project": "p"})).unwrap()
+    }
+
+    fn pack(id: i64, lane: Lane) -> CardView {
+        CardView { bundle: true, ..card(id, lane) }
+    }
+
+    fn member(id: i64, of: i64, lane: Lane) -> CardView {
+        CardView { pack_id: Some(of), ..card(id, lane) }
+    }
+
+    fn drag(c: &CardView) -> DragCard {
+        DragCard { id: c.id, title: c.title.clone(), pack: c.pack_id, free: moe_core::bundle::join_refusal(c, &c.project, 0).is_none() }
+    }
+
+    #[test]
+    fn the_join_menu_bundles_the_picked_cards_with_the_clicked_one() {
+        let (en, pt) = (I18n::new(Lang::En), I18n::new(Lang::PtBr));
+        let all = vec![card(3, Lane::Inbox), card(1, Lane::Inbox), card(2, Lane::Inbox), card(9, Lane::Building)];
+        let none = HashSet::new();
+        // One card: the plain item, in both languages.
+        let one = join_menu(&en, &all, &none, &all[0]);
+        assert_eq!(one, vec![MenuEntry::item("Bundle selected cards", false, BoardAct::Bundle(BundleOp::Create { title: "Bundle: card 3".into(), cards: vec![3] }))]);
+        assert!(matches!(&join_menu(&pt, &all, &none, &all[0])[0], MenuEntry::Item { label, .. } if label == "Juntar num pacote"));
+        // Picked cards join, sorted by id; a picked card that is in building (it moved since) is left out.
+        let picked: HashSet<i64> = [1, 9].into();
+        let many = join_menu(&pt, &all, &picked, &all[0]);
+        assert_eq!(many.len(), 1);
+        let MenuEntry::Item { label, act: Some(BoardAct::Bundle(BundleOp::Create { title, cards })), .. } = &many[0] else { panic!("one create item: {many:?}") };
+        assert_eq!((label.as_str(), title.as_str(), cards.as_slice()), ("Juntar 2 cards num pacote", "Pacote: card 1 +1", &[1, 3][..]));
+    }
+
+    #[test]
+    fn the_join_menu_is_empty_for_a_card_that_cannot_join_and_stops_at_the_limit() {
+        let en = I18n::new(Lang::En);
+        let all: Vec<CardView> = (1..=8).map(|i| card(i, Lane::Inbox)).collect();
+        let picked: HashSet<i64> = (1..=8).collect();
+        let over = join_menu(&en, &all, &picked, &all[0]);
+        assert!(matches!(&over[..], [MenuEntry::Item { disabled: true, act: None, label, .. }] if label == &format!("Bundle (up to {MAX_MEMBERS} cards)")), "{over:?}");
+        let picked6: HashSet<i64> = (1..=6).collect();
+        assert!(matches!(&join_menu(&en, &all, &picked6, &all[0])[..], [MenuEntry::Item { disabled: false, act: Some(_), .. }]), "six is allowed");
+        for blocked in [card(1, Lane::Building), pack(1, Lane::Inbox), member(1, 5, Lane::Inbox)] {
+            assert!(join_menu(&en, std::slice::from_ref(&blocked), &HashSet::new(), &blocked).is_empty(), "{blocked:?} gets no bundle entry");
+        }
+    }
+
+    #[test]
+    fn a_member_menu_takes_it_out_unless_it_is_done() {
+        let (en, pt) = (I18n::new(Lang::En), I18n::new(Lang::PtBr));
+        let m = member(4, 2, Lane::Inbox);
+        assert_eq!(member_menu(&en, &m), vec![MenuEntry::item("Take out of bundle", false, BoardAct::Bundle(BundleOp::Remove { pack: 2, card: 4 }))]);
+        assert!(matches!(&member_menu(&pt, &m)[0], MenuEntry::Item { label, .. } if label == "Tirar do pacote"));
+        assert!(member_menu(&en, &member(4, 2, Lane::Done)).is_empty());
+        assert!(member_menu(&en, &card(4, Lane::Inbox)).is_empty());
+    }
+
+    #[test]
+    fn a_free_card_dropped_on_an_inbox_bundle_joins_and_nothing_else_does() {
+        let inbox_pack = pack(10, Lane::Inbox);
+        assert_eq!(drop_on_bundle(&inbox_pack, &drag(&card(1, Lane::Inbox))), Some(BundleOp::Add { pack: 10, cards: vec![1] }));
+        assert_eq!(drop_on_bundle(&pack(10, Lane::Building), &drag(&card(1, Lane::Inbox))), None, "a bundle that started takes no one");
+        assert_eq!(drop_on_bundle(&inbox_pack, &drag(&card(1, Lane::Building))), None, "only inbox cards join");
+        assert_eq!(drop_on_bundle(&inbox_pack, &drag(&member(1, 10, Lane::Inbox))), None, "a member dropped on its own bundle changes nothing");
+        assert_eq!(drop_on_bundle(&inbox_pack, &drag(&member(1, 11, Lane::Inbox))), None, "nor on another one: take it out first");
+        assert_eq!(drop_on_bundle(&inbox_pack, &drag(&pack(11, Lane::Inbox))), None, "a bundle is not a member");
+        assert_eq!(drop_on_bundle(&card(10, Lane::Inbox), &drag(&card(1, Lane::Inbox))), None, "a plain card is not a bundle");
+    }
+
+    #[test]
+    fn hiding_the_members_never_loses_a_card() {
+        let all = vec![pack(1, Lane::Inbox), member(2, 1, Lane::Inbox), member(3, 1, Lane::Done), card(4, Lane::Building), member(5, 99, Lane::Inbox), pack(6, Lane::Done), member(7, 6, Lane::Done)];
+        let packs = moe_core::bundle::bundle_ids(&all);
+        let mut drawn: Vec<i64> = Lane::ALL.iter().flat_map(|l| lane_cards(&all, l.code(), &packs)).map(|c| c.id).collect();
+        for p in all.iter().filter(|c| c.bundle) {
+            drawn.extend(moe_core::bundle::members_of(&all, p.id).iter().map(|m| m.id));
+        }
+        drawn.sort_unstable();
+        assert_eq!(drawn, [1, 2, 3, 4, 5, 6, 7], "every card is in a lane or inside the bundle that is in one, exactly once");
+        assert_eq!(lane_cards(&all, "inbox", &packs).iter().map(|c| c.id).collect::<Vec<_>>(), [1, 5], "the orphan member stays in the inbox lane");
+    }
+
+    #[test]
+    fn a_member_dragged_out_leaves_only_on_the_inbox() {
+        let m = drag(&member(4, 2, Lane::Inbox));
+        assert_eq!(drop_out_on_lane(&m, "inbox"), Some(BundleOp::Remove { pack: 2, card: 4 }));
+        for lane in ["building", "validating", "needs_you", "ready", "done"] {
+            assert_eq!(drop_out_on_lane(&m, lane), None, "{lane}");
+        }
+        assert_eq!(drop_out_on_lane(&drag(&card(4, Lane::Inbox)), "inbox"), None, "a card of a lane is not taken out of anything");
+    }
+
+    #[test]
+    fn every_bundle_string_is_in_both_languages() {
+        let (en, pt) = (I18n::new(Lang::En), I18n::new(Lang::PtBr));
+        for key in ["bundle-label", "bundle-state-todo", "bundle-state-done", "bundle-state-back", "bundle-take-out", "bundle-join", "bundle-open", "bundle-collapse", "bundle-expand", "bundle-detail-spec", "bundle-detail-log", "bundle-detail-loading", "bundle-detail-empty", "bundle-select-tip"] {
+            let (a, b) = (en.t(key), pt.t(key));
+            assert!(!a.is_empty() && a != key && !b.is_empty() && b != key, "{key}: {a:?} / {b:?}");
+            if !matches!(key, "bundle-detail-spec" | "bundle-detail-log") {
+                assert_ne!(a, b, "{key} is translated");
+            }
+        }
+        assert_eq!(pt.ta("bundle-progress", &[("done", 2.into()), ("n", 3.into())]), "2/3 feitos");
+        assert_eq!(en.ta("bundle-progress", &[("done", 2.into()), ("n", 3.into())]), "2/3 done");
+    }
 }

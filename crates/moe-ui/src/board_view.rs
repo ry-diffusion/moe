@@ -15,9 +15,9 @@ use gpui::{div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight,
 use moe_core::ph;
 use moe_proto::{CardView as Card, Lane};
 
-use moe_core::bundle::{bundle_ids, done_count, is_hidden_member, join_refusal, member_state, members_of, MemberState};
+use moe_core::bundle::{bundle_ids, done_count, join_refusal, member_state, members_of, MemberState};
 
-use crate::board::{consequences_section, drop_on_bundle, drop_out_on_lane, fill_menu, join_menu, lane_older, member_menu, project_badge, BoardAct, DragCard, OrchStatus, DONE_LANE_MAX};
+use crate::board::{consequences_section, drop_on_bundle, drop_out_on_lane, fill_menu, join_menu, lane_cards, lane_older, member_menu, project_badge, BoardAct, DragCard, OrchStatus, DONE_LANE_MAX};
 use crate::kit::icon;
 use crate::shell::{ShellActions, ShellReads};
 use crate::status::{lane_accent, Status};
@@ -167,7 +167,7 @@ impl Ui {
         for lane_e in Lane::ALL {
             let lane = lane_e.code();
             // A member is drawn inside its bundle's card, not in a lane; a member whose bundle is not on this board stays in its lane (no card is lost).
-            let mut in_lane: Vec<&Card> = cards.iter().filter(|c| c.lane.code() == lane && !is_hidden_member(*c, &packs)).collect();
+            let mut in_lane: Vec<&Card> = lane_cards(cards, lane, &packs);
             let count = in_lane.len();
             // The done lane only grows: draw the newest cards, not all of them (#326).
             let older = if lane == "done" { lane_older(count) } else { 0 };
@@ -795,7 +795,6 @@ impl Ui {
                 .items_center()
                 .gap(z(SP_2))
                 .cursor_pointer()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let closed = &mut this.ui_mut().board.pack_closed;
                     if !closed.remove(&id) {
@@ -821,27 +820,6 @@ impl Ui {
                         .child(i.ta("bundle-progress", &[("done", done_n.into()), ("n", total.into())])),
                 )
                 .child(div().flex_1())
-                .child(
-                    div()
-                        .id(eid("pack-detail", id))
-                        .debug_selector(move || format!("pack-detail-{id}"))
-                        .px(z(SP_2))
-                        .py(z(SP_1))
-                        .rounded_full()
-                        .bg(p.fill)
-                        .hover(move |s| s.bg(p.hover))
-                        .text_size(z(TXT_SM))
-                        .text_color(p.subtle)
-                        .child(i.t("bundle-open"))
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener({
-                            let project = project.to_path_buf();
-                            move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.board_act(&project, BoardAct::BundleDetail(id), cx);
-                            }
-                        })),
-                )
                 .child(icon(if closed { ph!("caret-right") } else { ph!("caret-down") }, 12., p.subtle))
         });
         let pack_body = (c.bundle && !closed && !members.is_empty()).then(|| {
@@ -876,6 +854,28 @@ impl Ui {
                     .when(draggable, |d| d.on_drag(DragCard { id: mid, title: mtitle, pack: Some(id), free: false }, |d, _, _, cx| cx.new(|_| d.clone())))
                     .context_menu(move |menu, _, _| fill_menu(menu, &entity, &proj, menu_entries.clone()))
             }))
+        });
+        let pack_foot = c.bundle.then(|| {
+            h_flex().w_full().justify_end().child(
+                div()
+                    .id(eid("pack-detail", id))
+                    .debug_selector(move || format!("pack-detail-{id}"))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
+                    .rounded_full()
+                    .bg(p.fill)
+                    .hover(move |s| s.bg(p.hover))
+                    .text_size(z(TXT_SM))
+                    .text_color(p.subtle)
+                    .child(i.t("bundle-open"))
+                    .on_click(cx.listener({
+                        let project = project.to_path_buf();
+                        move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.board_act(&project, BoardAct::BundleDetail(id), cx);
+                        }
+                    })),
+            )
         });
         // The "Bundle" entries of an inbox card's menu (nothing for a card that cannot join).
         let join_entries = join_menu(i, cards, &self.board.picked, c);
@@ -914,6 +914,7 @@ impl Ui {
                 d.child(div().w_full().min_w_0().pl(z(SP_2)).border_l_2().border_color(lane_color.opacity(0.55)).text_size(z(TXT_SM)).line_height(z(LEAD_SM)).text_color(p.muted).line_clamp(2).child(n))
             })
             .when_some(pack_body, gpui::ParentElement::child)
+            .when_some(pack_foot, gpui::ParentElement::child)
             .when_some(report.filter(|_| open).map(|r| consequences_section(&r, i, &p)), gpui::ParentElement::child)
             .when_some(chips, gpui::ParentElement::child)
             .when_some(branch_pill, gpui::ParentElement::child)

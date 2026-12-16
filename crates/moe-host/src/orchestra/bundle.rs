@@ -202,6 +202,25 @@ mod tests {
         assert!(reviewer_block(&[]).is_empty() && reviewer_block(&[a]).contains("#5 a"));
     }
 
+    /// Card #697: the MCP's `board_bundle` and the board's gestures write through `apply_edit`: create, add, take out, and the same refusals.
+    #[test]
+    fn apply_edit_is_the_one_writer_of_bundles() {
+        let db = moe_db::Db::memory().unwrap();
+        let card = |t: &str| db.add_card(&moe_db::NewCard { project: "p".into(), title: t.into(), ..Default::default() }).unwrap();
+        let (a, b, c) = (card("a"), card("b"), card("c"));
+        let said = apply_edit(&db, "p", &BundleEdit::Create { title: "pacote".into(), spec: String::new(), cards: vec![a, b] }).unwrap();
+        assert!(said.contains("created in the inbox with 2 member(s)"), "{said}");
+        let pack = db.card(a).unwrap().pack_id.expect("a joined");
+        assert_eq!(apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![c], remove: vec![], note: None }).unwrap(), format!("bundle #{pack} updated"));
+        assert_eq!(db.card(c).unwrap().pack_id, Some(pack));
+        apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![], remove: vec![b], note: None }).unwrap();
+        assert_eq!(db.card(b).unwrap().pack_id, None);
+        // The refusals are the rule's: a member twice, a change that names nothing, a card of another project.
+        assert!(apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![c], remove: vec![], note: None }).unwrap_err().contains("already a member"));
+        assert!(apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![], remove: vec![], note: None }).unwrap_err().contains("add and/or remove"));
+        assert!(apply_edit(&db, "other", &BundleEdit::Create { title: "x".into(), spec: String::new(), cards: vec![b] }).unwrap_err().contains("another project"));
+    }
+
     // ---- on the Host, over the shared in-memory store ----
 
     use crate::host::tests::ONE_AT_A_TIME;
