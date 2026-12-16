@@ -117,6 +117,83 @@ pub struct ComposerProps {
     pub dock: Option<AnyElement>,
 }
 
+/// What a picture or a file piece is assumed to be wide while it is gone, for the slide of the pieces after it (the row has no way to
+/// read a width that is no longer laid out; the thumbnail is at most 72 wide and a pill about this).
+const PIECE_W_IMG: f32 = 72.;
+const PIECE_W_FILE: f32 = 180.;
+
+fn image_key(im: &Img) -> u64 {
+    (std::sync::Arc::as_ptr(&im.bytes).cast::<u8>() as u64).wrapping_mul(31)
+}
+
+fn file_key(f: &FileRef) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    f.path.hash(&mut h);
+    h.finish() | 1
+}
+
+/// What the row remembers between frames: the pieces it drew last, and for each piece the slide it owes (a generation that
+/// restarts its animation, and how far it starts from its place).
+#[derive(Default)]
+struct AttachRow {
+    prev: Vec<(u64, f32)>,
+    slide: std::collections::HashMap<u64, (u64, f32)>,
+}
+
+impl gpui::Global for AttachRow {}
+
+/// Compares this frame's pieces with the last one's: when one left, every piece that was after it owes a slide of the room it left.
+/// Returns each piece's `(generation, shift)`; `(0, 0.)` is "no slide". Under Reduce motion nothing slides.
+fn track_row(now: &[(u64, f32)], reduce: bool, cx: &mut gpui::App) -> Vec<(u64, f32)> {
+    let row = cx.default_global::<AttachRow>();
+    let gone: Vec<usize> = row.prev.iter().enumerate().filter(|(_, (k, _))| !now.iter().any(|(n, _)| n == k)).map(|(ix, _)| ix).collect();
+    if !gone.is_empty() && !reduce {
+        let freed: f32 = gone.iter().map(|&ix| row.prev[ix].1 + SP_2).sum();
+        let first = gone[0];
+        let after: Vec<u64> = row.prev.iter().enumerate().filter(|&(ix, (k, _))| ix > first && now.iter().any(|(n, _)| n == k)).map(|(_, &(k, _))| k).collect();
+        for k in after {
+            let round = row.slide.get(&k).map_or(0, |s| s.0) + 1;
+            row.slide.insert(k, (round, freed));
+        }
+    }
+    row.slide.retain(|k, _| now.iter().any(|(n, _)| n == k));
+    row.prev = now.to_vec();
+    now.iter().map(|(k, _)| row.slide.get(k).copied().unwrap_or((0, 0.))).collect()
+}
+
+/// The remove button of a piece, picture or file alike: a round ×. On a picture (`overlay`) it sits on the corner; on a pill it
+/// closes the pill. The caller adds the click.
+fn remove_button(id: gpui::ElementId, selector: String, overlay: bool, p: &Pal) -> gpui::Stateful<gpui::Div> {
+    let (ink, hover) = (p.subtle, p.hover);
+    let d = div().id(id).debug_selector(move || selector.clone()).size(z(GLYPH_MD)).flex_none().rounded_full().flex().items_center().justify_center().cursor_pointer();
+    if overlay {
+        d.absolute().top(z(-SP_2)).right(z(-SP_2)).bg(p.text).child(icon(ph!("x"), IC_XS, p.card))
+    } else {
+        d.hover(move |st| st.bg(hover)).child(icon(ph!("x"), IC_XS, ink))
+    }
+}
+
+/// One piece of the attachments row: it enters with a short rise and fade (0.18 s), and when a piece before it was removed it
+/// slides into the room that was left. Under Reduce motion it is drawn as it rests, with no animation at all.
+fn piece(key: u64, body: AnyElement, (round, shift): (u64, f32), reduce: bool) -> AnyElement {
+    if reduce {
+        return div().child(body).into_any_element();
+    }
+    let entering = div().child(body).with_animation(eid("att-in", key), crate::motion::timed(crate::motion::ATTACH), |el, t| {
+        let (f, inset) = crate::motion::attach_enter(t, false);
+        el.opacity(f.opacity).relative().top(gpui::px(f.dy)).p(z(inset))
+    });
+    if shift <= 0. {
+        return div().child(entering).into_any_element();
+    }
+    let id = gpui::ElementId::NamedChild(std::sync::Arc::new(eid("att-slide", key)), format!("g{round}").into());
+    div()
+        .child(entering)
+        .with_animation(id, crate::motion::timed(crate::motion::ATTACH), move |el, t| el.relative().left(gpui::px(crate::motion::attach_slide(t, shift, false))))
+        .into_any_element()
+}
+
 impl Ui {
     /// The model picker: engine (before the first turn), model and effort in one menu.
     fn model_picker<V: ShellActions + ShellReads>(&self, shell: &V, m: ModelPick, p: &Pal, cx: &mut Context<V>) -> impl IntoElement {
@@ -277,50 +354,24 @@ impl Ui {
             .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(send_tip.clone()).build(window, cx))
             .child(icon(ph!("arrow-up"), IC_SM, if empty { p.subtle.opacity(0.55) } else { p.content }));
         let has_atts = !images.is_empty() || !files.is_empty() || !design_chips.is_empty();
+        let reduce = crate::motion::Motion::reduce(cx);
+        // Images and files are the same kind of piece: a stable key, one remove button, one entrance, one slide into a gap.
+        let keys: Vec<(u64, f32)> = images.iter().map(|im| (image_key(im), PIECE_W_IMG)).chain(files.iter().map(|f| (file_key(f), PIECE_W_FILE))).collect();
+        let slides = track_row(&keys, reduce, cx);
         let mut atts = h_flex().gap(z(SP_2)).flex_wrap();
         for (n, im) in images.iter().enumerate() {
-            atts = atts.child(
-                div()
-                    .relative()
-                    .child(self.thumb(i, im, 72., &p))
-                    .child(
-                        div()
-                            .id(eid("rm", n as u64))
-                            .debug_selector(move || format!("att-rm-{n}"))
-                            .absolute()
-                            .top(z(-SP_2))
-                            .right(z(-SP_2))
-                            .size(z(GLYPH_MD))
-                            .rounded_full()
-                            .bg(p.text)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .child(icon(ph!("x"), IC_XS, p.card))
-                            .on_click(cx.listener(move |this, _, _, cx| this.composer_remove_image(n, cx))),
-                    )
-                    .with_animation(eid("att", n as u64), crate::motion::timed(crate::motion::PANEL), gpui::Styled::opacity),
-            );
+            let rm = remove_button(eid("rm", n as u64), format!("att-rm-{n}"), true, &p)
+                .on_click(cx.listener(move |this, _, _, cx| this.composer_remove_image(n, cx)));
+            let body = div().relative().child(self.thumb(i, im, 72., &p)).child(rm).into_any_element();
+            atts = atts.child(piece(keys[n].0, body, slides[n], reduce));
         }
         for (n, f) in files.iter().enumerate() {
-            let rm = div()
-                .id(eid("frm", n as u64))
-                .debug_selector(move || format!("file-rm-{n}"))
-                .size(z(GLYPH_MD))
-                .flex_none()
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |st| st.bg(p.hover))
-                .child(icon(ph!("x"), IC_XS, p.subtle))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.composer_remove_file(n, cx);
-                }));
-            atts = atts.child(crate::file_chip::file_chip(eid("fchip", n as u64), f, i, &p, Some(rm.into_any_element())));
+            let rm = remove_button(eid("frm", n as u64), format!("file-rm-{n}"), false, &p).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.composer_remove_file(n, cx);
+            }));
+            let body = crate::file_chip::file_pill(eid("fchip", n as u64), f, i, &p, Some(rm.into_any_element()));
+            atts = atts.child(piece(keys[images.len() + n].0, body, slides[images.len() + n], reduce));
         }
         let atts = atts.children(design_chips);
         // "/" lists the agent's commands and skills; Up/Down/Enter/Tab/Esc are caught below.

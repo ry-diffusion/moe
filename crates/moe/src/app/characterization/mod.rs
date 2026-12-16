@@ -34,6 +34,7 @@ mod optimistic_552;
 mod held_host_554;
 mod composer_545;
 mod composer_680;
+mod attach_681;
 mod composer_render_680;
 mod sidebar_render_683;
 mod ask_682;

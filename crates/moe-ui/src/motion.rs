@@ -121,6 +121,29 @@ pub fn frame(kind: Kind, phase: f32, reduce: bool) -> Frame {
     Frame { opacity, dy: kind.distance() * (1. - phase) }
 }
 
+/// An attachment piece in the composer's row: it enters, and the ones after a removed piece slide into the gap (card #681, C-2).
+pub const ATTACH: Duration = Duration::from_millis(180);
+/// How far a new piece rises while it enters, in points.
+pub const ATTACH_RISE: f32 = 6.;
+/// How far in from the edges a new piece starts its "growth" (the element tree has no scale transform, so the piece's own
+/// room opens around it as it fades in): the padding that closes to nothing.
+pub const ATTACH_INSET: f32 = 4.;
+
+/// One frame of a piece entering at `phase` (0 → 1, already eased): opacity, rise and the inset still open. Under `reduce` it
+/// is the resting frame from the first one: the animation does not run at all.
+pub fn attach_enter(phase: f32, reduce: bool) -> (Frame, f32) {
+    if reduce {
+        return (Frame { opacity: 1., dy: 0. }, 0.);
+    }
+    let t = phase.clamp(0., 1.);
+    (Frame { opacity: t, dy: ATTACH_RISE * (1. - t) }, ATTACH_INSET * (1. - t))
+}
+
+/// The horizontal offset of a piece that slides into the gap a removal left: `shift` at the start, 0 at rest (0 under `reduce`).
+pub fn attach_slide(phase: f32, shift: f32, reduce: bool) -> f32 {
+    if reduce { 0. } else { shift * (1. - phase.clamp(0., 1.)) }
+}
+
 /// A spring you step by hand, for animation that is not a one-shot element transition (the avatar's channels, card #626):
 /// the same [`Spring`] numbers as [`SMOOTH`]/[`SNAPPY`], integrated with fixed sub-steps so it is stable at any frame time.
 /// Retargeting mid-flight keeps position and velocity, so it is interruptible like the element springs.
@@ -317,6 +340,20 @@ pub fn reveal(body: AnyElement, id: impl Into<gpui::ElementId>, shown: bool, cx:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_attachment_piece_rises_and_fades_in_and_rests_under_reduce_motion() {
+        let (start, inset) = attach_enter(0., false);
+        assert_eq!((start.opacity, start.dy, inset), (0., ATTACH_RISE, ATTACH_INSET));
+        let (end, inset) = attach_enter(1., false);
+        assert_eq!((end.opacity, end.dy, inset), (1., 0., 0.));
+        for t in [0., 0.5, 1.] {
+            assert_eq!(attach_enter(t, true), (Frame { opacity: 1., dy: 0. }, 0.), "no animation under reduce");
+            assert_eq!(attach_slide(t, 80., true), 0.);
+        }
+        assert_eq!((attach_slide(0., 80., false), attach_slide(1., 80., false)), (80., 0.));
+        assert_eq!(ATTACH, Duration::from_millis(180));
+    }
 
     #[test]
     fn spring_value_settles_without_bounce_when_smooth_and_overshoots_when_snappy() {

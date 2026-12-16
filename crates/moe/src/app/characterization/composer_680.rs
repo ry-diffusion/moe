@@ -13,14 +13,14 @@ use moe_host::session::Session;
 use super::{moe, settle};
 use crate::app::Moe;
 
-fn frame(vcx: &mut VisualTestContext) {
+pub(super) fn frame(vcx: &mut VisualTestContext) {
     vcx.executor().advance_clock(Duration::from_millis(16));
     vcx.run_until_parked();
     vcx.update(gpui::Window::simulate_next_frame);
 }
 
 /// A session on screen: Agy (cannot steer, so what is sent while it runs waits in the queue), running or not.
-fn setup<'a>(cx: &'a mut gpui::TestAppContext, key: &str, running: bool) -> (Entity<Moe>, &'a mut VisualTestContext, u64) {
+pub(super) fn setup<'a>(cx: &'a mut gpui::TestAppContext, key: &str, running: bool) -> (Entity<Moe>, &'a mut VisualTestContext, u64) {
     let (m, vcx) = moe(cx);
     // Another test may have left the Chat tab open (the tab is saved with the last view): these are the Code tab's composer. The tab
     // first: switching it picks the session on screen.
@@ -88,7 +88,7 @@ fn queued(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64) -> Vec<String> 
     m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| q.text.clone()).collect())))
 }
 
-fn click(m: &Entity<Moe>, vcx: &mut VisualTestContext, sel: &'static str) {
+pub(super) fn click(m: &Entity<Moe>, vcx: &mut VisualTestContext, sel: &'static str) {
     let at = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn"));
     vcx.simulate_click(at.center(), gpui::Modifiers::none());
     vcx.run_until_parked();
@@ -96,7 +96,7 @@ fn click(m: &Entity<Moe>, vcx: &mut VisualTestContext, sel: &'static str) {
     frame(vcx);
 }
 
-fn drawn(vcx: &mut VisualTestContext, sel: &'static str) -> bool {
+pub(super) fn drawn(vcx: &mut VisualTestContext, sel: &'static str) -> bool {
     vcx.debug_bounds(sel).is_some()
 }
 
