@@ -195,14 +195,7 @@ impl Moe {
         };
         let cur_sid = self.current_id();
         // Plugin progress notices (ADR 0059): memory only, between the title and the controls.
-        let progress_chip = {
-            let items = self.toasts.bar_items();
-            (!items.is_empty()).then(|| {
-                let one = i.ta("progress-one", &[("title", items[0].n.title.as_str().into())]);
-                let many = i.ta("progress-many", &[("n", (items.len() as i64).into())]);
-                super::progress_chip::progress_chip(&items, viewport < z(super::progress_chip::NARROW_PX), many, one, cx.entity(), Some(self.pop_state(crate::app::exits::Pop::Progress)), p)
-            })
-        };
+        let progress_chip = self.ui.progress_chip(self, &cx.entity(), viewport < z(moe_ui::progress_chip::NARROW_PX), Some(self.pop_state(crate::app::exits::Pop::Progress)), &p);
         #[cfg(target_os = "macos")]
         let left_pad = 82.;
         #[cfg(not(target_os = "macos"))]

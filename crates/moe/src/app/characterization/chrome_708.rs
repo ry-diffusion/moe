@@ -263,3 +263,120 @@ fn the_title_of_a_card_session_is_drawn_and_a_double_click_renames_it(cx: &mut T
     frames(vcx, 3);
     assert!(m.update(vcx, |m, _| m.renaming.is_some()), "a double click starts the rename");
 }
+
+// ---- The progress chip's own tests, moved from `view/progress_chip.rs` with it (card #708, 2). Assertions unchanged. ----
+
+mod progress_chip {
+    use gpui::{Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext, Window, div, prelude::*, px, size};
+    use moe_core::notice::{Color, Notification, Progress};
+    use moe_ui::progress_chip::ProgressList;
+    use moe_ui::theme::Pal;
+
+    use crate::app::Moe;
+    use crate::app::characterization::moe;
+
+    fn busy(title: &str) -> Notification {
+        Notification { title: title.into(), body: Some("body".into()), color: Color::Accent, progress: Progress::Indeterminate, sticky: true, buttons: vec![] }
+    }
+
+    fn set(m: &Entity<Moe>, vcx: &mut VisualTestContext, ids: &[&str]) {
+        m.update(vcx, |m, cx| {
+            m.toasts = crate::toast::Toasts::default();
+            for id in ids {
+                m.toasts.set("scm", id, busy(&format!("CI running on {id}")), 0);
+            }
+            cx.notify();
+        });
+        vcx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_bar_shows_nothing_for_zero_one_item_for_one_and_a_counter_for_three(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        set(&m, vcx, &[]);
+        assert!(vcx.debug_bounds("tb-progress").is_none(), "no chip with nothing in progress");
+        set(&m, vcx, &["a"]);
+        let one = vcx.debug_bounds("tb-progress").expect("one item draws a chip");
+        set(&m, vcx, &["a", "b", "c"]);
+        let three = vcx.debug_bounds("tb-progress").expect("three items draw one chip");
+        assert!(three.size.height <= one.size.height + px(1.), "still one compact row: {one:?} {three:?}");
+        // The toast stack has nothing for them.
+        assert!(m.read_with(vcx, |m, _| m.toasts.visible().0.is_empty()));
+    }
+
+    #[gpui::test]
+    fn a_narrow_window_keeps_only_the_icon_and_the_count_in_both_themes(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        for dark in [false, true] {
+            vcx.update(|_, cx| {
+                let mode = if dark { gpui::component::ThemeMode::Dark } else { gpui::component::ThemeMode::Light };
+                gpui::component::Theme::change(mode, None, cx);
+            });
+            set(&m, vcx, &["a"]);
+            vcx.simulate_resize(size(px(1200.), px(700.)));
+            vcx.run_until_parked();
+            let wide = vcx.debug_bounds("tb-progress").expect("wide chip");
+            vcx.simulate_resize(size(px(500.), px(700.)));
+            vcx.run_until_parked();
+            let narrow = vcx.debug_bounds("tb-progress").expect("narrow chip");
+            assert!(narrow.size.width < wide.size.width, "dark={dark}: the title text is gone when narrow: {wide:?} {narrow:?}");
+            set(&m, vcx, &["a", "b", "c"]);
+            let counted = vcx.debug_bounds("tb-progress").expect("narrow counter");
+            assert!(counted.size.width < px(120.), "dark={dark}: icon and count only: {counted:?}");
+        }
+    }
+
+    /// Just the chip in a window of its own, so the only tab stop is the chip's button.
+    struct Harness(Entity<Moe>);
+
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let m = self.0.clone();
+            div().children(m.read(cx).ui.progress_chip(m.read(cx), &m, false, None, &Pal::of(cx)))
+        }
+    }
+
+    #[gpui::test]
+    fn the_popover_lists_every_item_and_opens_from_the_keyboard(cx: &mut TestAppContext) {
+        let m = {
+            let (m, vcx) = moe(cx);
+            set(&m, vcx, &["a", "b"]);
+            m
+        };
+        let (_, vcx) = cx.add_window_view(|_, _| Harness(m.clone()));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("tb-progress-list").is_none(), "closed at first");
+        // Tab onto the chip's button and press Enter: no pointer involved.
+        vcx.update(gpui::Window::focus_next);
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("tb-progress-list").is_some(), "Enter on the focused chip opens the list");
+    }
+
+    /// The list on its own, so its close buttons are the only tab stops: Tab onto one, Enter dismisses that row.
+    #[gpui::test]
+    fn a_rows_close_button_dismisses_it_from_the_keyboard(cx: &mut TestAppContext) {
+        let m = {
+            let (m, vcx) = moe(cx);
+            set(&m, vcx, &["a", "b"]);
+            m
+        };
+        let (_, vcx) = cx.add_window_view(|_, _| ProgressList { shell: m.clone() });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("tb-progress-list").is_some());
+        let enter = |vcx: &mut VisualTestContext| {
+            let keystroke = gpui::Keystroke::parse("enter").unwrap();
+            vcx.simulate_event(gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });
+            vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+            vcx.run_until_parked();
+        };
+        vcx.update(gpui::Window::focus_next);
+        vcx.run_until_parked();
+        enter(vcx);
+        assert_eq!(m.read_with(vcx, |m, _| m.toasts.bar_items().len()), 1, "Enter on a close button dismisses its row");
+        vcx.update(gpui::Window::focus_next);
+        vcx.run_until_parked();
+        enter(vcx);
+        assert_eq!(m.read_with(vcx, |m, _| m.toasts.bar_items().len()), 0, "and the next one too");
+    }
+}

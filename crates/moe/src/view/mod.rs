@@ -32,7 +32,6 @@ mod markdown;
 pub(crate) mod reveal;
 pub(crate) use moe_ui::morph;
 mod popovers;
-mod progress_chip;
 mod session_index;
 pub(crate) mod sidebar;
 mod sidebar_footer;
@@ -89,17 +88,8 @@ pub(crate) fn color_of(p: &Pal, c: moe_plugins::wit_ui::Color) -> Hsla {
     }
 }
 
-/// [`color_of`] for the neutral notification colour (toasts and the title-bar chip).
-pub(crate) fn notice_color_of(p: &Pal, c: moe_core::notice::Color) -> Hsla {
-    use moe_core::notice::Color;
-    match c {
-        Color::Accent => p.acc,
-        Color::Red => p.red,
-        Color::Amber => p.amber,
-        Color::Green => p.green,
-        Color::Muted => p.subtle,
-    }
-}
+/// The neutral notification colour (toasts and the title-bar chip), drawn by `moe_ui::progress_chip`.
+pub(crate) use moe_ui::progress_chip::notice_color_of;
 
 
 

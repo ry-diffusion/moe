@@ -339,6 +339,12 @@ pub trait ShellActions: Sized + 'static {
     fn settings_set_perm_rules(&mut self, rules: Vec<moe_core::permrules::PermRule>, cx: &mut Context<Self>);
     /// A row only the desktop can serve (the listener and pairing, the push topic, the remote client), drawn by the shell.
     fn settings_native_item(&mut self, row: crate::settings::NativeRow, window: &mut Window, cx: &mut Context<Self>) -> gpui::component::setting::SettingItem;
+
+    // ---- The bands, chrome and popovers (card #708). One block: what the title bar, the progress chip and the plugin bands ask of the shell. ----
+    /// The × of a row of the progress list: that notice goes.
+    fn dismiss_progress(&mut self, plugin: &str, id: &str, cx: &mut Context<Self>);
+    /// The progress popover asks to open or close (a close starts its exit).
+    fn progress_pop_set(&mut self, open: bool, cx: &mut Context<Self>);
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
@@ -584,4 +590,10 @@ pub trait ShellReads {
     fn settings_native(&self) -> bool;
     /// What the panel shows of the shell, as one number: when it changes the panel draws again (the main window's other changes are ignored).
     fn settings_stamp(&self) -> u64;
+
+    // ---- The bands, chrome and popovers (card #708). ----
+    /// The notices plugins raised: the title bar lists the ones with progress.
+    fn toasts(&self) -> &crate::toast::Toasts;
+    /// The progress popover: whether it is asked open, and whether it is drawn leaving.
+    fn progress_pop(&self) -> (bool, bool);
 }

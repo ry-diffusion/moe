@@ -521,6 +521,15 @@ impl moe_ui::shell::ShellReads for Moe {
     fn settings_stamp(&self) -> u64 {
         self.ss_stamp()
     }
+
+    // ---- The bands, chrome and popovers (card #708). ----
+    fn toasts(&self) -> &moe_ui::toast::Toasts {
+        &self.toasts
+    }
+
+    fn progress_pop(&self) -> (bool, bool) {
+        self.pop_state(crate::app::exits::Pop::Progress)
+    }
 }
 
 #[cfg(test)]

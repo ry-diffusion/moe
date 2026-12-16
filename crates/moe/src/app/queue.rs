@@ -781,6 +781,16 @@ impl moe_ui::shell::ShellActions for Moe {
     fn settings_native_item(&mut self, row: moe_ui::settings::NativeRow, window: &mut Window, cx: &mut Context<Self>) -> gpui::component::setting::SettingItem {
         self.ss_native_item(row, window, cx)
     }
+
+    // ---- The bands, chrome and popovers (card #708). ----
+    fn dismiss_progress(&mut self, plugin: &str, id: &str, cx: &mut Context<Self>) {
+        self.toasts.dismiss(plugin, id);
+        cx.notify();
+    }
+
+    fn progress_pop_set(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.pop_set(crate::app::exits::Pop::Progress, open, cx);
+    }
 }
 
 #[cfg(test)]
