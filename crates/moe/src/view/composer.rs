@@ -77,12 +77,6 @@ impl Moe {
         }
     }
 
-    /// The composer, drawn (until the frame moves, card #691).
-    pub(super) fn composer(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let props = self.composer_props(p, gutter, cx);
-        self.ui.composer(self, props, p, cx)
-    }
-
     pub(crate) fn idle_compact_text(&self, s: &dyn SessionRead) -> Option<(String, String, bool)> {
         use moe_host::session::IdleCompactState;
         let i = &self.i18n;

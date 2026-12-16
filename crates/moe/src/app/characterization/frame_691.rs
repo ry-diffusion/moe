@@ -56,6 +56,11 @@ fn each_state_of_the_frame_lays_out_the_same_in_light_and_dark(cx: &mut TestAppC
     let id = add_session(&m, vcx, "c691", "chat", "/nonexistent/691-chat");
     m.update(vcx, |m, cx| {
         m.booting = false;
+        // What other tests saved in the shared store must not move the layout: the panels are set, not read.
+        m.sidebar_open = true;
+        m.inspector_open = true;
+        m.board_details = false;
+        m.tab = moe_ui::tab::MainTab::Code;
         m.with_host(move |h| h.current = Some(id));
         cx.notify();
     });

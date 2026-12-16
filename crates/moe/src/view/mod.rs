@@ -1,17 +1,12 @@
 //! Rendering: projects → branches → sessions on
 //! the left, an Overview inspector on the right, thinking shown while it streams.
 
-use std::path::PathBuf;
-
 use gpui::{
-    AnimationExt as _, Context, Hsla, IntoElement, Render, Window, div,
+    Context, Hsla, IntoElement, Render, Window,
     prelude::*, svg};
 
-use gpui::component::{h_flex, v_flex};
-
-use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
+use crate::app::Moe;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_4, SP_6};
 use moe_proto::SessionRead;
 
 pub(crate) mod avatars;
@@ -25,7 +20,6 @@ pub(crate) use moe_ui::iobox::{dialog_body, open_dialog_with};
 pub(crate) use moe_ui::iobox::open_preview_dialog;
 mod markdown;
 pub(crate) mod reveal;
-pub(crate) use moe_ui::morph;
 mod popovers;
 mod session_index;
 pub(crate) mod sidebar;
@@ -38,10 +32,6 @@ use popovers::LimitRow;
 use markdown::leading_card_id;
 use popovers::session_context_usage;
 
-use moe_ui::chrome::{BAR_H, SIDEBAR_W};
-
-// Workspace dimensions shared by the rail, toolbar, and transcript.
-const GUTTER: f32 = SP_6;
 
 
 
@@ -73,15 +63,13 @@ pub(crate) fn color_of(p: &Pal, c: moe_plugins::wit_ui::Color) -> Hsla {
     }
 }
 
-/// The neutral notification colour (toasts and the title-bar chip), drawn by `moe_ui::progress_chip`.
-pub(crate) use moe_ui::progress_chip::notice_color_of;
 
 
 
 #[cfg(test)]
 mod glyph_tests {
     use super::*;
-    use gpui::ElementId;
+    use gpui::{AnimationExt as _, ElementId, div};
     use moe_ui::kit::{glyph_frame, thinking_glyph, thinking_verb_label};
     use std::{cell::Cell, rc::Rc, time::Duration};
     use crate::theme::SP_1;
@@ -168,135 +156,12 @@ mod glyph_tests {
     }
 }
 
+/// The window's frame is `moe_ui::Ui::frame` (card #691): the shell hands it its entity and the platform's `Render` trait.
 impl Render for Moe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Nothing a frame reads may wait for the Host's mailbox (card #502): the guard counts it if something does.
         let _no_waiting = moe_host::actor::render_scope();
-        self.ui.avatar_frame();
-        self.sync_card_titles();
-        let p = Pal::of(cx);
-        self.sync_exits(cx);
-        self.sync_placeholder(window, cx);
-        // A new question card takes the keyboard, unless the user is mid-message (Claude yields to a draft too).
-        if self.ask_autofocus.is_some() && self.ask_autofocus == self.current_id() {
-            self.ask_autofocus = None;
-            if self.composer.read(cx).value().trim().is_empty() {
-                window.focus(&self.ask_focus, cx);
-            }
-        }
-        for im in self.attachments.iter().cloned().chain(self.ui.design_refs.list.iter().filter_map(|r| r.img.clone())).collect::<Vec<_>>() {
-            self.texture(&im);
-        }
-        let board = self.board.clone();
-        let viewport = window.viewport_size().width;
-        let mut chat_width = viewport;
-        if self.sidebar_open {
-            chat_width -= z(SIDEBAR_W);
-        }
-        if let (Some(sid), None) = (self.current_id(), &board) {
-            if self.is_group_chat(sid) {
-                if self.members_open {
-                    chat_width -= z(moe_ui::group_view::MEMBERS_W);
-                }
-            } else if self.inspector_open {
-                chat_width -= moe_ui::inspector::inspector_width(viewport);
-            }
-            let layout = self.layout_mut(sid);
-            if layout.side_open()
-                && let Some(flex) = layout.side_flex()
-            {
-                chat_width = (chat_width - gpui::px(moe_ui::dock::SPLITTER_LINE)) / (1. + flex);
-            }
-        }
-        let gutter = if chat_width <= z(560.) { z(SP_4) } else { z(GUTTER) };
-        let creating = self.create.is_some();
-        let chat = match &board {
-            _ if creating => self.ui.create_view(self, &p, cx),
-            Some(project) => self.board_view(project, &p, cx),
-            None => self.chat(&p, gutter, cx),
-        };
-        // Card #621: an answer being revealed asks for its own frames, and stops asking when it is all drawn.
-        if self.ui.reveal_pending.get() {
-            window.request_animation_frame();
-        }
-        // The chat column is the session's main tile; panes open beside it (crate::tiles).
-        let acc = p.acc;
-        // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
-        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<moe_ui::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &moe_ui::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none() && !creating, |d| d.child(self.ui.bands(self, &p, gutter, cx)).child(self.ui.agent_band(self, &p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
-        // Orchestrator ⇄ Board: the incoming tab fades in (the id differs per tab, so it plays on a switch only, not on a session change).
-        let chat_col = moe_ui::motion::toggle(div().size_full().child(chat_col), if board.is_some() { "tab-board" } else { "tab-chat" }, moe_ui::motion::Kind::Crossfade, true, cx);
-        // The tab that just left fades out under it, closed to input, until its exit is over (card #633).
-        let outgoing = self.exits.tab.leaving.shown().map(|(was, _)| was.clone()).map(|was| {
-            let body = match &was {
-                crate::app::exits::Tab::Board(project) => self.board_view(project, &p, cx),
-                crate::app::exits::Tab::Chat => self.chat(&p, gutter, cx),
-            };
-            let id = if was.is_board() { "tab-board" } else { "tab-chat" };
-            div().absolute().top(z(BAR_H)).left_0().right_0().bottom_0().child(moe_ui::motion::leaving(div().size_full().min_w_0().overflow_hidden().bg(p.content).child(body), id, moe_ui::motion::Kind::Crossfade, false, cx))
-        });
-        let main_area = if let (Some(sid), None) = (self.current_id(), &board) { div().relative().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(moe_ui::Ui::tiles_view(self, sid, chat_col, &p, window, cx)).children(outgoing).into_any_element() } else {
-            self.hide_browser();
-            div().relative().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(chat_col).children(outgoing).into_any_element()
-        };
-        let booting = self.booting;
-        v_flex()
-            .relative()
-            .size_full()
-            // One material behind the rail and title bar avoids stacking translucent fills.
-            .bg(if self.sidebar_open { p.rail() } else { p.chrome })
-            .key_context("Moe")
-            .track_focus(&self.focus)
-            .text_color(p.text)
-            .on_action(cx.listener(|this, _: &NewSession, window, cx| this.new_session(window, cx)))
-            .on_action(cx.listener(|this, _: &NewProject, _, cx| this.new_project(cx)))
-            .on_action(cx.listener(|this, _: &Stop, window, cx| this.stop(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| this.toggle_inspector(cx)))
-            .on_action(cx.listener(|this, _: &ToggleLang, window, cx| this.toggle_lang(window, cx)))
-            .on_action(cx.listener(|this, _: &OpenFolder, _, cx| this.pick_folder(cx)))
-            .on_action(cx.listener(|this, _: &AttachImage, _, cx| this.pick_images(cx)))
-            .on_action(cx.listener(|this, _: &CopyLast, _, cx| this.copy_last(cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
-            .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go(true, cx)))
-            .on_action(cx.listener(|this, _: &ShowTerminal, window, cx| this.toggle_pane(crate::tiles::Pane::Terminal, window, cx)))
-            .on_action(cx.listener(|this, _: &ShowBrowser, window, cx| this.toggle_pane(crate::tiles::Pane::Browser, window, cx)))
-            .on_action(cx.listener(|this, _: &ShowSide, window, cx| this.toggle_pane(crate::tiles::Pane::Side, window, cx)))
-            .on_action(cx.listener(|this, _: &ShowDesign, window, cx| this.toggle_pane(crate::tiles::Pane::Design, window, cx)))
-            .on_action(cx.listener(|this, _: &ShowResources, window, cx| this.toggle_pane(crate::tiles::Pane::Resources, window, cx)))
-            .on_action(cx.listener(|this, _: &ShowChanges, window, cx| this.toggle_pane(crate::tiles::Pane::Changes, window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleSideArea, window, cx| this.toggle_side_area(window, cx)))
-            .on_action(cx.listener(|this, _: &OpenBoard, _, cx| {
-                let project = this.current().map_or_else(|| this.cwd.clone(), |s| s.card_id().and_then(|c| moe_host::store::read("card", |db| db.card(c))).map_or_else(|| s.cwd().to_path_buf(), |c| PathBuf::from(c.project)));
-                this.open_board(project, cx);
-            }))
-            .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
-            .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
-            .on_action(cx.listener(|this, _: &GoForward, _, cx| this.go(false, cx)))
-            .on_action(cx.listener(|this, _: &FocusComposer, window, cx| this.composer.update(cx, |s, cx| s.focus(window, cx))))
-            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| this.clear_session_selection(cx)))
-            .on_action(cx.listener(|this, _: &FindInChat, window, cx| this.open_chat_find(window, cx)))
-            .on_action(cx.listener(|this, _: &FindNext, _, cx| this.step_chat_find(true, cx)))
-            .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.step_chat_find(false, cx)))
-            .on_action(cx.listener(|this, _: &CloseFind, window, cx| this.close_chat_find(window, cx)))
-            // The workspace bar stays above the scrollable columns.
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.sidebar(&p, cx))
-                    .child(main_area)
-                    .when(self.current_id().is_some() && board.is_none(), |d| {
-                        match self.current_id().filter(|&sid| self.is_group_chat(sid)) {
-                            // A group chat has its members at the right, where a session has its overview (card #647).
-                            Some(sid) => d.when(self.members_open, |d| d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.ui.members_panel(self, sid, &p, cx))))),
-                            None => d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.ui.inspector(self, &p, viewport, cx)))),
-                        }
-                    }),
-            )
-            .child(div().debug_selector(|| "tb-wrap".into()).absolute().top_0().left_0().right_0().child(self.ui.title_bar(self, &p, viewport, cx)))
-            .child(self.toast_stack(&p, cx))
-            .child(morph::layer(cx))
-            .when(booting, |d| d.child(self.splash(&p)))
+        moe_ui::Ui::frame(self, window, cx)
     }
 }
 

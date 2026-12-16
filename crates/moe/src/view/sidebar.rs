@@ -1,6 +1,6 @@
 //! The sidebar: drawn by `moe_ui::sidebar` (card #683); what stays here is the lane badge of a card (it uses the board's colours) and the call.
 
-use gpui::{AnyElement, Context, IntoElement, div, prelude::*};
+use gpui::{AnyElement, IntoElement, div, prelude::*};
 use gpui::component::h_flex;
 
 use crate::app::Moe;
@@ -10,10 +10,6 @@ use crate::theme::{SP_1, TXT_SM};
 use super::icon;
 
 impl Moe {
-    pub(super) fn sidebar(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ui.sidebar(self, p, cx)
-    }
-
     /// The card-state badge of a worker or reviewer row: the board's lane label and colour.
     pub(crate) fn badge_for_card(&self, card_id: i64, role: &str, p: &Pal) -> Option<AnyElement> {
         use moe_ui::card_badge::{Badge, badge_kind};

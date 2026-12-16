@@ -1,14 +1,4 @@
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, div,
-    img};
-use gpui::component::v_flex;
 use moe_core::Item;
-
-use crate::app::Moe;
-use crate::spinner::ispinner;
-use crate::theme::{Pal, z};
-use crate::theme::{SP_4, TXT_MD, TXT_HEAD};
-use super::*;
 use moe_proto::client::ItemWindow;
 
 /// Transcript rows as item ranges: a run of tool calls is one row ("Worked for …"), turn ends have none.
@@ -33,37 +23,6 @@ pub(super) fn joined_agent(items: &moe_core::Items, start: usize, end: usize) ->
 pub(super) use moe_ui::chat::joined_in;
 #[cfg(test)]
 pub(crate) use moe_ui::chat::{arrivals, list_splice};
-
-impl Moe {
-    /// The chat of the open session (the `Ui` draws it; see [`moe_ui::Ui::chat`]).
-    pub(super) fn chat(&mut self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        moe_ui::Ui::chat(self, p, gutter, cx)
-    }
-
-    /// Startup screen while plugins compile/load.
-    pub(super) fn splash(&self, p: &Pal) -> AnyElement {
-        let p = *p;
-        let loading = self.door_plugins_loading();
-        let text = match loading {
-            Some(name) => self.i18n.ta("boot-plugin", &[("name", name.into())]),
-            None => self.i18n.t("boot"),
-        };
-        v_flex()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap(z(SP_4))
-            .bg(p.content.opacity(1.))
-            .child(img("moe/mark.png").size(z(96.)).with_animation("splash-mark", moe_ui::motion::timed(moe_ui::motion::SPLASH), |el, v| el.opacity(v).size(z(96.) * (0.875 + 0.125 * v))))
-            .child(div().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).child("Moe"))
-            .child(ispinner("splash-spinner", 20., p.muted))
-            .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(text))
-            .into_any_element()
-    }
-}
 
 #[cfg(test)]
 mod list_tests {
