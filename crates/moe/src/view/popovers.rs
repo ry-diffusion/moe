@@ -7,7 +7,7 @@ use crate::theme::{Pal, z};
 use crate::theme::{SP_1, SP_2, SP_3, RAD_SM, RAD_MD, TXT_SM, TXT_MD, TXT_BASE, LEAD_SM};
 use super::*;
 
-pub(super) use moe_ui::context_ring::{ContextPopover, LimitRow, context_ring, render_limit_rows, session_context_usage};
+pub(super) use moe_ui::context_ring::{ContextPopover, LimitRow, session_context_usage};
 #[cfg(test)]
 use moe_ui::context_ring::usage_color;
 

@@ -78,7 +78,7 @@ impl Moe {
         self.ui.composer(self, props, p, cx)
     }
 
-    pub(super) fn idle_compact_row(&self, s: &dyn SessionRead) -> Option<(String, String, bool)> {
+    pub(crate) fn idle_compact_text(&self, s: &dyn SessionRead) -> Option<(String, String, bool)> {
         use moe_host::session::IdleCompactState;
         let i = &self.i18n;
         let now = std::time::SystemTime::now();
@@ -105,7 +105,7 @@ impl Moe {
         }
     }
 
-    pub(super) fn limit_rows(&self) -> Option<Vec<LimitRow>> {
+    pub(crate) fn limit_rows_of_current(&self) -> Option<Vec<LimitRow>> {
         let (agent, profile_id) = self.current().map_or((self.agent, None), |s| (Self::agent_of(s), s.profile_id()));
         let lim = self.limits_for(agent, profile_id)?;
         let i = &self.i18n;
@@ -162,14 +162,14 @@ impl Moe {
                     })
                     .collect()
             });
-        let idle_compact = self.current().and_then(|s| self.idle_compact_row(s));
+        let idle_compact = self.current().and_then(|s| self.idle_compact_text(s));
         ContextPopover {
             pct,
             ctx_used,
             ctx_size,
             categories,
             idle_compact,
-            limits: self.limit_rows().unwrap_or_default(),
+            limits: self.limit_rows_of_current().unwrap_or_default(),
             limits_title: i.t("limits-title"),
             cost,
             tokens,

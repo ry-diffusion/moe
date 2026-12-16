@@ -284,6 +284,10 @@ pub trait ShellActions: Sized + 'static {
     /// "Seen" in a card's menu: the design change is acknowledged.
     fn design_seen(&mut self, card: i64, cx: &mut Context<Self>);
 
+    // ---- The inspector (card #702). One block. ----
+    /// The "Commit" button: the agent is asked to review, group and commit the changes in its folder.
+    fn commit_changes(&mut self, cx: &mut Context<Self>);
+
     // ---- The settings (card #698). One block: what the panel asks of the shell; the keys and effects are the ones the old window had. ----
     /// A switch of the panel (`key` names the field; the shell sets it and saves).
     fn set_setting_flag(&mut self, key: &crate::settings::SettingKey, on: bool, cx: &mut Context<Self>);
@@ -495,6 +499,27 @@ pub trait ShellReads {
     fn watcher_input(&self) -> &gpui::Entity<gpui::component::input::InputState>;
     /// The board's lanes scroll horizontally together.
     fn board_lanes_scroll(&self) -> &gpui::ScrollHandle;
+
+    // ---- The inspector (card #702). One block. ----
+    /// Whether the inspector is open, and the counter that restarts its slide.
+    fn inspector_open(&self) -> bool;
+    fn inspector_anim(&self) -> u64;
+    /// What the inspector derives from the whole transcript of `s`: its Agent calls and the files its diffs touched (the Host answers).
+    fn digest(&self, s: &dyn SessionRead) -> std::rc::Rc<moe_proto::SessionDigest>;
+    /// The plugins' sections.
+    fn inspector_panels(&self) -> Vec<crate::inspector::PluginPanel>;
+    /// The names of the MCP servers plugins declare (listed while the agent has not reported its own).
+    fn plugin_mcp_names(&self) -> Vec<String>;
+    /// Uncommitted changes of a folder: (added, removed, files), when git answered.
+    fn git_changes_of(&self, dir: &Path) -> Option<(u64, u64, usize)>;
+    /// The user's home folder, to shorten paths to `~`.
+    fn home_dir(&self) -> String;
+    /// The "idle compaction" line of `s`: (label, value, accent).
+    fn idle_compact_row(&self, s: &dyn SessionRead) -> Option<(String, String, bool)>;
+    /// The usage limits of the agent `s` runs (or of the default agent without a session).
+    fn limit_rows(&self) -> Option<Vec<crate::context_ring::LimitRow>>;
+    /// Seconds the turn running now has lasted (0 when none).
+    fn turn_secs(&self, s: &dyn SessionRead) -> u64;
 
     // ---- The settings (card #698). One block. ----
     /// A switch of the panel.

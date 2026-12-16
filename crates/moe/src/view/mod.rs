@@ -13,7 +13,7 @@ use gpui::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
-use crate::theme::{SP_4, SP_6, ROW_LIST};
+use crate::theme::{SP_4, SP_6};
 use moe_proto::SessionRead;
 
 pub(crate) mod avatars;
@@ -25,7 +25,6 @@ pub(crate) use chat::rows_in;
 pub(crate) use chat::transcript_rows;
 mod chrome;
 pub(crate) mod composer;
-mod inspector;
 pub(crate) use moe_ui::iobox::{dialog_body, open_dialog, open_dialog_with};
 pub(crate) use moe_ui::iobox::open_preview_dialog;
 use moe_ui::iobox;
@@ -43,10 +42,7 @@ mod sidebar_top;
 
 use popovers::ContextPopover;
 use popovers::LimitRow;
-use moe_ui::artifacts::artifact_icon;
-use popovers::context_ring;
 use markdown::leading_card_id;
-use popovers::render_limit_rows;
 use popovers::session_context_usage;
 use moe_ui::artifacts::svg_for_theme;
 
@@ -57,11 +53,7 @@ const GUTTER: f32 = SP_6;
 
 const SIDEBAR_W: f32 = 248.;
 
-const INSPECTOR_W: f32 = 292.;
-
 const BAR_H: f32 = 40.;
-
-const ROW_H: f32 = ROW_LIST;
 
 // Claude Desktop (CDS) icon scale calibrated for Moe's ZOOM (1.2):
 // md = 20px (z(SP_4) ≈ 20.4px), sm = 16px (z(SP_4) ≈ 16.8px), xs = 12-13px (z(SP_3) ≈ 13.8px).
@@ -70,14 +62,7 @@ pub(crate) use moe_ui::kit::IC_SM;
 
 pub(crate) use moe_ui::kit::IC_MD;
 
-/// Keys in `Moe::open` for the inspector's expandable sections (never a transcript index).
-const CTX_KEY: usize = usize::MAX - 1;
-
-pub(crate) use moe_ui::kit::{secs_text, tokens_text};
-
-const MCP_KEY: usize = usize::MAX - 2;
-
-const MCP_MORE_KEY: usize = usize::MAX - 3;
+pub(crate) use moe_ui::kit::tokens_text;
 
 pub(super) fn eid(name: &'static str, n: u64) -> ElementId {
     ElementId::NamedInteger(name.into(), n)
@@ -90,7 +75,8 @@ pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
 
 pub(crate) use moe_ui::kit::icon_busy;
 
-pub(super) use moe_ui::kit::icon_slot;
+#[cfg(test)]
+pub(super) use moe_ui::sidebar_list::pulse_animation;
 
 pub(crate) fn color_of(p: &Pal, c: moe_plugins::wit_ui::Color) -> Hsla {
     use moe_plugins::wit_ui::Color;
@@ -116,7 +102,6 @@ pub(crate) fn notice_color_of(p: &Pal, c: moe_core::notice::Color) -> Hsla {
 }
 
 
-pub(super) use moe_ui::sidebar_list::pulse_animation;
 
 #[cfg(test)]
 mod glyph_tests {
@@ -238,7 +223,7 @@ impl Render for Moe {
                     chat_width -= z(moe_ui::group_view::MEMBERS_W);
                 }
             } else if self.inspector_open {
-                chat_width -= Self::inspector_width(viewport);
+                chat_width -= moe_ui::inspector::inspector_width(viewport);
             }
             let layout = self.layout_mut(sid);
             if layout.side_open()
@@ -328,7 +313,7 @@ impl Render for Moe {
                         match self.current_id().filter(|&sid| self.is_group_chat(sid)) {
                             // A group chat has its members at the right, where a session has its overview (card #647).
                             Some(sid) => d.when(self.members_open, |d| d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.ui.members_panel(self, sid, &p, cx))))),
-                            None => d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.inspector(&p, viewport, cx)))),
+                            None => d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.ui.inspector(self, &p, viewport, cx)))),
                         }
                     }),
             )
@@ -351,7 +336,6 @@ mod busy_badge_tests {
     }
 }
 
-pub(crate) use moe_ui::status::step_status_icon;
 #[cfg(test)]
 pub(crate) use moe_ui::status::status_icon;
 

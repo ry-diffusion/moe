@@ -54,15 +54,17 @@ fn setup(cx: &mut gpui::TestAppContext) -> (Entity<Moe>, &mut VisualTestContext)
 
 fn appearance(vcx: &mut VisualTestContext, dark: bool) {
     vcx.update(|w, cx| moe_ui::theme::apply_theme_with(Some(if dark { "dark" } else { "light" }), Some(w), cx));
-    for _ in 0..3 {
-        frame(vcx);
-    }
+    super::settle_layout(vcx, &["composer-box"]);
 }
 
 type Rects = Vec<(&'static str, Bounds<Pixels>)>;
 
+const RECTS: [&str; 7] = ["composer-box", "composer-attach", "composer-send", "composer-chin", "composer-model", "composer-mode", "composer-ring"];
+
+/// Measured only once every one of them holds still (card #715), not after a fixed number of frames.
 fn rects(vcx: &mut VisualTestContext) -> Rects {
-    ["composer-box", "composer-attach", "composer-send", "composer-chin", "composer-model", "composer-mode", "composer-ring"]
+    super::settle_layout(vcx, &RECTS);
+    RECTS
         .into_iter()
         .map(|s| (s, vcx.debug_bounds(s).unwrap_or_else(|| panic!("{s} is drawn"))))
         .collect()

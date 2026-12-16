@@ -71,6 +71,8 @@ pub struct Ui {
     pub dock: crate::dock::DockState,
     /// The board: open Consequences, the watcher panel, the "link design" popup (card #701).
     pub board: crate::board_view::BoardState,
+    /// The inspector: the Subagentes list's folds (card #702).
+    pub inspector: crate::inspector::InspectorState,
     pub card_titles: HashMap<i64, String>,
     /// Hover state of the sidebar rows that carry hover-only actions (card #683).
     pub row_hover: HashMap<(&'static str, u64), bool>,
@@ -109,6 +111,7 @@ impl Default for Ui {
             taskmgr: crate::taskmgr::TaskMgrState::default(),
             dock: crate::dock::DockState::default(),
             board: crate::board_view::BoardState::default(),
+            inspector: crate::inspector::InspectorState::default(),
             card_titles: HashMap::new(),
             row_hover: HashMap::new(),
             textures: HashMap::new(),

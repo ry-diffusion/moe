@@ -1,52 +1,99 @@
+//! The inspector, the Overview at the right of a session (card #702): where the session runs, its context and cost, the connectors, the
+//! changes git sees, the artifacts, what the agent reviewed, the Subagentes list and the plugins' sections. `inspector` is `impl Ui`; the
+//! shell tells it what it reads (`ShellReads`: the digest, the plugin sections as plain data, git, limits) and what a click does
+//! (`ShellActions`), so the screen builds for wasm32 and a remote client draws the same panel.
+
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, SharedString, div,
-    img, relative};
 use gpui::component::button::Button;
-use gpui::component::{h_flex, v_flex};
-use moe_core::Artifact;
+use gpui::component::{h_flex, v_flex, Sizable as _};
+use gpui::{div, img, prelude::*, relative, AnimationExt as _, AnyElement, Context, FontWeight, SharedString};
+use moe_core::{ph, Artifact};
+use moe_proto::SessionRead;
 
-use crate::app::Moe;
-use crate::ph;
-use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, SP_6, RAD_SM, RAD_MD, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE, GLYPH_MD, GLYPH_LG};
-use super::*;
+use crate::artifacts::artifact_icon;
+use crate::context_ring::{context_ring, render_limit_rows, session_context_usage};
+use crate::kit::{eid, icon, icon_slot, secs_text, tokens_text};
+use crate::plugin::color_of;
+use crate::shell::{ShellActions, ShellReads};
+use crate::status::step_status_icon;
+use crate::theme::{z, Pal};
+use crate::theme::{GLYPH_LG, GLYPH_MD, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, SP_6, TXT_BASE, TXT_MD, TXT_SM};
+use crate::ui::Ui;
 
-impl Moe {
+/// The inspector's width.
+pub const INSPECTOR_W: f32 = 292.;
+const ROW_H: f32 = ROW_LIST;
+
+/// Keys in the shell's open set for the inspector's expandable sections (never a transcript index).
+pub const CTX_KEY: usize = usize::MAX - 1;
+pub const MCP_KEY: usize = usize::MAX - 2;
+pub const MCP_MORE_KEY: usize = usize::MAX - 3;
+
+/// The width the inspector takes in a window `viewport` wide.
+pub fn inspector_width(viewport: gpui::Pixels) -> gpui::Pixels {
+    z(INSPECTOR_W).min((viewport * 0.28).max(z(180.)))
+}
+
+/// What the inspector remembers between frames.
+#[derive(Default)]
+pub struct InspectorState {
+    /// Sessions whose Subagentes list is expanded past `SUBS_SHOWN` rows.
+    pub subs_open: HashSet<u64>,
+    /// Expanded subagent tool rows (`(session_id, tool_id)`): their steps show.
+    pub sub_detail_open: HashSet<(u64, String)>,
+}
+
+/// A plugin's section in the inspector, as plain data: what the plugin host holds (`wit_ui::Panel`) is converted by the shell
+/// (`ShellReads::inspector_panels`), so this crate never names `moe-plugins` (ADR 0005).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginPanel {
+    pub plugin: String,
+    pub title: String,
+    pub items: Vec<PanelItem>,
+    /// What a click on the title sends back to the plugin.
+    pub action: Option<String>,
+}
+
+/// One row of a plugin's section: a coloured dot and a line, clickable when it carries an action.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelItem {
+    pub text: String,
+    pub color: crate::plugin::Color,
+    pub action: Option<String>,
+}
+
+impl Ui {
     // ---- right: Overview ----------------------------------------------------
 
-    pub(super) fn inspector_width(viewport: gpui::Pixels) -> gpui::Pixels {
-        z(INSPECTOR_W).min((viewport * 0.28).max(z(180.)))
-    }
-
-    pub(super) fn inspector(&self, p: &Pal, viewport: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let Some(s) = self.current() else { return div().into_any_element() };
-        let i = &self.i18n;
+    pub fn inspector<S: ShellActions + ShellReads>(&self, reads: &S, p: &Pal, viewport: gpui::Pixels, cx: &mut Context<S>) -> AnyElement {
+        let Some(s) = reads.current_id().and_then(|id| reads.sessions().get(id)) else { return div().into_any_element() };
+        let i = reads.i18n();
         let p = *p;
-        let open = self.inspector_open;
-        let w = Self::inspector_width(viewport);
+        let open = reads.inspector_open();
+        let w = inspector_width(viewport);
         let u = &s.transcript().usage;
         let section = |title: String| div().px(z(SP_1)).pt(z(SP_4)).pb(z(SP_2)).text_size(z(TXT_MD)).text_color(p.subtle).child(title);
         let row = |ic: &'static str, text: String| h_flex().h(z(ROW_H)).gap(z(SP_2)).text_size(z(TXT_BASE)).child(icon(ic, 15., p.muted)).child(div().min_w_0().truncate().child(text));
         let (_, ctx_size, ctx_pct) = session_context_usage(s);
         // Review: every diff of the session, per file.
-        let digest = self.digest(s);
+        let digest = reads.digest(s);
         let files = &digest.review_files;
         let (add, rem) = files.iter().fold((0, 0), |acc, f| (acc.0 + f.added, acc.1 + f.removed));
-        let children: Vec<&dyn SessionRead> = self.sessions().children(s.id()).collect();
-        let panels: Vec<((String, String), moe_plugins::wit_ui::Panel)> = self.with_plugin_shared(|sh| sh.panels.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+        let children: Vec<&dyn SessionRead> = reads.sessions().children(s.id()).collect();
+        let panels = reads.inspector_panels();
         let cost = u.cost.as_ref().map(|(a, c)| if c == "USD" { format!("{}{a:.2}", '$') } else { format!("{a:.2} {c}") });
-        let home = moe_db::home_dir().display().to_string();
+        let home = reads.home_dir();
         let parent = s.cwd().parent().map_or_default(|p| {
             let s = p.display().to_string();
             if home.is_empty() { s } else { s.replace(&home, "~") }
         });
-        let connectors = if s.transcript().mcp.is_empty() { self.plugin_mcp_servers().len() + 1 } else { s.transcript().mcp.len() };
+        let connectors = if s.transcript().mcp.is_empty() { reads.plugin_mcp_names().len() + 1 } else { s.transcript().mcp.len() };
         let attention = s.transcript().mcp.iter().filter(|m| matches!(m.status.as_str(), "failed" | "needs-auth")).count();
         let sid = s.id();
-        let (ctx_open, mcp_open) = (self.open.contains(&(sid, CTX_KEY)), self.open.contains(&(sid, MCP_KEY)));
-        let changes = self.git_changes.get(s.cwd()).copied();
+        let (ctx_open, mcp_open) = (reads.is_open(sid, CTX_KEY), reads.is_open(sid, MCP_KEY));
+        let changes = reads.git_changes_of(s.cwd());
         let label_row = |t: String| h_flex().h(z(ROW_H)).text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t);
         let content = v_flex()
             .w(w)
@@ -54,6 +101,7 @@ impl Moe {
             .flex_none()
             .px(z(SP_4))
             .pt(z(SP_2))
+            .debug_selector(|| "insp".into())
             .bg(p.card)
             .border_l_1()
             .border_color(p.line)
@@ -65,6 +113,7 @@ impl Moe {
             .child(
                 h_flex()
                     .id("insp-ctx")
+                    .debug_selector(|| "insp-ctx".into())
                     .h(z(ROW_MAIN))
                     .px(z(SP_1))
                     .gap(z(SP_3))
@@ -85,15 +134,15 @@ impl Moe {
                     .text_size(z(TXT_MD))
                     .text_color(p.subtle)
                     .child(
-                        [cost, Some(format!("{} {}", tokens_text(u.tokens), i.t("st-tokens"))), Some(i.ta("st-turns", &[("n", u.turns.into())])), Some(secs_text(u.agent_secs + s.turn_started().map_or(0, |t| t.elapsed().as_secs())))]
+                        [cost, Some(format!("{} {}", tokens_text(u.tokens), i.t("st-tokens"))), Some(i.ta("st-turns", &[("n", u.turns.into())])), Some(secs_text(u.agent_secs + reads.turn_secs(s)))]
                             .into_iter()
                             .flatten()
                             .collect::<Vec<_>>()
                             .join(" · "),
                     ),
             )
-            .when(ctx_open, |d| d.child(self.context_breakdown(s, &p)))
-            .when_some(self.idle_compact_row(s), |d, (lbl, val, accent)| {
+            .when(ctx_open, |d| d.child(self.context_breakdown(reads, s, &p)))
+            .when_some(reads.idle_compact_row(s), |d, (lbl, val, accent)| {
                 d.child(
                     h_flex()
                         .px(z(SP_1))
@@ -104,7 +153,7 @@ impl Moe {
                         .child(div().text_color(if accent { p.acc } else { p.muted }).child(val)),
                 )
             })
-            .when_some(self.limit_rows().filter(|rows| !rows.is_empty()), |d, rows| {
+            .when_some(reads.limit_rows().filter(|rows| !rows.is_empty()), |d, rows| {
                 d.child(div().h(z(1.)).my(z(SP_3)).bg(p.line))
                     .child(label_row(i.t("limits-title")))
                     .child(render_limit_rows(&rows, &p))
@@ -113,6 +162,7 @@ impl Moe {
             .child(
                 h_flex()
                     .id("insp-mcp")
+                    .debug_selector(|| "insp-mcp".into())
                     .h(z(ROW_MAIN))
                     .px(z(SP_1))
                     .gap(z(SP_3))
@@ -124,7 +174,7 @@ impl Moe {
                     .child(div().flex_1())
                     .child(div().text_color(if attention > 0 { p.amber } else { p.muted }).child(if attention > 0 { i.ta("connectors-attention", &[("n", attention.into())]) } else { i.ta("connectors-n", &[("n", connectors.into())]) })),
             )
-            .when(mcp_open, |d| d.child(self.connectors_list(s, &p, cx)))
+            .when(mcp_open, |d| d.child(self.connectors_list(reads, s, &p, cx)))
             .when_some(changes, |d, (add, del, n)| {
                 d.child(div().h(z(1.)).my(z(SP_3)).bg(p.line)).child(label_row(i.t("changes"))).child(
                     h_flex()
@@ -138,7 +188,7 @@ impl Moe {
                         .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(i.ta("files-n", &[("n", n.into())]))),
                 )
                 .when(n > 0, |d| {
-                    d.child(div().px(z(SP_1)).pt(z(SP_1)).child(Button::new("commit").small().w_full().label(i.t("commit-changes")).on_click(cx.listener(|this, _, _, cx| this.commit_changes(cx)))))
+                    d.child(div().debug_selector(|| "insp-commit".into()).px(z(SP_1)).pt(z(SP_1)).child(Button::new("commit").small().w_full().label(i.t("commit-changes")).on_click(cx.listener(|this, _, _, cx| this.commit_changes(cx)))))
                 })
             })
             .when(!s.transcript().artifacts.is_empty(), |d| {
@@ -152,6 +202,10 @@ impl Moe {
                     let (sid, id) = (s.id(), a.id.clone());
                     h_flex()
                         .id(SharedString::from(format!("insp-art-{}", a.id)))
+                        .debug_selector({
+                            let aid = a.id.clone();
+                            move || format!("insp-art-{aid}")
+                        })
                         .h(z(ROW_MAIN))
                         .px(z(SP_1))
                         .gap(z(SP_3))
@@ -169,6 +223,7 @@ impl Moe {
             .when(!files.is_empty(), |d| {
                 d.child(div().h(z(1.)).my(z(SP_2)).bg(p.line)).child(
                     h_flex()
+                        .debug_selector(|| "insp-review".into())
                         .h(z(ROW_LIST))
                         .px(z(SP_1))
                         .gap(z(SP_3))
@@ -193,10 +248,10 @@ impl Moe {
             })
             ;
         let mut content = content;
-        let digest = self.digest(s);
+        let digest = reads.digest(s);
         let own: Vec<&moe_core::Tool> = digest.agent_tools.iter().map(|t| &t.tool).collect();
         if !children.is_empty() || !own.is_empty() {
-            use crate::panels::{SubEntry, SubKey, fold_subs};
+            use crate::tasks::{SubEntry, SubKey, fold_subs};
             let child_ids = Arc::new(children.iter().map(|c| c.id()).collect::<Vec<_>>());
             let mut entries: Vec<SubEntry> = own
                 .iter()
@@ -205,19 +260,19 @@ impl Moe {
                 .collect();
             entries.extend(children.iter().map(|c| SubEntry { key: SubKey::Session(c.id()), running: c.working(), at: c.last_activity() }));
             let total = entries.len();
-            let open = self.panels.subs_open.contains(&s.id());
+            let open = self.inspector.subs_open.contains(&s.id());
             let (rows, hidden) = fold_subs(entries, open);
             content = content.child(div().h(z(1.)).my(z(SP_2)).bg(p.line)).child(section(i.ta("subagents", &[("n", total.into())])));
             for r in rows {
                 content = match r.key {
                     SubKey::Session(id) => match children.iter().find(|c| c.id() == id) {
-                        Some(c) => content.child(self.ui.session_row(self, *c, 4., &child_ids, p, cx)),
+                        Some(c) => content.child(self.session_row(reads, *c, 4., &child_ids, p, cx)),
                         None => content,
                     },
                     SubKey::Own(tid) => {
                         let Some(t) = own.iter().find(|t| t.id == tid) else { continue };
                         let has_steps = !t.subagent_steps.is_empty();
-                        let expanded = has_steps && self.panels.sub_detail_open.contains(&(s.id(), tid.clone()));
+                        let expanded = has_steps && self.inspector.sub_detail_open.contains(&(s.id(), tid.clone()));
                         let tid_hash = {
                             use std::hash::{Hash, Hasher};
                             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -226,7 +281,7 @@ impl Moe {
                         };
                         let dot = div().size(z(SP_1)).flex_none().rounded_full().bg(if r.running { p.acc } else if t.status == moe_core::ToolStatus::Failed { p.red } else { p.green });
                         let dot = if r.running {
-                            dot.with_animation(eid("subpulse", tid_hash), super::pulse_animation(), gpui::Styled::opacity).into_any_element()
+                            dot.with_animation(eid("subpulse", tid_hash), crate::sidebar_list::pulse_animation(), gpui::Styled::opacity).into_any_element()
                         } else {
                             dot.into_any_element()
                         };
@@ -235,6 +290,10 @@ impl Moe {
                         let mut block = v_flex().w_full().child(
                             h_flex()
                                 .id(eid("subown", tid_hash))
+                        .debug_selector({
+                            let tid = tid.clone();
+                            move || format!("insp-subown-{tid}")
+                        })
                                 .w_full()
                                 .h(z(ROW_H))
                                 .pl(z(SP_1))
@@ -253,8 +312,8 @@ impl Moe {
                                 .when(has_steps, |d| {
                                     d.on_click(cx.listener(move |this, _, _, cx| {
                                         let key = (sid, tid_click.clone());
-                                        if !this.panels.sub_detail_open.remove(&key) {
-                                            this.panels.sub_detail_open.insert(key);
+                                        if !this.ui_mut().inspector.sub_detail_open.remove(&key) {
+                                            this.ui_mut().inspector.sub_detail_open.insert(key);
                                         }
                                         cx.notify();
                                     }))
@@ -288,12 +347,13 @@ impl Moe {
                     }
                 };
             }
-            if total > crate::panels::SUBS_SHOWN {
+            if total > crate::tasks::SUBS_SHOWN {
                 let sid = s.id();
                 let label = if open { i.t("subagents-less") } else { i.ta("subagents-more", &[("n", hidden.into())]) };
                 content = content.child(
                     h_flex()
                         .id(eid("subs-more", sid))
+                        .debug_selector(|| "insp-subs-more".into())
                         .w_full()
                         .h(z(ROW_H))
                         .pl(z(SP_5))
@@ -303,17 +363,17 @@ impl Moe {
                         .hover(move |st| st.text_color(p.text))
                         .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.panels.subs_open.remove(&sid) {
-                                this.panels.subs_open.insert(sid);
+                            if !this.ui_mut().inspector.subs_open.remove(&sid) {
+                                this.ui_mut().inspector.subs_open.insert(sid);
                             }
                             cx.notify();
                         })),
                 );
             }
         }
-        let busy_plugins = self.busy_plugins();
-        for ((plugin, _), panel) in panels {
-            let is_busy = busy_plugins.contains(&plugin);
+                for panel in panels {
+            let plugin = panel.plugin.clone();
+            let is_busy = reads.plugin_is_busy(&plugin);
             content = content.child({
                 let action = panel.action.clone();
                 let plugin2 = plugin.clone();
@@ -322,6 +382,10 @@ impl Moe {
                     .child(
                         h_flex()
                             .id(SharedString::from(format!("panel-{plugin}")))
+                            .debug_selector({
+                                let plugin = plugin.clone();
+                                move || format!("insp-panel-{plugin}")
+                            })
                             .px(z(SP_1))
                             .pt(z(SP_2))
                             .pb(z(SP_2))
@@ -345,6 +409,10 @@ impl Moe {
                         let act = it.action.clone();
                         rows.push(h_flex()
                             .id(SharedString::from(format!("panel-{plugin}-{n}")))
+                            .debug_selector({
+                                let plugin = plugin.clone();
+                                move || format!("insp-panel-{plugin}-{n}")
+                            })
                             .h(z(GLYPH_LG))
                             .px(z(SP_1))
                             .gap(z(SP_2))
@@ -369,8 +437,9 @@ impl Moe {
             .overflow_hidden()
             .flex()
             .justify_end()
+            .debug_selector(|| "insp-box".into())
             .child(div().id("inspector").h_full().overflow_y_scroll().child(content))
-            .with_animation(eid("inspector", self.inspector_anim), moe_ui::motion::timed(moe_ui::motion::PANEL), move |el, v| {
+            .with_animation(eid("inspector", reads.inspector_anim()), crate::motion::timed(crate::motion::PANEL), move |el, v| {
                 let t = if open { v } else { 1. - v };
                 el.w(w * t).opacity(t)
             })
@@ -380,8 +449,8 @@ impl Moe {
     // ---- chat ------------------------------------------------------------
 
     /// Contexto, expanded: what fills the window, by category (Claude's /context).
-    fn context_breakdown(&self, s: &dyn SessionRead, p: &Pal) -> AnyElement {
-        let i = &self.i18n;
+    fn context_breakdown(&self, reads: &impl ShellReads, s: &dyn SessionRead, p: &Pal) -> AnyElement {
+        let i = reads.i18n();
         let p = *p;
         let Some(c) = &s.transcript().context else {
             return div().px(z(SP_1)).pb(z(SP_2)).text_size(z(TXT_MD)).text_color(p.subtle).child(i.t("ctx-after-turn")).into_any_element();
@@ -394,7 +463,7 @@ impl Moe {
             "Skills" => p.amber,
             _ => p.subtle,
         };
-        let mut bar = h_flex().w_full().h(z(SP_2)).rounded_full().bg(p.fill).overflow_hidden();
+        let mut bar = h_flex().w_full().h(z(SP_2)).rounded_full().bg(p.fill).overflow_hidden().debug_selector(|| "insp-ctx-bar".into());
         for (name, tokens, kind) in &c.categories {
             if kind == "used" && *tokens > 0 {
                 bar = bar.child(div().h_full().w(relative((*tokens as f64 / max) as f32)).bg(color(name)));
@@ -424,18 +493,18 @@ impl Moe {
     }
 
     /// Conectores, expanded: the agent's MCP servers with their state.
-    fn connectors_list(&self, s: &dyn SessionRead, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let i = &self.i18n;
+    fn connectors_list<S: ShellActions + ShellReads>(&self, reads: &S, s: &dyn SessionRead, p: &Pal, cx: &mut Context<S>) -> AnyElement {
+        let i = reads.i18n();
         let p = *p;
         let sid = s.id();
         let servers: Vec<moe_core::McpServer> = if s.transcript().mcp.is_empty() {
-            let mut v: Vec<moe_core::McpServer> = self.plugin_mcp_servers().iter().filter_map(|m| m["name"].as_str()).map(|n| moe_core::McpServer { name: n.into(), status: "pending".into(), error: None }).collect();
+            let mut v: Vec<moe_core::McpServer> = reads.plugin_mcp_names().into_iter().map(|n| moe_core::McpServer { name: n, status: "pending".into(), error: None }).collect();
             v.push(moe_core::McpServer { name: "moe".into(), status: "pending".into(), error: None });
             v
         } else {
             s.transcript().mcp.clone()
         };
-        let more = self.open.contains(&(sid, MCP_MORE_KEY));
+        let more = reads.is_open(sid, MCP_MORE_KEY);
         let n = servers.len();
         let mut list = v_flex().gap(z(SP_1)).pb(z(SP_1));
         for m in servers.iter().take(if more { usize::MAX } else { 6 }) {
@@ -452,6 +521,10 @@ impl Moe {
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("mcp-{}", m.name)))
+                    .debug_selector({
+                        let n = m.name.clone();
+                        move || format!("insp-mcp-{n}")
+                    })
                     .h(z(ROW_LIST))
                     .px(z(SP_1))
                     .gap(z(SP_3))
@@ -468,6 +541,7 @@ impl Moe {
             list = list.child(
                 div()
                     .id("mcp-more")
+                    .debug_selector(|| "insp-mcp-more".into())
                     .px(z(SP_1))
                     .py(z(SP_1))
                     .text_size(z(TXT_MD))

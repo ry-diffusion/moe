@@ -186,6 +186,59 @@ impl moe_ui::shell::ShellReads for Moe {
         &self.board_lanes_scroll
     }
 
+    // ---- The inspector (card #702). ----
+
+    fn inspector_open(&self) -> bool {
+        self.inspector_open
+    }
+
+    fn inspector_anim(&self) -> u64 {
+        self.inspector_anim
+    }
+
+    fn digest(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<moe_proto::SessionDigest> {
+        Moe::digest(self, s)
+    }
+
+    fn inspector_panels(&self) -> Vec<moe_ui::inspector::PluginPanel> {
+        use moe_ui::inspector::{PanelItem, PluginPanel};
+        self.with_plugin_shared(|sh| {
+            sh.panels
+                .iter()
+                .map(|((plugin, _), p)| PluginPanel {
+                    plugin: plugin.clone(),
+                    title: p.title.clone(),
+                    action: p.action.clone(),
+                    items: p.items.iter().map(|it| PanelItem { text: it.text.clone(), color: crate::panels::plugin_color(it.color), action: it.action.clone() }).collect(),
+                })
+                .collect()
+        })
+    }
+
+    fn plugin_mcp_names(&self) -> Vec<String> {
+        self.plugin_mcp_servers().iter().filter_map(|m| m["name"].as_str()).map(str::to_string).collect()
+    }
+
+    fn git_changes_of(&self, dir: &Path) -> Option<(u64, u64, usize)> {
+        self.git_changes.get(dir).copied()
+    }
+
+    fn home_dir(&self) -> String {
+        moe_db::home_dir().display().to_string()
+    }
+
+    fn idle_compact_row(&self, s: &dyn moe_proto::SessionRead) -> Option<(String, String, bool)> {
+        Moe::idle_compact_text(self, s)
+    }
+
+    fn limit_rows(&self) -> Option<Vec<moe_ui::context_ring::LimitRow>> {
+        Moe::limit_rows_of_current(self)
+    }
+
+    fn turn_secs(&self, s: &dyn moe_proto::SessionRead) -> u64 {
+        s.turn_started().map_or(0, |t| t.elapsed().as_secs())
+    }
+
     fn ui(&self) -> &moe_ui::ui::Ui {
         &self.ui
     }

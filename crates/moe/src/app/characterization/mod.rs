@@ -49,6 +49,7 @@ mod discord_647;
 mod code_hides_chat_670;
 mod panels_687;
 mod panels_703;
+mod inspector_702;
 mod board_701;
 mod settings_684;
 mod settings_698;
@@ -124,6 +125,25 @@ pub(crate) fn settle(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
         m.update(vcx, |m, _| m.host.test_read("test: settle", |_| ()));
         vcx.run_until_parked();
     }
+}
+
+/// Draws frames until the layout holds still: every selector in `sels` is drawn and its bounds are the same for 5 frames in a row
+/// (card #715). A fixed number of frames measures a layout that a loaded machine has not settled yet (the dock one frame behind the box).
+/// Bounded; panics naming what never settled. No sleeps: the clock is the test's own.
+pub(crate) fn settle_layout(vcx: &mut VisualTestContext, sels: &[&'static str]) {
+    let (mut last, mut still) = (None, 0);
+    for _ in 0..400 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(16));
+        vcx.run_until_parked();
+        vcx.update(gpui::Window::simulate_next_frame);
+        let now: Vec<_> = sels.iter().map(|s| vcx.debug_bounds(s)).collect();
+        still = if now.iter().all(Option::is_some) && last.as_ref() == Some(&now) { still + 1 } else { 0 };
+        if still >= 5 {
+            return;
+        }
+        last = Some(now);
+    }
+    panic!("the layout never settled: {sels:?}");
 }
 
 /// The answer of a task the shell started (card #540: a board command, a spawned coordinator): the Host and the shell run what was

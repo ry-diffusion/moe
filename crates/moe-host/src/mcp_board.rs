@@ -18,7 +18,7 @@ use crate::orchestra::{AdrCaller, base_branch, board_cards, cards_view, git, lis
 use crate::store;
 
 /// The tools this module answers.
-pub const BOARD_TOOLS: [&str; 9] = ["board_list", "board_add", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate"];
+pub const BOARD_TOOLS: [&str; 10] = ["board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate"];
 
 /// The tools only a window can serve (a PTY, the app's own restart).
 pub const WINDOW_ONLY: [&str; 7] = ["restart_app", "run_in_terminal", "read_terminal", "open_terminal_tab", "list_terminal_tabs", "stop_terminal_tab", "terminal"];
@@ -86,6 +86,7 @@ pub async fn serve_board(h: HostHandle, tool: &str, a: Value, from: Option<u64>,
         })),
         "board_list" => board_list(&h, &project, &a).await,
         "board_add" => board_add(&h, &project, given.is_some(), &a).await,
+        "board_bundle" => board_bundle(&h, &project, &a).await,
         "board_link_design" => board_link_design(&h, &a).await,
         "board_design_reply" => board_design_reply(&h, from, &role, &a).await,
         "set_base_branch" => {
@@ -151,15 +152,21 @@ async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: boo
         ..Default::default()
     };
     let deps: Vec<i64> = a["depends_on"].as_array().map_or_default(|arr| arr.iter().filter_map(Value::as_i64).collect());
+    let bundle = a["bundle"].as_i64();
     let added = store::call("add card", move |db| {
         let id = db.add_card(&new)?;
         let deps_ok = deps.is_empty() || db.set_card_deps(id, &deps).is_ok();
-        Ok((id, deps_ok))
+        // Card #696: `bundle` puts the new card in that bundle in the same call; a refusal leaves the card in the inbox, alone.
+        let joined = bundle.map(|p| db.bundle_add_members(p, &[id]).map_err(|e| e.to_string()));
+        Ok((id, deps_ok, joined))
     })
     .await;
-    let Some((id, deps_ok)) = added else { return plain(Err("could not add the card".into())) };
+    let Some((id, deps_ok, joined)) = added else { return plain(Err("could not add the card".into())) };
     if !deps_ok {
         return board_changed(Err(format!("card #{id} added, but could not set depends_on (check for missing card or cycle)")));
+    }
+    if let Some(Err(e)) = joined {
+        return board_changed(Err(format!("card #{id} added to the inbox, but it did not join the bundle: {e}")));
     }
     let refs = match crate::design_link::parse_refs(&a["design"]) {
         Ok(r) => r,
@@ -167,6 +174,52 @@ async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: boo
     };
     let after = link_in_background(id, refs);
     Served { text: Ok(format!("card #{id} added to the inbox")), effects: vec![UiEffect::BoardChanged { after }] }
+}
+
+/// `board_bundle` (card #696, ADR 0095): creates a bundle of inbox cards, or adds members to one / takes them out.
+async fn board_bundle(h: &HostHandle, project: &std::path::Path, a: &Value) -> Served {
+    let ids = |k: &str| -> Vec<i64> { a[k].as_array().map_or_default(|arr| arr.iter().filter_map(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim_start_matches('#').parse().ok()))).collect()) };
+    let (cards, add, remove) = (ids("cards"), ids("add"), ids("remove"));
+    let pack = a["bundle"].as_i64();
+    let note = a["note"].as_str().map(str::to_string);
+    let (project, title, spec) = (project_key(project), a["title"].as_str().map(str::to_string), a["spec"].as_str().unwrap_or_default().to_string());
+    let text = match pack {
+        None => {
+            let Some(title) = title else { return plain(Err("title is required to create a bundle (or pass bundle=<id> to change one)".into())) };
+            if cards.is_empty() {
+                return plain(Err("cards is required: the inbox cards that become the bundle's members (1 to 6)".into()));
+            }
+            let n = cards.len();
+            let made = store::call("create bundle", move |db| Ok(db.create_bundle(&project, &title, &spec, &cards).map_err(|e| e.to_string()))).await;
+            match made {
+                None => return plain(Err("could not create the bundle".into())),
+                Some(Err(e)) => return plain(Err(e)),
+                Some(Ok(id)) => format!("bundle #{id} created in the inbox with {n} member(s); Autopilot and spawn_worker start the bundle, never a member"),
+            }
+        }
+        Some(pack) => {
+            if add.is_empty() && remove.is_empty() {
+                return plain(Err("add and/or remove is required with bundle=<id>".into()));
+            }
+            let done = store::call("change bundle", move |db| {
+                if !add.is_empty() && let Err(e) = db.bundle_add_members(pack, &add) {
+                    return Ok(Err(e.to_string()));
+                }
+                if !remove.is_empty() && let Err(e) = db.bundle_remove_members(pack, &remove, note.as_deref()) {
+                    return Ok(Err(e.to_string()));
+                }
+                Ok(Ok(()))
+            })
+            .await;
+            match done {
+                None => return plain(Err("could not change the bundle".into())),
+                Some(Err(e)) => return plain(Err(e)),
+                Some(Ok(())) => format!("bundle #{pack} updated"),
+            }
+        }
+    };
+    h.post(crate::host::Host::board_dirty);
+    board_changed(Ok(text))
 }
 
 /// Links the frames off the caller's thread and tells (through the receiver) when it is done, so a window refreshes the board then.

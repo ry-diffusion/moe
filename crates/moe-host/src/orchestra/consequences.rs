@@ -476,7 +476,8 @@ pub enum GateStep {
 
 /// The cards a board change looks at (inbox, and ready ones against git), never a worker's own worktree.
 pub fn cards_to_check(all: &[Card]) -> impl Iterator<Item = (&Card, bool)> {
-    all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")).filter(|c| !super::is_worker_worktree(Path::new(&c.project))).map(|c| (c, c.lane == "ready"))
+    // A bundle's members get no report of their own: the bundle's spec carries them, and its one report covers them together (card #696).
+    all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready") && c.pack_id.is_none()).filter(|c| !super::is_worker_worktree(Path::new(&c.project))).map(|c| (c, c.lane == "ready"))
 }
 
 impl Host {

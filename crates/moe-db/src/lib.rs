@@ -38,6 +38,9 @@ pub enum DbError {
     BadLane { lane: String },
     #[error("card #{card} cannot depend on #{depends_on}: {reason}")]
     BadDep { card: i64, depends_on: i64, reason: &'static str },
+    /// A bundle rule refused the change (card #696, ADR 0095): the text says what to do instead.
+    #[error("{0}")]
+    Bundle(String),
 }
 
 pub type Result<T, E = DbError> = std::result::Result<T, E>;
@@ -184,6 +187,10 @@ pub struct Card {
     pub note: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The bundle this card is a member of (card #696, ADR 0095); `None` for every card that never joined one.
+    pub pack_id: Option<i64>,
+    /// A bundle: a card whose members are the cards with `pack_id` = its id. One worker, one branch, one gate for all of them.
+    pub bundle: bool,
 }
 
 /// How long a `building` card may have neither holder nor lease before the lease tick sends it back to the inbox
@@ -268,7 +275,7 @@ pub struct CardFrame {
     pub linked_at: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CardEvent {
     pub id: i64,
     pub card_id: i64,
@@ -298,7 +305,8 @@ CREATE TABLE IF NOT EXISTS cards(
   session_key TEXT, branch TEXT, worktree TEXT,
   lease_epoch INTEGER NOT NULL DEFAULT 0, lease_until INTEGER, heartbeat_at INTEGER,
   attempts INTEGER NOT NULL DEFAULT 0, heal_attempts INTEGER NOT NULL DEFAULT 0, budget_tokens INTEGER, spent_tokens INTEGER NOT NULL DEFAULT 0, agent_secs INTEGER NOT NULL DEFAULT 0,
-  external_id TEXT UNIQUE, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+  external_id TEXT UNIQUE, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  pack_id INTEGER, bundle INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS cards_project ON cards(project, lane);
 CREATE TABLE IF NOT EXISTS card_events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -403,6 +411,14 @@ const MIGRATIONS: &[Migration] = &[
     // old `github_check_watches` setting is imported by the Host once and left in place.
     |conn| {
         conn.execute_batch(WATCHERS_SCHEMA)?;
+        Ok(())
+    },
+    // 9 -> 10: `cards.pack_id` and `cards.bundle` (card #696, ADR 0095). Additive: every existing card keeps pack_id NULL and bundle 0, so it
+    // behaves as before; only the orchestrator's `board_bundle` makes a bundle.
+    |conn| {
+        add_column(conn, "cards", "pack_id", "INTEGER")?;
+        add_column(conn, "cards", "bundle", "INTEGER NOT NULL DEFAULT 0")?;
+        conn.execute_batch("CREATE INDEX IF NOT EXISTS cards_pack ON cards(pack_id);")?;
         Ok(())
     },
 ];
@@ -528,7 +544,10 @@ fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
     }
 }
 
-const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs";
+mod bundle;
+pub use bundle::{MAX_MEMBERS, SPEC_MARK, compose_spec, member_move_refusal};
+
+const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     Ok(Card {
@@ -553,6 +572,8 @@ fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         updated_at: r.get(18)?,
         heal_attempts: r.get(19)?,
         agent_secs: r.get(20)?,
+        pack_id: r.get(21)?,
+        bundle: r.get(22)?,
     })
 }
 
@@ -1176,6 +1197,7 @@ impl Db {
         {
             return Err(DbError::Fenced { card: id, given: e, current: card.lease_epoch });
         }
+        bundle::refuse_member_move(&self.conn, &card)?;
         self.conn.execute("UPDATE cards SET lane = ?2, note = COALESCE(?3, note), updated_at = ?4 WHERE id = ?1", params![id, lane, note, now()])?;
         if ends_lease_on_move(&card.lane, lane) {
             // Like an expired lease: no holder, and the epoch moves so the old worker is fenced off.
@@ -1606,11 +1628,14 @@ impl Db {
                 }
             }
         }
+        bundle::check_deps_target(&self.conn, card_id, &unique)?;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM card_deps WHERE card_id = ?1", [card_id])?;
         for &dep in &unique {
             tx.execute("INSERT INTO card_deps(card_id, depends_on) VALUES(?1, ?2)", params![card_id, dep])?;
         }
+        // A bundle waits on what its members wait on outside it: the new edge may close a cycle through a bundle (an error rolls it back).
+        bundle::refresh_all_deps(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -2378,6 +2403,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 10 {
+            conn.execute_batch("DROP INDEX cards_pack; ALTER TABLE cards DROP COLUMN pack_id; ALTER TABLE cards DROP COLUMN bundle").unwrap();
+        }
         if v < 9 {
             conn.execute_batch("DROP TABLE watchers").unwrap();
         }
@@ -2409,7 +2437,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 9, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 10, "append a step, then update this and the rewind helper");
     }
 
     #[test]
@@ -2452,7 +2480,7 @@ mod tests {
                 uniq.dedup();
                 assert_eq!(cols.len(), uniq.len(), "duplicate column in {t} from v{v}");
             }
-            for c in ["agent_secs", "spent_session_key", "spent_session_tokens", "heal_attempts"] {
+            for c in ["agent_secs", "spent_session_key", "spent_session_tokens", "heal_attempts", "pack_id", "bundle"] {
                 assert!(columns(&db, "cards").iter().any(|x| x == c), "{c} missing from v{v}");
             }
             assert_eq!(db.card(id).unwrap().title, "kept");

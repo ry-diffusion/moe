@@ -666,6 +666,12 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::design_seen(self, card, cx);
     }
 
+    // ---- The inspector (card #702). ----
+
+    fn commit_changes(&mut self, cx: &mut Context<Self>) {
+        Moe::commit_changes(self, cx);
+    }
+
     fn set_setting(&mut self, cmd: moe_proto::Command, cx: &mut Context<Self>) {
         self.set_setting_via_client(cmd, cx);
     }
