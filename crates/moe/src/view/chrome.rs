@@ -225,7 +225,7 @@ impl Moe {
                         .when(self.io_slow, |d| {
                             // Memory only: the stats were read on the plugin tick (card #302).
                             let rows = moe_host::iostats::slowest(6).into_iter().map(|s| (s.what, i.ta("slow-io-row", &[("ms", s.max_ms.into()), ("n", s.count.into())]))).collect();
-                            let pop = super::popovers::SlowIoPopover { title: i.t("slow-io"), body: i.t("slow-io-body"), slowest_title: i.t("slow-io-slowest"), rows };
+                            let pop = moe_ui::popovers::SlowIoPopover { title: i.t("slow-io"), body: i.t("slow-io-body"), slowest_title: i.t("slow-io-slowest"), rows };
                             let (open, leaving) = self.pop_state(crate::app::exits::Pop::SlowIo);
                             let moe = cx.entity();
                             d.child(

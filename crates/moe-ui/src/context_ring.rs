@@ -249,3 +249,17 @@ pub fn context_ring(pct: f32, p: &Pal) -> AnyElement {
     div().size(z(GLYPH_LG)).flex().items_center().justify_center().child(img(context_ring_img(pct, p)).size(z(SP_4))).into_any_element()
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usage_scale_is_the_context_bar_one() {
+        let p = Pal::new(true);
+        assert_eq!(usage_color(0.6, &p), p.acc);
+        assert_eq!(usage_color(0.61, &p), p.amber);
+        assert_eq!(usage_color(0.8, &p), p.amber);
+        assert_eq!(usage_color(0.81, &p), p.red);
+    }
+}

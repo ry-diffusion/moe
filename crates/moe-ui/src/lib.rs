@@ -16,6 +16,7 @@ pub mod settings;
 pub mod sidebar_recent;
 pub mod composer;
 pub mod context_ring;
+pub mod popovers;
 pub mod create;
 pub mod design;
 pub mod design_chip;

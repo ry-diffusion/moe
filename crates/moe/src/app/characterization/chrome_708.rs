@@ -154,7 +154,7 @@ fn the_slow_io_chip_and_its_popover_follow_the_pop_state(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn the_orchestrator_switch_shows_on_a_board_and_its_buttons_move_between_them(cx: &mut TestAppContext) {
+fn the_orchestrator_switch_shows_on_a_board(cx: &mut TestAppContext) {
     let (m, vcx, _) = with_session(cx);
     let proj = std::path::PathBuf::from(CWD);
     m.update(vcx, |m, cx| m.open_board(proj.clone(), cx));
@@ -163,7 +163,7 @@ fn the_orchestrator_switch_shows_on_a_board_and_its_buttons_move_between_them(cx
     for dark in [false, true] {
         appearance(vcx, dark);
         assert!(drawn(vcx, "sw-orch") && drawn(vcx, "sw-board"), "dark={dark}: the switch is drawn on a board");
-        assert_eq!(m.update(vcx, |m, _| m.board.is_some()), true);
+        assert!(m.update(vcx, |m, _| m.board.is_some()));
     }
 }
 
