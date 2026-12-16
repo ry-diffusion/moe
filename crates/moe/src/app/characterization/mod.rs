@@ -25,6 +25,7 @@ mod nav;
 mod render_waits;
 mod open_long;
 mod open_fold_677;
+mod plan_679;
 mod send;
 mod sleep;
 mod host_access;
