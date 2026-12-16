@@ -174,14 +174,22 @@ pub fn sweep(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Policy,
     report
 }
 
-/// ADR 0072: old unit hashes inside the targets the sweep keeps: worker worktrees (a lane that keeps its target) and
-/// integrate targets, when no build is alive and no integrate is running. The user's checkout target/ is never here.
+/// Lanes whose worktree target the unit prune may touch (card #717): only a parked `needs_you` card. building and
+/// validating (a gate in the queue or running is validating) are never pruned: a target cloned with `cp -cRp` keeps the
+/// source's mtimes, so units the next build step still needs look old, and `alive()` is false between two steps.
+/// ready/inbox/done/wontdo belong to the sweep, which removes the whole target.
+pub fn prune_lane(lane: &str) -> bool {
+    lane == "needs_you"
+}
+
+/// ADR 0072: old unit hashes inside the targets the sweep keeps: worker worktrees of parked `needs_you` cards (see
+/// [`prune_lane`]) and integrate targets, when no build is alive and no integrate is running. The user's checkout target/ is never here.
 /// With `apply` false (`MOE_PRUNE_UNITS=0`) it only logs what it would remove. Returns the candidates' bytes (freed when `apply`).
 pub fn prune_pass(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Policy, integrate_busy: bool, alive: &dyn Fn(&Path) -> bool, apply: bool) -> u64 {
     use super::unit_prune::{prune, prune_candidates};
     let mut targets: Vec<(PathBuf, PathBuf)> = cards
         .iter()
-        .filter(|c| !matches!(c.lane.as_str(), "ready" | "inbox" | "done" | "wontdo"))
+        .filter(|c| prune_lane(&c.lane))
         .filter_map(|c| c.worktree.as_ref().filter(|w| super::worktree::is_worker_worktree(w)).map(|w| (w.clone(), w.join("target"))))
         .collect();
     if !integrate_busy && let Ok(rd) = std::fs::read_dir(integrate_root) {
@@ -265,11 +273,11 @@ mod tests {
         let (b, r) = (root.join("card-1"), root.join("card-2"));
         mk(&b);
         mk(&r);
-        let cards = [card(1, "building", &b, 0), card(2, "ready", &r, 0)];
+        let cards = [card(1, "needs_you", &b, 0), card(2, "ready", &r, 0)];
         let none = root.join("no-integrate");
         let now = unit_prune_now();
         let oldest = b.join("target/debug/deps/libfoo-4444444444444444.rlib");
-        assert_eq!(prune_pass(&cards, &none, now, Policy::ROUTINE, false, &|_| false, false), 100, "dry run counts only the building card's old hash");
+        assert_eq!(prune_pass(&cards, &none, now, Policy::ROUTINE, false, &|_| false, false), 100, "dry run counts only the parked card's old hash");
         assert!(oldest.exists(), "a dry run deletes nothing");
         assert_eq!(prune_pass(&cards, &none, now, Policy::ROUTINE, false, &|_| true, true), 0, "a live build keeps everything");
         assert!(oldest.exists());
@@ -277,6 +285,72 @@ mod tests {
         assert!(!oldest.exists(), "applied");
         assert!(r.join("target/debug/deps/libfoo-4444444444444444.rlib").exists(), "ready is the sweep's, not the prune's");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A worktree with old, cp -cRp-like units (mtimes weeks old) and a fresh fingerprint; returns the oldest unit file.
+    fn old_units(wt: &Path) -> Vec<PathBuf> {
+        use std::time::{Duration, SystemTime};
+        let mut files = vec![];
+        for (i, h) in ["1111111111111111", "2222222222222222", "3333333333333333", "4444444444444444"].iter().enumerate() {
+            let p = wt.join(format!("target/debug/deps/libfoo-{h}.rlib"));
+            file(&p, 100);
+            std::fs::create_dir_all(wt.join(format!("target/debug/.fingerprint/foo-{h}"))).unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(SystemTime::now() - Duration::from_secs((30 + i as u64 * 10) * 86400)).unwrap();
+            files.push(p);
+        }
+        file(&wt.join("Cargo.toml"), 1);
+        files
+    }
+
+    #[test]
+    fn prune_pass_ignores_building_and_validating_even_with_no_live_build_and_old_mtimes() {
+        let root = crate::settings::data_dir().join("worktrees").join(format!("moe-test-prune-lanes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let lanes = ["building", "validating", "needs_you"];
+        let wts: Vec<PathBuf> = (0..3).map(|i| root.join(format!("card-{}", 40 + i))).collect();
+        let files: Vec<Vec<PathBuf>> = wts.iter().map(|w| old_units(w)).collect();
+        let cards: Vec<CardRef> = lanes.iter().zip(&wts).enumerate().map(|(i, (l, w))| card(40 + i as i64, l, w, 0)).collect();
+        let none = root.join("no-integrate");
+        for policy in [Policy::ROUTINE, Policy::URGENT] {
+            prune_pass(&cards, &none, unit_prune_now(), policy, false, &|_| false, true);
+            for i in 0..2 {
+                assert!(files[i].iter().all(|f| f.exists()), "{}: every unit stays ({policy:?})", lanes[i]);
+            }
+        }
+        assert!(files[2].iter().any(|f| !f.exists()), "a parked needs_you card is still pruned");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_cloned_target_with_old_mtimes_of_a_validating_card_loses_no_unit() {
+        let root = crate::settings::data_dir().join("worktrees").join(format!("moe-test-prune-clone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (src, dst) = (root.join("source"), root.join("card-50"));
+        let files = old_units(&src);
+        std::fs::create_dir_all(&dst).unwrap();
+        // the clone of ADR 0072: cp -cRp keeps the source's mtimes
+        let st = std::process::Command::new("cp").arg("-Rp").arg(src.join("target")).arg(dst.join("target")).status().unwrap();
+        assert!(st.success());
+        file(&dst.join("Cargo.toml"), 1);
+        let cards = [card(50, "validating", &dst, 0)];
+        let none = root.join("no-integrate");
+        let freed = prune_pass(&cards, &none, unit_prune_now(), Policy::URGENT, false, &|_| false, true);
+        assert_eq!(freed, 0);
+        for f in &files {
+            let c = dst.join("target").join(f.strip_prefix(src.join("target")).unwrap());
+            assert!(c.exists(), "{} survives", c.display());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sweep_never_takes_the_target_of_a_validating_card_even_under_urgent_and_idle() {
+        let w = worktree("validating-urgent", 60);
+        let cards = [card(60, "validating", &w, 1000 * HOUR), card(61, "building", &w, 1000 * HOUR)];
+        let none = std::env::temp_dir().join("moe-test-no-integrate-root");
+        assert_eq!(sweep(&cards, &none, NOW, Policy::URGENT, false, &never).bytes(), 0);
+        assert!(w.join("target/debug/deps/x").exists());
+        cleanup(&w);
     }
 
     fn unit_prune_now() -> u64 {
