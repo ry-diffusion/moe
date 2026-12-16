@@ -160,6 +160,7 @@ impl Moe {
     }
 
     /// The analysis of the current band, rebuilt only when its payload is a different one.
+    #[cfg(test)]
     pub fn band_info(&self, tree: &Arc<serde_json::Value>) -> std::rc::Rc<moe_ui::bands::BandInfo> {
         self.ui.band_info(tree)
     }

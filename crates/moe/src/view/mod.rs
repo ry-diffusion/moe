@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AnimationExt as _, Context, ElementId, Hsla, IntoElement, Render, Window, div,
+    AnimationExt as _, Context, Hsla, IntoElement, Render, Window, div,
     prelude::*, svg};
 
 use gpui::component::{h_flex, v_flex};
@@ -81,6 +81,7 @@ pub(crate) use moe_ui::progress_chip::notice_color_of;
 #[cfg(test)]
 mod glyph_tests {
     use super::*;
+    use gpui::ElementId;
     use moe_ui::kit::{glyph_frame, thinking_glyph, thinking_verb_label};
     use std::{cell::Cell, rc::Rc, time::Duration};
     use crate::theme::SP_1;
