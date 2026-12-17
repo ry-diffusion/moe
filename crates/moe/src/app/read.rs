@@ -805,7 +805,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::app::characterization::{add_session, adopt_card, mcp_call, moe, new_card};
+    use crate::app::characterization::{add_session, adopt_card, mcp_call, moe, moe_without_follower, new_card};
 
     fn ask(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Value {
         let task = m.update(vcx, |m, cx| m.read_command(&cmd, caller, cx));
@@ -904,7 +904,7 @@ mod tests {
     /// until something reads it.
     #[gpui::test]
     fn the_board_mirror_follows_card_changes(cx: &mut TestAppContext) {
-        let (m, vcx) = moe(cx);
+        let (m, vcx) = moe_without_follower(cx);
         let id = new_card("/tmp/pm", "Mirror me");
         let card = adopt_card(&m, vcx, id);
         // Nobody follows the board yet: an edit records nothing.
@@ -933,7 +933,7 @@ mod tests {
     /// Session followers get one batch per pull: a new session, then its status, items and last-item edits.
     #[gpui::test]
     fn session_followers_get_the_changes_as_events(cx: &mut TestAppContext) {
-        let (m, vcx) = moe(cx);
+        let (m, vcx) = moe_without_follower(cx);
         let id = add_session(&m, vcx, "ev-s", "chat", "/tmp/ev");
         let mut client = m.update(vcx, |m, _| {
             let mut t = m.hub.connect();

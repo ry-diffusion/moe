@@ -222,7 +222,7 @@ pub struct Moe {
     pub hub: crate::client::Hub,
     /// The board view's client and the mirror its events keep. Built on first use.
     pub(crate) board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
-    /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, once `follow_sessions` is on (always in the app; the headless tests turn it on where they exercise the mirror).
+    /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, once `follow_sessions` is on (always: in the app and in the headless tests, card #639; `moe_without_follower` turns it off for a test that drives the hub itself).
     /// Sessions whose items a view read before the mirror had them: the next sync fetches their newest page.
     pub(crate) want_items: std::cell::RefCell<HashSet<String>>,
     pub(crate) session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
@@ -450,7 +450,7 @@ impl Moe {
             board_client: None,
             want_items: std::cell::RefCell::default(),
             session_client: None,
-            follow_sessions: !cfg!(test),
+            follow_sessions: true,
             hub_shell: hub_shell.clone(),
             write_queue: write::WriteQueue::default(),
             board_prefs_cache: std::cell::RefCell::default(),

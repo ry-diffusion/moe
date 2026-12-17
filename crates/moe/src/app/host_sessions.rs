@@ -11,7 +11,7 @@ use moe_proto::Command;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::app::characterization::{add_session, moe};
+use crate::app::characterization::{add_session, moe, moe_without_follower};
 use crate::client::{Client, FIRST_PAGE};
 
 fn up(u: Value) -> Event {
@@ -242,7 +242,7 @@ fn chunks_a_tool_and_a_steer_between_two_pulls_reach_the_mirror_whole(cx: &mut T
 /// waits for the load and then answers with pages, and the load is not a flood of `ItemAppended`.
 #[gpui::test]
 fn an_unloaded_session_loads_on_demand_and_pages(cx: &mut TestAppContext) {
-    let (m, vcx) = moe(cx);
+    let (m, vcx) = moe_without_follower(cx);
     let id = add_session(&m, vcx, "h349-archived", "chat", "/tmp/h349");
     m.update(vcx, |m, _| {
         let mut s = m.session_mut(id).unwrap();
