@@ -190,6 +190,8 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         // Card #721: the transcript is shorter than the followers were told (`/clear`, a rewind, a compaction that dropped rows), so what they
         // hold is not a prefix of it any more. Said once, for this session only: they drop their window and fetch the newest page, which is
         // what a loaded transcript does too (never a flood of `ItemAppended`). A client from before this event ignores it as `Unknown`.
+        // Known limit: a shrink is seen by length. A clear followed, inside ONE diff step, by enough new items to reach the old length is not
+        // seen (the app clears and sends in separate Host turns, each diffed; only a direct write to `t.items` could do both in one).
         if s.transcript_loaded() && items.len() < old.items {
             tracing::info!(session = %key, was = old.items, now = items.len(), "transcript shrank: followers reset");
             out.push(Event::TranscriptReset { session_id: key.clone(), total: items.len() });
