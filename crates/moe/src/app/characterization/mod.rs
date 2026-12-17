@@ -218,6 +218,20 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     moe_in(cx, false)
 }
 
+/// A headless `Moe` whose shell does not follow the sessions: for the tests that drive the hub with a client of their own and read what
+/// it queued (a follower of the shell's would take those events, and keep the hub from being idle). The shell follows by default, as in
+/// the app (card #639).
+pub(crate) fn moe_without_follower(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
+    let (view, vcx) = moe(cx);
+    view.update(vcx, |m, _| {
+        m.follow_sessions = false;
+        // Dropping the client takes the shell off the hub's session subscribers and clears what the hub saw.
+        m.session_client = None;
+    });
+    vcx.run_until_parked();
+    (view, vcx)
+}
+
 /// The same, with the window wrapped in the component `Root` as the app does, so dialogs (Settings, card #684) have a layer to open in.
 pub(crate) fn moe_rooted(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
     moe_in(cx, true)

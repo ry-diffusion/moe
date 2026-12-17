@@ -133,6 +133,9 @@ pub struct MirrorSession {
     fetched: bool,
     /// The id of the `GetTranscriptPage` in flight, if any.
     page_in_flight: Option<RequestId>,
+    /// The host refused the newest-page fetch (a transcript it cannot find). Not asked again until something about the session changes
+    /// (an upsert, a `Resync`): a refusal that is retried at once is a loop between the client and the host (card #639).
+    refused: bool,
     /// A view reads this session's items, so its newest page is fetched; the others stay as facts only (a host with hundreds of
     /// sessions must not pull a page of each at start).
     interested: bool,
@@ -218,7 +221,7 @@ impl SessionMirror {
     pub fn wanted(&self, limit: usize) -> Vec<(String, Command)> {
         self.sessions
             .iter()
-            .filter(|(_, s)| s.interested && !s.fetched && s.page_in_flight.is_none())
+            .filter(|(_, s)| s.interested && !s.fetched && !s.refused && s.page_in_flight.is_none())
             .map(|(k, _)| (k.clone(), Command::GetTranscriptPage { session_id: k.clone(), before: None, limit }))
             .collect()
     }
@@ -323,6 +326,7 @@ impl SessionMirror {
                     s.items.clear();
                     s.base = 0;
                     s.fetched = false;
+                    s.refused = false;
                     s.page_in_flight = None;
                 }
                 self.asked.clear();
@@ -367,6 +371,7 @@ impl SessionMirror {
                     tracing::error!(%key, message = %error.message, "transcript page refused");
                     if let Some(s) = self.sessions.get_mut(&key) {
                         s.page_in_flight = None;
+                        s.refused = true;
                     }
                 }
                 false
@@ -378,9 +383,10 @@ impl SessionMirror {
     fn upsert(&mut self, session: crate::SessionInfo) {
         if let Some(s) = self.sessions.get_mut(&session.session_id) {
             s.info = session;
+            s.refused = false;
         } else {
             let key = session.session_id.clone();
-            self.sessions.insert(key, MirrorSession { info: session, base: 0, items: Vec::new(), total: 0, fetched: false, page_in_flight: None, interested: false, rev: next_rev() });
+            self.sessions.insert(key, MirrorSession { info: session, base: 0, items: Vec::new(), total: 0, fetched: false, page_in_flight: None, refused: false, interested: false, rev: next_rev() });
         }
     }
 
@@ -533,5 +539,51 @@ mod window_tests {
         assert_eq!(part.rposition_in(0..10, is("7")), Some(7));
         assert_eq!(part.rposition_in(0..6, is("7")), None);
         assert_eq!(part.iter().next_back(), whole.iter().next_back());
+    }
+}
+
+#[cfg(test)]
+mod refused_fetch_tests {
+    use super::*;
+    use crate::{ErrorCode, PROTOCOL, ProtoError, SessionInfo, SessionStatus};
+
+    fn env(seq: u64, event: Event) -> Envelope {
+        Envelope { v: PROTOCOL, seq, ts: 0, event }
+    }
+
+    fn info(key: &str, title: &str) -> SessionInfo {
+        SessionInfo {
+            session_id: key.into(),
+            title: title.into(),
+            agent: "claude".into(),
+            cwd: "/tmp".into(),
+            status: SessionStatus::Idle,
+            parent: None,
+            plan: vec![],
+            last_message: None,
+            turns: 0,
+            tokens: 0,
+        }
+    }
+
+    /// Card #639: a host that refuses the newest page (the stored transcript is not found) is asked once. Asking again at once made the
+    /// shell and the host answer each other for ever, a test run that never ended. A change to the session (an upsert) or a `Resync` asks again.
+    #[test]
+    fn a_refused_page_is_not_asked_again_until_the_session_changes() {
+        let mut m = SessionMirror::default();
+        m.apply(env(1, Event::SessionUpserted { session: info("gone", "a") }));
+        m.want("gone");
+        let asks = m.wanted(100);
+        assert_eq!(asks.len(), 1);
+        m.sent("gone", RequestId(7));
+        m.apply(env(2, Event::Error { id: Some(RequestId(7)), error: ProtoError::new(ErrorCode::NotFound, "the stored transcript was not found") }));
+        assert_eq!(m.wanted(100).len(), 0, "a refusal is not retried on the next sync");
+        m.apply(env(3, Event::SessionUpserted { session: info("gone", "b") }));
+        assert_eq!(m.wanted(100).len(), 1, "an upsert is news: ask again");
+        m.sent("gone", RequestId(8));
+        m.apply(env(4, Event::Error { id: Some(RequestId(8)), error: ProtoError::new(ErrorCode::NotFound, "x") }));
+        assert_eq!(m.wanted(100).len(), 0);
+        m.apply(env(5, Event::Resync { head_seq: 5 }));
+        assert_eq!(m.wanted(100).len(), 1, "a resync starts over");
     }
 }
