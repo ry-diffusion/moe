@@ -17,10 +17,10 @@ use crate::orchestra::cards::{CardMoved, MoveArgs, move_precheck, move_write, mo
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 24] = [
+pub const SERVED: [&str; 25] = [
     "send_message", "list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session", "chat_reply",
     // Card #561: the board and admin tools and `start_session`, served over the Host for the app and the daemon.
-    "board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate", "start_session", "spawn_task",
+    "present_files", "board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate", "start_session", "spawn_task",
 ];
 
 /// What only a window does after a tool ran. The daemon ignores them (and logs them at debug).
@@ -75,6 +75,19 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
         "artifact" => Served::text(
             h.call_async("mcp_artifact", move |host| {
                 let r = host.publish_artifact(from, &args);
+                if r.is_ok()
+                    && let Some(sid) = from
+                {
+                    host.save(sid);
+                }
+                r
+            })
+            .await
+            .unwrap_or_else(|| Err(CLOSING.into())),
+        ),
+        "present_files" => Served::text(
+            h.call_async("mcp_present_files", move |host| {
+                let r = host.present_files(from, &args);
                 if r.is_ok()
                     && let Some(sid) = from
                 {

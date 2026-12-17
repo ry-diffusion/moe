@@ -16,6 +16,10 @@ use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SessionMirror};
 /// The screens' reads of the shell (card #657): the same borrows the inherent methods hand out, through the trait the `Ui` screens take.
 impl moe_ui::shell::ShellReads for Moe {
+    fn files_local(&self) -> bool {
+        !matches!(self.session_client.as_ref().map(|(t, _)| t), Some(crate::client::Transport::WebSocket(_)))
+    }
+
     fn ask_focus(&self) -> &gpui::FocusHandle {
         &self.ask_focus
     }

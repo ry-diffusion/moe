@@ -146,6 +146,8 @@ pub struct BoardPrefs {
 /// The host's state: sessions, cards, plugins and permissions, profiles and project settings. More domains join it as they move (card #353).
 pub struct Host {
     pub sessions: Vec<Session>,
+    /// Whether the `present_files` tool answers (card #699): off when `MOE_NO_PRESENT_FILES` is set at start. Nothing is saved for it.
+    pub present_files_on: bool,
     /// The session the UI shows. The host keeps it because commands default to it.
     pub current: Option<u64>,
     /// Which shell pick `current` holds (card #510): published in the snapshot so the shell knows when its post landed.
@@ -332,6 +334,7 @@ impl Host {
     pub fn with_plugins(plugins: moe_plugins::Host) -> Self {
         Self {
             sessions: vec![],
+            present_files_on: !std::env::var_os("MOE_NO_PRESENT_FILES").is_some_and(|v| !v.is_empty() && v != "0"),
             current: None,
             current_token: 0,
             next_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),

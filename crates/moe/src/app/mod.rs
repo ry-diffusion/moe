@@ -35,6 +35,7 @@ mod mcp;
 mod migrate;
 pub(crate) mod perm;
 pub mod plugins;
+mod present;
 mod projects;
 mod queue;
 mod read;

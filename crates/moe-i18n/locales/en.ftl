@@ -1214,3 +1214,14 @@ bundle-detail-log = Log
 bundle-detail-loading = Loading…
 bundle-detail-empty = Nothing logged yet.
 bundle-select-tip = Ctrl/⌘-click selects cards to bundle
+# Files the agent presents in the chat (card #699)
+present-open = Open
+present-download = Download
+present-download-all = Download all
+present-missing = File not found
+present-remote = Open and download need this computer to hold the file; connect to the host that owns it to use them here.
+present-remote-short = Not available from a remote connection
+present-saved = Saved to { $where }
+present-save-failed = Could not save { $name }: { $why }
+present-open-failed = Could not open { $name }: { $why }
+present-loading = Loading…

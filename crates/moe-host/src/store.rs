@@ -898,7 +898,7 @@ fn backup_once(db: &Db) -> bool {
 fn merge_items(inline: Vec<moe_core::Item>, slices: &[String]) -> serde_json::Result<Vec<moe_core::Item>> {
     let mut from_slices: Vec<moe_core::Item> = vec![];
     for c in slices {
-        from_slices.extend(serde_json::from_str::<Vec<moe_core::Item>>(c)?);
+        from_slices.extend(moe_core::lenient_items(&mut serde_json::Deserializer::from_str(c))?);
     }
     Ok(if from_slices.len() > inline.len() { from_slices } else { inline })
 }
@@ -2254,6 +2254,27 @@ mod tests {
         let tie = merge_items(vec![user("x"), user("y"), user("z")], &slices).unwrap();
         assert!(matches!(&tie[0], moe_core::Item::User { text, .. } if text == "x"));
         assert!(merge_items(vec![], &["not json".into()]).is_err());
+    }
+
+    /// Card #699: a slice holding the files item reads back the same, and an item of a kind this build does not know (a newer build's) is
+    /// `Unknown` in its place, so the slice and the indices around it survive.
+    #[test]
+    fn a_slice_round_trips_the_files_item_and_reads_an_unknown_item_as_unknown() {
+        let files = moe_core::Item::Files {
+            caption: "done".into(),
+            files: vec![moe_core::FileRef { path: "/w/out/model.3mf".into(), name: "model.3mf".into(), size: 4, kind: moe_core::FileKind::File, unreachable: false }],
+        };
+        let slice = serde_json::to_string(&[user("a"), files.clone(), user("b")]).unwrap();
+        assert_eq!(merge_items(vec![], std::slice::from_ref(&slice)).unwrap()[1], files);
+        let newer = slice.replace("\"Files\"", "\"Hologram\"");
+        assert_ne!(newer, slice);
+        let got = merge_items(vec![], &[newer]).unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[1], moe_core::Item::Unknown);
+        assert!(matches!(&got[2], moe_core::Item::User { text, .. } if text == "b"));
+        // And Unknown itself is saved and read back as Unknown.
+        let again = serde_json::to_string(&got).unwrap();
+        assert_eq!(merge_items(vec![], &[again]).unwrap()[1], moe_core::Item::Unknown);
     }
 
     #[test]

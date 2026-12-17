@@ -20,6 +20,9 @@ web-time = "1" # Instant and SystemTime that work on wasm32 (std panics there); 
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+# The recording-shell test of the file cards (card #699) reads a real `Session` through `SessionRead`.
+moe-host.workspace = true
+moe-acp.workspace = true
 
 [lints]
 workspace = true

@@ -367,7 +367,7 @@ impl Serialize for Items {
 
 impl<'de> Deserialize<'de> for Items {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Vec::<Item>::deserialize(d).map(Self::from)
+        super::lenient_items(d).map(Self::from)
     }
 }
 

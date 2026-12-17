@@ -448,6 +448,8 @@ pub struct RowWarmth {
     pub imgs: Vec<Img>,
     /// `(item index, text)` of the answers whose segments are not cached for this text.
     pub segs: Vec<(usize, String)>,
+    /// Presented paths the shell has not looked at yet (card #699).
+    pub present: Vec<String>,
 }
 
 impl Ui {
@@ -468,6 +470,17 @@ impl Ui {
                     }
                 }
                 Item::Tool(t) => w.imgs.extend(t.images.iter().cloned()),
+                Item::Files { files, .. } => {
+                    w.imgs.extend(files.iter().filter_map(|f| match self.presented.get(&f.path) {
+                        Some(crate::present::Presented::Image(im)) => Some(im.clone()),
+                        _ => None,
+                    }));
+                    for path in self.unprobed(files) {
+                        if !w.present.contains(&path) {
+                            w.present.push(path);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -681,8 +694,12 @@ impl Ui {
                 let inner = match rows.get(ix) {
                     Some(&(start, end)) => {
                         // Lazily warm only this row's uncached images and Agent markdown segments (the `Ui` reads what is missing and keeps what it warms).
-                        let warmth = this.ui().row_warmth(&*this, sid, start, end);
+                        let mut warmth = this.ui().row_warmth(&*this, sid, start, end);
+                        let unprobed = std::mem::take(&mut warmth.present);
                         this.ui_mut().warm_row(warmth);
+                        if !unprobed.is_empty() {
+                            this.present_probe(sid, unprobed, cx);
+                        }
                         let row = this.ui().chat_row(&*this, this.i18n(), sid, start, end, ix == 0, &p, cx);
                         let settling = rows.get(ix).is_some_and(|&(start, _)| this.ui().dequeued_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < motion::ENTER_WINDOW));
                         let row = if settling {
