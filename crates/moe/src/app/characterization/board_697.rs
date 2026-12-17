@@ -322,3 +322,52 @@ fn taking_a_member_out_while_the_bundle_builds_is_what_the_mcp_does(cx: &mut Tes
     assert_eq!(said.is_ok(), pack_of(members[0]).is_none(), "the MCP: {said:?}");
     assert_eq!(pack_of(members[1]), pack_of(members[0]), "the board gets the same outcome as the MCP");
 }
+
+/// Card #719: a member of one bundle dropped on another is refused and the person is told why, in a toast; nothing changes on the board.
+/// An accepted drop shows no toast.
+#[gpui::test]
+fn a_refused_bundle_drop_says_why_in_a_toast_and_changes_nothing(cx: &mut TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/719-refused";
+    m.update(vcx, |m, _| m.i18n = moe_i18n::I18n::new(moe_i18n::Lang::En));
+    let (a, a_members, _) = bundle_of(&m, vcx, project, 1, 1);
+    let (b, b_members, others) = bundle_of(&m, vcx, project, 1, 1);
+    let loose = others[0];
+    open(&m, vcx, project);
+    let toast = |m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext| {
+        m.update(vcx, |m, _| m.toasts.visible().0.iter().filter(|t| t.id == "bundle-refused").map(|t| (t.n.title.clone(), t.n.body.clone().unwrap_or_default())).collect::<Vec<_>>())
+    };
+    // An accepted gesture: no toast.
+    let from = vcx.debug_bounds(sel("card", loose)).expect("the card draws").center();
+    let to = vcx.debug_bounds(sel("pack-head", b)).expect("the bundle draws").center();
+    drag(vcx, from, to);
+    settle(&m, vcx);
+    moe_host::store::flush();
+    assert_eq!(pack_of(loose), Some(b));
+    assert!(toast(&m, vcx).is_empty(), "an accepted drop shows no toast");
+    // A member of bundle `a` dropped on bundle `b`: refused.
+    let moved = a_members[0];
+    let (before_a, before_b) = (pack_of(moved), pack_of(b_members[0]));
+    let from = vcx.debug_bounds(sel("member", moved)).expect("the member draws").center();
+    let to = vcx.debug_bounds(sel("pack-head", b)).expect("the bundle draws").center();
+    drag(vcx, from, to);
+    settle(&m, vcx);
+    moe_host::store::flush();
+    let shown = toast(&m, vcx);
+    assert_eq!(shown.len(), 1, "the refusal is a toast: {shown:?}");
+    let (title, body) = &shown[0];
+    assert_eq!(title, "Could not change the bundle");
+    assert_eq!(body, &format!("Card #{moved} is already in bundle #{a}; take it out of that one first."));
+    assert_eq!((pack_of(moved), pack_of(b_members[0])), (before_a, before_b), "nothing changed");
+    assert_eq!(pack_of(moved), Some(a));
+    assert_eq!(pack_of(loose), Some(b));
+    // In Portuguese.
+    m.update(vcx, |m, _| {
+        m.i18n = moe_i18n::I18n::new(moe_i18n::Lang::PtBr);
+        m.bundle_refused(Some(moe_core::bundle::JoinRefusal::InOtherBundle { id: moved, other: a }), "");
+    });
+    let shown = toast(&m, vcx);
+    assert_eq!(shown[0].0, "Não foi possível mudar o pacote");
+    assert!(shown[0].1.contains(&format!("já está no pacote #{a}")), "{shown:?}");
+}

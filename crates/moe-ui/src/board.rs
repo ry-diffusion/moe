@@ -445,6 +445,12 @@ pub fn drop_on_bundle(pack: &CardView, dragged: &DragCard) -> Option<BundleOp> {
     (pack.bundle && pack.lane == moe_proto::Lane::Inbox && dragged.pack.is_none() && dragged.free && dragged.id != pack.id).then(|| BundleOp::Add { pack: pack.id, cards: vec![dragged.id] })
 }
 
+/// What dropping a member of a bundle on bundle `pack` asks: the same `Add` a free card sends, so the host refuses it with the rule's reason
+/// (card #719: the board says it in a toast). `None` for a drop on anything that is not an inbox bundle, or on the member's own card.
+pub fn drop_member_on_bundle(pack: &CardView, dragged: &DragCard) -> Option<BundleOp> {
+    (pack.bundle && pack.lane == moe_proto::Lane::Inbox && dragged.pack.is_some() && dragged.id != pack.id).then(|| BundleOp::Add { pack: pack.id, cards: vec![dragged.id] })
+}
+
 /// What dropping a member dragged out of its bundle on lane `lane` asks: taking it out, when it is dropped on the inbox, outside the bundle's card.
 /// A drop on another lane changes nothing (a member does not run alone).
 pub fn drop_out_on_lane(dragged: &DragCard, lane: &str) -> Option<BundleOp> {
