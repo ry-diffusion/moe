@@ -187,6 +187,18 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
             old.tail = tail_of(items);
             old.open_permissions.clear();
         }
+        // Card #721: the transcript is shorter than the followers were told (`/clear`, a rewind, a compaction that dropped rows), so what they
+        // hold is not a prefix of it any more. Said once, for this session only: they drop their window and fetch the newest page, which is
+        // what a loaded transcript does too (never a flood of `ItemAppended`). A client from before this event ignores it as `Unknown`.
+        // Known limit: a shrink is seen by length. A clear followed, inside ONE diff step, by enough new items to reach the old length is not
+        // seen (the app clears and sends in separate Host turns, each diffed; only a direct write to `t.items` could do both in one).
+        if s.transcript_loaded() && items.len() < old.items {
+            tracing::info!(session = %key, was = old.items, now = items.len(), "transcript shrank: followers reset");
+            out.push(Event::TranscriptReset { session_id: key.clone(), total: items.len() });
+            old.items = items.len();
+            old.tail = tail_of(items);
+            old.open_permissions.clear();
+        }
         if old.info.status != info.status {
             out.push(Event::StatusChanged { session_id: key.clone(), status: info.status });
         }
@@ -338,6 +350,55 @@ mod cost_tests {
         h.sessions[0].t.end_turn(&serde_json::json!({"stopReason": "end_turn"}), 1);
         fold(&mut view, diff_sessions(&h, &mut seen));
         assert_eq!(view, h.sessions[0].t.items.to_vec());
+    }
+
+    fn user(h: &mut Host, text: &str) {
+        h.sessions[0].t.items.push(Item::User { text: text.into(), images: vec![], files: vec![], at: 0, system: None });
+    }
+
+    /// Card #721: `/clear` empties the transcript and plants the brief. The followers are told once, for this session, that the transcript
+    /// was replaced; the message sent after it is an append at the new index. Nothing is said about a session that did not change.
+    #[test]
+    fn a_clear_resets_the_followers_of_that_session_only() {
+        let mut h = host_with(2);
+        let mut seen = std::collections::HashMap::new();
+        for i in 0..5 {
+            user(&mut h, &format!("old {i}"));
+        }
+        for s in &mut h.sessions {
+            s.transcript_loaded = true;
+        }
+        diff_sessions(&h, &mut seen);
+        h.edit(1, crate::edit::SessionEdit::Clear { instructions: Some("brief".into()) });
+        let evs = diff_sessions(&h, &mut seen);
+        let resets: Vec<_> = evs.iter().filter(|e| matches!(e, moe_proto::Event::TranscriptReset { .. })).collect();
+        assert_eq!(resets, [&moe_proto::Event::TranscriptReset { session_id: "k0".into(), total: 1 }], "{evs:?}");
+        assert!(!evs.iter().any(|e| matches!(e, moe_proto::Event::ItemAppended { .. })), "no flood of appends: followers fetch the page");
+        user(&mut h, "new");
+        let evs = diff_sessions(&h, &mut seen);
+        assert!(matches!(evs.as_slice(), [moe_proto::Event::ItemAppended { index: 1, .. }]), "{evs:?}");
+        let evs = diff_sessions(&h, &mut seen);
+        assert!(evs.is_empty(), "{evs:?}");
+    }
+
+    /// Card #721: the rewind (ADR 0020) truncates the transcript; the compaction's idle marker is dropped with `retain`. Both shrink it.
+    #[test]
+    fn a_rewind_and_a_dropped_row_reset_the_followers() {
+        let mut h = host_with(1);
+        let mut seen = std::collections::HashMap::new();
+        for i in 0..6 {
+            user(&mut h, &format!("m{i}"));
+        }
+        h.sessions[0].transcript_loaded = true;
+        diff_sessions(&h, &mut seen);
+        h.sessions[0].t.items.truncate(2);
+        let evs = diff_sessions(&h, &mut seen);
+        assert!(evs.contains(&moe_proto::Event::TranscriptReset { session_id: "k0".into(), total: 2 }), "{evs:?}");
+        h.sessions[0].t.items.push(Item::Compact { done: false, from: 0, to: None, idle: true });
+        diff_sessions(&h, &mut seen);
+        h.sessions[0].t.items.retain(|it| !matches!(it, Item::Compact { .. }));
+        let evs = diff_sessions(&h, &mut seen);
+        assert!(evs.contains(&moe_proto::Event::TranscriptReset { session_id: "k0".into(), total: 2 }), "{evs:?}");
     }
 
     /// Card #630: a step over sessions that did not change builds no info and allocates nothing per session; the cost used to be quadratic

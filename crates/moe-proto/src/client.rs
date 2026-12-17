@@ -258,7 +258,7 @@ impl SessionMirror {
     pub fn apply(&mut self, env: Envelope) -> bool {
         let touched: Option<String> = match &env.event {
             Event::SessionUpserted { session } => Some(session.session_id.clone()),
-            Event::StatusChanged { session_id, .. } | Event::ItemAppended { session_id, .. } | Event::ItemUpdated { session_id, .. } => Some(session_id.clone()),
+            Event::StatusChanged { session_id, .. } | Event::TranscriptReset { session_id, .. } | Event::ItemAppended { session_id, .. } | Event::ItemUpdated { session_id, .. } => Some(session_id.clone()),
             Event::Reply { id, .. } => self.asked.get(id).cloned(),
             _ => None,
         };
@@ -309,6 +309,19 @@ impl SessionMirror {
                 } else {
                     return false;
                 }
+                true
+            }
+            Event::TranscriptReset { session_id, total } => {
+                // Card #721: the transcript shrank or was replaced. This session only: drop the window and what was asked for it (a page
+                // in flight describes the old transcript and is ignored when it lands), then ask for the newest page again.
+                let Some(s) = self.sessions.get_mut(&session_id) else { return false };
+                s.items.clear();
+                s.base = 0;
+                s.total = total;
+                s.fetched = false;
+                s.refused = false;
+                s.page_in_flight = None;
+                self.asked.retain(|_, k| *k != session_id);
                 true
             }
             Event::ItemUpdated { session_id, index, item } => {
@@ -585,5 +598,89 @@ mod refused_fetch_tests {
         assert_eq!(m.wanted(100).len(), 0);
         m.apply(env(5, Event::Resync { head_seq: 5 }));
         assert_eq!(m.wanted(100).len(), 1, "a resync starts over");
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::*;
+    use crate::{IndexedItem, PROTOCOL, Reply, SessionInfo, SessionStatus, TranscriptPage};
+
+    fn env(seq: u64, event: Event) -> Envelope {
+        Envelope { v: PROTOCOL, seq, ts: 0, event }
+    }
+
+    fn info(key: &str) -> SessionInfo {
+        SessionInfo { session_id: key.into(), title: "t".into(), agent: "claude".into(), cwd: "/tmp".into(), status: SessionStatus::Idle, parent: None, plan: vec![], last_message: None, turns: 0, tokens: 0 }
+    }
+
+    fn agent(t: &str) -> crate::Item {
+        crate::Item::Agent { text: t.into(), images: vec![] }
+    }
+
+    fn page(items: &[&str]) -> Reply {
+        let list = items.iter().enumerate().map(|(index, t)| IndexedItem { index, item: agent(t) }).collect();
+        TranscriptPage { items: list, total: items.len(), has_more: false, loaded: true }.into()
+    }
+
+    /// Feeds the newest page of `key` the way a client does: `wanted`, `sent`, the host's answer.
+    fn fetch(m: &mut SessionMirror, key: &str, id: u64, items: &[&str]) {
+        let asks = m.wanted(100);
+        assert!(asks.iter().any(|(k, _)| k == key), "{key} asks for its page");
+        m.sent(key, RequestId(id));
+        m.apply(env(id, Event::Reply { id: RequestId(id), reply: page(items) }));
+    }
+
+    fn texts(m: &SessionMirror, key: &str) -> Vec<String> {
+        let w = m.session(key).unwrap().window();
+        w.iter().map(|i| match i { crate::Item::Agent { text, .. } => text.clone(), other => format!("{other:?}") }).collect()
+    }
+
+    /// Card #721: `/clear` shrank the transcript. The reset drops the window of that session only, the next page replaces it, and a new
+    /// item at an index the old window held is not grafted into the old rows.
+    #[test]
+    fn a_reset_drops_the_window_of_that_session_only_and_the_next_page_replaces_it() {
+        let mut m = SessionMirror::default();
+        for k in ["a", "b"] {
+            m.apply(env(1, Event::SessionUpserted { session: info(k) }));
+        }
+        m.want_all();
+        fetch(&mut m, "a", 1, &["a0", "a1", "a2", "a3"]);
+        fetch(&mut m, "b", 2, &["b0", "b1"]);
+        assert!(m.apply(env(3, Event::TranscriptReset { session_id: "a".into(), total: 1 })));
+        assert_eq!(texts(&m, "b"), ["b0", "b1"], "the other session keeps its window");
+        assert!(!m.session("a").unwrap().is_fetched());
+        // The new message lands before the page does: it is covered by the page, never grafted.
+        m.apply(env(4, Event::ItemAppended { session_id: "a".into(), index: 1, item: agent("new") }));
+        assert!(m.session("a").unwrap().window().iter().next().is_none());
+        fetch(&mut m, "a", 3, &["brief", "new"]);
+        assert_eq!(texts(&m, "a"), ["brief", "new"]);
+        assert_eq!(m.session("a").unwrap().window().len(), 2);
+    }
+
+    /// A page asked before the reset describes the old transcript: its late answer is ignored.
+    #[test]
+    fn a_page_in_flight_during_a_reset_is_ignored() {
+        let mut m = SessionMirror::default();
+        m.apply(env(1, Event::SessionUpserted { session: info("a") }));
+        m.want("a");
+        m.sent("a", RequestId(7));
+        m.apply(env(2, Event::TranscriptReset { session_id: "a".into(), total: 1 }));
+        m.apply(env(3, Event::Reply { id: RequestId(7), reply: page(&["old0", "old1", "old2"]) }));
+        assert!(texts(&m, "a").is_empty(), "the old page did not land");
+        fetch(&mut m, "a", 8, &["brief"]);
+        assert_eq!(texts(&m, "a"), ["brief"]);
+    }
+
+    /// A reset for a session the mirror does not know changes nothing and an `Unknown` event (what a client from before #721 gets) leaves the window alone.
+    #[test]
+    fn an_unknown_session_and_an_unknown_event_change_nothing() {
+        let mut m = SessionMirror::default();
+        m.apply(env(1, Event::SessionUpserted { session: info("a") }));
+        m.want("a");
+        fetch(&mut m, "a", 1, &["a0"]);
+        assert!(!m.apply(env(2, Event::TranscriptReset { session_id: "zzz".into(), total: 0 })));
+        assert!(!m.apply(env(3, Event::Unknown)));
+        assert_eq!(texts(&m, "a"), ["a0"]);
     }
 }

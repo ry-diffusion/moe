@@ -212,6 +212,7 @@ fn events() -> Vec<Event> {
         Event::ItemAppended { session_id: s("a1b2c3"), index: 4, item: Item::Agent { text: s("Done."), images: vec![] } },
         Event::ItemUpdated { session_id: s("a1b2c3"), index: 4, item: Item::Thought { text: s("Hmm."), at: 0, ms: 0 } },
         Event::StatusChanged { session_id: s("a1b2c3"), status: SessionStatus::Idle },
+        Event::TranscriptReset { session_id: s("a1b2c3"), total: 1 },
         Event::PermissionRequested { session_id: s("a1b2c3"), index: 5, permission: permission() },
         Event::CardChanged { card: card() },
         Event::BoardVersion { version: 88 },
@@ -419,4 +420,28 @@ fn card_board_extras_are_additive_in_v1() {
     full.bundle = true;
     let back: CardView = serde_json::from_value(serde_json::to_value(&full).unwrap()).unwrap();
     assert_eq!(back, full);
+}
+
+/// Card #721: `transcript_reset` is additive. A client built before it knew these kinds only; its decoder turns any other `type` into
+/// `Event::Unknown` (the rule `a_client_survives_a_newer_daemon` locks) and the connection goes on. Locked here against the new fixture:
+/// the kind is not one of the old ones, and the fixture's body is what an old client's lenient decode skips.
+#[test]
+fn a_client_from_before_transcript_reset_decodes_it_as_unknown() {
+    const BEFORE_721: &[&str] = &[
+        "session_upserted", "item_appended", "item_updated", "status_changed", "permission_requested", "card_changed", "board_version", "settings_changed", "notice",
+        "resource_sample", "term_output", "port_detected", "stream_data", "stream_closed", "stream_credit", "resync", "result", "error",
+    ];
+    let text = fs::read_to_string(dir().join("event_transcript_reset.json")).unwrap();
+    let v: Value = serde_json::from_str(&text).unwrap();
+    let kind = v["type"].as_str().unwrap();
+    assert!(!BEFORE_721.contains(&kind), "an old client does not know {kind}");
+    // What every client does with a kind it does not know (the old client's path for this body):
+    let mut renamed = v.clone();
+    renamed["type"] = Value::String("kind_from_the_future".into());
+    let e: Envelope = serde_json::from_value(renamed).unwrap();
+    assert_eq!(e.event, Event::Unknown);
+    assert_eq!(e.seq, 42, "the envelope's seq survives, so resume stays right");
+    // And the new client reads it for what it is.
+    let e: Envelope = serde_json::from_value(v).unwrap();
+    assert_eq!(e.event, Event::TranscriptReset { session_id: "a1b2c3".into(), total: 1 });
 }

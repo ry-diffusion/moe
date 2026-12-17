@@ -409,3 +409,4 @@ pub(crate) fn db_card(id: i64) -> moe_db::Card {
 pub(crate) fn mcp_call(moe: &Entity<Moe>, vcx: &mut VisualTestContext, tool: &str, args: serde_json::Value, from: &str) -> Result<String, String> {
     super::mcp::characterization::characterization_call(moe, vcx, &super::mcp::characterization::req(tool, args, Some(from)))
 }
+mod clear_721;
