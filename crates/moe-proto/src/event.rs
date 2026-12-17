@@ -24,6 +24,10 @@ pub enum Event {
     ItemAppended { session_id: String, index: usize, #[serde(deserialize_with = "moe_core::lenient_item")] item: Item },
     ItemUpdated { session_id: String, index: usize, #[serde(deserialize_with = "moe_core::lenient_item")] item: Item },
     StatusChanged { session_id: String, status: SessionStatus },
+    /// The session's transcript shrank or was replaced (`/clear`, a rewind, a compaction that dropped rows; card #721): a follower drops
+    /// its window of THIS session and fetches the newest page again. `total` is how many items the transcript has now. Additive in v1
+    /// (ADR 0058, 0063): a client from before this event decodes it as [`Event::Unknown`] and ignores it, and keeps the old rows.
+    TranscriptReset { session_id: String, total: usize },
     PermissionRequested { session_id: String, index: usize, permission: Permission },
     CardChanged { card: CardView },
     /// The board changed; clients holding a snapshot refetch when this moves.
@@ -118,7 +122,7 @@ impl Event {
 
     /// Every `type` string a client of this version knows, in declaration order.
     pub const KINDS: &'static [&'static str] = &[
-        "session_upserted", "item_appended", "item_updated", "status_changed", "permission_requested", "card_changed", "board_version", "settings_changed", "notice",
+        "session_upserted", "item_appended", "item_updated", "status_changed", "transcript_reset", "permission_requested", "card_changed", "board_version", "settings_changed", "notice",
         "resource_sample", "term_output", "port_detected", "stream_data", "stream_closed", "stream_credit", "resync", "result", "error",
     ];
 
@@ -129,6 +133,7 @@ impl Event {
             Event::ItemAppended { .. } => "item_appended",
             Event::ItemUpdated { .. } => "item_updated",
             Event::StatusChanged { .. } => "status_changed",
+            Event::TranscriptReset { .. } => "transcript_reset",
             Event::PermissionRequested { .. } => "permission_requested",
             Event::CardChanged { .. } => "card_changed",
             Event::BoardVersion { .. } => "board_version",
