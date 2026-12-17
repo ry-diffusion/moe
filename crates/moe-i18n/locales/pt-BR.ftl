@@ -1192,3 +1192,25 @@ term-unavailable = O terminal não está disponível neste dispositivo.
 
 # Settings: a row only the desktop can serve, on a device that cannot (card #698)
 set-native-only = Só disponível no app Moe para desktop. Este dispositivo não faz isso.
+
+# Pacotes de cards no board (card #697, ADR 0095)
+bundle-label = Pacote
+bundle-progress = { $done }/{ $n } feitos
+bundle-state-todo = A fazer
+bundle-state-done = Feito
+bundle-state-back = Voltou ao inbox
+bundle-take-out = Tirar do pacote
+bundle-join = Juntar num pacote
+bundle-join-n = Juntar { $n } cards num pacote
+bundle-join-max = Juntar num pacote (no máximo { $max } cards)
+bundle-default-title = Pacote: { $first }
+bundle-default-more = { $title } +{ $n }
+bundle-open = Detalhes
+bundle-collapse = Recolher
+bundle-expand = Expandir
+bundle-detail-title = Pacote #{ $id }
+bundle-detail-spec = Spec
+bundle-detail-log = Log
+bundle-detail-loading = Carregando…
+bundle-detail-empty = Nada registrado ainda.
+bundle-select-tip = Ctrl/⌘ + clique seleciona cards para juntar

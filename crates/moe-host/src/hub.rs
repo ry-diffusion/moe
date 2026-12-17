@@ -542,6 +542,8 @@ mod tests {
             design_checked: false,
             sent_back: false,
             persona: None,
+            pack_id: None,
+            bundle: false,
         }
     }
 

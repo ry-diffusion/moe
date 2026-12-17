@@ -40,6 +40,8 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
         design_checked: false,
         sent_back: false,
         persona: None,
+        pack_id: c.pack_id,
+        bundle: c.bundle,
     }
 }
 
@@ -159,5 +161,46 @@ impl Host {
         };
         let id = self.resolve_session(key, None).ok()?;
         self.sessions.iter().find(|s| s.id == id && !s.transcript_loaded).map(|s| s.id)
+    }
+}
+
+#[cfg(test)]
+mod bundle_rule_tests {
+    use super::*;
+    use moe_core::bundle::{Packed, join_refusal, members_of};
+
+    /// Card #697: the board reads the membership through `CardView`, the database and the MCP through `moe_db::Card`; both answer the one
+    /// rule of `moe_core::bundle`, state by state, with the same words.
+    #[test]
+    fn the_board_and_the_database_apply_the_same_join_rule() {
+        let mut checked = 0;
+        for lane in ["inbox", "building", "done"] {
+            for held in [false, true] {
+                for bundle in [false, true] {
+                    for pack_id in [None, Some(5), Some(9)] {
+                        for project in ["p", "q"] {
+                            let c = moe_db::Card { id: 3, project: project.into(), lane: lane.into(), session_key: held.then(|| "k".to_string()), bundle, pack_id, ..Default::default() };
+                            let v = card_view_of(&c, &Shown::Full);
+                            assert_eq!((v.id(), v.lane(), v.held(), v.is_bundle(), v.pack_id(), v.project()), (c.id(), c.lane(), c.held(), c.is_bundle(), c.pack_id(), c.project()), "{c:?}");
+                            assert_eq!(join_refusal(&v, "p", 9), join_refusal(&c, "p", 9), "{c:?}");
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 72);
+    }
+
+    #[test]
+    fn the_members_of_a_bundle_are_the_same_cards_in_the_view_and_in_the_database_rows() {
+        let rows: Vec<moe_db::Card> = [(1, true, None), (2, false, Some(1)), (3, false, Some(1)), (4, false, None), (5, false, Some(8))]
+            .into_iter()
+            .map(|(id, bundle, pack_id)| moe_db::Card { id, bundle, pack_id, ..Default::default() })
+            .collect();
+        let views: Vec<CardView> = rows.iter().map(|c| card_view_of(c, &Shown::Stub)).collect();
+        let ids = |v: Vec<&dyn Packed>| v.into_iter().map(Packed::id).collect::<Vec<_>>();
+        assert_eq!(ids(members_of(&views, 1).into_iter().map(|m| m as &dyn Packed).collect()), ids(members_of(&rows, 1).into_iter().map(|m| m as &dyn Packed).collect()));
+        assert_eq!(members_of(&views, 1).len(), 2, "a stub keeps the membership too");
     }
 }

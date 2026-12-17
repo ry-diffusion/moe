@@ -11,6 +11,7 @@ license.workspace = true
 test-support = []
 
 [dependencies]
+moe-core.workspace = true
 dirs.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

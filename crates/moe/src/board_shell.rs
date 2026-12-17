@@ -130,6 +130,8 @@ impl Moe {
                 self.stop_orchestrator(project, cx);
                 self.start_orchestrator(project.to_path_buf(), cx);
             }
+            BoardAct::Bundle(op) => self.run_bundle_op(project, op, cx),
+            BoardAct::BundleDetail(pack) => self.open_bundle_detail(pack, cx),
         }
     }
 }
@@ -389,6 +391,61 @@ impl Moe {
             seats,
             decisions,
         }
+    }
+
+    /// A bundle gesture of the board (the menu, a drop on a bundle, a member dragged out): the same function the MCP's `board_bundle` calls
+    /// writes it (card #697), then the Host re-reads the board so every client sees the new membership. A refusal is logged and changes nothing.
+    pub(crate) fn run_bundle_op(&mut self, project: &Path, op: moe_ui::board::BundleOp, cx: &mut Context<Self>) {
+        use moe_host::orchestra::bundle::{BundleEdit, apply_edit};
+        use moe_ui::board::BundleOp;
+        let key = moe_host::orchestra::project_key(project);
+        let edit = match op {
+            BundleOp::Create { title, cards } => BundleEdit::Create { title, spec: String::new(), cards },
+            BundleOp::Add { pack, cards } => BundleEdit::Change { pack, add: cards, remove: vec![], note: None },
+            BundleOp::Remove { pack, card } => BundleEdit::Change { pack, add: vec![], remove: vec![card], note: None },
+        };
+        let written = moe_host::store::call("board bundle", move |db| Ok(apply_edit(db, &key, &edit)));
+        cx.spawn(async move |this, cx| {
+            match written.await {
+                Some(Ok(text)) => tracing::info!(%text, "bundle changed from the board"),
+                Some(Err(e)) => tracing::warn!(error = %e, "bundle change refused"),
+                None => tracing::warn!("bundle change was not written"),
+            }
+            this.update(cx, |m, _| m.hpost("bundle_dirty", |h| { h.board_dirty(); })).ok();
+        })
+        .detach();
+    }
+
+    /// A bundle's details: its own spec and log and each member's, read off the UI thread.
+    pub(crate) fn open_bundle_detail(&mut self, pack: i64, cx: &mut Context<Self>) {
+        use moe_ui::board_view::{PackDetail, PackPart};
+        self.ui.board.pack_detail = Some(PackDetail { pack, parts: vec![] });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let parts = cx
+                .background_executor()
+                .spawn(async move {
+                    let part = |id: i64, own: bool| {
+                        moe_host::store::read("bundle detail", move |db| {
+                            let c = db.card(id)?;
+                            let log = db.events(id)?.into_iter().map(|e| (e.kind, e.text)).collect();
+                            let spec = if own { moe_host::orchestra::bundle::own_spec(&c.spec).to_string() } else { c.spec };
+                            Ok(PackPart { id, title: c.title, spec, log })
+                        })
+                    };
+                    let members = moe_host::store::read("bundle members", move |db| Ok(db.bundle_members(pack)?.into_iter().map(|m| m.id).collect::<Vec<_>>())).unwrap_or_default();
+                    std::iter::once(part(pack, true)).chain(members.into_iter().map(|m| part(m, false))).flatten().collect::<Vec<_>>()
+                })
+                .await;
+            this.update(cx, |m, cx| {
+                if m.ui.board.pack_detail.as_ref().is_some_and(|d| d.pack == pack) {
+                    m.ui.board.pack_detail = Some(PackDetail { pack, parts });
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Opens the "Link design" popup: lists the frames of the open design document off the UI thread.

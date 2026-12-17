@@ -55,6 +55,7 @@ mod panels_703;
 mod inspector_702;
 mod design_704;
 mod board_701;
+mod board_697;
 mod settings_684;
 mod settings_698;
 mod chrome_708;

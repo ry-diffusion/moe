@@ -81,10 +81,40 @@ fn member_json(m: &Card) -> Value {
 /// so a consumer that does not know bundles sees what it always saw.
 pub fn board_fields(card: &Card, all: &[Card]) -> Vec<(&'static str, Value)> {
     if card.bundle {
-        let members: Vec<Value> = all.iter().filter(|m| m.pack_id == Some(card.id)).map(member_json).collect();
+        let members: Vec<Value> = moe_core::bundle::members_of(all, card.id).into_iter().map(member_json).collect();
         return vec![("bundle", json!({"members": members}))];
     }
     card.pack_id.map_or_default(|p| vec![("bundle_of", json!(p))])
+}
+
+/// A change of bundles asked by the MCP's `board_bundle` or by the board (a drop, the "Bundle" menu): one description, one function that
+/// writes it ([`apply_edit`]), so the two doors cannot differ in what they allow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BundleEdit {
+    Create { title: String, spec: String, cards: Vec<i64> },
+    Change { pack: i64, add: Vec<i64>, remove: Vec<i64>, note: Option<String> },
+}
+
+/// Writes `edit` in the database (all the rules are `moe_db::bundle`'s, which call `moe_core::bundle`) and says what happened.
+pub fn apply_edit(db: &moe_db::Db, project: &str, edit: &BundleEdit) -> Result<String, String> {
+    match edit {
+        BundleEdit::Create { title, spec, cards } => {
+            let id = db.create_bundle(project, title, spec, cards).map_err(|e| e.to_string())?;
+            Ok(format!("bundle #{id} created in the inbox with {} member(s); Autopilot and spawn_worker start the bundle, never a member", cards.len()))
+        }
+        BundleEdit::Change { pack, add, remove, note } => {
+            if add.is_empty() && remove.is_empty() {
+                return Err("add and/or remove is required with bundle=<id>".into());
+            }
+            if !add.is_empty() {
+                db.bundle_add_members(*pack, add).map_err(|e| e.to_string())?;
+            }
+            if !remove.is_empty() {
+                db.bundle_remove_members(*pack, remove, note.as_deref()).map_err(|e| e.to_string())?;
+            }
+            Ok(format!("bundle #{pack} updated"))
+        }
+    }
 }
 
 impl Host {
@@ -170,6 +200,25 @@ mod tests {
         assert_eq!(board_fields(&a, &all), vec![("bundle_of", json!(1))]);
         assert!(board_fields(&plain, &all).is_empty(), "a card outside bundles keeps the shape it always had");
         assert!(reviewer_block(&[]).is_empty() && reviewer_block(&[a]).contains("#5 a"));
+    }
+
+    /// Card #697: the MCP's `board_bundle` and the board's gestures write through `apply_edit`: create, add, take out, and the same refusals.
+    #[test]
+    fn apply_edit_is_the_one_writer_of_bundles() {
+        let db = moe_db::Db::memory().unwrap();
+        let card = |t: &str| db.add_card(&moe_db::NewCard { project: "p".into(), title: t.into(), ..Default::default() }).unwrap();
+        let (a, b, c) = (card("a"), card("b"), card("c"));
+        let said = apply_edit(&db, "p", &BundleEdit::Create { title: "pacote".into(), spec: String::new(), cards: vec![a, b] }).unwrap();
+        assert!(said.contains("created in the inbox with 2 member(s)"), "{said}");
+        let pack = db.card(a).unwrap().pack_id.expect("a joined");
+        assert_eq!(apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![c], remove: vec![], note: None }).unwrap(), format!("bundle #{pack} updated"));
+        assert_eq!(db.card(c).unwrap().pack_id, Some(pack));
+        apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![], remove: vec![b], note: None }).unwrap();
+        assert_eq!(db.card(b).unwrap().pack_id, None);
+        // The refusals are the rule's: a member twice, a change that names nothing, a card of another project.
+        assert!(apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![c], remove: vec![], note: None }).unwrap_err().contains("already a member"));
+        assert!(apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![], remove: vec![], note: None }).unwrap_err().contains("add and/or remove"));
+        assert!(apply_edit(&db, "other", &BundleEdit::Create { title: "x".into(), spec: String::new(), cards: vec![b] }).unwrap_err().contains("another project"));
     }
 
     // ---- on the Host, over the shared in-memory store ----

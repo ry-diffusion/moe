@@ -88,6 +88,8 @@ fn card() -> CardView {
         design_checked: false,
         sent_back: false,
         persona: None,
+        pack_id: None,
+        bundle: false,
     }
 }
 
@@ -404,7 +406,7 @@ fn card_board_extras_are_additive_in_v1() {
     let c: CardView = serde_json::from_str(old).expect("an old card decodes");
     assert!(c.blockers.is_empty() && c.frames.is_empty() && !c.design_checked && !c.sent_back && c.persona.is_none());
     let json = serde_json::to_value(&c).unwrap();
-    for k in ["blockers", "frames", "design_checked", "sent_back", "persona"] {
+    for k in ["blockers", "frames", "design_checked", "sent_back", "persona", "pack_id", "bundle"] {
         assert!(json.get(k).is_none(), "{k} is skipped when empty");
     }
     let mut full = card();
@@ -413,6 +415,8 @@ fn card_board_extras_are_additive_in_v1() {
     full.design_checked = true;
     full.sent_back = true;
     full.persona = Some(moe_proto::PersonaRef { name: s("Pip"), character: s("careful"), lessons: 2 });
+    full.pack_id = Some(2);
+    full.bundle = true;
     let back: CardView = serde_json::from_value(serde_json::to_value(&full).unwrap()).unwrap();
     assert_eq!(back, full);
 }

@@ -183,40 +183,21 @@ async fn board_bundle(h: &HostHandle, project: &std::path::Path, a: &Value) -> S
     let pack = a["bundle"].as_i64();
     let note = a["note"].as_str().map(str::to_string);
     let (project, title, spec) = (project_key(project), a["title"].as_str().map(str::to_string), a["spec"].as_str().unwrap_or_default().to_string());
-    let text = match pack {
+    let edit = match pack {
         None => {
             let Some(title) = title else { return plain(Err("title is required to create a bundle (or pass bundle=<id> to change one)".into())) };
             if cards.is_empty() {
                 return plain(Err("cards is required: the inbox cards that become the bundle's members (1 to 6)".into()));
             }
-            let n = cards.len();
-            let made = store::call("create bundle", move |db| Ok(db.create_bundle(&project, &title, &spec, &cards).map_err(|e| e.to_string()))).await;
-            match made {
-                None => return plain(Err("could not create the bundle".into())),
-                Some(Err(e)) => return plain(Err(e)),
-                Some(Ok(id)) => format!("bundle #{id} created in the inbox with {n} member(s); Autopilot and spawn_worker start the bundle, never a member"),
-            }
+            crate::orchestra::bundle::BundleEdit::Create { title, spec, cards }
         }
-        Some(pack) => {
-            if add.is_empty() && remove.is_empty() {
-                return plain(Err("add and/or remove is required with bundle=<id>".into()));
-            }
-            let done = store::call("change bundle", move |db| {
-                if !add.is_empty() && let Err(e) = db.bundle_add_members(pack, &add) {
-                    return Ok(Err(e.to_string()));
-                }
-                if !remove.is_empty() && let Err(e) = db.bundle_remove_members(pack, &remove, note.as_deref()) {
-                    return Ok(Err(e.to_string()));
-                }
-                Ok(Ok(()))
-            })
-            .await;
-            match done {
-                None => return plain(Err("could not change the bundle".into())),
-                Some(Err(e)) => return plain(Err(e)),
-                Some(Ok(())) => format!("bundle #{pack} updated"),
-            }
-        }
+        Some(pack) => crate::orchestra::bundle::BundleEdit::Change { pack, add, remove, note },
+    };
+    let done = store::call("change bundles", move |db| Ok(crate::orchestra::bundle::apply_edit(db, &project, &edit))).await;
+    let text = match done {
+        None => return plain(Err("could not change the bundle".into())),
+        Some(Err(e)) => return plain(Err(e)),
+        Some(Ok(text)) => text,
     };
     h.post(crate::host::Host::board_dirty);
     board_changed(Ok(text))

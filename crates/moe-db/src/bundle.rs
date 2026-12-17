@@ -11,8 +11,28 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{CARD_COLS, Card, Db, DbError, Result, card_row, now};
 
-/// The most members a bundle holds, so one review can read it.
-pub const MAX_MEMBERS: usize = 6;
+pub use moe_core::bundle::MAX_MEMBERS;
+
+impl moe_core::bundle::Packed for Card {
+    fn id(&self) -> i64 {
+        self.id
+    }
+    fn project(&self) -> &str {
+        &self.project
+    }
+    fn lane(&self) -> &str {
+        &self.lane
+    }
+    fn held(&self) -> bool {
+        self.session_key.is_some()
+    }
+    fn is_bundle(&self) -> bool {
+        self.bundle
+    }
+    fn pack_id(&self) -> Option<i64> {
+        self.pack_id
+    }
+}
 
 /// Where the members' list starts in a bundle's spec; everything above it is the orchestrator's own text.
 pub const SPEC_MARK: &str = "\n\n---\nMembros do pacote:";
@@ -136,21 +156,8 @@ fn refresh_spec(conn: &Connection, pack: i64) -> Result<()> {
 fn check_joinable(conn: &Connection, project: &str, pack: i64, ids: &[i64]) -> Result<()> {
     for &id in ids {
         let c = get(conn, id)?;
-        let why = if c.project != project {
-            Some("it is in another project")
-        } else if c.bundle {
-            Some("it is a bundle itself")
-        } else if let Some(p) = c.pack_id.filter(|p| *p != pack) {
-            return Err(bad(format!("card #{id} is already in bundle #{p}; take it out of that one first")));
-        } else if c.pack_id == Some(pack) {
-            Some("it is already a member")
-        } else if c.lane != "inbox" || c.session_key.is_some() {
-            Some("only cards in the inbox with no worker join a bundle")
-        } else {
-            None
-        };
-        if let Some(why) = why {
-            return Err(bad(format!("card #{id} cannot join bundle #{pack}: {why}")));
+        if let Some(why) = moe_core::bundle::join_refusal(&c, project, pack) {
+            return Err(bad(why));
         }
     }
     let mut once = HashSet::new();

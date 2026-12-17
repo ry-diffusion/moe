@@ -2,6 +2,7 @@
 //! strip, the empty-board callout, the Consequences section of a card and the project's badge. The lanes and the cards come next.
 //! Clicks on the strip and the callout reach the shell through [`ShellActions::board_open_orchestrator`].
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use gpui::component::menu::{PopupMenu, PopupMenuItem};
@@ -32,6 +33,10 @@ pub fn lane_older(count: usize) -> usize {
 pub struct DragCard {
     pub id: i64,
     pub title: String,
+    /// The bundle the card is dragged out of (it is a member shown inside that bundle's card); `None` for a card of a lane.
+    pub pack: Option<i64>,
+    /// The card may join a bundle now (`moe_core::bundle::join_refusal` found nothing): a bundle in the inbox accepts the drop.
+    pub free: bool,
 }
 
 impl Render for DragCard {
@@ -154,6 +159,18 @@ pub enum BoardAct {
     WipLimit(i64),
     /// Stop the orchestrator and start it again.
     RestartOrchestrator,
+    /// A change of bundles (card #697): the Host writes it through the same function as the MCP's `board_bundle`.
+    Bundle(BundleOp),
+    /// Open the details of a bundle: its spec and log, and each member's (read off the UI thread into `Ui::board.pack_detail`).
+    BundleDetail(i64),
+}
+
+/// What the board asks of a bundle: the three gestures (the "Bundle" menu, a card dropped on a bundle, a member dragged out).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BundleOp {
+    Create { title: String, cards: Vec<i64> },
+    Add { pack: i64, cards: Vec<i64> },
+    Remove { pack: i64, card: i64 },
 }
 
 /// One line of a board menu, as data: a remote client draws the same menu from the same entries.
@@ -360,5 +377,202 @@ mod tests {
             ("Working on auth.rs now".into(), false)
         );
         assert_eq!(clean_status_line("   \n  "), (String::new(), false));
+    }
+}
+
+// ---- Bundles (card #697, ADR 0095). The rule is `moe_core::bundle`'s, the one the database and the MCP apply. ----
+
+use moe_core::bundle::{join_refusal, MAX_MEMBERS};
+use moe_proto::CardView;
+
+/// The title a bundle made from the board gets: the first card's, with how many more joined.
+pub fn default_bundle_title(i: &I18n, titles: &[&str]) -> String {
+    let first = titles.first().copied().unwrap_or_default();
+    let title = i.ta("bundle-default-title", &[("first", first.into())]);
+    match titles.len() {
+        0 | 1 => title,
+        n => i.ta("bundle-default-more", &[("title", title.into()), ("n", (n - 1).into())]),
+    }
+}
+
+/// The cards of `picked` plus `card` that may join a new bundle (inbox, no worker, no bundle), by id.
+pub fn joinable_selection<S: std::hash::BuildHasher>(cards: &[CardView], picked: &HashSet<i64, S>, card: &CardView) -> Vec<i64> {
+    let mut ids: Vec<i64> = cards.iter().filter(|c| (picked.contains(&c.id) || c.id == card.id) && join_refusal(*c, &card.project, 0).is_none()).map(|c| c.id).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// The "Bundle" entries of an inbox card's menu; empty when the card cannot join (so nothing else changes in the menu).
+pub fn join_menu<S: std::hash::BuildHasher>(i: &I18n, cards: &[CardView], picked: &HashSet<i64, S>, card: &CardView) -> Vec<MenuEntry> {
+    if join_refusal(card, &card.project, 0).is_some() {
+        return vec![];
+    }
+    let ids = joinable_selection(cards, picked, card);
+    if ids.len() > MAX_MEMBERS {
+        return vec![MenuEntry::note(i.ta("bundle-join-max", &[("max", MAX_MEMBERS.into())]))];
+    }
+    let label = if ids.len() > 1 { i.ta("bundle-join-n", &[("n", ids.len().into())]) } else { i.t("bundle-join") };
+    let titles: Vec<&str> = ids.iter().filter_map(|id| cards.iter().find(|c| c.id == *id)).map(|c| c.title.as_str()).collect();
+    vec![MenuEntry::item(label, false, BoardAct::Bundle(BundleOp::Create { title: default_bundle_title(i, &titles), cards: ids }))]
+}
+
+/// The entry of a member's menu: take it out of its bundle. No rule of its own: the write is the MCP's `remove`, which the database judges.
+pub fn member_menu(i: &I18n, member: &CardView) -> Vec<MenuEntry> {
+    match member.pack_id {
+        Some(pack) => vec![MenuEntry::item(i.t("bundle-take-out"), false, BoardAct::Bundle(BundleOp::Remove { pack, card: member.id }))],
+        _ => vec![],
+    }
+}
+
+/// The bundles the board really draws: every bundle, except the done ones the done lane leaves out (it draws only the newest
+/// [`DONE_LANE_MAX`]). Only members of these are hidden, so a member of a bundle that is not drawn stays in its lane.
+pub fn drawn_bundles(cards: &[CardView]) -> HashSet<i64> {
+    let mut done: Vec<i64> = cards.iter().filter(|c| c.lane == moe_proto::Lane::Done && c.pack_id.is_none()).map(|c| c.id).collect();
+    done.sort_unstable_by_key(|id| std::cmp::Reverse(*id));
+    let cut = done.get(DONE_LANE_MAX.saturating_sub(1)).copied();
+    cards.iter().filter(|c| c.bundle && (c.lane != moe_proto::Lane::Done || cut.is_none_or(|cut| c.id >= cut))).map(|c| c.id).collect()
+}
+
+/// The cards the lane `lane` draws: its own, less the members drawn inside their bundle's card. A member whose bundle is not among `cards`
+/// stays in its lane, so hiding members never loses a card.
+pub fn lane_cards<'a, S: std::hash::BuildHasher>(cards: &'a [CardView], lane: &str, packs: &HashSet<i64, S>) -> Vec<&'a CardView> {
+    cards.iter().filter(|c| c.lane.code() == lane && !moe_core::bundle::is_hidden_member(*c, packs)).collect()
+}
+
+/// What dropping `dragged` on bundle `pack` asks: add it, when it is free to join and the bundle has not started. `None` otherwise (a member
+/// dropped on a bundle, even its own, changes nothing: take it out first).
+pub fn drop_on_bundle(pack: &CardView, dragged: &DragCard) -> Option<BundleOp> {
+    (pack.bundle && pack.lane == moe_proto::Lane::Inbox && dragged.pack.is_none() && dragged.free && dragged.id != pack.id).then(|| BundleOp::Add { pack: pack.id, cards: vec![dragged.id] })
+}
+
+/// What dropping a member dragged out of its bundle on lane `lane` asks: taking it out, when it is dropped on the inbox, outside the bundle's card.
+/// A drop on another lane changes nothing (a member does not run alone).
+pub fn drop_out_on_lane(dragged: &DragCard, lane: &str) -> Option<BundleOp> {
+    let pack = dragged.pack?;
+    (lane == "inbox").then_some(BundleOp::Remove { pack, card: dragged.id })
+}
+
+#[cfg(test)]
+mod bundle_tests {
+    use super::*;
+    use moe_core::bundle::MAX_MEMBERS;
+    use moe_i18n::Lang;
+    use moe_proto::Lane;
+
+    fn card(id: i64, lane: Lane) -> CardView {
+        serde_json::from_value(serde_json::json!({"id": id, "title": format!("card {id}"), "lane": lane, "project": "p"})).unwrap()
+    }
+
+    fn pack(id: i64, lane: Lane) -> CardView {
+        CardView { bundle: true, ..card(id, lane) }
+    }
+
+    fn member(id: i64, of: i64, lane: Lane) -> CardView {
+        CardView { pack_id: Some(of), ..card(id, lane) }
+    }
+
+    fn drag(c: &CardView) -> DragCard {
+        DragCard { id: c.id, title: c.title.clone(), pack: c.pack_id, free: moe_core::bundle::join_refusal(c, &c.project, 0).is_none() }
+    }
+
+    #[test]
+    fn the_join_menu_bundles_the_picked_cards_with_the_clicked_one() {
+        let (en, pt) = (I18n::new(Lang::En), I18n::new(Lang::PtBr));
+        let all = vec![card(3, Lane::Inbox), card(1, Lane::Inbox), card(2, Lane::Inbox), card(9, Lane::Building)];
+        let none = HashSet::new();
+        // One card: the plain item, in both languages.
+        let one = join_menu(&en, &all, &none, &all[0]);
+        assert_eq!(one, vec![MenuEntry::item("Bundle selected cards", false, BoardAct::Bundle(BundleOp::Create { title: "Bundle: card 3".into(), cards: vec![3] }))]);
+        assert!(matches!(&join_menu(&pt, &all, &none, &all[0])[0], MenuEntry::Item { label, .. } if label == "Juntar num pacote"));
+        // Picked cards join, sorted by id; a picked card that is in building (it moved since) is left out.
+        let picked: HashSet<i64> = [1, 9].into();
+        let many = join_menu(&pt, &all, &picked, &all[0]);
+        assert_eq!(many.len(), 1);
+        let MenuEntry::Item { label, act: Some(BoardAct::Bundle(BundleOp::Create { title, cards })), .. } = &many[0] else { panic!("one create item: {many:?}") };
+        assert_eq!((label.as_str(), title.as_str(), cards.as_slice()), ("Juntar 2 cards num pacote", "Pacote: card 1 +1", &[1, 3][..]));
+    }
+
+    #[test]
+    fn the_join_menu_is_empty_for_a_card_that_cannot_join_and_stops_at_the_limit() {
+        let en = I18n::new(Lang::En);
+        let all: Vec<CardView> = (1..=8).map(|i| card(i, Lane::Inbox)).collect();
+        let picked: HashSet<i64> = (1..=8).collect();
+        let over = join_menu(&en, &all, &picked, &all[0]);
+        assert!(matches!(&over[..], [MenuEntry::Item { disabled: true, act: None, label, .. }] if label == &format!("Bundle (up to {MAX_MEMBERS} cards)")), "{over:?}");
+        let picked6: HashSet<i64> = (1..=6).collect();
+        assert!(matches!(&join_menu(&en, &all, &picked6, &all[0])[..], [MenuEntry::Item { disabled: false, act: Some(_), .. }]), "six is allowed");
+        for blocked in [card(1, Lane::Building), pack(1, Lane::Inbox), member(1, 5, Lane::Inbox)] {
+            assert!(join_menu(&en, std::slice::from_ref(&blocked), &HashSet::new(), &blocked).is_empty(), "{blocked:?} gets no bundle entry");
+        }
+    }
+
+    #[test]
+    fn a_member_menu_takes_it_out() {
+        let (en, pt) = (I18n::new(Lang::En), I18n::new(Lang::PtBr));
+        let m = member(4, 2, Lane::Inbox);
+        assert_eq!(member_menu(&en, &m), vec![MenuEntry::item("Take out of bundle", false, BoardAct::Bundle(BundleOp::Remove { pack: 2, card: 4 }))]);
+        assert!(matches!(&member_menu(&pt, &m)[0], MenuEntry::Item { label, .. } if label == "Tirar do pacote"));
+        assert_eq!(member_menu(&en, &member(4, 2, Lane::Done)).len(), 1, "the menu adds no rule: the database judges the remove, as it does for the MCP");
+        assert_eq!(member_menu(&en, &card(4, Lane::Inbox)), vec![]);
+    }
+
+    #[test]
+    fn a_free_card_dropped_on_an_inbox_bundle_joins_and_nothing_else_does() {
+        let inbox_pack = pack(10, Lane::Inbox);
+        assert_eq!(drop_on_bundle(&inbox_pack, &drag(&card(1, Lane::Inbox))), Some(BundleOp::Add { pack: 10, cards: vec![1] }));
+        assert_eq!(drop_on_bundle(&pack(10, Lane::Building), &drag(&card(1, Lane::Inbox))), None, "a bundle that started takes no one");
+        assert_eq!(drop_on_bundle(&inbox_pack, &drag(&card(1, Lane::Building))), None, "only inbox cards join");
+        assert_eq!(drop_on_bundle(&inbox_pack, &drag(&member(1, 10, Lane::Inbox))), None, "a member dropped on its own bundle changes nothing");
+        assert_eq!(drop_on_bundle(&inbox_pack, &drag(&member(1, 11, Lane::Inbox))), None, "nor on another one: take it out first");
+        assert_eq!(drop_on_bundle(&inbox_pack, &drag(&pack(11, Lane::Inbox))), None, "a bundle is not a member");
+        assert_eq!(drop_on_bundle(&card(10, Lane::Inbox), &drag(&card(1, Lane::Inbox))), None, "a plain card is not a bundle");
+    }
+
+    #[test]
+    fn hiding_the_members_never_loses_a_card() {
+        let all = vec![pack(1, Lane::Inbox), member(2, 1, Lane::Inbox), member(3, 1, Lane::Done), card(4, Lane::Building), member(5, 99, Lane::Inbox), pack(6, Lane::Done), member(7, 6, Lane::Done)];
+        let packs = moe_core::bundle::bundle_ids(&all);
+        let mut drawn: Vec<i64> = Lane::ALL.iter().flat_map(|l| lane_cards(&all, l.code(), &packs)).map(|c| c.id).collect();
+        for p in all.iter().filter(|c| c.bundle) {
+            drawn.extend(moe_core::bundle::members_of(&all, p.id).iter().map(|m| m.id));
+        }
+        drawn.sort_unstable();
+        assert_eq!(drawn, [1, 2, 3, 4, 5, 6, 7], "every card is in a lane or inside the bundle that is in one, exactly once");
+        assert_eq!(lane_cards(&all, "inbox", &packs).iter().map(|c| c.id).collect::<Vec<_>>(), [1, 5], "the orphan member stays in the inbox lane");
+    }
+
+    #[test]
+    fn a_member_of_a_bundle_the_done_lane_leaves_out_stays_in_its_lane() {
+        let mut all = vec![pack(1, Lane::Done), member(2, 1, Lane::Inbox)];
+        all.extend((10..10 + DONE_LANE_MAX as i64).map(|i| card(i, Lane::Done)));
+        let drawn = drawn_bundles(&all);
+        assert!(!drawn.contains(&1), "the old done bundle is not drawn");
+        assert_eq!(lane_cards(&all, "inbox", &drawn).iter().map(|c| c.id).collect::<Vec<_>>(), [2], "its member is not lost");
+        all.remove(2);
+        assert!(drawn_bundles(&all).contains(&1), "with room in the done lane the bundle is drawn and holds its member");
+    }
+
+    #[test]
+    fn a_member_dragged_out_leaves_only_on_the_inbox() {
+        let m = drag(&member(4, 2, Lane::Inbox));
+        assert_eq!(drop_out_on_lane(&m, "inbox"), Some(BundleOp::Remove { pack: 2, card: 4 }));
+        for lane in ["building", "validating", "needs_you", "ready", "done"] {
+            assert_eq!(drop_out_on_lane(&m, lane), None, "{lane}");
+        }
+        assert_eq!(drop_out_on_lane(&drag(&card(4, Lane::Inbox)), "inbox"), None, "a card of a lane is not taken out of anything");
+    }
+
+    #[test]
+    fn every_bundle_string_is_in_both_languages() {
+        let (en, pt) = (I18n::new(Lang::En), I18n::new(Lang::PtBr));
+        for key in ["bundle-label", "bundle-state-todo", "bundle-state-done", "bundle-state-back", "bundle-take-out", "bundle-join", "bundle-open", "bundle-collapse", "bundle-expand", "bundle-detail-spec", "bundle-detail-log", "bundle-detail-loading", "bundle-detail-empty", "bundle-select-tip"] {
+            let (a, b) = (en.t(key), pt.t(key));
+            assert!(!a.is_empty() && a != key && !b.is_empty() && b != key, "{key}: {a:?} / {b:?}");
+            if !matches!(key, "bundle-detail-spec" | "bundle-detail-log") {
+                assert_ne!(a, b, "{key} is translated");
+            }
+        }
+        assert_eq!(pt.ta("bundle-progress", &[("done", 2.into()), ("n", 3.into())]), "2/3 feitos");
+        assert_eq!(en.ta("bundle-progress", &[("done", 2.into()), ("n", 3.into())]), "2/3 done");
     }
 }

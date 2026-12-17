@@ -31,6 +31,7 @@ impl AssetSource for Assets {
             "phosphor/caret-right.svg" => Some(include_bytes!("../../../assets/icons/phosphor/caret-right.svg")),
             "phosphor/caret-up.svg" => Some(include_bytes!("../../../assets/icons/phosphor/caret-up.svg")),
             "phosphor/chat-circle.svg" => Some(include_bytes!("../../../assets/icons/phosphor/chat-circle.svg")),
+            "phosphor/package.svg" => Some(include_bytes!("../../../assets/icons/phosphor/package.svg")),
             "phosphor/check.svg" => Some(include_bytes!("../../../assets/icons/phosphor/check.svg")),
             "phosphor/check-circle.svg" => Some(include_bytes!("../../../assets/icons/phosphor/check-circle.svg")),
             "phosphor/clock.svg" => Some(include_bytes!("../../../assets/icons/phosphor/clock.svg")),
