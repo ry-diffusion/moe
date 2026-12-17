@@ -394,8 +394,10 @@ impl Moe {
     }
 
     /// A bundle gesture of the board (the menu, a drop on a bundle, a member dragged out): the same function the MCP's `board_bundle` calls
-    /// writes it (card #697), then the Host re-reads the board so every client sees the new membership. A refusal is logged and changes nothing.
+    /// writes it (card #697), then the Host re-reads the board so every client sees the new membership. A refusal changes nothing and is
+    /// said to the person in a toast, in their language (card #719); an accepted gesture shows nothing.
     pub(crate) fn run_bundle_op(&mut self, project: &Path, op: moe_ui::board::BundleOp, cx: &mut Context<Self>) {
+        use moe_core::bundle::{JoinRefusal, join_check};
         use moe_host::orchestra::bundle::{BundleEdit, apply_edit};
         use moe_ui::board::BundleOp;
         let key = moe_host::orchestra::project_key(project);
@@ -404,16 +406,56 @@ impl Moe {
             BundleOp::Add { pack, cards } => BundleEdit::Change { pack, add: cards, remove: vec![], note: None },
             BundleOp::Remove { pack, card } => BundleEdit::Change { pack, add: vec![], remove: vec![card], note: None },
         };
-        let written = moe_host::store::call("board bundle", move |db| Ok(apply_edit(db, &key, &edit)));
-        cx.spawn(async move |this, cx| {
-            match written.await {
-                Some(Ok(text)) => tracing::info!(%text, "bundle changed from the board"),
-                Some(Err(e)) => tracing::warn!(error = %e, "bundle change refused"),
-                None => tracing::warn!("bundle change was not written"),
+        let written = moe_host::store::call("board bundle", move |db| {
+            // The typed reason first, so the toast is not English text: the same `join_check` the write below runs.
+            if let BundleEdit::Change { pack, add, .. } = &edit
+                && let Some(why) = add.iter().find_map(|id| db.card(*id).ok().and_then(|c| join_check(&c, &key, *pack)))
+            {
+                return Ok(Err((Some(why), why.to_string())));
             }
-            this.update(cx, |m, _| m.hpost("bundle_dirty", |h| { h.board_dirty(); })).ok();
+            Ok(apply_edit(db, &key, &edit).map_err(|text| (None::<JoinRefusal>, text)))
+        });
+        cx.spawn(async move |this, cx| {
+            let refused = match written.await {
+                Some(Ok(text)) => {
+                    tracing::info!(%text, "bundle changed from the board");
+                    None
+                }
+                Some(Err((typed, text))) => {
+                    tracing::warn!(error = %text, "bundle change refused");
+                    Some((typed, text))
+                }
+                None => {
+                    tracing::warn!("bundle change was not written");
+                    None
+                }
+            };
+            this.update(cx, |m, cx| {
+                if let Some((typed, text)) = refused {
+                    m.bundle_refused(typed, &text);
+                }
+                m.hpost("bundle_dirty", |h| { h.board_dirty(); });
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// The toast of a refused bundle gesture: the rule's reason in the app's language (an untyped error shows its own text under the title).
+    pub(crate) fn bundle_refused(&mut self, typed: Option<moe_core::bundle::JoinRefusal>, text: &str) {
+        use moe_core::bundle::JoinRefusal as R;
+        let s = |n: i64| n.to_string();
+        let body = match typed {
+            Some(R::InOtherBundle { id, other }) => self.i18n.ta("bundle-refused-other-bundle", &[("id", s(id).into()), ("other", s(other).into())]),
+            Some(R::OtherProject { id, pack }) => self.i18n.ta("bundle-refused-other-project", &[("id", s(id).into()), ("pack", s(pack).into())]),
+            Some(R::IsBundle { id, pack }) => self.i18n.ta("bundle-refused-is-bundle", &[("id", s(id).into()), ("pack", s(pack).into())]),
+            Some(R::AlreadyMember { id, pack }) => self.i18n.ta("bundle-refused-member", &[("id", s(id).into()), ("pack", s(pack).into())]),
+            Some(R::NotFree { id, pack }) => self.i18n.ta("bundle-refused-not-free", &[("id", s(id).into()), ("pack", s(pack).into())]),
+            None => text.to_string(),
+        };
+        let n = moe_core::notice::Notification { title: self.i18n.t("bundle-refused"), body: Some(body), color: moe_core::notice::Color::Red, progress: moe_core::notice::Progress::None, sticky: false, buttons: vec![] };
+        self.notify("bundle-refused", n);
     }
 
     /// A bundle's details: its own spec and log and each member's, read off the UI thread.

@@ -17,7 +17,7 @@ use moe_proto::{CardView as Card, Lane};
 
 use moe_core::bundle::{done_count, join_refusal, member_state, members_of, MemberState};
 
-use crate::board::{consequences_section, drop_on_bundle, drop_out_on_lane, drawn_bundles, fill_menu, join_menu, lane_cards, lane_older, member_menu, project_badge, BoardAct, DragCard, OrchStatus, DONE_LANE_MAX};
+use crate::board::{consequences_section, drop_member_on_bundle, drop_on_bundle, drop_out_on_lane, drawn_bundles, fill_menu, join_menu, lane_cards, lane_older, member_menu, project_badge, BoardAct, DragCard, OrchStatus, DONE_LANE_MAX};
 use crate::kit::icon;
 use crate::shell::{ShellActions, ShellReads};
 use crate::status::{lane_accent, Status};
@@ -928,8 +928,8 @@ impl Ui {
                 let pack_over = pack_card.clone();
                 d.drag_over::<DragCard>(move |st, drag, _, _| if drop_on_bundle(&pack_over, drag).is_some() { st.bg(p.sel).border_color(p.acc) } else { st })
                     .on_drop(cx.listener(move |this, d: &DragCard, _, cx| {
-                        // A free card joins; a member dropped on a bundle changes nothing; any other card is moved to the inbox as the lane would.
-                        if let Some(op) = drop_on_bundle(&pack_card, d) {
+                        // A free card joins; a member dropped on a bundle is refused with the rule's reason (a toast); any other card is moved to the inbox as the lane would.
+                        if let Some(op) = drop_on_bundle(&pack_card, d).or_else(|| drop_member_on_bundle(&pack_card, d)) {
                             this.board_act(&project_drop, BoardAct::Bundle(op), cx);
                         } else if d.pack.is_none()
                             && let Err(e) = this.board_move_card(d.id, "inbox", cx)

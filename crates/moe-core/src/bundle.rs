@@ -21,23 +21,49 @@ pub trait Packed {
     fn pack_id(&self) -> Option<i64>;
 }
 
-/// Why `card` cannot join bundle `pack` (of `project`) now; `None` when it can. The text is the one the MCP and the database give.
-pub fn join_refusal<C: Packed>(card: &C, project: &str, pack: i64) -> Option<String> {
+/// Why a card cannot join a bundle: the typed form of [`join_refusal`]'s text, so a client can say it in its own language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinRefusal {
+    OtherProject { id: i64, pack: i64 },
+    IsBundle { id: i64, pack: i64 },
+    InOtherBundle { id: i64, other: i64 },
+    AlreadyMember { id: i64, pack: i64 },
+    NotFree { id: i64, pack: i64 },
+}
+
+impl std::fmt::Display for JoinRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::InOtherBundle { id, other } => write!(f, "card #{id} is already in bundle #{other}; take it out of that one first"),
+            Self::OtherProject { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: it is in another project"),
+            Self::IsBundle { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: it is a bundle itself"),
+            Self::AlreadyMember { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: it is already a member"),
+            Self::NotFree { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: only cards in the inbox with no worker join a bundle"),
+        }
+    }
+}
+
+/// Why `card` cannot join bundle `pack` (of `project`) now; `None` when it can.
+pub fn join_check<C: Packed>(card: &C, project: &str, pack: i64) -> Option<JoinRefusal> {
     let id = card.id();
-    let why = if card.project() != project {
-        "it is in another project"
+    if card.project() != project {
+        Some(JoinRefusal::OtherProject { id, pack })
     } else if card.is_bundle() {
-        "it is a bundle itself"
-    } else if let Some(p) = card.pack_id().filter(|p| *p != pack) {
-        return Some(format!("card #{id} is already in bundle #{p}; take it out of that one first"));
+        Some(JoinRefusal::IsBundle { id, pack })
+    } else if let Some(other) = card.pack_id().filter(|p| *p != pack) {
+        Some(JoinRefusal::InOtherBundle { id, other })
     } else if card.pack_id() == Some(pack) {
-        "it is already a member"
+        Some(JoinRefusal::AlreadyMember { id, pack })
     } else if card.lane() != "inbox" || card.held() {
-        "only cards in the inbox with no worker join a bundle"
+        Some(JoinRefusal::NotFree { id, pack })
     } else {
-        return None;
-    };
-    Some(format!("card #{id} cannot join bundle #{pack}: {why}"))
+        None
+    }
+}
+
+/// [`join_check`] as the text the MCP and the database give.
+pub fn join_refusal<C: Packed>(card: &C, project: &str, pack: i64) -> Option<String> {
+    join_check(card, project, pack).map(|r| r.to_string())
 }
 
 /// The members of bundle `pack`, in the order of `cards`.
