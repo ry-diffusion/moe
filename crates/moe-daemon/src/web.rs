@@ -179,6 +179,10 @@ pub struct Head {
     pub path: String,
     pub if_none_match: Option<String>,
     pub accept_encoding: String,
+    /// `Host`, `Origin` and `Content-Length`, for the browser rules of [`crate::browser`] (card #543).
+    pub host: Option<String>,
+    pub origin: Option<String>,
+    pub content_length: usize,
     /// `Upgrade: websocket` is asked: not for this module.
     pub websocket: bool,
 }
@@ -195,17 +199,21 @@ impl Head {
         }
         let path = target.split(['?', '#']).next()?.to_string();
         let (mut inm, mut enc, mut websocket) = (None, String::new(), false);
+        let (mut host, mut origin, mut content_length) = (None, None, 0usize);
         for l in lines.take_while(|l| !l.is_empty()) {
             let (name, value) = l.split_once(':')?;
             let value = value.trim();
             match name.to_ascii_lowercase().as_str() {
                 "if-none-match" => inm = Some(value.to_string()),
                 "accept-encoding" => enc = value.to_ascii_lowercase(),
+                "host" => host = Some(value.to_string()),
+                "origin" => origin = Some(value.to_string()),
+                "content-length" => content_length = value.parse().unwrap_or(usize::MAX),
                 "upgrade" => websocket |= value.to_ascii_lowercase().contains("websocket"),
                 _ => {}
             }
         }
-        Some(Head { method: method.to_string(), path, if_none_match: inm, accept_encoding: enc, websocket })
+        Some(Head { method: method.to_string(), path, if_none_match: inm, accept_encoding: enc, host, origin, content_length, websocket })
     }
 
     fn accepts_br(&self) -> bool {
@@ -237,8 +245,12 @@ impl Response {
             200 => "OK",
             304 => "Not Modified",
             400 => "Bad Request",
+            401 => "Unauthorized",
+            403 => "Forbidden",
             404 => "Not Found",
             405 => "Method Not Allowed",
+            413 => "Content Too Large",
+            429 => "Too Many Requests",
             _ => "Error",
         };
         let mut out = format!("HTTP/1.1 {} {reason}\r\n", self.status).into_bytes();
@@ -256,7 +268,7 @@ impl Response {
     }
 }
 
-fn base(status: u16, cache: &'static str) -> Response {
+pub(crate) fn base(status: u16, cache: &'static str) -> Response {
     Response {
         status,
         headers: vec![
@@ -321,7 +333,7 @@ mod tests {
     use super::*;
 
     fn head(method: &str, path: &str) -> Head {
-        Head { method: method.into(), path: path.into(), if_none_match: None, accept_encoding: String::new(), websocket: false }
+        Head { method: method.into(), path: path.into(), if_none_match: None, accept_encoding: String::new(), host: None, origin: None, content_length: 0, websocket: false }
     }
 
     #[test]

@@ -158,3 +158,24 @@ impl Client for LinkClient {
         std::mem::take(&mut self.link.borrow_mut().inbox)
     }
 }
+
+/// The WebSocket subprotocol that carries the CSRF token: `moe.csrf.<value of the moe_csrf cookie>`, from a `document.cookie` string.
+/// `None` when the cookie is absent or not hex (the daemon would refuse it anyway).
+pub fn csrf_subprotocol(cookies: &str) -> Option<String> {
+    let v = cookies.split(';').filter_map(|p| p.trim().split_once('=')).find(|(k, _)| *k == "moe_csrf")?.1;
+    (!v.is_empty() && v.bytes().all(|b| b.is_ascii_hexdigit())).then(|| format!("moe.csrf.{v}"))
+}
+
+#[cfg(test)]
+mod csrf_tests {
+    use super::csrf_subprotocol;
+
+    #[test]
+    fn the_csrf_cookie_becomes_the_subprotocol() {
+        assert_eq!(csrf_subprotocol("a=1; moe_csrf=0f1e; b=2").as_deref(), Some("moe.csrf.0f1e"));
+        assert_eq!(csrf_subprotocol("xmoe_csrf=0f"), None);
+        assert_eq!(csrf_subprotocol("moe_csrf=not hex!"), None);
+        assert_eq!(csrf_subprotocol("moe_token=abc"), None, "the token cookie is HttpOnly and never read here");
+        assert_eq!(csrf_subprotocol(""), None);
+    }
+}

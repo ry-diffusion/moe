@@ -26,6 +26,8 @@ use crate::auth::Auth;
 pub const PATH: &str = "/v1";
 /// The path of the pairing handshake.
 pub const PAIR_PATH: &str = "/v1/pair";
+/// The path of the browser's pairing page and its form's answer (card #543).
+pub const BROWSER_PAIR_PATH: &str = "/pair";
 /// How many events the ring keeps for `resume_from` by default.
 pub const DEFAULT_RING: usize = 1024;
 /// Open connections at once, authenticated or not; the next one is refused with a 503.
@@ -40,6 +42,9 @@ pub enum Access {
     Token,
     /// The one-time pairing code, sent in the first message of the handshake; served only by `moe-daemon pair`.
     PairingCode,
+    /// The pairing page of a browser, served by `moe-daemon pair` only (card #543): a form (`GET`) and its answer (`POST`, which needs the
+    /// one-time code and sets the cookie). Never upgraded to a WebSocket.
+    PairingPage,
     /// The web app's bundle (card #723, ADR 0100): public files of a verified set, plain HTTP GET and HEAD, never a WebSocket. They hold
     /// no data of the host and no secret; what they let a browser do (open `/v1`) still needs a token.
     Static,
@@ -58,6 +63,7 @@ pub struct Route {
 pub const ROUTES: &[Route] = &[
     Route { path: PATH, access: Access::Token },
     Route { path: PAIR_PATH, access: Access::PairingCode },
+    Route { path: BROWSER_PAIR_PATH, access: Access::PairingPage },
     Route { path: "/", access: Access::Static },
     Route { path: "/assets/", access: Access::Static },
     Route { path: "/icons/", access: Access::Static },
@@ -73,7 +79,7 @@ pub enum Role {
 
 impl Role {
     fn serves(self, a: Access) -> bool {
-        matches!((self, a), (Role::Main, Access::Token | Access::Static) | (Role::Pairing, Access::PairingCode))
+        matches!((self, a), (Role::Main, Access::Token | Access::Static) | (Role::Pairing, Access::PairingCode | Access::PairingPage))
     }
 }
 
@@ -119,11 +125,13 @@ pub struct Config {
     pub revalidate: Duration,
     /// The web app's verified bundle, served on the main role's listener (card #723). `None`: every static path is a 404.
     pub bundle: Option<Arc<crate::web::Bundle>>,
+    /// The browser's allowlists, asked at every browser request (card #543, ADR 0064 item 11). The default allows nothing.
+    pub web: crate::browser::PolicyFn,
 }
 
 impl Config {
     pub fn new(auth: Arc<Auth>, role: Role) -> Self {
-        Self { auth, role, ring: DEFAULT_RING, streams: crate::streams::StreamsConfig::default(), project_roots: None, revalidate: Duration::from_secs(1), bundle: None }
+        Self { auth, role, ring: DEFAULT_RING, streams: crate::streams::StreamsConfig::default(), project_roots: None, revalidate: Duration::from_secs(1), bundle: None, web: crate::browser::from_env() }
     }
 }
 
@@ -345,18 +353,32 @@ mod server {
 
     /// **The auth layer.** It is the only way past the HTTP upgrade, it runs before any route's own code, and a route has no say in it: the
     /// decision comes from the route's [`Access`] alone. A path outside [`ROUTES`], or a route this server's role does not serve, is a 404.
-    /// A browser (any request with an `Origin`) is refused: the browser client and its cookie arrive with the wasm phase (ADR 0049
-    /// section 7.8), and until then a foreign page must not be able to open this socket.
+    /// A request with an `Origin` (a browser) goes to [`admit_browser`]: closed (403) unless the operator allowed that origin and host
+    /// (ADR 0064 item 11, card #543). `echo` receives the subprotocol the answer must repeat.
     #[allow(clippy::result_large_err)] // the error is tungstenite's: a whole HTTP response
-    fn admit(cfg: &Config, req: &tungstenite::handshake::server::Request, addr: IpAddr) -> Result<Admitted, Refusal> {
+    fn admit(cfg: &Config, req: &tungstenite::handshake::server::Request, addr: IpAddr, served: Option<SocketAddr>, echo: &mut Option<String>) -> Result<Admitted, Refusal> {
         let Some(route) = ROUTES.iter().find(|r| r.path == req.uri().path() && cfg.role.serves(r.access)) else { return Err(http(404, None)) };
-        if req.headers().contains_key("origin") {
-            tracing::info!(%addr, "upgrade refused: browser origin");
-            return Err(http(403, None));
+        let mut token_from_cookie = None;
+        if let Some(origin) = req.headers().get("origin") {
+            if route.access != Access::Token {
+                tracing::info!(%addr, "upgrade refused: browser origin on a route that is not the protocol");
+                return Err(http(403, None));
+            }
+            let (token, protocol) = admit_browser(cfg, req, origin, addr, served)?;
+            token_from_cookie = Some(token);
+            *echo = Some(protocol);
         }
         match route.access {
             Access::Token => {
-                let header = req.headers().get("authorization").and_then(|v| v.to_str().ok());
+                let bearer;
+                let header = match &token_from_cookie {
+                    // A browser's credential is its cookie: an `Authorization` header with an `Origin` is ignored.
+                    Some(t) => {
+                        bearer = format!("Bearer {t}");
+                        Some(bearer.as_str())
+                    }
+                    None => req.headers().get("authorization").and_then(|v| v.to_str().ok()),
+                };
                 match cfg.auth.authenticate(addr, header) {
                     Ok(s) => Ok(Admitted::Device(s)),
                     Err(AuthError::Blocked(ms)) => Err(http(429, Some(ms))),
@@ -369,25 +391,56 @@ mod server {
                 Some(ms) => Err(http(429, Some(ms))),
                 None => Ok(Admitted::Pairing),
             },
-            // Static files are plain GETs, answered before the upgrade machinery; nothing is ever upgraded on them.
-            Access::Static => Err(http(404, None)),
+            // Static files and the pairing page are plain HTTP, answered before the upgrade machinery; nothing is ever upgraded on them.
+            Access::Static | Access::PairingPage => Err(http(404, None)),
         }
+    }
+
+    /// The browser's four checks, in order (module [`crate::browser`]): origin allowed (403), host allowed (403), the cookie's token (401),
+    /// the CSRF subprotocol that belongs to it (403). Returns the cookie's token and the subprotocol to echo. Nothing secret is logged.
+    #[allow(clippy::result_large_err)]
+    fn admit_browser(cfg: &Config, req: &tungstenite::handshake::server::Request, origin: &tungstenite::http::HeaderValue, addr: IpAddr, served: Option<SocketAddr>) -> Result<(String, String), Refusal> {
+        use crate::browser as b;
+        let policy = (cfg.web)();
+        let h = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok());
+        if !origin.to_str().is_ok_and(|o| policy.allows_origin(o)) {
+            tracing::info!(%addr, "upgrade refused: origin is not allowed");
+            return Err(http(403, None));
+        }
+        if !h("host").is_some_and(|host| policy.allows_host(host, served)) {
+            tracing::info!(%addr, "upgrade refused: host is not allowed");
+            return Err(http(403, None));
+        }
+        let Some(token) = h("cookie").and_then(|c| b::cookie_value(c, b::TOKEN_COOKIE)) else {
+            tracing::info!(%addr, "upgrade refused: no token cookie");
+            return Err(http(401, None));
+        };
+        let Some(protocol) = h("sec-websocket-protocol").and_then(b::csrf_protocol).filter(|p| b::csrf_matches(p, token)) else {
+            tracing::info!(%addr, "upgrade refused: csrf token missing or wrong");
+            return Err(http(403, None));
+        };
+        Ok((token.to_string(), protocol.to_string()))
     }
 
     fn connection(stream: TcpStream, hub: &Hub, cfg: &Config, stop: &AtomicBool, registry: &Arc<Registry>) {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(HELLO_WITHIN));
         let Ok(peer) = stream.peer_addr() else { return };
-        if cfg.role == Role::Main && serve_plain_http(&stream, cfg) {
+        if serve_plain_http(&stream, cfg, peer.ip()) {
             return;
         }
+        let stream_local = stream.local_addr().ok();
         let mut admitted = None;
+        let mut echo = None;
         let config = WebSocketConfig::default().max_message_size(Some(MAX_FRAME)).max_frame_size(Some(MAX_FRAME));
         // The callback's error type is tungstenite's: a whole HTTP response.
         #[allow(clippy::result_large_err)]
-        let check = |req: &tungstenite::handshake::server::Request, resp: tungstenite::handshake::server::Response| match admit(cfg, req, peer.ip()) {
+        let check = |req: &tungstenite::handshake::server::Request, mut resp: tungstenite::handshake::server::Response| match admit(cfg, req, peer.ip(), stream_local, &mut echo) {
             Ok(a) => {
                 admitted = Some(a);
+                if let Some(p) = echo.as_deref().and_then(|p| p.parse().ok()) {
+                    resp.headers_mut().insert("Sec-WebSocket-Protocol", p);
+                }
                 Ok(resp)
             }
             Err(r) => Err(r),
@@ -409,7 +462,7 @@ mod server {
     /// Looks at the request head without consuming it. A WebSocket upgrade is left for tungstenite (and `admit`); any other request on the
     /// main role's listener is answered here by [`crate::web::respond`] (the bundle's files, or a 404) and the connection closes. Returns
     /// whether the connection is done. A head that never completes, is too big or is not HTTP closes the connection with no answer.
-    fn serve_plain_http(stream: &TcpStream, cfg: &Config) -> bool {
+    fn serve_plain_http(stream: &TcpStream, cfg: &Config, peer: IpAddr) -> bool {
         use crate::web::{self, Head};
         use std::io::Read as _;
         let deadline = Instant::now() + HELLO_WITHIN;
@@ -444,15 +497,76 @@ mod server {
         if reader.read_exact(&mut head).is_err() {
             return true;
         }
-        let response = match parsed {
-            Some(h) => web::respond(cfg.bundle.as_deref(), &h),
-            None => web::bad_request(),
+        let response = match (parsed, cfg.role) {
+            (Some(h), Role::Main) => web::respond(cfg.bundle.as_deref(), &h),
+            (Some(h), Role::Pairing) => pairing_page(stream, cfg, &h, peer),
+            (None, _) => web::bad_request(),
         };
         let _ = stream.set_write_timeout(Some(WRITE_STALL));
         let mut writer = stream;
         let _ = web::write_response(&mut writer, &response);
         let _ = stream.shutdown(std::net::Shutdown::Write);
         true
+    }
+
+    /// The browser's pairing page on `moe-daemon pair`'s listener (card #543). `GET /pair` is the form. `POST /pair` needs an allowed `Origin`
+    /// and `Host` (403), reads the code and name, and on success answers with the cookies (module [`crate::browser`]). Anything else is a 404.
+    fn pairing_page(stream: &TcpStream, cfg: &Config, head: &crate::web::Head, peer: IpAddr) -> crate::web::Response {
+        use crate::browser as b;
+        use crate::web::base;
+        use std::io::Read as _;
+        let page = |status: u16, text: &str| {
+            let mut r = base(status, "no-store");
+            r.headers[0] = ("Content-Security-Policy", b::PAIR_CSP.into());
+            r.headers.push(("Content-Type", "text/html; charset=utf-8".into()));
+            r.body = text.as_bytes().to_vec();
+            r
+        };
+        if head.path != super::BROWSER_PAIR_PATH {
+            return base(404, "no-store");
+        }
+        match head.method.as_str() {
+            "GET" | "HEAD" => page(200, b::PAIR_PAGE),
+            "POST" => {
+                let policy = (cfg.web)();
+                if !head.origin.as_deref().is_some_and(|o| policy.allows_origin(o)) || !head.host.as_deref().is_some_and(|h| policy.allows_host(h, stream.local_addr().ok())) {
+                    tracing::info!(%peer, "browser pairing refused: origin or host is not allowed");
+                    return page(403, "Forbidden");
+                }
+                if head.content_length > b::MAX_FORM {
+                    return page(413, "Too large");
+                }
+                let mut body = vec![0u8; head.content_length];
+                let mut reader = stream;
+                if reader.read_exact(&mut body).is_err() {
+                    return crate::web::bad_request();
+                }
+                let form = b::parse_form(&String::from_utf8_lossy(&body));
+                let field = |k: &str| form.iter().find(|(n, _)| n == k).map_or("", |(_, v)| v.as_str());
+                match cfg.auth.pair(peer, field("code"), field("name")) {
+                    Ok(p) => {
+                        let mut r = page(200, "<!doctype html><title>Paired</title><p>Paired. Close this tab and open Moe.</p>");
+                        for c in b::set_cookies(p.token.expose()) {
+                            r.headers.push(("Set-Cookie", c));
+                        }
+                        r
+                    }
+                    Err(PairError::Blocked(ms)) => {
+                        let mut r = page(429, "Too many attempts");
+                        r.headers.push(("Retry-After", ms.div_ceil(1000).to_string()));
+                        r
+                    }
+                    Err(PairError::Refused) => page(401, "The code is not valid: wrong, expired or already used."),
+                    Err(PairError::BadName) => page(400, "The device name must be 1 to 64 characters."),
+                    Err(PairError::Internal) => page(500, "Pairing failed on the host."),
+                }
+            }
+            _ => {
+                let mut r = base(405, "no-store");
+                r.headers.push(("Allow", "GET, HEAD, POST".into()));
+                r
+            }
+        }
     }
 
     /// The pairing handshake: one `PairFrame` in, one `PairedFrame` or an error out, then the connection closes.

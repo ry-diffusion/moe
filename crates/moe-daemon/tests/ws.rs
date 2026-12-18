@@ -346,7 +346,11 @@ fn every_route_needs_auth_or_is_the_pairing_handshake() {
     let pairing: Vec<_> = open.iter().filter(|r| r.access == net::Access::PairingCode).collect();
     assert_eq!(pairing.len(), 1, "exactly one pairing route: {open:?}");
     assert_eq!(pairing[0].path, net::PAIR_PATH);
-    assert!(open.iter().all(|r| matches!(r.access, net::Access::PairingCode | net::Access::Static)), "an open route that is neither: {open:?}");
+    // The browser's pairing page (card #543) is the second pairing row: served by `moe-daemon pair` only, it needs the code to do anything.
+    let page: Vec<_> = open.iter().filter(|r| r.access == net::Access::PairingPage).collect();
+    assert_eq!(page.len(), 1, "exactly one pairing page: {open:?}");
+    assert_eq!(page[0].path, net::BROWSER_PAIR_PATH);
+    assert!(open.iter().all(|r| matches!(r.access, net::Access::PairingCode | net::Access::PairingPage | net::Access::Static)), "an open route that is none of these: {open:?}");
     assert!(net::ROUTES.iter().any(|r| r.access == net::Access::Token), "the protocol route has a token");
 
     for route in net::ROUTES {
@@ -356,7 +360,7 @@ fn every_route_needs_auth_or_is_the_pairing_handshake() {
             assert_eq!(status(&err), want, "{} with {token:?}", route.path);
         }
         // Even a valid token does not open the pairing route on the main server.
-        if route.access == net::Access::PairingCode {
+        if matches!(route.access, net::Access::PairingCode | net::Access::PairingPage) {
             assert_eq!(status(&rig.try_connect(route.path, Some(&rig.token)).err().unwrap()), 404);
         }
     }

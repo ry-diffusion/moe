@@ -10,13 +10,12 @@ use wasm_bindgen::prelude::*;
 
 use crate::WebShell;
 
-/// Starts the app on the page's canvas, reading the daemon at `url` (`ws://host:port/v1/ws`). `token` is the device token for development
-/// (card #543 replaces it with the cookie): it is used to open the socket and kept nowhere.
+/// Starts the app on the page's canvas, reading the daemon at `url` (`ws://host:port/v1/ws`). The device is authenticated by its cookie (ADR 0101).
 #[wasm_bindgen]
-pub fn start(url: String, token: Option<String>) -> Result<(), JsValue> {
+pub fn start(url: String) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
     gpui::platform::web_init();
-    let (client, socket) = crate::socket::connect(&url, token.as_deref())?;
+    let (client, socket) = crate::socket::connect(&url)?;
     let (wake_tx, mut wake_rx) = futures::channel::mpsc::unbounded::<()>();
     client.on_wake(move || {
         let _ = wake_tx.unbounded_send(());

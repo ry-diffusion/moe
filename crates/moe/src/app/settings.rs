@@ -206,7 +206,8 @@ impl Moe {
                 let auth = moe_daemon::auth::Auth::new(db, moe_daemon::auth::system_clock(), moe_daemon::auth::AuthConfig::default(), Some(moe_daemon::cli::audit_file(&moe_db::data_dir())));
                 let host = self.host_handle();
                 let roots = moe_daemon::remote::roots_of(&host);
-                Ok(moe_daemon::remote::Remote::new(auth, self.hub.clone(), roots, moe_daemon::service::DEFAULT_LISTEN_PORT, Arc::new(crate::local_auth::NativeAuth), cfg!(debug_assertions)))
+                // Available in release too: the token lives in the Keychain (#542, ADR 0091) and the browser path is closed by default (#543, ADR 0101).
+                Ok(moe_daemon::remote::Remote::new(auth, self.hub.clone(), roots, moe_daemon::service::DEFAULT_LISTEN_PORT, Arc::new(crate::local_auth::NativeAuth), true))
             })
             .clone()
     }

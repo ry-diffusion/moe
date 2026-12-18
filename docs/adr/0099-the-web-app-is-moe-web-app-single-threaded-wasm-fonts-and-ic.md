@@ -24,3 +24,7 @@ Cookie plus Origin now: needs daemon changes owned by #543, out of scope. Token 
 ## Consequences
 
 The browser client reuses the native mirrors and screens, so part 1 is small. The subprotocol token is a dev bridge: until #543 lands a live browser session against a daemon does not work, and the size numbers come from the build script, not from a served bundle. moe-ui must keep compiling for wasm32 on every change (the gate checks the new crate for wasm32). Accessibility stays a known regression (canvas). Amends ADR 0049 sections 4 and 5 without rewriting them.
+
+## Update (card #543, ADR 0101)
+
+The `moe.bearer.<token>` dev path is gone: the page connects with its cookie and sends `moe.csrf.<hex>` read from the `moe_csrf` cookie. `start(url)` takes no token.

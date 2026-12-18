@@ -52,6 +52,7 @@ pub fn open_listener_web(hub: &Hub, roots: RootsFn, port: u16, auth: &Arc<Auth>,
     cfg.streams = streams;
     cfg.project_roots = Some(roots);
     cfg.bundle = bundle;
+    cfg.web = crate::browser::configured(moe_db::data_dir());
     net::start(hub.clone(), port, cfg).map_err(|e| Refusal::Bind(e.to_string()))
 }
 
@@ -104,8 +105,8 @@ pub struct Remote {
 }
 
 impl Remote {
-    /// `available` is whether this build may open the listener at all: the desktop passes `cfg!(debug_assertions)` until the token is kept in
-    /// the Keychain (#542) and the browser path is checked (#543). `port` 0 picks a free one.
+    /// `available` is whether this build may open the listener at all: the desktop passes `true` since the token is kept in the
+    /// Keychain (#542) and the browser path is closed by default (#543). `port` 0 picks a free one.
     pub fn new(auth: Arc<Auth>, hub: Hub, roots: RootsFn, port: u16, local: Arc<dyn LocalAuth>, available: bool) -> Arc<Self> {
         Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None) })
     }

@@ -284,8 +284,8 @@ fn route_enumeration_covers_the_static_routes() {
     let rig = Rig::new(Some(&dir));
     let open: Vec<_> = net::ROUTES.iter().filter(|r| r.access != Access::Token).collect();
     for r in &open {
-        assert!(matches!(r.access, Access::PairingCode | Access::Static), "{r:?}");
-        assert!(r.access == Access::Static || r.path == net::PAIR_PATH, "{r:?}");
+        assert!(matches!(r.access, Access::PairingCode | Access::PairingPage | Access::Static), "{r:?}");
+        assert!(r.access == Access::Static || r.path == net::PAIR_PATH || r.path == net::BROWSER_PAIR_PATH, "{r:?}");
     }
     assert!(open.iter().filter(|r| r.access == Access::Static).count() >= 3, "/, /assets/, /icons/");
     for r in net::ROUTES {
@@ -309,7 +309,7 @@ fn route_enumeration_covers_the_static_routes() {
             Access::Token => {
                 assert_eq!(rig.get(r.path).status, 404, "{}: plain HTTP on the protocol route serves nothing", r.path);
             }
-            Access::PairingCode => assert_eq!(rig.get(r.path).status, 404, "the main server does not serve the pairing route"),
+            Access::PairingCode | Access::PairingPage => assert_eq!(rig.get(r.path).status, 404, "the main server does not serve the pairing routes"),
         }
     }
     // The device token still gates the protocol: the upgrade without it is a 401, even though the page is public.
@@ -319,7 +319,7 @@ fn route_enumeration_covers_the_static_routes() {
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => assert_eq!(r.status().as_u16(), 401),
         other => panic!("{:?}", other.err()),
     }
-    // A browser's upgrade (an Origin) is still refused with a token: the cookie path is card #543.
+    // A browser's upgrade (an Origin) is refused with a token when no origin is allowed (card #543: closed by default).
     let tcp = TcpStream::connect(rig.server.addr()).unwrap();
     let mut req = tungstenite::client::IntoClientRequest::into_client_request(format!("ws://{}/v1", rig.server.addr())).unwrap();
     req.headers_mut().insert("Authorization", format!("Bearer {}", rig.token).parse().unwrap());
