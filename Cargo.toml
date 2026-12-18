@@ -109,3 +109,12 @@ opt-level = 1
 [profile.release]
 lto = "thin"
 codegen-units = 16
+
+# The browser bundle (scripts/build-web-app.sh, ADR 0099): small first, one codegen unit, no unwinding on wasm.
+[profile.web-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
