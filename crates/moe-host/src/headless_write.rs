@@ -1,0 +1,143 @@
+//! The writes the daemon serves without a window (card #634): `Send` and `Steer` into a running turn, `Cancel`, `Stop`, `Archive`,
+//! `AnswerPermission`, `UploadBlob`, `MoveCard`, `DecideCard`, `AcknowledgeConsequences` and `CouncilOverturn`.
+//!
+//! Nothing here is a second rule. Each command ends in the function the desktop and the sessions MCP end in: `plan_write` and
+//! `deliver_planned` (ADR 0012's steer), `stop_planned`, `archive_sessions`, `answer_permission`, `move_write` + `card_landed` or
+//! `move_card_planned`, `decide_card`, `acknowledge_card`. Who may send which command is the daemon's `policy` (ADR 0064), checked once
+//! before dispatch, default-deny; a command that gets here is the user's own, as on the desktop (no caller session, no lease).
+
+use moe_core::Img;
+use moe_proto::{Answered, Archived, BlobStored, CardNote, Command, Delivered as DeliveredReply, ErrorCode, Lane, MessageReply, Moved, Overturned, ProtoError, Reply, SettingsValues};
+
+use crate::host::Host;
+use crate::hub::Hub;
+use crate::orchestra::cards::{MoveArgs, moved_message, move_write};
+use crate::orchestra::council::OverturnRefusal;
+use crate::relay::Outbound;
+use crate::store;
+use crate::write::{WritePlan, bad, board_failure, missing, priority_code, refused};
+
+fn closing() -> ProtoError {
+    ProtoError::new(ErrorCode::Internal, "the database is not answering")
+}
+
+impl Host {
+    /// Serves `cmd` if the daemon can without a window; `None` for the commands that still need one (`NewSession`).
+    pub(crate) fn headless_write(&mut self, hub: &Hub, cmd: &Command) -> Option<Result<Reply, ProtoError>> {
+        Some(match cmd {
+            Command::Send { .. } | Command::Steer { .. } => self.headless_deliver(cmd),
+            Command::Cancel { .. } | Command::Stop { .. } => self.headless_stop(hub, cmd),
+            Command::Archive { .. } => self.headless_archive(cmd),
+            Command::AnswerPermission { session_id, index, option_id, answers, remember } => {
+                let i = moe_i18n::I18n::new(self.i18n.lang);
+                let skipped = i.t("ask-skipped");
+                self.answer_permission(session_id, None, *index, option_id.clone(), answers.clone(), *remember, skipped, &i).map(|()| Answered { answered: true }.into())
+            }
+            Command::UploadBlob { mime, data } => Img::from_b64(mime, data).ok_or_else(|| bad("data is not base64")).map(|img| BlobStored { sha256: self.stash_image(img).sha256 }.into()),
+            Command::MoveCard { card, lane, note, depends_on, project: _ } => self.headless_move(hub, *card, *lane, note.as_deref(), depends_on.as_deref()),
+            Command::DecideCard { card, text, project: _ } => self.decide_card(*card, text).map(|message| CardNote { card: *card, message }.into()),
+            Command::AcknowledgeConsequences { card, project: _ } => self.acknowledge_card(*card).map_err(board_failure).map(|message| CardNote { card: *card, message }.into()),
+            Command::CouncilOverturn { decision } => self.headless_overturn(hub, *decision),
+            _ => return None,
+        })
+    }
+
+    /// `Send` and `Steer`: the Host plans how the message goes (a turn, the queue, a steer into the running turn, an interrupt) and
+    /// `deliver_planned` does it, the one function the desktop and `send_message` use.
+    fn headless_deliver(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
+        let WritePlan::Deliver { id, how, sender, images } = self.plan_write(cmd, None)? else { return Err(ProtoError::new(ErrorCode::Internal, "not a delivery plan")) };
+        let (msg, files, priority) = match cmd {
+            Command::Send { message, priority, files, .. } => (message.clone(), files.clone(), priority_code(*priority)),
+            Command::Steer { message, .. } => (message.clone(), vec![], "next"),
+            other => return Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a delivery", other.kind()))),
+        };
+        let out = Outbound { from: None, user: true, to: id, msg, images, files, priority: priority.to_string(), how, sender };
+        let d = self.deliver_planned(out, false).map_err(refused)?;
+        Ok(DeliveredReply { delivery: d.kind.to_string(), message: d.text }.into())
+    }
+
+    fn headless_stop(&mut self, hub: &Hub, cmd: &Command) -> Result<Reply, ProtoError> {
+        let WritePlan::Stop { id, target, lane } = self.plan_write(cmd, None)? else { return Err(ProtoError::new(ErrorCode::Internal, "not a stop plan")) };
+        let (end, reason) = match cmd {
+            Command::Stop { end, reason, .. } => (end.unwrap_or(false), reason.as_deref().unwrap_or("stopped by its orchestrator")),
+            _ => (false, ""),
+        };
+        let (message, moved) = self.stop_planned(id, &target, end, reason, lane);
+        if let Some(moved) = moved {
+            hub.card_changed(moved.view);
+        }
+        Ok(MessageReply { message }.into())
+    }
+
+    fn headless_archive(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
+        let WritePlan::Archive { ids } = self.plan_write(cmd, None)? else { return Err(ProtoError::new(ErrorCode::Internal, "not an archive plan")) };
+        self.archive_sessions(&ids);
+        // A card an archived worker left in needs_you stops holding a WIP slot, as after the desktop's archive.
+        self.release_orphans();
+        Ok(Archived { archived: self.session(ids[0]).is_some_and(|s| s.archived) }.into())
+    }
+
+    /// `MoveCard` from a remote client: the user's move (no role gate, no lease). Without dependencies it is the desktop's move (cache
+    /// first, write queued); with them it is the MCP's fenced write, with the role `user`. Either way the plan of what follows runs.
+    fn headless_move(&mut self, hub: &Hub, card: i64, lane: Lane, note: Option<&str>, deps: Option<&[i64]>) -> Result<Reply, ProtoError> {
+        if self.cached_card(card).is_none() {
+            return Err(missing("no such card"));
+        }
+        let moved = match deps {
+            None => self.move_card_planned(card, lane.code(), note).map_err(board_failure)?,
+            Some(deps) => {
+                let args = MoveArgs { id: card, lane: lane.code().to_string(), epoch: None, note: note.map(str::to_string), deps: Some(deps.to_vec()) };
+                let (before, now) = store::with("move card", |db| move_write(db, "user", &args)).ok_or_else(closing)?.map_err(board_failure)?;
+                self.card_landed(&before, &now, note, "user")
+            }
+        };
+        let message = moved_message(&moved.card);
+        let lane = Lane::from_code(&moved.card.lane).ok_or_else(|| ProtoError::new(ErrorCode::Internal, format!("card is in an unknown lane {}", moved.card.lane)))?;
+        hub.card_changed(moved.view);
+        Ok(Moved { card, lane, message }.into())
+    }
+
+    /// `CouncilOverturn`: the atomic flip, then what it owes the card and the worker, as the desktop does.
+    fn headless_overturn(&mut self, hub: &Hub, id: i64) -> Result<Reply, ProtoError> {
+        let (d, project) = self.overturn_check(id).map_err(|e| match e {
+            OverturnRefusal::NoSuchDecision => ProtoError::new(ErrorCode::NotFound, "there is no such council decision"),
+            OverturnRefusal::AlreadyOverturned => ProtoError::new(ErrorCode::Conflict, "the decision was overturned already"),
+        })?;
+        match store::with("overturn", |db| db.overturn_council_decision(id)) {
+            Some(true) => {}
+            Some(false) => return Err(ProtoError::new(ErrorCode::Conflict, "the decision was overturned already")),
+            None => return Err(ProtoError::new(ErrorCode::Internal, "the overturn could not be saved")),
+        }
+        let plan = self.overturned(&d, id);
+        if let Some((c, note)) = plan.card
+            && let Ok(moved) = self.move_card_planned(c.id, "needs_you", Some(&note))
+        {
+            hub.card_changed(moved.view);
+        }
+        if let Some((wid, msg)) = plan.worker {
+            self.send_system(wid, msg, "note");
+        }
+        hub.settings_changed(Some(project), SettingsValues::council_overturned(id));
+        Ok(Overturned { decision: id, overturned: true }.into())
+    }
+
+    /// `board_decide` and `DecideCard`: a decision on the card's log. The card must exist, and the record that releases a sensitive card
+    /// (ADR 0085, `leu o diff #<card>: ...`) is the orchestrator's alone, so no command can write it.
+    pub fn decide_card(&self, id: i64, text: &str) -> Result<String, ProtoError> {
+        if self.cached_card(id).is_none() {
+            return Err(missing("no such card"));
+        }
+        let mark = moe_core::consequences::READ_MARK;
+        if text.trim_start().get(..mark.len()).is_some_and(|h| h.eq_ignore_ascii_case(mark)) {
+            return Err(ProtoError::new(ErrorCode::Forbidden, "only the orchestrator records that it read the diff"));
+        }
+        store::log_card("decision", id, "decision", text);
+        Ok(format!("decision logged on card #{id}"))
+    }
+
+    /// `AcknowledgeConsequences`: the same acknowledgement `spawn_worker acknowledged=true` writes.
+    pub fn acknowledge_card(&self, id: i64) -> Result<String, String> {
+        let c = self.cached_card(id).ok_or_else(|| "no such card".to_string())?;
+        crate::orchestra::acknowledge_consequences(&c)
+    }
+}

@@ -1,5 +1,5 @@
 //! Card #488 (ADR 0063): the daemon serves the hub with no shell. A client of the hub (the same one a WebSocket connection is) sends `Send`, the
-//! Host delivers it to a fake agent and the followers get `ItemAppended`; a command the daemon cannot serve yet answers `not_available`.
+//! Host delivers it to a fake agent and the followers get `ItemAppended`; a command the daemon cannot serve yet answers `not_available` (card #634 moved the writes to `headless_writes_634.rs`).
 //! The agent is a shell script that speaks ACP over stdio, the store is the in-memory one (`test_db.rs`), the folders are temporary. A test
 //! waits with `barrier` or on `Change::Sessions`, never with a sleep.
 // The fake agent (or gh) is a /bin/sh script: unix only.
@@ -150,9 +150,8 @@ fn a_command_the_daemon_does_not_serve_yet_answers_not_available_and_never_goes_
     let mut client = hub.connect_in_process();
     let asks = [
         client.send(Command::TermOpen { cwd: None, title: None }),
-        client.send(Command::Cancel { session_id: "chat-488".into() }),
+        client.send(Command::NewSession { title: None, prompt: None, agent: None, cwd: "/tmp".into(), model: None, effort: None, perm_mode: None }),
         client.send(Command::SetGate { on: true }),
-        client.send(Command::Steer { session_id: "chat-488".into(), message: "x".into() }),
         client.send(Command::ListDevices),
     ];
     barrier(&h);

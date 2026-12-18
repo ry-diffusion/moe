@@ -21,19 +21,7 @@ use moe_host::orchestra::cards::{MoveArgs, moved_message, tool_allowed};
 
 type Failure = ProtoError;
 
-/// A refusal from the shared board functions, as a protocol error.
-fn board_failure(e: String) -> Failure {
-    let code = if e.starts_with("a ") && e.contains(" cannot call ") || e.contains("moves its card only") || e.contains("moves a card only") || e.starts_with("you work on card") || e.contains("already integrated") {
-        ErrorCode::Forbidden
-    } else if e == "no such card" || e.contains("has no consequences report") {
-        ErrorCode::NotFound
-    } else if e.contains("stale lease epoch") || e.starts_with("pass the card's lease epoch") {
-        ErrorCode::Conflict
-    } else {
-        ErrorCode::BadRequest
-    };
-    ProtoError::new(code, e)
-}
+use moe_host::write::board_failure;
 
 impl Moe {
     /// Serves one board write command. `caller` is the session on whose behalf it runs (`None`: the user's own UI);
@@ -71,13 +59,17 @@ impl Moe {
                     Ok(Moved { card, lane: Lane::from_code(&now).ok_or_else(|| ProtoError::new(ErrorCode::Internal, format!("card is in an unknown lane {now}")))?, message }.into())
                 })
             }
-            Command::DecideCard { card, text, project: _ } => gpui::Task::ready(Ok(CardNote { card: *card, message: Self::decide_card(*card, text) }.into())),
+            Command::DecideCard { card, text, project: _ } => {
+                let (id, text) = (*card, text.clone());
+                let reply = self.hcall_async("board_decide", move |host| host.decide_card(id, &text));
+                cx.spawn(async move |_this, _cx| {
+                    let message = reply.await.ok_or_else(|| ProtoError::new(ErrorCode::Internal, "moe is closing"))??;
+                    Ok(CardNote { card: id, message }.into())
+                })
+            }
             Command::AcknowledgeConsequences { card, project: _ } => {
                 let id = *card;
-                let reply = self.hcall_async("board_acknowledge", move |host| {
-                    let c = host.cached_card(id).ok_or_else(|| "no such card".to_string())?;
-                    moe_host::orchestra::acknowledge_consequences(&c)
-                });
+                let reply = self.hcall_async("board_acknowledge", move |host| host.acknowledge_card(id));
                 cx.spawn(async move |_this, _cx| {
                     let message = reply.await.ok_or_else(|| ProtoError::new(ErrorCode::Internal, "moe is closing"))?.map_err(board_failure)?;
                     Ok(CardNote { card: id, message }.into())

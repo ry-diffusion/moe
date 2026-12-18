@@ -339,7 +339,7 @@ done"#,
     screen.until("the session mirror to know the worker", |s| s.view.session_mirror().session(&key).is_some());
     screen.view.transcript(&key);
 
-    screen.until("the brief's turn to end (a send into a running turn is the daemon's typed not_available)", |s| {
+    screen.until("the brief's turn to end", |s| {
         let _ = s;
         h.test_read("idle", {
             let key = key.clone();
@@ -355,7 +355,7 @@ done"#,
     screen.until("the answer in the transcript", |s| s.transcript_has(&key, "pong"));
     screen.until("the user's message in the transcript", |s| s.transcript_has(&key, "hello from the native client"));
 
-    // 8. Steer on an idle session is a send; steer into a running turn is the daemon's typed "not available", never silence.
+    // 8. Steer on an idle session is a send (steer into a running turn is served too, see `writes_634.rs`).
     screen.until("the turn to end", |s| {
         let _ = s;
         h.test_read("idle", {
@@ -368,7 +368,7 @@ done"#,
     screen.until("the answer to the steer", |s| s.outcomes.iter().any(|o| matches!(o, Outcome::Done(_) | Outcome::Failed { .. })));
     match screen.outcomes.last().unwrap() {
         Outcome::Done(_) => {}
-        Outcome::Failed { code, detail, .. } => assert_eq!(*code, ErrorCode::NotAvailable, "a steer the daemon cannot serve is a typed error: {detail}"),
+        Outcome::Failed { code, detail, .. } => panic!("the daemon serves a steer ({code:?}): {detail}"),
     }
 
     // 9. The board: the snapshot has the card, and a move made on the host (the worker's own board_move) arrives as CardChanged.

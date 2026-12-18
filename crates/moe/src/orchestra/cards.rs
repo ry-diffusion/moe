@@ -134,12 +134,6 @@ impl Moe {
         })))
     }
 
-    /// `board_decide` and `DecideCard`: a decision on the card's log.
-    pub(crate) fn decide_card(id: i64, text: &str) -> String {
-        store::log_card("decision", id, "decision", text);
-        format!("decision logged on card #{id}")
-    }
-
     pub(crate) fn caller_role(&self, from: Option<u64>) -> String {
         from.and_then(|f| self.door_session_role(f)).unwrap_or_else(|| UNTRUSTED.to_string())
     }
