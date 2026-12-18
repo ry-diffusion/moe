@@ -1,0 +1,283 @@
+//! Card #634 (ADR 0012, ADR 0049 section 7, ADR 0064): over a real WebSocket, a paired device with control moves a card and steers a RUNNING
+//! turn, and a read-only device is refused every write with a typed `forbidden` before anything runs. Every command is audited with the
+//! device and the command's kind, on success, on a refusal by the scope and on a refusal by the Host (`not_found`).
+//! The Host is the daemon's own (headless, in-memory store, a fake agent that holds its turn open until `release` exists). The wire is the
+//! protocol's: each command is a `MessagePack` `CommandFrame` and each answer an `Envelope`, so this is also the round trip of the codec.
+// The fake agent is a /bin/sh script: unix only.
+#![cfg(unix)]
+
+use std::net::{IpAddr, Ipv4Addr, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use moe_acp::{AgentKind, Client};
+use moe_core::Level;
+use moe_daemon::auth::{Auth, AuthConfig, Clock};
+use moe_daemon::net::{self, Config, Role};
+use moe_daemon::policy::Scope;
+use moe_host::actor::HostActor;
+use moe_host::host::Host;
+use moe_host::session::Session;
+use moe_proto::{ClientKind, Command, CommandFrame, Envelope, ErrorCode, Event, Hello, HelloFrame, Lane, PROTOCOL, ProtoError, ProtoVersion, Reply, RequestId, WelcomeFrame};
+use tungstenite::{Message, WebSocket};
+use tungstenite::client::IntoClientRequest as _;
+
+const WAIT: Duration = Duration::from_secs(20);
+
+struct Fake {
+    dir: moe_tmp::TempPath,
+    client: Arc<Client>,
+    acp: String,
+    _events: futures::channel::mpsc::UnboundedReceiver<moe_acp::Event>,
+}
+
+impl Fake {
+    fn start(name: &str) -> Self {
+        let dir = moe_tmp::TempPath::new(name, "");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = r#"read l; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read l; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+while read l; do
+  echo "$l" >> lines.txt
+  id=$(echo "$l" | sed 's/.*"id":\([0-9]*\).*/\1/')
+  case "$l" in
+    *session/prompt*) ( while [ ! -f release ]; do sleep 0.05; done; echo '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"end_turn"}}' ) & ;;
+    *) echo '{"jsonrpc":"2.0","id":'$id',"result":{}}' ;;
+  esac
+done"#;
+        let file = dir.join("agent.sh");
+        std::fs::write(&file, script).unwrap();
+        let (tx, events) = futures::channel::mpsc::unbounded();
+        let client = Client::spawn_command_with_env("/bin/sh", &[file.display().to_string()], &dir, tx, &[]).unwrap();
+        let (acp, _) = futures::executor::block_on(client.open_session(&dir, vec![], serde_json::json!({}))).unwrap();
+        Self { dir, client, acp, _events: events }
+    }
+
+    fn lines(&self) -> String {
+        std::fs::read_to_string(self.dir.join("lines.txt")).unwrap_or_default()
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.client.terminate();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+struct Rig {
+    actor: HostActor,
+    server: net::Server,
+    auth: Arc<Auth>,
+    fake: Fake,
+}
+
+impl Rig {
+    fn new(name: &str) -> Self {
+        let fake = Fake::start(name);
+        let mut host = Host::new();
+        host.headless = true;
+        let mut s = Session::new(1, AgentKind::Claude, fake.dir.to_path_buf(), Level::Off);
+        s.key = "chat-634".into();
+        s.role = "chat".into();
+        s.client = Some(fake.client.clone());
+        s.acp_id = Some(fake.acp.clone());
+        host.sessions.push(s);
+        let actor = HostActor::start(host);
+        let h = actor.handle();
+        let hub = moe_host::hub::Hub::default();
+        let shell = Arc::new(std::sync::Mutex::new(Vec::new()));
+        {
+            let (hub, shell) = (hub.clone(), shell.clone());
+            h.set_hook(move |host| host.serve_hub_headless(&hub, &shell));
+        }
+        let waker = h.clone();
+        hub.set_waker(move || waker.wake());
+        let now = Arc::new(AtomicU64::new(1_800_000_000_000));
+        let clock: Clock = Arc::new(move || now.load(Ordering::SeqCst));
+        let auth = Auth::new(moe_db::Db::memory().unwrap(), clock, AuthConfig::default(), None);
+        let mut cfg = Config::new(auth.clone(), Role::Main);
+        cfg.ring = 1024;
+        let server = net::start(hub, 0, cfg).expect("the listener binds");
+        Self { actor, server, auth, fake }
+    }
+
+    fn pair(&self, scope: Scope, name: &str) -> Peer {
+        let (code, _) = self.auth.issue_code(scope).unwrap();
+        let token = self.auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), &code.expose(), name).unwrap().token.expose().to_string();
+        let tcp = TcpStream::connect(self.server.addr()).unwrap();
+        tcp.set_read_timeout(Some(WAIT)).unwrap();
+        let mut req = format!("ws://{}/v1", self.server.addr()).into_client_request().unwrap();
+        req.headers_mut().insert("Authorization", format!("Bearer {token}").parse().unwrap());
+        let (ws, _) = tungstenite::client(req, tcp).expect("upgrade on /v1");
+        let mut peer = Peer { ws, next: 0 };
+        peer.send(HelloFrame { hello: Hello { protocol: ProtoVersion(1), client: ClientKind::Desktop, resume_from: None } }.to_wire().unwrap());
+        WelcomeFrame::from_wire(&peer.binary()).expect("a welcome");
+        peer
+    }
+
+    fn audit_of(&self, device: &str, kind: &str) -> Vec<(String, Option<String>)> {
+        self.auth.audit_lines(500).into_iter().filter(|l| l.device_name.as_deref() == Some(device) && l.kind == kind).map(|l| (l.result, l.target)).collect()
+    }
+
+    fn until(&self, what: &str, mut check: impl FnMut() -> bool) {
+        let end = Instant::now() + WAIT;
+        while !check() {
+            assert!(Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    fn running(&self) -> bool {
+        self.actor.handle().test_read("running", |host| host.session(1).is_some_and(|s| s.running)).unwrap()
+    }
+}
+
+struct Peer {
+    ws: WebSocket<TcpStream>,
+    next: u64,
+}
+
+impl Peer {
+    fn send(&mut self, bytes: Vec<u8>) {
+        self.ws.send(Message::Binary(bytes.into())).unwrap();
+    }
+
+    fn binary(&mut self) -> Vec<u8> {
+        loop {
+            match self.ws.read().expect("a frame arrives") {
+                Message::Binary(b) => return b.to_vec(),
+                Message::Ping(_) | Message::Pong(_) => {}
+                other => panic!("expected a binary frame, got {other:?}"),
+            }
+        }
+    }
+
+    /// Sends one command and returns its answer (events in between are skipped).
+    fn ask(&mut self, command: Command) -> Result<Reply, ProtoError> {
+        self.next += 1;
+        let id = RequestId(self.next);
+        self.send(CommandFrame { v: PROTOCOL, id, command }.to_wire().unwrap());
+        loop {
+            match Envelope::from_wire(&self.binary()).expect("an envelope").event {
+                Event::Reply { id: i, reply } if i == id => return Ok(reply),
+                Event::Error { id: Some(i), error } if i == id => return Err(error),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn add_card(title: &str, lane: &str) -> i64 {
+    moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: "/tmp/p634".into(), title: title.into(), lane: Some(lane.into()), ..Default::default() })).expect("card added")
+}
+
+fn cache(rig: &Rig, id: i64) {
+    let card = moe_host::store::with("test: card", move |db| db.card(id)).unwrap();
+    rig.actor.handle().test_call("cache", move |host| host.put_card_in_cache(&card)).unwrap();
+}
+
+fn lane_in_db(id: i64) -> String {
+    moe_host::store::flush();
+    moe_host::store::with("test: lane", move |db| db.card(id)).unwrap().lane
+}
+
+fn code(r: Result<Reply, ProtoError>) -> ErrorCode {
+    r.expect_err("a refusal").code
+}
+
+/// Every write the daemon serves, with a session or card that does not exist, to see the Host's own refusal.
+fn writes(card: i64, session: &str) -> Vec<Command> {
+    vec![
+        Command::Send { session_id: session.into(), message: "m".into(), priority: None, images: vec![], files: vec![] },
+        Command::Steer { session_id: session.into(), message: "m".into() },
+        Command::Cancel { session_id: session.into() },
+        Command::Stop { session_id: session.into(), end: None, reason: None, lane: None },
+        Command::Archive { session_id: session.into(), session_ids: vec![] },
+        Command::AnswerPermission { session_id: session.into(), index: 0, option_id: Some("yes".into()), answers: None, remember: None },
+        Command::MoveCard { card, lane: Lane::NeedsYou, note: None, depends_on: None, project: None },
+        Command::DecideCard { card, text: "go".into(), project: None },
+        Command::AcknowledgeConsequences { card, project: None },
+        Command::CouncilOverturn { decision: card },
+        Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() },
+    ]
+}
+
+#[test]
+fn a_control_device_moves_a_card_and_steers_a_running_turn_and_each_command_is_audited() {
+    let rig = Rig::new("moe-634-ws-control");
+    let mut boss = rig.pair(Scope::Control, "boss");
+    let card = add_card("remote card", "inbox");
+    cache(&rig, card);
+
+    // Send starts a turn the agent holds open; a steer then goes INTO it.
+    let Ok(Reply::Delivered(d)) = boss.ask(Command::Send { session_id: "chat-634".into(), message: "first".into(), priority: None, images: vec![], files: vec![] }) else { panic!("send") };
+    assert_eq!(d.delivery, "sent");
+    rig.until("the turn to run", || rig.running() && rig.fake.lines().contains("first"));
+    let Ok(Reply::Delivered(d)) = boss.ask(Command::Steer { session_id: "chat-634".into(), message: "mid-turn words".into() }) else { panic!("steer") };
+    assert_eq!(d.delivery, "steered", "{d:?}");
+    rig.until("the agent to get the steer", || rig.fake.lines().contains("mid-turn words"));
+    assert!(rig.fake.lines().contains("_moe/steer"));
+
+    // The board: the card moves, a decision is logged, and the answers are typed.
+    let Ok(Reply::Moved(m)) = boss.ask(Command::MoveCard { card, lane: Lane::NeedsYou, note: Some("from afar".into()), depends_on: None, project: None }) else { panic!("move") };
+    assert_eq!((m.card, m.lane), (card, Lane::NeedsYou));
+    assert_eq!(lane_in_db(card), "needs_you");
+    let Ok(Reply::CardNote(n)) = boss.ask(Command::DecideCard { card, text: "go left".into(), project: None }) else { panic!("decide") };
+    assert_eq!(n.card, card);
+
+    // Each of those is in the audit log with this device and the command's kind (never the message text).
+    for (kind, target) in [("send", "session:chat-634"), ("steer", "session:chat-634"), ("move_card", &format!("card:{card}")), ("decide_card", &format!("card:{card}"))] {
+        assert_eq!(rig.audit_of("boss", kind), vec![("ok".to_string(), Some(target.to_string()))], "{kind}");
+    }
+    // A refusal by the Host (no such session, no such card) is audited too, as an error.
+    assert_eq!(code(boss.ask(Command::Steer { session_id: "nobody".into(), message: "x".into() })), ErrorCode::NotFound);
+    assert_eq!(code(boss.ask(Command::MoveCard { card: 9_999_999, lane: Lane::NeedsYou, note: None, depends_on: None, project: None })), ErrorCode::NotFound);
+    assert_eq!(code(boss.ask(Command::DecideCard { card: 9_999_999, text: "x".into(), project: None })), ErrorCode::NotFound);
+    assert_eq!(rig.audit_of("boss", "steer").last().map(|l| l.0.as_str()), Some("error"));
+    assert_eq!(rig.audit_of("boss", "move_card").last().map(|l| l.0.as_str()), Some("error"));
+    assert_eq!(rig.audit_of("boss", "decide_card").last().map(|l| l.0.as_str()), Some("error"));
+    std::fs::write(rig.fake.dir.join("release"), "").unwrap();
+}
+
+#[test]
+fn every_write_gets_not_found_from_the_host_for_a_session_or_card_that_does_not_exist() {
+    let rig = Rig::new("moe-634-ws-notfound");
+    let mut boss = rig.pair(Scope::Control, "boss");
+    for cmd in writes(9_999_999, "nobody") {
+        let kind = cmd.kind();
+        if kind == "upload_blob" {
+            // No target to miss: a bad payload is the typed refusal.
+            assert!(boss.ask(cmd).is_ok(), "{kind}");
+            assert_eq!(code(boss.ask(Command::UploadBlob { mime: "image/png".into(), data: "!!".into() })), ErrorCode::BadRequest);
+            continue;
+        }
+        assert_eq!(code(boss.ask(cmd)), ErrorCode::NotFound, "{kind}");
+        assert_eq!(rig.audit_of("boss", kind).last().map(|l| l.0.clone()), Some("error".to_string()), "{kind} is audited");
+    }
+}
+
+#[test]
+fn a_read_only_device_is_refused_every_write_before_anything_runs_and_each_refusal_is_audited() {
+    let rig = Rig::new("moe-634-ws-read");
+    let mut watcher = rig.pair(Scope::Read, "watcher");
+    let card = add_card("untouchable", "inbox");
+    cache(&rig, card);
+    for cmd in writes(card, "chat-634") {
+        let kind = cmd.kind();
+        let e = watcher.ask(cmd).expect_err(kind);
+        assert_eq!(e.code, ErrorCode::Forbidden, "{kind}: {e}");
+        assert!(e.message.contains("read-only"), "{kind}: {e}");
+        let rows = rig.audit_of("watcher", kind);
+        assert_eq!(rows.len(), 1, "{kind} is audited once");
+        assert_eq!(rows[0].0, "denied", "{kind}");
+    }
+    // Nothing ran: the card is where it was, the agent heard nothing, the session still lives.
+    assert_eq!(lane_in_db(card), "inbox");
+    assert_eq!(rig.fake.lines(), "");
+    assert!(rig.actor.handle().test_read("alive", |h| h.session(1).is_some_and(|s| !s.archived)).unwrap());
+    // A read still works for the same device.
+    assert!(matches!(watcher.ask(Command::Ping), Ok(Reply::Pong)));
+}
