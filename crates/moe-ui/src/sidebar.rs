@@ -22,6 +22,7 @@ use crate::sidebar_list::{
     AgentGroup, DragSession, archived_newest_first, archived_rows_to_build, drawn_order, hash, live_cwds, order_agent_groups, plain_card_name, pulse_animation,
     should_load_next_page, trailing_with_actions,
 };
+use crate::sidebar_measures::{ITEM_GAP, ITEM_RADIUS, selected_fill};
 use crate::tab::MainTab;
 use crate::tasks::{SubEntry, SubKey, fold_subs};
 use crate::theme::{GLYPH_LG, GLYPH_MD, Pal, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_MD, TXT_SM, z};
@@ -98,12 +99,12 @@ impl Ui {
             .pl(z(indent))
             .pr(z(SP_2))
             .gap(z(SP_2))
-            .rounded(z(RAD_SM))
+            .rounded(z(ITEM_RADIUS))
             .cursor_pointer()
             .text_size(z(TXT_BASE))
             .when(multi_on, |d| d.bg(p.sel).border_1().border_color(p.acc.opacity(0.45)).text_color(p.text).font_weight(FontWeight::MEDIUM))
             .when(!multi_on && on, |d| {
-                d.bg(p.sel).text_color(p.text).font_weight(FontWeight::MEDIUM).child(div().absolute().left(z(1.)).top(z(SP_2)).bottom(z(SP_2)).w(z(2.)).rounded_full().bg(p.acc))
+                d.bg(selected_fill(p)).text_color(p.text).font_weight(FontWeight::MEDIUM).child(div().absolute().left(z(1.)).top(z(SP_2)).bottom(z(SP_2)).w(z(2.)).rounded_full().bg(p.acc))
             })
             .when(!multi_on && !on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
             .child(if multi_on {
@@ -182,10 +183,10 @@ impl Ui {
             .px(z(SP_2))
             .gap(z(SP_2))
             .items_center()
-            .rounded(z(RAD_SM))
+            .rounded(z(ITEM_RADIUS))
             .cursor_pointer()
             .text_size(z(TXT_BASE))
-            .when(on, |d| d.bg(p.sel).text_color(p.text).font_weight(FontWeight::MEDIUM))
+            .when(on, |d| d.bg(selected_fill(p)).text_color(p.text).font_weight(FontWeight::MEDIUM))
             .when(!on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
             .child(icon(ph!("chat-circle"), 15., if on { p.acc } else { p.subtle }))
             .child(div().flex_1().min_w_0().truncate().child(title))
@@ -196,7 +197,7 @@ impl Ui {
 
     /// The Chat tab's list: every unarchived chat of the chats home, newest activity first as the list keeps them.
     fn chat_channels<S: ShellActions + ShellReads>(&self, reads: &S, visible: &Arc<Vec<u64>>, p: Pal, cx: &mut Context<S>) -> gpui::Div {
-        let mut list = v_flex().gap(z(SP_1));
+        let mut list = v_flex().gap(z(ITEM_GAP));
         let chats: Vec<&dyn SessionRead> = reads.sessions().all().filter(|s| !s.archived() && reads.is_group_chat(s.id())).collect();
         if chats.is_empty() {
             return list.child(div().px(z(SP_3)).py(z(SP_2)).text_size(z(TXT_MD)).text_color(p.subtle).child(reads.i18n().t("chats-empty")));
@@ -227,7 +228,7 @@ impl Ui {
             .cursor_pointer()
             .text_size(z(TXT_BASE))
             .font_weight(FontWeight::SEMIBOLD)
-            .when(on, |d| d.bg(p.sel))
+            .when(on, |d| d.bg(selected_fill(p)))
             .when(!on, |d| d.hover(move |st| st.bg(p.hover)))
             .child(
                 div()
@@ -349,7 +350,7 @@ impl Ui {
         let archived_shown = archived_rows_to_build(archived_ids.len(), reads.archived_pages());
         vis_ids.extend(archived_ids.iter().take(archived_shown));
         let visible = Arc::new(vis_ids);
-        let mut list = v_flex().gap(z(SP_1));
+        let mut list = v_flex().gap(z(ITEM_GAP));
         // Once per render, not per worktree × session: that scan was ~25% of the main thread while agents animate.
         let now = reads.now_zoned();
         let live = live_cwds(reads.sessions().all().map(|s| (s.cwd(), s.archived())));

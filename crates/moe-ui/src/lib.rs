@@ -11,6 +11,7 @@ pub mod frame;
 pub mod bands;
 pub mod sidebar;
 pub mod sidebar_list;
+pub mod sidebar_measures;
 pub mod sidebar_footer;
 pub mod sidebar_tabs;
 pub mod sidebar_top;
