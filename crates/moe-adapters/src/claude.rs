@@ -27,6 +27,9 @@ struct Turn {
     /// `result` reached the CLI after the turn ended and runs as a turn of its own.
     steers: HashMap<String, Steer>,
     changes: HashMap<String, (String, bool, Done)>,
+    /// Ids of the Bash tasks running in the foreground (`task_started` `local_bash`, not yet
+    /// backgrounded or ended): a steer moves them to the background first (card #747).
+    fg_bash: HashSet<String>,
     result: Option<Value>,
 }
 
@@ -52,7 +55,25 @@ impl Turn {
     /// The state change of `ended`, handing the callbacks back to run after the lock drops.
     fn take_ended(&mut self) -> (Option<Done>, Vec<Done>) {
         self.steers.clear();
+        self.fg_bash.clear();
         (self.done.take(), self.changes.drain().map(|(_, (_, _, reply))| reply).collect())
+    }
+
+    /// Follows the foreground Bash tasks from the CLI's `system` task messages.
+    fn track_shell(&mut self, v: &Value) {
+        let Some(id) = v["task_id"].as_str() else { return };
+        match v["subtype"].as_str() {
+            Some("task_started") if v["task_type"] == "local_bash" && v["is_backgrounded"] != true => {
+                self.fg_bash.insert(id.to_string());
+            }
+            Some("task_updated") if v["patch"]["is_backgrounded"] == true => {
+                self.fg_bash.remove(id);
+            }
+            Some("task_notification") => {
+                self.fg_bash.remove(id);
+            }
+            _ => {}
+        }
     }
 
     /// A late steer can start its own turn. If it is withdrawn instead, finish the
@@ -169,6 +190,13 @@ fn steer_line(uuid: &str, blocks: &[Value], now: bool) -> Value {
     json!({"type": "user", "uuid": uuid, "priority": if now { "now" } else { "next" }, "parent_tool_use_id": null, "message": {"role": "user", "content": content(blocks)}})
 }
 
+/// `control_request` that moves every foreground Bash to the background (Claude Code's
+/// `background_tasks`, the Ctrl+B of the terminal UI). The command goes on running and its output
+/// arrives as a background task; a CLI without it answers `unsupported_request`, which is ignored.
+fn background_request() -> Value {
+    json!({"type": "control_request", "request_id": format!("moe-bg-{}", next_id()), "request": {"subtype": "background_tasks"}})
+}
+
 fn next_id() -> u64 {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -260,7 +288,7 @@ impl Claude {
         tracing::info!(bin = %bin.display(), cwd = %cwd.display(), mcp = servers.len(), "claude started");
         let stdin = child.stdin.take().ok_or(AdapterError::Backend("claude has no stdin".into()))?;
         let stdout = child.stdout.take().ok_or(AdapterError::Backend("claude has no stdout".into()))?;
-        let me = Arc::new(Claude { mode: Mutex::new(choice.permission_mode.clone()), model: Mutex::new(choice.model.clone()), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) });
+        let me = Arc::new(Claude { mode: Mutex::new(choice.permission_mode.clone()), model: Mutex::new(choice.model.clone()), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
 
         let weak = Arc::downgrade(&me);
         let turn_end = me.turn.clone();
@@ -329,6 +357,12 @@ impl Backend for Claude {
                     drop(t);
                     return reply(Err("no turn running".into()));
                 }
+            }
+            // A Bash that runs in the foreground would hold the steer until it ends: move it to the
+            // background first, as Ctrl+B does (card #747). The CLI then reads the steer at once.
+            if !self.turn.lock().unwrap().fg_bash.is_empty() {
+                tracing::info!(priority = if now { "now" } else { "next" }, "steer while a Bash runs: moving it to the background");
+                write_line(&self.stdin, &background_request());
             }
             let uuid = uuid4();
             tracing::info!(%uuid, "claude steer");
@@ -629,6 +663,9 @@ fn task_meta(v: &Value, at: u64) -> Option<Value> {
     if let Some(s) = status.as_str() {
         t["status"] = json!(task_status(s));
     }
+    if event == "updated" && v["patch"]["is_backgrounded"] == true {
+        t["backgrounded"] = json!(true);
+    }
     Some(json!({"task": t, "at": at}))
 }
 
@@ -742,6 +779,9 @@ impl Translate {
                 self.up(u);
             }
             return;
+        }
+        if v["type"] == "system" {
+            me.turn.lock().unwrap().track_shell(v);
         }
         match v["type"].as_str().unwrap_or_default() {
             "system" if v["subtype"] == "init" => {
@@ -1197,6 +1237,75 @@ mod tests {
     }
 
     #[test]
+    fn foreground_bash_is_tracked_from_task_messages() {
+        let mut t = Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None };
+        t.track_shell(&json!({"subtype": "task_started", "task_id": "b1", "task_type": "local_bash", "is_backgrounded": false}));
+        t.track_shell(&json!({"subtype": "task_started", "task_id": "a1", "task_type": "local_agent", "is_backgrounded": false}));
+        t.track_shell(&json!({"subtype": "task_started", "task_id": "b2", "task_type": "local_bash", "is_backgrounded": true}));
+        assert_eq!(t.fg_bash, HashSet::from(["b1".to_string()]));
+        t.track_shell(&json!({"subtype": "task_updated", "task_id": "b1", "patch": {"is_backgrounded": true}}));
+        assert!(t.fg_bash.is_empty());
+        t.track_shell(&json!({"subtype": "task_started", "task_id": "b3", "task_type": "local_bash"}));
+        t.track_shell(&json!({"subtype": "task_notification", "task_id": "b3", "status": "completed"}));
+        assert!(t.fg_bash.is_empty());
+        let moved = json!({"subtype": "task_updated", "task_id": "b1", "patch": {"is_backgrounded": true}});
+        assert_eq!(task_meta(&moved, 1).unwrap()["task"], json!({"event": "updated", "id": "b1", "backgrounded": true}));
+    }
+
+    #[cfg(unix)]
+    fn written_lines(file: &std::path::Path, want: usize) -> Vec<Value> {
+        for _ in 0..100 {
+            let lines: Vec<Value> = std::fs::read_to_string(file).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+            if lines.len() >= want {
+                return lines;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("fewer than {want} lines reached the fake claude");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_steer_during_bash_asks_for_the_background_before_the_message() {
+        let file = std::env::temp_dir().join(format!("moe-bgsteer-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let claude = claude_writing_to(&file);
+        {
+            let mut t = claude.turn.lock().unwrap();
+            t.done = Some(Box::new(|_| {}));
+            t.track_shell(&json!({"subtype": "task_started", "task_id": "b1", "task_type": "local_bash", "is_backgrounded": false}));
+        }
+        claude.steer(&[json!({"type": "text", "text": "look here"})], Some(1), false, Box::new(|r| assert!(r.is_ok())));
+        let lines = written_lines(&file, 2);
+        assert_eq!((lines[0]["type"].as_str(), lines[0]["request"]["subtype"].as_str()), (Some("control_request"), Some("background_tasks")));
+        assert_eq!((lines[1]["type"].as_str(), lines[1]["priority"].as_str()), (Some("user"), Some("next")));
+        // The task goes on after it is moved: the next steer does not ask again.
+        claude.turn.lock().unwrap().track_shell(&json!({"subtype": "task_updated", "task_id": "b1", "patch": {"is_backgrounded": true}}));
+        claude.steer(&[json!({"type": "text", "text": "again"})], Some(2), true, Box::new(|_| {}));
+        let lines = written_lines(&file, 3);
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[2]["priority"], "now");
+        drop(claude);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_steer_with_no_bash_running_sends_only_the_message() {
+        let file = std::env::temp_dir().join(format!("moe-nobgsteer-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let claude = claude_writing_to(&file);
+        claude.turn.lock().unwrap().done = Some(Box::new(|_| {}));
+        claude.steer(&[json!({"type": "text", "text": "x"})], Some(1), false, Box::new(|_| {}));
+        let lines = written_lines(&file, 1);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let lines2 = written_lines(&file, 1);
+        assert_eq!((lines.len(), lines2.len(), lines2[0]["type"].as_str()), (1, 1, Some("user")));
+        drop(claude);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
     fn withdrawing_the_last_late_steer_releases_the_saved_result() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut t = Turn {
@@ -1204,6 +1313,7 @@ mod tests {
             cancelled: false,
             steers: HashMap::from([("u-1".into(), Steer { message: Some(1), blocks: vec![] })]),
             changes: HashMap::new(),
+            fg_bash: HashSet::new(),
             result: Some(json!({"stopReason": "end_turn"})),
         };
         assert!(!t.finish(), "a late steer can start another turn");
@@ -1221,7 +1331,7 @@ mod tests {
         let mut child = Command::new("cmd.exe").args(["/C", "exit 0"]).stdin(Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         child.wait().unwrap();
-        let claude = Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) };
+        let claude = Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) };
         let (tx, rx) = std::sync::mpsc::channel();
         claude.prompt(&[json!({"type": "text", "text": "hi"})], &Choice::default(), Box::new(move |r| tx.send(r).unwrap()));
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap_err(), "claude exited");
@@ -1231,7 +1341,7 @@ mod tests {
     fn claude_writing_to(file: &std::path::Path) -> Claude {
         let mut child = Command::new("/bin/sh").args(["-c", "cat >\"$0\"", file.to_str().unwrap()]).stdin(Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
-        Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) }
+        Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) }
     }
 
     #[cfg(unix)]
@@ -1270,7 +1380,7 @@ mod tests {
     fn a_steer_reply_that_reenters_cancel_does_not_deadlock() {
         let mut child = Command::new("/bin/sh").args(["-c", "cat >/dev/null"]).stdin(Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
-        let claude = Arc::new(Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: Some(Box::new(|_| {})), cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) });
+        let claude = Arc::new(Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: Some(Box::new(|_| {})), cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
         let (tx, rx) = std::sync::mpsc::channel();
         let me = claude.clone();
         std::thread::spawn(move || {
@@ -1289,7 +1399,7 @@ mod tests {
     fn a_change_steer_reply_that_reenters_cancel_does_not_deadlock() {
         let mut child = Command::new("/bin/sh").args(["-c", "cat >/dev/null"]).stdin(Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
-        let claude = Arc::new(Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: Some(Box::new(|_| {})), cancelled: false, steers: HashMap::from([("u".into(), Steer { message: Some(1), blocks: vec![] })]), changes: HashMap::new(), result: None })) });
+        let claude = Arc::new(Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: Some(Box::new(|_| {})), cancelled: false, steers: HashMap::from([("u".into(), Steer { message: Some(1), blocks: vec![] })]), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) });
         let (tx, rx) = std::sync::mpsc::channel();
         let me = claude.clone();
         let inner = claude.clone();
@@ -1322,7 +1432,7 @@ mod tests {
                     c.cancel();
                 }
                 tx.send(r).unwrap();
-            })), cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: Some(json!({"stopReason": "end_turn"})) };
+            })), cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: Some(json!({"stopReason": "end_turn"})) };
             t.changes.insert("r".into(), ("u".into(), false, Box::new(move |r| {
                 if let Some(c) = w2.upgrade() {
                     c.change_steer(1, false, Box::new(|_| {}));
@@ -1340,7 +1450,7 @@ mod tests {
     #[test]
     fn claude_exiting_answers_a_pending_change_steer() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut t = Turn { done: None, cancelled: false, steers: HashMap::from([("u".into(), Steer { message: Some(1), blocks: vec![] })]), changes: HashMap::new(), result: None };
+        let mut t = Turn { done: None, cancelled: false, steers: HashMap::from([("u".into(), Steer { message: Some(1), blocks: vec![] })]), changes: HashMap::new(), fg_bash: HashSet::new(), result: None };
         t.changes.insert("r".into(), ("u".into(), true, Box::new(move |r| tx.send(r).unwrap())));
         t.ended();
         assert_eq!(rx.recv().unwrap().unwrap()["applied"], false);
