@@ -2,7 +2,7 @@
 
 use color_eyre::eyre::{Result, eyre};
 
-const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>] [--listen [<port>]]
+const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>] [--listen [<port>]] [--web-bundle <dir>]
        moe-daemon pair [--read] [--port <port>]      print a one-time pairing code (text and QR) and pair one device
        moe-daemon devices                            list paired devices
        moe-daemon revoke <device>|all                revoke a device (by id, id prefix or name), or every device
@@ -32,6 +32,8 @@ Stops on SIGTERM or SIGINT after saving; agent holders keep running.
 
   --expect-data-dir-under <dir>  exit before opening anything if the data directory is not inside <dir>
   --listen [<port>]              open the protocol server on 127.0.0.1 (a free port when none is given)
+  --web-bundle <dir>             with --listen, also serve the web app in <dir> (built by scripts/build-web-app.sh; every file is checked against
+                                 its manifest at start). The files are public; the app still needs a device token for /v1
   --forward-ports                (debug builds only) offer the ports of the processes Moe started; a device forwards one only once allowed
 
 A device paired with `pair` can run commands on this machine (scope control); `pair --read` makes a device that only watches.
@@ -156,6 +158,7 @@ fn main() -> Result<()> {
                         opts.listen = Some(port.unwrap_or(0));
                     }
                     "--forward-ports" => opts.forward_ports = true,
+                    "--web-bundle" => opts.web_bundle = Some(rest.next().ok_or_else(|| eyre!(USAGE))?.into()),
                     _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
                 }
             }

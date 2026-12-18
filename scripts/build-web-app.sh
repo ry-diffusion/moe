@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Builds moe-web-app for the browser (ADR 0099, card #722) and measures the bundle.
+# Builds moe-web-app for the browser (ADR 0099, card #722) and packs the bundle the daemon serves (ADR 0100, card #723).
 #
-#   scripts/build-web-app.sh            -> target/web-app/{index.html,moe_web_app.js,moe_web_app_bg.wasm,icons/} and target/web-app/sizes.md
+#   scripts/build-web-app.sh   -> target/web-app/bundle/   (what `moe-daemon run --listen --web-bundle <dir>` serves)
+#                                 target/web-app/sizes.md  (the measurement)
 #
-# Steps: cargo build (profile web-release, wasm32-unknown-unknown) -> wasm-bindgen --target web -> optional wasm-opt -Oz ->
-# brotli -q 11. Sizes are measured raw, with wasm-opt, with brotli and with both. A missing wasm-opt or brotli is said in the table,
-# never silently skipped. Needs: rustup target wasm32-unknown-unknown, wasm-bindgen-cli matching the wasm-bindgen in Cargo.lock.
+# Steps: cargo build (profile web-release, wasm32-unknown-unknown) -> wasm-bindgen --target web -> measure (raw, brotli, wasm-opt, both)
+# -> pack: content-hashed names under assets/, a brotli sibling for each compressible file, the icons, and manifest.json with the SHA-256 of
+# every file (the daemon checks them at start). wasm-opt -Oz does NOT go into the bundle unless WEB_WASM_OPT=1: measured on 2026-12-18 it
+# makes the brotli'd file larger (5.02 MB against 4.81 MB, docs/notes/web-app-size-722.md and -723.md).
+# Needs: rustup target wasm32-unknown-unknown, wasm-bindgen-cli matching the wasm-bindgen in Cargo.lock, brotli (the pack refuses to run
+# without it: the daemon would serve the bundle uncompressed). wasm-opt is optional (measurement only).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=target/web-app
 rm -rf "$out"
-mkdir -p "$out"
+mkdir -p "$out/bindgen" "$out/bundle/assets"
 
 CARGO_INCREMENTAL=0 cargo build --profile web-release --target wasm32-unknown-unknown -p moe-web-app
 wasm=target/wasm32-unknown-unknown/web-release/moe_web_app.wasm
@@ -21,19 +25,19 @@ if [ "$want" != "$have" ]; then
   echo "wasm-bindgen-cli is $have but Cargo.lock has wasm-bindgen $want: cargo install wasm-bindgen-cli --version $want" >&2
   exit 1
 fi
-wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out" "$wasm"
-cp crates/moe-web-app/web/index.html "$out/"
-mkdir -p "$out/icons" && cp -R assets/icons/. "$out/icons/"
+wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out/bindgen" "$wasm"
 
-raw="$out/moe_web_app_bg.wasm"
+raw="$out/bindgen/moe_web_app_bg.wasm"
 size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1"; }
+sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
 row() { printf '| %s | %s |\n' "$1" "$2"; }
 
+shipped="$raw"
 {
   echo "| artifact | bytes |"
   echo "|---|---|"
   row "wasm (wasm-bindgen output)" "$(size "$raw")"
-  row "js glue" "$(size "$out/moe_web_app.js")"
+  row "js glue" "$(size "$out/bindgen/moe_web_app.js")"
   if command -v brotli >/dev/null; then
     brotli -q 11 -f -o "$out/raw.wasm.br" "$raw"
     row "wasm, brotli -q 11" "$(size "$out/raw.wasm.br")"
@@ -47,11 +51,51 @@ row() { printf '| %s | %s |\n' "$1" "$2"; }
       brotli -q 11 -f -o "$out/opt.wasm.br" "$out/opt.wasm"
       row "wasm, wasm-opt -Oz + brotli -q 11" "$(size "$out/opt.wasm.br")"
     fi
-    cp "$out/opt.wasm" "$raw"
+    if [ "${WEB_WASM_OPT:-0}" = 1 ]; then shipped="$out/opt.wasm"; row "shipped" "the wasm-opt output (WEB_WASM_OPT=1)"; fi
   else
     row "wasm, wasm-opt -Oz" "not measured: wasm-opt (binaryen) not installed"
   fi
   fonts=$(cat assets/fonts/AtkinsonHyperlegibleNext-{Regular,Medium,SemiBold,Bold}.ttf | wc -c | tr -d ' ')
   row "fonts embedded in the wasm (4 x ttf, part of the rows above)" "$fonts"
-  row "icons directory (served next to the wasm, not embedded)" "$(du -sk "$out/icons" | awk '{print $1*1024}')"
+  row "icons directory (served at /icons/, not embedded)" "$(du -sk assets/icons | awk '{print $1*1024}')"
 } | tee "$out/sizes.md"
+
+command -v brotli >/dev/null || { echo "brotli is required to pack the bundle" >&2; exit 1; }
+
+# ---- pack ----
+b="$out/bundle"
+# add <source> <name-stem> <ext>: copies to assets/<stem>-<first 16 hex of its sha256>.<ext> and prints that file name.
+add() {
+  local h; h=$(sha "$1" | cut -c1-16)
+  local name="$2-$h.$3"
+  cp "$1" "$b/assets/$name"
+  echo "$name"
+}
+wasm_name=$(add "$shipped" moe_web_app_bg wasm)
+glue_name=$(add "$out/bindgen/moe_web_app.js" moe_web_app js)
+sed -e "s|__GLUE__|$glue_name|" -e "s|__WASM__|$wasm_name|" crates/moe-web-app/web/boot.js > "$out/boot.js"
+boot_name=$(add "$out/boot.js" boot js)
+css_name=$(add crates/moe-web-app/web/app.css app css)
+sed -e "s|__BOOT__|$boot_name|" -e "s|__CSS__|$css_name|" crates/moe-web-app/web/index.html > "$b/index.html"
+mkdir -p "$b/icons" && cp -R assets/icons/. "$b/icons/"
+
+# Compress what compresses (everything but the icons' tiny svgs would also do; the page, js, css, wasm are what count), then the manifest.
+for f in "$b/index.html" "$b/assets/$wasm_name" "$b/assets/$glue_name" "$b/assets/$boot_name" "$b/assets/$css_name"; do
+  brotli -q 11 -f -o "$f.br" "$f"
+done
+{
+  printf '{"files":['
+  first=1
+  while IFS= read -r f; do
+    rel=${f#"$b/"}
+    [ "$first" = 1 ] || printf ','
+    first=0
+    if [ -f "$f.br" ]; then
+      printf '{"path":"%s","sha256":"%s","br_sha256":"%s"}' "$rel" "$(sha "$f")" "$(sha "$f.br")"
+    else
+      printf '{"path":"%s","sha256":"%s"}' "$rel" "$(sha "$f")"
+    fi
+  done < <(find "$b" -type f ! -name '*.br' ! -name manifest.json | LC_ALL=C sort)
+  printf ']}\n'
+} > "$b/manifest.json"
+echo "bundle: $b ($(find "$b" -type f ! -name '*.br' ! -name manifest.json | wc -l | tr -d ' ') files); serve with: moe-daemon run --listen --web-bundle $b"

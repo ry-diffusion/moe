@@ -1,23 +1,15 @@
 <!doctype html>
-<!-- ADR 0099, card #722: development shell for moe-web-app. The daemon serves nothing yet (part 2); open this from any static server.
-     Connect with  index.html#ws=ws://127.0.0.1:PORT/v1/ws&token=DEVICE_TOKEN  (the fragment never reaches a server and is wiped below). -->
+<!-- ADR 0099 and ADR 0100, card #723: the page of moe-web-app. The daemon serves it under a CSP with no inline script or style, so the code
+     is in the hashed boot file and the style in the hashed css file; scripts/build-web-app.sh replaces the two placeholders with their
+     /assets/ names. Open it through `moe-daemon run --listen --web-bundle target/web-app/bundle`, not from disk. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Moe</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <style>html, body { margin: 0; height: 100%; overflow: hidden; }</style>
+  <link rel="stylesheet" href="/assets/__CSS__">
 </head>
 <body>
-<script type="module">
-  import init, { start } from "./moe_web_app.js";
-  const params = new URLSearchParams(location.hash.slice(1));
-  const url = params.get("ws");
-  const token = params.get("token");
-  history.replaceState(null, "", location.pathname + location.search); // the token is read once and not left in the address bar
-  await init();
-  if (url) start(url, token ?? undefined);
-  else document.body.textContent = "Open with #ws=ws://host:port/v1/ws&token=...";
-</script>
+<script type="module" src="/assets/__BOOT__"></script>
 </body>
 </html>

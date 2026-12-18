@@ -40,12 +40,18 @@ pub fn open_listener(hub: &Hub, roots: RootsFn, port: u16, auth: &Arc<Auth>) -> 
 
 /// [`open_listener`] with the streams the server serves (the daemon's `--forward-ports` passes forwarded ports here).
 pub fn open_listener_with(hub: &Hub, roots: RootsFn, port: u16, auth: &Arc<Auth>, streams: crate::streams::StreamsConfig) -> Result<Server, Refusal> {
+    open_listener_web(hub, roots, port, auth, streams, None)
+}
+
+/// [`open_listener_with`] plus the web app's verified bundle (card #723): with `None` every static path is a 404.
+pub fn open_listener_web(hub: &Hub, roots: RootsFn, port: u16, auth: &Arc<Auth>, streams: crate::streams::StreamsConfig, bundle: Option<Arc<crate::web::Bundle>>) -> Result<Server, Refusal> {
     if auth.device_count() == 0 {
         return Err(Refusal::NoDevice);
     }
     let mut cfg = Config::new(auth.clone(), Role::Main);
     cfg.streams = streams;
     cfg.project_roots = Some(roots);
+    cfg.bundle = bundle;
     net::start(hub.clone(), port, cfg).map_err(|e| Refusal::Bind(e.to_string()))
 }
 
