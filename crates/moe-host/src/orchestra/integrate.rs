@@ -210,7 +210,7 @@ impl IntegrateJob {
     pub async fn run(self) -> Result<String, String> {
         // The gate config is read from the base checkout before the merge: after it the toml is the card's.
         self.run_inner(|project| {
-            let config = GateConfig::read(project, project);
+            let config = GateConfig::read_integrate(project, project);
             move |p: &Path| run_integrate_gates(p, &config)
         })
         .await

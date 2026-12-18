@@ -19,6 +19,13 @@ use super::{GateVerdict, LEASE, base_branch, clean_target, extract_gate_failure,
 use crate::host::Host;
 use crate::store;
 
+/// The `gates passed at <sha> tree <tree>` line. A gate that ran only a subset of the suite (card #736, ADR 0105) writes it WITHOUT the
+/// tree, because the integrate skips its gate for a merge that has the logged tree (ADR 0094) and a subset proves nothing about the whole.
+fn gates_passed_line(sha: &str, tree: &str, out: &str) -> String {
+    let tree = if tree.is_empty() || out.contains(super::gate_plan::PARTIAL_MARK) { String::new() } else { format!("{}{tree}", super::resume::GATES_TREE) };
+    format!("{}{sha}{tree}", super::resume::GATES_PASSED)
+}
+
 impl Host {
     /// Does what `plan` says for the move from `before` to `card`, in the order it always happened.
     pub fn apply_move_plan(&mut self, before: &Card, card: &Card, plan: MovePlan, note: Option<&str>) {
@@ -219,8 +226,7 @@ impl Host {
                 if let Some(sha) = card.worktree.as_deref().and_then(|w| git(Path::new(w), &["rev-parse", "HEAD"]).ok()) {
                     // The tree rides on the same line as the sha (ADR 0043 amendment): the integrate reads it to skip a second gate on the same tree.
                     let tree = git(Path::new(card.worktree.as_deref().unwrap_or_default()), &["rev-parse", "HEAD^{tree}"]).unwrap_or_default();
-                    let tree = if tree.is_empty() { String::new() } else { format!("{}{tree}", super::resume::GATES_TREE) };
-                    store::log_card("gate log", id, "gate", &format!("{}{sha}{tree}", super::resume::GATES_PASSED));
+                    store::log_card("gate log", id, "gate", &gates_passed_line(&sha, &tree, out));
                 }
                 store::log_card("gate log", id, "gate", "gates passed; clean-context review started");
                 self.spawn_reviewer(&card);
@@ -295,5 +301,20 @@ impl Host {
                 self.move_card_parked(id, "needs_you", Some(&note));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod gates_passed_tests {
+    use super::*;
+
+    #[test]
+    fn a_whole_suite_gate_logs_its_tree_and_a_subset_gate_does_not() {
+        assert_eq!(gates_passed_line("abc", "def", "ok"), "gates passed at abc tree def");
+        let subset = format!("ok\nsteps: test 1m\n{}", crate::orchestra::gate_plan::PARTIAL_MARK);
+        let line = gates_passed_line("abc", "def", &subset);
+        assert_eq!(line, "gates passed at abc");
+        assert_eq!(crate::orchestra::resume::parse_gates_passed(&line), Some(("abc", None)), "no tree: the integrate never skips on it");
+        assert_eq!(gates_passed_line("abc", "", "ok"), "gates passed at abc");
     }
 }

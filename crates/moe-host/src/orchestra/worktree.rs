@@ -293,13 +293,16 @@ pub struct WorktreeScripts {
     /// The gate as named steps in groups (`["name: cmd", "name@dir: cmd"]`), timed per step, a group's steps run together when the
     /// disk allows. Used only with `gate_steps_on = true` (ADR 0093); otherwise `gates` runs as before.
     pub gate_steps: Option<Vec<Vec<String>>>,
+    /// The staged plan of the integrate gate (ADR 0105, card #736), same shape as `gate_steps`. Absent: the integrate uses `gate_steps`,
+    /// with `MOE_GATE_PHASE=integrate` in its environment so a phase-aware step runs the whole suite.
+    pub integrate_gate_steps: Option<Vec<Vec<String>>>,
     /// Turns the staged plan on (default false: the single `gates` command).
     pub gate_steps_on: Option<bool>,
 }
 
 /// Every key `WorktreeScripts` reads. Keep in step with the struct (a test checks it).
 const SCRIPT_KEYS: &[&str] = &[
-    "setup", "run", "archive", "gates", "timeout", "gates_timeout", "gate_slot_wait_factor", "max_heal_attempts", "min_free_gb", "gate_disk_queue", "sccache", "gate_steps", "gate_steps_on",
+    "setup", "run", "archive", "gates", "timeout", "gates_timeout", "gate_slot_wait_factor", "max_heal_attempts", "min_free_gb", "gate_disk_queue", "sccache", "gate_steps", "gate_steps_on", "integrate_gate_steps",
 ];
 
 /// Parses a `.moe/worktree.toml`. A key this build does not know (a file written for a newer Moe) is dropped with a warning
@@ -525,12 +528,12 @@ mod tests {
                 "timeout" | "gates_timeout" | "max_heal_attempts" | "min_free_gb" => "1",
                 "gate_slot_wait_factor" => "1.5",
                 "gate_disk_queue" | "sccache" | "gate_steps_on" => "true",
-                "gate_steps" => "[['a: b']]",
+                "gate_steps" | "integrate_gate_steps" => "[['a: b']]",
                 _ => "'x'",
             };
             toml::from_str::<WorktreeScripts>(&format!("{k} = {v}")).unwrap_or_else(|e| panic!("{k}: {e}"));
         }
-        assert_eq!(SCRIPT_KEYS.len(), 13, "a new field needs a SCRIPT_KEYS entry");
+        assert_eq!(SCRIPT_KEYS.len(), 14, "a new field needs a SCRIPT_KEYS entry");
     }
 
     #[test]
