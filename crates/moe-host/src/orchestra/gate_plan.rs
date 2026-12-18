@@ -11,6 +11,16 @@ use std::fmt::Write as _;
 /// Prefix of the line a step prints when it ends.
 pub const STEP_MARK: &str = "[moe-gate-step]";
 
+/// Appended to the result of a gate that ran only a subset of the suite (card #736, ADR 0105): its tree must not license skipping the
+/// integrate gate (ADR 0094), so the "gates passed" line is written without the tree.
+pub const PARTIAL_MARK: &str = "[moe-gate-partial]";
+
+/// Whether the output of a gate run shows that `scripts/gate-card.sh` limited it to the crates the diff touches (`mode=subset`) or ran
+/// nothing (`mode=none`). Any other output, including none at all, is a whole-suite gate: the safe answer for "can the integrate skip".
+pub fn was_partial(output: &str) -> bool {
+    output.lines().any(|l| l.starts_with("[gate-card] phase=card ") && l.split_whitespace().any(|w| w == "mode=subset" || w == "mode=none"))
+}
+
 /// One step: `name`, the shell `cmd`, and `dir`, the target sub-directory it builds in when it runs beside others.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -138,6 +148,16 @@ mod tests {
             g(&["daemon: cargo test -p moe-daemon --quiet"]),
             g(&["bins: cargo build --workspace --bins --quiet"]),
         ]
+    }
+
+    #[test]
+    fn a_subset_gate_is_partial_and_everything_else_is_not() {
+        assert!(was_partial("x\n[gate-card] phase=card mode=subset step=test  affected: moe-ui\n"));
+        assert!(was_partial("[gate-card] phase=card mode=none step=test (only documentation changed) affected: all"));
+        assert!(!was_partial("[gate-card] phase=card mode=full step=test (Cargo.lock is outside every crate) affected: all"));
+        assert!(!was_partial("[gate-card] phase=integrate mode=full step=test (integrate gate: the whole suite) affected: all"));
+        assert!(!was_partial("running 3 tests\n"), "a gate that never used the script is a whole-suite gate");
+        assert!(!was_partial(""));
     }
 
     #[test]

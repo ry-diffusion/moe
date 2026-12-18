@@ -1,0 +1,67 @@
+# Testing and gates
+
+Moe runs its Rust tests with [cargo-nextest](https://nexte.st). The **card gate** runs only what the diff can break; the **integrate gate** and CI always run everything (ADR 0105).
+
+## Install
+
+```sh
+cargo install cargo-nextest --locked     # or a prebuilt binary: https://nexte.st/docs/installation/pre-built-binaries/
+```
+
+`scripts/worktree-setup.sh` installs it when it is missing. Without it the gate falls back to plain `cargo test` (slower, and the known flakes are not retried), so install it.
+
+Doctests: the workspace has none, and nextest does not run them. If you add one, run `cargo test --doc -p <crate>` too.
+
+## Profiles (`.config/nextest.toml`)
+
+| profile | used by | runs |
+| --- | --- | --- |
+| `card` | the card gate | the crates the diff touches **and every crate that depends on them** (`-E 'rdeps(a) \| rdeps(b)'`, built by `scripts/gate-card.sh`) |
+| `full` | the integrate gate, CI, and the card gate when it is unsure | the whole workspace |
+| `default` | `cargo nextest run` by hand | the whole workspace |
+
+All profiles share the same rules:
+
+- **test group `headless-ui`**: tests whose name contains `characterization::` open a headless GPUI window each; at most 2 run at once.
+- **retries = 1 only for the known flakes** (`characterization::frame_691::`, `characterization::panels_703::`). Nothing else retries. A test that fails once and then passes is printed as `FLAKY` in the summary, so the flake stays visible in the log. Fix the cause, then delete the entry from the config.
+
+## Which crates does the card gate run? (`scripts/affected.py`)
+
+`git diff` against the merge-base with `develop` (committed, staged, unstaged and untracked files), mapped to workspace crates with `cargo metadata`, then widened to the reverse dependencies.
+
+- a file inside `crates/<name>/` → that crate and everything that depends on it;
+- an empty diff (a branch already merged, a wrong base) → the whole suite;
+- only documentation (`docs/`, top-level `*.md`, `LICENSE`, `VERSION`) → nothing runs;
+- **anything else outside a crate** (`Cargo.toml`, `Cargo.lock`, `rust-toolchain*`, `.moe/`, `.config/`, `.github/`, `scripts/`, `wit/`, `assets/`, `plugins/`) → the whole suite;
+- a failed `git diff`, a failed `cargo metadata`, no base branch, an empty answer → the whole suite.
+
+The same list drives the other steps: clippy runs `-p <affected>` with `--all-targets`; the wasm check runs only when a **touched** crate is in the tree of `moe-core`, `moe-proto`, `moe-i18n`, `moe-ui` or `moe-web-app`; the Linux check only when a touched crate is in the tree of `moe-host` or `moe-daemon`. `cargo test -p moe-daemon` is the daemon's own step (its process tests need a build without `moe-host/test-support`, ADR 0093 item 5); the main test step leaves the daemon out, so no test runs twice.
+
+`sh scripts/gate-card.sh plan` prints what your branch would run. Tests of the selection: `python3 -I scripts/affected_test.py` and `sh scripts/gate-card.test.sh`.
+
+## Tags: the module name is the tag
+
+Nextest filters match the test path, so a **module name is a tag**. Do not rename existing modules (open branches and filters depend on them); put a new test under the right name:
+
+| tag (substring of the test path) | meaning | effect |
+| --- | --- | --- |
+| `characterization::` | slow headless-UI test (GPUI window) | test group `headless-ui` (2 at a time) |
+| `wire_`, `golden` | protocol: wire encoding and golden files | nothing yet; select with `cargo nextest run -E 'test(wire_) \| test(golden)'` |
+
+To mark a new test: put it in a module named with the tag (`mod characterization { ... }` or `mod wire_upload { ... }`). To add a tag, add a `[[profile.default.overrides]]` with `filter = 'test(<tag>)'` in `.config/nextest.toml`, and a row here.
+
+Handy filters: `cargo nextest run -E 'test(characterization::)'`, `cargo nextest run -E 'rdeps(moe-proto)'`, `cargo nextest run -p moe-ui`.
+
+## The gate in `.moe/worktree.toml`
+
+- `gate_steps` is the **card** plan: every step is `sh scripts/gate-card.sh <step>`.
+- `integrate_gate_steps` is the **integrate** plan: the whole workspace, written out in the file, not through the script, so a card cannot weaken it by editing the script. Moe reads both from the base checkout.
+- Moe exports `MOE_GATE_PHASE=card|integrate` to every gate command; `scripts/gate-card.sh` limits the run only when it is exactly `card`; unset (an older Moe, a manual run) or anything else runs everything.
+
+## Adopting this in another Rust project
+
+1. Copy `.config/nextest.toml`; keep the `card`/`full` profiles and replace the test group filter and the known-flake list with your own.
+2. Copy `scripts/affected.py`, `scripts/affected_test.py`, `scripts/gate-card.sh`, `scripts/gate-card.test.sh`. Edit the two lists at the top of `affected.py` (`WASM_PACKAGES`, `LINUX_PACKAGES`: which crates the extra checks cover) and `DOC_DIRS`. Needs `python3` and `git`; nothing else.
+3. Put the gates line in `.moe/worktree.toml`: card steps `sh scripts/gate-card.sh clippy|wasm|linux|test|daemon|bins`, integrate steps with the plain `--workspace` commands, `gate_steps_on = true`. Outside Moe: run the same steps in CI with `MOE_GATE_PHASE=integrate` (CI) or let a pre-push hook run them with the default `card`.
+4. Install `cargo-nextest` in your setup script and CI image.
+5. Drop the steps you do not have (wasm, linux, daemon) from the script.

@@ -5,6 +5,21 @@
 # reusing every compiled dependency (ADR 0008, ADR 0013).
 set -eu
 
+# cargo-nextest runs the gate's tests (card #736, docs/testing.md). Install the prebuilt binary when it is missing; never fatal: the gate
+# falls back to `cargo test` without it.
+if ! cargo nextest --version >/dev/null 2>&1; then
+    case "$(uname -s)-$(uname -m)" in
+        Darwin-*) NEXTEST_URL=https://get.nexte.st/latest/mac ;;
+        Linux-x86_64) NEXTEST_URL=https://get.nexte.st/latest/linux ;;
+        Linux-aarch64) NEXTEST_URL=https://get.nexte.st/latest/linux-arm ;;
+        *) NEXTEST_URL="" ;;
+    esac
+    if [ -n "$NEXTEST_URL" ] && command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
+        mkdir -p "${CARGO_HOME:-$HOME/.cargo}/bin" && curl -LsSf --max-time 120 "$NEXTEST_URL" | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin" 2>/dev/null \
+            || echo "worktree-setup: could not install cargo-nextest (cargo install cargo-nextest --locked); gates use cargo test" >&2
+    fi
+fi
+
 # macOS clones with APFS (`cp -c`); Linux clones with a reflink where the filesystem has one (btrfs, xfs) and falls back to a plain copy
 # elsewhere (`--reflink=auto`, ADR 0049 section 6 / card #490).
 case "$(uname -s)" in
