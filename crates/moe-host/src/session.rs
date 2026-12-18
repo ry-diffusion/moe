@@ -209,7 +209,7 @@ pub fn default_models(agent: AgentKind) -> Vec<ModelOpt> {
     let all = ["low", "medium", "high", "xhigh", "max"].map(String::from).to_vec();
     let m = |id: &str, name: &str, efforts: &[String]| ModelOpt { id: id.into(), name: name.into(), efforts: efforts.to_vec() };
     match agent {
-        AgentKind::Claude => vec![m("opus", "Opus", &all), m("sonnet", "Sonnet", &all), m("haiku", "Haiku", &[])],
+        AgentKind::Claude => vec![m("opus", "Opus", &all), m("claude-fable-5-2", "Fable", &all), m("sonnet", "Sonnet", &all), m("haiku", "Haiku", &[])],
         AgentKind::Codex => vec![m("default", "Codex", &["low", "medium", "high", "xhigh"].map(String::from))],
         AgentKind::Agy => vec![m("default", "Gemini", &[])],
     }

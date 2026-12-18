@@ -374,7 +374,9 @@ impl Backend for Claude {
         let configured = configured_model();
         let current = self.model.lock().unwrap().clone().or_else(|| configured.clone()).unwrap_or_else(|| "opus".into());
         let mut list = vec![
+            // Not first: a session without a model shows the first entry (composer), and that must stay the default.
             json!({"modelId": "opus", "name": pretty_model("opus"), "efforts": efforts}),
+            json!({"modelId": FABLE, "name": pretty_model(FABLE), "efforts": efforts}),
             json!({"modelId": "sonnet", "name": pretty_model("sonnet"), "efforts": efforts}),
             json!({"modelId": "haiku", "name": pretty_model("haiku"), "efforts": []}),
         ];
@@ -467,6 +469,9 @@ fn configured_model() -> Option<String> {
     serde_json::from_str::<Value>(&text).ok()?["model"].as_str().map(str::to_string)
 }
 
+/// Full id: the CLI accepts it on accounts that have Fable; the short alias is unverified.
+const FABLE: &str = "claude-fable-5-2";
+
 /// "claude-opus-5-5" → "Opus 5.5", "sonnet[1m]" → "Sonnet (1M)", "opus" → "Opus".
 pub(crate) fn pretty_model(id: &str) -> String {
     let (base, ctx) = id.split_once('[').map_or((id, None), |(b, r)| (b, Some(r.trim_end_matches(']').to_uppercase())));
@@ -475,7 +480,8 @@ pub(crate) fn pretty_model(id: &str) -> String {
     let family = parts.next().unwrap_or(base);
     let version: Vec<&str> = parts.take_while(|p| p.chars().all(|c| c.is_ascii_digit()) && p.len() <= 2).collect();
     let mut name = family.chars().next().map_or_default(|c| c.to_uppercase().collect::<String>() + &family[c.len_utf8()..]);
-    if !version.is_empty() {
+    // Fable is shown without its version, like the picker's other families.
+    if !version.is_empty() && family != "fable" {
         name = format!("{name} {}", version.join("."));
     }
     match ctx {
@@ -1222,6 +1228,44 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn claude_writing_to(file: &std::path::Path) -> Claude {
+        let mut child = Command::new("/bin/sh").args(["-c", "cat >\"$0\"", file.to_str().unwrap()]).stdin(Stdio::piped()).spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_model_list_has_fable_with_its_efforts_after_the_default() {
+        let claude = claude_writing_to(std::path::Path::new("/dev/null"));
+        let list = claude.models()["availableModels"].clone();
+        let fable = list.as_array().unwrap().iter().find(|m| m["modelId"] == "claude-fable-5-2").expect("fable listed");
+        assert_eq!(fable["name"], "Fable");
+        assert_eq!(fable["efforts"], json!(["low", "medium", "high", "xhigh", "max"]));
+        assert_ne!(list[0]["modelId"], "claude-fable-5-2", "the first entry is what a session without a model shows");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_model_with_the_fable_id_reaches_claude_code_like_any_other() {
+        let file = std::env::temp_dir().join(format!("moe-fable-{}.jsonl", std::process::id()));
+        let claude = claude_writing_to(&file);
+        claude.prompt(&[json!({"type": "text", "text": "x"})], &Choice { model: Some("claude-fable-5-2".into()), ..Default::default() }, Box::new(|_| {}));
+        let mut text = String::new();
+        for _ in 0..100 {
+            text = std::fs::read_to_string(&file).unwrap_or_default();
+            if text.contains("set_model") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        drop(claude);
+        std::fs::remove_file(&file).ok();
+        let line: Value = text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|v| v["request"]["subtype"] == "set_model").expect("a set_model control_request");
+        assert_eq!((line["type"].as_str(), line["request"]["model"].as_str(), line["request_id"].as_str()), (Some("control_request"), Some("claude-fable-5-2"), Some("moe-model-claude-fable-5-2")));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_steer_reply_that_reenters_cancel_does_not_deadlock() {
         let mut child = Command::new("/bin/sh").args(["-c", "cat >/dev/null"]).stdin(Stdio::piped()).spawn().unwrap();
@@ -1385,6 +1429,7 @@ mod tests {
         assert_eq!(pretty_model("claude-opus-5-5"), "Opus 5.5");
         assert_eq!(pretty_model("sonnet[1m]"), "Sonnet (1M)");
         assert_eq!(pretty_model("opus"), "Opus");
+        assert_eq!(pretty_model("claude-fable-5-2"), "Fable");
         assert_eq!(tool_title("Bash", &json!({"command": "ls", "description": "List"}), None), "List");
         assert_eq!(tool_title("mcp__backboard__add_task", &json!({}), None), "backboard: add task");
         assert_eq!(tool_title("mcp__claude_ai_Linear__list_issues", &json!({}), Some("Find issues")), "claude ai Linear: Find issues");
