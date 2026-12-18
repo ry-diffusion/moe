@@ -210,6 +210,15 @@ impl Moe {
         r
     }
 
+    /// Keeps an uploaded file for the `Send` that names its hash (card #728); posted like the image, in the mailbox's order.
+    pub(crate) fn door_stash_file(&self, up: moe_host::write::Upload) -> String {
+        let sha = up.sha256.clone();
+        self.hpost("door_stash_file", move |host| {
+            host.stash_file(up);
+        });
+        sha
+    }
+
     /// The Host's half of a session write command, as one message answered by a future (card #545).
     pub(crate) fn door_plan_write(&self, cmd: moe_proto::Command, caller: Option<u64>) -> impl std::future::Future<Output = Option<Result<moe_host::write::WritePlan, moe_proto::ProtoError>>> + Send + 'static + use<> {
         self.hcall_async("door_plan_write", move |host| host.plan_write(&cmd, caller))

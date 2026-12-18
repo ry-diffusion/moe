@@ -8,7 +8,7 @@ use moe_proto::{Command, Delivery};
 use super::{add_session, moe, ui_writes};
 
 fn send(key: &str, message: &str, priority: Option<Delivery>) -> Command {
-    Command::Send { session_id: key.into(), message: message.into(), priority, images: vec![], files: vec![] }
+    Command::Send { session_id: key.into(), message: message.into(), priority, images: vec![], files: vec![], uploads: vec![] }
 }
 
 #[gpui::test]

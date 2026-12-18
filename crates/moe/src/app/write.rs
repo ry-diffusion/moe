@@ -62,6 +62,10 @@ impl Moe {
         text
     }
 
+    pub(crate) fn stash_file(&mut self, up: moe_host::write::Upload) -> String {
+        self.door_stash_file(up)
+    }
+
     pub(crate) fn stash_image(&mut self, img: Img) -> ImageRef {
         self.door_stash_image(img)
     }
@@ -86,6 +90,9 @@ impl Moe {
             // These need no decision of the Host: the new session is inserted at once, the upload is posted in the mailbox's order.
             Command::NewSession { .. } => {
                 let _ = tx.send(self.new_session_command(cmd, caller, cx));
+            }
+            Command::UploadFile { name, mime, data } => {
+                let _ = tx.send(moe_host::write::upload_file(name, mime, data).map(|up| BlobStored { sha256: self.stash_file(up) }.into()));
             }
             Command::UploadBlob { mime, data } => {
                 let _ = tx.send(moe_host::write::upload_image(mime, data).map(|img| BlobStored { sha256: self.stash_image(img).sha256 }.into()));
@@ -118,7 +125,7 @@ impl Moe {
                 let plan = plan.await.unwrap_or_else(|| Err(ProtoError::new(ErrorCode::Internal, "moe is closing")));
                 // A delivery is the Host's whole (the loop guard, the queue, the steer): its answer is awaited, the next write waits behind it.
                 let r = match plan {
-                    Ok(moe_host::write::WritePlan::Deliver { id, how, sender, images }) => match this.update(cx, |this, _| this.deliver_command(&job.cmd, job.caller, id, how, sender, images)) {
+                    Ok(moe_host::write::WritePlan::Deliver { id, how, sender, images, uploaded }) => match this.update(cx, |this, _| this.deliver_command(&job.cmd, job.caller, id, how, sender, images, uploaded)) {
                         Ok(delivery) => {
                             let r = delivery.await;
                             let _ = this.update(cx, |_, cx| cx.notify());
@@ -157,9 +164,9 @@ impl Moe {
 
     /// The Host delivers a `Send` or `Steer` it planned (card #560): a note from a session wakes an archived target first, a repeat is held by
     /// the loop guard, and the reply is what the Host answered.
-    fn deliver_command(&self, cmd: &Command, caller: Option<u64>, id: u64, how: How, sender: String, images: Vec<Img>) -> impl std::future::Future<Output = Result<Reply, Failure>> + Send + 'static + use<> {
+    fn deliver_command(&self, cmd: &Command, caller: Option<u64>, id: u64, how: How, sender: String, images: Vec<Img>, uploaded: Vec<moe_core::FileRef>) -> impl std::future::Future<Output = Result<Reply, Failure>> + Send + 'static + use<> {
         let (msg, files, priority) = match cmd {
-            Command::Send { message, priority, files, .. } => (message.clone(), files.clone(), priority_code(*priority)),
+            Command::Send { message, priority, files, .. } => (message.clone(), files.iter().cloned().chain(uploaded).collect(), priority_code(*priority)),
             Command::Steer { message, .. } => (message.clone(), vec![], "next"),
             other => return futures::future::Either::Left(std::future::ready(Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a delivery", other.kind()))))),
         };
@@ -304,7 +311,7 @@ mod tests {
                 args["priority"] = p.into();
             }
             let mcp = mcp_call(&m, vcx, "send_message", args, "wp-boss").unwrap();
-            let cmd = if steer { Command::Steer { session_id: kb.clone(), message: "hello".into() } } else { Command::Send { session_id: kb.clone(), message: "hello".into(), priority, images: vec![], files: vec![] } };
+            let cmd = if steer { Command::Steer { session_id: kb.clone(), message: "hello".into() } } else { Command::Send { session_id: kb.clone(), message: "hello".into(), priority, images: vec![], files: vec![], uploads: vec![] } };
             let ours = run(&m, vcx, cmd, Some(boss)).unwrap();
             assert_eq!(norm(&mcp, a), norm(ours["message"].as_str().unwrap(), b), "{prio:?}");
             assert_eq!(queued(&m, vcx, a), queued(&m, vcx, b), "the same queue, {prio:?}");
@@ -312,7 +319,7 @@ mod tests {
         // The same refusals, with the codes a remote client gets.
         let e = mcp_call(&m, vcx, "send_message", json!({"session_id": ka, "message": "x", "priority": "soon"}), "wp-boss").unwrap_err();
         assert!(e.starts_with("priority must be"), "{e}");
-        let cmd = |k: &str| Command::Send { session_id: k.into(), message: "x".into(), priority: None, images: vec![], files: vec![] };
+        let cmd = |k: &str| Command::Send { session_id: k.into(), message: "x".into(), priority: None, images: vec![], files: vec![], uploads: vec![] };
         assert_eq!(run(&m, vcx, cmd("nobody"), Some(boss)).unwrap_err().code, ErrorCode::NotFound);
         // What was queued is saved in pending_queues (ADR 0038) by key, for both.
         let snap = crate::app::characterization::pending_on_disk(&m, vcx);
@@ -368,8 +375,8 @@ mod tests {
         let sha = img.sha256().to_string();
         let r = m.update(vcx, |m, _| m.stash_image(img));
         let sent = crate::app::characterization::ui_writes(&m, vcx, vec![
-            Command::Send { session_id: "wu-k".into(), message: "one".into(), priority: None, images: vec![r], files: vec![] },
-            Command::Send { session_id: "wu-k".into(), message: "two".into(), priority: Some(Priority::Later), images: vec![], files: vec![] },
+            Command::Send { session_id: "wu-k".into(), message: "one".into(), priority: None, images: vec![r], files: vec![], uploads: vec![] },
+            Command::Send { session_id: "wu-k".into(), message: "two".into(), priority: Some(Priority::Later), images: vec![], files: vec![], uploads: vec![] },
         ]);
         let mut sent = sent.into_iter();
         let sent = (sent.next().unwrap(), sent.next().unwrap());
@@ -385,7 +392,7 @@ mod tests {
         });
         assert_eq!(queued(&m, vcx, id), [("one".to_string(), None), ("two".to_string(), None)]);
         // An image that was never uploaded is refused, nothing is queued.
-        let e = crate::app::characterization::ui_writes(&m, vcx, vec![Command::Send { session_id: "wu-k".into(), message: "x".into(), priority: None, images: vec![ImageRef { mime: "image/png".into(), sha256: "0".repeat(64) }], files: vec![] }]).remove(0).unwrap_err();
+        let e = crate::app::characterization::ui_writes(&m, vcx, vec![Command::Send { session_id: "wu-k".into(), message: "x".into(), priority: None, images: vec![ImageRef { mime: "image/png".into(), sha256: "0".repeat(64) }], files: vec![], uploads: vec![] }]).remove(0).unwrap_err();
         assert_eq!(e.code, ErrorCode::BadRequest);
         assert_eq!(queued(&m, vcx, id).len(), 2);
         m.update(vcx, |m, _| {
@@ -403,7 +410,7 @@ mod tests {
         let data = base64::engine::general_purpose::STANDARD.encode([9u8, 8, 7]);
         let up = run(&m, vcx, Command::UploadBlob { mime: "image/png".into(), data }, None).unwrap();
         let sha = up["sha256"].as_str().unwrap().to_string();
-        run(&m, vcx, Command::Send { session_id: "wb-k".into(), message: "see".into(), priority: Some(Priority::Later), images: vec![ImageRef { mime: "image/png".into(), sha256: sha.clone() }], files: vec![] }, None).unwrap();
+        run(&m, vcx, Command::Send { session_id: "wb-k".into(), message: "see".into(), priority: Some(Priority::Later), images: vec![ImageRef { mime: "image/png".into(), sha256: sha.clone() }], files: vec![], uploads: vec![] }, None).unwrap();
         let got = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.bytes.to_vec()).collect::<Vec<_>>()));
         assert_eq!(got, [vec![9u8, 8, 7]]);
         let e = run(&m, vcx, Command::UploadBlob { mime: "image/png".into(), data: "!!".into() }, None).unwrap_err();

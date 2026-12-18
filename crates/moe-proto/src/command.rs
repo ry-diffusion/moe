@@ -105,6 +105,9 @@ pub enum Command {
         /// Files and folders by path (card #493); the agent gets a `resource_link`, never the content.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<moe_core::FileRef>,
+        /// Files uploaded by `UploadFile`, named by SHA-256 (card #728, ADR 0103); the host saves them and the agent gets the host-made path.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        uploads: Vec<String>,
     },
     /// Join the running turn: `send` with `priority: next`, kept as its own command because
     /// the UI has a steer action.
@@ -144,6 +147,13 @@ pub enum Command {
         session_ids: Vec<String>,
     },
     UploadBlob {
+        mime: String,
+        /// Standard base64.
+        data: String,
+    },
+    /// Any file for a later `Send` (card #728, ADR 0103). `name` is only a label: the host keeps its basename, never a path.
+    UploadFile {
+        name: String,
         mime: String,
         /// Standard base64.
         data: String,
@@ -238,7 +248,7 @@ impl Command {
     /// Every `type` string, in declaration order. Golden fixtures must cover each one.
     pub const KINDS: &'static [&'static str] = &[
         "list_projects", "list_sessions", "get_session", "get_transcript_page", "get_session_digest", "search_sessions", "board_snapshot", "get_card", "get_blob", "list_dir",
-        "new_session", "send", "steer", "cancel", "answer_permission", "stop", "archive", "upload_blob",
+        "new_session", "send", "steer", "cancel", "answer_permission", "stop", "archive", "upload_blob", "upload_file",
         "move_card", "decide_card", "acknowledge_consequences",
         "set_autopilot", "set_gate", "set_fsd", "set_council_pick", "council_overturn",
         "term_open", "term_input", "term_resize", "term_close",
@@ -268,6 +278,7 @@ impl Command {
             Command::Stop { .. } => "stop",
             Command::Archive { .. } => "archive",
             Command::UploadBlob { .. } => "upload_blob",
+            Command::UploadFile { .. } => "upload_file",
             Command::MoveCard { .. } => "move_card",
             Command::DecideCard { .. } => "decide_card",
             Command::AcknowledgeConsequences { .. } => "acknowledge_consequences",

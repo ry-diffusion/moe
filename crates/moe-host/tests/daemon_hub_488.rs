@@ -127,7 +127,7 @@ fn a_send_over_the_hub_reaches_the_agent_and_the_followers_see_the_item() {
     let first = client.poll();
     assert!(first.iter().any(|e| matches!(&e.event, Event::SessionUpserted { session } if session.session_id == "chat-488")), "{first:?}");
 
-    let id = client.send(Command::Send { session_id: "chat-488".into(), message: "hello from the network".into(), priority: None, images: vec![], files: vec![] });
+    let id = client.send(Command::Send { session_id: "chat-488".into(), message: "hello from the network".into(), priority: None, images: vec![], files: vec![], uploads: vec![] });
     wait_turn_end(&h, &mut changes, 1);
     barrier(&h);
     let got = client.poll();
@@ -162,7 +162,7 @@ fn a_command_the_daemon_does_not_serve_yet_answers_not_available_and_never_goes_
         assert!(e.message.contains("not available in the daemon yet"), "{e}");
     }
     // A Send to no session is a typed not_found, and with images it says what is missing.
-    let missing = client.send(Command::Send { session_id: "nobody".into(), message: "x".into(), priority: None, images: vec![], files: vec![] });
+    let missing = client.send(Command::Send { session_id: "nobody".into(), message: "x".into(), priority: None, images: vec![], files: vec![], uploads: vec![] });
     barrier(&h);
     assert_eq!(answer_of(&client.poll(), missing).unwrap_err().code, ErrorCode::NotFound);
 }

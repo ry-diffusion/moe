@@ -35,7 +35,7 @@ impl Daemon {
     }
 
     fn writes(&self) -> Vec<Command> {
-        self.sent.borrow().iter().filter(|c| matches!(c, Command::Send { .. } | Command::Steer { .. } | Command::MoveCard { .. } | Command::UploadBlob { .. } | Command::GetBlob { .. })).cloned().collect()
+        self.sent.borrow().iter().filter(|c| matches!(c, Command::Send { .. } | Command::Steer { .. } | Command::MoveCard { .. } | Command::UploadBlob { .. } | Command::UploadFile { .. } | Command::GetBlob { .. })).cloned().collect()
     }
 }
 
@@ -53,8 +53,8 @@ impl Client for Daemon {
                 sessions: vec![serde_json::from_value(serde_json::json!({"session_id": KEY, "title": "Hello web", "agent": "claude", "cwd": "/work/moe", "status": if self.running { "running" } else { "idle" }, "plan": [], "turns": 2, "tokens": 10})).unwrap()],
             })),
             Command::GetTranscriptPage { .. } => Ok(Reply::TranscriptPage(moe_proto::TranscriptPage { items: vec![], total: 0, has_more: false, loaded: true })),
-            Command::UploadBlob { .. } | Command::GetBlob { .. } | Command::Send { .. } | Command::Steer { .. } | Command::MoveCard { .. } if read_only => forbidden(),
-            Command::UploadBlob { .. } => Ok(Reply::BlobStored(BlobStored { sha256: SHA.into() })),
+            Command::UploadBlob { .. } | Command::UploadFile { .. } | Command::GetBlob { .. } | Command::Send { .. } | Command::Steer { .. } | Command::MoveCard { .. } if read_only => forbidden(),
+            Command::UploadBlob { .. } | Command::UploadFile { .. } => Ok(Reply::BlobStored(BlobStored { sha256: SHA.into() })),
             Command::GetBlob { .. } => Ok(Reply::Blob(BlobData { mime: "image/png".into(), data: "iVBORw0BAgM=".into() })),
             _ => Ok(Reply::Ack),
         };
@@ -102,8 +102,7 @@ impl Platform for FakeBrowser {
         let item = self.0.clipboard.borrow().clone();
         cx.spawn(async move |_| item)
     }
-    fn pick_files(&self, cx: &mut gpui::App, _: &Gesture, images_only: bool) -> Task<Vec<PickedFile>> {
-        assert!(images_only);
+    fn pick_files(&self, cx: &mut gpui::App, _: &Gesture, _images_only: bool) -> Task<Vec<PickedFile>> {
         self.0.picks.set(self.0.picks.get() + 1);
         let files = std::mem::take(&mut *self.0.to_pick.borrow_mut());
         cx.spawn(async move |_| files)
@@ -340,6 +339,35 @@ fn the_welcome_tells_the_page_its_scope_and_an_older_daemon_tells_nothing() {
         assert_eq!(Scope::parse(client.scope().as_deref()), want, "{said:?}");
     }
     assert!(!Scope::Unknown.writes() && !Scope::Read.writes() && Scope::Control.writes(), "only control enables a write");
+}
+
+#[gpui::test]
+fn any_file_is_picked_uploaded_by_name_and_sent_by_hash(cx: &mut TestAppContext) {
+    let (daemon, browser, shell, vcx) = rig(cx, "control", false);
+    browser.to_pick.borrow_mut().push(PickedFile { name: "../../report.pdf".into(), mime: "application/pdf".into(), bytes: b"%PDF-1.7".to_vec() });
+    shell.update(vcx, |s, cx| s.composer_pick_images(cx));
+    vcx.run_until_parked();
+    draw(vcx, 2);
+    let up = daemon.writes();
+    assert!(matches!(up.as_slice(), [Command::UploadFile { name, mime, .. }] if name == "../../report.pdf" && mime == "application/pdf"), "the host sanitises the name: {up:?}");
+    // Too big or empty is refused in the page before it is encoded; the host judges again.
+    shell.update(vcx, |s, cx| s.attach_file("big.bin", "application/octet-stream", vec![0; crate::compose::MAX_BLOB_BYTES + 1], cx));
+    shell.update(vcx, |s, cx| s.attach_file("empty", "text/plain", vec![], cx));
+    assert_eq!(daemon.writes().len(), 1);
+    type_in(&shell, vcx, "see the file");
+    shell.update_in(vcx, |s, w, cx| s.composer_submit(w, cx));
+    draw(vcx, 2);
+    let sent = daemon.writes();
+    let Some(Command::Send { images, files, uploads, .. }) = sent.last() else { panic!("a send: {sent:?}") };
+    assert_eq!((images.len(), files.len(), uploads.as_slice()), (0, 0, [SHA.to_string()].as_slice()), "the file travels by hash, never by path");
+}
+
+#[gpui::test]
+fn a_read_device_cannot_attach_a_file(cx: &mut TestAppContext) {
+    let (daemon, _browser, shell, vcx) = rig(cx, "read", false);
+    shell.update(vcx, |s, cx| s.attach_file("a.txt", "text/plain", b"hi".to_vec(), cx));
+    assert_eq!(daemon.writes(), vec![]);
+    assert_eq!(shell.read_with(vcx, |s, _| s.attachments.len()), 0);
 }
 
 // Card #727: a presented file opens and downloads by GetBlob with the session and the path of the item, never a path read on the page.

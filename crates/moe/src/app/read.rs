@@ -641,7 +641,7 @@ impl Moe {
             // Answered at once: the new session is inserted optimistically (card #552).
             Command::NewSession { .. } => self.new_session_command(cmd, None, cx),
             // Answered by the task, in the order the commands were issued, when the Host has decided and the shell has applied it (card #545).
-            Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => {
+            Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::Archive { .. } | Command::UploadBlob { .. } | Command::UploadFile { .. } => {
                 let answer = self.write_command(cmd, None, cx);
                 cx.spawn(async move |this, cx| {
                     let r = answer.await;

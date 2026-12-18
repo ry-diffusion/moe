@@ -44,6 +44,96 @@ pub fn upload_image(mime: &str, data: &str) -> Result<Img, Failure> {
     Ok(img)
 }
 
+/// The most bytes one uploaded file may hold, and what one message may carry in all (card #728, ADR 0103). The image limit above is untouched.
+pub const FILE_MAX_BYTES: usize = BLOB_MAX_BYTES;
+pub const MESSAGE_FILES_MAX_BYTES: usize = 2 * FILE_MAX_BYTES;
+/// Most uploaded files one message may name.
+pub const MESSAGE_FILES_MAX: usize = 8;
+
+/// A file uploaded by a device, kept in memory until a `Send` names its hash; only then is it written to the session's folder.
+#[derive(Clone, Debug)]
+pub struct Upload {
+    pub name: String,
+    pub mime: String,
+    pub bytes: std::sync::Arc<[u8]>,
+    pub sha256: String,
+}
+
+/// The basename of a client's file name, safe to use as a file name on the host: split on `/` and `\`, control characters and leading dots
+/// removed, at most 100 bytes, `file` when nothing is left. A client never chooses a directory.
+pub fn sanitize_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let clean: String = base.chars().filter(|c| !c.is_control()).collect();
+    let clean = clean.trim().trim_start_matches('.').trim();
+    let mut end = clean.len().min(100);
+    while !clean.is_char_boundary(end) {
+        end -= 1;
+    }
+    let clean = &clean[..end];
+    if clean.is_empty() { "file".into() } else { clean.into() }
+}
+
+/// What `UploadFile` accepts: base64 of at most [`FILE_MAX_BYTES`] (judged on the text before decoding), not empty, with any type.
+pub fn upload_file(name: &str, mime: &str, data: &str) -> Result<Upload, Failure> {
+    use base64::Engine as _;
+    use sha2::{Digest as _, Sha256};
+    if data.len() > FILE_MAX_BYTES / 3 * 4 + 4 {
+        return Err(bad(format!("file is larger than {FILE_MAX_BYTES} bytes")));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|_| bad("data is not base64"))?;
+    if bytes.is_empty() {
+        return Err(bad("file is empty"));
+    }
+    if bytes.len() > FILE_MAX_BYTES {
+        return Err(bad(format!("file is larger than {FILE_MAX_BYTES} bytes")));
+    }
+    let plain = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b));
+    let mime = match mime.split_once('/') {
+        Some((t, s)) if mime.len() <= 127 && plain(t) && plain(s) => mime,
+        _ => "application/octet-stream",
+    };
+    let sha256 = Sha256::digest(&bytes).iter().fold(String::new(), |s, b| s + &format!("{b:02x}"));
+    Ok(Upload { name: sanitize_name(name), mime: mime.into(), bytes: bytes.into(), sha256 })
+}
+
+/// Writes `files` under `dir/<session>/` as `<n>-<name>` (mode 0600, folder 0700, never over an existing file) and describes each for the agent.
+pub fn save_uploads(dir: &std::path::Path, session: u64, files: &[Upload]) -> Result<Vec<moe_core::FileRef>, Failure> {
+    use std::io::Write as _;
+    let io = |e: std::io::Error| ProtoError::new(ErrorCode::Internal, format!("could not save the upload: {e}"));
+    if files.is_empty() {
+        return Ok(vec![]);
+    }
+    let folder = dir.join("uploads").join(session.to_string());
+    std::fs::create_dir_all(&folder).map_err(io)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).map_err(io)?;
+    }
+    let mut out = Vec::new();
+    for f in files {
+        let mut n = 1u32;
+        let (path, mut file) = loop {
+            let path = folder.join(format!("{n}-{}", f.name));
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                o.mode(0o600);
+            }
+            match o.open(&path) {
+                Ok(file) => break (path, file),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                Err(e) => return Err(io(e)),
+            }
+        };
+        file.write_all(&f.bytes).map_err(io)?;
+        out.push(moe_core::FileRef { path: path.to_string_lossy().into_owned(), name: f.name.clone(), size: f.bytes.len() as u64, kind: moe_core::FileKind::File, unreachable: false });
+    }
+    Ok(out)
+}
+
 /// The type of a stored blob, from its first bytes: the store keeps bytes by hash and no mime.
 fn sniff(bytes: &[u8]) -> &'static str {
     match bytes {
@@ -194,7 +284,7 @@ impl Host {
 /// who it is from, and the target of a stop. The shell applies it, in the order the commands were issued.
 pub enum WritePlan {
     /// `Send` or `Steer`: the message goes to `id` by `how`, with the images taken out of the stash.
-    Deliver { id: u64, how: Delivery, sender: String, images: Vec<Img> },
+    Deliver { id: u64, how: Delivery, sender: String, images: Vec<Img>, uploaded: Vec<moe_core::FileRef> },
     /// `Cancel` or `Stop`: the session and what it holds.
     Stop { id: u64, target: StopTarget, lane: Option<StopLane> },
     /// `Archive`: the sessions, all resolved.
@@ -338,16 +428,19 @@ impl Host {
         let user = caller.is_none();
         let sender = |h: &Self| if user { String::new() } else { h.sender_label(caller) };
         match cmd {
-            Command::Send { session_id, priority, images, .. } => {
+            Command::Send { session_id, priority, images, uploads, .. } => {
                 let id = self.resolve_session(session_id, caller).map_err(missing)?;
-                let images = images.iter().map(|r| self.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
                 let how = self.delivery_how(user, id, priority_code(*priority)).map_err(refused)?;
-                Ok(WritePlan::Deliver { id, how, sender: sender(self), images })
+                self.check_uploads(uploads)?;
+                let images = images.iter().map(|r| self.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
+                let files = uploads.iter().filter_map(|h| self.file_stash.iter().position(|u| &u.sha256 == h).map(|at| self.file_stash.remove(at))).collect::<Vec<_>>();
+                let uploaded = save_uploads(&crate::settings::data_dir(), id, &files)?;
+                Ok(WritePlan::Deliver { id, how, sender: sender(self), images, uploaded })
             }
             Command::Steer { session_id, .. } => {
                 let id = self.resolve_session(session_id, caller).map_err(missing)?;
                 let how = self.delivery_how(user, id, "next").map_err(refused)?;
-                Ok(WritePlan::Deliver { id, how, sender: sender(self), images: vec![] })
+                Ok(WritePlan::Deliver { id, how, sender: sender(self), images: vec![], uploaded: vec![] })
             }
             Command::Cancel { session_id } | Command::Stop { session_id, .. } => {
                 let lane = match cmd {
@@ -390,6 +483,34 @@ impl Host {
             return Err(bad(format!("blob is larger than {BLOB_MAX_BYTES} bytes")));
         }
         Ok(moe_proto::BlobData { mime: sniff(&bytes).into(), data: base64::engine::general_purpose::STANDARD.encode(&bytes) })
+    }
+
+    /// Keeps an uploaded file for the `Send` that names its hash.
+    pub fn stash_file(&mut self, up: Upload) -> String {
+        let sha = up.sha256.clone();
+        self.file_stash.retain(|u| u.sha256 != sha);
+        self.file_stash.push(up);
+        if self.file_stash.len() > STASH_MAX {
+            self.file_stash.remove(0);
+        }
+        sha
+    }
+
+    /// The per-message limits of ADR 0103, checked before anything is taken out of the stash: every hash was uploaded, at most
+    /// [`MESSAGE_FILES_MAX`] files and [`MESSAGE_FILES_MAX_BYTES`] bytes together.
+    fn check_uploads(&self, uploads: &[String]) -> Result<(), Failure> {
+        if uploads.len() > MESSAGE_FILES_MAX {
+            return Err(bad(format!("a message may carry at most {MESSAGE_FILES_MAX} files")));
+        }
+        let mut total = 0usize;
+        for h in uploads {
+            let u = self.file_stash.iter().find(|u| &u.sha256 == h).ok_or_else(|| bad(format!("file {h} was not uploaded")))?;
+            total += u.bytes.len();
+        }
+        if total > MESSAGE_FILES_MAX_BYTES {
+            return Err(bad(format!("a message may carry at most {MESSAGE_FILES_MAX_BYTES} bytes of files")));
+        }
+        Ok(())
     }
 
     /// `GetBlob` for a file a session presented (card #727, ADR 0102): the session's folder is the root, `moe_core::present::check` runs on every
@@ -488,6 +609,77 @@ mod tests {
         assert_eq!(upload_image("image/png", "!!").unwrap_err().code, ErrorCode::BadRequest);
     }
 
+    fn file_b64(n: usize) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(vec![7u8; n])
+    }
+
+    #[test]
+    fn a_file_above_the_limit_or_empty_is_refused_and_the_image_limit_is_unchanged() {
+        assert!(upload_file("a.bin", "application/zip", &file_b64(10)).is_ok(), "any type is data");
+        assert!(upload_file("a.bin", "application/zip", &file_b64(FILE_MAX_BYTES)).is_ok(), "exactly the limit passes");
+        assert_eq!(upload_file("a.bin", "x/y", &file_b64(FILE_MAX_BYTES + 1)).unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(upload_file("a.bin", "x/y", &"A".repeat(FILE_MAX_BYTES * 2)).unwrap_err().code, ErrorCode::BadRequest, "judged before decoding");
+        assert_eq!(upload_file("a.bin", "x/y", "").unwrap_err().code, ErrorCode::BadRequest, "empty");
+        assert_eq!(upload_file("a.bin", "x/y", "!!").unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(upload_file("a", "../../etc", &file_b64(1)).unwrap().mime, "application/octet-stream", "a bad mime is only a label");
+        assert_eq!(BLOB_MAX_BYTES, 8 * 1024 * 1024);
+    }
+
+    #[test]
+    fn a_name_with_dot_dot_or_an_absolute_path_is_cut_to_its_basename() {
+        for (given, want) in [
+            ("../../etc/passwd", "passwd"),
+            ("/etc/shadow", "shadow"),
+            ("C:\\Users\\x\\b.txt", "b.txt"),
+            ("..", "file"),
+            ("../", "file"),
+            (".bashrc", "bashrc"),
+            ("a\0b\n.txt", "ab.txt"),
+            ("", "file"),
+            ("ok.pdf", "ok.pdf"),
+        ] {
+            assert_eq!(sanitize_name(given), want, "{given:?}");
+        }
+        assert!(sanitize_name(&"é".repeat(300)).len() <= 100);
+    }
+
+    #[test]
+    fn uploads_are_saved_in_the_session_folder_under_unique_names_never_outside_it() {
+        let dir = std::env::temp_dir().join(format!("moe-upl-{}-{}", std::process::id(), "a"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let up = |n: &str| upload_file(n, "text/plain", &file_b64(3)).unwrap();
+        let got = save_uploads(&dir, 7, &[up("../../evil.sh"), up("/abs/evil.sh")]).unwrap();
+        let folder = dir.join("uploads").join("7");
+        assert_eq!(got.len(), 2);
+        for f in &got {
+            assert!(std::path::Path::new(&f.path).starts_with(&folder), "{} is inside the session folder", f.path);
+            assert_eq!(f.name, "evil.sh");
+        }
+        assert_ne!(got[0].path, got[1].path, "the same name does not overwrite");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(std::fs::metadata(&got[0].path).unwrap().permissions().mode() & 0o111, 0, "no execute bit");
+        }
+        assert!(!dir.join("evil.sh").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_message_has_a_count_and_a_size_limit_for_its_files_checked_before_the_stash_is_touched() {
+        let mut h = Host::new();
+        let big = |n: usize, seed: u8| Upload { name: "f".into(), mime: "a/b".into(), bytes: vec![seed; n].into(), sha256: format!("{seed:064x}") };
+        let a = h.stash_file(big(FILE_MAX_BYTES, 1));
+        let b = h.stash_file(big(FILE_MAX_BYTES, 2));
+        let c = h.stash_file(big(1, 3));
+        assert!(h.check_uploads(&[a.clone(), b.clone()]).is_ok(), "exactly the message limit passes");
+        assert_eq!(h.check_uploads(&[a.clone(), b, c]).unwrap_err().code, ErrorCode::BadRequest, "over the message limit");
+        assert_eq!(h.check_uploads(&["9".repeat(64)]).unwrap_err().code, ErrorCode::BadRequest, "never uploaded");
+        assert_eq!(h.check_uploads(&vec![a; MESSAGE_FILES_MAX + 1]).unwrap_err().code, ErrorCode::BadRequest, "too many");
+        assert_eq!(h.file_stash.len(), 3);
+    }
+
     #[test]
     fn get_blob_answers_by_hash_only_and_returns_the_bytes_and_a_type_never_a_path() {
         let mut h = Host::new();
@@ -513,7 +705,7 @@ mod tests {
     #[test]
     fn a_write_plan_refuses_an_unknown_session_and_keeps_the_stash_for_a_send_that_names_one() {
         let mut h = Host::new();
-        let send = |key: &str, images| moe_proto::Command::Send { session_id: key.into(), message: "x".into(), priority: None, images, files: vec![] };
+        let send = |key: &str, images| moe_proto::Command::Send { session_id: key.into(), message: "x".into(), priority: None, images, files: vec![], uploads: vec![] };
         let r = h.stash_image(Img::new("image/png", b"hi".to_vec()));
         // The session is resolved first: the image stays in the stash when the send names nobody.
         assert_eq!(h.plan_write(&send("nobody", vec![r.clone()]), None).err().unwrap().code, ErrorCode::NotFound);

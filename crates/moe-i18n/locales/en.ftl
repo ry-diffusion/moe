@@ -1234,5 +1234,6 @@ bundle-refused-not-free = Card #{ $id } cannot join bundle #{ $pack }: only card
 web-read-only = This device can only look. Ask for the control scope on the host to send, attach or move cards.
 web-too-many = A message carries at most 8 pictures.
 web-bad-picture = Only PNG, JPEG, GIF and WebP pictures up to 8 MB can be attached.
+web-bad-file = Files up to 8 MB each and 16 MB in all can be attached; empty files cannot.
 web-uploading = A picture is still uploading; try again in a moment.
 web-close-screen = Back to the conversation

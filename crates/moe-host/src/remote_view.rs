@@ -138,7 +138,7 @@ impl RemoteView {
     }
 
     pub fn send_message(&mut self, key: &str, text: &str) -> RequestId {
-        let id = self.t.send(Command::Send { session_id: key.to_string(), message: text.to_string(), priority: None, images: vec![], files: vec![] });
+        let id = self.t.send(Command::Send { session_id: key.to_string(), message: text.to_string(), priority: None, images: vec![], files: vec![], uploads: vec![] });
         self.asked.insert(id, Action::Send);
         id
     }

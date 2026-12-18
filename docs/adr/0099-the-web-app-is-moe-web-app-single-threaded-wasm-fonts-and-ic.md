@@ -28,3 +28,7 @@ The browser client reuses the native mirrors and screens, so part 1 is small. Th
 ## Update (card #543, ADR 0101)
 
 The `moe.bearer.<token>` dev path is gone: the page connects with its cookie and sends `moe.csrf.<hex>` read from the `moe_csrf` cookie. `start(url)` takes no token.
+
+## Update (card #728, ADR 0103)
+
+The composer's attach button takes any file, not only pictures: pictures still go by `UploadBlob`, other files by `UploadFile` and `Send.uploads`.

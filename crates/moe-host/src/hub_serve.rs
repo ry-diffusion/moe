@@ -98,6 +98,7 @@ pub fn is_shell_command(cmd: &Command) -> bool {
             | Command::AnswerPermission { .. }
             | Command::Archive { .. }
             | Command::UploadBlob { .. }
+            | Command::UploadFile { .. }
             | Command::MoveCard { .. }
             | Command::DecideCard { .. }
             | Command::AcknowledgeConsequences { .. }

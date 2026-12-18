@@ -191,7 +191,7 @@ fn code(r: Result<Reply, ProtoError>) -> ErrorCode {
 /// Every write the daemon serves, with a session or card that does not exist, to see the Host's own refusal.
 fn writes(card: i64, session: &str) -> Vec<Command> {
     vec![
-        Command::Send { session_id: session.into(), message: "m".into(), priority: None, images: vec![], files: vec![] },
+        Command::Send { session_id: session.into(), message: "m".into(), priority: None, images: vec![], files: vec![], uploads: vec![] },
         Command::Steer { session_id: session.into(), message: "m".into() },
         Command::Cancel { session_id: session.into() },
         Command::Stop { session_id: session.into(), end: None, reason: None, lane: None },
@@ -202,6 +202,7 @@ fn writes(card: i64, session: &str) -> Vec<Command> {
         Command::AcknowledgeConsequences { card, project: None },
         Command::CouncilOverturn { decision: card },
         Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() },
+        Command::UploadFile { name: "../a.txt".into(), mime: "text/plain".into(), data: "aGk=".into() },
         // Download is a control action too (card #724): the bytes of a session's pictures are not for a device that was paired to look.
         Command::GetBlob { sha256: "0".repeat(64), session_id: None, path: None },
     ]
@@ -215,7 +216,7 @@ fn a_control_device_moves_a_card_and_steers_a_running_turn_and_each_command_is_a
     cache(&rig, card);
 
     // Send starts a turn the agent holds open; a steer then goes INTO it.
-    let Ok(Reply::Delivered(d)) = boss.ask(Command::Send { session_id: "chat-634".into(), message: "first".into(), priority: None, images: vec![], files: vec![] }) else { panic!("send") };
+    let Ok(Reply::Delivered(d)) = boss.ask(Command::Send { session_id: "chat-634".into(), message: "first".into(), priority: None, images: vec![], files: vec![], uploads: vec![] }) else { panic!("send") };
     assert_eq!(d.delivery, "sent");
     rig.until("the turn to run", || rig.running() && rig.fake.lines().contains("first"));
     let Ok(Reply::Delivered(d)) = boss.ask(Command::Steer { session_id: "chat-634".into(), message: "mid-turn words".into() }) else { panic!("steer") };
@@ -264,6 +265,12 @@ fn every_write_gets_not_found_from_the_host_for_a_session_or_card_that_does_not_
             let Ok(Reply::BlobStored(b)) = boss.ask(Command::UploadBlob { mime: "image/png".into(), data: "iVBORw0KGgo=".into() }) else { panic!("upload") };
             let Ok(Reply::Blob(got)) = boss.ask(Command::GetBlob { sha256: b.sha256, session_id: None, path: None }) else { panic!("download") };
             assert_eq!((got.mime.as_str(), got.data.as_str()), ("image/png", "iVBORw0KGgo="));
+            continue;
+        }
+        if kind == "upload_file" {
+            // Any type is data, a name with `../` is only a label, and empty is refused (the size limit is a host unit test: the 1 MiB frame cap is tighter on the wire).
+            assert!(boss.ask(cmd).is_ok(), "{kind}");
+            assert_eq!(code(boss.ask(Command::UploadFile { name: "a".into(), mime: "x/y".into(), data: String::new() })), ErrorCode::BadRequest, "empty");
             continue;
         }
         assert_eq!(code(boss.ask(cmd)), ErrorCode::NotFound, "{kind}");

@@ -63,6 +63,7 @@ pub fn need(c: &Command) -> Need {
         | Command::Archive { .. }
         // Blobs are bytes that came from a session or a device: both directions are control (card #724, ADR 0064 amendment).
         | Command::UploadBlob { .. }
+        | Command::UploadFile { .. }
         | Command::GetBlob { .. }
         | Command::MoveCard { .. }
         | Command::DecideCard { .. }
@@ -132,11 +133,11 @@ mod tests {
     fn local_only_commands_are_refused_for_every_scope_and_control_ones_for_read() {
         let set = Command::SetGate { on: true };
         assert!(refusal(Scope::Control, &set).is_some() && refusal(Scope::Read, &set).is_some());
-        let send = Command::Send { session_id: "s".into(), message: "m".into(), priority: None, images: vec![], files: vec![] };
+        let send = Command::Send { session_id: "s".into(), message: "m".into(), priority: None, images: vec![], files: vec![], uploads: vec![] };
         assert!(refusal(Scope::Control, &send).is_none());
         assert!(refusal(Scope::Read, &send).unwrap().contains("control scope"));
         assert!(refusal(Scope::Read, &Command::Ping).is_none() && refusal(Scope::Read, &Command::ListSessions { all: None, status: None, project: None, session_id: None }).is_none());
-        for t in [Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() }, Command::GetBlob { sha256: "0".repeat(64), session_id: None, path: None }, Command::GetBlob { sha256: String::new(), session_id: Some("k".into()), path: Some("a.3mf".into()) }] {
+        for t in [Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() }, Command::UploadFile { name: "a".into(), mime: "x/y".into(), data: "aGk=".into() }, Command::GetBlob { sha256: "0".repeat(64), session_id: None, path: None }, Command::GetBlob { sha256: String::new(), session_id: Some("k".into()), path: Some("a.3mf".into()) }] {
             assert!(refusal(Scope::Read, &t).is_some() && refusal(Scope::Control, &t).is_none(), "blobs in both directions need control: {t:?}");
         }
         for t in [Command::TermOpen { cwd: None, title: None }, Command::ForwardPort { port: 3000 }, Command::OpenStream { port: 1, kind: None }] {
@@ -146,7 +147,7 @@ mod tests {
 
     #[test]
     fn the_target_never_holds_message_text() {
-        let send = Command::Send { session_id: "s1".into(), message: "SECRET TEXT".into(), priority: None, images: vec![], files: vec![] };
+        let send = Command::Send { session_id: "s1".into(), message: "SECRET TEXT".into(), priority: None, images: vec![], files: vec![], uploads: vec![] };
         assert_eq!(target_of(&send).as_deref(), Some("session:s1"));
     }
 }
