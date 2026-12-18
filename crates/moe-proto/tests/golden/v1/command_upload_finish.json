@@ -1,0 +1,14 @@
+{
+  "data": {
+    "chunks": 2,
+    "image": true,
+    "mime": "image/png",
+    "name": "shot.png",
+    "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    "size": 1048576,
+    "upload_id": "u-1"
+  },
+  "id": "c-1",
+  "type": "upload_finish",
+  "v": 1
+}

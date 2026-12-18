@@ -25,3 +25,7 @@ A `name` on `UploadBlob` and any mime there: rejected, it widens a command whose
 ## Consequences
 
 Easier: one flow for any file; the agent sees a normal attachment. Harder: files accumulate under `uploads/<session>/` (removed with the session's data in a later cleanup card; small and per-session). Rollback: an older daemon ignores `uploads` and does not know `UploadFile` (it answers `unknown_command`), so a newer page against an older daemon fails visibly.
+
+## Amendment (card #730, ADR 0104)
+
+Item 2's "chunked upload, a separate card" is done: files above one frame go up as `UploadChunk` pieces plus `UploadFinish` (ADR 0104), with the same 8 MiB and 16 MiB limits.

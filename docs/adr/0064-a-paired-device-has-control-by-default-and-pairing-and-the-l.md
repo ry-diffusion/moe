@@ -42,3 +42,7 @@ Item 5's 403 for any request with an `Origin` is now the default only: the wasm 
 ## Amendment (card #728, ADR 0103)
 
 `UploadFile` is a `control` command like `UploadBlob`: a `read` device is refused with `forbidden`, audited as `denied`. Size, type and name are judged by the host (8 MiB per file, 16 MiB and 8 files per message, any type as inert data, basename only); the file lands in the session's upload folder, never at a client-chosen path.
+
+## Amendment (card #730, ADR 0104)
+
+Item 6's 1 MiB frame stays. A file above it goes up as `UploadChunk` pieces and an `UploadFinish`, `control` like `UploadFile`; the daemon keeps the pieces in memory only, at most 4 open uploads per device, dropped after 60 s without a piece, with order, size (8 MiB) and SHA-256 checked on the host before the file is stored.

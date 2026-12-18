@@ -146,6 +146,8 @@ fn commands() -> Vec<Command> {
         Command::Archive { session_id: s("a1b2c3"), session_ids: vec![] },
         Command::UploadBlob { mime: s("image/png"), data: s("iVBORw0KGgo=") },
         Command::UploadFile { name: s("notes.txt"), mime: s("text/plain"), data: s("aGk=") },
+        Command::UploadChunk { upload_id: s("u-1"), index: 0, data: s("aGk=") },
+        Command::UploadFinish { upload_id: s("u-1"), name: s("shot.png"), mime: s("image/png"), chunks: 2, size: 1_048_576, sha256: s("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"), image: true },
         Command::MoveCard { card: 7, lane: Lane::Ready, note: Some(s("Verified.")), depends_on: Some(vec![3]), project: Some(s("/work/demo")) },
         Command::DecideCard { card: 7, text: s("Use a flag."), project: Some(s("/work/demo")) },
         Command::AcknowledgeConsequences { card: 7, project: Some(s("/work/demo")) },
