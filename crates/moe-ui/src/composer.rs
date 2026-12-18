@@ -10,12 +10,13 @@ use std::path::PathBuf;
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{self, Textarea, TextareaState};
-use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui::component::menu::{PopupMenuItem};
 use gpui::component::{h_flex, v_flex, Sizable as _};
 use gpui::{AnimationExt as _, AnyElement, Context, Entity, ExternalPaths, IntoElement, Pixels, div, img, prelude::*};
 use moe_core::{Cmd, FileRef, Img, ph};
 use moe_proto::ModelOpt;
 
+use crate::menu::{MoeDropdown as _};
 use crate::chat::COLUMN;
 use crate::context_ring::{ContextPopover, context_ring_img};
 use crate::kit::{cds_icon_btn, eid, icon};
@@ -213,7 +214,7 @@ impl Ui {
                 .items_center()
                 .child(img(format!("agents/{}.svg", agent.code)).size(z(SP_3)).flex_none())
                 .child(div().text_color(p.text).child(label)),
-        ).dropdown_menu(move |menu, _, _| {
+        ).moe_dropdown(move |menu, _, _| {
             let mut menu = menu.min_w(z(220.));
             if let Some(sid) = m.locked {
                 menu = menu.label(m.agent.name.clone()).label(migrate_t.clone());
@@ -262,7 +263,7 @@ impl Ui {
             ["auto", "default", "acceptEdits", "plan", "bypassPermissions"].iter().map(|m| ((*m).to_string(), i.t(&format!("perm-{m}")), i.t(&format!("perm-{m}-d")))).collect();
         let label = modes.iter().find(|(m, ..)| *m == current).map_or_else(|| current.clone(), |(_, l, _)| l.clone());
         let header = i.t("mode");
-        Button::new("mode-picker").ghost().small().label(label).dropdown_menu(move |menu, _, _| {
+        Button::new("mode-picker").ghost().small().label(label).moe_dropdown(move |menu, _, _| {
             let mut menu = menu.min_w(z(280.)).check_side(gpui::component::Side::Right).label(header.clone());
             for (m, l, d) in &modes {
                 let (e, m2) = (entity.clone(), m.clone());

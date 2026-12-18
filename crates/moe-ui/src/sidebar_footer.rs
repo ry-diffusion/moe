@@ -3,11 +3,12 @@
 //! full name (`id -F`) stays in the shell behind `ShellReads::user_first_name`.
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::{Icon, Sizable as _, h_flex};
 use gpui::{AnyElement, Context, Entity, IntoElement, Window, div, prelude::*};
 use moe_core::ph;
 
+use crate::menu::{MoeDropdown as _};
 use crate::kit::{IC_MD, icon};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, ROW_MAIN, SP_1, SP_2, SP_5, TXT_MD, z};
@@ -132,7 +133,7 @@ let archived = reads.sessions().all().filter(|s| s.archived()).count();
                 .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).text_color(p.text).child(if tabs { name.clone() } else { format!("{name} · {bot}") }))
                 .child(icon(ph!("caret-down"), 11., p.muted)),
         )
-        .dropdown_menu_with_anchor(gpui::Anchor::BottomLeft, menu(cx.entity(), archived));
+        .moe_dropdown_with_anchor(gpui::Anchor::BottomLeft, menu(cx.entity(), archived));
     let devices = Button::new("sb-devices")
         .ghost()
         .small()

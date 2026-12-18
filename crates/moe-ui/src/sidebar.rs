@@ -8,12 +8,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::component::menu::ContextMenuExt as _;
 use gpui::component::{Sizable as _, h_flex, v_flex};
 use gpui::{AnimationExt as _, AnyElement, Context, FontWeight, IntoElement, div, img, prelude::*};
 use moe_core::ph;
 use moe_proto::SessionRead;
 
+use crate::menu::{MoeContextMenuExt as _};
 use crate::card_badge::leading_card_id;
 use crate::kit::{IC_MD, IC_SM, IC_XS, cds_icon_btn, eid, icon, icon_slot, thinking_glyph};
 use crate::session_index::{NO_BRANCH, SessionIndex};
@@ -128,7 +128,7 @@ impl Ui {
             .on_drag(DragSession { id, title: title.clone() }, |d, _, _, cx| cx.new(|_| d.clone()))
             .drag_over::<DragSession>(move |st, _, _, _| st.border_t_2().border_color(p.acc))
             .on_drop(cx.listener(move |this, d: &DragSession, _, cx| this.move_session(d.id, id, cx)))
-            .context_menu(move |m, w, c| menu(m, w, c))
+            .moe_context_menu(move |m, w, c| menu(m, w, c))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -191,7 +191,7 @@ impl Ui {
             .child(div().flex_1().min_w_0().truncate().child(title))
             .child(faces)
             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.click_session(id, ev.modifiers(), &vis, cx)))
-            .context_menu(move |m, w, c| menu(m, w, c))
+            .moe_context_menu(move |m, w, c| menu(m, w, c))
     }
 
     /// The Chat tab's list: every unarchived chat of the chats home, newest activity first as the list keeps them.
@@ -304,7 +304,7 @@ impl Ui {
                 // The project row is its orchestrator: open it (or start one).
                 this.start_orchestrator(pb.clone(), cx);
             }))
-            .context_menu(move |m, w, c| menu(m, w, c))
+            .moe_context_menu(move |m, w, c| menu(m, w, c))
     }
 
     /// The whole sidebar: its width animates with `ShellReads::sidebar_open`.

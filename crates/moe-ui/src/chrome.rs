@@ -5,12 +5,13 @@
 use std::path::PathBuf;
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui::component::menu::{PopupMenuItem};
 use gpui::component::{Icon, Sizable as _, TitleBar, h_flex};
 use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, Pixels, SharedString, div, prelude::*};
 use moe_core::keep_awake::KeepAwakeMode;
 use moe_core::ph;
 
+use crate::menu::{MoeDropdown as _};
 use crate::kit::{IC_MD, IC_SM, cds_icon_btn};
 use crate::popovers::CardPopover;
 use crate::scale::{GLYPH_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_5, TXT_BASE, TXT_MD, TXT_SM};
@@ -109,7 +110,7 @@ impl Ui {
                         })),
                 )
                 .when(has_session, |d| {
-                    d.child(Button::new("session-menu").ghost().xsmall().icon(Icon::empty().path(ph!("caret-down"))).tooltip(i.t("session-menu")).dropdown_menu(move |menu, window, cx| {
+                    d.child(Button::new("session-menu").ghost().xsmall().icon(Icon::empty().path(ph!("caret-down"))).tooltip(i.t("session-menu")).moe_dropdown(move |menu, window, cx| {
                         let e = entity.clone();
                         let open_in = {
                             let e = e.clone();

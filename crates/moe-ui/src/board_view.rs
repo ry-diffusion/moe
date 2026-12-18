@@ -7,9 +7,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::menu::ContextMenuExt as _;
 use gpui::component::menu::PopupMenuItem;
-use gpui::component::menu::DropdownMenu as _;
 use gpui::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
 use gpui::{div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight, Hsla, SharedString};
 use moe_core::ph;
@@ -17,6 +15,7 @@ use moe_proto::{CardView as Card, Lane};
 
 use moe_core::bundle::{done_count, join_refusal, member_state, members_of, MemberState};
 
+use crate::menu::{MoeContextMenuExt as _, MoeDropdown as _};
 use crate::board::{consequences_section, drop_member_on_bundle, drop_on_bundle, drop_out_on_lane, drawn_bundles, fill_menu, join_menu, lane_cards, lane_older, member_menu, project_badge, BoardAct, DragCard, OrchStatus, DONE_LANE_MAX};
 use crate::kit::icon;
 use crate::shell::{ShellActions, ShellReads};
@@ -353,7 +352,7 @@ impl Ui {
                     .child(div().text_size(z(TXT_SM)).text_color(text).child(view.label.clone()))
                     .child(icon(ph!("caret-down"), 11., p.subtle)),
             )
-            .dropdown_menu(move |menu, _, cx| {
+            .moe_dropdown(move |menu, _, cx| {
                 let entries = entity.read(cx).board_picker_entries(&proj, which);
                 let menu = fill_menu(menu.min_w(z(230.)), &entity, &proj, entries);
                 if which == Picker::Orchestrator {
@@ -853,7 +852,7 @@ impl Ui {
                     .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_SM)).text_color(p.text).child(m.title.clone()))
                     .child(div().flex_none().text_size(z(TXT_SM)).text_color(state_color).child(i.t(&format!("bundle-state-{}", state.code()))))
                     .when(draggable, |d| d.on_drag(DragCard { id: mid, title: mtitle, pack: Some(id), free: false }, |d, _, _, cx| cx.new(|_| d.clone())))
-                    .context_menu(move |menu, _, _| fill_menu(menu, &entity, &proj, menu_entries.clone()))
+                    .moe_context_menu(move |menu, _, _| fill_menu(menu, &entity, &proj, menu_entries.clone()))
             }))
         });
         let pack_foot = c.bundle.then(|| {
@@ -950,7 +949,7 @@ impl Ui {
                     this.select_session(w, cx);
                 }
             }))
-            .context_menu(move |menu, _, _| {
+            .moe_context_menu(move |menu, _, _| {
                 let mut menu = menu.label(move_to.clone());
                 for (lane, label) in &lanes_tr {
                     let (e, lane) = (entity.clone(), *lane);

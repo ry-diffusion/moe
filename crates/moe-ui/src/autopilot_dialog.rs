@@ -5,12 +5,12 @@
 use std::path::{Path, PathBuf};
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::menu::DropdownMenu as _;
 use gpui::component::switch::Switch;
 use gpui::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui::{div, prelude::*, App, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window};
 use moe_proto::Command;
 
+use crate::menu::{MoeDropdown as _};
 use crate::board::fill_menu;
 use crate::board_view::Picker;
 use crate::shell::{ShellActions, ShellReads};
@@ -108,7 +108,7 @@ impl<V: ShellReads + ShellActions> Render for AutopilotDialog<V> {
         let members = model.seats.iter().map(|seat| {
             let (e, proj, role) = (main.clone(), project.clone(), seat.role);
             let id = SharedString::from(format!("ap-dlg-member-council_{role}"));
-            h_flex().w_full().justify_between().items_center().child(div().text_size(z(TXT_MD)).text_color(p.text).child(seat.role_name.clone())).child(Button::new(id).outline().small().label(seat.label.clone()).dropdown_menu(move |menu, _, cx| {
+            h_flex().w_full().justify_between().items_center().child(div().text_size(z(TXT_MD)).text_color(p.text).child(seat.role_name.clone())).child(Button::new(id).outline().small().label(seat.label.clone()).moe_dropdown(move |menu, _, cx| {
                 let entries = e.read(cx).board_picker_entries(&proj, Picker::Council(role));
                 fill_menu(menu.min_w(z(220.)), &e, &proj, entries)
             }))

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui::component::menu::{PopupMenuItem};
 use gpui::component::text::TextView;
 use gpui::component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 use gpui::{div, img, prelude::*, AnyElement, Context, FontWeight, ObjectFit, Render, SharedString, Window};
@@ -13,6 +13,7 @@ use moe_core::{ph, Artifact, ChartKind, ChartSpec, Diff, Img};
 use moe_i18n::I18n;
 use moe_proto::SessionRead;
 
+use crate::menu::{MoeDropdown as _};
 use crate::kit::{eid, icon};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{z, Pal};
@@ -233,7 +234,7 @@ impl Ui {
                         .when(artifacts.len() > 1, |d| d.child(
                             Button::new("art-switch").ghost().xsmall().icon(Icon::empty().path(ph!("caret-down")))
                                 .tooltip(i.t("art-switch"))
-                                .dropdown_menu(move |mut menu, _, _| {
+                                .moe_dropdown(move |mut menu, _, _| {
                                     for (id, title, checked) in &artifacts {
                                         let (e, id) = (artifact_entity.clone(), id.clone());
                                         menu = menu.item(PopupMenuItem::new(title.clone()).checked(*checked).on_click(move |_, _, cx| {
@@ -246,7 +247,7 @@ impl Ui {
                         .when(versions.len() > 1, |d| d.child(
                             Button::new("art-versions").ghost().xsmall().label(format!("v{active_version}"))
                                 .tooltip(i.t("art-versions"))
-                                .dropdown_menu(move |mut menu, _, _| {
+                                .moe_dropdown(move |mut menu, _, _| {
                                     for &v in versions.iter().rev() {
                                         let (e, id) = (version_entity.clone(), cid.clone());
                                         menu = menu.item(PopupMenuItem::new(format!("v{v}")).checked(v == active_version).on_click(move |_, _, cx| {

@@ -9,12 +9,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::{h_flex, v_flex, Disableable as _, Icon, Sizable as _};
 use gpui::{div, prelude::*, px, AnimationExt as _, AnyElement, Bounds, Context, CursorStyle, FontWeight, MouseButton, Pixels, Point, SharedString, Window};
 use moe_core::ph;
 use moe_i18n::I18n;
 
+use crate::menu::{MoeContextMenuExt as _, MoeDropdown as _};
 use crate::plugin::{active_plugin_view, plugin_icon_path, PluginViewEntry};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{z, Pal};
@@ -256,7 +257,7 @@ impl Ui {
                             .small()
                             .icon(gpui::component::Icon::empty().path(ph!("arrow-square-out")))
                             .tooltip(i18n.t("panel-place"))
-                            .dropdown_menu(move |menu, _, _| placement_menu(menu, &menu_entity, sid, pane, Placement::Popup, None, &tr)),
+                            .moe_dropdown(move |menu, _, _| placement_menu(menu, &menu_entity, sid, pane, Placement::Popup, None, &tr)),
                     )
                     .child(
                         gpui::component::button::Button::new(SharedString::from(format!("popup-dock-{pane:?}")))
@@ -518,7 +519,7 @@ impl Ui {
                         this.save_layout(sid, true);
                         cx.notify();
                     }))
-                    .context_menu(move |menu, _, _| placement_menu(menu, &menu_entity, sid, pane, Placement::Dock, menu_view.clone(), &menu_tr))
+                    .moe_context_menu(move |menu, _, _| placement_menu(menu, &menu_entity, sid, pane, Placement::Dock, menu_view.clone(), &menu_tr))
             }))
             .into_any_element();
         let split = Button::new("dock-to-split")
@@ -704,7 +705,7 @@ impl Ui {
                             .small()
                             .icon(Icon::empty().path(ph!("arrow-square-out")))
                             .tooltip(shell.i18n().t("panel-place"))
-                            .dropdown_menu(move |menu, _, _| placement_menu(menu, &place_entity, sid, pane, place_now, None, &place_tr)),
+                            .moe_dropdown(move |menu, _, _| placement_menu(menu, &place_entity, sid, pane, place_now, None, &place_tr)),
                     )
                     // Claude's "+": every pane + plugin views as checkbox items.
                     .child(
@@ -713,7 +714,7 @@ impl Ui {
                             .small()
                             .icon(Icon::empty().path(ph!("plus")))
                             .tooltip(shell.i18n().t("panel-add"))
-                            .dropdown_menu(move |menu, _, _| {
+                            .moe_dropdown(move |menu, _, _| {
                                 let mut menu = menu.min_w(z(240.));
                                 for (q, label, on) in &items {
                                     let (e, q) = (menu_entity.clone(), *q);

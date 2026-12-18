@@ -67,6 +67,8 @@ pub const REDUCED_FADE: Duration = Duration::from_millis(150);
 pub const SETTLE_DISTANCE: f32 = 4.;
 /// Popovers and menus slide in from their origin by this much.
 pub const SLIDE_DISTANCE: f32 = 6.;
+/// Moe's menus settle from this far off their anchor.
+pub const MENU_DISTANCE: f32 = 4.;
 /// A new chat line rises by this much.
 pub const RISE_DISTANCE: f32 = 6.;
 /// Toasts and banners come from this far above.
@@ -85,6 +87,10 @@ pub enum Kind {
     Banner,
     /// Tab switch: fade only.
     Crossfade,
+    /// Moe's own menus (card #632), opening downward: fade + settle [`MENU_DISTANCE`] from the anchor, on the snappy spring.
+    Menu,
+    /// The same, for a menu that opens upward (anchored at its bottom): it settles from below.
+    MenuUp,
 }
 
 impl Kind {
@@ -96,11 +102,16 @@ impl Kind {
             Kind::Rise => RISE_DISTANCE,
             Kind::Banner => -BANNER_DISTANCE,
             Kind::Crossfade => 0.,
+            Kind::Menu => -MENU_DISTANCE,
+            Kind::MenuUp => MENU_DISTANCE,
         }
     }
 
     pub fn spring(self) -> Spring {
-        SMOOTH
+        match self {
+            Kind::Menu | Kind::MenuUp => SNAPPY,
+            _ => SMOOTH,
+        }
     }
 }
 
@@ -437,7 +448,7 @@ mod tests {
 
     #[test]
     fn every_kind_starts_hidden_ends_at_rest_and_stops_rendering() {
-        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner] {
+        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner, Kind::Menu, Kind::MenuUp] {
             let (first, last, frames, done, later) = run(kind, false);
             assert_eq!(first.opacity, 0., "{kind:?} starts hidden");
             assert_eq!(first.dy, kind.distance(), "{kind:?} starts offset");
@@ -449,7 +460,7 @@ mod tests {
 
     #[test]
     fn reduce_motion_renders_only_a_fade() {
-        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner] {
+        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner, Kind::Menu, Kind::MenuUp] {
             let (first, last, _, done, later) = run(kind, true);
             assert_eq!((first.opacity, first.dy), (0., 0.), "{kind:?}: starts transparent, in place");
             assert_eq!(last, Frame { opacity: 1., dy: 0. });
@@ -492,7 +503,7 @@ mod tests {
 
     #[test]
     fn reduce_motion_is_fade_only() {
-        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner, Kind::Crossfade] {
+        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner, Kind::Crossfade, Kind::Menu, Kind::MenuUp] {
             for p in [0., 0.3, 0.7, 1.] {
                 let f = frame(kind, p, true);
                 assert_eq!(f.dy, 0., "{kind:?} has no offset under reduce motion");
@@ -580,7 +591,7 @@ mod tests {
 
     #[test]
     fn frames_end_at_rest() {
-        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner, Kind::Crossfade] {
+        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner, Kind::Crossfade, Kind::Menu, Kind::MenuUp] {
             assert_eq!(frame(kind, 1., false), Frame { opacity: 1., dy: 0. });
             assert_eq!(frame(kind, 0., false).opacity, 0.);
         }
