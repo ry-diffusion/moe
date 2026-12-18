@@ -20,7 +20,7 @@ fn the_composers_writes_a_new_session_and_a_read_do_not_wait_with_the_host_held(
         });
     });
     let waits = moe_host::actor::blocking_calls();
-    let send = |msg: &str, priority| Command::Send { session_id: "h545-held".into(), message: msg.into(), priority, images: vec![], files: vec![] };
+    let send = |msg: &str, priority| Command::Send { session_id: "h545-held".into(), message: msg.into(), priority, images: vec![], files: vec![], uploads: vec![] };
     let (tasks, new, read) = m.update(vcx, |m, cx| {
         let tasks = vec![
             m.write_command(&send("one", None), None, cx),

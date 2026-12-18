@@ -33,6 +33,7 @@ impl Host {
                 self.answer_permission(session_id, None, *index, option_id.clone(), answers.clone(), *remember, skipped, &i).map(|()| Answered { answered: true }.into())
             }
             Command::UploadBlob { mime, data } => crate::write::upload_image(mime, data).map(|img| BlobStored { sha256: self.stash_image(img).sha256 }.into()),
+            Command::UploadFile { name, mime, data } => crate::write::upload_file(name, mime, data).map(|up| BlobStored { sha256: self.stash_file(up) }.into()),
             Command::MoveCard { card, lane, note, depends_on, project: _ } => self.headless_move(hub, *card, *lane, note.as_deref(), depends_on.as_deref()),
             Command::DecideCard { card, text, project: _ } => self.decide_card(*card, text).map(|message| CardNote { card: *card, message }.into()),
             Command::AcknowledgeConsequences { card, project: _ } => self.acknowledge_card(*card).map_err(board_failure).map(|message| CardNote { card: *card, message }.into()),
@@ -44,9 +45,9 @@ impl Host {
     /// `Send` and `Steer`: the Host plans how the message goes (a turn, the queue, a steer into the running turn, an interrupt) and
     /// `deliver_planned` does it, the one function the desktop and `send_message` use.
     fn headless_deliver(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
-        let WritePlan::Deliver { id, how, sender, images } = self.plan_write(cmd, None)? else { return Err(ProtoError::new(ErrorCode::Internal, "not a delivery plan")) };
+        let WritePlan::Deliver { id, how, sender, images, uploaded } = self.plan_write(cmd, None)? else { return Err(ProtoError::new(ErrorCode::Internal, "not a delivery plan")) };
         let (msg, files, priority) = match cmd {
-            Command::Send { message, priority, files, .. } => (message.clone(), files.clone(), priority_code(*priority)),
+            Command::Send { message, priority, files, .. } => (message.clone(), files.iter().cloned().chain(uploaded).collect(), priority_code(*priority)),
             Command::Steer { message, .. } => (message.clone(), vec![], "next"),
             other => return Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a delivery", other.kind()))),
         };

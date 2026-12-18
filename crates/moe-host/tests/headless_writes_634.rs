@@ -133,7 +133,7 @@ impl Rig {
     }
 
     fn start_turn(&mut self) {
-        let Ok(Reply::Delivered(d)) = self.ask(Command::Send { session_id: "chat-634".into(), message: "first".into(), priority: None, images: vec![], files: vec![] }) else { panic!("the first send") };
+        let Ok(Reply::Delivered(d)) = self.ask(Command::Send { session_id: "chat-634".into(), message: "first".into(), priority: None, images: vec![], files: vec![], uploads: vec![] }) else { panic!("the first send") };
         assert_eq!(d.delivery, "sent");
         self.until("the turn to run", || self.running());
         self.until("the agent to get the prompt", || self.fake.lines().contains("first"));
@@ -175,9 +175,9 @@ fn a_steer_into_a_running_turn_reaches_the_agent_the_way_the_desktop_does() {
     r.until("the agent to get the steer", || r.fake.lines().contains("steering words"));
     assert!(r.fake.lines().contains("_moe/steer"), "the steer travels as _moe/steer (ADR 0012): {}", r.fake.lines());
     // Send with priority next is the same steer; later waits for the turn's end.
-    let Ok(Reply::Delivered(d)) = r.ask(Command::Send { session_id: "chat-634".into(), message: "next words".into(), priority: Some(moe_proto::Delivery::Next), images: vec![], files: vec![] }) else { panic!("send next") };
+    let Ok(Reply::Delivered(d)) = r.ask(Command::Send { session_id: "chat-634".into(), message: "next words".into(), priority: Some(moe_proto::Delivery::Next), images: vec![], files: vec![], uploads: vec![] }) else { panic!("send next") };
     assert_eq!(d.delivery, "steered");
-    let Ok(Reply::Delivered(d)) = r.ask(Command::Send { session_id: "chat-634".into(), message: "later words".into(), priority: Some(moe_proto::Delivery::Later), images: vec![], files: vec![] }) else { panic!("send later") };
+    let Ok(Reply::Delivered(d)) = r.ask(Command::Send { session_id: "chat-634".into(), message: "later words".into(), priority: Some(moe_proto::Delivery::Later), images: vec![], files: vec![], uploads: vec![] }) else { panic!("send later") };
     assert_eq!(d.delivery, "queued");
     // Refusals are typed.
     assert_eq!(code(r.ask(Command::Steer { session_id: "nobody".into(), message: "x".into() })), ErrorCode::NotFound);
@@ -212,7 +212,7 @@ fn archive_toggles_the_session_and_upload_blob_stores_an_image() {
     assert_eq!(b.sha256.len(), 64);
     assert_eq!(code(r.ask(Command::UploadBlob { mime: "image/png".into(), data: "!!not base64!!".into() })), ErrorCode::BadRequest);
     // The stored image is what a Send names.
-    let sent = r.ask(Command::Send { session_id: "chat-634".into(), message: "see".into(), priority: None, images: vec![moe_proto::ImageRef { mime: "image/png".into(), sha256: b.sha256 }], files: vec![] });
+    let sent = r.ask(Command::Send { session_id: "chat-634".into(), message: "see".into(), priority: None, images: vec![moe_proto::ImageRef { mime: "image/png".into(), sha256: b.sha256 }], files: vec![], uploads: vec![] });
     assert!(matches!(sent, Ok(Reply::Delivered(_))), "{sent:?}");
     r.fake.release();
 }

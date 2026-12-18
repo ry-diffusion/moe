@@ -17,6 +17,8 @@ use crate::WebShell;
 pub const MAX_ATTACHMENTS: usize = 8;
 /// Largest picture the page uploads, the host's own cap (`moe-host` `BLOB_MAX_BYTES`): refused here before the bytes are encoded.
 pub const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
+/// What a message may carry in files in all (ADR 0102, `moe-host` `MESSAGE_FILES_MAX_BYTES`): the host judges it again.
+pub const MAX_FILES_BYTES: usize = 16 * 1024 * 1024;
 
 /// What the daemon said this device may do (ADR 0064).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,6 +51,8 @@ pub struct Attached {
     pub img: Img,
     pub sha256: Option<String>,
     pub failed: bool,
+    /// Set for a file that is not a picture (card #728): its name for the chip. It goes up by `UploadFile` and `Send.uploads`.
+    pub file_name: Option<String>,
 }
 
 /// What a command in flight was for, so its answer lands in the right place.
@@ -107,7 +111,33 @@ impl WebShell {
         let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
         let rid = self.client.send(Command::UploadBlob { mime: mime.to_string(), data });
         self.pending.insert(rid, Pending::Upload(id));
-        self.attachments.push(Attached { id, img: Img::new(mime, bytes), sha256: None, failed: false });
+        self.attachments.push(Attached { id, img: Img::new(mime, bytes), sha256: None, failed: false, file_name: None });
+        cx.notify();
+    }
+
+    /// Any other file arrives in the composer (card #728): it goes up at once, by `UploadFile`, under its name. The daemon keeps only the
+    /// basename and judges size again; the page refuses early what cannot pass.
+    pub fn attach_file(&mut self, name: &str, mime: &str, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if self.refuse_read(cx) {
+            return;
+        }
+        let held: usize = self.attachments.iter().filter(|a| a.file_name.is_some()).map(|a| a.img.bytes.len()).sum();
+        if self.attachments.len() >= MAX_ATTACHMENTS {
+            let why = self.i18n.t("web-too-many");
+            self.say("web-attach", why, true, cx);
+            return;
+        }
+        if bytes.is_empty() || bytes.len() > MAX_BLOB_BYTES || held + bytes.len() > MAX_FILES_BYTES {
+            let why = self.i18n.t("web-bad-file");
+            self.say("web-attach", why, true, cx);
+            return;
+        }
+        self.next_attachment += 1;
+        let id = self.next_attachment;
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let rid = self.client.send(Command::UploadFile { name: name.to_string(), mime: mime.to_string(), data });
+        self.pending.insert(rid, Pending::Upload(id));
+        self.attachments.push(Attached { id, img: Img::new(mime, bytes), sha256: None, failed: false, file_name: Some(name.to_string()) });
         cx.notify();
     }
 
@@ -138,18 +168,22 @@ impl WebShell {
         }
     }
 
-    /// The attach button: the browser's own picker, for pictures. Bytes come back, never a path.
+    /// The attach button: the browser's own picker, for any file. Bytes come back, never a path.
     pub(crate) fn pick_images(&mut self, cx: &mut Context<Self>) {
         if self.refuse_read(cx) {
             return;
         }
         let gesture = Gesture::in_handler();
-        let picked = platform(cx).pick_files(cx, &gesture, true);
+        let picked = platform(cx).pick_files(cx, &gesture, false);
         cx.spawn(async move |this, cx| {
             let files: Vec<PickedFile> = picked.await;
             this.update(cx, |this, cx| {
                 for f in files {
-                    this.attach_image(&f.mime, f.bytes, cx);
+                    if matches!(f.mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp") {
+                        this.attach_image(&f.mime, f.bytes, cx);
+                    } else {
+                        this.attach_file(&f.name, &f.mime, f.bytes, cx);
+                    }
                 }
             })
             .ok();
@@ -180,15 +214,16 @@ impl WebShell {
             self.say("web-uploading", why, false, cx);
             return;
         }
-        let images: Vec<ImageRef> = self.attachments.iter().filter_map(|a| a.sha256.clone().map(|sha256| ImageRef { mime: a.img.mime.clone(), sha256 })).collect();
+        let images: Vec<ImageRef> = self.attachments.iter().filter(|a| a.file_name.is_none()).filter_map(|a| a.sha256.clone().map(|sha256| ImageRef { mime: a.img.mime.clone(), sha256 })).collect();
+        let uploads: Vec<String> = self.attachments.iter().filter(|a| a.file_name.is_some()).filter_map(|a| a.sha256.clone()).collect();
         let running = {
             use moe_proto::SessionsRead as _;
             self.roster.get(self.current.unwrap_or(0)).is_some_and(moe_proto::SessionRead::running)
         };
-        let cmd = if running && images.is_empty() {
+        let cmd = if running && images.is_empty() && uploads.is_empty() {
             Command::Steer { session_id: key, message: text }
         } else {
-            Command::Send { session_id: key, message: text, priority: None, images, files: vec![] }
+            Command::Send { session_id: key, message: text, priority: None, images, files: vec![], uploads }
         };
         let id = self.client.send(cmd);
         self.pending.insert(id, Pending::Send);

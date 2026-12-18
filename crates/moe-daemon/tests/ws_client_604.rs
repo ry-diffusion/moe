@@ -348,7 +348,7 @@ done"#,
         .unwrap_or(false)
     });
     // 7. Send: the fake agent gets the text and its answer arrives as a transcript item.
-    let sent = screen.ask(Cmd::Send { session_id: key.clone(), message: "hello from the native client".into(), priority: None, images: vec![], files: vec![] });
+    let sent = screen.ask(Cmd::Send { session_id: key.clone(), message: "hello from the native client".into(), priority: None, images: vec![], files: vec![], uploads: vec![] });
     let Ok(Reply::Delivered(d)) = sent else { panic!("Send was not delivered: {sent:?}") };
     assert!(d.delivery == "sent" || d.delivery == "queued", "{d:?}");
     screen.until("the agent to get the message", |_| std::fs::read_to_string(&prompts).is_ok_and(|p| p.contains("hello from the native client")));

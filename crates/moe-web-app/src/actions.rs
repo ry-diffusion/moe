@@ -207,7 +207,7 @@ impl ShellActions for WebShell {
             self.current.and_then(|id| self.roster.get(id)).is_some_and(moe_proto::SessionRead::running)
         };
         moe_ui::composer::ComposerProps {
-            input: self.textarea.clone(), running, empty: !writes || (!typed && self.attachments.is_empty()), multiline: false, wide: false, gutter, images: self.attachments.iter().map(|a| a.img.clone()).collect(), files: vec![], design_chips: vec![],
+            input: self.textarea.clone(), running, empty: !writes || (!typed && self.attachments.is_empty()), multiline: false, wide: false, gutter, images: self.attachments.iter().filter(|a| a.file_name.is_none()).map(|a| a.img.clone()).collect(), files: self.attachments.iter().filter_map(|a| a.file_name.as_ref().map(|name| moe_core::FileRef { path: String::new(), name: name.clone(), size: a.img.bytes.len() as u64, ..Default::default() })).collect(), design_chips: vec![],
             slash: None, sleep: None, folder: "moe".into(), branch: None, can_pick_folder: false,
             model: ModelPick { agent: agent.clone(), agents: vec![agent], models: vec![], current: None, effort: None, locked: None },
             mode: "default".into(),

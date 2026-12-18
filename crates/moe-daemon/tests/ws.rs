@@ -211,7 +211,7 @@ fn a_command_gets_its_answer_under_the_clients_own_id_and_the_session_change_fol
     let mut c = rig.connect();
     c.hello(1, None);
     c.welcome();
-    c.command(7, Command::Send { session_id: "s".into(), message: "hello".into(), priority: None, images: vec![], files: vec![] });
+    c.command(7, Command::Send { session_id: "s".into(), message: "hello".into(), priority: None, images: vec![], files: vec![], uploads: vec![] });
     rig.answer(Delivered { delivery: "sent".into(), message: "sent".into() }.into());
     rig.append(0, 1);
 
@@ -333,7 +333,7 @@ fn the_error(c: &mut Client) -> moe_proto::ProtoError {
 }
 
 fn send_cmd(text: &str) -> Command {
-    Command::Send { session_id: "s".into(), message: text.into(), priority: None, images: vec![], files: vec![] }
+    Command::Send { session_id: "s".into(), message: text.into(), priority: None, images: vec![], files: vec![], uploads: vec![] }
 }
 
 /// The router test (ADR 0049 section 7.9): every row of `ROUTES` is refused without a token, except the pairing handshake, which the main
