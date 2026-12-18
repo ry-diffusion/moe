@@ -29,3 +29,7 @@ Easier: one flow for any file; the agent sees a normal attachment. Harder: files
 ## Amendment (card #730, ADR 0104)
 
 Item 2's "chunked upload, a separate card" is done: files above one frame go up as `UploadChunk` pieces plus `UploadFinish` (ADR 0104), with the same 8 MiB and 16 MiB limits.
+
+## Amendment (card #731)
+
+The folder is `<data dir>/uploads/<session key>/`, not the numeric id (item 4): the id is handed out again at each launch, the key (`store::new_key`, 16 hex characters) never changes. A name that is not exactly 16 characters of `[0-9a-f]` is refused as a folder name. Deleting a session removes its folder; archiving keeps it, since the transcript still points at the files. A sweep at startup removes key-named folders whose key is not in the database, only when the read succeeded and brought at least one session. Removal checks the canonical path under the canonical `uploads` folder, uses `symlink_metadata` and removes a symlink as a link, never its target. Numeric folders made by card #728 before this change are neither moved nor removed (the transcript points at them); the sweep only logs them.

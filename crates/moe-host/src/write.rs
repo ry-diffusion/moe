@@ -96,14 +96,18 @@ pub fn upload_file(name: &str, mime: &str, data: &str) -> Result<Upload, Failure
     Ok(Upload { name: sanitize_name(name), mime: mime.into(), bytes: bytes.into(), sha256 })
 }
 
-/// Writes `files` under `dir/<session>/` as `<n>-<name>` (mode 0600, folder 0700, never over an existing file) and describes each for the agent.
-pub fn save_uploads(dir: &std::path::Path, session: u64, files: &[Upload]) -> Result<Vec<moe_core::FileRef>, Failure> {
+/// Writes `files` under `dir/uploads/<session key>/` as `<n>-<name>` (mode 0600, folder 0700, never over an existing file) and describes each for the agent.
+pub fn save_uploads(dir: &std::path::Path, session_key: &str, files: &[Upload]) -> Result<Vec<moe_core::FileRef>, Failure> {
     use std::io::Write as _;
     let io = |e: std::io::Error| ProtoError::new(ErrorCode::Internal, format!("could not save the upload: {e}"));
     if files.is_empty() {
         return Ok(vec![]);
     }
-    let folder = dir.join("uploads").join(session.to_string());
+    // The folder is named by the stable key (the numeric id changes between launches); anything not shaped like a key is refused.
+    if !crate::uploads::is_key(session_key) {
+        return Err(ProtoError::new(ErrorCode::Internal, "could not save the upload: the session has no usable key"));
+    }
+    let folder = crate::uploads::root(dir).join(session_key);
     std::fs::create_dir_all(&folder).map_err(io)?;
     #[cfg(unix)]
     {
@@ -434,7 +438,8 @@ impl Host {
                 self.check_uploads(uploads)?;
                 let images = images.iter().map(|r| self.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
                 let files = uploads.iter().filter_map(|h| self.file_stash.iter().position(|u| &u.sha256 == h).map(|at| self.file_stash.remove(at))).collect::<Vec<_>>();
-                let uploaded = save_uploads(&crate::settings::data_dir(), id, &files)?;
+                let key = self.session(id).map(|s| s.key.clone()).unwrap_or_default();
+                let uploaded = save_uploads(&crate::settings::data_dir(), &key, &files)?;
                 Ok(WritePlan::Deliver { id, how, sender: sender(self), images, uploaded })
             }
             Command::Steer { session_id, .. } => {
@@ -644,13 +649,32 @@ mod tests {
         assert!(sanitize_name(&"é".repeat(300)).len() <= 100);
     }
 
+    const KEY: &str = "17a1b2c3d4e5f607";
+
+    #[test]
+    fn the_upload_folder_is_named_by_the_stable_key_and_a_non_key_is_refused() {
+        let dir = std::env::temp_dir().join(format!("moe-upl-{}-key", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let up = upload_file("a.txt", "text/plain", &file_b64(3)).unwrap();
+        // Two launches give the same session different numeric ids, never a different key: the folder is the same.
+        let first = save_uploads(&dir, KEY, std::slice::from_ref(&up)).unwrap();
+        let second = save_uploads(&dir, KEY, std::slice::from_ref(&up)).unwrap();
+        let parent = |p: &str| std::path::Path::new(p).parent().unwrap().to_path_buf();
+        assert_eq!(parent(&first[0].path), parent(&second[0].path));
+        assert!(parent(&first[0].path).ends_with(KEY));
+        for bad in ["", "7", "../x", "17A1B2C3D4E5F607", "17a1b2c3d4e5f60"] {
+            assert!(save_uploads(&dir, bad, std::slice::from_ref(&up)).is_err(), "{bad:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn uploads_are_saved_in_the_session_folder_under_unique_names_never_outside_it() {
         let dir = std::env::temp_dir().join(format!("moe-upl-{}-{}", std::process::id(), "a"));
         let _ = std::fs::remove_dir_all(&dir);
         let up = |n: &str| upload_file(n, "text/plain", &file_b64(3)).unwrap();
-        let got = save_uploads(&dir, 7, &[up("../../evil.sh"), up("/abs/evil.sh")]).unwrap();
-        let folder = dir.join("uploads").join("7");
+        let got = save_uploads(&dir, KEY, &[up("../../evil.sh"), up("/abs/evil.sh")]).unwrap();
+        let folder = dir.join("uploads").join(KEY);
         assert_eq!(got.len(), 2);
         for f in &got {
             assert!(std::path::Path::new(&f.path).starts_with(&folder), "{} is inside the session folder", f.path);

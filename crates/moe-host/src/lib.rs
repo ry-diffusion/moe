@@ -14,6 +14,7 @@ pub const IN_MEMORY_STORE: bool = cfg!(feature = "test-support");
 
 pub mod accounts;
 pub mod turn_wait;
+pub mod uploads;
 pub mod actor;
 pub mod agent_event;
 pub mod attribution;
