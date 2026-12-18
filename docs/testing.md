@@ -30,6 +30,7 @@ All profiles share the same rules:
 `git diff` against the merge-base with `develop` (committed, staged, unstaged and untracked files), mapped to workspace crates with `cargo metadata`, then widened to the reverse dependencies.
 
 - a file inside `crates/<name>/` → that crate and everything that depends on it;
+- an empty diff (a branch already merged, a wrong base) → the whole suite;
 - only documentation (`docs/`, top-level `*.md`, `LICENSE`, `VERSION`) → nothing runs;
 - **anything else outside a crate** (`Cargo.toml`, `Cargo.lock`, `rust-toolchain*`, `.moe/`, `.config/`, `.github/`, `scripts/`, `wit/`, `assets/`, `plugins/`) → the whole suite;
 - a failed `git diff`, a failed `cargo metadata`, no base branch, an empty answer → the whole suite.
@@ -55,7 +56,7 @@ Handy filters: `cargo nextest run -E 'test(characterization::)'`, `cargo nextest
 
 - `gate_steps` is the **card** plan: every step is `sh scripts/gate-card.sh <step>`.
 - `integrate_gate_steps` is the **integrate** plan: the whole workspace, written out in the file, not through the script, so a card cannot weaken it by editing the script. Moe reads both from the base checkout.
-- Moe exports `MOE_GATE_PHASE=card|integrate` to every gate command; `scripts/gate-card.sh` runs everything when it is `integrate`.
+- Moe exports `MOE_GATE_PHASE=card|integrate` to every gate command; `scripts/gate-card.sh` limits the run only when it is exactly `card`; unset (an older Moe, a manual run) or anything else runs everything.
 
 ## Adopting this in another Rust project
 

@@ -68,6 +68,9 @@ class Plan(unittest.TestCase):
     def test_one_outside_file_beats_crate_files(self):
         self.assertEqual(affected.plan(["crates/moe-ui/src/a.rs", "Cargo.lock"], META)["mode"], "full")
 
+    def test_an_empty_diff_runs_everything(self):
+        self.assertEqual(affected.plan([], META)["mode"], "full")
+
     def test_docs_only_runs_nothing(self):
         self.assertEqual(affected.plan(["docs/testing.md", "docs/adr/0104-x.md", "README.md"], META)["mode"], "none")
 

@@ -8,12 +8,13 @@
 # GATE_DRY_RUN=1 prints the command instead of running it (the tests use it); AFFECTED_CMD replaces the affected.py call (tests).
 set -eu
 step=${1:-plan}
-phase=${MOE_GATE_PHASE:-card}
+# Only an explicit `card` limits the run: no variable (an older Moe, a manual run) means the whole suite.
+phase=${MOE_GATE_PHASE:-full}
 here=$(cd "$(dirname "$0")" && pwd)
 
 mode=full reason="" affected="" wasm=1 linux=1
-if [ "$phase" = integrate ]; then
-  reason="integrate gate: the whole suite"
+if [ "$phase" != card ]; then
+  reason="phase $phase: the whole suite"
 else
   if [ -n "${AFFECTED_CMD:-}" ]; then out=$(eval "$AFFECTED_CMD"); else out=$(python3 -I "$here/affected.py"); fi || out="mode=full
 reason=affected.py failed"

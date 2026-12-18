@@ -53,6 +53,12 @@ check "integrate daemon always runs" "-p moe-daemon" "$o"
 o=$(AFFECTED_CMD="exit 9" MOE_GATE_PHASE=integrate sh "$here/gate-card.sh" test 2>&1)
 check "integrate does not even call the affected script" "--profile full" "$o"
 
+# no phase at all (an older Moe, a manual run) is the whole suite, never the card's subset
+o=$(AFFECTED_CMD="printf 'mode=none\\n'" env -u MOE_GATE_PHASE sh "$here/gate-card.sh" test 2>&1)
+check "no phase means the whole suite" "--workspace --profile full" "$o"
+o=$(AFFECTED_CMD="printf 'mode=none\\n'" MOE_GATE_PHASE=whatever sh "$here/gate-card.sh" clippy 2>&1)
+check "an unknown phase means the whole suite" "cargo clippy --workspace" "$o"
+
 # a card whose diff cannot be read runs everything
 o=$(AFFECTED_CMD="exit 9" MOE_GATE_PHASE=card sh "$here/gate-card.sh" test 2>&1)
 check "a failing affected script means the whole suite" "--workspace --profile full" "$o"

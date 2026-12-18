@@ -91,6 +91,9 @@ def is_doc(path):
 def plan(files, meta):
     """The decision for a list of changed paths (relative to the workspace root) and a `cargo metadata` document."""
     crates, deps = graph(meta)
+    if not files:
+        # An empty diff is not "nothing changed": the branch may already be merged into the base, or the base is wrong. Run everything.
+        return {"mode": "full", "reason": "no changes against the base"}
     touched = set()
     for f in files:
         c = crate_of(f, crates)
@@ -101,7 +104,7 @@ def plan(files, meta):
         else:
             return {"mode": "full", "reason": f"{f} is outside every crate"}
     if not touched:
-        return {"mode": "none", "reason": "only documentation changed" if files else "no changed files"}
+        return {"mode": "none", "reason": "only documentation changed"}
     affected = reverse_closure(deps, touched)
     wasm_tree = closure(deps, WASM_PACKAGES)
     linux_tree = closure(deps, LINUX_PACKAGES)
