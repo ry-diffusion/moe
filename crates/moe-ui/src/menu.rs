@@ -1,7 +1,7 @@
 //! Moe's own menus (card #632): the dropdown on a button and the context menu on any element, with the app's motion.
 //!
 //! The library's `PopupMenu` stays the engine: items, separators, disabled rows, checked rows, submenus, the keyboard (arrows,
-//! Enter, Esc, type-ahead) and its dismissal are all its own. What the library does not offer is a hook around the surface, so
+//! Enter, Esc; it has no type-ahead) and its dismissal are all its own. What the library does not offer is a hook around the surface, so
 //! the open here is built on the library's public `Popover` (dropdown) and on `anchored` (context menu) and wraps the menu in
 //! [`crate::motion::leaving`]: it settles from its anchor on the snappy spring and, when dismissed, stays [`exit_duration`]
 //! long fading out (closed to input) before it is really removed. Under Reduce motion that is a short fade and nothing else.
@@ -441,6 +441,28 @@ mod tests {
             settle(vcx, EXIT_DURATION + Duration::from_millis(100));
             assert!(!shown(vcx), "closed by the click outside (context={context})");
             assert!(log.borrow().is_empty());
+        }
+    }
+
+    /// Idle CPU: once a menu has left no animation asks for another frame (the exit did, as the control shows).
+    #[gpui::test]
+    fn nothing_runs_once_the_menu_has_left(cx: &mut TestAppContext) {
+        for (context, reduce) in [(false, false), (true, false), (false, true)] {
+            let (_, vcx) = open_window(cx, false, reduce);
+            if context { open_context(vcx) } else { open_dropdown(vcx) }
+            vcx.simulate_keystrokes("escape");
+            vcx.executor().advance_clock(Duration::from_millis(20));
+            vcx.run_until_parked();
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+            let asked = vcx.update(|w, cx| w.simulate_next_frame(cx));
+            assert!(asked > 0, "the exit asks for frames (context={context}, reduce={reduce})");
+            settle(vcx, EXIT_DURATION + Duration::from_millis(100));
+            settle(vcx, Duration::from_millis(50));
+            assert!(!shown(vcx));
+            vcx.update(|w, cx| w.simulate_next_frame(cx));
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+            let left = vcx.update(|w, cx| w.simulate_next_frame(cx));
+            assert_eq!(left, 0, "no frame requested after the exit (context={context}, reduce={reduce})");
         }
     }
 
