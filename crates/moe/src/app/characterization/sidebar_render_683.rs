@@ -68,3 +68,22 @@ fn the_footer_sits_below_the_search_and_the_search_shares_a_row_with_the_plus(cx
         assert!(search.right() <= new.left() + gpui::px(1.), "dark={dark}: search and + share a row");
     }
 }
+
+/// Card #709: the reference heights and paddings, read from the drawn boxes in both themes.
+#[gpui::test]
+fn the_sidebar_rows_and_paddings_follow_the_reference_measures_in_light_and_dark(cx: &mut gpui::TestAppContext) {
+    use moe_ui::scale::{ROW_MAIN, SP_2};
+    use moe_ui::theme::ZOOM;
+    let (_m, vcx) = setup(cx);
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        let search = vcx.debug_bounds("sb-search-wrap").unwrap();
+        let (want_h, want_inset) = (ROW_MAIN * ZOOM, SP_2 * ZOOM);
+        let h: f32 = search.size.height.into();
+        let left: f32 = search.left().into();
+        assert!((h - want_h).abs() <= 1., "dark={dark}: the search row is {h} points tall, want {want_h}");
+        assert!((left - want_inset).abs() <= 1., "dark={dark}: the row sits {left} points from the edge, want {want_inset}");
+        let footer = vcx.debug_bounds("sb-footer").unwrap();
+        assert!(footer.left() <= search.left(), "dark={dark}: the footer spans the column, at or left of the search row");
+    }
+}
