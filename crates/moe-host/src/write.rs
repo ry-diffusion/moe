@@ -21,6 +21,10 @@ const STASH_MAX: usize = 32;
 /// limit over the wire today; this one holds for every transport, and with the stash's count (`STASH_MAX`) bounds what a client can park here.
 pub const BLOB_MAX_BYTES: usize = 8 * 1024 * 1024;
 
+/// How many presented-file blobs the host serves in [`FILE_BLOB_WINDOW`], across clients (card #727, ADR 0102).
+pub const FILE_BLOB_MAX_PER_WINDOW: usize = 40;
+pub const FILE_BLOB_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The picture types a blob may be. A blob is an image a `Send` names; anything else (an executable, a page, a script) is refused at the door.
 const BLOB_MIMES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -386,6 +390,54 @@ impl Host {
             return Err(bad(format!("blob is larger than {BLOB_MAX_BYTES} bytes")));
         }
         Ok(moe_proto::BlobData { mime: sniff(&bytes).into(), data: base64::engine::general_purpose::STANDARD.encode(&bytes) })
+    }
+
+    /// `GetBlob` for a file a session presented (card #727, ADR 0102): the session's folder is the root, `moe_core::present::check` runs on every
+    /// request (never cached), the size cap and the request window are judged before a byte is read, and the reply holds bytes and a type, never a path
+    /// of the host. "Outside", "missing" and "not a file" read the same to the client, so a probe cannot map the disk.
+    pub fn get_file_blob(&self, session_key: &str, path: &str, caller: Option<u64>) -> Result<moe_proto::BlobData, Failure> {
+        use base64::Engine as _;
+        use std::io::Read as _;
+        let not_available = || ProtoError::new(ErrorCode::NotFound, format!("{path}: not available to open here"));
+        let id = self.resolve_session(session_key, caller).map_err(|e| ProtoError::new(ErrorCode::NotFound, e))?;
+        let root = self.session(id).ok_or_else(|| ProtoError::new(ErrorCode::NotFound, "no such session"))?.cwd.clone();
+        {
+            let mut win = self.file_blob_window.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let now = std::time::Instant::now();
+            while win.front().is_some_and(|t| now.duration_since(*t) > FILE_BLOB_WINDOW) {
+                win.pop_front();
+            }
+            if win.len() >= FILE_BLOB_MAX_PER_WINDOW {
+                tracing::warn!(id, "file blob: refused, too many requests in the window");
+                return Err(bad("too many files asked for, wait a moment"));
+            }
+            win.push_back(now);
+        }
+        let (real, size) = moe_core::present::check(&root, path).map_err(|e| {
+            tracing::warn!(id, path, error = %e, "file blob: refused by the path rule");
+            not_available()
+        })?;
+        // Only what the agent presented: the canonical path must be one an `Item::Files` of this session holds. A valid path in the folder that was
+        // never presented reads exactly like a missing one.
+        let presented = self.session(id).is_some_and(|s| s.t.items.iter().any(|i| matches!(i, moe_core::Item::Files { files, .. } if files.iter().any(|f| std::path::Path::new(&f.path) == real))));
+        if !presented {
+            tracing::warn!(id, path, "file blob: refused, never presented in this session");
+            return Err(not_available());
+        }
+        if size > BLOB_MAX_BYTES as u64 {
+            return Err(bad(format!("{path}: {size} bytes is larger than the {BLOB_MAX_BYTES} byte limit for opening a file here")));
+        }
+        let mut bytes = Vec::with_capacity(size as usize);
+        std::fs::File::open(&real).and_then(|f| f.take(BLOB_MAX_BYTES as u64 + 1).read_to_end(&mut bytes)).map_err(|e| {
+            tracing::warn!(id, path, error = %e, "file blob: read failed");
+            not_available()
+        })?;
+        if bytes.len() > BLOB_MAX_BYTES {
+            return Err(bad(format!("{path}: larger than the {BLOB_MAX_BYTES} byte limit for opening a file here")));
+        }
+        let name = real.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
+        let mime = moe_core::present::image_mime(&name).unwrap_or_else(|| sniff(&bytes));
+        Ok(moe_proto::BlobData { mime: mime.into(), data: base64::engine::general_purpose::STANDARD.encode(&bytes) })
     }
 
     /// Takes the image a `Send` names by hash out of the stash.

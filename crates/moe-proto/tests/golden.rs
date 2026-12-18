@@ -127,7 +127,7 @@ fn commands() -> Vec<Command> {
         Command::SearchSessions { query: s("oauth"), archived_only: true, limit: 40 },
         Command::BoardSnapshot { project: Some(s("/work/demo")), card: Some(7), lanes: vec![Lane::Building, Lane::Ready], all: Some(false) },
         Command::GetCard { card: 7, project: Some(s("/work/demo")) },
-        Command::GetBlob { sha256: image.sha256.clone() },
+        Command::GetBlob { sha256: image.sha256.clone(), session_id: None, path: None },
         Command::ListDir { path: s("/work/demo/src") },
         Command::NewSession {
             title: Some(s("Try it")),
@@ -253,6 +253,7 @@ fn extended_commands_match_their_fixtures() {
     golden("command_answer_permission_answers", &cmd(Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: None, answers: Some(answers), remember: None }));
     golden("command_answer_permission_remember", &cmd(Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: None, answers: None, remember: Some(Remember::Always) }));
     golden("command_answer_permission_remember_never", &cmd(Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: None, answers: None, remember: Some(Remember::Never) }));
+    golden("command_get_blob_file", &cmd(Command::GetBlob { sha256: String::new(), session_id: Some(s("a1b2c3")), path: Some(s("/work/demo/out/model.3mf")) }));
     golden("command_archive_bulk", &cmd(Command::Archive { session_id: s("a1b2c3"), session_ids: vec![s("d4e5f6"), s("0a1b2c")] }));
 }
 
@@ -341,7 +342,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     let kinds: Vec<_> = events().iter().map(Event::kind).collect();
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
-    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply"].map(s).into();
+    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));

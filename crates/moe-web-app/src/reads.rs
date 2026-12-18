@@ -149,6 +149,8 @@ impl ShellReads for WebShell {
     fn booting(&self) -> bool { false }
     /// The files of presented items are on the host, and a browser never reads the host's files: cards show their note, and a picture is a blob.
     fn files_local(&self) -> bool { false }
+    /// Open and download of a presented file go through `GetBlob` with the session and the path (card #727, ADR 0102).
+    fn files_by_blob(&self) -> bool { true }
     fn frame_focus(&self) -> &gpui::FocusHandle { &self.focus }
     fn board_project(&self) -> Option<PathBuf> { self.board_project.clone() }
     fn creating(&self) -> bool { false }

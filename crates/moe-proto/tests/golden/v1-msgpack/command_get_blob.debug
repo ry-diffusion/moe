@@ -7,5 +7,7 @@ CommandFrame {
     ),
     command: GetBlob {
         sha256: "0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100",
+        session_id: None,
+        path: None,
     },
 }

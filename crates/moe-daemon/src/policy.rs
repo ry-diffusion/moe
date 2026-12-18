@@ -136,7 +136,7 @@ mod tests {
         assert!(refusal(Scope::Control, &send).is_none());
         assert!(refusal(Scope::Read, &send).unwrap().contains("control scope"));
         assert!(refusal(Scope::Read, &Command::Ping).is_none() && refusal(Scope::Read, &Command::ListSessions { all: None, status: None, project: None, session_id: None }).is_none());
-        for t in [Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() }, Command::GetBlob { sha256: "0".repeat(64) }] {
+        for t in [Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() }, Command::GetBlob { sha256: "0".repeat(64), session_id: None, path: None }, Command::GetBlob { sha256: String::new(), session_id: Some("k".into()), path: Some("a.3mf".into()) }] {
             assert!(refusal(Scope::Read, &t).is_some() && refusal(Scope::Control, &t).is_none(), "blobs in both directions need control: {t:?}");
         }
         for t in [Command::TermOpen { cwd: None, title: None }, Command::ForwardPort { port: 3000 }, Command::OpenStream { port: 1, kind: None }] {
