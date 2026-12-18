@@ -33,6 +33,17 @@ impl Host {
             super::gate_guard::bump(id);
             self.runtime.spawn(async move { smol::unblock(move || super::gate_guard::kill_card_gates(id)).await }).detach();
         }
+        // A card reopened after its integrate lost its worktree with the landing: recreate it from the branch before a worker or a gate needs it (card #631).
+        if matches!(card.lane.as_str(), "building" | "validating") && before.lane != card.lane && let Some(wt) = card.worktree.clone() {
+            let (proj, wt) = (project.clone(), PathBuf::from(wt));
+            self.runtime
+                .spawn(async move {
+                    if let Err(e) = smol::unblock(move || super::recreate_worktree(&proj, id, &wt)).await {
+                        store::log_card("setup note", id, "note", &format!("worktree not recreated: {e}"));
+                    }
+                })
+                .detach();
+        }
         if plan.run_gates {
             self.run_card_gates(card.clone());
         }
@@ -47,7 +58,12 @@ impl Host {
                     let proj = project.clone();
                     self.runtime
                         .spawn(async move {
-                            let note = smol::unblock(move || setup_worktree(&proj, &wt, &br, id, false)).await;
+                            let note = smol::unblock(move || match super::recreate_worktree(&proj, id, &wt) {
+                                Ok(true) => None,
+                                Ok(false) => setup_worktree(&proj, &wt, &br, id, false),
+                                Err(e) => Some(format!("worktree not recreated: {e}")),
+                            })
+                            .await;
                             if let Some(e) = note {
                                 store::log_card("setup note", id, "note", &e);
                             }
@@ -145,6 +161,10 @@ impl Host {
             move || {
                 if !super::gate_guard::is_current(id, generation) {
                     return (false, "gates cancelled: the card left validating".into(), None);
+                }
+                // The gate never runs in a checkout that is gone: a missing worktree is recreated from the card's branch first (card #631).
+                if let Err(e) = super::recreate_worktree(&root, id, &dir) {
+                    return (false, format!("gates could not start: the card's worktree is missing and was not recreated: {e}"), None);
                 }
                 let head = head_of_guarded(&dir);
                 let (ok, out) = run_gates(&root, &dir);

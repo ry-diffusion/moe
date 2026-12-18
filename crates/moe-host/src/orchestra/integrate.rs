@@ -152,6 +152,31 @@ pub fn integrate_with_gated(project: &Path, branch: &str, base: Option<String>, 
     Ok(out)
 }
 
+/// What a merge that went through leads to (card #631). The merge took the commit the report assessed; the card may have been reopened
+/// or have grown since, and then it must not go to done: its worktree and its newer commits are still the worker's.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Landing {
+    /// Still ready and every commit of its branch is in the base: done.
+    Done,
+    /// Still ready, but its branch has commits the base lacks: the report is assessed again.
+    TipMoved,
+    /// The card left ready while the integrate ran (reopened): it stays where it is, with its worktree.
+    Reopened,
+}
+
+pub fn landing(lane: &str, tip_in_base: bool) -> Landing {
+    match (lane, tip_in_base) {
+        ("ready", true) => Landing::Done,
+        ("ready", false) => Landing::TipMoved,
+        _ => Landing::Reopened,
+    }
+}
+
+/// Whether every commit of `branch` is in the project checkout's HEAD (ancestry, not a name or a log line). Runs git: off the actor.
+pub fn tip_in_base(project: &Path, branch: &str) -> bool {
+    git(project, &["merge-base", "--is-ancestor", &format!("refs/heads/{branch}"), "HEAD"]).is_ok()
+}
+
 /// An integrate that hit a full disk and whose merge was undone: the card stays ready.
 pub fn is_no_space_undone(e: &str) -> bool {
     e.starts_with("gates failed after the merge (merge undone)") && e.contains(NO_SPACE)
@@ -235,6 +260,8 @@ pub enum IntegrateOutcome {
     NoSpace { note: String },
     /// The card goes back to building with this note.
     SendBack { note: String },
+    /// The merge landed but the card left ready while it ran (reopened): it stays in `lane`, keeps its worktree and lease, and its newer commits integrate later (card #631).
+    Reopened { lane: String },
 }
 
 /// A worktree to remove after the card landed.
@@ -403,20 +430,38 @@ impl Host {
             return Err("the host has no mailbox".into());
         };
         let (branch, project) = (job.branch.clone(), job.project.clone());
+        let branch_for_note = branch.clone();
         self.runtime
             .spawn(async move {
                 let r = runner(job).await;
-                me.post_named("integrate_end", move |h| h.integrate_end(id, &project, r));
+                // Read off the actor, after the merge: the branch may have grown while the gates ran (card #631).
+                let tip = match r {
+                    Ok(_) => {
+                        let (p, br) = (project.clone(), branch.clone());
+                        smol::unblock(move || tip_in_base(&p, &br)).await
+                    }
+                    Err(_) => true,
+                };
+                me.post_named("integrate_end", move |h| h.integrate_end(id, &project, r, tip));
             })
             .detach();
-        Ok(format!("integrating card #{id}: merging {branch} and running the gates; you will get a [moe] note"))
+        Ok(format!("integrating card #{id}: merging {branch_for_note} and running the gates; you will get a [moe] note"))
     }
 
     /// An integrate ended (one actor message): the host applies it, then does what follows in the order the shell used to: the card moves, the
     /// autopilot hears a landing, the worktree and the private target are swept off the actor, a stale report is asked again, the orchestrator is
     /// told. The shell gets the ADR commits, the card moves and a toast, all parked.
-    pub fn integrate_end(&mut self, id: i64, project: &Path, r: Result<String, String>) {
-        let outcome = self.integrated(id, project, r);
+    pub fn integrate_end(&mut self, id: i64, project: &Path, r: Result<String, String>, tip_in_base: bool) {
+        let mut outcome = self.integrated(id, project, r);
+        // A merge that landed is not the card's end if it was reopened or grew meanwhile: never done, never swept (card #631).
+        if matches!(outcome, IntegrateOutcome::Landed { .. }) {
+            let lane = self.cached_card(id).map_or_default(|c| c.lane);
+            match landing(&lane, tip_in_base) {
+                Landing::Done => {}
+                Landing::TipMoved => outcome = IntegrateOutcome::RefreshReport,
+                Landing::Reopened => outcome = IntegrateOutcome::Reopened { lane },
+            }
+        }
         let end = IntegrateEnd { adr_commits_started: self.run_deferred_adr_commits().len() };
         let mut toast = None;
         match outcome {
@@ -429,6 +474,11 @@ impl Host {
                     self.runtime.spawn(async move { smol::unblock(move || { let _ = super::remove_worktree(&project, &worktree, &branch, id); }).await }).detach();
                 }
                 toast = Some(crate::agent_event::UiEffect::Integrated { card: id, landed: true, note: String::new() });
+            }
+            IntegrateOutcome::Reopened { lane } => {
+                let note = format!("the integrate merged the earlier commits, but the card was reopened ({lane}) while it ran: it stays in {lane} with its worktree; its newer commits are not in the base yet and integrate when it is ready again");
+                crate::store::log_card("gate log", id, "gate", &note);
+                toast = Some(crate::agent_event::UiEffect::Integrated { card: id, landed: false, note });
             }
             IntegrateOutcome::RefreshReport => {
                 if let Some(card) = self.cached_card(id) {
@@ -817,6 +867,84 @@ mod tests {
         assert_eq!(was, head, "nothing was merged");
     }
 
+    #[test]
+    fn landing_is_done_only_for_a_ready_card_whose_branch_is_in_the_base() {
+        assert_eq!(landing("ready", true), Landing::Done);
+        assert_eq!(landing("ready", false), Landing::TipMoved);
+        for lane in ["building", "validating", "needs_you", "inbox", "done"] {
+            assert_eq!(landing(lane, true), Landing::Reopened, "{lane}");
+            assert_eq!(landing(lane, false), Landing::Reopened, "{lane}");
+        }
+    }
+
+    /// Card #631, the whole path on real git: integrate, the landing sweeps the worktree, the card is reopened (the worktree comes back from its
+    /// branch with every commit), a new commit, the gates' worktree exists, and the second integrate brings the new commit into the base.
+    #[test]
+    fn a_reopened_card_gets_its_worktree_back_and_its_new_commits_reach_the_base() {
+        let d = repo("reopen-cycle");
+        let card = 880_631;
+        let branch = format!("moe/card-{card}");
+        super::super::set_base_branch(&d, "main");
+        sh(&d, &["branch", "-m", "feat", &branch]);
+        // First integrate: lands.
+        integrate_with(&d, &branch, Some("main".into()), None, |_| (true, "ok".into())).unwrap();
+        assert!(tip_in_base(&d, &branch));
+        // The landing swept the worktree (there is none); reopening recreates it from the branch.
+        let wt = super::super::worktree_dir(&d, card);
+        let _ = std::fs::remove_dir_all(&wt);
+        assert!(super::super::recreate_worktree(&d, card, &wt).unwrap(), "created from the branch");
+        assert!(wt.join("b").exists(), "the earlier commits are in it");
+        assert!(!super::super::recreate_worktree(&d, card, &wt).unwrap(), "a second call finds it");
+        // The worker's new commit: not in the base yet, so the card must not count as landed.
+        std::fs::write(wt.join("new"), "n").unwrap();
+        sh(&wt, &["add", "."]);
+        sh(&wt, &["commit", "-qm", "new"]);
+        assert!(!tip_in_base(&d, &branch), "new commits are not in the base");
+        assert!(integrate_with(&d, &branch, Some("main".into()), None, |_| (true, "ok".into())).is_ok());
+        assert!(d.join("new").exists(), "the new commit reached the base");
+        assert!(tip_in_base(&d, &branch));
+        let _ = super::super::remove_worktree(&d, &wt, &branch, card);
+    }
+
+    /// Card #631 through the actor: the card is reopened while its integrate runs. The merge lands, but the card stays in building,
+    /// is not sent to done and its worktree is not swept.
+    #[test]
+    fn a_card_reopened_while_its_integrate_runs_stays_reopened() {
+        use crate::actor::HostActor;
+        let _q = super::super::gates::queue_test_lock();
+        let d = repo("actor-reopened");
+        let (id, card, revision) = ready_card(&d);
+        let actor = HostActor::start(Host::new());
+        let h = actor.handle();
+        let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+        let (started, release) = (std::sync::Arc::new(std::sync::Barrier::new(2)), std::sync::Arc::new(std::sync::Barrier::new(2)));
+        let (s, r, project) = (started.clone(), release.clone(), d.to_path_buf());
+        h.test_call("integrate", move |host| {
+            host.put_card_in_cache(&card);
+            host.consequences.resolved.insert(id, revision);
+            host.integrate_start_with(id, &project, Box::new(move |job| Box::pin(job.run_with(move |_| {
+                s.wait();
+                r.wait();
+                (true, "gates passed".into())
+            }))))
+        })
+        .unwrap()
+        .unwrap();
+        started.wait();
+        // The orchestrator reopens the card while the gates run.
+        h.test_call("reopen", move |host| {
+            let mut c = host.cached_card(id).unwrap();
+            c.lane = "building".into();
+            host.put_card_in_cache(&c);
+        })
+        .unwrap();
+        release.wait();
+        let done = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
+        assert!(done.card_moves.is_empty(), "the card is not moved to done: {:?}", done.card_moves.iter().map(|m| m.card.lane.clone()).collect::<Vec<_>>());
+        assert_eq!(h.test_read("lane", move |host| host.cached_card(id).map(|c| c.lane)).unwrap().as_deref(), Some("building"));
+        assert!(matches!(done.ui_effects.as_slice(), [crate::agent_event::UiEffect::Integrated { landed: false, .. }]));
+    }
+
     // ---- card #511: the whole integrate on the actor ----
 
     /// A ready card the Host will agree to integrate: in the cache with its branch, the revision its check resolved and the report stored.
@@ -936,7 +1064,7 @@ mod tests {
             s.running = true;
             host.sessions.push(s);
             host.integrating = Some(9);
-            host.integrate_end(9, &project, Err(err));
+            host.integrate_end(9, &project, Err(err), true);
         });
         // The end is parked in the actor's message; the note comes after the sweep, as a second message.
         let end = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
