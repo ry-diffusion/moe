@@ -22,7 +22,8 @@ import sys
 
 # Files outside a crate that cannot change a build or a test: documentation. Everything else outside a
 # crate (Cargo.toml, Cargo.lock, rust-toolchain*, .moe/, .config/, .github/, scripts/, wit/, assets/, plugins/...) is `full`.
-DOC_DIRS = ("docs/",)
+# design/ holds the FigCraft files (card #742); no build or test reads them.
+DOC_DIRS = ("docs/", "design/")
 DOC_FILES = ("README.md", "CONTRIBUTING.md", "LICENSE", "VERSION")
 
 # What the wasm and linux checks cover (keep in step with .moe/worktree.toml and scripts/check-linux.sh).
