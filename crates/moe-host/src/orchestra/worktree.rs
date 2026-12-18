@@ -183,6 +183,30 @@ pub fn restore_session_worktree(project: &Path, card: i64, cwd: &Path) -> Result
     ensure_worktree(project, card, &base).map(|_| ())
 }
 
+/// A card reopened after its integrate lost its worktree (the landing swept it, card #631): recreate it from the card's branch, which
+/// keeps every commit, and warm it like a fresh one. `Ok(true)` when it was created now, `Ok(false)` when it was already there (or `dir`
+/// is the project root, a card without a worktree). Blocking; safe to call from two places at once (the loser finds the checkout made).
+pub fn recreate_worktree(project: &Path, card: i64, dir: &Path) -> Result<bool, String> {
+    if dir.join(".git").exists() || dir == project {
+        return Ok(false);
+    }
+    if dir != worktree_dir(project, card) {
+        return Err(format!("working directory is unavailable: {}", dir.display()));
+    }
+    let base = super::base_branch(project).ok_or("project base branch is not set")?;
+    match ensure_worktree(project, card, &base) {
+        Ok((d, branch, created)) => {
+            tracing::info!(card, dir = %d.display(), created, "reopened card: worktree recreated from its branch");
+            if created && let Some(e) = setup_worktree(project, &d, &branch, card, true) {
+                crate::store::log_card("setup note", card, "note", &e);
+            }
+            Ok(created)
+        }
+        Err(_) if dir.join(".git").exists() => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Symlinks sibling dependencies (such as `../lib.core`) next to the worker's worktree
 /// so relative path dependencies resolve identically to the main checkout (card #18).
 fn link_sibling_deps(project: &Path, worktree: &Path) {
