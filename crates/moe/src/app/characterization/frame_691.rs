@@ -92,12 +92,12 @@ fn each_state_of_the_frame_lays_out_the_same_in_light_and_dark(cx: &mut TestAppC
         record(&mut out, "settings", mode, vcx);
     }
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/characterization/frame_691.golden");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(if cfg!(windows) { "src/app/characterization/frame_691.windows.golden" } else { "src/app/characterization/frame_691.golden" });
     if std::env::var_os("MOE_BLESS_FRAME_691").is_some() {
         std::fs::write(&path, &out).expect("write the golden");
         return;
     }
-    let want = std::fs::read_to_string(&path).expect("the golden file (MOE_BLESS_FRAME_691=1 writes it)");
+    let want = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("the golden file {path:?} ({e}; MOE_BLESS_FRAME_691=1 writes it). Got:\n{out}"));
     for (w, g) in want.lines().zip(out.lines()) {
         assert_eq!(w, g, "the frame lays out differently");
     }

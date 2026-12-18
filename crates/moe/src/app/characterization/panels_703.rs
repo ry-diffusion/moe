@@ -76,7 +76,8 @@ fn the_terminal_draws_in_light_and_dark_switches_tabs_and_types_into_the_shell(c
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(seen, "{mode}: the typed command ran in the shell");
+        let screen = m.update(vcx, |m, _| m.active_term(sid).map(|t| t.snapshot().text()).unwrap_or_default());
+        assert!(seen, "{mode}: the typed command ran in the shell; the screen shows:\n{screen}");
         // The agent's tools keep working against the same tabs.
         let listed = m.update(vcx, |m, cx| m.terminal_tool("list_terminal_tabs", &serde_json::json!({}), Some(sid), cx)).expect("list");
         assert!(listed.contains("\"opened_by_you\": true"), "{mode}: the agent's tab is listed as its own: {listed}");

@@ -53,6 +53,8 @@ fn a_file_inside_the_folder_comes_back_as_bytes_and_a_type_and_nothing_of_the_ho
 fn a_path_outside_the_folder_is_refused_without_telling_where_the_folder_is() {
     let (h, root, outside) = setup("out");
     std::fs::write(outside.join("secret.txt"), b"s").unwrap();
+    // Without symlinks (Windows) `out/link.txt` is simply missing: still NotFound.
+    #[cfg(unix)]
     std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("out/link.txt")).unwrap();
     let abs = outside.join("secret.txt");
     for p in [abs.to_str().unwrap(), "out/../out/link.txt", "../elsewhere/secret.txt", "out/link.txt", "out/missing.txt", "out"] {
@@ -62,6 +64,7 @@ fn a_path_outside_the_folder_is_refused_without_telling_where_the_folder_is() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn the_path_is_checked_again_on_every_request() {
     let (mut h, root, outside) = setup("again");
