@@ -1,7 +1,8 @@
 //! The browser's WebSocket under a [`Link`] (ADR 0099). Only byte moving lives here; the protocol is in `link`.
 //!
-//! The device token, for development until card #543 brings the cookie, rides as a WebSocket subprotocol (`moe.bearer.<token>`): a browser
-//! cannot set `Authorization`. It is read once to open the socket and is never logged, stored or put in a URL.
+//! The credential is the `moe_token` cookie (`HttpOnly`: this code cannot read it and the browser attaches it to the upgrade). What the page
+//! adds is the CSRF token, read from the `moe_csrf` cookie and sent as the WebSocket subprotocol `moe.csrf.<hex>` (ADR 0101). There is no
+//! bearer path: the daemon refuses a token in a subprotocol.
 
 use std::rc::Rc;
 
@@ -12,9 +13,11 @@ use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
 use crate::link::{Link, LinkClient};
 
 /// Opens `url` (`ws://host:port/v1/ws`) and returns the client the shell reads, plus the socket (keep it alive).
-pub fn connect(url: &str, token: Option<&str>) -> Result<(LinkClient, WebSocket), JsValue> {
-    let ws = match token {
-        Some(t) => WebSocket::new_with_str(url, &format!("moe.bearer.{t}"))?,
+pub fn connect(url: &str) -> Result<(LinkClient, WebSocket), JsValue> {
+    let cookies = web_sys::window().and_then(|w| w.document()).and_then(|d| d.dyn_into::<web_sys::HtmlDocument>().ok()).and_then(|d| d.cookie().ok()).unwrap_or_default();
+    let ws = match crate::link::csrf_subprotocol(&cookies) {
+        Some(p) => WebSocket::new_with_str(url, &p)?,
+        // Not paired in this browser: the daemon answers 401/403 and the page shows the close.
         None => WebSocket::new(url)?,
     };
     ws.set_binary_type(BinaryType::Arraybuffer);

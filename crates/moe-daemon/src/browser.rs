@@ -75,8 +75,15 @@ impl WebPolicy {
         !self.disabled && !origin.eq_ignore_ascii_case("null") && self.origins.iter().any(|o| *o == norm(origin))
     }
 
-    pub fn allows_host(&self, host: &str) -> bool {
-        !self.disabled && self.hosts.iter().any(|h| *h == norm(host))
+    /// A host is allowed when it is in the list or it is the address this listener is served on (`127.0.0.1:port` or `localhost:port`):
+    /// a page loaded from the served address names it in `Host`, and a rebinding page cannot, because its `Host` is its own name.
+    pub fn allows_host(&self, host: &str, served: Option<std::net::SocketAddr>) -> bool {
+        if self.disabled {
+            return false;
+        }
+        let host = norm(host);
+        let own = served.is_some_and(|a| host == format!("127.0.0.1:{}", a.port()) || host == format!("localhost:{}", a.port()));
+        own || self.hosts.contains(&host)
     }
 }
 
@@ -116,7 +123,9 @@ pub fn csrf_matches(protocol: &str, token: &str) -> bool {
 /// The two `Set-Cookie` values of a paired device: the credential (not readable by script) and the CSRF token (readable, to be sent back).
 pub fn set_cookies(token: &str) -> [String; 2] {
     [
-        format!("{TOKEN_COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={MAX_AGE}"),
+        // The credential is sent only to the protocol's path. The CSRF cookie keeps `Path=/`: the page lives at `/` and `document.cookie`
+        // shows a script only the cookies whose path covers the page's own.
+        format!("{TOKEN_COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/v1; Max-Age={MAX_AGE}"),
         format!("{CSRF_COOKIE}={}; Secure; SameSite=Strict; Path=/; Max-Age={MAX_AGE}", csrf_of(token)),
     ]
 }
@@ -162,26 +171,31 @@ mod tests {
     #[test]
     fn nothing_is_allowed_by_default() {
         let p = WebPolicy::default();
-        assert!(!p.allows_origin("https://moe.test") && !p.allows_host("moe.test"));
+        assert!(!p.allows_origin("https://moe.test") && !p.allows_host("moe.test", None));
+        // With nothing configured the served address is still a host, but an origin has to be allowed.
+        let at: std::net::SocketAddr = "127.0.0.1:7".parse().unwrap();
+        assert!(p.allows_host("127.0.0.1:7", Some(at)) && p.allows_host("localhost:7", Some(at)));
+        assert!(!p.allows_host("127.0.0.1:8", Some(at)) && !p.allows_host("127.0.0.1", Some(at)) && !p.allows_host("evil.test:7", Some(at)));
     }
 
     #[test]
     fn lists_come_from_the_environment_and_the_file() {
         let p = WebPolicy::read(Some("HTTPS://Moe.test/, http://127.0.0.1:1"), Some("moe.test"), Some("# c\norigin=https://b.test\nhost = b.test:443\nenabled=true"));
         assert!(p.allows_origin("https://moe.test") && p.allows_origin("https://b.test") && p.allows_origin("http://127.0.0.1:1"));
-        assert!(p.allows_host("MOE.test") && p.allows_host("b.test:443"));
-        assert!(!p.allows_origin("https://evil.test") && !p.allows_origin("null") && !p.allows_host("evil.test"));
+        assert!(p.allows_host("MOE.test", None) && p.allows_host("b.test:443", None));
+        assert!(!p.allows_origin("https://evil.test") && !p.allows_origin("null") && !p.allows_host("evil.test", None));
     }
 
     #[test]
     fn the_switch_closes_everything() {
         let p = WebPolicy::read(Some("https://moe.test"), Some("moe.test"), Some("enabled=false"));
-        assert!(!p.allows_origin("https://moe.test") && !p.allows_host("moe.test"));
+        assert!(!p.allows_origin("https://moe.test") && !p.allows_host("moe.test", None) && !p.allows_host("127.0.0.1:7", Some("127.0.0.1:7".parse().unwrap())));
     }
 
     #[test]
     fn cookies_and_csrf() {
         let [t, c] = set_cookies("tok");
+        assert!(t.contains("Path=/v1;") && c.contains("Path=/;"), "the credential goes to /v1 only; the page reads its CSRF cookie at /");
         assert!(t.contains("HttpOnly") && t.contains("Secure") && t.contains("SameSite=Strict"));
         assert!(!c.contains("HttpOnly") && c.contains("Secure") && c.contains("SameSite=Strict") && !c.contains("tok;"));
         assert_eq!(cookie_value("a=1; moe_token=abc; b=2", TOKEN_COOKIE), Some("abc"));

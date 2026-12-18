@@ -356,7 +356,7 @@ mod server {
     /// A request with an `Origin` (a browser) goes to [`admit_browser`]: closed (403) unless the operator allowed that origin and host
     /// (ADR 0064 item 11, card #543). `echo` receives the subprotocol the answer must repeat.
     #[allow(clippy::result_large_err)] // the error is tungstenite's: a whole HTTP response
-    fn admit(cfg: &Config, req: &tungstenite::handshake::server::Request, addr: IpAddr, echo: &mut Option<String>) -> Result<Admitted, Refusal> {
+    fn admit(cfg: &Config, req: &tungstenite::handshake::server::Request, addr: IpAddr, served: Option<SocketAddr>, echo: &mut Option<String>) -> Result<Admitted, Refusal> {
         let Some(route) = ROUTES.iter().find(|r| r.path == req.uri().path() && cfg.role.serves(r.access)) else { return Err(http(404, None)) };
         let mut token_from_cookie = None;
         if let Some(origin) = req.headers().get("origin") {
@@ -364,7 +364,7 @@ mod server {
                 tracing::info!(%addr, "upgrade refused: browser origin on a route that is not the protocol");
                 return Err(http(403, None));
             }
-            let (token, protocol) = admit_browser(cfg, req, origin, addr)?;
+            let (token, protocol) = admit_browser(cfg, req, origin, addr, served)?;
             token_from_cookie = Some(token);
             *echo = Some(protocol);
         }
@@ -399,7 +399,7 @@ mod server {
     /// The browser's four checks, in order (module [`crate::browser`]): origin allowed (403), host allowed (403), the cookie's token (401),
     /// the CSRF subprotocol that belongs to it (403). Returns the cookie's token and the subprotocol to echo. Nothing secret is logged.
     #[allow(clippy::result_large_err)]
-    fn admit_browser(cfg: &Config, req: &tungstenite::handshake::server::Request, origin: &tungstenite::http::HeaderValue, addr: IpAddr) -> Result<(String, String), Refusal> {
+    fn admit_browser(cfg: &Config, req: &tungstenite::handshake::server::Request, origin: &tungstenite::http::HeaderValue, addr: IpAddr, served: Option<SocketAddr>) -> Result<(String, String), Refusal> {
         use crate::browser as b;
         let policy = (cfg.web)();
         let h = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok());
@@ -407,7 +407,7 @@ mod server {
             tracing::info!(%addr, "upgrade refused: origin is not allowed");
             return Err(http(403, None));
         }
-        if !h("host").is_some_and(|host| policy.allows_host(host)) {
+        if !h("host").is_some_and(|host| policy.allows_host(host, served)) {
             tracing::info!(%addr, "upgrade refused: host is not allowed");
             return Err(http(403, None));
         }
@@ -429,12 +429,13 @@ mod server {
         if serve_plain_http(&stream, cfg, peer.ip()) {
             return;
         }
+        let stream_local = stream.local_addr().ok();
         let mut admitted = None;
         let mut echo = None;
         let config = WebSocketConfig::default().max_message_size(Some(MAX_FRAME)).max_frame_size(Some(MAX_FRAME));
         // The callback's error type is tungstenite's: a whole HTTP response.
         #[allow(clippy::result_large_err)]
-        let check = |req: &tungstenite::handshake::server::Request, mut resp: tungstenite::handshake::server::Response| match admit(cfg, req, peer.ip(), &mut echo) {
+        let check = |req: &tungstenite::handshake::server::Request, mut resp: tungstenite::handshake::server::Response| match admit(cfg, req, peer.ip(), stream_local, &mut echo) {
             Ok(a) => {
                 admitted = Some(a);
                 if let Some(p) = echo.as_deref().and_then(|p| p.parse().ok()) {
@@ -528,7 +529,7 @@ mod server {
             "GET" | "HEAD" => page(200, b::PAIR_PAGE),
             "POST" => {
                 let policy = (cfg.web)();
-                if !head.origin.as_deref().is_some_and(|o| policy.allows_origin(o)) || !head.host.as_deref().is_some_and(|h| policy.allows_host(h)) {
+                if !head.origin.as_deref().is_some_and(|o| policy.allows_origin(o)) || !head.host.as_deref().is_some_and(|h| policy.allows_host(h, stream.local_addr().ok())) {
                     tracing::info!(%peer, "browser pairing refused: origin or host is not allowed");
                     return page(403, "Forbidden");
                 }
