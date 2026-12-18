@@ -7,11 +7,12 @@ use std::rc::Rc;
 
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui::component::menu::{PopupMenuItem};
 use gpui::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui::{AnimationExt as _, AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, div, img, prelude::*};
 use moe_core::ph;
 
+use crate::menu::{MoeDropdown as _};
 use crate::artifacts::svg_for_theme;
 use crate::chat::COLUMN;
 use crate::kit::eid;
@@ -274,7 +275,7 @@ impl Ui {
             *n += 1;
             let entity = cx.entity();
             let items: Vec<(String, String, u64)> = more.iter().filter_map(|b| Some((ui_text(b), b["press"]["plugin"].as_str()?.to_string(), b["press"]["handle"].as_u64()?))).collect();
-            actions = actions.child(Button::new(eid("agent-more", *n)).ghost().xsmall().icon(Icon::empty().path(ph!("dots-three"))).tooltip(shell.i18n().t("band-more")).dropdown_menu(move |mut menu, _, _| {
+            actions = actions.child(Button::new(eid("agent-more", *n)).ghost().xsmall().icon(Icon::empty().path(ph!("dots-three"))).tooltip(shell.i18n().t("band-more")).moe_dropdown(move |mut menu, _, _| {
                 for (label, plugin, h) in &items {
                     let (e, plugin, h) = (entity.clone(), plugin.clone(), *h);
                     menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| e.read(cx).agent_ui_press(&plugin, h)));
