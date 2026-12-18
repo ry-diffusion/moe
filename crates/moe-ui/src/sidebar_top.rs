@@ -3,12 +3,13 @@
 //! the "+" next to "Projects" and the File menu already called; only the entry point moved.
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use gpui::component::{Icon, Sizable as _, h_flex};
 use gpui::{AnyElement, Context, Entity, IntoElement, Styled as _, Window, div, prelude::*};
 
 use moe_core::ph;
 
+use crate::menu::{MoeDropdown as _};
 use crate::kit::{IC_MD, icon};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{GLYPH_LG, Pal, SP_1, z};
@@ -99,7 +100,7 @@ pub fn new_menu<S: ShellActions + ShellReads>(entity: Entity<S>) -> impl Fn(Popu
 /// The "+" button, `id` tells the sidebar's from the collapsed title bar's. `label` is its tooltip and accessible name;
 /// the menu opens from the keyboard (Enter/Space) too. It is as big as the title bar's icon buttons (27 px).
 pub fn new_button(id: &'static str, label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> AnyElement {
-    Button::new(id).ghost().small().w(z(GLYPH_LG)).h(z(GLYPH_LG)).tooltip(label).child(icon(ph!("plus"), IC_MD, p.muted)).dropdown_menu(menu).into_any_element()
+    Button::new(id).ghost().small().w(z(GLYPH_LG)).h(z(GLYPH_LG)).tooltip(label).child(icon(ph!("plus"), IC_MD, p.muted)).moe_dropdown(menu).into_any_element()
 }
 
 /// `search_box` fills the row, the "+" keeps its natural size at the right: a narrow sidebar shrinks the field only.
