@@ -101,9 +101,11 @@ impl<T: DropdownMenu> RenderOnce for MoeDropdownMenu<T> {
             .trigger(trigger)
             .anchor(anchor)
             .content(move |_, window, cx| {
-                let (menu, closing) = match state.read(cx).menu.clone() {
-                    Some(menu) => (menu, state.read(cx).closing),
-                    None => {
+                let existing = state.read(cx).menu.clone();
+                let (menu, closing) = if let Some(menu) = existing {
+                    (menu, state.read(cx).closing)
+                } else {
+                    {
                         let builder = builder.clone();
                         let menu = PopupMenu::build(window, cx, move |m, w, c| builder(m, w, c));
                         state.update(cx, |s, _| {
@@ -161,8 +163,7 @@ pub trait MoeContextMenuExt: InteractiveElement + ParentElement + Styled + IntoE
             .interactivity()
             .element_id
             .clone()
-            .map(|id| ElementId::Name(format!("moe-context-menu-{id:?}").into()))
-            .unwrap_or_else(|| ElementId::CodeLocation(*caller));
+            .map_or_else(|| ElementId::CodeLocation(*caller), |id| ElementId::Name(format!("moe-context-menu-{id:?}").into()));
         MoeContextMenu { id, el: self, builder: Rc::new(f) }
     }
 }
@@ -335,12 +336,12 @@ mod tests {
     }
 
     fn open_dropdown(vcx: &mut VisualTestContext) {
-        vcx.simulate_click(point(px(20.), px(15.)), Default::default());
+        vcx.simulate_click(point(px(20.), px(15.)), gpui::Modifiers::default());
         settle(vcx, Duration::from_millis(50));
     }
 
     fn open_context(vcx: &mut VisualTestContext) {
-        vcx.simulate_event(gpui::MouseDownEvent { position: point(px(50.), px(150.)), button: MouseButton::Right, modifiers: Default::default(), click_count: 1, first_mouse: false });
+        vcx.simulate_event(gpui::MouseDownEvent { position: point(px(50.), px(150.)), button: MouseButton::Right, modifiers: gpui::Modifiers::default(), click_count: 1, first_mouse: false });
         settle(vcx, Duration::from_millis(50));
     }
 
@@ -352,8 +353,7 @@ mod tests {
         vcx.simulate_keystrokes("down down enter");
         settle(vcx, EXIT_DURATION + Duration::from_millis(100));
         assert!(!shown(vcx), "and gone after the pick (native={native})");
-        let out = log.borrow().clone();
-        out
+        log.borrow().clone()
     }
 
     #[gpui::test]
@@ -371,6 +371,49 @@ mod tests {
         let theirs = pick_by_keyboard(true, true, cx);
         assert_eq!(mine, theirs, "same final state");
         assert_eq!(mine.len(), 1, "one pick: {mine:?}");
+    }
+
+    /// A submenu opens with Right and its item is picked with Enter, on both engines.
+    #[gpui::test]
+    fn a_submenu_opens_with_the_right_arrow(cx: &mut TestAppContext) {
+        let mut results = vec![];
+        for native in [false, true] {
+            cx.update(|cx| {
+                gpui::component::init(cx);
+                NativeMenus::set(cx, native);
+            });
+            let log = Log::default();
+            let l = log.clone();
+            let (_, vcx) = cx.add_window_view(move |_, _| SubHost { log: l });
+            vcx.simulate_resize(size(px(600.), px(400.)));
+            vcx.simulate_click(point(px(20.), px(15.)), gpui::Modifiers::default());
+            settle(vcx, Duration::from_millis(50));
+            vcx.simulate_keystrokes("down right down enter");
+            settle(vcx, EXIT_DURATION + Duration::from_millis(100));
+            results.push(log.borrow().clone());
+        }
+        assert_eq!(results[0], results[1], "same final state");
+        assert_eq!(results[0], vec!["inner-b"]);
+    }
+
+    struct SubHost {
+        log: Log,
+    }
+
+    impl Render for SubHost {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let log = self.log.clone();
+            let _ = (window, cx);
+            div().size_full().child(Button::new("trigger").label("Menu").moe_dropdown(move |menu, window, cx| {
+                let l = log.clone();
+                let sub = PopupMenu::build(window, cx, move |m, _, _| {
+                    let (a, b) = (l.clone(), l.clone());
+                    m.item(PopupMenuItem::new("A").on_click(move |_, _, _| a.borrow_mut().push("inner-a")))
+                        .item(PopupMenuItem::new("B").on_click(move |_, _, _| b.borrow_mut().push("inner-b")))
+                });
+                menu.item(PopupMenuItem::submenu("More", sub))
+            }))
+        }
     }
 
     #[gpui::test]
@@ -394,7 +437,7 @@ mod tests {
             let (log, vcx) = open_window(cx, false, false);
             if context { open_context(vcx) } else { open_dropdown(vcx) }
             assert!(shown(vcx));
-            vcx.simulate_click(point(px(550.), px(380.)), Default::default());
+            vcx.simulate_click(point(px(550.), px(380.)), gpui::Modifiers::default());
             settle(vcx, EXIT_DURATION + Duration::from_millis(100));
             assert!(!shown(vcx), "closed by the click outside (context={context})");
             assert!(log.borrow().is_empty());
