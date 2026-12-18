@@ -11,6 +11,7 @@
 //!
 //! [`NativeMenus`] switches the whole thing back to the library's menus (no animation), for as long as a site needs the old ones.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use gpui::component::button::Button;
 use gpui::component::menu::{ContextMenuExt as _, DropdownMenu, PopupMenu};
 use gpui::component::popover::Popover;
 use gpui::{
-    anchored, deferred, div, px, Anchor, App, Context, DismissEvent, ElementId, Entity, FocusHandle, Focusable as _, Global, InteractiveElement, IntoElement,
+    anchored, canvas, deferred, point, Bounds, LongPressEvent, TouchPhase, div, px, Anchor, App, Context, DismissEvent, ElementId, Entity, FocusHandle, Focusable as _, Global, InteractiveElement, IntoElement,
     MouseButton, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Subscription, Window,
 };
 
@@ -49,6 +50,14 @@ fn kind_for(anchor: Anchor) -> Kind {
         Anchor::BottomLeft | Anchor::BottomCenter | Anchor::BottomRight => Kind::MenuUp,
         _ => Kind::Menu,
     }
+}
+
+/// A layer over the whole window, under the menu, that swallows the wheel: what is behind an open menu does not scroll (the library's
+/// own context menu does the same). It does not occlude, so a click outside still reaches the menu's dismissal.
+fn scroll_blocker(window: &Window) -> impl IntoElement {
+    let size = window.bounds().size;
+    deferred(anchored().position(point(px(0.), px(0.))).child(div().w(size.width).h(size.height).on_scroll(|_, _, cx| cx.stop_propagation())))
+        .with_priority(gpui::base::POPUP_PRIORITY)
 }
 
 /// How long a dismissed menu stays on screen fading out.
@@ -146,7 +155,13 @@ impl<T: DropdownMenu> RenderOnce for MoeDropdownMenu<T> {
                         (menu, false)
                     }
                 };
-                leaving(div().debug_selector(|| "moe-menu".into()).child(menu), SharedString::from(format!("surface:{id:?}")), kind, !closing, cx)
+                div().child(scroll_blocker(window)).child(leaving(
+                    div().debug_selector(|| "moe-menu".into()).child(menu),
+                    SharedString::from(format!("surface:{id:?}")),
+                    kind,
+                    !closing,
+                    cx,
+                ))
             })
             .into_any_element()
     }
@@ -154,7 +169,8 @@ impl<T: DropdownMenu> RenderOnce for MoeDropdownMenu<T> {
 
 // ─────────────────────────────── context menu ───────────────────────────────
 
-/// `.moe_context_menu(f)` on an element: right-click (or a long press never; the pointer only) opens the menu at the pointer.
+/// `.moe_context_menu(f)` on an element: a right click or a long press opens the menu at the pointer, and Shift+F10 (or the Menu key)
+/// opens it under the focused element.
 pub trait MoeContextMenuExt: InteractiveElement + ParentElement + Styled + IntoElement + Sized + 'static {
     #[track_caller]
     fn moe_context_menu(mut self, f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> MoeContextMenu<Self> {
@@ -185,6 +201,8 @@ struct ContextState {
     /// Where focus was when the menu opened: it goes back there when the menu has left.
     previous: Option<FocusHandle>,
     sub: Option<Subscription>,
+    /// The element's bounds as of its last paint: where Shift+F10 opens the menu, and what a long press must land in.
+    bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl<E: InteractiveElement + ParentElement + Styled + IntoElement + 'static> RenderOnce for MoeContextMenu<E> {
@@ -200,21 +218,52 @@ impl<E: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
             let s = state.read(cx);
             (s.menu.clone(), s.at, s.closing)
         };
+        let bounds = state.read(cx).bounds.clone();
+        let (key_state, key_builder, key_bounds) = (state.clone(), builder.clone(), bounds.clone());
+        let (press_state, press_builder, press_bounds) = (state.clone(), builder.clone(), bounds.clone());
         let open_state = state.clone();
-        let el = el.on_mouse_down(MouseButton::Right, move |ev, window, cx| {
-            cx.stop_propagation();
-            open_at(&open_state, builder.clone(), ev.position, view, window, cx);
-        });
+        let el = el
+            .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
+                cx.stop_propagation();
+                open_at(&open_state, builder.clone(), ev.position, view, window, cx);
+            })
+            .on_key_down(move |ev, window, cx| {
+                let k = &ev.keystroke;
+                let m = k.modifiers;
+                let chord = (k.key == "f10" && m.shift && !m.control && !m.alt && !m.platform) || (k.key == "menu" && !m.modified());
+                if !chord || key_state.read(cx).menu.is_some() {
+                    return;
+                }
+                cx.stop_propagation();
+                let b = key_bounds.get();
+                open_at(&key_state, key_builder.clone(), point(b.origin.x, b.origin.y + b.size.height), view, window, cx);
+            })
+            .child(canvas(
+                |_, _, _| (),
+                move |b, (), window, _| {
+                    press_bounds.set(b);
+                    let (state, builder, bounds) = (press_state.clone(), press_builder.clone(), press_bounds.clone());
+                    window.on_mouse_event(move |ev: &LongPressEvent, phase, window, cx| {
+                        let on_it = bounds.get().contains(&ev.start_position);
+                        if phase.bubble() && ev.phase == TouchPhase::Started && on_it && !window.default_prevented() && state.read(cx).menu.is_none() {
+                            // Claim the gesture, as the library's own long-press listeners do.
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            open_at(&state, builder.clone(), ev.start_position, view, window, cx);
+                        }
+                    });
+                },
+            ).absolute().size_full());
         let surface = menu.map(|menu| {
             let kind = Kind::Menu;
-            deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).anchor(Anchor::TopLeft).child(leaving(
+            div().child(scroll_blocker(window)).child(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).anchor(Anchor::TopLeft).child(leaving(
                 div().debug_selector(|| "moe-menu".into()).child(menu),
                 SharedString::from(format!("surface:{id:?}")),
                 kind,
                 !closing,
                 cx,
             )))
-            .with_priority(gpui::base::POPUP_PRIORITY)
+            .with_priority(gpui::base::POPUP_PRIORITY))
         });
         el.children(surface.map(IntoElement::into_any_element)).into_any_element()
     }
@@ -266,7 +315,7 @@ fn open_at(state: &Entity<ContextState>, builder: Rc<MenuBuilder>, at: Point<Pix
         };
         menu.focus_handle(cx).focus(window, cx);
         state.update(cx, |s, _| {
-            *s = ContextState { menu: Some(menu), at, closing: false, previous, sub: Some(sub) };
+            *s = ContextState { menu: Some(menu), at, closing: false, previous, sub: Some(sub), bounds: s.bounds.clone() };
         });
         cx.notify(view);
     });
@@ -288,6 +337,9 @@ mod tests {
     /// A dropdown button on the left and a context-menu row on the right: the shapes of the 12 sites.
     struct Host {
         log: Log,
+        focus: FocusHandle,
+        /// Wheel events that reached the strip behind the menus.
+        wheel: Rc<Cell<u32>>,
     }
 
     fn menu_items(log: Log) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
@@ -308,11 +360,29 @@ mod tests {
             div()
                 .size_full()
                 .child(div().w(px(120.)).h(px(30.)).child(Button::new("trigger").label("Menu").moe_dropdown(menu_items(self.log.clone()))))
-                .child(div().id("row").debug_selector(|| "row".into()).mt(px(100.)).w(px(300.)).h(px(40.)).moe_context_menu(menu_items(self.log.clone())))
+                .child(
+                    div()
+                        .id("row")
+                        .track_focus(&self.focus)
+                        .debug_selector(|| "row".into())
+                        .mt(px(100.))
+                        .w(px(300.))
+                        .h(px(40.))
+                        .moe_context_menu(menu_items(self.log.clone())),
+                )
+                .child(div().id("behind").absolute().left(px(400.)).top(px(300.)).w(px(200.)).h(px(100.)).on_scroll({
+                    let wheel = self.wheel.clone();
+                    move |_, _, _| wheel.set(wheel.get() + 1)
+                }))
         }
     }
 
     fn open_window(cx: &mut TestAppContext, native: bool, reduce: bool) -> (Log, &mut VisualTestContext) {
+        let (log, _, vcx) = open_window_with(cx, native, reduce);
+        (log, vcx)
+    }
+
+    fn open_window_with(cx: &mut TestAppContext, native: bool, reduce: bool) -> (Log, Rc<Cell<u32>>, &mut VisualTestContext) {
         cx.update(|cx| {
             gpui::component::init(cx);
             NativeMenus::set(cx, native);
@@ -320,9 +390,11 @@ mod tests {
         });
         let log = Log::default();
         let l = log.clone();
-        let (_, vcx) = cx.add_window_view(move |_, _| Host { log: l });
+        let wheel = Rc::new(Cell::new(0));
+        let w = wheel.clone();
+        let (_, vcx) = cx.add_window_view(move |_, cx| Host { log: l, focus: cx.focus_handle(), wheel: w });
         vcx.simulate_resize(size(px(600.), px(400.)));
-        (log, vcx)
+        (log, wheel, vcx)
     }
 
     fn settle(vcx: &mut VisualTestContext, by: Duration) {
@@ -491,6 +563,86 @@ mod tests {
         settle(vcx, REDUCED_FADE);
         assert!(!shown(vcx), "gone after the fade");
         assert_eq!(vcx.update(|_, cx| linger(cx)), REDUCED_FADE);
+    }
+
+    fn focus_row(vcx: &mut VisualTestContext) {
+        vcx.update(|w, cx| {
+            let handle = w.root::<Host>().flatten().unwrap().read(cx).focus.clone();
+            handle.focus(w, cx);
+        });
+    }
+
+    /// Shift+F10 (and the Menu key) open the menu of the focused element, under it; with or without Reduce motion.
+    #[gpui::test]
+    fn shift_f10_opens_the_focused_elements_menu(cx: &mut TestAppContext) {
+        for (reduce, keys) in [(false, "shift-f10"), (true, "shift-f10"), (false, "menu")] {
+            let (log, vcx) = open_window(cx, false, reduce);
+            focus_row(vcx);
+            assert!(!shown(vcx));
+            vcx.simulate_keystrokes(keys);
+            settle(vcx, Duration::from_millis(50));
+            assert!(shown(vcx), "{keys} opens it (reduce={reduce})");
+            let row = vcx.debug_bounds("row").unwrap();
+            let menu = vcx.debug_bounds("moe-menu").unwrap();
+            assert!(menu.origin.y >= row.bottom() - px(6.), "under the row: {menu:?} vs {row:?}");
+            vcx.simulate_keystrokes("down enter");
+            settle(vcx, EXIT_DURATION + Duration::from_millis(100));
+            assert!(!shown(vcx));
+            assert_eq!(*log.borrow(), vec!["first"], "the keyboard works as after a right click");
+        }
+    }
+
+    /// Chords with the platform key (secondary-) or a bare F10 are not the menu's: they pass.
+    #[gpui::test]
+    fn other_chords_do_not_open_it(cx: &mut TestAppContext) {
+        let (_, vcx) = open_window(cx, false, false);
+        focus_row(vcx);
+        for keys in ["f10", "secondary-shift-f10", "ctrl-shift-f10", "secondary-menu"] {
+            vcx.simulate_keystrokes(keys);
+            settle(vcx, Duration::from_millis(50));
+            assert!(!shown(vcx), "{keys} leaves it closed");
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_press_opens_the_menu_where_it_lands(cx: &mut TestAppContext) {
+        let press = |at: gpui::Point<Pixels>| gpui::LongPressEvent { phase: TouchPhase::Started, start_position: at, position: at };
+        let (_, vcx) = open_window(cx, false, false);
+        vcx.simulate_event(press(point(px(500.), px(350.))));
+        settle(vcx, Duration::from_millis(50));
+        assert!(!shown(vcx), "a long press elsewhere does nothing");
+        vcx.simulate_event(press(point(px(50.), px(150.))));
+        settle(vcx, Duration::from_millis(50));
+        assert!(shown(vcx), "a long press on the row opens it");
+        let menu = vcx.debug_bounds("moe-menu").unwrap();
+        assert!((menu.origin.x - px(50.)).abs() < px(6.) && (menu.origin.y - px(150.)).abs() < px(6.), "at the finger: {menu:?}");
+    }
+
+    /// Nothing behind an open menu scrolls, for both menus; it scrolls again once the menu has left.
+    #[gpui::test]
+    fn the_wheel_is_blocked_behind_an_open_menu(cx: &mut TestAppContext) {
+        let wheel_at = |vcx: &mut VisualTestContext| {
+            vcx.simulate_event(gpui::ScrollEvent {
+                position: point(px(500.), px(350.)),
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-20.))),
+                modifiers: gpui::Modifiers::default(),
+                touch_phase: TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            });
+        };
+        for context in [false, true] {
+            let (_, wheel, vcx) = open_window_with(cx, false, false);
+            wheel_at(vcx);
+            assert_eq!(wheel.get(), 1, "scrolls with no menu (context={context})");
+            if context { open_context(vcx) } else { open_dropdown(vcx) }
+            assert!(shown(vcx));
+            wheel_at(vcx);
+            assert_eq!(wheel.get(), 1, "blocked while open (context={context})");
+            vcx.simulate_keystrokes("escape");
+            settle(vcx, EXIT_DURATION + Duration::from_millis(100));
+            wheel_at(vcx);
+            assert_eq!(wheel.get(), 2, "scrolls again once it has left (context={context})");
+        }
     }
 
     #[test]
