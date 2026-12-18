@@ -24,6 +24,7 @@ pub mod secret;
 pub mod service;
 pub mod streams;
 pub mod term_stream;
+pub mod web;
 
 use std::path::PathBuf;
 
@@ -44,6 +45,9 @@ pub struct Options {
     /// `--forward-ports`: offer the listening ports of the processes Moe started and forward those a device is allowed (card #607, ADR 0049
     /// section 6). Debug builds only until the security review passes: a release build refuses to start with it.
     pub forward_ports: bool,
+    /// `--web-bundle <dir>`: serve the `moe-web-app` bundle in this directory (verified against its manifest) on the listener (card #723,
+    /// ADR 0100). Only has an effect with `--listen`; a bundle that does not verify stops the listener from opening.
+    pub web_bundle: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -149,7 +153,7 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     // 5b. The network server: only when asked for with `--listen`, only on loopback, and only when a device is paired (ADR 0049 section 7.1).
     let (server, refused) = match opts.listen {
         None => (None, None),
-        Some(port) => start_server(&hub, &handle, port, &data_dir, opts.forward_ports),
+        Some(port) => start_server(&hub, &handle, port, &data_dir, opts.forward_ports, opts.web_bundle.as_deref()),
     };
     println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "remote_enabled": server.is_some(), "remote_addr": server_addr(server.as_ref()), "remote_refused": refused}));
 
@@ -168,7 +172,7 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
 }
 
 /// Opens the server, or says why not (the rules live in [`remote::open_listener`], shared with the desktop's Settings action).
-fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, port: u16, data_dir: &std::path::Path, forward_ports: bool) -> (Option<net::Server>, Option<String>) {
+fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, port: u16, data_dir: &std::path::Path, forward_ports: bool, web_bundle: Option<&std::path::Path>) -> (Option<net::Server>, Option<String>) {
     let refuse = |why: String| {
         tracing::warn!("--listen given, but no listener is opened: {why}");
         (None, Some(why))
@@ -183,7 +187,14 @@ fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, 
         tracing::warn!("--forward-ports: ports of the processes Moe started can be forwarded to a device that was allowed them (debug build, security review pending)");
         streams.ports = ports::Ports::new(ports::moe_started(), ports::DEFAULT_INTERVAL);
     }
-    match remote::open_listener_with(hub, remote::roots_of(handle), port, &auth, streams) {
+    let bundle = match web_bundle.map(web::Bundle::load).transpose() {
+        Ok(b) => b.map(std::sync::Arc::new),
+        Err(e) => return refuse(e.to_string()),
+    };
+    if let Some(b) = &bundle {
+        tracing::info!(files = b.len(), "serving the verified web bundle (public static files; /v1 still needs a token)");
+    }
+    match remote::open_listener_web(hub, remote::roots_of(handle), port, &auth, streams, bundle) {
         Ok(s) => (Some(s), None),
         Err(e) => refuse(e.to_string()),
     }

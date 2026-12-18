@@ -4,8 +4,8 @@
 //! **Nothing here is served without authentication.** Every path is a row of [`ROUTES`], and [`admit`] is the one function that lets a
 //! connection past the HTTP upgrade: it runs first, outside everything a route does, and decides from the route's [`Access`]. `/v1` needs a
 //! device's token in the upgrade request (never in a first message); `/v1/pair` is the pairing handshake, the only path without a token,
-//! served only by `moe-daemon pair` (it needs a live one-time code on the host's console). A path that is not in [`ROUTES`] is a 404 before
-//! anything is read. The test `every_route_needs_auth_or_is_the_pairing_handshake` enumerates [`ROUTES`] and fails when a row is added
+//! served only by `moe-daemon pair` (it needs a live one-time code on the host's console). `Static` rows are the web app's bundle (card #723,
+//! ADR 0100): plain GETs of a verified file set, no data, no upgrade. A path that is not in [`ROUTES`] is a 404 before anything is read. The test `every_route_needs_auth_or_is_the_pairing_handshake` enumerates [`ROUTES`] and fails when a row is added
 //! without auth.
 //!
 //! The address is fixed: `127.0.0.1`, and [`ensure_loopback`] refuses anything else (reach it from elsewhere through an SSH tunnel or a
@@ -40,6 +40,9 @@ pub enum Access {
     Token,
     /// The one-time pairing code, sent in the first message of the handshake; served only by `moe-daemon pair`.
     PairingCode,
+    /// The web app's bundle (card #723, ADR 0100): public files of a verified set, plain HTTP GET and HEAD, never a WebSocket. They hold
+    /// no data of the host and no secret; what they let a browser do (open `/v1`) still needs a token.
+    Static,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +52,16 @@ pub struct Route {
 }
 
 /// Every path the server answers, and what each needs. A path that is not here is a 404.
-pub const ROUTES: &[Route] = &[Route { path: PATH, access: Access::Token }, Route { path: PAIR_PATH, access: Access::PairingCode }];
+///
+/// A `path` ending in `/` (other than `/` itself) is a prefix: the bundle's files under it, looked up by exact name in the verified set
+/// (see [`crate::web`]). With no bundle configured the static rows answer 404.
+pub const ROUTES: &[Route] = &[
+    Route { path: PATH, access: Access::Token },
+    Route { path: PAIR_PATH, access: Access::PairingCode },
+    Route { path: "/", access: Access::Static },
+    Route { path: "/assets/", access: Access::Static },
+    Route { path: "/icons/", access: Access::Static },
+];
 
 /// Which routes this server answers. The main daemon serves the token routes; `moe-daemon pair` serves only the pairing one, for as
 /// long as its code lives.
@@ -61,7 +73,7 @@ pub enum Role {
 
 impl Role {
     fn serves(self, a: Access) -> bool {
-        matches!((self, a), (Role::Main, Access::Token) | (Role::Pairing, Access::PairingCode))
+        matches!((self, a), (Role::Main, Access::Token | Access::Static) | (Role::Pairing, Access::PairingCode))
     }
 }
 
@@ -105,11 +117,13 @@ pub struct Config {
     pub project_roots: Option<RootsFn>,
     /// How often an open connection looks at the device store again (a revoke made by another process shows within this).
     pub revalidate: Duration,
+    /// The web app's verified bundle, served on the main role's listener (card #723). `None`: every static path is a 404.
+    pub bundle: Option<Arc<crate::web::Bundle>>,
 }
 
 impl Config {
     pub fn new(auth: Arc<Auth>, role: Role) -> Self {
-        Self { auth, role, ring: DEFAULT_RING, streams: crate::streams::StreamsConfig::default(), project_roots: None, revalidate: Duration::from_secs(1) }
+        Self { auth, role, ring: DEFAULT_RING, streams: crate::streams::StreamsConfig::default(), project_roots: None, revalidate: Duration::from_secs(1), bundle: None }
     }
 }
 
@@ -130,7 +144,7 @@ mod server {
     use tungstenite::protocol::{CloseFrame, WebSocketConfig};
     use tungstenite::{Error as WsError, Message, WebSocket};
 
-    use super::{Access, BindError, Config, MAX_CONNECTIONS, MAX_FRAME, ROUTES, ensure_loopback};
+    use super::{Access, BindError, Config, MAX_CONNECTIONS, MAX_FRAME, ROUTES, Role, ensure_loopback};
     use crate::audit::{AuditEntry, AuditResult};
     use crate::ports::{Dropped, Ports};
     use crate::auth::{AdminError, Auth, AuthError, PairError, Session};
@@ -355,6 +369,8 @@ mod server {
                 Some(ms) => Err(http(429, Some(ms))),
                 None => Ok(Admitted::Pairing),
             },
+            // Static files are plain GETs, answered before the upgrade machinery; nothing is ever upgraded on them.
+            Access::Static => Err(http(404, None)),
         }
     }
 
@@ -362,6 +378,9 @@ mod server {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(HELLO_WITHIN));
         let Ok(peer) = stream.peer_addr() else { return };
+        if cfg.role == Role::Main && serve_plain_http(&stream, cfg) {
+            return;
+        }
         let mut admitted = None;
         let config = WebSocketConfig::default().max_message_size(Some(MAX_FRAME)).max_frame_size(Some(MAX_FRAME));
         // The callback's error type is tungstenite's: a whole HTTP response.
@@ -385,6 +404,55 @@ mod server {
             Some(Admitted::Pairing) => serve_pairing(ws, peer.ip(), cfg, stop),
             None => close(&mut ws, CloseCode::Policy, "unauthorized"),
         }
+    }
+
+    /// Looks at the request head without consuming it. A WebSocket upgrade is left for tungstenite (and `admit`); any other request on the
+    /// main role's listener is answered here by [`crate::web::respond`] (the bundle's files, or a 404) and the connection closes. Returns
+    /// whether the connection is done. A head that never completes, is too big or is not HTTP closes the connection with no answer.
+    fn serve_plain_http(stream: &TcpStream, cfg: &Config) -> bool {
+        use crate::web::{self, Head};
+        use std::io::Read as _;
+        let deadline = Instant::now() + HELLO_WITHIN;
+        let mut buf = vec![0u8; web::MAX_HEAD];
+        let end = loop {
+            match stream.peek(&mut buf) {
+                Ok(0) => return true,
+                Ok(n) => {
+                    if let Some(i) = buf[..n].windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                    if n == buf.len() {
+                        tracing::debug!("request head over {} bytes; closed", web::MAX_HEAD);
+                        return true;
+                    }
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+                Err(_) => return true,
+            }
+            if Instant::now() > deadline {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        let parsed = Head::parse(&buf[..end]);
+        if parsed.as_ref().is_some_and(|h| h.websocket) {
+            return false;
+        }
+        // Consume the head, then answer. (The request has no body we read: the connection closes after the answer.)
+        let mut head = vec![0u8; end];
+        let mut reader = stream;
+        if reader.read_exact(&mut head).is_err() {
+            return true;
+        }
+        let response = match parsed {
+            Some(h) => web::respond(cfg.bundle.as_deref(), &h),
+            None => web::bad_request(),
+        };
+        let _ = stream.set_write_timeout(Some(WRITE_STALL));
+        let mut writer = stream;
+        let _ = web::write_response(&mut writer, &response);
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        true
     }
 
     /// The pairing handshake: one `PairFrame` in, one `PairedFrame` or an error out, then the connection closes.

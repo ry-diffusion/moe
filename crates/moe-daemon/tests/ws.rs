@@ -341,9 +341,12 @@ fn send_cmd(text: &str) -> Command {
 #[test]
 fn every_route_needs_auth_or_is_the_pairing_handshake() {
     let rig = Rig::new(16);
+    // Open to the unauthenticated: the pairing handshake and the web bundle's static rows (ADR 0100, card #723; their own test is web_723.rs).
     let open: Vec<_> = net::ROUTES.iter().filter(|r| r.access != net::Access::Token).collect();
-    assert_eq!(open.len(), 1, "exactly one route is open to the unauthenticated: {open:?}");
-    assert_eq!((open[0].path, open[0].access), (net::PAIR_PATH, net::Access::PairingCode));
+    let pairing: Vec<_> = open.iter().filter(|r| r.access == net::Access::PairingCode).collect();
+    assert_eq!(pairing.len(), 1, "exactly one pairing route: {open:?}");
+    assert_eq!(pairing[0].path, net::PAIR_PATH);
+    assert!(open.iter().all(|r| matches!(r.access, net::Access::PairingCode | net::Access::Static)), "an open route that is neither: {open:?}");
     assert!(net::ROUTES.iter().any(|r| r.access == net::Access::Token), "the protocol route has a token");
 
     for route in net::ROUTES {
