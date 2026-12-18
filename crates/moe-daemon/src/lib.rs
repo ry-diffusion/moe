@@ -9,6 +9,7 @@ mod ask;
 mod stop;
 pub mod audit;
 pub mod auth;
+pub mod browser;
 pub mod cli;
 pub mod devbox;
 pub mod limits;

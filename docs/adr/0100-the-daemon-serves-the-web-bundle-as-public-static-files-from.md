@@ -25,3 +25,7 @@ Keep every route behind a token (ADR 0049 as written): impossible for a page loa
 ## Consequences
 
 Easier: one static file set served with strong isolation headers and cache rules, testable without a browser (tests/web_723.rs); traversal and listing cannot happen because requests never touch the file system. Harder: the page and the wasm are readable by anyone who can reach the loopback listener (a tunnel or mesh, and only when the listener is on and a device is paired): that is the cost of excepting the statics, and it exposes no data. The ADR 0049 test of "no route without a token" now has two exceptions that the test names. The bundle is not rebuilt by `cargo build`: the daemon needs `scripts/build-web-app.sh` output on disk next to it, and a release that wants it must ship the directory. Next: #543 (cookie, Origin, Host, pairing page, and the decision whether the page moves behind the cookie), a browser run to confirm the CSP with the real canvas, and the mobile card. Rollback: stop passing `--web-bundle`; the listener serves no file.
+
+## Update (card #543, ADR 0101)
+
+The cookie, Origin, Host and CSRF rules and the pairing page exist (ADR 0101). The statics stay public; moving the page behind the cookie is still open.

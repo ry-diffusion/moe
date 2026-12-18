@@ -39,7 +39,9 @@ pub struct PairOptions {
 /// (2 minutes), and says who paired. Returns the device when one did.
 pub fn pair(auth: &Arc<Auth>, opts: &PairOptions, out: &mut dyn Write) -> Result<Option<DeviceView>, String> {
     let (code, _) = auth.issue_code(opts.scope).map_err(|e| format!("could not make a code: {e:?}"))?;
-    let server = net::start(moe_host::hub::Hub::default(), opts.port, Config::new(auth.clone(), Role::Pairing)).map_err(|e| e.to_string())?;
+    let mut cfg = Config::new(auth.clone(), Role::Pairing);
+    cfg.web = crate::browser::configured(moe_db::data_dir());
+    let server = net::start(moe_host::hub::Hub::default(), opts.port, cfg).map_err(|e| e.to_string())?;
     let addr = server.addr();
     let text = code.expose();
     let uri = format!("moe-pair://{addr}/#{text}");
@@ -48,6 +50,7 @@ pub fn pair(auth: &Arc<Auth>, opts: &PairOptions, out: &mut dyn Write) -> Result
     if let Some(art) = qr(&uri) {
         writeln!(out, "{art}").map_err(w)?;
     }
+    writeln!(out, "A browser opens http://{addr}/pair instead (only when its origin and host are allowed in web.conf or MOE_WEB_ORIGINS and MOE_WEB_HOSTS).").map_err(w)?;
     writeln!(out, "The device connects to ws://{addr}{} (through an SSH tunnel or your mesh) and sends this code.", net::PAIR_PATH).map_err(w)?;
     match opts.scope {
         Scope::Control => writeln!(out, "The device paired with this code can run commands on this machine. Use --read for a device that only watches."),

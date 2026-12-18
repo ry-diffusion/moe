@@ -28,3 +28,7 @@ Keep `read` as the default (ADR 0049 as written): rejected by the user, since th
 ## Consequences
 
 Easier: one flow to pair, a device works at once, the host's shell is the single point of authorization, and every remote action leaves a line. Harder: a stolen token on a `control` device is a shell until revoked (the residual risk of 7.8 now applies from the first device); the audit log can only grow (rotation bounds the file, not the table). The `moe.db` is copied to `backups/` before schema 7 by the existing ADR 0040 gate. Rollback: replace `moe.db` with the pre-migration copy; the new tables are additive, so an older build ignores them. Next: the browser cookie path, install/start and Settings enabling, and the native client's token storage.
+
+## Amendment (card #543, ADR 0101)
+
+Item 5's 403 for any request with an `Origin` is now the default only: the wasm client enters with an `HttpOnly; Secure; SameSite=Strict` cookie, a CSRF token, an allowed Origin and a checked Host, all configured outside the repository (ADR 0101). Item 10's cookie, CSRF and `Host` check are built there; the route-enumeration test also allows the browser pairing page.
