@@ -5,6 +5,8 @@
 ```sh
 cargo build --workspace
 cargo test --workspace
+# or, faster, with cargo-nextest (what the gates use; see docs/testing.md)
+cargo nextest run --workspace
 ```
 
 Plugins are TypeScript and have their own checks:
