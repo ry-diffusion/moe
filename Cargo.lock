@@ -5911,6 +5911,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "moe-web-app"
+version = "2026.11.1"
+dependencies = [
+ "console_error_panic_hook",
+ "futures",
+ "gpui-kit",
+ "jiff 1.0.3",
+ "js-sys",
+ "moe-core",
+ "moe-i18n",
+ "moe-proto",
+ "moe-ui",
+ "serde",
+ "serde_json",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

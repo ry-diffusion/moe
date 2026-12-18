@@ -20,7 +20,7 @@ jobs:
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The crates a wasm client shares must stay wasm-safe (ADR 0049).
-      - run: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui
+      - run: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app
 
   # The Linux x86-64 daemon (ADR 0049 phase 2, ADR 0062, card #490): the same steps as the local gates, natively. This is the only place the
   # Linux-only tests (systemd holder unit, `moe-daemon install`) really run.

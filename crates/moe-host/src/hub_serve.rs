@@ -70,7 +70,7 @@ impl Host {
         let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
         for (cid, id, cmd) in queued {
             tracing::debug!(%id, kind = cmd.kind(), "daemon command");
-            let r = self.headless_command(&cmd);
+            let r = self.headless_command(hub, &cmd);
             if let Err(e) = &r {
                 tracing::info!(%id, kind = cmd.kind(), code = ?e.code, message = %e.message, "daemon command refused");
             }
@@ -79,34 +79,10 @@ impl Host {
         self.serve_hub(hub, shell);
     }
 
-    /// The commands the daemon serves without a window: `Send` to a session (a turn of its own when idle, the queue when busy). Every other
-    /// command the shell owns answers `not_available` until the daemon's dispatch lands (cards #540/#541): never a panic, never silence.
-    fn headless_command(&mut self, cmd: &Command) -> Result<moe_proto::Reply, ProtoError> {
-        use crate::mcp_rules::Delivery;
-        use crate::write::{delivered, missing, priority_code, refused};
-        let unavailable = |what: &str| ProtoError::new(ErrorCode::NotAvailable, format!("{what}: {}", crate::read::NOT_AVAILABLE));
-        match cmd {
-            Command::Send { session_id, message, priority, images, files } => {
-                if !images.is_empty() {
-                    return Err(unavailable("send with images"));
-                }
-                let id = self.resolve_session(session_id, None).map_err(missing)?;
-                let how = self.delivery_how(true, id, priority_code(*priority)).map_err(refused)?;
-                match how {
-                    Delivery::Send => self.send_prompt(id, message.clone(), Vec::new(), files.clone(), None),
-                    Delivery::Queue => {
-                        let message = crate::session::PendingMessage::new(message.clone(), Vec::new(), None).with_files(files.clone());
-                        self.edit(id, SessionEdit::Enqueue { message, place: crate::edit::Place::Back }).ok_or_else(|| missing("no such session"))?;
-                        self.persist_pending();
-                    }
-                    Delivery::Steer => return Err(unavailable("send into a running turn")),
-                    Delivery::Interrupt => return Err(unavailable("send with priority now")),
-                }
-                let (kind, text) = delivered(how, id);
-                Ok(moe_proto::Delivered { delivery: kind.to_string(), message: text }.into())
-            }
-            other => Err(unavailable(other.kind())),
-        }
+    /// The commands the daemon serves without a window (card #634, see `headless_write`): the session writes and the board writes, through the
+    /// functions the desktop uses. What still needs a window (`NewSession`) answers `not_available`: never a panic, never silence.
+    fn headless_command(&mut self, hub: &Hub, cmd: &Command) -> Result<moe_proto::Reply, ProtoError> {
+        self.headless_write(hub, cmd).unwrap_or_else(|| Err(ProtoError::new(ErrorCode::NotAvailable, format!("{}: {}", cmd.kind(), crate::read::NOT_AVAILABLE))))
     }
 }
 

@@ -45,6 +45,20 @@ pub fn refused(e: String) -> Failure {
     ProtoError::new(code, e)
 }
 
+/// A refusal from the shared board functions, as a protocol error (the desktop's board commands and the daemon's use this one).
+pub fn board_failure(e: String) -> Failure {
+    let code = if e.starts_with("a ") && e.contains(" cannot call ") || e.contains("moves its card only") || e.contains("moves a card only") || e.starts_with("you work on card") || e.contains("already integrated") {
+        ErrorCode::Forbidden
+    } else if e == "no such card" || e.contains("has no consequences report") {
+        ErrorCode::NotFound
+    } else if e.contains("stale lease epoch") || e.starts_with("pass the card's lease epoch") {
+        ErrorCode::Conflict
+    } else {
+        ErrorCode::BadRequest
+    };
+    ProtoError::new(code, e)
+}
+
 /// [`Host::start_target`] over the parent's agent and folder, which the shell reads from the snapshot (card #545).
 pub fn start_target_of(parent: Option<(AgentKind, PathBuf)>, agent: Option<&str>, cwd: Option<PathBuf>, default_agent: AgentKind, default_cwd: &std::path::Path) -> (AgentKind, PathBuf) {
     let agent = agent.and_then(AgentKind::from_code).or(parent.as_ref().map(|p| p.0)).unwrap_or(default_agent);

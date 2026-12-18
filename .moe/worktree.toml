@@ -4,7 +4,7 @@ setup = "sh scripts/worktree-setup.sh"
 # type-checks the daemon's crates for Linux x86-64 (ADR 0062 item 7); it needs `rustup target add x86_64-unknown-linux-gnu` and zig or a
 # cross gcc for the C build scripts (see scripts/check-linux.sh). The no-gpui tree tests of moe-host and moe-daemon run with `cargo test`; the daemon's process tests need a binary without moe-host/test-support, which
 # `--workspace` unifies in, so they run for real in their own `cargo test -p moe-daemon` step.
-gates = "cargo build --workspace --quiet && cargo test --workspace --quiet && cargo test -p moe-daemon --quiet && cargo clippy --workspace --all-targets --quiet -- -D warnings && cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui --quiet && sh scripts/check-linux.sh"
+gates = "cargo build --workspace --quiet && cargo test --workspace --quiet && cargo test -p moe-daemon --quiet && cargo clippy --workspace --all-targets --quiet -- -D warnings && cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app --quiet && sh scripts/check-linux.sh"
 # Autopilot starts no worker and integrates nothing below this much free disk (GB). Default: cold worker build (4) + 2.
 min_free_gb = 6
 # Seconds a gate run may take (default 1200). A cold card target compiles every phase in ~855 s on this machine (wasm 215 s, linux
@@ -19,7 +19,7 @@ gate_disk_queue = true
 # which --workspace unifies in) and the bins build (replaces the separate `cargo build --workspace`, run last). On since card #716 (timings in the card); set `gate_steps_on` back to false to return to `gates`. A gate already running is not changed (the file is read when a run starts).
 gate_steps_on = true
 gate_steps = [
-  ["clippy: cargo clippy --workspace --all-targets --quiet -- -D warnings", "wasm@gate-wasm: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui --quiet", "linux@gate-linux: sh scripts/check-linux.sh"],
+  ["clippy: cargo clippy --workspace --all-targets --quiet -- -D warnings", "wasm@gate-wasm: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app --quiet", "linux@gate-linux: sh scripts/check-linux.sh"],
   ["test: cargo test --workspace --quiet"],
   ["daemon: cargo test -p moe-daemon --quiet"],
   ["bins: cargo build --workspace --bins --quiet"],

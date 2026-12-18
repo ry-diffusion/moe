@@ -1,0 +1,298 @@
+//! Card #634 (ADR 0012, ADR 0064): the daemon's hub serves the session and board writes through the Host's own functions. A client of the hub
+//! sends each command and gets the answer the desktop gets: success, `not_found`, and the refusals the shared functions make. The scope of the
+//! device (read-only gets `forbidden`) is the daemon's policy and is tested in `moe-daemon/tests/writes_634.rs`.
+//! The agent is a shell script that speaks ACP over stdio and holds a turn open until the test creates `release`, so a steer lands in a
+//! RUNNING turn. The store is the in-memory one (`test_db.rs`); a test waits on the mailbox and on files with a ceiling, never on a bare sleep.
+// The fake agent is a /bin/sh script: unix only.
+#![cfg(unix)]
+
+use std::time::{Duration, Instant};
+
+use moe_acp::{AgentKind, Client};
+use moe_core::{Item, Level};
+use moe_host::actor::{HostActor, HostHandle};
+use moe_host::host::Host;
+use moe_host::hub::{Client as _, Hub};
+use moe_host::hub_serve::Shell;
+use moe_host::session::Session;
+use moe_proto::{Command, ErrorCode, Event, Lane, ProtoError, Reply, RequestId};
+
+const CEILING: Duration = Duration::from_secs(30);
+
+struct Fake {
+    dir: moe_tmp::TempPath,
+    client: std::sync::Arc<Client>,
+    acp: String,
+    _events: futures::channel::mpsc::UnboundedReceiver<moe_acp::Event>,
+}
+
+impl Fake {
+    /// An agent that logs every line it gets to `lines.txt`, answers anything but a prompt at once, and ends a prompt's turn once `release` exists.
+    fn start(name: &str) -> Self {
+        let dir = moe_tmp::TempPath::new(name, "");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = r#"read l; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read l; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+while read l; do
+  echo "$l" >> lines.txt
+  id=$(echo "$l" | sed 's/.*"id":\([0-9]*\).*/\1/')
+  case "$l" in
+    *session/prompt*) ( while [ ! -f release ]; do sleep 0.05; done; echo '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"end_turn"}}' ) & ;;
+    *) echo '{"jsonrpc":"2.0","id":'$id',"result":{}}' ;;
+  esac
+done"#;
+        let file = dir.join("agent.sh");
+        std::fs::write(&file, script).unwrap();
+        let (tx, events) = futures::channel::mpsc::unbounded();
+        let client = Client::spawn_command_with_env("/bin/sh", &[file.display().to_string()], &dir, tx, &[]).unwrap();
+        let (acp, _) = futures::executor::block_on(client.open_session(&dir, vec![], serde_json::json!({}))).unwrap();
+        Self { dir, client, acp, _events: events }
+    }
+
+    fn lines(&self) -> String {
+        std::fs::read_to_string(self.dir.join("lines.txt")).unwrap_or_default()
+    }
+
+    fn release(&self) {
+        std::fs::write(self.dir.join("release"), "").unwrap();
+    }
+
+    fn session(&self, id: u64, key: &str) -> Session {
+        let mut s = Session::new(id, AgentKind::Claude, self.dir.to_path_buf(), Level::Off);
+        s.key = key.into();
+        s.role = "chat".into();
+        s.client = Some(self.client.clone());
+        s.acp_id = Some(self.acp.clone());
+        s
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.client.terminate();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+struct Rig {
+    actor: HostActor,
+    client: moe_host::hub::InProcess,
+    fake: Fake,
+}
+
+fn rig(name: &str) -> Rig {
+    let fake = Fake::start(name);
+    let mut host = Host::new();
+    host.sessions.push(fake.session(1, "chat-634"));
+    let actor = HostActor::start(host);
+    let hub = Hub::default();
+    let shell: std::sync::Arc<Shell> = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let handle = actor.handle();
+    {
+        let (hub, shell) = (hub.clone(), shell.clone());
+        handle.set_hook(move |host| host.serve_hub_headless(&hub, &shell));
+    }
+    let waker = handle.clone();
+    hub.set_waker(move || waker.wake());
+    let client = hub.connect_in_process();
+    Rig { actor, client, fake }
+}
+
+impl Rig {
+    fn h(&self) -> HostHandle {
+        self.actor.handle()
+    }
+
+    /// Sends `cmd` and waits (with a ceiling) for its answer.
+    fn ask(&mut self, cmd: Command) -> Result<Reply, ProtoError> {
+        let id = self.client.send(cmd);
+        let end = Instant::now() + CEILING;
+        let mut seen = Vec::new();
+        loop {
+            self.h().test_read("barrier", |_| ()).expect("the actor answers");
+            seen.extend(self.client.poll());
+            if let Some(a) = seen.iter().find_map(|e| answer(&e.event, id)) {
+                return a;
+            }
+            assert!(Instant::now() < end, "no answer for {id}: {seen:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn until(&self, what: &str, mut check: impl FnMut() -> bool) {
+        let end = Instant::now() + CEILING;
+        while !check() {
+            assert!(Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    fn running(&self) -> bool {
+        self.h().test_read("running", |host| host.session(1).is_some_and(|s| s.running)).unwrap()
+    }
+
+    fn start_turn(&mut self) {
+        let Ok(Reply::Delivered(d)) = self.ask(Command::Send { session_id: "chat-634".into(), message: "first".into(), priority: None, images: vec![], files: vec![] }) else { panic!("the first send") };
+        assert_eq!(d.delivery, "sent");
+        self.until("the turn to run", || self.running());
+        self.until("the agent to get the prompt", || self.fake.lines().contains("first"));
+    }
+}
+
+fn answer(e: &Event, id: RequestId) -> Option<Result<Reply, ProtoError>> {
+    match e {
+        Event::Reply { id: i, reply } if *i == id => Some(Ok(reply.clone())),
+        Event::Error { id: Some(i), error } if *i == id => Some(Err(error.clone())),
+        _ => None,
+    }
+}
+
+fn code(r: Result<Reply, ProtoError>) -> ErrorCode {
+    r.expect_err("a refusal").code
+}
+
+fn add_card(title: &str, lane: &str) -> i64 {
+    moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: "/tmp/p634".into(), title: title.into(), lane: Some(lane.into()), ..Default::default() })).expect("card added")
+}
+
+fn cache(r: &Rig, id: i64) {
+    let card = moe_host::store::with("test: card", move |db| db.card(id)).unwrap();
+    r.h().test_call("cache", move |host| host.put_card_in_cache(&card)).unwrap();
+}
+
+fn lane_in_db(id: i64) -> String {
+    moe_host::store::flush();
+    moe_host::store::with("test: lane", move |db| db.card(id)).unwrap().lane
+}
+
+#[test]
+fn a_steer_into_a_running_turn_reaches_the_agent_the_way_the_desktop_does() {
+    let mut r = rig("moe-634-steer");
+    r.start_turn();
+    let Ok(Reply::Delivered(d)) = r.ask(Command::Steer { session_id: "chat-634".into(), message: "steering words".into() }) else { panic!("the steer") };
+    assert_eq!(d.delivery, "steered", "{d:?}");
+    r.until("the agent to get the steer", || r.fake.lines().contains("steering words"));
+    assert!(r.fake.lines().contains("_moe/steer"), "the steer travels as _moe/steer (ADR 0012): {}", r.fake.lines());
+    // Send with priority next is the same steer; later waits for the turn's end.
+    let Ok(Reply::Delivered(d)) = r.ask(Command::Send { session_id: "chat-634".into(), message: "next words".into(), priority: Some(moe_proto::Delivery::Next), images: vec![], files: vec![] }) else { panic!("send next") };
+    assert_eq!(d.delivery, "steered");
+    let Ok(Reply::Delivered(d)) = r.ask(Command::Send { session_id: "chat-634".into(), message: "later words".into(), priority: Some(moe_proto::Delivery::Later), images: vec![], files: vec![] }) else { panic!("send later") };
+    assert_eq!(d.delivery, "queued");
+    // Refusals are typed.
+    assert_eq!(code(r.ask(Command::Steer { session_id: "nobody".into(), message: "x".into() })), ErrorCode::NotFound);
+    r.fake.release();
+}
+
+#[test]
+fn cancel_and_stop_act_on_the_running_turn_and_name_a_session_that_does_not_exist() {
+    let mut r = rig("moe-634-cancel");
+    r.start_turn();
+    let Ok(Reply::Message(m)) = r.ask(Command::Cancel { session_id: "chat-634".into() }) else { panic!("cancel") };
+    assert!(m.message.starts_with("cancelled"), "{m:?}");
+    assert_eq!(code(r.ask(Command::Cancel { session_id: "nobody".into() })), ErrorCode::NotFound);
+    assert_eq!(code(r.ask(Command::Stop { session_id: "nobody".into(), end: None, reason: None, lane: None })), ErrorCode::NotFound);
+    // A lane without `end` is refused before anything stops.
+    assert_eq!(code(r.ask(Command::Stop { session_id: "chat-634".into(), end: None, reason: None, lane: Some(Lane::NeedsYou) })), ErrorCode::BadRequest);
+    let Ok(Reply::Message(m)) = r.ask(Command::Stop { session_id: "chat-634".into(), end: Some(true), reason: Some("done here".into()), lane: None }) else { panic!("stop") };
+    assert!(m.message.starts_with("ended"), "{m:?}");
+    assert!(r.h().test_read("archived", |h| h.session(1).is_some_and(|s| s.archived)).unwrap(), "an ended session is archived");
+    r.fake.release();
+}
+
+#[test]
+fn archive_toggles_the_session_and_upload_blob_stores_an_image() {
+    let mut r = rig("moe-634-archive");
+    let Ok(Reply::Archived(a)) = r.ask(Command::Archive { session_id: "chat-634".into(), session_ids: vec![] }) else { panic!("archive") };
+    assert!(a.archived);
+    let Ok(Reply::Archived(a)) = r.ask(Command::Archive { session_id: "chat-634".into(), session_ids: vec![] }) else { panic!("unarchive") };
+    assert!(!a.archived);
+    assert_eq!(code(r.ask(Command::Archive { session_id: "nobody".into(), session_ids: vec![] })), ErrorCode::NotFound);
+    let Ok(Reply::BlobStored(b)) = r.ask(Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() }) else { panic!("upload") };
+    assert_eq!(b.sha256.len(), 64);
+    assert_eq!(code(r.ask(Command::UploadBlob { mime: "image/png".into(), data: "!!not base64!!".into() })), ErrorCode::BadRequest);
+    // The stored image is what a Send names.
+    let sent = r.ask(Command::Send { session_id: "chat-634".into(), message: "see".into(), priority: None, images: vec![moe_proto::ImageRef { mime: "image/png".into(), sha256: b.sha256 }], files: vec![] });
+    assert!(matches!(sent, Ok(Reply::Delivered(_))), "{sent:?}");
+    r.fake.release();
+}
+
+#[test]
+fn a_permission_is_answered_once_and_an_unknown_one_is_not_found() {
+    let mut r = rig("moe-634-perm");
+    let p = serde_json::from_value(serde_json::json!({
+        "rpc_id": 7, "title": "Run", "command": "ls", "answer": null, "tool": "Bash", "target": "ls",
+        "options": [{"id": "yes", "name": "Allow", "kind": "allow_once"}]
+    }))
+    .unwrap();
+    r.h().test_call("permission", move |host| host.session_mut(1).unwrap().t.items.push(Item::Permission(p))).unwrap();
+    let ans = |index, option: &str| Command::AnswerPermission { session_id: "chat-634".into(), index, option_id: Some(option.into()), answers: None, remember: None };
+    assert_eq!(code(r.ask(ans(0, "no-such-option"))), ErrorCode::BadRequest);
+    assert!(matches!(r.ask(ans(0, "yes")), Ok(Reply::Answered(a)) if a.answered));
+    assert_eq!(code(r.ask(ans(0, "yes"))), ErrorCode::Conflict, "answered already");
+    assert_eq!(code(r.ask(ans(5, "yes"))), ErrorCode::NotFound);
+    assert_eq!(code(r.ask(Command::AnswerPermission { session_id: "nobody".into(), index: 0, option_id: Some("yes".into()), answers: None, remember: None })), ErrorCode::NotFound);
+    r.fake.release();
+}
+
+#[test]
+fn a_card_moves_with_or_without_dependencies_and_an_unknown_card_is_not_found() {
+    let mut r = rig("moe-634-move");
+    let (a, b) = (add_card("a", "inbox"), add_card("b", "inbox"));
+    cache(&r, a);
+    cache(&r, b);
+    let mv = |card, lane, depends_on| Command::MoveCard { card, lane, note: Some("why".into()), depends_on, project: None };
+    let Ok(Reply::Moved(m)) = r.ask(mv(a, Lane::NeedsYou, None)) else { panic!("move") };
+    assert_eq!((m.card, m.lane), (a, Lane::NeedsYou));
+    assert_eq!(lane_in_db(a), "needs_you");
+    // With dependencies it is the fenced write the MCP uses, with the role `user`.
+    let Ok(Reply::Moved(m)) = r.ask(mv(b, Lane::NeedsYou, Some(vec![a]))) else { panic!("move with deps") };
+    assert_eq!(m.lane, Lane::NeedsYou);
+    assert_eq!(moe_host::store::with("test: deps", move |db| db.card_deps(b)).unwrap(), vec![a]);
+    // A cycle is refused and the card stays where it is.
+    assert_eq!(code(r.ask(mv(a, Lane::Inbox, Some(vec![b])))), ErrorCode::BadRequest);
+    assert_eq!(code(r.ask(mv(9_999_999, Lane::NeedsYou, None))), ErrorCode::NotFound);
+    assert_eq!(code(r.ask(mv(9_999_999, Lane::NeedsYou, Some(vec![a])))), ErrorCode::NotFound);
+}
+
+#[test]
+fn a_decision_is_logged_on_a_card_that_exists_and_never_writes_the_orchestrators_read_record() {
+    let mut r = rig("moe-634-decide");
+    let a = add_card("a", "inbox");
+    cache(&r, a);
+    let Ok(Reply::CardNote(n)) = r.ask(Command::DecideCard { card: a, text: "go left".into(), project: None }) else { panic!("decide") };
+    assert_eq!((n.card, n.message.as_str()), (a, format!("decision logged on card #{a}").as_str()));
+    moe_host::store::flush();
+    assert!(moe_host::store::with("test: events", move |db| db.events(a)).unwrap().iter().any(|e| e.kind == "decision" && e.text == "go left"));
+    assert_eq!(code(r.ask(Command::DecideCard { card: 9_999_999, text: "x".into(), project: None })), ErrorCode::NotFound);
+    let read = moe_core::consequences::read_record(a, "ok");
+    assert_eq!(code(r.ask(Command::DecideCard { card: a, text: read, project: None })), ErrorCode::Forbidden, "ADR 0085: only the orchestrator records that it read the diff");
+}
+
+#[test]
+fn consequences_are_acknowledged_on_a_card_with_a_report_and_refused_without_one() {
+    let mut r = rig("moe-634-ack");
+    let (with, without) = (add_card("with report", "inbox"), add_card("no report", "inbox"));
+    let card = moe_host::store::with("test: card", move |db| db.card(with)).unwrap();
+    let (rev, json) = (moe_host::orchestra::consequences::spec_key(&card), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
+    moe_host::store::with("test: report", move |db| db.set_consequences(with, "spec", &rev, &json)).expect("report stored");
+    cache(&r, with);
+    cache(&r, without);
+    let Ok(Reply::CardNote(n)) = r.ask(Command::AcknowledgeConsequences { card: with, project: None }) else { panic!("acknowledge") };
+    assert_eq!(n.card, with);
+    assert_eq!(code(r.ask(Command::AcknowledgeConsequences { card: without, project: None })), ErrorCode::NotFound, "no report yet");
+    assert_eq!(code(r.ask(Command::AcknowledgeConsequences { card: 9_999_999, project: None })), ErrorCode::NotFound);
+}
+
+#[test]
+fn a_council_decision_is_overturned_once_and_sends_its_card_back_to_needs_you() {
+    let mut r = rig("moe-634-overturn");
+    let a = add_card("held", "building");
+    cache(&r, a);
+    let d = moe_host::store::with("test: decision", move |db| db.add_council_decision(a, "/tmp/p634", "which way?", "A", "record")).unwrap();
+    let Ok(Reply::Overturned(o)) = r.ask(Command::CouncilOverturn { decision: d }) else { panic!("overturn") };
+    assert_eq!((o.decision, o.overturned), (d, true));
+    assert_eq!(lane_in_db(a), "needs_you");
+    assert_eq!(code(r.ask(Command::CouncilOverturn { decision: d })), ErrorCode::Conflict);
+    assert_eq!(code(r.ask(Command::CouncilOverturn { decision: 9_999_999 })), ErrorCode::NotFound);
+}
