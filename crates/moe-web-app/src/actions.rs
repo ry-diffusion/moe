@@ -137,8 +137,8 @@ impl ShellActions for WebShell {
     fn design_seen(&mut self, card: i64, cx: &mut Context<Self>) {}
     fn commit_changes(&mut self, cx: &mut Context<Self>) {}
     fn present_probe(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>) {}
-    fn present_open(&mut self, sid: u64, path: String, cx: &mut Context<Self>) { {} }
-    fn present_download(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>) { {} }
+    fn present_open(&mut self, sid: u64, path: String, cx: &mut Context<Self>) { self.fetch_presented(sid, vec![path], cx) }
+    fn present_download(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>) { self.fetch_presented(sid, paths, cx) }
     fn design_refresh(&mut self, root: PathBuf, want: Option<String>, epoch: u64, cx: &mut Context<Self>) {}
     fn design_drop_source(&mut self) {}
     fn design_render(&mut self, key: moe_ui::design::Key, node: i64, scale: f32, epoch: u64, cx: &mut Context<Self>) {}

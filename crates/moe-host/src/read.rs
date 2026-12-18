@@ -137,7 +137,9 @@ impl Host {
                 found.depends_on = crate::store::read("card deps", |db| db.card_deps(found.id)).unwrap_or_default();
                 Ok(found.into())
             }
-            Command::GetBlob { sha256 } => self.get_blob(sha256).map(Into::into),
+            Command::GetBlob { sha256, session_id: None, path: None } => self.get_blob(sha256).map(Into::into),
+            Command::GetBlob { sha256, session_id: Some(session_id), path: Some(path) } if sha256.is_empty() => self.get_file_blob(session_id, path, caller).map(Into::into),
+            Command::GetBlob { .. } => Err(ProtoError::new(ErrorCode::BadRequest, "GetBlob takes a sha256, or a session_id and a path with no sha256")),
             other => Err(ProtoError::new(ErrorCode::NotAvailable, format!("{}: {NOT_AVAILABLE}", other.kind()))),
         }
     }

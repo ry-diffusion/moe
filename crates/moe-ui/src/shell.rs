@@ -424,6 +424,10 @@ pub trait ShellReads {
     fn files_local(&self) -> bool {
         true
     }
+    /// Whether a client that does not hold the files can still get a presented file from the host by blob (card #727, ADR 0102).
+    fn files_by_blob(&self) -> bool {
+        false
+    }
     /// The screen state, to read.
     fn ui(&self) -> &crate::ui::Ui;
     /// The language of the texts.

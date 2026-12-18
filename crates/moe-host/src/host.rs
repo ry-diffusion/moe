@@ -258,6 +258,8 @@ pub struct Host {
     pub projects: Vec<PathBuf>,
     /// Uploaded images kept until a `Send` picks them up (card #453).
     pub blob_stash: Vec<moe_core::Img>,
+    /// When the last presented-file blobs were served (card #727, ADR 0102): the window that caps how many a client may ask for.
+    pub file_blob_window: std::sync::Mutex<std::collections::VecDeque<std::time::Instant>>,
     /// Worktrees found per project (`git worktree list`), main checkout excluded.
     pub worktrees: HashMap<PathBuf, Vec<crate::projects::Worktree>>,
     /// Discovered icon per project (`None` while it is being looked up or when there is none).
@@ -393,6 +395,7 @@ impl Host {
             custom_icons: BTreeMap::new(),
             projects: Vec::new(),
             blob_stash: Vec::new(),
+            file_blob_window: std::sync::Mutex::default(),
             worktrees: HashMap::new(),
             project_icons: HashMap::new(),
             sleeps: moe_core::sleep::Sleeps::default(),

@@ -232,7 +232,7 @@ impl Ui {
                     crate::present::PresentAct::Open(path) => this.present_open(sid, path.clone(), cx),
                     crate::present::PresentAct::Download(paths) => this.present_download(sid, paths.clone(), cx),
                 }));
-                self.presented_files(i, k, caption, files, crate::chat::COLUMN, shell.files_local(), on, &p)
+                self.presented_files(i, k, caption, files, crate::chat::COLUMN, shell.files_local(), shell.files_by_blob(), on, &p)
             }
             // An item of a kind a newer build wrote: nothing to draw.
             Item::Unknown => div().into_any_element(),

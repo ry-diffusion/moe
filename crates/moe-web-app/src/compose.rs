@@ -217,8 +217,25 @@ impl WebShell {
             self.say("web-read-only", why, false, cx);
             return;
         }
-        let id = self.client.send(Command::GetBlob { sha256: sha256.to_string() });
+        let id = self.client.send(Command::GetBlob { sha256: sha256.to_string(), session_id: None, path: None });
         self.pending.insert(id, Pending::Download { name: name.to_string() });
+    }
+
+    /// Open and Download of a presented file (card #727, ADR 0102): `GetBlob` with the session and the path the item holds, then the page's own save.
+    /// A browser has no host app to open a file with, so both save it. The host re-checks every path; a refusal shows as a toast. At most
+    /// `moe_core::present::MAX_FILES` go out per press.
+    pub(crate) fn fetch_presented(&mut self, sid: u64, paths: Vec<String>, cx: &mut Context<Self>) {
+        if !self.scope.writes() {
+            let why = self.i18n.t("web-read-only");
+            self.say("web-read-only", why, false, cx);
+            return;
+        }
+        let Some(key) = self.roster_key(sid) else { return };
+        for path in paths.into_iter().take(moe_core::present::MAX_FILES) {
+            let name = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+            let id = self.client.send(Command::GetBlob { sha256: String::new(), session_id: Some(key.clone()), path: Some(path) });
+            self.pending.insert(id, Pending::Download { name });
+        }
     }
 
     /// An answer to a command this module sent. True when it was one of ours.

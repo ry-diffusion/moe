@@ -65,7 +65,16 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
     },
-    GetBlob { sha256: String },
+    /// A blob by its SHA-256, or (card #727, ADR 0102) a file a session presented, by `session_id` and `path`; the host re-checks the path on
+    /// every request. Exactly one of the two forms: `sha256` alone, or `session_id` and `path` with no `sha256`.
+    GetBlob {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        sha256: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
     /// A directory under a project root.
     ListDir { path: String },
 

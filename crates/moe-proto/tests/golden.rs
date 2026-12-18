@@ -127,7 +127,7 @@ fn commands() -> Vec<Command> {
         Command::SearchSessions { query: s("oauth"), archived_only: true, limit: 40 },
         Command::BoardSnapshot { project: Some(s("/work/demo")), card: Some(7), lanes: vec![Lane::Building, Lane::Ready], all: Some(false) },
         Command::GetCard { card: 7, project: Some(s("/work/demo")) },
-        Command::GetBlob { sha256: image.sha256.clone() },
+        Command::GetBlob { sha256: image.sha256.clone(), session_id: None, path: None },
         Command::ListDir { path: s("/work/demo/src") },
         Command::NewSession {
             title: Some(s("Try it")),
