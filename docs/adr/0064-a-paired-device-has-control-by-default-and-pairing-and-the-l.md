@@ -39,6 +39,6 @@ Item 5's 403 for any request with an `Origin` is now the default only: the wasm 
 - **A blob is a hash and some bytes.** `GetBlob` takes only a lowercase 64-hex SHA-256 (anything else is `bad_request`), never a path, and answers the bytes and a type sniffed from them, never where they were found. `UploadBlob` takes a picture type (`image/png`, `jpeg`, `gif`, `webp`) and at most 8 MiB decoded (judged on the text before decoding); the host's stash keeps 32 (`moe-host/src/write.rs`). Over the wire the 1 MiB frame cap of item 6 is the tighter limit today.
 - **The welcome carries the device's scope** (`Welcome.scope`, optional, so an older daemon or client is unaffected) so the browser can show what it may do enabled. It is only a hint for the screen: the daemon still checks every command.
 
-## Amendment (card #728, ADR 0102)
+## Amendment (card #728, ADR 0103)
 
 `UploadFile` is a `control` command like `UploadBlob`: a `read` device is refused with `forbidden`, audited as `denied`. Size, type and name are judged by the host (8 MiB per file, 16 MiB and 8 files per message, any type as inert data, basename only); the file lands in the session's upload folder, never at a client-chosen path.

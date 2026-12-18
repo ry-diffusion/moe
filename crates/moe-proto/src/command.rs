@@ -65,7 +65,16 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
     },
-    GetBlob { sha256: String },
+    /// A blob by its SHA-256, or (card #727, ADR 0102) a file a session presented, by `session_id` and `path`; the host re-checks the path on
+    /// every request. Exactly one of the two forms: `sha256` alone, or `session_id` and `path` with no `sha256`.
+    GetBlob {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        sha256: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
     /// A directory under a project root.
     ListDir { path: String },
 
@@ -96,7 +105,7 @@ pub enum Command {
         /// Files and folders by path (card #493); the agent gets a `resource_link`, never the content.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<moe_core::FileRef>,
-        /// Files uploaded by `UploadFile`, named by SHA-256 (card #728, ADR 0102); the host saves them and the agent gets the host-made path.
+        /// Files uploaded by `UploadFile`, named by SHA-256 (card #728, ADR 0103); the host saves them and the agent gets the host-made path.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         uploads: Vec<String>,
     },
@@ -142,7 +151,7 @@ pub enum Command {
         /// Standard base64.
         data: String,
     },
-    /// Any file for a later `Send` (card #728, ADR 0102). `name` is only a label: the host keeps its basename, never a path.
+    /// Any file for a later `Send` (card #728, ADR 0103). `name` is only a label: the host keeps its basename, never a path.
     UploadFile {
         name: String,
         mime: String,

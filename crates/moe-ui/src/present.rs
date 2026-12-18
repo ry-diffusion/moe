@@ -5,7 +5,8 @@
 //! The block only draws and reports a press as a [`PresentAct`]; the screen passes a handler that calls [`crate::shell::ShellActions`]
 //! (`present_open`, `present_download`), so no file is opened, read or copied from here and the path rule stays in one place (the shell,
 //! through `moe_core::present`). What the shell found out about each path is in [`Ui::presented`]. A client that does not hold the files
-//! (a remote one: `local` false) draws the buttons disabled with a note, and no picture, because nothing may read a path on its side.
+//! (a remote one: `local` false) draws no picture, because nothing may read a path on its side, and the buttons are disabled with a note unless it can fetch
+//! the file by blob (`fetch`, card #727): then Open and Download work and a picture is a card.
 
 use std::rc::Rc;
 
@@ -52,8 +53,8 @@ impl Ui {
         files.iter().filter(|f| !self.presented.contains_key(&f.path)).map(|f| f.path.clone()).collect()
     }
 
-    /// The conversation item for presented files. `col` is the column's width, `local` whether this client holds the files.
-    pub fn presented_files(&self, i: &I18n, key: u64, caption: &str, files: &[FileRef], col: f32, local: bool, on: OnPresent, p: &Pal) -> AnyElement {
+    /// The conversation item for presented files. `col` is the column's width, `local` whether this client holds the files, `fetch` whether it can get them from the host by blob (card #727, ADR 0102).
+    pub fn presented_files(&self, i: &I18n, key: u64, caption: &str, files: &[FileRef], col: f32, local: bool, fetch: bool, on: OnPresent, p: &Pal) -> AnyElement {
         // Pictures first (as one image or one strip), in the order the agent gave them; a picture that could not be read is a card like the rest.
         let mut pics: Vec<Img> = vec![];
         let mut loading = 0;
@@ -76,7 +77,7 @@ impl Ui {
                 col_el = col_el.child(div().debug_selector(|| "present-caption".to_string()).text_size(z(TXT_SM)).text_color(p.muted).child(caption.to_string()));
             }
             for (n, f) in &cards {
-                col_el = col_el.child(self.file_card(i, key * 32 + *n as u64, f, local, on.clone(), p));
+                col_el = col_el.child(self.file_card(i, key * 32 + *n as u64, f, local || fetch, on.clone(), p));
             }
         }
         let live: Vec<String> = files.iter().filter(|f| !matches!(self.presented.get(&f.path), Some(Presented::Missing))).map(|f| f.path.clone()).collect();
@@ -90,13 +91,13 @@ impl Ui {
                             .small()
                             .icon(Icon::empty().path(ph!("download-simple")))
                             .label(i.t("present-download-all"))
-                            .disabled(!local || live.is_empty())
+                            .disabled(!(local || fetch) || live.is_empty())
                             .on_click(move |_, window, cx| on(&PresentAct::Download(live.clone()), window, cx)),
                     ),
                 ),
             );
         }
-        if !local {
+        if !local && !fetch {
             col_el = col_el.child(div().debug_selector(|| "present-remote".to_string()).text_size(z(TXT_SM)).text_color(p.muted).child(i.t("present-remote")));
         }
         col_el.into_any_element()
@@ -200,13 +201,14 @@ mod tests {
         caption: String,
         files: Vec<FileRef>,
         local: bool,
+        fetch: bool,
     }
 
     impl Render for Host {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let p = Pal::of(cx);
             let on: OnPresent = Rc::new(|act, _, _| PRESSED.with(|r| r.borrow_mut().push(act.clone())));
-            div().w(z(700.)).child(self.ui.presented_files(&I18n::new(moe_i18n::Lang::En), 7, &self.caption, &self.files, 700., self.local, on, &p))
+            div().w(z(700.)).child(self.ui.presented_files(&I18n::new(moe_i18n::Lang::En), 7, &self.caption, &self.files, 700., self.local, self.fetch, on, &p))
         }
     }
 
@@ -225,7 +227,7 @@ mod tests {
                 }
                 ui.presented.insert(path, what);
             }
-            Host { ui, caption, files, local }
+            Host { ui, caption, files, local, fetch: false }
         });
         vcx.simulate_resize(size(px(1000.), px(800.)));
         for mode in ["light", "dark"] {

@@ -369,3 +369,39 @@ fn a_read_device_cannot_attach_a_file(cx: &mut TestAppContext) {
     assert_eq!(daemon.writes(), vec![]);
     assert_eq!(shell.read_with(vcx, |s, _| s.attachments.len()), 0);
 }
+
+// Card #727: a presented file opens and downloads by GetBlob with the session and the path of the item, never a path read on the page.
+#[gpui::test]
+fn a_presented_file_card_fetches_by_blob_with_session_and_path(cx: &mut TestAppContext) {
+    let (daemon, browser, shell, vcx) = rig(cx, "control", false);
+    let sid = shell.read_with(vcx, |s, _| {
+        use moe_ui::shell::ShellReads as _;
+        assert!(!s.files_local() && s.files_by_blob(), "a browser holds no files and fetches by blob");
+        s.sessions().by_key(KEY).map(|x| x.id()).unwrap()
+    });
+    shell.update(vcx, |s, cx| s.present_open(sid, "/work/moe/out/model.3mf".into(), cx));
+    shell.update(vcx, |s, cx| s.present_download(sid, vec!["/work/moe/out/a.txt".into(), "/work/moe/out/b.txt".into()], cx));
+    vcx.run_until_parked();
+    draw(vcx, 2);
+    let asked: Vec<_> = daemon.sent.borrow().iter().filter_map(|c| match c {
+        Command::GetBlob { sha256, session_id: Some(s), path: Some(p) } => Some((sha256.clone(), s.clone(), p.clone())),
+        _ => None,
+    }).collect();
+    assert_eq!(asked.len(), 3);
+    assert!(asked.iter().all(|(h, s, _)| h.is_empty() && s == KEY), "{asked:?}");
+    let saved: Vec<String> = browser.saved.borrow().iter().map(|(n, _, _)| n.clone()).collect();
+    assert_eq!(saved, ["model.3mf", "a.txt", "b.txt"]);
+}
+
+#[gpui::test]
+fn a_read_device_asks_for_no_presented_file(cx: &mut TestAppContext) {
+    let (daemon, browser, shell, vcx) = rig(cx, "read", false);
+    let sid = shell.read_with(vcx, |s, _| {
+        use moe_ui::shell::ShellReads as _;
+        s.sessions().by_key(KEY).map(|x| x.id()).unwrap()
+    });
+    shell.update(vcx, |s, cx| s.present_open(sid, "/work/moe/out/model.3mf".into(), cx));
+    vcx.run_until_parked();
+    assert!(daemon.sent.borrow().iter().all(|c| !matches!(c, Command::GetBlob { .. })));
+    assert!(browser.saved.borrow().is_empty());
+}
