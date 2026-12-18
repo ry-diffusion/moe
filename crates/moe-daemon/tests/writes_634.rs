@@ -202,6 +202,8 @@ fn writes(card: i64, session: &str) -> Vec<Command> {
         Command::AcknowledgeConsequences { card, project: None },
         Command::CouncilOverturn { decision: card },
         Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() },
+        // Download is a control action too (card #724): the bytes of a session's pictures are not for a device that was paired to look.
+        Command::GetBlob { sha256: "0".repeat(64) },
     ]
 }
 
@@ -248,10 +250,20 @@ fn every_write_gets_not_found_from_the_host_for_a_session_or_card_that_does_not_
     let mut boss = rig.pair(Scope::Control, "boss");
     for cmd in writes(9_999_999, "nobody") {
         let kind = cmd.kind();
+        if kind == "get_blob" {
+            assert_eq!(code(boss.ask(cmd)), ErrorCode::NotFound, "no such blob");
+            assert_eq!(code(boss.ask(Command::GetBlob { sha256: "/etc/passwd".into() })), ErrorCode::BadRequest, "a path is not a name");
+            continue;
+        }
         if kind == "upload_blob" {
             // No target to miss: a bad payload is the typed refusal.
             assert!(boss.ask(cmd).is_ok(), "{kind}");
             assert_eq!(code(boss.ask(Command::UploadBlob { mime: "image/png".into(), data: "!!".into() })), ErrorCode::BadRequest);
+            assert_eq!(code(boss.ask(Command::UploadBlob { mime: "text/html".into(), data: "aGk=".into() })), ErrorCode::BadRequest, "only pictures");
+            // Upload then download by hash: the bytes come back as they went, with no path in the reply.
+            let Ok(Reply::BlobStored(b)) = boss.ask(Command::UploadBlob { mime: "image/png".into(), data: "iVBORw0KGgo=".into() }) else { panic!("upload") };
+            let Ok(Reply::Blob(got)) = boss.ask(Command::GetBlob { sha256: b.sha256 }) else { panic!("download") };
+            assert_eq!((got.mime.as_str(), got.data.as_str()), ("image/png", "iVBORw0KGgo="));
             continue;
         }
         assert_eq!(code(boss.ask(cmd)), ErrorCode::NotFound, "{kind}");

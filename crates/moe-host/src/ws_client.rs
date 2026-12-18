@@ -496,7 +496,7 @@ mod tests {
                 let Message::Binary(b) = ws.read().unwrap() else { panic!("hello must be binary") };
                 let hello = HelloFrame::from_wire(&b).unwrap().hello;
                 seen.push((auth.lock().unwrap().clone(), b.to_vec(), hello.resume_from));
-                let welcome = WelcomeFrame { welcome: Welcome { protocol_min: ProtoVersion(1), protocol_max: ProtoVersion(1), head_seq: 7 } };
+                let welcome = WelcomeFrame { welcome: Welcome { protocol_min: ProtoVersion(1), protocol_max: ProtoVersion(1), head_seq: 7, scope: None } };
                 ws.send(Message::Binary(welcome.to_wire().unwrap().into())).unwrap();
                 if round == 0 {
                     // One event with seq 7, then read the client's command and drop the link without answering it.

@@ -51,7 +51,6 @@ pub fn need(c: &Command) -> Need {
         | Command::SearchSessions { .. }
         | Command::BoardSnapshot { .. }
         | Command::GetCard { .. }
-        | Command::GetBlob { .. }
         | Command::ListDir { .. }
         | Command::ListDevices
         | Command::Ping => Need::Read,
@@ -62,7 +61,9 @@ pub fn need(c: &Command) -> Need {
         | Command::AnswerPermission { .. }
         | Command::Stop { .. }
         | Command::Archive { .. }
+        // Blobs are bytes that came from a session or a device: both directions are control (card #724, ADR 0064 amendment).
         | Command::UploadBlob { .. }
+        | Command::GetBlob { .. }
         | Command::MoveCard { .. }
         | Command::DecideCard { .. }
         | Command::AcknowledgeConsequences { .. }
@@ -135,6 +136,9 @@ mod tests {
         assert!(refusal(Scope::Control, &send).is_none());
         assert!(refusal(Scope::Read, &send).unwrap().contains("control scope"));
         assert!(refusal(Scope::Read, &Command::Ping).is_none() && refusal(Scope::Read, &Command::ListSessions { all: None, status: None, project: None, session_id: None }).is_none());
+        for t in [Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() }, Command::GetBlob { sha256: "0".repeat(64) }] {
+            assert!(refusal(Scope::Read, &t).is_some() && refusal(Scope::Control, &t).is_none(), "blobs in both directions need control: {t:?}");
+        }
         for t in [Command::TermOpen { cwd: None, title: None }, Command::ForwardPort { port: 3000 }, Command::OpenStream { port: 1, kind: None }] {
             assert!(refusal(Scope::Read, &t).is_some(), "terminals and ports need control: {t:?}");
         }

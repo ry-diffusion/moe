@@ -44,6 +44,10 @@ pub struct Welcome {
     pub protocol_min: ProtoVersion,
     pub protocol_max: ProtoVersion,
     pub head_seq: u64,
+    /// The device's scope (`read` or `control`, ADR 0064), so a client shows what it may do enabled. A hint for the UI only: the daemon
+    /// checks the scope on every command. Absent from an older daemon (card #724).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// `{"welcome":{...}}`

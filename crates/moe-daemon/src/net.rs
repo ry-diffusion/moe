@@ -645,7 +645,7 @@ mod server {
         let mut client = hub.connect_in_process();
         let (head_seq, resumed) = client.attach(hello.resume_from, now_ms());
         tracing::info!(device = %session.device_id, client = ?hello.client, version = version.0, head_seq, ?resumed, "client connected");
-        let welcome = WelcomeFrame { welcome: Welcome { protocol_min: *served.start(), protocol_max: *served.end(), head_seq } };
+        let welcome = WelcomeFrame { welcome: Welcome { protocol_min: *served.start(), protocol_max: *served.end(), head_seq, scope: session.scope_now().ok().map(|s| s.as_str().to_string()) } };
         if !welcome.to_wire().is_ok_and(|b| send_bytes(&mut ws, b).is_ok()) {
             return;
         }

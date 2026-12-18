@@ -6,7 +6,6 @@
 //! `move_card_planned`, `decide_card`, `acknowledge_card`. Who may send which command is the daemon's `policy` (ADR 0064), checked once
 //! before dispatch, default-deny; a command that gets here is the user's own, as on the desktop (no caller session, no lease).
 
-use moe_core::Img;
 use moe_proto::{Answered, Archived, BlobStored, CardNote, Command, Delivered as DeliveredReply, ErrorCode, Lane, MessageReply, Moved, Overturned, ProtoError, Reply, SettingsValues};
 
 use crate::host::Host;
@@ -15,7 +14,7 @@ use crate::orchestra::cards::{MoveArgs, moved_message, move_write};
 use crate::orchestra::council::OverturnRefusal;
 use crate::relay::Outbound;
 use crate::store;
-use crate::write::{WritePlan, bad, board_failure, missing, priority_code, refused};
+use crate::write::{WritePlan, board_failure, missing, priority_code, refused};
 
 fn closing() -> ProtoError {
     ProtoError::new(ErrorCode::Internal, "the database is not answering")
@@ -33,7 +32,7 @@ impl Host {
                 let skipped = i.t("ask-skipped");
                 self.answer_permission(session_id, None, *index, option_id.clone(), answers.clone(), *remember, skipped, &i).map(|()| Answered { answered: true }.into())
             }
-            Command::UploadBlob { mime, data } => Img::from_b64(mime, data).ok_or_else(|| bad("data is not base64")).map(|img| BlobStored { sha256: self.stash_image(img).sha256 }.into()),
+            Command::UploadBlob { mime, data } => crate::write::upload_image(mime, data).map(|img| BlobStored { sha256: self.stash_image(img).sha256 }.into()),
             Command::MoveCard { card, lane, note, depends_on, project: _ } => self.headless_move(hub, *card, *lane, note.as_deref(), depends_on.as_deref()),
             Command::DecideCard { card, text, project: _ } => self.decide_card(*card, text).map(|message| CardNote { card: *card, message }.into()),
             Command::AcknowledgeConsequences { card, project: _ } => self.acknowledge_card(*card).map_err(board_failure).map(|message| CardNote { card: *card, message }.into()),

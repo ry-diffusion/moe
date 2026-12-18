@@ -1,0 +1,260 @@
+//! The writes of the browser client (card #724, ADR 0049 sections 2 and 9, ADR 0064): send and steer from the composer, pictures by
+//! `UploadBlob`, pictures out by `GetBlob`, card moves. Every one is a protocol command, never a path of the host: what the user picks or
+//! pastes is bytes in the page, and what the daemon keeps is named by its SHA-256.
+//!
+//! The device's scope decides what is enabled ([`Scope`]); it is a hint for the screen, since the daemon refuses a `read` device's write
+//! itself (`moe-daemon/src/policy.rs`). The clipboard is read only from the handler of the user's own paste ([`moe_ui::platform::Gesture`]).
+
+use base64::Engine as _;
+use gpui::{ClipboardEntry, Context};
+use moe_core::Img;
+use moe_proto::{Command, ErrorCode, ImageRef, Lane, ProtoError, Reply, RequestId};
+use moe_ui::platform::{Gesture, PickedFile, platform};
+
+use crate::WebShell;
+
+/// Most pictures one message may carry: what the host's stash holds (`moe-host` `STASH_MAX`) leaves room for other clients.
+pub const MAX_ATTACHMENTS: usize = 8;
+/// Largest picture the page uploads, the host's own cap (`moe-host` `BLOB_MAX_BYTES`): refused here before the bytes are encoded.
+pub const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
+
+/// What the daemon said this device may do (ADR 0064).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scope {
+    /// Not told yet, or an older daemon: treated as `read`, so nothing is offered that may be refused.
+    #[default]
+    Unknown,
+    Read,
+    Control,
+}
+
+impl Scope {
+    pub fn parse(s: Option<&str>) -> Self {
+        match s {
+            Some("control") => Self::Control,
+            Some("read") => Self::Read,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// Sends, steers, moves and uploads.
+    pub fn writes(self) -> bool {
+        self == Self::Control
+    }
+}
+
+/// A picture in the composer: its bytes, and the hash the daemon gave once it was uploaded.
+pub struct Attached {
+    pub id: u64,
+    pub img: Img,
+    pub sha256: Option<String>,
+    pub failed: bool,
+}
+
+/// What a command in flight was for, so its answer lands in the right place.
+pub enum Pending {
+    Upload(u64),
+    Send,
+    Move { card: i64, guessed: Lane, before: Lane },
+    Download { name: String },
+}
+
+impl WebShell {
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    /// Tells the user something in the toast stack, as the app itself ("Moe").
+    pub(crate) fn say(&mut self, id: &str, title: String, red: bool, cx: &mut Context<Self>) {
+        let n = moe_core::notice::Notification {
+            title,
+            body: None,
+            color: if red { moe_core::notice::Color::Red } else { moe_core::notice::Color::Muted },
+            progress: moe_core::notice::Progress::None,
+            sticky: false,
+            buttons: vec![],
+        };
+        self.toasts.set("Moe", id, n, self.now_ms.get());
+        cx.notify();
+    }
+
+    fn refuse_read(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.scope.writes() {
+            return false;
+        }
+        let why = self.i18n.t("web-read-only");
+        self.say("web-read-only", why, false, cx);
+        true
+    }
+
+    /// A picture arrives in the composer (pasted, picked or dropped): it goes up at once, by `UploadBlob`.
+    pub fn attach_image(&mut self, mime: &str, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if self.refuse_read(cx) {
+            return;
+        }
+        if self.attachments.len() >= MAX_ATTACHMENTS {
+            let why = self.i18n.t("web-too-many");
+            self.say("web-attach", why, true, cx);
+            return;
+        }
+        if bytes.len() > MAX_BLOB_BYTES || !matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp") {
+            let why = self.i18n.t("web-bad-picture");
+            self.say("web-attach", why, true, cx);
+            return;
+        }
+        self.next_attachment += 1;
+        let id = self.next_attachment;
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let rid = self.client.send(Command::UploadBlob { mime: mime.to_string(), data });
+        self.pending.insert(rid, Pending::Upload(id));
+        self.attachments.push(Attached { id, img: Img::new(mime, bytes), sha256: None, failed: false });
+        cx.notify();
+    }
+
+    /// ⌘V / Ctrl+V: the one place that reads the clipboard, inside the paste handler. A picture becomes an upload, text goes into the box.
+    pub(crate) fn paste(&mut self, cx: &mut Context<Self>) {
+        let gesture = Gesture::in_handler();
+        self.clipboard_reads += 1;
+        let read = platform(cx).read_clipboard_in(cx, &gesture);
+        cx.spawn(async move |this, cx| {
+            let Some(item) = read.await else { return };
+            this.update(cx, |this, cx| this.pasted(&item, cx)).ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn pasted(&mut self, item: &gpui::ClipboardItem, cx: &mut Context<Self>) {
+        let mut text = String::new();
+        for e in item.entries() {
+            match e {
+                ClipboardEntry::Image(img) => self.attach_image(img.format.mime_type(), img.bytes.clone(), cx),
+                ClipboardEntry::String(s) => text.push_str(s.text()),
+                ClipboardEntry::ExternalPaths(_) => {}
+            }
+        }
+        if !text.is_empty() {
+            self.paste_text.push_str(&text);
+            cx.notify();
+        }
+    }
+
+    /// The attach button: the browser's own picker, for pictures. Bytes come back, never a path.
+    pub(crate) fn pick_images(&mut self, cx: &mut Context<Self>) {
+        if self.refuse_read(cx) {
+            return;
+        }
+        let gesture = Gesture::in_handler();
+        let picked = platform(cx).pick_files(cx, &gesture, true);
+        cx.spawn(async move |this, cx| {
+            let files: Vec<PickedFile> = picked.await;
+            this.update(cx, |this, cx| {
+                for f in files {
+                    this.attach_image(&f.mime, f.bytes, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn remove_attachment(&mut self, n: usize, cx: &mut Context<Self>) {
+        if n < self.attachments.len() {
+            self.attachments.remove(n);
+        }
+        cx.notify();
+    }
+
+    /// The send button and Enter: a running turn is steered (words only, the daemon's `Steer`), anything else is a `Send` with the uploaded
+    /// pictures named by hash. Waits for an upload that is still going rather than sending without it.
+    pub(crate) fn submit(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.refuse_read(cx) {
+            return;
+        }
+        let Some(key) = self.current.and_then(|id| self.roster_key(id)) else { return };
+        let text = self.textarea.read(cx).value().to_string();
+        if text.trim().is_empty() && self.attachments.is_empty() {
+            return;
+        }
+        if self.attachments.iter().any(|a| a.sha256.is_none() && !a.failed) {
+            let why = self.i18n.t("web-uploading");
+            self.say("web-uploading", why, false, cx);
+            return;
+        }
+        let images: Vec<ImageRef> = self.attachments.iter().filter_map(|a| a.sha256.clone().map(|sha256| ImageRef { mime: a.img.mime.clone(), sha256 })).collect();
+        let running = {
+            use moe_proto::SessionsRead as _;
+            self.roster.get(self.current.unwrap_or(0)).is_some_and(moe_proto::SessionRead::running)
+        };
+        let cmd = if running && images.is_empty() {
+            Command::Steer { session_id: key, message: text }
+        } else {
+            Command::Send { session_id: key, message: text, priority: None, images, files: vec![] }
+        };
+        let id = self.client.send(cmd);
+        self.pending.insert(id, Pending::Send);
+        self.attachments.clear();
+        self.textarea.update(cx, |t, cx| t.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// A card dragged to `lane`: shown at once, sent as `MoveCard`, taken back if the daemon refuses.
+    pub(crate) fn move_card(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if !self.scope.writes() {
+            return Err(self.i18n.t("web-read-only"));
+        }
+        let lane = Lane::from_code(lane).ok_or_else(|| format!("unknown lane {lane}"))?;
+        let Some(before) = self.board.show_lane(id, lane) else { return Ok(()) };
+        let rid = self.client.send(Command::MoveCard { card: id, lane, note: None, depends_on: None, project: None });
+        self.pending.insert(rid, Pending::Move { card: id, guessed: lane, before });
+        cx.notify();
+        Ok(())
+    }
+
+    /// Download of a picture by its hash: `GetBlob`, then the page's own save (`Platform::save_bytes`).
+    pub fn download_blob(&mut self, sha256: &str, name: &str, cx: &mut Context<Self>) {
+        if !self.scope.writes() {
+            let why = self.i18n.t("web-read-only");
+            self.say("web-read-only", why, false, cx);
+            return;
+        }
+        let id = self.client.send(Command::GetBlob { sha256: sha256.to_string() });
+        self.pending.insert(id, Pending::Download { name: name.to_string() });
+    }
+
+    /// An answer to a command this module sent. True when it was one of ours.
+    pub(crate) fn answered(&mut self, id: RequestId, result: Result<Reply, ProtoError>, cx: &mut Context<Self>) -> bool {
+        let Some(what) = self.pending.remove(&id) else { return false };
+        match (what, result) {
+            (Pending::Upload(n), Ok(Reply::BlobStored(b))) => {
+                if let Some(a) = self.attachments.iter_mut().find(|a| a.id == n) {
+                    a.sha256 = Some(b.sha256);
+                }
+            }
+            (Pending::Upload(n), Err(e)) => {
+                self.attachments.retain(|a| a.id != n);
+                self.say("web-attach", e.message, true, cx);
+            }
+            (Pending::Move { card, guessed, before }, Err(e)) => {
+                self.board.undo_lane(card, guessed, before);
+                self.say("web-move", e.message, true, cx);
+            }
+            (Pending::Send, Err(e)) => {
+                let msg = if e.code == ErrorCode::Forbidden { self.i18n.t("web-read-only") } else { e.message };
+                self.say("web-send", msg, true, cx);
+            }
+            (Pending::Download { name }, Ok(Reply::Blob(b))) => {
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b.data.as_bytes()) {
+                    let task = platform(cx).save_bytes(cx, &name, &b.mime, bytes);
+                    cx.spawn(async move |_, _| {
+                        task.await;
+                    })
+                    .detach();
+                }
+            }
+            (Pending::Download { .. }, Err(e)) => self.say("web-download", e.message, true, cx),
+            _ => {}
+        }
+        cx.notify();
+        true
+    }
+}

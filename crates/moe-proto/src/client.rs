@@ -14,6 +14,11 @@ pub trait Client {
     fn send(&mut self, cmd: Command) -> RequestId;
     /// Everything that arrived since the last call, oldest first.
     fn poll(&mut self) -> Vec<Envelope>;
+    /// The scope the daemon said this device has (`read` or `control`), once known. A hint for what the UI enables; `None` before the
+    /// welcome, from an older daemon, and for an in-process client (which is the host's own user).
+    fn scope(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The board as a client sees it: every card, kept current by events. Reading it costs nothing

@@ -234,7 +234,7 @@ fn events() -> Vec<Event> {
 fn handshake() {
     golden("hello", &HelloFrame { hello: Hello { protocol: PROTOCOL, client: ClientKind::Desktop, resume_from: Some(41) } });
     golden("hello_fresh", &HelloFrame { hello: Hello { protocol: PROTOCOL, client: ClientKind::Web, resume_from: None } });
-    golden("welcome", &WelcomeFrame { welcome: Welcome { protocol_min: ProtoVersion(1), protocol_max: PROTOCOL, head_seq: 4000 } });
+    golden("welcome", &WelcomeFrame { welcome: Welcome { protocol_min: ProtoVersion(1), protocol_max: PROTOCOL, head_seq: 4000, scope: None } });
 }
 
 #[test]

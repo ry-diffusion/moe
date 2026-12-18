@@ -5914,6 +5914,7 @@ dependencies = [
 name = "moe-web-app"
 version = "2026.11.1"
 dependencies = [
+ "base64 0.22.1",
  "console_error_panic_hook",
  "futures",
  "gpui-kit",
@@ -5927,6 +5928,7 @@ dependencies = [
  "serde_json",
  "tracing",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

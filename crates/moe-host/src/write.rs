@@ -17,6 +17,40 @@ pub type Failure = ProtoError;
 /// Uploaded images the host keeps until a `Send` picks them up (a client uploads, then sends).
 const STASH_MAX: usize = 32;
 
+/// The most bytes one uploaded or downloaded blob may hold (card #724). The daemon's own text frame cap (1 MiB, ADR 0064 item 6) is the tighter
+/// limit over the wire today; this one holds for every transport, and with the stash's count (`STASH_MAX`) bounds what a client can park here.
+pub const BLOB_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// The picture types a blob may be. A blob is an image a `Send` names; anything else (an executable, a page, a script) is refused at the door.
+const BLOB_MIMES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// What `UploadBlob` accepts: standard base64 of at most [`BLOB_MAX_BYTES`], with a picture mime. The size is judged on the text before
+/// anything is decoded. There is no path in the command and none is ever read: the host's files are not reachable through a blob.
+pub fn upload_image(mime: &str, data: &str) -> Result<Img, Failure> {
+    if !BLOB_MIMES.contains(&mime) {
+        return Err(bad(format!("a blob must be one of {}", BLOB_MIMES.join(", "))));
+    }
+    if data.len() > BLOB_MAX_BYTES / 3 * 4 + 4 {
+        return Err(bad(format!("blob is larger than {BLOB_MAX_BYTES} bytes")));
+    }
+    let img = Img::from_b64(mime, data).ok_or_else(|| bad("data is not base64"))?;
+    if img.bytes.len() > BLOB_MAX_BYTES {
+        return Err(bad(format!("blob is larger than {BLOB_MAX_BYTES} bytes")));
+    }
+    Ok(img)
+}
+
+/// The type of a stored blob, from its first bytes: the store keeps bytes by hash and no mime.
+fn sniff(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "image/gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        _ => "application/octet-stream",
+    }
+}
+
 pub fn priority_code(p: Option<Priority>) -> &'static str {
     match p.unwrap_or_default() {
         Priority::Now => "now",
@@ -339,6 +373,21 @@ impl Host {
         r
     }
 
+    /// `GetBlob`: the bytes of the blob whose SHA-256 is `sha256`, from the upload stash or the store. Only a 64-hex hash is a name: no path
+    /// is accepted, none is read and none is returned, so the reply cannot tell a client where anything lives on the host.
+    pub fn get_blob(&self, sha256: &str) -> Result<moe_proto::BlobData, Failure> {
+        use base64::Engine as _;
+        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            return Err(bad("a blob is named by its lowercase hex SHA-256"));
+        }
+        let from_stash = self.blob_stash.iter().find(|i| i.sha256() == sha256).map(|i| i.bytes.to_vec());
+        let bytes = from_stash.or_else(|| crate::store::read("blob", |db| db.get_blob(sha256)).flatten()).ok_or_else(|| ProtoError::new(ErrorCode::NotFound, "no such blob"))?;
+        if bytes.len() > BLOB_MAX_BYTES {
+            return Err(bad(format!("blob is larger than {BLOB_MAX_BYTES} bytes")));
+        }
+        Ok(moe_proto::BlobData { mime: sniff(&bytes).into(), data: base64::engine::general_purpose::STANDARD.encode(&bytes) })
+    }
+
     /// Takes the image a `Send` names by hash out of the stash.
     pub fn take_stashed(&mut self, r: &ImageRef) -> Result<Img, Failure> {
         let at = self.blob_stash.iter().position(|i| i.sha256() == r.sha256).ok_or_else(|| bad(format!("image {} was not uploaded", r.sha256)))?;
@@ -369,6 +418,35 @@ mod tests {
             h.stash_image(Img::new("image/png", n.to_le_bytes().to_vec()));
         }
         assert_eq!(h.blob_stash.len(), STASH_MAX);
+    }
+
+    #[test]
+    fn an_upload_is_a_small_picture_and_never_a_path() {
+        use base64::Engine as _;
+        let b64 = |n: usize| base64::engine::general_purpose::STANDARD.encode(vec![7u8; n]);
+        assert!(upload_image("image/png", &b64(10)).is_ok());
+        assert!(upload_image("image/png", &b64(BLOB_MAX_BYTES)).is_ok(), "exactly the limit passes");
+        assert_eq!(upload_image("image/png", &b64(BLOB_MAX_BYTES + 1)).unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(upload_image("image/png", &"A".repeat(BLOB_MAX_BYTES * 2)).unwrap_err().code, ErrorCode::BadRequest, "judged before decoding");
+        for mime in ["text/html", "application/x-sh", "../../etc/passwd", ""] {
+            assert_eq!(upload_image(mime, &b64(4)).unwrap_err().code, ErrorCode::BadRequest, "{mime}");
+        }
+        // A path where the bytes should be is not base64 (the `/` is, so it needs more than the alphabet to be refused).
+        assert_eq!(upload_image("image/png", "/etc/passwd").unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(upload_image("image/png", "!!").unwrap_err().code, ErrorCode::BadRequest);
+    }
+
+    #[test]
+    fn get_blob_answers_by_hash_only_and_returns_the_bytes_and_a_type_never_a_path() {
+        let mut h = Host::new();
+        let r = h.stash_image(Img::new("image/png", [&[0x89, b'P', b'N', b'G'][..], b"rest"].concat()));
+        let got = h.get_blob(&r.sha256).unwrap();
+        assert_eq!(got.mime, "image/png");
+        assert!(!got.data.contains('/') || got.data.len() > 4, "the reply is the bytes");
+        for name in ["/etc/passwd", "../x", "", "ABCDEF", &"g".repeat(64), &"A".repeat(64), &format!("{}/", &r.sha256[..63])] {
+            assert_eq!(h.get_blob(name).unwrap_err().code, ErrorCode::BadRequest, "{name:?} is not a blob name");
+        }
+        assert_eq!(h.get_blob(&"0".repeat(64)).unwrap_err().code, ErrorCode::NotFound);
     }
 
     #[test]
