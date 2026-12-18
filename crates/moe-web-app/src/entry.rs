@@ -25,6 +25,7 @@ pub fn start(url: String) -> Result<(), JsValue> {
     gpui::application().with_assets(gpui::assets::Assets::new("")).run(move |cx: &mut App| {
         let _keep = &keep;
         gpui::component::init(cx);
+        moe_ui::platform::install(cx, crate::web_platform::WebPlatform);
         if let Err(e) = cx.text_system().add_fonts(crate::FONTS.iter().map(|f| Cow::Borrowed(*f)).collect()) {
             tracing::warn!(error = %e, "bundled fonts not loaded");
         }

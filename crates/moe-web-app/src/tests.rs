@@ -158,7 +158,7 @@ fn the_link_says_hello_as_web_holds_commands_until_the_welcome_and_resumes() {
     assert_eq!(HelloFrame::from_wire(&out[0]).unwrap(), HelloFrame { hello: Hello { protocol: PROTOCOL, client: ClientKind::Web, resume_from: None } });
     assert_eq!(link.borrow().state(), State::Hello);
 
-    let welcome = WelcomeFrame { welcome: Welcome { protocol_min: ProtoVersion(1), protocol_max: ProtoVersion(1), head_seq: 4 } }.to_wire().unwrap();
+    let welcome = WelcomeFrame { welcome: Welcome { protocol_min: ProtoVersion(1), protocol_max: ProtoVersion(1), head_seq: 4, scope: None } }.to_wire().unwrap();
     link.borrow_mut().received(&welcome);
     assert_eq!(link.borrow().state(), State::Ready);
     let out = link.borrow_mut().take_out();
@@ -180,7 +180,7 @@ fn the_link_closes_on_a_protocol_it_does_not_speak() {
     let mut link = Link::default();
     link.opened();
     let _ = link.take_out();
-    link.received(&WelcomeFrame { welcome: Welcome { protocol_min: ProtoVersion(2), protocol_max: ProtoVersion(3), head_seq: 0 } }.to_wire().unwrap());
+    link.received(&WelcomeFrame { welcome: Welcome { protocol_min: ProtoVersion(2), protocol_max: ProtoVersion(3), head_seq: 0, scope: None } }.to_wire().unwrap());
     assert_eq!(link.state(), State::Closed);
     assert!(link.why_closed().is_some_and(|w| w.contains("2..=3")));
 }

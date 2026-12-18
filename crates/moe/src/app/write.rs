@@ -15,7 +15,7 @@ use moe_core::{Img, Item};
 use moe_proto::{Answered, Archived, BlobStored, Command, Delivered as DeliveredReply, ErrorCode, ImageRef, MessageReply, ProtoError, Reply, SessionStarted};
 
 use moe_host::mcp_rules::Delivery as How;
-use moe_host::write::{Failure, bad, priority_code, refused};
+use moe_host::write::{Failure, priority_code, refused};
 use super::*;
 
 /// A session write command waiting for its turn, and where its answer goes (card #545).
@@ -88,7 +88,7 @@ impl Moe {
                 let _ = tx.send(self.new_session_command(cmd, caller, cx));
             }
             Command::UploadBlob { mime, data } => {
-                let _ = tx.send(Img::from_b64(mime, data).ok_or_else(|| bad("data is not base64")).map(|img| BlobStored { sha256: self.stash_image(img).sha256 }.into()));
+                let _ = tx.send(moe_host::write::upload_image(mime, data).map(|img| BlobStored { sha256: self.stash_image(img).sha256 }.into()));
             }
             _ => {
                 self.write_queue.jobs.push_back(WriteJob { cmd: cmd.clone(), caller, reply: tx });

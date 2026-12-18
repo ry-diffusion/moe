@@ -32,3 +32,9 @@ Easier: one flow to pair, a device works at once, the host's shell is the single
 ## Amendment (card #543, ADR 0101)
 
 Item 5's 403 for any request with an `Origin` is now the default only: the wasm client enters with an `HttpOnly; Secure; SameSite=Strict` cookie, a CSRF token, an allowed Origin and a checked Host, all configured outside the repository (ADR 0101). Item 10's cookie, CSRF and `Host` check are built there; the route-enumeration test also allows the browser pairing page.
+
+## Amendment (card #724, browser writes and blobs)
+
+- **`GetBlob` needs `control`**, like `UploadBlob`. ADR 0049 section 7.11 listed `read` as "list, view, board snapshot, notices, resource samples"; the bytes of a session's pictures are not in that list, and a device paired `--read` is one the user wanted to look and not to carry things away. A `read` device is refused `UploadBlob`, `GetBlob` and every session or board write with `forbidden`, audited as `denied`; tests: `policy.rs` and `moe-daemon/tests/writes_634.rs`.
+- **A blob is a hash and some bytes.** `GetBlob` takes only a lowercase 64-hex SHA-256 (anything else is `bad_request`), never a path, and answers the bytes and a type sniffed from them, never where they were found. `UploadBlob` takes a picture type (`image/png`, `jpeg`, `gif`, `webp`) and at most 8 MiB decoded (judged on the text before decoding); the host's stash keeps 32 (`moe-host/src/write.rs`). Over the wire the 1 MiB frame cap of item 6 is the tighter limit today.
+- **The welcome carries the device's scope** (`Welcome.scope`, optional, so an older daemon or client is unaffected) so the browser can show what it may do enabled. It is only a hint for the screen: the daemon still checks every command.

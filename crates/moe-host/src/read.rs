@@ -137,6 +137,7 @@ impl Host {
                 found.depends_on = crate::store::read("card deps", |db| db.card_deps(found.id)).unwrap_or_default();
                 Ok(found.into())
             }
+            Command::GetBlob { sha256 } => self.get_blob(sha256).map(Into::into),
             other => Err(ProtoError::new(ErrorCode::NotAvailable, format!("{}: {NOT_AVAILABLE}", other.kind()))),
         }
     }

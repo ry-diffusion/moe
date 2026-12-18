@@ -60,7 +60,7 @@ impl ShellActions for WebShell {
     fn res_remove_worktree(&mut self, wt: moe_ui::taskmgr::ResWt, window: &mut Window, cx: &mut Context<Self>) {}
     fn layout_mut(&mut self, sid: u64) -> &mut moe_ui::tiles::Layout { self.layouts.entry(sid).or_default() }
     fn save_layout(&mut self, sid: u64, force: bool) {}
-    fn toggle_pane(&mut self, pane: moe_ui::tiles::Pane, window: &mut Window, cx: &mut Context<Self>) {}
+    fn toggle_pane(&mut self, pane: moe_ui::tiles::Pane, window: &mut Window, cx: &mut Context<Self>) { if pane == moe_ui::tiles::Pane::Resources { self.toggle_screen(crate::Screen::TaskManager, window, cx); } }
     fn place_pane(&mut self, sid: u64, pane: moe_ui::tiles::Pane, to: moe_ui::tiles::Placement, view: Option<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {}
     fn show_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>) {}
     fn toggle_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>) {}
@@ -71,13 +71,13 @@ impl ShellActions for WebShell {
     fn ask_pick(&mut self, sid: u64, idx: usize, o: usize, window: &mut Window, cx: &mut Context<Self>) {}
     fn ask_step(&mut self, sid: u64, idx: usize, step: moe_ui::ask::AskStep, focus: bool, window: &mut Window, cx: &mut Context<Self>) {}
     fn ask_overrule(&mut self, sid: u64, text: String, cx: &mut Context<Self>) {}
-    fn composer_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {}
+    fn composer_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) { self.submit(window, cx); }
     fn composer_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {}
-    fn composer_pick_images(&mut self, cx: &mut Context<Self>) {}
+    fn composer_pick_images(&mut self, cx: &mut Context<Self>) { self.pick_images(cx); }
     fn composer_pick_folder(&mut self, cx: &mut Context<Self>) {}
     fn composer_attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {}
-    fn composer_paste(&mut self, cx: &mut Context<Self>) -> bool { false }
-    fn composer_remove_image(&mut self, n: usize, cx: &mut Context<Self>) {}
+    fn composer_paste(&mut self, cx: &mut Context<Self>) -> bool { self.paste(cx); true }
+    fn composer_remove_image(&mut self, n: usize, cx: &mut Context<Self>) { self.remove_attachment(n, cx); }
     fn composer_remove_file(&mut self, n: usize, cx: &mut Context<Self>) {}
     fn composer_key(&mut self, key: moe_ui::composer::ComposerKey, window: &mut Window, cx: &mut Context<Self>) {}
     fn composer_slash_pick(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {}
@@ -104,7 +104,7 @@ impl ShellActions for WebShell {
     fn pick_folder(&mut self, cx: &mut Context<Self>) {}
     fn new_chat_with_bot(&mut self, bot: &str, window: &mut Window, cx: &mut Context<Self>) {}
     fn toggle_archived(&mut self, cx: &mut Context<Self>) {}
-    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {}
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) { self.toggle_screen(crate::Screen::Settings, window, cx); }
     fn click_session(&mut self, id: u64, modifiers: gpui::Modifiers, visible: &[u64], cx: &mut Context<Self>) {}
     fn move_session(&mut self, moved: u64, before: u64, cx: &mut Context<Self>) {}
     fn select_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {}
@@ -123,7 +123,7 @@ impl ShellActions for WebShell {
     fn toggle_board_details(&mut self, cx: &mut Context<Self>) {}
     fn board_open_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>) {}
     fn board_act(&mut self, project: &Path, act: moe_ui::board::BoardAct, cx: &mut Context<Self>) {}
-    fn board_move_card(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String> { Ok(()) }
+    fn board_move_card(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String> { self.move_card(id, lane, cx) }
     fn open_autopilot_dialog(&mut self, project: &Path, window: &mut Window, cx: &mut Context<Self>) {}
     fn watcher_toggle_panel(&mut self, cx: &mut Context<Self>) {}
     fn watcher_pause(&mut self, id: String, paused: bool, cx: &mut Context<Self>) {}
@@ -190,13 +190,25 @@ impl ShellActions for WebShell {
     fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {}
     fn open_chat_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {}
 
-    fn begin_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {}
+    fn begin_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.paste_text.is_empty() {
+            let text = std::mem::take(&mut self.paste_text);
+            let now = self.textarea.read(cx).value().to_string();
+            self.textarea.update(cx, |t, cx| t.set_value(format!("{now}{text}"), window, cx));
+        }
+    }
     fn composer_props(&self, p: &moe_ui::theme::Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> moe_ui::composer::ComposerProps {
         use moe_ui::composer::{AgentOpt, ModelPick};
         let agent = AgentOpt { code: "claude".into(), name: "Claude".into() };
+        let writes = self.scope.writes();
+        let typed = !self.textarea.read(cx).value().trim().is_empty();
+        let running = {
+            use moe_proto::SessionsRead as _;
+            self.current.and_then(|id| self.roster.get(id)).is_some_and(moe_proto::SessionRead::running)
+        };
         moe_ui::composer::ComposerProps {
-            input: self.textarea.clone(), running: false, empty: true, multiline: false, wide: false, gutter, images: vec![], files: vec![], design_chips: vec![],
-            slash: None, sleep: None, folder: "moe".into(), branch: None, can_pick_folder: true,
+            input: self.textarea.clone(), running, empty: !writes || (!typed && self.attachments.is_empty()), multiline: false, wide: false, gutter, images: self.attachments.iter().map(|a| a.img.clone()).collect(), files: vec![], design_chips: vec![],
+            slash: None, sleep: None, folder: "moe".into(), branch: None, can_pick_folder: false,
             model: ModelPick { agent: agent.clone(), agents: vec![agent], models: vec![], current: None, effort: None, locked: None },
             mode: "default".into(),
             ring: moe_ui::context_ring::ContextPopover {

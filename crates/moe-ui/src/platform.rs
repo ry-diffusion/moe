@@ -26,6 +26,27 @@ pub struct PickPaths {
     pub prompt: Option<String>,
 }
 
+/// Proof that the code runs inside a user's own input event (a key press, a click, a paste). A browser lets a page read the clipboard or open a
+/// file picker only then, and Moe asks for the same: the clipboard is never read from a timer, a frame or an event from the daemon (card #724).
+/// Only an input handler makes one: [`Gesture::in_handler`] is called at the top of the handler of the action itself.
+#[derive(Clone, Copy, Debug)]
+pub struct Gesture(());
+
+impl Gesture {
+    /// Call it only from the handler of a user's input event.
+    pub fn in_handler() -> Self {
+        Self(())
+    }
+}
+
+/// A file the user chose in the browser's picker: its bytes, never a path (the page has none, and the host's are not for a client).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickedFile {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
 /// The machine-dependent half of the UI. Pickers resolve to `None` when the user cancels or the
 /// target cannot show one.
 pub trait Platform {
@@ -35,6 +56,21 @@ pub trait Platform {
     fn pick_new_path(&self, cx: &mut App, dir: &Path, name: Option<&str>) -> Task<Option<PathBuf>>;
     /// The clipboard right now, or `None` when it cannot be read synchronously (the web).
     fn read_clipboard(&self, cx: &App) -> Option<ClipboardItem>;
+    /// The clipboard, read the way the web allows it: asynchronously, and only for a [`Gesture`]. The default is the synchronous read, which is
+    /// right for the native shell.
+    fn read_clipboard_in(&self, cx: &mut App, _: &Gesture) -> Task<Option<ClipboardItem>> {
+        let item = self.read_clipboard(cx);
+        cx.spawn(async move |_| item)
+    }
+    /// Asks for files from the user's own device and hands their bytes over (the web's `<input type=file>`). Empty when the user cancels or the
+    /// target has no such picker (the native shell picks paths with [`Self::pick_paths`] instead).
+    fn pick_files(&self, cx: &mut App, _: &Gesture, _images_only: bool) -> Task<Vec<PickedFile>> {
+        cx.spawn(async move |_| Vec::new())
+    }
+    /// Gives `bytes` to the user as a download named `name` (the web's blob and link). False when the target cannot.
+    fn save_bytes(&self, cx: &mut App, _name: &str, _mime: &str, _bytes: Vec<u8>) -> Task<bool> {
+        cx.spawn(async move |_| false)
+    }
     /// Opens a file, folder or URL with the system default.
     fn open_path(&self, target: &OsStr) -> io::Result<()>;
     /// Opens `dir` in a named app (an editor or the terminal), or the default when `app` is `None`.

@@ -7,5 +7,6 @@ WelcomeFrame {
             1,
         ),
         head_seq: 4000,
+        scope: None,
     },
 }

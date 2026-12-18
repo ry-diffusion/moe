@@ -29,17 +29,23 @@ pub struct Link {
     out: Vec<Vec<u8>>,
     inbox: Vec<Envelope>,
     why_closed: Option<String>,
+    scope: Option<String>,
 }
 
 impl Default for Link {
     fn default() -> Self {
-        Self { state: State::Connecting, next_id: 0, last_seq: None, held: Vec::new(), out: Vec::new(), inbox: Vec::new(), why_closed: None }
+        Self { state: State::Connecting, next_id: 0, last_seq: None, held: Vec::new(), out: Vec::new(), inbox: Vec::new(), why_closed: None, scope: None }
     }
 }
 
 impl Link {
     pub fn state(&self) -> State {
         self.state
+    }
+
+    /// The device's scope from the welcome.
+    pub fn scope(&self) -> Option<&str> {
+        self.scope.as_deref()
     }
 
     pub fn why_closed(&self) -> Option<&str> {
@@ -85,6 +91,7 @@ impl Link {
             State::Hello => match WelcomeFrame::from_wire(bytes) {
                 Ok(w) if w.welcome.protocol_min <= PROTOCOL && PROTOCOL <= w.welcome.protocol_max => {
                     self.state = State::Ready;
+                    self.scope.clone_from(&w.welcome.scope);
                     self.out.append(&mut self.held);
                 }
                 Ok(w) => self.close(format!("the daemon speaks protocol {}..={}, this client {}", w.welcome.protocol_min.0, w.welcome.protocol_max.0, PROTOCOL.0)),
@@ -156,6 +163,10 @@ impl Client for LinkClient {
 
     fn poll(&mut self) -> Vec<Envelope> {
         std::mem::take(&mut self.link.borrow_mut().inbox)
+    }
+
+    fn scope(&self) -> Option<String> {
+        self.link.borrow().scope().map(str::to_string)
     }
 }
 

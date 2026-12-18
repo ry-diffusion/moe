@@ -6,11 +6,15 @@
 //! or the native app.
 
 mod actions;
+pub mod compose;
 pub mod link;
 mod reads;
 mod roster;
+pub mod screens;
 #[cfg(target_family = "wasm")]
 pub mod entry;
+#[cfg(target_family = "wasm")]
+pub mod web_platform;
 #[cfg(target_family = "wasm")]
 pub mod socket;
 
@@ -20,12 +24,15 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::component::input::{InputState, TextareaState};
-use gpui::{AppContext as _, Context, Entity, FocusHandle, IntoElement, ListState, Render, ScrollHandle, Window};
+use gpui::prelude::*;
+use gpui::{Context, Entity, FocusHandle, IntoElement, ListState, Render, ScrollHandle, Window};
 use moe_proto::client::{BoardMirror, Client, FIRST_PAGE, ItemWindow, OLDER_PAGE, SessionMirror};
 use moe_proto::{Envelope, SessionRead};
 use moe_ui::Ui;
 
+pub use compose::Scope;
 pub use roster::Roster;
+pub use screens::Screen;
 
 /// The font files the web platform lacks (it has no system fonts), embedded: Moe's own Atkinson Hyperlegible Next (OFL).
 pub const FONTS: [&[u8]; 4] = [
@@ -53,7 +60,18 @@ pub struct WebShell {
     pub(crate) current: Option<u64>,
     pub(crate) board_project: Option<std::path::PathBuf>,
     pub(crate) now_ms: Cell<u64>,
-    client: Box<dyn Client>,
+    pub(crate) client: Box<dyn Client>,
+    pub(crate) scope: Scope,
+    pub(crate) screen: Screen,
+    pub(crate) single_window: bool,
+    pub(crate) settings_view: Option<Entity<moe_ui::settings::SettingsView<WebShell>>>,
+    pub(crate) attachments: Vec<compose::Attached>,
+    pub(crate) next_attachment: u64,
+    pub(crate) pending: HashMap<moe_proto::RequestId, compose::Pending>,
+    /// Text pasted from the clipboard, waiting for the next frame to go into the box (it needs the window).
+    pub(crate) paste_text: String,
+    /// How many times the clipboard was read: only the paste handler reads it (a test holds that).
+    pub clipboard_reads: u32,
     pub(crate) board: BoardMirror,
     pub(crate) sessions: SessionMirror,
     pub(crate) roster: Roster,
@@ -80,6 +98,15 @@ impl WebShell {
             board_project: None,
             now_ms: Cell::new(0),
             client,
+            scope: Scope::Unknown,
+            screen: Screen::Chat,
+            single_window: true,
+            settings_view: None,
+            attachments: Vec::new(),
+            next_attachment: 0,
+            pending: HashMap::new(),
+            paste_text: String::new(),
+            clipboard_reads: 0,
             board: BoardMirror::default(),
             sessions: SessionMirror::default(),
             roster: Roster::default(),
@@ -94,6 +121,7 @@ impl WebShell {
 
     /// One turn: ask for what the mirrors lack, fold in what arrived, and redraw when something changed. Returns true when it did.
     pub fn pump(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed_scope = false;
         if self.board.needs_fetch() {
             let id = self.client.send(moe_proto::Command::BoardSnapshot { project: None, card: None, lanes: vec![], all: Some(true) });
             self.board.fetch_sent(id);
@@ -109,9 +137,19 @@ impl WebShell {
             let id = self.client.send(cmd);
             self.sessions.sent(&key, id);
         }
+        let scope = Scope::parse(self.client.scope().as_deref());
+        if scope != self.scope {
+            self.scope = scope;
+            changed_scope = true;
+        }
         let arrived: Vec<Envelope> = self.client.poll();
-        let mut changed = false;
+        let mut changed = changed_scope;
         for env in arrived {
+            match &env.event {
+                moe_proto::Event::Reply { id, reply } => changed |= self.answered(*id, Ok(reply.clone()), cx),
+                moe_proto::Event::Error { id: Some(id), error } => changed |= self.answered(*id, Err(error.clone()), cx),
+                _ => {}
+            }
             changed |= self.board.apply(env.clone());
             changed |= self.sessions.apply(env);
         }
@@ -214,9 +252,13 @@ impl WebShell {
 impl Render for WebShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.pump(cx);
-        Ui::frame(self, window, cx)
+        let frame = Ui::frame(self, window, cx);
+        let overlay = self.screen_overlay(cx);
+        gpui::div().relative().size_full().child(frame).children(overlay)
     }
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_writes;

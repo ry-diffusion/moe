@@ -147,6 +147,8 @@ impl ShellReads for WebShell {
     fn rename_input(&self) -> &gpui::Entity<gpui::component::input::InputState> { &self.input }
     fn slow_io_pop(&self) -> (bool, bool) { (false, false) }
     fn booting(&self) -> bool { false }
+    /// The files of presented items are on the host, and a browser never reads the host's files: cards show their note, and a picture is a blob.
+    fn files_local(&self) -> bool { false }
     fn frame_focus(&self) -> &gpui::FocusHandle { &self.focus }
     fn board_project(&self) -> Option<PathBuf> { self.board_project.clone() }
     fn creating(&self) -> bool { false }
