@@ -24,7 +24,7 @@ fn setup(tag: &str) -> (Host, std::path::PathBuf, std::path::PathBuf) {
 
 /// Puts what the agent would have presented in the session's transcript.
 fn present(h: &mut Host, root: &std::path::Path, names: &[&str]) {
-    let files = moe_core::present::describe_all(root, &names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap();
+    let files = moe_core::present::describe_all(root, &names.iter().map(ToString::to_string).collect::<Vec<_>>()).unwrap();
     h.session_mut(1).unwrap().t.items.push(moe_core::Item::Files { caption: String::new(), files });
 }
 

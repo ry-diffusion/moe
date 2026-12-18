@@ -435,7 +435,7 @@ impl Host {
         if bytes.len() > BLOB_MAX_BYTES {
             return Err(bad(format!("{path}: larger than the {BLOB_MAX_BYTES} byte limit for opening a file here")));
         }
-        let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = real.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         let mime = moe_core::present::image_mime(&name).unwrap_or_else(|| sniff(&bytes));
         Ok(moe_proto::BlobData { mime: mime.into(), data: base64::engine::general_purpose::STANDARD.encode(&bytes) })
     }
