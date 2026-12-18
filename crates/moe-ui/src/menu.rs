@@ -454,14 +454,14 @@ mod tests {
             vcx.executor().advance_clock(Duration::from_millis(20));
             vcx.run_until_parked();
             vcx.update(|w, cx| w.draw(cx).clear(cx));
-            let asked = vcx.update(|w, cx| w.simulate_next_frame(cx));
+            let asked = vcx.update(gpui::Window::simulate_next_frame);
             assert!(asked > 0, "the exit asks for frames (context={context}, reduce={reduce})");
             settle(vcx, EXIT_DURATION + Duration::from_millis(100));
             settle(vcx, Duration::from_millis(50));
             assert!(!shown(vcx));
-            vcx.update(|w, cx| w.simulate_next_frame(cx));
+            vcx.update(gpui::Window::simulate_next_frame);
             vcx.update(|w, cx| w.draw(cx).clear(cx));
-            let left = vcx.update(|w, cx| w.simulate_next_frame(cx));
+            let left = vcx.update(gpui::Window::simulate_next_frame);
             assert_eq!(left, 0, "no frame requested after the exit (context={context}, reduce={reduce})");
         }
     }
