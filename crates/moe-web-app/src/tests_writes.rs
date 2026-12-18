@@ -35,7 +35,7 @@ impl Daemon {
     }
 
     fn writes(&self) -> Vec<Command> {
-        self.sent.borrow().iter().filter(|c| matches!(c, Command::Send { .. } | Command::Steer { .. } | Command::MoveCard { .. } | Command::UploadBlob { .. } | Command::UploadFile { .. } | Command::GetBlob { .. })).cloned().collect()
+        self.sent.borrow().iter().filter(|c| matches!(c, Command::Send { .. } | Command::Steer { .. } | Command::MoveCard { .. } | Command::UploadBlob { .. } | Command::UploadFile { .. } | Command::UploadChunk { .. } | Command::UploadFinish { .. } | Command::GetBlob { .. })).cloned().collect()
     }
 }
 
@@ -53,8 +53,8 @@ impl Client for Daemon {
                 sessions: vec![serde_json::from_value(serde_json::json!({"session_id": KEY, "title": "Hello web", "agent": "claude", "cwd": "/work/moe", "status": if self.running { "running" } else { "idle" }, "plan": [], "turns": 2, "tokens": 10})).unwrap()],
             })),
             Command::GetTranscriptPage { .. } => Ok(Reply::TranscriptPage(moe_proto::TranscriptPage { items: vec![], total: 0, has_more: false, loaded: true })),
-            Command::UploadBlob { .. } | Command::UploadFile { .. } | Command::GetBlob { .. } | Command::Send { .. } | Command::Steer { .. } | Command::MoveCard { .. } if read_only => forbidden(),
-            Command::UploadBlob { .. } | Command::UploadFile { .. } => Ok(Reply::BlobStored(BlobStored { sha256: SHA.into() })),
+            Command::UploadBlob { .. } | Command::UploadFile { .. } | Command::UploadChunk { .. } | Command::UploadFinish { .. } | Command::GetBlob { .. } | Command::Send { .. } | Command::Steer { .. } | Command::MoveCard { .. } if read_only => forbidden(),
+            Command::UploadBlob { .. } | Command::UploadFile { .. } | Command::UploadFinish { .. } => Ok(Reply::BlobStored(BlobStored { sha256: SHA.into() })),
             Command::GetBlob { .. } => Ok(Reply::Blob(BlobData { mime: "image/png".into(), data: "iVBORw0BAgM=".into() })),
             _ => Ok(Reply::Ack),
         };
@@ -404,4 +404,25 @@ fn a_read_device_asks_for_no_presented_file(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(daemon.sent.borrow().iter().all(|c| !matches!(c, Command::GetBlob { .. })));
     assert!(browser.saved.borrow().is_empty());
+}
+
+#[gpui::test]
+fn a_file_above_700_kib_goes_up_in_pieces_and_a_small_one_in_one_frame(cx: &mut TestAppContext) {
+    let (daemon, _browser, shell, vcx) = rig(cx, "control", false);
+    let small = vec![1u8; crate::compose::CHUNK_FROM_BYTES];
+    shell.update(vcx, |s, cx| s.attach_file("small.bin", "application/zip", small, cx));
+    assert!(matches!(daemon.writes().as_slice(), [Command::UploadFile { .. }]), "at the threshold it is still one frame");
+    let big: Vec<u8> = (0..=crate::compose::CHUNK_FROM_BYTES as u32).map(|i| (i % 251) as u8).collect();
+    shell.update(vcx, |s, cx| s.attach_file("big.bin", "application/zip", big.clone(), cx));
+    vcx.run_until_parked();
+    let sent = daemon.writes();
+    let rest = &sent[1..];
+    let Some((Command::UploadFinish { upload_id, chunks, size, sha256, image, name, .. }, pieces)) = rest.split_last() else { panic!("finish last: {rest:?}") };
+    assert_eq!((*chunks as usize, *size, *image, name.as_str()), (2, big.len() as u64, false, "big.bin"));
+    assert_eq!(sha256.len(), 64);
+    for (i, p) in pieces.iter().enumerate() {
+        let Command::UploadChunk { upload_id: u, index, data } = p else { panic!("piece: {p:?}") };
+        assert_eq!((u, *index as usize), (upload_id, i));
+        assert!(data.len() < 1024 * 1024, "every frame is under the cap");
+    }
 }

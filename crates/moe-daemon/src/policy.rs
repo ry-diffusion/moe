@@ -64,6 +64,8 @@ pub fn need(c: &Command) -> Need {
         // Blobs are bytes that came from a session or a device: both directions are control (card #724, ADR 0064 amendment).
         | Command::UploadBlob { .. }
         | Command::UploadFile { .. }
+        | Command::UploadChunk { .. }
+        | Command::UploadFinish { .. }
         | Command::GetBlob { .. }
         | Command::MoveCard { .. }
         | Command::DecideCard { .. }
@@ -121,6 +123,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::NewSession { cwd, .. } => Some(format!("cwd:{cwd}")),
         Command::TermOpen { cwd, .. } => cwd.as_ref().map(|c| format!("cwd:{c}")),
         Command::CouncilOverturn { decision } => Some(format!("decision:{decision}")),
+        Command::UploadChunk { upload_id, .. } | Command::UploadFinish { upload_id, .. } => Some(format!("upload:{upload_id}")),
         _ => None,
     }
 }
@@ -137,7 +140,7 @@ mod tests {
         assert!(refusal(Scope::Control, &send).is_none());
         assert!(refusal(Scope::Read, &send).unwrap().contains("control scope"));
         assert!(refusal(Scope::Read, &Command::Ping).is_none() && refusal(Scope::Read, &Command::ListSessions { all: None, status: None, project: None, session_id: None }).is_none());
-        for t in [Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() }, Command::UploadFile { name: "a".into(), mime: "x/y".into(), data: "aGk=".into() }, Command::GetBlob { sha256: "0".repeat(64), session_id: None, path: None }, Command::GetBlob { sha256: String::new(), session_id: Some("k".into()), path: Some("a.3mf".into()) }] {
+        for t in [Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() }, Command::UploadFile { name: "a".into(), mime: "x/y".into(), data: "aGk=".into() }, Command::UploadChunk { upload_id: "u".into(), index: 0, data: "aGk=".into() }, Command::UploadFinish { upload_id: "u".into(), name: "a".into(), mime: "x/y".into(), chunks: 1, size: 2, sha256: "0".repeat(64), image: false }, Command::GetBlob { sha256: "0".repeat(64), session_id: None, path: None }, Command::GetBlob { sha256: String::new(), session_id: Some("k".into()), path: Some("a.3mf".into()) }] {
             assert!(refusal(Scope::Read, &t).is_some() && refusal(Scope::Control, &t).is_none(), "blobs in both directions need control: {t:?}");
         }
         for t in [Command::TermOpen { cwd: None, title: None }, Command::ForwardPort { port: 3000 }, Command::OpenStream { port: 1, kind: None }] {

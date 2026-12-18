@@ -25,6 +25,7 @@ pub mod secret;
 pub mod service;
 pub mod streams;
 pub mod term_stream;
+pub mod uploads;
 pub mod web;
 
 use std::path::PathBuf;

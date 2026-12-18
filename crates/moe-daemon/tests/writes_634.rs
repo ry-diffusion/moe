@@ -203,6 +203,9 @@ fn writes(card: i64, session: &str) -> Vec<Command> {
         Command::CouncilOverturn { decision: card },
         Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() },
         Command::UploadFile { name: "../a.txt".into(), mime: "text/plain".into(), data: "aGk=".into() },
+        // A piece and the end of a chunked upload (card #730): control, served by the connection itself.
+        Command::UploadChunk { upload_id: "u-1".into(), index: 0, data: "aGk=".into() },
+        Command::UploadFinish { upload_id: "u-1".into(), name: "a.bin".into(), mime: "application/zip".into(), chunks: 1, size: 2, sha256: "0".repeat(64), image: false },
         // Download is a control action too (card #724): the bytes of a session's pictures are not for a device that was paired to look.
         Command::GetBlob { sha256: "0".repeat(64), session_id: None, path: None },
     ]
@@ -273,9 +276,50 @@ fn every_write_gets_not_found_from_the_host_for_a_session_or_card_that_does_not_
             assert_eq!(code(boss.ask(Command::UploadFile { name: "a".into(), mime: "x/y".into(), data: String::new() })), ErrorCode::BadRequest, "empty");
             continue;
         }
+        if kind == "upload_chunk" || kind == "upload_finish" {
+            continue; // judged by `a_chunked_upload_...` below
+        }
         assert_eq!(code(boss.ask(cmd)), ErrorCode::NotFound, "{kind}");
         assert_eq!(rig.audit_of("boss", kind).last().map(|l| l.0.clone()), Some("error".to_string()), "{kind} is audited");
     }
+}
+
+fn sha(b: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    Sha256::digest(b).iter().fold(String::new(), |s, x| s + &format!("{x:02x}"))
+}
+
+fn finish(id: &str, chunks: u32, whole: &[u8], sha256: String) -> Command {
+    Command::UploadFinish { upload_id: id.into(), name: "big.bin".into(), mime: "application/zip".into(), chunks, size: whole.len() as u64, sha256, image: false }
+}
+
+#[test]
+fn a_chunked_upload_above_one_frame_is_stored_and_bad_pieces_are_refused() {
+    use base64::Engine as _;
+    let rig = Rig::new("moe-730-ws-chunks");
+    let mut boss = rig.pair(Scope::Control, "boss");
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    // 2 MiB in four pieces: each frame is under the 1 MiB cap, the whole is not.
+    let whole: Vec<u8> = (0..2 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+    let pieces: Vec<&[u8]> = whole.chunks(512 * 1024).collect();
+    for (i, p) in pieces.iter().enumerate() {
+        assert!(matches!(boss.ask(Command::UploadChunk { upload_id: "big-1".into(), index: i as u32, data: b64(p) }), Ok(Reply::Ack)), "piece {i}");
+    }
+    let Ok(Reply::BlobStored(b)) = boss.ask(finish("big-1", pieces.len() as u32, &whole, sha(&whole))) else { panic!("finish") };
+    assert_eq!(b.sha256, sha(&whole), "stored as the file whose hash it is");
+    assert_eq!(rig.audit_of("boss", "upload_finish"), vec![("ok".to_string(), Some("upload:big-1".to_string()))]);
+
+    // A wrong SHA-256 is refused and nothing stays; a piece out of order drops its upload; a finish after that finds nothing.
+    assert!(boss.ask(Command::UploadChunk { upload_id: "bad".into(), index: 0, data: b64(b"hi") }).is_ok());
+    assert_eq!(code(boss.ask(finish("bad", 1, b"hi", sha(b"other")))), ErrorCode::BadRequest);
+    assert!(boss.ask(Command::UploadChunk { upload_id: "gap".into(), index: 0, data: b64(b"hi") }).is_ok());
+    assert_eq!(code(boss.ask(Command::UploadChunk { upload_id: "gap".into(), index: 2, data: b64(b"hi") })), ErrorCode::BadRequest);
+    assert_eq!(code(boss.ask(finish("gap", 1, b"hi", sha(b"hi")))), ErrorCode::NotFound);
+    // Too many open at once.
+    for i in 0..moe_daemon::uploads::MAX_OPEN {
+        assert!(boss.ask(Command::UploadChunk { upload_id: format!("o{i}"), index: 0, data: b64(b"hi") }).is_ok());
+    }
+    assert_eq!(code(boss.ask(Command::UploadChunk { upload_id: "one-more".into(), index: 0, data: b64(b"hi") })), ErrorCode::Busy);
 }
 
 #[test]

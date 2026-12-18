@@ -121,6 +121,8 @@ pub struct Config {
     /// The stream kinds served, the per-device cap and the credit window (ADR 0078).
     pub streams: crate::streams::StreamsConfig,
     pub project_roots: Option<RootsFn>,
+    /// Chunked uploads in flight, per device (card #730, ADR 0104).
+    pub uploads: Arc<crate::uploads::Uploads>,
     /// How often an open connection looks at the device store again (a revoke made by another process shows within this).
     pub revalidate: Duration,
     /// The web app's verified bundle, served on the main role's listener (card #723). `None`: every static path is a 404.
@@ -131,7 +133,7 @@ pub struct Config {
 
 impl Config {
     pub fn new(auth: Arc<Auth>, role: Role) -> Self {
-        Self { auth, role, ring: DEFAULT_RING, streams: crate::streams::StreamsConfig::default(), project_roots: None, revalidate: Duration::from_secs(1), bundle: None, web: crate::browser::from_env() }
+        Self { auth, role, ring: DEFAULT_RING, streams: crate::streams::StreamsConfig::default(), project_roots: None, uploads: Arc::default(), revalidate: Duration::from_secs(1), bundle: None, web: crate::browser::from_env() }
     }
 }
 
@@ -696,6 +698,8 @@ mod server {
             if due {
                 looked = Instant::now();
             }
+            // A chunked upload no piece reached for a minute is dropped from memory, whoever's it was.
+            cfg.uploads.sweep(Instant::now());
             // Ports: an allow whose process went is over (its streams end on this very turn); a new listener is offered, to a device that may forward.
             let (offers, gone) = ports.refresh(false);
             audit_dropped(&auth, gone);
@@ -800,6 +804,23 @@ mod server {
                                     deny(ErrorCode::Forbidden, AuditResult::Denied, why);
                                 } else if let Some(cwd) = policy::cwd_of(&frame.command).filter(|cwd| !inside_a_project(cfg, cwd)) {
                                     deny(ErrorCode::Forbidden, AuditResult::Denied, format!("{cwd} is not a project folder; a free-form working directory is available only on the host itself"));
+                                } else if let Some(answer) = upload_command(&cfg.uploads, &session.device_id, &frame.command) {
+                                    let result = if answer.is_ok() { AuditResult::Ok } else { AuditResult::Denied };
+                                    // `UploadFinish` is the one that reaches the Host: the whole, as the one-frame upload it stands for.
+                                    match answer {
+                                        Ok(Some(whole)) => {
+                                            let ours = client.send(whole);
+                                            asked.insert(ours, Pending { theirs: frame.id, kind, target, digest });
+                                        }
+                                        Ok(None) => {
+                                            auth.audit_for(&session, kind, result, target, Some(digest));
+                                            tell(&client, Event::Reply { id: frame.id, reply: Reply::Ack });
+                                        }
+                                        Err(error) => {
+                                            auth.audit_for(&session, kind, result, target, Some(digest));
+                                            refused(&client, Some(frame.id), error);
+                                        }
+                                    }
                                 } else if let Some(answer) = port_command(&ports, &session.device_id, &frame.command) {
                                     let (result, target) = match &answer {
                                         Ok((_, target)) => (AuditResult::Ok, Some(target.clone())),
@@ -867,6 +888,17 @@ mod server {
         // What the Host did not answer before this connection ended is in the log as such.
         for (_, p) in asked {
             auth.audit_for(&session, p.kind, AuditResult::Unanswered, p.target, Some(p.digest));
+        }
+    }
+
+    /// The chunked-upload commands (card #730), kept here and not in the Host: a piece is a frame's worth of a device's own bytes. `Ok(None)` is
+    /// a piece taken, `Ok(Some(c))` the finished upload as the command the Host stores; `None` for every other command.
+    fn upload_command(uploads: &crate::uploads::Uploads, device: &str, cmd: &Command) -> Option<Result<Option<Command>, ProtoError>> {
+        let now = Instant::now();
+        match cmd {
+            Command::UploadChunk { upload_id, index, data } => Some(uploads.chunk(device, upload_id, *index, data, now).map(|()| None)),
+            Command::UploadFinish { .. } => Some(uploads.finish(device, cmd, now).map(Some)),
+            _ => None,
         }
     }
 

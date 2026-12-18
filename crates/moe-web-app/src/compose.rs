@@ -17,6 +17,10 @@ use crate::WebShell;
 pub const MAX_ATTACHMENTS: usize = 8;
 /// Largest picture the page uploads, the host's own cap (`moe-host` `BLOB_MAX_BYTES`): refused here before the bytes are encoded.
 pub const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
+/// A file above this goes up in pieces (card #730, ADR 0104): one frame holds 1 MiB, and base64 makes 700 KiB of bytes about 930 KiB of text.
+pub const CHUNK_FROM_BYTES: usize = 700 * 1024;
+/// The size of each piece: well inside the frame cap.
+pub const CHUNK_BYTES: usize = 512 * 1024;
 /// What a message may carry in files in all (ADR 0103, `moe-host` `MESSAGE_FILES_MAX_BYTES`): the host judges it again.
 pub const MAX_FILES_BYTES: usize = 16 * 1024 * 1024;
 
@@ -58,6 +62,8 @@ pub struct Attached {
 /// What a command in flight was for, so its answer lands in the right place.
 pub enum Pending {
     Upload(u64),
+    /// A piece of a chunked upload of that attachment: only a failure matters.
+    Chunk(u64),
     Send,
     Move { card: i64, guessed: Lane, before: Lane },
     Download { name: String },
@@ -91,6 +97,29 @@ impl WebShell {
         true
     }
 
+    /// Sends the bytes of attachment `id`: one frame up to [`CHUNK_FROM_BYTES`], otherwise `UploadChunk`s and a closing `UploadFinish` that
+    /// declares the size and SHA-256 (the daemon checks both). The answer that fills in the hash is the one to `UploadBlob`, `UploadFile` or
+    /// `UploadFinish`; a failed piece removes the attachment.
+    fn upload(&mut self, id: u64, name: &str, mime: &str, bytes: &[u8], image: bool) {
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        if bytes.len() <= CHUNK_FROM_BYTES {
+            let rid = self.client.send(if image { Command::UploadBlob { mime: mime.to_string(), data: b64(bytes) } } else { Command::UploadFile { name: name.to_string(), mime: mime.to_string(), data: b64(bytes) } });
+            self.pending.insert(rid, Pending::Upload(id));
+            return;
+        }
+        let sha256 = Img::new(mime, bytes.to_vec()).sha256().to_string();
+        // The same file sent again after a reload restarts its own upload (piece 0 replaces), so the id needs no clock.
+        let upload_id = format!("w{id}-{}", &sha256[..16]);
+        let chunks = bytes.chunks(CHUNK_BYTES);
+        let count = chunks.len() as u32;
+        for (index, piece) in chunks.enumerate() {
+            let rid = self.client.send(Command::UploadChunk { upload_id: upload_id.clone(), index: index as u32, data: b64(piece) });
+            self.pending.insert(rid, Pending::Chunk(id));
+        }
+        let rid = self.client.send(Command::UploadFinish { upload_id, name: name.to_string(), mime: mime.to_string(), chunks: count, size: bytes.len() as u64, sha256, image });
+        self.pending.insert(rid, Pending::Upload(id));
+    }
+
     /// A picture arrives in the composer (pasted, picked or dropped): it goes up at once, by `UploadBlob`.
     pub fn attach_image(&mut self, mime: &str, bytes: Vec<u8>, cx: &mut Context<Self>) {
         if self.refuse_read(cx) {
@@ -108,9 +137,7 @@ impl WebShell {
         }
         self.next_attachment += 1;
         let id = self.next_attachment;
-        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        let rid = self.client.send(Command::UploadBlob { mime: mime.to_string(), data });
-        self.pending.insert(rid, Pending::Upload(id));
+        self.upload(id, "", mime, &bytes, true);
         self.attachments.push(Attached { id, img: Img::new(mime, bytes), sha256: None, failed: false, file_name: None });
         cx.notify();
     }
@@ -134,9 +161,7 @@ impl WebShell {
         }
         self.next_attachment += 1;
         let id = self.next_attachment;
-        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-        let rid = self.client.send(Command::UploadFile { name: name.to_string(), mime: mime.to_string(), data });
-        self.pending.insert(rid, Pending::Upload(id));
+        self.upload(id, name, mime, &bytes, false);
         self.attachments.push(Attached { id, img: Img::new(mime, bytes), sha256: None, failed: false, file_name: Some(name.to_string()) });
         cx.notify();
     }
@@ -282,9 +307,12 @@ impl WebShell {
                     a.sha256 = Some(b.sha256);
                 }
             }
-            (Pending::Upload(n), Err(e)) => {
-                self.attachments.retain(|a| a.id != n);
-                self.say("web-attach", e.message, true, cx);
+            (Pending::Upload(n) | Pending::Chunk(n), Err(e)) => {
+                // One failed piece fails the rest and the finish: say it once, when the attachment is still there.
+                if self.attachments.iter().any(|a| a.id == n) {
+                    self.attachments.retain(|a| a.id != n);
+                    self.say("web-attach", e.message, true, cx);
+                }
             }
             (Pending::Move { card, guessed, before }, Err(e)) => {
                 self.board.undo_lane(card, guessed, before);
