@@ -168,20 +168,51 @@ pub struct GateConfig {
     pub timeout: Duration,
     /// The staged plan (ADR 0093) when the project turned it on and it parses; it replaces `cmd` for the run.
     pub plan: Option<super::gate_plan::GatePlan>,
+    /// Which gate this is: a card's (may be limited to what the diff touches) or an integrate's (always the whole suite). ADR 0105.
+    pub phase: GatePhase,
+}
+
+/// The gate a run belongs to. Exported to the gate command as `MOE_GATE_PHASE` (`card` | `integrate`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GatePhase {
+    Card,
+    Integrate,
+}
+
+impl GatePhase {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Card => "card",
+            Self::Integrate => "integrate",
+        }
+    }
 }
 
 impl GateConfig {
-    /// `root` is the project checkout; `dir` is where the gates will run (the guess uses its manifests).
+    /// The card gate. `root` is the project checkout; `dir` is where the gates will run (the guess uses its manifests).
     pub fn read(root: &Path, dir: &Path) -> Self {
-        Self { cmd: gates_cmd_from(root, dir), timeout: gates_timeout(root), plan: staged_plan(root) }
+        Self::read_phase(root, dir, GatePhase::Card)
+    }
+
+    /// The integrate gate: `integrate_gate_steps` when the file has it, else the card plan told it is an integrate.
+    pub fn read_integrate(root: &Path, dir: &Path) -> Self {
+        Self::read_phase(root, dir, GatePhase::Integrate)
+    }
+
+    fn read_phase(root: &Path, dir: &Path, phase: GatePhase) -> Self {
+        Self { cmd: gates_cmd_from(root, dir), timeout: gates_timeout(root), plan: staged_plan(root, phase), phase }
     }
 }
 
 /// The staged plan of `root`'s `.moe/worktree.toml` when `gate_steps_on` is set (the base branch's file, so a worker cannot edit it). Decides
 /// here, once per run, whether its steps may run together: only with room on the disk (ADR 0093). A broken plan falls back to `gates`.
-fn staged_plan(root: &Path) -> Option<super::gate_plan::GatePlan> {
+fn staged_plan(root: &Path, phase: GatePhase) -> Option<super::gate_plan::GatePlan> {
     let s = worktree_scripts(root).filter(|s| s.gate_steps_on == Some(true))?;
-    let mut plan = match super::gate_plan::parse(&s.gate_steps.unwrap_or_default()) {
+    let steps = match phase {
+        GatePhase::Integrate => s.integrate_gate_steps.or(s.gate_steps),
+        GatePhase::Card => s.gate_steps,
+    };
+    let mut plan = match super::gate_plan::parse(&steps.unwrap_or_default()) {
         Ok(p) => p,
         Err(e) => {
             tracing::warn!(root = %root.display(), error = %e, "gate_steps is invalid; running the gates command instead");
@@ -713,6 +744,7 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     for (k, v) in env {
         command.env(k, v);
     }
+    command.env("MOE_GATE_PHASE", config.phase.as_str());
     // `({cmd}) 2>&1` groups the chain: unparenthesised, `2>&1` binds to the last command only, so an earlier
     // step's stderr (cargo's compile errors) used to land in `err` and be dropped. Anything still on stderr is
     // appended to the output as a safety net.
@@ -732,6 +764,9 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
         tracing::info!(dir = %dir.display(), steps = %s, "gate steps");
     }
     let ok = r.as_ref().is_ok_and(|(s, ..)| s.success());
+    // A card gate limited to the touched crates says so in its output; the result carries a mark (ADR 0105) so its tree cannot skip the integrate.
+    let partial = r.as_ref().is_ok_and(|(_, out, _)| super::gate_plan::was_partial(out));
+    let steps_line = if partial { format!("{steps_line}\n{}", super::gate_plan::PARTIAL_MARK) } else { steps_line };
     let exit = r.as_ref().ok().map(|(s, ..)| GateExit::of(*s));
     tracing::info!(dir = %dir.display(), ok, secs = started.elapsed().as_secs(), status = %exit.map_or_else(|| "none (timeout or did not start)".to_string(), |e| e.to_string()), "gates finished");
     // Gate output goes to moe.log so a failure is visible there (the card note only keeps a summary).
@@ -786,7 +821,7 @@ mod tests {
     #[test]
     fn a_failing_first_step_reports_its_stderr() {
         let dir = std::env::temp_dir();
-        let config = GateConfig { cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()), timeout: Duration::from_secs(30), plan: None };
+        let config = GateConfig { cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()), timeout: Duration::from_secs(30), plan: None, phase: GatePhase::Card };
         let (ok, summary) = run_gates_with(&dir, &config, vec![]);
         assert!(!ok);
         assert!(summary.contains("boom"), "{summary}");
@@ -1120,7 +1155,7 @@ mod tests {
         let cfg = "gates = 'start /B ping.exe -n 30 127.0.0.1 & ping.exe -n 30 127.0.0.1'";
         std::fs::write(d.join(".moe/worktree.toml"), cfg).unwrap();
         let t = std::time::Instant::now();
-        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(1), plan: None });
+        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(1), plan: None, phase: GatePhase::Card });
         assert!(!ok && out.contains("timed out"), "{out}");
         assert!(t.elapsed() < Duration::from_secs(10), "the join must not wait for the grandchild");
         let _ = std::fs::remove_dir_all(&d);
@@ -1212,7 +1247,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/worktree.toml"), "gates = 'echo No space left on device; exit 1'").unwrap();
-        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(10), plan: None });
+        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(10), plan: None, phase: GatePhase::Card });
         assert!(!ok && out.starts_with(NO_SPACE) && out.contains("GB livres"), "{out}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1306,7 +1341,7 @@ mod tests {
         // The shell records the pid of a long sleeper it started, then waits on it.
         let cmd = format!("sh -c 'echo $$ > {}; sleep 300' & wait", pidfile.display());
         let dir = d.to_path_buf();
-        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5), plan: None }, vec![]));
+        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5), plan: None, phase: GatePhase::Card }, vec![]));
         let started = std::time::Instant::now();
         let (ok, out) = futures::executor::block_on(rx).unwrap();
         assert!(!ok && is_timeout(&out) && out.contains("(killed)"), "{out}");
@@ -1420,5 +1455,75 @@ mod tests {
             running_when_delivered = Some(gates_running());
         });
         assert_eq!(running_when_delivered, Some(0), "whoever gets the result finds the slot free");
+    }
+
+    // --- card #736 (ADR 0105): the integrate gate is a phase of its own and always the whole suite ---
+
+    fn staged_root(name: &str, toml: &str) -> moe_tmp::TempPath {
+        let root = tmp(name);
+        std::fs::create_dir_all(root.join(".moe")).unwrap();
+        std::fs::write(root.join(".moe/worktree.toml"), toml).unwrap();
+        root
+    }
+
+    fn plan_text(cfg: &GateConfig) -> String {
+        cfg.plan.as_ref().map_or_default(super::super::gate_plan::GatePlan::describe)
+    }
+
+    #[test]
+    fn an_integrate_takes_integrate_gate_steps_and_a_card_takes_gate_steps() {
+        let root = staged_root("gates-phase", "gate_steps_on = true\ngate_steps = [[\"card: echo card\"]]\nintegrate_gate_steps = [[\"full: echo full\"]]\n");
+        let card = GateConfig::read(&root, &root);
+        let integrate = GateConfig::read_integrate(&root, &root);
+        assert!(plan_text(&card).contains("card") && !plan_text(&card).contains("full"), "{}", plan_text(&card));
+        assert!(plan_text(&integrate).contains("full") && !plan_text(&integrate).contains("card"), "{}", plan_text(&integrate));
+        assert_eq!((card.phase, integrate.phase), (GatePhase::Card, GatePhase::Integrate));
+    }
+
+    #[test]
+    fn an_integrate_without_its_own_steps_uses_gate_steps_but_still_in_the_integrate_phase() {
+        let root = staged_root("gates-phase-shared", "gate_steps_on = true\ngate_steps = [[\"one: echo $MOE_GATE_PHASE\"]]\n");
+        let cfg = GateConfig::read_integrate(&root, &root);
+        assert!(plan_text(&cfg).contains("one"));
+        assert_eq!(cfg.phase, GatePhase::Integrate);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_gate_command_sees_its_phase() {
+        let d = tmp("gates-phase-env");
+        for (phase, want) in [(GatePhase::Card, "card"), (GatePhase::Integrate, "integrate")] {
+            let cfg = GateConfig { cmd: Some("echo phase=$MOE_GATE_PHASE".into()), timeout: Duration::from_secs(10), plan: None, phase };
+            let (ok, out) = run_gates_with(&d, &cfg, vec![]);
+            assert!(ok && out.contains(&format!("phase={want}")), "{out}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gate_that_ran_a_subset_leaves_the_partial_mark_in_its_result() {
+        let d = tmp("gates-partial");
+        let run = |echo: &str| {
+            let cfg = GateConfig { cmd: Some(format!("echo '{echo}'")), timeout: Duration::from_secs(10), plan: None, phase: GatePhase::Card };
+            run_gates_with(&d, &cfg, vec![])
+        };
+        let (ok, out) = run("[gate-card] phase=card mode=subset step=test  affected: moe-ui");
+        assert!(ok && out.contains(super::super::gate_plan::PARTIAL_MARK), "{out}");
+        let (ok, out) = run("[gate-card] phase=card mode=full step=test (Cargo.lock is outside every crate) affected: all");
+        assert!(ok && !out.contains(super::super::gate_plan::PARTIAL_MARK), "{out}");
+    }
+
+    /// The project's real file: the integrate plan is the whole workspace (no diff-limited script), and the card plan goes through the script.
+    #[test]
+    fn this_projects_integrate_gate_runs_the_whole_suite() {
+        let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.moe/worktree.toml")).unwrap();
+        let s = crate::orchestra::parse_worktree_scripts(&text).unwrap();
+        let integrate = super::super::gate_plan::parse(&s.integrate_gate_steps.expect("integrate_gate_steps is set")).unwrap().script();
+        for must in ["cargo clippy --workspace --all-targets", "--target wasm32-unknown-unknown", "check-linux.sh", "--workspace --profile full", "cargo build --workspace --bins"] {
+            assert!(integrate.contains(must), "the integrate gate lost `{must}`");
+        }
+        assert!(!integrate.contains("gate-card.sh") && !integrate.contains("rdeps"), "the integrate gate must not depend on the diff");
+        let card = super::super::gate_plan::parse(&s.gate_steps.unwrap()).unwrap().script();
+        assert!(card.contains("gate-card.sh"));
     }
 }
