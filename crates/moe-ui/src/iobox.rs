@@ -365,6 +365,54 @@ impl Ui {
     }
 }
 
+impl Ui {
+    /// The pictures of a tool line, small, at the line's right edge (card #734): each as tall as the line with its own proportions (at
+    /// most [`crate::chat_look::THUMB_MAX_W`] wide, cropped to fill), side by side, at most [`crate::chat_look::THUMB_MAX`] and a
+    /// "+N" for the rest. A thumbnail's box has its size before the picture is decoded (the decode runs off the UI thread and the box
+    /// is filled when it lands), so the line never moves. A click opens the picture in the viewer.
+    pub fn line_thumbs(&self, i: &I18n, images: &[&Img], p: &Pal) -> Option<AnyElement> {
+        use crate::chat_look::{THUMB_H, THUMB_MAX, THUMB_MAX_W};
+        if images.is_empty() {
+            return None;
+        }
+        let p = *p;
+        let cells = images.iter().take(THUMB_MAX).enumerate().map(|(n, image)| {
+            let w = match imagesize::blob_size(&image.bytes) {
+                Ok(sz) if sz.width > 0 && sz.height > 0 => (THUMB_H * sz.width as f32 / sz.height as f32).clamp(THUMB_H, THUMB_MAX_W),
+                _ => THUMB_H,
+            };
+            let key = (Arc::as_ptr(&image.bytes).cast::<u8>() as u64).wrapping_mul(31).wrapping_add(7);
+            let cell = div().id(eid("line-thumb", key)).debug_selector(move || format!("line-thumb-{n}")).relative().flex_none().w(z(w)).h(z(THUMB_H)).rounded(z(SP_1)).overflow_hidden().bg(p.fill);
+            // No texture yet (still loading, or the bytes are no picture): the empty box keeps the place.
+            let Some(t) = self.texture_cached(image) else { return cell.into_any_element() };
+            let trigger = format!("thumb-{key}");
+            let (dlg_tex, file) = (t.clone(), (*image).clone());
+            let (dlg_title, open_l, dl_l) = (i.t("img-dialog-title"), i.t("img-open"), i.t("img-download"));
+            cell.cursor_pointer()
+                .child(img(t).size_full().object_fit(ObjectFit::Cover))
+                .child(div().absolute().size_full().rounded(z(SP_1)).border_1().border_color(p.line))
+                .child(crate::morph::tracker(trigger.clone()))
+                .on_click(move |_, window, cx| {
+                    // The line under the thumbnail folds and opens on a click: this one is the picture's.
+                    cx.stop_propagation();
+                    open_image_dialog(window, cx, &trigger, dlg_tex.clone(), file.clone(), dlg_title.clone(), open_l.clone(), dl_l.clone());
+                })
+                .into_any_element()
+        });
+        let more = images.len().saturating_sub(THUMB_MAX);
+        Some(
+            h_flex()
+                .debug_selector(|| "line-thumbs".into())
+                .flex_none()
+                .gap(z(SP_1))
+                .items_center()
+                .children(cells)
+                .when(more > 0, |d| d.child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(format!("+{more}"))))
+                .into_any_element(),
+        )
+    }
+}
+
 /// Tallest an image in the conversation grows (logical px, before zoom): Claude's own cap.
 pub const IMAGE_MAX_H: f32 = 448.;
 
