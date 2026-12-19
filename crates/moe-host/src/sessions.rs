@@ -155,6 +155,8 @@ impl Host {
                 }
                 s.halt_agent();
                 crate::store::delete(&s.key);
+                // Deleted, not archived: the transcript is gone, so are its uploads (card #731).
+                crate::uploads::remove_session(&crate::settings::data_dir(), &s.key);
             }
             tracing::info!(id, "session deleted");
         }

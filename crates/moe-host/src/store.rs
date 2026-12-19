@@ -1213,7 +1213,10 @@ pub fn load_rows(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
     import_json();
     schedule_gc();
     schedule_storage_migration();
-    let rows = read("load sessions", Db::session_rows).unwrap_or_default();
+    let rows = read("load sessions", Db::session_rows);
+    // Uploads of sessions that no longer exist; skipped by the sweep itself when the read failed or brought nothing (card #731).
+    crate::uploads::sweep(&data_dir(), rows.as_ref().map(|r| r.iter().map(|r| r.key.clone()).collect()).as_ref());
+    let rows = rows.unwrap_or_default();
     let mut out: Vec<(Session, Option<String>)> = vec![];
     for r in rows {
         if let Some(entry) = session_from_row(r, &mut next_id) {
