@@ -530,7 +530,7 @@ impl RemoteSection {
                     .py(px(SP_2))
                     .items_center()
                     .when(n + 1 < count, |d| d.border_b_1().border_color(p.line))
-                    .child(icon(ph!("devices"), 16., p.muted))
+                    .child(icon(ph!("laptop"), 16., p.muted))
                     .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(px(TXT_BASE)).child(r.name)).child(div().text_size(px(TXT_SM)).text_color(p.subtle).child(r.seen)))
                     .child(badge)
                     .child(revoke),
@@ -553,7 +553,7 @@ impl RemoteSection {
                     .py(px(SP_2))
                     .items_center()
                     .when(n + 1 < ocount, |d| d.border_b_1().border_color(p.line))
-                    .child(icon(ph!("lock-simple"), 13., p.subtle))
+                    .child(icon(ph!("shield"), 13., p.subtle))
                     .child(div().min_w_0().truncate().font_family(mono.clone()).text_size(px(TXT_MD)).child(o)),
             );
         }
@@ -580,7 +580,20 @@ impl RemoteSection {
             .when(picked, |d| d.bg(p.hover))
             .cursor_pointer()
             .on_click(cx.listener(move |s, _, _, cx| s.pick_pair_scope(scope, cx)))
-            .child(icon(if picked { ph!("radio-button-fill") } else { ph!("circle") }, 15., if picked { p.text } else { p.subtle }))
+            // The radio is drawn, not an icon: a ring, filled in the middle when picked.
+            .child(
+                div()
+                    .flex_none()
+                    .mt(px(2.))
+                    .size(px(14.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if picked { p.text } else { p.subtle })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(picked, |d| d.child(div().size(px(6.)).rounded_full().bg(p.text))),
+            )
             .child(v_flex().min_w_0().child(div().text_size(px(TXT_BASE)).child(title)).child(div().text_size(px(TXT_SM)).text_color(p.subtle).child(desc)))
     }
 
@@ -628,7 +641,7 @@ impl RemoteSection {
                     move |window, cx| gpui::component::tooltip::Tooltip::new(t.clone()).build(window, cx)
                 })
                 .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(code.clone())))
-                .child(icon(ph!("copy"), 14., p.subtle));
+                .child(icon(ph!("copy-simple"), 14., p.subtle));
             let code_box = h_flex()
                 .debug_selector(|| "pair-code".into())
                 .items_center()
@@ -668,7 +681,7 @@ impl RemoteSection {
                     .rounded(px(RAD_MD))
                     .border_1()
                     .border_color(p.border)
-                    .child(icon(ph!("device-mobile"), 15., p.muted))
+                    .child(icon(ph!("laptop"), 15., p.muted))
                     .child(div().flex_1().min_w_0().text_size(px(TXT_BASE)).child(self.pair_status(pr)))
                     .child(div().size(px(7.)).rounded_full().bg(dot)),
             )

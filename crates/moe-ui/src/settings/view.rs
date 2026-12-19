@@ -88,7 +88,7 @@ impl<V: ShellReads + ShellActions> Render for SettingsView<V> {
             .group(gpui::component::setting::SettingGroup::new().item(push).items(connect));
         // Remote is a page of its own (card #749): the switch, the paired devices, the browser's origins and the pairing panel.
         let remote = gpui::component::setting::SettingPage::new(i.t("set-remote-page"))
-            .icon(gpui::component::Icon::empty().path(moe_core::ph!("globe")))
+            .icon(gpui::component::Icon::empty().path(moe_core::ph!("laptop")))
             .group(gpui::component::setting::SettingGroup::new().item(remote));
         let general = general::general_page(&main, win, p, cx);
         let work = general::work_page(&main, win, cx);

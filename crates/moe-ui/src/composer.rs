@@ -265,7 +265,7 @@ fn upload_chip(n: usize, f: &FileRef, up: FileUpload, i: &moe_i18n::I18n, p: &Pa
         .border_1()
         .border_color(p.border)
         .bg(p.hover.opacity(0.4))
-        .child(div().flex_none().size(z(GLYPH_LG)).rounded(z(RAD_SM)).bg(p.hover).flex().items_center().justify_center().child(icon(ph!("file"), IC_MD, p.muted)))
+        .child(div().flex_none().size(z(GLYPH_LG)).rounded(z(RAD_SM)).bg(p.hover).flex().items_center().justify_center().child(icon(ph!("file-text"), IC_MD, p.muted)))
         .child(
             v_flex()
                 .min_w(z(160.))
@@ -419,7 +419,7 @@ impl Ui {
                             .w_full()
                             .gap(z(SP_2))
                             .items_center()
-                            .child(icon(if here { ph!("laptop") } else { ph!("hard-drives") }, IC_SM, p.muted))
+                            .child(icon(if here { ph!("laptop") } else { ph!("globe-simple") }, IC_SM, p.muted))
                             .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_BASE)).child(name.clone()))
                             .children(dot)
                             .when_some(line.clone(), |d, l| d.child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(l)))
