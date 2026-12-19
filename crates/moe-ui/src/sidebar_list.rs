@@ -66,6 +66,20 @@ impl Render for DragSession {
     }
 }
 
+/// What a dragged project row carries (card #735): its folder as the Host stores it, and the name for the preview.
+#[derive(Clone)]
+pub struct DragProject {
+    pub project: String,
+    pub name: String,
+}
+
+impl Render for DragProject {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Pal::of(cx);
+        div().px(z(SP_3)).py(z(SP_1)).rounded(z(RAD_MD)).bg(p.card).border_1().border_color(p.border).shadow_md().text_size(z(TXT_BASE)).text_color(p.text).child(self.name.clone())
+    }
+}
+
 /// The running-row pulse dot: 1100 ms, 11 steps (100 ms), so it re-renders 10 times a second, not per display frame (card #332).
 pub fn pulse_animation() -> Animation {
     Animation::new(Duration::from_millis(1100)).repeat().with_easing(gpui::pulsating_between(0.4, 1.)).with_steps(11)

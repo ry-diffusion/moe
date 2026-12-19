@@ -110,6 +110,7 @@ impl ShellActions for WebShell {
     fn select_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {}
     fn start_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>) {}
     fn toggle_project(&mut self, project: PathBuf, cx: &mut Context<Self>) {}
+    fn edit_layout(&mut self, op: moe_core::sidebar_layout::LayoutOp, cx: &mut Context<Self>) {}
     fn new_in(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {}
     fn toggle_agents_open(&mut self, coordinator: u64, cx: &mut Context<Self>) {}
     fn toggle_worktrees_shown(&mut self, project: PathBuf, cx: &mut Context<Self>) {}

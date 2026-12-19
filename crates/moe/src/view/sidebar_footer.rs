@@ -59,10 +59,10 @@ mod tests {
         assert!(vcx.debug_bounds("sb-footer").is_some(), "footer drawn");
         for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
             let i = moe_i18n::I18n::new(lang);
-            for k in ["sb-new", "sb-today", "sb-yesterday", "sb-week", "sb-older", "sb-more-folders-open", "sb-account-fallback", "sb-footer-talk", "sb-footer-settings", "sb-devices"] {
+            for k in ["sb-new", "sb-today", "sb-yesterday", "sb-week", "sb-older", "grp-pinned", "grp-none", "sb-account-fallback", "sb-footer-talk", "sb-footer-settings", "sb-devices"] {
                 assert_ne!(i.t(k), k, "{} has {k}", lang.code());
             }
-            for (k, n) in [("sb-more-folders", 14), ("sb-footer-archived", 960), ("sb-running", 2)] {
+            for (k, n) in [("sb-folders-tip", 14), ("sb-footer-archived", 960), ("sb-running", 2)] {
                 assert!(!i.ta(k, &[("n", n.into())]).starts_with("sb-"), "{} has {k}", lang.code());
             }
             assert!(i.ta("sb-footer-aria", &[("name", "Z".into()), ("bot", "Moe".into())]).contains("Moe"));

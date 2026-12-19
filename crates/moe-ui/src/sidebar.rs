@@ -15,17 +15,19 @@ use moe_proto::SessionRead;
 
 use crate::menu::{MoeContextMenuExt as _};
 use crate::card_badge::leading_card_id;
-use crate::kit::{IC_MD, IC_SM, IC_XS, cds_icon_btn, eid, icon, icon_slot, thinking_glyph};
+use crate::kit::{IC_MD, IC_SM, IC_XS, cds_icon_btn, eid, icon, icon_slot};
 use crate::session_index::{NO_BRANCH, SessionIndex};
 use crate::shell::{ShellActions, ShellReads};
 use crate::sidebar_list::{
-    AgentGroup, DragSession, archived_newest_first, archived_rows_to_build, drawn_order, hash, live_cwds, order_agent_groups, plain_card_name, pulse_animation,
+    AgentGroup, DragProject, DragSession, archived_newest_first, archived_rows_to_build, drawn_order, hash, live_cwds, order_agent_groups, plain_card_name, pulse_animation,
     should_load_next_page, trailing_with_actions,
 };
-use crate::sidebar_measures::{ITEM_GAP, ITEM_RADIUS, selected_fill};
+use crate::sidebar_measures::{ITEM_GAP, ITEM_RADIUS, PROJECT_ICON, SECTION_H, selected_fill};
+use gpui::component::menu::PopupMenuItem;
+use moe_core::sidebar_layout::{LayoutOp, Section, Slot, project_folded};
 use crate::tab::MainTab;
 use crate::tasks::{SubEntry, SubKey, fold_subs};
-use crate::theme::{GLYPH_LG, GLYPH_MD, Pal, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_MD, TXT_SM, z};
+use crate::theme::{GLYPH_LG, Pal, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_MD, TXT_SM, z};
 use crate::ui::Ui;
 
 /// The sidebar's width, and the title bar's height it leaves room for.
@@ -55,6 +57,21 @@ fn shown_agents<S: ShellReads>(reads: &S, ix: &SessionIndex<'_>, cid: u64) -> (V
 fn agent_groups<S: ShellReads>(reads: &S, ix: &SessionIndex<'_>, cid: u64) -> Vec<AgentGroup> {
     let items: Vec<(u64, Option<i64>, &str)> = shown_agents(reads, ix, cid).0.iter().filter_map(|id| ix.get(*id).map(|s| (s.id(), leading_card_id(s), s.role()))).collect();
     order_agent_groups(&items)
+}
+
+/// Where a project row sits and what its hover counter shows (card #735).
+pub struct RowPlace {
+    pub slot: Slot,
+    /// The folder as the Host stores it: the key the layout uses.
+    pub key: String,
+    /// Work folders with no session yet, shown as a count while the row is hovered.
+    pub other_folders: usize,
+    pub other_open: bool,
+}
+
+/// The "working" mark of a project row: a small pulsing dot, quiet next to the old orange text.
+fn working_dot(id: gpui::ElementId, p: Pal) -> impl IntoElement {
+    div().size(z(SP_1)).flex_none().rounded_full().bg(p.acc).with_animation(id, pulse_animation(), gpui::Styled::opacity)
 }
 
 impl Ui {
@@ -210,24 +227,28 @@ impl Ui {
 
     /// The project's row: the orchestrator, with its fold caret, icon, time or working glyph and the hover actions.
     #[allow(clippy::too_many_arguments)]
-    fn project_row<S: ShellActions + ShellReads>(&self, reads: &S, n: usize, proj: &std::path::Path, coord: Option<&dyn SessionRead>, folded: bool, p: Pal, cx: &mut Context<S>) -> impl IntoElement + use<S> {
+    fn project_row<S: ShellActions + ShellReads>(&self, reads: &S, n: usize, proj: &std::path::Path, coord: Option<&dyn SessionRead>, folded: bool, place: RowPlace, p: Pal, cx: &mut Context<S>) -> impl IntoElement + use<S> {
         let i = reads.i18n();
         let name = reads.project_name(proj);
         let busy = coord.is_some_and(SessionRead::working);
         let on = coord.is_some_and(|c| reads.current_id() == Some(c.id()));
         let (pa, pb, pcb) = (proj.to_path_buf(), proj.to_path_buf(), proj.to_path_buf());
         let menu = reads.project_menu(cx.entity(), proj, coord.is_some());
+        let RowPlace { slot, key, other_folders, other_open: _ } = place;
+        let drag = DragProject { project: key.clone(), name: name.clone() };
+        let (drop_key, drop_slot, fold_key) = (key.clone(), slot, key.clone());
+        let pw = proj.to_path_buf();
         h_flex()
             .id(eid("proj", n as u64))
+            .debug_selector(move || format!("proj-row-{n}"))
             .w_full()
-            .h(z(ROW_MAIN))
-            .mt(if n == 0 { gpui::px(0.) } else { z(SP_3) })
+            .h(z(ROW_H))
             .px(z(SP_2))
             .gap(z(SP_2))
-            .rounded(z(RAD_MD))
+            .rounded(z(ITEM_RADIUS))
             .cursor_pointer()
             .text_size(z(TXT_BASE))
-            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text)
             .when(on, |d| d.bg(selected_fill(p)))
             .when(!on, |d| d.hover(move |st| st.bg(p.hover)))
             .child(
@@ -245,10 +266,14 @@ impl Ui {
                     .child(icon(if folded { ph!("caret-right") } else { ph!("caret-down") }, 10., p.subtle))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.toggle_project(pcb.clone(), cx);
+                        // The user's word wins over the quiet default: opening a project with no recent session keeps it open.
+                        this.edit_layout(LayoutOp::SetOpened(fold_key.clone(), folded), cx);
+                        if this.is_collapsed(&pcb) == folded {
+                            this.toggle_project(pcb.clone(), cx);
+                        }
                     })),
             )
-            .child(div().relative().size(z(GLYPH_MD)).flex_none().child(reads.project_icon(proj, &p, GLYPH_MD)))
+            .child(div().relative().debug_selector(move || format!("proj-icon-{n}")).size(z(PROJECT_ICON)).flex_none().child(reads.project_icon(proj, &p, PROJECT_ICON)))
             .child(div().flex_1().min_w_0().truncate().child(name))
             .when_some(reads.sleeping_until(coord.map_or(0, SessionRead::id)).filter(|_| coord.is_some()), |d, until| {
                 d.child(h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).font_weight(FontWeight::NORMAL).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(reads.sleep_clock(until)))
@@ -265,12 +290,12 @@ impl Ui {
                                 .id(eid("proj-glyph-tip", n as u64))
                                 .flex_none()
                                 .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-                                .child(thinking_glyph(eid("proj-glyph", n as u64), p.acc))
+                                .child(working_dot(eid("proj-glyph", n as u64), p))
                                 .into_any_element(),
                         )
                     }
                     (Some(t), false) => Some(div().flex_none().text_size(z(TXT_SM)).font_weight(FontWeight::NORMAL).text_color(p.subtle).child(reads.ago(t)).into_any_element()),
-                    (None, true) => Some(div().flex_none().child(thinking_glyph(eid("proj-glyph", n as u64), p.acc)).into_any_element()),
+                    (None, true) => Some(div().flex_none().child(working_dot(eid("proj-glyph", n as u64), p)).into_any_element()),
                     (None, false) => None,
                 };
                 let (pc, pa) = (proj.to_path_buf(), pa.clone());
@@ -298,14 +323,97 @@ impl Ui {
                         this.select_project(pa.clone(), window, cx);
                     }))
                     .into_any_element();
-                trailing_with_actions(("proj-t", n as u64), self.row_hover.get(&("proj", n as u64)).copied(), meta, vec![board, new], IC_MD)
+                // The other work folders are a small count that only exists while the row is hovered; it opens them inline under the project.
+                let mut actions = vec![];
+                if other_folders > 0 {
+                    let tip = i.ta("sb-folders-tip", &[("n", other_folders.into())]);
+                    let pw = pw.clone();
+                    actions.push(
+                        div()
+                            .id(eid("proj-wt", n as u64))
+                            .debug_selector(move || format!("proj-wt-{n}"))
+                            .px(z(SP_1))
+                            .rounded(z(RAD_SM))
+                            .text_size(z(TXT_SM))
+                            .text_color(p.muted)
+                            .hover(move |st| st.bg(p.hover).text_color(p.text))
+                            .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                            .child(other_folders.to_string())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_worktrees_shown(pw.clone(), cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                actions.extend([board, new]);
+                trailing_with_actions(("proj-t", n as u64), self.row_hover.get(&("proj", n as u64)).copied(), meta, actions, IC_MD)
             })
             .on_hover(cx.listener(move |this, h: &bool, _, cx| track_row_hover(this, ("proj", n as u64), *h, cx)))
+            // Drag a project onto another row to put it before that one, in its group or across groups; the order is saved by the Host.
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+            .drag_over::<DragProject>(move |st, _, _, _| st.border_t_2().border_color(p.acc))
+            .on_drop(cx.listener(move |this, d: &DragProject, _, cx| {
+                this.edit_layout(LayoutOp::MoveProject { project: d.project.clone(), to: drop_slot, before: Some(drop_key.clone()) }, cx);
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 // The project row is its orchestrator: open it (or start one).
                 this.start_orchestrator(pb.clone(), cx);
             }))
             .moe_context_menu(move |m, w, c| menu(m, w, c))
+    }
+
+    /// A section's header line (card #735): small grey text, the fold arrow after it, a count at the right. A click folds it (saved by the
+    /// Host); a project dropped on it goes last in the section; a group's context menu renames, deletes and reorders it.
+    fn section_header<S: ShellActions + ShellReads>(&self, reads: &S, sec: &Section, p: Pal, cx: &mut Context<S>) -> AnyElement {
+        let i = reads.i18n();
+        let slot = sec.slot;
+        let name = sec.name.clone().unwrap_or_else(|| i.t(if slot == Slot::Pinned { "grp-pinned" } else { "grp-none" }));
+        let id = match slot {
+            Slot::Pinned => u64::MAX,
+            Slot::Ungrouped => u64::MAX - 1,
+            Slot::Group(g) => g as u64,
+        };
+        let count = sec.projects.len();
+        let tip = i.t(if sec.folded { "grp-unfold" } else { "grp-fold" });
+        let head = h_flex()
+            .id(eid("grp", id))
+            .debug_selector(move || format!("grp-{id}"))
+            .w_full()
+            .h(z(SECTION_H))
+            .mt(z(SP_2))
+            .px(z(SP_2))
+            .gap(z(SP_1))
+            .items_center()
+            .rounded(z(RAD_SM))
+            .cursor_pointer()
+            .text_size(z(TXT_SM))
+            .text_color(p.subtle)
+            .hover(move |st| st.text_color(p.muted))
+            .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+            .child(div().min_w_0().truncate().child(name))
+            .child(icon(if sec.folded { ph!("caret-right") } else { ph!("caret-down") }, 10., p.subtle))
+            .child(div().flex_1())
+            .when(sec.folded && count > 0, |d| d.child(div().flex_none().child(count.to_string())))
+            .on_click(cx.listener(move |this, _, _, cx| this.edit_layout(LayoutOp::ToggleFold(slot), cx)))
+            .drag_over::<DragProject>(move |st, _, _, _| st.bg(p.hover))
+            .on_drop(cx.listener(move |this, d: &DragProject, _, cx| this.edit_layout(LayoutOp::MoveProject { project: d.project.clone(), to: slot, before: None }, cx)));
+        let Slot::Group(g) = slot else { return head.into_any_element() };
+        let entity = cx.entity();
+        let tr = (i.t("grp-rename"), i.t("grp-delete"), i.t("grp-up"), i.t("grp-down"));
+        let current = sec.name.clone().unwrap_or_default();
+        head.moe_context_menu(move |m, _, _| {
+            let (e1, e2, e3, e4, cur) = (entity.clone(), entity.clone(), entity.clone(), entity.clone(), current.clone());
+            m.item(PopupMenuItem::new(tr.0.clone()).on_click(move |_, window, cx| {
+                let cur = cur.clone();
+                e1.update(cx, |s, cx| crate::dialogs::group_name(s, Some((g, cur)), window, cx));
+            }))
+            .item(PopupMenuItem::new(tr.2.clone()).on_click(move |_, _, cx| e3.update(cx, |s, cx| s.edit_layout(LayoutOp::MoveGroup(g, -1), cx))))
+            .item(PopupMenuItem::new(tr.3.clone()).on_click(move |_, _, cx| e4.update(cx, |s, cx| s.edit_layout(LayoutOp::MoveGroup(g, 1), cx))))
+            .separator()
+            .item(PopupMenuItem::new(tr.1.clone()).on_click(move |_, _, cx| e2.update(cx, |s, cx| s.edit_layout(LayoutOp::DeleteGroup(g), cx))))
+        })
+        .into_any_element()
     }
 
     /// The whole sidebar: its width animates with `ShellReads::sidebar_open`.
@@ -322,8 +430,22 @@ impl Ui {
         // Code leaves out what belongs to the Chat tab: the chats folder, the chats, their project sessions and helpers (card #670).
         let ix = SessionIndex::build(reads.sessions().all().filter(|s| chat_tab || !reads.hidden_from_code(s.id())));
         let wts_of: HashMap<&PathBuf, Vec<(PathBuf, String)>> = projects.iter().map(|proj| (proj, reads.worktrees_of(proj))).collect();
-        for proj in projects {
-            if reads.is_collapsed(proj) {
+        // The groups the user made, then which projects are folded (a project with no recent session starts folded, card #735).
+        let layout = reads.sidebar_layout();
+        let keys: Vec<String> = projects.iter().map(|p| p.display().to_string()).collect();
+        let sections = layout.sections(&keys);
+        let by_key: HashMap<String, &PathBuf> = projects.iter().map(|p| (p.display().to_string(), p)).collect();
+        let folded_of: HashMap<&PathBuf, bool> = projects
+            .iter()
+            .map(|proj| {
+                let wts: Vec<&std::path::Path> = wts_of[proj].iter().map(|(d, _)| d.as_path()).collect();
+                let recent = reads.coordinator(proj).is_some() || !ix.chat_groups(proj, &wts).is_empty();
+                (proj, project_folded(reads.is_collapsed(proj), layout.is_opened(&proj.display().to_string()), recent))
+            })
+            .collect();
+        let drawn: Vec<&PathBuf> = sections.iter().filter(|s| !(s.header && s.folded)).flat_map(|s| s.projects.iter().filter_map(|k| by_key.get(k).copied())).collect();
+        for proj in drawn {
+            if folded_of[proj] {
                 continue;
             }
             if let Some(cid) = reads.coordinator(proj) {
@@ -354,11 +476,29 @@ impl Ui {
         // Once per render, not per worktree × session: that scan was ~25% of the main thread while agents animate.
         let now = reads.now_zoned();
         let live = live_cwds(reads.sessions().all().map(|s| (s.cwd(), s.archived())));
-        for (n, proj) in projects.iter().enumerate() {
-            let folded = reads.is_collapsed(proj);
+        let mut count = 0usize;
+        for sec in &sections {
+            if sec.header {
+                list = list.child(self.section_header(reads, sec, p, cx));
+                if sec.folded {
+                    continue;
+                }
+                if sec.projects.is_empty() {
+                    list = list.child(div().pl(z(SP_5)).h(z(SECTION_H)).text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("grp-empty")));
+                }
+            }
+        for proj in sec.projects.iter().filter_map(|k| by_key.get(k).copied()) {
+            let n = count;
+            count += 1;
+            let folded = folded_of[proj];
             let coord = reads.coordinator(proj).and_then(|c| ix.get(c));
+            // Work folders nobody opened a session in yet: a count on the row (hover only) that opens them inline, not a row of its own.
+            let wts = &wts_of[proj];
+            let unused: Vec<&(PathBuf, String)> = wts.iter().filter(|(d, _)| !live.contains(d.as_path())).collect();
+            let shown = reads.worktrees_shown(proj);
+            let place = RowPlace { slot: sec.slot, key: proj.display().to_string(), other_folders: unused.len(), other_open: shown };
             // The project row is the orchestrator: its context menu continues with the orchestrator's items.
-            list = list.child(self.project_row(reads, n, proj, coord, folded, p, cx));
+            list = list.child(self.project_row(reads, n, proj, coord, folded, place, p, cx));
             if folded {
                 continue;
             }
@@ -433,30 +573,9 @@ impl Ui {
                     );
                 }
             }
-            // Worktrees nobody opened a session in yet stay folded behind one quiet row.
-            let wts = &wts_of[proj];
-            let unused: Vec<&(PathBuf, String)> = wts.iter().filter(|(d, _)| !live.contains(d.as_path())).collect();
-            if !unused.is_empty() {
-                let shown = reads.worktrees_shown(proj);
-                let pc = proj.clone();
-                list = list.child(
-                    h_flex()
-                        .id(eid("wt-hidden", n as u64))
-                        .h(z(GLYPH_LG))
-                        .pl(z(SP_3))
-                        .gap(z(SP_2))
-                        .cursor_pointer()
-                        .text_size(z(TXT_MD))
-                        .text_color(p.subtle)
-                        .hover(move |st| st.text_color(p.muted))
-                        .child(icon(if shown { ph!("caret-down") } else { ph!("caret-right") }, IC_SM, p.subtle))
-                        .child(div().truncate().child(if shown { i.t("sb-more-folders-open") } else { i.ta("sb-more-folders", &[("n", unused.len().into())]) }))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_worktrees_shown(pc.clone(), cx))),
-                );
-                if shown {
-                    for (k, (path, branch)) in unused.iter().enumerate() {
-                        list = list.child(self.branch_row(hash(&path.display().to_string()) ^ k as u64, branch, false, None, path.clone(), reads, p, cx));
-                    }
+            if shown {
+                for (k, (path, branch)) in unused.iter().enumerate() {
+                    list = list.child(self.branch_row(hash(&path.display().to_string()) ^ k as u64, branch, false, None, path.clone(), reads, p, cx));
                 }
             }
             // Sessions grouped by (folder, branch): the main checkout first, then worktrees.
@@ -487,6 +606,7 @@ impl Ui {
                     }
                 }
             }
+        }
         }
         if chat_tab {
             list = self.chat_channels(reads, &visible, p, cx);
@@ -554,28 +674,43 @@ impl Ui {
                         .flex_1()
                         .min_h_0()
                         .child(
-                            h_flex()
-                                .pl(z(SP_2))
-                                .pr(z(SP_2))
-                                .pt(z(SP_2))
-                                .pb(z(SP_1))
-                                .items_center()
-                                .text_size(z(TXT_MD))
-                                .text_color(p.muted)
-                                .child(div().flex_1().child(i.t(if chat_tab { "chats" } else { "projects" })))
-                                .when(running_n > 0, |d| {
-                                    d.child(
-                                        h_flex()
-                                            .id("sb-running")
-                                            .flex_none()
-                                            .gap(z(SP_1))
-                                            .items_center()
-                                            .text_size(z(TXT_SM))
-                                            .text_color(p.acc)
-                                            .child(thinking_glyph("sb-running-glyph".into(), p.acc))
-                                            .child(i.ta("sb-running", &[("n", running_n.into())])),
-                                    )
-                                }),
+                            {
+                                let head = h_flex()
+                                    .id("sb-projects-head")
+                                    .pl(z(SP_2))
+                                    .pr(z(SP_2))
+                                    .pt(z(SP_2))
+                                    .pb(z(SP_1))
+                                    .items_center()
+                                    .text_size(z(TXT_MD))
+                                    .text_color(p.muted)
+                                    .child(div().flex_1().child(i.t(if chat_tab { "chats" } else { "projects" })))
+                                    .when(running_n > 0, |d| {
+                                        // Quiet: a small dot and a grey count instead of orange text.
+                                        d.child(
+                                            h_flex()
+                                                .id("sb-running")
+                                                .flex_none()
+                                                .gap(z(SP_1))
+                                                .items_center()
+                                                .text_size(z(TXT_SM))
+                                                .text_color(p.subtle)
+                                                .child(working_dot("sb-running-glyph".into(), p))
+                                                .child(i.ta("sb-running", &[("n", running_n.into())])),
+                                        )
+                                    });
+                                if chat_tab {
+                                    head.into_any_element()
+                                } else {
+                                    // "New group…" sits in the Projects section's context menu.
+                                    let (entity, label) = (cx.entity(), i.t("grp-new"));
+                                    head.moe_context_menu(move |m, _, _| {
+                                        let e = entity.clone();
+                                        m.item(PopupMenuItem::new(label.clone()).on_click(move |_, window, cx| e.update(cx, |s, cx| crate::dialogs::group_name(s, None, window, cx))))
+                                    })
+                                    .into_any_element()
+                                }
+                            },
                         )
                         .child(
                             div()

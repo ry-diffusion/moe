@@ -189,6 +189,7 @@ pub fn boot_host(s: &Settings, lang: moe_i18n::Lang, plugins: moe_plugins::Host,
     h.agent_profiles = crate::accounts::load_profiles();
     h.bots = crate::bots::load();
     h.project_names = s.names.clone();
+    h.sidebar_layout = s.sidebar_layout.clone();
     h.custom_icons = s.icons.clone();
     h.projects.clone_from(&s.projects);
     h.cards_by_id = std::sync::Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
