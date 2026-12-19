@@ -193,7 +193,7 @@ impl Ui {
             h_flex().debug_selector(|| "tb-row".into()).w(viewport - z(left_pad)).h_full().min_w_0().overflow_hidden()
                 .child(
                     h_flex().debug_selector(|| "tb-left".into()).flex_none().h_full().gap(z(2.)).pr(z(SP_2))
-                        .when(open, |d| d.w(z(SIDEBAR_W - left_pad)).border_r_1().border_color(p.line))
+                        .when(open, |d| d.w(z(crate::sidebar::left_width(self) - left_pad)).border_r_1().border_color(p.line))
                         .child(tool("toggle-sidebar", ph!("sidebar-simple"), false, true, format!("{} (⌃⌘S)", i.t("sidebar"))).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))))
                         .when(!open, |d| d.child(div().flex_none().debug_selector(|| "tb-new".into()).child(crate::sidebar_top::new_button("tb-new", i.t("new-menu"), p, crate::sidebar_top::new_menu(cx.entity())))))
                         .child(tool("tb-back", ph!("caret-left"), false, back, format!("{} (⌘[)", i.t("m-back"))).when(back, |d| d.on_click(cx.listener(|this, _, _, cx| this.go(true, cx)))))

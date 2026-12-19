@@ -93,7 +93,9 @@ pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWind
             super::group()
                 .title(i.t("set-grp-look"))
                 .item(SettingItem::new(i.t("set-appearance"), appearance))
-                .item(SettingItem::new(i.t("set-language"), dropdown(main, win, SettingKey::Language, cx))),
+                .item(SettingItem::new(i.t("set-language"), dropdown(main, win, SettingKey::Language, cx)))
+                // Card #771: off by default; it applies at once (the sidebar reads it on every frame).
+                .item(SettingItem::new(i.t("set-group-column"), flag(main, "set-group-column", SettingKey::GroupColumn)).description(i.t("set-group-column-hint"))),
         )
         .group(
             super::group()

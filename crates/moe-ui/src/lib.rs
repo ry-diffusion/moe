@@ -35,6 +35,7 @@ pub mod exit;
 pub mod file_chip;
 pub mod present;
 pub mod group_chat;
+pub mod group_column;
 pub mod group_view;
 pub mod kit;
 pub mod mirror;
