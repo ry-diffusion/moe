@@ -1,0 +1,33 @@
+# cargo-nextest profiles (card #736, ADR 0105). Tags are test-module names; see docs/testing.md.
+#
+#   card : what the card gate runs. scripts/gate-card.sh adds `-E 'rdeps(<touched crate>) | ...'`, so only the
+#          crates the diff can break run. The profile itself is the same as `full`; the filter is the difference.
+#   full : the whole suite. The integrate gate and CI run it (never filtered).
+
+[profile.default]
+# `cargo nextest run` with no profile = the whole suite, like `full`.
+fail-fast = false
+status-level = "fail"
+final-status-level = "flaky"
+
+# Headless GPUI tests (characterization::*, the render goldens) open a window each and fight over the main thread
+# and the font system: a few at a time are stable, all at once are not (frame_691, panels_703 flaked).
+[test-groups]
+headless-ui = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = 'test(characterization::)'
+test-group = 'headless-ui'
+
+# The known flakes get ONE retry. Nothing else retries, so a new flake still fails the gate. A retry that
+# passes is printed as FLAKY in the summary (final-status-level above), so the flake stays visible in the log.
+# Remove an entry when its cause is fixed (follow-up card on the board).
+[[profile.default.overrides]]
+filter = 'test(characterization::frame_691::) | test(characterization::panels_703::)'
+retries = 1
+
+[profile.card]
+inherits = "default"
+
+[profile.full]
+inherits = "default"
