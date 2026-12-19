@@ -61,6 +61,7 @@ mod settings_698;
 mod chrome_708;
 mod frame_691;
 mod chat_734;
+mod style_756;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;
