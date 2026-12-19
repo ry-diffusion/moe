@@ -419,6 +419,11 @@ pub fn gates_running() -> usize {
     gate_queue().running()
 }
 
+/// Gates waiting for a slot right now (the head of the line included).
+pub fn gates_waiting() -> usize {
+    gate_queue().waiting()
+}
+
 /// The note a queued card shows while it waits for a gate slot.
 pub fn waiting_for_slot_note() -> String {
     format!("waiting for a gate slot (other gates are running; at most {} at once)", gate_slots())
@@ -465,11 +470,12 @@ pub fn slot_wait_limit(root: &Path) -> Duration {
 }
 
 /// The watchdog pair for `run_in_gate_slot_watched`: after `slot_wait_limit(root)` it queues a notice for the
-/// project's coordinator (`card`'s gates have waited too long).
+/// project's coordinator (`card`'s gates have waited too long). It does not say "leaked" by itself: `gate_stuck::watch` looks
+/// at who holds the slot first (card #798).
 pub fn slot_watchdog(root: &Path, card: i64) -> (Duration, Box<dyn FnOnce() + Send>) {
     let limit = slot_wait_limit(root);
     let project = root.to_path_buf();
-    (limit, Box::new(move || push_gate_notice(&project, super::gate_disk::stuck_wait_notice(card, limit.as_secs() / 60, gates_running(), super::gate_disk::disk_wait_now()))))
+    (limit, Box::new(move || super::gate_stuck::watch(project, card, limit)))
 }
 
 /// A notice the gate machinery wants the coordinator to see; the shell drains them (they come from gate threads).

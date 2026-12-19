@@ -26,7 +26,7 @@ pub struct Label {
     pub job: bool,
 }
 
-const GATE_MARK: &str = "# moe-gate";
+pub(crate) const GATE_MARK: &str = "# moe-gate";
 
 /// Appended to the gate shell command (a comment, so the shell ignores it) so the process list can
 /// tell which card's gates a `sh -c` is. Empty where the shell has no `#` comments.

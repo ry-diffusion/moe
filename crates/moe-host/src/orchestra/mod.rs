@@ -19,6 +19,7 @@ pub mod model_pick;
 pub mod move_exec;
 pub mod consequences;
 pub mod gate_disk;
+pub mod gate_stuck;
 pub mod gate_guard;
 pub mod gate_plan;
 pub mod gates;
