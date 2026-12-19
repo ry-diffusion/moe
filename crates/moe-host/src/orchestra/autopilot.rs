@@ -982,7 +982,7 @@ impl Host {
             self.notify_coordinator(project, notice, false);
         }
         let Some((id, brief)) = pass.pick else { return };
-        let request = super::spawn::SpawnRequest { project: project.to_path_buf(), card: id, brief, acknowledged: false, agent: None, from: None, free: data_free };
+        let request = super::spawn::SpawnRequest { project: project.to_path_buf(), card: id, brief, acknowledged: false, agent: None, model: None, from: None, free: data_free };
         let reply = self.spawn_worker(request);
         let (project, me) = (project.to_path_buf(), self.mailbox.clone());
         self.runtime

@@ -80,6 +80,7 @@ pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &Boar
             let mut v = json!({
                 "card": c.id, "title": c.title, "lane": c.lane, "urgent": c.urgent, "spec": cut(&c.spec),
                 "worker": worker.map(|w| json!({"session_id": w.key, "status": w.status(), "agent": w.agent.code()})),
+                "model": c.model, "agent": c.agent,
                 "branch": c.branch, "attempts": c.attempts, "spent_tokens": c.spent_tokens, "budget_tokens": c.budget_tokens,
                 "depends_on": deps, "blocked_by": blockers,
                 "note": c.note.as_deref().map(cut), "external_id": c.external_id, "consequences": super::report_json(c),
@@ -137,6 +138,8 @@ Rails Moe enforces: at most {wip} workers at once (gate runs do not take a worke
 To free a worker's slot, stop_session with end=true. Pass lane=\"needs_you\" to park its card there in the same step that drops the lease; without lane the card goes to the inbox, and Autopilot will not restart it until you move it or call spawn_worker (ADR 0082).
 
 Bundles: cards of one set that touch the same files (a split in several steps, sibling cards) go in a bundle with board_bundle (1 to 6 inbox cards): one worker, one branch, one gate, one review and one integrate for all, instead of paying that once per card and merging siblings three times. Members stay on the board but never run alone: spawn_worker, Autopilot and integrate take the bundle, and board_move of a member is refused (move the bundle, or board_bundle remove it first). board_list shows `bundle.members` on the bundle and `bundle_of` on a member. When the bundle lands, the members its worker listed as `complete:` go to done with it and the rest return to the inbox.
+
+Worker model (ADR 0106): each worker's model comes from, in order, spawn_worker's `model`, the card's `model` (board_add or board_move set it; board_list shows it), Opus for a design card (a design linked, or a title starting with Design) and the project's worker model. The model must belong to the worker's engine: pass `agent` with it when it is not yours, or Moe refuses with model_engine_mismatch. Sensitive work (auth, daemon, protocol, gates, database, concurrency) deserves Opus too: set it on the card.
 
 Tools (Moe's sessions MCP): board_list, board_add, board_move, board_decide, adr, spawn_worker, integrate, set_base_branch, plus list_sessions (live sessions and your workers, last_message cut; all:true, status, project or session_id for more)/get_session/send_message to talk to workers.
 For GitHub CI waits: call watch_pr once with repo, pr and a reminder in on_finish, then END YOUR TURN. Moe monitors in background and notifies this session when checks finish, including the head SHA. Do not loop on gh, get_session or watch_pr. Verify the SHA before a merge the user authorized.
@@ -301,6 +304,15 @@ mod tests {
         let p = coordinator_prompt(&dir, &json!({}));
         assert!(p.contains("Base branch: not set yet"));
         assert!(p.contains("ask the user which branch the work starts from"));
+    }
+
+    /// Card #745: the orchestrator is told the order of the worker model and the engine rule.
+    #[test]
+    fn coordinator_prompt_explains_the_worker_model() {
+        let p = coordinator_prompt(Path::new("/p"), &json!({}));
+        for needle in ["Worker model (ADR 0106)", "spawn_worker's `model`", "Opus for a design card", "model_engine_mismatch"] {
+            assert!(p.contains(needle), "{needle}");
+        }
     }
 
     #[test]

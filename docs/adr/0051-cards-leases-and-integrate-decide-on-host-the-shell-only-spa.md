@@ -23,3 +23,7 @@ Add `Change::Board`/`Change::Lease` now: rejected, no listener needs them before
 ## Consequences
 
 `moe-host` now owns the decisions and their tests; a daemon can reuse them. The shell's `orchestra/{cards,leases,integrate}.rs` shrink to spawn-and-show code. Card #454 moves the `cx.spawn` sites onto the Runtime. Moving files was safe because #354 and #450 had landed. Tests: `plan_tests`, `host_tests` (leases) and the integrate tests in `moe-host`; the #449 lease round trip, the #348 stale-epoch tests and `host_runs_without_gpui` are unchanged. Known flake, not from this card: store tests that share the process-wide writer (`a_quit_whose_writes_fail...`, `an_edit_after_load...`) fail now and then when other tests write through `store::save` in parallel; the new lease tests avoid that on purpose.
+
+### Update (card #745): the worker model
+
+The model of a spawned worker is chosen by ADR 0106: the spawn_worker argument, the card's `model`, Opus for a design card, then the project's `worker_model`. A model named for another engine than the worker's is refused.

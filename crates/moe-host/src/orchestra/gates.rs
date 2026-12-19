@@ -1348,7 +1348,11 @@ mod tests {
         assert!(out.starts_with("gates timed out after 5 s (killed)"), "{out}");
         assert!(started.elapsed() < Duration::from_secs(30));
         let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        // The kill is sent; how fast the system reaps the child depends on its load, so wait for it instead of one fixed sleep.
+        let gone_by = std::time::Instant::now() + Duration::from_secs(10);
+        while alive(pid) && std::time::Instant::now() < gone_by {
+            std::thread::sleep(Duration::from_millis(100));
+        }
         assert!(!alive(pid), "the child of the gate shell must be gone");
         assert!(last_command_of(&out).is_some(), "the notice names what was running: {out}");
         // The slot is free: another job gets it at once.

@@ -68,6 +68,32 @@ pub fn badge_element(reads: &impl crate::shell::ShellReads, card_id: i64, role: 
     )
 }
 
+/// The model's short name for a chip (card #745): "claude-opus-5-5" → "Opus 5.5", "opus" → "Opus", "sonnet[1m]" → "Sonnet (1M)"; an id of another
+/// engine (`gpt-5`) is shown as it is.
+pub fn model_label(id: &str) -> String {
+    let (base, ctx) = id.split_once('[').map_or((id, None), |(b, r)| (b, Some(r.trim_end_matches(']').to_uppercase())));
+    let Some(base) = base.strip_prefix("claude-").or_else(|| matches!(base, "opus" | "sonnet" | "haiku" | "fable").then_some(base)) else { return id.to_string() };
+    let mut parts = base.split('-');
+    let family = parts.next().unwrap_or(base);
+    let version: Vec<&str> = parts.take_while(|p| p.chars().all(|c| c.is_ascii_digit()) && p.len() <= 2).collect();
+    let mut name = family.chars().next().map_or_default(|c| c.to_uppercase().collect::<String>() + &family[c.len_utf8()..]);
+    if !version.is_empty() && family != "fable" {
+        name = format!("{name} {}", version.join("."));
+    }
+    ctx.map_or(name.clone(), |c| format!("{name} ({c})"))
+}
+
+/// The small chip with the model a worker runs on, in the sidebar row; `None` while the session has no model of its own.
+pub fn model_chip(model: Option<&str>, p: &crate::theme::Pal) -> Option<gpui::AnyElement> {
+    use gpui::{IntoElement as _, div, prelude::*};
+
+    use crate::scale::{SP_1, SP_2, TXT_SM};
+    use crate::theme::z;
+
+    let m = model.filter(|m| !m.is_empty())?;
+    Some(div().flex_none().px(z(SP_2)).py(z(SP_1 / 2.)).rounded_full().bg(p.fill).text_size(z(TXT_SM)).text_color(p.subtle).child(model_label(m)).into_any_element())
+}
+
 /// The card a session works on: its own card id, else the number its title starts with (`#123 ...`).
 pub fn leading_card_id(s: &dyn moe_proto::SessionRead) -> Option<i64> {
     if let Some(id) = s.card_id() {
@@ -103,3 +129,17 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod model_label_tests {
+    use super::model_label;
+
+    #[test]
+    fn a_model_id_becomes_its_short_name() {
+        assert_eq!(model_label("claude-opus-5-5"), "Opus 5.5");
+        assert_eq!(model_label("opus"), "Opus");
+        assert_eq!(model_label("sonnet[1m]"), "Sonnet (1M)");
+        assert_eq!(model_label("claude-fable-5-2"), "Fable");
+        assert_eq!(model_label("gpt-5"), "gpt-5");
+    }
+}

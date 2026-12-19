@@ -80,7 +80,7 @@ while read l; do :; done"#
     let actor = HostActor::start(host);
     let h = actor.handle();
     h.post(move |host| host.put_card_in_cache(&first));
-    let req = SpawnRequest { project: f.clone(), card: id, brief: brief.clone(), acknowledged: false, agent: None, from: None, free: None };
+    let req = SpawnRequest { project: f.clone(), card: id, brief: brief.clone(), acknowledged: false, agent: None, model: None, from: None, free: None };
     let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
     futures::executor::block_on(rx).expect("answers").expect("spawned");
     let prompt = std::time::Instant::now();
