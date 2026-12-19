@@ -144,6 +144,12 @@ impl Moe {
                 self.start_orchestrator(project.to_path_buf(), cx);
             }
             BoardAct::Bundle(op) => self.run_bundle_op(project, op, cx),
+            BoardAct::StartQueue(on) => {
+                moe_host::orchestra::queue::set_queue_enabled(project, on);
+                self.board_changed(cx);
+                // The cards' places appear or go: the board is rebuilt.
+                self.hpost("queue_flag", moe_host::host::Host::board_dirty);
+            }
             BoardAct::Queue { card, mode } => self.run_queue_start(project, card, mode),
             BoardAct::QueueReorder(ids) => {
                 let project = project.to_path_buf();
@@ -333,6 +339,9 @@ impl Moe {
                 for n in 1..=6_i64 {
                     out.push(MenuEntry::item(n.to_string(), n == r.prefs.wip_max, BoardAct::WipLimit(n)));
                 }
+                let queue = moe_host::orchestra::queue::queue_enabled(project);
+                out.push(MenuEntry::Separator);
+                out.push(MenuEntry::Item { label: i.t("orch-queue"), checked: queue, disabled: false, act: Some(BoardAct::StartQueue(!queue)) });
             }
             Picker::Reviewers => {
                 out.push(MenuEntry::Label(i.t("orch-reviewers")));

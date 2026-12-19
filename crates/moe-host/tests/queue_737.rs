@@ -257,3 +257,54 @@ fn board_list_shows_the_place_in_line_and_queue_position_reorders() {
     let view = moe_host::orchestra::prompts::cards_view(&cards, &[], &moe_host::orchestra::BoardQuery::default());
     assert!(view.as_array().unwrap().iter().find(|v| v["card"] == x).unwrap().get("queue_position").is_none());
 }
+
+/// The cards of `p` from the database with `briefs` stored, as a tick reads them.
+fn reads_of(p: &Path, ids: &[i64]) -> TickReads {
+    moe_host::store::flush();
+    let key = project_key(p);
+    let cards: Vec<moe_db::Card> = moe_host::store::with("test: cards", move |db| db.cards(Some(&key))).unwrap();
+    TickReads { cards, briefs: ids.iter().map(|id| (*id, format!("brief {id}"))).collect(), ..TickReads::default() }
+}
+
+/// The card's ADR 0107 rule in the pick pass: with the flag on the saved order picks, even over an urgent and an older card; off, the old order.
+#[test]
+fn the_pick_pass_follows_the_queue_with_the_flag_on_and_the_old_order_with_it_off() {
+    for (flag, want_first) in [(true, "queued first"), (false, "urgent")] {
+        let p = project(&format!("pick-{flag}"), flag);
+        let urgent = new_card(&p, "urgent", true);
+        let old = inbox_card(&p, "old");
+        let first = inbox_card(&p, "queued first");
+        let key = project_key(&p);
+        moe_host::store::with("test: order", move |db| db.queue_reorder(&key, &[first, old])).unwrap();
+        let reads = reads_of(&p, &[urgent, old, first]);
+        let mut host = Host::new();
+        let cards = reads.cards.clone();
+        let pick = host.spawn_pass(&cards, &reads, false).pick.map(|(id, _)| id);
+        let title = |id: i64| card(id).title;
+        assert_eq!(pick.map(title).as_deref(), Some(want_first), "flag {flag}");
+    }
+}
+
+/// ADR 0082 amendment: a card a preemption paused is not a `stopped` card, so Autopilot may start it (it is first in line); one the orchestrator
+/// ended is still held.
+#[test]
+fn a_paused_card_is_not_held_as_stopped_but_an_ended_one_still_is() {
+    let p = project("not-stopped", true);
+    let mut host = Host::new();
+    let (paused, _) = building(&mut host, &p, "paused", false);
+    let (ended, _) = building(&mut host, &p, "ended", false);
+    let waiting = inbox_card(&p, "waiting");
+    let h = HostActor::start(host);
+    let h = h.handle();
+    load(&h, &p);
+    h.test_call("pause", move |host| host.pause_worker(paused, waiting)).unwrap().unwrap();
+    moe_host::store::with("test: ended", move |db| db.stop_worker_card(ended, "inbox", None, "freed the slot")).unwrap();
+    moe_host::store::flush();
+    let reads = moe_host::store::with("test: tick", |db| moe_host::orchestra::autopilot::load_tick(&moe_host::orchestra::autopilot::DbSource(db))).unwrap();
+    assert!(!reads.stopped.contains(&paused), "a pause is not a stop");
+    assert!(reads.stopped.contains(&ended), "an ended worker stays held until a later move or spawn");
+    let reads = TickReads { briefs: [(paused, "b".to_string()), (ended, "b".to_string()), (waiting, "b".to_string())].into_iter().collect(), ..reads };
+    let cards: Vec<moe_db::Card> = reads.cards.iter().filter(|c| c.project == project_key(&p)).cloned().collect();
+    let mut fresh = Host::new();
+    assert_eq!(fresh.spawn_pass(&cards, &reads, false).pick.map(|(id, _)| id), Some(paused), "the paused card is first in line and Autopilot takes it");
+}

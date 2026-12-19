@@ -161,6 +161,8 @@ pub enum BoardAct {
     RestartOrchestrator,
     /// A change of bundles (card #697): the Host writes it through the same function as the MCP's `board_bundle`.
     Bundle(BundleOp),
+    /// The project's start queue, on or off (setting `queue:<project>`; card #737).
+    StartQueue(bool),
     /// Start card `card` through the project's start queue (card #737): `end`, `next` or `now`.
     Queue { card: i64, mode: QueueWhere },
     /// Put the inbox cards in this order at the top of the start queue (a drag in the inbox lane).

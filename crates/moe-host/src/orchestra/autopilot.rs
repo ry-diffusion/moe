@@ -1022,6 +1022,40 @@ pub fn reply_has_session(reply: &str) -> bool {
 }
 
 #[cfg(test)]
+mod queue_order_tests {
+    use super::*;
+
+    fn cand(id: i64, urgent: bool, created_at: i64, pos: Option<i64>) -> Candidate {
+        Candidate { id, urgent, created_at, blocked: false, held: false, pos }
+    }
+
+    /// Card #737: with the queue on, the saved order is the only rule; an urgent card does not jump it (the old rule did).
+    #[test]
+    fn the_lowest_place_wins_even_over_an_urgent_or_older_card() {
+        let c = [cand(1, true, 1, Some(5)), cand(2, false, 50, Some(0)), cand(3, false, 10, Some(3))];
+        assert_eq!(next_queued(&c), Some(2));
+        assert_eq!(next_card(&c), Some(1), "the queue off keeps urgent first");
+    }
+
+    #[test]
+    fn cards_that_never_queued_come_after_the_queued_ones_oldest_first() {
+        let c = [cand(1, true, 1, None), cand(2, false, 30, None), cand(3, false, 90, Some(7)), cand(4, false, 20, None)];
+        assert_eq!(next_queued(&c), Some(3));
+        assert_eq!(next_queued(&[c[0].clone(), c[1].clone(), c[3].clone()]), Some(1), "no place anywhere: oldest, ties by id");
+        assert_eq!(next_queued(&[cand(6, false, 5, None), cand(5, false, 5, None)]), Some(5));
+        assert_eq!(next_queued(&[]), None);
+    }
+
+    #[test]
+    fn a_blocked_or_held_card_is_skipped_so_one_stuck_card_does_not_stall_the_line() {
+        let first = Candidate { blocked: true, ..cand(1, false, 1, Some(0)) };
+        let second = Candidate { held: true, ..cand(2, false, 2, Some(1)) };
+        assert_eq!(next_queued(&[first.clone(), second.clone(), cand(3, false, 3, Some(2))]), Some(3));
+        assert_eq!(next_queued(&[first, second]), None);
+    }
+}
+
+#[cfg(test)]
 mod reply_tests {
     use super::reply_has_session;
 

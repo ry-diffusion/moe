@@ -408,6 +408,7 @@ proj-remove = Remove from list
 branch-switched = Now on { $branch }
 orchestrator = Orchestrator
 orch-wip = Workers at once
+orch-queue = Start queue (inbox order)
 orch-stop = Stop orchestrator
 proj-edit = Edit project
 proj-edit-menu = Edit project…
