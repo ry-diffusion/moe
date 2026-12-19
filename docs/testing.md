@@ -31,7 +31,7 @@ All profiles share the same rules:
 
 - a file inside `crates/<name>/` → that crate and everything that depends on it;
 - an empty diff (a branch already merged, a wrong base) → the whole suite;
-- only documentation (`docs/`, top-level `*.md`, `LICENSE`, `VERSION`) → nothing runs;
+- only documentation (`docs/`, `design/` with the FigCraft files, top-level `*.md`, `LICENSE`, `VERSION`) → nothing runs;
 - **anything else outside a crate** (`Cargo.toml`, `Cargo.lock`, `rust-toolchain*`, `.moe/`, `.config/`, `.github/`, `scripts/`, `wit/`, `assets/`, `plugins/`) → the whole suite;
 - a failed `git diff`, a failed `cargo metadata`, no base branch, an empty answer → the whole suite.
 
