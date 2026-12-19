@@ -167,6 +167,8 @@ impl ShellActions for Fake {
     fn composer_set_choice(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>) {}
     fn composer_set_mode(&mut self, mode: String, cx: &mut Context<Self>) {}
     fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>) {}
+    fn composer_pick_machine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {}
+    fn composer_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {}
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {}
     fn create_see_plan(&mut self, cx: &mut Context<Self>) {}
     fn create_edit_idea(&mut self, cx: &mut Context<Self>) {}
@@ -280,7 +282,12 @@ impl ShellActions for Fake {
         let agent = AgentOpt { code: "claude".into(), name: "Claude".into() };
         moe_ui::composer::ComposerProps {
             input: self.textarea.clone(), running: false, empty: true, multiline: false, wide: false, gutter, images: vec![], files: vec![], design_chips: vec![],
+            file_uploads: vec![], attach_hint: None, read_only: false,
             slash: None, sleep: None, folder: "moe".into(), branch: None, can_pick_folder: true,
+            machines: Some(moe_ui::composer::MachinePick {
+                machines: vec![moe_ui::composer::Machine { id: "here".into(), name: self.i18n.t("this-computer"), os: None, state: moe_ui::composer::MachineState::Here, current: true }],
+                can_add: false,
+            }),
             model: ModelPick { agent: agent.clone(), agents: vec![agent], models: vec![], current: None, effort: None, locked: None },
             mode: "default".into(),
             ring: moe_ui::context_ring::ContextPopover {
@@ -424,7 +431,7 @@ impl ShellReads for Fake {
         moe_ui::chrome::TitleBarModel {
             has_session: false, board: None, sidebar_open: true, inspector_open: false, project: "moe".into(), title: "moe".into(), renaming: false, card_pop: None,
             orch_switch: None, awake_mode: moe_core::keep_awake::KeepAwakeMode::default(), awake_hold: None, view_mode: moe_ui::ui::TranscriptView::Normal,
-            back: false, fwd: false, side_on: false, current: None, plugin_buttons: vec![], pending_busy: false, slow_io: None,
+            back: false, fwd: false, side_on: false, current: None, plugin_buttons: vec![], pending_busy: false, host_pill: None, slow_io: None,
         }
     }
     fn rename_input(&self) -> &gpui::Entity<gpui::component::input::InputState> { &self.input }

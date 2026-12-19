@@ -14,7 +14,7 @@ use moe_core::ph;
 use crate::menu::{MoeDropdown as _};
 use crate::kit::{IC_MD, IC_SM, cds_icon_btn, seg_item, seg_track};
 use crate::popovers::CardPopover;
-use crate::scale::{GLYPH_LG, RAD_SM, SP_1, SP_2, SP_3, TXT_BASE};
+use crate::scale::{GLYPH_LG, RAD_SM, SP_1, SP_2, SP_3, TXT_BASE, TXT_MD};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 use crate::ui::{TranscriptView, Ui};
@@ -58,6 +58,41 @@ pub struct TitleBarModel {
     pub pending_busy: bool,
     /// The slowest database operations (what, max ms, times) while the I/O is slow.
     pub slow_io: Option<Vec<(String, u64, usize)>>,
+    /// A remote client's host and this device's scope (card #749): "● office Mac | Control". `None` on the desktop.
+    pub host_pill: Option<HostPill>,
+}
+
+/// The pill of a remote client: the host it reaches, whether the link is up, and what this device may do there (ADR 0064).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostPill {
+    pub host: String,
+    pub up: bool,
+    pub control: bool,
+}
+
+/// The pill itself: a dot for the link, the host, a thin line and the scope.
+pub fn host_pill(h: &HostPill, i: &moe_i18n::I18n, p: &Pal) -> AnyElement {
+    let tip = i.ta(if h.up { "web-host-up" } else { "web-host-down" }, &[("host", h.host.clone().into())]);
+    let scope = i.t(if h.control { "web-scope-control" } else { "web-scope-read" });
+    h_flex()
+        .id("tb-host")
+        .debug_selector(|| "tb-host".into())
+        .flex_none()
+        .items_center()
+        .gap(z(SP_2))
+        .px(z(SP_3))
+        .h(z(24.))
+        .rounded_full()
+        .border_1()
+        .border_color(p.border)
+        .bg(p.hover.opacity(0.5))
+        .text_size(z(TXT_MD))
+        .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+        .child(div().size(z(7.)).rounded_full().when(h.up, |d| d.bg(p.green)).when(!h.up, |d| d.border_1().border_color(p.subtle)))
+        .child(div().max_w(z(180.)).truncate().text_color(p.text).child(h.host.clone()))
+        .child(div().w(z(1.)).h(z(12.)).bg(p.border))
+        .child(div().debug_selector(|| "tb-host-scope".into()).text_color(p.muted).child(scope))
+        .into_any_element()
 }
 
 impl Ui {
@@ -205,6 +240,7 @@ impl Ui {
                     h_flex().debug_selector(|| "tb-mid".into()).flex_1().min_w_0().h_full().pl(z(SP_3)).pr(z(SP_3)).gap(z(SP_2)).when(open, |d| d.bg(p.content))
                         .child(div().flex_1().min_w_0().overflow_hidden().child(title_el))
                         .children(progress_chip)
+                        .children(m.host_pill.as_ref().map(|h| host_pill(h, i, &p)))
                         .when_some(m.slow_io.clone(), |d, slowest| {
                             // Memory only: the stats were read on the plugin tick (card #302).
                             let rows = slowest.into_iter().map(|(what, ms, n)| (what, i.ta("slow-io-row", &[("ms", ms.into()), ("n", n.into())]))).collect();

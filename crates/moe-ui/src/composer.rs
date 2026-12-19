@@ -20,7 +20,7 @@ use crate::menu::{MoeDropdown as _};
 use crate::chat::COLUMN;
 use crate::context_ring::{ContextPopover, context_ring_img};
 use crate::kit::{cds_icon_btn, eid, icon};
-use crate::scale::{GLYPH_LG, GLYPH_MD, LEAD_MD, RAD_LG, RAD_MD, RAD_SM, ROW_LIST, SP_1, SP_2, SP_3, SP_4, TXT_BASE, TXT_MD};
+use crate::scale::{GLYPH_LG, GLYPH_MD, LEAD_MD, RAD_LG, RAD_MD, RAD_SM, ROW_LIST, SP_1, SP_2, SP_3, SP_4, TXT_BASE, TXT_MD, TXT_SM};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 use crate::ui::Ui;
@@ -88,6 +88,43 @@ pub struct SleepBand {
     pub leaving: bool,
 }
 
+/// Where a machine of the "where the session runs" picker is (card #749).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachineState {
+    /// This computer: it is always there.
+    Here,
+    Connected,
+    Connecting,
+    Disconnected,
+}
+
+/// A machine the picker lists: this computer, or another Moe this one knows a link to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+    /// "macOS", "Linux"…, when it is known.
+    pub os: Option<String>,
+    pub state: MachineState,
+    /// Where the session runs now (the check and the chip's label).
+    pub current: bool,
+}
+
+/// The chin's "where the session runs" picker. `None` in [`ComposerProps::machines`] draws no picker (a browser runs nothing itself).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachinePick {
+    pub machines: Vec<Machine>,
+    /// "Add machine…" is offered (it opens Settings).
+    pub can_add: bool,
+}
+
+/// How far a file that goes up in pieces is (card #749, ADR 0104): bytes and pieces sent of the whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileUpload {
+    Sending { sent: u64, total: u64, part: u32, parts: u32 },
+    Sent,
+}
+
 /// Everything one frame of the composer reads.
 pub struct ComposerProps {
     pub input: Entity<TextareaState>,
@@ -101,12 +138,21 @@ pub struct ComposerProps {
     pub gutter: Pixels,
     pub images: Vec<Img>,
     pub files: Vec<FileRef>,
+    /// The upload of each file of [`Self::files`], by index, where the shell knows it (the browser's): drawn as a bar and a line under the
+    /// name. Shorter than `files`, or `None`, draws the plain chip.
+    pub file_uploads: Vec<Option<FileUpload>>,
+    /// A line at the right of the attachments ("up to 8 MB per file").
+    pub attach_hint: Option<String>,
+    /// The device may only read (ADR 0064): no attach, no send, no remove; the box says why.
+    pub read_only: bool,
     /// The design chips waiting in the box, drawn by the shell (they own their × and the Design tab link).
     pub design_chips: Vec<AnyElement>,
     pub slash: Option<SlashList>,
     pub sleep: Option<SleepBand>,
     pub folder: String,
     pub branch: Option<String>,
+    /// The "where the session runs" picker (card #749).
+    pub machines: Option<MachinePick>,
     pub can_pick_folder: bool,
     pub model: ModelPick,
     /// The permission mode in use (`auto`, `default`, `acceptEdits`, `plan`, `bypassPermissions`).
@@ -192,6 +238,54 @@ fn piece(key: u64, body: AnyElement, (round, shift): (u64, f32), reduce: bool) -
     div()
         .child(entering)
         .with_animation(id, crate::motion::timed(crate::motion::ATTACH), move |el, t| el.relative().left(gpui::px(crate::motion::attach_slide(t, shift, false))))
+        .into_any_element()
+}
+
+/// A file that goes up in pieces (card #749): its name, "3.5 MB of 6.2 MB · part 7 of 13" with a bar, or "12 KB · sent".
+fn upload_chip(n: usize, f: &FileRef, up: FileUpload, i: &moe_i18n::I18n, p: &Pal, rm: Option<AnyElement>) -> AnyElement {
+    let (line, frac) = match up {
+        FileUpload::Sending { sent, total, part, parts } => (
+            i.ta(
+                "upload-progress",
+                &[("sent", moe_core::text::fmt_bytes(sent).into()), ("total", moe_core::text::fmt_bytes(total).into()), ("part", part.into()), ("parts", parts.into())],
+            ),
+            Some(if total == 0 { 0. } else { (sent as f32 / total as f32).clamp(0., 1.) }),
+        ),
+        FileUpload::Sent => (i.ta("upload-sent", &[("size", moe_core::text::fmt_bytes(f.size).into())]), None),
+    };
+    let p = *p;
+    h_flex()
+        .id(eid("fup", n as u64))
+        .debug_selector(move || format!("file-upload-{n}"))
+        .gap(z(SP_2))
+        .p(z(SP_2))
+        .items_center()
+        .max_w(z(340.))
+        .rounded(z(RAD_MD))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.hover.opacity(0.4))
+        .child(div().flex_none().size(z(GLYPH_LG)).rounded(z(RAD_SM)).bg(p.hover).flex().items_center().justify_center().child(icon(ph!("file"), IC_MD, p.muted)))
+        .child(
+            v_flex()
+                .min_w(z(160.))
+                .min_w_0()
+                .gap(z(2.))
+                .child(div().text_size(z(TXT_MD)).text_color(p.text).truncate().child(f.name.clone()))
+                .child(div().text_size(z(TXT_SM)).text_color(p.subtle).truncate().child(line))
+                .when_some(frac, |d, frac| {
+                    d.child(
+                        div()
+                            .debug_selector(move || format!("file-upload-bar-{n}"))
+                            .w_full()
+                            .h(z(3.))
+                            .rounded_full()
+                            .bg(p.line)
+                            .child(div().h_full().rounded_full().bg(p.acc).w(gpui::relative(frac))),
+                    )
+                }),
+        )
+        .children(rm)
         .into_any_element()
 }
 
@@ -281,6 +375,68 @@ impl Ui {
         })
     }
 
+    /// "Where the session runs" (card #749): this computer and the other Moe this one has a link to, each with its state, and "Add
+    /// machine…". Picking one or adding goes to the shell; the shell owns every link (ADR 0087).
+    fn machine_picker<V: ShellActions + ShellReads>(&self, shell: &V, m: MachinePick, p: &Pal, cx: &mut Context<V>) -> impl IntoElement {
+        let i = shell.i18n();
+        let entity = cx.entity();
+        let current = m.machines.iter().find(|x| x.current).or_else(|| m.machines.first()).map_or_else(|| i.t("this-computer"), |x| x.name.clone());
+        let header = i.t("machine-where");
+        let add = m.can_add.then(|| i.t("machine-add"));
+        let rows: Vec<(Machine, Option<String>)> = m
+            .machines
+            .into_iter()
+            .map(|x| {
+                let state = match x.state {
+                    MachineState::Here => None,
+                    MachineState::Connected => Some(i.t("machine-connected")),
+                    MachineState::Connecting => Some(i.t("machine-connecting")),
+                    MachineState::Disconnected => Some(i.t("machine-disconnected")),
+                };
+                let line = state.map(|st| x.os.as_ref().map_or_else(|| st.clone(), |os| format!("{os} · {st}")));
+                (x, line)
+            })
+            .collect();
+        let p = *p;
+        Button::new("machine-picker")
+            .ghost()
+            .small()
+            .child(h_flex().gap(z(SP_1)).items_center().text_color(p.muted).child(icon(ph!("laptop"), IC_SM, p.muted)).child(current).child(icon(ph!("caret-down"), IC_XS, p.subtle)))
+            .moe_dropdown(move |menu, _, _| {
+                let mut menu = menu.min_w(z(340.)).check_side(gpui::component::Side::Right).label(header.clone());
+                for (x, line) in &rows {
+                    let (e, id) = (entity.clone(), x.id.clone());
+                    let (name, line, state, here) = (x.name.clone(), line.clone(), x.state, x.state == MachineState::Here);
+                    let item = PopupMenuItem::element(move |_, cx| {
+                        let p = Pal::of(cx);
+                        let dot = match state {
+                            MachineState::Connected => Some(div().size(z(7.)).rounded_full().bg(p.green)),
+                            MachineState::Connecting => Some(div().size(z(7.)).rounded_full().bg(p.amber)),
+                            MachineState::Disconnected => Some(div().size(z(7.)).rounded_full().border_1().border_color(p.subtle)),
+                            MachineState::Here => None,
+                        };
+                        h_flex()
+                            .w_full()
+                            .gap(z(SP_2))
+                            .items_center()
+                            .child(icon(if here { ph!("laptop") } else { ph!("hard-drives") }, IC_SM, p.muted))
+                            .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_BASE)).child(name.clone()))
+                            .children(dot)
+                            .when_some(line.clone(), |d, l| d.child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(l)))
+                    });
+                    menu = menu.item(item.checked(x.current).on_click(move |_, window, cx| {
+                        let id = id.clone();
+                        e.update(cx, |s, cx| s.composer_pick_machine(&id, window, cx));
+                    }));
+                }
+                if let Some(add) = &add {
+                    let e = entity.clone();
+                    menu = menu.separator().item(PopupMenuItem::new(add.clone()).icon(gpui::component::Icon::empty().path(ph!("plus"))).on_click(move |_, window, cx| e.update(cx, |s, cx| s.composer_add_machine(window, cx))));
+                }
+                menu
+            })
+    }
+
     /// The context ring with its hover popover. Hover only: a click does not open the inspector.
     fn context_ring_button<V: ShellActions>(&self, pop: ContextPopover, open: (bool, bool), p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let p = *p;
@@ -316,7 +472,8 @@ impl Ui {
     pub fn composer<V: ShellActions + ShellReads>(&self, shell: &V, props: ComposerProps, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let i = shell.i18n();
         let p = *p;
-        let ComposerProps { input, running, empty, multiline, wide, gutter, images, files, design_chips, slash, sleep, folder, branch, can_pick_folder, model, mode, ring, ring_open, dock } = props;
+        let ComposerProps { input, running, empty, multiline, wide, gutter, images, files, file_uploads, attach_hint, read_only, design_chips, slash, sleep, folder, branch, machines, can_pick_folder, model, mode, ring, ring_open, dock } = props;
+        let empty = empty || read_only;
         let send_tip = i.t(if running { "queue-send" } else { "u-send" });
         let stop_tip = i.t("m-stop");
         let stop = div()
@@ -361,20 +518,34 @@ impl Ui {
         let slides = track_row(&keys, reduce, cx);
         let mut atts = h_flex().gap(z(SP_2)).flex_wrap();
         for (n, im) in images.iter().enumerate() {
-            let rm = remove_button(eid("rm", n as u64), format!("att-rm-{n}"), true, &p)
-                .on_click(cx.listener(move |this, _, _, cx| this.composer_remove_image(n, cx)));
-            let body = div().relative().child(self.thumb(i, im, 72., &p)).child(rm).into_any_element();
+            let rm = (!read_only).then(|| {
+                remove_button(eid("rm", n as u64), format!("att-rm-{n}"), true, &p).on_click(cx.listener(move |this, _, _, cx| this.composer_remove_image(n, cx)))
+            });
+            let body = div().relative().child(self.thumb(i, im, 72., &p)).children(rm).into_any_element();
             atts = atts.child(piece(keys[n].0, body, slides[n], reduce));
         }
         for (n, f) in files.iter().enumerate() {
-            let rm = remove_button(eid("frm", n as u64), format!("file-rm-{n}"), false, &p).on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.composer_remove_file(n, cx);
-            }));
-            let body = crate::file_chip::file_pill(eid("fchip", n as u64), f, i, &p, Some(rm.into_any_element()));
+            let rm = (!read_only).then(|| {
+                remove_button(eid("frm", n as u64), format!("file-rm-{n}"), false, &p)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.composer_remove_file(n, cx);
+                    }))
+                    .into_any_element()
+            });
+            let body = match file_uploads.get(n).copied().flatten() {
+                Some(up) => upload_chip(n, f, up, i, &p, rm),
+                None => crate::file_chip::file_pill(eid("fchip", n as u64), f, i, &p, rm),
+            };
             atts = atts.child(piece(keys[images.len() + n].0, body, slides[images.len() + n], reduce));
         }
         let atts = atts.children(design_chips);
+        let atts = h_flex()
+            .w_full()
+            .items_start()
+            .gap(z(SP_2))
+            .child(atts.flex_1().min_w_0())
+            .when_some(attach_hint, |d, h| d.child(div().debug_selector(|| "attach-hint".into()).flex_none().pt(z(SP_3)).text_size(z(TXT_SM)).text_color(p.subtle).child(h)));
         // "/" lists the agent's commands and skills; Up/Down/Enter/Tab/Esc are caught below.
         let slash_leaving = slash.as_ref().is_some_and(|s| s.leaving);
         let slash_list = slash.map(|SlashList { cmds, sel, mark, .. }| {
@@ -489,7 +660,7 @@ impl Ui {
                             .when(!multiline, gpui::Styled::items_center)
                             .gap(z(BOX_GAP))
                             .p(z(BOX_PAD))
-                            .child(attach_btn)
+                            .when(!read_only, |d| d.child(attach_btn))
                             .child(div().flex_1().min_w_0().text_size(z(TXT_BASE)).line_height(z(BOX_LEAD)).child(Textarea::new(&input).appearance(false)))
                             .child(
                                 h_flex()
@@ -497,7 +668,7 @@ impl Ui {
                                     .items_center()
                                     .gap(z(SP_1))
                                     .when(running, |d| d.child(stop))
-                                    .when(!running || !empty, |d| d.child(send)),
+                                    .when(!read_only && (!running || !empty), |d| d.child(send)),
                             ),
                     ),
             )
@@ -522,7 +693,6 @@ impl Ui {
                                 .gap(z(SP_3))
                                 .text_size(z(TXT_MD))
                                 .text_color(p.muted)
-                                .child(h_flex().flex_none().items_center().gap(z(SP_1)).child(icon(ph!("laptop"), IC_SM, p.muted)).child(i.t("this-computer")))
                                 .child(
                                     h_flex()
                                         .id("chin-folder")
@@ -550,7 +720,8 @@ impl Ui {
                                             .child(icon(ph!("git-branch"), IC_SM, p.subtle))
                                             .child(div().min_w_0().truncate().max_w(z(140.)).child(b)),
                                     )
-                                }),
+                                })
+                                .when_some(machines, |d, m| d.child(div().debug_selector(|| "composer-machine".into()).child(self.machine_picker(shell, m, &p, cx)))),
                         )
                         .child(
                             h_flex()

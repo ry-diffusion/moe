@@ -88,6 +88,8 @@ impl ShellActions for WebShell {
     fn composer_set_choice(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>) {}
     fn composer_set_mode(&mut self, mode: String, cx: &mut Context<Self>) {}
     fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>) {}
+    fn composer_pick_machine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {}
+    fn composer_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {}
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {}
     fn create_see_plan(&mut self, cx: &mut Context<Self>) {}
     fn create_edit_idea(&mut self, cx: &mut Context<Self>) {}
@@ -209,7 +211,14 @@ impl ShellActions for WebShell {
         };
         moe_ui::composer::ComposerProps {
             input: self.textarea.clone(), running, empty: !writes || (!typed && self.attachments.is_empty()), multiline: false, wide: false, gutter, images: self.attachments.iter().filter(|a| a.file_name.is_none()).map(|a| a.img.clone()).collect(), files: self.attachments.iter().filter_map(|a| a.file_name.as_ref().map(|name| moe_core::FileRef { path: String::new(), name: name.clone(), size: a.img.bytes.len() as u64, ..Default::default() })).collect(), design_chips: vec![],
+            // The chips of files show how far their pieces went (card #749, ADR 0104), and the cap per file sits at the right.
+            file_uploads: self.attachments.iter().filter(|a| a.file_name.is_some()).map(|a| Some(a.progress())).collect(),
+            attach_hint: (writes && !self.attachments.is_empty()).then(|| self.i18n.ta("upload-cap", &[("size", moe_core::text::fmt_bytes(crate::compose::MAX_BLOB_BYTES as u64).into())])),
+            // A read device sees no attach, send or remove at all (ADR 0064): the daemon would refuse them anyway.
+            read_only: !writes,
             slash: None, sleep: None, folder: "moe".into(), branch: None, can_pick_folder: false,
+            // A browser runs nothing itself: the session runs on the host it is connected to, named in the title bar.
+            machines: None,
             model: ModelPick { agent: agent.clone(), agents: vec![agent], models: vec![], current: None, effort: None, locked: None },
             mode: "default".into(),
             ring: moe_ui::context_ring::ContextPopover {

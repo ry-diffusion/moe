@@ -218,7 +218,7 @@ fn a_device_pairs_from_the_panel_and_its_scope_changes_and_it_is_revoked(cx: &mu
     // Revoke from the list: the store forgets it, the live session is closed and the token no longer opens anything.
     click(vcx, "remote-revoke-0");
     assert!(has(&lines(vcx), "Tablet da sala revogado."));
-    assert!(auth.devices().is_empty());
+    assert_eq!(auth.devices().len(), 0);
     assert!(session.is_closed() || session.scope_now().is_err(), "the live session ended with the revoke");
     assert!(auth.authenticate(IpAddr::V4(Ipv4Addr::LOCALHOST), Some(&format!("Bearer {}", paired.token))).is_err(), "the revoked token is refused");
 }
@@ -257,7 +257,7 @@ fn the_list_and_the_panel_draw_the_same_in_light_and_dark(cx: &mut gpui::TestApp
     let mut seen = Vec::new();
     for dark in [false, true] {
         vcx.update(|w, cx| moe_ui::theme::apply_theme_with(Some(if dark { "dark" } else { "light" }), Some(w), cx));
-        section.update(vcx, |s, cx| s.close_pairing(cx));
+        section.update(vcx, RemoteSection::close_pairing);
         frame(vcx);
         let list: Vec<_> = ["remote-switch", "remote-pair", "remote-device-0", "remote-device-1", "remote-scope-0", "remote-scope-1", "remote-revoke-1", "remote-origins"]
             .iter()
@@ -274,7 +274,7 @@ fn the_list_and_the_panel_draw_the_same_in_light_and_dark(cx: &mut gpui::TestApp
     assert_eq!(seen[0], seen[1], "light and dark lay the section out the same");
     let rows = section.read_with(vcx, |s, _| s.rows());
     assert_eq!(rows.iter().filter(|r| r.control).count(), 1, "one device is read, one is control: {rows:?}");
-    section.update(vcx, |s, cx| s.close_pairing(cx));
+    section.update(vcx, RemoteSection::close_pairing);
 }
 
 #[test]

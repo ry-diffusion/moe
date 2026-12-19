@@ -102,10 +102,12 @@ pub struct Pairing {
 }
 
 impl Pairing {
+    #[cfg(test)]
     pub fn code(&self) -> &str {
         &self.code
     }
 
+    #[cfg(test)]
     /// The listener's address while the window is open.
     pub fn addr(&self) -> Option<std::net::SocketAddr> {
         self.window.as_ref().map(PairingWindow::addr)
@@ -159,6 +161,7 @@ impl RemoteSection {
         self.remote.addr().is_some()
     }
 
+    #[cfg(test)]
     pub fn pairing(&self) -> Option<&Pairing> {
         self.pairing.as_ref()
     }
@@ -394,6 +397,7 @@ impl RemoteSection {
         }
     }
 
+    #[cfg(test)]
     fn pair_lines(&self, p: &Pairing) -> Vec<String> {
         let i = &self.i18n;
         let mut v = vec![i.t("set-pair-title"), i.t("set-pair-hint"), i.t("set-pair-what"), i.t("set-pair-control"), i.t("set-pair-control-d"), i.t("set-pair-read"), i.t("set-pair-read-d")];
@@ -411,6 +415,7 @@ impl RemoteSection {
         v
     }
 
+    #[cfg(test)]
     /// Every line of text the section shows, top to bottom (the headless test reads this; `render` draws the same strings).
     pub fn lines(&self) -> Vec<String> {
         let i = &self.i18n;
