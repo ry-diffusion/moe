@@ -57,6 +57,7 @@ pub mod inspector;
 pub mod iobox;
 pub mod items;
 pub mod last_view;
+pub mod lightbox;
 pub mod markdown;
 pub mod mention;
 pub mod morph;

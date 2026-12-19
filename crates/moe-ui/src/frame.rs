@@ -154,6 +154,8 @@ impl crate::Ui {
             .child(div().debug_selector(|| "tb-wrap".into()).absolute().top_0().left_0().right_0().child(title_bar))
             .child(toasts)
             .child(morph::layer(cx))
+            // The image viewer covers the whole window, the sidebar and the title bar included (card #738).
+            .child(crate::lightbox::layer(cx))
             .children(splash)
     }
 }

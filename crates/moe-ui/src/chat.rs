@@ -653,6 +653,7 @@ impl Ui {
             rows.iter().map(|r| r.0).filter(|&start| matches!(items.get(start), Some(Item::Tool(_))) && shell.is_open(sid, group_key(start))).collect()
         };
         let (from_mirror, rev) = shell.items_rev(s);
+        shell.ui().refresh_gallery((sid, from_mirror, rev), shell.items_of(s).iter(), shell.i18n());
         let ui = shell.ui();
         let revealed = ui.tick_reveals(sid, s.working(), shell.items_of(s), motion::Motion::reduce(cx), ui.reveal_clock.get().unwrap_or_else(Instant::now));
         let queued_now = s.queued().filter(|m| m.system.is_none()).count();
