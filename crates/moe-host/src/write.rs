@@ -438,7 +438,7 @@ impl Host {
                 self.check_uploads(uploads)?;
                 let images = images.iter().map(|r| self.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
                 let files = uploads.iter().filter_map(|h| self.file_stash.iter().position(|u| &u.sha256 == h).map(|at| self.file_stash.remove(at))).collect::<Vec<_>>();
-                let key = self.session(id).map(|s| s.key.clone()).unwrap_or_default();
+                let key = self.session(id).map_or_default(|s| s.key.clone());
                 let uploaded = save_uploads(&crate::settings::data_dir(), &key, &files)?;
                 Ok(WritePlan::Deliver { id, how, sender: sender(self), images, uploaded })
             }

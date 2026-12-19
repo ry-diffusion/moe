@@ -161,7 +161,7 @@ mod tests {
         let d = tmp("arch");
         let a = folder(&d, A);
         // Archiving keeps the row, so the key is in the list: nothing to remove.
-        assert!(sweep(&d, Some(&set(&[A, B]))).is_empty());
+        assert_eq!(sweep(&d, Some(&set(&[A, B]))), Vec::<String>::new());
         assert!(a.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -181,8 +181,8 @@ mod tests {
     fn a_failed_or_empty_read_removes_nothing() {
         let d = tmp("doubt");
         let a = folder(&d, A);
-        assert!(sweep(&d, None).is_empty());
-        assert!(sweep(&d, Some(&set(&[]))).is_empty());
+        assert_eq!(sweep(&d, None), Vec::<String>::new());
+        assert_eq!(sweep(&d, Some(&set(&[]))), Vec::<String>::new());
         assert!(a.join("1-a.txt").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -238,7 +238,7 @@ mod tests {
         let d = tmp("numeric");
         let n = folder(&d, "7");
         let w = folder(&d, "notes");
-        assert!(sweep(&d, Some(&set(&[A]))).is_empty());
+        assert_eq!(sweep(&d, Some(&set(&[A]))), Vec::<String>::new());
         assert!(n.exists() && w.exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
