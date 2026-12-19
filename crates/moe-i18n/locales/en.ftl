@@ -1129,6 +1129,7 @@ sb-footer-aria = Account menu: { $name }, bot { $bot }
 sb-footer-talk = Talk to a bot
 sb-footer-archived = Archived ({ $n })
 sb-footer-settings = Settings
+sb-footer-language = Language
 sb-devices = Devices
 sb-card-working = working
 

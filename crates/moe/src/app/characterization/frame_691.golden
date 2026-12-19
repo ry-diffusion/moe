@@ -13,7 +13,7 @@ chat light sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size { 3
 chat light sb-search -
 chat light sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
 chat light sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
-chat light sb-footer Bounds { origin: Point { x: 9.5px, y: 1027.5px }, size: Size { 277.5px × 43px } }
+chat light sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 chat light project-icon -
 chat light composer-box Bounds { origin: Point { x: 472.5px, y: 954.5px }, size: Size { 921.5px × 68px } }
 chat light composer-dock -
@@ -53,7 +53,7 @@ chat dark sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size { 33
 chat dark sb-search -
 chat dark sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
 chat dark sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
-chat dark sb-footer Bounds { origin: Point { x: 9.5px, y: 1027.5px }, size: Size { 277.5px × 43px } }
+chat dark sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 chat dark project-icon -
 chat dark composer-box Bounds { origin: Point { x: 472.5px, y: 954.5px }, size: Size { 921.5px × 68px } }
 chat dark composer-dock -
@@ -93,7 +93,7 @@ board light sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size { 
 board light sb-search -
 board light sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
 board light sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
-board light sb-footer Bounds { origin: Point { x: 9.5px, y: 1027.5px }, size: Size { 277.5px × 43px } }
+board light sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 board light project-icon -
 board light composer-box -
 board light composer-dock -
@@ -133,7 +133,7 @@ board dark sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size { 3
 board dark sb-search -
 board dark sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
 board dark sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
-board dark sb-footer Bounds { origin: Point { x: 9.5px, y: 1027.5px }, size: Size { 277.5px × 43px } }
+board dark sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 board dark project-icon -
 board dark composer-box -
 board dark composer-dock -
@@ -173,7 +173,7 @@ settings light sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size
 settings light sb-search -
 settings light sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
 settings light sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
-settings light sb-footer Bounds { origin: Point { x: 9.5px, y: 1027.5px }, size: Size { 277.5px × 43px } }
+settings light sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 settings light project-icon -
 settings light composer-box Bounds { origin: Point { x: 648px, y: 954.5px }, size: Size { 921.5px × 68px } }
 settings light composer-dock -
@@ -213,7 +213,7 @@ settings dark sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size 
 settings dark sb-search -
 settings dark sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
 settings dark sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
-settings dark sb-footer Bounds { origin: Point { x: 9.5px, y: 1027.5px }, size: Size { 277.5px × 43px } }
+settings dark sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 settings dark project-icon -
 settings dark composer-box Bounds { origin: Point { x: 648px, y: 954.5px }, size: Size { 921.5px × 68px } }
 settings dark composer-dock -

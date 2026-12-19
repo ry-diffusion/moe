@@ -877,7 +877,8 @@ impl Ui {
                         ),
                 )
             })
-            .child(v_flex().py(z(SP_2)).border_t_1().border_color(p.line).child(crate::sidebar_footer::sidebar_footer(reads, p, cx)));
+            // The account footer: the reference's is 54 points tall with a 1-point rule on top (card #732).
+            .child(v_flex().flex_none().h(z(crate::chrome::BAR_H)).justify_center().border_t_1().border_color(p.line).child(crate::sidebar_footer::sidebar_footer(reads, p, cx)));
         div().flex_none().h_full().overflow_hidden().child(content).with_animation(eid("sidebar", reads.sidebar_anim()), crate::motion::timed(crate::motion::PANEL), move |el, v| {
             let t = if open { v } else { 1. - v };
             el.w(z(w * t)).opacity(t)
