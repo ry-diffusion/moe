@@ -48,6 +48,8 @@ pub struct Ui {
     /// Tests drive the reveal's clock by hand.
     pub reveal_clock: Cell<Option<Instant>>,
     pub reveal_pending: Cell<bool>,
+    /// Renders of the window and what they cost (card #772).
+    pub frame_stats: crate::perf::FrameStats,
     /// Rows that were a queued bubble a frame before (card #648).
     pub dequeued_rows: RefCell<HashMap<(u64, usize), Instant>>,
     /// How many of your messages each session had queued at the last frame.
@@ -116,6 +118,7 @@ impl Default for Ui {
             reveal_on: std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"),
             reveal_clock: Cell::new(None),
             reveal_pending: Cell::new(false),
+            frame_stats: crate::perf::FrameStats::from_env(),
             dequeued_rows: RefCell::default(),
             queued_seen: RefCell::default(),
             chat_look: crate::chat_look::enabled(std::env::var(crate::chat_look::ROLLBACK_ENV).ok().as_deref()),
