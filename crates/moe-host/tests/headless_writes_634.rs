@@ -38,7 +38,7 @@ while read l; do
   echo "$l" >> lines.txt
   id=$(echo "$l" | sed 's/.*"id":\([0-9]*\).*/\1/')
   case "$l" in
-    *session/prompt*) ( while [ ! -f release ]; do sleep 0.05; done; echo '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"end_turn"}}' ) & ;;
+    *session/prompt*) ( while [ ! -f release ] && kill -0 $PPID 2>/dev/null; do sleep 0.05; done; echo '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"end_turn"}}' ) & ;;
     *) echo '{"jsonrpc":"2.0","id":'$id',"result":{}}' ;;
   esac
 done"#;
