@@ -76,9 +76,9 @@ fn the_search_finds_a_setting_on_another_page(cx: &mut gpui::TestAppContext) {
     let view = m.read_with(vcx, |m, _| m.settings_view.clone()).and_then(|w| w.upgrade()).expect("the panel is open");
     let state = view.read_with(vcx, |v, _| v.state.clone());
     // Park on the last page (Permissions), then look for "keep Mac awake", which is on the first (General).
-    state.update_in(vcx, |s, _, cx| s.set_selected_index(SelectIndex { page_ix: 7, group_ix: None }, cx));
+    state.update_in(vcx, |s, _, cx| s.set_selected_index(SelectIndex { page_ix: 8, group_ix: None }, cx));
     frame(vcx);
-    assert_eq!(state.read_with(vcx, |s, _| s.selected_index().page_ix), 7);
+    assert_eq!(state.read_with(vcx, |s, _| s.selected_index().page_ix), 8);
     state.update_in(vcx, |s, window, cx| s.set_query("awake", window, cx));
     settle(vcx);
     assert_eq!(state.read_with(vcx, |s, _| s.selected_index().page_ix), 0, "the search moved to the page that holds the setting");

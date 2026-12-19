@@ -35,16 +35,70 @@ pub struct PairOptions {
     pub port: u16,
 }
 
+/// A pairing window: one fresh one-time code and the loopback listener that takes it, open until it is dropped. `moe-daemon pair` and the app's
+/// Settings → Remote (card #749) both open it, so the code, the listener and its rules have one owner.
+pub struct PairingWindow {
+    server: net::Server,
+    code: String,
+    expires_at_ms: u64,
+    scope: Scope,
+}
+
+impl PairingWindow {
+    /// Issues a code for `scope` (audited by [`Auth::issue_code`]) and starts the pairing listener on loopback; `port` 0 picks a free one.
+    pub fn open(auth: &Arc<Auth>, scope: Scope, port: u16) -> Result<Self, String> {
+        let (code, expires_at_ms) = auth.issue_code(scope).map_err(|e| format!("could not make a code: {e:?}"))?;
+        let mut cfg = Config::new(auth.clone(), Role::Pairing);
+        cfg.web = crate::browser::configured(moe_db::data_dir());
+        let server = net::start(moe_host::hub::Hub::default(), port, cfg).map_err(|e| e.to_string())?;
+        tracing::info!(addr = %server.addr(), scope = scope.as_str(), "pairing window open");
+        Ok(Self { server, code: code.expose(), expires_at_ms, scope })
+    }
+
+    /// The code in groups of five, as the person types it on the device. Shown on the host's own screen only, never logged.
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    pub fn addr(&self) -> std::net::SocketAddr {
+        self.server.addr()
+    }
+
+    /// What the QR carries: the listener's address and the code.
+    pub fn uri(&self) -> String {
+        format!("moe-pair://{}/#{}", self.addr(), self.code)
+    }
+
+    /// When the code stops working, on the [`Auth`] clock (ms).
+    pub fn expires_at_ms(&self) -> u64 {
+        self.expires_at_ms
+    }
+
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+}
+
+impl std::fmt::Debug for PairingWindow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingWindow").field("addr", &self.addr()).field("scope", &self.scope).field("code", &"<redacted>").finish_non_exhaustive()
+    }
+}
+
+/// A pairing code's QR as a square of dark (`true`) and light modules, quiet zone not included: the app draws it.
+pub fn qr_modules(text: &str) -> Option<(usize, Vec<bool>)> {
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    let width = code.width();
+    Some((width, code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect()))
+}
+
 /// `moe-daemon pair`: prints a one-time code (text and QR), serves the pairing handshake on loopback until the code is used or expires
 /// (2 minutes), and says who paired. Returns the device when one did.
 pub fn pair(auth: &Arc<Auth>, opts: &PairOptions, out: &mut dyn Write) -> Result<Option<DeviceView>, String> {
-    let (code, _) = auth.issue_code(opts.scope).map_err(|e| format!("could not make a code: {e:?}"))?;
-    let mut cfg = Config::new(auth.clone(), Role::Pairing);
-    cfg.web = crate::browser::configured(moe_db::data_dir());
-    let server = net::start(moe_host::hub::Hub::default(), opts.port, cfg).map_err(|e| e.to_string())?;
-    let addr = server.addr();
-    let text = code.expose();
-    let uri = format!("moe-pair://{addr}/#{text}");
+    let window = PairingWindow::open(auth, opts.scope, opts.port)?;
+    let addr = window.addr();
+    let text = window.code();
+    let uri = window.uri();
     let w = |e: std::io::Error| e.to_string();
     writeln!(out, "Pairing code (valid {} s, works once):\n\n    {text}\n", auth.config().code_ttl_ms / 1000).map_err(w)?;
     if let Some(art) = qr(&uri) {
@@ -59,7 +113,7 @@ pub fn pair(auth: &Arc<Auth>, opts: &PairOptions, out: &mut dyn Write) -> Result
     .map_err(w)?;
     out.flush().map_err(w)?;
     let paired = auth.wait_paired(Duration::from_millis(auth.config().code_ttl_ms));
-    drop(server);
+    drop(window);
     match &paired {
         Some(d) => writeln!(out, "Paired: {} ({}), scope {}.", d.name, d.id, d.scope.as_str()),
         None => writeln!(out, "The code expired; nothing was paired."),

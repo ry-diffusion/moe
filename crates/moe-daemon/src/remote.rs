@@ -15,6 +15,7 @@ use crate::ask::Ask as _;
 use crate::audit::{AuditEntry, AuditResult};
 use crate::auth::{Actor, AdminError, Auth, DeviceView};
 use crate::net::{self, Config, Role, RootsFn, Server};
+use crate::policy::Scope;
 
 /// Why [`open_listener`] opened nothing. `Display` is the text the daemon logs and prints on its ready line.
 #[derive(Debug, PartialEq, Eq)]
@@ -204,5 +205,28 @@ impl Remote {
             self.disable();
         }
         Ok(d)
+    }
+
+    /// Changes a paired device's scope as the host (`moe-daemon grant`, ADR 0064): audited by [`Auth::grant`], and a live session of the
+    /// device reads the new scope at its next command.
+    pub fn grant(&self, reference: &str, scope: Scope) -> Result<DeviceView, AdminError> {
+        let d = self.auth.grant(reference, scope.as_str(), &Actor::Host)?;
+        tracing::info!(device = %d.id, scope = scope.as_str(), "device scope changed from the app");
+        Ok(d)
+    }
+
+    /// Opens a pairing window (card #749): the same code and loopback listener as `moe-daemon pair`, open until the window is dropped.
+    pub fn open_pairing(&self, scope: Scope) -> Result<crate::cli::PairingWindow, String> {
+        crate::cli::PairingWindow::open(&self.auth, scope, 0)
+    }
+
+    /// The [`Auth`] clock, in ms: what a pairing window's expiry is measured against.
+    pub fn now_ms(&self) -> u64 {
+        self.auth.now()
+    }
+
+    /// How long a device may stay unused before it is removed, in days (for the screen's hint).
+    pub fn idle_days(&self) -> u64 {
+        self.auth.config().idle_ms / (24 * 60 * 60 * 1000)
     }
 }
