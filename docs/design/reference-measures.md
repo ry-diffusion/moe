@@ -50,11 +50,37 @@ Applied on top of the measures above, from `moe_ui::sidebar_measures`.
 | Primary text | `#F0F0F0` |
 | Divider | `#3D3B3A` |
 
-Moe keeps its warm palette (`Pal`): these are for comparing, not for copying. A neutral dark surface (`#1F1F1F`) and a
-light one (`#FAFAFA`) also showed up in the theme tokens, but they are **not** what the measured sidebar paints.
+Since card #732 Moe's palette (`moe_ui::theme::Pal`) is neutral too; its values are in the next section.
+
+## Palette (card #732; code in `moe_ui::theme::Pal`)
+
+Neutral greys in both themes. The dark values are the ones of the approved design frames (`design/moe.figcraft`); the light
+ones are **unverified**: our estimate, the same steps mirrored on a near-white surface (there is no light frame).
+
+| Token | Role | Dark | Light (**unverified**) |
+|---|---|---|---|
+| `chrome` | sidebar and its part of the title bar | `#262626` | `#F0F0F0` |
+| `content` | main area and the title bar over it | `#191919` | `#FAFAFA` |
+| `card` | menus, popovers, toasts, dialogs, the composer box | `#303030` | `#FFFFFF` |
+| `text` | primary text and icons | `#F0F0F0` | `#1A1A1A` |
+| `muted` | secondary text | `#9C9C9C` | `#636363` |
+| `subtle` | the quietest text (disabled, hints) | `#8C8C8C` | `#7A7A7A` |
+| `hover` | hovered row or button | white at 8% | black at 5% |
+| `fill` | pressed or "on" fill, key caps | white at 10% | black at 7% |
+| `sel` | selected row | text at 16% | text at 9% |
+| `line` | dividers | white at 10% | black at 10% |
+| `border` | outlines of floating surfaces | white at 12% | black at 12% |
+| `acc` | the one colour, in small points (a dot, a switch, a link) | `#6AABF1` | `#2F6FD0` |
+
+### Glass (card #732)
+
+On macOS the window is drawn over the blurred desktop. The root paints `Pal::rail()` (the `chrome` token at
+`glass_alpha`: 0.78 dark, 0.82 light, both **unverified**) while the sidebar is open, so the sidebar and its part of the title
+bar are translucent; the main area and the title bar over it paint the opaque `content`. On Windows and Linux, and on macOS
+with "Reduce transparency" on (or `MOE_REDUCE_TRANSPARENCY=1`), the window is opaque and `rail()` is the solid `chrome`.
 
 ## Not measured yet (for the card that applies the theme to the whole app)
 
-Composer, messages and the light palette were not measured in this card. The chat measures from card #672 live in
+Composer and messages were not measured in this card; the light palette is still an estimate (see Palette). The chat measures from card #672 live in
 `docs/research/claude-desktop-chat.md`. A loading state with a 48-point bar, a 1-point seam at 10% of the
 text colour and placeholder rows at 7.5% was seen: **unverified** as the live values.

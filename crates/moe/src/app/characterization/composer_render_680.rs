@@ -1,6 +1,6 @@
 //! Card #680 (C-1): render tests of the new composer in light and dark: the measures of Claude Desktop's composer (research doc #672,
-//! section 3) with Moe's warm colours. The geometry is read from the debug selectors (`composer-*`); it must be the same in both modes,
-//! and the palette the box draws with must stay warm.
+//! section 3) with Moe's palette. The geometry is read from the debug selectors (`composer-*`); it must be the same in both modes,
+//! and the palette the box draws with is neutral (card #732).
 
 use std::time::Duration;
 
@@ -110,16 +110,16 @@ fn the_box_has_claudes_padding_and_the_same_rectangles_in_light_and_dark(cx: &mu
     assert!(boxb.size.height >= want && boxb.size.height <= want + z(moe_ui::scale::SP_3), "one line: two paddings and a button ({:?} for {want:?})", boxb.size.height);
 }
 
-/// The warm palette stays: the colours the box draws with (card, text, accent, border) have a warm hue in both modes, not Claude's grey.
+/// The palette is neutral since card #732: the surfaces and the text the box draws with are greys in both modes; only the accent has a hue.
 #[gpui::test]
-fn the_box_keeps_moes_warm_colours_in_both_modes(cx: &mut gpui::TestAppContext) {
+fn the_box_draws_with_neutral_greys_in_both_modes(cx: &mut gpui::TestAppContext) {
     let _ = cx;
     for dark in [false, true] {
         let p = Pal::new(dark);
-        for (name, c) in [("card", p.card), ("text", p.text), ("acc", p.acc), ("border", p.border), ("muted", p.muted)] {
-            let warm = c.h <= 0.16 || c.h >= 0.95;
-            assert!(warm && c.s > 0.0, "{name} in {}: hue {:.3}, saturation {:.3} is not warm", if dark { "dark" } else { "light" }, c.h, c.s);
+        for (name, c) in [("card", p.card), ("text", p.text), ("border", p.border), ("muted", p.muted)] {
+            assert!(c.s < 0.01, "{name} in {}: saturation {:.3} is not a grey", if dark { "dark" } else { "light" }, c.s);
         }
+        assert!(p.acc.s > 0.3, "the accent is the one colour");
     }
 }
 

@@ -37,7 +37,7 @@ pub fn selected_alpha(dark: bool) -> f32 {
     if dark { 0.16 } else { 0.09 }
 }
 
-/// The selected row's fill: the warm text ink at the reference opacity, neutral to the accent so the row reads as "lighter",
+/// The selected row's fill: the text colour at the reference opacity, neutral to the accent so the row reads as "lighter",
 /// not "tinted".
 pub fn selected_fill(p: Pal) -> Hsla {
     p.text.opacity(selected_alpha(p.dark))
