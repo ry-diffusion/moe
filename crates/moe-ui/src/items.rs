@@ -169,8 +169,6 @@ impl Ui {
                 // Card #621: while the answer is being revealed only its first `shown` bytes are drawn (the whole text otherwise).
                 let text = &text[..self.revealed_len(sid, idx, text)];
                 let segs = self.get_cached_segments(sid, idx).filter(|_| self.has_cached_segments(sid, idx, text.len())).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
-                let live = self.voice_is_live(shell, s, idx);
-                let face = self.voice_avatar(sid, live, crate::avatar::Character::Moe, 26., cx);
                 let body = v_flex()
                     .flex_1()
                     .min_w_0()
@@ -198,14 +196,30 @@ impl Ui {
                         Segment::Mermaid(src) => mermaid_view(src, &p, cx.theme().mono_font_family.clone()),
                     }))
                     .when(!images.is_empty(), |d| d.child(self.image_strip(i, images, crate::chat::COLUMN, None, &p)));
-                // The chibi beside the answer (card #626): alive for the newest one, a still frame for the rest.
-                // The face is centered on the answer's first line (a box one line tall), not hung below it.
-                h_flex().w_full().min_w_0().items_start().gap(z(SP_3)).child(div().flex_none().h(z(LEAD_BASE)).flex().items_center().child(face)).child(body).into_any_element()
+                // No face beside an answer (ADR 0108): it starts at the column's left edge, like the tool lines and the thoughts.
+                if self.chat_look {
+                    return body.debug_selector(|| "answer".into()).w_full().into_any_element();
+                }
+                // The look of before: the chibi beside the answer (card #626), centred on the answer's first line.
+                let live = self.voice_is_live(shell, s, idx);
+                let face = self.voice_avatar(sid, live, crate::avatar::Character::Moe, 26., cx);
+                h_flex().w_full().min_w_0().items_start().gap(z(SP_3)).child(div().debug_selector(|| "answer-face".into()).flex_none().h(z(LEAD_BASE)).flex().items_center().child(face)).child(body).into_any_element()
             }
             Item::BotReply { name, avatar, text, .. } => {
                 // A bot's answer (card #616): its avatar and name above the text, the conversation's own agent is not the author.
                 let badge = avatar.clone().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| name.chars().next().map_or_default(|c| c.to_uppercase().to_string()));
                 // Moe and Fujoshi are drawn (card #626); other bots keep their letter or emoji.
+                if self.chat_look {
+                    // A bot's answer without a badge or a face (ADR 0108): its name as a quiet label over the text.
+                    return v_flex()
+                        .debug_selector(|| "bot-reply".into())
+                        .w_full()
+                        .min_w_0()
+                        .gap(z(SP_1))
+                        .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(name.clone()))
+                        .child(div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(self.md_view(eid("botmd", k), text, cx)))
+                        .into_any_element();
+                }
                 let chibi = crate::avatar_stage::is_chibi(name).then(|| {
                     let live = self.voice_is_live(shell, s, idx);
                     self.voice_avatar(sid, live, crate::avatar::Character::of_bot(name), 26., cx)
@@ -220,7 +234,7 @@ impl Ui {
                             .items_center()
                             .child(match chibi {
                                 Some(c) => c,
-                                None => div().size(z(SP_5)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(TXT_MD)).child(badge).into_any_element(),
+                                None => div().debug_selector(|| "bot-face".into()).size(z(SP_5)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(TXT_MD)).child(badge).into_any_element(),
                             })
                             .child(div().text_size(z(TXT_BASE)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.muted).child(format!("@{name}"))),
                     )

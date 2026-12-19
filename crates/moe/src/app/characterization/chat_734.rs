@@ -201,3 +201,50 @@ fn a_picture_read_is_named_and_is_a_thumbnail_at_the_right_that_opens_the_viewer
     assert!(drawn(vcx, "morph-picture"), "the click on the thumbnail opens the viewer");
     assert!(!drawn(vcx, "steps-list"), "and the group stays folded");
 }
+
+/// The date and the actions of a message of yours are drawn only while the pointer is over it, and their coming and going moves nothing.
+#[gpui::test]
+fn the_actions_of_a_message_exist_only_under_the_pointer(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, _) = chat(cx, "c734-hover", vec![user("Aplica o tema novo."), agent("Feito.")], false, false, WIN, "answer");
+    let actions = ["u-date", "u-fork", "u-retry", "u-copy"];
+    assert!(actions.iter().all(|s| !drawn(vcx, s)), "no action without the pointer");
+    let (bubble, answer) = (b(vcx, "ub-box"), b(vcx, "answer"));
+    vcx.simulate_mouse_move(bubble.center(), None, gpui::Modifiers::none());
+    frames(&m, vcx, 3);
+    for s in actions {
+        let a = b(vcx, s);
+        assert!(a.top() >= bubble.bottom() - gpui::px(1.) && a.right() <= bubble.right() + gpui::px(1.), "{s} is under the bubble, at the right: {a:?}");
+    }
+    assert_eq!(b(vcx, "answer"), answer, "the answer under it did not move");
+    vcx.simulate_mouse_move(answer.center(), None, gpui::Modifiers::none());
+    frames(&m, vcx, 3);
+    assert!(actions.iter().all(|s| !drawn(vcx, s)), "the pointer left: the actions are gone");
+    assert_eq!(b(vcx, "answer"), answer);
+}
+
+/// No message draws an avatar or a character: the answer starts at the column's left edge and a bot's reply has only its name. The
+/// rollback switch brings the face back.
+#[gpui::test]
+fn no_message_draws_an_avatar_and_the_switch_brings_it_back(cx: &mut gpui::TestAppContext) {
+    let items = vec![
+        user("oi"),
+        Item::Tool(tool("execute", "ls", ToolStatus::Done)),
+        Item::Tool(tool("execute", "pwd", ToolStatus::Done)),
+        agent("Olá, sou a resposta."),
+        Item::BotReply { bot: "custom".into(), name: "Loja".into(), avatar: Some("L".into()), text: "resposta do bot".into(), at: 0, tools: 0 },
+    ];
+    let (m, vcx, _) = chat(cx, "c734-face", items, false, false, WIN, "bot-reply");
+    assert!(!drawn(vcx, "answer-face") && !drawn(vcx, "bot-face"), "no face beside an answer, no badge over a bot's reply");
+    let (answer, line, bot) = (b(vcx, "answer"), b(vcx, "steps-line"), b(vcx, "bot-reply"));
+    assert!(near(answer.left(), line.left()) && near(bot.left(), line.left()), "the answers start at the column's left edge: {answer:?} {bot:?} {line:?}");
+
+    m.update(vcx, |m, cx| {
+        m.ui.chat_look = false;
+        m.list.reset(0);
+        m.ui.list_key = None;
+        cx.notify();
+    });
+    frames(&m, vcx, 6);
+    assert!(drawn(vcx, "answer-face") && drawn(vcx, "bot-face"), "MOE_CHAT_LOOK=0 draws the transcript of before, faces included");
+    assert!(!drawn(vcx, "answer") && !drawn(vcx, "steps-line"));
+}
