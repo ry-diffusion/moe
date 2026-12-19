@@ -70,11 +70,19 @@ pub struct Candidate {
     pub created_at: i64,
     pub blocked: bool,
     pub held: bool,
+    /// The card's place in the project's start queue (`Card::queue_pos`, card #737).
+    pub pos: Option<i64>,
 }
 
 /// The next card to start: unblocked, not held back, urgent first, then the oldest.
 pub fn next_card(c: &[Candidate]) -> Option<i64> {
     c.iter().filter(|c| !c.blocked && !c.held).min_by_key(|c| (!c.urgent, c.created_at, c.id)).map(|c| c.id)
+}
+
+/// The next card when the project's start queue is on (card #737, ADR 0107): the first of the saved order, nothing else. Urgent is not special
+/// here; the order is. A card that is blocked or held is skipped, so one stuck card does not stall the line.
+pub fn next_queued(c: &[Candidate]) -> Option<i64> {
+    c.iter().filter(|c| !c.blocked && !c.held).min_by_key(|c| (c.pos.unwrap_or(i64::MAX), c.created_at, c.id)).map(|c| c.id)
 }
 
 // ---- when the app may restart --------------------------------------------------------
@@ -623,6 +631,7 @@ impl Host {
                 created_at: c.created_at,
                 blocked: reads.blockers.get(&c.id).is_some_and(|b| !b.is_empty()),
                 held: self.autopilot.spawn_failed.contains(&c.id) || pending_ids.contains(&c.id) || reads.proposed.contains(&c.id) || reads.stopped.contains(&c.id),
+                pos: c.queue_pos,
             })
             .collect();
         // A card without its report waits for the orchestrator; it is told once.
@@ -635,8 +644,9 @@ impl Host {
             }
         }
         // A card without a brief waits for the orchestrator; it is told once.
+        let queued = fresh.first().is_some_and(|c| super::queue::queue_enabled(Path::new(&c.project)));
         let pick = loop {
-            let Some(id) = next_card(&cands) else { break None };
+            let Some(id) = (if queued { next_queued(&cands) } else { next_card(&cands) }) else { break None };
             if let Some(brief) = brief_of(fresh, id, &reads.briefs) {
                 break Some((id, brief));
             }
@@ -982,7 +992,7 @@ impl Host {
             self.notify_coordinator(project, notice, false);
         }
         let Some((id, brief)) = pass.pick else { return };
-        let request = super::spawn::SpawnRequest { project: project.to_path_buf(), card: id, brief, acknowledged: false, agent: None, model: None, from: None, free: data_free };
+        let request = super::spawn::SpawnRequest { project: project.to_path_buf(), card: id, brief, acknowledged: false, agent: None, model: None, from: None, free: data_free, queue: None };
         let reply = self.spawn_worker(request);
         let (project, me) = (project.to_path_buf(), self.mailbox.clone());
         self.runtime
@@ -1009,6 +1019,40 @@ impl Host {
 /// Whether a `spawn_worker` reply describes a created session (a gate hold is plain text, not that JSON).
 pub fn reply_has_session(reply: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(reply).is_ok_and(|v| v["session_id"].as_str().is_some_and(|k| !k.is_empty()))
+}
+
+#[cfg(test)]
+mod queue_order_tests {
+    use super::*;
+
+    fn cand(id: i64, urgent: bool, created_at: i64, pos: Option<i64>) -> Candidate {
+        Candidate { id, urgent, created_at, blocked: false, held: false, pos }
+    }
+
+    /// Card #737: with the queue on, the saved order is the only rule; an urgent card does not jump it (the old rule did).
+    #[test]
+    fn the_lowest_place_wins_even_over_an_urgent_or_older_card() {
+        let c = [cand(1, true, 1, Some(5)), cand(2, false, 50, Some(0)), cand(3, false, 10, Some(3))];
+        assert_eq!(next_queued(&c), Some(2));
+        assert_eq!(next_card(&c), Some(1), "the queue off keeps urgent first");
+    }
+
+    #[test]
+    fn cards_that_never_queued_come_after_the_queued_ones_oldest_first() {
+        let c = [cand(1, true, 1, None), cand(2, false, 30, None), cand(3, false, 90, Some(7)), cand(4, false, 20, None)];
+        assert_eq!(next_queued(&c), Some(3));
+        assert_eq!(next_queued(&[c[0].clone(), c[1].clone(), c[3].clone()]), Some(1), "no place anywhere: oldest, ties by id");
+        assert_eq!(next_queued(&[cand(6, false, 5, None), cand(5, false, 5, None)]), Some(5));
+        assert_eq!(next_queued(&[]), None);
+    }
+
+    #[test]
+    fn a_blocked_or_held_card_is_skipped_so_one_stuck_card_does_not_stall_the_line() {
+        let first = Candidate { blocked: true, ..cand(1, false, 1, Some(0)) };
+        let second = Candidate { held: true, ..cand(2, false, 2, Some(1)) };
+        assert_eq!(next_queued(&[first.clone(), second.clone(), cand(3, false, 3, Some(2))]), Some(3));
+        assert_eq!(next_queued(&[first, second]), None);
+    }
 }
 
 #[cfg(test)]

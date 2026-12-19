@@ -363,6 +363,13 @@ async fn spawn_worker(h: &HostHandle, project: PathBuf, from: Option<u64>, role:
         model: a["model"].as_str().map(str::to_string),
         from,
         free,
+        queue: match a["queue"].as_str() {
+            None => None,
+            Some(m) => match crate::orchestra::queue::QueueMode::parse(m) {
+                Some(m) => Some(m),
+                None => return plain(Err(format!("queue must be end, next or now, not {m}"))),
+            },
+        },
     };
     plain(match h.call_async("spawn_worker", move |host| host.spawn_worker(req)).await {
         Some(inner) => inner.await.unwrap_or_else(|_| Err(CLOSING.into())),

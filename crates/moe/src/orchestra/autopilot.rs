@@ -195,7 +195,7 @@ mod tests {
     }
 
     fn cand(id: i64, urgent: bool, at: i64) -> Candidate {
-        Candidate { id, urgent, created_at: at, blocked: false, held: false }
+        Candidate { id, urgent, created_at: at, blocked: false, held: false, pos: None }
     }
 
     #[test]

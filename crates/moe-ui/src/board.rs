@@ -161,8 +161,40 @@ pub enum BoardAct {
     RestartOrchestrator,
     /// A change of bundles (card #697): the Host writes it through the same function as the MCP's `board_bundle`.
     Bundle(BundleOp),
+    /// The project's start queue, on or off (setting `queue:<project>`; card #737).
+    StartQueue(bool),
+    /// Start card `card` through the project's start queue (card #737): `end`, `next` or `now`.
+    Queue { card: i64, mode: QueueWhere },
+    /// Put the inbox cards in this order at the top of the start queue (a drag in the inbox lane).
+    QueueReorder(Vec<i64>),
     /// Open the details of a bundle: its spec and log, and each member's (read off the UI thread into `Ui::board.pack_detail`).
     BundleDetail(i64),
+}
+
+/// Where a card enters the start queue (the menu's three entries).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueWhere {
+    End,
+    Next,
+    Now,
+}
+
+/// The inbox lane in queue order: cards with a place first, by place; the rest keep their order after them.
+pub fn queue_sorted(mut cards: Vec<&CardView>) -> Vec<&CardView> {
+    cards.sort_by_key(|c| c.queue_place.unwrap_or(u32::MAX));
+    cards
+}
+
+/// The order a drag in the inbox asks for: `dragged` goes right before `target` (or to the end when `target` is `None`); only cards with a place
+/// count, in the order shown. `None` when nothing changes.
+pub fn queue_drop(shown: &[i64], dragged: i64, target: Option<i64>) -> Option<Vec<i64>> {
+    if Some(dragged) == target || !shown.contains(&dragged) {
+        return None;
+    }
+    let mut order: Vec<i64> = shown.iter().copied().filter(|id| *id != dragged).collect();
+    let at = target.and_then(|t| order.iter().position(|id| *id == t)).unwrap_or(order.len());
+    order.insert(at, dragged);
+    (order != shown).then_some(order)
 }
 
 /// What the board asks of a bundle: the three gestures (the "Bundle" menu, a card dropped on a bundle, a member dragged out).
@@ -568,6 +600,23 @@ mod bundle_tests {
         assert_eq!(drop_out_on_lane(&drag(&card(4, Lane::Inbox)), "inbox"), None, "a card of a lane is not taken out of anything");
     }
 
+    #[test]
+    fn a_drag_in_the_inbox_moves_the_card_before_its_target_and_nothing_else() {
+        let shown = [1, 2, 3, 4];
+        assert_eq!(queue_drop(&shown, 4, Some(2)), Some(vec![1, 4, 2, 3]));
+        assert_eq!(queue_drop(&shown, 1, None), Some(vec![2, 3, 4, 1]), "dropped past the last card: the end");
+        assert_eq!(queue_drop(&shown, 2, Some(3)), None, "already right before it");
+        assert_eq!(queue_drop(&shown, 2, Some(2)), None);
+        assert_eq!(queue_drop(&shown, 9, Some(2)), None, "a card that is not in the line is not reordered");
+    }
+
+    #[test]
+    fn the_inbox_shows_queued_cards_by_place_and_the_rest_after_them() {
+        let mk = |id, place: Option<u32>| CardView { queue_place: place, ..card(id, Lane::Inbox) };
+        let all = [mk(1, None), mk(2, Some(2)), mk(3, Some(1))];
+        let ids: Vec<i64> = queue_sorted(all.iter().collect()).iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec![3, 2, 1]);
+    }
     #[test]
     fn every_bundle_string_is_in_both_languages() {
         let (en, pt) = (I18n::new(Lang::En), I18n::new(Lang::PtBr));

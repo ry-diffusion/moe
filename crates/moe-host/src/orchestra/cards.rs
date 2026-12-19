@@ -834,6 +834,11 @@ impl Host {
     /// Whether `spawn_worker` may start card `card` now, in the order the refusals always came: lane, disk, WIP,
     /// blockers, a live worker session. `free` is the free bytes of Moe's data volume, when it was read.
     pub fn spawn_refusal(&self, project: &Path, card: &Card, free: Option<u64>) -> Result<(), String> {
+        self.spawn_refusal_with(project, card, free, true)
+    }
+
+    /// [`Self::spawn_refusal`], optionally without the WIP check (the start queue answers a full house itself, card #737).
+    pub fn spawn_refusal_with(&self, project: &Path, card: &Card, free: Option<u64>, check_wip: bool) -> Result<(), String> {
         let id = card.id;
         if let Some(pack) = card.pack_id.filter(|p| self.cached_card(*p).is_some_and(|k| k.lane != "done")) {
             let e = format!("card #{id} is a member of bundle #{pack}: members do not run alone. Spawn the bundle (#{pack}), or take the card out of it with board_bundle first");
@@ -851,7 +856,7 @@ impl Host {
         }
         let key = project_key(project);
         let wip = self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64;
-        if let Some(e) = wip_refusal(wip, wip_limit(project), gates_running(), gate_slots()) {
+        if let Some(e) = wip_refusal(wip, wip_limit(project), gates_running(), gate_slots()).filter(|_| check_wip) {
             return Err(e);
         }
         if let Some(list) = blockers_list(id) {

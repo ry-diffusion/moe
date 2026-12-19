@@ -177,6 +177,16 @@ async fn start_session(h: &HostHandle, a: &Value, from: Option<u64>) -> Served {
 async fn board_move(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) -> Served {
     let id = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
     let (Some(id), Some(lane)) = (id, a["lane"].as_str()) else { return Served::text(Err(if id.is_none() { "card is required" } else { "lane is required" }.into())) };
+    // The start queue (card #737): a place in line, nothing else changes. Only the orchestrator orders the line.
+    if let Some(n) = a["queue_position"].as_i64() {
+        if matches!(role, "worker" | "reviewer") {
+            return Served::text(Err(format!("a {role} cannot reorder the start queue; ask the orchestrator")));
+        }
+        return Served::text(match h.call_async("mcp_queue_position", move |host| host.queue_move_to(id, n)).await {
+            Some(r) => r,
+            None => Err(CLOSING.into()),
+        });
+    }
     let args = MoveArgs {
         id,
         lane: lane.to_string(),

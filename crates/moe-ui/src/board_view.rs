@@ -16,7 +16,7 @@ use moe_proto::{CardView as Card, Lane};
 use moe_core::bundle::{done_count, join_refusal, member_state, members_of, MemberState};
 
 use crate::menu::{MoeContextMenuExt as _, MoeDropdown as _};
-use crate::board::{consequences_section, drop_member_on_bundle, drop_on_bundle, drop_out_on_lane, drawn_bundles, fill_menu, join_menu, lane_cards, lane_older, member_menu, project_badge, BoardAct, DragCard, OrchStatus, DONE_LANE_MAX};
+use crate::board::{queue_drop, queue_sorted, QueueWhere, consequences_section, drop_member_on_bundle, drop_on_bundle, drop_out_on_lane, drawn_bundles, fill_menu, join_menu, lane_cards, lane_older, member_menu, project_badge, BoardAct, DragCard, OrchStatus, DONE_LANE_MAX};
 use crate::kit::icon;
 use crate::shell::{ShellActions, ShellReads};
 use crate::status::{lane_accent, Status};
@@ -168,6 +168,10 @@ impl Ui {
             // A member is drawn inside its bundle's card, not in a lane; a member whose bundle is not on this board stays in its lane (no card is lost).
             let mut in_lane: Vec<&Card> = lane_cards(cards, lane, &packs);
             let count = in_lane.len();
+            // The inbox is the start queue: cards with a place come first, by place (card #737).
+            if lane == "inbox" {
+                in_lane = queue_sorted(in_lane);
+            }
             // The done lane only grows: draw the newest cards, not all of them (#326).
             let older = if lane == "done" { lane_older(count) } else { 0 };
             if older > 0 {
@@ -607,6 +611,21 @@ impl Ui {
         if c.urgent {
             top_meta = top_meta.child(div().px(z(SP_2)).py(z(SP_1)).rounded_full().bg(p.tint(p.red)).text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.red).child(i.t("card-urgent")));
         }
+        if let Some(n) = c.queue_place {
+            top_meta = top_meta.child(
+                div()
+                    .debug_selector(move || format!("queue-place-{id}-{n}"))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
+                    .rounded_full()
+                    .bg(p.tint(p.acc))
+                    .font_family(mono.clone())
+                    .text_size(z(TXT_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.acc)
+                    .child(i.ta("card-queue-place", &[("n", n.into())])),
+            );
+        }
         let blockers = &c.blockers;
         if !blockers.is_empty() && c.lane != Lane::Done {
             let refs = blockers.iter().map(|b| format!("#{}", b.id)).collect::<Vec<_>>().join(", ");
@@ -888,6 +907,11 @@ impl Ui {
         let project_drop = project.to_path_buf();
         let picked_tip = i.t("bundle-select-tip");
 
+        // The start queue (card #737): the cards shown in line, the menu entries and the drop of a card dragged inside the line.
+        let queued = c.queue_place.is_some();
+        let line: Vec<i64> = if queued { queue_sorted(cards.iter().filter(|k| k.lane == Lane::Inbox && k.queue_place.is_some() && k.pack_id.is_none()).collect()).iter().map(|k| k.id).collect() } else { vec![] };
+        let queue_menu: Vec<(String, QueueWhere)> = if queued { vec![(i.t("card-queue-now"), QueueWhere::Now), (i.t("card-queue-next"), QueueWhere::Next), (i.t("card-queue-end"), QueueWhere::End)] } else { vec![] };
+        let (project_queue, line_over, project_menu) = (project.to_path_buf(), line.clone(), project.to_path_buf());
         let lanes_tr: Vec<(&'static str, String)> = Lane::ALL.iter().map(|l| (l.code(), i.t(&format!("lane-{}", l.code())))).collect();
         let move_to = i.t("card-move");
         let link_design = i.t("card-link-design");
@@ -926,6 +950,13 @@ impl Ui {
             .when(free, |d| {
                 d.tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(picked_tip.clone()).build(window, cx))
             })
+            .when(queued && !can_drop_in, |d| {
+                d.drag_over::<DragCard>(move |st, drag, _, _| if line_over.contains(&drag.id) && drag.id != id { st.border_color(p.acc) } else { st }).on_drop(cx.listener(move |this, d: &DragCard, _, cx| {
+                    if let Some(order) = queue_drop(&line, d.id, Some(id)) {
+                        this.board_act(&project_queue, BoardAct::QueueReorder(order), cx);
+                    }
+                }))
+            })
             .when(can_drop_in, |d| {
                 let pack_over = pack_card.clone();
                 d.drag_over::<DragCard>(move |st, drag, _, _| if drop_on_bundle(&pack_over, drag).is_some() { st.bg(p.sel).border_color(p.acc) } else { st })
@@ -953,6 +984,14 @@ impl Ui {
                 }
             }))
             .moe_context_menu(move |menu, _, _| {
+                let mut menu = menu;
+                for (label, mode) in &queue_menu {
+                    let (e, mode, project) = (entity.clone(), *mode, project_menu.clone());
+                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| e.update(cx, |m, cx| m.board_act(&project, BoardAct::Queue { card: id, mode }, cx))));
+                }
+                if !queue_menu.is_empty() {
+                    menu = menu.separator();
+                }
                 let mut menu = menu.label(move_to.clone());
                 for (lane, label) in &lanes_tr {
                     let (e, lane) = (entity.clone(), *lane);
