@@ -39,7 +39,7 @@ pub enum WorkerModelError {
     OtherAgent { model: String, model_agent: &'static str, worker_agent: &'static str },
 }
 
-/// A card is a design card when it has FigCraft frames linked or its title starts with "Design" (any case).
+/// A card is a design card when it has `FigCraft` frames linked or its title starts with "Design" (any case).
 pub fn is_design_card(title: &str, has_frames: bool) -> bool {
     has_frames || title.trim_start().get(..6).is_some_and(|p| p.eq_ignore_ascii_case("design"))
 }
