@@ -432,21 +432,30 @@ impl Ui {
                 .child(div().debug_selector(|| "wake-now".into()).child(Button::new("wake-now").ghost().xsmall().label(i.t("sleep-wake-now")).on_click(cx.listener(move |this, _, _, cx| this.composer_wake(sid, cx)))));
             crate::motion::leaving(div().w_full().child(band), "sleep-band-in", crate::motion::Kind::Banner, !leaving, cx)
         });
-        div()
+        // The composer is always whole (card #734): it never takes more than a share of the chat column, and when what is pinned over the
+        // box is taller than what is left, the dock gives way (it scrolls inside), never the box or the chin.
+        let look = self.chat_look;
+        let dock = dock.map(|d| {
+            div().id("composer-dock").debug_selector(|| "composer-dock".into()).w_full().mb(z(DOCK_GAP)).when(look, |el| el.flex_shrink(1.).min_h_0().overflow_y_scroll()).child(d)
+        });
+        v_flex()
+            .debug_selector(|| "composer-root".into())
             .w_full()
+            .when(look, |d| d.flex_shrink_0().max_h(gpui::relative(crate::chat_look::COMPOSER_MAX_SHARE)))
             .when(!wide, |d| d.max_w(z(COLUMN) + gutter * 2.).mx_auto())
             .px(if wide { z(SP_4) } else { gutter })
             .pt(z(SP_2))
             .pb(z(SP_3))
             .children(reply_bar)
             // The dock: where an approval card is pinned (A-5). Empty, it takes no room.
-            .children(dock.map(|d| div().id("composer-dock").debug_selector(|| "composer-dock".into()).w_full().mb(z(DOCK_GAP)).child(d)))
+            .children(dock)
             .when_some(slash_list, |d, list| d.child(crate::motion::leaving(list, "slash-list-in", crate::motion::Kind::Slide, !slash_leaving, cx)))
             .children(sleep_band)
             .child(
                 v_flex()
                     .id("composer")
                     .debug_selector(|| "composer-box".into())
+                    .flex_none()
                     .key_context("Composer")
                     .rounded(z(RAD_LG))
                     .border_1()
@@ -497,6 +506,7 @@ impl Ui {
                     // The chin row under the box, as Claude Desktop's Code composer has it.
                     h_flex()
                         .debug_selector(|| "composer-chin".into())
+                        .flex_none()
                         .w_full()
                         .min_w_0()
                         .h(z(GLYPH_LG))

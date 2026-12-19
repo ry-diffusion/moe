@@ -245,6 +245,38 @@ impl Ui {
         let info = self.band_info(&tree);
         let mut n = 0;
         let Some(body) = self.ui_node(shell, &info, &tree, &mut n, p, cx) else { return div().into_any_element() };
+        if self.chat_look {
+            // A notice is one quiet line (card #734): an icon, its words in secondary text cut at the column's edge, and an arrow that
+            // opens the whole of it (its buttons too) under a thin rule. No box.
+            let p = *p;
+            let open = self.band_open.get();
+            let summary = moe_core::one_line(ui_text(&tree).trim());
+            let line = h_flex()
+                .id("agent-band-line")
+                .debug_selector(|| "agent-band-line".into())
+                .w_full()
+                .min_w_0()
+                .gap(z(SP_2))
+                .items_center()
+                .cursor_pointer()
+                .text_size(z(TXT_MD))
+                .line_height(z(LEAD_MD))
+                .text_color(p.subtle)
+                .hover(move |st| st.text_color(p.muted))
+                .child(crate::kit::icon(ph!("warning-circle"), 14., p.subtle))
+                .child(div().min_w_0().truncate().child(summary))
+                .child(crate::kit::icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 13., p.subtle))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let open = &this.ui_mut().band_open;
+                    open.set(!open.get());
+                    cx.notify();
+                }));
+            let whole = open.then(|| {
+                div().id("agent-band-body").debug_selector(|| "agent-band-body".into()).mt(z(SP_1)).ml(z(SP_2)).pl(z(SP_3)).border_l_2().border_color(p.line).max_h(z(LEAD_MD) * 11.).overflow_y_scroll().text_size(z(TXT_MD)).line_height(z(LEAD_MD)).text_color(p.muted).child(body)
+            });
+            let band = div().w_full().max_w(z(COLUMN) + gutter * 2.).mx_auto().px(gutter).pb(z(SP_1)).child(v_flex().debug_selector(|| "agent-band".into()).w_full().min_w_0().child(line).children(whole));
+            return crate::motion::leaving(band, "agent-band-in", crate::motion::Kind::Banner, !leaving, cx);
+        }
         let band = div()
             .w_full()
             .max_w(z(COLUMN) + gutter * 2.)

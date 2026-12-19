@@ -15,7 +15,7 @@ use moe_core::permrules::Verdict;
 use moe_core::{ph, one_line, Permission};
 
 use crate::kit::{eid, icon, key};
-use crate::scale::{RAD_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4, TXT_BASE, TXT_MD, TXT_SM};
+use crate::scale::{RAD_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_MD, TXT_SM};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 use crate::ui::Ui;
@@ -96,6 +96,20 @@ impl Ui {
     /// dock ([`Place::Dock`]) and draws nothing in the flow.
     pub fn permission_card<V: ShellActions + ShellReads>(&self, shell: &V, sid: u64, idx: usize, perm: &Permission, place: Place, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         if perm.answer.is_none() && place == Place::Flow {
+            // A question waiting in the dock leaves a quiet line where it was asked (card #734); an approval leaves nothing.
+            if self.chat_look && !perm.questions.is_empty() {
+                let p = *p;
+                return h_flex()
+                    .debug_selector(|| "ask-waiting".into())
+                    .gap(z(SP_2))
+                    .items_center()
+                    .text_size(z(TXT_BASE))
+                    .line_height(z(crate::scale::LEAD_BASE))
+                    .text_color(p.subtle)
+                    .child(shell.i18n().t("ask-waiting"))
+                    .child(icon(ph!("caret-right"), 14., p.subtle))
+                    .into_any_element();
+            }
             return div().into_any_element();
         }
         if !perm.questions.is_empty() {
@@ -285,6 +299,9 @@ impl Ui {
                 .child(i.ta("ask-of", &[("position", (page + 1).into()), ("count", total.into())]))
                 .child(caret("asknext", ph!("caret-right"), page + 1, last, i.t("ask-next-q")))
         });
+        if self.chat_look {
+            return self.questions_compact(shell, sid, idx, perm, pager.map(IntoElement::into_any_element), &p, cx);
+        }
         v_flex()
             .id(eid("askcard", k))
             .debug_selector(|| "ask-card".into())
@@ -333,6 +350,135 @@ impl Ui {
                     .child(div().debug_selector(|| "ask-skip".into()).child(Button::new(eid("askskip", k)).small().outline().label(i.t("ask-skip")).on_click(cx.listener(move |this, _, window, cx| this.ask_step(sid, idx, AskStep::Skip, true, window, cx)))))
                     .child(
                         div().debug_selector(|| "ask-send".into()).child(
+                            Button::new(eid("asksend", k))
+                                .small()
+                                .primary()
+                                .label(i.t(if last { "ask-submit" } else { "ask-next" }))
+                                .disabled(!ready)
+                                .when(!ready, |b| b.tooltip(reason))
+                                .on_click(cx.listener(move |this, _, window, cx| this.ask_step(sid, idx, AskStep::Next, true, window, cx))),
+                        ),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+impl Ui {
+    /// The question form of card #734, compact: the position and the question on top, one row per option (its key in a small badge, the
+    /// title on one line, the description beside it in smaller secondary text, a check when picked), "Other" as a field-like row, and a
+    /// foot with the keys' hint at the left and Skip and Send, small, at the right. The rows scroll inside the form past
+    /// [`crate::chat_look::ASK_ROWS_MAX`], so the form never grows past a fixed height.
+    fn questions_compact<V: ShellActions + ShellReads>(&self, shell: &V, sid: u64, idx: usize, perm: &Permission, pager: Option<AnyElement>, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+        use crate::chat_look::{ASK_ROWS_MAX, ASK_ROW_H};
+        let i = shell.i18n();
+        let (k, p) = (key(sid, idx), *p);
+        let (total, page) = (perm.questions.len(), perm.page.min(perm.questions.len() - 1));
+        let x = &perm.questions[page];
+        let (last, multi, n, cursor) = (perm.is_last(), x.multi, x.options.len(), perm.cursor);
+        let ready = if last { perm.unanswered().is_none() } else { perm.answered(page) };
+        let reason = if perm.answered(page) { i.ta("ask-unanswered", &[("n", (perm.unanswered().unwrap_or(0) + 1).into())]) } else { i.t("ask-choose") };
+        let dismiss = perm.options.iter().position(|o| o.kind.starts_with("reject"));
+        let preview = perm.preview(page).map(str::to_string);
+        let rows = x.options.iter().map(|(l, d)| (l.clone(), d.clone())).chain([(i.t("ask-other-row"), String::new())]).enumerate().map(|(o, (label, desc))| {
+            let on = perm.is_picked(page, o);
+            let (other, has_desc) = (o == n, !desc.is_empty());
+            let badge = div()
+                .debug_selector(move || format!("ask-key-{o}"))
+                .flex_none()
+                .size(z(SP_5 - SP_1))
+                .rounded(z(RAD_SM))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(z(TXT_SM))
+                .when(on, |d| d.bg(p.text).text_color(p.content))
+                .when(!on, |d| d.bg(p.fill).text_color(p.subtle))
+                .when(o < 9, |d| d.child((o + 1).to_string()));
+            let row = h_flex()
+                .id(eid("askopt", k * 100 + o as u64))
+                .debug_selector(move || format!("ask-opt-{o}"))
+                .w_full()
+                .min_w_0()
+                .h(z(ASK_ROW_H))
+                .flex_none()
+                .items_center()
+                .gap(z(SP_3))
+                .px(z(SP_2))
+                .rounded(z(RAD_MD))
+                .cursor_pointer()
+                .text_size(z(TXT_BASE))
+                .when(other, |d| d.border_1().border_color(p.line))
+                .when(on || (multi && cursor == o), |d| d.bg(p.fill))
+                .hover(move |st| st.bg(p.hover))
+                .child(badge)
+                .child(if other && on {
+                    div().flex_1().min_w_0().child(input::Input::new(shell.ask_other()).small().appearance(false)).into_any_element()
+                } else {
+                    div().debug_selector(move || format!("ask-title-{o}")).flex_none().max_w(gpui::relative(0.6)).truncate().text_color(if other { p.subtle } else { p.text }).child(label).into_any_element()
+                })
+                .when(has_desc, |d| d.child(div().debug_selector(move || format!("ask-desc-{o}")).flex_1().min_w_0().truncate().text_size(z(TXT_MD)).text_color(p.subtle).child(desc)))
+                .when(on && !other, |d| d.when(!has_desc, |d| d.child(div().flex_1())).child(div().debug_selector(move || format!("ask-check-{o}")).flex_none().child(icon(ph!("check"), 14., p.text))))
+                .on_click(cx.listener(move |this, _, window, cx| this.ask_pick(sid, idx, o, window, cx)));
+            v_flex().w_full().child(row).when_some(preview.clone().filter(|_| on && o < n), |d, md| {
+                d.child(div().id(eid("askpv", k)).px(z(SP_3)).py(z(SP_2)).max_h(z(BODY_MAX)).overflow_y_scroll().text_size(z(TXT_MD)).text_color(p.muted).child(TextView::markdown(eid("askprevmd", k), md).selectable(true)))
+            })
+        });
+        let x_btn = dismiss.map(|o| div().debug_selector(|| "ask-x".into()).child(Button::new(eid("askx", k)).ghost().xsmall().icon(Icon::empty().path(ph!("x"))).tooltip(i.t("ask-dismiss")).on_click(cx.listener(move |this, _, _, cx| this.ask_answer(sid, idx, o, cx)))));
+        let question = div().debug_selector(|| "ask-question".into()).flex_1().min_w_0().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(x.question.clone());
+        // Several questions: the position on its own small line, with the pager and the dismiss at the right. One question: the
+        // dismiss sits beside the question itself.
+        let head = if total > 1 {
+            v_flex()
+                .gap(z(SP_1))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(z(SP_1))
+                        .child(div().debug_selector(|| "ask-position".into()).flex_1().min_w_0().text_size(z(TXT_MD)).text_color(p.subtle).child(i.ta("ask-position", &[("position", (page + 1).into()), ("count", total.into())])))
+                        .children(pager)
+                        .children(x_btn),
+                )
+                .child(question)
+        } else {
+            v_flex().child(h_flex().items_start().gap(z(SP_2)).child(question).children(x_btn))
+        };
+        v_flex()
+            .id(eid("askcard", k))
+            .debug_selector(|| "ask-card".into())
+            .key_context("AskCard")
+            .track_focus(shell.ask_focus())
+            .w_full()
+            .rounded(z(RAD_LG))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.card)
+            .overflow_hidden()
+            .on_action(cx.listener(move |this, a: &AskPick, window, cx| this.ask_pick(sid, idx, a.0, window, cx)))
+            .on_action(cx.listener(move |this, _: &AskUp, window, cx| this.ask_step(sid, idx, AskStep::Cursor { down: false }, false, window, cx)))
+            .on_action(cx.listener(move |this, _: &AskDown, window, cx| this.ask_step(sid, idx, AskStep::Cursor { down: true }, false, window, cx)))
+            .on_action(cx.listener(move |this, _: &AskEnter, window, cx| {
+                if multi {
+                    this.ask_pick(sid, idx, cursor, window, cx);
+                } else {
+                    this.ask_step(sid, idx, AskStep::Next, false, window, cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &AskSubmit, window, cx| this.ask_step(sid, idx, AskStep::Next, false, window, cx)))
+            .child(head.px(z(SP_4)).pt(z(SP_3)).pb(z(SP_2)))
+            .child(div().id(eid("askrows", k)).debug_selector(|| "ask-rows".into()).px(z(SP_2)).max_h(z(ASK_ROW_H * ASK_ROWS_MAX)).overflow_y_scroll().child(v_flex().w_full().gap(z(2.)).children(rows)))
+            .child(
+                h_flex()
+                    .debug_selector(|| "ask-foot".into())
+                    .items_center()
+                    .gap(z(SP_2))
+                    .px(z(SP_4))
+                    .pt(z(SP_2))
+                    .pb(z(SP_3))
+                    .child(div().debug_selector(|| "ask-hint".into()).flex_1().min_w_0().truncate().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t(if multi { "ask-hint-multi" } else { "ask-hint" })))
+                    .child(div().debug_selector(|| "ask-skip".into()).flex_none().child(Button::new(eid("askskip", k)).small().ghost().label(i.t("ask-skip")).on_click(cx.listener(move |this, _, window, cx| this.ask_step(sid, idx, AskStep::Skip, true, window, cx)))))
+                    .child(
+                        div().debug_selector(|| "ask-send".into()).flex_none().child(
                             Button::new(eid("asksend", k))
                                 .small()
                                 .primary()

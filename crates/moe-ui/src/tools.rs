@@ -120,6 +120,76 @@ pub fn steps_summary(i: &I18n, tools: &[&Tool]) -> String {
     c.next().map_or(s.clone(), |f| f.to_uppercase().chain(c).collect())
 }
 
+/// One piece of a settled group's caption: quiet words and, when the piece is about a single file, that file's name (drawn in the text
+/// colour after the words).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SumPart {
+    pub text: String,
+    pub name: Option<String>,
+}
+
+/// The name of the only file a kind of work touched in a group (`None` when the kind has no file or more than one).
+fn single_file(tools: &[&Tool], work: &moe_core::StepWork) -> Option<String> {
+    use moe_core::StepWork as W;
+    let t = tools.iter().find(|t| {
+        let created = !t.diffs.is_empty() && t.diffs.iter().all(|d| d.old.is_none());
+        t.server.is_none()
+            && !t.title.starts_with("Agent: ")
+            && match (work, t.kind.as_str()) {
+                (W::Reads, "read") => true,
+                (W::Creates, "edit") => created,
+                (W::Edits, "edit") => !created,
+                (W::Edits, "delete" | "move") => true,
+                _ => false,
+            }
+    })?;
+    match t.diffs.first() {
+        Some(d) => d.path.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).map(str::to_string),
+        None => crate::chat_look::file_name_of(&t.title),
+    }
+}
+
+/// [`steps_summary`] in pieces (card #734): the same words and order, but a kind of file work that touched one file names it
+/// ("ran a command, read h.png") instead of counting it ("read a file"). The failures stay the last piece.
+pub fn steps_summary_parts(i: &I18n, tools: &[&Tool]) -> Vec<SumPart> {
+    use moe_core::StepWork as W;
+    let (parts, more) = moe_core::step_counts(tools);
+    let mut out: Vec<SumPart> = parts
+        .iter()
+        .map(|c| {
+            let n = ("n", c.n.into());
+            let named = |key: &str| (c.n == 1).then(|| single_file(tools, &c.work)).flatten().map(|name| SumPart { text: i.t(key), name: Some(name) });
+            let plain = |text: String| SumPart { text, name: None };
+            match &c.work {
+                W::Commands => plain(i.ta("sum-ran", &[n])),
+                W::Reads => named("sum-read-named").unwrap_or_else(|| plain(i.ta("sum-read", &[n]))),
+                W::Edits => named("sum-edited-named").unwrap_or_else(|| plain(i.ta("sum-edited", &[n]))),
+                W::Creates => named("sum-created-named").unwrap_or_else(|| plain(i.ta("sum-created", &[n]))),
+                W::Searches => plain(i.t("sum-searched")),
+                W::Fetches => plain(i.ta("sum-fetched", &[n])),
+                W::Subagents => plain(i.ta("sum-agents", &[n])),
+                W::Server(s) => plain(i.ta("sum-used", &[n, ("name", s.clone().into())])),
+                W::Tools => plain(i.ta("sum-other", &[n])),
+            }
+        })
+        .collect();
+    let failed = parts.iter().map(|c| c.failed).sum::<usize>() + more.as_ref().map_or(0, |m| m.failed);
+    out.extend(more.map(|m| SumPart { text: i.ta("sum-more", &[("n", m.n.into())]), name: None }));
+    if failed > 0 {
+        out.push(SumPart { text: i.ta("sum-failed", &[("n", failed.into())]), name: None });
+    }
+    if let Some(first) = out.first_mut() {
+        let mut c = first.text.chars();
+        first.text = c.next().map_or_default(|f| f.to_uppercase().chain(c).collect());
+    }
+    out
+}
+
+/// The pictures the tools of a group brought (a picture that was read, a screenshot a tool took), in order.
+pub fn group_images<'a>(tools: &[&'a Tool]) -> Vec<&'a moe_core::Img> {
+    tools.iter().flat_map(|t| t.images.iter()).collect()
+}
+
 impl Ui {
     /// The card for a call to one of Moe's own tools (None: draw the generic row).
     fn moe_card_for(&self, reads: &impl ShellReads, t: &Tool) -> Option<moe_core::moe_cards::MoeCard> {
@@ -245,6 +315,8 @@ impl Ui {
                 d.child(h_flex().gap(z(SP_1)).text_size(z(TXT_SM)).font_family(mono.clone()).child(div().text_color(p.green).child(format!("+{add}"))).child(div().text_color(p.red).child(format!("−{rem}"))))
             })
             .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
+            // A picture the tool brought: small at the line's right edge while the row is folded (open, the picture is in the output).
+            .when_some(self.line_thumbs(i, &t.images.iter().collect::<Vec<_>>(), &p).filter(|_| self.chat_look && !open), |d, thumbs| d.w_full().child(div().flex_1()).child(thumbs))
             .on_click(cx.listener(move |this: &mut V, _, _, cx| this.toggle_open(sid, idx, cx)));
         let header: AnyElement = match &mcard {
             Some(c) => self.moe_card_header(i, c, k, open, sid, idx, &p, cx),
@@ -344,6 +416,34 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use gpui::{div, prelude::*};
+
+    /// Card #734: one file of a kind is named (its name apart, for the text colour); several are counted; failures stay the tail.
+    #[test]
+    fn a_single_file_is_named_and_several_are_counted() {
+        use moe_core::{Tool, ToolStatus};
+        use moe_i18n::{I18n, Lang};
+        let t = |kind: &str, title: &str, status| Tool { id: String::new(), title: title.into(), kind: kind.into(), status, command: None, output: String::new(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] };
+        let ok = ToolStatus::Done;
+        let line = |lang, ts: &[Tool]| super::steps_summary_parts(&I18n::new(lang), &ts.iter().collect::<Vec<_>>()).into_iter().map(|p| match p.name { Some(n) => format!("{} [{n}]", p.text), None => p.text }).collect::<Vec<_>>().join(", ");
+        let one = [t("execute", "ls", ok), t("read", "Read shots/h.png", ok)];
+        assert_eq!(line(Lang::PtBr, &one), "Executou 1 comando, leu [h.png]");
+        assert_eq!(line(Lang::En, &one), "Ran a command, read [h.png]");
+        let two = [t("read", "Read a.png", ok), t("read", "Read b.png", ok), t("execute", "ls", ToolStatus::Failed)];
+        assert_eq!(line(Lang::En, &two), "Read 2 files, ran a command, 1 failed");
+        // A new file is named by its diff's path; the first piece is the one that gets the capital, named or not.
+        let mut made = t("edit", "Write x", ok);
+        made.diffs = vec![moe_core::Diff { path: "proj-a/teste_telas.py".into(), old: None, new: "b".into() }];
+        let created = [made, t("execute", "a", ok), t("execute", "b", ok)];
+        assert_eq!(line(Lang::PtBr, &created), "Executou 2 comandos, criou [teste_telas.py]");
+        // A read with no subject keeps the count, and the plain caption is unchanged by the pieces.
+        let bare = [t("read", "Read", ok)];
+        assert_eq!(line(Lang::En, &bare), "Read a file");
+        assert_eq!(super::steps_summary(&I18n::new(Lang::En), &one.iter().collect::<Vec<_>>()), "Ran a command, read a file");
+        // The pictures of a group, in order, whatever tool brought them.
+        let mut shot = t("other", "Screenshot", ok);
+        shot.images = vec![moe_core::Img::new("image/png", vec![1]), moe_core::Img::new("image/png", vec![2])];
+        assert_eq!(super::group_images(&[&one[0], &shot]).len(), 2);
+    }
 
     #[test]
     fn steps_summary_reads_like_claude() {
