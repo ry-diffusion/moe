@@ -374,25 +374,21 @@ impl Ui {
             shell.items_of(s).rposition_in(0..idx, |it| matches!(it, Item::User { system: None, .. }))
         }).flatten();
         let copy_str = text.trim().to_string();
+        // Inline in the new look (card #734): the icon and the words in the flow, in the error's tone, with no box around them.
+        let look = self.chat_look;
         h_flex()
+            .debug_selector(|| "error-row".into())
             .w_full()
             .items_start()
-            .gap(z(SP_3))
-            .px(z(SP_4))
-            .py(z(SP_3))
-            .rounded(z(RAD_LG))
-            .border_1()
-            .border_color(tone.opacity(0.32))
-            .bg(tone.opacity(if p.dark { 0.09 } else { 0.06 }))
+            .gap(z(if look { SP_2 } else { SP_3 }))
+            .when(!look, |d| d.px(z(SP_4)).py(z(SP_3)).rounded(z(RAD_LG)).border_1().border_color(tone.opacity(0.32)).bg(tone.opacity(if p.dark { 0.09 } else { 0.06 })))
             .child(
                 div()
-                    .size(z(GLYPH_LG))
                     .flex_none()
-                    .rounded(z(RAD_MD))
-                    .bg(tone.opacity(0.16))
+                    .when(look, |d| d.h(z(LEAD_BASE)))
+                    .when(!look, |d| d.size(z(GLYPH_LG)).rounded(z(RAD_MD)).bg(tone.opacity(0.16)).justify_center())
                     .flex()
                     .items_center()
-                    .justify_center()
                     .child(icon(ic, IC_SM, tone)),
             )
             .child(
@@ -400,14 +396,14 @@ impl Ui {
                     .flex_1()
                     .min_w_0()
                     .gap(z(SP_1))
-                    .child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(headline))
+                    .child(div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).font_weight(if look { FontWeight::MEDIUM } else { FontWeight::SEMIBOLD }).text_color(tone).child(headline))
                     .child(
                         div()
                             .w_full()
                             .min_w_0()
                             .text_size(z(TXT_BASE))
                             .line_height(z(LEAD_MD))
-                            .text_color(p.text)
+                            .text_color(if look { p.muted } else { p.text })
                             .child(TextView::markdown(eid("errmsg", k), main_msg).selectable(true)),
                     )
                     .when(!meta.is_empty(), |d| {
@@ -418,12 +414,9 @@ impl Ui {
                                 .flex_wrap()
                                 .children(meta.into_iter().map(|tag| {
                                     div()
-                                        .px(z(SP_2))
-                                        .py(z(SP_1))
-                                        .rounded(z(RAD_SM))
-                                        .bg(tone.opacity(0.13))
+                                        .when(!look, |d| d.px(z(SP_2)).py(z(SP_1)).rounded(z(RAD_SM)).bg(tone.opacity(0.13)))
                                         .text_size(z(TXT_SM))
-                                        .text_color(p.muted)
+                                        .text_color(if look { p.subtle } else { p.muted })
                                         .child(tag)
                                 })),
                         )

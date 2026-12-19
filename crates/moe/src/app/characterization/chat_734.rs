@@ -248,3 +248,25 @@ fn no_message_draws_an_avatar_and_the_switch_brings_it_back(cx: &mut gpui::TestA
     assert!(drawn(vcx, "answer-face") && drawn(vcx, "bot-face"), "MOE_CHAT_LOOK=0 draws the transcript of before, faces included");
     assert!(!drawn(vcx, "answer") && !drawn(vcx, "steps-line"));
 }
+
+/// A transcript written by older builds (presented files, a migration divider, an unknown item, an error, a note of Moe's) draws in the
+/// new look without a panic, the error inline and the note as one line.
+#[gpui::test]
+fn old_kinds_of_item_still_draw(cx: &mut gpui::TestAppContext) {
+    let file = moe_core::FileRef { path: "/proj-a/out/notas.pdf".into(), name: "notas.pdf".into(), size: 10, kind: moe_core::FileKind::File, unreachable: false };
+    let items = vec![
+        user("abre a conversa antiga"),
+        Item::Files { caption: "Arquivos".into(), files: vec![file] },
+        Item::Migrated { from: "agente-a".into(), to: "agente-b".into() },
+        Item::Unknown,
+        Item::User { text: "[moe] Since the last notice: #1 → done, #2 → ready\nsegunda linha".into(), images: vec![], files: vec![], at: 0, system: Some("note".into()) },
+        Item::Error { text: "Connection lost · try again".into() },
+        agent("fim"),
+    ];
+    let (m, vcx, _) = chat(cx, "c734-old", items, false, false, WIN, "answer");
+    let (error, column) = (b(vcx, "error-row"), b(vcx, "u-msg"));
+    assert!(error.size.width <= column.size.width + gpui::px(1.), "the error is a row of the column: {error:?}");
+    assert!(error.size.height <= z(80.), "inline, not a tall box: {error:?}");
+    assert!(drawn(vcx, "composer-box"));
+    frames(&m, vcx, 3);
+}
