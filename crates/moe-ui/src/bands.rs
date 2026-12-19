@@ -153,6 +153,17 @@ fn ui_paragraph(nodes: &[&serde_json::Value], p: &Pal) -> AnyElement {
 }
 
 /// The text of a plugin UI node: its label/text/source, or its children's strings in order.
+/// The notice's one-line summary: a box's pieces joined with " · " (ui_text glues them), buttons left for the open view.
+fn summary_text(v: &serde_json::Value) -> String {
+    if !v["press"].is_null() {
+        return String::new();
+    }
+    if v["type"] != "Box" {
+        return ui_text(v).trim().to_string();
+    }
+    v["children"].as_array().into_iter().flatten().map(summary_text).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
 fn ui_text(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::String(s) => s.clone(),
@@ -250,7 +261,7 @@ impl Ui {
             // opens the whole of it (its buttons too) under a thin rule. No box.
             let p = *p;
             let open = self.band_open.get();
-            let summary = moe_core::one_line(ui_text(&tree).trim());
+            let summary = moe_core::one_line(&summary_text(&tree));
             let line = h_flex()
                 .id("agent-band-line")
                 .debug_selector(|| "agent-band-line".into())
@@ -573,13 +584,20 @@ impl Ui {
 
 #[cfg(test)]
 mod note_tests {
-    use super::{note_split, note_title, ui_text};
+    use super::{note_split, note_title, summary_text, ui_text};
     use serde_json::json;
 
     pub(super) fn btn(label: &str, props: &serde_json::Value) -> serde_json::Value {
         let mut b = json!({"type": "Button", "props": props.clone(), "press": {"plugin": "cc-plugin-you-should-know@builtin", "handle": 1}});
         b["props"]["label"] = json!(label);
         b
+    }
+
+    #[test]
+    fn summary_joins_pieces_and_leaves_buttons_out() {
+        let t = |s: &str| json!({"type": "Text", "children": [s]});
+        let tree = json!({"type": "Box", "children": [t("full"), t("$3.50"), {"type": "Box", "children": [t("last $0.50"), " ", t("4m 22s")]}, btn("Review", &json!({})), btn("Audit", &json!({}))]});
+        assert_eq!(summary_text(&tree), "full · $3.50 · last $0.50 · 4m 22s");
     }
 
     #[test]
