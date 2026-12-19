@@ -93,6 +93,18 @@ with "Reduce transparency" on (or `MOE_REDUCE_TRANSPARENCY=1`), the window is op
 The plugins' status is taken apart (`chat_look::StatusPlace::Chin`): the mode that is on and the numbers are pieces of the
 composer's chin, beside the model; the other modes and the buttons are one menu in the title bar; a notice is one line under the chin.
 
+## Toasts and floating surfaces (card #732; code in `moe_ui::toast`, `moe_ui::owner`)
+
+| Measure | In Moe (units → points) |
+|---|---|
+| Toast width | `TOAST_W` 320 → 384 |
+| Toast padding | `TOAST_PAD_X` 12 → 14.4 at the sides, `TOAST_PAD_Y` 8 → 9.6 above and below |
+| Toast height | one line (a title) or two (title, then "owner · body"); never over `TOAST_MAX_H` 58 → 69.6 |
+| Title line | mark, title cut at the edge, the action in the notice's colour, the close button: one line, 20 → 24 |
+| Progress | a 2-unit hairline along the bottom edge; it adds no line |
+| Owner | a human name with an icon ("Repository"), never the plugin's id; the app's own toasts have none |
+| Menus, popovers, dialogs, toasts | the `card` surface with the `border` outline and one soft shadow |
+
 ## Not measured yet (for the card that applies the theme to the whole app)
 
 Composer and messages were not measured in this card; the light palette is still an estimate (see Palette). The chat measures from card #672 live in

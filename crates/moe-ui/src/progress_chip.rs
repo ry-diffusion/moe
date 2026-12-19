@@ -63,14 +63,17 @@ impl<V: ShellActions + ShellReads> Render for ProgressList<V> {
             .map(|t| (t.plugin.clone(), t.id.clone(), t.n.title.clone(), t.n.body.clone(), t.n.progress, notice_color(&p, t.n.color)))
             .collect();
         let close = shell.read(cx).i18n().t("progress-close");
+        // Who each item is from, in words: never the plugin's id (card #732).
+        let owners: std::collections::HashMap<String, String> = rows.iter().filter_map(|r| crate::owner::owner_of(&r.0, shell.read(cx).i18n()).map(|o| (r.0.clone(), o.name))).collect();
         v_flex()
             .w(z(300.))
             .p(z(SP_3))
             .gap(z(SP_2))
             .rounded(z(RAD_MD))
-            .bg(p.chrome)
+            .bg(p.card)
             .border_1()
-            .border_color(p.line)
+            .border_color(p.border)
+            .shadow(p.card_shadow())
             .debug_selector(|| "tb-progress-list".into())
             .children(rows.into_iter().map(|(plugin, id, title, body, progress, color)| {
                 let (pl, i2) = (plugin.clone(), id.clone());
@@ -86,7 +89,7 @@ impl<V: ShellActions + ShellReads> Render for ProgressList<V> {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(plugin.clone()))
+                                    .children(owners.get(&plugin).cloned().map(|o| div().text_size(z(TXT_SM)).text_color(p.subtle).child(o)))
                                     .child(div().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
                                     .children(body.map(|b| div().text_size(z(TXT_SM)).text_color(p.muted).child(b))),
                             )

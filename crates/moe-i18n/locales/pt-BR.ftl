@@ -540,6 +540,7 @@ set-perm-mcp = MCP
 set-perm-open = Abrir
 set-perm-exec = Executa programas como você (acesso total)
 
+owner-scm = Repositório
 toast-more = +{ $n } mais
 # Moe's own tools as cards in the conversation
 mc-board_add = Card {$n} criado

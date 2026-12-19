@@ -540,6 +540,7 @@ set-perm-mcp = MCP
 set-perm-open = Open
 set-perm-exec = Runs programs as you (full access)
 
+owner-scm = Repository
 toast-more = +{ $n } more
 # Moe's own tools as cards in the conversation
 mc-board_add = Card {$n} created

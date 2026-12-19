@@ -400,3 +400,33 @@ mod progress_chip {
         assert_eq!(m.read_with(vcx, |m, _| m.toasts.bar_items().len()), 0, "and the next one too");
     }
 }
+
+/// Card #732: a toast is compact. With a body and an action it is two lines at most, the action sits on the title's line, and it
+/// is the same in both themes.
+#[gpui::test]
+fn a_toast_is_two_lines_at_most_with_its_action_on_the_title_line(cx: &mut TestAppContext) {
+    use moe_core::notice::Button;
+    let (m, vcx, _) = with_session(cx);
+    m.update(vcx, |m, cx| {
+        m.toasts = crate::toast::Toasts::default();
+        let long = "O passo de teste falhou no commit mais recente e o log tem muitas linhas que não cabem aqui. ".repeat(4);
+        let failed = Notification { title: "CI falhou em main".into(), body: Some(long), color: Color::Red, progress: Progress::None, sticky: true, buttons: vec![Button { label: "Ver".into(), action: "open".into() }] };
+        m.toasts.set("scm", "ci", failed, 0);
+        m.toasts.set(crate::toast::APP, "one", Notification { title: "Card integrado".into(), body: None, color: Color::Accent, progress: Progress::None, sticky: true, buttons: vec![] }, 0);
+        cx.notify();
+    });
+    frames(vcx, 4);
+    let max = moe_ui::theme::z(moe_ui::toast::TOAST_MAX_H) + gpui::px(2.);
+    let mut seen = Vec::new();
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        let (two, one) = (vcx.debug_bounds("toast-ci").expect("the toast"), vcx.debug_bounds("toast-one").expect("the app's toast"));
+        assert!(two.size.height <= max, "dark={dark}: two lines at most, got {:?} (max {max:?})", two.size.height);
+        assert!(one.size.height < two.size.height, "dark={dark}: a title alone is one line: {:?} vs {:?}", one.size.height, two.size.height);
+        let (line, action, close) = (vcx.debug_bounds("toast-line-ci").unwrap(), vcx.debug_bounds("toast-b0-ci").expect("the action"), vcx.debug_bounds("toast-x-ci").unwrap());
+        assert!(action.top() >= line.top() && action.bottom() <= line.bottom(), "dark={dark}: the action is on the title's line: {action:?} {line:?}");
+        assert!(action.right() <= close.left() + gpui::px(1.) && close.right() <= two.right(), "dark={dark}: then the close button, inside the toast");
+        seen.push((two.size, one.size, action.size));
+    }
+    assert_eq!(seen[0], seen[1], "light and dark lay the toast out the same");
+}
