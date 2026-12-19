@@ -198,7 +198,8 @@ impl Ui {
                         .when(shell.tabs_enabled(), |d| d.child(crate::sidebar_tabs::tab_switch(shell, p, cx))),
                 )
                 .child(
-                    h_flex().debug_selector(|| "tb-mid".into()).flex_1().min_w_0().h_full().pl(z(SP_3)).pr(z(SP_3)).gap(z(SP_2))
+                    // Over the main area the bar is the opaque main surface; only its part over the sidebar is glass (card #732).
+                    h_flex().debug_selector(|| "tb-mid".into()).flex_1().min_w_0().h_full().pl(z(SP_3)).pr(z(SP_3)).gap(z(SP_2)).when(open, |d| d.bg(p.content))
                         .child(div().flex_1().min_w_0().overflow_hidden().child(title_el))
                         .children(progress_chip)
                         .when_some(m.slow_io.clone(), |d, slowest| {

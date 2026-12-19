@@ -116,8 +116,8 @@ impl crate::Ui {
         v_flex()
             .relative()
             .size_full()
-            // One material behind the rail and title bar avoids stacking translucent fills.
-            .bg(if shell.sidebar_open() { p.rail() } else { p.chrome })
+            // One material behind the rail and its part of the title bar avoids stacking translucent fills (card #732).
+            .bg(p.frame_surfaces(shell.sidebar_open()).0)
             .key_context("Moe")
             .track_focus(shell.frame_focus())
             .text_color(p.text)

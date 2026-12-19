@@ -42,7 +42,7 @@ mod view;
 use std::borrow::Cow;
 
 use color_eyre::eyre::{Result, WrapErr as _, eyre};
-use gpui::{App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, OsAction, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, OsAction, WindowBounds, WindowOptions, px, size};
 use gpui::component::{Root, TitleBar, input};
 use moe_i18n::I18n;
 use tracing_subscriber::prelude::*;
@@ -193,14 +193,13 @@ fn open_main_window(cx: &mut App) {
     static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if cx.windows().is_empty() && !OPENING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         let bounds = Bounds::centered(None, size(px(1280.), px(840.)), cx);
+        // Glass on macOS unless "Reduce transparency" is on; opaque elsewhere (card #732).
+        let window_background = platform::glass_pref::initial(cx);
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(860.), px(560.))),
-                #[cfg(target_os = "macos")]
-                window_background: WindowBackgroundAppearance::Blurred,
-                #[cfg(not(target_os = "macos"))]
-                window_background: WindowBackgroundAppearance::Opaque,
+                window_background,
                 // Center traffic lights vertically on the 48pt workspace bar (z(BAR_H) = 40*1.2 = 48pt → center 23.5pt, button_h/2 ≈ 7pt → y = 16.5pt).
                 #[cfg(target_os = "macos")]
                 titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(gpui::point(px(16.), px(16.5))) }),
@@ -214,6 +213,7 @@ fn open_main_window(cx: &mut App) {
                 window.set_rem_size(px(16. * theme::ZOOM));
                 let view = cx.new(|cx| Moe::new(window, cx));
                 platform::motion_pref::install(&view, window, cx);
+                platform::glass_pref::install(&view, window, cx);
                 cx.set_global(tray::CurrentMoe(view.downgrade()));
                 install_quit_paths(cx);
                 cx.new(|cx| Root::new(view, window, cx))
