@@ -6,7 +6,7 @@ use std::path::Path;
 
 use gpui::component::button::Button;
 use gpui::component::input::{Input, InputState};
-use gpui::component::setting::{SettingGroup, SettingItem, SettingPage};
+use gpui::component::setting::{SettingItem, SettingPage};
 use gpui::component::{h_flex, v_flex, Icon, Sizable as _};
 use gpui::{div, prelude::*, px, Entity, SharedString, Window};
 use moe_core::permrules::{PermRule, Verdict};
@@ -118,7 +118,7 @@ pub fn permissions_page<V: ShellReads + ShellActions>(w: &SettingsView<V>, p: Pa
     let groups = grouped(&rules);
 
     let body = SettingItem::render(move |_, _, _| {
-        let mut col = v_flex().debug_selector(|| "perm-rules".into()).w_full().gap(px(12.));
+        let mut col = v_flex().debug_selector(|| "perm-rules".into()).w_full().text_sm().gap(px(12.));
         if groups.is_empty() {
             col = col.child(div().text_size(px(13.)).text_color(p.muted).child(empty_t.clone()));
         }
@@ -175,7 +175,7 @@ pub fn permissions_page<V: ShellReads + ShellActions>(w: &SettingsView<V>, p: Pa
         }
         col
     });
-    SettingPage::new(i.t("set-permissions-page")).icon(Icon::empty().path(ph!("shield"))).group(SettingGroup::new().description(i.t("set-permissions-hint")).item(body))
+    super::page(i.t("set-permissions-page")).icon(Icon::empty().path(ph!("shield"))).group(super::group().description(i.t("set-permissions-hint")).item(body))
 }
 
 #[cfg(test)]

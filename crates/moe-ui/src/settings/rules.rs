@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::component::button::Button;
 use gpui::component::input::{Textarea, TextareaState};
-use gpui::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
+use gpui::component::setting::{SettingField, SettingItem, SettingPage};
 use gpui::component::{h_flex, v_flex, Disableable as _, Icon, Sizable as _};
 use gpui::{div, prelude::*, px, Entity, SharedString, Window};
 use moe_core::ph;
@@ -148,7 +148,7 @@ pub fn rules_page<V: ShellReads + ShellActions>(w: &mut SettingsView<V>, p: Pal,
 
     let body = SettingItem::render(move |_, _, _| {
         let this = this.clone();
-        let mut col = v_flex().debug_selector(|| "rules-body".into()).w_full().gap(px(10.));
+        let mut col = v_flex().debug_selector(|| "rules-body".into()).w_full().text_sm().gap(px(10.));
         col = col.child(
             h_flex()
                 .w_full()
@@ -190,7 +190,7 @@ pub fn rules_page<V: ShellReads + ShellActions>(w: &mut SettingsView<V>, p: Pal,
                 .child(Button::new("rules-discard").small().outline().label(discard_t.clone()).disabled(!dirty).on_click(move |_, window, cx| t2.update(cx, |s, cx| s.rules_discard(window, cx)))),
         )
     });
-    SettingPage::new(i.t("set-rules")).icon(Icon::empty().path(ph!("file-text"))).group(SettingGroup::new().item(picker).item(body))
+    super::page(i.t("set-rules")).icon(Icon::empty().path(ph!("file-text"))).group(super::group().item(picker).item(body))
 }
 
 impl<V: ShellReads + ShellActions> SettingsView<V> {

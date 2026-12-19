@@ -106,7 +106,24 @@ composer's chin, beside the model; the other modes and the buttons are one menu 
 | Owner | a human name with an icon ("Repository"), never the plugin's id; the app's own toasts have none |
 | Menus, popovers, dialogs, toasts | the `card` surface with the `border` outline and one soft shadow |
 
-## Not measured yet (for the card that applies the theme to the whole app)
+## Settings, Task Manager and empty screens (card #740; code in `moe_ui::settings`, `moe_ui::taskmgr`, `moe_ui::welcome`)
+
+Layout and behaviour only; the numbers below are Moe's choices in the reference's proportions, **unverified** against a measured window.
+
+| Measure | In Moe (points) |
+|---|---|
+| Settings navigation | sections listed on the left with an icon per page, 210 wide; the last section is Advanced |
+| Settings title | the panel's own first row, `TITLE_H` 44 tall with a rule under it, inside the dialog |
+| Reading column | groups stop at `READ_W` 640; a row is the label and a short grey line on the left, the control at the column's right end |
+| Group title | `GROUP_TITLE` 12, muted |
+| Page title | `PAGE_TITLE` 18, semibold, no rule under it |
+| Segmented controls | the app's switch (`kit::seg_track`/`seg_item`): the option in use on `Pal::pill`, the others on the `fill` track |
+| Task Manager columns | name, CPU, RAM, disk: each sorts; a second click flips the direction (names start A to Z, numbers largest first) |
+| Usage bars | 2 high under CPU and RAM, the row's share of the total; anything in use shows at least 4% |
+| Row actions | shown only while the pointer is on the row |
+| Empty screens | no character and no big icon: a title, one short line, one filled button, small pills and a row of shortcuts with their keys, in a column at most `COLUMN_W` 560 wide |
+
+ (for the card that applies the theme to the whole app)
 
 Composer and messages were not measured in this card; the light palette is still an estimate (see Palette). The chat measures from card #672 live in
 `docs/research/claude-desktop-chat.md`. A loading state with a 48-point bar, a 1-point seam at 10% of the

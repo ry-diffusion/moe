@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use gpui::component::ActiveTheme as _;
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::setting::{SettingGroup, SettingItem, SettingPage};
+use gpui::component::setting::{SettingItem, SettingPage};
 use gpui::component::switch::Switch;
 use gpui::component::{h_flex, v_flex, Icon, Sizable as _};
 use gpui::{div, prelude::*, px, svg, App, ClipboardItem, Entity, FontWeight, SharedString};
@@ -72,6 +72,7 @@ fn card<V: ShellReads + ShellActions>(main: &Entity<V>, pl: &PluginCard, i: &I18
         let ic_fg = if on { p.acc } else { p.subtle };
         v_flex()
             .w_full()
+            .text_sm()
             .gap(px(10.))
             .p(px(14.))
             .rounded(px(12.))
@@ -158,7 +159,7 @@ pub fn plugins_page<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: 
     let m = main.read(cx);
     let i = m.i18n();
     let mono = cx.theme().mono_font_family.clone();
-    let mut group = SettingGroup::new().description(i.t("set-plugins-hint"));
+    let mut group = super::group().description(i.t("set-plugins-hint"));
     for pl in &m.settings_plugins() {
         group = group.item(card(main, pl, i, p, mono.clone()));
     }
@@ -168,6 +169,7 @@ pub fn plugins_page<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: 
         let (main, mono, copy_tip) = (main.clone(), mono.clone(), copy_tip.clone());
         h_flex()
             .w_full()
+            .text_sm()
             .pt(px(4.))
             .items_center()
             .justify_between()
@@ -202,7 +204,7 @@ pub fn plugins_page<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: 
                     ),
             )
     }));
-    SettingPage::new(i.t("set-plugins")).icon(Icon::empty().path(ph!("wrench"))).group(group)
+    super::page(i.t("set-plugins")).icon(Icon::empty().path(ph!("wrench"))).group(group)
 }
 
 #[cfg(test)]

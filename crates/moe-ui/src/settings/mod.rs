@@ -13,6 +13,7 @@ use gpui::{div, prelude::*, px, App, FontWeight, IntoElement, SharedString};
 
 pub mod bots;
 pub mod engines;
+pub mod advanced;
 pub mod general;
 pub mod permissions;
 pub mod plugins;
@@ -170,6 +171,28 @@ pub enum Saved {
     Done,
     /// The file on disk is no longer what was opened; nothing was written.
     Conflict,
+}
+
+/// The reading column of a page (card #740): groups stop at this width, so a row's label and its control stay close on a wide panel.
+pub const READ_W: f32 = 640.;
+/// The size of a group's title: small and muted, under the page's own title (card #740).
+pub const GROUP_TITLE: f32 = 12.;
+
+/// A group of the panel in the reference layout (card #740): at most [`READ_W`] wide, with a small muted title. The rows keep the
+/// library's layout: the label and a short grey description on the left, the control at the right end of the column.
+pub fn group() -> gpui::component::setting::SettingGroup {
+    use gpui::Styled as _;
+    gpui::component::setting::SettingGroup::new().w_full().max_w(px(READ_W)).text_size(px(GROUP_TITLE))
+}
+
+/// A page's title in the reference size (card #740): larger than a row, no rule under it, aligned with the reading column.
+pub const PAGE_TITLE: f32 = 18.;
+
+/// A page of the panel with its title styled as [`PAGE_TITLE`].
+pub fn page(title: impl Into<SharedString>) -> gpui::component::setting::SettingPage {
+    use gpui::Styled as _;
+    let style = gpui::StyleRefinement::default().text_size(px(PAGE_TITLE)).font_weight(FontWeight::SEMIBOLD).border_color(gpui::transparent_black()).pt(px(20.)).pb(px(4.));
+    gpui::component::setting::SettingPage::new(title).header_style(&style)
 }
 
 pub(crate) fn badge(text: impl Into<SharedString>, bg: gpui::Hsla, fg: gpui::Hsla) -> impl IntoElement {
