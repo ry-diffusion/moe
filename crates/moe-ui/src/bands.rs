@@ -153,7 +153,7 @@ fn ui_paragraph(nodes: &[&serde_json::Value], p: &Pal) -> AnyElement {
 }
 
 /// The text of a plugin UI node: its label/text/source, or its children's strings in order.
-/// The notice's one-line summary: a box's pieces joined with " · " (ui_text glues them), buttons left for the open view.
+/// The notice's one-line summary: a box's pieces joined with " · " (`ui_text` glues them), buttons left for the open view.
 fn summary_text(v: &serde_json::Value) -> String {
     if !v["press"].is_null() {
         return String::new();
