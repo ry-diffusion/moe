@@ -42,6 +42,7 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
         persona: None,
         pack_id: c.pack_id,
         bundle: c.bundle,
+        queue_place: None,
     }
 }
 
@@ -65,6 +66,9 @@ impl Host {
         }
         v.persona = self.personas_by_card.get(&c.id).map(|p| moe_proto::PersonaRef { name: p.name.clone(), character: p.character.clone(), lessons: u32::try_from(p.lessons).unwrap_or(u32::MAX) });
         v.consequences = crate::orchestra::shown_report(c).map(|(_, r)| r);
+        if c.lane == "inbox" && crate::orchestra::queue::queue_enabled(std::path::Path::new(&c.project)) {
+            v.queue_place = self.queue_place_of(std::path::Path::new(&c.project), c.id).and_then(|n| u32::try_from(n).ok());
+        }
         v
     }
 }

@@ -124,7 +124,7 @@ impl Host {
     fn queued_reply(&mut self, project: &Path, id: i64, mode: QueueMode, why: Option<&str>) -> SpawnReply {
         let pos = self.queue_card(project, id, mode.place())?;
         let autopilot = self.autopilot_on(project);
-        let text = format!("queued: card #{id} is number {pos} in line{}{}", why.map(|w| format!(" ({w})")).unwrap_or_default(), if autopilot { "; Autopilot starts it when a slot opens" } else { "; Autopilot is off for this project, so call spawn_worker again when a slot opens" });
+        let text = format!("queued: card #{id} is number {pos} in line{}{}", why.map_or_default(|w| format!(" ({w})")), if autopilot { "; Autopilot starts it when a slot opens" } else { "; Autopilot is off for this project, so call spawn_worker again when a slot opens" });
         tracing::info!(card = id, pos, "spawn_worker queued");
         Ok(json!({"queued": true, "card": id, "position": pos, "message": text}).to_string())
     }
@@ -153,13 +153,12 @@ impl Host {
         let (level, mode) = (self.new_session.level, self.new_session.perm_mode.clone());
         // A card a preemption paused gets its own session back (card #737); one that is gone starts fresh in the same worktree.
         let resumed = card.paused_session.as_deref().and_then(|k| self.sessions.iter().find(|s| s.key == k && !s.archived)).map(|s| s.id);
-        let sid = match resumed {
-            Some(sid) => sid,
-            None => {
-                let sid = self.insert_session(agent, dir.clone(), parent, Some(branch.clone()), level, &mode);
-                self.edit(sid, SessionEdit::Assign(Assign { role: Some("worker"), level: Some(moe_core::Level::Off), model, card_id: Some(id), branch_name: Some(branch.clone()), worktree: Some(dir.clone()), title: Some(format!("#{id} {}", card.title)), ..Default::default() }));
-                sid
-            }
+        let sid = if let Some(sid) = resumed {
+            sid
+        } else {
+            let sid = self.insert_session(agent, dir.clone(), parent, Some(branch.clone()), level, &mode);
+            self.edit(sid, SessionEdit::Assign(Assign { role: Some("worker"), level: Some(moe_core::Level::Off), model, card_id: Some(id), branch_name: Some(branch.clone()), worktree: Some(dir.clone()), title: Some(format!("#{id} {}", card.title)), ..Default::default() }));
+            sid
         };
         let skey = self.session(sid).map_or_default(|s| s.key.clone());
         self.save(sid);

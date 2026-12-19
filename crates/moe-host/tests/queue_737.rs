@@ -1,4 +1,4 @@
-//! Card #737 (ADR 0106): the start queue. With the project's flag on and the worker slots full, `spawn_worker` answers with a place in line
+//! Card #737 (ADR 0107): the start queue. With the project's flag on and the worker slots full, `spawn_worker` answers with a place in line
 //! (`end`, `next`) or pauses the lowest-priority building worker (`now`), whose card is first in line and comes back in the very same session.
 //! Gates, urgent cards and workers waiting on the user are never paused; Autopilot takes the first of the line; a reorder is in the database.
 

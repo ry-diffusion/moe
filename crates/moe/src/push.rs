@@ -302,6 +302,8 @@ mod tests {
             updated_at: 0,
             pack_id: None,
             bundle: false,
+            queue_pos: None,
+            paused_session: None,
         };
         let (t, b) = message(&[(card.id, card.title.clone())]);
         let (_, json) = payload("https://ntfy.sh/topic", &t, &b);

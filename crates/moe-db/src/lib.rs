@@ -191,7 +191,7 @@ pub struct Card {
     pub pack_id: Option<i64>,
     /// A bundle: a card whose members are the cards with `pack_id` = its id. One worker, one branch, one gate for all of them.
     pub bundle: bool,
-    /// Place in the project's start queue (card #737, ADR 0106): lower starts first; `None` for a card that never queued (it sorts after
+    /// Place in the project's start queue (card #737, ADR 0107): lower starts first; `None` for a card that never queued (it sorts after
     /// every queued one, oldest first). Only meaningful in the inbox.
     pub queue_pos: Option<i64>,
     /// The worker session a preemption paused on this card: the next spawn resumes that very session instead of starting a new one.
@@ -205,7 +205,7 @@ pub const UNHELD_GRACE: i64 = 120;
 /// SQL: the card's holder is a live (not archived) coordinator session. Such a card is the orchestrator's own work, not a worker's.
 const LIVE_COORDINATOR_HOLDS: &str = "EXISTS (SELECT 1 FROM sessions s WHERE s.key = cards.session_key AND s.role = 'coordinator' AND s.archived = 0)";
 
-/// The start queue of a project: its inbox cards in the order they start (card #737, ADR 0106). Queued cards go by `queue_pos`; a card that never
+/// The start queue of a project: its inbox cards in the order they start (card #737, ADR 0107). Queued cards go by `queue_pos`; a card that never
 /// queued sorts after them, oldest first, which is the order Autopilot always had. An urgent card is not special here: the queue is the order.
 pub fn queue_order(cards: &[Card]) -> Vec<i64> {
     let mut inbox: Vec<&Card> = cards.iter().filter(|c| c.lane == "inbox" && c.pack_id.is_none()).collect();
@@ -472,7 +472,7 @@ const MIGRATIONS: &[Migration] = &[
         conn.execute_batch("CREATE INDEX IF NOT EXISTS cards_pack ON cards(pack_id);")?;
         Ok(())
     },
-    // 10 -> 11: `cards.queue_pos` and `cards.paused_session` (card #737, ADR 0106). Additive: NULL for every existing card, which then sorts
+    // 10 -> 11: `cards.queue_pos` and `cards.paused_session` (card #737, ADR 0107). Additive: NULL for every existing card, which then sorts
     // after the queued ones by age, as Autopilot always picked.
     |conn| {
         add_column(conn, "cards", "queue_pos", "INTEGER")?;

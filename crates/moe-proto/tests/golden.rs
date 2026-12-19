@@ -90,6 +90,7 @@ fn card() -> CardView {
         persona: None,
         pack_id: None,
         bundle: false,
+        queue_place: None,
     }
 }
 

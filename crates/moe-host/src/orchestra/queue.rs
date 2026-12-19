@@ -1,4 +1,4 @@
-//! The start queue of a project (card #737, ADR 0106): the ready inbox cards in a saved order, `spawn_worker`'s three ways in (`end`, `next`,
+//! The start queue of a project (card #737, ADR 0107): the ready inbox cards in a saved order, `spawn_worker`'s three ways in (`end`, `next`,
 //! `now`) and the safe pause a `now` may cause. Everything here is behind the per-project flag `queue:<project>` (off by default): with it off
 //! the host behaves exactly as before, including the WIP refusal.
 
@@ -46,7 +46,7 @@ pub fn set_queue_enabled(project: &Path, on: bool) {
     store::set_setting("start queue", &format!("queue:{}", project_key(project)), if on { "1" } else { "0" });
 }
 
-/// The worker a `now` may pause: a card in `building` with a session, not urgent. Gates (validating), ready, integrating and needs_you are never
+/// The worker a `now` may pause: a card in `building` with a session, not urgent. Gates (validating), ready, integrating and `needs_you` are never
 /// touched. Lowest priority = the youngest card, the last one the queue would have started.
 pub fn preempt_victim(cards: &[Card]) -> Option<i64> {
     cards.iter().filter(|c| c.lane == "building" && c.session_key.is_some() && !c.urgent && c.in_wip()).max_by_key(|c| (c.created_at, c.id)).map(|c| c.id)
@@ -120,6 +120,31 @@ impl Host {
         let order = moe_db::queue_reordered(&moe_db::queue_order(&mine), &ids);
         self.queue_apply(&order, move |db| db.queue_reorder(&key, &ids));
         self.queue_ready(project)
+    }
+
+    /// The board's menu (card #737): "Start now" spawns through the queue with the card's stored brief (or its spec); "Next" and "End" only
+    /// place the card, and Autopilot starts it when a slot opens. A refusal is written in the card's log, where the orchestrator and the user read it.
+    pub fn queue_start(&mut self, project: std::path::PathBuf, id: i64, mode: QueueMode) {
+        let Some(card) = self.cached_card(id) else { return };
+        let stored = super::autopilot::last_brief(id);
+        let brief = stored.clone().unwrap_or_else(|| format!("{}\n\n{}", card.title, card.spec));
+        if mode != QueueMode::Now {
+            if stored.is_none() {
+                store::log_card("brief", id, "brief", &brief);
+            }
+            if let Err(e) = self.queue_card(&project, id, mode.place()) {
+                store::log_card("queue refused", id, "note", &format!("queue refused: {e}"));
+            }
+            return;
+        }
+        let reply = self.spawn_worker(super::spawn::SpawnRequest { project, card: id, brief, acknowledged: false, agent: None, from: None, free: None, queue: Some(mode) });
+        self.runtime
+            .spawn(async move {
+                if let Ok(Err(e)) = reply.await {
+                    store::log_card("queue refused", id, "note", &format!("start now refused: {e}"));
+                }
+            })
+            .detach();
     }
 
     /// Pauses the worker of `victim` (a `building` card): the session stays, unarchived and idle, the card goes to the top of the queue and the

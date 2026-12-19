@@ -79,7 +79,7 @@ pub fn next_card(c: &[Candidate]) -> Option<i64> {
     c.iter().filter(|c| !c.blocked && !c.held).min_by_key(|c| (!c.urgent, c.created_at, c.id)).map(|c| c.id)
 }
 
-/// The next card when the project's start queue is on (card #737, ADR 0106): the first of the saved order, nothing else. Urgent is not special
+/// The next card when the project's start queue is on (card #737, ADR 0107): the first of the saved order, nothing else. Urgent is not special
 /// here; the order is. A card that is blocked or held is skipped, so one stuck card does not stall the line.
 pub fn next_queued(c: &[Candidate]) -> Option<i64> {
     c.iter().filter(|c| !c.blocked && !c.held).min_by_key(|c| (c.pos.unwrap_or(i64::MAX), c.created_at, c.id)).map(|c| c.id)

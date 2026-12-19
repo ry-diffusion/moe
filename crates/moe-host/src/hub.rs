@@ -544,6 +544,7 @@ mod tests {
             persona: None,
             pack_id: None,
             bundle: false,
+            queue_place: None,
         }
     }
 
