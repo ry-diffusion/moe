@@ -8,7 +8,7 @@ Moe runs its Rust tests with [cargo-nextest](https://nexte.st). The **card gate*
 cargo install cargo-nextest --locked     # or a prebuilt binary: https://nexte.st/docs/installation/pre-built-binaries/
 ```
 
-`scripts/worktree-setup.sh` installs it when it is missing. Without it the gate falls back to plain `cargo test` (slower, and the known flakes are not retried), so install it.
+`scripts/worktree-setup.sh` installs it when it is missing. Without it the gate falls back to plain `cargo test` (slower), so install it.
 
 Doctests: the workspace has none, and nextest does not run them. If you add one, run `cargo test --doc -p <crate>` too.
 
@@ -23,7 +23,8 @@ Doctests: the workspace has none, and nextest does not run them. If you add one,
 All profiles share the same rules:
 
 - **test group `headless-ui`**: tests whose name contains `characterization::` open a headless GPUI window each; at most 2 run at once.
-- **retries = 1 only for the known flakes** (`characterization::frame_691::`, `characterization::panels_703::`). Nothing else retries. A test that fails once and then passes is printed as `FLAKY` in the summary, so the flake stays visible in the log. Fix the cause, then delete the entry from the config.
+- **no retries.** A flaky test fails the gate; the flaky report (`final-status-level = "flaky"`) stays on so a future flake is visible. Do not add a retry: fix the cause.
+- **tests with a wall-clock budget run alone** (`threads-required = "num-test-threads"`): quit_506, mailbox_506, open_long, last_view_625 and the like. Add a test that asserts a time limit to the filter in the config, and give any wait on a real process (a shell) a generous deadline (30 s), because the gate also runs clippy and wasm beside the tests.
 
 ## Which crates does the card gate run? (`scripts/affected.py`)
 
