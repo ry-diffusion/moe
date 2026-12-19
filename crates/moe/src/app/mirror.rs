@@ -14,7 +14,7 @@ fn profile_info(p: &AgentProfile) -> ProfileInfo {
 }
 
 fn plugin_info(m: moe_plugins::Manifest) -> PluginInfo {
-    PluginInfo { name: m.name, version: m.version, description: m.description, permissions: m.permissions, builtin: m.builtin, enabled: m.enabled, error: m.error }
+    PluginInfo { name: m.name, version: m.version, description: m.description, permissions: m.permissions, builtin: m.builtin, enabled: m.enabled, error: m.error, icon: m.icon }
 }
 
 /// The mirrored profiles as the host's own type, for the calls that spawn the login or probe the account.

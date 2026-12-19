@@ -7,8 +7,6 @@ use gpui::component::{h_flex, v_flex};
 use gpui::{div, prelude::*, AnimationExt as _, AnyElement, Context, ElementId, FontWeight, Hsla};
 use moe_i18n::I18n;
 
-use crate::avatar::Character;
-use crate::avatar_stage::Slot;
 use crate::motion;
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{z, Pal, RAD_LG, SP_1, SP_2, SP_3, SP_4, SP_6, TXT_HEAD, TXT_MD, TXT_SM};
@@ -97,7 +95,7 @@ impl Ui {
             .into_any_element()
     }
 
-    /// The new conversation's hero: the chibi, a title, ways to start and "create". `folder` is the working folder's name.
+    /// The new conversation's hero: a title, ways to start and "create" (no character since card #732). `folder` is the working folder's name.
     pub fn hero<V: ShellActions>(&self, i: &I18n, folder: String, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let sugs = ["sug-build", "sug-review", "sug-audit", "sug-feature"];
         let p = *p;
@@ -107,8 +105,7 @@ impl Ui {
             .justify_center()
             .gap(z(SP_4))
             .px(z(GUTTER))
-            .child(enter(div().flex().justify_center().child(self.avatar_view(Slot::Hero, Character::Moe, f32::from(z(120.)), cx)), eid("hero-i", 0)))
-            .child(enter(div().text_center().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).child(i.t("hero-title")), eid("hero-t", 0)))
+            .child(enter(div().debug_selector(|| "hero-title".into()).text_center().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).child(i.t("hero-title")), eid("hero-t", 0)))
             .child(enter(div().text_center().text_color(p.muted).child(i.ta("hero-sub-in", &[("name", folder.into())])), eid("hero-s", 0)))
             .child(h_flex().gap(z(SP_2)).flex_wrap().justify_center().children(sugs.iter().enumerate().map(|(n, k)| {
                 suggestion(eid("sug", n as u64), i.t(k), p, cx).with_animation(eid("sug-in", n as u64), motion::stagger(n), gpui::Styled::opacity)

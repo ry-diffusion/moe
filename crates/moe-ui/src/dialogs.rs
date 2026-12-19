@@ -6,7 +6,7 @@ use gpui::component::{Sizable as _, WindowExt as _, h_flex, input::Input, v_flex
 use gpui::{AppContext as _, Context, IntoElement as _, Window, div, prelude::*};
 
 use crate::iobox::{dialog_body, open_dialog_with};
-use crate::scale::{SP_2, SP_3, SP_4, SP_6};
+use crate::scale::{SP_2, SP_3, SP_6};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 
@@ -85,12 +85,12 @@ pub fn edit_project<V: ShellActions + ShellReads>(shell: &mut V, project: std::p
         let icon = entity.read(cx).project_icon_file(&project);
         let (e1, e2, p1, p2) = (entity.clone(), entity.clone(), project.clone(), project.clone());
         let (s1, s2) = (save.clone(), save.clone());
-        d.bg(p.content)
+        d.bg(p.card)
             .title(t_title.clone())
             .w(z(460.))
             .child(dialog_body(
                 v_flex()
-                    .gap(z(SP_4))
+                    .gap(z(SP_3))
                     .child(v_flex().gap(z(SP_2)).child(div().text_size(z(SP_3)).text_color(p.muted).child(t_name.clone())).child(Input::new(&input)))
                     .child(
                         v_flex().gap(z(SP_2)).child(div().text_size(z(SP_3)).text_color(p.muted).child(t_icon.clone())).child(
@@ -149,7 +149,7 @@ pub fn group_name<V: ShellActions + ShellReads>(shell: &mut V, target: Option<(u
     };
     open_dialog_with(window, cx, move |d, _, cx| {
         let (s1, s2) = (save.clone(), save.clone());
-        d.bg(p.content)
+        d.bg(p.card)
             .title(title.clone())
             .w(z(400.))
             .child(dialog_body(v_flex().gap(z(SP_2)).child(div().text_size(z(SP_3)).text_color(p.muted).child(t_name.clone())).child(Input::new(&input)), cx))

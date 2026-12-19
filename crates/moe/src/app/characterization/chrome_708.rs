@@ -197,16 +197,25 @@ fn a_plugin_band_draws_its_chips_buttons_and_notice_in_both_themes(cx: &mut Test
     put_band(&m, vcx, "main");
     for dark in [false, true] {
         appearance(vcx, dark);
-        for sel in ["band-stats-main", "stats-main-chip-0", "stats-main-chip-1", "stats-main-btn-0", "stats-main-n-0"] {
+        // Card #732 took the band apart: the mode that is on and the numbers are pieces of the composer's chin, the other modes
+        // and the buttons are the title bar's menu, and only the notice is a line under the chin.
+        for sel in ["band-stats-main", "stats-main-chip-0", "stats-main-fact-0", "stats-main-n-0", "chin-status", "tb-status"] {
             assert!(drawn(vcx, sel), "dark={dark}: {sel} is drawn");
         }
-        let band = vcx.debug_bounds("band-stats-main").unwrap();
-        // Card #734 took the band out of the transcript column: it is under the composer's chin (`chat_look::PLUGIN_STATUS`), inside the window.
-        let chin = vcx.debug_bounds("composer-chin").expect("the composer's chin");
-        assert!(band.top() >= chin.bottom() - gpui::px(1.), "the band sits under the composer's chin: {band:?} {chin:?}");
+        for sel in ["stats-main-chip-1", "stats-main-btn-0"] {
+            assert!(!drawn(vcx, sel), "dark={dark}: {sel} is in the title bar's menu, not on screen");
+        }
+        let (band, chin) = (vcx.debug_bounds("band-stats-main").unwrap(), vcx.debug_bounds("composer-chin").expect("the composer's chin"));
+        assert!(band.top() >= chin.bottom() - gpui::px(1.), "the notice sits under the composer's chin: {band:?} {chin:?}");
         assert!(band.bottom() <= vcx.update(|w, _| w.viewport_size().height), "and inside the window: {band:?}");
-        click(vcx, "stats-main-chip-1");
-        click(vcx, "stats-main-btn-0");
+        assert!(band.size.height <= moe_ui::theme::z(moe_ui::scale::LEAD_MD) + gpui::px(3.), "one line tall: {:?}", band.size.height);
+        let (status, model) = (vcx.debug_bounds("chin-status").unwrap(), vcx.debug_bounds("composer-model").unwrap());
+        assert!(status.top() >= chin.top() && status.bottom() <= chin.bottom() && status.right() <= model.left() + gpui::px(1.), "the numbers are in the chin, before the model: {status:?} {model:?}");
+        let (fact, chip) = (vcx.debug_bounds("stats-main-fact-0").unwrap(), vcx.debug_bounds("stats-main-chip-0").unwrap());
+        assert!(fact.left() >= chip.right() + gpui::px(4.), "each piece is its own element with room between: {chip:?} {fact:?}");
+        let (menu, activity) = (vcx.debug_bounds("tb-status").unwrap(), vcx.debug_bounds("tb-activity").unwrap());
+        assert!(menu.right() <= activity.left() + gpui::px(1.) && (menu.size.height - activity.size.height).abs() <= gpui::px(4.), "the actions are an icon like its neighbours: {menu:?} {activity:?}");
+        click(vcx, "stats-main-chip-0");
         click(vcx, "stats-main-n-0");
     }
     m.update(vcx, |m, cx| {
@@ -214,7 +223,7 @@ fn a_plugin_band_draws_its_chips_buttons_and_notice_in_both_themes(cx: &mut Test
         cx.notify();
     });
     frames(vcx, 3);
-    assert!(!drawn(vcx, "band-stats-main"), "no band once the plugin drops it");
+    assert!(!drawn(vcx, "band-stats-main") && !drawn(vcx, "chin-status") && !drawn(vcx, "tb-status"), "nothing once the plugin drops it");
 }
 
 #[gpui::test]
@@ -389,5 +398,58 @@ mod progress_chip {
         vcx.run_until_parked();
         enter(vcx);
         assert_eq!(m.read_with(vcx, |m, _| m.toasts.bar_items().len()), 0, "and the next one too");
+    }
+}
+
+/// Card #732: a toast is compact. With a body and an action it is two lines at most, the action sits on the title's line, and it
+/// is the same in both themes.
+#[gpui::test]
+fn a_toast_is_two_lines_at_most_with_its_action_on_the_title_line(cx: &mut TestAppContext) {
+    use moe_core::notice::Button;
+    let (m, vcx, _) = with_session(cx);
+    m.update(vcx, |m, cx| {
+        m.toasts = crate::toast::Toasts::default();
+        let long = "O passo de teste falhou no commit mais recente e o log tem muitas linhas que não cabem aqui. ".repeat(4);
+        let failed = Notification { title: "CI falhou em main".into(), body: Some(long), color: Color::Red, progress: Progress::None, sticky: true, buttons: vec![Button { label: "Ver".into(), action: "open".into() }] };
+        m.toasts.set("scm", "ci", failed, 0);
+        m.toasts.set(crate::toast::APP, "one", Notification { title: "Card integrado".into(), body: None, color: Color::Accent, progress: Progress::None, sticky: true, buttons: vec![] }, 0);
+        cx.notify();
+    });
+    frames(vcx, 4);
+    let max = moe_ui::theme::z(moe_ui::toast::TOAST_MAX_H) + gpui::px(2.);
+    let mut seen = Vec::new();
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        let (two, one) = (vcx.debug_bounds("toast-ci").expect("the toast"), vcx.debug_bounds("toast-one").expect("the app's toast"));
+        assert!(two.size.height <= max, "dark={dark}: two lines at most, got {:?} (max {max:?})", two.size.height);
+        assert!(one.size.height < two.size.height, "dark={dark}: a title alone is one line: {:?} vs {:?}", one.size.height, two.size.height);
+        let (line, action, close) = (vcx.debug_bounds("toast-line-ci").unwrap(), vcx.debug_bounds("toast-b0-ci").expect("the action"), vcx.debug_bounds("toast-x-ci").unwrap());
+        assert!(action.top() >= line.top() && action.bottom() <= line.bottom(), "dark={dark}: the action is on the title's line: {action:?} {line:?}");
+        assert!(action.right() <= close.left() + gpui::px(1.) && close.right() <= two.right(), "dark={dark}: then the close button, inside the toast");
+        seen.push((two.size, one.size, action.size));
+    }
+    assert_eq!(seen[0], seen[1], "light and dark lay the toast out the same");
+}
+
+/// Card #732: with the sidebar open, the left group of the bar (sidebar, back, forward, Chat | Code) ends inside the sidebar's
+/// width, the switch at its right end with room before the divider.
+#[gpui::test]
+fn the_left_group_of_the_bar_fits_the_sidebar(cx: &mut TestAppContext) {
+    let (m, vcx, _) = with_session(cx);
+    m.update(vcx, |m, cx| {
+        m.sidebar_open = true;
+        cx.notify();
+    });
+    frames(vcx, 4);
+    let left = vcx.debug_bounds("tb-left").expect("the left group");
+    let edge = moe_ui::theme::z(moe_ui::chrome::SIDEBAR_W);
+    assert!((left.right() - edge).abs() <= gpui::px(1.5), "the group ends at the sidebar's edge: {left:?} vs {edge:?}");
+    for sel in ["toggle-sidebar", "tb-back", "tb-fwd"] {
+        let b = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} drew nothing"));
+        assert!(b.left() >= left.left() && b.right() <= left.right(), "{sel} is inside the group: {b:?} {left:?}");
+    }
+    if let Some(tabs) = vcx.debug_bounds("sb-tabs") {
+        assert!(tabs.right() <= left.right() - gpui::px(4.), "the switch keeps room before the divider: {tabs:?} {left:?}");
+        assert!(tabs.left() >= vcx.debug_bounds("tb-fwd").unwrap().right(), "and does not overlap the arrows: {tabs:?}");
     }
 }

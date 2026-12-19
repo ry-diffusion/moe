@@ -48,10 +48,13 @@ pub enum StatusPlace {
     OverComposer,
     /// Under the composer's chin.
     ComposerFoot,
+    /// Taken apart (card #732): the numbers (mode, cost, time) sit in the composer's chin beside the model, the actions are a
+    /// menu in the title bar, and only a notice, when there is one, is a quiet line under the chin.
+    Chin,
 }
 
 /// Where the plugins' status band goes in the new look.
-pub const PLUGIN_STATUS: StatusPlace = StatusPlace::ComposerFoot;
+pub const PLUGIN_STATUS: StatusPlace = StatusPlace::Chin;
 
 /// Where the plugins' status band goes: [`PLUGIN_STATUS`] in the new look, over the composer in the look of before.
 pub fn status_place(look: bool) -> StatusPlace {

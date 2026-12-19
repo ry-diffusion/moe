@@ -13,7 +13,7 @@ use gpui::component::{h_flex, v_flex};
 use gpui::{Animation, AnimationExt as _, Context, FontWeight, IntoElement, SharedString, div, prelude::*, relative, svg};
 use moe_core::ph;
 
-use crate::scale::{RAD_LG, RAD_SM, SP_1, SP_2, SP_3, SP_4, TXT_MD, TXT_SM};
+use crate::scale::{LEAD_MD, LEAD_SM, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4, TXT_MD, TXT_SM};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 
@@ -163,6 +163,33 @@ impl Toasts {
 
 // ---- The stack (card #691): drawn by the frame, from the shell's `Toasts`. ----
 
+/// A toast's measures (card #732), in design units: one or two lines, never taller than [`TOAST_MAX_H`].
+pub const TOAST_W: f32 = 320.;
+pub const TOAST_PAD_X: f32 = SP_3;
+pub const TOAST_PAD_Y: f32 = SP_2;
+/// Two lines (a title line and a detail line), the paddings and the thin progress bar.
+pub const TOAST_MAX_H: f32 = 2. * TOAST_PAD_Y + LEAD_MD + LEAD_SM + SP_1;
+
+/// The words of a toast as they are drawn (card #732): the title line, and under it one quiet line with the owner's human name
+/// and the body. No plugin id, toast id or other internal name is part of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToastText {
+    pub title: String,
+    /// "Owner · body", the owner alone, the body alone, or nothing (a one-line toast).
+    pub detail: Option<String>,
+    pub icon: Option<&'static str>,
+}
+
+pub fn toast_text(t: &Toast, i: &moe_i18n::I18n) -> ToastText {
+    let owner = crate::owner::owner_of(&t.plugin, i);
+    let body = t.n.body.as_deref().map(moe_core::one_line).filter(|b| !b.trim().is_empty());
+    let detail = match (owner.as_ref().map(|o| o.name.clone()), body) {
+        (Some(o), Some(b)) => Some(format!("{o} · {b}")),
+        (o, b) => o.or(b),
+    };
+    ToastText { title: moe_core::one_line(&t.n.title), detail, icon: owner.map(|o| o.icon) }
+}
+
 impl crate::Ui {
     /// The stack, anchored bottom-right above the composer: the corner the eye is already on
     /// while typing, clear of the title bar and the inspector.
@@ -171,85 +198,119 @@ impl crate::Ui {
         let (shown, more) = toasts.visible();
         let p = *p;
         let i = shell.i18n();
-        let mut col = v_flex().absolute().right(z(SP_4)).bottom(z(110.)).w(z(320.)).gap(z(SP_2)).items_end();
+        let mut col = v_flex().absolute().right(z(SP_4)).bottom(z(110.)).w(z(TOAST_W)).gap(z(SP_2)).items_end();
         for t in shown {
             let (plugin, id) = (t.plugin.clone(), t.id.clone());
             let color = crate::progress_chip::notice_color_of(&p, t.n.color);
             let key = format!("toast-{plugin}-{id}");
             let leaving = toasts.is_leaving(&plugin, &id);
+            let text = toast_text(t, i);
+            // The action sits on the title's line, in the notice's colour: the one point of colour of the toast.
+            let actions = t.n.buttons.iter().enumerate().map(|(n, b)| {
+                let (pl, tid, action) = (plugin.clone(), id.clone(), b.action.clone());
+                div()
+                    .id(SharedString::from(format!("{key}-b{n}")))
+                    .debug_selector({
+                        let sel = format!("toast-b{n}-{id}");
+                        move || sel
+                    })
+                    .flex()
+                    .flex_none()
+                    .h_full()
+                    .items_center()
+                    .cursor_pointer()
+                    .px(z(SP_2))
+                    .rounded(z(RAD_SM))
+                    .text_size(z(TXT_MD))
+                    .line_height(z(LEAD_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(color)
+                    .hover(move |s| s.bg(p.hover))
+                    .active(move |s| s.bg(p.fill))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if pl == APP {
+                            this.app_toast_action(&tid, &action, cx);
+                        } else {
+                            this.plugin_action(&pl, action.clone());
+                        }
+                    }))
+                    .child(b.label.clone())
+            });
+            let close = {
+                let (pl, i2) = (plugin.clone(), id.clone());
+                div()
+                    .id(SharedString::from(format!("{key}-x")))
+                    .debug_selector({
+                        let sel = format!("toast-x-{id}");
+                        move || sel
+                    })
+                    .flex_none()
+                    .cursor_pointer()
+                    .p(z(SP_1))
+                    .rounded(z(RAD_SM))
+                    .hover(move |s| s.bg(p.hover))
+                    .active(move |s| s.bg(p.fill))
+                    .on_click(cx.listener(move |this, _, _, cx| this.dismiss_toast(&pl, &i2, cx)))
+                    .child(svg().path(ph!("x")).size(z(SP_3)).text_color(p.subtle))
+            };
+            let mark = match text.icon {
+                Some(ic) => crate::kit::icon(ic, 13., color).into_any_element(),
+                None => div().size(z(SP_2)).flex_none().rounded_full().bg(color).into_any_element(),
+            };
             let mut card = v_flex()
+                .debug_selector({
+                    let sel = format!("toast-{id}");
+                    move || sel
+                })
+                .relative()
                 .w_full()
-                .px(z(SP_3))
-                .py(z(SP_3))
-                .gap(z(SP_2))
-                .rounded(z(RAD_LG))
+                .max_h(z(TOAST_MAX_H))
+                .overflow_hidden()
+                .px(z(TOAST_PAD_X))
+                .py(z(TOAST_PAD_Y))
+                .rounded(z(RAD_MD))
                 .bg(p.card)
                 .border_1()
                 .border_color(p.border)
-                .shadow_md()
+                .shadow(p.card_shadow())
                 .child(
                     h_flex()
+                        .debug_selector({
+                            let sel = format!("toast-line-{id}");
+                            move || sel
+                        })
+                        .w_full()
+                        .min_w_0()
+                        .h(z(LEAD_MD))
                         .gap(z(SP_2))
-                        .items_start()
-                        .child(div().mt(z(SP_1)).size(z(SP_2)).flex_none().rounded_full().bg(color))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(plugin.clone()))
-                                .child(div().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t.n.title.clone()))
-                                .children(t.n.body.clone().map(|b| div().text_size(z(TXT_SM)).text_color(p.muted).child(b))),
-                        )
-                        .child({
-                            let (pl, i2) = (plugin.clone(), id.clone());
-                            div()
-                                .id(SharedString::from(format!("{key}-x")))
-                                .debug_selector({
-                                    let sel = format!("toast-x-{id}");
-                                    move || sel
-                                })
-                                .cursor_pointer()
-                                .p(z(SP_1))
-                                .rounded(z(RAD_SM))
-                                .hover(move |s| s.bg(p.hover))
-                                .on_click(cx.listener(move |this, _, _, cx| this.dismiss_toast(&pl, &i2, cx)))
-                                .child(svg().path(ph!("x")).size(z(SP_3)).text_color(p.subtle))
-                        }),
-                );
+                        .items_center()
+                        .child(mark)
+                        .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(text.title))
+                        .children(actions)
+                        .child(close),
+                )
+                .children(text.detail.map(|d| div().w_full().min_w_0().h(z(LEAD_SM)).pl(z(SP_2) + z(13.)).truncate().text_size(z(TXT_SM)).line_height(z(LEAD_SM)).text_color(p.muted).child(d)));
+            // The progress is a hairline along the bottom edge: it adds no line to the toast.
+            let edge = |fill: gpui::AnyElement| div().absolute().left_0().right_0().bottom_0().h(z(2.)).bg(p.fill).overflow_hidden().child(fill);
             card = match t.n.progress {
                 Progress::None => card,
-                Progress::Fraction(f) => card.child(bar(p.fill).child(div().h_full().w(relative(f.clamp(0., 1.) as f32)).rounded_full().bg(color))),
-                Progress::Indeterminate => card.child(
-                    bar(p.fill).child(div().absolute().top_0().h_full().w(relative(0.3)).rounded_full().bg(color).with_animation(
-                        SharedString::from(format!("{key}-bar")),
-                        // Stepped (~20 Hz) like #332: an unstepped repeat redraws the whole window every display frame.
-                        Animation::new(Duration::from_millis(1200)).repeat().with_steps(24),
-                        |el, v| el.left(relative(-0.3 + 1.3 * v)),
-                    )),
-                ),
-            };
-            if !t.n.buttons.is_empty() {
-                card = card.child(h_flex().gap(z(SP_2)).justify_end().children(t.n.buttons.iter().enumerate().map(|(n, b)| {
-                    let (pl, tid, action) = (plugin.clone(), id.clone(), b.action.clone());
+                Progress::Fraction(f) => card.child(edge(div().h_full().w(relative(f.clamp(0., 1.) as f32)).bg(color).into_any_element())),
+                Progress::Indeterminate => card.child(edge(
                     div()
-                        .id(SharedString::from(format!("{key}-b{n}")))
-                        .cursor_pointer()
-                        .px(z(SP_2))
-                        .py(z(SP_1))
-                        .rounded(z(RAD_SM))
-                        .text_size(z(TXT_SM))
-                        .text_color(color)
-                        .hover(move |s| s.bg(p.hover))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if pl == APP {
-                                this.app_toast_action(&tid, &action, cx);
-                            } else {
-                                this.plugin_action(&pl, action.clone());
-                            }
-                        }))
-                        .child(b.label.clone())
-                })));
-            }
+                        .absolute()
+                        .top_0()
+                        .h_full()
+                        .w(relative(0.3))
+                        .bg(color)
+                        .with_animation(
+                            SharedString::from(format!("{key}-bar")),
+                            // Stepped (~20 Hz) like #332: an unstepped repeat redraws the whole window every display frame.
+                            Animation::new(Duration::from_millis(1200)).repeat().with_steps(24),
+                            |el, v| el.left(relative(-0.3 + 1.3 * v)),
+                        )
+                        .into_any_element(),
+                )),
+            };
             col = col.child(crate::motion::leaving(card, SharedString::from(format!("{key}-in")), crate::motion::Kind::Banner, !leaving, cx));
         }
         if more > 0 {
@@ -258,12 +319,6 @@ impl crate::Ui {
         col
     }
 }
-
-/// The progress track.
-fn bar(track: gpui::Hsla) -> gpui::Div {
-    div().relative().w_full().h(z(SP_1)).rounded_full().bg(track).overflow_hidden()
-}
-
 
 #[cfg(test)]
 mod tests {
@@ -375,5 +430,31 @@ mod tests {
         t.set_header(false);
         assert!(t.bar_items().is_empty());
         assert_eq!(titles(&t), ["CI running"]);
+    }
+
+    /// Card #732: what a toast says has the owner's human name and no internal id, on at most two lines.
+    #[test]
+    fn a_toast_says_who_it_is_from_in_words_and_fits_two_lines() {
+        for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
+            let i = moe_i18n::I18n::new(lang);
+            let mut failed = n("CI falhou em main", true, Progress::None);
+            failed.body = Some("build e teste falharam".into());
+            let t = Toast { plugin: "scm".into(), id: "ci-main".into(), n: with_buttons(failed), at: 0 };
+            let text = toast_text(&t, &i);
+            assert_eq!(text.title, "CI falhou em main");
+            let detail = text.detail.clone().expect("the owner and the body share the second line");
+            assert!(detail.ends_with("· build e teste falharam"), "{detail}");
+            assert!(text.icon.is_some(), "the owner has an icon");
+            let all = format!("{} {detail}", text.title).to_lowercase();
+            for internal in ["scm", "ci-main", "epoch", "sid"] {
+                assert!(!all.split(|c: char| !c.is_alphanumeric() && c != '-').any(|w| w == internal), "{}: {internal:?} is on screen: {all}", lang.code());
+            }
+            // The app's own toast has no owner line: a title alone is one line.
+            let own = Toast { plugin: APP.into(), id: "card".into(), n: n("Card integrado", false, Progress::None), at: 0 };
+            assert_eq!(toast_text(&own, &i), ToastText { title: "Card integrado".into(), detail: None, icon: None });
+        }
+        // Two lines and the paddings; tighter above and below than at the sides.
+        const { assert!(TOAST_MAX_H <= 64.) };
+        const { assert!(TOAST_PAD_Y < TOAST_PAD_X) };
     }
 }

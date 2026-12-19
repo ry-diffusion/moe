@@ -59,7 +59,7 @@ mod tests {
         assert!(vcx.debug_bounds("sb-footer").is_some(), "footer drawn");
         for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
             let i = moe_i18n::I18n::new(lang);
-            for k in ["sb-new", "sb-today", "sb-yesterday", "sb-week", "sb-older", "grp-pinned", "grp-none", "sb-account-fallback", "sb-footer-talk", "sb-footer-settings", "sb-devices"] {
+            for k in ["sb-new", "sb-today", "sb-yesterday", "sb-week", "sb-older", "grp-pinned", "grp-none", "sb-account-fallback", "sb-footer-talk", "sb-footer-settings", "sb-footer-language", "sb-devices"] {
                 assert_ne!(i.t(k), k, "{} has {k}", lang.code());
             }
             for (k, n) in [("sb-folders-tip", 14), ("sb-footer-archived", 960), ("sb-running", 2)] {

@@ -52,7 +52,19 @@ The plugin API is the version of the WIT package (`wit/moe-plugin.wit`, `moe:plu
 
 Moe refuses a plugin whose MAJOR differs from its own or whose MINOR is higher (Settings shows "needs plugin API ..."). Without `api` the host assumes its current MAJOR and logs a warning.
 
+## Icon and external links
+
+A manifest may declare an icon, optional:
+
+```json
+{ "name": "my-plugin", "icon": "columns" }
+```
+
+It is a name of Moe's bundled icon set, the same names a view's `icon` takes. Moe draws it where the plugin owns something on screen: a card linked by `board.link` (its external id is `<plugin>:<id>`) shows a chip with this icon and the id alone. Without an icon the chip takes the icon of the project named like the plugin, else a neutral link. A click on the chip sends the plugin the `open` action when it is enabled and has an `open:` permission; otherwise it copies the id.
+
 ## Notifications (toasts)
+
+A toast is one or two lines: the title with its buttons on the same line, then your plugin's name in words and the first line of `body`. Keep titles short.
 
 `ui.notify(id, { title, body?, color?, progress?, sticky?, buttons? })` shows a toast in the corner of the window; calling it again with the same `id` updates it in place. `ui.dismiss(id)` removes it. Needs `ui`.
 

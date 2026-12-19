@@ -156,3 +156,37 @@ fn the_autopilot_button_opens_the_dialog_and_its_switch_turns_it_on(cx: &mut Tes
     settle(&m, vcx);
     assert_ne!(moe_host::orchestra::autopilot_enabled(path, false), had, "the switch wrote the setting");
 }
+
+/// Card #732: a card mirrored by a plugin shows its external link as a chip, an icon and the number, never the raw "backboard:665".
+#[gpui::test]
+fn a_cards_external_link_is_a_chip_with_an_icon_and_the_number(cx: &mut TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/732-link";
+    let id = moe_host::store::with("test: add linked card", |db| db.add_card(&moe_db::NewCard { project: project.into(), title: "Loja".into(), external_id: Some("backboard:665".into()), ..Default::default() })).expect("card added");
+    super::adopt_card(&m, vcx, id);
+    m.update(vcx, |m, cx| {
+        m.booting = false;
+        m.open_board(project.into(), cx);
+    });
+    settle(&m, vcx);
+    let cards = board_cards(&m, vcx, project);
+    assert_eq!(cards.iter().find(|c| c.id == id).and_then(|c| c.external_id.clone()).as_deref(), Some("backboard:665"), "the stored id keeps its prefix");
+    for mode in ["light", "dark"] {
+        m.update_in(vcx, |_, window, cx| {
+            moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
+            cx.notify();
+        });
+        frame(vcx);
+        let card = vcx.debug_bounds(format!("card-{id}").leak()).expect("the card");
+        let (chip, icon) = (vcx.debug_bounds("link-chip-665").expect("the chip is named by the number alone"), vcx.debug_bounds("link-chip-icon-665").expect("with an icon"));
+        assert!(chip.left() >= card.left() && chip.right() <= card.right() && chip.top() >= card.top() && chip.bottom() <= card.bottom(), "{mode}: on the card: {chip:?} {card:?}");
+        assert!(icon.left() >= chip.left() && icon.right() < chip.right(), "{mode}: the icon leads: {icon:?} {chip:?}");
+        assert!(chip.size.width < moe_ui::theme::z(70.), "{mode}: an icon and \"665\", not the raw id: {:?}", chip.size.width);
+    }
+    // What the chip says, from the same resolver the board uses: the number, without the plugin's prefix.
+    let link = m.read_with(vcx, |m, _| moe_ui::link_chip::resolve(m, "backboard:665")).expect("a link");
+    assert_eq!(link.label, "665");
+    assert_eq!(link.owner.as_deref(), Some("Backboard"));
+    assert!(!link.tip().contains("backboard:"));
+}

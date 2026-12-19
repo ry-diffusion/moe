@@ -554,9 +554,12 @@ impl Ui {
                         )
                         .child(
                             h_flex()
-                                .flex_none()
+                                .flex_shrink(1.)
+                                .min_w_0()
                                 .items_center()
                                 .gap(z(SP_1))
+                                // The plugins' numbers (mode, cost, time) beside the model and the effort (card #732).
+                                .children(self.status_facts(shell, &p, cx))
                                 .child(div().debug_selector(|| "composer-model".into()).child(self.model_picker(shell, model, &p, cx)))
                                 .child(div().debug_selector(|| "composer-mode".into()).child(self.mode_picker(shell, mode, cx)))
                                 .child(div().debug_selector(|| "composer-ring".into()).child(self.context_ring_button(ring, ring_open, &p, cx))),

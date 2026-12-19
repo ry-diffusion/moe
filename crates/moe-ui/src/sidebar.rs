@@ -32,7 +32,7 @@ use crate::ui::Ui;
 
 /// The sidebar's width, and the title bar's height it leaves room for.
 pub const SIDEBAR_W: f32 = 248.;
-pub const BAR_H: f32 = 40.;
+pub const BAR_H: f32 = crate::chrome::BAR_H;
 const ROW_H: f32 = ROW_LIST;
 
 /// The menu body of a row, as the shell builds it.
@@ -138,7 +138,7 @@ impl Ui {
                 d.child(h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(reads.sleep_clock(until)))
             })
             .when(s.has_activity(), |d| {
-                d.child(div().flex_none().text_right().text_size(z(TXT_SM)).text_color(if on || multi_on { p.muted } else { p.subtle }).child(reads.ago(s.last_activity())))
+                d.child(div().flex_none().text_right().text_size(z(TXT_SM)).text_color(if on || multi_on { p.on_sel() } else { p.subtle }).child(reads.ago(s.last_activity())))
             })
             .child(indicator)
             .when_some(leading_card_id(s).and_then(|cid| reads.card_popover(cid)), |d, pop| d.tooltip(move |_, cx| pop(cx)))
@@ -208,7 +208,7 @@ impl Ui {
             .text_size(z(TXT_BASE))
             .when(on, |d| d.bg(selected_fill(p)).text_color(p.text).font_weight(FontWeight::MEDIUM))
             .when(!on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
-            .child(icon(ph!("chat-circle"), 15., if on { p.acc } else { p.subtle }))
+            .child(icon(ph!("chat-circle"), 15., if on { p.text } else { p.subtle }))
             .child(div().flex_1().min_w_0().truncate().child(title))
             .child(faces)
             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.click_session(id, ev.modifiers(), &vis, cx)))
@@ -877,7 +877,8 @@ impl Ui {
                         ),
                 )
             })
-            .child(v_flex().py(z(SP_2)).border_t_1().border_color(p.line).child(crate::sidebar_footer::sidebar_footer(reads, p, cx)));
+            // The account footer: the reference's is 54 points tall with a 1-point rule on top (card #732).
+            .child(v_flex().flex_none().h(z(crate::chrome::BAR_H)).justify_center().border_t_1().border_color(p.line).child(crate::sidebar_footer::sidebar_footer(reads, p, cx)));
         div().flex_none().h_full().overflow_hidden().child(content).with_animation(eid("sidebar", reads.sidebar_anim()), crate::motion::timed(crate::motion::PANEL), move |el, v| {
             let t = if open { v } else { 1. - v };
             el.w(z(w * t)).opacity(t)

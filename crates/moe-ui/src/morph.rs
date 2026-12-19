@@ -13,7 +13,7 @@
 //! * **Close**: the dialog is removed in one frame (`DialogEntrance::None`). A drop guard on the
 //!   dialog's builder tells the layer, which reverses the morph from wherever it was (so closing
 //!   mid-open does not jump). Esc, ×, click-outside all go through the library, unchanged.
-//! * **Reduce motion** (`cx.reduce_motion()`, read once per open): no morph, the real dialog
+//! * **Reduce motion** (`cx.reduce_motion()` or [`crate::motion::Motion`], read once per open): no morph, the real dialog
 //!   opens immediately.
 //! * If the trigger no longer exists or is off screen at close, the panel fades out in place.
 //!
@@ -315,7 +315,8 @@ where
     F: Fn(Dialog, &mut Window, &mut App, &Probe) -> Dialog + 'static,
 {
     let from = tracked(trigger).filter(|b| on_screen(*b, window));
-    let reduced = cx.reduce_motion();
+    // Moe's own switch counts too (the mirrored system setting, `MOE_REDUCE_MOTION=1`, the tests): the morph runs on the wall clock.
+    let reduced = cx.reduce_motion() || crate::motion::Motion::reduce(cx);
     let Some(from) = from.filter(|_| !reduced) else {
         tracing::debug!(trigger, reduced, "morph skipped, plain dialog");
         let probe = Probe(Rc::new(Shared::default()));

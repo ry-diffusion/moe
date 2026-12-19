@@ -20,7 +20,7 @@ Moe draws in design units that `z()` multiplies by 1.2 (`ZOOM`), so 38 points is
 | Divider to the chat | 1 point, text colour at about 10% | `line` |
 | Sidebar width | 358 on the measured window; **unverified as a default**: the app lets the user drag it | not applied: Moe keeps 248 units (297.6 points) |
 | Footer (account row) | 54 tall with a 1-point rule above it | not applied: Moe's footer holds two rows |
-| Title bar | 54 tall with a 1-point rule below it | not applied: belongs to the chrome |
+| Title bar | 54 tall with a 1-point rule below it | `chrome::BAR_H` 45 → 54 (card #732) |
 | Item text | about 15 points, regular; selected row not bolder (**estimated**) | `TXT_BASE` 14 → 16.8 stays |
 | Section titles ("pinned", "recents") | smaller, muted, with a fold arrow after; about 13 (**estimated**) | unchanged |
 | Top items | icon column, then label; icon about 18 points wide at 12 from the edge (**estimated**) | unchanged |
@@ -50,11 +50,63 @@ Applied on top of the measures above, from `moe_ui::sidebar_measures`.
 | Primary text | `#F0F0F0` |
 | Divider | `#3D3B3A` |
 
-Moe keeps its warm palette (`Pal`): these are for comparing, not for copying. A neutral dark surface (`#1F1F1F`) and a
-light one (`#FAFAFA`) also showed up in the theme tokens, but they are **not** what the measured sidebar paints.
+Since card #732 Moe's palette (`moe_ui::theme::Pal`) is neutral too; its values are in the next section.
+
+## Palette (card #732; code in `moe_ui::theme::Pal`)
+
+Neutral greys in both themes. The dark values are the ones of the approved design frames (`design/moe.figcraft`); the light
+ones are **unverified**: our estimate, the same steps mirrored on a near-white surface (there is no light frame).
+
+| Token | Role | Dark | Light (**unverified**) |
+|---|---|---|---|
+| `chrome` | sidebar and its part of the title bar | `#262626` | `#F0F0F0` |
+| `content` | main area and the title bar over it | `#191919` | `#FAFAFA` |
+| `card` | menus, popovers, toasts, dialogs, the composer box | `#303030` | `#FFFFFF` |
+| `text` | primary text and icons | `#F0F0F0` | `#1A1A1A` |
+| `muted` | secondary text | `#9C9C9C` | `#5C5C5C` |
+| `subtle` | the quietest text (disabled, hints) | `#999999` | `#6B6B6B` |
+| `hover` | hovered row or button | white at 8% | black at 5% |
+| `fill` | pressed or "on" fill, key caps | white at 10% | black at 7% |
+| `sel` | selected row | text at 16% | text at 9% |
+| `line` | dividers | white at 10% | black at 10% |
+| `border` | outlines of floating surfaces | white at 12% | black at 12% |
+| `acc` | the one colour, in small points (a dot, a switch, a link) | `#6AABF1` | `#2A62BC` |
+
+### Glass (card #732)
+
+On macOS the window is drawn over the blurred desktop. The root paints `Pal::rail()` (the `chrome` token at
+`glass_alpha`: 0.94 dark, 0.96 light; the measured sidebar is within a step of the solid token, so the fill is nearly opaque; the exact opacity is **unverified**) while the sidebar is open, so the sidebar and its part of the title
+bar are translucent; the main area and the title bar over it paint the opaque `content`. On Windows and Linux, and on macOS
+with "Reduce transparency" on (or `MOE_REDUCE_TRANSPARENCY=1`), the window is opaque and `rail()` is the solid `chrome`.
+
+## Title bar (card #732; code in `moe_ui::chrome` and `moe_ui::kit`)
+
+| Measure | Reference | In Moe (units → points) |
+|---|---|---|
+| Bar height | 54, 1-point rule under it | `BAR_H` 45 → 54 |
+| First button after the window buttons | 101 from the window's edge, on a 358-point sidebar | left pad 76 → 91.2: Moe's sidebar is 297.6 points, and the group must end inside it |
+| Segmented switch: track | 33.5 tall, radius 10 | `SEG_H` 28 → 33.6, `SEG_RADIUS` 8 → 9.6 |
+| Segmented switch: icon segment | 43 wide, the pill under the selected one | `SEG_ICON_W` 36 → 43.2 |
+| Title | about 16.6, regular weight; a "…" menu after it | `TXT_BASE` 14 → 16.8, regular |
+| Right icons | one size, no coloured dots | 28-unit buttons; a view with news has a small grey dot |
+
+The plugins' status is taken apart (`chat_look::StatusPlace::Chin`): the mode that is on and the numbers are pieces of the
+composer's chin, beside the model; the other modes and the buttons are one menu in the title bar; a notice is one line under the chin.
+
+## Toasts and floating surfaces (card #732; code in `moe_ui::toast`, `moe_ui::owner`)
+
+| Measure | In Moe (units → points) |
+|---|---|
+| Toast width | `TOAST_W` 320 → 384 |
+| Toast padding | `TOAST_PAD_X` 12 → 14.4 at the sides, `TOAST_PAD_Y` 8 → 9.6 above and below |
+| Toast height | one line (a title) or two (title, then "owner · body"); never over `TOAST_MAX_H` 58 → 69.6 |
+| Title line | mark, title cut at the edge, the action in the notice's colour, the close button: one line, 20 → 24 |
+| Progress | a 2-unit hairline along the bottom edge; it adds no line |
+| Owner | a human name with an icon ("Repository"), never the plugin's id; the app's own toasts have none |
+| Menus, popovers, dialogs, toasts | the `card` surface with the `border` outline and one soft shadow |
 
 ## Not measured yet (for the card that applies the theme to the whole app)
 
-Composer, messages and the light palette were not measured in this card. The chat measures from card #672 live in
+Composer and messages were not measured in this card; the light palette is still an estimate (see Palette). The chat measures from card #672 live in
 `docs/research/claude-desktop-chat.md`. A loading state with a 48-point bar, a 1-point seam at 10% of the
 text colour and placeholder rows at 7.5% was seen: **unverified** as the live values.

@@ -475,6 +475,7 @@ rewind-chat-only = Só conversa
 rewind-cancel = Cancelar
 panel-add = Adicionar painel
 panel-close = Fechar painel
+tb-status-actions = Ações dos plugins
 panel-show = Mostrar painéis
 panel-hide = Ocultar painéis
 art-switch = Trocar artefato
@@ -544,6 +545,7 @@ set-perm-mcp = MCP
 set-perm-open = Abrir
 set-perm-exec = Executa programas como você (acesso total)
 
+owner-scm = Repositório
 toast-more = +{ $n } mais
 # Moe's own tools as cards in the conversation
 mc-board_add = Card {$n} criado
@@ -1133,6 +1135,7 @@ sb-footer-aria = Menu da conta: { $name }, bot { $bot }
 sb-footer-talk = Falar com um bot
 sb-footer-archived = Arquivadas ({ $n })
 sb-footer-settings = Ajustes
+sb-footer-language = Idioma
 sb-devices = Dispositivos
 sb-card-working = trabalhando
 

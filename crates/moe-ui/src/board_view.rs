@@ -673,8 +673,9 @@ impl Ui {
         if c.attempts > 1 {
             top_meta = top_meta.child(div().px(z(SP_2)).py(z(SP_1)).rounded_full().bg(p.fill).text_size(z(TXT_SM)).text_color(p.subtle).child(i.ta("card-attempt", &[("n", c.attempts.into())])));
         }
-        if c.external_id.is_some() {
-            top_meta = top_meta.child(icon(ph!("bookmark-simple"), 12., p.subtle));
+        // The external link: the owner's icon and the number, opened or copied by a click (card #732).
+        if let Some(link) = c.external_id.as_deref().and_then(|e| crate::link_chip::resolve(shell, e)) {
+            top_meta = top_meta.child(crate::link_chip::link_chip(&link, p, cx));
         }
 
         // The FigCraft frames this card implements, and whether the review checked them (ADR 0028).

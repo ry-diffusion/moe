@@ -86,6 +86,8 @@ pub struct PluginCard {
     pub error: Option<String>,
     /// The raw permissions (`read:/a`, `open:/App`); the card groups them.
     pub permissions: Vec<String>,
+    /// The icon its manifest declares (card #732).
+    pub icon: Option<String>,
 }
 
 /// An account of an engine (a config directory of its own), as the Engines page lists it.
