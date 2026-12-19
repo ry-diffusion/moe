@@ -1,6 +1,6 @@
 # Testing and gates
 
-Moe runs its Rust tests with [cargo-nextest](https://nexte.st). The **card gate** runs only what the diff can break; the **integrate gate** and CI always run everything (ADR 0105).
+Moe runs its Rust tests with [cargo-nextest](https://nexte.st). The **card gate** runs only what the diff can break; the **integrate gate** and CI always run everything, except an integrate whose merge only changes documentation (ADR 0105, ADR 0106).
 
 ## Install
 

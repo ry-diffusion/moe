@@ -86,6 +86,30 @@ pub fn gated_tree(card: i64, events: &[moe_db::CardEvent]) -> Option<GatedTree> 
     Some(GatedTree { card, tree: tree?.to_string(), at: e.at })
 }
 
+/// Whether the merge just made (`head` is the base before it) changed nothing but documentation, by the card gate's own criterion
+/// (`scripts/affected.py`, ADR 0105: `mode=none`). Any doubt returns None and the whole integrate gate runs: no script, a diff that touches
+/// `scripts/` (the script itself could be what changed), a failed run, any answer other than exactly `mode=none`.
+fn docs_only_merge(project: &Path, head: &str) -> Option<String> {
+    let script = project.join("scripts/affected.py");
+    if !script.is_file() {
+        return None;
+    }
+    let files = git(project, &["diff", "--name-only", head, "HEAD"]).ok()?;
+    if files.is_empty() || files.lines().any(|f| f.starts_with("scripts/")) {
+        return None;
+    }
+    let out = std::process::Command::new("python3").arg("-I").arg(&script).arg("--cwd").arg(project).arg("--base").arg(head).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let value = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}=")).map(str::to_string));
+    (value("mode").as_deref() == Some("none")).then(|| value("reason").filter(|r| !r.is_empty()).unwrap_or_else(|| "mode=none".into()))
+}
+
+/// Start of the note of an integrate that skipped its gate because the merge only changed documentation; the job logs it on the card.
+const DOCS_ONLY_SKIP: &str = "gate do integrate pulada";
+
 /// pt-BR "how long ago" for the skip note.
 fn ago(secs: i64) -> String {
     match secs.max(0) {
@@ -138,6 +162,9 @@ pub fn integrate_with_gated(project: &Path, branch: &str, base: Option<String>, 
         let note = format!("gate do integrate pulada: árvore idêntica a {} que passou {}", g.tree, ago(crate::limits::now_secs() - g.at));
         crate::store::log_card("gate log", g.card, "gate", &note);
         return Ok(note);
+    }
+    if let Some(why) = docs_only_merge(project, &head) {
+        return Ok(format!("{DOCS_ONLY_SKIP}: o merge só muda documentação ({why}); nada a compilar nem testar (ADR 0106)"));
     }
     let (ok, out) = gates(project);
     if !ok {
@@ -233,7 +260,14 @@ impl IntegrateJob {
                 let base = base_branch(&self.project);
                 let gates = make_gates(&self.project);
                 let r = integrate_with_gated(&self.project, &self.branch, base.clone(), Some(&self.revision), self.gated.as_ref(), gates);
-                resolve_conflict_retry(r, &self.branch, self.worktree.as_deref(), base)
+                let r = resolve_conflict_retry(r, &self.branch, self.worktree.as_deref(), base);
+                if let Ok(note) = &r
+                    && note.starts_with(DOCS_ONLY_SKIP)
+                    && note.contains("só muda documentação")
+                {
+                    crate::store::log_card("gate log", id, "gate", note);
+                }
+                r
             },
         );
         rx.await.unwrap_or_else(|_| Err("integrate thread died before finishing".into()))
@@ -645,6 +679,70 @@ mod tests {
         let out = integrate_with_gated(&d, "feat", Some("main".into()), None, Some(&g), |_| panic!("the gate must be skipped")).unwrap();
         assert!(out.contains(&format!("árvore idêntica a {}", g.tree)) && out.contains("há 2 min"), "{out}");
         assert_ne!(sh(&d, &["rev-parse", "HEAD"]), sh(&d, &["rev-parse", "feat"]), "the merge commit is still made");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A repo with a one-crate workspace, the real affected.py, and a `feat` branch that adds `files` (path, content).
+    fn crate_repo(name: &str, files: &[(&str, &str)]) -> moe_tmp::TempPath {
+        let d = moe_tmp::TempPath::new(&format!("moe-integrate-{name}"), "");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("crates/x/src")).unwrap();
+        std::fs::create_dir_all(d.join("scripts")).unwrap();
+        std::fs::write(d.join("Cargo.toml"), "[workspace]\nmembers = [\"crates/x\"]\nresolver = \"2\"\n").unwrap();
+        std::fs::write(d.join("crates/x/Cargo.toml"), "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        std::fs::write(d.join("crates/x/src/lib.rs"), "").unwrap();
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/affected.py"), d.join("scripts/affected.py")).unwrap();
+        sh(&d, &["init", "-q", "-b", "main"]);
+        sh(&d, &["config", "user.name", "Test"]);
+        sh(&d, &["config", "user.email", "test@example.invalid"]);
+        sh(&d, &["config", "commit.gpgsign", "false"]);
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "base"]);
+        sh(&d, &["checkout", "-qb", "feat"]);
+        for (path, text) in files {
+            std::fs::create_dir_all(d.join(path).parent().unwrap()).unwrap();
+            std::fs::write(d.join(path), text).unwrap();
+        }
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "feat"]);
+        sh(&d, &["checkout", "-q", "main"]);
+        d
+    }
+
+    #[test]
+    fn a_merge_that_only_touches_design_or_docs_skips_the_integrate_gate() {
+        let d = crate_repo("docs-only", &[("design/moe.figcraft", "{}"), ("docs/x.md", "x")]);
+        let out = integrate_with(&d, "feat", Some("main".into()), None, |_| panic!("a docs-only merge must not run the gate")).unwrap();
+        assert!(out.contains("só muda documentação"), "{out}");
+        assert!(d.join("design/moe.figcraft").exists(), "the merge is kept");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_merge_mixing_docs_with_a_crate_still_runs_the_full_gate() {
+        let d = crate_repo("docs-mixed", &[("docs/x.md", "x"), ("crates/x/src/lib.rs", "pub fn f() {}")]);
+        let ran = std::cell::Cell::new(false);
+        integrate_with(&d, "feat", Some("main".into()), None, |_| {
+            ran.set(true);
+            (true, "ok".into())
+        })
+        .unwrap();
+        assert!(ran.get(), "docs plus crates/ runs the gate");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_docs_only_merge_with_a_failing_affected_script_runs_the_full_gate() {
+        let d = crate_repo("docs-uncertain", &[("docs/x.md", "x")]);
+        std::fs::remove_file(d.join("Cargo.toml")).unwrap();
+        sh(&d, &["commit", "-qam", "no manifest"]);
+        let ran = std::cell::Cell::new(false);
+        integrate_with(&d, "feat", Some("main".into()), None, |_| {
+            ran.set(true);
+            (true, "ok".into())
+        })
+        .unwrap();
+        assert!(ran.get(), "cargo metadata fails: uncertain means the whole gate");
         let _ = std::fs::remove_dir_all(&d);
     }
 
