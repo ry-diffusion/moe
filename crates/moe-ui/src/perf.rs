@@ -3,7 +3,9 @@
 //! `MOE_FRAME_STATS=1` logs them once a second from the live app (tracing target `moe::perf`); off, a render costs two clock reads.
 
 use std::cell::RefCell;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::time::Instant;
 
 /// One 60 Hz frame.
 pub const BUDGET: Duration = Duration::from_micros(16_667);
