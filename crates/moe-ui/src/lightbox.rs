@@ -48,7 +48,7 @@ pub const OPEN: Duration = crate::motion::STEP_IN;
 pub const CLOSE: Duration = crate::motion::EXIT_DURATION;
 /// The scrim: black at this alpha, under everything the viewer draws.
 pub const SCRIM_ALPHA: f32 = 0.8;
-/// A neighbour is darkened by black at this alpha.
+/// A neighbour is darkened by this much (drawn at the rest of its opacity over an opaque black backing).
 const PEEK_DIM: f32 = 0.65;
 /// Margin left and right of the picture slot, as a share of the window's width, and its bounds (logical px, before zoom). With no
 /// neighbours the slot takes the narrow margin.
@@ -673,11 +673,12 @@ impl Render for Lightbox {
                             .h(r.size.height)
                             .rounded(z(RAD_SM))
                             .overflow_hidden()
-                            .bg(white(0.04))
+                            // An opaque black backing with the picture faded over it: darkened, and nothing behind shows through (a dark
+                            // layer drawn on top would lose to the picture's sprite).
+                            .bg(black(1.))
                             .opacity(t)
                             .cursor_pointer()
-                            .child(fill)
-                            .child(div().absolute().size_full().bg(black(PEEK_DIM)))
+                            .child(div().size_full().opacity(1. - PEEK_DIM).child(fill))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
