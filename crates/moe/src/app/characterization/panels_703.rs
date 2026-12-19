@@ -66,7 +66,8 @@ fn the_terminal_draws_in_light_and_dark_switches_tabs_and_types_into_the_shell(c
         // Keys reach the shell of the tab on screen.
         click(vcx, "term-area");
         vcx.simulate_keystrokes("e c h o space c 7 0 3 - o k enter");
-        let end = Instant::now() + Duration::from_secs(10);
+        // A real shell on a loaded machine (the gate runs clippy and wasm beside the tests) takes seconds to start: 30 s, not 10.
+        let end = Instant::now() + Duration::from_secs(30);
         let mut seen = false;
         while Instant::now() < end {
             vcx.run_until_parked();

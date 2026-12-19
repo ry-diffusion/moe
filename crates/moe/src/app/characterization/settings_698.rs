@@ -50,6 +50,22 @@ fn click(vcx: &mut gpui::VisualTestContext, sel: &'static str) {
 
 type Get = fn(&Moe) -> bool;
 
+/// Some switches post to the host actor and read the answer from its snapshot, which lands a moment later (longer on a loaded
+/// machine): wait for it, up to 10 s, instead of reading once.
+fn reads_as(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, get: Get, want: bool) -> bool {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if m.read_with(vcx, |m, _| get(m)) == want {
+            return true;
+        }
+        if std::time::Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        frame(vcx);
+    }
+}
+
 #[gpui::test]
 fn every_switch_of_the_general_and_work_pages_sets_its_field(cx: &mut gpui::TestAppContext) {
     let (m, vcx) = moe(cx);
@@ -76,9 +92,9 @@ fn every_switch_of_the_general_and_work_pages_sets_its_field(cx: &mut gpui::Test
         }
         let before = m.read_with(vcx, |m, _| get(m));
         click(vcx, sel);
-        assert_eq!(m.read_with(vcx, |m, _| get(m)), !before, "{sel} flips its field");
+        assert!(reads_as(&m, vcx, get, !before), "{sel} flips its field");
         click(vcx, sel);
-        assert_eq!(m.read_with(vcx, |m, _| get(m)), before, "{sel} flips it back");
+        assert!(reads_as(&m, vcx, get, before), "{sel} flips it back");
     }
 }
 

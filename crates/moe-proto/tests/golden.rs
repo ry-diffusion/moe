@@ -178,7 +178,7 @@ fn commands() -> Vec<Command> {
 fn replies() -> Vec<Reply> {
     let item = || IndexedItem { index: 4, item: Item::Agent { text: s("Done."), images: vec![] } };
     vec![
-        Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")] }),
+        Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None }),
         Reply::Sessions(SessionsReply { note: Some(s("1 of 3 sessions shown")), sessions: vec![session()] }),
         Reply::Session(SessionReply { session: session(), items: vec![item()], loaded: true }),
         Reply::TranscriptPage(TranscriptPage { items: vec![item()], total: 5, has_more: true, loaded: true }),
@@ -347,7 +347,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     let kinds: Vec<_> = events().iter().map(Event::kind).collect();
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
-    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply"].map(s).into();
+    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "reply_projects_layout"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
@@ -452,4 +452,22 @@ fn a_client_from_before_transcript_reset_decodes_it_as_unknown() {
     // And the new client reads it for what it is.
     let e: Envelope = serde_json::from_value(v).unwrap();
     assert_eq!(e.event, Event::TranscriptReset { session_id: "a1b2c3".into(), total: 1 });
+}
+
+/// Card #735: the sidebar's project layout rides on the projects reply as an optional field. An untouched layout is not written, so the
+/// existing `reply_projects` fixture holds; a reply from before the field reads with none; a layout round-trips with its own fixture.
+#[test]
+fn the_project_layout_is_additive_on_the_projects_reply() {
+    use moe_core::sidebar_layout::{ProjectGroup, SidebarLayout};
+    let old: ProjectsReply = serde_json::from_str(r#"{"projects":["/work/demo"]}"#).unwrap();
+    assert_eq!(old.layout, None);
+    assert!(serde_json::to_value(&old).unwrap().get("layout").is_none(), "no layout is not written");
+    let layout = SidebarLayout {
+        pinned: vec![s("/work/demo")],
+        groups: vec![ProjectGroup { name: s("Empresa"), projects: vec![s("/work/proj-a")], folded: true }],
+        ungrouped: vec![s("/work/proj-b")],
+        ..SidebarLayout::default()
+    };
+    let reply = Reply::Projects(ProjectsReply { projects: vec![s("/work/demo"), s("/work/proj-a"), s("/work/proj-b")], layout: Some(layout) });
+    golden("reply_projects_layout", &ev(Event::Reply { id: RequestId(1), reply }));
 }

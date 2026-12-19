@@ -783,6 +783,7 @@ pub(crate) struct HostSettings {
     pub auto_continue: bool,
     pub keep_awake: moe_host::keep_awake::KeepAwakeMode,
     pub thinking_display: String,
+    pub sidebar_layout: moe_core::sidebar_layout::SidebarLayout,
 }
 
 impl Moe {
@@ -801,6 +802,7 @@ impl Moe {
                 auto_continue: host.auto_continue,
                 keep_awake: host.keep_awake_mode,
                 thinking_display: host.thinking_display.clone(),
+                sidebar_layout: host.sidebar_layout.clone(),
             })
             .save();
         });
@@ -923,6 +925,15 @@ impl Moe {
     pub(crate) fn door_worktrees_found(&self, project: std::path::PathBuf, found: Vec<moe_host::projects::Worktree>) {
         self.hpost("door_worktrees_found", move |host| {
         host.worktrees_found(project, found);
+        });
+    }
+
+    /// Applies one edit of the sidebar's project layout on the Host (card #735); the settings are saved by the caller.
+    pub(crate) fn door_edit_layout(&self, op: moe_core::sidebar_layout::LayoutOp) {
+        self.hpost("door_edit_layout", move |host| {
+            if op.apply(&mut host.sidebar_layout) {
+                tracing::info!(?op, "sidebar layout edited");
+            }
         });
     }
 

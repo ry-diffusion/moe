@@ -52,6 +52,7 @@ impl Moe {
             collapsed,
             push_url,
             keep_awake: Some(h.keep_awake),
+            sidebar_layout: h.sidebar_layout,
         });
     }
 

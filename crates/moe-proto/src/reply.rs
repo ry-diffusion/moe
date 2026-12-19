@@ -183,6 +183,9 @@ impl Response for Pong {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectsReply {
     pub projects: Vec<String>,
+    /// How the sidebar groups and orders them (card #735). Left out when nobody organised the list, so older clients read the same text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<moe_core::sidebar_layout::SidebarLayout>,
 }
 
 /// `ListSessions`.

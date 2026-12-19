@@ -1,0 +1,43 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Projects(
+            ProjectsReply {
+                projects: [
+                    "/work/demo",
+                    "/work/proj-a",
+                    "/work/proj-b",
+                ],
+                layout: Some(
+                    SidebarLayout {
+                        pinned: [
+                            "/work/demo",
+                        ],
+                        pinned_folded: false,
+                        groups: [
+                            ProjectGroup {
+                                name: "Empresa",
+                                projects: [
+                                    "/work/proj-a",
+                                ],
+                                folded: true,
+                            },
+                        ],
+                        ungrouped: [
+                            "/work/proj-b",
+                        ],
+                        ungrouped_folded: false,
+                        opened: [],
+                    },
+                ),
+            },
+        ),
+    },
+}

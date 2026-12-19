@@ -253,6 +253,8 @@ pub struct Host {
     pub idle_compaction_enabled: bool,
     /// The user's display names and icons for projects (Editar projeto).
     pub project_names: BTreeMap<String, String>,
+    /// How the sidebar groups and orders the projects (card #735); saved in the settings, shown to every client.
+    pub sidebar_layout: moe_core::sidebar_layout::SidebarLayout,
     pub custom_icons: BTreeMap<String, String>,
     /// Project folders, like Claude Desktop's projects; sessions group under them by cwd (card #453).
     pub projects: Vec<PathBuf>,
@@ -394,6 +396,7 @@ impl Host {
             limits_in_flight: false,
             idle_compaction_enabled: false,
             project_names: BTreeMap::new(),
+            sidebar_layout: moe_core::sidebar_layout::SidebarLayout::default(),
             custom_icons: BTreeMap::new(),
             projects: Vec::new(),
             blob_stash: Vec::new(),

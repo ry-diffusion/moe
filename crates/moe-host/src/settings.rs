@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::keep_awake::KeepAwakeMode;
+use moe_core::sidebar_layout::SidebarLayout;
 
 /// The saved settings. The field ORDER is the on-disk key order (frozen by `format_tests`), and
 /// every reader is lenient like the hand-written loader was: a wrong-typed value is dropped, never
@@ -87,6 +88,9 @@ pub struct Settings {
     /// Plugin progress notices show in the title bar instead of a toast (card #485, ADR 0059); on unless set to false.
     #[serde(deserialize_with = "lenient")]
     pub progress_in_header: Option<bool>,
+    /// The sidebar's project groups, their order and what is folded (card #735). Absent or malformed: the flat list of before.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "SidebarLayout::is_default")]
+    pub sidebar_layout: SidebarLayout,
 }
 
 /// A value of the right type, else the default.
@@ -447,6 +451,7 @@ mod format_tests {
             appearance: Some("dark".into()),
             push_url: Some("https://ntfy.sh/t".into()),
             keep_awake: Some(KeepAwakeMode::Always),
+            sidebar_layout: SidebarLayout::default(),
         }
     }
 
@@ -591,5 +596,44 @@ mod remote_tests {
         crate::store::set_setting("test", REMOTE_KEY, "true");
         assert!(!remote_enabled(), "anything but exactly 1 is off");
         set_remote_enabled(false);
+    }
+}
+
+/// Card #735: the sidebar's project layout is one more key, additive with a default: an untouched layout is not written (so the frozen
+/// bytes above hold), a file without it reads as the flat list, and what the user organised comes back as it was saved.
+#[cfg(test)]
+mod sidebar_layout_tests {
+    use super::*;
+    use moe_core::sidebar_layout::{LayoutOp, Slot};
+
+    #[test]
+    fn an_untouched_layout_is_left_out_and_an_old_file_reads_flat() {
+        assert!(!Settings::default().to_json().contains("sidebar_layout"));
+        assert!(Settings::from_json("{}").sidebar_layout.is_default());
+        assert!(Settings::from_json(r#"{"sidebar_layout": "garbage"}"#).sidebar_layout.is_default(), "a wrong type is the default, not an error");
+    }
+
+    #[test]
+    fn groups_order_and_folds_survive_a_save_and_a_load() {
+        let mut l = SidebarLayout::default();
+        for op in [
+            LayoutOp::CreateGroup("Empresa".into()),
+            LayoutOp::CreateGroup("Pessoal".into()),
+            LayoutOp::MoveProject { project: "/work/proj-b".into(), to: Slot::Group(0), before: None },
+            LayoutOp::MoveProject { project: "/work/proj-a".into(), to: Slot::Group(0), before: Some("/work/proj-b".into()) },
+            LayoutOp::MoveGroup(1, -1),
+            LayoutOp::ToggleFold(Slot::Group(1)),
+            LayoutOp::SetOpened("/work/proj-c".into(), true),
+        ] {
+            assert!(op.apply(&mut l), "{op:?}");
+        }
+        let json = Settings { sidebar_layout: l.clone(), ..Settings::default() }.to_json();
+        let back = Settings::from_json(&json).sidebar_layout;
+        assert_eq!(back, l);
+        let all: Vec<String> = ["/work/proj-a", "/work/proj-b", "/work/proj-c"].map(String::from).to_vec();
+        let s = back.sections(&all);
+        assert_eq!((s[0].name.as_deref(), s[0].folded, s[0].projects.clone()), (Some("Pessoal"), false, vec![]));
+        assert_eq!((s[1].name.as_deref(), s[1].folded, s[1].projects.clone()), (Some("Empresa"), true, vec!["/work/proj-a".to_string(), "/work/proj-b".to_string()]));
+        assert!(back.is_opened("/work/proj-c"));
     }
 }
