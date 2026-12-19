@@ -133,7 +133,7 @@ fn a_host_with_no_shell_takes_a_card_from_the_inbox_to_a_worker_that_ended_a_tur
     let h = actor.handle();
     let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     h.post(move |host| host.put_card_in_cache(&card));
-    let req = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), acknowledged: false, agent: None, from: None, free: None };
+    let req = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), acknowledged: false, agent: None, from: None, free: None, queue: None };
     let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
     let reply = futures::executor::block_on(rx).expect("the Host answers").expect("the spawn went through");
     let epoch = serde_json::from_str::<serde_json::Value>(&reply).unwrap()["epoch"].as_i64().unwrap();

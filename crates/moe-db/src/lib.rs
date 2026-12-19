@@ -191,6 +191,11 @@ pub struct Card {
     pub pack_id: Option<i64>,
     /// A bundle: a card whose members are the cards with `pack_id` = its id. One worker, one branch, one gate for all of them.
     pub bundle: bool,
+    /// Place in the project's start queue (card #737, ADR 0106): lower starts first; `None` for a card that never queued (it sorts after
+    /// every queued one, oldest first). Only meaningful in the inbox.
+    pub queue_pos: Option<i64>,
+    /// The worker session a preemption paused on this card: the next spawn resumes that very session instead of starting a new one.
+    pub paused_session: Option<String>,
 }
 
 /// How long a `building` card may have neither holder nor lease before the lease tick sends it back to the inbox
@@ -199,6 +204,44 @@ pub const UNHELD_GRACE: i64 = 120;
 
 /// SQL: the card's holder is a live (not archived) coordinator session. Such a card is the orchestrator's own work, not a worker's.
 const LIVE_COORDINATOR_HOLDS: &str = "EXISTS (SELECT 1 FROM sessions s WHERE s.key = cards.session_key AND s.role = 'coordinator' AND s.archived = 0)";
+
+/// The start queue of a project: its inbox cards in the order they start (card #737, ADR 0106). Queued cards go by `queue_pos`; a card that never
+/// queued sorts after them, oldest first, which is the order Autopilot always had. An urgent card is not special here: the queue is the order.
+pub fn queue_order(cards: &[Card]) -> Vec<i64> {
+    let mut inbox: Vec<&Card> = cards.iter().filter(|c| c.lane == "inbox" && c.pack_id.is_none()).collect();
+    inbox.sort_by_key(|c| (c.queue_pos.unwrap_or(i64::MAX), c.created_at, c.id));
+    inbox.into_iter().map(|c| c.id).collect()
+}
+
+/// `order` with `id` moved to `place` (it joins if it was not there).
+pub fn queue_placed(mut order: Vec<i64>, id: i64, place: QueuePlace) -> Vec<i64> {
+    order.retain(|x| *x != id);
+    match place {
+        QueuePlace::End => order.push(id),
+        QueuePlace::Next => order.insert(0, id),
+    }
+    order
+}
+
+/// `current` reordered so `ids` come first, in that order; ids that are not in `current` are skipped.
+pub fn queue_reordered(current: &[i64], ids: &[i64]) -> Vec<i64> {
+    let mut order: Vec<i64> = vec![];
+    for id in ids.iter().chain(current.iter()) {
+        if current.contains(id) && !order.contains(id) {
+            order.push(*id);
+        }
+    }
+    order
+}
+
+/// Where a card enters the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueuePlace {
+    /// The end of the line.
+    End,
+    /// The top: the next free slot is its.
+    Next,
+}
 
 /// A card sent back to the inbox (by the orchestrator or the user) loses its worker's lease.
 pub fn ends_lease_on_move(from: &str, to: &str) -> bool {
@@ -236,6 +279,14 @@ impl Card {
         }
         c.session_key = None;
         c.lease_until = None;
+        Ok(c)
+    }
+
+    /// The card as [`Db::pause_worker_card`] leaves it: back in the inbox with no holder or lease, the paused session remembered, first in line.
+    pub fn paused(&self, session: &str, note: Option<&str>, at: i64, top: i64) -> Result<Card> {
+        let mut c = self.stopped("inbox", note, at)?;
+        c.paused_session = Some(session.to_string());
+        c.queue_pos = Some(top);
         Ok(c)
     }
 
@@ -306,7 +357,7 @@ CREATE TABLE IF NOT EXISTS cards(
   lease_epoch INTEGER NOT NULL DEFAULT 0, lease_until INTEGER, heartbeat_at INTEGER,
   attempts INTEGER NOT NULL DEFAULT 0, heal_attempts INTEGER NOT NULL DEFAULT 0, budget_tokens INTEGER, spent_tokens INTEGER NOT NULL DEFAULT 0, agent_secs INTEGER NOT NULL DEFAULT 0,
   external_id TEXT UNIQUE, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-  pack_id INTEGER, bundle INTEGER NOT NULL DEFAULT 0);
+  pack_id INTEGER, bundle INTEGER NOT NULL DEFAULT 0, queue_pos INTEGER, paused_session TEXT);
 CREATE INDEX IF NOT EXISTS cards_project ON cards(project, lane);
 CREATE TABLE IF NOT EXISTS card_events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -420,6 +471,12 @@ const MIGRATIONS: &[Migration] = &[
         add_column(conn, "cards", "bundle", "INTEGER NOT NULL DEFAULT 0")?;
         conn.execute_batch("CREATE INDEX IF NOT EXISTS cards_pack ON cards(pack_id);")?;
         Ok(())
+    },
+    // 10 -> 11: `cards.queue_pos` and `cards.paused_session` (card #737, ADR 0106). Additive: NULL for every existing card, which then sorts
+    // after the queued ones by age, as Autopilot always picked.
+    |conn| {
+        add_column(conn, "cards", "queue_pos", "INTEGER")?;
+        add_column(conn, "cards", "paused_session", "TEXT")
     },
 ];
 
@@ -547,7 +604,7 @@ fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
 mod bundle;
 pub use bundle::{MAX_MEMBERS, SPEC_MARK, compose_spec, member_move_refusal};
 
-const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle";
+const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle, queue_pos, paused_session";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     Ok(Card {
@@ -574,6 +631,8 @@ fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         agent_secs: r.get(20)?,
         pack_id: r.get(21)?,
         bundle: r.get(22)?,
+        queue_pos: r.get(23)?,
+        paused_session: r.get(24)?,
     })
 }
 
@@ -1235,6 +1294,47 @@ impl Db {
         self.card(id)
     }
 
+    /// A preemption (card #737): the worker's session stays, the card goes back to the inbox at the top of the queue with `session_key` remembered
+    /// in `paused_session`, one transaction. The event kind is `paused`, not `stopped`: Autopilot may start the card again (it is first in line).
+    pub fn pause_worker_card(&self, id: i64, session_key: &str, note: &str) -> Result<Card> {
+        let tx = self.conn.unchecked_transaction()?;
+        let card = self.card(id)?;
+        let top: i64 = self.conn.query_row("SELECT COALESCE(MIN(queue_pos), 0) - 1 FROM cards WHERE project = ?1 AND lane = 'inbox'", [&card.project], |r| r.get(0))?;
+        self.conn.execute(
+            "UPDATE cards SET lane = 'inbox', note = ?2, session_key = NULL, lease_until = NULL, lease_epoch = lease_epoch + 1, paused_session = ?3, queue_pos = ?4, updated_at = ?5 WHERE id = ?1",
+            params![id, note, session_key, top, now()],
+        )?;
+        self.log(id, "move", &format!("{} → inbox: {note}", card.lane))?;
+        self.log(id, "paused", note)?;
+        tx.commit()?;
+        tracing::info!(id, "card's worker paused by a preemption");
+        self.card(id)
+    }
+
+    /// The card's queue place: renumbers its project's inbox queue with `id` at the `place`. Returns the queue, in order.
+    pub fn queue_place(&self, id: i64, place: QueuePlace) -> Result<Vec<i64>> {
+        let card = self.card(id)?;
+        let order = queue_placed(queue_order(&self.cards(Some(&card.project))?), id, place);
+        self.queue_write(&order)?;
+        Ok(order)
+    }
+
+    /// Reorders a project's queue: `ids` first, in that order (cards not in the inbox are skipped), then the rest as they were.
+    pub fn queue_reorder(&self, project: &str, ids: &[i64]) -> Result<Vec<i64>> {
+        let order = queue_reordered(&queue_order(&self.cards(Some(project))?), ids);
+        self.queue_write(&order)?;
+        Ok(order)
+    }
+
+    fn queue_write(&self, order: &[i64]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (i, id) in order.iter().enumerate() {
+            self.conn.execute("UPDATE cards SET queue_pos = ?2 WHERE id = ?1", params![id, i as i64])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Of `ids`, the cards whose newest `move`, `lease` or `stopped` event is `stopped`: their worker was ended by the orchestrator and
     /// nothing new was done to them since (a later move or spawn writes a newer event). One query.
     pub fn stopped_cards(&self, ids: &[i64]) -> Result<std::collections::HashSet<i64>> {
@@ -1257,7 +1357,7 @@ impl Db {
         let t = now();
         self.conn.execute(
             "UPDATE cards SET session_key = ?2, branch = COALESCE(?3, branch), worktree = COALESCE(?4, worktree), lease_epoch = lease_epoch + 1,
-               lease_until = ?5, heartbeat_at = ?6, attempts = attempts + 1, lane = CASE WHEN lane = 'inbox' THEN 'building' ELSE lane END, updated_at = ?6
+               lease_until = ?5, heartbeat_at = ?6, attempts = attempts + 1, queue_pos = NULL, paused_session = NULL, lane = CASE WHEN lane = 'inbox' THEN 'building' ELSE lane END, updated_at = ?6
              WHERE id = ?1",
             params![id, session_key, branch, worktree, t + ttl.as_secs() as i64, t],
         )?;
@@ -2403,6 +2503,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 11 {
+            conn.execute_batch("ALTER TABLE cards DROP COLUMN queue_pos; ALTER TABLE cards DROP COLUMN paused_session").unwrap();
+        }
         if v < 10 {
             conn.execute_batch("DROP INDEX cards_pack; ALTER TABLE cards DROP COLUMN pack_id; ALTER TABLE cards DROP COLUMN bundle").unwrap();
         }
@@ -2437,7 +2540,49 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 10, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 11, "append a step, then update this and the rewind helper");
+    }
+
+    fn queued(db: &Db, title: &str) -> i64 {
+        db.add_card(&NewCard { project: "p".into(), title: title.into(), ..Default::default() }).unwrap()
+    }
+
+    /// Card #737: a card that never queued sorts by age; `End` and `Next` place a card; a reorder survives closing and reopening the database.
+    #[test]
+    fn the_queue_places_cards_at_the_end_or_the_top_and_keeps_the_order_after_a_restart() {
+        let dir = temp_dir("queue");
+        let path = dir.join("moe.db");
+        let (a, b, c, d) = {
+            let db = Db::open(&path).unwrap();
+            let (a, b, c, d) = (queued(&db, "a"), queued(&db, "b"), queued(&db, "c"), queued(&db, "d"));
+            assert_eq!(queue_order(&db.cards(Some("p")).unwrap()), vec![a, b, c, d], "never queued: oldest first");
+            assert_eq!(db.queue_place(a, QueuePlace::End).unwrap(), vec![b, c, d, a]);
+            assert_eq!(db.queue_place(d, QueuePlace::Next).unwrap(), vec![d, b, c, a]);
+            assert_eq!(db.queue_reorder("p", &[c, a]).unwrap(), vec![c, a, d, b]);
+            (a, b, c, d)
+        };
+        let db = Db::open(&path).unwrap();
+        assert_eq!(queue_order(&db.cards(Some("p")).unwrap()), vec![c, a, d, b], "the order is in the database");
+        db.move_card(c, "building", None, None).unwrap();
+        assert_eq!(queue_order(&db.cards(Some("p")).unwrap()), vec![a, d, b], "only inbox cards queue");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Card #737: a pause puts the card first in line, remembers the session, fences the old lease and is not a `stopped` event; a lease clears it.
+    #[test]
+    fn a_paused_card_is_first_in_line_with_its_session_and_a_lease_clears_it() {
+        let db = Db::memory().unwrap();
+        let (a, b) = (queued(&db, "a"), queued(&db, "b"));
+        db.lease(b, "sess-b", None, None, Duration::from_secs(60)).unwrap();
+        let epoch = db.card(b).unwrap().lease_epoch;
+        let after = db.pause_worker_card(b, "sess-b", "paused for #9").unwrap();
+        assert_eq!((after.lane.as_str(), after.session_key.clone(), after.paused_session.as_deref(), after.lease_epoch), ("inbox", None, Some("sess-b"), epoch + 1));
+        assert_eq!(queue_order(&db.cards(Some("p")).unwrap()), vec![b, a], "first in line");
+        assert!(db.stopped_cards(&[b]).unwrap().is_empty(), "a pause is not a stop: Autopilot may start it");
+        assert!(db.events(b).unwrap().iter().any(|e| e.kind == "paused"), "the pause is in the card's log");
+        db.lease(b, "sess-b", None, None, Duration::from_secs(60)).unwrap();
+        let c = db.card(b).unwrap();
+        assert_eq!((c.paused_session, c.queue_pos), (None, None));
     }
 
     #[test]
@@ -2480,7 +2625,7 @@ mod tests {
                 uniq.dedup();
                 assert_eq!(cols.len(), uniq.len(), "duplicate column in {t} from v{v}");
             }
-            for c in ["agent_secs", "spent_session_key", "spent_session_tokens", "heal_attempts", "pack_id", "bundle"] {
+            for c in ["agent_secs", "spent_session_key", "spent_session_tokens", "heal_attempts", "pack_id", "bundle", "queue_pos", "paused_session"] {
                 assert!(columns(&db, "cards").iter().any(|x| x == c), "{c} missing from v{v}");
             }
             assert_eq!(db.card(id).unwrap().title, "kept");

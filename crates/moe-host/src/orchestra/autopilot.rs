@@ -70,11 +70,19 @@ pub struct Candidate {
     pub created_at: i64,
     pub blocked: bool,
     pub held: bool,
+    /// The card's place in the project's start queue (`Card::queue_pos`, card #737).
+    pub pos: Option<i64>,
 }
 
 /// The next card to start: unblocked, not held back, urgent first, then the oldest.
 pub fn next_card(c: &[Candidate]) -> Option<i64> {
     c.iter().filter(|c| !c.blocked && !c.held).min_by_key(|c| (!c.urgent, c.created_at, c.id)).map(|c| c.id)
+}
+
+/// The next card when the project's start queue is on (card #737, ADR 0106): the first of the saved order, nothing else. Urgent is not special
+/// here; the order is. A card that is blocked or held is skipped, so one stuck card does not stall the line.
+pub fn next_queued(c: &[Candidate]) -> Option<i64> {
+    c.iter().filter(|c| !c.blocked && !c.held).min_by_key(|c| (c.pos.unwrap_or(i64::MAX), c.created_at, c.id)).map(|c| c.id)
 }
 
 // ---- when the app may restart --------------------------------------------------------
@@ -623,6 +631,7 @@ impl Host {
                 created_at: c.created_at,
                 blocked: reads.blockers.get(&c.id).is_some_and(|b| !b.is_empty()),
                 held: self.autopilot.spawn_failed.contains(&c.id) || pending_ids.contains(&c.id) || reads.proposed.contains(&c.id) || reads.stopped.contains(&c.id),
+                pos: c.queue_pos,
             })
             .collect();
         // A card without its report waits for the orchestrator; it is told once.
@@ -635,8 +644,9 @@ impl Host {
             }
         }
         // A card without a brief waits for the orchestrator; it is told once.
+        let queued = fresh.first().is_some_and(|c| super::queue::queue_enabled(Path::new(&c.project)));
         let pick = loop {
-            let Some(id) = next_card(&cands) else { break None };
+            let Some(id) = (if queued { next_queued(&cands) } else { next_card(&cands) }) else { break None };
             if let Some(brief) = brief_of(fresh, id, &reads.briefs) {
                 break Some((id, brief));
             }
@@ -982,7 +992,7 @@ impl Host {
             self.notify_coordinator(project, notice, false);
         }
         let Some((id, brief)) = pass.pick else { return };
-        let request = super::spawn::SpawnRequest { project: project.to_path_buf(), card: id, brief, acknowledged: false, agent: None, from: None, free: data_free };
+        let request = super::spawn::SpawnRequest { project: project.to_path_buf(), card: id, brief, acknowledged: false, agent: None, from: None, free: data_free, queue: None };
         let reply = self.spawn_worker(request);
         let (project, me) = (project.to_path_buf(), self.mailbox.clone());
         self.runtime
