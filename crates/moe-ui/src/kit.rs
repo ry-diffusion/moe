@@ -106,6 +106,12 @@ pub fn seg_track(id: impl Into<ElementId>, p: Pal) -> Stateful<Div> {
     div().id(id).flex().flex_row().flex_none().items_center().h(z(SEG_H)).rounded(z(SEG_RADIUS)).bg(p.fill)
 }
 
+/// The fill of a segment over its track: the pill for the selected one, nothing for the others (card #740: the selected one must
+/// read as selected in both themes; the track is `fill`).
+pub fn seg_fill(on: bool, p: Pal) -> Option<gpui::Hsla> {
+    on.then(|| p.pill())
+}
+
 /// One segment: the selected one sits on the pill, the others only answer the pointer.
 pub fn seg_item(id: impl Into<ElementId>, on: bool, p: Pal) -> Stateful<Div> {
     div()
@@ -118,7 +124,7 @@ pub fn seg_item(id: impl Into<ElementId>, on: bool, p: Pal) -> Stateful<Div> {
         .rounded(z(SEG_RADIUS))
         .cursor_pointer()
         .text_color(if on { p.text } else { p.muted })
-        .when(on, |d| d.bg(p.pill()))
+        .when_some(seg_fill(on, p), gpui::Styled::bg)
         .when(!on, |d| d.hover(move |st| st.bg(p.hover).text_color(p.text)))
         .active(move |st| st.bg(p.fill))
 }

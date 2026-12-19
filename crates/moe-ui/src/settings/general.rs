@@ -1,32 +1,28 @@
-//! The Moe section's two pages (card #698): General (look, language, keep awake, notifications) and Work (chat, flow). Every row reads a
+//! The Moe section's two pages (card #698): General (look, language, keep awake, notifications) and Work (chat, flow; what is for the curious
+//! is on the Advanced page since card #740, [`super::advanced`]). Every row reads a
 //! [`SettingKey`] through [`ShellReads`] and writes it through [`ShellActions`].
 
-use gpui::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui::component::{h_flex, Icon};
+use gpui::component::setting::{SettingField, SettingItem, SettingPage};
+use gpui::component::Icon;
 use gpui::{div, prelude::*, px, svg, AnyWindowHandle, App, Entity, SharedString};
 use moe_core::ph;
-use moe_core::Level;
 
 use super::{switch_field, SettingKey};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::Pal;
 
-/// The theme as three icon buttons in one pill (system, light, dark), like Claude Desktop's: the same three values the dropdown had.
+/// The theme as three icon segments (system, light, dark) on the app's segmented switch (`kit::seg_track`/`seg_item`, card #740): the
+/// one in use sits on the selected pill, the others stay neutral. The same three values the dropdown had.
 fn appearance_segmented(p: Pal, now: String, labels: [String; 3], on_pick: impl Fn(&'static str, &mut App) + Clone + 'static) -> impl IntoElement {
     let modes = [("system", ph!("laptop")), ("light", ph!("sun")), ("dark", ph!("moon"))];
-    h_flex().gap(px(2.)).p(px(2.)).rounded(px(9.)).bg(p.fill).children(modes.into_iter().zip(labels).map(|((mode, icon), label)| {
+    crate::kit::seg_track("appearance", p).debug_selector(|| "appearance".into()).p(px(2.)).gap(px(2.)).children(modes.into_iter().zip(labels).map(|((mode, icon), label)| {
         let on = now == mode;
         let pick = on_pick.clone();
-        h_flex()
-            .id(SharedString::from(format!("appearance-{mode}")))
+        crate::kit::seg_item(SharedString::from(format!("appearance-{mode}")), on, p)
             .debug_selector(move || format!("appearance-{mode}"))
-            .size(px(28.))
-            .items_center()
-            .justify_center()
-            .rounded(px(7.))
-            .cursor_pointer()
-            .when(on, |d| d.bg(p.card))
-            .child(svg().path(icon).size(px(15.)).text_color(if on { p.text } else { p.subtle }))
+            .w(px(36.))
+            // The active one's icon carries a marker a test can find inside its segment.
+            .child(div().when(on, |d| d.debug_selector(|| "appearance-active".into())).child(svg().path(icon).size(px(15.)).text_color(if on { p.text } else { p.muted })))
             .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(label.clone()).build(window, cx))
             .on_click(move |_, _, cx| pick(mode, cx))
     }))
@@ -59,7 +55,7 @@ pub(crate) fn dropdown<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyW
 }
 
 /// A switch of `key` (`name` is the debug selector's suffix).
-fn flag<V: ShellReads + ShellActions>(main: &Entity<V>, name: &'static str, key: SettingKey) -> SettingField<SharedString> {
+pub(crate) fn flag<V: ShellReads + ShellActions>(main: &Entity<V>, name: &'static str, key: SettingKey) -> SettingField<SharedString> {
     let (get, set) = (main.clone(), main.clone());
     let k_get = key.clone();
     switch_field(name, move |cx| get.read(cx).setting_flag(&k_get), move |v, cx| set.update(cx, |m, cx| m.set_setting_flag(&key, v, cx)))
@@ -91,16 +87,16 @@ pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWind
             })
         }
     });
-    SettingPage::new(i.t("set-general"))
+    super::page(i.t("set-general"))
         .icon(Icon::empty().path(ph!("gear-six")))
         .group(
-            SettingGroup::new()
+            super::group()
                 .title(i.t("set-grp-look"))
                 .item(SettingItem::new(i.t("set-appearance"), appearance))
                 .item(SettingItem::new(i.t("set-language"), dropdown(main, win, SettingKey::Language, cx))),
         )
         .group(
-            SettingGroup::new()
+            super::group()
                 .title(i.t("set-grp-system"))
                 .item(SettingItem::new(i.t("set-keep-awake"), dropdown(main, win, SettingKey::KeepAwake, cx)).description(i.t("set-keep-awake-hint")))
                 .item(SettingItem::new(i.t("set-notifications"), flag(main, "set-notifications", SettingKey::Notifications)).description(i.t("set-notifications-hint")))
@@ -115,24 +111,19 @@ pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWind
 pub fn work_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> SettingPage {
     let m = main.read(cx);
     let i = m.i18n();
-    let levels = Level::ALL.iter().map(|l| format!("{} — {}", l.code(), i.t(&format!("lvl-{}", l.code())))).collect::<Vec<_>>().join("\n");
-    SettingPage::new(i.t("set-work"))
+    super::page(i.t("set-work"))
         .icon(Icon::empty().path(ph!("list-checks")))
         .group(
-            SettingGroup::new()
+            super::group()
                 .title(i.t("set-grp-chat"))
                 .item(SettingItem::new(i.t("set-thinking-display"), dropdown(main, win, SettingKey::ThinkingDisplay, cx)).description(i.t("set-thinking-display-hint")))
                 .item(SettingItem::new(i.t("set-thinking"), flag(main, "set-thinking", SettingKey::Thinking)).description(i.t("set-thinking-hint"))),
         )
         .group(
-            SettingGroup::new()
+            super::group()
                 .title(i.t("set-grp-flow"))
-                .item(SettingItem::new(i.t("set-orchestrator"), dropdown(main, win, SettingKey::Orchestrator, cx)).description(levels))
-                .item(SettingItem::new(i.t("set-blast-radius"), flag(main, "set-blast-radius", SettingKey::BlastRadius)).description(i.t("set-blast-radius-hint")))
-                .item(SettingItem::new(i.t("set-auto-archive"), flag(main, "set-auto-archive", SettingKey::AutoArchive)).description(i.t("set-auto-archive-hint")))
-                .item(SettingItem::new(i.t("set-io-warning"), flag(main, "set-io-warning", SettingKey::IoWarning)).description(i.t("set-io-warning-hint")))
-                .item(SettingItem::new(i.t("set-auto-continue"), flag(main, "set-auto-continue", SettingKey::AutoContinue)).description(i.t("set-auto-continue-hint")))
-                .item(SettingItem::new(i.t("set-figcraft"), flag(main, "set-figcraft", SettingKey::Figcraft)).description(i.t("set-figcraft-hint"))),
+                .item(SettingItem::new(i.t("set-orchestrator"), dropdown(main, win, SettingKey::Orchestrator, cx)).description(i.t("set-orchestrator-hint")))
+                .item(SettingItem::new(i.t("set-auto-archive"), flag(main, "set-auto-archive", SettingKey::AutoArchive)).description(i.t("set-auto-archive-hint"))),
         )
 }
 

@@ -10,6 +10,9 @@ use super::{general, NativeRow};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::Pal;
 
+/// The panel's title row (card #740).
+pub const TITLE_H: f32 = 44.;
+
 pub struct SettingsView<V: ShellReads + ShellActions> {
     main: Entity<V>,
     main_window: AnyWindowHandle,
@@ -83,18 +86,30 @@ impl<V: ShellReads + ShellActions> Render for SettingsView<V> {
         let connect = cfg!(debug_assertions).then(|| self.native(NativeRow::Connect, window, cx, p));
         let m = main.read(cx);
         let i = m.i18n();
-        let connections = gpui::component::setting::SettingPage::new(i.t("set-connections"))
+        let connections = super::page(i.t("set-connections"))
             .icon(gpui::component::Icon::empty().path(moe_core::ph!("globe-simple")))
-            .group(gpui::component::setting::SettingGroup::new().item(push).item(remote).items(connect));
+            .group(super::group().item(push).item(remote).items(connect));
         let general = general::general_page(&main, win, p, cx);
         let work = general::work_page(&main, win, cx);
         let engines = super::engines::engines_page(&main, win, p, cx);
         let bots = super::bots::bots_page(&main, p, cx);
         let plugins = super::plugins::plugins_page(&main, p, cx);
+        let advanced = super::advanced::advanced_page(&main, cx);
 
         let sidebar_style = gpui::StyleRefinement::default().bg(p.chrome).border_r_1().border_color(p.line).pt(px(14.)).pb(px(12.));
         let header_style = gpui::StyleRefinement::default().pt(px(14.)).pr(px(36.));
-        div().size_full().bg(p.content).text_color(p.text).child(
+        // The title is the panel's own first row (card #740), inside the dialog's border and fill: the dialog draws no title of its own.
+        let title = gpui::component::h_flex()
+            .debug_selector(|| "settings-title".into())
+            .flex_none()
+            .h(px(TITLE_H))
+            .px(px(16.))
+            .border_b_1()
+            .border_color(p.line)
+            .text_size(px(15.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(i.t("set-title"));
+        gpui::component::v_flex().debug_selector(|| "settings-panel".into()).size_full().bg(p.content).text_color(p.text).child(title).child(div().flex_1().min_h_0().child(
             Settings::new("settings")
                 .sidebar_width(px(210.))
                 .sidebar_style(&sidebar_style)
@@ -103,7 +118,9 @@ impl<V: ShellReads + ShellActions> Render for SettingsView<V> {
                 .default_selected_index(SelectIndex { page_ix: 0, group_ix: None })
                 .section(SettingSection::new(i.t("set-sec-app")).pages([general, work]))
                 .section(SettingSection::new(i.t("set-sec-agents")).pages([engines, bots, rules, plugins]))
-                .section(SettingSection::new(i.t("set-sec-access")).pages([connections, perms])),
-        )
+                .section(SettingSection::new(i.t("set-sec-access")).pages([connections, perms]))
+                // Last, so the everyday pages keep their places (card #740).
+                .section(SettingSection::new(i.t("set-sec-advanced")).page(advanced)),
+        ))
     }
 }

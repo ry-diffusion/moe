@@ -145,12 +145,11 @@ impl Moe {
         self.ss_probe(cx);
         tracing::info!("settings opened");
         let bg = crate::theme::Pal::of(cx).content;
-        let title = self.i18n.t("set-title");
         // Solid (the theme background is transparent so the window blur shows behind the sidebar), no padding: the navigation runs
-        // edge to edge under the title row.
+        // edge to edge under the title row, which the panel draws itself (card #740: the dialog's own title sat outside a panel with
+        // no padding).
         crate::view::open_dialog_with(window, cx, move |d, _, cx| {
             d.bg(bg)
-                .title(title.clone())
                 .p_0()
                 .overflow_hidden()
                 .rounded(crate::theme::z(moe_ui::scale::RAD_LG))
