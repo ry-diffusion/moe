@@ -6,7 +6,7 @@ use gpui::component::{Sizable as _, WindowExt as _, h_flex, input::Input, v_flex
 use gpui::{AppContext as _, Context, IntoElement as _, Window, div, prelude::*};
 
 use crate::iobox::{dialog_body, open_dialog_with};
-use crate::scale::{SP_2, SP_3, SP_4, SP_6};
+use crate::scale::{SP_2, SP_3, SP_6};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 
