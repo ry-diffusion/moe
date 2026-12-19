@@ -126,7 +126,7 @@ fn perf_772_scenes(cx: &mut gpui::TestAppContext) {
     let r0 = renders(&m, vcx);
     let mut t = vec![];
     for _ in 0..2 {
-        let first = frame_with(vcx, 16, |vcx| m.update(vcx, |m, cx| m.toggle_sidebar(cx)));
+        let first = frame_with(vcx, 16, |vcx| m.update(vcx, Moe::toggle_sidebar));
         t.push(first);
         t.extend((0..29).map(|_| frame(vcx, 16)));
     }
@@ -171,7 +171,7 @@ fn renders_in(m: &Entity<Moe>, vcx: &mut VisualTestContext, frames: usize) -> u6
 #[gpui::test]
 fn an_idle_window_renders_only_for_the_caret_blink(cx: &mut gpui::TestAppContext) {
     let (m, vcx, _) = scene(cx, 60, false);
-    vcx.update(|w, cx_| w.blur(cx_));
+    vcx.update(gpui::Window::blur);
     frame(vcx, 600);
     let n = renders_in(&m, vcx, 125);
     assert!(n <= 5, "an idle window rendered {n} times in 2 s (the caret blink is 4): something asks for frames while nothing moves");

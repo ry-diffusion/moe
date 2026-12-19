@@ -25,7 +25,7 @@ pub fn summarize(samples: &[Duration]) -> Summary {
         return Summary::default();
     }
     let mut ms: Vec<f64> = samples.iter().map(|d| d.as_secs_f64() * 1000.).collect();
-    ms.sort_by(|a, b| a.total_cmp(b));
+    ms.sort_by(f64::total_cmp);
     // Nearest rank: the smallest value with at least 95 % of the samples at or below it.
     let rank = (ms.len() as f64 * 0.95).ceil() as usize;
     Summary {
