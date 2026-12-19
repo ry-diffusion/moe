@@ -376,6 +376,8 @@ impl Ui {
         let copy_str = text.trim().to_string();
         // Inline in the new look (card #734): the icon and the words in the flow, in the error's tone, with no box around them.
         let look = self.chat_look;
+        // The row's buttons: small squares, or round and outlined when the style's buttons are pills (card #756).
+        let (round_btn, pill_btns) = (self.look().icon_button, self.look().pill_buttons && look);
         h_flex()
             .debug_selector(|| "error-row".into())
             .w_full()
@@ -429,13 +431,16 @@ impl Ui {
                     .when_some(retry_idx, |d, uidx| {
                         d.child(
                             cds_icon_btn(eid("err-retry", k), ph!("arrow-clockwise"), IC_SM, false, true, i.t("u-retry"), p)
-                                .size(z(SP_5))
+                                .size(z(round_btn))
+                                .when(pill_btns, |b| b.rounded_full().border_1().border_color(p.line))
                                 .on_click(cx.listener(move |this, _, _, cx| this.retry(sid, uidx, cx))),
                         )
                     })
                     .child(
                         cds_icon_btn(eid("err-copy", k), ph!("copy-simple"), IC_SM, false, true, i.t("u-copy"), p)
-                            .size(z(SP_5))
+                            .debug_selector(|| "err-copy".into())
+                            .size(z(round_btn))
+                                .when(pill_btns, |b| b.rounded_full().border_1().border_color(p.line))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_str.clone()));
                             })),
@@ -482,6 +487,18 @@ impl Ui {
                     .text_size(z(TXT_BASE))
                     .line_height(z(LEAD_MD))
                     .text_color(p.subtle)
+                    // A pill that hugs its words when the style has one (card #756), like a tool line.
+                    .when_some(self.look().tool_pill.filter(|_| self.chat_look), |d, pill| {
+                        d.debug_selector(|| "thought-pill".into())
+                            .self_start()
+                            .max_w_full()
+                            .h(z(pill.h))
+                            .px(z(pill.px))
+                            .items_center()
+                            .rounded_full()
+                            .bg(p.text.opacity(if p.dark { pill.fill.0 } else { pill.fill.1 }))
+                            .text_size(z(pill.txt))
+                    })
                     .child(label)
                     .when(!trimmed.is_empty(), |d| {
                         d.cursor_pointer()

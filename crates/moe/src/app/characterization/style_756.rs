@@ -189,6 +189,28 @@ fn a_single_tool_line_is_a_pill_in_the_antigravity_style(cx: &mut gpui::TestAppC
     assert_eq!(m.read_with(vcx, |m, _| m.open.len()), 1, "the click opens the tool, as in the default style");
 }
 
+/// The quieter rows follow the style too: a thought is a pill that hugs its words, like a tool line, and an error's copy button is the
+/// style's round button. In the default style neither changes.
+#[gpui::test]
+fn a_thought_and_an_errors_buttons_follow_the_style(cx: &mut gpui::TestAppContext) {
+    let items = vec![
+        user("Mostra o que mudou no checkout."),
+        Item::Thought { text: "a ordem das camadas decide quem cobre o botão".into(), at: 0, ms: 5000 },
+        agent("O resumo cobria o botão."),
+        Item::Error { text: "Connection lost · try again".into() },
+    ];
+    let (m, vcx, _) = chat(cx, "c756-quiet", items, false, false, WIN, "error-row");
+    assert!(!drawn(vcx, "thought-pill"), "plain in the default style");
+    let copy = b(vcx, "err-copy");
+    assert!(near(copy.size.width, z(Style::Claude.look().icon_button)), "the default button: {copy:?}");
+    set_style(&m, vcx, "antigravity");
+    let look = Style::Antigravity.look();
+    let (pill, answer, copy) = (b(vcx, "thought-pill"), b(vcx, "answer"), b(vcx, "err-copy"));
+    assert!(near(pill.size.height, z(look.tool_pill.expect("a pill").h)), "the thought is as tall as a tool line's pill: {pill:?}");
+    assert!(near(pill.left(), answer.left()) && pill.size.width < answer.size.width, "at the column's left, hugging its words: {pill:?} {answer:?}");
+    assert!(near(copy.size.width, z(look.icon_button)) && near(copy.size.width, copy.size.height), "the error's button is the style's round one: {copy:?}");
+}
+
 /// The saved style has three states: absent (the default), a value this build does not know (the default too) and a known one. The
 /// shell reads the setting back as the style in use.
 #[gpui::test]

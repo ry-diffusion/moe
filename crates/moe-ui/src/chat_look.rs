@@ -133,8 +133,10 @@ pub struct Look {
     pub ask_option_radius: f32,
     pub ask_option_gap: f32,
     pub ask_key_radius: f32,
-    /// The form's buttons (Skip, Send) are pills.
+    /// The chat's buttons (the form's Skip and Send, an error's retry and copy, a waiting message's controls) are pills.
     pub pill_buttons: bool,
+    /// Side of a round icon button of a row (an error's retry and copy).
+    pub icon_button: f32,
     /// The composer's box: corner, how far it reaches past the reading column on each side, and its shadow (`None`: the palette's).
     pub composer_radius: f32,
     pub composer_out: f32,
@@ -162,6 +164,7 @@ impl Look {
         ask_option_gap: 2.,
         ask_key_radius: crate::scale::RAD_SM,
         pill_buttons: false,
+        icon_button: crate::scale::SP_5,
         composer_radius: crate::scale::RAD_LG,
         composer_out: 0.,
         composer_shadow: None,
@@ -188,6 +191,7 @@ impl Look {
         ask_option_gap: 4. / 1.2,
         ask_key_radius: 7. / 1.2,
         pill_buttons: true,
+        icon_button: 25.,
         composer_radius: 20.,
         composer_out: 19. / 1.2,
         composer_shadow: Some(Shadow { y: 8. / 1.2, blur: 20., alpha: (0.28, 0.10) }),
@@ -365,7 +369,7 @@ mod tests {
         assert_eq!((l.row_gap, l.txt, l.lead), (ROW_GAP, TXT_BASE, LEAD_BASE));
         assert_eq!((l.bubble_radius, l.bubble_px, l.bubble_py), (RAD_LG, SP_4, SP_3));
         assert_eq!((l.ask_radius, l.ask_pad, l.ask_option_radius, l.ask_option_gap, l.ask_key_radius), (RAD_LG, SP_4, RAD_MD, 2., RAD_SM));
-        assert_eq!((l.composer_radius, l.composer_out, l.thumb_radius), (RAD_LG, 0., SP_1));
+        assert_eq!((l.composer_radius, l.composer_out, l.thumb_radius, l.icon_button), (RAD_LG, 0., SP_1, crate::scale::SP_5));
         assert!(!l.pill_buttons && l.tool_pill.is_none() && l.steps_card.is_none() && l.plan_card.is_none() && l.composer_shadow.is_none() && l.tones.is_none());
         assert_eq!((l.cut_h(), l.cut_fade()), (CUT_H, CUT_FADE));
         for dark in [false, true] {

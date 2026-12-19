@@ -139,6 +139,9 @@ frame marks every row "não medido", so these are the proposal's own numbers.
 | Tool line (a group's and a single tool's) | plain words | a pill 28.33 tall, 11.67 of side padding, text 12.75, filled with the text colour at 6% (dark) or 5% (light) |
 | Steps of an open group, the open plan | under a rule at the left | a card with a thin outline, radius 13.33 (plan 15), 13.33 of side padding |
 | A step's output and diff boxes: radius | 10 | 13.33 |
+| Thought line | plain words | the same pill as a tool line |
+| An error's retry and copy | 24, square | 25, round, with a thin outline |
+| A waiting message's controls | small buttons | the same, as pills |
 | Thumbnail on a tool line: radius | 4 | 6.67 |
 | Question form: radius, padding | 14, 16 | 16.67, 15; options radius 10 and 3.33 apart, key radius 5.83, Skip and Send as pills |
 | Composer: radius | 14 | 20, reaching 15.83 past the column on each side (the question over it too), its own soft shadow |
@@ -153,8 +156,9 @@ Three departures from the frame, on purpose:
   and status colour on the three surfaces of both themes.
 * **No new behaviour.** The frames draw things that would be new behaviour (a plan with "Review" and "Follow the plan", the folder and
   branch chips inside the composer's box). They are not built: a style changes how the existing rows look, nothing else.
-* **What the style does not reach yet**: the thought line, the error row's buttons and the messages waiting over the composer keep the
-  default numbers; the frame draws them as pills too.
+* **Messages waiting.** The frame draws the queue as rows pinned over the composer; Moe draws a waiting message as a faded bubble at the
+  end of the transcript with its controls (card #648), and a style does not move it. In the Antigravity style the bubble has the
+  style's numbers and the controls are pills.
 
 ## Old transcripts
 

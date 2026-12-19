@@ -399,12 +399,15 @@ impl Ui {
 
     /// The buttons and the label under a queued message (card #648): send now, edit, remove. They show on hover and when one has the keyboard focus.
     pub fn queued_controls<V: ShellActions>(&self, i: &I18n, sid: u64, mid: u64, changing: bool, steering: bool, group: String, p: &Pal, cx: &mut Context<V>) -> Div {
+        // The controls are pills when the style's buttons are (card #756).
+        let pills = self.look().pill_buttons && self.chat_look;
         let act = |id: &'static str, label: &str, tip: &str, op: QueueOp, cx: &mut Context<V>| {
             let (label, tip) = (label.to_string(), tip.to_string());
             div().debug_selector(move || format!("{id}-{mid}")).child(
                 Button::new(eid(id, mid))
                     .ghost()
                     .xsmall()
+                    .when(pills, gpui::Styled::rounded_full)
                     .label(label)
                     .disabled(changing)
                     .opacity(0.)
