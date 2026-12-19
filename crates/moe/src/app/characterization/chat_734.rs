@@ -222,6 +222,58 @@ fn the_actions_of_a_message_exist_only_under_the_pointer(cx: &mut gpui::TestAppC
     assert_eq!(b(vcx, "answer"), answer);
 }
 
+fn tall_question() -> Item {
+    let options: Vec<_> = (1..=9).map(|n| json!([format!("Opção {n}"), format!("uma descrição comprida da opção {n}, que não cabe inteira na linha e por isso é cortada na borda")])).collect();
+    let p: Permission = serde_json::from_value(json!({
+        "rpc_id": 8, "title": "Questions", "command": null, "answer": null,
+        "options": [{"id": "no", "name": "Dismiss", "kind": "reject_once"}],
+        "questions": [
+            {"header": "tema", "question": "Qual tema eu aplico primeiro no checkout?", "multi": false, "options": options},
+            {"header": "prazo", "question": "Para quando?", "multi": false, "options": [["Hoje", ""], ["Amanhã", ""]]}
+        ],
+        "picked": [Vec::<usize>::new(), Vec::<usize>::new()]
+    }))
+    .unwrap();
+    Item::Permission(p)
+}
+
+/// A question with many options, in a short window: the composer is whole and at the bottom, the form is over it inside the window,
+/// and its rows are compact (title and description on one line, a small key, Skip and Send small on one line).
+#[gpui::test]
+fn the_composer_stays_whole_under_a_tall_question_and_the_form_is_compact(cx: &mut gpui::TestAppContext) {
+    for height in [900., 520., 380.] {
+        let (m, vcx, _) = chat(cx, "c734-ask", vec![user("aplica o tema"), tall_question()], true, false, (1100., height), "ask-card");
+        super::settle_layout(vcx, &["composer-dock", "composer-box", "composer-chin"]);
+        let window = vcx.update(|w, _| w.viewport_size());
+        let (dock, boxb, chin) = (b(vcx, "composer-dock"), b(vcx, "composer-box"), b(vcx, "composer-chin"));
+        assert!(chin.bottom() <= window.height, "h={height}: the chin is inside the window: {chin:?}");
+        assert!(boxb.size.height >= z(40.) && boxb.bottom() <= chin.top(), "h={height}: the box is whole, over its chin: {boxb:?}");
+        assert!(dock.bottom() <= boxb.top() && dock.top() >= gpui::px(0.), "h={height}: the form is over the box, inside the window: {dock:?}");
+        if height < 900. {
+            continue;
+        }
+        // The compact form.
+        let (card, rows) = (b(vcx, "ask-card"), b(vcx, "ask-rows"));
+        assert!(rows.size.height <= z(ASK_ROW_H * moe_ui::chat_look::ASK_ROWS_MAX) + gpui::px(1.), "the rows stop at 6.5 and scroll inside: {rows:?}");
+        assert!(card.size.height <= z(340.), "ten options fit a form of fixed size: {card:?}");
+        let (row, key, title, desc) = (b(vcx, "ask-opt-0"), b(vcx, "ask-key-0"), b(vcx, "ask-title-0"), b(vcx, "ask-desc-0"));
+        assert!(near(row.size.height, z(ASK_ROW_H)), "a row is {ASK_ROW_H} units tall: {row:?}");
+        assert!(key.size.width <= z(moe_ui::theme::GLYPH_MD) + gpui::px(1.) && key.right() <= title.left(), "the key is a small badge before the title: {key:?}");
+        assert!(title.right() <= desc.left() && near(title.center().y, desc.center().y), "the description is beside the title, on its line: {title:?} {desc:?}");
+        assert!(desc.right() <= row.right(), "and is cut at the row's edge: {desc:?} {row:?}");
+        assert!(drawn(vcx, "ask-position"), "two questions: the position is shown");
+        let (skip, send, hint) = (b(vcx, "ask-skip"), b(vcx, "ask-send"), b(vcx, "ask-hint"));
+        assert!(near(skip.center().y, send.center().y) && skip.right() <= send.left(), "Skip and Send are on one line: {skip:?} {send:?}");
+        assert!(skip.size.height <= z(ASK_ROW_H) && send.size.height <= z(ASK_ROW_H), "and small");
+        assert!(send.right() <= card.right() && hint.left() >= card.left() && hint.right() <= skip.left(), "the hint is at the left of them");
+        assert!(drawn(vcx, "ask-waiting"), "the transcript keeps a quiet line where the question was asked");
+        // The form still answers: a pick marks the row and Send goes on to the next question.
+        click(&m, vcx, "ask-opt-1");
+        click(&m, vcx, "ask-send");
+        assert!(drawn(vcx, "ask-card") && !drawn(vcx, "ask-opt-5"), "the second question, with its two options, is on screen");
+    }
+}
+
 /// No message draws an avatar or a character: the answer starts at the column's left edge and a bot's reply has only its name. The
 /// rollback switch brings the face back.
 #[gpui::test]
