@@ -1,18 +1,18 @@
 chat light tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
-chat light tb-row Bounds { origin: Point { x: 101px, y: 0px }, size: Size { 1819px × 53px } }
-chat light tb-mid Bounds { origin: Point { x: 298px, y: 0px }, size: Size { 1622px × 53px } }
-chat light tb-title Bounds { origin: Point { x: 423.5px, y: 13px }, size: Size { 111px × 27px } }
+chat light tb-row Bounds { origin: Point { x: 91px, y: 0px }, size: Size { 1829px × 53px } }
+chat light tb-mid Bounds { origin: Point { x: 297.5px, y: 0px }, size: Size { 1622.5px × 53px } }
+chat light tb-title Bounds { origin: Point { x: 423px, y: 13px }, size: Size { 111px × 27px } }
 chat light tb-new -
-chat light tb-back Bounds { origin: Point { x: 139.5px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
-chat light tb-fwd Bounds { origin: Point { x: 178px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+chat light tb-back Bounds { origin: Point { x: 127px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+chat light tb-fwd Bounds { origin: Point { x: 163px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 chat light tb-activity Bounds { origin: Point { x: 1833.5px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 chat light tb-panes Bounds { origin: Point { x: 1872px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
-chat light toggle-sidebar Bounds { origin: Point { x: 101px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+chat light toggle-sidebar Bounds { origin: Point { x: 91px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 chat light sb-top Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 277.5px × 43px } }
 chat light sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size { 33.5px × 33.5px } }
 chat light sb-search -
 chat light sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
-chat light sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
+chat light sb-tabs Bounds { origin: Point { x: 201px, y: 9.5px }, size: Size { 86px × 33.5px } }
 chat light sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 chat light project-icon -
 chat light composer-box Bounds { origin: Point { x: 472.5px, y: 954.5px }, size: Size { 921.5px × 68px } }
@@ -39,20 +39,20 @@ chat light lane-needs_you -
 chat light lane-ready -
 chat light lane-done -
 chat dark tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
-chat dark tb-row Bounds { origin: Point { x: 101px, y: 0px }, size: Size { 1819px × 53px } }
-chat dark tb-mid Bounds { origin: Point { x: 298px, y: 0px }, size: Size { 1622px × 53px } }
-chat dark tb-title Bounds { origin: Point { x: 423.5px, y: 13px }, size: Size { 111px × 27px } }
+chat dark tb-row Bounds { origin: Point { x: 91px, y: 0px }, size: Size { 1829px × 53px } }
+chat dark tb-mid Bounds { origin: Point { x: 297.5px, y: 0px }, size: Size { 1622.5px × 53px } }
+chat dark tb-title Bounds { origin: Point { x: 423px, y: 13px }, size: Size { 111px × 27px } }
 chat dark tb-new -
-chat dark tb-back Bounds { origin: Point { x: 139.5px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
-chat dark tb-fwd Bounds { origin: Point { x: 178px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+chat dark tb-back Bounds { origin: Point { x: 127px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+chat dark tb-fwd Bounds { origin: Point { x: 163px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 chat dark tb-activity Bounds { origin: Point { x: 1833.5px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 chat dark tb-panes Bounds { origin: Point { x: 1872px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
-chat dark toggle-sidebar Bounds { origin: Point { x: 101px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+chat dark toggle-sidebar Bounds { origin: Point { x: 91px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 chat dark sb-top Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 277.5px × 43px } }
 chat dark sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size { 33.5px × 33.5px } }
 chat dark sb-search -
 chat dark sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
-chat dark sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
+chat dark sb-tabs Bounds { origin: Point { x: 201px, y: 9.5px }, size: Size { 86px × 33.5px } }
 chat dark sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 chat dark project-icon -
 chat dark composer-box Bounds { origin: Point { x: 472.5px, y: 954.5px }, size: Size { 921.5px × 68px } }
@@ -79,20 +79,20 @@ chat dark lane-needs_you -
 chat dark lane-ready -
 chat dark lane-done -
 board light tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
-board light tb-row Bounds { origin: Point { x: 101px, y: 0px }, size: Size { 1819px × 53px } }
-board light tb-mid Bounds { origin: Point { x: 298px, y: 0px }, size: Size { 1622px × 53px } }
-board light tb-title Bounds { origin: Point { x: 433.5px, y: 13px }, size: Size { 132px × 27px } }
+board light tb-row Bounds { origin: Point { x: 91px, y: 0px }, size: Size { 1829px × 53px } }
+board light tb-mid Bounds { origin: Point { x: 297.5px, y: 0px }, size: Size { 1622.5px × 53px } }
+board light tb-title Bounds { origin: Point { x: 433px, y: 13px }, size: Size { 132px × 27px } }
 board light tb-new -
-board light tb-back Bounds { origin: Point { x: 139.5px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
-board light tb-fwd Bounds { origin: Point { x: 178px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+board light tb-back Bounds { origin: Point { x: 127px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+board light tb-fwd Bounds { origin: Point { x: 163px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 board light tb-activity -
 board light tb-panes -
-board light toggle-sidebar Bounds { origin: Point { x: 101px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+board light toggle-sidebar Bounds { origin: Point { x: 91px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 board light sb-top Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 277.5px × 43px } }
 board light sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size { 33.5px × 33.5px } }
 board light sb-search -
 board light sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
-board light sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
+board light sb-tabs Bounds { origin: Point { x: 201px, y: 9.5px }, size: Size { 86px × 33.5px } }
 board light sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 board light project-icon -
 board light composer-box -
@@ -119,20 +119,20 @@ board light lane-needs_you Bounds { origin: Point { x: 1177px, y: 236.5px }, siz
 board light lane-ready Bounds { origin: Point { x: 1460.5px, y: 236.5px }, size: Size { 269px × 824.5px } }
 board light lane-done Bounds { origin: Point { x: 1744px, y: 236.5px }, size: Size { 269px × 824.5px } }
 board dark tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
-board dark tb-row Bounds { origin: Point { x: 101px, y: 0px }, size: Size { 1819px × 53px } }
-board dark tb-mid Bounds { origin: Point { x: 298px, y: 0px }, size: Size { 1622px × 53px } }
-board dark tb-title Bounds { origin: Point { x: 433.5px, y: 13px }, size: Size { 132px × 27px } }
+board dark tb-row Bounds { origin: Point { x: 91px, y: 0px }, size: Size { 1829px × 53px } }
+board dark tb-mid Bounds { origin: Point { x: 297.5px, y: 0px }, size: Size { 1622.5px × 53px } }
+board dark tb-title Bounds { origin: Point { x: 433px, y: 13px }, size: Size { 132px × 27px } }
 board dark tb-new -
-board dark tb-back Bounds { origin: Point { x: 139.5px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
-board dark tb-fwd Bounds { origin: Point { x: 178px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+board dark tb-back Bounds { origin: Point { x: 127px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+board dark tb-fwd Bounds { origin: Point { x: 163px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 board dark tb-activity -
 board dark tb-panes -
-board dark toggle-sidebar Bounds { origin: Point { x: 101px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+board dark toggle-sidebar Bounds { origin: Point { x: 91px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 board dark sb-top Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 277.5px × 43px } }
 board dark sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size { 33.5px × 33.5px } }
 board dark sb-search -
 board dark sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
-board dark sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
+board dark sb-tabs Bounds { origin: Point { x: 201px, y: 9.5px }, size: Size { 86px × 33.5px } }
 board dark sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 board dark project-icon -
 board dark composer-box -
@@ -159,20 +159,20 @@ board dark lane-needs_you Bounds { origin: Point { x: 1177px, y: 236.5px }, size
 board dark lane-ready Bounds { origin: Point { x: 1460.5px, y: 236.5px }, size: Size { 269px × 824.5px } }
 board dark lane-done Bounds { origin: Point { x: 1744px, y: 236.5px }, size: Size { 269px × 824.5px } }
 settings light tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
-settings light tb-row Bounds { origin: Point { x: 101px, y: 0px }, size: Size { 1819px × 53px } }
-settings light tb-mid Bounds { origin: Point { x: 298px, y: 0px }, size: Size { 1622px × 53px } }
-settings light tb-title Bounds { origin: Point { x: 312.5px, y: 13px }, size: Size { 61px × 27px } }
+settings light tb-row Bounds { origin: Point { x: 91px, y: 0px }, size: Size { 1829px × 53px } }
+settings light tb-mid Bounds { origin: Point { x: 297.5px, y: 0px }, size: Size { 1622.5px × 53px } }
+settings light tb-title Bounds { origin: Point { x: 312px, y: 13px }, size: Size { 61px × 27px } }
 settings light tb-new -
-settings light tb-back Bounds { origin: Point { x: 139.5px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
-settings light tb-fwd Bounds { origin: Point { x: 178px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+settings light tb-back Bounds { origin: Point { x: 127px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+settings light tb-fwd Bounds { origin: Point { x: 163px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 settings light tb-activity -
 settings light tb-panes -
-settings light toggle-sidebar Bounds { origin: Point { x: 101px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+settings light toggle-sidebar Bounds { origin: Point { x: 91px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 settings light sb-top Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 277.5px × 43px } }
 settings light sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size { 33.5px × 33.5px } }
 settings light sb-search -
 settings light sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
-settings light sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
+settings light sb-tabs Bounds { origin: Point { x: 201px, y: 9.5px }, size: Size { 86px × 33.5px } }
 settings light sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 settings light project-icon -
 settings light composer-box Bounds { origin: Point { x: 648px, y: 954.5px }, size: Size { 921.5px × 68px } }
@@ -199,20 +199,20 @@ settings light lane-needs_you -
 settings light lane-ready -
 settings light lane-done -
 settings dark tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
-settings dark tb-row Bounds { origin: Point { x: 101px, y: 0px }, size: Size { 1819px × 53px } }
-settings dark tb-mid Bounds { origin: Point { x: 298px, y: 0px }, size: Size { 1622px × 53px } }
-settings dark tb-title Bounds { origin: Point { x: 312.5px, y: 13px }, size: Size { 61px × 27px } }
+settings dark tb-row Bounds { origin: Point { x: 91px, y: 0px }, size: Size { 1829px × 53px } }
+settings dark tb-mid Bounds { origin: Point { x: 297.5px, y: 0px }, size: Size { 1622.5px × 53px } }
+settings dark tb-title Bounds { origin: Point { x: 312px, y: 13px }, size: Size { 61px × 27px } }
 settings dark tb-new -
-settings dark tb-back Bounds { origin: Point { x: 139.5px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
-settings dark tb-fwd Bounds { origin: Point { x: 178px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+settings dark tb-back Bounds { origin: Point { x: 127px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+settings dark tb-fwd Bounds { origin: Point { x: 163px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 settings dark tb-activity -
 settings dark tb-panes -
-settings dark toggle-sidebar Bounds { origin: Point { x: 101px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
+settings dark toggle-sidebar Bounds { origin: Point { x: 91px, y: 9.5px }, size: Size { 33.5px × 33.5px } }
 settings dark sb-top Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 277.5px × 43px } }
 settings dark sb-new Bounds { origin: Point { x: 253.5px, y: 68px }, size: Size { 33.5px × 33.5px } }
 settings dark sb-search -
 settings dark sb-search-wrap Bounds { origin: Point { x: 9.5px, y: 63.5px }, size: Size { 239px × 43px } }
-settings dark sb-tabs Bounds { origin: Point { x: 216.5px, y: 9.5px }, size: Size { 86px × 33.5px } }
+settings dark sb-tabs Bounds { origin: Point { x: 201px, y: 9.5px }, size: Size { 86px × 33.5px } }
 settings dark sb-footer Bounds { origin: Point { x: 9.5px, y: 1032px }, size: Size { 277.5px × 43px } }
 settings dark project-icon -
 settings dark composer-box Bounds { origin: Point { x: 648px, y: 954.5px }, size: Size { 921.5px × 68px } }

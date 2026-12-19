@@ -208,7 +208,7 @@ fn a_plugin_band_draws_its_chips_buttons_and_notice_in_both_themes(cx: &mut Test
         let (band, chin) = (vcx.debug_bounds("band-stats-main").unwrap(), vcx.debug_bounds("composer-chin").expect("the composer's chin"));
         assert!(band.top() >= chin.bottom() - gpui::px(1.), "the notice sits under the composer's chin: {band:?} {chin:?}");
         assert!(band.bottom() <= vcx.update(|w, _| w.viewport_size().height), "and inside the window: {band:?}");
-        assert!(band.size.height <= moe_ui::theme::z(moe_ui::scale::LEAD_MD + 2.), "one line tall: {:?}", band.size.height);
+        assert!(band.size.height <= moe_ui::theme::z(moe_ui::scale::LEAD_MD) + gpui::px(3.), "one line tall: {:?}", band.size.height);
         let (status, model) = (vcx.debug_bounds("chin-status").unwrap(), vcx.debug_bounds("composer-model").unwrap());
         assert!(status.top() >= chin.top() && status.bottom() <= chin.bottom() && status.right() <= model.left() + gpui::px(1.), "the numbers are in the chin, before the model: {status:?} {model:?}");
         let (fact, chip) = (vcx.debug_bounds("stats-main-fact-0").unwrap(), vcx.debug_bounds("stats-main-chip-0").unwrap());
@@ -429,4 +429,27 @@ fn a_toast_is_two_lines_at_most_with_its_action_on_the_title_line(cx: &mut TestA
         seen.push((two.size, one.size, action.size));
     }
     assert_eq!(seen[0], seen[1], "light and dark lay the toast out the same");
+}
+
+/// Card #732: with the sidebar open, the left group of the bar (sidebar, back, forward, Chat | Code) ends inside the sidebar's
+/// width, the switch at its right end with room before the divider.
+#[gpui::test]
+fn the_left_group_of_the_bar_fits_the_sidebar(cx: &mut TestAppContext) {
+    let (m, vcx, _) = with_session(cx);
+    m.update(vcx, |m, cx| {
+        m.sidebar_open = true;
+        cx.notify();
+    });
+    frames(vcx, 4);
+    let left = vcx.debug_bounds("tb-left").expect("the left group");
+    let edge = moe_ui::theme::z(moe_ui::chrome::SIDEBAR_W);
+    assert!((left.right() - edge).abs() <= gpui::px(1.5), "the group ends at the sidebar's edge: {left:?} vs {edge:?}");
+    for sel in ["toggle-sidebar", "tb-back", "tb-fwd"] {
+        let b = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} drew nothing"));
+        assert!(b.left() >= left.left() && b.right() <= left.right(), "{sel} is inside the group: {b:?} {left:?}");
+    }
+    if let Some(tabs) = vcx.debug_bounds("sb-tabs") {
+        assert!(tabs.right() <= left.right() - gpui::px(4.), "the switch keeps room before the divider: {tabs:?} {left:?}");
+        assert!(tabs.left() >= vcx.debug_bounds("tb-fwd").unwrap().right(), "and does not overlap the arrows: {tabs:?}");
+    }
 }

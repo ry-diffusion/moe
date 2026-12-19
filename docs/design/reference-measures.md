@@ -75,7 +75,7 @@ ones are **unverified**: our estimate, the same steps mirrored on a near-white s
 ### Glass (card #732)
 
 On macOS the window is drawn over the blurred desktop. The root paints `Pal::rail()` (the `chrome` token at
-`glass_alpha`: 0.78 dark, 0.82 light, both **unverified**) while the sidebar is open, so the sidebar and its part of the title
+`glass_alpha`: 0.94 dark, 0.96 light; the measured sidebar is within a step of the solid token, so the fill is nearly opaque; the exact opacity is **unverified**) while the sidebar is open, so the sidebar and its part of the title
 bar are translucent; the main area and the title bar over it paint the opaque `content`. On Windows and Linux, and on macOS
 with "Reduce transparency" on (or `MOE_REDUCE_TRANSPARENCY=1`), the window is opaque and `rail()` is the solid `chrome`.
 
@@ -84,7 +84,7 @@ with "Reduce transparency" on (or `MOE_REDUCE_TRANSPARENCY=1`), the window is op
 | Measure | Reference | In Moe (units → points) |
 |---|---|---|
 | Bar height | 54, 1-point rule under it | `BAR_H` 45 → 54 |
-| First button after the window buttons | 101 from the window's edge | left pad 84 → 100.8 |
+| First button after the window buttons | 101 from the window's edge, on a 358-point sidebar | left pad 76 → 91.2: Moe's sidebar is 297.6 points, and the group must end inside it |
 | Segmented switch: track | 33.5 tall, radius 10 | `SEG_H` 28 → 33.6, `SEG_RADIUS` 8 → 9.6 |
 | Segmented switch: icon segment | 43 wide, the pill under the selected one | `SEG_ICON_W` 36 → 43.2 |
 | Title | about 16.6, regular weight; a "…" menu after it | `TXT_BASE` 14 → 16.8, regular |

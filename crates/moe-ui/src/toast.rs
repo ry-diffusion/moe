@@ -453,7 +453,8 @@ mod tests {
             let own = Toast { plugin: APP.into(), id: "card".into(), n: n("Card integrado", false, Progress::None), at: 0 };
             assert_eq!(toast_text(&own, &i), ToastText { title: "Card integrado".into(), detail: None, icon: None });
         }
-        assert!(TOAST_MAX_H <= 64., "two lines and the paddings: {TOAST_MAX_H}");
-        assert!(TOAST_PAD_Y < TOAST_PAD_X, "the toast is tighter above and below than at the sides");
+        // Two lines and the paddings; tighter above and below than at the sides.
+        const { assert!(TOAST_MAX_H <= 64.) };
+        const { assert!(TOAST_PAD_Y < TOAST_PAD_X) };
     }
 }

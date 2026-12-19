@@ -62,10 +62,11 @@ impl Glass {
     }
 }
 
-/// Opacity of the sidebar's fill over the blurred window. UNVERIFIED: an estimate that lets the desktop show through softly
-/// in both themes (the reference value was not measured).
+/// Opacity of the sidebar's fill over the blurred window. The measured sidebar paints almost its solid grey (the reference
+/// surface is within a step of the `chrome` token on any desktop), so the fill is nearly opaque and the desktop only tints it:
+/// at 0.78 a bright wallpaper turned the dark sidebar into a mid grey. The exact reference opacity is UNVERIFIED.
 pub fn glass_alpha(dark: bool) -> f32 {
-    if dark { 0.78 } else { 0.82 }
+    if dark { 0.94 } else { 0.96 }
 }
 
 impl Pal {
@@ -258,7 +259,7 @@ mod tests {
             assert!(p.acc.s > 0.3, "the accent is the one colour");
         }
         // Dark selection over the dark bar is the frame's selected row (#464646), within a step.
-        let over = |fg: Hsla, bg: Hsla| { let (f, b) = (rgb_of(fg).0 as f32, rgb_of(bg).0 as f32); (b + (f - b) * fg.a).round() as i32 };
+        let over = |fg: Hsla, bg: Hsla| { let (f, b) = (f32::from(rgb_of(fg).0), f32::from(rgb_of(bg).0)); (b + (f - b) * fg.a).round() as i32 };
         assert!((over(d.sel, d.chrome) - 0x46).abs() <= 2, "{:02X}", over(d.sel, d.chrome));
     }
 

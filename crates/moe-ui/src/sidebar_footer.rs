@@ -254,8 +254,8 @@ mod tests {
     /// Card #732: the identity in grey first, the app's items, then a section per kind, each after a divider.
     #[test]
     fn the_account_menu_has_a_grey_identity_and_sections_with_dividers() {
-        let rows = menu_rows(&identity("Eu", Some("Empresa")), "Ajustes", "Idioma", Some("Arquivadas (3)".into()), Some(("Falar com um bot".into(), vec!["Moe".into()])));
         use MenuRow::{Header, Item, Separator};
+        let rows = menu_rows(&identity("Eu", Some("Empresa")), "Ajustes", "Idioma", Some("Arquivadas (3)".into()), Some(("Falar com um bot".into(), vec!["Moe".into()])));
         assert_eq!(
             rows,
             vec![

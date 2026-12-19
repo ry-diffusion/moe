@@ -183,21 +183,22 @@ impl Ui {
         let status_actions = if crate::chat_look::status_place(self.chat_look) == crate::chat_look::StatusPlace::Chin { crate::bands::status_parts(&shell.plugin_bands()).1 } else { Vec::new() };
         // Plugin progress notices (ADR 0059): memory only, between the title and the controls.
         let progress_chip = self.progress_chip(shell, &cx.entity(), viewport < z(crate::progress_chip::NARROW_PX), Some(shell.progress_pop()), &p);
-        // Past the traffic lights: the reference bar starts its first button 101 points from the window's edge.
+        // Past the traffic lights (they end 81 points from the window's edge). The reference starts its first button at 101
+        // points on a 358-point sidebar; Moe's sidebar is narrower (297.6), so the group starts at 91 to end inside it.
         #[cfg(target_os = "macos")]
-        let left_pad = 84.;
+        let left_pad = 76.;
         #[cfg(not(target_os = "macos"))]
         let left_pad = 12.;
         TitleBar::new().h(z(BAR_H)).pl(z(left_pad)).bg(gpui::transparent_black()).border_b_1().border_color(p.line).child(
             h_flex().debug_selector(|| "tb-row".into()).w(viewport - z(left_pad)).h_full().min_w_0().overflow_hidden()
                 .child(
-                    h_flex().flex_none().h_full().gap(z(SP_1)).pr(z(SP_2))
+                    h_flex().debug_selector(|| "tb-left".into()).flex_none().h_full().gap(z(2.)).pr(z(SP_2))
                         .when(open, |d| d.w(z(SIDEBAR_W - left_pad)).border_r_1().border_color(p.line))
-                        .child(tool("toggle-sidebar", ph!("sidebar-simple"), open, true, format!("{} (⌃⌘S)", i.t("sidebar"))).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))))
+                        .child(tool("toggle-sidebar", ph!("sidebar-simple"), false, true, format!("{} (⌃⌘S)", i.t("sidebar"))).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))))
                         .when(!open, |d| d.child(div().flex_none().debug_selector(|| "tb-new".into()).child(crate::sidebar_top::new_button("tb-new", i.t("new-menu"), p, crate::sidebar_top::new_menu(cx.entity())))))
                         .child(tool("tb-back", ph!("caret-left"), false, back, format!("{} (⌘[)", i.t("m-back"))).when(back, |d| d.on_click(cx.listener(|this, _, _, cx| this.go(true, cx)))))
                         .child(tool("tb-fwd", ph!("caret-right"), false, fwd, format!("{} (⌘])", i.t("m-forward"))).when(fwd, |d| d.on_click(cx.listener(|this, _, _, cx| this.go(false, cx)))))
-                        .when(shell.tabs_enabled(), |d| d.child(crate::sidebar_tabs::tab_switch(shell, p, cx))),
+                        .when(shell.tabs_enabled(), |d| d.child(div().flex_none().when(open, gpui::Styled::ml_auto).child(crate::sidebar_tabs::tab_switch(shell, p, cx)))),
                 )
                 .child(
                     // Over the main area the bar is the opaque main surface; only its part over the sidebar is glass (card #732).
