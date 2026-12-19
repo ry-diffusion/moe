@@ -375,9 +375,10 @@ mod tests {
         let dir = std::env::temp_dir();
         let file = dir.join(format!("moe-bench-gc-{}", std::process::id()));
         let started = Instant::now();
-        let (ok, _) = sh(&dir, &format!("sleep 300 & echo $! > {}; wait", file.display()), Duration::from_secs(1));
+        // The timeout leaves the shell room to start and write the pid file even when the machine is busy (a gate runs the whole suite at once).
+        let (ok, _) = sh(&dir, &format!("sleep 300 & echo $! > {}; wait", file.display()), Duration::from_secs(5));
         assert!(!ok);
-        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
         let pid = std::fs::read_to_string(&file).unwrap();
         let _ = std::fs::remove_file(&file);
         let deadline = Instant::now() + Duration::from_secs(5);

@@ -39,7 +39,7 @@ fn inbox_card(project: &Path, title: &str) -> moe_db::Card {
 }
 
 fn request(project: &Path, card: i64) -> SpawnRequest {
-    SpawnRequest { project: project.to_path_buf(), card, brief: "make it so".into(), acknowledged: false, agent: None, model: None, from: None, free: None }
+    SpawnRequest { project: project.to_path_buf(), card, brief: "make it so".into(), acknowledged: false, agent: None, model: None, from: None, free: None, queue: None }
 }
 
 fn barrier(h: &HostHandle) {

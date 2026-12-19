@@ -12,7 +12,8 @@ use crate::edit::{Assign, SessionEdit};
 use crate::host::Host;
 use crate::store;
 use super::model_pick::{ModelInputs, ModelSource, check_model_engine, choose_worker_model, is_design_card};
-use super::{base_branch, ensure_worktree, role_pick, setup_worktree, worker_prompt, worktree_dir, LEASE};
+use super::queue::{preempt_victim, queue_enabled, resume_text, QueueMode};
+use super::{base_branch, ensure_worktree, project_key, role_pick, setup_worktree, wip_limit, worker_prompt, worktree_dir, LEASE};
 
 /// What the Host starts a session with when nothing else says (what the user last picked in the window). The shell posts it when the
 /// user changes it; a Host with no window keeps the defaults.
@@ -45,6 +46,8 @@ pub struct SpawnRequest {
     pub from: Option<u64>,
     /// Free bytes of Moe's data volume, when the caller read them.
     pub free: Option<u64>,
+    /// With the project's start queue on and the slots full: where the card goes (card #737). `None` is the end of the queue.
+    pub queue: Option<QueueMode>,
 }
 
 /// The answer: the worker's JSON, or the text of a hold or a refusal.
@@ -60,7 +63,7 @@ impl Host {
 
     /// The order the refusals always came in: caller, lane, disk, WIP, blockers, a live session, then the consequences gate and the base branch.
     fn spawn_worker_to(&mut self, req: SpawnRequest, tx: oneshot::Sender<SpawnReply>) {
-        let SpawnRequest { project, card: id, brief, acknowledged, agent: agent_arg, model: model_arg, from, free } = req;
+        let SpawnRequest { project, card: id, brief, acknowledged, agent: agent_arg, model: model_arg, from, free, queue } = req;
         let caller_role = from.and_then(|f| self.session(f)).map(|s| s.role.clone());
         if caller_role.as_deref() == Some("worker") {
             let _ = tx.send(Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into()));
@@ -70,9 +73,35 @@ impl Host {
             let _ = tx.send(Err("no such card".into()));
             return;
         };
-        if let Err(e) = self.spawn_refusal(&project, &card, free) {
+        // The start queue (card #737): with it on and the slots full, the answer is a place in line, not a refusal.
+        let full = queue_enabled(&project) && self.wip_full(&project);
+        if let Err(e) = self.spawn_refusal_with(&project, &card, free, !full) {
             let _ = tx.send(Err(e));
             return;
+        }
+        let mut paused = None;
+        if full {
+            store::log_card("brief", id, "brief", &brief);
+            let mode = queue.unwrap_or_default();
+            if mode != QueueMode::Now {
+                let _ = tx.send(self.queued_reply(&project, id, mode, None));
+                return;
+            }
+            // `now`: the lowest-priority building worker pauses; nobody to pause means the card takes the top of the line.
+            let key = project_key(&project);
+            let mine: Vec<moe_db::Card> = self.cards_sorted.iter().filter(|c| c.project == key).cloned().collect();
+            match preempt_victim(&mine).map(|v| (v, self.pause_worker(v, id))) {
+                Some((v, Ok(()))) => paused = Some(v),
+                Some((v, Err(e))) => {
+                    tracing::warn!(card = v, error = %e, "preemption refused");
+                    let _ = tx.send(self.queued_reply(&project, id, mode, Some("no worker could be paused")));
+                    return;
+                }
+                None => {
+                    let _ = tx.send(self.queued_reply(&project, id, mode, Some("no worker could be paused (only gates, urgent or blocked cards are running)")));
+                    return;
+                }
+            }
         }
         // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last brief, including after the gate below holds it.
         store::log_card("brief", id, "brief", &brief);
@@ -84,12 +113,27 @@ impl Host {
             Ok(Some(held)) => {
                 let _ = tx.send(Ok(held));
             }
-            Ok(None) => self.spawn_worker_go(&project, &card, brief, (agent_arg, model_arg), from, tx),
+            Ok(None) => self.spawn_worker_go(&project, &card, brief, (agent_arg, model_arg), from, paused, tx),
         }
     }
 
+    /// Whether the project's worker slots are full (the number `wip_refusal` compares).
+    pub fn wip_full(&self, project: &Path) -> bool {
+        let key = project_key(project);
+        self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64 >= wip_limit(project)
+    }
+
+    /// The answer of a spawn that joined the queue: never an error, the place in line (and why, when the card could not start at once).
+    fn queued_reply(&mut self, project: &Path, id: i64, mode: QueueMode, why: Option<&str>) -> SpawnReply {
+        let pos = self.queue_card(project, id, mode.place())?;
+        let autopilot = self.autopilot_on(project);
+        let text = format!("queued: card #{id} is number {pos} in line{}{}", why.map_or_default(|w| format!(" ({w})")), if autopilot { "; Autopilot starts it when a slot opens" } else { "; Autopilot is off for this project, so call spawn_worker again when a slot opens" });
+        tracing::info!(card = id, pos, "spawn_worker queued");
+        Ok(json!({"queued": true, "card": id, "position": pos, "message": text}).to_string())
+    }
+
     /// Past the gate: the base branch, the session, the card's cache entry and the lease (an awaited write on moe-io, never on the actor).
-    fn spawn_worker_go(&mut self, project: &Path, card: &moe_db::Card, brief: String, (agent_arg, model_arg): (Option<AgentKind>, Option<String>), from: Option<u64>, tx: oneshot::Sender<SpawnReply>) {
+    fn spawn_worker_go(&mut self, project: &Path, card: &moe_db::Card, brief: String, (agent_arg, model_arg): (Option<AgentKind>, Option<String>), from: Option<u64>, paused: Option<i64>, tx: oneshot::Sender<SpawnReply>) {
         let id = card.id;
         let Some(base) = base_branch(project) else {
             let _ = tx.send(Err("no base branch yet: ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch".into()));
@@ -129,9 +173,16 @@ impl Host {
         let parent = from.or_else(|| self.coordinator(project));
         // A worker's worktree is never a project of its own (`add_project` skips it), so the sidebar's project list does not change here.
         let (level, mode) = (self.new_session.level, self.new_session.perm_mode.clone());
-        let sid = self.insert_session(agent, dir.clone(), parent, Some(branch.clone()), level, &mode);
+        // A card a preemption paused gets its own session back (card #737); one that is gone starts fresh in the same worktree.
+        let resumed = card.paused_session.as_deref().and_then(|k| self.sessions.iter().find(|s| s.key == k && !s.archived)).map(|s| s.id);
+        let sid = if let Some(sid) = resumed {
+            sid
+        } else {
+            let sid = self.insert_session(agent, dir.clone(), parent, Some(branch.clone()), level, &mode);
+            self.edit(sid, SessionEdit::Assign(Assign { role: Some("worker"), level: Some(moe_core::Level::Off), model, card_id: Some(id), branch_name: Some(branch.clone()), worktree: Some(dir.clone()), title: Some(format!("#{id} {}", card.title)), ..Default::default() }));
+            sid
+        };
         let skey = self.session(sid).map_or_default(|s| s.key.clone());
-        self.edit(sid, SessionEdit::Assign(Assign { role: Some("worker"), level: Some(moe_core::Level::Off), model, card_id: Some(id), branch_name: Some(branch.clone()), worktree: Some(dir.clone()), title: Some(format!("#{id} {}", card.title)), ..Default::default() }));
         self.save(sid);
         // Until the lease lands the cache already shows the holder (and the building lane): a second spawn sees the slot taken and the card as held.
         let mut held = card.clone();
@@ -150,14 +201,14 @@ impl Host {
                 if epoch.is_some() {
                     let _ = store::call("persona assign", move |db| super::personas::assign_in(db, &card2)).await;
                 }
-                me.post_named("worker_leased", move |h| h.worker_leased(WorkerLeased { sid, id, project, base, branch, dir, prev_lane, epoch, brief, skey }, tx));
+                me.post_named("worker_leased", move |h| h.worker_leased(WorkerLeased { sid, id, project, base, branch, dir, prev_lane, epoch, brief, skey, resumed: resumed.is_some(), paused }, tx));
             })
             .detach();
     }
 
     /// The lease answered (one actor message): the brief goes out, or the spawn is undone.
     fn worker_leased(&mut self, l: WorkerLeased, tx: oneshot::Sender<SpawnReply>) {
-        let WorkerLeased { sid, id, project, base, branch, dir, prev_lane, epoch, brief, skey } = l;
+        let WorkerLeased { sid, id, project, base, branch, dir, prev_lane, epoch, brief, skey, resumed, paused } = l;
         let Some(epoch) = epoch else {
             tracing::warn!(card = id, sid, "spawn_worker: could not lease the card");
             self.board_dirty();
@@ -177,10 +228,23 @@ impl Host {
                 self.put_card_in_cache(&leased);
             }
         }
-        self.start_worker_brief(sid, id, project, base, epoch, brief);
+        if resumed {
+            // The same session, the same conversation: no brief again, only the new epoch (card #737).
+            self.send_system(sid, resume_text(epoch, &base), "worker");
+        } else {
+            self.start_worker_brief(sid, id, project, base, epoch, brief);
+        }
         self.board_dirty();
-        tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
-        let _ = tx.send(Ok(json!({"session_id": skey, "card": id, "branch": branch, "worktree": dir, "epoch": epoch}).to_string()));
+        tracing::info!(card = id, sid, %branch, epoch, resumed, "worker spawned");
+        let mut reply = json!({"session_id": skey, "card": id, "branch": branch, "worktree": dir, "epoch": epoch});
+        if resumed {
+            reply["resumed"] = json!(true);
+        }
+        if let Some(v) = paused {
+            reply["paused"] = json!(v);
+            reply["message"] = json!(format!("started; #{v} was paused and is next in line"));
+        }
+        let _ = tx.send(Ok(reply.to_string()));
     }
 
     /// Sets the card's worktree up off the actor, then sends the worker its brief. Also run on launch for a worker whose first turn never
@@ -309,4 +373,8 @@ struct WorkerLeased {
     epoch: Option<i64>,
     brief: String,
     skey: String,
+    /// The card's paused session came back: it is told to continue, not briefed again.
+    resumed: bool,
+    /// The card whose worker was paused to make room.
+    paused: Option<i64>,
 }

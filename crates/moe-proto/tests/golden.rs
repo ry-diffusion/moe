@@ -92,6 +92,7 @@ fn card() -> CardView {
         bundle: false,
         model: None,
         agent: None,
+        queue_place: None,
     }
 }
 

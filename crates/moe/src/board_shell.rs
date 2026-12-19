@@ -110,6 +110,19 @@ impl Moe {
         self.board_changed(cx);
     }
 
+    /// The board menu's "Start now", "Next" and "End of the line" (card #737).
+    fn run_queue_start(&mut self, project: &Path, card: i64, mode: moe_ui::board::QueueWhere) {
+        use moe_host::orchestra::queue::QueueMode;
+        use moe_ui::board::QueueWhere;
+        let mode = match mode {
+            QueueWhere::End => QueueMode::End,
+            QueueWhere::Next => QueueMode::Next,
+            QueueWhere::Now => QueueMode::Now,
+        };
+        let project = project.to_path_buf();
+        self.hpost("queue_start", move |h| h.queue_start(project, card, mode));
+    }
+
     /// What a click in a board menu does (the menus carry [`BoardAct`] as data; card #701).
     pub(crate) fn run_board_act(&mut self, project: &Path, act: BoardAct, cx: &mut Context<Self>) {
         match act {
@@ -131,6 +144,21 @@ impl Moe {
                 self.start_orchestrator(project.to_path_buf(), cx);
             }
             BoardAct::Bundle(op) => self.run_bundle_op(project, op, cx),
+            BoardAct::StartQueue(on) => {
+                moe_host::orchestra::queue::set_queue_enabled(project, on);
+                self.board_changed(cx);
+                // The cards' places appear or go: the board is rebuilt.
+                self.hpost("queue_flag", |h| {
+                    h.board_dirty();
+                });
+            }
+            BoardAct::Queue { card, mode } => self.run_queue_start(project, card, mode),
+            BoardAct::QueueReorder(ids) => {
+                let project = project.to_path_buf();
+                self.hpost("queue_reorder", move |h| {
+                    h.queue_reorder(&project, ids);
+                });
+            }
             BoardAct::BundleDetail(pack) => self.open_bundle_detail(pack, cx),
         }
     }
@@ -313,6 +341,9 @@ impl Moe {
                 for n in 1..=6_i64 {
                     out.push(MenuEntry::item(n.to_string(), n == r.prefs.wip_max, BoardAct::WipLimit(n)));
                 }
+                let queue = moe_host::orchestra::queue::queue_enabled(project);
+                out.push(MenuEntry::Separator);
+                out.push(MenuEntry::Item { label: i.t("orch-queue"), checked: queue, disabled: false, act: Some(BoardAct::StartQueue(!queue)) });
             }
             Picker::Reviewers => {
                 out.push(MenuEntry::Label(i.t("orch-reviewers")));

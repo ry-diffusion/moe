@@ -88,6 +88,8 @@ pub enum SessionEdit {
     FillSlot { slot: u64, blocks: Vec<Value>, first: bool },
     Enqueue { message: PendingMessage, place: Place },
     HaltAndArchive,
+    /// A preemption's pause: the agent halts, the session and its conversation stay (card #737).
+    Pause,
     SetChoice { model: Option<String>, effort: Option<String> },
     /// /clear: the conversation and the agent go, an orchestrator keeps `instructions` for its next message.
     Clear { instructions: Option<String> },
@@ -329,6 +331,10 @@ impl Host {
             }
             SessionEdit::HaltAndArchive => {
                 s.halt_and_archive();
+                Edited::Done
+            }
+            SessionEdit::Pause => {
+                s.pause();
                 Edited::Done
             }
             SessionEdit::SetChoice { model, effort } => {

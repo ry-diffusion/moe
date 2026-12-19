@@ -495,6 +495,12 @@ impl Session {
         self.archived = true;
     }
 
+    /// A preemption's pause (card #737): the agent halted, the session kept (not archived), so the next message resumes it with its conversation.
+    pub fn pause(&mut self) {
+        self.halt_agent();
+        self.archived = false;
+    }
+
     /// Drops the agent link after a stop, rewind, migration or exit: nothing is in flight any more,
     /// including a reattach (a stuck `reattaching` would block every later connect, card #318).
     pub fn reset_agent_link(&mut self) {

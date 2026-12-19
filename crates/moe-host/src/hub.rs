@@ -546,6 +546,7 @@ mod tests {
             bundle: false,
             model: None,
             agent: None,
+            queue_place: None,
         }
     }
 

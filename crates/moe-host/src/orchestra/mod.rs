@@ -27,6 +27,7 @@ pub mod notices;
 pub mod personas;
 pub mod picks;
 pub mod prompts;
+pub mod queue;
 pub mod resume;
 pub mod sccache;
 pub mod spawn;
