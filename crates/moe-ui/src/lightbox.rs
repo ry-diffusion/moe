@@ -111,7 +111,7 @@ fn file_name_of(title: &str) -> Option<String> {
 /// Every picture of `items`, in the order the conversation shows them: a message's attachments, an answer's pictures, the pictures a
 /// tool read, and the presented files that are pictures the shell already read (through `moe_core::present`'s path rule: the viewer
 /// never reads a path itself).
-pub fn collect<'a>(items: impl IntoIterator<Item = &'a Item>, presented: &HashMap<String, Presented>, untitled: &str) -> Vec<Pic> {
+pub fn collect<'a, S: std::hash::BuildHasher>(items: impl IntoIterator<Item = &'a Item>, presented: &HashMap<String, Presented, S>, untitled: &str) -> Vec<Pic> {
     let pic = |img: &Img, name: Option<String>| Pic { img: img.clone(), name: name.unwrap_or_else(|| untitled.to_string()).into(), tex: None };
     let mut out = vec![];
     for it in items {
@@ -413,13 +413,12 @@ impl Lightbox {
         for k in want {
             o.texes.entry(k).or_insert_with(|| {
                 let p = &o.pics[k];
-                match &p.tex {
-                    Some(t) => (t.clone(), true),
-                    None => {
-                        // Only the encoded bytes move here; the decode runs in gpui's asset loader, off this thread.
-                        let fmt = gpui::ImageFormat::from_mime_type(&p.img.mime).unwrap_or(gpui::ImageFormat::Png);
-                        (Arc::new(gpui::Image::from_bytes(fmt, p.img.bytes.to_vec())), false)
-                    }
+                if let Some(t) = &p.tex {
+                    (t.clone(), true)
+                } else {
+                    // Only the encoded bytes move here; the decode runs in gpui's asset loader, off this thread.
+                    let fmt = gpui::ImageFormat::from_mime_type(&p.img.mime).unwrap_or(gpui::ImageFormat::Png);
+                    (Arc::new(gpui::Image::from_bytes(fmt, p.img.bytes.to_vec())), false)
                 }
             });
         }

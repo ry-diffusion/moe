@@ -393,7 +393,7 @@ fn open_latency_before_and_after(cx: &mut TestAppContext) {
             // The dialog is laid out from the first frame but hidden; it shows once the morph lands.
             let shown = vcx.update(|_, cx| {
                 let l = crate::morph::layer(cx);
-                l.downcast::<crate::morph::MorphLayer>().ok().is_some_and(|l| l.read(cx).landed_or_idle())
+                l.downcast::<crate::morph::MorphLayer>().is_ok_and(|l| l.read(cx).landed_or_idle())
             });
             if shown {
                 landed = true;
