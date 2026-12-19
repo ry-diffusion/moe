@@ -113,7 +113,6 @@ fn chat<'a>(cx: &'a mut gpui::TestAppContext, key: &str, items: Vec<Item>, runni
 
 const WIN: (f32, f32) = (1400., 900.);
 
-
 /// A long message of yours is a bubble at the right, at most two thirds of the column wide, cut at 9.5 lines under a fade with
 /// "Show more"; the click shows all of it, and a second one cuts it again. A short one has no button.
 #[gpui::test]
@@ -220,6 +219,42 @@ fn the_actions_of_a_message_exist_only_under_the_pointer(cx: &mut gpui::TestAppC
     frames(&m, vcx, 3);
     assert!(actions.iter().all(|s| !drawn(vcx, s)), "the pointer left: the actions are gone");
     assert_eq!(b(vcx, "answer"), answer);
+}
+
+/// At the end, the list follows what arrives and there is no button. Scrolled up, it lets go and the round button is centred over the
+/// composer; its click follows the end again.
+#[gpui::test]
+fn the_list_follows_the_end_and_the_button_appears_once_scrolled_up(cx: &mut gpui::TestAppContext) {
+    let items: Vec<Item> = (0..40).flat_map(|n| [user(&format!("pergunta {n}")), agent(&format!("resposta {n}\n\nmais uma linha\n\ne outra"))]).collect();
+    let (m, vcx, id) = chat(cx, "c734-scroll", items, false, false, (1400., 700.), "composer-box");
+    frames(&m, vcx, 4);
+    assert!(m.update(vcx, |m, _| m.list.is_following_tail()), "an opened chat follows its end");
+    assert!(!drawn(vcx, "chat-latest"), "no button at the end");
+
+    // A new answer while at the end: still following, still no button.
+    m.update(vcx, |m, cx| {
+        let update = json!({"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "chegou agora"}}});
+        m.session_mut(id).unwrap().t.apply(&update);
+        m.refresh_snapshot(cx);
+        cx.notify();
+    });
+    frames(&m, vcx, 4);
+    assert!(m.update(vcx, |m, _| m.list.is_following_tail()) && !drawn(vcx, "chat-latest"));
+
+    // The person scrolls up with the wheel over the transcript.
+    let composer = b(vcx, "composer-box");
+    let over_chat = gpui::point(composer.center().x, composer.top() - gpui::px(200.));
+    vcx.simulate_event(gpui::ScrollEvent { position: over_chat, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(600.))), ..Default::default() });
+    frames(&m, vcx, 4);
+    assert!(!m.update(vcx, |m, _| m.list.is_following_tail()), "scrolling up lets go of the end");
+    let latest = b(vcx, "chat-latest");
+    assert!(near(latest.center().x, composer.center().x), "the button is centred on the column: {latest:?} {composer:?}");
+    assert!(latest.bottom() <= composer.top() && latest.bottom() >= composer.top() - z(48.), "just over the composer: {latest:?} {composer:?}");
+    assert!(near(latest.size.width, latest.size.height), "and round");
+
+    click(&m, vcx, "chat-latest");
+    assert!(m.update(vcx, |m, _| m.list.is_following_tail()), "its click follows the end again");
+    assert!(!drawn(vcx, "chat-latest"));
 }
 
 fn tall_question() -> Item {

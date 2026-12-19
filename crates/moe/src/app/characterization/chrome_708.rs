@@ -201,8 +201,10 @@ fn a_plugin_band_draws_its_chips_buttons_and_notice_in_both_themes(cx: &mut Test
             assert!(drawn(vcx, sel), "dark={dark}: {sel} is drawn");
         }
         let band = vcx.debug_bounds("band-stats-main").unwrap();
-        let composer = vcx.debug_bounds("composer-stop").or_else(|| vcx.debug_bounds("composer-send")).expect("the composer");
-        assert!(band.bottom() <= composer.top() + gpui::px(1.), "the band sits above the composer: {band:?} {composer:?}");
+        // Card #734 took the band out of the transcript column: it is under the composer's chin (`chat_look::PLUGIN_STATUS`), inside the window.
+        let chin = vcx.debug_bounds("composer-chin").expect("the composer's chin");
+        assert!(band.top() >= chin.bottom() - gpui::px(1.), "the band sits under the composer's chin: {band:?} {chin:?}");
+        assert!(band.bottom() <= vcx.update(|w, _| w.viewport_size().height), "and inside the window: {band:?}");
         click(vcx, "stats-main-chip-1");
         click(vcx, "stats-main-btn-0");
         click(vcx, "stats-main-n-0");

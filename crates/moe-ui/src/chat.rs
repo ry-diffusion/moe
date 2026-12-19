@@ -378,6 +378,7 @@ impl Ui {
             h_flex().absolute().bottom(z(SP_3)).left_0().right_0().justify_center().child(
                 div()
                     .id("chat-latest")
+                    .debug_selector(|| "chat-latest".into())
                     .size(z(ROW_LIST))
                     .rounded_full()
                     .bg(p.card)
