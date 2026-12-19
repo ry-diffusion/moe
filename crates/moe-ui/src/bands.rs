@@ -152,7 +152,6 @@ fn ui_paragraph(nodes: &[&serde_json::Value], p: &Pal) -> AnyElement {
     div().w_full().min_w_0().child(gpui::StyledText::new(s).with_highlights(runs)).into_any_element()
 }
 
-/// The text of a plugin UI node: its label/text/source, or its children's strings in order.
 /// The notice's one-line summary: a box's pieces joined with " · " (`ui_text` glues them), buttons left for the open view.
 fn summary_text(v: &serde_json::Value) -> String {
     if !v["press"].is_null() {
@@ -164,6 +163,7 @@ fn summary_text(v: &serde_json::Value) -> String {
     v["children"].as_array().into_iter().flatten().map(summary_text).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
+/// The text of a plugin UI node: its label/text/source, or its children's strings in order.
 fn ui_text(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::String(s) => s.clone(),
