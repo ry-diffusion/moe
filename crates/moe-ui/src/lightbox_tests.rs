@@ -355,7 +355,7 @@ fn the_full_decode_runs_off_the_ui_thread(cx: &mut TestAppContext) {
     let vcx = host(cx, true);
     let pics = Rc::new(vec![pic(4000, 3000, "big.png")]);
     let req = request(&pics, 0);
-    let t0 = std::time::Instant::now();
+    let t0 = crate::time::Instant::now();
     vcx.update(|w, cx| {
         open(w, cx, req);
         w.draw(cx).clear(cx);
@@ -378,7 +378,7 @@ fn open_latency_before_and_after(cx: &mut TestAppContext) {
     let vcx = crate::morph::testkit::host(cx, gpui::size(px(WIN.0), px(WIN.1)));
     let im = Img::new("image/png", png(2560, 1600));
     let tex = tex_of(&im);
-    let t0 = std::time::Instant::now();
+    let t0 = crate::time::Instant::now();
     crate::morph::testkit::open(vcx, |w, cx| crate::iobox::open_image_dialog(w, cx, crate::morph::testkit::TRIGGER, tex, im.clone(), "t".into(), "o".into(), "d".into()));
     let mut frames = 0;
     let mut landed = false;
@@ -414,7 +414,7 @@ fn open_latency_after(cx: &mut TestAppContext) {
     let vcx = host(cx, false);
     let pics = Rc::new(vec![pic(2560, 1600, "export.png")]);
     let req = request(&pics, 0);
-    let t0 = std::time::Instant::now();
+    let t0 = crate::time::Instant::now();
     vcx.update(|w, cx| {
         open(w, cx, req);
         w.draw(cx).clear(cx);
