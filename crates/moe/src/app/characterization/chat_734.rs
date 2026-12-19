@@ -141,3 +141,63 @@ fn a_long_message_is_cut_with_show_more_and_a_short_one_is_whole(cx: &mut gpui::
     let (_m, vcx, _) = chat(cx, "c734-short", vec![user("Aplica o tema novo no checkout da Loja.")], false, false, WIN, "ub");
     assert!(!drawn(vcx, "ub-more") && !drawn(vcx, "ub-fade"), "a short message has no button and no fade");
 }
+
+/// A run of tool calls is one secondary line with its arrow right after the words; a click opens the steps under it and another folds them.
+#[gpui::test]
+fn a_group_of_tools_is_one_line_that_opens_and_folds(cx: &mut gpui::TestAppContext) {
+    let items = vec![
+        user("roda os testes"),
+        Item::Tool(tool("execute", "cargo test", ToolStatus::Done)),
+        Item::Tool(tool("execute", "cargo fmt", ToolStatus::Failed)),
+        Item::Tool(tool("read", "Read src/a.rs", ToolStatus::Done)),
+        Item::Tool(tool("read", "Read src/b.rs", ToolStatus::Done)),
+        agent("Pronto."),
+    ];
+    let (m, vcx, _) = chat(cx, "c734-steps", items, false, false, WIN, "steps-line");
+    let (line, label, arrow) = (b(vcx, "steps-line"), b(vcx, "steps-label"), b(vcx, "steps-arrow"));
+    assert!(arrow.left() >= label.right() && arrow.left() <= label.right() + z(moe_ui::theme::SP_3), "the arrow comes right after the words: {label:?} {arrow:?}");
+    assert!(near(line.size.height, z(moe_ui::theme::LEAD_BASE)), "the line is one text line tall: {line:?}");
+    assert!(!drawn(vcx, "steps-list") && !drawn(vcx, "steps-name"), "folded, and two files are counted, not named");
+    click(&m, vcx, "steps-label");
+    // The steps fade in and settle over the step-in time: measure them at rest.
+    super::settle_layout(vcx, &["steps-list"]);
+    let list = b(vcx, "steps-list");
+    assert!(list.top() >= line.bottom() - gpui::px(1.) && list.size.height > z(60.), "open: the four steps are under the line: {list:?}");
+    click(&m, vcx, "steps-label");
+    assert!(!drawn(vcx, "steps-list"), "a second click folds it");
+}
+
+/// A group that read a picture names the file in its line and shows the picture small at the right edge of the column, as tall as the
+/// line; several pictures sit side by side; the click on a thumbnail opens the viewer and does not open the group.
+#[gpui::test]
+fn a_picture_read_is_named_and_is_a_thumbnail_at_the_right_that_opens_the_viewer(cx: &mut gpui::TestAppContext) {
+    let mut read = tool("read", "Read shots/h.png", ToolStatus::Done);
+    read.images = vec![png(3000, 900)];
+    let mut shots = tool("other", "Screenshot", ToolStatus::Done);
+    shots.images = vec![png(400, 400)];
+    let items = vec![user("olha a captura"), Item::Tool(tool("execute", "ls shots", ToolStatus::Done)), Item::Tool(read), Item::Tool(shots), agent("É a tela de checkout.")];
+    let (m, vcx, _) = chat(cx, "c734-img", items, false, true, WIN, "steps-line");
+    let (line, name, column) = (b(vcx, "steps-line"), b(vcx, "steps-name"), b(vcx, "u-msg"));
+    assert!(name.left() > line.left() && name.right() < b(vcx, "steps-arrow").right(), "the file's name is in the line, before the arrow: {name:?}");
+    let (wide, square) = (b(vcx, "line-thumb-0"), b(vcx, "line-thumb-1"));
+    for t in [wide, square] {
+        assert!(near(t.size.height, z(THUMB_H)), "a thumbnail is as tall as the line: {t:?}");
+        assert!(t.top() >= line.top() - gpui::px(1.) && t.bottom() <= line.bottom() + gpui::px(1.), "and sits on the line: {t:?} {line:?}");
+    }
+    assert!(near(wide.size.width, z(THUMB_MAX_W)), "a wide picture stops at the widest thumbnail: {wide:?}");
+    assert!(near(square.size.width, z(THUMB_H)), "a square one is square: {square:?}");
+    assert!(near(square.right(), column.right()), "the thumbnails end at the column's right edge: {square:?} {column:?}");
+    assert!(wide.right() <= square.left(), "several pictures are side by side");
+    assert!(wide.left() > name.right() + z(40.), "away from the words, at the right");
+
+    assert!(!drawn(vcx, "morph-picture"));
+    vcx.simulate_click(wide.center(), gpui::Modifiers::none());
+    for _ in 0..30 {
+        frames(&m, vcx, 1);
+        if drawn(vcx, "morph-picture") {
+            break;
+        }
+    }
+    assert!(drawn(vcx, "morph-picture"), "the click on the thumbnail opens the viewer");
+    assert!(!drawn(vcx, "steps-list"), "and the group stays folded");
+}

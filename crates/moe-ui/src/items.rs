@@ -536,19 +536,69 @@ impl Ui {
             }
             div().min_w_0().truncate().child(text).into_any_element()
         };
-        let header = h_flex()
-            .id(eid("steps", k))
-            .gap(z(SP_2))
-            .rounded(z(RAD_SM))
-            .py(z(SP_1))
-            .cursor_pointer()
-            .text_size(z(TXT_BASE))
-            .line_height(z(LEAD_MD))
-            .text_color(if open { p.text } else { p.muted })
-            .hover(move |st| st.bg(p.hover).text_color(p.text))
-            .child(label)
-            .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)));
+        let header = if self.chat_look {
+            // The quiet line of card #734: secondary text, a file's name in the text colour, the arrow right after the words and the
+            // group's pictures small at the right edge of the column.
+            let label: AnyElement = if live {
+                label
+            } else {
+                let parts = crate::tools::steps_summary_parts(i, &tools);
+                let last = parts.len().saturating_sub(1);
+                let time = ended.filter(|s| *s >= 60).map(|secs| format!(" · {}", secs_text(secs)));
+                h_flex()
+                    .debug_selector(|| "steps-label".into())
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .children(parts.into_iter().enumerate().map(|(n, part)| {
+                        let sep = if n < last { ", " } else { "" };
+                        match part.name {
+                            Some(name) => h_flex()
+                                .flex_none()
+                                .child(format!("{} ", part.text))
+                                .child(div().debug_selector(|| "steps-name".into()).text_color(p.text).child(name))
+                                .child(sep)
+                                .into_any_element(),
+                            None => div().flex_none().child(format!("{}{sep}", part.text)).into_any_element(),
+                        }
+                    }))
+                    .children(time)
+                    .into_any_element()
+            };
+            let thumbs = self.line_thumbs(i, &crate::tools::group_images(&tools), &p).filter(|_| !open);
+            h_flex()
+                .id(eid("steps", k))
+                .debug_selector(|| "steps-line".into())
+                .w_full()
+                .min_w_0()
+                .gap(z(SP_2))
+                .items_center()
+                .min_h(z(LEAD_BASE))
+                .cursor_pointer()
+                .text_size(z(TXT_BASE))
+                .line_height(z(LEAD_BASE))
+                .text_color(p.subtle)
+                .hover(move |st| st.text_color(p.muted))
+                .child(label)
+                .child(div().debug_selector(|| "steps-arrow".into()).flex_none().child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle)))
+                .child(div().flex_1())
+                .children(thumbs)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)))
+        } else {
+            h_flex()
+                .id(eid("steps", k))
+                .gap(z(SP_2))
+                .rounded(z(RAD_SM))
+                .py(z(SP_1))
+                .cursor_pointer()
+                .text_size(z(TXT_BASE))
+                .line_height(z(LEAD_MD))
+                .text_color(if open { p.text } else { p.muted })
+                .hover(move |st| st.bg(p.hover).text_color(p.text))
+                .child(label)
+                .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)))
+        };
         let mut list = v_flex().pt(z(SP_1)).pl(z(SP_3)).gap(z(SP_1)).border_l_1().border_color(p.line);
         if open {
             for (n, it) in win.range(from..to).enumerate() {
@@ -557,7 +607,7 @@ impl Ui {
                 }
             }
         }
-        v_flex().w_full().child(header).child(reveal(eid("stepsc", key(sid, from)), open, list)).into_any_element()
+        v_flex().w_full().child(header).child(reveal(eid("stepsc", key(sid, from)), open, div().debug_selector(|| "steps-list".into()).child(list))).into_any_element()
     }
 
     /// The agent's plan as a quiet strip (card #679, research doc #672 sections 2.1.8 and 3): the step it is on in the text colour, the
