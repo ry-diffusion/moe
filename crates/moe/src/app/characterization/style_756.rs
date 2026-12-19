@@ -84,7 +84,9 @@ fn golden(out: &str) {
 fn set_style(m: &Entity<Moe>, vcx: &mut VisualTestContext, value: &str) {
     m.update(vcx, |m, cx| m.set_setting_text(&SettingKey::ChatStyle, value.into(), cx));
     frames(m, vcx, 6);
-    super::settle_layout(vcx, &["composer-dock", "composer-box", "composer-chin", "ub-box"]);
+    // Only what this scene draws (a scene without a question has no dock).
+    let sels: Vec<&'static str> = ["composer-dock", "composer-box", "composer-chin", "ub-box"].into_iter().filter(|s| drawn(vcx, s)).collect();
+    super::settle_layout(vcx, &sels);
 }
 
 /// The default style is the layout of before the card; the Antigravity style is another layout; and going back to the default is the
@@ -160,6 +162,24 @@ fn the_antigravity_style_draws_the_message_the_tools_the_question_and_the_compos
     click(&m, vcx, "ask-opt-1");
     click(&m, vcx, "ask-send");
     assert!(drawn(vcx, "ask-card") && !drawn(vcx, "ask-opt-5"), "the second question is on screen");
+}
+
+/// A tool on its own (not a group) is a pill too in the Antigravity style, as tall as a group's, and plain words in the default one. Its
+/// click still opens it.
+#[gpui::test]
+fn a_single_tool_line_is_a_pill_in_the_antigravity_style(cx: &mut gpui::TestAppContext) {
+    let items = vec![user("Mostra o que mudou."), Item::Tool(tool("execute", "testes de layout", ToolStatus::Done)), agent("Nada mudou.")];
+    let (m, vcx, _) = chat(cx, "c756-tool", items, false, false, WIN, "answer");
+    assert!(!drawn(vcx, "tool-pill") && !drawn(vcx, "steps-pill"), "plain in the default style");
+    set_style(&m, vcx, "antigravity");
+    let pill = b(vcx, "tool-pill");
+    let want = Style::Antigravity.look().tool_pill.expect("the style has a pill");
+    assert!(near(pill.size.height, z(want.h)), "the pill is {} units tall: {pill:?}", want.h);
+    assert!(near(pill.left(), b(vcx, "answer").left()), "at the column's left edge, like the answer: {pill:?}");
+    assert!(pill.size.width < z(400.), "and it hugs its words: {pill:?}");
+    vcx.simulate_click(pill.center(), gpui::Modifiers::none());
+    frames(&m, vcx, 3);
+    assert_eq!(m.read_with(vcx, |m, _| m.open.len()), 1, "the click opens the tool, as in the default style");
 }
 
 /// The saved style has three states: absent (the default), a value this build does not know (the default too) and a known one. The

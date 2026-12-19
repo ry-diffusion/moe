@@ -4,7 +4,7 @@
 //!
 //! A rollback switch stays until the look is approved (ADR 0108): `MOE_CHAT_LOOK=0` draws the transcript as it was before the card.
 //!
-//! The look has styles (card #756): [`Style`] names them and [`Style::look`] is the one place that says what each one changes, as a
+//! The look has styles (card #756, ADR 0112): [`Style`] names them and [`Style::look`] is the one place that says what each one changes, as a
 //! [`Look`] of numbers and colours the rows read. "Claude" is the look of card #734 unchanged; "Antigravity" is the proposal of card
 //! #770 (`design/propostas/antigravity.figcraft`, frame "tokens"): rounder, roomier, tool lines as pills. Only the appearance differs;
 //! the behaviour of `docs/design/chat-behaviour.md` is the same in every style.

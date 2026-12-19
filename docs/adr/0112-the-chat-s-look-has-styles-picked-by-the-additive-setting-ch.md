@@ -1,0 +1,21 @@
+# The chat's look has styles picked by the additive setting chat_style; a style is one Look of tokens and never a second renderer (amends ADR 0111)
+
+Status: accepted
+Date: 2026-12-19
+Card: #756
+
+## Context
+
+Card #770 drew a rounder, roomier chat as a proposal (design/propostas/antigravity.figcraft, frame "tokens"; every number marked "não medido"). On 2026-12-19 the user asked for it in the app, first as an experimental switch and then, the same day, as a custom appearance mode: a "Style" selector in Settings › General › Appearance with "Claude" (default) and "Antigravity", no "Experimental" badge. The default look (cards #734 and #732, ADR 0108 and 0111) must stay exactly as it is, cards #732, #734 and #755 edit the same files, and ADR 0111 keeps every text colour at WCAG AA, which some of the proposal's colours do not reach.
+
+## Decision
+
+1. `moe_ui::chat_look::Style` names the chat's styles (Claude, the default, and Antigravity). `Style::look()` is the one switch point: it returns a `Look` (row gap, text size, radii, paddings, the tool line as a pill or plain, step and plan lists as a card or under a rule, the composer's reach and shadow, and optional colours per theme). The rows read the `Look` through `Ui::look()` at every frame; no row asks which style is on. A new style is one more `Look` constant; there is no editor of styles and no second renderer. 2. The behaviour of docs/design/chat-behaviour.md is the same in every style. What a frame draws that would be new behaviour (buttons on the plan, chips inside the composer's box) is not part of a style. 3. A style's colours apply to the chat column only (transcript, what is pinned over the composer, composer) through `Look::pal(base)`, computed in `Ui::frame`; the sidebar, title bar, panels, board and start flow keep `theme::Pal`. The default style returns the palette untouched. 4. The setting is the additive key `chat_style` of settings.json, a text: absent for the default (a file that never left it is byte for byte as before), "antigravity" for the other. `Style::from_setting` reads it leniently: absent, empty, of another type or an unknown name is the default. No migration. 5. A pick applies at once: `Ui::set_style` stores the style and makes the chat list measure its rows again; nothing is cached from the start of the app. 6. ADR 0111's rule stands inside a style: every text and status colour of a style keeps 4.5:1 on that style's three surfaces. So the Antigravity style does not use the proposal's `color.text_muted` (the secondary colour stands in) and its light theme keeps the palette's accent and status colours. A unit test checks it. 7. `MOE_CHAT_LOOK` (ADR 0108) is untouched and independent: it switches the transcript of before card #734, where styles do not apply; card #755 removes it without touching the styles.
+
+## Options considered
+
+A switch under a new "Experimental" section with a badge in the title bar: the first brief; replaced by the user on 2026-12-19 by a style selector under Appearance. A boolean key: rejected, a third style would need a migration; a text read leniently does not. A global read by `Pal::of`, restyling the whole window: rejected, the proposal's colours are the chat's, and every other screen would change without a design. A separate renderer for the style: rejected by the card, it would double every later change to the chat. Using the proposal's muted and light status colours as drawn: rejected, 2.7:1 to 4.2:1 breaks ADR 0111 and the user complained of low contrast the same day. Measuring the reference to replace "não medido": not possible in this card; card #753 adjusts the numbers.
+
+## Consequences
+
+Easier: one place to tune or add a style; the default look is pinned by a layout golden written before the change (style_756.golden) and by a unit test that compares every default token and palette field. Harder: a row that hardcodes a number the styles differ on must read the `Look` instead; the thought line, the error row's buttons and the messages waiting over the composer still use the default numbers in the Antigravity style. Tests start in the default style whatever another test saved. Next: card #753 replaces the unmeasured numbers; card #755 removes MOE_CHAT_LOOK and rebases over `chat_look.rs` without touching `Style`/`Look`.

@@ -113,6 +113,49 @@ The composer is the last thing in the column and is always whole; the transcript
 * **The composer is never pushed.** The composer and what is pinned over it take at most `COMPOSER_MAX_SHARE` 85% of the column's
   height; when the pinned card is taller than what is left it scrolls inside, and the box and its chin stay whole and at the bottom.
 
+## Styles (card #756)
+
+The chat has styles: the same rows and the same behaviour, drawn with other numbers and colours. The style is picked in Settings ›
+General › Appearance ("Style", a segmented switch) and saved as the setting `chat_style`; it applies at the next frame, with no
+restart. A value that is absent or that this build does not know is the default.
+
+| Style | Saved as | What it is |
+|---|---|---|
+| Claude (default) | nothing (the key is absent) | Everything above, unchanged: the golden test `style_756` holds its layout |
+| Antigravity | `"antigravity"` | The proposal of card #770 (`design/propostas/antigravity.figcraft`, frame "tokens"): rounder, roomier |
+
+One place says what a style changes: `chat_look::Style::look` returns a `Look`, and the rows read the `Look`. A new style is one more
+`Look`; there is no second renderer. The colours of a style apply to the chat column only (the transcript, what is pinned over the
+composer, the composer); the sidebar, the title bar and the panels keep the theme's palette.
+
+What the Antigravity style changes, in design units (the frame's points divided by 1.2). **None of it was measured on a reference**: the
+frame marks every row "não medido", so these are the proposal's own numbers.
+
+| What | Default | Antigravity |
+|---|---|---|
+| Space between rows | 10.5 | 15 |
+| Answer and message text | 14 on 21 | 13.67 on 20.21 |
+| Your message: radius, padding | 14, 16 by 12 | 18.33, 18.33 by 12.5 |
+| Tool line (a group's and a single tool's) | plain words | a pill 28.33 tall, 11.67 of side padding, text 12.75, filled with the text colour at 6% (dark) or 5% (light) |
+| Steps of an open group, the open plan | under a rule at the left | a card with a thin outline, radius 13.33 (plan 15), 13.33 of side padding |
+| A step's output and diff boxes: radius | 10 | 13.33 |
+| Thumbnail on a tool line: radius | 4 | 6.67 |
+| Question form: radius, padding | 14, 16 | 16.67, 15; options radius 10 and 3.33 apart, key radius 5.83, Skip and Send as pills |
+| Composer: radius | 14 | 20, reaching 15.83 past the column on each side (the question over it too), its own soft shadow |
+| Colours, dark | the theme's | chat 161616, message and cards 202020, composer 262626, text F5F5F5, secondary 9B9B9B, the frame's accent and status colours |
+| Colours, light | the theme's | chat FAFAFA, message and cards F0F0F0, composer FFFFFF, text 1A1A1A, secondary 6B6B6B |
+
+Three departures from the frame, on purpose:
+
+* **Contrast.** ADR 0111 keeps every text colour at 4.5:1 on its surfaces. The frame's `color.text_muted` (6A6A6A dark, 9A9A9A light) is
+  3.4:1 and 2.7:1, so it is not used: placeholders, arrows and durations take the secondary colour. In the light theme the frame's accent
+  and status colours fall under 4.5:1 on the message's surface, so the light theme keeps the palette's own. A unit test checks every text
+  and status colour on the three surfaces of both themes.
+* **No new behaviour.** The frames draw things that would be new behaviour (a plan with "Review" and "Follow the plan", the folder and
+  branch chips inside the composer's box). They are not built: a style changes how the existing rows look, nothing else.
+* **What the style does not reach yet**: the thought line, the error row's buttons and the messages waiting over the composer keep the
+  default numbers; the frame draws them as pills too.
+
 ## Old transcripts
 
 Items written by earlier builds keep drawing: presented files as their cards, a "migrated" divider, and an item of a kind this build does
