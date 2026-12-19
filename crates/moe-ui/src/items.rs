@@ -769,7 +769,7 @@ impl Ui {
                         .px(z(style.bubble_px))
                         .py(z(style.bubble_py))
                         .rounded(z(style.bubble_radius))
-                        .bg(p.card)
+                        .bg(p.bubble())
                         .text_size(z(style.txt))
                         .line_height(z(style.lead))
                         .child(
@@ -784,8 +784,8 @@ impl Ui {
                                 .when(cutting, |d| {
                                     d.child(div().debug_selector(|| "ub-fade".into()).absolute().left_0().right_0().bottom_0().h(z(style.cut_fade())).bg(gpui::linear_gradient(
                                         180.,
-                                        gpui::linear_color_stop(p.card.opacity(0.), 0.),
-                                        gpui::linear_color_stop(p.card, 1.),
+                                        gpui::linear_color_stop(p.bubble().opacity(0.), 0.),
+                                        gpui::linear_color_stop(p.bubble(), 1.),
                                     )))
                                 }),
                         )

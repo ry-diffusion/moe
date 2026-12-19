@@ -59,17 +59,18 @@ ones are **unverified**: our estimate, the same steps mirrored on a near-white s
 
 | Token | Role | Dark | Light (**unverified**) |
 |---|---|---|---|
-| `chrome` | sidebar and its part of the title bar | `#262626` | `#F0F0F0` |
+| `chrome` | sidebar and its part of the title bar | `#262626` | `#EBEBEB` |
 | `content` | main area and the title bar over it | `#191919` | `#FAFAFA` |
 | `card` | menus, popovers, toasts, dialogs, the composer box | `#303030` | `#FFFFFF` |
 | `text` | primary text and icons | `#F0F0F0` | `#1A1A1A` |
 | `muted` | secondary text | `#9C9C9C` | `#5C5C5C` |
-| `subtle` | the quietest text (disabled, hints) | `#999999` | `#6B6B6B` |
+| `subtle` | the quietest text (disabled, hints) | `#999999` | `#666666` |
 | `hover` | hovered row or button | white at 8% | black at 5% |
 | `fill` | pressed or "on" fill, key caps | white at 10% | black at 7% |
 | `sel` | selected row | text at 16% | text at 9% |
 | `line` | dividers | white at 10% | black at 10% |
-| `border` | outlines of floating surfaces | white at 12% | black at 12% |
+| `border` | outlines of floating surfaces | white at 12% | black at 16% |
+| `bubble` | your message's bubble | the `card` | `#EDEDED` (a white bubble vanished on the near-white chat) |
 | `acc` | the one colour, in small points (a dot, a switch, a link) | `#6AABF1` | `#2A62BC` |
 
 ### Glass (card #732)

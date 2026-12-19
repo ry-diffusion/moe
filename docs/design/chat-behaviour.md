@@ -143,7 +143,7 @@ frame marks every row "não medido", so these are the proposal's own numbers.
 | Question form: radius, padding | 14, 16 | 16.67, 15; options radius 10 and 3.33 apart, key radius 5.83, Skip and Send as pills |
 | Composer: radius | 14 | 20, reaching 15.83 past the column on each side (the question over it too), its own soft shadow |
 | Colours, dark | the theme's | chat 161616, message and cards 202020, composer 262626, text F5F5F5, secondary 9B9B9B, the frame's accent and status colours |
-| Colours, light | the theme's | chat FAFAFA, message and cards F0F0F0, composer FFFFFF, text 1A1A1A, secondary 6B6B6B |
+| Colours, light | the theme's | chat FAFAFA, cards F0F0F0, your message the theme's bubble grey (`Pal::bubble`, EDEDED), composer FFFFFF, text 1A1A1A, secondary 6B6B6B |
 
 Three departures from the frame, on purpose:
 

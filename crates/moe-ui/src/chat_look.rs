@@ -371,7 +371,7 @@ mod tests {
         for dark in [false, true] {
             let p = Pal::new(dark);
             let q = l.pal(p);
-            for (name, a, b) in [("content", p.content, q.content), ("card", p.card, q.card), ("text", p.text, q.text), ("muted", p.muted, q.muted), ("subtle", p.subtle, q.subtle), ("hover", p.hover, q.hover), ("fill", p.fill, q.fill), ("sel", p.sel, q.sel), ("border", p.border, q.border), ("line", p.line, q.line), ("acc", p.acc, q.acc), ("red", p.red, q.red), ("amber", p.amber, q.amber), ("green", p.green, q.green), ("code_bg", p.code_bg, q.code_bg), ("shadow", p.shadow, q.shadow), ("chrome", p.chrome, q.chrome)] {
+            for (name, a, b) in [("content", p.content, q.content), ("card", p.card, q.card), ("text", p.text, q.text), ("muted", p.muted, q.muted), ("subtle", p.subtle, q.subtle), ("hover", p.hover, q.hover), ("fill", p.fill, q.fill), ("sel", p.sel, q.sel), ("border", p.border, q.border), ("line", p.line, q.line), ("acc", p.acc, q.acc), ("red", p.red, q.red), ("amber", p.amber, q.amber), ("green", p.green, q.green), ("code_bg", p.code_bg, q.code_bg), ("shadow", p.shadow, q.shadow), ("chrome", p.chrome, q.chrome), ("bubble", p.bubble(), q.bubble())] {
                 assert_eq!(a, b, "{name} (dark {dark})");
             }
             assert_eq!(l.composer_bg(&p), p.card);
@@ -403,7 +403,8 @@ mod tests {
             let p = a.pal(base);
             assert_ne!(p.card, base.card, "its own surface (dark {dark})");
             assert_eq!((p.chrome, p.dark, p.glass), (base.chrome, base.dark, base.glass), "what is not the chat's stays");
-            for surface in [p.content, p.card, a.composer_bg(&p)] {
+            // The chat, the cards, your message's bubble (`Pal::bubble`, the theme's own grey in the light theme) and the composer.
+            for surface in [p.content, p.card, p.bubble(), a.composer_bg(&p)] {
                 assert_eq!(surface.a, 1., "surfaces are opaque");
                 for (name, ink) in [("text", p.text), ("muted", p.muted), ("subtle", p.subtle), ("acc", p.acc), ("green", p.green), ("red", p.red), ("amber", p.amber)] {
                     let ratio = contrast(ink, surface);
