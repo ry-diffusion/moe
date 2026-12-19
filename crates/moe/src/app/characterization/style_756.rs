@@ -63,7 +63,14 @@ fn layout(m: &Entity<Moe>, vcx: &mut VisualTestContext, open: bool) -> String {
         assert!(drawn(vcx, "steps-list"), "the group opens");
         let _ = b(vcx, "steps-list");
         record(&mut out, &format!("{mode} open"), vcx);
-        click(m, vcx, "steps-line");
+        // Folded through the shell, not by a click: open, the transcript is taller and the line sits a few points under the title bar's
+        // edge in this window, where a click may land on the bar.
+        m.update(vcx, |m, cx| {
+            for (sid, idx) in m.open.clone() {
+                m.toggle_open(sid, idx, cx);
+            }
+        });
+        frames(m, vcx, 3);
     }
     out
 }
