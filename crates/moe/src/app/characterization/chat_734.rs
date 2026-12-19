@@ -381,3 +381,128 @@ fn the_agents_notice_is_one_line_that_opens(cx: &mut gpui::TestAppContext) {
     let (body, boxb) = (b(vcx, "agent-band-body"), b(vcx, "composer-box"));
     assert!(body.size.height > line.size.height && body.bottom() <= boxb.top(), "open: the whole notice, still over the composer: {body:?} {boxb:?}");
 }
+
+/// Card #774: the arrow at the right of a step line opens and folds the group as the words do, in a short session and in a long one
+/// (a worker's transcript), where the group is the last row and the list sits at the end.
+#[gpui::test]
+fn the_arrow_of_a_step_line_opens_and_folds_in_a_short_and_a_long_session(cx: &mut gpui::TestAppContext) {
+    for (n, long, running) in [("short", false, false), ("long", true, false), ("running", false, true), ("long-running", true, true)] {
+        let mut items = vec![];
+        if long {
+            for r in 0..60 {
+                items.push(user(&format!("pergunta {r}")));
+                items.push(agent(&format!("resposta {r}")));
+            }
+        }
+        items.push(user("roda os testes"));
+        items.push(Item::Tool(tool("execute", "cargo test", ToolStatus::Done)));
+        items.push(Item::Tool(tool("execute", "cargo fmt", ToolStatus::Done)));
+        items.push(Item::Tool(tool("execute", "cargo clippy", ToolStatus::Done)));
+        if !running {
+            items.push(agent("Pronto."));
+        }
+        let (m, vcx, _) = chat(cx, &format!("c774-{n}"), items, running, false, WIN, "steps-line");
+        click(&m, vcx, "steps-arrow");
+        super::settle_layout(vcx, &["steps-list"]);
+        assert!(drawn(vcx, "steps-list"), "{n}: the click on the arrow opens the group");
+        click(&m, vcx, "steps-arrow");
+        assert!(!drawn(vcx, "steps-list"), "{n}: a second click on the arrow folds it");
+        // The live line has no summary words, only the current step.
+        click(&m, vcx, if running { "steps-line" } else { "steps-label" });
+        super::settle_layout(vcx, &["steps-list"]);
+        assert!(drawn(vcx, "steps-list"), "{n}: the words open it too");
+    }
+}
+
+/// Card #774, the print's case: a worker's session opened from its card on the board. The arrow of its step line opens and folds the group.
+#[gpui::test]
+fn the_arrow_of_a_step_line_works_in_a_worker_session_opened_from_the_board(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/774-worker";
+    let id = super::new_card(project, "corrigir a seta");
+    let w = super::add_session(&m, vcx, "c774-worker", "worker", project);
+    moe_host::store::with("test: lease", |db| db.lease(id, "c774-worker", None, None, Duration::from_secs(600))).unwrap();
+    m.update(vcx, |m, _| {
+        m.session_mut(w).unwrap().card_id = Some(id);
+        m.ui.chat_look = true;
+        let mut s = m.session_mut(w).unwrap();
+        s.transcript_loaded = true;
+        s.t.items = vec![user("roda"), Item::Tool(tool("execute", "cargo test", ToolStatus::Done)), Item::Tool(tool("execute", "cargo fmt", ToolStatus::Done)), Item::Tool(tool("execute", "cargo clippy", ToolStatus::Done)), agent("Pronto.")].into();
+    });
+    super::adopt_card(&m, vcx, id);
+    m.update(vcx, |m, cx| m.open_board(project.into(), cx));
+    settle(&m, vcx);
+    let _ = super::board_cards(&m, vcx, project);
+    for _ in 0..4 {
+        vcx.executor().advance_clock(Duration::from_millis(300));
+        vcx.run_until_parked();
+        vcx.update(gpui::Window::simulate_next_frame);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let at = b(vcx, format!("card-{id}").leak()).center();
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    settle(&m, vcx);
+    assert_eq!(m.update(vcx, |m, _| m.door_current_id()), Some(w), "the card opened its worker");
+    m.update(vcx, |m, cx| m.set_tab(moe_ui::tab::MainTab::Code, cx));
+    vcx.simulate_resize(gpui::size(gpui::px(WIN.0), gpui::px(WIN.1)));
+    let skey = m.update(vcx, |m, _| m.sessions().get(w).map(|s| s.key().to_string())).expect("the session is there");
+    for _ in 0..60 {
+        super::sync_mirror_of(&m, vcx, &[skey.as_str()]);
+        frame(vcx);
+        if drawn(vcx, "steps-line") {
+            break;
+        }
+        settle(&m, vcx);
+    }
+    frames(&m, vcx, 3);
+    assert!(drawn(vcx, "steps-line"), "the worker's step line is drawn");
+    // The board that was left fades out closed to input for a moment: wait it out.
+    vcx.executor().advance_clock(Duration::from_secs(2));
+    frames(&m, vcx, 3);
+    click(&m, vcx, "steps-arrow");
+    super::settle_layout(vcx, &["steps-list"]);
+    assert!(drawn(vcx, "steps-list"), "the arrow opens the group");
+    click(&m, vcx, "steps-arrow");
+    assert!(!drawn(vcx, "steps-list"), "and folds it");
+}
+
+/// Card #774: a lone tool line ("Ran <command> >") opens and folds from its arrow and from its words, finished or running.
+#[gpui::test]
+fn the_arrow_of_a_lone_tool_line_opens_and_folds(cx: &mut gpui::TestAppContext) {
+    for (n, running) in [("done", false), ("running", true)] {
+        let status = if running { ToolStatus::Running } else { ToolStatus::Done };
+        let mut items = vec![user("roda"), Item::Tool(tool("execute", "cargo test", status))];
+        if !running {
+            items.push(agent("Pronto."));
+        }
+        let (m, vcx, _) = chat(cx, &format!("c774-lone-{n}"), items, running, false, WIN, "tool-line");
+        let before = b(vcx, "tool-line").size.height;
+        click(&m, vcx, "tool-arrow");
+        super::settle_layout(vcx, &["tool-line"]);
+        assert!(b(vcx, "tool-line").size.height >= before, "{n}: still drawn");
+        let open_h = vcx.debug_bounds("tool-body").map(|x| x.size.height);
+        assert!(open_h.is_some(), "{n}: the arrow opens the details");
+        click(&m, vcx, "tool-arrow");
+        // The body stays mounted while its height animates out (on the wall clock), so the fold is read from the state.
+        assert!(m.update(vcx, |m, _| m.open.is_empty()), "{n}: and folds them");
+    }
+}
+
+/// Card #774: in a long transcript of short rows (a worker's) the window shows more than `KEEP_OPEN_ROWS` rows, so the group the
+/// person opens at the bottom is far from the top row. It must stay open: the fold of far groups is for groups out of sight.
+#[gpui::test]
+fn a_group_opened_in_view_stays_open_in_a_long_transcript_of_short_rows(cx: &mut gpui::TestAppContext) {
+    let mut items = vec![user("começa")];
+    for r in 0..40 {
+        items.push(agent(&format!("passo {r}")));
+        items.push(Item::Tool(tool("execute", &format!("cargo check {r}"), ToolStatus::Done)));
+        items.push(Item::Tool(tool("execute", &format!("cargo fmt {r}"), ToolStatus::Done)));
+    }
+    items.push(agent("Pronto."));
+    let (m, vcx, _) = chat(cx, "c774-dense", items, false, false, (1400., 2400.), "steps-line");
+    click(&m, vcx, "steps-arrow");
+    frames(&m, vcx, 5);
+    assert!(drawn(vcx, "steps-list"), "the group opened in view stays open");
+}

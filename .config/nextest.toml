@@ -24,7 +24,7 @@ test-group = 'headless-ui'
 # #743: quit_506 and open_long did in a full run). They run ALONE: `threads-required = "num-test-threads"` makes
 # nextest wait until nothing else is running, and keeps everything else waiting while they run.
 [[profile.default.overrides]]
-filter = 'binary(quit_506) | binary(mailbox_506) | test(open_long::) | test(last_view_625::) | test(idle_sessions_cost_next_to_nothing_per_step) | test(full_save_of_a_long_transcript_round_trips_and_costs_the_delta) | test(closing_a_stream_whose_shell_floods_the_tty) | test(dropping_a_pty_whose_shell_floods_the_tty) | test(the_daemon_creates_a_session_over_mcp_and_saves_it_on_sigterm) | test(the_terminal_draws_in_light_and_dark_switches_tabs_and_types_into_the_shell) | test(a_check_timeout_returns_on_time_and_kills_the_tree)'
+filter = 'binary(quit_506) | binary(mailbox_506) | test(open_long::) | test(last_view_625::) | test(idle_sessions_cost_next_to_nothing_per_step) | test(full_save_of_a_long_transcript_round_trips_and_costs_the_delta) | test(closing_a_stream_whose_shell_floods_the_tty) | test(dropping_a_pty_whose_shell_floods_the_tty) | test(the_daemon_creates_a_session_over_mcp_and_saves_it_on_sigterm) | test(the_terminal_draws_in_light_and_dark_switches_tabs_and_types_into_the_shell) | test(a_check_timeout_returns_on_time_and_kills_the_tree) | test(kill_without_a_client_ends_the_holder)'
 threads-required = "num-test-threads"
 
 # No test retries: a flake fails the gate. (Cards #736/#743: frame_691 and panels_703 no longer need one.)
