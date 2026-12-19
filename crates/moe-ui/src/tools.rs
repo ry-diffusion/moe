@@ -301,6 +301,7 @@ impl Ui {
         let mcard = self.moe_card_for(reads, t);
         let generic = h_flex()
             .id(eid("tool", k))
+            .debug_selector(|| "tool-line".into())
             .gap(z(SP_2))
             .min_h(z(SP_5))
             .cursor_pointer()
@@ -314,7 +315,7 @@ impl Ui {
             .when(add + rem > 0, |d| {
                 d.child(h_flex().gap(z(SP_1)).text_size(z(TXT_SM)).font_family(mono.clone()).child(div().text_color(p.green).child(format!("+{add}"))).child(div().text_color(p.red).child(format!("−{rem}"))))
             })
-            .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
+            .child(div().debug_selector(|| "tool-arrow".into()).flex_none().child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle)))
             // A picture the tool brought: small at the line's right edge while the row is folded (open, the picture is in the output).
             .when_some(self.line_thumbs(i, &t.images.iter().collect::<Vec<_>>(), &p).filter(|_| self.chat_look && !open), |d, thumbs| d.w_full().child(div().flex_1()).child(thumbs))
             .on_click(cx.listener(move |this: &mut V, _, _, cx| this.toggle_open(sid, idx, cx)));
@@ -353,6 +354,7 @@ impl Ui {
         let (in_btn, out_btn) = if input.is_some() { (expand, None) } else { (None, expand) };
         // Claude's result: "Input" only when there is one (cut to a few lines; the dialog has the rest), then "Output" (max-h 400 px).
         let body = v_flex()
+            .debug_selector(|| "tool-body".into())
             .w_full()
             .min_w_0()
             .mt(z(SP_2))
