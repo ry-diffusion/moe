@@ -592,7 +592,7 @@ impl Ui {
         let group = format!("qmsg-{mid}");
         v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(SP_1))
             // A full-width row like a sent message's, so the bubble keeps its 85 % width and the label sits under it, not beside it.
-            .child(h_flex().w_full().justify_end().opacity(0.60).child(self.user_bubble(i, eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
+            .child(h_flex().w_full().justify_end().opacity(0.60).child(self.user_bubble(i, eid("pending-text", mid), message.text, message.images, message.files, None, p, cx)))
             .child(self.queued_controls(i, sid, mid, message.changing, message.steering, group, p, cx))
             .into_any_element()
     }

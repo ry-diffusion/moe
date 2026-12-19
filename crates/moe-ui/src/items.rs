@@ -94,11 +94,12 @@ impl Ui {
                     .into_any_element()
             }
             Item::User { text, images, files, at, .. } => {
-                let ago_text = (*at > 0).then(|| shell.ago(std::time::UNIX_EPOCH + Duration::from_secs(*at)));
+                let ago_text = (*at > 0).then(|| if self.chat_look { Self::message_date(i, shell, *at) } else { i.ta("ago", &[("t", shell.ago(std::time::UNIX_EPOCH + Duration::from_secs(*at)).into())]) });
                 let copy_text = text.clone();
                 let act = |id: &'static str, ic: &'static str, tip: String| {
                     div()
                         .id(eid(id, k))
+                        .debug_selector(move || id.to_string())
                         .size(z(SP_5))
                         .rounded(z(RAD_SM))
                         .flex()
@@ -109,27 +110,51 @@ impl Ui {
                         .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                         .child(icon(ic, 16., p.subtle))
                 };
+                // The footer under your message: the date, fork, rewind, retry, edit, copy.
+                let actions = |cx: &mut Context<V>| {
+                    h_flex()
+                        .gap(z(SP_1))
+                        .text_size(z(TXT_MD))
+                        .text_color(p.subtle)
+                        .when_some(ago_text.clone(), |d, a| d.child(div().debug_selector(|| "u-date".into()).pr(z(SP_2)).child(a)))
+                        .child(act("u-fork", ph!("git-fork"), i.t("u-fork")).on_click(cx.listener(move |this, _, _, cx| this.fork_at(sid, idx, cx))))
+                        .child(act("u-rewind", ph!("clock"), i.t("u-rewind")).on_click(cx.listener(move |this, _, window, cx| crate::dialogs::open_rewind_dialog(this, sid, idx, window, cx))))
+                        .child(act("u-retry", ph!("arrow-clockwise"), i.t("u-retry")).on_click(cx.listener(move |this, _, _, cx| this.retry(sid, idx, cx))))
+                        .child(act("u-edit", ph!("pencil-simple"), i.t("u-edit")).on_click(cx.listener(move |this, _, window, cx| this.edit_message(sid, idx, window, cx))))
+                        .child(act("u-copy", ph!("copy-simple"), i.t("u-copy")).on_click(cx.listener({
+                            let copy_text = copy_text.clone();
+                            move |_, _, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()))
+                        })))
+                };
+                if self.chat_look {
+                    // The actions exist only while the pointer is over the message (card #734). Their row keeps its height either way, so
+                    // nothing moves when they come and go.
+                    let hovered = self.hover_msg.get() == Some(k);
+                    let cut = Some((sid, idx, shell.is_open(sid, idx)));
+                    return v_flex()
+                        .id(eid("umsg", k))
+                        .debug_selector(|| "u-msg".into())
+                        .w_full()
+                        .items_end()
+                        .gap(z(SP_1))
+                        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                            let ui = this.ui_mut();
+                            let now = if *over { Some(k) } else { ui.hover_msg.get().filter(|h| *h != k) };
+                            if ui.hover_msg.replace(now) != now {
+                                cx.notify();
+                            }
+                        }))
+                        .child(self.user_bubble(i, eid("umd", k), text, images, files, cut, &p, cx))
+                        .child(h_flex().debug_selector(|| "u-actions".into()).h(z(SP_5)).justify_end().when(hovered, |d| d.child(actions(cx))))
+                        .into_any_element();
+                }
                 v_flex()
                     .group("umsg")
                     .w_full()
                     .items_end()
                     .gap(z(SP_1))
-                    .child(self.user_bubble(i, eid("umd", k), text, images, files, &p, cx))
-                    // Claude's footer under your message, on hover: time, fork, retry, edit, copy.
-                    .child(
-                        h_flex()
-                            .invisible()
-                            .group_hover("umsg", gpui::Styled::visible)
-                            .gap(z(SP_1))
-                            .text_size(z(TXT_MD))
-                            .text_color(p.subtle)
-                            .when_some(ago_text, |d, a| d.child(div().pr(z(SP_2)).child(i.ta("ago", &[("t", a.into())]))))
-                            .child(act("u-fork", ph!("git-fork"), i.t("u-fork")).on_click(cx.listener(move |this, _, _, cx| this.fork_at(sid, idx, cx))))
-                            .child(act("u-rewind", ph!("clock"), i.t("u-rewind")).on_click(cx.listener(move |this, _, window, cx| crate::dialogs::open_rewind_dialog(this, sid, idx, window, cx))))
-                            .child(act("u-retry", ph!("arrow-clockwise"), i.t("u-retry")).on_click(cx.listener(move |this, _, _, cx| this.retry(sid, idx, cx))))
-                            .child(act("u-edit", ph!("pencil-simple"), i.t("u-edit")).on_click(cx.listener(move |this, _, window, cx| this.edit_message(sid, idx, window, cx))))
-                            .child(act("u-copy", ph!("copy-simple"), i.t("u-copy")).on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()))))),
-                    )
+                    .child(self.user_bubble(i, eid("umd", k), text, images, files, None, &p, cx))
+                    .child(actions(cx).invisible().group_hover("umsg", gpui::Styled::visible))
                     .into_any_element()
             }
             Item::Agent { text, images } => {
@@ -602,26 +627,89 @@ impl Ui {
         v_flex().w_full().child(header).child(reveal(eid("planc", k), open, list)).into_any_element()
     }
 
-    pub fn user_bubble<V: ShellActions>(&self, i: &I18n, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], p: &Pal, cx: &mut Context<V>) -> impl IntoElement {
+    /// The date under a message of yours: the hour today, else the day and the month ("5 dez").
+    fn message_date(i: &I18n, shell: &impl ShellReads, at: u64) -> String {
+        let now = shell.now_zoned();
+        let Ok(ts) = jiff::Timestamp::from_second(i64::try_from(at).unwrap_or(i64::MAX)) else { return String::new() };
+        let t = ts.to_zoned_datetime(now.time_zone().clone());
+        let months = i.t("months-short");
+        let months: Vec<&str> = months.split_whitespace().collect();
+        crate::chat_look::message_date((t.year(), t.month(), t.day(), t.hour(), t.minute()), (now.year(), now.month(), now.day()), &months)
+    }
+
+    /// A message of yours: its pictures and files, then the text in a bubble at the right. `cut` is `(session, item, open)` for a message
+    /// of the transcript: a long one shows its first lines under a fade and "Show more" (card #734); `None` (a queued message, the look of
+    /// before) draws it whole.
+    pub fn user_bubble<V: ShellActions>(&self, i: &I18n, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], cut: Option<(u64, usize, bool)>, p: &Pal, cx: &mut Context<V>) -> impl IntoElement {
+        let look = self.chat_look;
+        let p = *p;
+        let width = if look { crate::chat_look::USER_MAX_W } else { crate::chat::COLUMN * 0.85 };
         v_flex()
             .debug_selector(|| "ub".into())
-            .max_w(relative(0.85))
+            .when(look, |d| d.max_w(z(crate::chat_look::USER_MAX_W)))
+            .when(!look, |d| d.max_w(relative(0.85)))
             .min_w_0()
             .gap(z(SP_2))
             .items_end()
             .when(!images.is_empty(), |d| {
                 let (chips, pics): (Vec<&Img>, Vec<&Img>) = images.iter().partition(|im| im.design.is_some());
                 let pics: Vec<Img> = pics.into_iter().cloned().collect();
-                d.when(!chips.is_empty(), |d| d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(chips.iter().filter_map(|im| im.design.as_ref().map(|m| self.design_chip(i, m, Some(im), false, None, p, cx))))))
-                    .when(!pics.is_empty(), |d| d.child(self.image_strip(i, &pics, crate::chat::COLUMN * 0.85, None, p)))
+                d.when(!chips.is_empty(), |d| d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(chips.iter().filter_map(|im| im.design.as_ref().map(|m| self.design_chip(i, m, Some(im), false, None, &p, cx))))))
+                    .when(!pics.is_empty(), |d| d.child(self.image_strip(i, &pics, width, None, &p)))
             })
             .when(!files.is_empty(), |d| {
-                d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(files.iter().enumerate().map(|(n, f)| crate::file_chip::file_chip(ElementId::Name(format!("{id:?}-file-{n}").into()), f, i, p, None))))
+                d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(files.iter().enumerate().map(|(n, f)| crate::file_chip::file_chip(ElementId::Name(format!("{id:?}-file-{n}").into()), f, i, &p, None))))
             })
-            .when(!text.is_empty(), |d| {
+            .when(!text.is_empty() && !look, |d| {
                 d.child(div().max_w_full().min_w_0().px(z(SP_4)).py(z(SP_3)).rounded(z(RAD_MD))
                     .border_1().border_color(p.acc.opacity(0.20)).bg(p.sel).text_size(z(TXT_BASE)).line_height(z(LEAD_BASE))
-                    .child(self.md_view(id, text, cx)))
+                    .child(self.md_view(id.clone(), text, cx)))
+            })
+            .when(!text.is_empty() && look, |d| {
+                let long = cut.is_some() && crate::chat_look::is_long(text);
+                let open = cut.is_some_and(|c| c.2);
+                let cutting = long && !open;
+                let more = cut.filter(|_| long).map(|(sid, idx, _)| {
+                    div()
+                        .id(ElementId::Name(format!("{id:?}-more").into()))
+                        .debug_selector(|| "ub-more".into())
+                        .pt(z(SP_3))
+                        .text_color(p.text)
+                        .cursor_pointer()
+                        .hover(move |st| st.text_color(p.muted))
+                        .child(i.t(if open { "show-less" } else { "show-more" }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, idx, cx)))
+                });
+                d.child(
+                    v_flex()
+                        .debug_selector(|| "ub-box".into())
+                        .max_w_full()
+                        .min_w_0()
+                        .px(z(SP_4))
+                        .py(z(SP_3))
+                        .rounded(z(RAD_LG))
+                        .bg(p.card)
+                        .text_size(z(TXT_BASE))
+                        .line_height(z(LEAD_BASE))
+                        .child(
+                            div()
+                                .debug_selector(|| "ub-text".into())
+                                .relative()
+                                .w_full()
+                                .min_w_0()
+                                .when(cutting, |d| d.max_h(z(crate::chat_look::CUT_H)).overflow_hidden())
+                                .child(self.md_view(id.clone(), text, cx))
+                                // The last visible lines sink into the bubble's own colour.
+                                .when(cutting, |d| {
+                                    d.child(div().debug_selector(|| "ub-fade".into()).absolute().left_0().right_0().bottom_0().h(z(crate::chat_look::CUT_FADE)).bg(gpui::linear_gradient(
+                                        180.,
+                                        gpui::linear_color_stop(p.card.opacity(0.), 0.),
+                                        gpui::linear_color_stop(p.card, 1.),
+                                    )))
+                                }),
+                        )
+                        .children(more),
+                )
             })
     }
 }
