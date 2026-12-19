@@ -1,13 +1,12 @@
 //! The Chat | Code switcher in the title bar (cards #647 and #668), like the Claude app's.
 
-use gpui::component::h_flex;
 use gpui::{Context, IntoElement, prelude::*};
 use moe_core::ph;
 
-use crate::kit::{IC_MD, icon};
+use crate::kit::{IC_MD, SEG_ICON_W, icon, seg_item, seg_track};
 use crate::shell::{ShellActions, ShellReads};
 use crate::tab::MainTab;
-use crate::theme::{GLYPH_LG, Pal, RAD_SM, z};
+use crate::theme::{Pal, z};
 
 fn label_key(t: MainTab) -> &'static str {
     match t {
@@ -27,24 +26,17 @@ fn tab_icon(t: MainTab) -> &'static str {
 /// on screen is filled; the tooltip names each one. Clicking the other one switches tab.
 pub fn tab_switch<S: ShellActions + ShellReads>(reads: &S, p: Pal, cx: &mut Context<S>) -> impl IntoElement + use<S> {
     let now = reads.tab();
-    let mut row = h_flex().id("sb-tabs").debug_selector(|| "sb-tabs".into()).flex_none().h(z(GLYPH_LG)).rounded(z(RAD_SM)).bg(p.fill);
+    // A segmented switch (card #732): a grey track and a lighter pill under the tab on screen; no accent colour.
+    let mut row = seg_track("sb-tabs", p).debug_selector(|| "sb-tabs".into());
     for t in MainTab::ALL {
         let on = t == now;
         let tip = reads.i18n().t(label_key(t));
         row = row.child(
-            h_flex()
-                .id(("sb-tab", t as usize))
+            seg_item(("sb-tab", t as usize), on, p)
                 .debug_selector(move || format!("sb-tab-{}", t.encode()))
-                .size(z(GLYPH_LG))
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(z(RAD_SM))
-                .cursor_pointer()
-                .when(on, |d| d.bg(p.sel))
-                .when(!on, |d| d.hover(move |st| st.bg(p.hover)))
+                .w(z(SEG_ICON_W))
                 .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
-                .child(icon(tab_icon(t), IC_MD, if on { p.acc } else { p.muted }))
+                .child(icon(tab_icon(t), IC_MD, if on { p.text } else { p.muted }))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_tab(t, cx))),
         );
     }

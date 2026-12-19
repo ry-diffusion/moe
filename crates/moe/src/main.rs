@@ -200,9 +200,9 @@ fn open_main_window(cx: &mut App) {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(860.), px(560.))),
                 window_background,
-                // Center traffic lights vertically on the 48pt workspace bar (z(BAR_H) = 40*1.2 = 48pt → center 23.5pt, button_h/2 ≈ 7pt → y = 16.5pt).
+                // Center the traffic lights on the 54pt bar (z(BAR_H) = 45*1.2 = 54pt → center 27pt, button_h/2 ≈ 7pt → y = 20pt); 21pt from the edge.
                 #[cfg(target_os = "macos")]
-                titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(gpui::point(px(16.), px(16.5))) }),
+                titlebar: Some(gpui::TitlebarOptions { title: None, appears_transparent: true, traffic_light_position: Some(gpui::point(px(21.), px(20.))) }),
                 #[cfg(not(target_os = "macos"))]
                 titlebar: Some(gpui::TitlebarOptions { title: Some("Moe".into()), appears_transparent: true, traffic_light_position: None }),
                 ..TitleBar::window_options()

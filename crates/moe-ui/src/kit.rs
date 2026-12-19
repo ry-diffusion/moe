@@ -95,6 +95,33 @@ pub fn cds_icon_btn(
         .child(icon(ic, ic_size, fg))
 }
 
+/// A segmented switch's measures (card #732, reference measures): the track is 33.5 points tall with a 10-point radius, an
+/// icon-only segment is 43 points wide and the pill under the selected one has a 9.5-point radius. In design units.
+pub const SEG_H: f32 = 28.;
+pub const SEG_ICON_W: f32 = 36.;
+pub const SEG_RADIUS: f32 = 8.;
+
+/// The track of a segmented switch: the segments go in as children.
+pub fn seg_track(id: impl Into<ElementId>, p: Pal) -> Stateful<Div> {
+    div().id(id).flex().flex_row().flex_none().items_center().h(z(SEG_H)).rounded(z(SEG_RADIUS)).bg(p.fill)
+}
+
+/// One segment: the selected one sits on the pill, the others only answer the pointer.
+pub fn seg_item(id: impl Into<ElementId>, on: bool, p: Pal) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .rounded(z(SEG_RADIUS))
+        .cursor_pointer()
+        .text_color(if on { p.text } else { p.muted })
+        .when(on, |d| d.bg(p.pill()))
+        .when(!on, |d| d.hover(move |st| st.bg(p.hover).text_color(p.text)))
+        .active(move |st| st.bg(p.fill))
+}
 
 /// Expanded content at its full height, fading and sliding in as it opens. A measured
 /// height reveal clipped text that grew after it was measured (streamed, selectable).

@@ -470,6 +470,7 @@ rewind-chat-only = Só conversa
 rewind-cancel = Cancelar
 panel-add = Adicionar painel
 panel-close = Fechar painel
+tb-status-actions = Ações dos plugins
 panel-show = Mostrar painéis
 panel-hide = Ocultar painéis
 art-switch = Trocar artefato

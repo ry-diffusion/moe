@@ -23,7 +23,7 @@ pub const REF_DIVIDER: f32 = 1.;
 pub const REF_WIDTH: f32 = 358.;
 /// Reference: the account footer is 54 points tall, with a 1-point rule on top. Not applied (Moe's footer holds two rows).
 pub const REF_FOOTER_H: f32 = 54.;
-/// Reference: the title bar is 54 points tall. Not applied here: it belongs to the chrome.
+/// Reference: the title bar is 54 points tall. Applied by `chrome::BAR_H` (card #732).
 pub const REF_BAR_H: f32 = 54.;
 
 /// Card #735: a project row's icon is 16 points (13.4 units is 16.1 points); the list was drawing it at 24.

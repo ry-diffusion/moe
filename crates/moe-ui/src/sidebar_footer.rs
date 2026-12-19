@@ -183,27 +183,25 @@ mod tests {
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
 
-    /// WCAG AA (4.5:1) for every text colour the redesigned sidebar uses, on the sidebar surface and on the
-    /// selected-row surface (the accent tint over it), in light and dark.
+    /// WCAG AA (4.5:1) for every text colour the sidebar uses, on the sidebar surface and on the selected-row surface (the
+    /// text colour laid over it, card #732), in light and dark.
     #[test]
     fn sidebar_text_meets_aa_in_both_themes() {
         for dark in [false, true] {
             let p = Pal::new(dark);
-            let sel_over = |bg: gpui::Hsla| {
-                // the 12–15 % accent tint composited over the chrome
-                let (b, a, t) = (bg.to_rgb(), p.acc.to_rgb(), p.sel.a);
+            let over = |fg: gpui::Hsla, bg: gpui::Hsla| -> gpui::Hsla {
+                let (b, a, t) = (bg.to_rgb(), fg.to_rgb(), fg.a);
                 gpui::Rgba { r: b.r + (a.r - b.r) * t, g: b.g + (a.g - b.g) * t, b: b.b + (a.b - b.b) * t, a: 1. }.into()
             };
+            let selected = over(p.sel, p.chrome);
             for (name, fg) in [("text", p.text), ("muted", p.muted), ("subtle", p.subtle), ("acc", p.acc)] {
-                for (surface, bg) in [("chrome", p.chrome), ("selected", sel_over(p.chrome))] {
-                    // the accent is a label on the chrome only (the running chip), never on the selection
-                    // and the quiet `subtle` is the section headers and idle times, never on a selected row (those use `muted`)
-                    if surface == "selected" && (name == "acc" || name == "subtle") {
-                        continue;
-                    }
-                    let r = contrast(fg, bg);
-                    assert!(r >= 4.5, "{name} on {surface} (dark={dark}) is {r:.2}:1");
-                }
+                let r = contrast(fg, p.chrome);
+                assert!(r >= 4.5, "{name} on chrome (dark={dark}) is {r:.2}:1");
+            }
+            // A selected row draws its name in `text` and what is secondary in `on_sel`; `muted`, `subtle` and the accent are never on it.
+            for (name, fg) in [("text", p.text), ("on_sel", over(p.on_sel(), selected))] {
+                let r = contrast(fg, selected);
+                assert!(r >= 4.5, "{name} on selected (dark={dark}) is {r:.2}:1");
             }
         }
     }

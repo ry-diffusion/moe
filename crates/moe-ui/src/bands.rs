@@ -37,6 +37,51 @@ pub struct PluginBand {
     pub notice: Option<(String, Vec<(String, String)>)>,
 }
 
+/// One piece of the plugins' status in the composer's chin (card #732): a mode that is on, or a number with its label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusFact {
+    /// The debug selector and element id (`<plugin>-<id>-chip-<n>` for a mode, `<plugin>-<id>-fact-<n>` for a number).
+    pub key: String,
+    pub text: String,
+    /// (plugin, action) a press sends: only modes have one.
+    pub press: Option<(String, String)>,
+}
+
+/// One action of the plugins' status, for the title bar's menu (card #732): a button, or a mode to switch to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusAction {
+    pub label: String,
+    pub plugin: String,
+    pub action: String,
+    /// `Some(on)` for a mode (drawn with a check), `None` for a plain button.
+    pub mode: Option<bool>,
+}
+
+/// Takes the bands apart: what is read (the modes that are on, then each number as "label value") and what is pressed (every
+/// mode, then the buttons). A notice is neither: it stays a line of its own.
+pub fn status_parts(bands: &[PluginBand]) -> (Vec<StatusFact>, Vec<StatusAction>) {
+    let (mut facts, mut actions) = (Vec::new(), Vec::new());
+    for b in bands {
+        let (plugin, id) = (&b.plugin, &b.id);
+        for (n, (label, on, action)) in b.chips.iter().enumerate() {
+            if *on {
+                facts.push(StatusFact { key: format!("{plugin}-{id}-chip-{n}"), text: label.clone(), press: Some((plugin.clone(), action.clone())) });
+            }
+            actions.push(StatusAction { label: label.clone(), plugin: plugin.clone(), action: action.clone(), mode: Some(*on) });
+        }
+        for (n, (label, value, _)) in b.metrics.iter().enumerate() {
+            let text = [label.trim(), value.trim()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
+            if !text.is_empty() {
+                facts.push(StatusFact { key: format!("{plugin}-{id}-fact-{n}"), text, press: None });
+            }
+        }
+        for (label, action) in &b.buttons {
+            actions.push(StatusAction { label: label.clone(), plugin: plugin.clone(), action: action.clone(), mode: None });
+        }
+    }
+    (facts, actions)
+}
+
 /// What the plugins are doing while no band is up: `Some(None)` = loading, `Some(Some(name))` = loading that plugin, `None` = ready.
 pub type PluginsLoading = Option<Option<String>>;
 
@@ -503,6 +548,12 @@ impl Ui {
             };
         }
         let p = *p;
+        // Taken apart (card #732): the chips, numbers and buttons are in the chin and the title bar; only a notice is drawn here.
+        let chin = crate::chat_look::status_place(self.chat_look) == crate::chat_look::StatusPlace::Chin;
+        let bands: Vec<PluginBand> = if chin { bands.into_iter().filter(|b| b.notice.is_some()).collect() } else { bands };
+        if bands.is_empty() {
+            return div().into_any_element();
+        }
         let mono = cx.theme().mono_font_family.clone();
         let click = |plugin: String, action: String, id: String, cx: &mut Context<V>| {
             let sel = id.clone();
@@ -526,17 +577,15 @@ impl Ui {
                     let el = click(plugin.clone(), action.clone(), format!("{plugin}-{id}-btn-{n}"), cx);
                     top = top.child(el.text_color(p.muted).hover(move |st| st.text_color(p.text)).child(label.clone()));
                 }
-                let has_top = !b.chips.is_empty() || !b.buttons.is_empty();
+                let has_top = !chin && (!b.chips.is_empty() || !b.buttons.is_empty());
                 let band_sel = format!("band-{plugin}-{id}");
                 v_flex()
                     .debug_selector(move || band_sel.clone())
-                    .px(z(SP_3))
-                    .py(z(SP_2))
-                    .rounded(z(RAD_LG))
-                    .bg(p.code_bg)
+                    .when(!chin, |d| d.px(z(SP_3)).py(z(SP_2)).rounded(z(RAD_LG)).bg(p.code_bg))
+                    .when(chin, |d| d.px(z(SP_1)).text_color(p.muted))
                     .gap(z(SP_2))
                     .when(has_top, |d| d.child(top))
-                    .when(!b.metrics.is_empty(), |d| {
+                    .when(!chin && !b.metrics.is_empty(), |d| {
                         d.child(h_flex().items_start().font_family(mono.clone()).text_size(z(TXT_SM)).children(b.metrics.iter().map(|(label, value, sub)| {
                             v_flex()
                                 .flex_1()
@@ -546,7 +595,7 @@ impl Ui {
                         })))
                     })
                     .when_some(b.notice.clone(), |d, (text, buttons)| {
-                        let mut row = h_flex().gap(z(SP_3)).text_size(z(TXT_MD)).child(div().text_color(p.acc).child("✦")).child(div().flex_1().child(text));
+                        let mut row = h_flex().gap(z(SP_3)).text_size(z(TXT_MD)).child(div().text_color(p.acc).child("✦")).child(div().flex_1().min_w_0().when(chin, gpui::Styled::truncate).child(text));
                         for (k, (label, action)) in buttons.iter().enumerate() {
                             let el = click(plugin.clone(), action.clone(), format!("{plugin}-{id}-n-{k}"), cx);
                             row = row.child(el.text_color(p.muted).hover(move |st| st.text_color(p.text)).child(label.clone()));
@@ -556,6 +605,46 @@ impl Ui {
                     .with_animation(SharedString::from(format!("band-{plugin}-{id}")), crate::motion::timed(crate::motion::STEP_IN), gpui::Styled::opacity)
             }))
             .into_any_element()
+    }
+
+    /// The plugins' numbers in the composer's chin (card #732): each a quiet piece of its own, a mode pressable. Nothing when
+    /// the status is drawn as a band (the look of before) or no plugin has any.
+    pub fn status_facts<V: ShellActions + ShellReads>(&self, shell: &V, p: &Pal, cx: &mut Context<V>) -> Option<AnyElement> {
+        if crate::chat_look::status_place(self.chat_look) != crate::chat_look::StatusPlace::Chin {
+            return None;
+        }
+        let (facts, _) = status_parts(&shell.plugin_bands());
+        if facts.is_empty() {
+            return None;
+        }
+        let p = *p;
+        Some(
+            h_flex()
+                .debug_selector(|| "chin-status".into())
+                .flex_shrink(1.)
+                .min_w_0()
+                .overflow_hidden()
+                .items_center()
+                .gap(z(SP_2))
+                .pr(z(SP_1))
+                .text_size(z(TXT_SM))
+                .text_color(p.muted)
+                .children(facts.into_iter().map(|f| {
+                    let sel = f.key.clone();
+                    let el = div().id(SharedString::from(f.key)).debug_selector(move || sel.clone()).flex_none().whitespace_nowrap().child(f.text);
+                    match f.press {
+                        Some((plugin, action)) => el
+                            .px(z(SP_1))
+                            .rounded(z(crate::scale::RAD_SM))
+                            .cursor_pointer()
+                            .hover(move |st| st.bg(p.hover).text_color(p.text))
+                            .active(move |st| st.bg(p.fill))
+                            .on_click(cx.listener(move |this, _, _, _| this.plugin_action(&plugin, action.clone()))),
+                        None => el,
+                    }
+                }))
+                .into_any_element(),
+        )
     }
 
     /// The analysis of the band's payload, worked out again only when it is a different one.
@@ -568,6 +657,40 @@ impl Ui {
         let info = Rc::new(BandInfo::new(tree.clone()));
         *self.band_cache.borrow_mut() = Some(info.clone());
         info
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    /// Card #732: the band "full $0.95 last $0.59 4m 34s Review Audit Board Details" comes apart into pieces of its own.
+    #[test]
+    fn a_band_comes_apart_into_numbers_for_the_chin_and_actions_for_the_title_bar() {
+        let band = PluginBand {
+            plugin: "stats".into(),
+            id: "main".into(),
+            chips: vec![("full".into(), true, "mode-full".into()), ("lean".into(), false, "mode-lean".into())],
+            buttons: vec![("Review".into(), "review".into()), ("Audit".into(), "audit".into()), ("Board".into(), "board".into()), ("Details".into(), "details".into())],
+            metrics: vec![(String::new(), "$0.95".into(), None), ("last".into(), "$0.59".into(), None), (" ".into(), "4m 34s".into(), Some("agent".into()))],
+            notice: Some(("heads up".into(), vec![("ok".into(), "ok".into())])),
+        };
+        let (facts, actions) = status_parts(&[band]);
+        assert_eq!(facts.iter().map(|f| f.text.as_str()).collect::<Vec<_>>(), ["full", "$0.95", "last $0.59", "4m 34s"], "each piece is its own text, never glued");
+        assert_eq!(facts[0].press, Some(("stats".into(), "mode-full".into())), "the mode that is on can be pressed");
+        assert!(facts[1..].iter().all(|f| f.press.is_none()), "numbers are only read");
+        assert_eq!(facts[0].key, "stats-main-chip-0");
+        assert_eq!(actions.iter().map(|a| a.label.as_str()).collect::<Vec<_>>(), ["full", "lean", "Review", "Audit", "Board", "Details"]);
+        assert_eq!(actions.iter().map(|a| a.mode).collect::<Vec<_>>(), [Some(true), Some(false), None, None, None, None]);
+        assert!(!actions.iter().any(|a| a.label == "ok"), "a notice's buttons stay with the notice");
+        assert_eq!(status_parts(&[]), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_new_look_takes_the_status_apart() {
+        use crate::chat_look::{StatusPlace, status_place};
+        assert_eq!(status_place(true), StatusPlace::Chin);
+        assert_eq!(status_place(false), StatusPlace::OverComposer, "the rollback keeps the band over the composer");
     }
 }
 

@@ -470,6 +470,7 @@ rewind-chat-only = Chat only
 rewind-cancel = Cancel
 panel-add = Add panel
 panel-close = Close panel
+tb-status-actions = Plugin actions
 panel-show = Show panels
 panel-hide = Hide panels
 art-switch = Switch artifact

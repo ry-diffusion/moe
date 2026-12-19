@@ -7,20 +7,20 @@ use std::path::PathBuf;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::menu::{PopupMenuItem};
 use gpui::component::{Icon, Sizable as _, TitleBar, h_flex};
-use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, Pixels, SharedString, div, prelude::*};
+use gpui::{AnyElement, Context, Hsla, IntoElement, Pixels, SharedString, div, prelude::*};
 use moe_core::keep_awake::KeepAwakeMode;
 use moe_core::ph;
 
 use crate::menu::{MoeDropdown as _};
-use crate::kit::{IC_MD, IC_SM, cds_icon_btn};
+use crate::kit::{IC_MD, IC_SM, cds_icon_btn, seg_item, seg_track};
 use crate::popovers::CardPopover;
-use crate::scale::{GLYPH_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_5, TXT_BASE, TXT_MD, TXT_SM};
+use crate::scale::{GLYPH_LG, RAD_SM, SP_1, SP_2, SP_3, TXT_BASE};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 use crate::ui::{TranscriptView, Ui};
 
-/// The title bar's height.
-pub const BAR_H: f32 = 40.;
+/// The title bar's height: the reference bar is 54 points (45 units at zoom 1.2), with a 1-point rule under it (card #732).
+pub const BAR_H: f32 = 45.;
 /// The sidebar's width: the left group of the bar is as wide when the sidebar is open.
 pub const SIDEBAR_W: f32 = 248.;
 
@@ -87,8 +87,9 @@ impl Ui {
                 .gap(z(SP_2))
                 .min_w_0()
                 .when(has_session || m.board.is_some(), |d| d
-                    .child(div().min_w_0().max_w(z(114.)).truncate().text_size(z(TXT_SM)).text_color(p.subtle).child(m.project.clone()))
-                    .child(div().flex_none().text_size(z(TXT_MD)).text_color(p.subtle).child("/")))
+                    // "Project / Session": one size and weight, the project in secondary text (card #732).
+                    .child(div().debug_selector(|| "tb-project".into()).min_w_0().max_w(z(140.)).truncate().text_size(z(TXT_BASE)).text_color(p.muted).child(m.project.clone()))
+                    .child(div().flex_none().text_size(z(TXT_BASE)).text_color(p.subtle).child("/")))
                 .child(
                     div()
                         .id("tb-title")
@@ -96,7 +97,6 @@ impl Ui {
                         .min_w_0()
                         .truncate()
                         .text_size(z(TXT_BASE))
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .child(m.title.clone())
                         .when_some(m.card_pop.clone(), |d, pop| {
@@ -110,7 +110,7 @@ impl Ui {
                         })),
                 )
                 .when(has_session, |d| {
-                    d.child(Button::new("session-menu").ghost().xsmall().icon(Icon::empty().path(ph!("caret-down"))).tooltip(i.t("session-menu")).moe_dropdown(move |menu, window, cx| {
+                    d.child(Button::new("session-menu").ghost().xsmall().icon(Icon::empty().path(ph!("dots-three"))).tooltip(i.t("session-menu")).moe_dropdown(move |menu, window, cx| {
                         let e = entity.clone();
                         let open_in = {
                             let e = e.clone();
@@ -180,10 +180,12 @@ impl Ui {
         };
         let (back, fwd, side_on, cur_sid) = (m.back, m.fwd, m.side_on, m.current);
         let (plugin_buttons, pending_busy) = (m.plugin_buttons.clone(), m.pending_busy);
+        let status_actions = if crate::chat_look::status_place(self.chat_look) == crate::chat_look::StatusPlace::Chin { crate::bands::status_parts(&shell.plugin_bands()).1 } else { Vec::new() };
         // Plugin progress notices (ADR 0059): memory only, between the title and the controls.
         let progress_chip = self.progress_chip(shell, &cx.entity(), viewport < z(crate::progress_chip::NARROW_PX), Some(shell.progress_pop()), &p);
+        // Past the traffic lights: the reference bar starts its first button 101 points from the window's edge.
         #[cfg(target_os = "macos")]
-        let left_pad = 82.;
+        let left_pad = 84.;
         #[cfg(not(target_os = "macos"))]
         let left_pad = 12.;
         TitleBar::new().h(z(BAR_H)).pl(z(left_pad)).bg(gpui::transparent_black()).border_b_1().border_color(p.line).child(
@@ -227,15 +229,13 @@ impl Ui {
                             )
                         })
                         .when_some(m.orch_switch.clone(), |d, (proj, on_board)| {
+                            // The same segmented switch as Chat | Code, with words in the title's size (card #732).
                             let seg = |id: &'static str, label: String, on: bool| {
-                                div().id(id).debug_selector(move || id.into()).flex_none().h(z(SP_5)).px(z(SP_3)).flex().items_center().rounded(z(RAD_SM)).text_size(z(TXT_SM)).cursor_pointer()
-                                    .when(on, |d| d.bg(p.fill).text_color(p.text).font_weight(FontWeight::SEMIBOLD))
-                                    .when(!on, |d| d.text_color(p.muted).hover(move |st| st.text_color(p.text)))
-                                    .child(label)
+                                seg_item(id, on, p).debug_selector(move || id.into()).px(z(SP_3)).text_size(z(TXT_BASE)).child(label)
                             };
                             let (pa, pb) = (proj.clone(), proj);
                             d.child(
-                                h_flex().flex_none().gap(z(SP_1)).p(z(SP_1)).rounded(z(RAD_MD)).border_1().border_color(p.line)
+                                seg_track("sw-track", p).debug_selector(|| "sw-track".into())
                                     .child(seg("sw-orch", i.t("view-orch"), !on_board).on_click(cx.listener(move |this, _, _, cx| {
                                         if on_board {
                                             this.start_orchestrator(pa.clone(), cx);
@@ -267,18 +267,13 @@ impl Ui {
                                         .when(on, |d| d.bg(p.fill))
                                         .hover(move |st| st.bg(p.hover).text_color(p.text))
                                         .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(label.clone()).build(w, cx))
-                                        .child(crate::kit::icon_busy(SharedString::from(format!("tb-pl-sp-{pl}-{id}")), ic, IC_MD, fg, busy, p.chrome))
+                                        .child(crate::kit::icon_busy(SharedString::from(format!("tb-pl-sp-{pl}-{id}")), ic, IC_MD, fg, busy, p.content))
                                         .relative();
-                                    if let Some(dot_c) = dot {
-                                        btn = btn.child(
-                                            div()
-                                                .absolute()
-                                                .top(z(SP_1))
-                                                .right(z(SP_1))
-                                                .size(z(SP_1))
-                                                .rounded_full()
-                                                .bg(dot_c),
-                                        );
+                                    // A view with news carries a small neutral dot: the bar has no loud colour (card #732). The
+                                    // plugin's own colour stays in its view.
+                                    if dot.is_some() {
+                                        let dot_sel = format!("tb-pl-dot-{pl}-{id}");
+                                        btn = btn.child(div().debug_selector(move || dot_sel.clone()).absolute().top(z(SP_1)).right(z(SP_1)).size(z(SP_1)).rounded_full().bg(p.muted));
                                     }
                                     btn.on_click(cx.listener(move |this, _, _, cx| {
                                         if let Some(sid) = cur_sid {
@@ -299,6 +294,24 @@ impl Ui {
                                             .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                                             .child(crate::spinner::ispinner("tb-pl-loading-sp", IC_SM, p.muted)),
                                     )
+                                })
+                                // The plugins' actions (Review, Audit, Board, Details…) and modes: one menu, an icon like its neighbours (card #732).
+                                .when(!status_actions.is_empty(), |d| {
+                                    let (acts, e) = (status_actions.clone(), cx.entity());
+                                    d.child(div().debug_selector(|| "tb-status".into()).flex_none().child(
+                                        Button::new("tb-status").ghost().small().w(z(GLYPH_LG)).h(z(GLYPH_LG)).icon(Icon::empty().path(ph!("lightning")).text_color(p.muted)).tooltip(i.t("tb-status-actions")).moe_dropdown(move |menu, _, _| {
+                                            let mut menu = menu.min_w(z(200.));
+                                            let modes = acts.iter().filter(|a| a.mode.is_some()).count();
+                                            for (n, a) in acts.iter().enumerate() {
+                                                if n == modes && modes > 0 {
+                                                    menu = menu.separator();
+                                                }
+                                                let (e, plugin, action) = (e.clone(), a.plugin.clone(), a.action.clone());
+                                                menu = menu.item(PopupMenuItem::new(a.label.clone()).checked(a.mode == Some(true)).on_click(move |_, _, cx| e.update(cx, |m, _| m.plugin_action(&plugin, action.clone()))));
+                                            }
+                                            menu
+                                        }),
+                                    ))
                                 })
                                 .child(tool("tb-activity", ph!("list-checks"), iopen, true, format!("{} (⌥⌘I)", i.t("activity-panel"))).on_click(cx.listener(|this, _, _, cx| this.toggle_inspector(cx))))
                                 .child(tool("tb-panes", ph!("columns"), side_on, true, i.t(if side_on { "panel-hide" } else { "panel-show" })).on_click(cx.listener(|this, _, window, cx| this.toggle_side_area(window, cx)))),

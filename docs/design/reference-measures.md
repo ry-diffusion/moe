@@ -20,7 +20,7 @@ Moe draws in design units that `z()` multiplies by 1.2 (`ZOOM`), so 38 points is
 | Divider to the chat | 1 point, text colour at about 10% | `line` |
 | Sidebar width | 358 on the measured window; **unverified as a default**: the app lets the user drag it | not applied: Moe keeps 248 units (297.6 points) |
 | Footer (account row) | 54 tall with a 1-point rule above it | not applied: Moe's footer holds two rows |
-| Title bar | 54 tall with a 1-point rule below it | not applied: belongs to the chrome |
+| Title bar | 54 tall with a 1-point rule below it | `chrome::BAR_H` 45 → 54 (card #732) |
 | Item text | about 15 points, regular; selected row not bolder (**estimated**) | `TXT_BASE` 14 → 16.8 stays |
 | Section titles ("pinned", "recents") | smaller, muted, with a fold arrow after; about 13 (**estimated**) | unchanged |
 | Top items | icon column, then label; icon about 18 points wide at 12 from the edge (**estimated**) | unchanged |
@@ -63,14 +63,14 @@ ones are **unverified**: our estimate, the same steps mirrored on a near-white s
 | `content` | main area and the title bar over it | `#191919` | `#FAFAFA` |
 | `card` | menus, popovers, toasts, dialogs, the composer box | `#303030` | `#FFFFFF` |
 | `text` | primary text and icons | `#F0F0F0` | `#1A1A1A` |
-| `muted` | secondary text | `#9C9C9C` | `#636363` |
-| `subtle` | the quietest text (disabled, hints) | `#8C8C8C` | `#7A7A7A` |
+| `muted` | secondary text | `#9C9C9C` | `#5C5C5C` |
+| `subtle` | the quietest text (disabled, hints) | `#999999` | `#6B6B6B` |
 | `hover` | hovered row or button | white at 8% | black at 5% |
 | `fill` | pressed or "on" fill, key caps | white at 10% | black at 7% |
 | `sel` | selected row | text at 16% | text at 9% |
 | `line` | dividers | white at 10% | black at 10% |
 | `border` | outlines of floating surfaces | white at 12% | black at 12% |
-| `acc` | the one colour, in small points (a dot, a switch, a link) | `#6AABF1` | `#2F6FD0` |
+| `acc` | the one colour, in small points (a dot, a switch, a link) | `#6AABF1` | `#2A62BC` |
 
 ### Glass (card #732)
 
@@ -78,6 +78,20 @@ On macOS the window is drawn over the blurred desktop. The root paints `Pal::rai
 `glass_alpha`: 0.78 dark, 0.82 light, both **unverified**) while the sidebar is open, so the sidebar and its part of the title
 bar are translucent; the main area and the title bar over it paint the opaque `content`. On Windows and Linux, and on macOS
 with "Reduce transparency" on (or `MOE_REDUCE_TRANSPARENCY=1`), the window is opaque and `rail()` is the solid `chrome`.
+
+## Title bar (card #732; code in `moe_ui::chrome` and `moe_ui::kit`)
+
+| Measure | Reference | In Moe (units → points) |
+|---|---|---|
+| Bar height | 54, 1-point rule under it | `BAR_H` 45 → 54 |
+| First button after the window buttons | 101 from the window's edge | left pad 84 → 100.8 |
+| Segmented switch: track | 33.5 tall, radius 10 | `SEG_H` 28 → 33.6, `SEG_RADIUS` 8 → 9.6 |
+| Segmented switch: icon segment | 43 wide, the pill under the selected one | `SEG_ICON_W` 36 → 43.2 |
+| Title | about 16.6, regular weight; a "…" menu after it | `TXT_BASE` 14 → 16.8, regular |
+| Right icons | one size, no coloured dots | 28-unit buttons; a view with news has a small grey dot |
+
+The plugins' status is taken apart (`chat_look::StatusPlace::Chin`): the mode that is on and the numbers are pieces of the
+composer's chin, beside the model; the other modes and the buttons are one menu in the title bar; a notice is one line under the chin.
 
 ## Not measured yet (for the card that applies the theme to the whole app)
 

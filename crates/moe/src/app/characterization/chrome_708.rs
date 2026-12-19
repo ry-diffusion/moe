@@ -197,16 +197,25 @@ fn a_plugin_band_draws_its_chips_buttons_and_notice_in_both_themes(cx: &mut Test
     put_band(&m, vcx, "main");
     for dark in [false, true] {
         appearance(vcx, dark);
-        for sel in ["band-stats-main", "stats-main-chip-0", "stats-main-chip-1", "stats-main-btn-0", "stats-main-n-0"] {
+        // Card #732 took the band apart: the mode that is on and the numbers are pieces of the composer's chin, the other modes
+        // and the buttons are the title bar's menu, and only the notice is a line under the chin.
+        for sel in ["band-stats-main", "stats-main-chip-0", "stats-main-fact-0", "stats-main-n-0", "chin-status", "tb-status"] {
             assert!(drawn(vcx, sel), "dark={dark}: {sel} is drawn");
         }
-        let band = vcx.debug_bounds("band-stats-main").unwrap();
-        // Card #734 took the band out of the transcript column: it is under the composer's chin (`chat_look::PLUGIN_STATUS`), inside the window.
-        let chin = vcx.debug_bounds("composer-chin").expect("the composer's chin");
-        assert!(band.top() >= chin.bottom() - gpui::px(1.), "the band sits under the composer's chin: {band:?} {chin:?}");
+        for sel in ["stats-main-chip-1", "stats-main-btn-0"] {
+            assert!(!drawn(vcx, sel), "dark={dark}: {sel} is in the title bar's menu, not on screen");
+        }
+        let (band, chin) = (vcx.debug_bounds("band-stats-main").unwrap(), vcx.debug_bounds("composer-chin").expect("the composer's chin"));
+        assert!(band.top() >= chin.bottom() - gpui::px(1.), "the notice sits under the composer's chin: {band:?} {chin:?}");
         assert!(band.bottom() <= vcx.update(|w, _| w.viewport_size().height), "and inside the window: {band:?}");
-        click(vcx, "stats-main-chip-1");
-        click(vcx, "stats-main-btn-0");
+        assert!(band.size.height <= moe_ui::theme::z(moe_ui::scale::LEAD_MD + 2.), "one line tall: {:?}", band.size.height);
+        let (status, model) = (vcx.debug_bounds("chin-status").unwrap(), vcx.debug_bounds("composer-model").unwrap());
+        assert!(status.top() >= chin.top() && status.bottom() <= chin.bottom() && status.right() <= model.left() + gpui::px(1.), "the numbers are in the chin, before the model: {status:?} {model:?}");
+        let (fact, chip) = (vcx.debug_bounds("stats-main-fact-0").unwrap(), vcx.debug_bounds("stats-main-chip-0").unwrap());
+        assert!(fact.left() >= chip.right() + gpui::px(4.), "each piece is its own element with room between: {chip:?} {fact:?}");
+        let (menu, activity) = (vcx.debug_bounds("tb-status").unwrap(), vcx.debug_bounds("tb-activity").unwrap());
+        assert!(menu.right() <= activity.left() + gpui::px(1.) && (menu.size.height - activity.size.height).abs() <= gpui::px(4.), "the actions are an icon like its neighbours: {menu:?} {activity:?}");
+        click(vcx, "stats-main-chip-0");
         click(vcx, "stats-main-n-0");
     }
     m.update(vcx, |m, cx| {
@@ -214,7 +223,7 @@ fn a_plugin_band_draws_its_chips_buttons_and_notice_in_both_themes(cx: &mut Test
         cx.notify();
     });
     frames(vcx, 3);
-    assert!(!drawn(vcx, "band-stats-main"), "no band once the plugin drops it");
+    assert!(!drawn(vcx, "band-stats-main") && !drawn(vcx, "chin-status") && !drawn(vcx, "tb-status"), "nothing once the plugin drops it");
 }
 
 #[gpui::test]

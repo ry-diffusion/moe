@@ -71,12 +71,13 @@ pub fn glass_alpha(dark: bool) -> f32 {
 impl Pal {
     /// The neutral greys of the approved design (card #732). The dark values are the frames' own; the light ones are our
     /// estimate, UNVERIFIED (the design has no light frame): the same steps mirrored on a near-white surface.
+    /// Every text colour keeps WCAG AA (4.5:1) on the three surfaces, which is why `subtle` sits so close to `muted`.
     /// Colour stays in small points only: `acc` (a dot, a switch, a link) and the three status colours.
     pub fn new(dark: bool) -> Self {
         let (chrome, content, card, text, muted, subtle, acc, ink) = if dark {
-            (0x262626, 0x191919, 0x303030, 0xF0F0F0, 0x9C9C9C, 0x8C8C8C, 0x6AABF1, 0xFFFFFF)
+            (0x262626, 0x191919, 0x303030, 0xF0F0F0, 0x9C9C9C, 0x999999, 0x6AABF1, 0xFFFFFF)
         } else {
-            (0xF0F0F0, 0xFAFAFA, 0xFFFFFF, 0x1A1A1A, 0x636363, 0x7A7A7A, 0x2F6FD0, 0x000000)
+            (0xF0F0F0, 0xFAFAFA, 0xFFFFFF, 0x1A1A1A, 0x5C5C5C, 0x6B6B6B, 0x2A62BC, 0x000000)
         };
         let ink = c(ink);
         let acc = c(acc);
@@ -97,7 +98,7 @@ impl Pal {
             acc,
             red: c(if dark { 0xF0827A } else { 0xB3362D }),
             amber: c(if dark { 0xF0A94A } else { 0x8A5A00 }),
-            green: c(if dark { 0x6CC47A } else { 0x2E7D43 }),
+            green: c(if dark { 0x6CC47A } else { 0x2A753E }),
             code_bg: ink.opacity(0.07),
             shadow: c(0x000000).opacity(if dark { 0.36 } else { 0.10 }),
             dark,
@@ -125,6 +126,18 @@ impl Pal {
     /// stack) and the main surface when it is closed; the main area is always the opaque content.
     pub fn frame_surfaces(self, sidebar_open: bool) -> (Hsla, Hsla) {
         (if sidebar_open { self.rail() } else { self.content }, self.content)
+    }
+
+    /// The pill under the selected item of a segmented switch (card #732): lighter than its track in the dark theme, the
+    /// white card on the grey track in the light one.
+    pub fn pill(self) -> Hsla {
+        if self.dark { self.text.opacity(0.20) } else { self.card }
+    }
+
+    /// Secondary text on a selected row (card #732): `muted` is too faint over the selection's grey, so it is the text
+    /// colour, a step quieter.
+    pub fn on_sel(self) -> Hsla {
+        self.text.opacity(0.8)
     }
 
     /// Soft background tint of a status colour (pills, badges).
