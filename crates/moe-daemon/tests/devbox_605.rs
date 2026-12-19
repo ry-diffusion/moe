@@ -47,7 +47,7 @@ fn rig(stem: &str, uname: &str, fake_hash: Option<&str>, expected: Option<&str>)
         .spawn(move || {
         while woken.recv().is_ok() {
             for (cid, id, _) in h.take_commands() {
-                h.reply(cid, id, Ok(moe_proto::ProjectsReply { projects: vec!["/home/dev/app".into()] }.into()), 1);
+                h.reply(cid, id, Ok(moe_proto::ProjectsReply { projects: vec!["/home/dev/app".into()], layout: None }.into()), 1);
             }
         }
     })

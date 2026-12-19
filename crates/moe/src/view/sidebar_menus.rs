@@ -219,7 +219,9 @@ impl Moe {
         });
         let (e2, p2, e3, p3, e4, p4) = (entity.clone(), proj.clone(), entity.clone(), proj.clone(), entity.clone(), proj.clone());
         let (e5, p5) = (entity.clone(), proj.clone());
-        let menu = menu.item(PopupMenuItem::new(tr.4.clone()).on_click(move |_, window, cx| e5.update(cx, |m, cx| moe_ui::dialogs::edit_project(m, p5.clone(), window, cx))))
+        let groups_sub = move_to_group_submenu(&entity, &proj, window, cx);
+        let move_t = entity.read(cx).i18n.t("grp-move-to");
+        let menu = menu.item(PopupMenuItem::submenu(move_t, groups_sub)).item(PopupMenuItem::new(tr.4.clone()).on_click(move |_, window, cx| e5.update(cx, |m, cx| moe_ui::dialogs::edit_project(m, p5.clone(), window, cx))))
             .item(PopupMenuItem::submenu(tr.0.clone(), sub))
             .item(PopupMenuItem::new(tr.3.clone()).on_click(move |_, _, cx| e4.update(cx, |m, cx| m.open_board(p4.clone(), cx))))
             .item(PopupMenuItem::new(tr.1.clone()).on_click(move |_, _, cx| {
@@ -300,6 +302,30 @@ impl Moe {
 
 /// A submenu of `dir`'s local branches. It opens at once with a placeholder; `git branch` runs on the
 /// background executor and fills the items when it returns. `item(branch, is_current)` makes each entry.
+/// "Move to group ▸" (card #735): Pinned, each group and No group, the current one checked; read from the layout when the menu opens.
+fn move_to_group_submenu(entity: &gpui::Entity<Moe>, proj: &std::path::Path, window: &mut Window, cx: &mut gpui::App) -> gpui::Entity<PopupMenu> {
+    use moe_core::sidebar_layout::{LayoutOp, Slot};
+    use moe_ui::shell::ShellReads as _;
+    let (layout, pinned, none) = {
+        let m = entity.read(cx);
+        (m.sidebar_layout(), m.i18n.t("grp-pinned"), m.i18n.t("grp-none"))
+    };
+    let key = proj.display().to_string();
+    let here = layout.slot_of(&key);
+    let mut targets: Vec<(Slot, String)> = vec![(Slot::Pinned, pinned)];
+    targets.extend(layout.groups.iter().enumerate().map(|(i, g)| (Slot::Group(i), g.name.clone())));
+    targets.push((Slot::Ungrouped, none));
+    PopupMenu::build(window, cx, move |m, _, _| {
+        targets.iter().fold(m, |m, (slot, name)| {
+            let (e, key, slot) = (entity.clone(), key.clone(), *slot);
+            m.item(PopupMenuItem::new(name.clone()).checked(slot == here).on_click(move |_, _, cx| {
+                let op = LayoutOp::MoveProject { project: key.clone(), to: slot, before: None };
+                e.update(cx, |m, cx| moe_ui::shell::ShellActions::edit_layout(m, op, cx));
+            }))
+        })
+    })
+}
+
 fn lazy_branch_submenu(window: &mut Window, cx: &mut gpui::App, dir: std::path::PathBuf, item: impl Fn(String, bool) -> PopupMenuItem + 'static) -> gpui::Entity<PopupMenu> {
     let sub = PopupMenu::build(window, cx, |m, _, _| m.item(PopupMenuItem::new("…").disabled(true)));
     let weak = sub.downgrade();

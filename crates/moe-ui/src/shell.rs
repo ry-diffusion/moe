@@ -233,6 +233,8 @@ pub trait ShellActions: Sized + 'static {
     fn start_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>);
     /// The caret of a project row: fold or unfold it.
     fn toggle_project(&mut self, project: PathBuf, cx: &mut Context<Self>);
+    /// One edit of the project groups, their order and fold state (card #735); the Host keeps and saves it.
+    fn edit_layout(&mut self, op: moe_core::sidebar_layout::LayoutOp, cx: &mut Context<Self>);
     /// The "+" of a branch row: a new conversation in that folder.
     fn new_in(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>);
     /// "More agents" / "Fewer" under an orchestrator.
@@ -559,6 +561,8 @@ pub trait ShellReads {
     fn worktrees_of(&self, project: &Path) -> Vec<(PathBuf, String)>;
     /// Whether a project's row is folded, its "other work folders" are open, an orchestrator's agent list is open.
     fn is_collapsed(&self, project: &Path) -> bool;
+    /// How the sidebar groups and orders the projects (card #735); untouched is the flat list.
+    fn sidebar_layout(&self) -> moe_core::sidebar_layout::SidebarLayout;
     fn worktrees_shown(&self, project: &Path) -> bool;
     fn agents_open(&self, coordinator: u64) -> bool;
     /// The sessions picked for a bulk action.

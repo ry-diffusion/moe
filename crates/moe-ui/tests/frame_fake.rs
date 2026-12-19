@@ -46,6 +46,11 @@ struct Fake {
     /// Card #699: when set, the window draws this one item of this session instead of the frame, and the shell calls below are recorded.
     row: Option<(moe_host::session::Session, moe_core::Item)>,
     calls: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    /// Card #735: the Code tab's projects, their layout (edits apply to it, as the Host does) and the work folders no session uses.
+    projects: Vec<PathBuf>,
+    layout: moe_core::sidebar_layout::SidebarLayout,
+    code_tab: bool,
+    folders: Vec<(PathBuf, String)>,
 }
 
 impl Fake {
@@ -64,6 +69,10 @@ impl Fake {
             res: moe_ui::taskmgr::ResData::default(),
             row: None,
             calls: Default::default(),
+            projects: vec![],
+            layout: Default::default(),
+            code_tab: false,
+            folders: vec![],
         }
     }
 }
@@ -180,6 +189,11 @@ impl ShellActions for Fake {
     fn select_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {}
     fn start_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>) {}
     fn toggle_project(&mut self, project: PathBuf, cx: &mut Context<Self>) {}
+    fn edit_layout(&mut self, op: moe_core::sidebar_layout::LayoutOp, cx: &mut Context<Self>) {
+        self.calls.borrow_mut().push(format!("layout {op:?}"));
+        op.apply(&mut self.layout);
+        cx.notify();
+    }
     fn new_in(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {}
     fn toggle_agents_open(&mut self, coordinator: u64, cx: &mut Context<Self>) {}
     fn toggle_worktrees_shown(&mut self, project: PathBuf, cx: &mut Context<Self>) {}
@@ -287,7 +301,7 @@ impl ShellReads for Fake {
     fn current_id(&self) -> Option<u64> { None }
     fn chat_rows(&self, s: &dyn SessionRead) -> std::rc::Rc<Vec<(usize, usize)>> { std::rc::Rc::default() }
     fn items_rev(&self, s: &dyn SessionRead) -> (bool, u64) { (false, 0) }
-    fn project_name(&self, project: &Path) -> String { String::new() }
+    fn project_name(&self, project: &Path) -> String { project.file_name().map_or_default(|n| n.to_string_lossy().into_owned()) }
     fn project_icon_file(&self, project: &Path) -> Option<PathBuf> { None }
     fn rewind_info(&self, sid: u64, idx: usize) -> Option<moe_ui::dialogs::RewindInfo> { None }
     fn cwd_name(&self) -> String { String::new() }
@@ -304,7 +318,7 @@ impl ShellReads for Fake {
     fn reply_to(&self) -> Option<&moe_ui::group_chat::ReplyTo> { None }
     fn user_first_name(&self) -> String { String::new() }
     fn clock(&self, at: u64) -> String { String::new() }
-    fn project_icon(&self, project: &Path, p: &moe_ui::theme::Pal, size: f32) -> gpui::AnyElement { unimplemented!("fake shell: project_icon") }
+    fn project_icon(&self, project: &Path, p: &moe_ui::theme::Pal, size: f32) -> gpui::AnyElement { moe_ui::sidebar_list::project_icon_sized(project, None, p, size) }
     fn project_of(&self, id: &str) -> Option<PathBuf> { None }
     fn participant_id(&self, project: &Path) -> String { String::new() }
     fn fujoshi_id(&self) -> &'static str { "fujoshi" }
@@ -334,17 +348,18 @@ impl ShellReads for Fake {
     fn create_flow(&self) -> Option<&moe_ui::create::CreateFlow> { None }
     fn create_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState> { &self.textarea }
     fn board_details(&self) -> bool { false }
-    fn tab(&self) -> moe_ui::tab::MainTab { moe_ui::tab::MainTab::Chat }
+    fn tab(&self) -> moe_ui::tab::MainTab { if self.code_tab { moe_ui::tab::MainTab::Code } else { moe_ui::tab::MainTab::Chat } }
     fn tabs_enabled(&self) -> bool { false }
     fn door_bot_names(&self) -> Vec<String> { vec![] }
     fn sidebar_open(&self) -> bool { true }
     fn sidebar_anim(&self) -> u64 { 0 }
-    fn code_projects(&self) -> Vec<PathBuf> { vec![] }
+    fn code_projects(&self) -> Vec<PathBuf> { self.projects.clone() }
     fn hidden_from_code(&self, id: u64) -> bool { false }
     fn code_running_count(&self) -> usize { 0 }
     fn coordinator(&self, project: &Path) -> Option<u64> { None }
-    fn worktrees_of(&self, project: &Path) -> Vec<(PathBuf, String)> { vec![] }
+    fn worktrees_of(&self, project: &Path) -> Vec<(PathBuf, String)> { if project == Path::new("/work/proj-a") { self.folders.clone() } else { vec![] } }
     fn is_collapsed(&self, project: &Path) -> bool { false }
+    fn sidebar_layout(&self) -> moe_core::sidebar_layout::SidebarLayout { self.layout.clone() }
     fn worktrees_shown(&self, project: &Path) -> bool { false }
     fn agents_open(&self, coordinator: u64) -> bool { false }
     fn selected_sessions(&self) -> &std::collections::HashSet<u64> { &self.selected }
@@ -475,4 +490,111 @@ fn open_and_download_reach_the_shell_with_the_exact_paths(cx: &mut TestAppContex
     }
     let calls = fake.read_with(vcx, |f, _| f.calls.borrow().clone());
     assert_eq!(calls, [format!("open 7 {b}"), format!("download 7 {:?}", vec![&b]), format!("download 7 {:?}", vec![&a, &b])]);
+}
+
+/// Card #735: a Code tab with two groups, one project in each and two loose, drawn from the fake shell.
+fn grouped_fake(cx: &mut TestAppContext) -> (Entity<Fake>, &mut gpui::VisualTestContext) {
+    use moe_core::sidebar_layout::{Slot, SidebarLayout};
+    cx.update(|cx| {
+        gpui::component::init(cx);
+        moe_ui::motion::Motion::set_reduce(cx, true);
+    });
+    let (fake, vcx) = cx.add_window_view(Fake::new);
+    fake.update(vcx, |f, _| {
+        f.code_tab = true;
+        f.projects = ["proj-a", "proj-b", "proj-c", "proj-d"].map(|n| PathBuf::from(format!("/work/{n}"))).to_vec();
+        f.folders = vec![(PathBuf::from("/work/proj-a-wt1"), "feat-1".into()), (PathBuf::from("/work/proj-a-wt2"), "feat-2".into())];
+        let mut l = SidebarLayout::default();
+        l.create_group("Empresa");
+        l.create_group("Pessoal");
+        l.move_project("/work/proj-a", Slot::Group(0), None);
+        l.move_project("/work/proj-b", Slot::Group(1), None);
+        f.layout = l;
+    });
+    vcx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
+    redraw(vcx);
+    (fake, vcx)
+}
+
+fn drawn_rows(vcx: &mut gpui::VisualTestContext) -> usize {
+    ["proj-row-0", "proj-row-1", "proj-row-2", "proj-row-3"].into_iter().filter(|s| vcx.debug_bounds(s).is_some()).count()
+}
+
+/// The pointer goes there first, as a real one does: gpui hit-tests a press with where the pointer last was.
+fn click(vcx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+    vcx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    vcx.simulate_click(at, gpui::Modifiers::default());
+}
+
+fn redraw(vcx: &mut gpui::VisualTestContext) {
+    for _ in 0..3 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(100));
+        vcx.run_until_parked();
+        vcx.update(gpui::Window::simulate_next_frame);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    vcx.run_until_parked();
+}
+
+/// Row height of reference, a 16-point icon, group headers, and no "Other work folders" row (only a hover count).
+#[gpui::test]
+fn the_sidebar_draws_group_headers_compact_rows_and_no_other_folders_row(cx: &mut TestAppContext) {
+    let (fake, vcx) = grouped_fake(cx);
+    for sel in ["grp-0", "grp-1", "grp-18446744073709551614", "proj-row-0", "proj-row-3"] {
+        assert!(vcx.debug_bounds(sel).is_some(), "{sel} is drawn");
+    }
+    assert!(vcx.debug_bounds("grp-18446744073709551615").is_none(), "Pinned is hidden while empty");
+    // Reference row height (card #709's measure), not the old taller row.
+    let row = vcx.debug_bounds("proj-row-0").unwrap();
+    let want = f32::from(moe_ui::theme::z(moe_ui::scale::ROW_LIST));
+    assert!((f32::from(row.size.height) - want).abs() < 1., "row {:?} vs {want}", row.size.height);
+    let icon = vcx.debug_bounds("proj-icon-0").unwrap();
+    let want = f32::from(moe_ui::theme::z(moe_ui::sidebar_measures::PROJECT_ICON));
+    assert!((f32::from(icon.size.width) - want).abs() < 1., "icon {:?} vs {want}", icon.size.width);
+    // proj-a has two unused work folders: no row for them, and the count shows only while the row is hovered.
+    assert!(vcx.debug_bounds("wt-hidden-0").is_none() && vcx.debug_bounds("proj-wt-0").is_none());
+    vcx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+    redraw(vcx);
+    assert!(vcx.debug_bounds("proj-wt-0").is_some(), "the count appears on hover");
+    // And the layout was never changed by drawing.
+    assert!(fake.read_with(vcx, |f, _| f.calls.borrow().is_empty()));
+}
+
+/// Fold a group by its header and open it again: the fold goes through the shell (the Host saves it) and the rows follow.
+#[gpui::test]
+fn a_group_folds_and_opens_from_its_header(cx: &mut TestAppContext) {
+    let (fake, vcx) = grouped_fake(cx);
+    assert!(vcx.debug_bounds("proj-row-0").is_some());
+    let head = vcx.debug_bounds("grp-0").unwrap();
+    click(vcx, head.center());
+    redraw(vcx);
+    assert!(fake.read_with(vcx, |f, _| f.layout.groups[0].folded), "the layout holds the fold");
+    // Empresa folded: its project is gone, the next group's is the first row now.
+    assert_eq!(drawn_rows(vcx), 3, "Empresa's project left");
+    let saved = fake.read_with(vcx, |f, _| f.layout.clone());
+    // A new window over the saved layout draws the same fold (what a remote client reads).
+    assert!(saved.sections(&fake.read_with(vcx, |f, _| f.projects.iter().map(|p| p.display().to_string()).collect::<Vec<_>>()))[0].folded);
+    let head = vcx.debug_bounds("grp-0").unwrap();
+    click(vcx, head.center());
+    redraw(vcx);
+    assert!(!fake.read_with(vcx, |f, _| f.layout.groups[0].folded));
+    assert_eq!(drawn_rows(vcx), 4);
+}
+
+/// Dragging a project row onto another puts it before that one, across groups; the shell gets one `MoveProject`.
+#[gpui::test]
+fn dragging_a_project_onto_a_row_moves_it_across_groups(cx: &mut TestAppContext) {
+    let (fake, vcx) = grouped_fake(cx);
+    // Rows in order: proj-a (Empresa), proj-b (Pessoal), proj-c, proj-d (No group).
+    let from = vcx.debug_bounds("proj-row-2").unwrap().center();
+    let to = vcx.debug_bounds("proj-row-0").unwrap().center();
+    vcx.simulate_mouse_move(from, None, gpui::Modifiers::default());
+    vcx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::default());
+    vcx.simulate_mouse_move(gpui::point(from.x + gpui::px(4.), from.y - gpui::px(20.)), Some(gpui::MouseButton::Left), gpui::Modifiers::default());
+    vcx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), gpui::Modifiers::default());
+    vcx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::default());
+    redraw(vcx);
+    let l = fake.read_with(vcx, |f, _| f.layout.clone());
+    assert_eq!(l.groups[0].projects, ["/work/proj-c", "/work/proj-a"], "c landed before a, in Empresa: {l:?}");
+    assert!(fake.read_with(vcx, |f, _| f.calls.borrow().iter().any(|c| c.contains("MoveProject"))));
 }

@@ -77,6 +77,7 @@ impl ShellReads for WebShell {
     fn coordinator(&self, project: &Path) -> Option<u64> { None }
     fn worktrees_of(&self, project: &Path) -> Vec<(PathBuf, String)> { vec![] }
     fn is_collapsed(&self, project: &Path) -> bool { false }
+    fn sidebar_layout(&self) -> moe_core::sidebar_layout::SidebarLayout { moe_core::sidebar_layout::SidebarLayout::default() }
     fn worktrees_shown(&self, project: &Path) -> bool { false }
     fn agents_open(&self, coordinator: u64) -> bool { false }
     fn selected_sessions(&self) -> &std::collections::HashSet<u64> { &self.selected }

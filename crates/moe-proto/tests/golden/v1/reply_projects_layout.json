@@ -1,0 +1,37 @@
+{
+  "data": {
+    "data": {
+      "layout": {
+        "groups": [
+          {
+            "folded": true,
+            "name": "Empresa",
+            "projects": [
+              "/work/proj-a"
+            ]
+          }
+        ],
+        "opened": [],
+        "pinned": [
+          "/work/demo"
+        ],
+        "pinned_folded": false,
+        "ungrouped": [
+          "/work/proj-b"
+        ],
+        "ungrouped_folded": false
+      },
+      "projects": [
+        "/work/demo",
+        "/work/proj-a",
+        "/work/proj-b"
+      ]
+    },
+    "id": "c-1",
+    "kind": "projects"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

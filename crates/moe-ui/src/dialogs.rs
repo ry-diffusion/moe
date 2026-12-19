@@ -120,3 +120,50 @@ pub fn edit_project<V: ShellActions + ShellReads>(shell: &mut V, project: std::p
             })
     });
 }
+
+/// Name a group (card #735): "New group" when `target` is `None`, else rename the group at that position. Saves on Save or Enter; a blank or
+/// taken name changes nothing (the layout refuses it).
+pub fn group_name<V: ShellActions + ShellReads>(shell: &mut V, target: Option<(usize, String)>, window: &mut Window, cx: &mut Context<V>) {
+    use moe_core::sidebar_layout::LayoutOp;
+    let input = cx.new(|cx| {
+        let mut s = gpui::component::input::InputState::new(window, cx);
+        s.set_value(target.as_ref().map_or_else(String::new, |t| t.1.clone()), window, cx);
+        s
+    });
+    let entity = cx.entity();
+    let p = Pal::of(cx);
+    let i = shell.i18n();
+    let title = i.t(if target.is_some() { "grp-rename-title" } else { "grp-new-title" });
+    let (t_name, t_save, t_cancel) = (i.t("grp-name"), i.t("grp-save"), i.t("grp-cancel"));
+    let save = {
+        let input = input.clone();
+        move |window: &mut Window, cx: &mut gpui::App| {
+            let v = input.read(cx).value().trim().to_string();
+            let op = match &target {
+                Some((i, _)) => LayoutOp::RenameGroup(*i, v),
+                None => LayoutOp::CreateGroup(v),
+            };
+            entity.update(cx, |m, cx| m.edit_layout(op, cx));
+            window.close_dialog(cx);
+        }
+    };
+    open_dialog_with(window, cx, move |d, _, cx| {
+        let (s1, s2) = (save.clone(), save.clone());
+        d.bg(p.content)
+            .title(title.clone())
+            .w(z(400.))
+            .child(dialog_body(v_flex().gap(z(SP_2)).child(div().text_size(z(SP_3)).text_color(p.muted).child(t_name.clone())).child(Input::new(&input)), cx))
+            .footer(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap(z(SP_2))
+                    .child(Button::new("grp-cancel").ghost().label(t_cancel.clone()).on_click(|_, window, cx| window.close_dialog(cx)))
+                    .child(Button::new("grp-save").primary().label(t_save.clone()).on_click(move |_, window, cx| s1(window, cx))),
+            )
+            .on_ok(move |_, window, cx| {
+                s2(window, cx);
+                true
+            })
+    });
+}
