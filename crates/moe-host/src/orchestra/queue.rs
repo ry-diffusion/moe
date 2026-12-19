@@ -95,6 +95,24 @@ impl Host {
         Ok(self.queue_place_of(project, id).unwrap_or(1))
     }
 
+    /// `board_move`'s `queue_position`: card `id` goes to place `n` (1 starts first) of its project's ready queue. The answer says where it is.
+    pub fn queue_move_to(&mut self, id: i64, n: i64) -> Result<String, String> {
+        let card = self.cached_card(id).ok_or("no such card")?;
+        let project = std::path::PathBuf::from(&card.project);
+        if !queue_enabled(&project) {
+            return Err("the start queue is off for this project (setting queue:<project>)".into());
+        }
+        if card.lane != "inbox" {
+            return Err(format!("card #{id} is in {}: only inbox cards have a place in line", card.lane));
+        }
+        let mut order = self.queue_ready(&project);
+        order.retain(|c| *c != id);
+        let at = (n.max(1) as usize - 1).min(order.len());
+        order.insert(at, id);
+        self.queue_reorder(&project, order);
+        Ok(format!("card #{id} is number {} in line", self.queue_place_of(&project, id).unwrap_or(at + 1)))
+    }
+
     /// Reorders the queue: `ids` first, in that order.
     pub fn queue_reorder(&mut self, project: &Path, ids: Vec<i64>) -> Vec<i64> {
         let key = project_key(project);

@@ -231,3 +231,29 @@ fn a_reorder_is_kept_after_the_host_restarts() {
     load(&h, &p);
     assert_eq!(queue(&h, &p), vec![c, a, b]);
 }
+
+#[test]
+fn board_list_shows_the_place_in_line_and_queue_position_reorders() {
+    let p = project("mcp", true);
+    let (a, b, c) = (inbox_card(&p, "a"), inbox_card(&p, "b"), inbox_card(&p, "c"));
+    let actor = HostActor::start(Host::new());
+    let h = actor.handle();
+    load(&h, &p);
+    let said = h.test_call("move to", move |host| host.queue_move_to(c, 1)).unwrap().unwrap();
+    assert_eq!(said, format!("card #{c} is number 1 in line"));
+    assert_eq!(queue(&h, &p), vec![c, a, b]);
+    assert!(h.test_call("beyond", move |host| host.queue_move_to(c, 99)).unwrap().unwrap().ends_with("number 3 in line"), "a place past the end is the end");
+    moe_host::store::flush();
+    let key = project_key(&p);
+    let cards: Vec<moe_db::Card> = moe_host::store::with("test: cards", move |db| db.cards(Some(&key))).unwrap();
+    let view = moe_host::orchestra::prompts::cards_view(&cards, &[], &moe_host::orchestra::BoardQuery::default());
+    let place = |id: i64| view.as_array().unwrap().iter().find(|v| v["card"] == id).map(|v| v["queue_position"].clone());
+    assert_eq!((place(a), place(b), place(c)), (Some(1.into()), Some(2.into()), Some(3.into())));
+    // A card that is not in the inbox has no place; with the flag off nobody does.
+    let off = project("mcp-off", false);
+    let x = inbox_card(&off, "x");
+    let key = project_key(&off);
+    let cards: Vec<moe_db::Card> = moe_host::store::with("test: cards", move |db| db.cards(Some(&key))).unwrap();
+    let view = moe_host::orchestra::prompts::cards_view(&cards, &[], &moe_host::orchestra::BoardQuery::default());
+    assert!(view.as_array().unwrap().iter().find(|v| v["card"] == x).unwrap().get("queue_position").is_none());
+}

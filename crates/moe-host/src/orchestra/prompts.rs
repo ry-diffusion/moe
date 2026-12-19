@@ -62,6 +62,12 @@ pub fn cards_json(cards: &[Card], sessions: &[crate::session::Session]) -> Value
 }
 
 pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &BoardQuery) -> Value {
+    // The start queue (card #737): with the project's flag on, each ready inbox card shows its place in line (1 starts first).
+    let line: Vec<i64> = if cards.first().is_some_and(|c| super::queue::queue_enabled(Path::new(&c.project))) {
+        moe_db::queue_order(cards).into_iter().filter(|id| crate::store::read("open blockers", |db| db.open_blockers(*id)).unwrap_or_default().is_empty()).collect()
+    } else {
+        vec![]
+    };
     json!(select_cards(cards, q, moe_db::now())
         .into_iter()
         .map(|(c, shown)| {
@@ -87,6 +93,12 @@ pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &Boar
             // Bundles (card #696): extra fields only on a bundle and on its members, so no other card changes shape.
             for (k, extra) in super::bundle::board_fields(c, cards) {
                 v[k] = extra;
+            }
+            if let Some(place) = line.iter().position(|id| *id == c.id) {
+                v["queue_position"] = json!(place + 1);
+            }
+            if c.paused_session.is_some() {
+                v["paused"] = json!(true);
             }
             if full {
                 let log = crate::store::read("card events", |db| db.events(c.id)).unwrap_or_default();
