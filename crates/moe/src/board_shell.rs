@@ -148,7 +148,9 @@ impl Moe {
                 moe_host::orchestra::queue::set_queue_enabled(project, on);
                 self.board_changed(cx);
                 // The cards' places appear or go: the board is rebuilt.
-                self.hpost("queue_flag", moe_host::host::Host::board_dirty);
+                self.hpost("queue_flag", |h| {
+                    h.board_dirty();
+                });
             }
             BoardAct::Queue { card, mode } => self.run_queue_start(project, card, mode),
             BoardAct::QueueReorder(ids) => {
