@@ -26,7 +26,7 @@ use std::time::Duration;
 use gpui::component::h_flex;
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Global, Hsla, KeyBinding, MouseButton, Pixels, Point, SharedString,
+    AnyView, App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Global, KeyBinding, MouseButton, Pixels, Point, SharedString,
     Window, deferred, div, img, point, px, size,
 };
 use moe_core::{Img, Item, ph};
@@ -46,10 +46,6 @@ pub const ROLLBACK_ENV: &str = "MOE_LIGHTBOX";
 /// Open and close durations (the morph's family, a little quicker: the picture is already there).
 pub const OPEN: Duration = crate::motion::STEP_IN;
 pub const CLOSE: Duration = crate::motion::EXIT_DURATION;
-/// The scrim: black at this alpha, under everything the viewer draws.
-pub const SCRIM_ALPHA: f32 = 0.8;
-/// A neighbour is darkened by this much (drawn at the rest of its opacity over an opaque black backing).
-const PEEK_DIM: f32 = 0.65;
 /// Margin left and right of the picture slot, as a share of the window's width, and its bounds (logical px, before zoom). With no
 /// neighbours the slot takes the narrow margin.
 const SIDE_SHARE: f32 = 0.125;
@@ -541,7 +537,7 @@ fn picture_fill(o: &mut Open, k: usize, window: &mut Window, cx: &mut App) -> gp
     }
     match o.texes.get(&k) {
         Some((t, true)) => img(t.clone()).debug_selector(|| "lightbox-loading".into()).size_full().into_any_element(),
-        _ => div().debug_selector(|| "lightbox-loading".into()).size_full().bg(white(0.06)).into_any_element(),
+        _ => div().debug_selector(|| "lightbox-loading".into()).size_full().bg(pal().placeholder).into_any_element(),
     }
 }
 
@@ -550,12 +546,9 @@ fn view_of(window: &Window) -> (f32, f32) {
     (f32::from(v.width), f32::from(v.height))
 }
 
-fn black(a: f32) -> Hsla {
-    gpui::black().opacity(a)
-}
-
-fn white(a: f32) -> Hsla {
-    gpui::white().opacity(a)
+/// The viewer's colours (`theme::Pal::lightbox`, ADR 0111).
+fn pal() -> crate::theme::LightboxPal {
+    crate::theme::Pal::lightbox()
 }
 
 /// A round chrome button over the scrim.
@@ -567,15 +560,15 @@ fn round_button(id: &'static str, icon: &'static str, tip: String, on: impl Fn(&
         .size(z(CLOSE_D))
         .flex_none()
         .rounded_full()
-        .bg(black(0.6))
+        .bg(pal().button)
         .border_1()
-        .border_color(white(0.14))
+        .border_color(pal().button_ring)
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|d| d.bg(white(0.12)))
-        .child(gpui::svg().path(icon).size(z(16.)).text_color(white(0.92)))
+        .hover(|d| d.bg(pal().button_hover))
+        .child(gpui::svg().path(icon).size(z(16.)).text_color(pal().on_scrim))
         .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, w, cx| {
@@ -675,10 +668,10 @@ impl Render for Lightbox {
                             .overflow_hidden()
                             // An opaque black backing with the picture faded over it: darkened, and nothing behind shows through (a dark
                             // layer drawn on top would lose to the picture's sprite).
-                            .bg(black(1.))
+                            .bg(pal().peek_backing)
                             .opacity(t)
                             .cursor_pointer()
-                            .child(div().size_full().opacity(1. - PEEK_DIM).child(fill))
+                            .child(div().size_full().opacity(pal().peek_opacity).child(fill))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
@@ -709,8 +702,8 @@ impl Render for Lightbox {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(white(0.12))))
-                .child(gpui::svg().path(icon).size(z(16.)).text_color(white(if enabled { 0.94 } else { 0.3 })))
+                .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(pal().button_hover)))
+                .child(gpui::svg().path(icon).size(z(16.)).text_color(if enabled { pal().on_scrim } else { pal().on_scrim_off }))
                 .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {
@@ -737,7 +730,7 @@ impl Render for Lightbox {
                     .flex()
                     .items_center()
                     .text_size(z(TXT_BASE + 2.))
-                    .text_color(white(0.94))
+                    .text_color(pal().on_scrim)
                     .truncate()
                     .child(name),
             )
@@ -761,7 +754,7 @@ impl Render for Lightbox {
                                 .flex()
                                 .justify_center()
                                 .text_size(z(TXT_BASE + 2.))
-                                .text_color(white(0.94))
+                                .text_color(pal().on_scrim)
                                 .child(counter),
                         )
                         .child(arrow("lightbox-next", ph!("caret-right"), has_next, labels.next.clone(), 1, e.clone())),
@@ -786,14 +779,15 @@ impl Render for Lightbox {
             }));
 
         let gradients = |top_edge: bool| {
-            let (from_a, to_a) = if top_edge { (0.82, 0.) } else { (0., 0.82) };
+            let (shade, clear) = (pal().shade, pal().shade.opacity(0.));
+            let (from, to) = if top_edge { (shade, clear) } else { (clear, shade) };
             div()
                 .absolute()
                 .left_0()
                 .right_0()
                 .h(z(if top_edge { 145. } else { 165. }))
                 .map(|d| if top_edge { d.top_0() } else { d.bottom_0() })
-                .bg(gpui::linear_gradient(180., gpui::linear_color_stop(black(from_a), 0.), gpui::linear_color_stop(black(to_a), 1.)))
+                .bg(gpui::linear_gradient(180., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.)))
                 .opacity(t)
         };
 
@@ -873,7 +867,7 @@ impl Render for Lightbox {
                 e_pinch.update(cx, |l, cx| l.zoom_by(1. + ev.delta, at, w, cx));
             })
             // Painting order: the scrim, the shades for the chrome, the neighbours, the picture, then only chrome that never covers it.
-            .child(div().debug_selector(|| "lightbox-scrim".into()).absolute().top_0().left_0().size_full().bg(black(SCRIM_ALPHA * t)))
+            .child(div().debug_selector(|| "lightbox-scrim".into()).absolute().top_0().left_0().size_full().bg(pal().scrim.opacity(t)))
             .child(gradients(true))
             .child(gradients(false))
             .children(peeks)

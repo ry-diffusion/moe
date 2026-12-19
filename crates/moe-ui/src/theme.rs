@@ -69,6 +69,48 @@ pub fn glass_alpha(dark: bool) -> f32 {
     if dark { 0.94 } else { 0.96 }
 }
 
+/// The image viewer's colours (card #738). The viewer is dark in both themes (a picture reads best on black), so these do not follow
+/// `Pal::dark`: black and white at fixed opacities, named here so the viewer has no colour of its own (ADR 0111).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightboxPal {
+    /// The scrim over the whole window, under the picture.
+    pub scrim: Hsla,
+    /// The shade at the top and bottom edges, under the chrome (a gradient from this to clear).
+    pub shade: Hsla,
+    /// The opaque backing a neighbour is faded over.
+    pub peek_backing: Hsla,
+    /// How much of a neighbour shows over its backing (it is darkened by the rest).
+    pub peek_opacity: f32,
+    /// A round chrome button: fill, ring and fill under the pointer.
+    pub button: Hsla,
+    pub button_ring: Hsla,
+    pub button_hover: Hsla,
+    /// Text and icons over the scrim, and an arrow that cannot go further.
+    pub on_scrim: Hsla,
+    pub on_scrim_off: Hsla,
+    /// The box that stands in for a picture with no thumbnail yet.
+    pub placeholder: Hsla,
+}
+
+impl Pal {
+    /// The image viewer's colours, the same in both themes.
+    pub fn lightbox() -> LightboxPal {
+        let (black, white) = (gpui::black(), gpui::white());
+        LightboxPal {
+            scrim: black.opacity(0.8),
+            shade: black.opacity(0.82),
+            peek_backing: black,
+            peek_opacity: 0.35,
+            button: black.opacity(0.6),
+            button_ring: white.opacity(0.14),
+            button_hover: white.opacity(0.12),
+            on_scrim: white.opacity(0.94),
+            on_scrim_off: white.opacity(0.3),
+            placeholder: white.opacity(0.06),
+        }
+    }
+}
+
 impl Pal {
     /// The neutral greys of the approved design (card #732). The dark values are the frames' own; the light ones are our
     /// estimate, UNVERIFIED (the design has no light frame): the same steps mirrored on a near-white surface.
