@@ -146,7 +146,7 @@ fn the_antigravity_style_draws_the_message_the_tools_the_question_and_the_compos
         assert!(near(label.left() - p.left(), z(pill.px)) && arrow.right() <= p.right() && label.right() <= arrow.left(), "{mode}: words then arrow, inside: {label:?} {arrow:?} {p:?}");
         // More room between rows than the default.
         let gap = b(vcx, "answer").top() - b(vcx, "steps-line").bottom();
-        assert!(gap > gap_before + z(3.), "{mode}: rows are further apart: {gap:?} was {gap_before:?}");
+        assert!(gap > gap_before + z(moe_ui::scale::SP_1), "{mode}: rows are further apart: {gap:?} was {gap_before:?}");
         // It opens and folds as before (the behaviour is the default's); open, the steps are a card inside the column.
         click(&m, vcx, "steps-line");
         let list = b(vcx, "steps-list");
