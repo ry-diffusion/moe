@@ -18,9 +18,9 @@ use crate::ui::Ui;
 /// A place an avatar can be on screen; each has its own live view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Slot {
-    Hero,
-    Footer,
-    /// Beside the newest answer of a session.
+    /// Beside the newest answer of a session: the only place left since card #732 (the chrome draws no character; the
+    /// welcome screen's and the sidebar footer's places are gone). It is drawn by the group chat and by the transcript of
+    /// before card #734 (`MOE_CHAT_LOOK=0`).
     Voice(u64),
 }
 
@@ -104,6 +104,11 @@ impl Avatars {
     pub fn view(&self, slot: Slot) -> Option<Entity<AvatarView>> {
         self.views.borrow().get(&slot).cloned()
     }
+
+    /// The places that have a live view (card #732: none outside a transcript).
+    pub fn slots(&self) -> Vec<Slot> {
+        self.views.borrow().keys().copied().collect()
+    }
 }
 
 /// Parks every live chibi but the lead of the frame that was just drawn.
@@ -115,16 +120,10 @@ fn park_all_but_lead(views: &RefCell<HashMap<Slot, Entity<AvatarView>>>, shown: 
     }
 }
 
-/// With several chibis on screen only one animates (blinks, tilts, dreams): the biggest; on a tie the one of a
-/// conversation (its answer) beats the footer. Active moods (thinking, speaking, happy, sad) are
-/// not affected: parking only holds the rest frame.
+/// With several chibis on screen only one animates (blinks, tilts, dreams): the biggest. Active moods (thinking, speaking,
+/// happy, sad) are not affected: parking only holds the rest frame.
 pub fn lead(shown: &[(Slot, f32)]) -> Option<Slot> {
-    let rank = |s: Slot| match s {
-        Slot::Hero => 3,
-        Slot::Voice(_) => 2,
-        Slot::Footer => 1,
-    };
-    shown.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1).then(rank(a.0).cmp(&rank(b.0)))).map(|(s, _)| s)
+    shown.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).map(|(s, _)| s)
 }
 
 impl Ui {
@@ -146,15 +145,12 @@ impl Ui {
             return v;
         }
         let v = cx.new(|cx| AvatarView::new(who, size, cx));
-        // A view born mid-turn starts where the turn is; the empty screen greets you.
-        let start = match slot {
-            Slot::Hero => Some(Mood::Happy),
-            Slot::Voice(sid) => match self.avatars.memory.borrow().get(&sid).map(|m| m.phase) {
-                Some(Phase::Thinking) => Some(Mood::Thinking),
-                Some(Phase::Speaking) => Some(Mood::Speaking),
-                _ => None,
-            },
-            Slot::Footer => None,
+        // A view born mid-turn starts where the turn is.
+        let Slot::Voice(sid) = slot;
+        let start = match self.avatars.memory.borrow().get(&sid).map(|m| m.phase) {
+            Some(Phase::Thinking) => Some(Mood::Thinking),
+            Some(Phase::Speaking) => Some(Mood::Speaking),
+            _ => None,
         };
         if let Some(m) = start {
             v.update(cx, |v, cx| v.set_mood(m, cx));
@@ -253,10 +249,9 @@ mod tests {
     }
 
     #[test]
-    fn the_biggest_chibi_leads_and_a_conversation_beats_the_footer() {
+    fn the_biggest_chibi_leads() {
         assert_eq!(lead(&[]), None);
-        assert_eq!(lead(&[(Slot::Footer, 26.), (Slot::Hero, 144.)]), Some(Slot::Hero));
-        assert_eq!(lead(&[(Slot::Footer, 30.), (Slot::Voice(3), 30.)]), Some(Slot::Voice(3)));
-        assert_eq!(lead(&[(Slot::Footer, 26.)]), Some(Slot::Footer));
+        assert_eq!(lead(&[(Slot::Voice(1), 26.), (Slot::Voice(3), 30.)]), Some(Slot::Voice(3)));
+        assert_eq!(lead(&[(Slot::Voice(7), 26.)]), Some(Slot::Voice(7)));
     }
 }

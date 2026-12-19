@@ -279,4 +279,25 @@ mod tests {
         }
         assert_eq!(Glass::DEFAULT, cfg!(target_os = "macos"), "only macOS is glass by default");
     }
+
+    /// A saved Appearance that this build does not know (a theme that was removed, a typo, an empty value) loads the
+    /// default, which follows the system, instead of failing (card #732).
+    #[gpui::test]
+    fn a_saved_appearance_with_a_removed_value_loads_the_default(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui::component::init);
+        for saved in [Some("warm"), Some("moe-classic"), Some(""), Some("DARK "), None] {
+            cx.update(|cx| apply_theme_with(saved, None, cx));
+            let (follows, p) = cx.update(|cx| {
+                let by_system = cx.theme().mode.is_dark();
+                apply_theme_with(None, None, cx);
+                (by_system == cx.theme().mode.is_dark(), Pal::of(cx))
+            });
+            assert!(follows, "{saved:?} is the system's appearance, like no setting at all");
+            assert_eq!(p.content.a, 1., "and the palette is whole");
+        }
+        for (saved, dark) in [("dark", true), ("light", false)] {
+            cx.update(|cx| apply_theme_with(Some(saved), None, cx));
+            assert_eq!(cx.update(|cx| cx.theme().mode.is_dark()), dark, "the two known values still apply");
+        }
+    }
 }
