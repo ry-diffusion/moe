@@ -50,6 +50,7 @@ pub mod changes;
 pub mod diff;
 pub mod dock;
 pub mod chat;
+pub mod chat_look;
 pub mod avatar_art;
 pub mod avatar_stage;
 pub mod inspector;

@@ -94,11 +94,12 @@ impl Ui {
                     .into_any_element()
             }
             Item::User { text, images, files, at, .. } => {
-                let ago_text = (*at > 0).then(|| shell.ago(std::time::UNIX_EPOCH + Duration::from_secs(*at)));
+                let ago_text = (*at > 0).then(|| if self.chat_look { Self::message_date(i, shell, *at) } else { i.ta("ago", &[("t", shell.ago(std::time::UNIX_EPOCH + Duration::from_secs(*at)).into())]) });
                 let copy_text = text.clone();
                 let act = |id: &'static str, ic: &'static str, tip: String| {
                     div()
                         .id(eid(id, k))
+                        .debug_selector(move || id.to_string())
                         .size(z(SP_5))
                         .rounded(z(RAD_SM))
                         .flex()
@@ -109,27 +110,51 @@ impl Ui {
                         .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                         .child(icon(ic, 16., p.subtle))
                 };
+                // The footer under your message: the date, fork, rewind, retry, edit, copy.
+                let actions = |cx: &mut Context<V>| {
+                    h_flex()
+                        .gap(z(SP_1))
+                        .text_size(z(TXT_MD))
+                        .text_color(p.subtle)
+                        .when_some(ago_text.clone(), |d, a| d.child(div().debug_selector(|| "u-date".into()).pr(z(SP_2)).child(a)))
+                        .child(act("u-fork", ph!("git-fork"), i.t("u-fork")).on_click(cx.listener(move |this, _, _, cx| this.fork_at(sid, idx, cx))))
+                        .child(act("u-rewind", ph!("clock"), i.t("u-rewind")).on_click(cx.listener(move |this, _, window, cx| crate::dialogs::open_rewind_dialog(this, sid, idx, window, cx))))
+                        .child(act("u-retry", ph!("arrow-clockwise"), i.t("u-retry")).on_click(cx.listener(move |this, _, _, cx| this.retry(sid, idx, cx))))
+                        .child(act("u-edit", ph!("pencil-simple"), i.t("u-edit")).on_click(cx.listener(move |this, _, window, cx| this.edit_message(sid, idx, window, cx))))
+                        .child(act("u-copy", ph!("copy-simple"), i.t("u-copy")).on_click(cx.listener({
+                            let copy_text = copy_text.clone();
+                            move |_, _, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()))
+                        })))
+                };
+                if self.chat_look {
+                    // The actions exist only while the pointer is over the message (card #734). Their row keeps its height either way, so
+                    // nothing moves when they come and go.
+                    let hovered = self.hover_msg.get() == Some(k);
+                    let cut = Some((sid, idx, shell.is_open(sid, idx)));
+                    return v_flex()
+                        .id(eid("umsg", k))
+                        .debug_selector(|| "u-msg".into())
+                        .w_full()
+                        .items_end()
+                        .gap(z(SP_1))
+                        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                            let ui = this.ui_mut();
+                            let now = if *over { Some(k) } else { ui.hover_msg.get().filter(|h| *h != k) };
+                            if ui.hover_msg.replace(now) != now {
+                                cx.notify();
+                            }
+                        }))
+                        .child(self.user_bubble(i, eid("umd", k), text, images, files, cut, &p, cx))
+                        .child(h_flex().debug_selector(|| "u-actions".into()).h(z(SP_5)).justify_end().when(hovered, |d| d.child(actions(cx))))
+                        .into_any_element();
+                }
                 v_flex()
                     .group("umsg")
                     .w_full()
                     .items_end()
                     .gap(z(SP_1))
-                    .child(self.user_bubble(i, eid("umd", k), text, images, files, &p, cx))
-                    // Claude's footer under your message, on hover: time, fork, retry, edit, copy.
-                    .child(
-                        h_flex()
-                            .invisible()
-                            .group_hover("umsg", gpui::Styled::visible)
-                            .gap(z(SP_1))
-                            .text_size(z(TXT_MD))
-                            .text_color(p.subtle)
-                            .when_some(ago_text, |d, a| d.child(div().pr(z(SP_2)).child(i.ta("ago", &[("t", a.into())]))))
-                            .child(act("u-fork", ph!("git-fork"), i.t("u-fork")).on_click(cx.listener(move |this, _, _, cx| this.fork_at(sid, idx, cx))))
-                            .child(act("u-rewind", ph!("clock"), i.t("u-rewind")).on_click(cx.listener(move |this, _, window, cx| crate::dialogs::open_rewind_dialog(this, sid, idx, window, cx))))
-                            .child(act("u-retry", ph!("arrow-clockwise"), i.t("u-retry")).on_click(cx.listener(move |this, _, _, cx| this.retry(sid, idx, cx))))
-                            .child(act("u-edit", ph!("pencil-simple"), i.t("u-edit")).on_click(cx.listener(move |this, _, window, cx| this.edit_message(sid, idx, window, cx))))
-                            .child(act("u-copy", ph!("copy-simple"), i.t("u-copy")).on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()))))),
-                    )
+                    .child(self.user_bubble(i, eid("umd", k), text, images, files, None, &p, cx))
+                    .child(actions(cx).invisible().group_hover("umsg", gpui::Styled::visible))
                     .into_any_element()
             }
             Item::Agent { text, images } => {
@@ -144,8 +169,6 @@ impl Ui {
                 // Card #621: while the answer is being revealed only its first `shown` bytes are drawn (the whole text otherwise).
                 let text = &text[..self.revealed_len(sid, idx, text)];
                 let segs = self.get_cached_segments(sid, idx).filter(|_| self.has_cached_segments(sid, idx, text.len())).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
-                let live = self.voice_is_live(shell, s, idx);
-                let face = self.voice_avatar(sid, live, crate::avatar::Character::Moe, 26., cx);
                 let body = v_flex()
                     .flex_1()
                     .min_w_0()
@@ -173,14 +196,30 @@ impl Ui {
                         Segment::Mermaid(src) => mermaid_view(src, &p, cx.theme().mono_font_family.clone()),
                     }))
                     .when(!images.is_empty(), |d| d.child(self.image_strip(i, images, crate::chat::COLUMN, None, &p)));
-                // The chibi beside the answer (card #626): alive for the newest one, a still frame for the rest.
-                // The face is centered on the answer's first line (a box one line tall), not hung below it.
-                h_flex().w_full().min_w_0().items_start().gap(z(SP_3)).child(div().flex_none().h(z(LEAD_BASE)).flex().items_center().child(face)).child(body).into_any_element()
+                // No face beside an answer (ADR 0108): it starts at the column's left edge, like the tool lines and the thoughts.
+                if self.chat_look {
+                    return body.debug_selector(|| "answer".into()).w_full().into_any_element();
+                }
+                // The look of before: the chibi beside the answer (card #626), centred on the answer's first line.
+                let live = self.voice_is_live(shell, s, idx);
+                let face = self.voice_avatar(sid, live, crate::avatar::Character::Moe, 26., cx);
+                h_flex().w_full().min_w_0().items_start().gap(z(SP_3)).child(div().debug_selector(|| "answer-face".into()).flex_none().h(z(LEAD_BASE)).flex().items_center().child(face)).child(body).into_any_element()
             }
             Item::BotReply { name, avatar, text, .. } => {
                 // A bot's answer (card #616): its avatar and name above the text, the conversation's own agent is not the author.
                 let badge = avatar.clone().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| name.chars().next().map_or_default(|c| c.to_uppercase().to_string()));
                 // Moe and Fujoshi are drawn (card #626); other bots keep their letter or emoji.
+                if self.chat_look {
+                    // A bot's answer without a badge or a face (ADR 0108): its name as a quiet label over the text.
+                    return v_flex()
+                        .debug_selector(|| "bot-reply".into())
+                        .w_full()
+                        .min_w_0()
+                        .gap(z(SP_1))
+                        .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(name.clone()))
+                        .child(div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(self.md_view(eid("botmd", k), text, cx)))
+                        .into_any_element();
+                }
                 let chibi = crate::avatar_stage::is_chibi(name).then(|| {
                     let live = self.voice_is_live(shell, s, idx);
                     self.voice_avatar(sid, live, crate::avatar::Character::of_bot(name), 26., cx)
@@ -195,7 +234,7 @@ impl Ui {
                             .items_center()
                             .child(match chibi {
                                 Some(c) => c,
-                                None => div().size(z(SP_5)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(TXT_MD)).child(badge).into_any_element(),
+                                None => div().debug_selector(|| "bot-face".into()).size(z(SP_5)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(TXT_MD)).child(badge).into_any_element(),
                             })
                             .child(div().text_size(z(TXT_BASE)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.muted).child(format!("@{name}"))),
                     )
@@ -335,25 +374,21 @@ impl Ui {
             shell.items_of(s).rposition_in(0..idx, |it| matches!(it, Item::User { system: None, .. }))
         }).flatten();
         let copy_str = text.trim().to_string();
+        // Inline in the new look (card #734): the icon and the words in the flow, in the error's tone, with no box around them.
+        let look = self.chat_look;
         h_flex()
+            .debug_selector(|| "error-row".into())
             .w_full()
             .items_start()
-            .gap(z(SP_3))
-            .px(z(SP_4))
-            .py(z(SP_3))
-            .rounded(z(RAD_LG))
-            .border_1()
-            .border_color(tone.opacity(0.32))
-            .bg(tone.opacity(if p.dark { 0.09 } else { 0.06 }))
+            .gap(z(if look { SP_2 } else { SP_3 }))
+            .when(!look, |d| d.px(z(SP_4)).py(z(SP_3)).rounded(z(RAD_LG)).border_1().border_color(tone.opacity(0.32)).bg(tone.opacity(if p.dark { 0.09 } else { 0.06 })))
             .child(
                 div()
-                    .size(z(GLYPH_LG))
                     .flex_none()
-                    .rounded(z(RAD_MD))
-                    .bg(tone.opacity(0.16))
+                    .when(look, |d| d.h(z(LEAD_BASE)))
+                    .when(!look, |d| d.size(z(GLYPH_LG)).rounded(z(RAD_MD)).bg(tone.opacity(0.16)).justify_center())
                     .flex()
                     .items_center()
-                    .justify_center()
                     .child(icon(ic, IC_SM, tone)),
             )
             .child(
@@ -361,14 +396,14 @@ impl Ui {
                     .flex_1()
                     .min_w_0()
                     .gap(z(SP_1))
-                    .child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(headline))
+                    .child(div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).font_weight(if look { FontWeight::MEDIUM } else { FontWeight::SEMIBOLD }).text_color(tone).child(headline))
                     .child(
                         div()
                             .w_full()
                             .min_w_0()
                             .text_size(z(TXT_BASE))
                             .line_height(z(LEAD_MD))
-                            .text_color(p.text)
+                            .text_color(if look { p.muted } else { p.text })
                             .child(TextView::markdown(eid("errmsg", k), main_msg).selectable(true)),
                     )
                     .when(!meta.is_empty(), |d| {
@@ -379,12 +414,9 @@ impl Ui {
                                 .flex_wrap()
                                 .children(meta.into_iter().map(|tag| {
                                     div()
-                                        .px(z(SP_2))
-                                        .py(z(SP_1))
-                                        .rounded(z(RAD_SM))
-                                        .bg(tone.opacity(0.13))
+                                        .when(!look, |d| d.px(z(SP_2)).py(z(SP_1)).rounded(z(RAD_SM)).bg(tone.opacity(0.13)))
                                         .text_size(z(TXT_SM))
-                                        .text_color(p.muted)
+                                        .text_color(if look { p.subtle } else { p.muted })
                                         .child(tag)
                                 })),
                         )
@@ -511,19 +543,69 @@ impl Ui {
             }
             div().min_w_0().truncate().child(text).into_any_element()
         };
-        let header = h_flex()
-            .id(eid("steps", k))
-            .gap(z(SP_2))
-            .rounded(z(RAD_SM))
-            .py(z(SP_1))
-            .cursor_pointer()
-            .text_size(z(TXT_BASE))
-            .line_height(z(LEAD_MD))
-            .text_color(if open { p.text } else { p.muted })
-            .hover(move |st| st.bg(p.hover).text_color(p.text))
-            .child(label)
-            .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)));
+        let header = if self.chat_look {
+            // The quiet line of card #734: secondary text, a file's name in the text colour, the arrow right after the words and the
+            // group's pictures small at the right edge of the column.
+            let label: AnyElement = if live {
+                label
+            } else {
+                let parts = crate::tools::steps_summary_parts(i, &tools);
+                let last = parts.len().saturating_sub(1);
+                let time = ended.filter(|s| *s >= 60).map(|secs| format!(" · {}", secs_text(secs)));
+                h_flex()
+                    .debug_selector(|| "steps-label".into())
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .children(parts.into_iter().enumerate().map(|(n, part)| {
+                        let sep = if n < last { ", " } else { "" };
+                        match part.name {
+                            Some(name) => h_flex()
+                                .flex_none()
+                                .child(format!("{} ", part.text))
+                                .child(div().debug_selector(|| "steps-name".into()).text_color(p.text).child(name))
+                                .child(sep)
+                                .into_any_element(),
+                            None => div().flex_none().child(format!("{}{sep}", part.text)).into_any_element(),
+                        }
+                    }))
+                    .children(time)
+                    .into_any_element()
+            };
+            let thumbs = self.line_thumbs(i, &crate::tools::group_images(&tools), &p).filter(|_| !open);
+            h_flex()
+                .id(eid("steps", k))
+                .debug_selector(|| "steps-line".into())
+                .w_full()
+                .min_w_0()
+                .gap(z(SP_2))
+                .items_center()
+                .min_h(z(LEAD_BASE))
+                .cursor_pointer()
+                .text_size(z(TXT_BASE))
+                .line_height(z(LEAD_BASE))
+                .text_color(p.subtle)
+                .hover(move |st| st.text_color(p.muted))
+                .child(label)
+                .child(div().debug_selector(|| "steps-arrow".into()).flex_none().child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle)))
+                .child(div().flex_1())
+                .children(thumbs)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)))
+        } else {
+            h_flex()
+                .id(eid("steps", k))
+                .gap(z(SP_2))
+                .rounded(z(RAD_SM))
+                .py(z(SP_1))
+                .cursor_pointer()
+                .text_size(z(TXT_BASE))
+                .line_height(z(LEAD_MD))
+                .text_color(if open { p.text } else { p.muted })
+                .hover(move |st| st.bg(p.hover).text_color(p.text))
+                .child(label)
+                .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)))
+        };
         let mut list = v_flex().pt(z(SP_1)).pl(z(SP_3)).gap(z(SP_1)).border_l_1().border_color(p.line);
         if open {
             for (n, it) in win.range(from..to).enumerate() {
@@ -532,7 +614,7 @@ impl Ui {
                 }
             }
         }
-        v_flex().w_full().child(header).child(reveal(eid("stepsc", key(sid, from)), open, list)).into_any_element()
+        v_flex().w_full().child(header).child(reveal(eid("stepsc", key(sid, from)), open, div().debug_selector(|| "steps-list".into()).child(list))).into_any_element()
     }
 
     /// The agent's plan as a quiet strip (card #679, research doc #672 sections 2.1.8 and 3): the step it is on in the text colour, the
@@ -602,26 +684,89 @@ impl Ui {
         v_flex().w_full().child(header).child(reveal(eid("planc", k), open, list)).into_any_element()
     }
 
-    pub fn user_bubble<V: ShellActions>(&self, i: &I18n, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], p: &Pal, cx: &mut Context<V>) -> impl IntoElement {
+    /// The date under a message of yours: the hour today, else the day and the month ("5 dez").
+    fn message_date(i: &I18n, shell: &impl ShellReads, at: u64) -> String {
+        let now = shell.now_zoned();
+        let Ok(ts) = jiff::Timestamp::from_second(i64::try_from(at).unwrap_or(i64::MAX)) else { return String::new() };
+        let t = ts.to_zoned_datetime(now.time_zone().clone());
+        let months = i.t("months-short");
+        let months: Vec<&str> = months.split_whitespace().collect();
+        crate::chat_look::message_date((t.year(), t.month(), t.day(), t.hour(), t.minute()), (now.year(), now.month(), now.day()), &months)
+    }
+
+    /// A message of yours: its pictures and files, then the text in a bubble at the right. `cut` is `(session, item, open)` for a message
+    /// of the transcript: a long one shows its first lines under a fade and "Show more" (card #734); `None` (a queued message, the look of
+    /// before) draws it whole.
+    pub fn user_bubble<V: ShellActions>(&self, i: &I18n, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], cut: Option<(u64, usize, bool)>, p: &Pal, cx: &mut Context<V>) -> impl IntoElement {
+        let look = self.chat_look;
+        let p = *p;
+        let width = if look { crate::chat_look::USER_MAX_W } else { crate::chat::COLUMN * 0.85 };
         v_flex()
             .debug_selector(|| "ub".into())
-            .max_w(relative(0.85))
+            .when(look, |d| d.max_w(z(crate::chat_look::USER_MAX_W)))
+            .when(!look, |d| d.max_w(relative(0.85)))
             .min_w_0()
             .gap(z(SP_2))
             .items_end()
             .when(!images.is_empty(), |d| {
                 let (chips, pics): (Vec<&Img>, Vec<&Img>) = images.iter().partition(|im| im.design.is_some());
                 let pics: Vec<Img> = pics.into_iter().cloned().collect();
-                d.when(!chips.is_empty(), |d| d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(chips.iter().filter_map(|im| im.design.as_ref().map(|m| self.design_chip(i, m, Some(im), false, None, p, cx))))))
-                    .when(!pics.is_empty(), |d| d.child(self.image_strip(i, &pics, crate::chat::COLUMN * 0.85, None, p)))
+                d.when(!chips.is_empty(), |d| d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(chips.iter().filter_map(|im| im.design.as_ref().map(|m| self.design_chip(i, m, Some(im), false, None, &p, cx))))))
+                    .when(!pics.is_empty(), |d| d.child(self.image_strip(i, &pics, width, None, &p)))
             })
             .when(!files.is_empty(), |d| {
-                d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(files.iter().enumerate().map(|(n, f)| crate::file_chip::file_chip(ElementId::Name(format!("{id:?}-file-{n}").into()), f, i, p, None))))
+                d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(files.iter().enumerate().map(|(n, f)| crate::file_chip::file_chip(ElementId::Name(format!("{id:?}-file-{n}").into()), f, i, &p, None))))
             })
-            .when(!text.is_empty(), |d| {
+            .when(!text.is_empty() && !look, |d| {
                 d.child(div().max_w_full().min_w_0().px(z(SP_4)).py(z(SP_3)).rounded(z(RAD_MD))
                     .border_1().border_color(p.acc.opacity(0.20)).bg(p.sel).text_size(z(TXT_BASE)).line_height(z(LEAD_BASE))
-                    .child(self.md_view(id, text, cx)))
+                    .child(self.md_view(id.clone(), text, cx)))
+            })
+            .when(!text.is_empty() && look, |d| {
+                let long = cut.is_some() && crate::chat_look::is_long(text);
+                let open = cut.is_some_and(|c| c.2);
+                let cutting = long && !open;
+                let more = cut.filter(|_| long).map(|(sid, idx, _)| {
+                    div()
+                        .id(ElementId::Name(format!("{id:?}-more").into()))
+                        .debug_selector(|| "ub-more".into())
+                        .pt(z(SP_3))
+                        .text_color(p.text)
+                        .cursor_pointer()
+                        .hover(move |st| st.text_color(p.muted))
+                        .child(i.t(if open { "show-less" } else { "show-more" }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, idx, cx)))
+                });
+                d.child(
+                    v_flex()
+                        .debug_selector(|| "ub-box".into())
+                        .max_w_full()
+                        .min_w_0()
+                        .px(z(SP_4))
+                        .py(z(SP_3))
+                        .rounded(z(RAD_LG))
+                        .bg(p.card)
+                        .text_size(z(TXT_BASE))
+                        .line_height(z(LEAD_BASE))
+                        .child(
+                            div()
+                                .debug_selector(|| "ub-text".into())
+                                .relative()
+                                .w_full()
+                                .min_w_0()
+                                .when(cutting, |d| d.max_h(z(crate::chat_look::CUT_H)).overflow_hidden())
+                                .child(self.md_view(id.clone(), text, cx))
+                                // The last visible lines sink into the bubble's own colour.
+                                .when(cutting, |d| {
+                                    d.child(div().debug_selector(|| "ub-fade".into()).absolute().left_0().right_0().bottom_0().h(z(crate::chat_look::CUT_FADE)).bg(gpui::linear_gradient(
+                                        180.,
+                                        gpui::linear_color_stop(p.card.opacity(0.), 0.),
+                                        gpui::linear_color_stop(p.card, 1.),
+                                    )))
+                                }),
+                        )
+                        .children(more),
+                )
             })
     }
 }

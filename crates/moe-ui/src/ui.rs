@@ -52,6 +52,12 @@ pub struct Ui {
     pub dequeued_rows: RefCell<HashMap<(u64, usize), Instant>>,
     /// How many of your messages each session had queued at the last frame.
     pub queued_seen: RefCell<HashMap<u64, usize>>,
+    /// The transcript of card #734 (no avatars, cut messages, quiet tool lines); false is the look of before (`MOE_CHAT_LOOK=0`, ADR 0108).
+    pub chat_look: bool,
+    /// The message of yours the pointer is over (its row key): the only one whose actions are drawn (card #734).
+    pub hover_msg: Cell<Option<u64>>,
+    /// The agent's notice over the composer is open (it is one line otherwise; card #734).
+    pub band_open: Cell<bool>,
     /// The chat follows new output; scrolling up drops it.
     pub follow: bool,
     /// In-chat ⌘F search bar state (#68).
@@ -112,6 +118,9 @@ impl Default for Ui {
             reveal_pending: Cell::new(false),
             dequeued_rows: RefCell::default(),
             queued_seen: RefCell::default(),
+            chat_look: crate::chat_look::enabled(std::env::var(crate::chat_look::ROLLBACK_ENV).ok().as_deref()),
+            hover_msg: Cell::new(None),
+            band_open: Cell::new(false),
             follow: true,
             chat_find_open: false,
             chat_find_matches: Vec::new(),

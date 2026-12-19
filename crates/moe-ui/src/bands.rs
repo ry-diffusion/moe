@@ -153,6 +153,17 @@ fn ui_paragraph(nodes: &[&serde_json::Value], p: &Pal) -> AnyElement {
 }
 
 /// The text of a plugin UI node: its label/text/source, or its children's strings in order.
+/// The notice's one-line summary: a box's pieces joined with " · " (ui_text glues them), buttons left for the open view.
+fn summary_text(v: &serde_json::Value) -> String {
+    if !v["press"].is_null() {
+        return String::new();
+    }
+    if v["type"] != "Box" {
+        return ui_text(v).trim().to_string();
+    }
+    v["children"].as_array().into_iter().flatten().map(summary_text).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
 fn ui_text(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::String(s) => s.clone(),
@@ -245,6 +256,38 @@ impl Ui {
         let info = self.band_info(&tree);
         let mut n = 0;
         let Some(body) = self.ui_node(shell, &info, &tree, &mut n, p, cx) else { return div().into_any_element() };
+        if self.chat_look {
+            // A notice is one quiet line (card #734): an icon, its words in secondary text cut at the column's edge, and an arrow that
+            // opens the whole of it (its buttons too) under a thin rule. No box.
+            let p = *p;
+            let open = self.band_open.get();
+            let summary = moe_core::one_line(&summary_text(&tree));
+            let line = h_flex()
+                .id("agent-band-line")
+                .debug_selector(|| "agent-band-line".into())
+                .w_full()
+                .min_w_0()
+                .gap(z(SP_2))
+                .items_center()
+                .cursor_pointer()
+                .text_size(z(TXT_MD))
+                .line_height(z(LEAD_MD))
+                .text_color(p.subtle)
+                .hover(move |st| st.text_color(p.muted))
+                .child(crate::kit::icon(ph!("warning-circle"), 14., p.subtle))
+                .child(div().min_w_0().truncate().child(summary))
+                .child(crate::kit::icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 13., p.subtle))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let open = &this.ui_mut().band_open;
+                    open.set(!open.get());
+                    cx.notify();
+                }));
+            let whole = open.then(|| {
+                div().id("agent-band-body").debug_selector(|| "agent-band-body".into()).mt(z(SP_1)).ml(z(SP_2)).pl(z(SP_3)).border_l_2().border_color(p.line).max_h(z(LEAD_MD) * 11.).overflow_y_scroll().text_size(z(TXT_MD)).line_height(z(LEAD_MD)).text_color(p.muted).child(body)
+            });
+            let band = div().w_full().max_w(z(COLUMN) + gutter * 2.).mx_auto().px(gutter).pb(z(SP_1)).child(v_flex().debug_selector(|| "agent-band".into()).w_full().min_w_0().child(line).children(whole));
+            return crate::motion::leaving(band, "agent-band-in", crate::motion::Kind::Banner, !leaving, cx);
+        }
         let band = div()
             .w_full()
             .max_w(z(COLUMN) + gutter * 2.)
@@ -541,13 +584,20 @@ impl Ui {
 
 #[cfg(test)]
 mod note_tests {
-    use super::{note_split, note_title, ui_text};
+    use super::{note_split, note_title, summary_text, ui_text};
     use serde_json::json;
 
     pub(super) fn btn(label: &str, props: &serde_json::Value) -> serde_json::Value {
         let mut b = json!({"type": "Button", "props": props.clone(), "press": {"plugin": "cc-plugin-you-should-know@builtin", "handle": 1}});
         b["props"]["label"] = json!(label);
         b
+    }
+
+    #[test]
+    fn summary_joins_pieces_and_leaves_buttons_out() {
+        let t = |s: &str| json!({"type": "Text", "children": [s]});
+        let tree = json!({"type": "Box", "children": [t("full"), t("$3.50"), {"type": "Box", "children": [t("last $0.50"), " ", t("4m 22s")]}, btn("Review", &json!({})), btn("Audit", &json!({}))]});
+        assert_eq!(summary_text(&tree), "full · $3.50 · last $0.50 · 4m 22s");
     }
 
     #[test]
