@@ -382,7 +382,8 @@ fn open_latency_before_and_after(cx: &mut TestAppContext) {
     crate::morph::testkit::open(vcx, |w, cx| crate::iobox::open_image_dialog(w, cx, crate::morph::testkit::TRIGGER, tex, im.clone(), "t".into(), "o".into(), "d".into()));
     let mut frames = 0;
     let mut landed = false;
-    for _ in 0..100 {
+    // Bounded by time, not by polls: under a loaded gate a poll can take long (the morph itself runs on the wall clock).
+    while t0.elapsed() < std::time::Duration::from_secs(5) {
         vcx.update(|w, cx| {
             w.refresh();
             w.draw(cx).clear(cx);
