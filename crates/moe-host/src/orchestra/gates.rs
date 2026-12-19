@@ -356,6 +356,7 @@ fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn Fn
             if verdict != Admission::Go {
                 poll = Some(d.poll);
                 if let Admission::WaitDisk { free, need } = verdict {
+                    super::gate_disk::note_disk_wait(free, need);
                     if disk_mark.is_none() {
                         disk_mark = Some(DiskWaitMark::new());
                         tracing::info!(free, need, "gate waiting for disk");
@@ -468,7 +469,7 @@ pub fn slot_wait_limit(root: &Path) -> Duration {
 pub fn slot_watchdog(root: &Path, card: i64) -> (Duration, Box<dyn FnOnce() + Send>) {
     let limit = slot_wait_limit(root);
     let project = root.to_path_buf();
-    (limit, Box::new(move || push_gate_notice(&project, format!("[moe] gate slots look stuck: card #{card} has waited {} min for a gate slot (limit {} min); a slot may be held by a process that never ended. {} gate(s) hold slots now.", limit.as_secs() / 60, limit.as_secs() / 60, gates_running()))))
+    (limit, Box::new(move || push_gate_notice(&project, super::gate_disk::stuck_wait_notice(card, limit.as_secs() / 60, gates_running(), super::gate_disk::disk_wait_now()))))
 }
 
 /// A notice the gate machinery wants the coordinator to see; the shell drains them (they come from gate threads).
