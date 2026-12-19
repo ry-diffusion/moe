@@ -41,6 +41,8 @@ pub enum BotField {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SettingKey {
     Appearance,
+    /// The chat's style (card #756): a [`crate::chat_look::Style`] code.
+    ChatStyle,
     Language,
     KeepAwake,
     Notifications,

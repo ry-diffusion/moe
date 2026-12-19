@@ -24,6 +24,9 @@ impl crate::Ui {
     pub fn frame<V: ShellActions + ShellReads>(shell: &mut V, window: &mut Window, cx: &mut Context<V>) -> impl IntoElement + use<V> {
         shell.ui().avatar_frame();
         let p = Pal::of(cx);
+        // The chat column (the transcript, the bands and the composer) draws with its style's colours over the theme's (card #756);
+        // read at every frame, so a new style is on screen at once. The default style returns the palette untouched.
+        let chat_p = shell.ui().look().pal(p);
         shell.begin_frame(window, cx);
         let board = shell.board_project();
         let viewport = window.viewport_size().width;
@@ -54,30 +57,32 @@ impl crate::Ui {
                 let cards = shell.board_cards(project, cx);
                 shell.ui().board_view(&*shell, project, &cards, &p, cx)
             }
-            None => crate::Ui::chat(shell, &p, gutter, cx),
+            None => crate::Ui::chat(shell, &chat_p, gutter, cx),
         };
         // Card #621: an answer being revealed asks for its own frames, and stops asking when it is all drawn.
         if shell.ui().reveal_pending.get() {
             window.request_animation_frame();
         }
         // The chat column is the session's main tile; panes open beside it (crate::tiles).
+        // The board and the start flow are not the chat: they keep the theme's palette.
+        let chat_p = if board.is_some() || creating { p } else { chat_p };
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
         let mut chat_col = v_flex()
             .size_full()
             .min_w_0()
             .overflow_hidden()
-            .bg(p.content)
+            .bg(chat_p.content)
             .drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06)))
             .on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx)))
             .child(chat);
         if board.is_none() && !creating {
-            let props = shell.composer_props(&p, gutter, cx);
+            let props = shell.composer_props(&chat_p, gutter, cx);
             // The plugins' status band is out of the transcript column (card #734): `chat_look::status_place` says where it goes.
             let place = crate::chat_look::status_place(shell.ui().chat_look);
-            let status = shell.ui().bands(&*shell, &p, gutter, cx);
+            let status = shell.ui().bands(&*shell, &chat_p, gutter, cx);
             let (over, foot) = if place == crate::chat_look::StatusPlace::OverComposer { (Some(status), None) } else { (None, Some(div().debug_selector(|| "status-foot".into()).flex_none().w_full().when(shell.plugin_bands().iter().any(|b| place != crate::chat_look::StatusPlace::Chin || b.notice.is_some()), |d| d.pb(z(crate::scale::SP_2))).child(status))) };
-            chat_col = chat_col.children(over).child(shell.ui().agent_band(&*shell, &p, gutter, cx)).child(shell.ui().composer(&*shell, props, &p, cx)).children(foot);
+            chat_col = chat_col.children(over).child(shell.ui().agent_band(&*shell, &chat_p, gutter, cx)).child(shell.ui().composer(&*shell, props, &chat_p, cx)).children(foot);
         }
         let chat_col = chat_col.into_any_element();
         // Orchestrator ⇄ Board: the incoming tab fades in (the id differs per tab, so it plays on a switch only, not on a session change).
@@ -85,12 +90,15 @@ impl crate::Ui {
         // The tab that just left fades out under it, closed to input, until its exit is over (card #633).
         let outgoing = shell.outgoing_tab().map(|was| {
             let id = if matches!(was, OutgoingTab::Board(_)) { "tab-board" } else { "tab-chat" };
-            let body = match was {
+            let (body, p) = match was {
                 OutgoingTab::Board(project) => {
                     let cards = shell.board_cards(&project, cx);
-                    shell.ui().board_view(&*shell, &project, &cards, &p, cx)
+                    (shell.ui().board_view(&*shell, &project, &cards, &p, cx), p)
                 }
-                OutgoingTab::Chat => crate::Ui::chat(shell, &p, gutter, cx),
+                OutgoingTab::Chat => {
+                    let chat_p = shell.ui().look().pal(p);
+                    (crate::Ui::chat(shell, &chat_p, gutter, cx), chat_p)
+                }
             };
             div().absolute().top(z(BAR_H)).left_0().right_0().bottom_0().child(motion::leaving(div().size_full().min_w_0().overflow_hidden().bg(p.content).child(body), id, motion::Kind::Crossfade, false, cx))
         });

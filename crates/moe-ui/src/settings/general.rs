@@ -8,6 +8,7 @@ use moe_core::ph;
 use moe_core::Level;
 
 use super::{switch_field, SettingKey};
+use crate::chat_look::Style;
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::Pal;
 
@@ -29,6 +30,21 @@ fn appearance_segmented(p: Pal, now: String, labels: [String; 3], on_pick: impl 
             .child(svg().path(icon).size(px(15.)).text_color(if on { p.text } else { p.subtle }))
             .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(label.clone()).build(window, cx))
             .on_click(move |_, _, cx| pick(mode, cx))
+    }))
+}
+
+/// The chat's style as a segmented switch (card #756): one segment per [`Style`], the one in use on the pill. The same control as the
+/// title bar's Chat | Code (`kit::seg_track`).
+fn style_segmented(p: Pal, now: Style, labels: Vec<String>, on_pick: impl Fn(Style, &mut App) + Clone + 'static) -> impl IntoElement {
+    crate::kit::seg_track("chat-style", p).debug_selector(|| "chat-style".into()).children(Style::ALL.into_iter().zip(labels).map(|(style, label)| {
+        let pick = on_pick.clone();
+        let code = style.code();
+        crate::kit::seg_item(SharedString::from(format!("chat-style-{code}")), now == style, p)
+            .debug_selector(move || format!("chat-style-{code}{}", if now == style { "-on" } else { "" }))
+            .px(crate::theme::z(crate::scale::SP_3))
+            .text_size(px(13.))
+            .child(label)
+            .on_click(move |_, _, cx| pick(style, cx))
     }))
 }
 
@@ -91,12 +107,22 @@ pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWind
             })
         }
     });
+    let style = SettingField::render({
+        let (get, set) = (main.clone(), main.clone());
+        let labels: Vec<String> = Style::ALL.iter().map(|s| i.t(&format!("set-chat-style-{}", s.code()))).collect();
+        move |_, _, cx| {
+            let set = set.clone();
+            let now = Style::from_setting(Some(&get.read(cx).setting_text(&SettingKey::ChatStyle)));
+            style_segmented(p, now, labels.clone(), move |style, cx| set.update(cx, |m, cx| m.set_setting_text(&SettingKey::ChatStyle, style.code().to_string(), cx)))
+        }
+    });
     SettingPage::new(i.t("set-general"))
         .icon(Icon::empty().path(ph!("gear-six")))
         .group(
             SettingGroup::new()
                 .title(i.t("set-grp-look"))
                 .item(SettingItem::new(i.t("set-appearance"), appearance))
+                .item(SettingItem::new(i.t("set-chat-style"), style).description(i.t("set-chat-style-hint")))
                 .item(SettingItem::new(i.t("set-language"), dropdown(main, win, SettingKey::Language, cx))),
         )
         .group(

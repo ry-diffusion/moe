@@ -19,6 +19,7 @@ impl Moe {
         let (auto_archive, io_warning, progress_in_header) = (self.auto_archive, self.io_warning, self.toasts.header());
         self.door_set_auto_archive(auto_archive);
         let (appearance, push_url) = (self.appearance.clone(), self.push_url.clone());
+        let chat_style = self.ui.style.to_setting();
         let collapsed = {
             let mut c: Vec<_> = self.collapsed.iter().cloned().collect();
             c.sort();
@@ -53,6 +54,7 @@ impl Moe {
             push_url,
             keep_awake: Some(h.keep_awake),
             sidebar_layout: h.sidebar_layout,
+            chat_style,
         });
     }
 
