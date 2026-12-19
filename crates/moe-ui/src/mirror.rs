@@ -31,6 +31,8 @@ pub struct PluginInfo {
     pub enabled: bool,
     /// Load error, if it failed.
     pub error: Option<String>,
+    /// The icon its manifest declares (card #732).
+    pub icon: Option<String>,
 }
 
 #[derive(Default)]

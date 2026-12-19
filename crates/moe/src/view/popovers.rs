@@ -44,7 +44,7 @@ impl Moe {
             note: card.note.clone().filter(|n| !n.trim().is_empty()),
             spec: (!card.spec.trim().is_empty()).then(|| card.spec.trim().to_string()),
             branch: card.branch.clone().filter(|b| !b.is_empty()),
-            external_id: card.external_id.clone().filter(|e| !e.is_empty()),
+            link: card.external_id.as_deref().and_then(|e| moe_ui::link_chip::resolve(self, e)),
             worker,
             persona: self.door_persona(id).map(|pv| i.ta("persona-tip", &[("name", pv.name.clone().into()), ("character", pv.character.clone().into()), ("n", pv.lessons.into())])),
             click_hint: i.t("card-click-open"),

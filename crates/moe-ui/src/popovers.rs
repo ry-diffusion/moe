@@ -21,7 +21,8 @@ pub struct CardPopover {
     pub note: Option<String>,
     pub spec: Option<String>,
     pub branch: Option<String>,
-    pub external_id: Option<String>,
+    /// The external link as a chip: the owner's icon and the number (card #732).
+    pub link: Option<crate::link_chip::LinkChip>,
     pub worker: Option<(String, String, bool)>,
     /// The worker's persona line (name, character, lessons learned), already translated.
     pub persona: Option<String>,
@@ -183,16 +184,7 @@ impl Render for CardPopover {
                                 .child(div().text_size(z(TXT_SM)).text_color(if active { p.text } else { p.subtle }).child(st)),
                         )
                     })
-                    .when_some(self.external_id.clone(), |d, ext| {
-                        d.child(
-                            h_flex()
-                                .flex_none()
-                                .gap(z(SP_1))
-                                .items_center()
-                                .child(crate::kit::icon(ph!("bookmark-simple"), 11., p.subtle))
-                                .child(div().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(ext)),
-                        )
-                    })
+                    .when_some(self.link.clone(), |d, link| d.child(link.element(p)))
                     .child(div().flex_1())
                     .child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(self.click_hint.clone())),
             )
@@ -261,7 +253,7 @@ mod tests {
             note: Some("a note".into()),
             spec: None,
             branch: Some("moe/card-7".into()),
-            external_id: Some("backboard:1".into()),
+            link: crate::link_chip::chip_of("backboard:665", crate::link_chip::OwnerFacts { manifest_icon: Some("columns".into()), ..Default::default() }, Some("Backboard".into())),
             worker: None,
             persona: Some("Juno".into()),
             click_hint: "Click to open".into(),
@@ -288,6 +280,9 @@ mod tests {
             theme(vcx, dark);
             let b = vcx.debug_bounds("card-popover").expect("the card popover draws");
             assert!((f32::from(b.size.width) - f32::from(z(316.))).abs() < 1., "dark={dark}: its width {b:?}");
+            // The external link is a chip with the owner's icon and the number (card #732).
+            let (chip, icon) = (vcx.debug_bounds("link-chip-665").expect("the link chip"), vcx.debug_bounds("link-chip-icon-665").expect("its icon"));
+            assert!(chip.left() >= b.left() && chip.right() <= b.right() && icon.left() >= chip.left(), "dark={dark}: inside the popover: {chip:?}");
         }
         let (_, vcx) = cx.add_window_view(|_, _| slow());
         for dark in [false, true] {

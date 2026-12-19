@@ -352,7 +352,7 @@ impl Moe {
         self.mirror
             .plugins
             .iter()
-            .map(|p| PluginCard { name: p.name.clone(), version: p.version.clone(), description: p.description.clone(), builtin: p.builtin, enabled: p.enabled, error: p.error.clone(), permissions: p.permissions.clone() })
+            .map(|p| PluginCard { name: p.name.clone(), version: p.version.clone(), description: p.description.clone(), builtin: p.builtin, enabled: p.enabled, error: p.error.clone(), permissions: p.permissions.clone(), icon: p.icon.clone() })
             .collect()
     }
 

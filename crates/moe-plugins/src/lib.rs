@@ -79,6 +79,9 @@ pub struct Manifest {
     pub every: u64,
     /// The plugin API it was written for ("^0.1"); None = the host's current MAJOR.
     pub api: Option<String>,
+    /// The plugin's icon (card #732, optional): a name of Moe's bundled icon set, the same names a view's `icon` takes. It marks
+    /// what the plugin owns on screen (a card's external link). Unknown or missing: the app falls back on its own.
+    pub icon: Option<String>,
     pub builtin: bool,
     pub dir: Option<PathBuf>,
     pub enabled: bool,
@@ -189,6 +192,7 @@ fn parse_manifest(text: &str, builtin: bool, dir: Option<PathBuf>) -> serde_json
         permissions: v["permissions"].as_array().map_or_default(|a| a.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect()),
         every: v["every"].as_u64().unwrap_or(0),
         api: v["api"].as_str().map(str::to_string),
+        icon: v["icon"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
         builtin,
         dir,
         // User plugins are untrusted: they start off until the user approves their permissions.
@@ -1169,6 +1173,10 @@ mod tests {
 
     #[test]
     fn user_plugins_start_off_and_need_their_permissions_approved() {
+        // The icon is optional (card #732): a manifest without one, or with an empty one, has none.
+        assert_eq!(parse_manifest(r#"{"name":"x","icon":"columns"}"#, true, None).unwrap().icon.as_deref(), Some("columns"));
+        assert_eq!(parse_manifest(r#"{"name":"x","icon":"  "}"#, true, None).unwrap().icon, None);
+        assert_eq!(parse_manifest(r#"{"name":"x"}"#, true, None).unwrap().icon, None);
         let json = r#"{"name":"x","permissions":["exec:/bin/sh","read:/"],"enabled_by_default":true}"#;
         let user = parse_manifest(json, false, None).unwrap();
         assert!(!user.enabled, "a dropped-in folder must not run");

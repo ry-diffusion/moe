@@ -83,6 +83,7 @@ pub mod terminal;
 pub mod tab;
 pub mod theme;
 pub mod tiles;
+pub mod link_chip;
 pub mod owner;
 pub mod toast;
 pub mod tools;
