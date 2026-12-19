@@ -357,3 +357,27 @@ fn old_kinds_of_item_still_draw(cx: &mut gpui::TestAppContext) {
     assert!(drawn(vcx, "composer-box"));
     frames(&m, vcx, 3);
 }
+
+/// The agent's notice over the composer is one line cut at the column's edge; a click opens the whole of it under the line, and the
+/// composer stays under both.
+#[gpui::test]
+fn the_agents_notice_is_one_line_that_opens(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, id) = chat(cx, "c734-band", vec![user("oi"), agent("olá")], false, false, WIN, "answer");
+    let words = "Heads up · o reinício pegou o card da Loja no meio do caminho. ".repeat(8);
+    let tree = json!({"type": "Box", "props": {"flexDirection": "row"}, "children": [{"type": "Text", "props": {}, "children": [words]}]});
+    m.update(vcx, |m, cx| {
+        let update = json!({"sessionId": "s", "update": {"sessionUpdate": "plugin_ui", "tree": tree}});
+        m.session_mut(id).unwrap().t.apply(&update);
+        cx.notify();
+    });
+    frames(&m, vcx, 6);
+    super::settle_layout(vcx, &["agent-band-line", "composer-box"]);
+    let (line, boxb) = (b(vcx, "agent-band-line"), b(vcx, "composer-box"));
+    assert!(line.size.height <= z(moe_ui::theme::LEAD_MD) + gpui::px(1.), "a long notice is still one line: {line:?}");
+    assert!(line.right() <= boxb.right() + gpui::px(1.) && line.bottom() <= boxb.top(), "inside the column, over the composer: {line:?} {boxb:?}");
+    assert!(!drawn(vcx, "agent-band-body"), "folded");
+    click(&m, vcx, "agent-band-line");
+    super::settle_layout(vcx, &["agent-band-body", "composer-box"]);
+    let (body, boxb) = (b(vcx, "agent-band-body"), b(vcx, "composer-box"));
+    assert!(body.size.height > line.size.height && body.bottom() <= boxb.top(), "open: the whole notice, still over the composer: {body:?} {boxb:?}");
+}
