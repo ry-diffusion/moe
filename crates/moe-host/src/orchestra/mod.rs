@@ -15,6 +15,7 @@ pub mod coordinator;
 pub mod council;
 pub mod launch_resume;
 pub mod leases;
+pub mod model_pick;
 pub mod move_exec;
 pub mod consequences;
 pub mod gate_disk;

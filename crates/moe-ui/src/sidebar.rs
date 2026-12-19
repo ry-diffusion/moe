@@ -88,6 +88,8 @@ impl Ui {
             indicator.into_any_element()
         };
         let badge = show_badge.then(|| leading_card_id(s).and_then(|card_id| crate::card_badge::badge_element(reads, card_id, s.role(), &p))).flatten();
+        // Card #745: a worker row shows the model it runs on.
+        let model_chip = (s.role() == "worker").then(|| crate::card_badge::model_chip(s.model(), &p)).flatten();
         let vis = visible.clone();
         let bulk_ids: Option<Vec<u64>> = (multi_on && selected.len() > 1).then(|| selected.iter().copied().collect());
         let menu = reads.session_menu(id, bulk_ids, cx);
@@ -113,6 +115,7 @@ impl Ui {
                 icon_slot(img(format!("agents/{}.svg", s.agent_code())).size(z(SP_4))).into_any_element()
             })
             .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+            .when_some(model_chip, gpui::ParentElement::child)
             .when_some(badge, gpui::ParentElement::child)
             .when_some(reads.sleeping_until(id), |d, until| {
                 d.child(h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(reads.sleep_clock(until)))

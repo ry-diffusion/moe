@@ -191,6 +191,10 @@ pub struct Card {
     pub pack_id: Option<i64>,
     /// A bundle: a card whose members are the cards with `pack_id` = its id. One worker, one branch, one gate for all of them.
     pub bundle: bool,
+    /// The model the card's worker runs on (card #745, ADR 0106); `None` follows the project's `worker_model`, then the default.
+    pub model: Option<String>,
+    /// The engine code (`claude`, `codex`, `agy`) the `model` is named for; `None` is the worker's own engine.
+    pub agent: Option<String>,
 }
 
 /// How long a `building` card may have neither holder nor lease before the lease tick sends it back to the inbox
@@ -260,6 +264,8 @@ pub struct NewCard {
     pub external_id: Option<String>,
     pub note: Option<String>,
     pub budget_tokens: Option<i64>,
+    pub model: Option<String>,
+    pub agent: Option<String>,
 }
 
 /// A design frame a card implements (ADR 0028). `doc` is the .figcraft path.
@@ -306,7 +312,7 @@ CREATE TABLE IF NOT EXISTS cards(
   lease_epoch INTEGER NOT NULL DEFAULT 0, lease_until INTEGER, heartbeat_at INTEGER,
   attempts INTEGER NOT NULL DEFAULT 0, heal_attempts INTEGER NOT NULL DEFAULT 0, budget_tokens INTEGER, spent_tokens INTEGER NOT NULL DEFAULT 0, agent_secs INTEGER NOT NULL DEFAULT 0,
   external_id TEXT UNIQUE, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-  pack_id INTEGER, bundle INTEGER NOT NULL DEFAULT 0);
+  pack_id INTEGER, bundle INTEGER NOT NULL DEFAULT 0, model TEXT, agent TEXT);
 CREATE INDEX IF NOT EXISTS cards_project ON cards(project, lane);
 CREATE TABLE IF NOT EXISTS card_events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -420,6 +426,12 @@ const MIGRATIONS: &[Migration] = &[
         add_column(conn, "cards", "bundle", "INTEGER NOT NULL DEFAULT 0")?;
         conn.execute_batch("CREATE INDEX IF NOT EXISTS cards_pack ON cards(pack_id);")?;
         Ok(())
+    },
+    // 10 -> 11: `cards.model` and `cards.agent` (card #745, ADR 0106). Additive: every existing card keeps NULL, so its worker follows the
+    // project's pick as before.
+    |conn| {
+        add_column(conn, "cards", "model", "TEXT")?;
+        add_column(conn, "cards", "agent", "TEXT")
     },
 ];
 
@@ -547,7 +559,7 @@ fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
 mod bundle;
 pub use bundle::{MAX_MEMBERS, SPEC_MARK, compose_spec, member_move_refusal};
 
-const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle";
+const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle, model, agent";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     Ok(Card {
@@ -574,6 +586,8 @@ fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         agent_secs: r.get(20)?,
         pack_id: r.get(21)?,
         bundle: r.get(22)?,
+        model: r.get(23)?,
+        agent: r.get(24)?,
     })
 }
 
@@ -1151,8 +1165,8 @@ impl Db {
         check_lane(lane)?;
         let t = now();
         self.conn.execute(
-            "INSERT INTO cards(project, title, spec, lane, urgent, external_id, note, budget_tokens, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-            params![c.project, c.title, c.spec, lane, c.urgent, c.external_id, c.note, c.budget_tokens, t],
+            "INSERT INTO cards(project, title, spec, lane, urgent, external_id, note, budget_tokens, model, agent, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?9, ?9)",
+            params![c.project, c.title, c.spec, lane, c.urgent, c.external_id, c.note, c.budget_tokens, t, c.model, c.agent],
         )?;
         let id = self.conn.last_insert_rowid();
         self.log(id, "move", &format!("created in {lane}"))?;
@@ -1186,6 +1200,13 @@ impl Db {
         let mut st = self.conn.prepare(&format!("SELECT {CARD_COLS} FROM cards WHERE ?1 IS NULL OR project = ?1 ORDER BY urgent DESC, created_at ASC, id ASC"))?;
         let rows = st.query_map([project], card_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Sets the card's worker model and engine (card #745); `None` clears. Returns the card as saved.
+    pub fn set_card_model(&self, id: i64, model: Option<&str>, agent: Option<&str>) -> Result<Card> {
+        self.card(id)?;
+        self.conn.execute("UPDATE cards SET model = ?2, agent = ?3, updated_at = ?4 WHERE id = ?1", params![id, model, agent, now()])?;
+        self.card(id)
     }
 
     /// Moves a card. A worker passes its lease epoch: an old epoch is refused.
@@ -2403,6 +2424,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 11 {
+            conn.execute_batch("ALTER TABLE cards DROP COLUMN model; ALTER TABLE cards DROP COLUMN agent").unwrap();
+        }
         if v < 10 {
             conn.execute_batch("DROP INDEX cards_pack; ALTER TABLE cards DROP COLUMN pack_id; ALTER TABLE cards DROP COLUMN bundle").unwrap();
         }
@@ -2437,7 +2461,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 10, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 11, "append a step, then update this and the rewind helper");
     }
 
     #[test]
@@ -2449,6 +2473,22 @@ mod tests {
         assert_eq!(db.watchers_all().unwrap(), vec![("a".into(), "{\"v\":2}".into()), ("b".into(), "{}".into())]);
         db.watcher_delete("a").unwrap();
         assert_eq!(db.watchers_all().unwrap().len(), 1);
+    }
+
+    /// Card #745: a card keeps the worker model it was added with, can change or clear it, and an old card has none.
+    #[test]
+    fn a_card_keeps_its_worker_model_and_engine() {
+        let dir = temp_dir("card-model");
+        let db = Db::open(&dir.join("moe.db")).unwrap();
+        let plain = db.add_card(&NewCard { project: "p".into(), title: "plain".into(), ..Default::default() }).unwrap();
+        let set = db.add_card(&NewCard { project: "p".into(), title: "set".into(), model: Some("opus".into()), agent: Some("claude".into()), ..Default::default() }).unwrap();
+        assert_eq!((db.card(plain).unwrap().model, db.card(plain).unwrap().agent), (None, None));
+        assert_eq!((db.card(set).unwrap().model.as_deref(), db.card(set).unwrap().agent.as_deref()), (Some("opus"), Some("claude")));
+        let changed = db.set_card_model(plain, Some("sonnet"), None).unwrap();
+        assert_eq!((changed.model.as_deref(), changed.agent), (Some("sonnet"), None));
+        assert_eq!(db.set_card_model(set, None, None).unwrap().model, None);
+        assert!(db.set_card_model(999, None, None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2480,7 +2520,7 @@ mod tests {
                 uniq.dedup();
                 assert_eq!(cols.len(), uniq.len(), "duplicate column in {t} from v{v}");
             }
-            for c in ["agent_secs", "spent_session_key", "spent_session_tokens", "heal_attempts", "pack_id", "bundle"] {
+            for c in ["agent_secs", "spent_session_key", "spent_session_tokens", "heal_attempts", "pack_id", "bundle", "model", "agent"] {
                 assert!(columns(&db, "cards").iter().any(|x| x == c), "{c} missing from v{v}");
             }
             assert_eq!(db.card(id).unwrap().title, "kept");

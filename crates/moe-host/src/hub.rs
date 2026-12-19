@@ -544,6 +544,8 @@ mod tests {
             persona: None,
             pack_id: None,
             bundle: false,
+            model: None,
+            agent: None,
         }
     }
 

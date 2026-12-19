@@ -411,6 +411,8 @@ impl board_if::Host for State {
                 external_id: c.external_id,
                 note: c.note,
                 budget_tokens: None,
+                model: None,
+                agent: None,
             })?;
             tracing::info!(plugin = %name, id, "plugin upserted a card");
             Ok(id)

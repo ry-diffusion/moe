@@ -11,6 +11,7 @@ use serde_json::json;
 use crate::edit::{Assign, SessionEdit};
 use crate::host::Host;
 use crate::store;
+use super::model_pick::{ModelInputs, ModelSource, check_model_engine, choose_worker_model, is_design_card};
 use super::{base_branch, ensure_worktree, role_pick, setup_worktree, worker_prompt, worktree_dir, LEASE};
 
 /// What the Host starts a session with when nothing else says (what the user last picked in the window). The shell posts it when the
@@ -38,6 +39,8 @@ pub struct SpawnRequest {
     pub brief: String,
     pub acknowledged: bool,
     pub agent: Option<AgentKind>,
+    /// The model for the worker (card #745): wins over the card's model, the design default and the project's pick.
+    pub model: Option<String>,
     /// The session that asked (an MCP caller); `None` for Autopilot.
     pub from: Option<u64>,
     /// Free bytes of Moe's data volume, when the caller read them.
@@ -57,7 +60,7 @@ impl Host {
 
     /// The order the refusals always came in: caller, lane, disk, WIP, blockers, a live session, then the consequences gate and the base branch.
     fn spawn_worker_to(&mut self, req: SpawnRequest, tx: oneshot::Sender<SpawnReply>) {
-        let SpawnRequest { project, card: id, brief, acknowledged, agent: agent_arg, from, free } = req;
+        let SpawnRequest { project, card: id, brief, acknowledged, agent: agent_arg, model: model_arg, from, free } = req;
         let caller_role = from.and_then(|f| self.session(f)).map(|s| s.role.clone());
         if caller_role.as_deref() == Some("worker") {
             let _ = tx.send(Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into()));
@@ -81,12 +84,12 @@ impl Host {
             Ok(Some(held)) => {
                 let _ = tx.send(Ok(held));
             }
-            Ok(None) => self.spawn_worker_go(&project, &card, brief, agent_arg, from, tx),
+            Ok(None) => self.spawn_worker_go(&project, &card, brief, (agent_arg, model_arg), from, tx),
         }
     }
 
     /// Past the gate: the base branch, the session, the card's cache entry and the lease (an awaited write on moe-io, never on the actor).
-    fn spawn_worker_go(&mut self, project: &Path, card: &moe_db::Card, brief: String, agent_arg: Option<AgentKind>, from: Option<u64>, tx: oneshot::Sender<SpawnReply>) {
+    fn spawn_worker_go(&mut self, project: &Path, card: &moe_db::Card, brief: String, (agent_arg, model_arg): (Option<AgentKind>, Option<String>), from: Option<u64>, tx: oneshot::Sender<SpawnReply>) {
         let id = card.id;
         let Some(base) = base_branch(project) else {
             let _ = tx.send(Err("no base branch yet: ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch".into()));
@@ -101,8 +104,27 @@ impl Host {
         let caller_agent = from.and_then(|f| self.session(f)).map(|s| s.agent);
         // The user's pick for workers (project override, else global) wins over the orchestrator's.
         let (picked, raw_model) = role_pick(project, "worker");
-        let agent = picked.or(agent_arg).or(caller_agent).unwrap_or(self.new_session.agent);
-        let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
+        let card_agent = card.agent.as_deref().and_then(AgentKind::from_code);
+        let agent = picked.or(agent_arg).or(card_agent).or(caller_agent).unwrap_or(self.new_session.agent);
+        let project_model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
+        // Card #745 (ADR 0106): the argument, the card's model, the design default, the project's pick. A design card has frames linked or a "Design" title.
+        let has_frames = store::read("card frames", |db| db.card_frames(id)).is_some_and(|f| !f.is_empty());
+        let (model, source) = choose_worker_model(ModelInputs {
+            spawn_arg: model_arg.as_deref(),
+            card_model: card.model.as_deref(),
+            project_model: project_model.as_deref(),
+            design: is_design_card(&card.title, has_frames),
+            worker: Some(agent),
+        });
+        // An explicit model is named for the engine the caller declared, else the orchestrator's.
+        let named_for = if source == ModelSource::SpawnArg { agent_arg } else { card_agent }.or(caller_agent).unwrap_or(self.new_session.agent);
+        if let Err(e) = check_model_engine(source, model.as_deref(), named_for, agent) {
+            tracing::warn!(card = id, error = %e, "spawn_worker refused: model of another engine");
+            let _ = tx.send(Err(e.to_string()));
+            return;
+        }
+        tracing::info!(card = id, agent = agent.code(), model = model.as_deref().unwrap_or("default"), source = source.label(), "worker model chosen");
+        store::log_card("spawn model", id, "note", &format!("worker model: {} ({}, {})", model.as_deref().unwrap_or("engine default"), source.label(), agent.code()));
         // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
         let parent = from.or_else(|| self.coordinator(project));
         // A worker's worktree is never a project of its own (`add_project` skips it), so the sidebar's project list does not change here.
