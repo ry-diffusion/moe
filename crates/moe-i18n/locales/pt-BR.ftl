@@ -1110,8 +1110,23 @@ sb-running = { $n ->
     [one] 1 trabalhando
    *[other] { $n } trabalhando
 }
-sb-more-folders = Outras pastas de trabalho ({ $n })
-sb-more-folders-open = Esconder outras pastas de trabalho
+grp-pinned = Fixados
+grp-none = Sem grupo
+grp-new = Novo grupo…
+grp-new-title = Novo grupo
+grp-rename = Renomear grupo
+grp-rename-title = Renomear grupo
+grp-delete = Apagar grupo
+grp-up = Mover para cima
+grp-down = Mover para baixo
+grp-move-to = Mover para grupo
+grp-name = Nome
+grp-save = Salvar
+grp-cancel = Cancelar
+grp-fold = Recolher
+grp-unfold = Abrir
+grp-empty = Solte projetos aqui
+sb-folders-tip = Outras pastas de trabalho ({ $n })
 sb-account-fallback = Você
 sb-footer-aria = Menu da conta: { $name }, bot { $bot }
 sb-footer-talk = Falar com um bot

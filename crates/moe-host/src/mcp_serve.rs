@@ -200,8 +200,21 @@ async fn board_move(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) ->
     if let Err(e) = move_precheck(role, caller_card, args.id, args.epoch) {
         return Served::text(Err(e));
     }
+    // Card #745: the orchestrator may set or clear the card's worker model with a move; nobody else (a worker could pick its own review model).
+    let model_set = match card_model_arg(role, a) {
+        Ok(m) => m,
+        Err(e) => return Served::text(Err(e)),
+    };
     let (role_w, note) = (role.to_string(), args.note.clone());
-    let written = crate::store::call("move card", move |db| move_write(db, &role_w, &args)).await;
+    let written = crate::store::call("move card", move |db| {
+        let moved = move_write(db, &role_w, &args)?;
+        // In the same write, so the card the Host caches already carries the model.
+        match (moved, &model_set) {
+            (Ok((before, _)), Some((model, agent))) => Ok(Ok((before, db.set_card_model(args.id, model.as_deref(), agent.as_deref())?))),
+            (moved, _) => Ok(moved),
+        }
+    })
+    .await;
     let (before, card) = match written {
         None => return Served::text(Err("could not update depends_on (check for missing card or cycle)".into())),
         Some(Err(e)) => return Served::text(Err(e)),
@@ -212,6 +225,23 @@ async fn board_move(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) ->
         None => Served::text(Err(CLOSING.into())),
         Some(moved) => Served { text: Ok(moved_message(&moved.card)), effects: vec![UiEffect::Moved(moved)] },
     }
+}
+
+/// The `model` and `agent` of a `board_move` (card #745): `None` when the call carries neither; an empty string clears. Only the orchestrator may
+/// set them, and an unknown engine is refused.
+fn card_model_arg(role: &str, a: &Value) -> Result<Option<(Option<String>, Option<String>)>, String> {
+    if a.get("model").is_none() && a.get("agent").is_none() {
+        return Ok(None);
+    }
+    if role != "coordinator" {
+        return Err("only the orchestrator sets a card's model or agent".into());
+    }
+    let pick = |k: &str| a[k].as_str().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let (model, agent) = (pick("model"), pick("agent"));
+    if let Some(bad) = agent.as_deref().filter(|c| moe_acp::AgentKind::from_code(c).is_none()) {
+        return Err(format!("agent {bad:?} is not an engine: claude, codex or agy"));
+    }
+    Ok(Some((model, agent)))
 }
 
 /// `send_message`: the loop guard, the delivery and the question to the user all run in one Host message, the same for the desktop and the
@@ -235,4 +265,27 @@ async fn send_message(h: &HostHandle, from: Option<u64>, a: &Value, prep: McpPre
         Some(r) => r.map(|d| d.text),
     };
     Served { text, effects: if planned.unarchived { vec![UiEffect::Repaint] } else { vec![] } }
+}
+
+#[cfg(test)]
+mod card_model_tests {
+    use serde_json::json;
+
+    use super::card_model_arg;
+
+    #[test]
+    fn a_move_without_model_or_agent_changes_nothing() {
+        assert_eq!(card_model_arg("coordinator", &json!({"card": 1, "lane": "inbox"})), Ok(None));
+        assert_eq!(card_model_arg("worker", &json!({"card": 1, "lane": "validating"})), Ok(None));
+    }
+
+    #[test]
+    fn only_the_orchestrator_sets_the_model_and_an_empty_one_clears() {
+        assert_eq!(card_model_arg("coordinator", &json!({"model": " opus ", "agent": "claude"})), Ok(Some((Some("opus".into()), Some("claude".into())))));
+        assert_eq!(card_model_arg("coordinator", &json!({"model": ""})), Ok(Some((None, None))));
+        for role in ["worker", "reviewer"] {
+            assert!(card_model_arg(role, &json!({"model": "opus"})).is_err(), "{role}");
+        }
+        assert!(card_model_arg("coordinator", &json!({"agent": "gpt"})).is_err());
+    }
 }

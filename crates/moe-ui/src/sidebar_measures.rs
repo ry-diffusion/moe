@@ -26,6 +26,11 @@ pub const REF_FOOTER_H: f32 = 54.;
 /// Reference: the title bar is 54 points tall. Not applied here: it belongs to the chrome.
 pub const REF_BAR_H: f32 = 54.;
 
+/// Card #735: a project row's icon is 16 points (13.4 units is 16.1 points); the list was drawing it at 24.
+pub const PROJECT_ICON: f32 = 13.4;
+/// Card #735: a section header ("Pinned", a group's name) is a quiet line, shorter than a row: 24 units, 28.8 points.
+pub const SECTION_H: f32 = 24.;
+
 /// Reference: the selected row is the text colour at 16% over the sidebar in the dark theme. Unverified in the light theme:
 /// 9% is our estimate, kept so the light selection stays softer than the dark one.
 pub fn selected_alpha(dark: bool) -> f32 {
@@ -53,6 +58,12 @@ mod tests {
         assert!((points(ROW_LIST) - REF_ROW_H).abs() <= 1., "row {} vs {}", points(ROW_LIST), REF_ROW_H);
         let pitch = points(ROW_LIST + ITEM_GAP);
         assert!((pitch - 41.).abs() <= 1., "pitch {pitch}");
+    }
+
+    #[test]
+    fn the_project_icon_is_16_points_and_a_section_header_is_shorter_than_a_row() {
+        assert!((points(PROJECT_ICON) - 16.).abs() <= 0.5, "icon {}", points(PROJECT_ICON));
+        const { assert!(SECTION_H < ROW_LIST) };
     }
 
     #[test]

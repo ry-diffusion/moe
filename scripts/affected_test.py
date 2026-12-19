@@ -74,6 +74,12 @@ class Plan(unittest.TestCase):
     def test_docs_only_runs_nothing(self):
         self.assertEqual(affected.plan(["docs/testing.md", "docs/adr/0104-x.md", "README.md"], META)["mode"], "none")
 
+    def test_design_files_only_run_nothing(self):
+        self.assertEqual(affected.plan(["design/moe.figcraft"], META)["mode"], "none")
+
+    def test_design_beside_a_crate_tests_only_that_crate(self):
+        self.assertEqual(affected.plan(["design/moe.figcraft", "crates/moe-db/src/lib.rs"], META)["touched"], ["moe-db"])
+
     def test_docs_beside_a_crate_still_test_the_crate(self):
         self.assertEqual(affected.plan(["docs/a.md", "crates/moe-db/src/lib.rs"], META)["touched"], ["moe-db"])
 

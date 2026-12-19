@@ -42,6 +42,8 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
         persona: None,
         pack_id: c.pack_id,
         bundle: c.bundle,
+        model: c.model.clone(),
+        agent: c.agent.clone(),
         queue_place: None,
     }
 }
@@ -94,7 +96,7 @@ impl Host {
     pub fn read_command(&self, cmd: &Command, caller: Option<u64>, board_version: u64) -> Result<Reply, Failure> {
         match cmd {
             Command::Ping => Ok(Reply::Pong),
-            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect() }.into()),
+            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()) }.into()),
             Command::ListSessions { all, status, project, session_id } => {
                 let status = match status {
                     Some(s) => Some(status_code(*s).ok_or_else(|| ProtoError::new(ErrorCode::BadRequest, "unknown status"))?),

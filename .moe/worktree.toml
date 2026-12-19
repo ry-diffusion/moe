@@ -24,11 +24,12 @@ gate_steps_on = true
 # own step (ADR 0093 item 5), so the test step leaves the daemon out and the daemon step runs only when the daemon is affected.
 # The earlier single-plan form (cargo test --workspace, kept as fallback until the measurements in ADR 0105 close) is `gates` above:
 # set `gate_steps_on = false` to return to it.
+# A branch made before card #736 has no scripts/gate-card.sh: its gate runs the whole suite instead of failing.
 gate_steps = [
-  ["clippy: sh scripts/gate-card.sh clippy", "wasm@gate-wasm: sh scripts/gate-card.sh wasm", "linux@gate-linux: sh scripts/gate-card.sh linux"],
-  ["test: sh scripts/gate-card.sh test"],
-  ["daemon: sh scripts/gate-card.sh daemon"],
-  ["bins: sh scripts/gate-card.sh bins"],
+  ["clippy: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh clippy; else cargo clippy --workspace --all-targets --quiet -- -D warnings; fi", "wasm@gate-wasm: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh wasm; else cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app --quiet; fi", "linux@gate-linux: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh linux; else sh scripts/check-linux.sh; fi"],
+  ["test: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh test; else cargo test --workspace --quiet; fi"],
+  ["daemon: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh daemon; else cargo test -p moe-daemon --quiet; fi"],
+  ["bins: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh bins; else cargo build --workspace --bins --quiet; fi"],
 ]
 integrate_gate_steps = [
   ["clippy: cargo clippy --workspace --all-targets --quiet -- -D warnings", "wasm@gate-wasm: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app --quiet", "linux@gate-linux: sh scripts/check-linux.sh"],

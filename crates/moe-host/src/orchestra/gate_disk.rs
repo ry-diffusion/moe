@@ -114,6 +114,34 @@ impl Drop for DiskWaitMark {
     }
 }
 
+/// The latest (free, need) a waiting gate saw; read by the stuck-slot notice so it names the real cause.
+static DISK_WAIT_NOW: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+
+/// Records what the head of the line sees while it waits for disk.
+pub fn note_disk_wait(free: u64, need: u64) {
+    *DISK_WAIT_NOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((free, need));
+}
+
+/// (free, need) when some gate is waiting for disk right now, else None.
+pub fn disk_wait_now() -> Option<(u64, u64)> {
+    if gates_waiting_for_disk() == 0 {
+        return None;
+    }
+    *DISK_WAIT_NOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The coordinator notice for a card whose wait for a gate slot passed the limit. With the disk as the cause it says so
+/// ("esperando disco: X GiB livres, precisa de Y GiB") and does not blame a leaked slot (card #751).
+pub fn stuck_wait_notice(card: i64, limit_min: u64, running: usize, disk: Option<(u64, u64)>) -> String {
+    match disk {
+        Some((free, need)) => {
+            let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+            format!("[moe] gates waiting for disk: card #{card} has waited {limit_min} min; esperando disco: {:.1} GiB livres, precisa de {:.1} GiB. Free space (or lower min_free_gb); the gates start by themselves. {running} gate(s) hold slots now.", gib(free), gib(need))
+        }
+        None => format!("[moe] gate slots look stuck: card #{card} has waited {limit_min} min for a gate slot (limit {limit_min} min); a slot may be held by a process that never ended. {running} gate(s) hold slots now."),
+    }
+}
+
 /// Gates queued right now because the disk is too full to start them.
 pub fn gates_waiting_for_disk() -> usize {
     WAITING_FOR_DISK.load(SeqCst)
@@ -254,6 +282,16 @@ mod tests {
             let plain = super::super::tmp_sweep::dir_size(&Path::new(wt).join("target"));
             println!("MEASURE {wt}: unshared {:.2} GB, plain {:.2} GB", unshared as f64 / GB as f64, plain as f64 / GB as f64);
         }
+    }
+
+    #[test]
+    fn the_stuck_notice_names_the_disk_and_not_a_leaked_slot() {
+        let gib = 1u64 << 30;
+        let t = stuck_wait_notice(7, 60, 0, Some((3 * gib, 10 * gib)));
+        assert!(t.contains("esperando disco: 3.0 GiB livres, precisa de 10.0 GiB"), "{t}");
+        assert!(!t.contains("never ended") && !t.contains("stuck"), "{t}");
+        let t = stuck_wait_notice(7, 60, 1, None);
+        assert!(t.contains("slot may be held by a process that never ended"), "{t}");
     }
 
     #[test]

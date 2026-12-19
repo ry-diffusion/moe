@@ -80,7 +80,7 @@ fn building(host: &mut Host, p: &Path, title: &str, urgent: bool) -> (i64, Strin
 }
 
 fn request(p: &Path, card: i64, queue: Option<QueueMode>) -> SpawnRequest {
-    SpawnRequest { project: p.to_path_buf(), card, brief: "make it so".into(), acknowledged: false, agent: None, from: None, free: None, queue }
+    SpawnRequest { project: p.to_path_buf(), card, brief: "make it so".into(), acknowledged: false, agent: None, model: None, from: None, free: None, queue }
 }
 
 fn spawn(h: &HostHandle, req: SpawnRequest) -> Result<serde_json::Value, String> {

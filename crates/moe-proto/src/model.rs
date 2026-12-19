@@ -161,6 +161,12 @@ pub struct CardView {
     /// This card is a bundle: its members are the cards with `pack_id` = its id. Additive in v1.
     #[serde(default, skip_serializing_if = "is_false")]
     pub bundle: bool,
+    /// The model the card asks its worker to run on (card #745). Additive in v1: absent means the project's pick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The engine code the `model` is named for. Additive in v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// Place in the project's start queue, 1 starts first (card #737, ADR 0107). Only a ready inbox card of a project with the queue on has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_place: Option<u32>,

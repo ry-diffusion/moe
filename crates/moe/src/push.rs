@@ -302,6 +302,8 @@ mod tests {
             updated_at: 0,
             pack_id: None,
             bundle: false,
+            model: None,
+            agent: None,
             queue_pos: None,
             paused_session: None,
         };

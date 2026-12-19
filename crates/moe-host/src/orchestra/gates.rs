@@ -356,6 +356,7 @@ fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn Fn
             if verdict != Admission::Go {
                 poll = Some(d.poll);
                 if let Admission::WaitDisk { free, need } = verdict {
+                    super::gate_disk::note_disk_wait(free, need);
                     if disk_mark.is_none() {
                         disk_mark = Some(DiskWaitMark::new());
                         tracing::info!(free, need, "gate waiting for disk");
@@ -468,7 +469,7 @@ pub fn slot_wait_limit(root: &Path) -> Duration {
 pub fn slot_watchdog(root: &Path, card: i64) -> (Duration, Box<dyn FnOnce() + Send>) {
     let limit = slot_wait_limit(root);
     let project = root.to_path_buf();
-    (limit, Box::new(move || push_gate_notice(&project, format!("[moe] gate slots look stuck: card #{card} has waited {} min for a gate slot (limit {} min); a slot may be held by a process that never ended. {} gate(s) hold slots now.", limit.as_secs() / 60, limit.as_secs() / 60, gates_running()))))
+    (limit, Box::new(move || push_gate_notice(&project, super::gate_disk::stuck_wait_notice(card, limit.as_secs() / 60, gates_running(), super::gate_disk::disk_wait_now()))))
 }
 
 /// A notice the gate machinery wants the coordinator to see; the shell drains them (they come from gate threads).
@@ -1348,7 +1349,11 @@ mod tests {
         assert!(out.starts_with("gates timed out after 5 s (killed)"), "{out}");
         assert!(started.elapsed() < Duration::from_secs(30));
         let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        // The kill is sent; how fast the system reaps the child depends on its load, so wait for it instead of one fixed sleep.
+        let gone_by = std::time::Instant::now() + Duration::from_secs(10);
+        while alive(pid) && std::time::Instant::now() < gone_by {
+            std::thread::sleep(Duration::from_millis(100));
+        }
         assert!(!alive(pid), "the child of the gate shell must be gone");
         assert!(last_command_of(&out).is_some(), "the notice names what was running: {out}");
         // The slot is free: another job gets it at once.

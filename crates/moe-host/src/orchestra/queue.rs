@@ -137,7 +137,7 @@ impl Host {
             }
             return;
         }
-        let reply = self.spawn_worker(super::spawn::SpawnRequest { project, card: id, brief, acknowledged: false, agent: None, from: None, free: None, queue: Some(mode) });
+        let reply = self.spawn_worker(super::spawn::SpawnRequest { project, card: id, brief, acknowledged: false, agent: None, model: None, from: None, free: None, queue: Some(mode) });
         self.runtime
             .spawn(async move {
                 if let Ok(Err(e)) = reply.await {

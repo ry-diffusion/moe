@@ -64,8 +64,9 @@ fn arguments_are_the_mcp_arguments() {
 #[test]
 fn the_mcp_arguments_we_leave_out_are_deliberate() {
     // Every property of a mirrored tool is on the command, except the ones listed here with the reason.
-    // `queue_position` is the start queue (card #737): on the wire it is `QueueCard` / `QueueReorder`, not a field of the move.
-    let skipped: &[(&str, &[&str])] = &[("board_move", &["epoch", "queue_position"]), ("board_list", &[])];
+    // `model` and `agent` (card #745, ADR 0106) are the orchestrator's: a remote caller moves cards, it does not pick a worker's model.
+    // `queue_position` is the start queue (card #737): on the wire it is a separate command, not a field of the move.
+    let skipped: &[(&str, &[&str])] = &[("board_move", &["epoch", "model", "agent", "queue_position"]), ("board_list", &[])];
     for (command, name, _) in mirrored() {
         let props = keys(&tool(name)["inputSchema"]["properties"]);
         let ours = keys(&data(&command));

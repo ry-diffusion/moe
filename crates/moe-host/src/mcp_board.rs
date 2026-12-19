@@ -149,8 +149,13 @@ async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: boo
         spec: a["spec"].as_str().unwrap_or_default().into(),
         urgent: a["urgent"].as_bool().unwrap_or(false),
         budget_tokens: a["budget_tokens"].as_i64(),
+        model: a["model"].as_str().map(str::trim).filter(|m| !m.is_empty()).map(str::to_string),
+        agent: a["agent"].as_str().map(str::trim).filter(|m| !m.is_empty()).map(str::to_string),
         ..Default::default()
     };
+    if let Some(bad) = new.agent.as_deref().filter(|c| moe_acp::AgentKind::from_code(c).is_none()) {
+        return plain(Err(format!("agent {bad:?} is not an engine: claude, codex or agy")));
+    }
     let deps: Vec<i64> = a["depends_on"].as_array().map_or_default(|arr| arr.iter().filter_map(Value::as_i64).collect());
     let bundle = a["bundle"].as_i64();
     let added = store::call("add card", move |db| {
@@ -355,6 +360,7 @@ async fn spawn_worker(h: &HostHandle, project: PathBuf, from: Option<u64>, role:
         brief,
         acknowledged: a["acknowledged"].as_bool().unwrap_or(false),
         agent: a["agent"].as_str().and_then(moe_acp::AgentKind::from_code),
+        model: a["model"].as_str().map(str::to_string),
         from,
         free,
         queue: match a["queue"].as_str() {

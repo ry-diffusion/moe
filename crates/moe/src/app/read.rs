@@ -80,6 +80,10 @@ impl moe_ui::shell::ShellReads for Moe {
         Moe::worktrees_of(self, project).into_iter().map(|w| (w.path, w.branch)).collect()
     }
 
+    fn sidebar_layout(&self) -> moe_core::sidebar_layout::SidebarLayout {
+        self.snap.sidebar_layout.clone()
+    }
+
     fn is_collapsed(&self, project: &std::path::Path) -> bool {
         self.collapsed.contains(project)
     }

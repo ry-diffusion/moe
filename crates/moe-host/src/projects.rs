@@ -145,6 +145,7 @@ impl Host {
     /// Takes the project out of the list (its folder and sessions stay on disk).
     pub fn remove_project(&mut self, project: &Path) {
         self.projects.retain(|p| p != project);
+        self.sidebar_layout.forget(&project.display().to_string());
         tracing::info!(project = %project.display(), "project removed from the sidebar");
     }
 
@@ -258,6 +259,24 @@ mod tests {
         assert_eq!(h.projects, vec![PathBuf::from("/p/a")]);
         h.remove_project(Path::new("/p/a"));
         assert_eq!(h.projects, Vec::<PathBuf>::new());
+    }
+
+    /// Card #735: a project taken out of the sidebar leaves its group too, and the list reply carries the layout only once it is organised.
+    #[test]
+    fn removing_a_project_takes_it_out_of_its_group_and_the_reply_carries_the_layout() {
+        use moe_core::sidebar_layout::{LayoutOp, Slot};
+        let mut h = Host::new();
+        h.projects = vec!["/p/a".into(), "/p/b".into()];
+        let reply = |h: &Host| match h.read_command(&moe_proto::Command::ListProjects, None, 0) {
+            Ok(moe_proto::Reply::Projects(r)) => r,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(reply(&h).layout, None, "flat list: nothing extra on the wire");
+        LayoutOp::CreateGroup("Empresa".into()).apply(&mut h.sidebar_layout);
+        LayoutOp::MoveProject { project: "/p/a".into(), to: Slot::Group(0), before: None }.apply(&mut h.sidebar_layout);
+        assert_eq!(reply(&h).layout.map(|l| l.groups[0].projects.clone()), Some(vec!["/p/a".to_string()]));
+        h.remove_project(Path::new("/p/a"));
+        assert_eq!(h.sidebar_layout.groups[0].projects, Vec::<String>::new());
     }
 
     #[test]

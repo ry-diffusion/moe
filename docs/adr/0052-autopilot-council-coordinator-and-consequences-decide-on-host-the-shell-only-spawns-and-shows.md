@@ -22,3 +22,7 @@ Add `Change` variants for notices and council results: rejected, as in ADR 0051,
 ## Consequences
 
 `moe-host` owns the Autopilot, council, notice and gate decisions and their tests; a daemon can reuse them. The shell's `orchestra/{autopilot,council,consequences,coordinator}.rs` shrink to spawn-and-show code. Card #454 moves the remaining `cx.spawn` sites onto the Runtime.
+
+### Update (card #745): the worker model
+
+The model of a spawned worker is chosen by ADR 0106: the spawn_worker argument, the card's `model`, Opus for a design card, then the project's `worker_model`. A model named for another engine than the worker's is refused.

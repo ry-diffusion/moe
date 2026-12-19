@@ -33,6 +33,14 @@ ADR 0050 split the code into `moe-ui`, `moe-host` and the shell `moe`, and left 
 
 What is still `impl Moe` and why: the code that spawns on `cx`, waits for a task and then applies a result (`orchestra/*`, `app/send.rs`, `app/connect.rs`, the MCP listener, the pickers). Each of them calls a sync `Host` method for its decision. Card #454 moves those `cx.spawn` sites onto the Runtime. `app/sleep.rs` (the sleeping agents) was not on this card's list and stays in the shell, except the two lookups `keep_awake` needs.
 
+## Settings keys added later
+
+| Key | Card | Holds | Default |
+|---|---|---|---|
+| `sidebar_layout` | #735 | How the sidebar groups and orders the projects: `pinned` (+ `pinned_folded`), `groups` (each `name`, `projects`, `folded`), `ungrouped` (the order of the rest, + `ungrouped_folded`) and `opened` (projects with no recent session that the user opened by hand). Projects are named by the folder string the Host stores. | Absent or malformed: the flat list of before. An untouched layout is not written, so the saved bytes of older files do not change. |
+
+The Host keeps it (`Host::sidebar_layout`, published in the snapshot) and saves it with the other settings; the shell only sends `LayoutOp` edits (`ShellActions::edit_layout`). A remote client reads it from the additive, optional `layout` field of `ProjectsReply` (left out when untouched; golden `reply_projects_layout`), so both see the same organisation. `collapsed` keeps meaning "folded by the user"; a project with no recent session starts folded unless it is in `opened`.
+
 ## Options considered
 
 Add `Change` variants for projects, plugins and permission rules now: rejected, as in ADR 0051, no listener needs them before the host is an actor (#454). Move the MCP socket and `McpStep` to the host: rejected, they are async steps that spawn and wait; they move with #454. Keep the re-exports until #454: rejected, the card says the shell is only the shell after this change, and a `moe_host::` path says where code lives.

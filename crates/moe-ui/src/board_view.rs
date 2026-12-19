@@ -667,6 +667,9 @@ impl Ui {
             );
         }
         top_meta = top_meta.child(div().flex_1());
+        if let Some(m) = c.model.as_deref().filter(|m| !m.is_empty()) {
+            top_meta = top_meta.child(div().px(z(SP_2)).py(z(SP_1)).rounded_full().bg(p.fill).text_size(z(TXT_SM)).text_color(p.subtle).child(crate::card_badge::model_label(m)));
+        }
         if c.attempts > 1 {
             top_meta = top_meta.child(div().px(z(SP_2)).py(z(SP_1)).rounded_full().bg(p.fill).text_size(z(TXT_SM)).text_color(p.subtle).child(i.ta("card-attempt", &[("n", c.attempts.into())])));
         }

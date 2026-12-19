@@ -78,6 +78,8 @@ Envelope {
                         persona: None,
                         pack_id: None,
                         bundle: false,
+                        model: None,
+                        agent: None,
                         queue_place: None,
                     },
                 ],

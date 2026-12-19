@@ -26,6 +26,20 @@ Moe draws in design units that `z()` multiplies by 1.2 (`ZOOM`), so 38 points is
 | Top items | icon column, then label; icon about 18 points wide at 12 from the edge (**estimated**) | unchanged |
 | Collapse | the column disappears and the chat takes its place; the animation was **not observed** | unchanged |
 
+### Project groups and compact rows (card #735)
+
+Applied on top of the measures above, from `moe_ui::sidebar_measures`.
+
+| Measure | In Moe (units → points) |
+|---|---|
+| Project row height | the reference row, `ROW_LIST` 32 → 38.4 (it was `ROW_MAIN`, 36 → 43) |
+| Project icon | `PROJECT_ICON` 13.4 → 16 (it was 20 → 24) |
+| Project name | regular weight, primary text (it was semibold) |
+| Gap between projects | `ITEM_GAP` only (the extra 8 units between projects are gone) |
+| Section header ("Pinned", a group) | `SECTION_H` 24 → 28.8; 12-unit muted text, fold arrow after the name |
+| Working mark | a small pulsing dot at the row's right, in place of the orange glyph and the orange "N working" text |
+| Other work folders | no row: a small count that exists only while the project row is hovered, opening them inline under it |
+
 ### Sidebar colours seen (dark theme)
 
 | Role | Value |

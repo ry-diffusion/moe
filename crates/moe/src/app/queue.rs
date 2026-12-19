@@ -239,6 +239,12 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::toggle_project(self, project, cx);
     }
 
+    fn edit_layout(&mut self, op: moe_core::sidebar_layout::LayoutOp, cx: &mut Context<Self>) {
+        self.door_edit_layout(op);
+        self.save_settings();
+        cx.notify();
+    }
+
     fn new_in(&mut self, dir: std::path::PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         Moe::new_in(self, dir, window, cx);
     }
