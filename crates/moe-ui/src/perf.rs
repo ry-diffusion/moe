@@ -130,3 +130,40 @@ mod tests {
         assert!(f.summary().frames <= 512);
     }
 }
+
+#[cfg(test)]
+/// Card #776: what gpui does when a child view notifies. The ancestors are marked dirty with it (`Window::mark_view_dirty` walks the
+/// dispatch tree up), so the parent's `render` runs again even with the child behind `.cached`: moving the caret or the spinner into a
+/// view of its own does not take `Moe::render` out of the loop, it only keeps the siblings' paint cached. This test pins that fact.
+mod ancestor_probe {
+    use gpui::{AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, px};
+    use std::{cell::Cell, rc::Rc};
+
+    struct Leaf(Rc<Cell<u32>>);
+    impl Render for Leaf {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            div().size(px(10.))
+        }
+    }
+    struct Parent(Rc<Cell<u32>>, gpui::Entity<Leaf>);
+    impl Render for Parent {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.set(self.0.get() + 1);
+            div().size_full().child(self.1.clone().cached({ use gpui::Styled as _; gpui::StyleRefinement::default().w(px(10.)).h(px(10.)) }))
+        }
+    }
+
+    #[gpui::test]
+    fn a_child_views_notify_renders_its_parent_too(cx: &mut TestAppContext) {
+        let (p, l) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (lc, pc) = (l.clone(), p.clone());
+        let (view, vcx) = cx.add_window_view(move |_, cx| Parent(pc, cx.new(|_| Leaf(lc))));
+        vcx.run_until_parked();
+        let leaf = view.read_with(vcx, |p, _| p.1.clone());
+        let (p0, l0) = (p.get(), l.get());
+        leaf.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        assert_eq!((p.get() - p0, l.get() - l0), (1, 1), "a child view's notify re-renders its parent too");
+    }
+}

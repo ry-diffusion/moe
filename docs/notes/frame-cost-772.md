@@ -43,3 +43,12 @@ to look at on a real display.
 Card #776: put the composer and the animated bits (spinner, shimmer, pulses) in views of their own (`cx.new` + a cached `AnyView`), and stop
 `Moe::render` from reading the composer's `InputState`; the render counter above is its test (idle toward 0, running only the animated view).
 It touches the composer, `frame.rs` and the animation files, and sits beside the chat and sidebar that #740, #756 and #755 edit.
+
+## What card #776 found about the fix (gpui's invalidation)
+
+A view that notifies marks itself and all its ancestors dirty (`Window::mark_view_dirty` walks the dispatch tree upward); a dirty
+ancestor is rendered again even when its child is behind `.cached`. `moe-ui::perf::ancestor_probe` pins it: a parent with a cached child
+renders once when the child notifies. So moving the caret or the spinner into entities of their own does **not** take `Moe::render` to 0:
+every notify under `Moe` still runs `Moe::render` once. The only way to make that render cheap is to make `Moe::render` build almost
+nothing (chat, sidebar, composer, title bar each a cached view with its own entity and state), which is a restructuring of
+`Ui::frame` (generic over `ShellReads`/`ShellActions`, with `cx.listener` bound to `Moe` everywhere), not a local change.
