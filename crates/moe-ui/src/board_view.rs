@@ -427,6 +427,9 @@ impl Ui {
         } else {
             wip_label
         };
+        // The run_task queues apart, one per kind (card #824): `Build 2/3 · Test 1 na fila · Deploy livre`.
+        let queues: Vec<String> = shell.tasks_chip().map(|c| c.queues.iter().map(|q| crate::tasks_chip::queue_line(i, q)).collect()).unwrap_or_default();
+        let wip_label = if queues.is_empty() { wip_label } else { format!("{wip_label} · {}", queues.join(" · ")) };
         let (running, proj_btn) = (head.status.running, project.to_path_buf());
         h_flex()
             .w_full()

@@ -382,9 +382,19 @@ impl Project {
         moe_host::store::flush();
         let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
         let dir = self.dir.display().to_string();
-        let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().map(|e| (e.kind, e.text.replace(&format!("#{id}"), "#N").replace(&dir, "<dir>"))).collect();
+        // Card #824: a gate's log is named after a fresh run id; the file name is not part of the state compared.
+        let log_id = |t: String| match t.split_once("\nlog: ") {
+            Some((head, path)) => format!("{head}\nlog: {}", path.rsplit_once('/').map_or(path, |(dir, _)| dir).to_string() + "/<run>" + &name_tail(path)),
+            None => t,
+        };
+        let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().map(|e| (e.kind, log_id(e.text.replace(&format!("#{id}"), "#N").replace(&dir, "<dir>")))).collect();
         (card.lane, events)
     }
+}
+
+/// `-gate-card-x.txt` of `.../<id>-gate-card-x.txt`.
+fn name_tail(path: &str) -> String {
+    path.rsplit('/').next().and_then(|n| n.split_once('-')).map_or_else(String::new, |(_, rest)| format!("-{rest}"))
 }
 
 fn wait_card_moved(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, id: i64, lane: &str) {
