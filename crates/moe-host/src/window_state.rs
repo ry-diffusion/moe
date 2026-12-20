@@ -33,15 +33,15 @@ pub fn encode(spec: &Spec, pid: u32) -> String {
 /// Reads a state file's text. Only the four known fields are looked at; anything else in it is ignored.
 pub fn decode(text: &str) -> Result<(Spec, u32), String> {
     let v: Value = serde_json::from_str(text).map_err(|e| format!("the window state is unreadable: {e}"))?;
-    let mut spec = Spec::default();
-    spec.screen = Screen::parse(v["screen"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
-    (spec.width, spec.height) = parse_size(v["size"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
-    spec.theme = Theme::parse(v["theme"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
-    spec.scale = match v["scale"].as_u64() {
+    let screen = Screen::parse(v["screen"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+    let (width, height) = parse_size(v["size"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+    let theme = Theme::parse(v["theme"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+    let scale = match v["scale"].as_u64() {
         Some(1) => 1,
         Some(2) => 2,
         other => return Err(format!("the window state has scale {other:?}")),
     };
+    let spec = Spec { screen, width, height, scale, theme };
     Ok((spec, v["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).unwrap_or(0)))
 }
 
