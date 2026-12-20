@@ -52,3 +52,24 @@ renders once when the child notifies. So moving the caret or the spinner into en
 every notify under `Moe` still runs `Moe::render` once. The only way to make that render cheap is to make `Moe::render` build almost
 nothing (chat, sidebar, composer, title bar each a cached view with its own entity and state), which is a restructuring of
 `Ui::frame` (generic over `ShellReads`/`ShellActions`, with `cx.listener` bound to `Moe` everywhere), not a local change.
+
+### What #776 did instead (and the numbers)
+
+Cut the frequency at the source (follow-up for the restructuring: card #803):
+
+- The composer's caret keeps its 500 ms phases but stops blinking, visible, 5 s after the last focus/edit/movement
+  (`moe_ui::theme::set_caret_policy`, gpui-base's `CursorBlink::with_idle_timeout`): an idle window renders 0 times.
+- Spinner (8 steps/s), shimmer (125 ms steps), sidebar pulse (1000 ms/8), glyph (1250 ms/10), permission pulse (1500 ms/12) and the
+  thinking verb (2500 ms/verb) are all `repeat_synced` on one 125 ms grid, so a running session renders 8 times a second, not at the union
+  of 8, 10 and 12 steps.
+
+Debug, quiet, 400 turns (renders/s; mean / p95 ms):
+
+| Scene | Before | After |
+|---|---|---|
+| running (spinner) | 17.0 (0.65 / 2.89) | 9.5 (0.27 / 1.71) |
+| idle, caret blinking in its first 5 s | 2.0 | 2.0 (0 after the timeout, tested) |
+| scroll / sidebar / tab switch | 72 / 44 / 58 | unchanged (they render per frame by design) |
+
+Tests: `an_idle_unfocused_window_does_not_render`, `a_focused_idle_composer_stops_blinking`, `a_running_session_renders_cheaply_and_on_one_grid`
+(≤ 12 a second, p95 < 8 ms, no frame over 16.7 ms), and the ancestor probe.

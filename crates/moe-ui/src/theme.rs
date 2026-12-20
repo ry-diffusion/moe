@@ -273,6 +273,15 @@ pub fn apply_theme_with(appearance: Option<&str>, window: Option<&mut Window>, c
     });
 }
 
+/// How long the composer's caret keeps blinking after the last focus, edit or movement (card #776). Past it the caret stays visible and
+/// stops notifying: an idle window asks for no frames at all. Any keystroke starts the blink again.
+pub const CARET_IDLE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Moe's caret policy: the usual 500 ms phases, but only while the user is active. Call after `gpui::component::init`.
+pub fn set_caret_policy(cx: &mut App) {
+    gpui::component::Theme::global_mut(cx).cursor_blink = gpui::component::input::CursorBlink::default().with_idle_timeout(CARET_IDLE);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

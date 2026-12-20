@@ -33,7 +33,7 @@ pub fn tokens_text(n: u64) -> String {
 }
 
 pub fn thinking_glyph(id: ElementId, color: Hsla) -> impl IntoElement {
-    div().w(z(SP_4)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(GLYPH_CYCLE_MS)).repeat().with_steps(GLYPH_FRAMES.len()), |el, v| el.child(glyph_frame(v)))
+    div().w(z(SP_4)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(GLYPH_CYCLE_MS)).repeat_synced().with_steps(GLYPH_FRAMES.len()), |el, v| el.child(glyph_frame(v)))
 }
 
 /// Steps in one cycle of the rotating "thinking" verbs (~44 min before the sequence repeats).
@@ -49,13 +49,13 @@ pub fn thinking_verb_label(id: ElementId, lang: moe_i18n::Lang, seed: u64, highl
         .into_any_element()
 }
 
-/// The rotating "thinking" verbs: one step per verb of a 2600 ms-per-verb cycle (card #332).
+/// The rotating "thinking" verbs: one step per verb of a 2500 ms-per-verb (20 shimmer steps of the shared 125 ms grid, card #776) cycle (card #332).
 pub fn verbs_animation(len: usize) -> Animation {
     Animation::new(Duration::from_millis(moe_i18n::THINKING_VERB_MS * len as u64)).repeat().with_steps(len)
 }
 
 pub const GLYPH_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
-pub const GLYPH_CYCLE_MS: u64 = 1200;
+pub const GLYPH_CYCLE_MS: u64 = 1250;
 
 /// The glyph drawn at animation progress `v` (0..1).
 pub fn glyph_frame(v: f32) -> &'static str {
