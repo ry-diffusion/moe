@@ -232,16 +232,22 @@ pub fn sample_table() -> Vec<Row> {
 /// Whether gate trees can be told apart in the process list on this platform (the marker is a shell comment).
 pub const INSPECTABLE: bool = cfg!(unix);
 
+/// The watcher goes on only while this card's own ticket still waits (a served card is running, not stuck). Without a ticket
+/// (0) it falls back to someone waiting at all.
+pub fn keep_watching(ticket: u64, waiting: usize) -> bool {
+    if ticket == 0 { waiting > 0 } else { super::ticket_waits(ticket) }
+}
+
 /// Watches a card that passed the wait limit: every [`RECHECK`] it looks at the holder and tells the coordinator, once per
 /// cause, until the line is empty. Runs on its own thread (the sample sleeps).
-pub fn watch(project: std::path::PathBuf, card: i64, limit: Duration) {
+pub fn watch(project: std::path::PathBuf, card: i64, limit: Duration, ticket: u64) {
     let _ = std::thread::Builder::new().name("moe-gate-stuck".into()).spawn(move || {
         let began = std::time::Instant::now();
         let mut tracker = IdleTracker::default();
         let max = Duration::from_hours(6);
         loop {
             let (running, waiting) = (super::gates_running(), super::gates_waiting());
-            if waiting == 0 || began.elapsed() > max {
+            if !keep_watching(ticket, waiting) || began.elapsed() > max {
                 return;
             }
             let table = if INSPECTABLE { sample_table() } else { Vec::new() };
@@ -330,6 +336,40 @@ mod tests {
         let mut t = IdleTracker::default();
         let j = judge(None, 1, 3, false, &[], &mut t, 0);
         assert!(!told(&j, 1).contains("never ended"));
+    }
+
+    #[test]
+    fn the_watcher_stops_once_its_card_is_served() {
+        let _q = super::super::queue_test_lock();
+        let (release, held) = (std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let holders: Vec<_> = (0..2)
+            .map(|_| {
+                let (release, held) = (release.clone(), held.clone());
+                super::super::run_in_gate_slot(|| {}, move || {
+                    held.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    while !release.load(std::sync::atomic::Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                })
+            })
+            .collect();
+        while held.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let s = seen.clone();
+        let rx = super::super::run_in_gate_slot_watched(Some((Duration::from_millis(100), Box::new(move || s.store(super::super::waiting_ticket(), std::sync::atomic::Ordering::SeqCst)))), || {}, || 1);
+        while seen.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ticket = seen.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(keep_watching(ticket, 1), "still in line");
+        release.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(futures::executor::block_on(rx).unwrap(), 1);
+        assert!(!keep_watching(ticket, 5), "served: other cards still waiting must not keep it going");
+        for h in holders {
+            futures::executor::block_on(h).unwrap();
+        }
     }
 
     #[test]
