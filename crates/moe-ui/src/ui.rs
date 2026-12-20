@@ -50,6 +50,8 @@ pub struct Ui {
     pub reveal_pending: Cell<bool>,
     /// Renders of the window and what they cost (card #772).
     pub frame_stats: crate::perf::FrameStats,
+    /// The window's region views (card #803): a `regions::Regions<V>` for the shell's type, made by the first frame.
+    pub regions: RefCell<Option<Box<dyn std::any::Any>>>,
     /// Rows that were a queued bubble a frame before (card #648).
     pub dequeued_rows: RefCell<HashMap<(u64, usize), Instant>>,
     /// How many of your messages each session had queued at the last frame.
@@ -151,6 +153,7 @@ impl Default for Ui {
             reveal_clock: Cell::new(None),
             reveal_pending: Cell::new(false),
             frame_stats: crate::perf::FrameStats::from_env(),
+            regions: RefCell::new(None),
             dequeued_rows: RefCell::default(),
             queued_seen: RefCell::default(),
             chat_look: crate::chat_look::enabled(std::env::var(crate::chat_look::ROLLBACK_ENV).ok().as_deref()),

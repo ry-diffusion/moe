@@ -623,6 +623,7 @@ impl Ui {
     /// The chat of the open session: the hero, the loading or the orchestrator's welcome when there is nothing to list, else the list of rows
     /// (built lazily: only those in or near the viewport) with the ⌘F bar and the "latest" button over it.
     pub fn chat<V: ShellActions + ShellReads>(shell: &mut V, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<V>) -> AnyElement {
+        shell.ui().frame_stats.count_region("chat");
         // The mirror catches up with the events and pages that arrived since the last frame.
         shell.sync_open_session_mirror(cx);
         let hero = |shell: &V, cx: &mut Context<V>| shell.ui().hero(shell.i18n(), shell.cwd_name(), p, cx);

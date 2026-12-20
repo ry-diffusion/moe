@@ -57,7 +57,7 @@ impl crate::Ui {
                 let cards = shell.board_cards(project, cx);
                 shell.ui().board_view(&*shell, project, &cards, &p, cx)
             }
-            None => crate::Ui::chat(shell, &chat_p, gutter, cx),
+            None => crate::regions::Regions::of(&*shell, chat_p, gutter, cx).chat_view().into_any_element(),
         };
         // Card #621: an answer being revealed asks for its own frames, and stops asking when it is all drawn.
         if shell.ui().reveal_pending.get() {
