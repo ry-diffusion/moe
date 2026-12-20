@@ -120,8 +120,8 @@ fn a_settings_row_has_its_control_at_the_right_of_the_reading_column(cx: &mut gp
         theme(vcx, dark);
         go(vcx, &state, 0);
         let (panel, switch) = (b(vcx, "settings-panel"), b(vcx, "switch-set-notifications"));
-        // The content starts after the 210-unit navigation; its groups stop at READ_W, inside 16 of padding.
-        let col_left = panel.left() + gpui::px(210.);
+        // The content starts after the navigation (card #815: the panel's own column); its groups stop at READ_W, inside 16 of padding.
+        let col_left = panel.left() + moe_ui::theme::z(moe_ui::settings::nav::NAV_W);
         let col_right = (col_left + gpui::px(16. + moe_ui::settings::READ_W)).min(panel.right() - gpui::px(16.));
         assert!(switch.right() <= col_right + gpui::px(1.) && switch.right() >= col_right - gpui::px(24.), "at the column's right end: {switch:?} vs {col_right:?} (dark={dark})");
         assert!(switch.left() > col_left + (col_right - col_left) / 2., "on the right half, after the label: {switch:?} (dark={dark})");

@@ -1,7 +1,7 @@
 //! The Advanced page (card #740): the switches most people never touch, out of the everyday pages. The keys are the ones they always had
 //! ([`SettingKey`]); only their place and their words changed.
 
-use gpui::component::setting::{SettingItem, SettingPage};
+use gpui::component::setting::SettingItem;
 use gpui::component::Icon;
 use gpui::{App, Entity};
 use moe_core::ph;
@@ -10,7 +10,7 @@ use super::general::flag;
 use super::SettingKey;
 use crate::shell::{ShellActions, ShellReads};
 
-pub fn advanced_page<V: ShellReads + ShellActions>(main: &Entity<V>, cx: &App) -> SettingPage {
+pub fn advanced_page<V: ShellReads + ShellActions>(main: &Entity<V>, cx: &App) -> super::Page {
     let i = main.read(cx).i18n();
     let tools = super::group()
         .title(i.t("set-grp-tools"))

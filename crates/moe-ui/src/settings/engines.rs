@@ -3,7 +3,7 @@
 //! ([`ShellReads::settings_cli`]); a device without them draws that group disabled, with a warning.
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
+use gpui::component::setting::{SettingField, SettingItem};
 use gpui::component::{h_flex, Icon, Sizable as _};
 use gpui::{div, prelude::*, px, AnyWindowHandle, App, Entity, SharedString};
 use moe_core::ph;
@@ -17,7 +17,7 @@ fn project_name(proj: &std::path::Path) -> String {
     proj.file_name().map_or_else(|| proj.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
-fn roles_group<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> SettingGroup {
+fn roles_group<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> super::Group {
     let m = main.read(cx);
     let i = m.i18n();
     let mut g = super::group()
@@ -33,7 +33,7 @@ fn roles_group<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHan
     g
 }
 
-pub(crate) fn notices_group<V: ShellReads + ShellActions>(main: &Entity<V>, cx: &App) -> SettingGroup {
+pub(crate) fn notices_group<V: ShellReads + ShellActions>(main: &Entity<V>, cx: &App) -> super::Group {
     let m = main.read(cx);
     let i = m.i18n();
     // Per project: batch routine [moe] notices into a digest (on) or wake the orchestrator for each (off).
@@ -49,7 +49,7 @@ pub(crate) fn notices_group<V: ShellReads + ShellActions>(main: &Entity<V>, cx: 
     g
 }
 
-fn signature_group<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> SettingGroup {
+fn signature_group<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> super::Group {
     let m = main.read(cx);
     let i = m.i18n();
     let mut g = super::group().title(i.t("set-sign-title")).description(i.t("set-sign-hint"));
@@ -70,7 +70,7 @@ fn signature_group<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindo
     g
 }
 
-fn cli_group<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &App) -> SettingGroup {
+fn cli_group<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &App) -> super::Group {
     use gpui::component::ActiveTheme as _;
     let m = main.read(cx);
     let i = m.i18n();
@@ -152,7 +152,7 @@ fn cli_group<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &App) -
     g
 }
 
-pub fn engines_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, p: Pal, cx: &App) -> SettingPage {
+pub fn engines_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, p: Pal, cx: &App) -> super::Page {
     let m = main.read(cx);
     let i = m.i18n();
     let limit = super::group()

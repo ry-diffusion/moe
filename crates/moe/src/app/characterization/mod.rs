@@ -59,6 +59,7 @@ mod board_701;
 mod board_697;
 mod settings_684;
 mod settings_698;
+mod settings_815;
 mod chrome_708;
 mod frame_691;
 mod chat_734;
