@@ -18,9 +18,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 /// Not advancing for this long (consecutive idle checks) means a leak.
-pub const IDLE_LIMIT: Duration = Duration::from_secs(10 * 60);
+pub const IDLE_LIMIT: Duration = Duration::from_mins(10);
 /// How often a card past the limit looks at the holder again.
-pub const RECHECK: Duration = Duration::from_secs(2 * 60);
+pub const RECHECK: Duration = Duration::from_mins(2);
 /// How long each check samples CPU.
 pub const SAMPLE_WINDOW: Duration = Duration::from_secs(3);
 /// CPU of the whole tree, in percent of one core, from which a holder counts as advancing.
@@ -222,7 +222,7 @@ pub fn sample_table() -> Vec<Row> {
                 p.parent().map_or(0, sysinfo::Pid::as_u32),
                 p.run_time(),
                 p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" "),
-                p.cwd().map(|c| c.to_string_lossy().into_owned()).unwrap_or_default(),
+                p.cwd().map_or_else(String::new, |c| c.to_string_lossy().into_owned()),
                 p.cpu_usage(),
             )
         })
@@ -238,7 +238,7 @@ pub fn watch(project: std::path::PathBuf, card: i64, limit: Duration) {
     let _ = std::thread::Builder::new().name("moe-gate-stuck".into()).spawn(move || {
         let began = std::time::Instant::now();
         let mut tracker = IdleTracker::default();
-        let max = Duration::from_secs(6 * 3600);
+        let max = Duration::from_hours(6);
         loop {
             let (running, waiting) = (super::gates_running(), super::gates_waiting());
             if waiting == 0 || began.elapsed() > max {
@@ -267,11 +267,11 @@ mod tests {
     const GIB: u64 = 1 << 30;
 
     fn holder(pid: u32, busy: bool) -> Holder {
-        Holder { pid, card: Some(5), dir: "moe-x/card-5".into(), step: Some("cargo nextest run".into()), age: Duration::from_secs(25 * 60), busy }
+        Holder { pid, card: Some(5), dir: "moe-x/card-5".into(), step: Some("cargo nextest run".into()), age: Duration::from_mins(25), busy }
     }
 
     fn told(j: &Judgement, running: usize) -> String {
-        notice(7, Duration::from_secs(3600), Duration::from_secs(3600), running, j).unwrap()
+        notice(7, Duration::from_hours(1), Duration::from_hours(1), running, j).unwrap()
     }
 
     #[test]
