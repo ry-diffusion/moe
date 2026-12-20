@@ -68,6 +68,9 @@ pub fn install() -> Option<PathBuf> {
 }
 
 fn write_shim(dir: &Path, exe: &Path) -> std::io::Result<()> {
+    if let Some(base) = dir.parent().filter(|b| *b == task_queue::base()) {
+        task_queue::ensure_private(base)?;
+    }
     std::fs::create_dir_all(dir)?;
     let path = dir.join("cargo");
     let body = script(exe);

@@ -56,6 +56,43 @@ pub fn base() -> PathBuf {
     tmp.join(name)
 }
 
+/// Creates `dir` (the [`base`]) as a private directory of this user, or checks that the one already there is: a real directory, not a
+/// link, owned by us; one of ours that is open to group or others is closed to 0700. On Linux `/tmp` is shared, and the shim directory under it holds the `cargo`
+/// that workers run, so a directory another user planted first is refused instead of trusted.
+pub fn ensure_private(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+        match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        let m = std::fs::symlink_metadata(dir)?;
+        // SAFETY: getuid has no preconditions and cannot fail.
+        #[allow(unsafe_code)]
+        let me = unsafe { libc::getuid() };
+        if !m.is_dir() || m.uid() != me {
+            tracing::warn!(dir = %dir.display(), uid = m.uid(), "the queue directory is not ours; refusing it");
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} is not a directory of this user", dir.display())));
+        }
+        if m.mode() & 0o077 != 0 {
+            // Ours but open to others (an earlier Moe made it with the umask): close it.
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)?;
+    Ok(())
+}
+
+/// [`ensure_private`] on the parent of `path` when that parent is [`base`]; other roots (tests) are left alone.
+fn ensure_base_of(path: &Path) -> std::io::Result<()> {
+    let base = base();
+    if path.parent() == Some(base.as_path()) { ensure_private(&base) } else { Ok(()) }
+}
+
 #[cfg(all(unix, not(any(test, feature = "test-support"))))]
 #[allow(unsafe_code)]
 fn user_id() -> u32 {
@@ -110,6 +147,7 @@ impl Queue {
 
     /// Writes the slot count (Moe, from its settings). Lowering it never stops a running task: it only holds back new ones.
     pub fn set_cap(&self, cap: usize) -> std::io::Result<()> {
+        ensure_base_of(&self.dir)?;
         std::fs::create_dir_all(&self.dir)?;
         let tmp = self.dir.join(format!("cap.{}", std::process::id()));
         std::fs::write(&tmp, cap.max(1).to_string())?;
@@ -120,6 +158,7 @@ impl Queue {
     pub fn enqueue(&self, priority: Priority, label: &str, card: Option<i64>) -> std::io::Result<Waiter> {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let wait = self.wait_dir();
+        ensure_base_of(&self.dir)?;
         std::fs::create_dir_all(&wait)?;
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let name = format!("{}-{nanos:020}-{}-{}", priority.code(), std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst));
@@ -441,6 +480,29 @@ pub const POLL: Duration = if cfg!(test) { Duration::from_millis(10) } else { Du
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn the_base_must_be_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = std::env::temp_dir().join(format!("moe-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        super::ensure_private(&root).unwrap();
+        assert_eq!(std::fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700);
+        super::ensure_private(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::ensure_private(&root).unwrap();
+        assert_eq!(std::fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700);
+        let file = root.join("f");
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(super::ensure_private(&file).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        let link = root.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(super::ensure_private(&link).is_err());
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     use super::*;
 
     fn root(name: &str) -> PathBuf {

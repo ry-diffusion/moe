@@ -50,6 +50,9 @@ pub fn open_at(path: &Path, tokens: usize) -> std::io::Result<(std::fs::File, St
     use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _};
     let flags = makeflags(path, tokens).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "the jobserver path has whitespace"))?;
     if let Some(dir) = path.parent() {
+        if dir == crate::task_queue::base() {
+            crate::task_queue::ensure_private(dir)?;
+        }
         std::fs::create_dir_all(dir)?;
     }
     if std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_fifo()) {
