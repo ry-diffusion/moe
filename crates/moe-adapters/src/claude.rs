@@ -1364,6 +1364,51 @@ mod tests {
         Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) }
     }
 
+    /// A fake project (proj-a) that declares `test_This`.
+    fn tasks_project(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("moe-adapter-tasks-{name}-{}", std::process::id())).join("proj-a");
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        std::fs::write(d.join(".moe/tasks.toml"), "[[task]]\nname = \"test_This\"\ncmd = \"cargo test ${args}\"\n").unwrap();
+        d
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_direct_cargo_test_is_refused_with_the_exact_message_and_nobody_is_asked() {
+        let file = std::env::temp_dir().join(format!("moe-refuse-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let me = Arc::new(claude_writing_to(&file));
+        let acp = Acp::new();
+        let mut st = Translate { acp: acp.clone(), sid: "s".into(), cwd: tasks_project("claude"), guard: true, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, cache_ttl_secs: None };
+        let ask = |cmd: &str, id: &str| json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": id, "input": {"command": cmd}}});
+        st.control(&me, &ask("FOO=1 cargo test -p x && git status", "r1"));
+        let lines = written_lines(&file, 1);
+        assert_eq!(lines[0]["response"]["request_id"], "r1");
+        assert_eq!(lines[0]["response"]["response"], json!({"behavior": "deny", "message": "DO NOT RUN `cargo test -p x` directly anymore. Use run_task {name: \"test_This\", args: \"-p x\"}"}));
+        assert!(acp.waiting.lock().unwrap().is_empty(), "refused without a permission prompt");
+        // A light command, and any command when the refusal is off, go to the usual permission path.
+        st.control(&me, &ask("git status", "r2"));
+        assert_eq!(acp.waiting.lock().unwrap().len(), 1);
+        st.guard = false;
+        st.control(&me, &ask("cargo test -p x", "r3"));
+        assert_eq!(acp.waiting.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_bash_hook_rides_in_the_settings_merged_with_the_signature() {
+        let exe = std::path::Path::new("/Applications/Moe.app/Contents/MacOS/moe");
+        let a = moe_acp::Attribution::Custom { commit: "Feito com Moe".into(), pr: "Feito com Moe".into() };
+        let args = claude_args(&serde_json::Map::new(), &Choice { attribution: a, ..Choice::default() }, Some(exe));
+        let i = args.iter().position(|x| x == "--settings").expect("settings passed");
+        let v: Value = serde_json::from_str(&args[i + 1]).unwrap();
+        assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "Bash");
+        assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "/Applications/Moe.app/Contents/MacOS/moe task-guard");
+        assert!(v.as_object().unwrap().len() > 1, "the signature setting is still there: {v}");
+        let off = claude_args(&serde_json::Map::new(), &Choice::default(), None);
+        assert!(off.iter().all(|x| !x.contains("task-guard")), "no hook while run_task is off");
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_model_list_has_fable_with_its_efforts_after_the_default() {

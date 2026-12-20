@@ -45,6 +45,8 @@ pub struct Panels {
     pub term_focus: FocusHandle,
     pub term_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub ticking: bool,
+    /// The run_task runs that already got a Terminal tab (card #824).
+    pub task_tabs: crate::app::run_tasks::TaskTabs,
     pub web: Option<Rc<moe_web::Web>>,
     pub web_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub web_url: gpui::Entity<InputState>,
@@ -83,6 +85,7 @@ impl Panels {
             term_focus: cx.focus_handle(),
             term_bounds: Rc::new(Cell::new(Bounds::default())),
             ticking: false,
+            task_tabs: Default::default(),
             web: None,
             web_bounds: Rc::new(Cell::new(Bounds::default())),
             web_url: cx.new(|cx| InputState::new(window, cx).placeholder("localhost:3000")),

@@ -8,7 +8,7 @@ use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{Context, Entity, Window};
+use gpui::{AppContext as _, Context, Entity, Window};
 use moe_acp::AgentKind;
 use moe_core::Level;
 use moe_host::accounts::AgentProfile;
@@ -141,6 +141,7 @@ impl Moe {
             SettingKey::IoWarning => self.io_warning,
             SettingKey::AutoContinue => self.door_auto_continue(),
             SettingKey::Figcraft => self.start_figcraft,
+            SettingKey::RunTask => moe_host::run_task::enabled(),
             SettingKey::Notices(project) => moe_host::orchestra::notices::batching_enabled(project),
             SettingKey::Bot(n, BotField::Board) => self.bots_custom().get(*n).is_some_and(|b| b.tools == BotTools::Board),
             _ => false,
@@ -158,6 +159,15 @@ impl Moe {
             SettingKey::IoWarning => self.io_warning = on,
             SettingKey::AutoContinue => self.door_set_auto_continue(on),
             SettingKey::Figcraft => self.start_figcraft = on,
+            SettingKey::RunTask => {
+                moe_host::run_task::set_enabled(on);
+                // Off cancels the queued and running runs and removes the logs (it waits for the runners): never on the UI thread.
+                if !on {
+                    cx.background_spawn(async move { moe_host::run_task::disable_cleanup() }).detach();
+                }
+                cx.notify();
+                return;
+            }
             SettingKey::Notices(project) => {
                 moe_host::orchestra::notices::set_batching(project, on);
                 return;

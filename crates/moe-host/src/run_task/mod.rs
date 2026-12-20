@@ -47,14 +47,11 @@ fn enabled_from(v: Option<&str>) -> bool {
     !matches!(v.map(str::trim), Some("off" | "false" | "0"))
 }
 
-/// Turns run_task on or off. Off cancels every queued or running run of this user and removes the logs (the mitigation of the
-/// consequences report: nothing is left behind).
+/// Turns run_task on or off (the setting only; it is cached at once). Turning it off must be followed by [`disable_cleanup`], off the
+/// UI thread: it cancels every queued or running run and removes the logs, so nothing is left behind.
 pub fn set_enabled(on: bool) {
     tracing::info!(on, "run_task setting");
     crate::store::set_setting("run_task", SETTING, if on { "on" } else { "off" });
-    if !on {
-        disable_cleanup();
-    }
 }
 
 // ---- where things are ------------------------------------------------------------------------------------------------------

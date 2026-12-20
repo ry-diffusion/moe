@@ -775,6 +775,38 @@ mod tests {
         assert!(mcp_approval(&form, &json!(42)).is_none());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_direct_cargo_test_is_declined_and_the_refusal_steered_into_the_turn() {
+        let d = std::env::temp_dir().join(format!("moe-codex-tasks-{}", std::process::id())).join("proj-a");
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        std::fs::write(d.join(".moe/tasks.toml"), "[[task]]\nname = \"test_This\"\ncmd = \"cargo test ${args}\"\n").unwrap();
+        let out = std::env::temp_dir().join(format!("moe-codex-refuse-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        let me = codex_capture(&out);
+        *me.thread.lock().unwrap() = "th".into();
+        *me.turn.lock().unwrap() = Some("tu".into());
+        *me.done.lock().unwrap() = Some(Box::new(|_| {}));
+        let mut tr = Translate { cwd: d, guard: true, ..translate() };
+        tr.server_request(&me, "item/commandExecution/requestApproval", json!(5), &json!({"itemId": "i1", "command": "/bin/zsh -lc 'cargo test -p x'"}));
+        // Bypass mode: no approval; the same item starting is not told twice.
+        tr.notification(&me, "item/started", &json!({"item": {"type": "commandExecution", "id": "i1", "command": "cargo test -p x"}}));
+        assert!(tr.acp.waiting.lock().unwrap().is_empty(), "nobody is asked");
+        let mut lines: Vec<Value> = vec![];
+        for _ in 0..100 {
+            lines = std::fs::read_to_string(&out).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+            if lines.len() >= 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let steer = lines.iter().find(|l| l["method"] == "turn/steer").expect("the refusal goes into the turn");
+        assert_eq!(steer["params"]["input"][0]["text"], "DO NOT RUN `cargo test -p x` directly anymore. Use run_task {name: \"test_This\", args: \"-p x\"}");
+        assert_eq!(lines.iter().filter(|l| l["method"] == "turn/steer").count(), 1, "told once per item");
+        assert!(lines.iter().any(|l| l["id"] == 5 && l["result"]["decision"] == "decline"), "{lines:?}");
+    }
+
     #[test]
     fn mcp_approval_requests_reach_the_permission_handler() {
         let me = codex_sink();

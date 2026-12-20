@@ -15,7 +15,8 @@ pub fn advanced_page<V: ShellReads + ShellActions>(main: &Entity<V>, cx: &App) -
     let tools = super::group()
         .title(i.t("set-grp-tools"))
         .item(SettingItem::new(i.t("set-blast-radius"), flag(main, "set-blast-radius", SettingKey::BlastRadius)).description(i.t("set-blast-radius-hint")))
-        .item(SettingItem::new(i.t("set-figcraft"), flag(main, "set-figcraft", SettingKey::Figcraft)).description(i.t("set-figcraft-hint")));
+        .item(SettingItem::new(i.t("set-figcraft"), flag(main, "set-figcraft", SettingKey::Figcraft)).description(i.t("set-figcraft-hint")))
+        .item(SettingItem::new(i.t("set-run-task"), flag(main, "set-run-task", SettingKey::RunTask)).description(i.t("set-run-task-hint")));
     let recovery = super::group()
         .title(i.t("set-grp-recovery"))
         .item(SettingItem::new(i.t("set-auto-continue"), flag(main, "set-auto-continue", SettingKey::AutoContinue)).description(i.t("set-auto-continue-hint")))
