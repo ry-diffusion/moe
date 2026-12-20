@@ -860,10 +860,11 @@ impl Host {
             return Err(e);
         }
         // Card #822: the machine-wide cap over every project (the queue answers it when on, like the project's own).
-        if check_wip && let Some(limit) = global_wip_limit() {
-            if let Some(e) = global_wip_refusal(global_wip_running(&self.cards_sorted), limit) {
-                return Err(e);
-            }
+        if check_wip
+            && let Some(limit) = global_wip_limit()
+            && let Some(e) = global_wip_refusal(global_wip_running(&self.cards_sorted), limit)
+        {
+            return Err(e);
         }
         if let Some(list) = blockers_list(id) {
             return Err(format!("card #{id} is blocked by {list}; finish dependencies first"));

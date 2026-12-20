@@ -1,0 +1,41 @@
+# Heavy work goes through one machine-wide queue: flock slots by priority, admission by load and RAM, a fifo jobserver, and a cargo shim on workers' PATH (amends ADR 0088, 0092, 0093 and 0107)
+
+Status: accepted
+Date: 2026-12-20
+Card: #822
+
+## Context
+
+On 2026-12-20 the Mac (10 cores) reached load 489 to 748 with 0.35 GB of free RAM, and gates died by SIGTERM. Running together: 3 card gates of Moe (about 3,400 test processes), an integrate, workers of Moe and Velvet, and gates of Midas Club. Each project respected only its own WIP (ADR 0092) and Moe's gate slot. Nothing bounded the sum: each gate opened -j10, nextest ran 10 threads, and workers ran cargo when they liked. Worker builds were bounded only by what the model chose to type, which does not hold for every engine (Codex, AGY) or every model. The UI also logged "sync DB access on the UI thread: settings", and settings were read 182 times (459 ms each) in a few minutes. The autopilot tick took 3.5 s, spawning two `df` processes per project.
+
+## Decision
+
+1. **One machine-wide queue for heavy work.** The queue is the directory `heavy` under `$TMPDIR/moe-queues-<uid>/`; its path has no whitespace, and its API is generic over the queue name. It holds `slot-<i>` files, a `wait/` directory and a `cap` file. A task holds a slot with an exclusive `flock` on a slot file; the kernel releases the lock when the last descriptor closes, so a killed task never leaks a slot. A waiting task holds a locked file `wait/<prio>-<nanos>-<pid>-<seq>`. The line is those names, sorted: priority first (0 = integrate and bundle, 1 = card gate, 2 = worker cargo), then arrival. An entry nobody holds belongs to a dead process and is removed. Only the head may take a slot.
+2. **Slots.** The `heavy_slots` setting (1..=64) sets them; the default is half the cores, at least 2 (5 on this Mac). Moe writes the value to `cap`, where the shim reads it.
+3. **Admission by the real load (amends ADR 0088).** The head starts only when the one-minute load is at most cores × 1.5 and available RAM is at least 2 GB, unless no heavy slot is held at all: then the load is not ours, and waiting would not lower it. This sits after ADR 0088's disk check: a gate first gets Moe's gate slot (ADR 0092 cap, ADR 0088 disk), then a heavy slot.
+4. **Priority inside Moe (amends ADR 0092).** Moe's in-process gate line is ordered by priority, then arrival, so an integrate passes waiting card gates. The `gate_slots` cap is unchanged.
+5. **Job budget.** A task that takes a slot gets `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS` and `RUST_TEST_THREADS` = cores ÷ heavy slots held (itself included), at least 1. A smaller value the caller already set is kept. Gates and the bundle get it in their environment; the shim sets it for the cargo it starts.
+6. **A machine jobserver (A1).** Moe opens a GNU make jobserver fifo at `$TMPDIR/moe-queues-<uid>/jobserver.fifo` and keeps it for its life. It holds N tokens: the `jobserver_tokens` setting, default cores − 2, where 0 turns it off. Moe exports only `CARGO_MAKEFLAGS="-jN --jobserver-auth=fifo:<path>"`, to every worker, reviewer, gate and the bundle. `MAKEFLAGS` is not set, because the make 3.81 of macOS does not know fifo jobservers. On a restart the same path is reused, drained and refilled.
+7. **The cargo shim (A2).** A worker or reviewer in a cargo worktree gets three things in its environment: `MOE_CARD`, the jobserver, and `$TMPDIR/moe-queues-<uid>/bin` first on PATH. That directory holds a `cargo` script that runs `<moe or moe-daemon> cargo-shim <args>`. For build, check, clippy, test, nextest, run, bench, doc, fix, install and miri, the shim waits in the heavy queue at worker priority, printing `moe: cargo na fila da máquina...` to stderr. Then it execs the real cargo: the first `cargo` on PATH outside the shim's directory. The slot's descriptor is inherited, so the slot lives exactly as long as that cargo. Other subcommands, and any cargo started under `MOE_HEAVY_HELD`, pass straight through. The guarantee is the PATH, not the prompt; the worker prompt only says to run plain `cargo`.
+8. **Every Moe task's state is data.** `orchestra::heavy::tasks()` lists each gate, integrate and bundle with its priority, card, label and `Phase`. The phase is one of: `Waiting(GateSlot{running,cap} | Disk{free,need} | DiskSerial | Machine(Hold))`, where `Hold` is `Behind{ahead, head}`, `Full{held,cap}` or `Refused(Load{load,max,cores} | Ram{free,min} | Disk{free,need})`; `Merging`; or `Running{step}`. The step is sampled from the gate's process tree every 10 s. `jobserver_status()` gives the tokens and the fifo. `snapshot()` is the memory-only view the board reads: slots held of the cap, tasks waiting, and each card's place. A background thread refreshes it every 2 s.
+9. **The API for other queues (card #824).** `task_queue::Queue::named(name)` (or `at(root, name)`); `enqueue(priority, label, card) -> Waiter`; `Waiter::place()`; `Waiter::try_take(cap, admit)` / `Waiter::wait(poll, cap, admit, on_hold, cancelled) -> Option<Slot>`; cancel by dropping the `Waiter`; `Queue::line()` gives the entries in order; `Queue::held()` / `cap()` / `set_cap()`. `Slot::inherit_on_exec()` hands a slot to an exec'd child. The heavy queue is the queue named `task_queue::HEAVY`.
+10. **The board.** The header adds "máquina H/C · N na fila · K esperando o limite global" while something runs or waits. A card waiting in the heavy queue shows a chip "máquina N". The machine-wide worker cap (`global_wip`, default 4, 0 = off) keeps a card in the inbox, in its ADR 0107 start-queue place, when the workers of all projects reach it. The count of projects it holds back shows in the header.
+11. **Settings and the tick.** A board change no longer re-reads the settings: this process's writes update the cache at once. `SETTING_TTL` goes from 5 s to 30 s; it only bounds a plugin's own writes. The desktop's boot read runs on a thread started by `main` before gpui; `Moe::new` only joins it. Free space is read with `statvfs` instead of a `df` process, and once per path within a tick's snapshot.
+
+## Options considered
+
+- **Per-project WIP only (today):** this is the incident.
+- **A worker cap alone:** idle workers cost nothing, and building workers are not bounded by count. It stays only as a coarse limit on agents (RAM).
+- **Splitting `CARGO_BUILD_JOBS` alone:** a model can ignore it, and it never covers test processes or other engines.
+- **An in-process semaphore in Moe:** worker cargo runs in other processes, and a semaphore does not survive their death.
+- **A token fifo for slots, instead of flock:** a killed holder loses its token for good.
+- **An MCP or socket round trip from the shim:** more moving parts. flock needs no server and works for the daemon too.
+- **Exporting `MAKEFLAGS`:** breaks the macOS make.
+- **Putting the fifo under Application Support:** cargo splits the path at the space and silently drops the jobserver; this was measured.
+- **Strict priority with preemption:** killing a running build wastes its work. Priority only orders the line.
+
+## Consequences
+
+Measured on this Mac (cargo 1.100.1, 2026-12-20) with a fake workspace of 4 crates whose build scripts sleep 1.5 s: -j4 ran 4 at once; a 1-token fifo, 2; an empty fifo, 1; two cargos on a 1-token fifo, 3. Each cargo process keeps one implicit token, so rustc on the machine is bounded by N tokens plus the cargos holding heavy slots. That is why both A1 and A2 are needed.
+
+A worker's cargo can now wait minutes. The shim says so on stderr, and the prompt asks for foreground runs with a long timeout. An agent tool that times out kills the shim or cargo, and the slot is freed. A cargo called by its absolute path skips the shim but not the jobserver. The load rule can hold a task while other work loads the machine; with no slot held it never holds. Lowering `heavy_slots` holds back only new tasks. The Moe-side task list (`tasks()`) and the line are what card #824 (`run_task`, mandatory) builds on; it adds queues by name (lint, build, test, deploy). On Windows there is no flock: the line keeps its order but cannot see dead waiters or held slots, and the jobserver and shim are off. Before/after iostats of the live app (p95, UI-thread waits) are measured by the orchestrator after the restart and recorded on the card.

@@ -192,11 +192,64 @@ pub fn integrate_waits(free: Option<u64>, min: u64, failed_at: Option<u64>) -> b
     free.is_some_and(|f| !disk_ok(f, min) || failed_at.is_some_and(|x| f <= x))
 }
 
-/// Free bytes under `dir` (`df -Pk`); None when it cannot be read, which never blocks work.
+/// Free bytes under `dir` (the space available to the user, as `df` shows it); None when it cannot be read, which never blocks work.
+/// A `statvfs` call since card #822, not a `df` process: the autopilot tick asked it twice per project per tick. Inside
+/// [`FreeMemo::scope`] a path is asked once.
 pub fn free_bytes(dir: &Path) -> Option<u64> {
+    if let Some(v) = FREE_MEMO.with(|m| m.borrow().as_ref().and_then(|m| m.get(dir).copied())) {
+        return v;
+    }
+    FREE_PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let v = statvfs_free(dir);
+    FREE_MEMO.with(|m| {
+        if let Some(m) = m.borrow_mut().as_mut() {
+            m.insert(dir.to_path_buf(), v);
+        }
+    });
+    v
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn statvfs_free(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: statvfs fills `st` when it returns 0; the path is a valid C string.
+    if unsafe { libc::statvfs(c.as_ptr(), st.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: initialised by the successful call above.
+    let st = unsafe { st.assume_init() };
+    // The field types differ by platform (u32 on macOS, u64 on Linux).
+    #[allow(clippy::useless_conversion, clippy::unnecessary_cast, clippy::cast_lossless)]
+    Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+}
+
+#[cfg(not(unix))]
+fn statvfs_free(dir: &Path) -> Option<u64> {
     let out = std::process::Command::new("df").arg("-Pk").arg(dir).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     text.lines().nth(1)?.split_whitespace().nth(3)?.parse::<u64>().ok().map(|k| k * 1024)
+}
+
+/// Free-space probes this process made (a test counts them per tick).
+pub static FREE_PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+thread_local! {
+    static FREE_MEMO: std::cell::RefCell<Option<std::collections::HashMap<PathBuf, Option<u64>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// One snapshot's memory of free space: within [`FreeMemo::scope`] each path is probed once on this thread.
+pub struct FreeMemo;
+
+impl FreeMemo {
+    pub fn scope<T>(f: impl FnOnce() -> T) -> T {
+        FREE_MEMO.with(|m| *m.borrow_mut() = Some(std::collections::HashMap::new()));
+        let out = f();
+        FREE_MEMO.with(|m| *m.borrow_mut() = None);
+        out
+    }
 }
 
 /// The project whose repo builds this app.
@@ -257,8 +310,11 @@ pub struct Snapshot {
 impl Snapshot {
     /// Blocking: runs on the background executor.
     pub fn gather(wanted: Vec<ProbeRequest>) -> Self {
-        let probes = wanted.iter().map(|r| (r.project.clone(), ProjectProbe::gather(r))).collect();
-        Self { probes, data_free: free_bytes(&moe_db::data_dir()) }
+        // Each project asked the free space of its checkout and of Moe's data volume: the data volume once per project (card #822).
+        FreeMemo::scope(|| {
+            let probes = wanted.iter().map(|r| (r.project.clone(), ProjectProbe::gather(r))).collect();
+            Self { probes, data_free: free_bytes(&moe_db::data_dir()) }
+        })
     }
 }
 
@@ -788,7 +844,9 @@ impl Host {
 
 /// The real build: `./bundle.sh` in the project, `Err` with the tail of stderr.
 pub fn run_bundle_sh(project: &Path) -> Result<(), String> {
-    std::process::Command::new("./bundle.sh").current_dir(project).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(super::short(&String::from_utf8_lossy(&o.stderr), 400)) })
+    // Card #822: the bundle is a heavy task (it compiles the app): it waits for a slot of the machine, at integrate priority.
+    let _slot = super::heavy::acquire(super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, None, "bundle"));
+    std::process::Command::new("./bundle.sh").current_dir(project).envs(super::heavy::task_env()).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(super::short(&String::from_utf8_lossy(&o.stderr), 400)) })
 }
 
 impl Host {
@@ -934,12 +992,14 @@ impl Host {
         let (projects, data_free) = self.autopilot_probed(snapshot);
         self.council_limit_reset(moe_db::now());
         self.autopilot.spawned_in_tick = 0;
+        self.autopilot.global_held_in_tick = 0;
         for project in projects {
             // The project may have switched autopilot off while the snapshot was gathered.
             if self.autopilot_on(&project) {
                 self.autopilot_project(&project, reads, data_free);
             }
         }
+        super::set_global_wip_waiting(self.autopilot.global_held_in_tick);
         self.restart_pass();
         self.autopilot.ticking = false;
         if std::mem::take(&mut self.autopilot.rerun) {
@@ -991,6 +1051,7 @@ impl Host {
         // Card #822: the cap over every project. The card stays in the inbox (its place in the start queue holds) until a slot opens anywhere.
         if let Some(max) = super::global_wip_limit().filter(|m| super::global_wip_running(&reads.cards) + self.autopilot.spawned_in_tick >= *m) {
             tracing::debug!(max, project = %project.display(), "autopilot: global worker limit full; the card waits");
+            self.autopilot.global_held_in_tick += 1;
             return;
         }
         let pass = self.autopilot_spawn_pass(&cards, reads);
@@ -1037,6 +1098,27 @@ mod queue_order_tests {
     }
 
     /// Card #737: with the queue on, the saved order is the only rule; an urgent card does not jump it (the old rule did).
+    /// Card #822: a tick over three projects with no ready card reads the free space of each checkout and of Moe's data volume once
+    /// (it was two `df` processes per project plus one), runs no git and never re-reads the settings.
+    #[test]
+    fn a_tick_probes_each_volume_path_once_and_reads_no_settings() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let root = std::env::temp_dir().join(format!("moe-tick-probe-{}", std::process::id()));
+        let projects: Vec<PathBuf> = (0..3).map(|i| root.join(format!("p{i}"))).collect();
+        for p in &projects {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        let wanted = projects.iter().map(|p| ProbeRequest { project: p.clone(), base: Some("main".into()), has_ready: false }).collect();
+        let (probes, settings) = (FREE_PROBES.load(Relaxed), crate::store::settings_loads());
+        let snap = Snapshot::gather(wanted);
+        assert_eq!(snap.probes.len(), 3);
+        assert!(snap.probes.values().all(|p| !p.checked), "no git without a ready card");
+        assert_eq!(FREE_PROBES.load(Relaxed) - probes, 4, "three checkouts and the data volume, once each");
+        assert_eq!(crate::store::settings_loads(), settings, "a tick reads no settings from the database");
+        assert!(free_bytes(&root).is_some_and(|f| f > 0), "statvfs reads the volume");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn the_lowest_place_wins_even_over_an_urgent_or_older_card() {
         let c = [cand(1, true, 1, Some(5)), cand(2, false, 50, Some(0)), cand(3, false, 10, Some(3))];

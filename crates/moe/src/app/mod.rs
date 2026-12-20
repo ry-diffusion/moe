@@ -307,8 +307,9 @@ pub struct McpCall {
 
 impl Moe {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // Before the first frame, like the board snapshot: later reads of settings are memory-only (ADR 0044).
-        moe_host::store::prefill_settings();
+        // Before the first frame, like the board snapshot: later reads of settings are memory-only (ADR 0044). The read itself runs on
+        // its own thread, started by `main` before the window (card #822); here the UI only waits for what is left of it.
+        moe_host::store::wait_settings_prefill();
         let boot = moe_host::board::load_board_snapshot();
         let s = Settings::load();
         crate::push::configure(s.push_url.as_deref());

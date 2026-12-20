@@ -87,13 +87,15 @@ pub fn with<T>(what: &str, f: impl FnOnce(&mut Db) -> moe_db::Result<T>) -> Opti
 // picks, base branch) several times a second on the UI thread. `setting` is memory-only there (ADR 0044): it
 // never touches the database, a key the cache does not hold is "not set" (the caller's default).
 // The cache is filled once at boot (before the first frame) and refreshed by `load_settings` on the moe-io-read
-// thread: on every board change and every `SETTING_TTL`. Every write from this process goes through
+// thread every `SETTING_TTL` (not on board changes, card #822). Every write from this process goes through
 // `set_setting`, which updates the cache at once and queues the write on moe-io, so a refresh that raced with
 // it is dropped (see `SettingsCache::apply`). A write by another process (a plugin's own connection) shows
 // after at most one `SETTING_TTL`: the explicit staleness bound.
 
 /// How often the app refreshes the cache from the database (covers writes by other processes).
-pub const SETTING_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+/// 30 s since card #822: this process's writes never wait for it (they update the cache), so it only bounds how stale a plugin's own
+/// write may look; at 5 s, plus a re-read on every board change, it was 182 reads in a few minutes on a slow disk.
+pub const SETTING_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Settings values longer than this are not cached (the cache holds flags, picks and branch names, not blobs).
 const SETTING_MAX_LEN: i64 = 256;
@@ -161,8 +163,16 @@ pub fn settings_generation() -> u64 {
     settings().generation
 }
 
+static SETTINGS_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many settings reads this process started (boot and refreshes): what card #822 measures per tick.
+pub fn settings_loads() -> usize {
+    SETTINGS_LOADS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Reads the cacheable settings on the moe-io-read thread.
 pub fn load_settings() -> impl std::future::Future<Output = Option<Vec<(String, String)>>> {
+    SETTINGS_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     read_async("settings", |db| db.settings_small(SETTING_MAX_LEN))
 }
 
@@ -173,11 +183,45 @@ pub fn apply_settings(rows: Vec<(String, String)>, started: u64) {
     }
 }
 
-/// Fills the cache before the first frame (boot only; steady state uses `load_settings`).
+/// Fills the cache before the first frame (boot only; steady state uses `load_settings`). Blocking: the daemon calls it on its own
+/// thread; the desktop goes through [`start_settings_prefill`] / [`wait_settings_prefill`] so the UI thread never reads the database.
 pub fn prefill_settings() {
+    SETTINGS_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let started = settings_generation();
     if let Some(rows) = read("settings", |db| db.settings_small(SETTING_MAX_LEN)) {
         apply_settings(rows, started);
+    }
+}
+
+static PREFILL: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+
+/// Starts the boot read of the settings on a thread of its own (the desktop's `main`, before the window is made).
+pub fn start_settings_prefill() {
+    let mut g = PREFILL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if g.is_some() {
+        return;
+    }
+    match std::thread::Builder::new().name("moe-boot-settings".into()).spawn(prefill_settings) {
+        Ok(h) => *g = Some(h),
+        Err(e) => tracing::warn!(error = %e, "could not start the settings prefill thread"),
+    }
+}
+
+/// Waits for the boot read started by [`start_settings_prefill`] (starting it now if nobody did): the database is read off the UI
+/// thread, and the cache is full when this returns.
+pub fn wait_settings_prefill() {
+    if PREFILL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none() {
+        start_settings_prefill();
+    }
+    let handle = PREFILL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    match handle {
+        Some(h) => {
+            if h.join().is_err() {
+                tracing::warn!("the settings prefill thread panicked; settings start empty");
+            }
+        }
+        // The thread could not be started: read here rather than start with no settings.
+        None => prefill_settings(),
     }
 }
 

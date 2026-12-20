@@ -1,0 +1,586 @@
+//! Machine-wide task queues shared by every process of the user (card #822, ADR 0114): Moe's gates, integrates and bundle, and the
+//! `cargo` shim the workers run. A queue is a directory named after it under [`base`]; it holds
+//!
+//! - `slot-<i>`: one file per slot. A task holds a slot by an exclusive `flock` on its file. The kernel drops the lock when the last
+//!   descriptor closes, so a process that dies (SIGKILL, a crash, the agent's tool timeout) never leaks a slot.
+//! - `wait/<prio>-<nanos>-<pid>-<seq>`: one file per waiting task, locked by its owner while it waits. The line is the names in order:
+//!   priority first (0 goes first), then arrival. An entry whose lock can be taken by someone else belongs to a dead process and is removed.
+//! - `cap`: how many slots the queue has (written by Moe from its settings; a reader that finds none uses its own default).
+//!
+//! Only the head of the line may take a slot, and only when the caller's admission says yes (the heavy queue asks the machine's load and
+//! free RAM). The heavy queue is [`HEAVY`]; other queues (card #824: lint, build, test, deploy...) use the same API with their own name.
+//!
+//! The API: [`Queue::named`] / [`Queue::at`], [`Queue::enqueue`] (a [`Waiter`]), [`Waiter::place`], [`Waiter::try_take`] /
+//! [`Waiter::wait`] (a [`Slot`]), cancel by dropping the waiter, [`Queue::line`] to show the line, [`Queue::held`] for the running count.
+
+use std::fs::{File, OpenOptions};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+/// The queue of heavy tasks: cargo build, clippy and test of workers, card gates, integrate gates and the bundle.
+pub const HEAVY: &str = "heavy";
+
+/// Who goes first in a queue (lower first). The heavy queue: integrate and bundle, then card gates, then worker builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Priority {
+    Integrate = 0,
+    Gate = 1,
+    Worker = 2,
+}
+
+impl Priority {
+    const fn code(self) -> u8 {
+        self as u8
+    }
+
+    fn from_code(c: u8) -> Self {
+        match c {
+            0 => Self::Integrate,
+            1 => Self::Gate,
+            _ => Self::Worker,
+        }
+    }
+}
+
+/// The directory every queue lives in: the user's temp dir (`$TMPDIR` on macOS), never a path with whitespace (the jobserver fifo
+/// lives here too, and cargo splits its path on spaces). Tests get one directory per test binary.
+pub fn base() -> PathBuf {
+    #[cfg(any(test, feature = "test-support"))]
+    let name = format!("moe-queues-test-{}", std::process::id());
+    #[cfg(not(any(test, feature = "test-support")))]
+    let name = format!("moe-queues-{}", user_id());
+    let tmp = std::env::temp_dir();
+    let tmp = if tmp.to_string_lossy().chars().any(char::is_whitespace) { PathBuf::from("/tmp") } else { tmp };
+    tmp.join(name)
+}
+
+#[cfg(all(unix, not(any(test, feature = "test-support"))))]
+#[allow(unsafe_code)]
+fn user_id() -> u32 {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    unsafe { libc::getuid() }
+}
+
+#[cfg(all(not(unix), not(any(test, feature = "test-support"))))]
+fn user_id() -> u32 {
+    0
+}
+
+/// One named queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Queue {
+    dir: PathBuf,
+}
+
+/// A task in the line, as [`Queue::line`] shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// 1 is the head.
+    pub place: usize,
+    pub priority: Priority,
+    pub label: String,
+    pub card: Option<i64>,
+}
+
+impl Queue {
+    /// The queue `name` under [`base`].
+    pub fn named(name: &str) -> Self {
+        Self::at(&base(), name)
+    }
+
+    /// The queue `name` under `root` (tests use their own root).
+    pub fn at(root: &Path, name: &str) -> Self {
+        Self { dir: root.join(name) }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn wait_dir(&self) -> PathBuf {
+        self.dir.join("wait")
+    }
+
+    /// The slot count Moe wrote, if any.
+    pub fn cap(&self) -> Option<usize> {
+        std::fs::read_to_string(self.dir.join("cap")).ok().and_then(|s| s.trim().parse().ok()).filter(|n| *n >= 1)
+    }
+
+    /// Writes the slot count (Moe, from its settings). Lowering it never stops a running task: it only holds back new ones.
+    pub fn set_cap(&self, cap: usize) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        let tmp = self.dir.join(format!("cap.{}", std::process::id()));
+        std::fs::write(&tmp, cap.max(1).to_string())?;
+        std::fs::rename(tmp, self.dir.join("cap"))
+    }
+
+    /// Joins the line. The entry stays until the waiter takes a slot or is dropped (that is how a task is cancelled).
+    pub fn enqueue(&self, priority: Priority, label: &str, card: Option<i64>) -> std::io::Result<Waiter> {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let wait = self.wait_dir();
+        std::fs::create_dir_all(&wait)?;
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let name = format!("{}-{nanos:020}-{}-{}", priority.code(), std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst));
+        let path = wait.join(&name);
+        let mut file = OpenOptions::new().create(true).truncate(true).read(true).write(true).open(&path)?;
+        lock(&file, true)?;
+        let card = card.map_or_else(String::new, |c| c.to_string());
+        writeln!(file, "{}\n{card}", label.replace('\n', " "))?;
+        tracing::debug!(queue = %self.dir.display(), %name, label, "task queued");
+        Ok(Waiter { queue: self.clone(), name, path, file: Some(file) })
+    }
+
+    /// The live entries of the line, in order. Entries of dead processes are removed on the way.
+    pub fn line(&self) -> Vec<Entry> {
+        self.live_names()
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let text = std::fs::read_to_string(self.wait_dir().join(&name)).unwrap_or_default();
+                let mut lines = text.lines();
+                let label = lines.next().unwrap_or_default().to_string();
+                let card = lines.next().and_then(|c| c.trim().parse().ok());
+                let priority = Priority::from_code(name.split('-').next().and_then(|p| p.parse().ok()).unwrap_or(2));
+                Entry { place: i + 1, priority, label, card }
+            })
+            .collect()
+    }
+
+    /// The names of the live waiting entries, sorted (that order is the line).
+    fn live_names(&self) -> Vec<String> {
+        let Ok(rd) = std::fs::read_dir(self.wait_dir()) else { return vec![] };
+        let mut names: Vec<String> = rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
+        names.sort();
+        names.retain(|n| {
+            let path = self.wait_dir().join(n);
+            let alive = is_locked(&path);
+            if !alive {
+                // A waiter that died: its entry must not hold the line.
+                let _ = std::fs::remove_file(&path);
+                tracing::debug!(queue = %self.dir.display(), name = %n, "dropped the entry of a dead waiter");
+            }
+            alive
+        });
+        names
+    }
+
+    /// How many slots are held right now (by any process). Counts the first `cap` slots and any above it still held after a lower cap.
+    pub fn held(&self) -> usize {
+        let Ok(rd) = std::fs::read_dir(&self.dir) else { return 0 };
+        rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("slot-")).filter(|e| is_locked(&e.path())).count()
+    }
+
+    /// Takes a free slot among the first `cap`, if any.
+    fn take_free(&self, cap: usize) -> Option<Slot> {
+        for i in 0..cap.max(1) {
+            let path = self.dir.join(format!("slot-{i}"));
+            let Ok(file) = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path) else { continue };
+            if try_lock(&file) {
+                return Some(Slot { file, index: i });
+            }
+        }
+        None
+    }
+}
+
+/// A task waiting in a queue. Dropping it leaves the line (cancel).
+#[derive(Debug)]
+pub struct Waiter {
+    queue: Queue,
+    name: String,
+    path: PathBuf,
+    file: Option<File>,
+}
+
+/// Why a waiting task did not start yet, as data (the UI shows it as is; it never parses a log line).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Hold {
+    /// Others are ahead: how many, and the head of the line.
+    Behind { ahead: usize, head: Option<Entry> },
+    /// Every slot is taken.
+    Full { held: usize, cap: usize },
+    /// The admission said no.
+    Refused(Refusal),
+}
+
+/// Why the admission refused the head of the line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refusal {
+    /// The one-minute load is over the limit (cores × 1.5).
+    Load { load: f64, max: f64, cores: usize },
+    /// Available RAM is under the limit.
+    Ram { free: u64, min: u64 },
+    /// Free disk is under what the task needs (ADR 0088).
+    Disk { free: u64, need: u64 },
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
+        match self {
+            Self::Load { load, max, cores } => write!(f, "load {load:.0} acima de {max:.0} ({cores} núcleos × {LOAD_PER_CORE})"),
+            Self::Ram { free, min } => write!(f, "RAM livre {:.1} GB, abaixo de {:.0} GB", gb(*free), gb(*min)),
+            Self::Disk { free, need } => write!(f, "disco livre {:.1} GB, a tarefa precisa de {:.1} GB", gb(*free), gb(*need)),
+        }
+    }
+}
+
+impl Waiter {
+    /// The queue this waiter is in.
+    pub fn queue(&self) -> &Queue {
+        &self.queue
+    }
+
+    /// The place in line (1 is the head); 0 when the entry is gone.
+    pub fn place(&self) -> usize {
+        self.queue.live_names().iter().position(|n| *n == self.name).map_or(0, |i| i + 1)
+    }
+
+    /// Takes a slot when this waiter is the head, a slot is free and `admit(held)` says yes. `cap` is the slot count to use.
+    pub fn try_take(&mut self, cap: usize, admit: impl FnOnce(usize) -> Result<(), Refusal>) -> Result<Slot, Hold> {
+        let line = self.queue.line();
+        let place = self.queue.live_names().iter().position(|n| *n == self.name).map_or(0, |i| i + 1);
+        if place > 1 {
+            return Err(Hold::Behind { ahead: place - 1, head: line.into_iter().next() });
+        }
+        let held = self.queue.held();
+        if held >= cap {
+            return Err(Hold::Full { held, cap });
+        }
+        admit(held).map_err(Hold::Refused)?;
+        let slot = self.queue.take_free(cap).ok_or(Hold::Full { held, cap })?;
+        self.leave();
+        Ok(slot)
+    }
+
+    /// Blocks until [`Self::try_take`] succeeds, polling every `poll`. `on_hold` hears every change of the reason; `cancelled` ends
+    /// the wait with None (the entry is removed).
+    pub fn wait(mut self, poll: Duration, cap: impl Fn() -> usize, admit: impl Fn(usize) -> Result<(), Refusal>, mut on_hold: impl FnMut(&Hold), cancelled: impl Fn() -> bool) -> Option<Slot> {
+        let mut last: Option<Hold> = None;
+        loop {
+            if cancelled() {
+                return None;
+            }
+            match self.try_take(cap(), &admit) {
+                Ok(slot) => return Some(slot),
+                Err(hold) => {
+                    if last.as_ref() != Some(&hold) {
+                        on_hold(&hold);
+                        last = Some(hold);
+                    }
+                }
+            }
+            std::thread::sleep(poll);
+        }
+    }
+
+    fn leave(&mut self) {
+        if self.file.take().is_some() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+impl Drop for Waiter {
+    fn drop(&mut self) {
+        self.leave();
+    }
+}
+
+/// A held slot; released when dropped (or when the process holding the descriptor ends).
+#[derive(Debug)]
+pub struct Slot {
+    file: File,
+    index: usize,
+}
+
+impl Slot {
+    pub const fn index(&self) -> usize {
+        self.index
+    }
+
+    /// Lets a child started by `exec` keep the slot (the lock lives as long as the descriptor): the `cargo` shim execs the real cargo.
+    #[cfg(unix)]
+    #[allow(unsafe_code)]
+    pub fn inherit_on_exec(&self) {
+        use std::os::fd::AsRawFd;
+        let fd = self.file.as_raw_fd();
+        // SAFETY: fcntl on a descriptor this Slot owns; only the close-on-exec flag changes.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn lock(file: &File, exclusive: bool) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let op = if exclusive { libc::LOCK_EX } else { libc::LOCK_SH };
+    // SAFETY: flock on a descriptor owned by `file`.
+    if unsafe { libc::flock(file.as_raw_fd(), op | libc::LOCK_NB) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(unix)]
+fn try_lock(file: &File) -> bool {
+    lock(file, true).is_ok()
+}
+
+/// Whether someone holds the lock on `path` (probed with a separate descriptor, which flock treats as another owner).
+#[cfg(unix)]
+fn is_locked(path: &Path) -> bool {
+    let Ok(file) = File::open(path) else { return false };
+    // Our probe gets the lock only when nobody holds it; closing `file` releases it again.
+    lock(&file, false).is_err()
+}
+
+// No flock: the queue keeps its order but cannot see dead waiters or held slots (Windows is not where the overload happened).
+#[cfg(not(unix))]
+fn lock(_: &File, _: bool) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn try_lock(_: &File) -> bool {
+    true
+}
+
+#[cfg(not(unix))]
+fn is_locked(path: &Path) -> bool {
+    path.exists()
+}
+
+// ---- the machine: load, RAM and the job budget --------------------------------------------------------------
+
+/// What admission reads of the machine.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Machine {
+    pub cores: usize,
+    /// One-minute load average.
+    pub load: f64,
+    /// Available RAM in bytes.
+    pub free_ram: u64,
+}
+
+/// Over this load per core no new heavy task starts (decision of 2026-12-20: load > cores × 1.5).
+pub const LOAD_PER_CORE: f64 = 1.5;
+/// Under this free RAM no new heavy task starts.
+pub const MIN_FREE_RAM: u64 = 2 << 30;
+
+/// The cores of this machine.
+pub fn cores() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+}
+
+/// Reads the machine now (load average and available memory; no process table).
+pub fn machine() -> Machine {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(m) = *FAKE_MACHINE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+        return m;
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    return Machine { cores: cores(), load: 0.0, free_ram: u64::MAX };
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        Machine { cores: cores(), load: sysinfo::System::load_average().one, free_ram: sys.available_memory() }
+    }
+}
+
+/// Tests set the machine admission reads (None: a calm machine).
+#[cfg(any(test, feature = "test-support"))]
+pub static FAKE_MACHINE: std::sync::Mutex<Option<Machine>> = std::sync::Mutex::new(None);
+
+/// Whether a new heavy task may start on `m` while `held` heavy tasks run. With nothing of ours running the load is someone else's
+/// and waiting would not lower it, so the head starts (the line always moves).
+pub fn admit_load(m: &Machine, held: usize) -> Result<(), Refusal> {
+    if held == 0 {
+        return Ok(());
+    }
+    let max = m.cores as f64 * LOAD_PER_CORE;
+    if m.load > max {
+        return Err(Refusal::Load { load: m.load, max, cores: m.cores });
+    }
+    if m.free_ram < MIN_FREE_RAM {
+        return Err(Refusal::Ram { free: m.free_ram, min: MIN_FREE_RAM });
+    }
+    Ok(())
+}
+
+/// Jobs one task may use when `running` heavy tasks (itself included) share `cores`: the cores divided by the tasks, at least 1.
+pub fn job_budget(cores: usize, running: usize) -> usize {
+    (cores / running.max(1)).max(1)
+}
+
+/// The environment of a task that took a heavy slot: cargo jobs and test threads from the budget. A smaller value the caller already
+/// set is kept (`current` reads it).
+pub fn budget_env(cores: usize, running: usize, current: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, String)> {
+    let n = job_budget(cores, running);
+    ["CARGO_BUILD_JOBS", "NEXTEST_TEST_THREADS", "RUST_TEST_THREADS"]
+        .into_iter()
+        .map(|k| {
+            let mine = current(k).and_then(|v| v.trim().parse::<usize>().ok()).filter(|v| *v >= 1 && *v < n).unwrap_or(n);
+            (k, mine.to_string())
+        })
+        .collect()
+}
+
+/// Slots of the heavy queue when the user set nothing: half the cores, at least 2 (two gates and two builds on 8–10 cores).
+pub fn default_heavy_slots(cores: usize) -> usize {
+    (cores / 2).max(2)
+}
+
+/// How long a waiter sleeps between looks at the line.
+pub const POLL: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(2) };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("moe-tq-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    const OK: fn(usize) -> Result<(), Refusal> = |_| Ok(());
+
+    #[test]
+    fn the_line_is_priority_then_arrival_and_only_the_head_takes_a_slot() {
+        let r = root("order");
+        let q = Queue::at(&r, HEAVY);
+        let mut w1 = q.enqueue(Priority::Worker, "cargo build", Some(1)).unwrap();
+        let mut g = q.enqueue(Priority::Gate, "gate", Some(2)).unwrap();
+        let mut i = q.enqueue(Priority::Integrate, "integrate", Some(3)).unwrap();
+        let w2 = q.enqueue(Priority::Worker, "cargo test", Some(4)).unwrap();
+        let line = q.line();
+        assert_eq!(line.iter().map(|e| e.card).collect::<Vec<_>>(), vec![Some(3), Some(2), Some(1), Some(4)], "integrate > gate > workers by arrival");
+        assert_eq!((i.place(), g.place(), w1.place(), w2.place()), (1, 2, 3, 4));
+        match w1.try_take(4, OK).unwrap_err() {
+            Hold::Behind { ahead, head } => assert_eq!((ahead, head.and_then(|h| h.card)), (2, Some(3)), "who is in front is part of the hold"),
+            other => panic!("{other:?}"),
+        }
+        let si = i.try_take(4, OK).unwrap();
+        assert_eq!(g.place(), 1, "the gate is the head once the integrate started");
+        let sg = g.try_take(4, OK).unwrap();
+        assert_eq!(q.held(), 2);
+        drop((si, sg));
+        assert_eq!(q.held(), 0, "a dropped slot is free again");
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn fake_tasks_never_hold_more_slots_than_the_cap() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::sync::Arc;
+        let r = root("cap");
+        let q = Queue::at(&r, HEAVY);
+        let (now, peak, done) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let tasks: Vec<_> = (0..8)
+            .map(|n| {
+                let (q, now, peak, done) = (q.clone(), now.clone(), peak.clone(), done.clone());
+                std::thread::spawn(move || {
+                    let w = q.enqueue(if n % 3 == 0 { Priority::Gate } else { Priority::Worker }, &format!("fake {n}"), Some(n)).unwrap();
+                    let slot = w.wait(Duration::from_millis(2), || 3, |_| Ok(()), |_| {}, || false).unwrap();
+                    let c = now.fetch_add(1, SeqCst) + 1;
+                    peak.fetch_max(c, SeqCst);
+                    std::thread::sleep(Duration::from_millis(30));
+                    now.fetch_sub(1, SeqCst);
+                    drop(slot);
+                    done.fetch_add(1, SeqCst);
+                })
+            })
+            .collect();
+        for t in tasks {
+            t.join().unwrap();
+        }
+        assert_eq!(done.load(SeqCst), 8, "every fake task ran");
+        assert!(peak.load(SeqCst) <= 3, "never more than the cap at once: {}", peak.load(SeqCst));
+        assert!(peak.load(SeqCst) >= 2, "they did overlap up to the cap");
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn a_cancelled_waiter_leaves_the_line_and_the_next_one_moves_up() {
+        let r = root("cancel");
+        let q = Queue::at(&r, HEAVY);
+        let a = q.enqueue(Priority::Gate, "a", Some(1)).unwrap();
+        let b = q.enqueue(Priority::Gate, "b", Some(2)).unwrap();
+        assert_eq!(b.place(), 2);
+        drop(a);
+        assert_eq!(b.place(), 1);
+        assert_eq!(q.line().len(), 1);
+        let cancelled = q.enqueue(Priority::Worker, "c", None).unwrap().wait(Duration::from_millis(1), || 1, |_| Ok(()), |_| {}, || true);
+        assert!(cancelled.is_none());
+        assert_eq!(q.line().len(), 1, "the cancelled entry is gone");
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_entry_of_a_dead_waiter_does_not_hold_the_line() {
+        let r = root("dead");
+        let q = Queue::at(&r, HEAVY);
+        std::fs::create_dir_all(q.wait_dir()).unwrap();
+        // A file nobody locks: what a killed process leaves behind.
+        std::fs::write(q.wait_dir().join("0-00000000000000000001-1-0"), "ghost\n").unwrap();
+        let mut w = q.enqueue(Priority::Worker, "me", None).unwrap();
+        assert_eq!(w.place(), 1);
+        assert!(w.try_take(1, OK).is_ok());
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn a_full_queue_and_a_refused_admission_hold_the_head() {
+        let r = root("full");
+        let q = Queue::at(&r, HEAVY);
+        let mut a = q.enqueue(Priority::Gate, "a", None).unwrap();
+        let _sa = a.try_take(1, OK).unwrap();
+        let mut b = q.enqueue(Priority::Gate, "b", None).unwrap();
+        assert_eq!(b.try_take(1, OK).unwrap_err(), Hold::Full { held: 1, cap: 1 });
+        let load = Refusal::Load { load: 30.0, max: 15.0, cores: 10 };
+        assert_eq!(b.try_take(2, |_| Err(load.clone())).unwrap_err(), Hold::Refused(load));
+        assert!(b.try_take(2, OK).is_ok());
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn the_cap_file_round_trips() {
+        let r = root("capfile");
+        let q = Queue::at(&r, HEAVY);
+        assert_eq!(q.cap(), None);
+        q.set_cap(5).unwrap();
+        assert_eq!(q.cap(), Some(5));
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn load_and_ram_hold_new_tasks_but_never_an_empty_machine() {
+        let calm = Machine { cores: 10, load: 4.0, free_ram: 8 << 30 };
+        assert!(admit_load(&calm, 3).is_ok());
+        let busy = Machine { load: 15.1, ..calm };
+        assert_eq!(admit_load(&busy, 1).unwrap_err(), Refusal::Load { load: 15.1, max: 15.0, cores: 10 });
+        assert_eq!(admit_load(&busy, 1).unwrap_err().to_string(), "load 15 acima de 15 (10 núcleos × 1.5)");
+        assert!(admit_load(&busy, 0).is_ok(), "with nothing of ours running the line still moves");
+        let low = Machine { free_ram: 1 << 30, ..calm };
+        assert_eq!(admit_load(&low, 2).unwrap_err(), Refusal::Ram { free: 1 << 30, min: 2 << 30 });
+    }
+
+    #[test]
+    fn the_job_budget_splits_the_cores_between_running_tasks() {
+        assert_eq!(job_budget(10, 1), 10);
+        assert_eq!(job_budget(10, 3), 3);
+        assert_eq!(job_budget(10, 20), 1);
+        assert_eq!(job_budget(10, 0), 10);
+        let env = budget_env(10, 4, |k| (k == "NEXTEST_TEST_THREADS").then(|| "1".into()));
+        assert_eq!(env, vec![("CARGO_BUILD_JOBS", "2".into()), ("NEXTEST_TEST_THREADS", "1".into()), ("RUST_TEST_THREADS", "2".into())], "a smaller value already set is kept");
+        assert_eq!(default_heavy_slots(10), 5);
+        assert_eq!(default_heavy_slots(2), 2);
+    }
+}

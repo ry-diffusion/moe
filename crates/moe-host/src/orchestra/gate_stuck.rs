@@ -33,6 +33,8 @@ pub enum Cause {
     Queue,
     /// The head of the line waits for disk (ADR 0088).
     Disk,
+    /// A gate holding a Moe slot waits for the machine-wide heavy queue (card #822): behind other tasks, or the load or RAM.
+    Machine,
     /// The holder is dead or has not advanced for [`IDLE_LIMIT`].
     Leak,
 }
@@ -59,6 +61,7 @@ pub enum Judgement {
     Wait,
     Queue { holder: Option<Holder>, ahead: usize },
     Disk { free: u64, need: u64 },
+    Machine(crate::task_queue::Hold),
     Leak { pid: Option<u32>, idle: Duration },
     /// The process list cannot be read here (no marker on this platform): say the facts, accuse nobody.
     Unknown { ahead: usize },
@@ -70,6 +73,7 @@ impl Judgement {
             Self::Wait => None,
             Self::Queue { .. } | Self::Unknown { .. } => Some(Cause::Queue),
             Self::Disk { .. } => Some(Cause::Disk),
+            Self::Machine(_) => Some(Cause::Machine),
             Self::Leak { .. } => Some(Cause::Leak),
         }
     }
@@ -141,6 +145,7 @@ pub fn notice(card: i64, waited: Duration, limit: Duration, running: usize, judg
     Some(match judgement {
         Judgement::Wait => return None,
         Judgement::Disk { free, need } => super::gate_disk::stuck_wait_notice(card, w, running, Some((*free, *need))),
+        Judgement::Machine(hold) => format!("[moe] gate waiting for the machine, not leaked: card #{card} has waited {w} min (limit {l} min); {}. Heavy tasks of every project share the machine's slots (ADR 0114); it starts by itself.", super::heavy::hold_note(hold)),
         Judgement::Queue { holder, ahead } => {
             let who = holder.as_ref().map_or_else(String::new, |h| {
                 let step = h.step.as_deref().map_or_else(String::new, |s| format!(", step `{s}`"));
@@ -251,7 +256,11 @@ pub fn watch(project: std::path::PathBuf, card: i64, limit: Duration, ticket: u6
                 return;
             }
             let table = if INSPECTABLE { sample_table() } else { Vec::new() };
-            let j = judge(super::gate_disk::disk_wait_now(), running, waiting, INSPECTABLE, &holders_in(&table), &mut tracker, began.elapsed().as_secs());
+            // A gate that holds a Moe slot while it waits for the machine is not a leak: say what it waits for (card #822).
+            let j = match super::heavy::wait_now() {
+                Some(hold) => Judgement::Machine(hold),
+                None => judge(super::gate_disk::disk_wait_now(), running, waiting, INSPECTABLE, &holders_in(&table), &mut tracker, began.elapsed().as_secs()),
+            };
             if let Some(cause) = j.cause()
                 && first_notice(card, cause)
                 && let Some(text) = notice(card, limit + began.elapsed(), limit, running, &j)
@@ -289,6 +298,16 @@ mod tests {
         assert!(text.contains("3 gate(s) wait in front of it"), "{text}");
         assert!(!text.contains("never ended") && !text.contains("stuck"), "{text}");
         assert_eq!(j.cause(), Some(Cause::Queue));
+    }
+
+    #[test]
+    fn a_wait_for_the_machine_is_its_own_cause_and_accuses_nobody() {
+        let hold = crate::task_queue::Hold::Refused(crate::task_queue::Refusal::Load { load: 40.0, max: 15.0, cores: 10 });
+        let j = Judgement::Machine(hold);
+        assert_eq!(j.cause(), Some(Cause::Machine));
+        let text = told(&j, 1);
+        assert!(text.contains("not leaked") && text.contains("load 40 acima de 15"), "{text}");
+        assert!(!text.contains("stuck"), "{text}");
     }
 
     #[test]

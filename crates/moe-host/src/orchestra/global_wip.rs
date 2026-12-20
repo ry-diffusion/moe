@@ -42,6 +42,18 @@ pub fn global_wip_full(cards: &[Card]) -> bool {
     global_wip_limit().is_some_and(|l| global_wip_running(cards) >= l)
 }
 
+static WAITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Projects whose next worker waited for the machine-wide cap at the last Autopilot tick (the board header shows it).
+pub fn global_wip_waiting() -> usize {
+    WAITING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Records how many projects the last tick held back for the machine-wide cap.
+pub fn set_global_wip_waiting(n: usize) {
+    WAITING.store(n, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The spawn refusal when the machine-wide cap is full and the project does not use the start queue.
 pub fn global_wip_refusal(running: i64, limit: i64) -> Option<String> {
     (running >= limit).then(|| format!("Global worker limit reached (workers {running}/{limit} across all projects). Wait for one to finish; Autopilot starts the card when a slot opens."))

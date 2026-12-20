@@ -24,6 +24,7 @@ pub mod gate_guard;
 pub mod gate_plan;
 pub mod gates;
 pub mod global_wip;
+pub mod heavy;
 pub mod integrate;
 pub mod notices;
 pub mod personas;
