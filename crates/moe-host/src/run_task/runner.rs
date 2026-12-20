@@ -113,6 +113,35 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
     if q.cap().is_none() {
         let _ = q.set_cap(cap);
     }
+    // 0. One task of a card at a time in this queue (card #837): the others wait here, outside the line, so they take no slot and
+    //    do not hold up other cards. Tasks without a card (chat) skip this.
+    let mut _card_lock = None;
+    if let Some(card) = r.card {
+        let mut shown = false;
+        loop {
+            match q.try_card(card) {
+                Ok(Some(l)) => {
+                    _card_lock = Some(l);
+                    break;
+                }
+                Ok(None) => {
+                    if cancelled(r) {
+                        return end(r, State::Cancelled, None, None);
+                    }
+                    if !shown {
+                        shown = true;
+                        r.why = Some(Why::SameCard { card });
+                        save(r);
+                    }
+                    std::thread::sleep(task_queue::POLL.min(Duration::from_millis(500)));
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, card, "the card lock is unavailable; the run goes on without it");
+                    break;
+                }
+            }
+        }
+    }
     let waiter = match q.enqueue(Priority::Worker, &label, r.card) {
         Ok(w) => w,
         Err(e) => {

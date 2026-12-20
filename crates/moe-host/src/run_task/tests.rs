@@ -291,3 +291,33 @@ fn status_txt_and_the_view_name_every_queue_and_reason() {
     let (mine, others) = v.for_session(Some("key-a"), Some(749));
     assert_eq!((mine.len(), others), (2, 0), "the session's run and its card's gate");
 }
+
+#[test]
+fn a_card_runs_one_task_at_a_time_in_a_queue_while_other_cards_and_chat_keep_their_slots() {
+    let _l = crate::orchestra::queue_test_lock();
+    let p = project("samecard", "[[task]]\nname = \"slow\"\ncmd = \"sleep 1.5; echo ${args}\"\nqueue = \"lint\"\n");
+    Queue::named("lint").set_cap(4).unwrap();
+    let as_card = |card: Option<i64>| Ask { card, ..ask(&p, "slow", "ok") };
+    let first = start(&as_card(Some(7)), &[]).unwrap();
+    wait_for(&first, "the first run", |x| x.state == State::Running);
+    let second = start(&as_card(Some(7)), &[]).unwrap();
+    let other = start(&as_card(Some(8)), &[]).unwrap();
+    let chat_a = start(&as_card(None), &[]).unwrap();
+    let chat_b = start(&as_card(None), &[]).unwrap();
+    // The same card waits behind its own task, without a slot; the other card and the chat tasks run now.
+    let waiting = wait_for(&second, "the same-card hold", |x| matches!(x.why, Some(Why::SameCard { card: 7 })));
+    assert_eq!(waiting.state, State::Queued);
+    for r in [&other, &chat_a, &chat_b] {
+        wait_for(r, "running beside the first", |x| x.state == State::Running);
+    }
+    assert_eq!(read_record(&record_path(&second)).unwrap().state, State::Queued, "still waiting while 4 others run");
+    assert_eq!(Queue::named("lint").held(), 4, "the waiting task holds no slot: four slots, four running");
+    assert!(Queue::named("lint").line().is_empty(), "the second is not in the line either");
+    // When the first ends, the second runs.
+    let done = wait_for(&first, "the first end", |x| x.state.ended());
+    assert_eq!(done.state, State::Done);
+    wait_for(&second, "the second runs after", |x| x.state == State::Running || x.state.ended());
+    for r in [&second, &other, &chat_a, &chat_b] {
+        assert_eq!(wait_for(r, "the end", |x| x.state.ended()).state, State::Done);
+    }
+}

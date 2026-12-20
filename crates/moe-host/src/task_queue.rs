@@ -211,6 +211,16 @@ impl Queue {
         rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("slot-")).filter(|e| is_locked(&e.path())).count()
     }
 
+    /// Tries the card's lock in this queue (card #837): one task of a card at a time in each queue, so a card never holds two of
+    /// the queue's slots. The lock is a `card-<id>` file next to the slots, held by `flock` like a slot (a dead owner frees it) and
+    /// kept until the returned [`CardLock`] is dropped. None while another task of the card holds it.
+    pub fn try_card(&self, card: i64) -> std::io::Result<Option<CardLock>> {
+        ensure_base_of(&self.dir)?;
+        std::fs::create_dir_all(&self.dir)?;
+        let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(self.dir.join(format!("card-{card}")))?;
+        Ok(try_lock(&file).then_some(CardLock { _file: file }))
+    }
+
     /// Takes a free slot among the first `cap`, if any.
     fn take_free(&self, cap: usize) -> Option<Slot> {
         for i in 0..cap.max(1) {
@@ -326,6 +336,12 @@ impl Drop for Waiter {
     fn drop(&mut self) {
         self.leave();
     }
+}
+
+/// A card's turn in a queue, from [`Queue::try_card`]; released when dropped.
+#[derive(Debug)]
+pub struct CardLock {
+    _file: File,
 }
 
 /// A held slot; released when dropped (or when the process holding the descriptor ends).
