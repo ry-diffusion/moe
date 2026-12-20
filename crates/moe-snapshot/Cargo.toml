@@ -1,0 +1,52 @@
+[package]
+name = "moe-snapshot"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Moe draws its own picture (card #816): scenes of the real moe-ui screens with fictitious data, rendered offscreen by gpui to a PNG. No screen capture. Never linked by the app or the daemon."
+
+[dependencies]
+thiserror.workspace = true
+# The renderer's side, behind `snapshot` (the scene spec above needs none of it).
+gpui = { workspace = true, optional = true }
+moe-core = { workspace = true, optional = true }
+moe-i18n = { workspace = true, optional = true }
+moe-proto = { workspace = true, optional = true }
+moe-ui = { workspace = true, optional = true }
+moe-web-app = { path = "../moe-web-app", optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+color-eyre = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+png = { version = "0.18", optional = true } # the fictitious pictures of the image-viewer scene (already in the lock)
+
+[features]
+# The renderer: gpui's test platform and headless renderer through `moe-ui/snapshot`. Off in workspace builds so the app never gets
+# gpui's `test-support` by feature unification; `cargo build -p moe-snapshot --features snapshot` builds the tool.
+snapshot = [
+    "dep:gpui", "dep:moe-core", "dep:moe-i18n", "dep:moe-proto", "moe-ui/snapshot", "dep:moe-web-app", "dep:serde", "dep:serde_json",
+    "dep:tracing", "dep:color-eyre", "dep:tracing-subscriber", "dep:png",
+]
+
+[dev-dependencies]
+# The tests render, so they need what the feature turns on.
+gpui = { workspace = true, features = ["test-support"] }
+moe-core.workspace = true
+moe-i18n.workspace = true
+moe-proto.workspace = true
+moe-ui = { workspace = true, features = ["snapshot"] }
+moe-web-app = { path = "../moe-web-app" }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+png = "0.18"
+
+[[bin]]
+name = "moe-snapshot"
+path = "src/main.rs"
+required-features = ["snapshot"]
+
+[lints]
+workspace = true

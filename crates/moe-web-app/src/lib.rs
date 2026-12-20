@@ -65,6 +65,9 @@ pub struct WebShell {
     /// The host this page reaches, for the title bar's pill (card #749): the page's own address, set by the entry.
     pub(crate) host: Option<String>,
     pub(crate) screen: Screen,
+    /// The sidebar's tab. The browser shows no tab switch (`tabs_enabled` is false), so it stays on Chat there; the offscreen scenes of
+    /// `moe-snapshot` (card #816) set Code to draw the projects.
+    pub(crate) tab: moe_ui::tab::MainTab,
     pub(crate) single_window: bool,
     pub(crate) settings_view: Option<Entity<moe_ui::settings::SettingsView<WebShell>>>,
     pub(crate) attachments: Vec<compose::Attached>,
@@ -103,6 +106,7 @@ impl WebShell {
             scope: Scope::Unknown,
             host: None,
             screen: Screen::Chat,
+            tab: moe_ui::tab::MainTab::Chat,
             single_window: true,
             settings_view: None,
             attachments: Vec::new(),
@@ -115,6 +119,12 @@ impl WebShell {
             roster: Roster::default(),
             rows_cache: RefCell::default(),
         }
+    }
+
+    /// Shows the sidebar's `tab` (card #816: the snapshot scenes draw the Code tab's projects).
+    pub fn set_main_tab(&mut self, tab: moe_ui::tab::MainTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.notify();
     }
 
     /// Names the host in the title bar's pill (card #749).

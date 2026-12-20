@@ -5801,6 +5801,7 @@ dependencies = [
  "moe-mcp",
  "moe-plugins",
  "moe-proto",
+ "moe-snapshot",
  "moe-tmp",
  "rusqlite",
  "serde",
@@ -5870,6 +5871,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "moe-snapshot"
+version = "2026.11.1"
+dependencies = [
+ "color-eyre",
+ "gpui-kit",
+ "moe-core",
+ "moe-i18n",
+ "moe-proto",
+ "moe-ui",
+ "moe-web-app",
+ "png",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "moe-term"
 version = "2026.11.1"
 dependencies = [
@@ -5888,6 +5908,8 @@ name = "moe-ui"
 version = "2026.11.1"
 dependencies = [
  "gpui-kit",
+ "gpui-pre-apple",
+ "gpui-pre-wgpu",
  "imagesize 0.14.0",
  "jiff 1.0.3",
  "moe-acp",
@@ -5898,6 +5920,7 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
  "web-time",
 ]

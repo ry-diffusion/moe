@@ -17,6 +17,20 @@ serde_json.workspace = true
 imagesize = "0.14" # reads an image's size from its header (pure Rust, builds for wasm32)
 tracing.workspace = true
 web-time = "1" # Instant and SystemTime that work on wasm32 (std panics there); already in the lockfile
+thiserror.workspace = true
+# Card #816: `snapshot` (the headless renderer below) only.
+png = { version = "0.18", optional = true }
+
+# Card #816: the text systems the headless snapshot renders with (already in the lock through gpui's platform crates).
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui-apple = { package = "gpui-pre-apple", version = "=0.3.16", features = ["font-kit"], optional = true }
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-wgpu = { package = "gpui-pre-wgpu", version = "=0.3.16", optional = true }
+
+[features]
+# Card #816: `moe_ui::snapshot`, the offscreen render of a view to a PNG (gpui's test platform and headless renderer). Never on in the
+# app or the daemon: gpui's `test-support` changes the executor. Only the `moe-snapshot` tool and the tests turn it on.
+snapshot = ["gpui/test-support", "dep:png", "dep:gpui-apple", "dep:gpui-wgpu"]
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
@@ -25,6 +39,11 @@ png = "0.18"
 # The recording-shell test of the file cards (card #699) reads a real `Session` through `SessionRead`.
 moe-host.workspace = true
 moe-acp.workspace = true
+# Card #816: the snapshot helper's own tests (the `snapshot` feature's deps, for `cfg(test)`).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui-apple = { package = "gpui-pre-apple", version = "=0.3.16", features = ["font-kit"] }
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui-wgpu = { package = "gpui-pre-wgpu", version = "=0.3.16" }
 
 [lints]
 workspace = true
