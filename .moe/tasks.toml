@@ -1,0 +1,4 @@
+# The integrate's nextest step with the per-binary result cache (card #838, ADR 0117). Same as the gate; MOE_GATE_NO_CACHE=1 runs it uncached.
+[[task]]
+name = "test-cache"
+cmd = "python3 -I scripts/test-cache.py -- cargo nextest run ${args}"

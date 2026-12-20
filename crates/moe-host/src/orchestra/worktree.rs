@@ -298,11 +298,13 @@ pub struct WorktreeScripts {
     pub integrate_gate_steps: Option<Vec<Vec<String>>>,
     /// Turns the staged plan on (default false: the single `gates` command).
     pub gate_steps_on: Option<bool>,
+    /// `false` turns off the integrate's per-binary test result cache (ADR 0117, card #838): every test binary runs. Default true.
+    pub gate_test_cache: Option<bool>,
 }
 
 /// Every key `WorktreeScripts` reads. Keep in step with the struct (a test checks it).
 const SCRIPT_KEYS: &[&str] = &[
-    "setup", "run", "archive", "gates", "timeout", "gates_timeout", "gate_slot_wait_factor", "max_heal_attempts", "min_free_gb", "gate_disk_queue", "sccache", "gate_steps", "gate_steps_on", "integrate_gate_steps",
+    "setup", "run", "archive", "gates", "timeout", "gates_timeout", "gate_slot_wait_factor", "max_heal_attempts", "min_free_gb", "gate_disk_queue", "sccache", "gate_steps", "gate_steps_on", "integrate_gate_steps", "gate_test_cache",
 ];
 
 /// Parses a `.moe/worktree.toml`. A key this build does not know (a file written for a newer Moe) is dropped with a warning
@@ -527,13 +529,13 @@ mod tests {
             let v = match *k {
                 "timeout" | "gates_timeout" | "max_heal_attempts" | "min_free_gb" => "1",
                 "gate_slot_wait_factor" => "1.5",
-                "gate_disk_queue" | "sccache" | "gate_steps_on" => "true",
+                "gate_disk_queue" | "sccache" | "gate_steps_on" | "gate_test_cache" => "true",
                 "gate_steps" | "integrate_gate_steps" => "[['a: b']]",
                 _ => "'x'",
             };
             toml::from_str::<WorktreeScripts>(&format!("{k} = {v}")).unwrap_or_else(|e| panic!("{k}: {e}"));
         }
-        assert_eq!(SCRIPT_KEYS.len(), 14, "a new field needs a SCRIPT_KEYS entry");
+        assert_eq!(SCRIPT_KEYS.len(), 15, "a new field needs a SCRIPT_KEYS entry");
     }
 
     #[test]
