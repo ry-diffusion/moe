@@ -74,12 +74,12 @@ fn a_run_waits_in_the_heavy_queue_behind_moes_gates_then_runs_and_writes_its_fil
     assert_eq!(waiting.why, Some(Why::Full { queue: "heavy".into(), held: 1, cap: 1 }), "the reason is data, from the queue's admission");
     // An integrate arrives later but goes first (ADR 0114 priority): the run is now behind it.
     let (tx, rx) = std::sync::mpsc::channel();
-    let integrate = std::thread::spawn(move || {
+    let integrate = std::thread::Builder::new().name("moe-test-integrate".into()).spawn(move || {
         let slot = heavy::acquire(HeavyTask::new(Priority::Integrate, Some(2), "integrate #2"));
         tx.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         drop(slot);
-    });
+    }).unwrap();
     let behind = wait_for(&r, "behind the integrate", |x| matches!(&x.why, Some(Why::Behind { place: 2, .. })));
     assert!(matches!(&behind.why, Some(Why::Behind { head_card: Some(2), .. })), "{behind:?}");
     drop(gate);
@@ -151,7 +151,7 @@ fn a_run_survives_its_agent_and_becomes_a_terminal_tab_and_cancel_stops_it() {
     let running = wait_for(&r, "running", |x| x.state == State::Running);
     // While its session is in a turn, no tab; once the agent stops (or its turn ends, or the session is gone), the run gets one.
     let runs = vec![running.clone()];
-    assert!(tabs_to_open(&runs, |_| Some(true), |_| false).is_empty());
+    assert_eq!(tabs_to_open(&runs, |_| Some(true), |_| false).len(), 0);
     assert_eq!(tabs_to_open(&runs, |_| Some(false), |_| false).len(), 1, "the agent stopped: the run is still running and shows as a tab");
     assert_eq!(tabs_to_open(&runs, |_| None, |_| false).len(), 1, "the session is gone (Moe restarted): still a tab");
     assert!(tabs_to_open(&runs, |_| Some(false), |id| id == r.id).is_empty(), "one tab per run");
@@ -170,11 +170,11 @@ fn a_run_survives_its_agent_and_becomes_a_terminal_tab_and_cancel_stops_it() {
 #[cfg(unix)]
 #[test]
 fn the_runner_is_detached_in_a_session_of_its_own() {
+    use std::os::unix::fs::PermissionsExt as _;
     let dir = std::env::temp_dir().join(format!("moe-rt-detach-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("fake-moe");
     std::fs::write(&exe, "#!/bin/sh\nsleep 2\n").unwrap();
-    use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
     let pid = runner::spawn_detached(&exe, &dir.join("x.json"), &[]).unwrap();
     std::thread::sleep(Duration::from_millis(200));
@@ -206,7 +206,7 @@ fn old_runs_rotate_and_turning_the_feature_off_leaves_nothing() {
     wait_for(&r, "running", |x| x.state == State::Running);
     disable_cleanup();
     assert!(!tasks_root().exists(), "no logs or records left");
-    assert!(tracked().is_empty());
+    assert_eq!(tracked().len(), 0);
 }
 
 #[test]

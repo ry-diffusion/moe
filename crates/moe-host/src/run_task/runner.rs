@@ -106,7 +106,7 @@ fn end(r: &mut Record, state: State, exit: Option<i32>, log_text: Option<&str>) 
 }
 
 fn run(r: &mut Record, _path: &Path) -> i32 {
-    let label = format!("{} ({})", r.name, Path::new(&r.project).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let label = format!("{} ({})", r.name, Path::new(&r.project).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()));
     // 1. The queue of the kind.
     let q = Queue::named(&r.queue);
     let cap = q.cap().unwrap_or_else(|| r.kind.default_cap());
@@ -211,7 +211,7 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
     let pgid = child.id();
     let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
     let mut out = child.stdout.take();
-    let reader = std::thread::spawn(move || {
+    let reader = std::thread::Builder::new().name("moe-task-read".into()).spawn(move || {
         let mut buf = [0u8; 16 * 1024];
         if let Some(o) = out.as_mut() {
             while let Ok(n) = o.read(&mut buf) {
@@ -257,7 +257,9 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
         }
         std::thread::sleep(Duration::from_millis(40));
     };
-    let _ = reader.join();
+    if let Ok(r) = reader {
+        let _ = r.join();
+    }
     while let Ok(chunk) = rx.try_recv() {
         carry.extend_from_slice(&chunk);
     }

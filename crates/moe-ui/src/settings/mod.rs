@@ -60,7 +60,7 @@ pub enum SettingKey {
     IoWarning,
     AutoContinue,
     Figcraft,
-    /// run_task (card #824): the tool and the refusal of direct runs; off cancels queued runs and removes their logs.
+    /// `run_task` (card #824): the tool and the refusal of direct runs; off cancels queued runs and removes their logs.
     RunTask,
     DefaultEngine,
     OrchAgent,

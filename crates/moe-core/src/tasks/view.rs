@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::Kind;
 use super::record::{Progress, State, Why};
 
-/// One task in the item: a run_task run, or a gate or integrate Moe runs itself.
+/// One task in the item: a `run_task` run, or a gate or integrate Moe runs itself.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskItem {
     /// The run's id, or `gate-<n>` for Moe's own tasks.

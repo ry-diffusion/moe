@@ -1,5 +1,5 @@
 //! The tasks item of the composer's chin (card #824), on the line of the folder, the branch and "This computer": what the session's
-//! run_task runs and Moe's gates of its card are doing, why one has not started yet ("Waiting for disk… 14,6 / 18,4 GB"), and the
+//! `run_task` runs and Moe's gates of its card are doing, why one has not started yet ("Waiting for disk… 14,6 / 18,4 GB"), and the
 //! state of the queues used in the last ten minutes. A click opens the list of every queue, with cancel and "open in terminal". With
 //! nothing recent the item is not drawn. It reads the Host's view ([`moe_core::tasks::view::TasksView`]) through the shell only.
 

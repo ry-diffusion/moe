@@ -62,7 +62,7 @@ impl TaskDef {
 /// `.moe/tasks.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TasksFile {
-    /// `false` turns the refusal of direct runs off for this project (run_task still works).
+    /// `false` turns the refusal of direct runs off for this project (`run_task` still works).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enforce: Option<bool>,
     /// `false` drops Moe's default tasks for Rust and Node.
@@ -148,7 +148,7 @@ pub fn defaults_for(p: Project) -> Vec<TaskDef> {
 
 /// The tasks of a project: the declared ones, then the defaults whose name or command no declared task took.
 pub fn effective(file: Option<&TasksFile>, project: Project) -> Vec<TaskDef> {
-    let declared = file.map(|f| f.tasks.clone()).unwrap_or_default();
+    let declared = file.map_or_else(Vec::new, |f| f.tasks.clone());
     let mut out = declared.clone();
     if file.and_then(|f| f.defaults) != Some(false) {
         for d in defaults_for(project) {
@@ -280,7 +280,7 @@ const KIND_WORDS: &[(Kind, &[&str])] = &[
     (Kind::Build, &["build", "compile", "make", "webpack", "vite", "rollup", "esbuild"]),
 ];
 
-/// The kind of a command line (the run_task's queue when the declaration names none). Cargo subcommands are read exactly; anything
+/// The kind of a command line (the `run_task` queue when the declaration names none). Cargo subcommands are read exactly; anything
 /// else by the words of [`KIND_WORDS`], first table first. Unknown: [`Kind::Other`].
 pub fn classify(cmd: &str) -> Kind {
     let cmds = shell::commands(&cmd.replace(ARGS, ""));

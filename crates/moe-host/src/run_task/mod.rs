@@ -28,7 +28,7 @@ use moe_core::tasks::{self, Kind};
 
 use crate::task_queue;
 
-/// The setting that turns run_task (the tool and the refusal of direct runs) on or off; on when unset.
+/// The setting that turns `run_task` (the tool and the refusal of direct runs) on or off; on when unset.
 pub const SETTING: &str = "run_task";
 
 /// Runs and logs older than this are removed (and at most [`KEEP_RUNS`] per project are kept).
@@ -38,7 +38,7 @@ pub const KEEP_RUNS: usize = 50;
 /// How long an ended run stays in the composer's item ("used recently").
 pub const RECENT_SECS: i64 = 10 * 60;
 
-/// Whether run_task is on (the `run_task` setting; on unless "off").
+/// Whether `run_task` is on (the `run_task` setting; on unless "off").
 pub fn enabled() -> bool {
     enabled_from(crate::store::setting(SETTING).as_deref())
 }
@@ -47,7 +47,7 @@ fn enabled_from(v: Option<&str>) -> bool {
     !matches!(v.map(str::trim), Some("off" | "false" | "0"))
 }
 
-/// Turns run_task on or off (the setting only; it is cached at once). Turning it off must be followed by [`disable_cleanup`], off the
+/// Turns `run_task` on or off (the setting only; it is cached at once). Turning it off must be followed by [`disable_cleanup`], off the
 /// UI thread: it cancels every queued or running run and removes the logs, so nothing is left behind.
 pub fn set_enabled(on: bool) {
     tracing::info!(on, "run_task setting");
@@ -64,7 +64,7 @@ pub fn tasks_root() -> PathBuf {
 /// A project's name on disk: its folder name and a short hash of its path (two folders with one name never share).
 pub fn slug(project: &Path) -> String {
     use sha2::Digest as _;
-    let name: String = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "root".into()).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(40).collect();
+    let name: String = project.file_name().map_or_else(|| "root".into(), |n| n.to_string_lossy().into_owned()).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(40).collect();
     let h = sha2::Sha256::digest(project.to_string_lossy().as_bytes());
     format!("{name}-{:02x}{:02x}{:02x}{:02x}", h[0], h[1], h[2], h[3])
 }
@@ -231,7 +231,7 @@ fn ensure_dirs(dir: &Path) -> std::io::Result<()> {
 
 /// The environment a runner gets from the Host: the machine's jobserver. The runner adds its job budget when it takes its slot.
 fn runner_env() -> Vec<(String, String)> {
-    crate::jobserver::env().map(|(k, v)| vec![(k.to_string(), v)]).unwrap_or_default()
+    crate::jobserver::env().map_or_else(Vec::new, |(k, v)| vec![(k.to_string(), v)])
 }
 
 /// Resolves, records and starts a run. The reply carries the id, the place and the paths; the run lives on its own from here.
@@ -246,7 +246,7 @@ pub fn start(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Recor
     {
         let path = record_path(&r).display().to_string();
         let _ = runner_env();
-        std::thread::spawn(move || runner::main(&[path]));
+        let _ = std::thread::Builder::new().name("moe-task-run".into()).spawn(move || runner::main(&[path]));
     }
     #[cfg(not(test))]
     {
@@ -394,7 +394,7 @@ pub fn poll(now: i64) -> Vec<Event> {
             t.last = r;
         }
         // Ended runs leave the list after ten minutes.
-        m.retain(|_, t| !t.last.ended.is_some_and(|e| now - e > RECENT_SECS));
+        m.retain(|_, t| t.last.ended.is_none_or(|e| now - e <= RECENT_SECS));
     });
     for r in ended_now {
         let _ = std::fs::write(delivered_path(&r), b"");
@@ -450,11 +450,11 @@ pub fn monitor(on_events: impl Fn(Vec<Event>) + Send + 'static) {
             loop {
                 let now = moe_db::now();
                 let mut events = poll(now);
-                if tick % 16 == 0 {
+                if tick.is_multiple_of(16) {
                     events.extend(poll_tasks_files());
                 }
                 let live = tracked().iter().any(|r| !r.state.ended());
-                status::refresh(now, tick % 16 == 0);
+                status::refresh(now, tick.is_multiple_of(16));
                 if !events.is_empty() {
                     on_events(events);
                 }
@@ -504,7 +504,7 @@ pub fn rotate(dir: &Path, now: i64) {
     }
 }
 
-/// run_task was turned off: cancel every run that has not ended, then remove every log and record (no leftovers).
+/// `run_task` was turned off: cancel every run that has not ended, then remove every log and record (no leftovers).
 pub fn disable_cleanup() {
     let root = tasks_root();
     let Ok(projects) = std::fs::read_dir(&root) else { return };
@@ -549,7 +549,7 @@ pub fn main_repo(dir: &Path) -> PathBuf {
 /// Writes a gate's (or integrate's) whole output to `<project runs>/<id>-gate-<phase>-<folder>.txt`, without ANSI, rotated with
 /// the runs. The path goes in the gate's note. None when it could not be written (the note then has only the summary).
 pub fn gate_log(dir: &Path, phase: &str, label: &str, out: &str, ok: bool) -> Option<PathBuf> {
-    let folder: String = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    let folder: String = dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
     let runs = project_dir(&main_repo(dir));
     let path = runs.join(format!("{}-gate-{phase}-{folder}.txt", new_id()));
     let body = format!("$ {label}\n# dir: {}\n# {phase} gate · {}\n{}\n", dir.display(), if ok { "passed" } else { "failed" }, moe_core::ansi::strip_ansi(out));
@@ -564,7 +564,7 @@ pub fn gate_log(dir: &Path, phase: &str, label: &str, out: &str, ok: bool) -> Op
 
 // ---- the agent's environment ---------------------------------------------------------------------------------------------
 
-/// What an agent in `cwd` gets while run_task is on: the guard ([`moe_core::tasks::load::GUARD_ENV`]) and the shims' directory first
+/// What an agent in `cwd` gets while `run_task` is on: the guard ([`moe_core::tasks::load::GUARD_ENV`]) and the shims' directory first
 /// on PATH (unless `already` put it there: a card worker's cargo env of ADR 0114). Its project's tasks.toml is watched from now on.
 pub fn agent_env(cwd: &Path, already: &[(String, String)], search_path: &str) -> Vec<(String, String)> {
     if !enabled() {

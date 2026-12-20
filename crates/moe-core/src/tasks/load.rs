@@ -1,4 +1,4 @@
-//! Reads a folder's tasks (card #824): its project root, its `.moe/tasks.toml` and Moe's defaults. The Host (run_task), the
+//! Reads a folder's tasks (card #824): its project root, its `.moe/tasks.toml` and Moe's defaults. The Host (`run_task`), the
 //! adapters (the refusal in the agent's permission path) and the shims (`moe task-guard`, the `cargo`/`npm` shims) all load tasks
 //! here, so they agree on what a task is.
 

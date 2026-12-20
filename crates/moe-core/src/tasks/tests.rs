@@ -217,7 +217,7 @@ fn the_summary_keeps_the_first_error_lines() {
     let n = summary::errors(include_str!("fixtures/nextest.txt"), true);
     assert_eq!(n, ["FAIL [   0.010s] proj-a tests::subtracts"].map(|s| format!("        {s}")));
     assert_eq!(summary::errors("a\nb\nexit 3\n", true), ["a", "b", "exit 3"], "nothing recognisable: the last lines");
-    assert!(summary::errors("all good\n", false).is_empty());
+    assert_eq!(summary::errors("all good\n", false), Vec::<String>::new());
 }
 
 fn record(state: State) -> Record {

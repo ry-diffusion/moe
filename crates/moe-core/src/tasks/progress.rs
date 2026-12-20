@@ -55,8 +55,7 @@ impl Parser {
     pub fn feed(&mut self, chunk: &str) -> Vec<String> {
         let mut lines = Vec::new();
         self.partial.push_str(chunk);
-        loop {
-            let Some(i) = self.partial.find(['\n', '\r']) else { break };
+        while let Some(i) = self.partial.find(['\n', '\r']) {
             let piece: String = self.partial[..i].to_string();
             let sep = self.partial.as_bytes()[i];
             self.partial.drain(..=i);

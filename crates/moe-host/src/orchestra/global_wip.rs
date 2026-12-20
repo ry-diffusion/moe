@@ -32,7 +32,7 @@ pub fn set_global_wip_limit(n: i64) {
     store::set_setting("global wip", "global_wip", &n.clamp(0, GLOBAL_WIP_MAX).to_string());
 }
 
-/// Workers that can be compiling right now, over every project: building cards with a worker. A needs_you card keeps its lease for the
+/// Workers that can be compiling right now, over every project: building cards with a worker. A `needs_you` card keeps its lease for the
 /// per-project WIP (ADR 0092), but it waits for the user and builds nothing, so it holds no machine-wide slot (parked cards filled the cap
 /// with closed sessions on 2026-12-20).
 pub fn global_wip_running(cards: &[Card]) -> i64 {

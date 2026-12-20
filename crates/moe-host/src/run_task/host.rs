@@ -1,4 +1,4 @@
-//! The Host's side of run_task (card #824): the `run_task` MCP tool, and the monitor's changes turned into short notes to the model
+//! The Host's side of `run_task` (card #824): the `run_task` MCP tool, and the monitor's changes turned into short notes to the model
 //! (amends ADR 0070: every run gets this watcher without being asked for one).
 //!
 //! What a session hears, and when:
@@ -21,7 +21,7 @@ use crate::session::PendingMessage;
 static PENDING_LISTS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
 impl Host {
-    /// Starts the run_task monitor (once): its changes land on the actor as [`Host::run_task_events`].
+    /// Starts the `run_task` monitor (once): its changes land on the actor as [`Host::run_task_events`].
     pub fn start_run_tasks(&self) {
         let Some(me) = self.mailbox.clone() else {
             tracing::warn!("no actor mailbox: run_task state messages cannot be delivered");

@@ -168,7 +168,7 @@ The board now (open cards with spec and note cut to ~300 characters; done cards 
 }
 
 /// Card #824: the project's tasks and the rule, for the worker prompt (like `.moe/memory.md`): heavy or side-effecting commands go
-/// through run_task, never the shell. Empty while run_task is off.
+/// through `run_task`, never the shell. Empty while `run_task` is off.
 pub fn run_task_block(dir: &Path) -> String {
     if !crate::run_task::enabled() {
         return String::new();

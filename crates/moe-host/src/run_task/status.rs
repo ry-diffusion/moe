@@ -1,5 +1,5 @@
 //! The state of every queue (card #824): the memory snapshot the composer's item reads ([`view`]) and `status.txt`, the same
-//! state as a file an agent can `cat` without calling a tool ([`status_path`]). Both cover the run_task runs, the queues of each kind,
+//! state as a file an agent can `cat` without calling a tool ([`status_path`]). Both cover the `run_task` runs, the queues of each kind,
 //! the machine's heavy queue and the gates and integrates Moe runs itself.
 
 use std::sync::Mutex;

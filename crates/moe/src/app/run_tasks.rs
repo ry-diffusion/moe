@@ -1,4 +1,4 @@
-//! The desktop's half of run_task (card #824): the composer's tasks item reads the Host's memory view, the item's cancel and
+//! The desktop's half of `run_task` (card #824): the composer's tasks item reads the Host's memory view, the item's cancel and
 //! "open in terminal", and the Terminal tab a run becomes when its agent is no longer in a turn (stopped, interrupted, its turn
 //! ended, or Moe restarted). A tab runs `moe task-attach`, which follows the log and turns Ctrl-C into a cancel; the run itself
 //! is a detached process and never belongs to the tab.
@@ -73,7 +73,7 @@ impl Moe {
         let opened = &self.panels.task_tabs;
         let due = moe_host::run_task::tabs_to_open(&runs, |key| self.sessions().by_key(key).map(|s| s.turn_active() || s.connecting()), |id| opened.contains(id));
         for r in due {
-            let Some(sid) = r.session.as_deref().and_then(|k| self.sessions().by_key(k)).map(|s| s.id()) else {
+            let Some(sid) = r.session.as_deref().and_then(|k| self.sessions().by_key(k)).map(moe_proto::SessionRead::id) else {
                 // The session is gone: nobody to show it to (the composer of another session still lists it in the machine's total).
                 self.panels.task_tabs.insert(r.id.clone());
                 continue;
