@@ -16,6 +16,7 @@ mod host_reads;
 mod mirror;
 mod mirror_612;
 mod frame_cost;
+mod perf_772;
 mod motion_620;
 mod motion_621;
 mod motion_633;

@@ -23,6 +23,7 @@ pub mod sidebar_recent;
 pub mod composer;
 pub mod context_ring;
 pub mod menu;
+pub mod perf;
 pub mod popovers;
 pub mod progress_chip;
 pub mod create;
