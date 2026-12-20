@@ -24,6 +24,10 @@ pub use view::SettingsView;
 
 use crate::theme::Pal;
 
+/// The panel's page of Remote and of Connections (where "Connect to another Moe" is), in the order `view.rs` lists the pages.
+pub const PAGE_REMOTE: usize = 6;
+pub const PAGE_CONNECTIONS: usize = 7;
+
 /// One field of a bot of the user (the n-th of `custom`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BotField {

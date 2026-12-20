@@ -88,7 +88,7 @@ fn the_sections_of_settings_are_navigated_and_the_advanced_switches_moved_to_the
         go(vcx, &state, 1);
         assert!(drawn(vcx, "switch-set-thinking") && drawn(vcx, "switch-set-auto-archive"), "Work keeps the everyday switches (dark={dark})");
         assert!(!drawn(vcx, "switch-set-blast-radius") && !drawn(vcx, "switch-set-io-warning"), "and not the advanced ones (dark={dark})");
-        go(vcx, &state, 8);
+        go(vcx, &state, 9);
         for sel in ["switch-set-blast-radius", "switch-set-figcraft", "switch-set-auto-continue", "switch-set-io-warning"] {
             assert!(drawn(vcx, sel), "Advanced draws {sel} (dark={dark})");
         }

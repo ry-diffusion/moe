@@ -163,6 +163,17 @@ impl Moe {
         });
     }
 
+    /// Opens Settings (if it is not open) on page `page_ix` of the panel's order (card #749: the composer's machine picker goes to Connections).
+    pub fn open_settings_page(&mut self, page_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_view.as_ref().and_then(gpui::WeakEntity::upgrade).is_none() {
+            self.open_settings(window, cx);
+        }
+        if let Some(view) = self.settings_view.as_ref().and_then(gpui::WeakEntity::upgrade) {
+            let state = view.read(cx).state.clone();
+            state.update(cx, |s, cx| s.set_selected_index(gpui::component::setting::SelectIndex { page_ix, group_ix: None }, cx));
+        }
+    }
+
     pub fn toggle_lang(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_lang(self.i18n.lang.toggle(), window, cx);
     }

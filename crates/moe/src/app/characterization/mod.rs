@@ -63,6 +63,7 @@ mod chrome_708;
 mod frame_691;
 mod chat_734;
 mod style_756;
+mod machine_749;
 mod screens_740;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -278,6 +279,7 @@ fn moe_in(cx: &mut TestAppContext, rooted: bool) -> (Entity<Moe>, &mut VisualTes
     // Moe's own io threads (moe-io, moe-io-read) wake foreground tasks: not deterministic, and meant to be.
     cx.executor().allow_parking();
     cx.update(gpui::component::init);
+    cx.update(moe_ui::theme::set_caret_policy);
     // `save_pending` backs the database up into the data dir the first time; mark it done so a test never writes there.
     moe_host::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
     // The screen another test left (card #625) is not where this one starts: a launch would open it.

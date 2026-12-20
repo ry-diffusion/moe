@@ -77,7 +77,7 @@ impl Moe {
             plugin_buttons,
             pending_busy,
             // Memory only: the stats were read on the plugin tick (card #302).
-            slow_io: self.io_slow.then(|| moe_host::iostats::slowest(6).into_iter().map(|s| (s.what, s.max_ms, s.count)).collect()),
+            host_pill: None, slow_io: self.io_slow.then(|| moe_host::iostats::slowest(6).into_iter().map(|s| (s.what, s.max_ms, s.count)).collect()),
         }
     }
 }

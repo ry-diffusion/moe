@@ -80,9 +80,9 @@ impl Render for DragProject {
     }
 }
 
-/// The running-row pulse dot: 1100 ms, 11 steps (100 ms), so it re-renders 10 times a second, not per display frame (card #332).
+/// The running-row pulse dot: 1000 ms, 8 steps (125 ms, the shared grid of card #776), not per display frame (card #332).
 pub fn pulse_animation() -> Animation {
-    Animation::new(Duration::from_millis(1100)).repeat().with_easing(gpui::pulsating_between(0.4, 1.)).with_steps(11)
+    Animation::new(Duration::from_millis(1000)).repeat_synced().with_easing(gpui::pulsating_between(0.4, 1.)).with_steps(8)
 }
 
 /// A card's title for a plain reader: the title first, the number only in the tooltip.
