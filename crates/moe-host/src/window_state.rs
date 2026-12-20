@@ -93,7 +93,9 @@ mod tests {
             let spec = Spec { screen, width: 1280, height: 800, scale: 2, theme: Theme::Dark };
             let text = encode(&spec, 42);
             assert_eq!(decode(&text).unwrap(), (spec, 42));
-            let keys: Vec<String> = serde_json::from_str::<serde_json::Map<String, Value>>(&text).unwrap().keys().cloned().collect();
+            // Sorted: the map's order depends on serde_json's `preserve_order`, which other crates may turn on.
+            let mut keys: Vec<String> = serde_json::from_str::<serde_json::Map<String, Value>>(&text).unwrap().keys().cloned().collect();
+            keys.sort();
             assert_eq!(keys, ["pid", "scale", "screen", "size", "theme"], "no title, path, token, key or setting");
         }
         let extra = r#"{"pid":1,"screen":"chat","size":"800x600","scale":1,"theme":"light","token":"secret"}"#;
