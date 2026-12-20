@@ -176,7 +176,7 @@ fn board_list_row(c: &mut MoeCard, input: &Value) {
     if let Some(p) = input["project"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
         parts.push(clip(p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(p), 40));
     }
-    let lanes: Vec<&str> = input["lanes"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let lanes: Vec<&str> = input["lanes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if input["card"].as_i64().is_some() {
         c.key = format!("mc-board_list-card{live}");
     } else if input["all"].as_bool() == Some(true) {
