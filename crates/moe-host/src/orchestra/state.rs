@@ -23,6 +23,8 @@ pub struct Autopilot {
     /// Last reason a project was skipped, so the log says it once.
     pub last_skip: std::collections::HashMap<String, String>,
     pub disk_low: bool,
+    /// Workers this tick has started so far, over every project: the tick's cards do not show them yet, and the machine-wide cap counts them (card #822).
+    pub spawned_in_tick: i64,
     /// Free bytes at the last integrate that hit ENOSPC: it is retried only once free space has grown.
     pub nospace_free: Option<u64>,
     pub briefless_told: HashSet<i64>,

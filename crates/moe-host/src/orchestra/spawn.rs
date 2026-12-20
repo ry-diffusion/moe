@@ -13,7 +13,7 @@ use crate::host::Host;
 use crate::store;
 use super::model_pick::{ModelInputs, ModelSource, check_model_engine, choose_worker_model, is_design_card};
 use super::queue::{preempt_victim, queue_enabled, resume_text, QueueMode};
-use super::{base_branch, ensure_worktree, project_key, role_pick, setup_worktree, wip_limit, worker_prompt, worktree_dir, LEASE};
+use super::{global_wip_full, base_branch, ensure_worktree, project_key, role_pick, setup_worktree, wip_limit, worker_prompt, worktree_dir, LEASE};
 
 /// What the Host starts a session with when nothing else says (what the user last picked in the window). The shell posts it when the
 /// user changes it; a Host with no window keeps the defaults.
@@ -117,10 +117,10 @@ impl Host {
         }
     }
 
-    /// Whether the project's worker slots are full (the number `wip_refusal` compares).
+    /// Whether the project's worker slots are full (the number `wip_refusal` compares), or the machine-wide cap is (card #822).
     pub fn wip_full(&self, project: &Path) -> bool {
         let key = project_key(project);
-        self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64 >= wip_limit(project)
+        self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64 >= wip_limit(project) || global_wip_full(&self.cards_sorted)
     }
 
     /// The answer of a spawn that joined the queue: never an error, the place in line (and why, when the card could not start at once).
