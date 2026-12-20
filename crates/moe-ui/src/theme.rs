@@ -18,7 +18,7 @@ pub fn c(hex: u32) -> Hsla {
 }
 
 /// `chrome` is the surface shared by the sidebar, title bar, and panel headers.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Pal {
     pub chrome: Hsla,
     pub content: Hsla,

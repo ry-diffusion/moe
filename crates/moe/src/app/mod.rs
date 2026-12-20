@@ -55,6 +55,7 @@ const NAV_KEY: &str = "nav_history";
 const LAST_VIEW_KEY: &str = "last_view";
 
 mod board_write;
+mod window_state;
 mod write;
 #[cfg(test)]
 pub(crate) mod characterization;

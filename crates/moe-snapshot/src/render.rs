@@ -14,7 +14,7 @@ use moe_ui::snapshot::{Frame, Shot, SnapshotError};
 use moe_web_app::WebShell;
 
 use crate::fake::{self, FakeDaemon};
-use crate::scene::{Screen, Spec, Theme};
+use crate::scene::{Screen, Spec, Tab, Theme};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
@@ -95,8 +95,8 @@ pub fn render(spec: &Spec) -> Result<Shot, RenderError> {
     })?;
     let any = handle.into();
     let shell = slot.borrow().clone().ok_or_else(|| RenderError::Scene("the shell was not built".into()))?;
-    // The desktop opens on the Code tab: the sidebar lists the projects (proj-a, Loja, Pessoal) and their sessions.
-    cx.update(|cx| shell.update(cx, |s, cx| s.set_main_tab(moe_ui::tab::MainTab::Code, cx)));
+    // The desktop opens on the Code tab unless the window was on Chat: the sidebar lists the projects (proj-a, Loja, Pessoal) and their sessions.
+    cx.update(|cx| shell.update(cx, |s, cx| s.set_main_tab(if spec.tab == Tab::Chat { moe_ui::tab::MainTab::Chat } else { moe_ui::tab::MainTab::Code }, cx)));
     moe_ui::snapshot::settle(&mut cx, any);
 
     match spec.screen {

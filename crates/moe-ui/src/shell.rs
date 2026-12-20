@@ -433,6 +433,12 @@ pub enum OutgoingTab {
 /// Reads only, no `&mut`: a screen that is `impl Ui` takes `&impl ShellReads` next to its own `&Ui`, so a test can hand it a fake and the
 /// shell never has to be a `gpui` entity to be read. What a read needs to warm (textures, segments) lives in the `Ui` itself.
 pub trait ShellReads {
+    /// Held while a region view (card #803) builds its tree outside the shell's own `render`: the native shell counts a wait for the
+    /// Host's mailbox there too (card #502). Nothing to hold by default.
+    fn render_guard(&self) -> Option<Box<dyn std::any::Any>> {
+        None
+    }
+
     /// The composer's tasks item (card #824) for the open session: its runs, its card's gates and the queues used recently. None
     /// draws no item (the browser, or nothing recent).
     fn tasks_chip(&self) -> Option<crate::tasks_chip::TasksChip> {

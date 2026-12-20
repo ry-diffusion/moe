@@ -8,6 +8,7 @@
 pub mod actions;
 pub mod ask;
 pub mod frame;
+pub mod regions;
 pub mod bands;
 pub mod sidebar;
 pub mod sidebar_list;

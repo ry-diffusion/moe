@@ -444,8 +444,25 @@ pub fn machine() -> Machine {
     {
         let mut sys = sysinfo::System::new();
         sys.refresh_memory();
-        Machine { cores: cores(), load: sysinfo::System::load_average().one, free_ram: sys.available_memory() }
+        Machine { cores: cores(), load: sysinfo::System::load_average().one, free_ram: available_ram(&sys) }
     }
+}
+
+/// Memory a new task can get. On macOS, sysinfo 0.31 subtracts the compressor's pages from free + inactive + purgeable, which saturates
+/// to 0 under ordinary compression (card #840: a gate waited 1 h on "0,0 GB" with 46 % free), so it reads the kernel's own free percentage
+/// (`kern.memorystatus_level`, what `memory_pressure` prints) instead.
+#[cfg(not(any(test, feature = "test-support")))]
+fn available_ram(sys: &sysinfo::System) -> u64 {
+    #[cfg(target_os = "macos")]
+    if let Some(level) = crate::platform::memorystatus_level() {
+        return from_free_percent(sys.total_memory(), level);
+    }
+    sys.available_memory()
+}
+
+/// `total` bytes times a free percentage (clamped to 100).
+pub fn from_free_percent(total: u64, percent: u32) -> u64 {
+    total / 100 * u64::from(percent.min(100))
 }
 
 /// Tests set the machine admission reads (None: a calm machine).
@@ -636,6 +653,17 @@ mod tests {
         q.set_cap(5).unwrap();
         assert_eq!(q.cap(), Some(5));
         let _ = std::fs::remove_dir_all(r);
+    }
+
+    /// Card #840: the macOS reading is the kernel's free percentage of the total, never the compressor-subtracted sum that read 0.
+    #[test]
+    fn free_ram_is_the_free_percentage_of_the_total() {
+        assert_eq!(from_free_percent(16 << 30, 46), (16 << 30) / 100 * 46, "46 % of 16 GB is about 7.4 GB, well over the 2 GB floor");
+        assert!(from_free_percent(16 << 30, 46) > MIN_FREE_RAM);
+        assert_eq!(from_free_percent(16 << 30, 0), 0);
+        assert_eq!(from_free_percent(16 << 30, 250), from_free_percent(16 << 30, 100), "clamped to 100");
+        #[cfg(target_os = "macos")]
+        assert!(crate::platform::memorystatus_level().is_some_and(|l| l <= 100), "the sysctl reads on this machine");
     }
 
     #[test]

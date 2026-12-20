@@ -151,7 +151,32 @@ impl Theme {
     }
 }
 
-/// One picture: the screen, the window's logical size, the scale and the theme.
+/// The Chat | Code tab of the window (card #817).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Code,
+    Chat,
+}
+
+impl Tab {
+    pub fn name(self) -> &'static str {
+        match self {
+            Tab::Code => "code",
+            Tab::Chat => "chat",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, SpecError> {
+        match s.trim().to_lowercase().as_str() {
+            "code" | "codigo" | "código" => Ok(Tab::Code),
+            "chat" | "conversa" => Ok(Tab::Chat),
+            _ => Err(SpecError::Tab(s.to_string())),
+        }
+    }
+}
+
+/// One picture: the screen, the tab, the window's logical size, the scale and the theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spec {
     pub screen: Screen,
@@ -160,11 +185,13 @@ pub struct Spec {
     /// 1 or 2 device pixels per logical pixel.
     pub scale: u32,
     pub theme: Theme,
+    /// The tab the frame opens on (Code unless the window was on Chat).
+    pub tab: Tab,
 }
 
 impl Default for Spec {
     fn default() -> Self {
-        Self { screen: Screen::Chat, width: 1400, height: 900, scale: 1, theme: Theme::Light }
+        Self { screen: Screen::Chat, width: 1400, height: 900, scale: 1, theme: Theme::Light, tab: Tab::Code }
     }
 }
 
@@ -176,6 +203,8 @@ pub enum SpecError {
     Page(String),
     #[error("unknown theme {0:?}: use light or dark")]
     Theme(String),
+    #[error("unknown tab {0:?}: use code or chat")]
+    Tab(String),
     #[error("bad size {0:?}: use WIDTHxHEIGHT, each 320..=4096")]
     Size(String),
     #[error("bad scale {0:?}: use 1 or 2")]
@@ -209,6 +238,8 @@ impl Spec {
             self.scale.to_string(),
             "--theme".into(),
             self.theme.name().into(),
+            "--tab".into(),
+            self.tab.name().into(),
         ]
     }
 
@@ -231,6 +262,7 @@ impl Spec {
                     };
                 }
                 "--theme" => spec.theme = Theme::parse(&val()?)?,
+                "--tab" => spec.tab = Tab::parse(&val()?)?,
                 "--out" => out = Some(val()?),
                 _ => return Err(SpecError::Arg(a)),
             }
@@ -252,7 +284,11 @@ mod tests {
     fn spec_round_trips_through_the_command_line() {
         for screen in Screen::all() {
             for theme in [Theme::Light, Theme::Dark] {
-                let s = Spec { screen, width: 1280, height: 800, scale: 2, theme };
+                for tab in [Tab::Code, Tab::Chat] {
+                    let s = Spec { screen, width: 1280, height: 800, scale: 2, theme, tab };
+                    assert_eq!(Spec::from_args(s.to_args()).unwrap(), (s, None));
+                }
+                let s = Spec { screen, width: 1280, height: 800, scale: 2, theme, tab: Tab::Code };
                 assert_eq!(Spec::from_args(s.to_args()).unwrap(), (s, None));
             }
         }

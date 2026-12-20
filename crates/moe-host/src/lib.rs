@@ -45,6 +45,7 @@ pub mod mcp_board;
 pub mod mcp_rules;
 pub mod mcp_serve;
 pub mod snapshot_ui;
+pub mod window_state;
 pub mod memory;
 pub mod migrate;
 pub use moe_core::moe_cards;

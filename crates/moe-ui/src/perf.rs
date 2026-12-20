@@ -51,6 +51,8 @@ struct Inner {
     samples: Vec<Duration>,
     window_start: Option<Instant>,
     log: bool,
+    /// How many times each region's element tree was built (card #803): "chat", "composer".
+    regions: std::collections::HashMap<&'static str, u64>,
 }
 
 impl FrameStats {
@@ -81,6 +83,16 @@ impl FrameStats {
             i.samples.clear();
             i.window_start = Some(now);
         }
+    }
+
+    /// One build of a region's element tree (the chat, the composer): a cached view that is not dirty does not count.
+    pub fn count_region(&self, name: &'static str) {
+        *self.inner.borrow_mut().regions.entry(name).or_default() += 1;
+    }
+
+    /// Builds of `name` since the window opened.
+    pub fn region_builds(&self, name: &'static str) -> u64 {
+        self.inner.borrow().regions.get(name).copied().unwrap_or(0)
     }
 
     /// Renders since the window opened.
