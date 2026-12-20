@@ -72,7 +72,7 @@ impl Moe {
 mod tests {
     use super::*;
 
-    fn seen<'a>(screen: &'a Screen) -> Seen<'a> {
+    fn seen(screen: &Screen) -> Seen<'_> {
         Seen { screen, settings_page: None, chat_tab: false, size: (1400., 900.), scale_factor: 1., dark: false }
     }
 
