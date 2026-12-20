@@ -5,7 +5,8 @@
 //!
 //! Measured on this Mac (cargo 1.100.1, 2026-12-20): a workspace of 4 crates whose build scripts sleep 1.5 s ran 4 at once with -j4,
 //! 2 with a 1-token fifo, 1 with an empty one; two cargos on a 1-token fifo ran 3 at once. Only `CARGO_MAKEFLAGS` is set, never
-//! `MAKEFLAGS`: the make 3.81 of macOS does not know fifo jobservers. The path must not contain whitespace (cargo splits on it and
+//! `MAKEFLAGS`, but cargo passes it on to build scripts and those that run `make` hand it to make: so the jobserver is on only when the
+//! `make` on PATH is GNU Make 4.4 or later (the make 3.81 of macOS stops on a fifo jobserver; it broke vendored OpenSSL on 2026-12-20). The path must not contain whitespace (cargo splits on it and
 //! falls back to its own -j with a warning), so the fifo lives in the queues' directory under the temp dir.
 
 use std::path::{Path, PathBuf};
@@ -81,6 +82,9 @@ pub fn open_at(path: &Path, tokens: usize) -> std::io::Result<(std::fs::File, St
 /// could not be made: then nothing is exported and cargo uses its own -j.
 #[cfg(unix)]
 pub fn ensure() -> Option<String> {
+    if !make_knows_fifo() {
+        return None;
+    }
     let mut g = OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((_, flags)) = g.as_ref() {
         return Some(flags.clone());
@@ -99,6 +103,30 @@ pub fn ensure() -> Option<String> {
     }
 }
 
+/// Whether the `make` on PATH understands a fifo jobserver (GNU Make 4.4 or later). Cargo hands its jobserver to build scripts, and
+/// those that run `make` (openssl-src, any vendored C library) pass it on: the make 3.81 of macOS stops with "invalid --jobserver-fds
+/// string 'fifo:…'". So with an older make, or none, there is no machine jobserver; the heavy queue's slots and the job budget still cap the
+/// load. Checked once per process.
+#[cfg(unix)]
+fn make_knows_fifo() -> bool {
+    static KNOWS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KNOWS.get_or_init(|| {
+        let out = std::process::Command::new("make").arg("--version").output();
+        let first = out.ok().map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().to_owned()).unwrap_or_default();
+        let knows = gnu_make_has_fifo(&first);
+        tracing::info!(make = %first, knows, "fifo jobserver needs GNU Make 4.4 or later on PATH");
+        knows
+    })
+}
+
+/// From the first line of `make --version`: GNU Make 4.4 or later.
+fn gnu_make_has_fifo(first_line: &str) -> bool {
+    let Some(v) = first_line.strip_prefix("GNU Make ") else { return false };
+    let mut parts = v.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(|p| p.parse::<u32>().unwrap_or(0));
+    let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    (major, minor) >= (4, 4)
+}
+
 #[cfg(not(unix))]
 pub fn ensure() -> Option<String> {
     None
@@ -112,6 +140,17 @@ pub fn env() -> Option<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_gnu_make_4_4_or_later_takes_a_fifo_jobserver() {
+        assert!(!gnu_make_has_fifo("GNU Make 3.81"));
+        assert!(!gnu_make_has_fifo("GNU Make 4.3"));
+        assert!(gnu_make_has_fifo("GNU Make 4.4"));
+        assert!(gnu_make_has_fifo("GNU Make 4.4.1"));
+        assert!(gnu_make_has_fifo("GNU Make 5.0"));
+        assert!(!gnu_make_has_fifo("bmake 20240711"));
+        assert!(!gnu_make_has_fifo(""));
+    }
 
     #[test]
     fn tokens_default_to_cores_minus_two_and_zero_turns_it_off() {

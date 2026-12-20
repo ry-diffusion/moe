@@ -360,7 +360,8 @@ mod tests {
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         assert_eq!(get("MOE_CARD").as_deref(), Some("42"));
         assert_eq!(get("CARGO_BUILD_JOBS"), Some(task_queue::job_budget(task_queue::cores(), heavy_slots()).to_string()));
-        assert!(get("CARGO_MAKEFLAGS").is_some_and(|v| v.contains("--jobserver-auth=fifo:")));
+        // The jobserver is there only when the make on PATH takes a fifo (GNU Make 4.4+); the make 3.81 of macOS does not.
+        assert_eq!(get("CARGO_MAKEFLAGS").is_some_and(|v| v.contains("--jobserver-auth=fifo:")), crate::jobserver::ensure().is_some());
         let path = get("PATH").unwrap();
         assert!(path.starts_with(&crate::cargo_shim::shim_dir().display().to_string()) && path.ends_with(":/usr/bin:/bin"), "{path}");
         assert!(crate::cargo_shim::shim_dir().join("cargo").is_file());
@@ -414,7 +415,7 @@ mod tests {
             let v: usize = env.iter().find(|(n, _)| *n == k).and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
             assert!((1..=half).contains(&v), "two tasks share the cores: {env:?}");
         }
-        assert!(env.iter().any(|(k, v)| *k == "CARGO_MAKEFLAGS" && v.contains("--jobserver-auth=fifo:")), "the jobserver goes with every heavy task: {env:?}");
+        assert_eq!(env.iter().any(|(k, v)| *k == "CARGO_MAKEFLAGS" && v.contains("--jobserver-auth=fifo:")), crate::jobserver::ensure().is_some(), "the jobserver, when the make on PATH takes one, goes with every heavy task: {env:?}");
         drop((first, second));
     }
 
