@@ -46,6 +46,8 @@ pub enum SettingKey {
     KeepAwake,
     Notifications,
     ProgressInHeader,
+    /// The group column at the left of the sidebar (card #771).
+    GroupColumn,
     ThinkingDisplay,
     Thinking,
     Orchestrator,
