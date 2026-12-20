@@ -477,6 +477,7 @@ impl Moe {
             appearance: s.appearance.clone().unwrap_or_else(|| "system".into()),
             mirror: moe_ui::mirror::ShellMirror::default(),
         };
+        me.ui.set_style(moe_ui::chat_look::Style::from_setting(s.chat_style.as_deref()));
         me.watch_host(cx);
         me.sync_mirror();
         me.sync_plugin_mirror();

@@ -56,6 +56,8 @@ pub struct Ui {
     pub queued_seen: RefCell<HashMap<u64, usize>>,
     /// The transcript of card #734 (no avatars, cut messages, quiet tool lines); false is the look of before (`MOE_CHAT_LOOK=0`, ADR 0108).
     pub chat_look: bool,
+    /// The chat's style (card #756): read by every row at every frame. Set it with [`Ui::set_style`].
+    pub style: crate::chat_look::Style,
     /// The message of yours the pointer is over (its row key): the only one whose actions are drawn (card #734).
     pub hover_msg: Cell<Option<u64>>,
     /// The agent's notice over the composer is open (it is one line otherwise; card #734).
@@ -107,6 +109,21 @@ pub struct Ui {
 }
 
 impl Ui {
+    /// The numbers and colours of the chat's style, as they are at this frame.
+    pub fn look(&self) -> crate::chat_look::Look {
+        self.style.look()
+    }
+
+    /// Changes the chat's style. The rows have other heights in another style, so the list measures them again at the next frame;
+    /// nothing else is kept from the style of before.
+    pub fn set_style(&mut self, style: crate::chat_look::Style) {
+        if self.style != style {
+            tracing::debug!(?style, "chat style");
+            self.style = style;
+            self.list_key = None;
+        }
+    }
+
     /// The screen state of a window whose saved settings have the group column on or off (card #771).
     #[must_use]
     pub fn with_group_column(mut self, on: bool) -> Self {
@@ -137,6 +154,7 @@ impl Default for Ui {
             dequeued_rows: RefCell::default(),
             queued_seen: RefCell::default(),
             chat_look: crate::chat_look::enabled(std::env::var(crate::chat_look::ROLLBACK_ENV).ok().as_deref()),
+            style: crate::chat_look::Style::default(),
             hover_msg: Cell::new(None),
             band_open: Cell::new(false),
             follow: true,

@@ -417,21 +417,21 @@ impl Ui {
         if images.is_empty() {
             return None;
         }
-        let p = *p;
+        let (p, radius) = (*p, self.look().thumb_radius);
         let cells = images.iter().take(THUMB_MAX).enumerate().map(|(n, image)| {
             let w = match imagesize::blob_size(&image.bytes) {
                 Ok(sz) if sz.width > 0 && sz.height > 0 => (THUMB_H * sz.width as f32 / sz.height as f32).clamp(THUMB_H, THUMB_MAX_W),
                 _ => THUMB_H,
             };
             let key = (Arc::as_ptr(&image.bytes).cast::<u8>() as u64).wrapping_mul(31).wrapping_add(7);
-            let cell = div().id(eid("line-thumb", key)).debug_selector(move || format!("line-thumb-{n}")).relative().flex_none().w(z(w)).h(z(THUMB_H)).rounded(z(SP_1)).overflow_hidden().bg(p.fill);
+            let cell = div().id(eid("line-thumb", key)).debug_selector(move || format!("line-thumb-{n}")).relative().flex_none().w(z(w)).h(z(THUMB_H)).rounded(z(radius)).overflow_hidden().bg(p.fill);
             // No texture yet (still loading, or the bytes are no picture): the empty box keeps the place.
             let Some(t) = self.texture_cached(image) else { return cell.into_any_element() };
             let trigger = format!("thumb-{key}");
             let click = ImageClick::new(self, i, trigger.clone(), t.clone(), (*image).clone());
             cell.cursor_pointer()
                 .child(img(t).size_full().object_fit(ObjectFit::Cover))
-                .child(div().absolute().size_full().rounded(z(SP_1)).border_1().border_color(p.line))
+                .child(div().absolute().size_full().rounded(z(radius)).border_1().border_color(p.line))
                 .child(crate::morph::tracker(trigger.clone()))
                 .on_click(move |_, window, cx| {
                     // The line under the thumbnail folds and opens on a click: this one is the picture's.

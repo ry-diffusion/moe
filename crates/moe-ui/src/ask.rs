@@ -212,7 +212,7 @@ impl Ui {
             )
             .children(body)
             .child(actions);
-        card.with_animation(eid("permpulse", k), Animation::new(Duration::from_millis(1600)).repeat().with_easing(pulsating_between(0.35, 0.9)).with_steps(16), move |el, v| el.border_color(p.amber.opacity(v))).into_any_element()
+        card.with_animation(eid("permpulse", k), Animation::new(Duration::from_millis(1500)).repeat_synced().with_easing(pulsating_between(0.35, 0.9)).with_steps(12), move |el, v| el.border_color(p.amber.opacity(v))).into_any_element()
     }
 
     /// Claude's `AskUserQuestion` card (Claude Desktop's `xR`): one question at a time, no header chip,
@@ -372,7 +372,7 @@ impl Ui {
     fn questions_compact<V: ShellActions + ShellReads>(&self, shell: &V, sid: u64, idx: usize, perm: &Permission, pager: Option<AnyElement>, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         use crate::chat_look::{ASK_ROWS_MAX, ASK_ROW_H};
         let i = shell.i18n();
-        let (k, p) = (key(sid, idx), *p);
+        let (k, p, look) = (key(sid, idx), *p, self.look());
         let (total, page) = (perm.questions.len(), perm.page.min(perm.questions.len() - 1));
         let x = &perm.questions[page];
         let (last, multi, n, cursor) = (perm.is_last(), x.multi, x.options.len(), perm.cursor);
@@ -387,7 +387,7 @@ impl Ui {
                 .debug_selector(move || format!("ask-key-{o}"))
                 .flex_none()
                 .size(z(SP_5 - SP_1))
-                .rounded(z(RAD_SM))
+                .rounded(z(look.ask_key_radius))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -405,7 +405,7 @@ impl Ui {
                 .items_center()
                 .gap(z(SP_3))
                 .px(z(SP_2))
-                .rounded(z(RAD_MD))
+                .rounded(z(look.ask_option_radius))
                 .cursor_pointer()
                 .text_size(z(TXT_BASE))
                 .when(other, |d| d.border_1().border_color(p.line))
@@ -449,7 +449,7 @@ impl Ui {
             .key_context("AskCard")
             .track_focus(shell.ask_focus())
             .w_full()
-            .rounded(z(RAD_LG))
+            .rounded(z(look.ask_radius))
             .border_1()
             .border_color(p.border)
             .bg(p.card)
@@ -465,23 +465,25 @@ impl Ui {
                 }
             }))
             .on_action(cx.listener(move |this, _: &AskSubmit, window, cx| this.ask_step(sid, idx, AskStep::Next, false, window, cx)))
-            .child(head.px(z(SP_4)).pt(z(SP_3)).pb(z(SP_2)))
-            .child(div().id(eid("askrows", k)).debug_selector(|| "ask-rows".into()).px(z(SP_2)).max_h(z(ASK_ROW_H * ASK_ROWS_MAX)).overflow_y_scroll().child(v_flex().w_full().gap(z(2.)).children(rows)))
+            .child(head.px(z(look.ask_pad)).pt(z(SP_3)).pb(z(SP_2)))
+            // The rows sit half a padding in from the card, so an option's own padding lines its key up with the question.
+            .child(div().id(eid("askrows", k)).debug_selector(|| "ask-rows".into()).px(z(look.ask_pad - SP_2)).max_h(z(ASK_ROW_H * ASK_ROWS_MAX)).overflow_y_scroll().child(v_flex().w_full().gap(z(look.ask_option_gap)).children(rows)))
             .child(
                 h_flex()
                     .debug_selector(|| "ask-foot".into())
                     .items_center()
                     .gap(z(SP_2))
-                    .px(z(SP_4))
+                    .px(z(look.ask_pad))
                     .pt(z(SP_2))
                     .pb(z(SP_3))
                     .child(div().debug_selector(|| "ask-hint".into()).flex_1().min_w_0().truncate().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t(if multi { "ask-hint-multi" } else { "ask-hint" })))
-                    .child(div().debug_selector(|| "ask-skip".into()).flex_none().child(Button::new(eid("askskip", k)).small().ghost().label(i.t("ask-skip")).on_click(cx.listener(move |this, _, window, cx| this.ask_step(sid, idx, AskStep::Skip, true, window, cx)))))
+                    .child(div().debug_selector(|| "ask-skip".into()).flex_none().child(Button::new(eid("askskip", k)).small().ghost().when(look.pill_buttons, gpui::Styled::rounded_full).label(i.t("ask-skip")).on_click(cx.listener(move |this, _, window, cx| this.ask_step(sid, idx, AskStep::Skip, true, window, cx)))))
                     .child(
                         div().debug_selector(|| "ask-send".into()).flex_none().child(
                             Button::new(eid("asksend", k))
                                 .small()
                                 .primary()
+                                .when(look.pill_buttons, gpui::Styled::rounded_full)
                                 .label(i.t(if last { "ask-submit" } else { "ask-next" }))
                                 .disabled(!ready)
                                 .when(!ready, |b| b.tooltip(reason))

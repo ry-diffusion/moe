@@ -197,6 +197,7 @@ impl Moe {
         let picks = &self.settings_shell.role_picks;
         match key {
             SettingKey::Appearance => self.appearance.clone(),
+            SettingKey::ChatStyle => self.ui.style.code().to_string(),
             SettingKey::Language => self.i18n.lang.code().to_string(),
             SettingKey::KeepAwake => self.mirror.keep_awake_mode.code().to_string(),
             SettingKey::ThinkingDisplay => self.thinking_display().to_string(),
@@ -259,6 +260,12 @@ impl Moe {
     pub(crate) fn ss_set_text(&mut self, key: &SettingKey, v: String, cx: &mut Context<Self>) {
         let picked = (!v.is_empty()).then(|| v.clone());
         match key {
+            // Card #756: the style is on screen at the next frame (the rows read it every frame) and is saved; no restart.
+            SettingKey::ChatStyle => {
+                self.ui.set_style(moe_ui::chat_look::Style::from_setting(Some(&v)));
+                self.save_settings();
+                cx.notify();
+            }
             SettingKey::KeepAwake => {
                 if let Some(m) = moe_host::keep_awake::KeepAwakeMode::from_code(&v) {
                     self.set_keep_awake_mode(m, cx);
@@ -513,6 +520,7 @@ impl Moe {
             .hash(&mut h);
         (
             self.appearance.as_str(),
+            self.ui.style,
             self.mirror.keep_awake_mode.code(),
             self.mirror.limit_mode.code(),
             (self.toasts.header(), self.feat_blast_radius, self.auto_archive, self.io_warning, self.start_figcraft),

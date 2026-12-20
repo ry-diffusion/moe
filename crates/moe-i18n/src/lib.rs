@@ -16,7 +16,7 @@ const VERBS_EN: &str = include_str!("../locales/thinking-verbs/en.txt");
 const VERBS_PT_BR: &str = include_str!("../locales/thinking-verbs/pt-BR.txt");
 
 /// How long one thinking verb stays on screen.
-pub const THINKING_VERB_MS: u64 = 2600;
+pub const THINKING_VERB_MS: u64 = 2500;
 
 /// The words of a verb list: every line that is not blank or a `#` header line.
 fn verb_list(src: &'static str) -> Vec<&'static str> {
