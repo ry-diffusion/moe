@@ -426,3 +426,114 @@ fn a_file_above_700_kib_goes_up_in_pieces_and_a_small_one_in_one_frame(cx: &mut 
         assert!(data.len() < 1024 * 1024, "every frame is under the cap");
     }
 }
+
+// ---- Card #749: the host pill, the read device's composer and the progress of a file in pieces ----
+
+fn theme(vcx: &mut gpui::VisualTestContext, dark: bool) {
+    vcx.update(|w, cx| moe_ui::theme::apply_theme_with(Some(if dark { "dark" } else { "light" }), Some(w), cx));
+    draw(vcx, 2);
+}
+
+#[test]
+fn the_pill_names_the_host_of_the_page_without_its_port() {
+    assert_eq!(crate::host_of("ws://office-mac.example.com:7420/v1/ws").as_deref(), Some("office-mac.example.com"));
+    assert_eq!(crate::host_of("wss://moe.example.com/v1/ws").as_deref(), Some("moe.example.com"));
+    assert_eq!(crate::host_of("ws://192.0.2.10:7420/v1/ws").as_deref(), Some("192.0.2.10"));
+    assert_eq!(crate::host_of("ws://[2001:db8::1]:7420/v1/ws").as_deref(), Some("[2001:db8::1]"));
+    assert_eq!(crate::host_of("ws:///v1/ws"), None);
+}
+
+/// A read device never sees a control action: no attach, no send, no remove, in light and dark; the pill says Read. A control device sees them.
+#[gpui::test]
+fn a_read_device_is_shown_no_control_action_and_the_pill_says_read(cx: &mut TestAppContext) {
+    let (_daemon, _browser, shell, vcx) = rig(cx, "read", false);
+    shell.update(vcx, |s, _| s.set_host("moe.example.com"));
+    // A picture that was somehow there (an older page) shows no ×.
+    shell.update(vcx, |s, _| s.attachments.push(crate::compose::Attached { id: 99, img: moe_core::Img::new("image/png", PNG.to_vec()), sha256: Some(SHA.into()), failed: false, file_name: None, parts: 0, parts_done: 0 }));
+    for dark in [false, true] {
+        theme(vcx, dark);
+        assert!(vcx.debug_bounds("composer-box").is_some(), "the conversation is shown (dark={dark})");
+        for sel in ["composer-attach", "composer-send", "att-rm-0", "file-rm-0", "composer-machine"] {
+            assert!(vcx.debug_bounds(sel).is_none(), "{sel} is never drawn for a read device (dark={dark})");
+        }
+        assert!(vcx.debug_bounds("tb-host").is_some() && vcx.debug_bounds("tb-host-scope").is_some(), "the pill is drawn (dark={dark})");
+    }
+    let props = shell.update(vcx, |s, cx| {
+        use moe_ui::shell::ShellActions as _;
+        let p = moe_ui::theme::Pal::of(cx);
+        let props = s.composer_props(&p, gpui::px(0.), cx);
+        (props.read_only, props.empty, props.machines.is_none())
+    });
+    assert_eq!(props, (true, true, true));
+    let pill = shell.read_with(vcx, |s, cx| {
+        use moe_ui::shell::ShellReads as _;
+        s.title_bar_model(&moe_ui::theme::Pal::of(cx)).host_pill
+    });
+    assert_eq!(pill, Some(moe_ui::chrome::HostPill { host: "moe.example.com".into(), up: true, control: false }));
+    assert_eq!(moe_i18n::I18n::new(moe_i18n::Lang::PtBr).t("web-scope-read"), "Leitura");
+}
+
+#[gpui::test]
+fn a_control_device_sees_its_actions_and_the_pill_says_control(cx: &mut TestAppContext) {
+    let (_daemon, _browser, shell, vcx) = rig(cx, "control", false);
+    shell.update(vcx, |s, _| s.set_host("moe.example.com"));
+    type_in(&shell, vcx, "Segue o catálogo");
+    draw(vcx, 2);
+    for sel in ["composer-attach", "composer-send", "tb-host"] {
+        assert!(vcx.debug_bounds(sel).is_some(), "{sel} is drawn for a control device");
+    }
+    let pill = shell.read_with(vcx, |s, cx| {
+        use moe_ui::shell::ShellReads as _;
+        s.title_bar_model(&moe_ui::theme::Pal::of(cx)).host_pill
+    });
+    assert_eq!(pill, Some(moe_ui::chrome::HostPill { host: "moe.example.com".into(), up: true, control: true }));
+}
+
+/// A file in pieces shows "x of y · part n of m" and a bar while it goes, "· sent" after; the cap per file is at the right. Light and dark.
+#[gpui::test]
+fn a_file_in_pieces_shows_its_progress_and_then_sent(cx: &mut TestAppContext) {
+    use moe_ui::composer::FileUpload;
+    let (_daemon, _browser, shell, vcx) = rig(cx, "control", false);
+    // 13 pieces, as the frame shows.
+    let big: Vec<u8> = (0..(12 * crate::compose::CHUNK_BYTES + 1000) as u32).map(|i| (i % 251) as u8).collect();
+    let total = big.len() as u64;
+    shell.update(vcx, |s, cx| s.attach_file("catalogo-loja.pdf", "application/pdf", big, cx));
+    // Before any answer: piece 1 of 13, nothing counted yet.
+    let fresh = crate::compose::Attached { id: 1, img: moe_core::Img::new("application/pdf", vec![0; total as usize]), sha256: None, failed: false, file_name: Some("x".into()), parts: 13, parts_done: 0 };
+    assert_eq!(fresh.progress(), FileUpload::Sending { sent: 0, total, part: 1, parts: 13 });
+    shell.update(vcx, |s, cx| {
+        s.pump(cx);
+    });
+    draw(vcx, 2);
+    // Every piece was taken and the finish named the file: sent.
+    assert_eq!(shell.read_with(vcx, |s, _| (s.attachments[0].parts_done, s.attachments[0].progress())), (13, FileUpload::Sent));
+    assert!(vcx.debug_bounds("file-upload-0").is_some() && vcx.debug_bounds("file-upload-bar-0").is_none(), "a sent file has no bar");
+
+    // Midway (six pieces taken, the seventh in flight), as the daemon would leave it on a slow link.
+    shell.update(vcx, |s, cx| {
+        let a = &mut s.attachments[0];
+        a.sha256 = None;
+        a.parts_done = 6;
+        cx.notify();
+    });
+    let mid = shell.read_with(vcx, |s, _| s.attachments[0].progress());
+    assert_eq!(mid, FileUpload::Sending { sent: 6 * crate::compose::CHUNK_BYTES as u64, total, part: 7, parts: 13 });
+    let mut seen = Vec::new();
+    for dark in [false, true] {
+        theme(vcx, dark);
+        let chip = vcx.debug_bounds("file-upload-0").unwrap_or_else(|| panic!("the chip is drawn (dark={dark})"));
+        let bar = vcx.debug_bounds("file-upload-bar-0").unwrap_or_else(|| panic!("the bar is drawn (dark={dark})"));
+        let hint = vcx.debug_bounds("attach-hint").unwrap_or_else(|| panic!("the cap is drawn (dark={dark})"));
+        seen.push((chip, bar, hint));
+    }
+    assert_eq!(seen[0], seen[1], "light and dark lay the chip out the same");
+    let pt = moe_i18n::I18n::new(moe_i18n::Lang::PtBr);
+    assert_eq!(pt.ta("upload-progress", &[("sent", "3.5 MB".into()), ("total", "6.2 MB".into()), ("part", 7.into()), ("parts", 13.into())]), "3.5 MB de 6.2 MB · parte 7 de 13");
+    assert_eq!(pt.ta("upload-cap", &[("size", "8.0 MB".into())]), "até 8.0 MB por arquivo");
+    for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
+        let i = moe_i18n::I18n::new(lang);
+        for id in ["upload-progress", "upload-sent", "upload-cap", "web-scope-control", "web-scope-read", "web-host-up", "web-host-down", "machine-where", "machine-add", "machine-connected", "machine-connecting", "machine-disconnected"] {
+            assert_ne!(i.t(id), id, "{id} missing in {}", lang.code());
+        }
+    }
+}

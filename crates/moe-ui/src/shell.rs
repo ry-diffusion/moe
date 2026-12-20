@@ -187,6 +187,10 @@ pub trait ShellActions: Sized + 'static {
     fn composer_set_mode(&mut self, mode: String, cx: &mut Context<Self>);
     /// The context ring's popover asks to open or close.
     fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>);
+    /// "Where the session runs" (card #749): a machine of the list, by its id.
+    fn composer_pick_machine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>);
+    /// "Add machine…" of the same list.
+    fn composer_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>);
     /// The create screen's example chip: fill the field with the start of a sentence.
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>);
     /// "See the plan": make the plan from the words in the field (nothing is written).

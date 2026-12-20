@@ -128,11 +128,16 @@ fn the_hook_runs_after_each_message_and_on_a_wake() {
     h.set_hook(move |_| {
         c.fetch_add(1, Ordering::SeqCst);
     });
+    // The caller is woken from inside its job and the hook runs after it, so a count read right after a call can lag by one. A quiet call
+    // (no hook of its own) goes through the same queue in order: once it returns, every hook queued before it has run.
+    let settled = |h: &HostHandle| h.test_call_quiet("settle", |_| ()).unwrap();
     h.test_call("one", |_| ()).unwrap();
     h.test_call("two", |_| ()).unwrap();
+    settled(&h);
     assert_eq!(n.load(Ordering::SeqCst), 2);
     h.wake();
     h.test_read("sync", |_| ()).unwrap();
+    settled(&h);
     assert_eq!(n.load(Ordering::SeqCst), 4, "the wake ran the hook, and so did the read after it");
     h.test_call_quiet("quiet", |_| ()).unwrap();
     assert_eq!(n.load(Ordering::SeqCst), 4, "a quiet call skips the hook");

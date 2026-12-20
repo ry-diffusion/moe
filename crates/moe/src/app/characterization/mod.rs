@@ -62,6 +62,7 @@ mod settings_698;
 mod chrome_708;
 mod frame_691;
 mod chat_734;
+mod machine_749;
 mod screens_740;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
