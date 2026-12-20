@@ -31,9 +31,12 @@ gate_steps = [
   ["daemon: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh daemon; else cargo test -p moe-daemon --quiet; fi"],
   ["bins: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh bins; else cargo build --workspace --bins --quiet; fi"],
 ]
+# Card #838 (ADR 0117): the integrate's nextest step runs through scripts/test-cache.py, which leaves out the test binaries that already
+# passed whole with the same key. `gate_test_cache = false` (or MOE_GATE_NO_CACHE=1 for one run) runs every binary.
+# gate_test_cache = true
 integrate_gate_steps = [
   ["clippy: cargo clippy --workspace --all-targets --quiet -- -D warnings", "wasm@gate-wasm: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app --quiet", "linux@gate-linux: sh scripts/check-linux.sh"],
-  ["test: if cargo nextest --version >/dev/null 2>&1; then cargo nextest run --workspace --profile full -E 'not package(moe-daemon)'; else cargo test --workspace --quiet; fi"],
+  ["test: if cargo nextest --version >/dev/null 2>&1; then if [ -f scripts/test-cache.py ]; then python3 -I scripts/test-cache.py -- cargo nextest run --workspace --profile full -E 'not package(moe-daemon)'; else cargo nextest run --workspace --profile full -E 'not package(moe-daemon)'; fi; else cargo test --workspace --quiet; fi"],
   ["daemon: if cargo nextest --version >/dev/null 2>&1; then cargo nextest run -p moe-daemon --profile full; else cargo test -p moe-daemon --quiet; fi"],
   ["bins: cargo build --workspace --bins --quiet"],
 ]
