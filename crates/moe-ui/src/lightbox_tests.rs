@@ -405,7 +405,9 @@ fn open_latency_before_and_after(cx: &mut TestAppContext) {
     }
     let before = t0.elapsed();
     assert!(landed, "the old dialog landed");
-    assert!(frames > 1);
+    // Not `frames > 1`: the morph runs on the wall clock, and on a loaded gate the first draw can come after its 280 ms are over (the
+    // number is only reported below).
+    assert!(frames >= 1);
     eprintln!("card 738 before: the old dialog showed its picture after {frames} frames, {:.0} ms", before.as_secs_f64() * 1000.);
 }
 
