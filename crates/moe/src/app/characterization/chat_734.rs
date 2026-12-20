@@ -189,15 +189,13 @@ fn a_picture_read_is_named_and_is_a_thumbnail_at_the_right_that_opens_the_viewer
     assert!(wide.right() <= square.left(), "several pictures are side by side");
     assert!(wide.left() > name.right() + z(40.), "away from the words, at the right");
 
-    assert!(!drawn(vcx, "morph-picture"));
+    assert!(!drawn(vcx, "lightbox-image"));
     vcx.simulate_click(wide.center(), gpui::Modifiers::none());
-    for _ in 0..30 {
-        frames(&m, vcx, 1);
-        if drawn(vcx, "morph-picture") {
-            break;
-        }
-    }
-    assert!(drawn(vcx, "morph-picture"), "the click on the thumbnail opens the viewer");
+    frames(&m, vcx, 1);
+    // Card #738: the viewer is on screen on the next frame, in the conversation's gallery (both pictures, the read one named after its file).
+    assert!(drawn(vcx, "lightbox-image"), "the click on the thumbnail opens the viewer");
+    let s = vcx.update(|_, cx| moe_ui::lightbox::snapshot(cx)).expect("the viewer is open");
+    assert_eq!((s.idx, s.total, s.name.as_str()), (0, 2, "h.png"));
     assert!(!drawn(vcx, "steps-list"), "and the group stays folded");
 }
 

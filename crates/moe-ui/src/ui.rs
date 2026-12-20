@@ -94,6 +94,8 @@ pub struct Ui {
     pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// What the shell found about each presented file by path (card #699): the picture it read, or that the file is gone.
     pub presented: HashMap<String, crate::present::Presented>,
+    /// Every picture of the open conversation, for the image viewer's gallery (card #738); rebuilt when the transcript changes.
+    pub gallery: RefCell<crate::lightbox::GalleryCache>,
     /// `moe_core::segments` of each answer by (session, item index), with the text length it was cut for.
     pub(crate) segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
 }
@@ -140,6 +142,7 @@ impl Default for Ui {
             row_hover: HashMap::new(),
             textures: HashMap::new(),
             presented: HashMap::new(),
+            gallery: RefCell::default(),
             segments_cache: HashMap::new(),
         }
     }

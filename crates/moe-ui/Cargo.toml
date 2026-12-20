@@ -20,6 +20,8 @@ web-time = "1" # Instant and SystemTime that work on wasm32 (std panics there); 
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+# The image viewer's tests (card #738) encode real pictures to decode (already in the lock through gpui's image stack).
+png = "0.18"
 # The recording-shell test of the file cards (card #699) reads a real `Session` through `SessionRead`.
 moe-host.workspace = true
 moe-acp.workspace = true

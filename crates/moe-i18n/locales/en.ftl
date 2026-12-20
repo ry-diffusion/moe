@@ -676,6 +676,11 @@ migrate-quota-btn = Migrate to { $to }
 img-dialog-title = Image
 img-open = Open
 img-download = Download
+lightbox-of = of
+lightbox-close = Close (Esc)
+lightbox-prev = Previous (←)
+lightbox-next = Next (→)
+lightbox-copy = Copy image
 
 changes-commit = Commit
 changes-commit-suggest = Suggest
