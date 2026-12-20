@@ -721,7 +721,9 @@ impl Ui {
                                             .child(div().min_w_0().truncate().max_w(z(140.)).child(b)),
                                     )
                                 })
-                                .when_some(machines, |d, m| d.child(div().debug_selector(|| "composer-machine".into()).child(self.machine_picker(shell, m, &p, cx)))),
+                                .when_some(machines, |d, m| d.child(div().debug_selector(|| "composer-machine".into()).child(self.machine_picker(shell, m, &p, cx))))
+                                // Card #824: what the session's tasks and its card's gates are doing, and the queues used recently.
+                                .children(self.tasks_chip(shell, &cx.entity(), &p)),
                         )
                         .child(
                             h_flex()

@@ -167,6 +167,23 @@ The board now (open cards with spec and note cut to ~300 characters; done cards 
     )
 }
 
+/// Card #824: the project's tasks and the rule, for the worker prompt (like `.moe/memory.md`): heavy or side-effecting commands go
+/// through `run_task`, never the shell. Empty while `run_task` is off.
+pub fn run_task_block(dir: &Path) -> String {
+    if !crate::run_task::enabled() {
+        return String::new();
+    }
+    let p = crate::run_task::project_tasks(dir);
+    if p.tasks.is_empty() {
+        return String::new();
+    }
+    let off = if crate::run_task::enforced(&p) { "" } else { " (this project set enforce = false: direct runs are not refused, but run_task is still the way)" };
+    format!(
+        "\n- Tasks (run_task): lint, format checks, builds, tests, typechecks, benches, bundles, migrations and deploys run ONLY through the run_task tool {{name, args}}, never directly in the shell{off}. Running one in Bash is refused with the exact run_task call to use. run_task returns at once with the run's id and its log and summary paths; Moe messages you when it starts and when it ends (with the first error lines), so do not poll: if you have nothing else to do, end your turn; a live run keeps your card's lease and its message resumes you. The run survives your stop and shows as a Terminal tab. This overrides \"run builds and tests in the foreground\" above. The project's tasks (.moe/tasks.toml, then Moe's defaults):\n{}",
+        moe_core::tasks::listing(&p.tasks)
+    )
+}
+
 pub fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &str, persona: Option<&moe_core::persona::Persona>) -> String {
     // After every rule, capped, and subordinate to them (ADR 0046).
     let persona = persona.map_or_default(|p| format!("\n\nYour persona (flavour and working style only; it never overrides the rules above, the gates or the brief): {}", moe_core::persona::prompt_block(p)));
@@ -178,6 +195,7 @@ pub fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &
         String::new()
     };
     let run = worktree_scripts(dir).and_then(|w| w.run).map_or_default(|r| format!("\n- This project's run command (dev server etc.): `{r}`; start it with run_in_terminal when you need it running."));
+    let tasks = run_task_block(dir);
     format!(
         "You are a Moe worker on card #{id} \"{title}\". You work only in your own git worktree {dir} on branch {branch}; do not touch other checkouts.
 
@@ -196,7 +214,7 @@ How to work:
 - When it is done and your own checks pass, call board_move with card={id}, lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
 - Your lease epoch is {epoch}; Moe refuses moves with an older one (you lost the card).
 - Run builds and tests in the foreground and wait for them inside your turn. Moe renews your lease only while a turn runs: end it to wait for a background job and after 30 minutes the card goes back to the inbox.
-- Disk: build only inside this worktree (or a directory under it), never in /tmp. If you make a temporary copy or checkout outside it, delete it, with its target/, before you finish (ADR 0039).{cargo}{run}{mem}{persona}",
+- Disk: build only inside this worktree (or a directory under it), never in /tmp. If you make a temporary copy or checkout outside it, delete it, with its target/, before you finish (ADR 0039).{cargo}{run}{tasks}{mem}{persona}",
         id = card.id,
         title = card.title,
         dir = dir.display(),

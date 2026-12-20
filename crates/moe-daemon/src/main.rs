@@ -54,6 +54,11 @@ fn main() -> Result<()> {
         }
         // The `cargo` on a worker's PATH when the daemon started the worker (card #822).
         Some("cargo-shim") => std::process::exit(moe_host::cargo_shim::main(&args[1..])),
+        // Card #824: the detached runner of a run_task, the Terminal tab that follows it, Claude's Bash hook and the npm/pnpm/yarn/bun shims.
+        Some("task-run") => std::process::exit(moe_host::run_task::runner::main(&args[1..])),
+        Some("task-attach") => std::process::exit(moe_host::run_task::runner::attach_main(&args[1..])),
+        Some("task-guard") => std::process::exit(moe_host::run_task::guard::hook_main()),
+        Some("tool-shim") => std::process::exit(moe_host::run_task::guard::shim_main(&args[1..])),
         Some("--version" | "-V") => {
             println!("moe-daemon {}", moe_core::version::full());
             Ok(())

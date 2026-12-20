@@ -167,7 +167,14 @@ impl Host {
             Ok(exe) => {
                 let key = self.session(sid).map_or_default(|s| s.key.clone());
                 if let Some(token) = token {
-                    v.push(moe_mcp::server_entry(&exe, &key, &token));
+                    let mut entry = moe_mcp::server_entry(&exe, &key, &token);
+                    // Card #824: the run_task tool is offered only while its setting is on.
+                    if crate::run_task::enabled()
+                        && let Some(env) = entry["env"].as_array_mut()
+                    {
+                        env.push(serde_json::json!({"name": "MOE_RUN_TASK", "value": "1"}));
+                    }
+                    v.push(entry);
                 } else {
                     tracing::warn!(sid, "no session token; sessions MCP not offered to this agent");
                 }
@@ -205,6 +212,9 @@ impl Host {
         if let Some((_, card)) = worktree.as_ref().filter(|_| cwd.join("Cargo.toml").is_file()) {
             extra_env.extend(crate::orchestra::heavy::agent_env(*card, &moe_acp::search_path()));
         }
+        // Card #824: with run_task on, the agent's direct runs of a declared task are refused (Claude's Bash hook, the adapters'
+        // permission path, and the cargo/npm shims first on PATH for every engine), and its project's tasks.toml is watched.
+        extra_env.extend(crate::run_task::agent_env(&cwd, &extra_env, &moe_acp::search_path()));
         // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
         let lean_project = card_of(self).filter(|_| agent == AgentKind::Claude).map(|c| std::path::PathBuf::from(c.project)).filter(|p| crate::orchestra::lean_agents(p));
         let keep = lean_project.as_deref().map_or_default(crate::orchestra::lean_keep);

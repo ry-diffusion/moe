@@ -856,6 +856,10 @@ fn failure_summary(out: &str, exit: GateExit, resources: impl FnOnce() -> (f64, 
     format!("{}\n[gates status: {exit}]", extract_gate_failure(out, 4_000))
 }
 
+fn ok_of(s: Option<std::process::ExitStatus>) -> bool {
+    s.is_some_and(|s| s.success())
+}
+
 fn run_gates_within(dir: &Path, config: &GateConfig) -> (bool, String) {
     run_gates_with(dir, config, cargo_worker_env(dir))
 }
@@ -910,6 +914,9 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     let partial = r.as_ref().is_ok_and(|(_, out, _)| super::gate_plan::was_partial(out));
     let steps_line = if partial { format!("{steps_line}\n{}", super::gate_plan::PARTIAL_MARK) } else { steps_line };
     let exit = r.as_ref().ok().map(|(s, ..)| GateExit::of(*s));
+    // Card #824: the whole output in a .txt per run (no ANSI), so an agent reads it in peace; the note carries its path.
+    let log = r.as_ref().ok().and_then(|(_, out, _)| crate::run_task::gate_log(dir, config.phase.as_str(), &label, out, ok_of(r.as_ref().ok().map(|(s, ..)| *s))));
+    let log_line = log.as_ref().map_or_else(String::new, |p| format!("\nlog: {}", p.display()));
     tracing::info!(dir = %dir.display(), ok, secs = started.elapsed().as_secs(), status = %exit.map_or_else(|| "none (timeout or did not start)".to_string(), |e| e.to_string()), "gates finished");
     // Gate output goes to moe.log so a failure is visible there (the card note only keeps a summary).
     if let Ok((_, out, _)) = &r {
@@ -919,9 +926,9 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     match r {
         Ok((_, out, _)) if !ok && ran_out_of_space(&out) => {
             let free = super::autopilot::free_bytes(dir).map_or_else(|| "?".into(), |f| format!("{:.1}", f as f64 / (1u64 << 30) as f64));
-            (false, format!("{NO_SPACE}: {free} GB livres (gates: {label})"))
+            (false, format!("{NO_SPACE}: {free} GB livres (gates: {label}){log_line}"))
         }
-        Ok((_, out, _)) if ok => (true, format!("$ {label}{steps_line}\n{}", tail(&out))),
+        Ok((_, out, _)) if ok => (true, format!("$ {label}{steps_line}\n{}{log_line}", tail(&out))),
         Ok((_, out, _)) => {
             // Failure path only: sysinfo is sampled here so successful runs pay nothing.
             let exit = exit.unwrap_or(GateExit::Unknown);
@@ -930,7 +937,7 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
                 sys.refresh_memory();
                 (sys.available_memory() as f64 / (1u64 << 30) as f64, sysinfo::System::load_average().one)
             });
-            (false, format!("$ {label}{steps_line}\n{summary}"))
+            (false, format!("$ {label}{steps_line}\n{summary}{log_line}"))
         }
         Err(e) if e.contains("timed out after") => {
             // Only a timeout kills the process group (done by the platform runner, ADR 0021); a gate that ends by

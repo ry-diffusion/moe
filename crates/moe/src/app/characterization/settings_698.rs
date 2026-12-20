@@ -73,7 +73,7 @@ fn every_switch_of_the_general_and_work_pages_sets_its_field(cx: &mut gpui::Test
     let view = m.read_with(vcx, |m, _| m.settings_view.clone()).and_then(|w| w.upgrade()).expect("the panel is open");
     let state = view.read_with(vcx, |v, _| v.state.clone());
     // The label each switch carries (the search narrows the page to it, so the switch is on screen however long the page is).
-    let switches: [(&'static str, &'static str, Get); 9] = [
+    let switches: [(&'static str, &'static str, Get); 10] = [
         // Card #771: the group column, off by default; the window follows at once.
         ("switch-set-group-column", "set-group-column", |m| m.ui.group_column),
         ("switch-set-notifications", "set-notifications", |m| m.notifications),
@@ -84,6 +84,8 @@ fn every_switch_of_the_general_and_work_pages_sets_its_field(cx: &mut gpui::Test
         ("switch-set-io-warning", "set-io-warning", |m| m.io_warning),
         ("switch-set-auto-continue", "set-auto-continue", |m| m.door_auto_continue()),
         ("switch-set-figcraft", "set-figcraft", |m| m.start_figcraft),
+        // Card #824: run_task, on by default.
+        ("switch-set-run-task", "set-run-task", |_| moe_host::run_task::enabled()),
     ];
     let i = moe_i18n::I18n::new(moe_i18n::Lang::En);
     for (sel, label, get) in switches {

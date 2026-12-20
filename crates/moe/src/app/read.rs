@@ -16,6 +16,10 @@ use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SessionMirror};
 /// The screens' reads of the shell (card #657): the same borrows the inherent methods hand out, through the trait the `Ui` screens take.
 impl moe_ui::shell::ShellReads for Moe {
+    fn tasks_chip(&self) -> Option<moe_ui::tasks_chip::TasksChip> {
+        self.tasks_chip_now()
+    }
+
     fn heavy_place(&self, id: i64) -> Option<usize> {
         moe_host::orchestra::heavy::snapshot().places.get(&id).copied()
     }

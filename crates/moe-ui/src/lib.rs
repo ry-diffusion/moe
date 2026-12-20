@@ -81,6 +81,7 @@ pub mod splash;
 pub mod status;
 pub mod suggest;
 pub mod taskmgr;
+pub mod tasks_chip;
 pub mod tasks;
 pub mod terminal;
 pub mod tab;

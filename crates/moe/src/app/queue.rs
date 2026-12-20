@@ -111,6 +111,14 @@ impl Moe {
 }
 
 impl moe_ui::shell::ShellActions for Moe {
+    fn task_cancel(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.task_cancel_now(id, cx);
+    }
+
+    fn task_open_terminal(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.task_open_terminal_now(id, window, cx);
+    }
+
     fn ui_mut(&mut self) -> &mut moe_ui::ui::Ui {
         &mut self.ui
     }

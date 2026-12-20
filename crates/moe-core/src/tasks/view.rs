@@ -1,0 +1,64 @@
+//! What the composer's tasks item reads (card #824): the runs of the session and the machine's queues, already as data. The Host
+//! builds it from the run records and its own gates; the UI only draws it (and words the reasons with Fluent).
+
+use serde::{Deserialize, Serialize};
+
+use super::Kind;
+use super::record::{Progress, State, Why};
+
+/// One task in the item: a `run_task` run, or a gate or integrate Moe runs itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskItem {
+    /// The run's id, or `gate-<n>` for Moe's own tasks.
+    pub id: String,
+    /// `test_This`, `gate #824`, `integrate #749`.
+    pub label: String,
+    pub kind: Kind,
+    pub state: State,
+    pub why: Option<Why>,
+    pub progress: Option<Progress>,
+    /// Seconds it has run (or ran).
+    pub secs: i64,
+    /// Seconds since it ended (ended runs only).
+    pub ended_ago: Option<i64>,
+    /// The session that asked (its key); None for Moe's own tasks.
+    pub session: Option<String>,
+    pub card: Option<i64>,
+    /// A gate or integrate of Moe (no cancel, no terminal).
+    pub moe: bool,
+    pub log: Option<String>,
+}
+
+/// One queue as the item sums it up: `Build 2/3`, `Test 1 waiting`, `Deploy ✓ 3 min`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueSum {
+    pub kind: Kind,
+    pub running: usize,
+    pub cap: usize,
+    pub waiting: usize,
+    /// The last run that ended: its state and how long ago (seconds).
+    pub last: Option<(State, i64)>,
+}
+
+/// Everything the item shows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TasksView {
+    pub items: Vec<TaskItem>,
+    pub queues: Vec<QueueSum>,
+    /// The machine-wide heavy queue: slots held of the cap, and tasks waiting (every project's).
+    pub heavy: (usize, usize, usize),
+}
+
+impl TasksView {
+    /// The items of one session (its runs), then Moe's own tasks of its card, for the item; the rest of the machine is a count.
+    pub fn for_session(&self, key: Option<&str>, card: Option<i64>) -> (Vec<&TaskItem>, usize) {
+        let mine: Vec<&TaskItem> = self.items.iter().filter(|i| (key.is_some() && i.session.as_deref() == key) || (i.moe && card.is_some() && i.card == card)).collect();
+        let others = self.items.iter().filter(|i| !i.state.ended() && !mine.iter().any(|m| m.id == i.id)).count();
+        (mine, others)
+    }
+
+    /// Whether anything is worth showing (else the item is not drawn).
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}

@@ -40,6 +40,7 @@ mod projects;
 mod queue;
 mod read;
 mod retry;
+pub(crate) mod run_tasks;
 mod send;
 mod sessions;
 mod settings;
@@ -517,6 +518,8 @@ impl Moe {
         me.start_mcp_listener(cx);
         me.listen_to_host(cx);
         me.start_check_monitor();
+        // Card #824: the composer's tasks item redraws at 8 Hz while a task runs, and a run whose agent stopped gets its tab.
+        me.start_tasks_tick(cx);
         // Plugins run on their own thread: pick up what they asked for and repaint when they drew.
         cx.spawn(async move |this, cx| {
             loop {

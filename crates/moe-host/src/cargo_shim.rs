@@ -84,6 +84,26 @@ fn write_shim(dir: &Path, exe: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
+    std::fs::rename(tmp, path)?;
+    // Card #824: npm, pnpm, yarn and bun shims refuse a declared task run directly (they only check, never queue).
+    for program in crate::run_task::guard::SHIMMED {
+        write_script(dir, program, &crate::run_task::guard::script(exe, program))?;
+    }
+    Ok(())
+}
+
+fn write_script(dir: &Path, name: &str, body: &str) -> std::io::Result<()> {
+    let path = dir.join(name);
+    if std::fs::read_to_string(&path).ok().as_deref() == Some(body) {
+        return Ok(());
+    }
+    let tmp = dir.join(format!("{name}.{}", std::process::id()));
+    std::fs::write(&tmp, body)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+    }
     std::fs::rename(tmp, path)
 }
 
@@ -105,6 +125,11 @@ pub fn main(args: &[String]) -> i32 {
         eprintln!("moe: cargo shim: no cargo found on PATH outside {}", shim.display());
         return 127;
     };
+    // Card #824: a declared task (cargo test, build, clippy...) run directly by an agent is refused; run_task runs it.
+    if let Some(msg) = crate::run_task::guard::shim_refusal(&std::env::current_dir().unwrap_or_default(), "cargo", args, moe_core::tasks::load::guard_on()) {
+        eprintln!("{msg}");
+        return 2;
+    }
     let mut cmd = std::process::Command::new(&cargo);
     cmd.args(args);
     let held = std::env::var_os("MOE_HEAVY_HELD").is_some();
