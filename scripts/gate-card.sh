@@ -5,6 +5,7 @@
 #
 # The affected crates come from scripts/affected.py (diff against the base, `cargo metadata`, reverse deps). Anything uncertain runs
 # the whole suite. MOE_GATE_PHASE=integrate (set by Moe for the integrate gate) always runs the whole suite and never reads the diff.
+# MOE_GATE_BASE (set by Moe for a fast-lane integrate, ADR 0119: `HEAD^1`, the merge's first parent) is the base affected.py diffs against.
 # GATE_DRY_RUN=1 prints the command instead of running it (the tests use it); AFFECTED_CMD replaces the affected.py call (tests).
 set -eu
 step=${1:-plan}
@@ -16,7 +17,7 @@ mode=full reason="" affected="" wasm=1 linux=1
 if [ "$phase" != card ]; then
   reason="phase $phase: the whole suite"
 else
-  if [ -n "${AFFECTED_CMD:-}" ]; then out=$(eval "$AFFECTED_CMD"); else out=$(python3 -I "$here/affected.py"); fi || out="mode=full
+  if [ -n "${AFFECTED_CMD:-}" ]; then out=$(eval "$AFFECTED_CMD"); else out=$(python3 -I "$here/affected.py" ${MOE_GATE_BASE:+--base "$MOE_GATE_BASE"}); fi || out="mode=full
 reason=affected.py failed"
   while IFS== read -r k v; do
     case "$k" in mode) mode=$v ;; reason) reason=$v ;; affected) affected=$v ;; wasm) wasm=$v ;; linux) linux=$v ;; esac

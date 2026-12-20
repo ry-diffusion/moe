@@ -294,3 +294,39 @@ fn the_host_starts_a_reviewer_for_a_card_with_no_shell() {
     let moved = h.test_read("moves", |host| host.take_done().card_moves.iter().any(|m| m.card.lane == "ready")).unwrap();
     assert!(moved, "{bid} went to ready");
 }
+
+/// Card #839 (ADR 0119): with `fast_lane = true` in the project's `.moe/worktree.toml`, a card whose branch adds a one-line change goes to
+/// ready without a reviewer; a big change still gets one.
+#[test]
+fn a_small_diff_in_a_fast_lane_project_skips_the_reviewer() {
+    let p = project("fast-lane");
+    std::fs::create_dir_all(p.join(".moe")).unwrap();
+    std::fs::write(p.join(".moe/worktree.toml"), "fast_lane = true\n").unwrap();
+    let worktree = |name: &str, lines: usize| {
+        let dir = p.join(name);
+        git(&p, &["worktree", "add", "-q", "-b", name, dir.to_str().unwrap(), "main"]);
+        std::fs::write(dir.join("a"), "a\n".repeat(lines)).unwrap();
+        git(&dir, &["commit", "-qam", "change"]);
+        dir
+    };
+    let mut small = inbox_card(&p, "small");
+    small.worktree = Some(worktree("small", 1).display().to_string());
+    small.lane = "validating".into();
+    let mut big = inbox_card(&p, "big");
+    big.worktree = Some(worktree("big", 200).display().to_string());
+    big.lane = "validating".into();
+    let (sid, bid) = (small.id, big.id);
+    let actor = HostActor::start(Host::new());
+    let h = actor.handle();
+    h.post(move |host| {
+        host.put_card_in_cache(&small);
+        host.spawn_reviewer(&small);
+        host.put_card_in_cache(&big);
+        host.spawn_reviewer(&big);
+    });
+    barrier(&h);
+    let moves = h.test_read("moves", |host| host.take_done().card_moves.iter().map(|m| (m.card.id, m.card.lane.clone())).collect::<Vec<_>>()).unwrap();
+    assert!(moves.contains(&(sid, "ready".into())), "the small card went to ready: {moves:?}");
+    let reviewed = h.test_read("reviewers", |host| host.sessions.iter().filter(|s| s.role == "reviewer").filter_map(|s| s.card_id).collect::<Vec<_>>()).unwrap();
+    assert_eq!(reviewed, vec![bid], "only the big card gets a reviewer");
+}

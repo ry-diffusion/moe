@@ -14,6 +14,10 @@ gates_timeout = 2400
 # gate_slot_wait_factor = 1.5
 # Gates wait for disk instead of failing, run one at a time when it is tight, and go back to the queue on ENOSPC (ADR 0088, card #638).
 gate_disk_queue = true
+# Fast lane (ADR 0119, card #839): a diff of up to 80 lines in up to 5 files that touches no manifest, lockfile, build script, interface,
+# migration, CI, .moe/, .config/, scripts/ or ADR goes to ready without the reviewer, and its integrate runs the card plan from the merge's
+# first parent (MOE_GATE_BASE=HEAD^1) instead of the whole suite. Set to false to give every card the reviewer and the whole suite.
+fast_lane = true
 # Staged gate (ADR 0093, card #714): the same checks as `gates` above, timed per step, with clippy, wasm and linux together (wasm and linux in
 # their own target sub-dirs) when the disk has room, then test, daemon (kept: its process tests need a build without moe-host/test-support,
 # which --workspace unifies in) and the bins build (replaces the separate `cargo build --workspace`, run last). On since card #716 (timings in the card); set `gate_steps_on` back to false to return to `gates`. A gate already running is not changed (the file is read when a run starts).
