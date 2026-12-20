@@ -1,0 +1,377 @@
+//! Splits a shell line into the simple commands it runs (card #824): `a && b`, `a; b`, `a | b`, `(a)`, `$(a)`, `` `a` ``,
+//! `env FOO=1 a`, `sh -c "a"`. Each command comes back as its words, with the prefixes that only change how it runs (variable
+//! assignments, `env`, `time`, `nice`, `nohup`, `command`, `exec`, `sudo`, `timeout`) taken off. It is not a shell: it is enough to
+//! see which programs a line starts, so a task cannot hide inside a chain.
+
+/// The simple commands `line` runs, in order, each as its words (quotes removed). Commands inside `$(…)`, backticks and
+/// `sh -c '…'` are included too.
+pub fn commands(line: &str) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    collect(line, &mut out, 0);
+    out
+}
+
+/// How deep `sh -c` / `$(…)` may nest before the rest is ignored.
+const MAX_DEPTH: usize = 8;
+
+fn collect(line: &str, out: &mut Vec<Vec<String>>, depth: usize) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let (segments, nested) = split(line);
+    for inner in nested {
+        collect(&inner, out, depth + 1);
+    }
+    for words in segments {
+        let words = strip_prefixes(words);
+        if words.is_empty() {
+            continue;
+        }
+        // `sh -c "script"`: the script is what runs.
+        if is_shell(&words[0])
+            && let Some(i) = words.iter().position(|w| w == "-c" || (w.starts_with('-') && !w.starts_with("--") && w.contains('c') && w.len() <= 4))
+            && let Some(script) = words.get(i + 1)
+        {
+            collect(script, out, depth + 1);
+            continue;
+        }
+        out.push(words);
+    }
+}
+
+fn is_shell(w: &str) -> bool {
+    matches!(basename(w), "sh" | "bash" | "zsh" | "dash" | "fish" | "ksh")
+}
+
+/// The last path component of a program (`/usr/bin/cargo` → `cargo`).
+pub fn basename(w: &str) -> &str {
+    w.rsplit('/').next().unwrap_or(w)
+}
+
+/// Shell words that open or close a construct; they are not the program.
+const KEYWORDS: &[&str] = &["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "{", "}", "!", "in"];
+
+/// Takes off what only changes how a command runs: `FOO=1`, `env [-i] [-u X] FOO=1`, `time`, `nice [-n N]`, `nohup`, `command`,
+/// `exec`, `sudo [-u x]`, `timeout [-s SIG] 10m`, and shell keywords (`then cargo test`).
+fn strip_prefixes(mut w: Vec<String>) -> Vec<String> {
+    loop {
+        let Some(first) = w.first() else { return w };
+        let first = first.clone();
+        if KEYWORDS.contains(&first.as_str()) || is_assignment(&first) {
+            w.remove(0);
+            continue;
+        }
+        let skip = match basename(&first) {
+            "env" => 1 + w.iter().skip(1).take_while(|a| a.starts_with('-') || is_assignment(a)).count() + count_option_values(&w[1..], &["-u", "-C", "-S"]),
+            "time" | "nohup" | "command" | "exec" | "builtin" => 1 + w.iter().skip(1).take_while(|a| a.starts_with('-')).count(),
+            "nice" | "sudo" | "doas" => {
+                let mut i = 1;
+                while let Some(a) = w.get(i) {
+                    if !a.starts_with('-') {
+                        break;
+                    }
+                    // `-n 10`, `-u user`: the option takes the next word.
+                    i += if matches!(a.as_str(), "-n" | "-u" | "-g") { 2 } else { 1 };
+                }
+                i
+            }
+            "timeout" => {
+                let mut i = 1;
+                while let Some(a) = w.get(i) {
+                    if !a.starts_with('-') {
+                        break;
+                    }
+                    i += if matches!(a.as_str(), "-s" | "-k" | "--signal" | "--kill-after") { 2 } else { 1 };
+                }
+                i + 1 // the duration
+            }
+            _ => 0,
+        };
+        if skip == 0 {
+            return w;
+        }
+        w.drain(..skip.min(w.len()));
+    }
+}
+
+/// How many option values follow options of `opts` among the leading options of `args` (`env -u X`).
+fn count_option_values(args: &[String], opts: &[&str]) -> usize {
+    let mut n = 0;
+    let mut it = args.iter().peekable();
+    while let Some(a) = it.next() {
+        if !(a.starts_with('-') || is_assignment(a)) {
+            break;
+        }
+        if opts.contains(&a.as_str()) && it.next().is_some() {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn is_assignment(w: &str) -> bool {
+    let Some((name, _)) = w.split_once('=') else { return false };
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// One pass over `line`: the simple commands at this level (words), and the text of every `$(…)`, backtick and `(…)` group to read
+/// on its own.
+fn split(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
+    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut nested: Vec<String> = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    // The next word is the target of a redirection (`> file`, `2> err`): not part of the command.
+    let mut redirect_target = false;
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    let end_word = |word: &mut String, in_word: &mut bool, words: &mut Vec<String>, redirect_target: &mut bool| {
+        if *in_word {
+            if *redirect_target {
+                *redirect_target = false;
+            } else {
+                words.push(std::mem::take(word));
+            }
+            word.clear();
+            *in_word = false;
+        }
+    };
+    let end_segment = |words: &mut Vec<String>, segments: &mut Vec<Vec<String>>| {
+        if !words.is_empty() {
+            segments.push(std::mem::take(words));
+        }
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '\\' => {
+                if let Some(&n) = chars.get(i + 1) {
+                    if n != '\n' {
+                        word.push(n);
+                        in_word = true;
+                    }
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            '\'' => {
+                in_word = true;
+                i += 1;
+                while i < chars.len() && chars[i] != '\'' {
+                    word.push(chars[i]);
+                    i += 1;
+                }
+                i += 1;
+            }
+            '"' => {
+                in_word = true;
+                i += 1;
+                while i < chars.len() && chars[i] != '"' {
+                    if chars[i] == '\\' && matches!(chars.get(i + 1), Some('"' | '\\' | '$' | '`')) {
+                        word.push(chars[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    if chars[i] == '$' && chars.get(i + 1) == Some(&'(') {
+                        let (inner, next) = balanced(&chars, i + 2);
+                        nested.push(inner.clone());
+                        word.push_str("$(");
+                        word.push_str(&inner);
+                        word.push(')');
+                        i = next;
+                        continue;
+                    }
+                    if chars[i] == '`' {
+                        let (inner, next) = backtick(&chars, i + 1);
+                        nested.push(inner);
+                        i = next;
+                        continue;
+                    }
+                    word.push(chars[i]);
+                    i += 1;
+                }
+                i += 1;
+            }
+            '$' if chars.get(i + 1) == Some(&'(') => {
+                let (inner, next) = balanced(&chars, i + 2);
+                nested.push(inner.clone());
+                word.push_str("$(");
+                word.push_str(&inner);
+                word.push(')');
+                in_word = true;
+                i = next;
+            }
+            '`' => {
+                let (inner, next) = backtick(&chars, i + 1);
+                nested.push(inner);
+                in_word = true;
+                i = next;
+            }
+            '(' => {
+                // A subshell `( a; b )`: read on its own.
+                end_word(&mut word, &mut in_word, &mut words, &mut redirect_target);
+                let (inner, next) = balanced(&chars, i + 1);
+                nested.push(inner);
+                i = next;
+            }
+            '#' if !in_word => {
+                // A comment runs to the end of the line.
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            ';' | '&' | '|' | '\n' | ')' => {
+                // `&>file` and `>&2` are redirections, not separators.
+                if c == '&' && chars.get(i + 1) == Some(&'>') {
+                    end_word(&mut word, &mut in_word, &mut words, &mut redirect_target);
+                    redirect_target = true;
+                    i += 2;
+                    if chars.get(i) == Some(&'>') {
+                        i += 1;
+                    }
+                    continue;
+                }
+                end_word(&mut word, &mut in_word, &mut words, &mut redirect_target);
+                end_segment(&mut words, &mut segments);
+                i += 1;
+                // `&&`, `||`, `|&`, `;;`
+                if matches!(chars.get(i), Some('&' | '|' | ';')) && c != '\n' && c != ')' {
+                    i += 1;
+                }
+            }
+            '>' | '<' => {
+                // `2>&1`, `>file`, `> file`, `<<EOF`: the descriptor digits are part of the redirection, and so is its target.
+                if in_word && word.chars().all(|d| d.is_ascii_digit()) {
+                    word.clear();
+                    in_word = false;
+                } else {
+                    end_word(&mut word, &mut in_word, &mut words, &mut redirect_target);
+                }
+                i += 1;
+                while matches!(chars.get(i), Some('>' | '<')) {
+                    i += 1;
+                }
+                if chars.get(i) == Some(&'&') {
+                    // `>&2`: a descriptor, no word follows.
+                    i += 1;
+                    while chars.get(i).is_some_and(|d| d.is_ascii_digit() || *d == '-') {
+                        i += 1;
+                    }
+                    continue;
+                }
+                redirect_target = true;
+            }
+            c if c.is_whitespace() => {
+                end_word(&mut word, &mut in_word, &mut words, &mut redirect_target);
+                i += 1;
+            }
+            c => {
+                word.push(c);
+                in_word = true;
+                i += 1;
+            }
+        }
+    }
+    end_word(&mut word, &mut in_word, &mut words, &mut redirect_target);
+    end_segment(&mut words, &mut segments);
+    (segments, nested)
+}
+
+/// The text up to the `)` that closes the one before `start`, and the index after it (quotes respected).
+fn balanced(chars: &[char], start: usize) -> (String, usize) {
+    let mut depth = 1;
+    let mut i = start;
+    let mut quote: Option<char> = None;
+    while i < chars.len() {
+        let c = chars[i];
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') => i += 1,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '\\') => i += 1,
+            (None, '(') => depth += 1,
+            (None, ')') => {
+                depth -= 1;
+                if depth == 0 {
+                    return (chars[start..i].iter().collect(), i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    (chars[start.min(chars.len())..].iter().collect(), chars.len())
+}
+
+fn backtick(chars: &[char], start: usize) -> (String, usize) {
+    let mut i = start;
+    while i < chars.len() && chars[i] != '`' {
+        if chars[i] == '\\' {
+            i += 1;
+        }
+        i += 1;
+    }
+    (chars[start.min(chars.len())..i.min(chars.len())].iter().collect(), i + 1)
+}
+
+/// Quotes `w` for a shell line when it needs it (a space, a quote, a `$`...).
+pub fn quote(w: &str) -> String {
+    if !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%^".contains(c)) {
+        w.to_string()
+    } else {
+        format!("'{}'", w.replace('\'', "'\\''"))
+    }
+}
+
+/// Words back into one line, quoted where needed.
+pub fn join(words: &[String]) -> String {
+    words.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn progs(line: &str) -> Vec<String> {
+        commands(line).into_iter().map(|w| w.join(" ")).collect()
+    }
+
+    #[test]
+    fn chains_pipes_and_lists_split_into_commands() {
+        assert_eq!(progs("cargo build && cargo test -p x"), ["cargo build", "cargo test -p x"]);
+        assert_eq!(progs("git status; cargo test || echo no"), ["git status", "cargo test", "echo no"]);
+        assert_eq!(progs("cargo test 2>&1 | tail -5"), ["cargo test", "tail -5"]);
+        assert_eq!(progs("cargo build &> out.txt & wait"), ["cargo build", "wait"]);
+        assert_eq!(progs("cargo build\ncargo test"), ["cargo build", "cargo test"]);
+        assert_eq!(progs("cargo test > log.txt 2> err.txt"), ["cargo test"]);
+    }
+
+    #[test]
+    fn prefixes_that_only_change_how_it_runs_are_taken_off() {
+        assert_eq!(progs("FOO=1 BAR='a b' cargo test"), ["cargo test"]);
+        assert_eq!(progs("env -u X FOO=1 cargo nextest run"), ["cargo nextest run"]);
+        assert_eq!(progs("CARGO_INCREMENTAL=0 time nice -n 5 cargo build"), ["cargo build"]);
+        assert_eq!(progs("timeout 10m cargo test"), ["cargo test"]);
+        assert_eq!(progs("/usr/local/bin/cargo build")[0], "/usr/local/bin/cargo build");
+    }
+
+    #[test]
+    fn subshells_substitutions_and_sh_c_are_read_too() {
+        assert_eq!(progs("(cd crates/a && cargo test)"), ["cd crates/a", "cargo test"]);
+        assert_eq!(progs("echo $(cargo build 2>&1 | wc -l)"), ["cargo build", "wc -l", "echo $(cargo build 2>&1 | wc -l)"]);
+        assert_eq!(progs("x=`npm run build`"), ["npm run build"]);
+        assert_eq!(progs("sh -c 'cargo clippy -- -D warnings'"), ["cargo clippy -- -D warnings"]);
+        assert_eq!(progs("bash -lc \"cd x; cargo test\""), ["cd x", "cargo test"]);
+        assert_eq!(progs("if true; then cargo test; fi"), ["true", "cargo test"]);
+    }
+
+    #[test]
+    fn quotes_keep_words_and_comments_are_dropped() {
+        assert_eq!(commands("git commit -m 'cargo test && x'"), vec![vec!["git".to_string(), "commit".into(), "-m".into(), "cargo test && x".into()]]);
+        assert_eq!(progs("cargo test # cargo build"), ["cargo test"]);
+        assert_eq!(join(&["a b".into(), "c".into(), "it's".into()]), "'a b' c 'it'\\''s'");
+    }
+}

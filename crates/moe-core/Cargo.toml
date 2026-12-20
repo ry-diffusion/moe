@@ -16,6 +16,7 @@ serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 # Already in the lockfile through GPUI; parses the reset time and its timezone.
 jiff.workspace = true
+toml = "0.8"
 
 [dev-dependencies]
 moe-tmp = { path = "../moe-tmp" }

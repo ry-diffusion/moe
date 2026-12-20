@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized] target(s) in 0.4s
+────────────
+ Nextest run ID 00000000-0000-0000-0000-000000000000 with nextest profile: default
+    Starting 4 tests across 2 binaries (1 test skipped)
+        PASS [   0.004s] proj-a tests::adds
+        PASS [   0.005s] proj-a tests::b
+        FAIL [   0.010s] proj-a tests::subtracts
+        SLOW [> 60.000s] proj-a tests::slow
+        PASS [  61.000s] proj-a tests::slow
+────────────
+     Summary [  61.1s] 4 tests run: 3 passed, 1 failed, 1 skipped
