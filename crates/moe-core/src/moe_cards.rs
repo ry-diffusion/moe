@@ -107,7 +107,7 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
     // The card the call is about: input first, then the result ("card #40 added").
     let card_id = match name {
         "board_add" => hash_num(output),
-        "board_move" | "board_decide" | "board_link_design" | "spawn_worker" | "integrate" | "adr" => input["card"].as_i64(),
+        "board_move" | "board_decide" | "board_link_design" | "spawn_worker" | "integrate" | "adr" | "board_list" => input["card"].as_i64(),
         "send_message" | "stop_session" | "get_session" => session.as_ref().and_then(|s| s.1),
         _ => None,
     };
@@ -126,6 +126,12 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
     }
     if !failed { match name {
         "board_add" if c.title.is_none() => c.title = text("title").map(|t| clip(t, 90)),
+        // What was read: the card (above), else the lanes, else the project.
+        "board_list" if c.title.is_none() => {
+            let lanes = input["lanes"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).filter(|s| !s.is_empty());
+            let project = text("project").map(|p| p.trim_end_matches('/').rsplit('/').next().unwrap_or(p).to_string());
+            c.title = lanes.or(project);
+        }
         "board_move" => {
             c.lane = text("lane").map(|l| (String::new(), l.to_string()));
             c.detail = c.detail.or_else(|| text("note").map(|n| clip(n, 300)));
@@ -241,6 +247,10 @@ mod tests {
         let c = run("board_decide", json!({"card": 33, "text": "use X"}), "", State::Done).unwrap();
         assert_eq!(c.detail.as_deref(), Some("use X"));
         assert!(run("board_list", json!({}), "{}", State::Done).unwrap().target.is_none());
+        let c = run("board_list", json!({"card": 33}), "{}", State::Done).unwrap();
+        assert_eq!((c.title.as_deref(), c.target), (Some("Fila de mensagens"), Some(Target::Card(33))));
+        assert_eq!(run("board_list", json!({"lanes": ["building", "ready"]}), "{}", State::Done).unwrap().title.as_deref(), Some("building, ready"));
+        assert_eq!(run("board_list", json!({"project": "/x/proj-a"}), "{}", State::Done).unwrap().title.as_deref(), Some("proj-a"));
         let c = run("spawn_worker", json!({"card": 33, "brief": "b"}), r#"{"session_id":"k","branch":"moe/card-34"}"#, State::Done).unwrap();
         assert_eq!(c.args[1], ("what", "moe/card-34".to_string()));
         let c = run("send_message", json!({"session_id": 7, "message": "hi"}), "interrupted: session 7's turn was stopped", State::Done).unwrap();
