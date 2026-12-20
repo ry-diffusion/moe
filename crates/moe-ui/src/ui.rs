@@ -48,6 +48,8 @@ pub struct Ui {
     /// Tests drive the reveal's clock by hand.
     pub reveal_clock: Cell<Option<Instant>>,
     pub reveal_pending: Cell<bool>,
+    /// Renders of the window and what they cost (card #772).
+    pub frame_stats: crate::perf::FrameStats,
     /// Rows that were a queued bubble a frame before (card #648).
     pub dequeued_rows: RefCell<HashMap<(u64, usize), Instant>>,
     /// How many of your messages each session had queued at the last frame.
@@ -93,9 +95,15 @@ pub struct Ui {
     pub card_titles: HashMap<i64, String>,
     /// Hover state of the sidebar rows that carry hover-only actions (card #683).
     pub row_hover: HashMap<(&'static str, u64), bool>,
+    /// Card #771: the group column is on (Settings › General › Appearance; the shell sets it from the saved settings), and what the
+    /// sidebar is filtered to. The filter is this window's: it is not saved.
+    pub group_column: bool,
+    pub group_filter: crate::group_column::GroupFilter,
     pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// What the shell found about each presented file by path (card #699): the picture it read, or that the file is gone.
     pub presented: HashMap<String, crate::present::Presented>,
+    /// Every picture of the open conversation, for the image viewer's gallery (card #738); rebuilt when the transcript changes.
+    pub gallery: RefCell<crate::lightbox::GalleryCache>,
     /// `moe_core::segments` of each answer by (session, item index), with the text length it was cut for.
     pub(crate) segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
 }
@@ -114,6 +122,13 @@ impl Ui {
             self.style = style;
             self.list_key = None;
         }
+    }
+
+    /// The screen state of a window whose saved settings have the group column on or off (card #771).
+    #[must_use]
+    pub fn with_group_column(mut self, on: bool) -> Self {
+        self.group_column = on;
+        self
     }
 }
 
@@ -135,6 +150,7 @@ impl Default for Ui {
             reveal_on: std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"),
             reveal_clock: Cell::new(None),
             reveal_pending: Cell::new(false),
+            frame_stats: crate::perf::FrameStats::from_env(),
             dequeued_rows: RefCell::default(),
             queued_seen: RefCell::default(),
             chat_look: crate::chat_look::enabled(std::env::var(crate::chat_look::ROLLBACK_ENV).ok().as_deref()),
@@ -158,8 +174,11 @@ impl Default for Ui {
             band_cache: RefCell::default(),
             card_titles: HashMap::new(),
             row_hover: HashMap::new(),
+            group_column: false,
+            group_filter: crate::group_column::GroupFilter::All,
             textures: HashMap::new(),
             presented: HashMap::new(),
+            gallery: RefCell::default(),
             segments_cache: HashMap::new(),
         }
     }

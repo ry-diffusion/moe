@@ -148,7 +148,7 @@ pub fn tracker(key: impl Into<SharedString>) -> impl IntoElement {
     .size_full()
 }
 
-fn tracked(key: &str) -> Option<Bounds<Pixels>> {
+pub(crate) fn tracked(key: &str) -> Option<Bounds<Pixels>> {
     RECTS.with(|r| r.borrow().get(key).copied())
 }
 
@@ -381,6 +381,12 @@ fn close_start(phase: Phase, timeline: Timeline, elapsed: f32, has_target: bool)
 }
 
 impl MorphLayer {
+    /// The morph has landed (the real dialog shows) or nothing runs: what a latency measure waits for (card #738).
+    #[cfg(test)]
+    pub fn landed_or_idle(&self) -> bool {
+        self.active.as_ref().is_none_or(|a| a.phase == Phase::Landed)
+    }
+
     fn dialog_closed(&mut self, id: u64, cx: &mut Context<Self>) {
         // A newer dialog replaced the one that just closed: nothing to reverse.
         if CURRENT_ID.with(Cell::get) != id {

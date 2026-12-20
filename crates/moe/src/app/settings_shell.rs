@@ -134,6 +134,7 @@ impl Moe {
         match key {
             SettingKey::Notifications => self.notifications,
             SettingKey::ProgressInHeader => self.toasts.header(),
+            SettingKey::GroupColumn => self.ui.group_column,
             SettingKey::Thinking => self.thinking_expanded,
             SettingKey::BlastRadius => self.feat_blast_radius,
             SettingKey::AutoArchive => self.auto_archive,
@@ -150,6 +151,7 @@ impl Moe {
         match key {
             SettingKey::Notifications => self.notifications = on,
             SettingKey::ProgressInHeader => self.toasts.set_header(on),
+            SettingKey::GroupColumn => self.ui.group_column = on,
             SettingKey::Thinking => self.thinking_expanded = on,
             SettingKey::BlastRadius => self.feat_blast_radius = on,
             SettingKey::AutoArchive => self.auto_archive = on,

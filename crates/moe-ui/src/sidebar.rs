@@ -15,6 +15,7 @@ use moe_proto::SessionRead;
 
 use crate::menu::{MoeContextMenuExt as _};
 use crate::card_badge::leading_card_id;
+use crate::group_column::{Activity, GroupFilter};
 use crate::kit::{IC_MD, IC_SM, IC_XS, cds_icon_btn, eid, icon, icon_slot};
 use crate::session_index::{NO_BRANCH, SessionIndex};
 use crate::shell::{ShellActions, ShellReads};
@@ -32,6 +33,11 @@ use crate::ui::Ui;
 
 /// The sidebar's width, and the title bar's height it leaves room for.
 pub const SIDEBAR_W: f32 = 248.;
+
+/// What the open sidebar takes of the window: its own width, plus the group column's when that is on (card #771).
+pub fn left_width(ui: &Ui) -> f32 {
+    SIDEBAR_W + if ui.group_column { crate::group_column::COL_W } else { 0. }
+}
 pub const BAR_H: f32 = crate::chrome::BAR_H;
 const ROW_H: f32 = ROW_LIST;
 
@@ -57,6 +63,34 @@ fn shown_agents<S: ShellReads>(reads: &S, ix: &SessionIndex<'_>, cid: u64) -> (V
 fn agent_groups<S: ShellReads>(reads: &S, ix: &SessionIndex<'_>, cid: u64) -> Vec<AgentGroup> {
     let items: Vec<(u64, Option<i64>, &str)> = shown_agents(reads, ix, cid).0.iter().filter_map(|id| ix.get(*id).map(|s| (s.id(), leading_card_id(s), s.role()))).collect();
     order_agent_groups(&items)
+}
+
+/// The dot of a group in the group column (card #771), from what the sidebar already reads: the sessions it lists under the group's
+/// projects (the orchestrator, its agents, the chats and what they started) and the lane of the card each one works on. No new query.
+fn group_activity<S: ShellReads>(reads: &S, ix: &SessionIndex<'_>, projects: &[String]) -> Option<Activity> {
+    let mut facts: Vec<(bool, bool)> = vec![];
+    let mut note = |s: &dyn SessionRead| {
+        if !s.archived() {
+            let waiting = leading_card_id(s).and_then(|card| reads.card_badge_state(card)).is_some_and(|(lane, ..)| lane == "needs_you");
+            facts.push((s.working(), waiting));
+        }
+    };
+    for key in projects {
+        let proj = PathBuf::from(key);
+        if let Some(c) = reads.coordinator(&proj).and_then(|c| ix.get(c)) {
+            note(c);
+            ix.agents(c.id()).for_each(&mut note);
+        }
+        let wts = reads.worktrees_of(&proj);
+        let dirs: Vec<&std::path::Path> = wts.iter().map(|(d, _)| d.as_path()).collect();
+        for (dir, branch, _) in ix.chat_groups(&proj, &dirs) {
+            for s in ix.chats_in_group(&dir, &branch) {
+                note(*s);
+                ix.children(s.id()).iter().copied().for_each(&mut note);
+            }
+        }
+    }
+    Activity::of(facts)
 }
 
 /// Where a project row sits and what its hover counter shows (card #735).
@@ -411,10 +445,10 @@ impl Ui {
                 let cur = cur.clone();
                 e1.update(cx, |s, cx| crate::dialogs::group_name(s, Some((g, cur)), window, cx));
             }))
-            .item(PopupMenuItem::new(tr.2.clone()).on_click(move |_, _, cx| e3.update(cx, |s, cx| s.edit_layout(LayoutOp::MoveGroup(g, -1), cx))))
-            .item(PopupMenuItem::new(tr.3.clone()).on_click(move |_, _, cx| e4.update(cx, |s, cx| s.edit_layout(LayoutOp::MoveGroup(g, 1), cx))))
+            .item(PopupMenuItem::new(tr.2.clone()).on_click(move |_, _, cx| e3.update(cx, |s, cx| crate::group_column::edit_groups(s, LayoutOp::MoveGroup(g, -1), cx))))
+            .item(PopupMenuItem::new(tr.3.clone()).on_click(move |_, _, cx| e4.update(cx, |s, cx| crate::group_column::edit_groups(s, LayoutOp::MoveGroup(g, 1), cx))))
             .separator()
-            .item(PopupMenuItem::new(tr.1.clone()).on_click(move |_, _, cx| e2.update(cx, |s, cx| s.edit_layout(LayoutOp::DeleteGroup(g), cx))))
+            .item(PopupMenuItem::new(tr.1.clone()).on_click(move |_, _, cx| e2.update(cx, |s, cx| crate::group_column::edit_groups(s, LayoutOp::DeleteGroup(g), cx))))
         })
         .into_any_element()
     }
@@ -428,8 +462,10 @@ impl Ui {
         let mut vis_ids: Vec<u64> = vec![];
         // The Chat tab lists chats, not projects (card #647).
         let chat_tab = reads.tab() == MainTab::Chat;
-        let code_projects = if chat_tab { vec![] } else { reads.code_projects() };
-        let projects: &[PathBuf] = &code_projects;
+        // The group column (card #771) is about the Code projects whatever the tab, so with it on they are read in the Chat tab too.
+        let column_on = self.group_column;
+        let code_projects = if chat_tab && !column_on { vec![] } else { reads.code_projects() };
+        let projects: &[PathBuf] = if chat_tab { &[] } else { &code_projects };
         // Code leaves out what belongs to the Chat tab: the chats folder, the chats, their project sessions and helpers (card #670).
         let ix = SessionIndex::build(reads.sessions().all().filter(|s| chat_tab || !reads.hidden_from_code(s.id())));
         let wts_of: HashMap<&PathBuf, Vec<(PathBuf, String)>> = projects.iter().map(|proj| (proj, reads.worktrees_of(proj))).collect();
@@ -437,6 +473,9 @@ impl Ui {
         let layout = reads.sidebar_layout();
         let keys: Vec<String> = projects.iter().map(|p| p.display().to_string()).collect();
         let sections = layout.sections(&keys);
+        // With the column on, the list is one section: the filter's. Off, the filter is never read and the list is the one of before.
+        let filter = if column_on && !chat_tab { self.group_filter.resolve(&layout) } else { GroupFilter::All };
+        let sections: Vec<Section> = if filter == GroupFilter::All { sections } else { sections.into_iter().filter(|s| filter.keeps(s.slot)).collect() };
         let by_key: HashMap<String, &PathBuf> = projects.iter().map(|p| (p.display().to_string(), p)).collect();
         let folded_of: HashMap<&PathBuf, bool> = projects
             .iter()
@@ -487,7 +526,7 @@ impl Ui {
                     continue;
                 }
                 if sec.projects.is_empty() {
-                    list = list.child(div().pl(z(SP_5)).h(z(SECTION_H)).text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("grp-empty")));
+                    list = list.child(div().pl(z(SP_5)).h(z(SECTION_H)).text_size(z(TXT_SM)).text_color(p.subtle).child(i.t(if filter == GroupFilter::All { "grp-empty" } else { "gcol-empty" })));
                 }
             }
         for proj in sec.projects.iter().filter_map(|k| by_key.get(k).copied()) {
@@ -611,9 +650,19 @@ impl Ui {
             }
         }
         }
+        if filter == GroupFilter::Pinned && sections.is_empty() {
+            // Nothing is pinned: the Pinned section is not drawn at all (card #735), so the filter says why the list is empty.
+            list = list.child(div().debug_selector(|| "gcol-no-pinned".into()).px(z(SP_2)).pt(z(SP_3)).text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("gcol-no-pinned")));
+        }
         if chat_tab {
             list = self.chat_channels(reads, &visible, p, cx);
         }
+        let column = column_on.then(|| {
+            let col_keys: Vec<String> = code_projects.iter().map(|p| p.display().to_string()).collect();
+            let entries = crate::group_column::entries(&layout, &layout.sections(&col_keys), (i.t("gcol-all"), i.t("grp-pinned")), |projects| group_activity(reads, &ix, projects));
+            crate::group_column::column(entries, if chat_tab { None } else { Some(filter) }, p, cx)
+        });
+        let col_w = if column_on { crate::group_column::COL_W } else { 0. };
         let running_n = if chat_tab {
             reads.sessions().all().filter(|s| s.working() && !s.archived() && !moe_core::is_side(s.role())).count()
         } else {
@@ -879,9 +928,10 @@ impl Ui {
             })
             // The account footer: the reference's is 54 points tall with a 1-point rule on top (card #732).
             .child(v_flex().flex_none().h(z(crate::chrome::BAR_H)).justify_center().border_t_1().border_color(p.line).child(crate::sidebar_footer::sidebar_footer(reads, p, cx)));
-        div().flex_none().h_full().overflow_hidden().child(content).with_animation(eid("sidebar", reads.sidebar_anim()), crate::motion::timed(crate::motion::PANEL), move |el, v| {
+        // Off, the column adds no element and no style: the tree is the one of before (card #771).
+        div().flex_none().h_full().overflow_hidden().when(column_on, |d| d.flex().flex_row()).children(column).child(content).with_animation(eid("sidebar", reads.sidebar_anim()), crate::motion::timed(crate::motion::PANEL), move |el, v| {
             let t = if open { v } else { 1. - v };
-            el.w(z(w * t)).opacity(t)
+            el.w(z((w + col_w) * t)).opacity(t)
         })
     }
 }

@@ -310,9 +310,10 @@ impl Ui {
         if add + rem > 0 {
             words.push(h_flex().gap(z(SP_1)).text_size(z(TXT_SM)).font_family(mono.clone()).child(div().text_color(p.green).child(format!("+{add}"))).child(div().text_color(p.red).child(format!("−{rem}"))).into_any_element());
         }
-        words.push(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle).into_any_element());
+        words.push(div().debug_selector(|| "tool-arrow".into()).flex_none().child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle)).into_any_element());
         let generic = h_flex()
             .id(eid("tool", k))
+            .debug_selector(|| "tool-line".into())
             .gap(z(SP_2))
             .min_h(z(SP_5))
             .cursor_pointer()
@@ -378,6 +379,7 @@ impl Ui {
         let (in_btn, out_btn) = if input.is_some() { (expand, None) } else { (None, expand) };
         // Claude's result: "Input" only when there is one (cut to a few lines; the dialog has the rest), then "Output" (max-h 400 px).
         let body = v_flex()
+            .debug_selector(|| "tool-body".into())
             .w_full()
             .min_w_0()
             .mt(z(SP_2))
