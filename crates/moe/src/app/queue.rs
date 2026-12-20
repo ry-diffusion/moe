@@ -582,6 +582,15 @@ impl moe_ui::shell::ShellActions for Moe {
         self.pop_set(crate::app::exits::Pop::Ctx, open, cx);
     }
 
+    fn composer_pick_machine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_machine(id, window, cx);
+    }
+
+    fn composer_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::info!("composer: add machine; opening Settings → Connections");
+        self.open_settings_page(moe_ui::settings::PAGE_CONNECTIONS, window, cx);
+    }
+
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         Moe::create_example(self, key, window, cx);
     }

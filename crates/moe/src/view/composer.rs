@@ -5,7 +5,37 @@ use crate::theme::Pal;
 use moe_ui::composer::{AgentOpt, ComposerProps, ModelPick, SleepBand, SlashList};
 use super::*;
 
+/// The id of this computer in the composer's machine picker.
+const HERE: &str = "here";
+
 impl Moe {
+    /// "Where the session runs" (card #749): this computer, where every session of this window runs, and the other Moe the Connect screen
+    /// links to (ADR 0087; debug builds only, as that screen). "Add machine…" opens that screen, so it is offered only where it exists.
+    pub(crate) fn machine_pick(&self, cx: &gpui::App) -> moe_ui::composer::MachinePick {
+        use moe_ui::composer::{Machine, MachinePick, MachineState};
+        let os = match std::env::consts::OS {
+            "macos" => "macOS",
+            "linux" => "Linux",
+            "windows" => "Windows",
+            other => other,
+        };
+        let mut machines = vec![Machine { id: HERE.into(), name: self.i18n.t("this-computer"), os: Some(os.into()), state: MachineState::Here, current: true }];
+        if let Some((addr, state)) = self.settings_shell.connect_ui.as_ref().and_then(|c| c.read(cx).machine()) {
+            machines.push(Machine { id: format!("link:{addr}"), name: addr, os: None, state, current: false });
+        }
+        MachinePick { machines, can_add: cfg!(debug_assertions) }
+    }
+
+    /// A machine picked in the composer: this computer is where the session already runs; another one is reached through its own screen
+    /// (Settings → Connect to another Moe), which owns the link and its token. Nothing here opens a connection.
+    pub(crate) fn pick_machine(&mut self, id: &str, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if id == HERE {
+            return;
+        }
+        tracing::info!(machine = id, "composer: another machine picked; opening its screen in Settings");
+        self.open_settings_page(moe_ui::settings::PAGE_CONNECTIONS, window, cx);
+    }
+
     /// "Sleeping until 13:00 · Message will be sent at 13:00" with a Wake now button (card #151).
     pub(crate) fn sleep_snap(&self) -> Option<(u64, String)> {
         let sid = self.current_id()?;
@@ -63,11 +93,15 @@ impl Moe {
             gutter,
             images: self.attachments.clone(),
             files: self.files.clone(),
+            file_uploads: vec![],
+            attach_hint: None,
+            read_only: false,
             design_chips: self.ui.design_chips(&self.i18n, p, cx),
             slash,
             sleep: self.exits.sleep.shown().map(|(snap, leaving)| SleepBand { sid: snap.0, at: snap.1.clone(), leaving }),
             folder,
             branch: self.current().and_then(|s| s.branch_name().map(str::to_string)),
+            machines: Some(self.machine_pick(cx)),
             can_pick_folder: self.current().is_none(),
             model: self.model_pick(),
             mode: self.current().map_or_else(|| self.new_perm_mode.clone(), |s| s.perm_mode().to_string()),

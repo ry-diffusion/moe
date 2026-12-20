@@ -16,6 +16,7 @@ pub fn start(url: String) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
     gpui::platform::web_init();
     let (client, socket) = crate::socket::connect(&url)?;
+    let host = crate::host_of(&url);
     let (wake_tx, mut wake_rx) = futures::channel::mpsc::unbounded::<()>();
     client.on_wake(move || {
         let _ = wake_tx.unbounded_send(());
@@ -34,7 +35,13 @@ pub fn start(url: String) -> Result<(), JsValue> {
         let into = slot.clone();
         let opened = cx.open_window(WindowOptions::default(), move |window, cx| {
             moe_ui::theme::apply_theme_with(None, Some(window), cx);
-            let v = cx.new(|cx| WebShell::new(Box::new(client), window, cx));
+            let v = cx.new(|cx| {
+                let mut shell = WebShell::new(Box::new(client), window, cx);
+                if let Some(h) = host {
+                    shell.set_host(h);
+                }
+                shell
+            });
             *into.borrow_mut() = Some(v.clone());
             cx.new(|cx| Root::new(v, window, cx))
         });

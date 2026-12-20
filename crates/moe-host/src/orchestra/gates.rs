@@ -270,6 +270,11 @@ impl GateQueue {
         }
     }
 
+    /// Whether the ticket has been served (it took its slot, or a later one did).
+    pub fn served(&self, ticket: u64) -> bool {
+        self.serving >= ticket
+    }
+
     pub fn set_cap(&mut self, cap: usize) {
         self.cap = cap.max(1);
     }
@@ -295,6 +300,21 @@ static GATE_QUEUE: (std::sync::Mutex<GateQueue>, std::sync::Condvar) = (std::syn
 
 fn gate_queue() -> std::sync::MutexGuard<'static, GateQueue> {
     GATE_QUEUE.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+thread_local! {
+    /// The ticket of the gate thread now waiting, set while its stuck callback runs so the callback can tell when its card is served.
+    static WAITING_TICKET: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The ticket of the gate thread whose stuck callback is running (0 outside one).
+pub fn waiting_ticket() -> u64 {
+    WAITING_TICKET.with(std::cell::Cell::get)
+}
+
+/// Whether `ticket` still waits for its slot.
+pub fn ticket_waits(ticket: u64) -> bool {
+    ticket != 0 && !gate_queue().served(ticket)
 }
 
 /// A held gate slot; released on drop (also on panic).
@@ -382,7 +402,9 @@ fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn Fn
                 let (waited, (_, on_stuck)) = (began.elapsed(), stuck.take().expect("checked above"));
                 drop(q);
                 tracing::warn!(secs = waited.as_secs(), "gates have waited for a gate slot past the limit; a slot may be leaked");
+                WAITING_TICKET.with(|t| t.set(ticket));
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_stuck));
+                WAITING_TICKET.with(|t| t.set(0));
                 q = gate_queue();
                 continue;
             }
@@ -417,6 +439,11 @@ pub fn set_gate_slots(n: usize) {
 /// in a project's WIP (ADR 0092). The slots are machine-wide, so this is too.
 pub fn gates_running() -> usize {
     gate_queue().running()
+}
+
+/// Gates waiting for a slot right now (the head of the line included).
+pub fn gates_waiting() -> usize {
+    gate_queue().waiting()
 }
 
 /// The note a queued card shows while it waits for a gate slot.
@@ -465,11 +492,12 @@ pub fn slot_wait_limit(root: &Path) -> Duration {
 }
 
 /// The watchdog pair for `run_in_gate_slot_watched`: after `slot_wait_limit(root)` it queues a notice for the
-/// project's coordinator (`card`'s gates have waited too long).
+/// project's coordinator (`card`'s gates have waited too long). It does not say "leaked" by itself: `gate_stuck::watch` looks
+/// at who holds the slot first (card #798).
 pub fn slot_watchdog(root: &Path, card: i64) -> (Duration, Box<dyn FnOnce() + Send>) {
     let limit = slot_wait_limit(root);
     let project = root.to_path_buf();
-    (limit, Box::new(move || push_gate_notice(&project, super::gate_disk::stuck_wait_notice(card, limit.as_secs() / 60, gates_running(), super::gate_disk::disk_wait_now()))))
+    (limit, Box::new(move || super::gate_stuck::watch(project, card, limit, waiting_ticket())))
 }
 
 /// A notice the gate machinery wants the coordinator to see; the shell drains them (they come from gate threads).

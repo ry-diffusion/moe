@@ -1,21 +1,32 @@
-//! Settings → General → "Remote access" (card #546, ADR 0049 section 7.1, ADR 0064): turn the embedded daemon's `/v1` listener on and off,
-//! list the paired devices and revoke them.
+//! Settings → Remote (card #546, ADR 0049 section 7.1, ADR 0064; the new look of card #749): the switch that accepts connections, the
+//! paired devices with their scope, last access, scope change and revoke, the browser's Origin allowlist as read-only text (ADR 0101), and
+//! the pairing panel (a one-time code with its QR and a countdown).
 //!
-//! The rules live in `moe_daemon::remote::Remote`, the same code `moe-daemon run --listen` uses; this file is only the screen. The listener
-//! is off at every start. Turning it on asks the system for Touch ID or the password first (off the UI thread), and a cancel or a failure
-//! leaves everything off. [`RemoteSection::lines`] is the whole text of the screen as data, so a headless test can read it.
+//! The rules live in `moe_daemon`: [`Remote`] owns the listener, revoke and the scope change (`Auth::grant`, as `moe-daemon grant`), and a
+//! pairing is the same [`PairingWindow`] that `moe-daemon pair` opens. This file is only the screen; it adds no way in. The listener is off
+//! at every start. Turning it on asks the system for Touch ID or the password first (off the UI thread), and a cancel or a failure leaves
+//! everything off. [`RemoteSection::lines`] is the whole text of the screen as data, so a headless test can read it.
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::{Sizable as _, h_flex, v_flex};
-use gpui::component::Disableable as _;
-use gpui::{AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px};
+use gpui::component::button::Button;
+use gpui::component::switch::Switch;
+use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui::{
+    AnyElement, AppContext as _, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Task,
+    Window, div, prelude::FluentBuilder as _, px,
+};
+use moe_core::ph;
 use moe_daemon::auth::DeviceView;
+use moe_daemon::cli::{PairingWindow, qr_modules};
 use moe_daemon::policy::Scope;
 use moe_daemon::remote::{EnableError, Remote};
 use moe_host::settings::{remote_enabled, set_remote_enabled};
 use moe_i18n::I18n;
+use moe_ui::kit::icon;
+use moe_ui::scale::{RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4, TXT_BASE, TXT_MD, TXT_SM};
 
 use crate::theme::Pal;
 
@@ -25,6 +36,9 @@ pub enum Notice {
     Refused(RefusedWhy),
     Revoked { name: String, last: bool },
     RevokeFailed(String),
+    Granted { name: String, scope: Scope },
+    GrantFailed(String),
+    PairFailed(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,22 +68,89 @@ impl From<EnableError> for RefusedWhy {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceRow {
     pub id: String,
-    pub text: String,
+    pub name: String,
+    /// "last access: …"
+    pub seen: String,
     pub control: bool,
+    /// The whole row as one line, for the test and for screen readers.
+    pub text: String,
+}
+
+/// Where a pairing panel is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PairState {
+    /// The code is out and no device used it yet.
+    Waiting,
+    /// A device paired with it: its name and scope. The listener is closed.
+    Paired { name: String, scope: Scope },
+    /// Two minutes passed; the listener is closed.
+    Expired,
+}
+
+/// The pairing panel: the scope picked, the open window (code, listener) and what happened.
+pub struct Pairing {
+    pub scope: Scope,
+    window: Option<PairingWindow>,
+    /// The code as it was shown, kept after the window closes so the panel does not jump.
+    code: String,
+    /// The QR of the window's URI: width and dark modules.
+    qr: Option<(usize, Vec<bool>)>,
+    expires_at_ms: u64,
+    /// Devices that were paired before this code: a new id is the one that used it.
+    known: HashSet<String>,
+    pub state: PairState,
+}
+
+impl Pairing {
+    #[cfg(test)]
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    #[cfg(test)]
+    /// The listener's address while the window is open.
+    pub fn addr(&self) -> Option<std::net::SocketAddr> {
+        self.window.as_ref().map(PairingWindow::addr)
+    }
+}
+
+/// `m:ss` until the code expires.
+pub fn countdown(now_ms: u64, expires_at_ms: u64) -> String {
+    let s = expires_at_ms.saturating_sub(now_ms).div_ceil(1000);
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// The code in the panel: the groups of five with spaces, three to a line.
+pub fn code_lines(code: &str) -> Vec<String> {
+    let groups: Vec<&str> = code.split('-').collect();
+    groups.chunks(3).map(|c| c.join(" ")).collect()
+}
+
+/// Reads the browser's Origin allowlist (ADR 0101) when the page draws. Read-only: the screen never writes it.
+pub type OriginsFn = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// The allowlist the daemon itself reads: the environment plus `web.conf` in the data directory.
+pub fn configured_origins() -> OriginsFn {
+    let policy = moe_daemon::browser::configured(moe_db::data_dir());
+    Arc::new(move || policy().origins)
 }
 
 pub struct RemoteSection {
     remote: Arc<Remote>,
     i18n: Arc<I18n>,
+    origins: OriginsFn,
     asking: bool,
     notice: Option<Notice>,
     /// The preference as it was when the app started: "it was on before the last restart" (the listener itself is off).
     was_on_at_start: bool,
+    pairing: Option<Pairing>,
+    /// The one-second tick of an open pairing panel (countdown and "did a device use the code").
+    _tick: Option<Task<()>>,
 }
 
 impl RemoteSection {
-    pub fn new(remote: Arc<Remote>, i18n: Arc<I18n>) -> Self {
-        Self { remote, i18n, asking: false, notice: None, was_on_at_start: remote_enabled() }
+    pub fn new(remote: Arc<Remote>, i18n: Arc<I18n>, origins: OriginsFn) -> Self {
+        Self { remote, i18n, origins, asking: false, notice: None, was_on_at_start: remote_enabled(), pairing: None, _tick: None }
     }
 
     pub fn set_i18n(&mut self, i18n: Arc<I18n>) {
@@ -78,6 +159,11 @@ impl RemoteSection {
 
     pub fn is_on(&self) -> bool {
         self.remote.addr().is_some()
+    }
+
+    #[cfg(test)]
+    pub fn pairing(&self) -> Option<&Pairing> {
+        self.pairing.as_ref()
     }
 
     /// "Turn on…": the system prompt runs on a background thread; the answer comes back here. Nothing is bound before it passes.
@@ -119,7 +205,7 @@ impl RemoteSection {
 
     /// "Revoke": the device's hash is deleted and its open sockets close in the same step.
     pub fn revoke(&mut self, id: &str, cx: &mut Context<Self>) {
-        let name = self.remote.devices().into_iter().find(|d| d.id == id).map_or_else(|| id.to_string(), |d| d.name);
+        let name = self.name_of(id);
         let was_on = self.is_on();
         self.notice = Some(match self.remote.revoke(id) {
             Ok(_) => {
@@ -137,23 +223,127 @@ impl RemoteSection {
         cx.notify();
     }
 
-    fn device_text(&self, d: &DeviceView, now: i64) -> String {
+    /// The scope badge: control ↔ read, through `Remote::grant` (the host's own grant, audited).
+    pub fn toggle_scope(&mut self, id: &str, cx: &mut Context<Self>) {
+        let name = self.name_of(id);
+        let Some(now) = self.remote.devices().into_iter().find(|d| d.id == id).map(|d| d.scope) else { return };
+        let to = if now == Scope::Control { Scope::Read } else { Scope::Control };
+        self.notice = Some(match self.remote.grant(id, to) {
+            Ok(d) => Notice::Granted { name, scope: d.scope },
+            Err(e) => {
+                tracing::warn!(device = id, error = ?e, "scope change from Settings failed");
+                Notice::GrantFailed(name)
+            }
+        });
+        cx.notify();
+    }
+
+    fn name_of(&self, id: &str) -> String {
+        self.remote.devices().into_iter().find(|d| d.id == id).map_or_else(|| id.to_string(), |d| d.name)
+    }
+
+    /// "Pair device…": opens a pairing window with `scope` (control by default, as ADR 0064 says) and starts the panel's tick.
+    pub fn open_pairing(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        self.pairing = None;
+        match self.remote.open_pairing(scope) {
+            Ok(window) => {
+                let known = self.remote.devices().into_iter().map(|d| d.id).collect();
+                let code = window.code().to_string();
+                let qr = qr_modules(&window.uri());
+                let expires_at_ms = window.expires_at_ms();
+                self.pairing = Some(Pairing { scope, window: Some(window), code, qr, expires_at_ms, known, state: PairState::Waiting });
+                self.notice = None;
+                self.start_tick(cx);
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "pairing window did not open");
+                self.notice = Some(Notice::PairFailed(e));
+            }
+        }
+        cx.notify();
+    }
+
+    /// The scope cards of the panel: a code is tied to its scope, so picking the other one makes a new code.
+    pub fn pick_pair_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        if self.pairing.as_ref().is_some_and(|p| p.scope != scope || p.state != PairState::Waiting) {
+            self.open_pairing(scope, cx);
+        }
+    }
+
+    /// "Cancel" or ×: closes the listener with the panel.
+    pub fn close_pairing(&mut self, cx: &mut Context<Self>) {
+        self.pairing = None;
+        self._tick = None;
+        cx.notify();
+    }
+
+    fn start_tick(&mut self, cx: &mut Context<Self>) {
+        self._tick = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let Ok(open) = this.update(cx, |s, cx| {
+                    s.check_pairing();
+                    cx.notify();
+                    s.pairing.as_ref().is_some_and(|p| p.state == PairState::Waiting)
+                }) else {
+                    return;
+                };
+                if !open {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// Did a new device use the code, or did it expire? Either way the listener closes, as `moe-daemon pair` does.
+    pub fn check_pairing(&mut self) {
+        let now = self.remote.now_ms();
+        let devices = self.remote.devices();
+        let Some(p) = self.pairing.as_mut().filter(|p| p.state == PairState::Waiting) else { return };
+        if let Some(d) = devices.iter().find(|d| !p.known.contains(&d.id)) {
+            tracing::info!(device = %d.id, "a device paired from the Settings panel");
+            p.state = PairState::Paired { name: d.name.clone(), scope: d.scope };
+            p.window = None;
+        } else if now >= p.expires_at_ms {
+            p.state = PairState::Expired;
+            p.window = None;
+        }
+    }
+
+    fn seen_text(&self, d: &DeviceView, now: i64) -> String {
         let i = &self.i18n;
-        let scope = i.t(match d.scope {
+        if d.last_seen <= 0 || d.last_seen == d.created_at && d.last_addr.is_none() {
+            return i.t("set-remote-seen-never");
+        }
+        let secs = (now - d.last_seen).max(0);
+        let when = match secs {
+            0..=119 => i.t("set-remote-ago-now"),
+            120..=3599 => i.ta("set-remote-ago-min", &[("n", (secs / 60).into())]),
+            3600..=86_399 => i.ta("set-remote-ago-h", &[("n", (secs / 3600).into())]),
+            86_400..=172_799 => i.t("set-remote-ago-yesterday"),
+            _ => i.ta("set-remote-ago-days", &[("n", (secs / 86_400).into())]),
+        };
+        i.ta("set-remote-seen", &[("when", when.into())])
+    }
+
+    fn scope_text(&self, s: Scope) -> String {
+        self.i18n.t(match s {
             Scope::Control => "set-remote-scope-control",
             Scope::Read => "set-remote-scope-read",
-        });
-        let seen = if d.last_seen <= 0 || d.last_seen == d.created_at && d.last_addr.is_none() {
-            i.t("set-remote-seen-never")
-        } else {
-            i.ta("set-remote-seen", &[("ago", ago(now - d.last_seen).into())])
-        };
-        i.ta("set-remote-device", &[("name", d.name.clone().into()), ("scope", scope.into()), ("seen", seen.into())])
+        })
     }
 
     pub fn rows(&self) -> Vec<DeviceRow> {
         let now = moe_db::now();
-        self.remote.devices().iter().map(|d| DeviceRow { id: d.id.clone(), text: self.device_text(d, now), control: d.scope == Scope::Control }).collect()
+        self.remote
+            .devices()
+            .iter()
+            .map(|d| {
+                let seen = self.seen_text(d, now);
+                let text = format!("{} · {} · {}", d.name, self.scope_text(d.scope), seen);
+                DeviceRow { id: d.id.clone(), name: d.name.clone(), seen, control: d.scope == Scope::Control, text }
+            })
+            .collect()
     }
 
     fn notice_text(&self, n: &Notice) -> String {
@@ -168,10 +358,13 @@ impl RemoteSection {
             Notice::Revoked { name, last: false } => i.ta("set-remote-revoked", &[("name", name.clone().into())]),
             Notice::Revoked { name, last: true } => i.ta("set-remote-revoked-last", &[("name", name.clone().into())]),
             Notice::RevokeFailed(name) => i.ta("set-remote-revoke-failed", &[("name", name.clone().into())]),
+            Notice::Granted { name, scope } => i.ta("set-remote-granted", &[("name", name.clone().into()), ("scope", self.scope_text(*scope).into())]),
+            Notice::GrantFailed(name) => i.ta("set-remote-grant-failed", &[("name", name.clone().into())]),
+            Notice::PairFailed(why) => i.ta("set-remote-pair-failed", &[("why", why.clone().into())]),
         }
     }
 
-    /// The state line: on with its address, or off.
+    /// The switch's second line: where it listens when on, the rule when off.
     fn state_line(&self) -> String {
         match self.remote.addr() {
             Some(a) => self.i18n.ta("set-remote-state-on", &[("addr", a.to_string().into())]),
@@ -179,7 +372,7 @@ impl RemoteSection {
         }
     }
 
-    /// What goes between the state and the warning: the prompt wait, the "was on before the restart" hint, the last action's result.
+    /// What goes between the switch and the list: the prompt wait, the "was on before the restart" hint, the last action's result.
     fn notes(&self) -> Vec<String> {
         let i = &self.i18n;
         let mut v = Vec::new();
@@ -195,71 +388,337 @@ impl RemoteSection {
         v
     }
 
+    fn pair_status(&self, p: &Pairing) -> String {
+        let i = &self.i18n;
+        match &p.state {
+            PairState::Waiting => format!("{} · {}", i.t("set-pair-none-yet"), i.t("set-pair-waiting")),
+            PairState::Paired { name, scope } => i.ta("set-pair-done", &[("name", name.clone().into()), ("scope", self.scope_text(*scope).into())]),
+            PairState::Expired => i.t("set-pair-expired"),
+        }
+    }
+
+    #[cfg(test)]
+    fn pair_lines(&self, p: &Pairing) -> Vec<String> {
+        let i = &self.i18n;
+        let mut v = vec![i.t("set-pair-title"), i.t("set-pair-hint"), i.t("set-pair-what"), i.t("set-pair-control"), i.t("set-pair-control-d"), i.t("set-pair-read"), i.t("set-pair-read-d")];
+        if p.state == PairState::Waiting {
+            v.push(i.t("set-pair-point"));
+            v.extend(code_lines(&p.code));
+            v.push(i.ta("set-pair-expires", &[("left", countdown(self.remote.now_ms(), p.expires_at_ms).into())]));
+            v.push(i.t("set-pair-name"));
+            v.push(i.t("set-pair-name-d"));
+        }
+        v.push(self.pair_status(p));
+        v.push(i.t("set-pair-later"));
+        v.push(i.t("set-pair-cancel"));
+        v.push(i.t("set-pair-again"));
+        v
+    }
+
     #[cfg(test)]
     /// Every line of text the section shows, top to bottom (the headless test reads this; `render` draws the same strings).
     pub fn lines(&self) -> Vec<String> {
         let i = &self.i18n;
-        let mut v = vec![self.state_line()];
+        if let Some(p) = &self.pairing {
+            return self.pair_lines(p);
+        }
+        let mut v = vec![i.t("set-remote-pair"), i.t("set-remote-conn"), i.t("set-remote-accept"), self.state_line()];
         v.extend(self.notes());
         v.push(i.t("set-remote-warning"));
         v.push(i.t("set-remote-devices"));
+        v.push(i.ta("set-remote-idle", &[("days", self.remote.idle_days().into())]));
         let rows = self.rows();
         if rows.is_empty() {
             v.push(i.t("set-remote-devices-none"));
         }
-        v.extend(rows.into_iter().map(|r| r.text));
+        for r in rows {
+            v.push(r.text);
+            v.push(i.t("set-remote-revoke"));
+        }
+        v.push(i.t("set-remote-origins"));
+        v.push(i.t("set-remote-origins-d"));
+        let origins = (self.origins)();
+        if origins.is_empty() {
+            v.push(i.t("set-remote-origins-none"));
+        }
+        v.extend(origins);
+        v.push(i.t("set-remote-origins-edit"));
         v
     }
-}
 
-/// `3 min`-style age for the list, with no extra translation keys: the number and a unit letter read the same in both languages.
-fn ago(secs: i64) -> String {
-    match secs.max(0) {
-        s @ 0..=59 => format!("{s}s"),
-        s @ 60..=3599 => format!("{}m", s / 60),
-        s @ 3600..=86_399 => format!("{}h", s / 3600),
-        s => format!("{}d", s / 86_400),
+    fn group_title(title: String, hint: Option<String>, p: &Pal) -> impl IntoElement {
+        h_flex()
+            .w_full()
+            .justify_between()
+            .gap(px(SP_3))
+            .pt(px(SP_3))
+            .pb(px(SP_1))
+            .child(div().text_size(px(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.muted).child(title))
+            .when_some(hint, |d, h| d.child(div().min_w_0().truncate().text_size(px(TXT_SM)).text_color(p.subtle).child(h)))
+    }
+
+    fn card(p: &Pal) -> gpui::Div {
+        v_flex().w_full().rounded(px(RAD_MD)).border_1().border_color(p.border).bg(p.card).px(px(SP_4))
+    }
+
+    fn scope_badge(&self, n: usize, control: bool, id: String, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let (bg, fg) = if control { (p.acc.opacity(0.16), p.acc) } else { (p.fill, p.subtle) };
+        let label = self.scope_short(control);
+        let tip = self.i18n.t(if control { "set-remote-make-read" } else { "set-remote-make-control" });
+        div()
+            .id(("remote-scope", n))
+            .debug_selector(move || format!("remote-scope-{n}"))
+            .px(px(7.))
+            .py(px(2.))
+            .rounded(px(RAD_SM))
+            .bg(bg)
+            .text_size(px(TXT_SM))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(fg)
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.8))
+            .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |s, _, _, cx| s.toggle_scope(&id, cx)))
+            .child(label)
+    }
+
+    fn scope_short(&self, control: bool) -> String {
+        self.i18n.t(if control { "set-remote-badge-control" } else { "set-remote-badge-read" })
+    }
+
+    fn render_main(&self, p: &Pal, mono: gpui::SharedString, cx: &mut Context<Self>) -> AnyElement {
+        let i = self.i18n.clone();
+        let on = self.is_on();
+        let pair_btn = div().debug_selector(|| "remote-pair".into()).child(
+            Button::new("remote-pair").small().label(i.t("set-remote-pair")).on_click(cx.listener(|s, _, _, cx| s.open_pairing(Scope::Control, cx))),
+        );
+        let switch = div().debug_selector(|| "remote-switch".into()).child(Switch::new("remote-switch").checked(on).disabled(self.asking).on_click(cx.listener(|s, v: &bool, _, cx| {
+            if *v { s.turn_on(cx) } else { s.turn_off(cx) }
+        })));
+        let mut col = v_flex().w_full().gap(px(SP_1)).child(h_flex().w_full().justify_end().child(pair_btn));
+        col = col.child(Self::group_title(i.t("set-remote-conn"), None, p)).child(
+            Self::card(p).py(px(SP_3)).child(
+                h_flex()
+                    .gap(px(SP_3))
+                    .items_center()
+                    .child(v_flex().flex_1().min_w_0().child(div().text_size(px(TXT_BASE)).child(i.t("set-remote-accept"))).child(div().text_size(px(TXT_SM)).text_color(p.subtle).child(self.state_line())))
+                    .child(switch),
+            ),
+        );
+        for t in self.notes() {
+            col = col.child(div().debug_selector(|| "remote-note".into()).text_size(px(TXT_SM)).text_color(p.muted).child(t));
+        }
+        col = col.child(div().text_size(px(TXT_SM)).text_color(p.red).child(i.t("set-remote-warning")));
+
+        col = col.child(Self::group_title(i.t("set-remote-devices"), Some(i.ta("set-remote-idle", &[("days", self.remote.idle_days().into())])), p));
+        let rows = self.rows();
+        let mut list = Self::card(p);
+        if rows.is_empty() {
+            list = list.child(div().py(px(SP_3)).text_size(px(TXT_MD)).text_color(p.subtle).child(i.t("set-remote-devices-none")));
+        }
+        let count = rows.len();
+        for (n, r) in rows.into_iter().enumerate() {
+            let id = r.id.clone();
+            let revoke = div().debug_selector(move || format!("remote-revoke-{n}")).child(
+                Button::new(("remote-revoke", n)).small().label(i.t("set-remote-revoke")).on_click(cx.listener(move |s, _, _, cx| s.revoke(&id, cx))),
+            );
+            let badge = self.scope_badge(n, r.control, r.id.clone(), p, cx);
+            list = list.child(
+                h_flex()
+                    .debug_selector(move || format!("remote-device-{n}"))
+                    .gap(px(SP_3))
+                    .py(px(SP_2))
+                    .items_center()
+                    .when(n + 1 < count, |d| d.border_b_1().border_color(p.line))
+                    .child(icon(ph!("laptop"), 16., p.muted))
+                    .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(px(TXT_BASE)).child(r.name)).child(div().text_size(px(TXT_SM)).text_color(p.subtle).child(r.seen)))
+                    .child(badge)
+                    .child(revoke),
+            );
+        }
+        col = col.child(list);
+
+        // The browser's allowlist is shown, never edited here (ADR 0101; web.conf is the operator's file).
+        col = col.child(Self::group_title(i.t("set-remote-origins"), Some(i.t("set-remote-origins-d")), p));
+        let origins = (self.origins)();
+        let mut olist = Self::card(p).debug_selector(|| "remote-origins".into());
+        if origins.is_empty() {
+            olist = olist.child(div().py(px(SP_3)).text_size(px(TXT_MD)).text_color(p.subtle).child(i.t("set-remote-origins-none")));
+        }
+        let ocount = origins.len();
+        for (n, o) in origins.into_iter().enumerate() {
+            olist = olist.child(
+                h_flex()
+                    .gap(px(SP_3))
+                    .py(px(SP_2))
+                    .items_center()
+                    .when(n + 1 < ocount, |d| d.border_b_1().border_color(p.line))
+                    .child(icon(ph!("shield"), 13., p.subtle))
+                    .child(div().min_w_0().truncate().font_family(mono.clone()).text_size(px(TXT_MD)).child(o)),
+            );
+        }
+        col = col.child(olist).child(div().text_size(px(TXT_SM)).text_color(p.subtle).child(i.t("set-remote-origins-edit")));
+        col.into_any_element()
+    }
+
+    fn scope_card(&self, scope: Scope, picked: bool, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let i = &self.i18n;
+        let (title, desc, key) = match scope {
+            Scope::Control => (i.t("set-pair-control"), i.t("set-pair-control-d"), "control"),
+            Scope::Read => (i.t("set-pair-read"), i.t("set-pair-read-d"), "read"),
+        };
+        h_flex()
+            .id(key)
+            .debug_selector(move || format!("pair-scope-{key}"))
+            .flex_1()
+            .items_start()
+            .gap(px(SP_2))
+            .p(px(SP_3))
+            .rounded(px(RAD_MD))
+            .border_1()
+            .border_color(if picked { p.text } else { p.border })
+            .when(picked, |d| d.bg(p.hover))
+            .cursor_pointer()
+            .on_click(cx.listener(move |s, _, _, cx| s.pick_pair_scope(scope, cx)))
+            // The radio is drawn, not an icon: a ring, filled in the middle when picked.
+            .child(
+                div()
+                    .flex_none()
+                    .mt(px(2.))
+                    .size(px(14.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if picked { p.text } else { p.subtle })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(picked, |d| d.child(div().size(px(6.)).rounded_full().bg(p.text))),
+            )
+            .child(v_flex().min_w_0().child(div().text_size(px(TXT_BASE)).child(title)).child(div().text_size(px(TXT_SM)).text_color(p.subtle).child(desc)))
+    }
+
+    fn qr(&self, pr: &Pairing) -> AnyElement {
+        // The QR is drawn black on white whatever the theme: a camera reads it best that way.
+        let Some((w, dark)) = pr.qr.as_ref() else { return div().into_any_element() };
+        let cell = (150. / *w as f32).floor().max(1.);
+        let mut grid = v_flex();
+        for row in dark.chunks(*w) {
+            grid = grid.child(h_flex().children(row.iter().map(|d| div().size(px(cell)).when(*d, |c| c.bg(gpui::black())))));
+        }
+        div().debug_selector(|| "pair-qr".into()).flex_none().p(px(SP_2)).rounded(px(RAD_SM)).bg(gpui::white()).child(grid).into_any_element()
+    }
+
+    fn render_pairing(&self, pr: &Pairing, p: &Pal, mono: gpui::SharedString, cx: &mut Context<Self>) -> AnyElement {
+        let i = self.i18n.clone();
+        let close = div().id("pair-close").debug_selector(|| "pair-close".into()).cursor_pointer().on_click(cx.listener(|s, _, _, cx| s.close_pairing(cx))).child(icon(ph!("x"), 14., p.subtle));
+        let mut col = v_flex()
+            .debug_selector(|| "pair-panel".into())
+            .w_full()
+            .gap(px(SP_3))
+            .p(px(SP_4))
+            .rounded(px(RAD_MD))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.card)
+            .shadow(p.card_shadow())
+            .child(
+                h_flex()
+                    .items_start()
+                    .justify_between()
+                    .child(v_flex().child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(i.t("set-pair-title"))).child(div().text_size(px(TXT_MD)).text_color(p.muted).child(i.t("set-pair-hint"))))
+                    .child(close),
+            )
+            .child(div().text_size(px(TXT_MD)).text_color(p.muted).child(i.t("set-pair-what")))
+            .child(h_flex().gap(px(SP_2)).child(self.scope_card(Scope::Control, pr.scope == Scope::Control, p, cx)).child(self.scope_card(Scope::Read, pr.scope == Scope::Read, p, cx)));
+        if pr.state == PairState::Waiting {
+            let code = pr.code.clone();
+            let copy = div()
+                .id("pair-copy")
+                .debug_selector(|| "pair-copy".into())
+                .cursor_pointer()
+                .tooltip({
+                    let t = i.t("set-pair-copy");
+                    move |window, cx| gpui::component::tooltip::Tooltip::new(t.clone()).build(window, cx)
+                })
+                .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(code.clone())))
+                .child(icon(ph!("copy-simple"), 14., p.subtle));
+            let code_box = h_flex()
+                .debug_selector(|| "pair-code".into())
+                .items_center()
+                .justify_between()
+                .gap(px(SP_2))
+                .p(px(SP_3))
+                .rounded(px(RAD_MD))
+                .bg(p.code_bg)
+                .child(v_flex().font_family(mono).text_size(px(TXT_BASE)).children(code_lines(&pr.code)))
+                .child(copy);
+            let left = countdown(self.remote.now_ms(), pr.expires_at_ms);
+            col = col.child(
+                h_flex().gap(px(SP_4)).items_start().child(self.qr(pr)).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(SP_2))
+                        .child(div().text_size(px(TXT_MD)).child(i.t("set-pair-point")))
+                        .child(code_box)
+                        .child(h_flex().gap(px(SP_1)).items_center().text_size(px(TXT_SM)).text_color(p.muted).child(icon(ph!("clock"), 12., p.muted)).child(i.ta("set-pair-expires", &[("left", left.into())])))
+                        .child(v_flex().child(div().text_size(px(TXT_MD)).child(i.t("set-pair-name"))).child(div().text_size(px(TXT_SM)).text_color(p.subtle).child(i.t("set-pair-name-d")))),
+                ),
+            );
+        }
+        let dot = match &pr.state {
+            PairState::Waiting => p.amber,
+            PairState::Paired { .. } => p.green,
+            PairState::Expired => p.subtle,
+        };
+        col = col
+            .child(
+                h_flex()
+                    .debug_selector(|| "pair-status".into())
+                    .gap(px(SP_2))
+                    .items_center()
+                    .p(px(SP_3))
+                    .rounded(px(RAD_MD))
+                    .border_1()
+                    .border_color(p.border)
+                    .child(icon(ph!("laptop"), 15., p.muted))
+                    .child(div().flex_1().min_w_0().text_size(px(TXT_BASE)).child(self.pair_status(pr)))
+                    .child(div().size(px(7.)).rounded_full().bg(dot)),
+            )
+            .child(div().text_size(px(TXT_SM)).text_color(p.subtle).child(i.t("set-pair-later")))
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap(px(SP_2))
+                    .child(div().debug_selector(|| "pair-cancel".into()).child(Button::new("pair-cancel").small().label(i.t("set-pair-cancel")).on_click(cx.listener(|s, _, _, cx| s.close_pairing(cx)))))
+                    .child({
+                        let scope = pr.scope;
+                        div().debug_selector(|| "pair-again".into()).child(Button::new("pair-again").small().label(i.t("set-pair-again")).on_click(cx.listener(move |s, _, _, cx| s.open_pairing(scope, cx))))
+                    }),
+            );
+        col.into_any_element()
     }
 }
 
 impl Render for RemoteSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
-        let i = self.i18n.clone();
-        let this = cx.entity();
-        let mut switch = Button::new("remote-switch").small().disabled(self.asking);
-        switch = if self.is_on() { switch.label(i.t("set-remote-turn-off")) } else { switch.primary().label(i.t("set-remote-turn-on")) };
-        let toggle = {
-            let this = this.clone();
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                this.update(cx, |s, cx| if s.is_on() { s.turn_off(cx) } else { s.turn_on(cx) });
+        let mono = cx.theme().mono_font_family.clone();
+        let body = match self.pairing.take() {
+            Some(pr) => {
+                let el = self.render_pairing(&pr, &p, mono, cx);
+                self.pairing = Some(pr);
+                el
             }
+            None => self.render_main(&p, mono, cx),
         };
-        let mut col = v_flex().w_full().gap(px(6.)).child(h_flex().gap(px(8.)).items_center().child(div().flex_1().child(self.state_line())).child(switch.on_click(toggle)));
-        for t in self.notes() {
-            col = col.child(div().text_size(px(12.)).text_color(p.subtle).child(t));
-        }
-        col = col.child(div().text_size(px(12.)).text_color(p.red).child(i.t("set-remote-warning")));
-        col = col.child(div().text_size(px(13.)).child(i.t("set-remote-devices")));
-        let rows = self.rows();
-        if rows.is_empty() {
-            col = col.child(div().text_size(px(12.)).text_color(p.subtle).child(i.t("set-remote-devices-none")));
-        }
-        for (n, r) in rows.into_iter().enumerate() {
-            let (this, id) = (this.clone(), r.id.clone());
-            let revoke = Button::new(("remote-revoke", n)).small().label(i.t("set-remote-revoke")).on_click(move |_, _, cx| {
-                let id = id.clone();
-                this.update(cx, move |s, cx| s.revoke(&id, cx));
-            });
-            col = col.child(h_flex().gap(px(8.)).items_center().child(div().flex_1().text_size(px(12.)).child(r.text)).child(revoke));
-        }
-        col
+        div().debug_selector(|| "remote-section".into()).w_full().text_color(p.text).child(body)
     }
 }
 
 /// The Settings item: the section as an entity, created once, whose texts follow the language of the window.
 pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, cx: &mut Context<crate::app::Moe>) -> gpui::component::setting::SettingItem {
-    use gpui::component::setting::{SettingField, SettingItem};
+    use gpui::component::setting::SettingItem;
     let view = match w.settings_shell.remote_ui.clone() {
         Some(v) => {
             v.update(cx, |s, _| s.set_i18n(i.clone()));
@@ -267,7 +726,7 @@ pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, cx: &mut Context<crate::app:
         }
         None => match w.remote() {
             Ok(remote) => {
-                let v = cx.new(|_| RemoteSection::new(remote, i.clone()));
+                let v = cx.new(|_| RemoteSection::new(remote, i.clone(), configured_origins()));
                 w.settings_shell.remote_ui = Some(v.clone());
                 Some(v)
             }
@@ -277,171 +736,15 @@ pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, cx: &mut Context<crate::app:
             }
         },
     };
-    let (title, hint, broken) = (i.t("set-remote"), i.t("set-remote-hint"), i.t("set-remote-unavailable"));
-    SettingItem::new(
-        title,
-        SettingField::render(move |_, _, _| match view.clone() {
-            Some(v) => div().w_full().child(v).into_any_element(),
-            None => div().text_size(px(12.)).child(broken.clone()).into_any_element(),
-        }),
-    )
-    .description(hint)
+    let broken = i.t("set-remote-unavailable");
+    // A whole page of its own (card #749): the item is the section, with no title row of the library's.
+    SettingItem::render(move |_, _, _| match view.clone() {
+        Some(v) => div().debug_selector(|| "remote-page".into()).w_full().child(v).into_any_element(),
+        None => div().debug_selector(|| "remote-page".into()).text_size(px(12.)).child(broken.clone()).into_any_element(),
+    })
+    .keywords([i.t("set-remote"), i.t("set-remote-devices"), i.t("set-remote-pair")])
 }
 
 #[cfg(test)]
-mod tests {
-    use std::net::{IpAddr, Ipv4Addr, TcpStream};
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use moe_daemon::auth::{Auth, AuthConfig, system_clock};
-    use moe_daemon::remote::{LocalAuth, LocalAuthResult};
-    use moe_i18n::Lang;
-    use tungstenite::client::IntoClientRequest as _;
-    use tungstenite::Message;
-
-    use super::*;
-
-    /// The stored preference is one value per process: the two tests that touch it run one at a time.
-    static PREFERENCE: Mutex<()> = Mutex::new(());
-
-    struct Fake(Mutex<LocalAuthResult>, AtomicUsize);
-
-    impl LocalAuth for Fake {
-        fn confirm(&self, _: &str) -> LocalAuthResult {
-            self.1.fetch_add(1, Ordering::SeqCst);
-            self.0.lock().unwrap().clone()
-        }
-    }
-
-    fn pair(auth: &Arc<Auth>, name: &str) -> String {
-        let (code, _) = auth.issue_code(Scope::Control).unwrap();
-        auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), &code.expose(), name).unwrap().token.expose().to_string()
-    }
-
-    fn open(addr: std::net::SocketAddr, token: &str) -> tungstenite::WebSocket<TcpStream> {
-        let tcp = TcpStream::connect(addr).unwrap();
-        tcp.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
-        let mut req = format!("ws://{addr}/v1").into_client_request().unwrap();
-        req.headers_mut().insert("Authorization", format!("Bearer {token}").parse().unwrap());
-        tungstenite::client(req, tcp).expect("upgrade").0
-    }
-
-    fn closed(ws: &mut tungstenite::WebSocket<TcpStream>) -> bool {
-        loop {
-            match ws.read() {
-                Ok(Message::Close(_)) | Err(_) => return true,
-                Ok(_) => {}
-            }
-        }
-    }
-
-    fn has(lines: &[String], needle: &str) -> bool {
-        lines.iter().any(|l| l.contains(needle))
-    }
-
-    /// The whole story of the section in a headless window: off by default, the refusals, the prompt, on, the device list, revoke, off.
-    /// Temporary database (a file under the temp dir); the real data directory is never opened.
-    #[gpui::test]
-    fn the_section_turns_on_and_off_lists_devices_and_revokes(cx: &mut gpui::TestAppContext) {
-        let _one = PREFERENCE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        cx.update(gpui::component::init);
-        let dir = moe_tmp::TempPath::dir("settings-remote-546");
-        let auth = Auth::new(moe_db::Db::open(&dir.path().join("moe.db")).unwrap(), system_clock(), AuthConfig::default(), None);
-        let prompt = Arc::new(Fake(Mutex::new(LocalAuthResult::Cancelled), AtomicUsize::new(0)));
-        let remote = Remote::new(auth.clone(), moe_host::hub::Hub::default(), Arc::new(Vec::new), 0, prompt.clone(), true);
-        let (section, vcx) = cx.add_window_view(|_, _| RemoteSection::new(remote.clone(), Arc::new(I18n::new(Lang::En))));
-        let lines = |vcx: &mut gpui::VisualTestContext| section.read_with(vcx, |s, _| s.lines());
-
-        // Off by default; the screen says that a control device can run commands here, and that nobody is paired.
-        let l = lines(vcx);
-        assert_eq!(l[0], "Off");
-        assert!(has(&l, "can run commands on this machine") && has(&l, "No paired devices."), "{l:?}");
-
-        // No device: a clear message, and the prompt is not even shown.
-        section.update(vcx, RemoteSection::turn_on);
-        vcx.run_until_parked();
-        let l = lines(vcx);
-        assert!(has(&l, "No device is paired") && l[0] == "Off", "{l:?}");
-        assert_eq!(prompt.1.load(Ordering::SeqCst), 0);
-
-        // A device is paired; the prompt is cancelled: nothing turns on, and the preference is not saved as on.
-        let token = pair(&auth, "phone");
-        section.update(vcx, RemoteSection::turn_on);
-        vcx.run_until_parked();
-        let l = lines(vcx);
-        assert!(has(&l, "Authentication was cancelled. Nothing was turned on.") && l[0] == "Off", "{l:?}");
-        assert!(!section.read_with(vcx, |s, _| s.is_on()) && !remote_enabled());
-        assert_eq!(prompt.1.load(Ordering::SeqCst), 1);
-        // A failure of the prompt says why, and also leaves it off.
-        *prompt.0.lock().unwrap() = LocalAuthResult::Failed("no passcode set".into());
-        section.update(vcx, RemoteSection::turn_on);
-        vcx.run_until_parked();
-        assert!(has(&lines(vcx), "no passcode set"));
-        assert!(!section.read_with(vcx, |s, _| s.is_on()));
-
-        // Approved: on, loopback, listed with its scope; the preference is saved.
-        *prompt.0.lock().unwrap() = LocalAuthResult::Approved;
-        section.update(vcx, RemoteSection::turn_on);
-        vcx.run_until_parked();
-        let l = lines(vcx);
-        assert!(l[0].starts_with("On, listening on 127.0.0.1:"), "{l:?}");
-        assert!(has(&l, "phone · control: can run commands on this machine"), "{l:?}");
-        assert!(remote_enabled());
-        let addr = remote.addr().unwrap();
-        let mut ws = open(addr, &token);
-
-        // Revoking the only device closes its socket now, and the listener with it.
-        let id = section.read_with(vcx, |s, _| s.rows()[0].id.clone());
-        section.update(vcx, |s, cx| s.revoke(&id, cx));
-        assert!(closed(&mut ws), "the revoked device lost its open connection");
-        let l = lines(vcx);
-        assert!(l[0] == "Off" && has(&l, "Revoked phone") && has(&l, "No paired devices."), "{l:?}");
-        assert!(!remote_enabled());
-
-        // Turn on again with a second device, then off: the sockets close and the port stops answering.
-        let token = pair(&auth, "laptop");
-        section.update(vcx, RemoteSection::turn_on);
-        vcx.run_until_parked();
-        let addr = remote.addr().expect("on again");
-        let mut ws = open(addr, &token);
-        section.update(vcx, RemoteSection::turn_off);
-        assert!(closed(&mut ws));
-        assert_eq!(lines(vcx)[0], "Off");
-        assert!(TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(500)).is_err());
-        assert!(!remote_enabled());
-        // A frame draws.
-        assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0);
-    }
-
-    #[gpui::test]
-    fn the_texts_exist_in_both_languages_and_a_new_start_is_off_with_a_hint(cx: &mut gpui::TestAppContext) {
-        let _one = PREFERENCE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        cx.update(gpui::component::init);
-        let dir = moe_tmp::TempPath::dir("settings-remote-546-pt");
-        let auth = Auth::new(moe_db::Db::open(&dir.path().join("moe.db")).unwrap(), system_clock(), AuthConfig::default(), None);
-        pair(&auth, "tablet");
-        let prompt = Arc::new(Fake(Mutex::new(LocalAuthResult::Approved), AtomicUsize::new(0)));
-        let remote = Remote::new(auth, moe_host::hub::Hub::default(), Arc::new(Vec::new), 0, prompt, true);
-        // The preference says "on" from the last run; a new section is still off and says so.
-        moe_host::settings::set_remote_enabled(true);
-        let (section, vcx) = cx.add_window_view(|_, _| RemoteSection::new(remote.clone(), Arc::new(I18n::new(Lang::PtBr))));
-        let l = section.read_with(vcx, |s, _| s.lines());
-        assert_eq!(l[0], "Desligado");
-        assert!(has(&l, "Estava ligado antes do último reinício") && has(&l, "pode executar comandos nesta máquina"), "{l:?}");
-        assert!(remote.addr().is_none(), "a stored 'on' opens nothing");
-        for lang in [Lang::En, Lang::PtBr] {
-            let i = I18n::new(lang);
-            for id in [
-                "set-remote", "set-remote-hint", "set-remote-warning", "set-remote-state-on", "set-remote-state-off", "set-remote-turn-on", "set-remote-turn-off", "set-remote-asking", "set-remote-was-on",
-                "set-remote-no-device", "set-remote-cancelled", "set-remote-auth-failed", "set-remote-bind-failed", "set-remote-unavailable", "set-remote-already-on", "set-remote-devices", "set-remote-devices-none",
-                "set-remote-device", "set-remote-scope-control", "set-remote-scope-read", "set-remote-seen-never", "set-remote-seen", "set-remote-revoke", "set-remote-revoked", "set-remote-revoked-last",
-                "set-remote-revoke-failed",
-            ] {
-                assert_ne!(i.t(id), id, "{id} missing in {}", lang.code());
-            }
-        }
-        assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0);
-        moe_host::settings::set_remote_enabled(false);
-    }
-}
+#[path = "settings_remote_tests.rs"]
+mod tests;
