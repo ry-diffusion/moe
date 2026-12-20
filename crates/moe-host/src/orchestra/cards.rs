@@ -626,7 +626,7 @@ mod multi_repo_tests {
 
 use crate::host::Host;
 use crate::orchestra::notices::{Wake, move_wake};
-use crate::orchestra::{personas as pe, project_key, wip_limit, blockers_list, gate_slots, gates_running, short};
+use crate::orchestra::{global_wip_limit, global_wip_refusal, global_wip_running, personas as pe, project_key, wip_limit, blockers_list, gate_slots, gates_running, short};
 
 /// What the personas owe a move (ADR 0046); the shell runs it, the learning reads git off the UI thread.
 #[derive(Debug, PartialEq)]
@@ -857,6 +857,13 @@ impl Host {
         let key = project_key(project);
         let wip = self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64;
         if let Some(e) = wip_refusal(wip, wip_limit(project), gates_running(), gate_slots()).filter(|_| check_wip) {
+            return Err(e);
+        }
+        // Card #822: the machine-wide cap over every project (the queue answers it when on, like the project's own).
+        if check_wip
+            && let Some(limit) = global_wip_limit()
+            && let Some(e) = global_wip_refusal(global_wip_running(&self.cards_sorted), limit)
+        {
             return Err(e);
         }
         if let Some(list) = blockers_list(id) {

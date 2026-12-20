@@ -357,6 +357,14 @@ board-wip = { $n }/{ $max } working{ $waiting ->
         [0] {""}
        *[other] {" · "}gates { $gates }/{ $gates_max }
     }
+board-machine = machine { $n }/{ $max }{ $waiting ->
+        [0] {""}
+       *[other] {" · "}{ $waiting } queued
+    }{ $workers ->
+        [0] {""}
+       *[other] {" · "}{ $workers } waiting for the global limit
+    }
+card-heavy-place = machine { $n }
 orch-start = Start orchestrator
 orch-open = Open orchestrator
 orch-session = Orchestrator · { $name }

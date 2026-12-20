@@ -15,7 +15,7 @@ use moe_db::Card;
 use super::cards::{GateFailureAction, MovePlan, PersonaStep, card_dir, decide_gate_failure, gates_in_flight, head_of_guarded, result_is_current};
 use super::notices::Wake;
 use super::gate_disk::DiskCheck;
-use super::{GateVerdict, LEASE, base_branch, clean_target, extract_gate_failure, git, judge_gate_result, max_heal_attempts, run_gates, run_in_gate_slot_disk, setup_worktree, short, slot_watchdog, stuck_infra_notice, waiting_for_slot_note};
+use super::{GateVerdict, LEASE, base_branch, clean_target, extract_gate_failure, git, judge_gate_result, max_heal_attempts, run_gates, setup_worktree, short, slot_watchdog, stuck_infra_notice, waiting_for_slot_note};
 use crate::host::Host;
 use crate::store;
 
@@ -161,7 +161,10 @@ impl Host {
             d.cancelled = Some(Box::new(move || !super::gate_guard::is_current(id, generation)));
             d
         });
-        let rx = run_in_gate_slot_disk(
+        // Card #822: the gate also takes a slot of the machine-wide heavy queue (behind integrates, ahead of worker builds).
+        let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Gate, Some(id), format!("gate #{id}")).cancelled_when(move || !super::gate_guard::is_current(id, generation));
+        let rx = super::run_in_heavy_slot(
+            task,
             Some(slot_watchdog(&root, id)),
             disk,
             move || store::log_card("gate log", id, "gate", &waiting_for_slot_note()),

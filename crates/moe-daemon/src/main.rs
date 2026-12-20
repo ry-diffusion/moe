@@ -52,6 +52,8 @@ fn main() -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
+        // The `cargo` on a worker's PATH when the daemon started the worker (card #822).
+        Some("cargo-shim") => std::process::exit(moe_host::cargo_shim::main(&args[1..])),
         Some("--version" | "-V") => {
             println!("moe-daemon {}", moe_core::version::full());
             Ok(())

@@ -253,6 +253,8 @@ fn main() -> Result<()> {
             println!("Moe {} ({})", moe_core::version::full(), env!("MOE_GIT"));
             return Ok(());
         }
+        // The `cargo` on a worker's PATH (card #822): waits for a heavy slot of the machine, then execs the real cargo. Nothing else starts.
+        Some("cargo-shim") => std::process::exit(moe_host::cargo_shim::main(&args[2..])),
         Some("mcp") => {
             init_tracing(true);
             moe_host::platform::raise_nofile();
@@ -311,6 +313,8 @@ fn main() -> Result<()> {
             None
         }
     };
+    // The boot read of the settings runs on its own thread while gpui starts (card #822): the UI thread only waits for what is left.
+    moe_host::store::start_settings_prefill();
 
     gpui::application().with_assets(assets::Assets).run(|cx: &mut App| {
         moe_ui::platform::install(cx, native_platform::Native);

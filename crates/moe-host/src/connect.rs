@@ -196,10 +196,15 @@ impl Host {
         let mcp = self.mcp_servers(sid, token);
         let thinking = self.thinking_display.clone();
         let Some(Edited::Connect(ConnectStart { generation, connection, agent, cwd, profile_id })) = self.edit(sid, SessionEdit::BeginConnect) else { return };
-        let extra_env = self.profile_env(agent, profile_id.as_deref());
+        let mut extra_env = self.profile_env(agent, profile_id.as_deref());
         let card_of = |h: &Self| h.session(sid).filter(|s| matches!(s.role.as_str(), "worker" | "reviewer")).and_then(|s| s.card_id).and_then(|id| crate::store::read("session card", |db| db.card(id)));
         let worktree = card_of(self).filter(|_| self.session(sid).is_some_and(|s| s.worktree.as_deref() == Some(s.cwd.as_path()))).map(|c| (std::path::PathBuf::from(c.project), c.id));
         let worktree_project = worktree.as_ref().map(|(p, _)| p.clone());
+        // Card #822: a worker or reviewer in a cargo worktree builds through the machine's heavy queue (the `cargo` shim first on PATH)
+        // and its rustc jobs share the machine's jobserver; this does not depend on what the model chooses to run.
+        if let Some((_, card)) = worktree.as_ref().filter(|_| cwd.join("Cargo.toml").is_file()) {
+            extra_env.extend(crate::orchestra::heavy::agent_env(*card, &moe_acp::search_path()));
+        }
         // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
         let lean_project = card_of(self).filter(|_| agent == AgentKind::Claude).map(|c| std::path::PathBuf::from(c.project)).filter(|p| crate::orchestra::lean_agents(p));
         let keep = lean_project.as_deref().map_or_default(crate::orchestra::lean_keep);

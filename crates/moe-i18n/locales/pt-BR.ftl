@@ -357,6 +357,14 @@ board-wip = { $n }/{ $max } trabalhando{ $waiting ->
         [0] {""}
        *[other] {" · "}gates { $gates }/{ $gates_max }
     }
+board-machine = máquina { $n }/{ $max }{ $waiting ->
+        [0] {""}
+       *[other] {" · "}{ $waiting } na fila
+    }{ $workers ->
+        [0] {""}
+       *[other] {" · "}{ $workers } esperando o limite global
+    }
+card-heavy-place = máquina { $n }
 orch-start = Ligar orquestrador
 orch-open = Abrir orquestrador
 orch-session = Orquestrador · { $name }

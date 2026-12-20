@@ -160,13 +160,6 @@ impl Moe {
         });
     }
 
-    /// Posted: refreshes the settings cache (the Host skips it while one read is in flight).
-    pub(crate) fn door_refresh_settings(&self) {
-        self.hpost("door_refresh_settings", move |host| {
-            host.refresh_settings();
-        });
-    }
-
     // ---- queue (ADR 0038) ----
     pub(crate) fn door_persist_pending(&self) {
         self.hpost("door_persist_pending", move |host| {

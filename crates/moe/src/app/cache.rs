@@ -122,12 +122,6 @@ impl Moe {
         p
     }
 
-    /// Refreshes the settings cache from the database on the moe-io-read thread (never blocks the UI). Runs on
-    /// every board change and every `SETTING_TTL`; one at a time.
-    pub(crate) fn refresh_settings(&mut self) {
-        self.door_refresh_settings();
-    }
-
     /// The project's cards from the in-memory cache (refreshed on every card change), in the board's order.
     /// Every cached card, urgent first, then oldest first (the order `Db::cards` returns).
     pub fn cards_in_order(&self) -> Arc<Vec<moe_db::Card>> {

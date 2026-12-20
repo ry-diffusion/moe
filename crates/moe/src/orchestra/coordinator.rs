@@ -124,11 +124,12 @@ impl Moe {
         self.hpost("notify_coordinator", move |host| host.notify_coordinator(&project, text, urgent));
     }
 
-    /// After any card change: refresh cache, repaint and let plugins (Backboard) sync.
+    /// After any card change: refresh cache, repaint and let plugins (Backboard) sync. Settings are not re-read here (card #822): every
+    /// write of this process updates the cache at once, so a board change has nothing to add; re-reading on each one was 182 reads of
+    /// 459 ms in a few minutes under load. Writes by other processes show within `SETTING_TTL`.
     pub fn board_changed(&mut self, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("board_changed");
         self.board_version += 1;
-        self.refresh_settings();
         self.refresh_board_async(cx);
         cx.notify();
     }

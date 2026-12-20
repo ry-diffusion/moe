@@ -41,6 +41,18 @@ pub struct PickerView {
     pub label: String,
 }
 
+/// The machine-wide heavy queue as the board header shows it (card #822, ADR 0114).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MachineHead {
+    /// Heavy slots held now (gates, integrates, the bundle and worker cargo runs of every project).
+    pub held: usize,
+    pub cap: usize,
+    /// Heavy tasks waiting in the line.
+    pub waiting: usize,
+    /// Projects whose next worker waits for the global worker limit.
+    pub workers_waiting: usize,
+}
+
 /// What the board's header says, worked out by the shell from the Host's settings and the coordinator's session.
 pub struct BoardHead {
     pub name: String,
@@ -51,6 +63,8 @@ pub struct BoardHead {
     pub gates: usize,
     /// How many gates may run at once (the gate queue's own limit, not part of the worker WIP).
     pub gates_max: usize,
+    /// The machine-wide heavy queue over every project (card #822); all zero hides it.
+    pub machine: MachineHead,
     pub orchestrator: PickerView,
     pub workers: PickerView,
     pub reviewers: PickerView,
@@ -407,6 +421,12 @@ impl Ui {
                 d.child(div().id("board-autopilot-extras").size(z(SP_2)).rounded_full().bg(p.acc).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(extras_tip.clone()).build(window, cx)))
             });
         let wip_label = i.ta("board-wip", &[("n", wip.into()), ("max", head.wip_max.into()), ("waiting", waiting.into()), ("gates", head.gates.into()), ("gates_max", head.gates_max.into())]);
+        let m = head.machine;
+        let wip_label = if m.cap > 0 && (m.held > 0 || m.waiting > 0 || m.workers_waiting > 0) {
+            format!("{wip_label} · {}", i.ta("board-machine", &[("n", m.held.into()), ("max", m.cap.into()), ("waiting", m.waiting.into()), ("workers", m.workers_waiting.into())]))
+        } else {
+            wip_label
+        };
         let (running, proj_btn) = (head.status.running, project.to_path_buf());
         h_flex()
             .w_full()
@@ -610,6 +630,21 @@ impl Ui {
         let mut top_meta = h_flex().w_full().min_w_0().flex_wrap().items_center().gap(z(SP_2)).child(div().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("#{id}")));
         if c.urgent {
             top_meta = top_meta.child(div().px(z(SP_2)).py(z(SP_1)).rounded_full().bg(p.tint(p.red)).text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.red).child(i.t("card-urgent")));
+        }
+        if let Some(n) = shell.heavy_place(id) {
+            top_meta = top_meta.child(
+                div()
+                    .debug_selector(move || format!("heavy-place-{id}-{n}"))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
+                    .rounded_full()
+                    .bg(p.tint(p.acc))
+                    .font_family(mono.clone())
+                    .text_size(z(TXT_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.acc)
+                    .child(i.ta("card-heavy-place", &[("n", n.into())])),
+            );
         }
         if let Some(n) = c.queue_place {
             top_meta = top_meta.child(

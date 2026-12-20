@@ -173,7 +173,7 @@ pub fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &
     let mem = crate::memory::context_block(dir).map_or_default(|m| format!("\n\n{m}"));
     let cargo = if dir.join("Cargo.toml").exists() {
         let wrapper = sccache_for(dir).map_or_default(|s| format!(" RUSTC_WRAPPER={} SCCACHE_CACHE_SIZE=4G", s.display()));
-        format!("\n- Run cargo with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only{wrapper}` so builds avoid multi-GB incremental caches and share compiled crates across checkouts. Keep this worktree's own target/ (ADR 0013), and never point CARGO_TARGET_DIR at another checkout's target. Use the default toolchain (`$(dirname $(rustup which cargo))`), the one the gates run; a toolchain dir picked by hand can be older and report lints the gates don't.")
+        format!("\n- Run cargo with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only{wrapper}` so builds avoid multi-GB incremental caches and share compiled crates across checkouts. Keep this worktree's own target/ (ADR 0013), and never point CARGO_TARGET_DIR at another checkout's target. Run plain `cargo` from PATH, never a toolchain's cargo by its full path: Moe's `cargo` waits for a build slot of the machine (shared by every project; it prints `moe: cargo na fila da máquina...` while it waits) and then runs the default toolchain, the one the gates run. Run it in the foreground with a long timeout and wait; do not loop or retry while it waits.")
     } else {
         String::new()
     };

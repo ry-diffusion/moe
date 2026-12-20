@@ -434,6 +434,10 @@ pub trait ShellReads {
     fn files_by_blob(&self) -> bool {
         false
     }
+    /// The place of card `id` in the machine-wide heavy queue (card #822), when it waits there. Memory only; a remote client has none.
+    fn heavy_place(&self, _id: i64) -> Option<usize> {
+        None
+    }
     /// The screen state, to read.
     fn ui(&self) -> &crate::ui::Ui;
     /// The language of the texts.

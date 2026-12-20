@@ -16,6 +16,10 @@ use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SessionMirror};
 /// The screens' reads of the shell (card #657): the same borrows the inherent methods hand out, through the trait the `Ui` screens take.
 impl moe_ui::shell::ShellReads for Moe {
+    fn heavy_place(&self, id: i64) -> Option<usize> {
+        moe_host::orchestra::heavy::snapshot().places.get(&id).copied()
+    }
+
     fn files_local(&self) -> bool {
         !matches!(self.session_client.as_ref().map(|(t, _)| t), Some(crate::client::Transport::WebSocket(_)))
     }
