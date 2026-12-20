@@ -120,7 +120,9 @@ pub fn main(args: &[String]) -> i32 {
                     #[cfg(unix)]
                     slot.inherit_on_exec();
                     let running = q.held().max(1);
-                    cmd.envs(task_queue::budget_env(cores, running, |k| std::env::var(k).ok()));
+                    // Values Moe put in the agent's environment (MOE_HEAVY_BUDGET) are replaced by the share of the moment; the user's are kept when smaller.
+                    let moe_set = std::env::var_os("MOE_HEAVY_BUDGET").is_some();
+                    cmd.envs(task_queue::budget_env(cores, running, |k| if moe_set { None } else { std::env::var(k).ok() }));
                     _slot = Some(slot);
                 }
             }

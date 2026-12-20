@@ -333,9 +333,12 @@ pub fn snapshot() -> Snapshot {
 }
 
 /// The environment of a worker or reviewer that builds a cargo project: the machine's jobserver, the card (the shim puts it in the
-/// line) and the shim's directory first on PATH, so every `cargo` the agent runs waits for a heavy slot.
+/// line), the job budget of a full queue, and the shim's directory first on PATH, so every `cargo` the agent runs waits for a heavy slot.
 pub fn agent_env(card: i64, search_path: &str) -> Vec<(String, String)> {
-    let mut env = vec![("MOE_CARD".to_string(), card.to_string())];
+    let mut env = vec![("MOE_CARD".to_string(), card.to_string()), ("MOE_HEAVY_BUDGET".to_string(), "1".to_string())];
+    // A cargo run by its full path skips the shim: it still gets the share of a full queue (cores / slots). The shim replaces these
+    // with the share of the moment when it takes its slot (MOE_HEAVY_BUDGET says the values are Moe's, not the user's).
+    env.extend(task_queue::budget_env(task_queue::cores(), heavy_slots(), |_| None).into_iter().map(|(k, v)| (k.to_string(), v)));
     if let Some((k, v)) = crate::jobserver::env() {
         env.push((k.to_string(), v));
     }
@@ -350,6 +353,18 @@ pub fn agent_env(card: i64, search_path: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worker_gets_the_jobserver_the_budget_and_the_shim_first_on_path() {
+        let env = agent_env(42, "/usr/bin:/bin");
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        assert_eq!(get("MOE_CARD").as_deref(), Some("42"));
+        assert_eq!(get("CARGO_BUILD_JOBS"), Some(task_queue::job_budget(task_queue::cores(), heavy_slots()).to_string()));
+        assert!(get("CARGO_MAKEFLAGS").is_some_and(|v| v.contains("--jobserver-auth=fifo:")));
+        let path = get("PATH").unwrap();
+        assert!(path.starts_with(&crate::cargo_shim::shim_dir().display().to_string()) && path.ends_with(":/usr/bin:/bin"), "{path}");
+        assert!(crate::cargo_shim::shim_dir().join("cargo").is_file());
+    }
 
     #[test]
     fn heavy_slots_default_to_half_the_cores() {
