@@ -32,9 +32,11 @@ pub fn set_global_wip_limit(n: i64) {
     store::set_setting("global wip", "global_wip", &n.clamp(0, GLOBAL_WIP_MAX).to_string());
 }
 
-/// Workers holding a slot right now, over every project (the predicate of the per-project count).
+/// Workers that can be compiling right now, over every project: building cards with a worker. A needs_you card keeps its lease for the
+/// per-project WIP (ADR 0092), but it waits for the user and builds nothing, so it holds no machine-wide slot (parked cards filled the cap
+/// with closed sessions on 2026-12-20).
 pub fn global_wip_running(cards: &[Card]) -> i64 {
-    cards.iter().filter(|c| c.in_wip()).count() as i64
+    cards.iter().filter(|c| c.session_key.is_some() && c.lane == "building").count() as i64
 }
 
 /// Whether the machine-wide cap is full for `cards` (every card of every project).
@@ -79,9 +81,9 @@ mod tests {
     }
 
     #[test]
-    fn the_total_counts_workers_of_every_project_in_building_and_needs_you_only() {
-        let cards = [worker(1, "/a", "building"), worker(2, "/b", "needs_you"), worker(3, "/c", "validating"), worker(4, "/c", "ready"), Card { id: 5, lane: "building".into(), ..Default::default() }];
-        assert_eq!(global_wip_running(&cards), 2, "gates (validating) and a building card with no worker do not count");
+    fn the_total_counts_building_workers_of_every_project_only() {
+        let cards = [worker(1, "/a", "building"), worker(2, "/b", "needs_you"), worker(3, "/c", "validating"), worker(4, "/c", "ready"), Card { id: 5, lane: "building".into(), ..Default::default() }, worker(6, "/b", "building")];
+        assert_eq!(global_wip_running(&cards), 2, "parked (needs_you), gates (validating) and a building card with no worker do not count");
     }
 
     #[test]
