@@ -6,8 +6,9 @@
 //! `smol::unblock`, with a time limit) and answers with the PNG's path. The picture goes to a folder under the system temp dir, never
 //! into a repository. Nothing here, nor in the renderer, asks the system for screen pixels.
 //!
-//! `mode: "window"` (the real window, with real project names) is not available yet: it needs gpui's `test-support` in the app, which
-//! the user's build never gets. It answers so, and draws nothing.
+//! `mode: "window"` (card #817) draws the state of the user's open window: gpui's readback of a painted frame needs `test-support`, which
+//! the app never gets, so the window publishes only its screen, size, scale and theme ([`crate::window_state`]) and the renderer draws that
+//! state offscreen, from the same fictitious data. It is refused unless the call says `user_asked: true` (the user asked for it in words).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -26,15 +27,31 @@ pub const BUILD_HINT: &str = "cargo build -p moe-snapshot --features snapshot";
 /// The renderer gets this long; a scene takes about a second.
 const TIME_LIMIT: Duration = Duration::from_secs(120);
 
-/// The answer to `mode: "window"`.
-pub const WINDOW_NOT_YET: &str = "snapshot_ui mode \"window\" is not available yet (ainda não disponível): drawing Moe's real window needs a build this app does not ship. Use mode \"scene\" (the default): the same screens drawn with fictitious data.";
+/// The answer to `mode: "window"` without `user_asked: true`.
+pub const WINDOW_NEEDS_USER: &str = "snapshot_ui mode \"window\" draws the state of the user's open window and runs only when the user asked for it in words: pass user_asked: true then, otherwise use mode \"scene\" (the default).";
 
-/// The call's arguments, read into a renderer spec. `mode` is `scene` (default) or `window` (refused, see [`WINDOW_NOT_YET`]).
-pub fn spec_of(a: &Value) -> Result<Spec, String> {
+/// The call's arguments, read into a renderer spec. `mode` is `scene` (default) or `window` (needs `user_asked: true`).
+pub fn spec_of(a: &Value) -> Result<(Spec, bool), String> {
+    spec_with(a, crate::window_state::read)
+}
+
+/// [`spec_of`] with the reader of the window's state given: `(spec, is_window)`.
+pub fn spec_with(a: &Value, window: impl FnOnce() -> Result<Spec, String>) -> Result<(Spec, bool), String> {
     match a["mode"].as_str().unwrap_or("scene") {
         "scene" => {}
-        "window" => return Err(WINDOW_NOT_YET.into()),
-        m => return Err(format!("unknown mode {m:?}: use \"scene\"")),
+        "window" => {
+            if a["user_asked"].as_bool() != Some(true) {
+                return Err(WINDOW_NEEDS_USER.into());
+            }
+            let mut spec = window()?;
+            match a["scale"].as_u64() {
+                None => {}
+                Some(n @ (1 | 2)) => spec.scale = n as u32,
+                Some(n) => return Err(format!("scale {n}: use 1 or 2")),
+            }
+            return Ok((spec, true));
+        }
+        m => return Err(format!("unknown mode {m:?}: use \"scene\" or \"window\"")),
     }
     let mut spec = Spec::default();
     if let Some(s) = a["screen"].as_str() {
@@ -55,7 +72,7 @@ pub fn spec_of(a: &Value) -> Result<Spec, String> {
         Some(n @ (1 | 2)) => spec.scale = n as u32,
         Some(n) => return Err(format!("scale {n}: use 1 or 2")),
     }
-    Ok(spec)
+    Ok((spec, false))
 }
 
 /// The renderer to run: `MOE_SNAPSHOT_BIN`, else `moe-snapshot` next to this executable (a bundle built with `MOE_BUNDLE_SNAPSHOT=1`), else
@@ -84,6 +101,21 @@ pub fn locate(env: Option<OsString>, exe: Option<&Path>, worktree: Option<&Path>
 pub fn out_path(spec: &Spec) -> PathBuf {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     std::env::temp_dir().join("moe-snapshots").join(format!("{}-{ms}.png", spec.file_stem()))
+}
+
+/// Pictures older than this are deleted at the next call: the reader is told to delete its own, this catches the ones it forgot.
+const KEEP: Duration = Duration::from_secs(3600);
+
+/// Deletes the old pictures of `dir` (files only, `.png` only).
+pub fn sweep(dir: &Path, keep: Duration) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > keep);
+        if old && p.extension().is_some_and(|x| x == "png") && p.is_file() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
 }
 
 /// Runs the renderer for `spec`, writing `out`, within the time limit. Blocking: call it off the actor.
@@ -128,27 +160,34 @@ pub fn run(bin: &Path, spec: &Spec, out: &Path) -> Result<PathBuf, String> {
 }
 
 /// The tool's answer for a written picture.
-pub fn answer(spec: &Spec, path: &Path) -> String {
+pub fn answer(spec: &Spec, path: &Path, window: bool) -> String {
     json!({
         "path": path.display().to_string(),
-        "mode": "scene",
+        "mode": if window { "window" } else { "scene" },
         "screen": spec.screen.to_string(),
         "width": spec.width * spec.scale,
         "height": spec.height * spec.scale,
         "theme": spec.theme.name(),
-        "note": "Drawn by Moe itself, offscreen, from fictitious data; no screen was captured. The file is in a temp folder: read it, attach it to a card if useful, never commit it.",
+        "note": if window {
+            "Drawn by Moe itself, offscreen: the screen, size and theme are the open window's, the contents are fictitious data (no real names); no screen was captured. The file is in a temp folder: read it, then delete it; never commit it."
+        } else {
+            "Drawn by Moe itself, offscreen, from fictitious data; no screen was captured. The file is in a temp folder: read it, attach it to a card if useful, never commit it."
+        },
     })
     .to_string()
 }
 
 /// `snapshot_ui` for the caller `from` (its session folder is the last place the renderer is looked for).
 pub async fn serve(h: &HostHandle, args: &Value, from: Option<u64>) -> Result<String, String> {
-    let spec = spec_of(args)?;
+    let (spec, window) = spec_of(args)?;
     let worktree = h.call_async("mcp_snapshot_cwd", move |host| from.and_then(|f| host.session(f)).map(|s| s.cwd.clone())).await.flatten();
     let bin = locate(std::env::var_os(BIN_ENV), std::env::current_exe().ok().as_deref(), worktree.as_deref())?;
     let out = out_path(&spec);
+    if let Some(dir) = out.parent() {
+        sweep(dir, KEEP);
+    }
     let path = smol::unblock(move || run(&bin, &spec, &out)).await?;
-    Ok(answer(&spec, &path))
+    Ok(answer(&spec, &path, window))
 }
 
 #[cfg(test)]
@@ -157,13 +196,22 @@ mod tests {
     use moe_snapshot::scene::SettingsPage;
 
     #[test]
-    fn window_mode_is_not_available_yet_and_scene_is_the_default() {
-        assert_eq!(spec_of(&json!({"mode": "window"})).unwrap_err(), WINDOW_NOT_YET);
+    fn window_mode_needs_user_asked_and_scene_is_the_default() {
+        let open = || Ok(Spec { screen: Screen::Board, width: 1111, height: 777, scale: 2, theme: Theme::Dark });
+        let never = || -> Result<Spec, String> { panic!("the window's state is not even read without the user's ask") };
+        for a in [json!({"mode": "window"}), json!({"mode": "window", "user_asked": false}), json!({"mode": "window", "user_asked": "true"})] {
+            assert_eq!(spec_with(&a, never).unwrap_err(), WINDOW_NEEDS_USER);
+        }
+        let (s, window) = spec_with(&json!({"mode": "window", "user_asked": true, "screen": "chat", "size": "400x400"}), open).unwrap();
+        assert!(window, "the window's own screen and size win over the arguments");
+        assert_eq!((s.screen, s.width, s.height, s.scale, s.theme), (Screen::Board, 1111, 777, 2, Theme::Dark));
+        assert_eq!(spec_with(&json!({"mode": "window", "user_asked": true, "scale": 1}), open).unwrap().0.scale, 1);
+        assert_eq!(spec_with(&json!({"mode": "window", "user_asked": true}), || Err("no window".into())).unwrap_err(), "no window");
         assert!(spec_of(&json!({"mode": "screen"})).is_err());
-        assert_eq!(spec_of(&json!({})).unwrap(), Spec::default());
-        let s = spec_of(&json!({"screen": "ajustes › engines", "size": "1280x800", "theme": "escuro", "scale": 2})).unwrap();
+        assert_eq!(spec_of(&json!({})).unwrap(), (Spec::default(), false));
+        let (s, _) = spec_of(&json!({"screen": "ajustes › engines", "size": "1280x800", "theme": "escuro", "scale": 2})).unwrap();
         assert_eq!(s, Spec { screen: Screen::Settings(SettingsPage::Engines), width: 1280, height: 800, scale: 2, theme: Theme::Dark });
-        assert_eq!(spec_of(&json!({"width": 1000})).unwrap().width, 1000);
+        assert_eq!(spec_of(&json!({"width": 1000})).unwrap().0.width, 1000);
         assert!(spec_of(&json!({"scale": 3})).is_err());
         assert!(spec_of(&json!({"screen": "desktop"})).is_err());
     }
@@ -192,11 +240,26 @@ mod tests {
     }
 
     #[test]
+    fn old_pictures_are_swept_and_only_pngs() {
+        let dir = std::env::temp_dir().join(format!("moe-snapshot-sweep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (png, txt) = (dir.join("a.png"), dir.join("a.txt"));
+        std::fs::write(&png, b"x").unwrap();
+        std::fs::write(&txt, b"x").unwrap();
+        sweep(&dir, Duration::from_secs(3600));
+        assert!(png.exists(), "a fresh picture stays");
+        std::thread::sleep(Duration::from_millis(20));
+        sweep(&dir, Duration::from_millis(1));
+        assert!(!png.exists() && txt.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn pictures_go_to_the_temp_dir_and_the_answer_carries_the_path() {
         let spec = Spec::default();
         let out = out_path(&spec);
         assert!(out.starts_with(std::env::temp_dir().join("moe-snapshots")));
-        let v: Value = serde_json::from_str(&answer(&spec, &out)).unwrap();
+        let v: Value = serde_json::from_str(&answer(&spec, &out, false)).unwrap();
         assert_eq!(v["path"], out.display().to_string());
         assert_eq!((v["width"].as_u64(), v["height"].as_u64()), (Some(1400), Some(900)));
     }

@@ -157,6 +157,7 @@ impl Render for Moe {
         let _no_waiting = moe_host::actor::render_scope();
         let started = std::time::Instant::now();
         let frame = moe_ui::Ui::frame(self, window, cx);
+        self.publish_window_state(window, cx);
         self.ui.frame_stats.record(started.elapsed());
         frame
     }

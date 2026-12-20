@@ -1,6 +1,6 @@
 //! Card #816: `snapshot_ui` through the sessions MCP's own path (`mcp_prepare` then `serve_prepared`, as the app and the daemon call it).
 //! The renderer here is a stand-in script in the calling worker's worktree (`target/debug/moe-snapshot`): it checks the tool finds it there,
-//! hands it the scene's command line and answers with the path of the PNG it wrote, in the temp folder. `mode: "window"` is refused.
+//! hands it the scene's command line and answers with the path of the PNG it wrote, in the temp folder. `mode: "window"` is refused without `user_asked` (card #817 has its own test).
 
 use moe_acp::AgentKind;
 use moe_core::Level;
@@ -62,8 +62,8 @@ fn snapshot_ui_answers_with_the_png_path_from_the_worktree_renderer() {
     let args = std::fs::read_to_string(&log).unwrap();
     assert!(args.starts_with("--screen settings/engines --size 1280x800 --scale 1 --theme dark --out "), "{args}");
 
-    // The real window is not available yet, and a bad screen is refused before anything runs.
-    assert!(snapshot(&h, json!({"mode": "window"})).unwrap_err().contains("not available yet"));
+    // The real window needs the user's ask (card #817), and a bad screen is refused before anything runs.
+    assert!(snapshot(&h, json!({"mode": "window"})).unwrap_err().contains("user_asked"));
     std::fs::remove_file(&log).unwrap();
     assert!(snapshot(&h, json!({"screen": "desktop"})).is_err());
     assert!(!log.exists(), "a refused call starts no renderer");

@@ -33,6 +33,7 @@ moe-proto.workspace = true
 moe-ui.workspace = true
 moe-host = { workspace = true, features = ["os-keyring"] }
 moe-daemon.workspace = true
+moe-snapshot = { path = "../moe-snapshot" } # only its plain scene types (card #817); the renderer is behind a feature the app never turns on
 moe-adapters.workspace = true
 moe-plugins.workspace = true
 moe-db.workspace = true

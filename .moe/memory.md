@@ -7,7 +7,7 @@
 
 ## Imagens da UI
 - Captura de tela do sistema é proibida (screencapture, captura de janela, CGWindowList, ScreenCaptureKit): um teste em `crates/moe-snapshot/tests/no_screen_capture.rs` falha se aparecer no código.
-- Para ver a UI, use a ferramenta MCP `snapshot_ui` (modo `scene`, dados fictícios: proj-a, Pessoal, Loja, "EU", example.com). Ela devolve o caminho de um PNG num diretório temporário; nunca commite a imagem. O modo `window` (janela real) ainda não existe.
+- Para ver a UI, use a ferramenta MCP `snapshot_ui` (modo `scene`, dados fictícios: proj-a, Pessoal, Loja, "EU", example.com). Ela devolve o caminho de um PNG num diretório temporário; nunca commite a imagem. O modo `window` (card #817) desenha o estado da janela aberta (tela, tamanho, escala, tema, publicados pelo app em `$TMPDIR/moe-window-state.json`) com os mesmos dados fictícios; só com `user_asked: true` (o usuário pediu em palavras). Apague o PNG depois de ler.
 - `snapshot_ui` roda o binário `moe-snapshot`: `MOE_SNAPSHOT_BIN`, ao lado do executável do Moe (bundle com `MOE_BUNDLE_SNAPSHOT=1`) ou `<worktree>/target/debug/moe-snapshot`. No worktree: `cargo build -p moe-snapshot --features snapshot`. Direto: `target/debug/moe-snapshot --screen settings/engines --theme dark --size 1400x900`.
 - Nos testes de UI, o antes/depois sai de `moe_ui::snapshot::snapshot(Frame { .. }, |_, cx| cx.new(..))` (só com `cfg(test)` ou a feature `snapshot`), sempre com dados fictícios. As cenas completas ficam em `moe_snapshot::render`.
 
