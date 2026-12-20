@@ -146,6 +146,8 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     let pump = pump::start(&handle, hub.clone());
     // The GitHub watchers (ADR 0022) are polled by the Host's own timer, as in the app (card #562).
     handle.post_named("start_check_timer", |host| host.start_check_timer());
+    // Card #824: the run_task monitor, as in the app.
+    handle.post_named("start_run_tasks", |host| host.start_run_tasks());
     // The saved sessions are in the Host before the socket opens: a caller's proof is checked against them, so a call that came first would
     // be treated as untrusted. (The transcripts load after, in the background; the pump applies them.)
     handle.call("startup", moe_host::host::Host::startup).ok_or(DaemonError::Mcp("the Host actor did not start".into()))?;

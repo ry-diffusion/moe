@@ -214,7 +214,7 @@ fn try_write_line(w: &Mutex<ChildStdin>, v: &Value) -> std::io::Result<()> {
 }
 
 /// The arguments `claude` starts with: the stream-json protocol, Moe's MCPs, the lean flags and the user's choices.
-fn claude_args(servers: &serde_json::Map<String, Value>, choice: &Choice) -> Vec<String> {
+fn claude_args(servers: &serde_json::Map<String, Value>, choice: &Choice, guard_exe: Option<&Path>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         "--input-format",
@@ -236,7 +236,13 @@ fn claude_args(servers: &serde_json::Map<String, Value>, choice: &Choice) -> Vec
     .map(String::from)
     .to_vec();
     // The signature setting (card #496): none, custom text, or (agent default) nothing passed.
-    if let Some(settings) = attribution_settings(&choice.attribution) {
+    // Card #824: with run_task on, a `PreToolUse` hook on Bash refuses a declared task run directly, in every permission mode.
+    let settings = attribution_settings(&choice.attribution);
+    let settings = match guard_exe {
+        Some(exe) => Some(moe_core::tasks::load::claude_hook_settings(exe, settings.as_deref())),
+        None => settings,
+    };
+    if let Some(settings) = settings {
         args.extend(["--settings".into(), settings]);
     }
     if !servers.is_empty() {
@@ -281,8 +287,10 @@ impl Claude {
             project_mcp(&mut servers, cwd);
             keep_user_mcp(&mut servers, &choice.keep_mcp, &claude_json(std::env::var_os("CLAUDE_CONFIG_DIR")));
         }
+        let guard = moe_core::tasks::load::guard_on();
+        let guard_exe = if guard { std::env::current_exe().ok() } else { None };
         let mut cmd = Command::new(&bin);
-        cmd.args(claude_args(&servers, choice)).current_dir(cwd).env("PATH", moe_acp::search_path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        cmd.args(claude_args(&servers, choice, guard_exe.as_deref())).current_dir(cwd).env("PATH", moe_acp::search_path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         moe_acp::configure_background_command(&mut cmd);
         let mut child = cmd.spawn()?;
         tracing::info!(bin = %bin.display(), cwd = %cwd.display(), mcp = servers.len(), "claude started");
@@ -292,7 +300,7 @@ impl Claude {
 
         let weak = Arc::downgrade(&me);
         let turn_end = me.turn.clone();
-        let mut st = Translate { acp, sid, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, cache_ttl_secs: None };
+        let mut st = Translate { acp, sid, cwd: cwd.to_path_buf(), guard, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, cache_ttl_secs: None };
         crate::read_lines(
             stdout,
             move |v| {
@@ -463,6 +471,9 @@ impl Drop for Claude {
 struct Translate {
     acp: Acp,
     sid: String,
+    /// The session's folder and whether direct runs of its tasks are refused (card #824).
+    cwd: std::path::PathBuf,
+    guard: bool,
     /// Tools the user allowed for the whole session.
     always: Arc<Mutex<HashSet<String>>>,
     /// Text came as stream deltas this message, so the final assistant message must not repeat it.
@@ -1042,6 +1053,15 @@ impl Translate {
         }
         let name = req["tool_name"].as_str().unwrap_or_default().to_string();
         let input = req["input"].clone();
+        // Card #824: a declared task run directly is refused before anyone is asked (the hook does it too; this covers a Claude
+        // whose hooks are off).
+        if name == "Bash"
+            && let Some(msg) = input["command"].as_str().and_then(|c| moe_core::tasks::load::refusal_in(&self.cwd, c, self.guard))
+        {
+            tracing::info!(tool = %name, "direct run of a task refused in the permission path");
+            write_line(&me.stdin, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {"behavior": "deny", "message": msg}}}));
+            return;
+        }
         let allow = json!({"behavior": "allow", "updatedInput": input});
         // AskUserQuestion is answered, never allowed blindly: "always" would hand Claude empty answers.
         let ask = name == "AskUserQuestion";
@@ -1118,7 +1138,7 @@ mod tests {
     use super::*;
 
     fn settings_of(a: moe_acp::Attribution, lean: bool) -> Option<Value> {
-        let args = claude_args(&serde_json::Map::new(), &Choice { lean, attribution: a, ..Choice::default() });
+        let args = claude_args(&serde_json::Map::new(), &Choice { lean, attribution: a, ..Choice::default() }, None);
         let at = args.iter().position(|x| x == "--settings")?;
         Some(serde_json::from_str(&args[at + 1]).unwrap())
     }
@@ -1136,7 +1156,7 @@ mod tests {
             let custom = settings_of(Attribution::Custom { commit: "Co-Authored-By: Me <me@x>".into(), pr: "feito com Moe".into() }, lean).unwrap();
             assert_eq!(custom, json!({"attribution": {"commit": "Co-Authored-By: Me <me@x>", "pr": "feito com Moe"}, "includeCoAuthoredBy": false}));
             // The lean flags are still there next to it, and the default Choice signs nothing.
-            let args = claude_args(&serde_json::Map::new(), &Choice { lean, ..Choice::default() });
+            let args = claude_args(&serde_json::Map::new(), &Choice { lean, ..Choice::default() }, None);
             assert_eq!(args.iter().any(|a| a == "--setting-sources"), lean);
             assert!(args.iter().any(|a| a == "--settings"));
         }
@@ -1147,7 +1167,7 @@ mod tests {
         let meta = json!({"_meta": {"moe": {"lean": true, "attribution": moe_acp::Attribution::Custom { commit: "c".into(), pr: "p".into() }.to_meta()}}});
         let c = Choice::from_meta(&meta);
         assert_eq!(c.attribution, moe_acp::Attribution::Custom { commit: "c".into(), pr: "p".into() });
-        assert!(claude_args(&serde_json::Map::new(), &c).contains(&"--settings".to_string()));
+        assert!(claude_args(&serde_json::Map::new(), &c, None).contains(&"--settings".to_string()));
         // A caller that sends no attribution (older host, bench) gets none, not the agent's signature.
         assert_eq!(Choice::from_meta(&json!({})).attribution, moe_acp::Attribution::None);
     }
@@ -1344,6 +1364,51 @@ mod tests {
         Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), fg_bash: HashSet::new(), result: None })) }
     }
 
+    /// A fake project (proj-a) that declares `test_This`.
+    fn tasks_project(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("moe-adapter-tasks-{name}-{}", std::process::id())).join("proj-a");
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        std::fs::write(d.join(".moe/tasks.toml"), "[[task]]\nname = \"test_This\"\ncmd = \"cargo test ${args}\"\n").unwrap();
+        d
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_direct_cargo_test_is_refused_with_the_exact_message_and_nobody_is_asked() {
+        let file = std::env::temp_dir().join(format!("moe-refuse-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let me = Arc::new(claude_writing_to(&file));
+        let acp = Acp::new();
+        let mut st = Translate { acp: acp.clone(), sid: "s".into(), cwd: tasks_project("claude"), guard: true, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, cache_ttl_secs: None };
+        let ask = |cmd: &str, id: &str| json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": id, "input": {"command": cmd}}});
+        st.control(&me, &ask("FOO=1 cargo test -p x && git status", "r1"));
+        let lines = written_lines(&file, 1);
+        assert_eq!(lines[0]["response"]["request_id"], "r1");
+        assert_eq!(lines[0]["response"]["response"], json!({"behavior": "deny", "message": "DO NOT RUN `cargo test -p x` directly anymore. Use run_task {name: \"test_This\", args: \"-p x\"}"}));
+        assert!(acp.waiting.lock().unwrap().is_empty(), "refused without a permission prompt");
+        // A light command, and any command when the refusal is off, go to the usual permission path.
+        st.control(&me, &ask("git status", "r2"));
+        assert_eq!(acp.waiting.lock().unwrap().len(), 1);
+        st.guard = false;
+        st.control(&me, &ask("cargo test -p x", "r3"));
+        assert_eq!(acp.waiting.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_bash_hook_rides_in_the_settings_merged_with_the_signature() {
+        let exe = std::path::Path::new("/Applications/Moe.app/Contents/MacOS/moe");
+        let a = moe_acp::Attribution::Custom { commit: "Feito com Moe".into(), pr: "Feito com Moe".into() };
+        let args = claude_args(&serde_json::Map::new(), &Choice { attribution: a, ..Choice::default() }, Some(exe));
+        let i = args.iter().position(|x| x == "--settings").expect("settings passed");
+        let v: Value = serde_json::from_str(&args[i + 1]).unwrap();
+        assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "Bash");
+        assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "/Applications/Moe.app/Contents/MacOS/moe task-guard");
+        assert!(v.as_object().unwrap().len() > 1, "the signature setting is still there: {v}");
+        let off = claude_args(&serde_json::Map::new(), &Choice::default(), None);
+        assert!(off.iter().all(|x| !x.contains("task-guard")), "no hook while run_task is off");
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_model_list_has_fable_with_its_efforts_after_the_default() {
@@ -1410,7 +1475,7 @@ mod tests {
         })));
         let t = std::thread::spawn(move || {
             let acp = Acp::new();
-            let mut st = Translate { acp, sid: "s".into(), always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, cache_ttl_secs: None };
+            let mut st = Translate { acp, sid: "s".into(), cwd: std::env::temp_dir(), guard: false, always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, cache_ttl_secs: None };
             st.on(&me, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": "moe-steer-change-1", "response": {"cancelled": true}}}));
         });
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("change_steer reply re-entering cancel deadlocked").unwrap()["applied"], true);

@@ -31,6 +31,8 @@ moe-core.workspace = true
 moe-proto.workspace = true
 moe-i18n.workspace = true
 moe-mcp.workspace = true
+# Card #816: the snapshot renderer's command line only (its gpui side is behind a feature this crate never turns on).
+moe-snapshot = { path = "../moe-snapshot" }
 moe-plugins.workspace = true
 moe-db.workspace = true
 # Card #604: the native client's WebSocket transport (ADR 0063).

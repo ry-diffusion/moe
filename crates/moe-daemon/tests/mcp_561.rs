@@ -130,8 +130,8 @@ impl Side {
         let t = swapped;
         // The new worker's session key, in the lease's note.
         let t = t.split("leased to ").enumerate().map(|(n, part)| if n == 0 { part.to_string() } else { format!("leased to <key>{}", part.trim_start_matches(|c: char| c.is_ascii_hexdigit())) }).collect::<String>();
-        let t = t.as_str();
-        let t = t.to_string();
+        // Card #824: a gate's log file is named after a fresh run id (`<id>-gate-...txt`).
+        let t = t.split("/<P>/").enumerate().map(|(n, part)| if n == 0 { part.to_string() } else { format!("/<P>/{}", part.split_once("-gate-").map_or_else(|| part.to_string(), |(_, rest)| format!("<run>-gate-{rest}"))) }).collect::<String>();
         // 40-hex commit ids.
         let bytes: Vec<char> = t.chars().collect();
         let (mut out, mut i) = (String::new(), 0);

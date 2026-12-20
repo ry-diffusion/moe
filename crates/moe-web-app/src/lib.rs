@@ -62,7 +62,12 @@ pub struct WebShell {
     pub(crate) now_ms: Cell<u64>,
     pub(crate) client: Box<dyn Client>,
     pub(crate) scope: Scope,
+    /// The host this page reaches, for the title bar's pill (card #749): the page's own address, set by the entry.
+    pub(crate) host: Option<String>,
     pub(crate) screen: Screen,
+    /// The sidebar's tab. The browser shows no tab switch (`tabs_enabled` is false), so it stays on Chat there; the offscreen scenes of
+    /// `moe-snapshot` (card #816) set Code to draw the projects.
+    pub(crate) tab: moe_ui::tab::MainTab,
     pub(crate) single_window: bool,
     pub(crate) settings_view: Option<Entity<moe_ui::settings::SettingsView<WebShell>>>,
     pub(crate) attachments: Vec<compose::Attached>,
@@ -99,7 +104,9 @@ impl WebShell {
             now_ms: Cell::new(0),
             client,
             scope: Scope::Unknown,
+            host: None,
             screen: Screen::Chat,
+            tab: moe_ui::tab::MainTab::Chat,
             single_window: true,
             settings_view: None,
             attachments: Vec::new(),
@@ -112,6 +119,17 @@ impl WebShell {
             roster: Roster::default(),
             rows_cache: RefCell::default(),
         }
+    }
+
+    /// Shows the sidebar's `tab` (card #816: the snapshot scenes draw the Code tab's projects).
+    pub fn set_main_tab(&mut self, tab: moe_ui::tab::MainTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.notify();
+    }
+
+    /// Names the host in the title bar's pill (card #749).
+    pub fn set_host(&mut self, host: impl Into<String>) {
+        self.host = Some(host.into());
     }
 
     /// Sets the shell's clock (the screens have none that works on wasm32).
@@ -239,6 +257,7 @@ impl WebShell {
             waiting,
             gates: 0,
             gates_max: 0,
+            machine: moe_ui::board_view::MachineHead::default(),
             orchestrator: picker(),
             workers: picker(),
             reviewers: picker(),
@@ -262,3 +281,11 @@ impl Render for WebShell {
 mod tests;
 #[cfg(test)]
 mod tests_writes;
+
+/// The host of a `ws://host:port/...` or `wss://host/...` URL, without the port: what the title bar's pill names (card #749).
+pub fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = if authority.starts_with('[') { authority.split(']').next().map(|h| format!("{h}]"))? } else { authority.rsplit_once(':').map_or(authority, |(h, _)| h).to_string() };
+    (!host.is_empty()).then_some(host)
+}

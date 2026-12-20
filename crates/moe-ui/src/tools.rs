@@ -299,6 +299,18 @@ impl Ui {
             None
         };
         let mcard = self.moe_card_for(reads, t);
+        // The line's pieces, in order: what was done, a failure, a subagent's activity, the lines changed, the arrow.
+        let mut words: Vec<AnyElement> = vec![label.into_any_element()];
+        if t.status == ToolStatus::Failed {
+            words.push(h_flex().flex_none().gap(z(SP_1)).text_color(p.red).child(icon(crate::status::Status::Failed.icon().unwrap_or_default(), 13., p.red)).child(i.t(crate::status::Status::Failed.label_key())).into_any_element());
+        }
+        if let Some(a) = activity {
+            words.push(div().flex_none().text_color(p.subtle).child(a).into_any_element());
+        }
+        if add + rem > 0 {
+            words.push(h_flex().gap(z(SP_1)).text_size(z(TXT_SM)).font_family(mono.clone()).child(div().text_color(p.green).child(format!("+{add}"))).child(div().text_color(p.red).child(format!("−{rem}"))).into_any_element());
+        }
+        words.push(div().debug_selector(|| "tool-arrow".into()).flex_none().child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle)).into_any_element());
         let generic = h_flex()
             .id(eid("tool", k))
             .debug_selector(|| "tool-line".into())
@@ -308,14 +320,26 @@ impl Ui {
             .text_size(z(TXT_BASE))
             .line_height(z(LEAD_MD))
             .text_color(p.muted)
-            .hover(move |st| st.text_color(p.text))
-            .child(label)
-            .when(t.status == ToolStatus::Failed, |d| d.child(h_flex().flex_none().gap(z(SP_1)).text_color(p.red).child(icon(crate::status::Status::Failed.icon().unwrap_or_default(), 13., p.red)).child(i.t(crate::status::Status::Failed.label_key()))))
-            .when_some(activity, |d, a| d.child(div().flex_none().text_color(p.subtle).child(a)))
-            .when(add + rem > 0, |d| {
-                d.child(h_flex().gap(z(SP_1)).text_size(z(TXT_SM)).font_family(mono.clone()).child(div().text_color(p.green).child(format!("+{add}"))).child(div().text_color(p.red).child(format!("−{rem}"))))
-            })
-            .child(div().debug_selector(|| "tool-arrow".into()).flex_none().child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle)))
+            .hover(move |st| st.text_color(p.text));
+        // Plain on the line, or inside a pill when the style has one (card #756), like the line of a group.
+        let generic = match self.look().tool_pill.filter(|_| self.chat_look) {
+            None => generic.children(words),
+            Some(pill) => generic.child(
+                h_flex()
+                    .debug_selector(|| "tool-pill".into())
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .h(z(pill.h))
+                    .px(z(pill.px))
+                    .gap(z(SP_2))
+                    .items_center()
+                    .rounded_full()
+                    .bg(p.text.opacity(if p.dark { pill.fill.0 } else { pill.fill.1 }))
+                    .text_size(z(pill.txt))
+                    .children(words),
+            ),
+        };
+        let generic = generic
             // A picture the tool brought: small at the line's right edge while the row is folded (open, the picture is in the output).
             .when_some(self.line_thumbs(i, &t.images.iter().collect::<Vec<_>>(), &p).filter(|_| self.chat_look && !open), |d, thumbs| d.w_full().child(div().flex_1()).child(thumbs))
             .on_click(cx.listener(move |this: &mut V, _, _, cx| this.toggle_open(sid, idx, cx)));
@@ -335,7 +359,8 @@ impl Ui {
             lines[from..].join("\n")
         };
         let heading = |key: &str| div().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(i.t(key));
-        let card = || v_flex().w_full().min_w_0().rounded(z(RAD_MD)).border_1().border_color(p.border).overflow_hidden().font_family(mono.clone()).text_size(z(TXT_MD)).line_height(z(LEAD_MD));
+        let card_radius = self.look().steps_card.filter(|_| self.chat_look).map_or(RAD_MD, |c| c.radius);
+        let card = || v_flex().w_full().min_w_0().rounded(z(card_radius)).border_1().border_color(p.border).overflow_hidden().font_family(mono.clone()).text_size(z(TXT_MD)).line_height(z(LEAD_MD));
         let has_output = !out_tail.is_empty() || !t.diffs.is_empty() || !t.images.is_empty();
         let input = iobox::input_text(t);
         let in_lang = input.as_deref().map_or_default(|x| iobox::lang_for(t, x, true));

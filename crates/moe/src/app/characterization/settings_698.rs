@@ -73,7 +73,7 @@ fn every_switch_of_the_general_and_work_pages_sets_its_field(cx: &mut gpui::Test
     let view = m.read_with(vcx, |m, _| m.settings_view.clone()).and_then(|w| w.upgrade()).expect("the panel is open");
     let state = view.read_with(vcx, |v, _| v.state.clone());
     // The label each switch carries (the search narrows the page to it, so the switch is on screen however long the page is).
-    let switches: [(&'static str, &'static str, Get); 9] = [
+    let switches: [(&'static str, &'static str, Get); 10] = [
         // Card #771: the group column, off by default; the window follows at once.
         ("switch-set-group-column", "set-group-column", |m| m.ui.group_column),
         ("switch-set-notifications", "set-notifications", |m| m.notifications),
@@ -84,6 +84,8 @@ fn every_switch_of_the_general_and_work_pages_sets_its_field(cx: &mut gpui::Test
         ("switch-set-io-warning", "set-io-warning", |m| m.io_warning),
         ("switch-set-auto-continue", "set-auto-continue", |m| m.door_auto_continue()),
         ("switch-set-figcraft", "set-figcraft", |m| m.start_figcraft),
+        // Card #824: run_task, on by default.
+        ("switch-set-run-task", "set-run-task", |_| moe_host::run_task::enabled()),
     ];
     let i = moe_i18n::I18n::new(moe_i18n::Lang::En);
     for (sel, label, get) in switches {
@@ -104,8 +106,8 @@ fn every_switch_of_the_general_and_work_pages_sets_its_field(cx: &mut gpui::Test
 fn every_page_draws_and_the_panel_stays_open(cx: &mut gpui::TestAppContext) {
     let (m, vcx) = moe(cx);
     open(&m, vcx);
-    // General, Work, Engines, Bots, Rules, Plugins, Connections, Permissions.
-    for ix in 0..8 {
+    // General, Work, Engines, Bots, Rules, Plugins, Remote (card #749), Connections, Permissions.
+    for ix in 0..9 {
         page(&m, vcx, ix);
         assert!(vcx.update(WindowExt::has_active_dialog), "page {ix} draws inside the panel");
     }
@@ -147,7 +149,7 @@ fn opening_settings_leaves_the_listener_off(cx: &mut gpui::TestAppContext) {
     });
     moe_host::settings::set_remote_enabled(true);
     open(&m, vcx);
-    for ix in 0..8 {
+    for ix in 0..9 {
         page(&m, vcx, ix);
     }
     assert!(remote.addr().is_none(), "the listener is off at every start");
@@ -165,15 +167,16 @@ fn theme(vcx: &mut gpui::VisualTestContext, dark: bool) {
 }
 
 /// The page index and one control each page draws (the debug selector it is found by).
-const PAGES: [(usize, &str, &str); 8] = [
+const PAGES: [(usize, &str, &str); 9] = [
     (0, "general", "appearance-dark"),
     (1, "work", "switch-set-thinking"),
     (2, "engines", "cli-claude"),
     (3, "bots", "bot-add"),
     (4, "rules", "rules-body"),
     (5, "plugins", "open-plugins"),
-    (6, "connections", "push-row"),
-    (7, "permissions", "perm-rules"),
+    (6, "remote", "remote-page"),
+    (7, "connections", "push-row"),
+    (8, "permissions", "perm-rules"),
 ];
 
 /// Narrows the open page to the rows that match `query` (the Engines page is longer than the panel, and the library draws only what fits).
@@ -248,7 +251,7 @@ fn native_rows_draw_disabled_with_a_warning_where_the_device_has_none(cx: &mut g
     open(&m, vcx);
     for dark in [false, true] {
         theme(vcx, dark);
-        for (ix, name, native_sel, query) in [(2, "engines", "cli-claude", "CLI"), (6, "connections", "push-row", "")] {
+        for (ix, name, native_sel, query) in [(2, "engines", "cli-claude", "CLI"), (6, "remote", "remote-page", ""), (7, "connections", "push-row", "")] {
             search(&m, vcx, query);
             page(&m, vcx, ix);
             settle_page(vcx);

@@ -25,6 +25,7 @@ pub mod search;
 pub mod sidebar_layout;
 pub mod sleep;
 pub mod starter;
+pub mod tasks;
 pub mod text;
 pub mod transcript;
 pub mod version;

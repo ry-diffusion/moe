@@ -8,7 +8,7 @@ use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{Context, Entity, Window};
+use gpui::{AppContext as _, Context, Entity, Window};
 use moe_acp::AgentKind;
 use moe_core::Level;
 use moe_host::accounts::AgentProfile;
@@ -141,6 +141,7 @@ impl Moe {
             SettingKey::IoWarning => self.io_warning,
             SettingKey::AutoContinue => self.door_auto_continue(),
             SettingKey::Figcraft => self.start_figcraft,
+            SettingKey::RunTask => moe_host::run_task::enabled(),
             SettingKey::Notices(project) => moe_host::orchestra::notices::batching_enabled(project),
             SettingKey::Bot(n, BotField::Board) => self.bots_custom().get(*n).is_some_and(|b| b.tools == BotTools::Board),
             _ => false,
@@ -158,6 +159,15 @@ impl Moe {
             SettingKey::IoWarning => self.io_warning = on,
             SettingKey::AutoContinue => self.door_set_auto_continue(on),
             SettingKey::Figcraft => self.start_figcraft = on,
+            SettingKey::RunTask => {
+                moe_host::run_task::set_enabled(on);
+                // Off cancels the queued and running runs and removes the logs (it waits for the runners): never on the UI thread.
+                if !on {
+                    cx.background_spawn(async move { moe_host::run_task::disable_cleanup() }).detach();
+                }
+                cx.notify();
+                return;
+            }
             SettingKey::Notices(project) => {
                 moe_host::orchestra::notices::set_batching(project, on);
                 return;
@@ -187,6 +197,7 @@ impl Moe {
         let picks = &self.settings_shell.role_picks;
         match key {
             SettingKey::Appearance => self.appearance.clone(),
+            SettingKey::ChatStyle => self.ui.style.code().to_string(),
             SettingKey::Language => self.i18n.lang.code().to_string(),
             SettingKey::KeepAwake => self.mirror.keep_awake_mode.code().to_string(),
             SettingKey::ThinkingDisplay => self.thinking_display().to_string(),
@@ -249,6 +260,12 @@ impl Moe {
     pub(crate) fn ss_set_text(&mut self, key: &SettingKey, v: String, cx: &mut Context<Self>) {
         let picked = (!v.is_empty()).then(|| v.clone());
         match key {
+            // Card #756: the style is on screen at the next frame (the rows read it every frame) and is saved; no restart.
+            SettingKey::ChatStyle => {
+                self.ui.set_style(moe_ui::chat_look::Style::from_setting(Some(&v)));
+                self.save_settings();
+                cx.notify();
+            }
             SettingKey::KeepAwake => {
                 if let Some(m) = moe_host::keep_awake::KeepAwakeMode::from_code(&v) {
                     self.set_keep_awake_mode(m, cx);
@@ -503,6 +520,7 @@ impl Moe {
             .hash(&mut h);
         (
             self.appearance.as_str(),
+            self.ui.style,
             self.mirror.keep_awake_mode.code(),
             self.mirror.limit_mode.code(),
             (self.toasts.header(), self.feat_blast_radius, self.auto_archive, self.io_warning, self.start_figcraft),

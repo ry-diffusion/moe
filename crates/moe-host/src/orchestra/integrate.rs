@@ -149,7 +149,10 @@ pub fn integrate_with_gated(project: &Path, branch: &str, base: Option<String>, 
     if git(project, &["merge-base", "--is-ancestor", target, "HEAD"]).is_ok() {
         return Err(format!("{branch} is already merged into {current}; gates not verified, check by hand"));
     }
-    if let Err(e) = git(project, &["merge", "--no-ff", "--no-edit", target]) {
+    super::heavy::set_current_phase(super::heavy::Phase::Merging);
+    let merge = git(project, &["merge", "--no-ff", "--no-edit", target]);
+    super::heavy::set_current_phase(super::heavy::Phase::Running { step: None });
+    if let Err(e) = merge {
         let _ = git(project, &["merge", "--abort"]);
         return Err(format!("merge conflict: {e}"));
     }
@@ -250,8 +253,12 @@ impl IntegrateJob {
 
     async fn run_inner<G: FnOnce(&Path) -> (bool, String) + Send + 'static>(self, make_gates: impl FnOnce(&Path) -> G + Send + 'static) -> Result<String, String> {
         let id = self.card;
-        let rx = super::run_in_gate_slot_watched(
+        // Card #822: an integrate goes first in Moe's gate line and in the machine-wide heavy queue.
+        let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, Some(id), format!("integrate #{id}"));
+        let rx = super::run_in_heavy_slot(
+            task,
             Some(super::slot_watchdog(&self.project, id)),
+            None,
             move || {
                 let note = super::waiting_for_slot_note();
                 crate::store::log_card("gate log", id, "gate", &note);

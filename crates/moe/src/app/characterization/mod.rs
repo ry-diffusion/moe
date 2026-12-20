@@ -59,9 +59,12 @@ mod board_701;
 mod board_697;
 mod settings_684;
 mod settings_698;
+mod settings_815;
 mod chrome_708;
 mod frame_691;
 mod chat_734;
+mod style_756;
+mod machine_749;
 mod screens_740;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -293,6 +296,8 @@ fn moe_in(cx: &mut TestAppContext, rooted: bool) -> (Entity<Moe>, &mut VisualTes
         m.with_host(move |h| h.current = None);
         m.nav = moe_ui::nav::Nav::default();
         m.restore_scroll = None;
+        // The chat style another test picked (card #756) is in the shared settings file: every test starts in the default one.
+        m.ui.set_style(moe_ui::chat_look::Style::default());
     });
     vcx.run_until_parked();
     (view, vcx)

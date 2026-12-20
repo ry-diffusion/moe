@@ -23,45 +23,45 @@ fn frame(vcx: &mut VisualTestContext) {
     vcx.update(gpui::Window::simulate_next_frame);
 }
 
-fn frames(m: &Entity<Moe>, vcx: &mut VisualTestContext, n: usize) {
+pub(super) fn frames(m: &Entity<Moe>, vcx: &mut VisualTestContext, n: usize) {
     for _ in 0..n {
         settle(m, vcx);
         frame(vcx);
     }
 }
 
-fn b(vcx: &mut VisualTestContext, sel: &'static str) -> Bounds<Pixels> {
+pub(super) fn b(vcx: &mut VisualTestContext, sel: &'static str) -> Bounds<Pixels> {
     vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn"))
 }
 
-fn drawn(vcx: &mut VisualTestContext, sel: &'static str) -> bool {
+pub(super) fn drawn(vcx: &mut VisualTestContext, sel: &'static str) -> bool {
     vcx.debug_bounds(sel).is_some()
 }
 
-fn click(m: &Entity<Moe>, vcx: &mut VisualTestContext, sel: &'static str) {
+pub(super) fn click(m: &Entity<Moe>, vcx: &mut VisualTestContext, sel: &'static str) {
     let at = b(vcx, sel);
     vcx.simulate_click(at.center(), gpui::Modifiers::none());
     frames(m, vcx, 3);
 }
 
-fn near(a: Pixels, b: Pixels) -> bool {
+pub(super) fn near(a: Pixels, b: Pixels) -> bool {
     (a - b).as_f32().abs() <= 1.5
 }
 
-fn user(text: &str) -> Item {
+pub(super) fn user(text: &str) -> Item {
     Item::User { text: text.into(), images: vec![], files: vec![], at: 1_797_000_000, system: None }
 }
 
-fn agent(text: &str) -> Item {
+pub(super) fn agent(text: &str) -> Item {
     Item::Agent { text: text.into(), images: vec![] }
 }
 
-fn tool(kind: &str, title: &str, status: ToolStatus) -> Tool {
+pub(super) fn tool(kind: &str, title: &str, status: ToolStatus) -> Tool {
     Tool { id: title.into(), title: title.into(), kind: kind.into(), status, command: (kind == "execute").then(|| title.to_string()), output: String::new(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] }
 }
 
 /// A PNG header declaring `w`x`h`: enough for the thumbnail's box (the pixels never decode, so the box stays the placeholder's).
-fn png(w: u32, h: u32) -> Img {
+pub(super) fn png(w: u32, h: u32) -> Img {
     let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
     bytes.extend(w.to_be_bytes());
     bytes.extend(h.to_be_bytes());
@@ -70,7 +70,7 @@ fn png(w: u32, h: u32) -> Img {
 }
 
 /// A session of the Code tab on screen with `items` as its transcript, in a window of `size`; frames are drawn until `wait` is on screen.
-fn chat<'a>(cx: &'a mut gpui::TestAppContext, key: &str, items: Vec<Item>, running: bool, rooted: bool, size: (f32, f32), wait: &'static str) -> (Entity<Moe>, &'a mut VisualTestContext, u64) {
+pub(super) fn chat<'a>(cx: &'a mut gpui::TestAppContext, key: &str, items: Vec<Item>, running: bool, rooted: bool, size: (f32, f32), wait: &'static str) -> (Entity<Moe>, &'a mut VisualTestContext, u64) {
     cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
     let (m, vcx) = if rooted { moe_rooted(cx) } else { moe(cx) };
     m.update(vcx, |m, cx| m.set_tab(moe_ui::tab::MainTab::Code, cx));
@@ -111,7 +111,7 @@ fn chat<'a>(cx: &'a mut gpui::TestAppContext, key: &str, items: Vec<Item>, runni
     (m, vcx, id)
 }
 
-const WIN: (f32, f32) = (1400., 900.);
+pub(super) const WIN: (f32, f32) = (1400., 900.);
 
 /// A long message of yours is a bubble at the right, at most two thirds of the column wide, cut at 9.5 lines under a fade with
 /// "Show more"; the click shows all of it, and a second one cuts it again. A short one has no button.
@@ -255,7 +255,7 @@ fn the_list_follows_the_end_and_the_button_appears_once_scrolled_up(cx: &mut gpu
     assert!(!drawn(vcx, "chat-latest"));
 }
 
-fn tall_question() -> Item {
+pub(super) fn tall_question() -> Item {
     let options: Vec<_> = (1..=9).map(|n| json!([format!("Opção {n}"), format!("uma descrição comprida da opção {n}, que não cabe inteira na linha e por isso é cortada na borda")])).collect();
     let p: Permission = serde_json::from_value(json!({
         "rpc_id": 8, "title": "Questions", "command": null, "answer": null,

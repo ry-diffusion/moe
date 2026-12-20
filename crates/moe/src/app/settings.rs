@@ -19,6 +19,7 @@ impl Moe {
         let (auto_archive, io_warning, progress_in_header) = (self.auto_archive, self.io_warning, self.toasts.header());
         self.door_set_auto_archive(auto_archive);
         let (appearance, push_url) = (self.appearance.clone(), self.push_url.clone());
+        let chat_style = self.ui.style.to_setting();
         // Card #771: written only once it is on, so a settings file of someone who never touched it stays byte-for-byte the same.
         let group_column = self.ui.group_column.then_some(true);
         let collapsed = {
@@ -55,6 +56,7 @@ impl Moe {
             push_url,
             keep_awake: Some(h.keep_awake),
             sidebar_layout: h.sidebar_layout,
+            chat_style,
             group_column,
         });
     }
@@ -159,6 +161,17 @@ impl Moe {
                 .w(crate::theme::z(940.))
                 .child(crate::view::dialog_body(gpui::div().h(crate::theme::z(600.)).child(view.clone()), cx))
         });
+    }
+
+    /// Opens Settings (if it is not open) on page `page_ix` of the panel's order (card #749: the composer's machine picker goes to Connections).
+    pub fn open_settings_page(&mut self, page_ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_view.as_ref().and_then(gpui::WeakEntity::upgrade).is_none() {
+            self.open_settings(window, cx);
+        }
+        if let Some(view) = self.settings_view.as_ref().and_then(gpui::WeakEntity::upgrade) {
+            let state = view.read(cx).state.clone();
+            state.update(cx, |s, cx| s.set_selected_index(gpui::component::setting::SelectIndex { page_ix, group_ix: None }, cx));
+        }
     }
 
     pub fn toggle_lang(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -167,7 +167,14 @@ impl Host {
             Ok(exe) => {
                 let key = self.session(sid).map_or_default(|s| s.key.clone());
                 if let Some(token) = token {
-                    v.push(moe_mcp::server_entry(&exe, &key, &token));
+                    let mut entry = moe_mcp::server_entry(&exe, &key, &token);
+                    // Card #824: the run_task tool is offered only while its setting is on.
+                    if crate::run_task::enabled()
+                        && let Some(env) = entry["env"].as_array_mut()
+                    {
+                        env.push(serde_json::json!({"name": "MOE_RUN_TASK", "value": "1"}));
+                    }
+                    v.push(entry);
                 } else {
                     tracing::warn!(sid, "no session token; sessions MCP not offered to this agent");
                 }
@@ -196,10 +203,18 @@ impl Host {
         let mcp = self.mcp_servers(sid, token);
         let thinking = self.thinking_display.clone();
         let Some(Edited::Connect(ConnectStart { generation, connection, agent, cwd, profile_id })) = self.edit(sid, SessionEdit::BeginConnect) else { return };
-        let extra_env = self.profile_env(agent, profile_id.as_deref());
+        let mut extra_env = self.profile_env(agent, profile_id.as_deref());
         let card_of = |h: &Self| h.session(sid).filter(|s| matches!(s.role.as_str(), "worker" | "reviewer")).and_then(|s| s.card_id).and_then(|id| crate::store::read("session card", |db| db.card(id)));
         let worktree = card_of(self).filter(|_| self.session(sid).is_some_and(|s| s.worktree.as_deref() == Some(s.cwd.as_path()))).map(|c| (std::path::PathBuf::from(c.project), c.id));
         let worktree_project = worktree.as_ref().map(|(p, _)| p.clone());
+        // Card #822: a worker or reviewer in a cargo worktree builds through the machine's heavy queue (the `cargo` shim first on PATH)
+        // and its rustc jobs share the machine's jobserver; this does not depend on what the model chooses to run.
+        if let Some((_, card)) = worktree.as_ref().filter(|_| cwd.join("Cargo.toml").is_file()) {
+            extra_env.extend(crate::orchestra::heavy::agent_env(*card, &moe_acp::search_path()));
+        }
+        // Card #824: with run_task on, the agent's direct runs of a declared task are refused (Claude's Bash hook, the adapters'
+        // permission path, and the cargo/npm shims first on PATH for every engine), and its project's tasks.toml is watched.
+        extra_env.extend(crate::run_task::agent_env(&cwd, &extra_env, &moe_acp::search_path()));
         // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
         let lean_project = card_of(self).filter(|_| agent == AgentKind::Claude).map(|c| std::path::PathBuf::from(c.project)).filter(|p| crate::orchestra::lean_agents(p));
         let keep = lean_project.as_deref().map_or_default(crate::orchestra::lean_keep);

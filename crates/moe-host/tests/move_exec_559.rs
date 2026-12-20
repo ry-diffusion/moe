@@ -73,7 +73,9 @@ fn state(id: i64, project: &Project) -> (String, Option<String>, Vec<(String, St
     moe_host::store::flush();
     let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
     let dir = project.dir.display().to_string();
-    let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().map(|e| (e.kind, e.text.replace(&format!("#{id}"), "#N").replace(&dir, "<dir>"))).collect();
+    // Card #824: a gate's note ends with the path of its log, which names the project folder and a fresh run id: not compared.
+    let no_log = |t: String| t.split_once("\nlog: ").map_or_else(|| t.clone(), |(head, _)| format!("{head}\nlog: <log>"));
+    let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().map(|e| (e.kind, no_log(e.text.replace(&format!("#{id}"), "#N").replace(&dir, "<dir>")))).collect();
     (card.lane, card.note, events)
 }
 

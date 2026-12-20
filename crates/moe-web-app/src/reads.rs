@@ -66,7 +66,7 @@ impl ShellReads for WebShell {
     fn create_flow(&self) -> Option<&moe_ui::create::CreateFlow> { None }
     fn create_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState> { &self.textarea }
     fn board_details(&self) -> bool { false }
-    fn tab(&self) -> moe_ui::tab::MainTab { moe_ui::tab::MainTab::Chat }
+    fn tab(&self) -> moe_ui::tab::MainTab { self.tab }
     fn tabs_enabled(&self) -> bool { false }
     fn door_bot_names(&self) -> Vec<String> { vec![] }
     fn sidebar_open(&self) -> bool { true }
@@ -143,6 +143,8 @@ impl ShellReads for WebShell {
             has_session: false, board: None, sidebar_open: true, inspector_open: false, project: "moe".into(), title: "moe".into(), renaming: false, card_pop: None,
             orch_switch: None, awake_mode: moe_core::keep_awake::KeepAwakeMode::default(), awake_hold: None, view_mode: moe_ui::ui::TranscriptView::Normal,
             back: false, fwd: false, side_on: false, current: None, plugin_buttons: vec![], pending_busy: false, slow_io: None,
+            // The host and what this device may do there (card #749); the link is up once the daemon said the scope.
+            host_pill: self.host.clone().map(|host| moe_ui::chrome::HostPill { host, up: self.scope != crate::Scope::Unknown, control: self.scope.writes() }),
         }
     }
     fn rename_input(&self) -> &gpui::Entity<gpui::component::input::InputState> { &self.input }

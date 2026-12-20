@@ -40,6 +40,7 @@ mod projects;
 mod queue;
 mod read;
 mod retry;
+pub(crate) mod run_tasks;
 mod send;
 mod sessions;
 mod settings;
@@ -307,8 +308,9 @@ pub struct McpCall {
 
 impl Moe {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // Before the first frame, like the board snapshot: later reads of settings are memory-only (ADR 0044).
-        moe_host::store::prefill_settings();
+        // Before the first frame, like the board snapshot: later reads of settings are memory-only (ADR 0044). The read itself runs on
+        // its own thread, started by `main` before the window (card #822); here the UI only waits for what is left of it.
+        moe_host::store::wait_settings_prefill();
         let boot = moe_host::board::load_board_snapshot();
         let s = Settings::load();
         crate::push::configure(s.push_url.as_deref());
@@ -475,6 +477,7 @@ impl Moe {
             appearance: s.appearance.clone().unwrap_or_else(|| "system".into()),
             mirror: moe_ui::mirror::ShellMirror::default(),
         };
+        me.ui.set_style(moe_ui::chat_look::Style::from_setting(s.chat_style.as_deref()));
         me.watch_host(cx);
         me.sync_mirror();
         me.sync_plugin_mirror();
@@ -516,6 +519,8 @@ impl Moe {
         me.start_mcp_listener(cx);
         me.listen_to_host(cx);
         me.start_check_monitor();
+        // Card #824: the composer's tasks item redraws at 8 Hz while a task runs, and a run whose agent stopped gets its tab.
+        me.start_tasks_tick(cx);
         // Plugins run on their own thread: pick up what they asked for and repaint when they drew.
         cx.spawn(async move |this, cx| {
             loop {

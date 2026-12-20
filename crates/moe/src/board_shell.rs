@@ -297,6 +297,11 @@ impl Moe {
             waiting,
             gates: moe_host::orchestra::gates_running(),
             gates_max: moe_host::orchestra::gate_slots(),
+            machine: {
+                // Memory only: a background thread reads the queue's directory (card #822).
+                let snap = moe_host::orchestra::heavy::snapshot();
+                moe_ui::board_view::MachineHead { held: snap.status.held, cap: snap.status.cap, waiting: snap.status.waiting, workers_waiting: moe_host::orchestra::global_wip_waiting() }
+            },
             orchestrator: PickerView { icon: Some(r.orch_agent.code().to_string()), label: orch_engine_label },
             workers: PickerView { icon: r.worker_agent.map(|a| a.code().to_string()), label: worker_engine_label },
             reviewers: PickerView { icon: Some(r.rev_agent.code().to_string()), label: reviewer_label_s },

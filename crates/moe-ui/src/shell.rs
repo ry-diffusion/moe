@@ -187,6 +187,18 @@ pub trait ShellActions: Sized + 'static {
     fn composer_set_mode(&mut self, mode: String, cx: &mut Context<Self>);
     /// The context ring's popover asks to open or close.
     fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>);
+    /// "Where the session runs" (card #749): a machine of the list, by its id.
+    fn composer_pick_machine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>);
+    /// "Add machine…" of the same list.
+    fn composer_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// The tasks item's "Cancel" (card #824): stop run `id`. A shell that runs nothing (the browser) ignores it.
+    fn task_cancel(&mut self, id: &str, cx: &mut Context<Self>) {
+        let _ = (id, cx);
+    }
+    /// The tasks item's "Open in terminal" (card #824): a Terminal tab that follows run `id`.
+    fn task_open_terminal(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = (id, window, cx);
+    }
     /// The create screen's example chip: fill the field with the start of a sentence.
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>);
     /// "See the plan": make the plan from the words in the field (nothing is written).
@@ -421,6 +433,12 @@ pub enum OutgoingTab {
 /// Reads only, no `&mut`: a screen that is `impl Ui` takes `&impl ShellReads` next to its own `&Ui`, so a test can hand it a fake and the
 /// shell never has to be a `gpui` entity to be read. What a read needs to warm (textures, segments) lives in the `Ui` itself.
 pub trait ShellReads {
+    /// The composer's tasks item (card #824) for the open session: its runs, its card's gates and the queues used recently. None
+    /// draws no item (the browser, or nothing recent).
+    fn tasks_chip(&self) -> Option<crate::tasks_chip::TasksChip> {
+        None
+    }
+
     /// Whether the files of presented items are on this machine (card #699). A remote client has no approved way to read the host's files yet
     /// (ADR 0064), so it answers false and the cards show Open and Download disabled, with a note.
     fn files_local(&self) -> bool {
@@ -429,6 +447,10 @@ pub trait ShellReads {
     /// Whether a client that does not hold the files can still get a presented file from the host by blob (card #727, ADR 0102).
     fn files_by_blob(&self) -> bool {
         false
+    }
+    /// The place of card `id` in the machine-wide heavy queue (card #822), when it waits there. Memory only; a remote client has none.
+    fn heavy_place(&self, _id: i64) -> Option<usize> {
+        None
     }
     /// The screen state, to read.
     fn ui(&self) -> &crate::ui::Ui;

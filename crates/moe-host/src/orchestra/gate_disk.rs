@@ -180,6 +180,7 @@ pub fn first_enospc(card: i64) -> bool {
 }
 
 pub fn forget_card(card: i64) {
+    super::gate_stuck::forget(card);
     if let Some(s) = ENOSPC_NOTICED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
         s.remove(&card);
     }

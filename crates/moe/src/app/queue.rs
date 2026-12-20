@@ -111,6 +111,14 @@ impl Moe {
 }
 
 impl moe_ui::shell::ShellActions for Moe {
+    fn task_cancel(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.task_cancel_now(id, cx);
+    }
+
+    fn task_open_terminal(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.task_open_terminal_now(id, window, cx);
+    }
+
     fn ui_mut(&mut self) -> &mut moe_ui::ui::Ui {
         &mut self.ui
     }
@@ -580,6 +588,15 @@ impl moe_ui::shell::ShellActions for Moe {
 
     fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.pop_set(crate::app::exits::Pop::Ctx, open, cx);
+    }
+
+    fn composer_pick_machine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_machine(id, window, cx);
+    }
+
+    fn composer_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::info!("composer: add machine; opening Settings → Connections");
+        self.open_settings_page(moe_ui::settings::PAGE_CONNECTIONS, window, cx);
     }
 
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {

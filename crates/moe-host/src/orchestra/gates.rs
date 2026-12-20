@@ -229,45 +229,72 @@ fn staged_plan(root: &Path, phase: GatePhase) -> Option<super::gate_plan::GatePl
 pub const DEFAULT_GATE_SLOTS: usize = 1;
 const MAX_GATE_SLOTS: usize = 4;
 
-/// FIFO admission to a fixed number of gate slots. Pure bookkeeping (no I/O), so it is tested alone.
+/// Admission to a fixed number of gate slots, by priority then arrival (card #822: an integrate goes before card gates). Pure
+/// bookkeeping (no I/O), so it is tested alone.
 #[derive(Debug)]
 pub struct GateQueue {
     cap: usize,
     running: usize,
     next_ticket: u64,
-    serving: u64,
+    /// The tickets waiting, as (priority, ticket): the first is the head of the line.
+    waiting: std::collections::BTreeSet<(u8, u64)>,
 }
 
 impl GateQueue {
     pub const fn new(cap: usize) -> Self {
-        Self { cap: if cap == 0 { 1 } else { cap }, running: 0, next_ticket: 0, serving: 0 }
+        Self { cap: if cap == 0 { 1 } else { cap }, running: 0, next_ticket: 0, waiting: std::collections::BTreeSet::new() }
     }
 
-    /// Joins the line; the ticket is that of the caller.
+    /// Joins the line as a card gate; the ticket is that of the caller.
     pub fn enqueue(&mut self) -> u64 {
+        self.enqueue_at(crate::task_queue::Priority::Gate)
+    }
+
+    /// Joins the line with `priority` (an integrate goes before every card gate that waits).
+    pub fn enqueue_at(&mut self, priority: crate::task_queue::Priority) -> u64 {
         self.next_ticket += 1;
+        self.waiting.insert((priority as u8, self.next_ticket));
         self.next_ticket
+    }
+
+    fn head(&self) -> Option<u64> {
+        self.waiting.first().map(|(_, t)| *t)
     }
 
     /// Whether a new arrival would have to wait right now.
     pub fn would_wait(&self) -> bool {
-        self.running >= self.cap || self.serving < self.next_ticket
+        self.running >= self.cap || !self.waiting.is_empty()
     }
 
     /// Whether the ticket is next in line and a slot is free (only then does the disk decide).
     pub fn can_start(&self, ticket: u64) -> bool {
-        ticket == self.serving + 1 && self.running < self.cap
+        self.head() == Some(ticket) && self.running < self.cap
     }
 
     /// Takes a slot if it is this ticket's turn and one is free.
     pub fn try_start(&mut self, ticket: u64) -> bool {
-        if ticket == self.serving + 1 && self.running < self.cap {
-            self.serving = ticket;
+        if self.can_start(ticket) {
+            self.waiting.pop_first();
             self.running += 1;
             true
         } else {
             false
         }
+    }
+
+    /// Leaves the line without a slot (a cancelled run).
+    pub fn leave(&mut self, ticket: u64) {
+        self.waiting.retain(|(_, t)| *t != ticket);
+    }
+
+    /// Whether the ticket has been served (it took its slot or left the line).
+    pub fn served(&self, ticket: u64) -> bool {
+        ticket <= self.next_ticket && !self.waiting.iter().any(|(_, t)| *t == ticket)
+    }
+
+    /// Tickets in front of `ticket`.
+    pub fn ahead_of(&self, ticket: u64) -> usize {
+        self.waiting.iter().take_while(|(_, t)| *t != ticket).count()
     }
 
     pub fn set_cap(&mut self, cap: usize) {
@@ -287,7 +314,7 @@ impl GateQueue {
     }
 
     pub fn waiting(&self) -> usize {
-        (self.next_ticket - self.serving) as usize
+        self.waiting.len()
     }
 }
 
@@ -295,6 +322,21 @@ static GATE_QUEUE: (std::sync::Mutex<GateQueue>, std::sync::Condvar) = (std::syn
 
 fn gate_queue() -> std::sync::MutexGuard<'static, GateQueue> {
     GATE_QUEUE.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+thread_local! {
+    /// The ticket of the gate thread now waiting, set while its stuck callback runs so the callback can tell when its card is served.
+    static WAITING_TICKET: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The ticket of the gate thread whose stuck callback is running (0 outside one).
+pub fn waiting_ticket() -> u64 {
+    WAITING_TICKET.with(std::cell::Cell::get)
+}
+
+/// Whether `ticket` still waits for its slot.
+pub fn ticket_waits(ticket: u64) -> bool {
+    ticket != 0 && !gate_queue().served(ticket)
 }
 
 /// A held gate slot; released on drop (also on panic).
@@ -327,16 +369,18 @@ fn deliver_after_release<T>(slot: GateSlot, out: T, send: impl FnOnce(T)) {
 /// Blocks (on the calling dedicated thread) until it is this caller's turn. `on_wait` runs once, before blocking,
 /// when no slot is free. `stuck` is `(limit, on_stuck)`: once the wait passes `limit`, `on_stuck` runs once (a slot
 /// leaked by some path other than the gate timeout) and the wait goes on.
-fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, mut disk: Option<DiskCheck>) -> GateSlot {
+fn acquire_gate_slot(priority: crate::task_queue::Priority, on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, mut disk: Option<DiskCheck>) -> GateSlot {
+    use super::heavy::{Phase, Wait, set_current_phase};
     let mut q = gate_queue();
     if let Some(n) = gate_slots_setting() {
         q.set_cap(n);
     }
     let waits = q.would_wait();
-    let ticket = q.enqueue();
+    let ticket = q.enqueue_at(priority);
     let began = std::time::Instant::now();
     if waits {
         let (running, waiting) = (q.running(), q.waiting());
+        set_current_phase(Phase::Waiting(Wait::GateSlot { running, cap: q.cap() }));
         drop(q);
         tracing::info!(running, waiting, "gates waiting for a gate slot");
         // A panicking notice must not leave this ticket unserved (every later gate would block forever).
@@ -355,6 +399,10 @@ fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn Fn
             q = gate_queue();
             if verdict != Admission::Go {
                 poll = Some(d.poll);
+                set_current_phase(Phase::Waiting(match verdict {
+                    Admission::WaitDisk { free, need } => Wait::Disk { free, need },
+                    _ => Wait::DiskSerial,
+                }));
                 if let Admission::WaitDisk { free, need } = verdict {
                     super::gate_disk::note_disk_wait(free, need);
                     if disk_mark.is_none() {
@@ -375,6 +423,9 @@ fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn Fn
         if poll.is_none() && take_slot(&mut q, ticket) {
             break;
         }
+        if poll.is_none() && !q.can_start(ticket) {
+            set_current_phase(Phase::Waiting(Wait::GateSlot { running: q.running(), cap: q.cap() }));
+        }
         let mut wait = poll;
         if let Some((limit, _)) = &stuck {
             let left = limit.saturating_sub(began.elapsed());
@@ -382,7 +433,9 @@ fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn Fn
                 let (waited, (_, on_stuck)) = (began.elapsed(), stuck.take().expect("checked above"));
                 drop(q);
                 tracing::warn!(secs = waited.as_secs(), "gates have waited for a gate slot past the limit; a slot may be leaked");
+                WAITING_TICKET.with(|t| t.set(ticket));
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_stuck));
+                WAITING_TICKET.with(|t| t.set(0));
                 q = gate_queue();
                 continue;
             }
@@ -419,6 +472,11 @@ pub fn gates_running() -> usize {
     gate_queue().running()
 }
 
+/// Gates waiting for a slot right now (the head of the line included).
+pub fn gates_waiting() -> usize {
+    gate_queue().waiting()
+}
+
 /// The note a queued card shows while it waits for a gate slot.
 pub fn waiting_for_slot_note() -> String {
     format!("waiting for a gate slot (other gates are running; at most {} at once)", gate_slots())
@@ -439,10 +497,23 @@ pub fn run_in_gate_slot_watched<T: Send + 'static>(stuck: Option<(Duration, Box<
 
 /// [`run_in_gate_slot_watched`] plus the disk check of ADR 0088: with `disk`, the job starts only when the disk admits it.
 pub fn run_in_gate_slot_disk<T: Send + 'static>(stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, disk: Option<DiskCheck>, on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
+    run_in_heavy_slot(super::heavy::HeavyTask::new(crate::task_queue::Priority::Gate, None, "gate"), stuck, disk, on_wait, job)
+}
+
+/// The whole admission of a gate or an integrate (card #822, ADR 0114), on a dedicated thread: Moe's gate slot (by priority, then
+/// the disk of ADR 0088), then a slot of the machine-wide heavy queue (shared with every worker's cargo; it waits while the machine
+/// is loaded or short of RAM). The task's phase is readable all along ([`super::heavy::tasks`]); the job runs with the slots held.
+pub fn run_in_heavy_slot<T: Send + 'static>(task: super::heavy::HeavyTask, stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, disk: Option<DiskCheck>, on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
+    use super::heavy::{Phase, Wait};
     let (tx, rx) = futures::channel::oneshot::channel();
     let spawned = std::thread::Builder::new().name("moe-gates".into()).spawn(move || {
-        let slot = acquire_gate_slot(on_wait, stuck, disk);
+        let guard = super::heavy::register(task.priority, task.card, &task.label, Phase::Waiting(Wait::GateSlot { running: gates_running(), cap: gate_slots() }));
+        guard.enter();
+        let slot = acquire_gate_slot(task.priority, on_wait, stuck, disk);
+        // None: cancelled while it waited (the job sees its card left validating and ends at once).
+        let machine = super::heavy::acquire(task);
         let out = job();
+        drop((machine, guard));
         deliver_after_release(slot, out, |out| {
             let _ = tx.send(out);
         });
@@ -465,11 +536,12 @@ pub fn slot_wait_limit(root: &Path) -> Duration {
 }
 
 /// The watchdog pair for `run_in_gate_slot_watched`: after `slot_wait_limit(root)` it queues a notice for the
-/// project's coordinator (`card`'s gates have waited too long).
+/// project's coordinator (`card`'s gates have waited too long). It does not say "leaked" by itself: `gate_stuck::watch` looks
+/// at who holds the slot first (card #798).
 pub fn slot_watchdog(root: &Path, card: i64) -> (Duration, Box<dyn FnOnce() + Send>) {
     let limit = slot_wait_limit(root);
     let project = root.to_path_buf();
-    (limit, Box::new(move || push_gate_notice(&project, super::gate_disk::stuck_wait_notice(card, limit.as_secs() / 60, gates_running(), super::gate_disk::disk_wait_now()))))
+    (limit, Box::new(move || super::gate_stuck::watch(project, card, limit, waiting_ticket())))
 }
 
 /// A notice the gate machinery wants the coordinator to see; the shell drains them (they come from gate threads).
@@ -520,6 +592,68 @@ pub fn deepest_command(table: &[(u32, u32, u64, String)], root: u32) -> Option<S
 }
 
 /// Samples the process table for the command line the tree under `root` was running.
+/// Every [`STEP_SAMPLE`] while a gate runs, finds its shell by its marker and records the deepest command under it as the task's
+/// phase (`Running { step }`). Stops when dropped. Without a task (0) or a marker (Windows) it does nothing.
+struct StepSampler {
+    stop: Option<std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>>,
+}
+
+/// How often a running gate's step is sampled (a process-table read with commands only, no CPU window).
+const STEP_SAMPLE: Duration = Duration::from_secs(10);
+
+impl StepSampler {
+    fn start(task: u64, marker: String) -> Self {
+        if task == 0 || marker.trim().is_empty() {
+            return Self { stop: None };
+        }
+        let stop = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let s = stop.clone();
+        let spawned = std::thread::Builder::new().name("moe-gate-step".into()).spawn(move || {
+            let (lock, cv) = &*s;
+            let mut done = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            while !*done {
+                done = cv.wait_timeout(done, STEP_SAMPLE).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+                if *done {
+                    break;
+                }
+                drop(done);
+                let step = step_of_marker(&marker);
+                if step.is_some() {
+                    super::heavy::set_phase(task, super::heavy::Phase::Running { step });
+                }
+                done = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::debug!(error = %e, "gate step sampler not started");
+        }
+        Self { stop: Some(stop) }
+    }
+}
+
+impl Drop for StepSampler {
+    fn drop(&mut self) {
+        if let Some(s) = self.stop.take() {
+            *s.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            s.1.notify_all();
+        }
+    }
+}
+
+/// The deepest, newest command under the gate shell whose command line ends with `marker`.
+fn step_of_marker(marker: &str) -> Option<String> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_cmd(UpdateKind::Always));
+    let table: Vec<_> = sys
+        .processes()
+        .values()
+        .map(|p| (p.pid().as_u32(), p.parent().map_or(0, sysinfo::Pid::as_u32), p.start_time(), p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")))
+        .collect();
+    let leader = table.iter().find(|(_, _, _, cmd)| cmd.trim_end().ends_with(marker.trim()))?.0;
+    deepest_command(&table, leader).map(|c| super::short(&c, 200))
+}
+
 fn last_command_under(root: u32) -> Option<String> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
     let mut sys = sysinfo::System::new();
@@ -722,6 +856,10 @@ fn failure_summary(out: &str, exit: GateExit, resources: impl FnOnce() -> (f64, 
     format!("{}\n[gates status: {exit}]", extract_gate_failure(out, 4_000))
 }
 
+fn ok_of(s: Option<std::process::ExitStatus>) -> bool {
+    s.is_some_and(|s| s.success())
+}
+
 fn run_gates_within(dir: &Path, config: &GateConfig) -> (bool, String) {
     run_gates_with(dir, config, cargo_worker_env(dir))
 }
@@ -745,11 +883,17 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     for (k, v) in env {
         command.env(k, v);
     }
+    // Card #822: the share of the cores of a task holding a heavy slot, and the machine's jobserver (CARGO_MAKEFLAGS).
+    for (k, v) in super::heavy::task_env() {
+        command.env(k, v);
+    }
     command.env("MOE_GATE_PHASE", config.phase.as_str());
     // `({cmd}) 2>&1` groups the chain: unparenthesised, `2>&1` binds to the last command only, so an earlier
     // step's stderr (cargo's compile errors) used to land in `err` and be dropped. Anything still on stderr is
     // appended to the output as a safety net.
     let last_cmd = std::sync::Mutex::new(None::<String>);
+    // What the gate runs now (card #822), for the UI: sampled from the process tree while the gate runs.
+    let sampler = StepSampler::start(super::heavy::current(), crate::resources::gate_marker(dir));
     let r = crate::platform::run_in_process_group_observed(command, "gates", timeout, None, &|pid| {
         *last_cmd.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = last_command_under(pid);
     })
@@ -757,6 +901,7 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
         let out = if err.trim().is_empty() { out } else if out.is_empty() { err } else { format!("{out}\n{err}") };
         (s, out, String::new())
     });
+    drop(sampler);
     let tail = |text: &str| text.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
     // Per-step times of a staged plan, from the whole output (the tail below cuts early lines): in moe.log and in the card's gate event.
     let steps = r.as_ref().ok().map(|(_, out, _)| super::gate_plan::summary(out)).filter(|s| !s.is_empty());
@@ -769,6 +914,9 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     let partial = r.as_ref().is_ok_and(|(_, out, _)| super::gate_plan::was_partial(out));
     let steps_line = if partial { format!("{steps_line}\n{}", super::gate_plan::PARTIAL_MARK) } else { steps_line };
     let exit = r.as_ref().ok().map(|(s, ..)| GateExit::of(*s));
+    // Card #824: the whole output in a .txt per run (no ANSI), so an agent reads it in peace; the note carries its path.
+    let log = r.as_ref().ok().and_then(|(_, out, _)| crate::run_task::gate_log(dir, config.phase.as_str(), &label, out, ok_of(r.as_ref().ok().map(|(s, ..)| *s))));
+    let log_line = log.as_ref().map_or_else(String::new, |p| format!("\nlog: {}", p.display()));
     tracing::info!(dir = %dir.display(), ok, secs = started.elapsed().as_secs(), status = %exit.map_or_else(|| "none (timeout or did not start)".to_string(), |e| e.to_string()), "gates finished");
     // Gate output goes to moe.log so a failure is visible there (the card note only keeps a summary).
     if let Ok((_, out, _)) = &r {
@@ -778,9 +926,9 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     match r {
         Ok((_, out, _)) if !ok && ran_out_of_space(&out) => {
             let free = super::autopilot::free_bytes(dir).map_or_else(|| "?".into(), |f| format!("{:.1}", f as f64 / (1u64 << 30) as f64));
-            (false, format!("{NO_SPACE}: {free} GB livres (gates: {label})"))
+            (false, format!("{NO_SPACE}: {free} GB livres (gates: {label}){log_line}"))
         }
-        Ok((_, out, _)) if ok => (true, format!("$ {label}{steps_line}\n{}", tail(&out))),
+        Ok((_, out, _)) if ok => (true, format!("$ {label}{steps_line}\n{}{log_line}", tail(&out))),
         Ok((_, out, _)) => {
             // Failure path only: sysinfo is sampled here so successful runs pay nothing.
             let exit = exit.unwrap_or(GateExit::Unknown);
@@ -789,7 +937,7 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
                 sys.refresh_memory();
                 (sys.available_memory() as f64 / (1u64 << 30) as f64, sysinfo::System::load_average().one)
             });
-            (false, format!("$ {label}{steps_line}\n{summary}"))
+            (false, format!("$ {label}{steps_line}\n{summary}{log_line}"))
         }
         Err(e) if e.contains("timed out after") => {
             // Only a timeout kills the process group (done by the platform runner, ADR 0021); a gate that ends by
@@ -1452,7 +1600,7 @@ mod tests {
     #[test]
     fn a_gate_result_is_delivered_after_its_slot_is_released() {
         let _q = queue_test_lock();
-        let slot = acquire_gate_slot(|| {}, None, None);
+        let slot = acquire_gate_slot(crate::task_queue::Priority::Gate, || {}, None, None);
         assert_eq!(gates_running(), 1, "the slot is held while the gate runs");
         let mut running_when_delivered = None;
         deliver_after_release(slot, 7, |out| {

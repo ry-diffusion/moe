@@ -183,6 +183,19 @@ mod tests {
     }
 
     #[test]
+    fn no_message_id_is_declared_twice() {
+        // A second declaration silently overrides the first one (card #824 reused "tasks-running").
+        for lang in [Lang::En, Lang::PtBr] {
+            let mut seen = std::collections::HashSet::new();
+            for line in lang.source().0.lines() {
+                if let Some((id, _)) = line.split_once(" =") && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                    assert!(seen.insert(id.to_owned()), "{lang:?}: {id} is declared twice");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn thinking_verbs_are_loaded_from_the_lists() {
         for lang in [Lang::En, Lang::PtBr] {
             let v = lang.thinking_verbs();
@@ -234,7 +247,7 @@ mod tests {
         for lang in [Lang::En, Lang::PtBr] {
             let i = I18n::new(lang);
             for id in ids(lang.source().0) {
-                let s = i.ta(&id, &[("n", 2.into()), ("secs", 12.into()), ("what", "x".into()), ("done", 1.into()), ("total", 3.into()), ("name", "x".into()), ("step", "x".into()), ("waiting", 1.into()), ("gates", 1.into()), ("gates_max", 1.into()), ("g", 1.into()), ("gl", 1.into()), ("reason", "x".into()), ("title", "x".into())]);
+                let s = i.ta(&id, &[("n", 2.into()), ("secs", 12.into()), ("what", "x".into()), ("done", 1.into()), ("total", 3.into()), ("name", "x".into()), ("step", "x".into()), ("waiting", 1.into()), ("gates", 1.into()), ("gates_max", 1.into()), ("g", 1.into()), ("gl", 1.into()), ("workers", 1.into()), ("reason", "x".into()), ("title", "x".into())]);
                 assert_ne!(s, id, "{id} missing in {lang:?}");
             }
         }
@@ -243,5 +256,8 @@ mod tests {
         assert_eq!(wip(0, 0), "3/3 trabalhando");
         assert_eq!(wip(1, 0), "3/3 trabalhando · 1 esperando você");
         assert_eq!(wip(0, 2), "3/3 trabalhando · gates 2/2");
+        let machine = |w: usize, k: usize| I18n::new(Lang::PtBr).ta("board-machine", &[("n", 5.into()), ("max", 5.into()), ("waiting", w.into()), ("workers", k.into())]);
+        assert_eq!(machine(0, 0), "máquina 5/5");
+        assert_eq!(machine(2, 1), "máquina 5/5 · 2 na fila · 1 esperando o limite global");
     }
 }
