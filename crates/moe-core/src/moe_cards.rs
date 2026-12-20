@@ -107,7 +107,7 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
     // The card the call is about: input first, then the result ("card #40 added").
     let card_id = match name {
         "board_add" => hash_num(output),
-        "board_move" | "board_decide" | "board_link_design" | "spawn_worker" | "integrate" | "adr" => input["card"].as_i64(),
+        "board_move" | "board_decide" | "board_link_design" | "spawn_worker" | "integrate" | "adr" | "board_list" => input["card"].as_i64(),
         "send_message" | "stop_session" | "get_session" => session.as_ref().and_then(|s| s.1),
         _ => None,
     };
@@ -144,7 +144,15 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
             c.detail = c.detail.or_else(|| text("message").map(|m| clip(m, 300)));
         }
         "set_base_branch" => c.args.push(("what", text("branch").unwrap_or_default().to_string())),
-        "adr" => c.title = text("title").map(|t| clip(t, 90)),
+        "adr" => {
+            c.title = text("title").map(|t| clip(t, 90));
+            // "ADR 0014 written…": the number Moe picked, shown in the headline.
+            if let Some(num) = output.strip_prefix("ADR ").and_then(|r| r.split_whitespace().next()).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) {
+                c.key = if c.live { "mc-adr-live".into() } else { "mc-adr-n".into() };
+                c.args = vec![("n", num.to_string())];
+            }
+        }
+        "board_list" => board_list_row(&mut c, input),
         "start_session" => c.title = text("title").map(|t| clip(t, 90)).or_else(|| text("prompt").map(|t| clip(t, 90))),
         "stop_session" => c.detail = c.detail.or_else(|| text("reason").map(|n| clip(n, 300))),
         "wrap_up" => c.detail = c.detail.or_else(|| text("recap").map(|n| clip(n, 300))),
@@ -157,6 +165,28 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
         _ => {}
     }}
     Some(c)
+}
+
+/// What a `board_list` call read, from its input: the card (headline), and the project, the lanes
+/// or "all" (muted text after it). No arguments keeps the plain "Board read".
+fn board_list_row(c: &mut MoeCard, input: &Value) {
+    let live = if c.live { "-live" } else { "" };
+    let mut parts: Vec<String> = vec![];
+    // The project, by its short name ("/a/b/moe" → "moe"): only when the call named one.
+    if let Some(p) = input["project"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(clip(p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(p), 40));
+    }
+    let lanes: Vec<&str> = input["lanes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if input["card"].as_i64().is_some() {
+        c.key = format!("mc-board_list-card{live}");
+    } else if input["all"].as_bool() == Some(true) {
+        c.key = format!("mc-board_list-all{live}");
+    } else if !lanes.is_empty() {
+        parts.push(clip(&lanes.join(", "), 60));
+    }
+    if !parts.is_empty() {
+        c.title = Some(parts.join(" · "));
+    }
 }
 
 fn ph(name: &'static str) -> &'static str {
@@ -260,6 +290,35 @@ mod tests {
         assert_eq!(run("wrap_up", json!({"recap": "done"}), "", State::Done).unwrap().detail.as_deref(), Some("done"));
         let c = run("update_plan", json!({"items": [{"content": "a", "status": "completed"}, {"content": "b", "status": "in_progress"}]}), "", State::Done).unwrap();
         assert_eq!((c.args, c.detail.as_deref()), (vec![("done", "1".into()), ("total", "2".into())], Some("b")));
+    }
+
+    #[test]
+    fn board_list_says_what_was_read() {
+        let r = |i: Value, st| run("board_list", i, "{}", st).unwrap();
+        let c = r(json!({}), State::Done);
+        assert_eq!((c.key.as_str(), c.title.as_deref(), c.target.clone()), ("mc-board_list", None, None), "no arguments: plain row");
+        assert_eq!(r(json!({}), State::Live).key, "mc-board_list-live");
+        let c = r(json!({"card": 749, "project": "/Users/x/git/moe"}), State::Done);
+        assert_eq!((c.key.as_str(), c.args[0].1.as_str(), c.title.as_deref(), c.target), ("mc-board_list-card", "#749", Some("moe"), Some(Target::Card(749))));
+        assert_eq!(r(json!({"card": 749}), State::Live).key, "mc-board_list-card-live");
+        let c = r(json!({"lanes": ["building", "validating"]}), State::Done);
+        assert_eq!((c.key.as_str(), c.title.as_deref()), ("mc-board_list", Some("building, validating")));
+        let c = r(json!({"all": true, "project": "Moe"}), State::Live);
+        assert_eq!((c.key.as_str(), c.title.as_deref()), ("mc-board_list-all-live", Some("Moe")));
+        assert_eq!(r(json!({"all": false}), State::Done).key, "mc-board_list");
+    }
+
+    #[test]
+    fn adr_says_number_and_title_clipped() {
+        let c = run("adr", json!({"title": "Dados locais em SQLCipher", "decision": "d"}), "ADR 0014 written: docs/adr/x.md", State::Done).unwrap();
+        assert_eq!((c.key.as_str(), c.args[0].1.as_str(), c.title.as_deref()), ("mc-adr-n", "0014", Some("Dados locais em SQLCipher")));
+        let long = "Título muito longo de um ADR ".repeat(8);
+        let c = run("adr", json!({"title": long}), "ADR 0015 written in your worktree: x", State::Done).unwrap();
+        let t = c.title.unwrap();
+        assert!(t.ends_with('…') && t.chars().count() == 90, "{t}");
+        let c = run("adr", json!({"title": "T"}), "oops", State::Done).unwrap();
+        assert_eq!(c.key, "mc-adr", "no number in the reply: the old row");
+        assert_eq!(run("adr", json!({"title": "T"}), "", State::Live).unwrap().key, "mc-adr-live");
     }
 
     #[test]
