@@ -1,5 +1,6 @@
 //! The Settings panel (⌘,), card #698: `impl` over the shell's traits, so the same pages draw on the desktop and in the remote client.
-//! The panel is the library's `Settings` (card #684) with three sections (Moe, Agents and extensions, Access and security); each page is a
+//! The pages are drawn by the library's `Settings` (card #684); the navigation at their left is the panel's own flat list, one row per
+//! page under four section titles ([`nav`], card #815). Each page is a
 //! function of this module that reads the shell through [`ShellReads`] and writes through [`ShellActions`].
 //!
 //! What the pages show is plain data: a setting is named by a [`SettingKey`] and read as a flag, a text or a list of options. Native things
@@ -15,6 +16,7 @@ pub mod bots;
 pub mod engines;
 pub mod advanced;
 pub mod general;
+pub mod nav;
 pub mod permissions;
 pub mod plugins;
 pub mod rules;
@@ -46,6 +48,8 @@ pub enum BotField {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SettingKey {
     Appearance,
+    /// The chat's style (card #756): a [`crate::chat_look::Style`] code.
+    ChatStyle,
     Language,
     KeepAwake,
     Notifications,
@@ -60,6 +64,8 @@ pub enum SettingKey {
     IoWarning,
     AutoContinue,
     Figcraft,
+    /// `run_task` (card #824): the tool and the refusal of direct runs; off cancels queued runs and removes their logs.
+    RunTask,
     DefaultEngine,
     OrchAgent,
     OrchModel,
@@ -184,21 +190,111 @@ pub const READ_W: f32 = 640.;
 /// The size of a group's title: small and muted, under the page's own title (card #740).
 pub const GROUP_TITLE: f32 = 12.;
 
-/// A group of the panel in the reference layout (card #740): at most [`READ_W`] wide, with a small muted title. The rows keep the
-/// library's layout: the label and a short grey description on the left, the control at the right end of the column.
-pub fn group() -> gpui::component::setting::SettingGroup {
+/// A group of a page in the reference layout (card #740): at most [`READ_W`] wide, with a small muted title. The rows keep the library's
+/// layout: the label and a short grey description on the left, the control at the right end of the column.
+///
+/// It is the library's group plus a copy of its items: the panel draws its own navigation (card #815), which has to know which pages a
+/// search leaves, and the library keeps a group's items to itself.
+#[derive(Clone)]
+pub struct Group {
+    inner: gpui::component::setting::SettingGroup,
+    items: Vec<gpui::component::setting::SettingItem>,
+}
+
+pub fn group() -> Group {
     use gpui::Styled as _;
-    gpui::component::setting::SettingGroup::new().w_full().max_w(px(READ_W)).text_size(px(GROUP_TITLE))
+    Group { inner: gpui::component::setting::SettingGroup::new().w_full().max_w(px(READ_W)).text_size(px(GROUP_TITLE)), items: Vec::new() }
+}
+
+impl Group {
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.inner = self.inner.title(title);
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.inner = self.inner.description(description);
+        self
+    }
+
+    pub fn item(mut self, item: gpui::component::setting::SettingItem) -> Self {
+        self.inner = self.inner.item(item.clone());
+        self.items.push(item);
+        self
+    }
+
+    pub fn items(mut self, items: impl IntoIterator<Item = gpui::component::setting::SettingItem>) -> Self {
+        for item in items {
+            self = self.item(item);
+        }
+        self
+    }
+}
+
+/// Whether a search shows an item: the library's own rule (`SettingItem::is_match` of gpui-component 0.13, private there). A row matches
+/// by its title, its description or its keywords; a drawn element has no words, so it shows with no search or by its keywords.
+/// `q` is the query in lower case.
+fn item_matches(item: &gpui::component::setting::SettingItem, q: &str) -> bool {
+    use gpui::component::setting::SettingItem;
+    use gpui::component::text::Text;
+    let has = |s: &str| s.to_lowercase().contains(q);
+    match item {
+        SettingItem::Item { title, description, keywords, .. } => {
+            has(title) || matches!(description, Some(Text::String(d)) if has(d)) || keywords.iter().any(|k| has(k))
+        }
+        SettingItem::Element { keywords, .. } => q.is_empty() || keywords.iter().any(|k| has(k)),
+    }
 }
 
 /// A page's title in the reference size (card #740): larger than a row, no rule under it, aligned with the reading column.
 pub const PAGE_TITLE: f32 = 18.;
 
-/// A page of the panel with its title styled as [`PAGE_TITLE`].
-pub fn page(title: impl Into<SharedString>) -> gpui::component::setting::SettingPage {
+/// A page of the panel: the library's page with its title styled as [`PAGE_TITLE`], plus what the panel's own navigation draws and
+/// searches (card #815): the name, the icon and a copy of each group's items.
+#[derive(Clone)]
+pub struct Page {
+    pub title: SharedString,
+    pub icon: Option<gpui::component::Icon>,
+    inner: gpui::component::setting::SettingPage,
+    groups: Vec<Vec<gpui::component::setting::SettingItem>>,
+}
+
+pub fn page(title: impl Into<SharedString>) -> Page {
     use gpui::Styled as _;
+    let title = title.into();
     let style = gpui::StyleRefinement::default().text_size(px(PAGE_TITLE)).font_weight(FontWeight::SEMIBOLD).border_color(gpui::transparent_black()).pt(px(20.)).pb(px(4.));
-    gpui::component::setting::SettingPage::new(title).header_style(&style)
+    Page { inner: gpui::component::setting::SettingPage::new(title.clone()).header_style(&style), title, icon: None, groups: Vec::new() }
+}
+
+impl Page {
+    pub fn icon(mut self, icon: impl Into<gpui::component::Icon>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn group(mut self, group: Group) -> Self {
+        self.inner = self.inner.group(group.inner);
+        self.groups.push(group.items);
+        self
+    }
+
+    pub fn groups(mut self, groups: impl IntoIterator<Item = Group>) -> Self {
+        for group in groups {
+            self = self.group(group);
+        }
+        self
+    }
+
+    /// Whether a search leaves this page: one of its items matches, as the library decides for the page it draws.
+    pub fn matches(&self, query: &str) -> bool {
+        let q = query.to_lowercase();
+        self.groups.iter().flatten().any(|item| item_matches(item, &q))
+    }
+
+    /// The library's page, for its `Settings` to draw.
+    pub(crate) fn into_library(self) -> gpui::component::setting::SettingPage {
+        self.inner
+    }
 }
 
 pub(crate) fn badge(text: impl Into<SharedString>, bg: gpui::Hsla, fg: gpui::Hsla) -> impl IntoElement {

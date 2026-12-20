@@ -124,6 +124,17 @@ fn serve_conn(conn: UnixStream, on: &(dyn Fn(Request, Reply) + Send + Sync)) -> 
     Ok(())
 }
 
+/// The tools an agent is offered: `run_task` only while the setting is on (card #824: `MOE_RUN_TASK=1` in the server's env).
+pub fn listed_tools(run_task: bool) -> Value {
+    let mut all = tools();
+    if !run_task
+        && let Some(list) = all.as_array_mut()
+    {
+        list.retain(|t| t["name"] != "run_task");
+    }
+    all
+}
+
 /// Tool definitions (MCP `tools/list`).
 pub fn tools() -> Value {
     let id = json!({"type": "string", "description": "Moe session id: the session_id from list_sessions (a stable key), \"self\", \"orchestrator\" (your project's orchestrator) or \"parent\" (the session that started you). An alias works only when exactly one session fits; a numeric id is refused"});
@@ -153,6 +164,12 @@ pub fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"session_id": id, "end": {"type": "boolean", "description": "Also stop the agent and archive the session"}, "reason": {"type": "string", "description": "Why; logged and noted on a worker's card"}, "lane": {"type": "string", "enum": ["inbox", "needs_you"], "description": "With end: where the worker's card goes, in the same step that drops its lease (default inbox). needs_you parks it so Autopilot cannot restart it. Without end it is refused."}}, "required": ["session_id"]}},
         {"name": "dismiss_task", "description": "Stop and remove a session you started.",
          "inputSchema": {"type": "object", "properties": {"session_id": id}, "required": ["session_id"]}},
+        {"name": "run_task", "description": "Run a project task (lint, format check, build, test, typecheck, bench, bundle, migration, deploy) through Moe's queues instead of your shell. Tasks are declared in the project's .moe/tasks.toml ([[task]] name, cmd with ${args}, optional queue) or are Moe's defaults (cargo build/check/clippy/test/nextest; npm run build/test/lint). Running one of them directly in Bash is refused. It returns at once with the run's id, its place in the queue and two files: the full log (<id>-<name>.txt, no colours) and <id>-<name>.summary.txt (state, duration, exit code, first error lines). Moe then sends you a short message when it starts (if you are mid-turn) and when it ends or fails, with the first error lines: do not poll, END YOUR TURN if you have nothing else to do. The run survives your stop and shows as a Terminal tab. All queues: status.txt in Moe's queue directory (action=list shows the path). action=list shows the tasks and your runs; action=cancel stops a run by id. A deploy needs the user's approval as before (bypass mode or a Bash allow rule).",
+         "inputSchema": {"type": "object", "properties": {
+             "name": {"type": "string", "description": "The task's name (action=list shows them)"},
+             "args": {"type": "string", "description": "What goes in the task's ${args} (e.g. \"-p moe-core -E 'test(x)'\"); one line"},
+             "action": {"type": "string", "enum": ["run", "list", "cancel"], "description": "run (default), list, or cancel"},
+             "id": {"type": "string", "description": "The run to cancel"}}}},
         {"name": "watch_pr", "description": "Watch a GitHub PR in Moe without agent polling (ADR 0070). Register once, then END YOUR TURN: Moe polls in background (30 s, backing off on errors), persists across restarts, and sends a note to this session when a chosen trigger fires: checks_finished (default), checks_failed, review (new review or comment), closed (default). By default it sends one note and ends (once=true); once=false keeps watching until the PR closes or 7 days pass with no news (renew restarts the count). The note includes the head SHA; verify it before an authorized merge. No GitHub changes are made and nothing wakes you to act. The project's orchestrator can pass board=true to be the owner for the board. action=list inspects waits; stop cancels; pause/resume/renew take an id. Do not repeatedly poll get_session, gh or watch_pr while waiting.",
          "inputSchema": {"type":"object", "properties": {"action":{"type":"string", "enum":["start","list","stop","pause","resume","renew"]}, "repo":{"type":"string", "description":"GitHub owner/repository; required for start unless url is given"}, "pr":{"type":"integer", "minimum":1, "description":"Pull request number; required for start unless url is given"}, "url":{"type":"string", "description":"A GitHub pull request URL or owner/repo#number, instead of repo and pr"}, "triggers":{"type":"array", "items":{"type":"string", "enum":["checks_finished","checks_failed","review","closed"]}, "description":"What fires a note; default checks_finished and closed"}, "once":{"type":"boolean", "description":"End after the first note (default true)"}, "board":{"type":"boolean", "description":"Orchestrator only: the board owns the watcher and its notes go to the orchestrator"}, "on_finish":{"type":"string", "maxLength":1000, "description":"Short reminder of the pending task; no action is executed automatically"}, "id":{"type":"string", "description":"Watcher id returned by start; required for stop, pause, resume and renew"}}}},
         {"name": "update_plan", "description": "Keep the task list Moe shows under your latest message: the whole plan (1-12 steps, imperative, at most ~7 words each) with exactly one step in_progress. Send it alongside another tool call, never alone.",
@@ -244,7 +261,7 @@ pub fn handle_rpc(msg: &Value, from: Option<&str>, call: &mut dyn FnMut(&str, Va
             "instructions": "Moe sessions: start workers for separable tasks with start_session (complete brief, one writer per set of files), check them with get_session instead of polling in a loop, keep your plan current with update_plan, and close substantial turns with wrap_up (say what is not verified). For GitHub CI waits, call watch_pr once and END YOUR TURN; Moe notifies you when it ends. Do not spend agent turns polling."
         }),
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools()}),
+        "tools/list" => json!({"tools": listed_tools(std::env::var("MOE_RUN_TASK").is_ok_and(|v| v == "1"))}),
         "tools/call" => {
             let name = msg["params"]["name"].as_str().unwrap_or_default();
             let mut args = msg["params"]["arguments"].clone();

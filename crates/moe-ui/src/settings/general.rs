@@ -2,12 +2,13 @@
 //! is on the Advanced page since card #740, [`super::advanced`]). Every row reads a
 //! [`SettingKey`] through [`ShellReads`] and writes it through [`ShellActions`].
 
-use gpui::component::setting::{SettingField, SettingItem, SettingPage};
+use gpui::component::setting::{SettingField, SettingItem};
 use gpui::component::Icon;
 use gpui::{div, prelude::*, px, svg, AnyWindowHandle, App, Entity, SharedString};
 use moe_core::ph;
 
 use super::{switch_field, SettingKey};
+use crate::chat_look::Style;
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::Pal;
 
@@ -25,6 +26,21 @@ fn appearance_segmented(p: Pal, now: String, labels: [String; 3], on_pick: impl 
             .child(div().when(on, |d| d.debug_selector(|| "appearance-active".into())).child(svg().path(icon).size(px(15.)).text_color(if on { p.text } else { p.muted })))
             .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(label.clone()).build(window, cx))
             .on_click(move |_, _, cx| pick(mode, cx))
+    }))
+}
+
+/// The chat's style as a segmented switch (card #756): one segment per [`Style`], the one in use on the pill. The same control as the
+/// title bar's Chat | Code (`kit::seg_track`).
+fn style_segmented(p: Pal, now: Style, labels: Vec<String>, on_pick: impl Fn(Style, &mut App) + Clone + 'static) -> impl IntoElement {
+    crate::kit::seg_track("chat-style", p).debug_selector(|| "chat-style".into()).children(Style::ALL.into_iter().zip(labels).map(|(style, label)| {
+        let pick = on_pick.clone();
+        let code = style.code();
+        crate::kit::seg_item(SharedString::from(format!("chat-style-{code}")), now == style, p)
+            .debug_selector(move || format!("chat-style-{code}{}", if now == style { "-on" } else { "" }))
+            .px(crate::theme::z(crate::scale::SP_3))
+            .text_size(px(13.))
+            .child(label)
+            .on_click(move |_, _, cx| pick(style, cx))
     }))
 }
 
@@ -68,7 +84,7 @@ pub(crate) fn input<V: ShellReads + ShellActions>(main: &Entity<V>, key: Setting
     SettingField::input(move |cx| SharedString::from(get.read(cx).setting_text(&k_get)), move |v, cx| set.update(cx, |m, cx| m.set_setting_text(&key, v.to_string(), cx)))
 }
 
-pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, p: Pal, cx: &App) -> SettingPage {
+pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, p: Pal, cx: &App) -> super::Page {
     let m = main.read(cx);
     let i = m.i18n();
     let about = m.settings_about();
@@ -87,12 +103,22 @@ pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWind
             })
         }
     });
+    let style = SettingField::render({
+        let (get, set) = (main.clone(), main.clone());
+        let labels: Vec<String> = Style::ALL.iter().map(|s| i.t(&format!("set-chat-style-{}", s.code()))).collect();
+        move |_, _, cx| {
+            let set = set.clone();
+            let now = Style::from_setting(Some(&get.read(cx).setting_text(&SettingKey::ChatStyle)));
+            style_segmented(p, now, labels.clone(), move |style, cx| set.update(cx, |m, cx| m.set_setting_text(&SettingKey::ChatStyle, style.code().to_string(), cx)))
+        }
+    });
     super::page(i.t("set-general"))
         .icon(Icon::empty().path(ph!("gear-six")))
         .group(
             super::group()
                 .title(i.t("set-grp-look"))
                 .item(SettingItem::new(i.t("set-appearance"), appearance))
+                .item(SettingItem::new(i.t("set-chat-style"), style).description(i.t("set-chat-style-hint")))
                 .item(SettingItem::new(i.t("set-language"), dropdown(main, win, SettingKey::Language, cx)))
                 // Card #771: off by default; it applies at once (the sidebar reads it on every frame).
                 .item(SettingItem::new(i.t("set-group-column"), flag(main, "set-group-column", SettingKey::GroupColumn)).description(i.t("set-group-column-hint"))),
@@ -110,7 +136,7 @@ pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWind
         )
 }
 
-pub fn work_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> SettingPage {
+pub fn work_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> super::Page {
     let m = main.read(cx);
     let i = m.i18n();
     super::page(i.t("set-work"))

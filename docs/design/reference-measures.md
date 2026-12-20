@@ -112,7 +112,7 @@ Layout and behaviour only; the numbers below are Moe's choices in the reference'
 
 | Measure | In Moe (points) |
 |---|---|
-| Settings navigation | sections listed on the left with an icon per page, 210 wide; the last section is Advanced |
+| Settings navigation | a flat list on the left, one row per page with its icon and name under quiet section titles, no sub-items or carets (ten pages with Remote, card #749); the search is as wide as the rows; rows are the sidebar's (32 tall, 2.2 apart, radius 7, inset 8, the same selected fill); the column is 200 units (240 points); the last section is Advanced (card #815) |
 | Settings title | the panel's own first row, `TITLE_H` 44 tall with a rule under it, inside the dialog |
 | Reading column | groups stop at `READ_W` 640; a row is the label and a short grey line on the left, the control at the column's right end |
 | Group title | `GROUP_TITLE` 12, muted |

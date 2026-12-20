@@ -150,7 +150,8 @@ set-sec-app = Moe
 set-sec-agents = Agents and extensions
 set-sec-access = Access and safety
 set-work = Work
-set-engines = Agents and accounts
+set-engines = Agents
+set-search = Search…
 set-bots-page = Bots
 set-connections = Connections
 set-grp-look = Look and language
@@ -163,6 +164,10 @@ set-appearance = Appearance
 set-appearance-system = System
 set-appearance-light = Light
 set-appearance-dark = Dark
+set-chat-style = Style
+set-chat-style-hint = How the chat of a session is drawn. Antigravity is rounder and roomier; it behaves the same.
+set-chat-style-claude = Claude
+set-chat-style-antigravity = Antigravity
 set-language = Language
 set-group-column = Group column
 set-group-column-hint = Shows one icon per project group at the left of the sidebar. Click an icon to see only that group.
@@ -357,6 +362,14 @@ board-wip = { $n }/{ $max } working{ $waiting ->
         [0] {""}
        *[other] {" · "}gates { $gates }/{ $gates_max }
     }
+board-machine = machine { $n }/{ $max }{ $waiting ->
+        [0] {""}
+       *[other] {" · "}{ $waiting } queued
+    }{ $workers ->
+        [0] {""}
+       *[other] {" · "}{ $workers } waiting for the global limit
+    }
+card-heavy-place = machine { $n }
 orch-start = Start orchestrator
 orch-open = Open orchestrator
 orch-session = Orchestrator · { $name }
@@ -1345,3 +1358,43 @@ welcome-key-board = Board
 welcome-key-terminal = Terminal
 welcome-key-settings = Settings
 welcome-key-folder = Open folder
+
+## run_task: the tasks item under the composer (card #824)
+tasks-title = Tasks
+tasks-cancel = Cancel
+tasks-open-terminal = Open in terminal
+tasks-run-running = Running…
+tasks-queued = Queued…
+tasks-cancelled = Cancelled
+tasks-machine = machine
+tasks-machine-line = Machine { $held }/{ $cap } · { $waiting } waiting
+tasks-others = { $n } of other sessions
+tasks-kind-build = Build
+tasks-kind-test = Test
+tasks-kind-lint = Lint
+tasks-kind-format = Format
+tasks-kind-typecheck = Typecheck
+tasks-kind-bench = Bench
+tasks-kind-bundle = Bundle
+tasks-kind-migrate = Migrations
+tasks-kind-deploy = Deploy
+tasks-kind-other = Other
+tasks-queue-running = { $kind } { $running }/{ $cap }
+tasks-queue-waiting = { $kind } { $n } waiting
+tasks-queue-free = { $kind } free
+tasks-ago-s = { $n } s
+tasks-ago-min = { $n } min
+tasks-ago-h = { $n } h
+tasks-why-behind = In the { $queue } queue: { $ord }
+tasks-why-behind-of = In the { $queue } queue: { $ord } (behind { $who })
+tasks-why-full = Waiting for a { $queue } slot… { $held }/{ $cap }
+tasks-why-cpu = Waiting for CPU… load { $load }
+tasks-why-ram = Waiting for RAM… { $free } / { $min } GB
+tasks-why-disk = Waiting for disk… { $free } / { $need } GB
+tasks-why-same-card = Waiting for another task of #{ $card }
+tasks-why-gate-slot = Waiting for gate slot…
+tasks-why-disk-serial = Waiting for another gate (disk)…
+tasks-why-jobserver = Waiting for jobserver…
+tasks-why-approval = Waiting for your approval…
+set-run-task = Tasks through run_task
+set-run-task-hint = Heavy or side-effecting commands (lint, build, test, typecheck, bundle, migrations, deploy) run in Moe's queues through run_task; running one directly in an agent's shell is refused. Off: the tool is gone, nothing is refused, queued tasks are cancelled and their logs removed. A project can opt out with enforce = false in .moe/tasks.toml.

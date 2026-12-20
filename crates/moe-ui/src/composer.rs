@@ -605,7 +605,9 @@ impl Ui {
         });
         // The composer is always whole (card #734): it never takes more than a share of the chat column, and when what is pinned over the
         // box is taller than what is left, the dock gives way (it scrolls inside), never the box or the chin.
-        let look = self.chat_look;
+        let (look, style) = (self.chat_look, self.look());
+        // How far the box reaches past the reading column on each side (card #756): the root grows by it and its gutter shrinks by it.
+        let out = z(style.composer_out).min(gutter);
         let dock = dock.map(|d| {
             div().id("composer-dock").debug_selector(|| "composer-dock".into()).w_full().mb(z(DOCK_GAP)).when(look, |el| el.flex_shrink(1.).min_h_0().overflow_y_scroll()).child(d)
         });
@@ -614,7 +616,7 @@ impl Ui {
             .w_full()
             .when(look, |d| d.flex_shrink_0().max_h(gpui::relative(crate::chat_look::COMPOSER_MAX_SHARE)))
             .when(!wide, |d| d.max_w(z(COLUMN) + gutter * 2.).mx_auto())
-            .px(if wide { z(SP_4) } else { gutter })
+            .px(if wide { z(SP_4) } else { gutter - out })
             .pt(z(SP_2))
             .pb(z(SP_3))
             .children(reply_bar)
@@ -628,11 +630,11 @@ impl Ui {
                     .debug_selector(|| "composer-box".into())
                     .flex_none()
                     .key_context("Composer")
-                    .rounded(z(RAD_LG))
+                    .rounded(z(style.composer_radius))
                     .border_1()
                     .border_color(p.border)
-                    .bg(p.card)
-                    .shadow(p.card_shadow())
+                    .bg(style.composer_bg(&p))
+                    .shadow(style.composer_shadow(&p))
                     .overflow_hidden()
                     // Files dragged over the composer: the border says it takes them.
                     .drag_over::<ExternalPaths>(move |st, _, _, _| st.border_color(p.acc).bg(p.acc.opacity(0.06)))
@@ -721,7 +723,9 @@ impl Ui {
                                             .child(div().min_w_0().truncate().max_w(z(140.)).child(b)),
                                     )
                                 })
-                                .when_some(machines, |d, m| d.child(div().debug_selector(|| "composer-machine".into()).child(self.machine_picker(shell, m, &p, cx)))),
+                                .when_some(machines, |d, m| d.child(div().debug_selector(|| "composer-machine".into()).child(self.machine_picker(shell, m, &p, cx))))
+                                // Card #824: what the session's tasks and its card's gates are doing, and the queues used recently.
+                                .children(self.tasks_chip(shell, &cx.entity(), &p)),
                         )
                         .child(
                             h_flex()

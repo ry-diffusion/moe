@@ -173,8 +173,8 @@ impl Ui {
                     .flex_1()
                     .min_w_0()
                     .gap(z(SP_2))
-                    .text_size(z(TXT_BASE))
-                    .line_height(z(LEAD_BASE))
+                    .text_size(z(self.look().txt))
+                    .line_height(z(self.look().lead))
                     // Keep rich items in the transcript while Markdown arrives in engine chunks.
                     .children(segs.iter().enumerate().map(|(n, seg)| match seg {
                         // The id is stable: the row is redrawn (list splice) when the text grows, so the view keeps its state and the tip's fade plays.
@@ -376,6 +376,8 @@ impl Ui {
         let copy_str = text.trim().to_string();
         // Inline in the new look (card #734): the icon and the words in the flow, in the error's tone, with no box around them.
         let look = self.chat_look;
+        // The row's buttons: small squares, or round and outlined when the style's buttons are pills (card #756).
+        let (round_btn, pill_btns) = (self.look().icon_button, self.look().pill_buttons && look);
         h_flex()
             .debug_selector(|| "error-row".into())
             .w_full()
@@ -429,13 +431,16 @@ impl Ui {
                     .when_some(retry_idx, |d, uidx| {
                         d.child(
                             cds_icon_btn(eid("err-retry", k), ph!("arrow-clockwise"), IC_SM, false, true, i.t("u-retry"), p)
-                                .size(z(SP_5))
+                                .size(z(round_btn))
+                                .when(pill_btns, |b| b.rounded_full().border_1().border_color(p.line))
                                 .on_click(cx.listener(move |this, _, _, cx| this.retry(sid, uidx, cx))),
                         )
                     })
                     .child(
                         cds_icon_btn(eid("err-copy", k), ph!("copy-simple"), IC_SM, false, true, i.t("u-copy"), p)
-                            .size(z(SP_5))
+                            .debug_selector(|| "err-copy".into())
+                            .size(z(round_btn))
+                                .when(pill_btns, |b| b.rounded_full().border_1().border_color(p.line))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_str.clone()));
                             })),
@@ -482,6 +487,18 @@ impl Ui {
                     .text_size(z(TXT_BASE))
                     .line_height(z(LEAD_MD))
                     .text_color(p.subtle)
+                    // A pill that hugs its words when the style has one (card #756), like a tool line.
+                    .when_some(self.look().tool_pill.filter(|_| self.chat_look), |d, pill| {
+                        d.debug_selector(|| "thought-pill".into())
+                            .self_start()
+                            .max_w_full()
+                            .h(z(pill.h))
+                            .px(z(pill.px))
+                            .items_center()
+                            .rounded_full()
+                            .bg(p.text.opacity(if p.dark { pill.fill.0 } else { pill.fill.1 }))
+                            .text_size(z(pill.txt))
+                    })
                     .child(label)
                     .when(!trimmed.is_empty(), |d| {
                         d.cursor_pointer()
@@ -573,7 +590,8 @@ impl Ui {
                     .into_any_element()
             };
             let thumbs = self.line_thumbs(i, &crate::tools::group_images(&tools), &p).filter(|_| !open);
-            h_flex()
+            let arrow = div().debug_selector(|| "steps-arrow".into()).flex_none().child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle));
+            let line = h_flex()
                 .id(eid("steps", k))
                 .debug_selector(|| "steps-line".into())
                 .w_full()
@@ -585,10 +603,27 @@ impl Ui {
                 .text_size(z(TXT_BASE))
                 .line_height(z(LEAD_BASE))
                 .text_color(p.subtle)
-                .hover(move |st| st.text_color(p.muted))
-                .child(label)
-                .child(div().debug_selector(|| "steps-arrow".into()).flex_none().child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle)))
-                .child(div().flex_1())
+                .hover(move |st| st.text_color(p.muted));
+            // The words and the arrow: plain on the line, or inside a pill when the style has one (card #756).
+            let line = match self.look().tool_pill {
+                None => line.child(label).child(arrow),
+                Some(pill) => line.child(
+                    h_flex()
+                        .debug_selector(|| "steps-pill".into())
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .h(z(pill.h))
+                        .px(z(pill.px))
+                        .gap(z(SP_2))
+                        .items_center()
+                        .rounded_full()
+                        .bg(p.text.opacity(if p.dark { pill.fill.0 } else { pill.fill.1 }))
+                        .text_size(z(pill.txt))
+                        .child(label)
+                        .child(arrow),
+                ),
+            };
+            line.child(div().flex_1())
                 .children(thumbs)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)))
         } else {
@@ -606,7 +641,10 @@ impl Ui {
                 .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)))
         };
-        let mut list = v_flex().pt(z(SP_1)).pl(z(SP_3)).gap(z(SP_1)).border_l_1().border_color(p.line);
+        let mut list = match self.look().steps_card.filter(|_| self.chat_look) {
+            None => v_flex().pt(z(SP_1)).pl(z(SP_3)).gap(z(SP_1)).border_l_1().border_color(p.line),
+            Some(card) => v_flex().mt(z(SP_2)).px(z(card.pad)).py(z(SP_2)).gap(z(SP_1)).rounded(z(card.radius)).border_1().border_color(p.line),
+        };
         if open {
             for (n, it) in win.range(from..to).enumerate() {
                 if let Item::Tool(t) = it {
@@ -665,7 +703,10 @@ impl Ui {
             .child(track)
             .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, idx, cx)));
-        let mut list = v_flex().pt(z(SP_1)).pl(z(SP_3)).gap(z(SP_1)).border_l_1().border_color(p.line);
+        let mut list = match self.look().plan_card.filter(|_| self.chat_look) {
+            None => v_flex().pt(z(SP_1)).pl(z(SP_3)).gap(z(SP_1)).border_l_1().border_color(p.line),
+            Some(card) => v_flex().mt(z(SP_2)).px(z(card.pad)).py(z(SP_2)).gap(z(SP_1)).rounded(z(card.radius)).border_1().border_color(p.line),
+        };
         if open {
             list = list.children(steps.iter().enumerate().map(|(n, st)| {
                 let marker: AnyElement = match st.status {
@@ -698,7 +739,7 @@ impl Ui {
     /// of the transcript: a long one shows its first lines under a fade and "Show more" (card #734); `None` (a queued message, the look of
     /// before) draws it whole.
     pub fn user_bubble<V: ShellActions>(&self, i: &I18n, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], cut: Option<(u64, usize, bool)>, p: &Pal, cx: &mut Context<V>) -> impl IntoElement {
-        let look = self.chat_look;
+        let (look, style) = (self.chat_look, self.look());
         let p = *p;
         let width = if look { crate::chat_look::USER_MAX_W } else { crate::chat::COLUMN * 0.85 };
         v_flex()
@@ -742,23 +783,23 @@ impl Ui {
                         .debug_selector(|| "ub-box".into())
                         .max_w_full()
                         .min_w_0()
-                        .px(z(SP_4))
-                        .py(z(SP_3))
-                        .rounded(z(RAD_LG))
+                        .px(z(style.bubble_px))
+                        .py(z(style.bubble_py))
+                        .rounded(z(style.bubble_radius))
                         .bg(p.bubble())
-                        .text_size(z(TXT_BASE))
-                        .line_height(z(LEAD_BASE))
+                        .text_size(z(style.txt))
+                        .line_height(z(style.lead))
                         .child(
                             div()
                                 .debug_selector(|| "ub-text".into())
                                 .relative()
                                 .w_full()
                                 .min_w_0()
-                                .when(cutting, |d| d.max_h(z(crate::chat_look::CUT_H)).overflow_hidden())
+                                .when(cutting, |d| d.max_h(z(style.cut_h())).overflow_hidden())
                                 .child(self.md_view(id.clone(), text, cx))
                                 // The last visible lines sink into the bubble's own colour.
                                 .when(cutting, |d| {
-                                    d.child(div().debug_selector(|| "ub-fade".into()).absolute().left_0().right_0().bottom_0().h(z(crate::chat_look::CUT_FADE)).bg(gpui::linear_gradient(
+                                    d.child(div().debug_selector(|| "ub-fade".into()).absolute().left_0().right_0().bottom_0().h(z(style.cut_fade())).bg(gpui::linear_gradient(
                                         180.,
                                         gpui::linear_color_stop(p.bubble().opacity(0.), 0.),
                                         gpui::linear_color_stop(p.bubble(), 1.),

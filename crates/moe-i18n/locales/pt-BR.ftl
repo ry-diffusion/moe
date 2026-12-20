@@ -150,7 +150,8 @@ set-sec-app = Moe
 set-sec-agents = Agentes e extensões
 set-sec-access = Acesso e segurança
 set-work = Trabalho
-set-engines = Agentes e contas
+set-engines = Agentes
+set-search = Buscar…
 set-bots-page = Bots
 set-connections = Conexões
 set-grp-look = Aparência e idioma
@@ -163,6 +164,10 @@ set-appearance = Aparência
 set-appearance-system = Sistema
 set-appearance-light = Claro
 set-appearance-dark = Escuro
+set-chat-style = Estilo
+set-chat-style-hint = Como o chat de uma sessão é desenhado. O Antigravity é mais arredondado e espaçoso; o comportamento é o mesmo.
+set-chat-style-claude = Claude
+set-chat-style-antigravity = Antigravity
 set-language = Idioma
 set-group-column = Coluna de grupos
 set-group-column-hint = Mostra um ícone por grupo de projetos à esquerda da barra lateral. Clique num ícone para ver só aquele grupo.
@@ -357,6 +362,14 @@ board-wip = { $n }/{ $max } trabalhando{ $waiting ->
         [0] {""}
        *[other] {" · "}gates { $gates }/{ $gates_max }
     }
+board-machine = máquina { $n }/{ $max }{ $waiting ->
+        [0] {""}
+       *[other] {" · "}{ $waiting } na fila
+    }{ $workers ->
+        [0] {""}
+       *[other] {" · "}{ $workers } esperando o limite global
+    }
+card-heavy-place = máquina { $n }
 orch-start = Ligar orquestrador
 orch-open = Abrir orquestrador
 orch-session = Orquestrador · { $name }
@@ -1345,3 +1358,43 @@ welcome-key-board = Board
 welcome-key-terminal = Terminal
 welcome-key-settings = Ajustes
 welcome-key-folder = Abrir pasta
+
+## run_task: o item de tarefas embaixo do composer (card #824)
+tasks-title = Tarefas
+tasks-cancel = Cancelar
+tasks-open-terminal = Abrir no terminal
+tasks-run-running = Rodando…
+tasks-queued = Na fila…
+tasks-cancelled = Cancelada
+tasks-machine = máquina
+tasks-machine-line = Máquina { $held }/{ $cap } · { $waiting } na fila
+tasks-others = { $n } de outras sessões
+tasks-kind-build = Build
+tasks-kind-test = Test
+tasks-kind-lint = Lint
+tasks-kind-format = Format
+tasks-kind-typecheck = Typecheck
+tasks-kind-bench = Bench
+tasks-kind-bundle = Bundle
+tasks-kind-migrate = Migrações
+tasks-kind-deploy = Deploy
+tasks-kind-other = Outras
+tasks-queue-running = { $kind } { $running }/{ $cap }
+tasks-queue-waiting = { $kind } { $n } na fila
+tasks-queue-free = { $kind } livre
+tasks-ago-s = { $n } s
+tasks-ago-min = { $n } min
+tasks-ago-h = { $n } h
+tasks-why-behind = Na fila de { $queue }: { $place }º
+tasks-why-behind-of = Na fila de { $queue }: { $place }º (atrás do { $who })
+tasks-why-full = Esperando vaga de { $queue }… { $held }/{ $cap }
+tasks-why-cpu = Waiting for CPU… load { $load }
+tasks-why-ram = Waiting for RAM… { $free } / { $min } GB
+tasks-why-disk = Waiting for disk… { $free } / { $need } GB
+tasks-why-same-card = Esperando outra tarefa do #{ $card }
+tasks-why-gate-slot = Waiting for gate slot…
+tasks-why-disk-serial = Esperando outra gate (disco)…
+tasks-why-jobserver = Waiting for jobserver…
+tasks-why-approval = Esperando a sua aprovação…
+set-run-task = Tarefas pelo run_task
+set-run-task-hint = Comandos pesados ou com efeito (lint, build, test, typecheck, bundle, migrações, deploy) rodam nas filas do Moe pelo run_task; rodar um deles direto no shell de um agente é recusado. Desligado: a ferramenta some, nada é recusado, as tarefas na fila são canceladas e os logs apagados. Um projeto pode sair com enforce = false no .moe/tasks.toml.

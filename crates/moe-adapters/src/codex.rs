@@ -91,7 +91,7 @@ impl Codex {
         let weak = Arc::downgrade(&me);
         let weak_end = Arc::downgrade(&me);
         let (acp_for_resume, sid_for_resume) = (acp.clone(), sid.clone());
-        let mut tr = Translate { acp, sid, outputs: HashMap::new(), streamed: HashSet::new(), quota_error: None };
+        let mut tr = Translate { acp, sid, outputs: HashMap::new(), streamed: HashSet::new(), quota_error: None, cwd: cwd.to_path_buf(), guard: moe_core::tasks::load::guard_on(), refused: HashSet::new() };
         crate::read_lines(
             stdout,
             move |v| {
@@ -283,6 +283,10 @@ fn tail(s: &str, max: usize) -> &str {
 }
 
 struct Translate {
+    /// The session's folder, whether direct runs of its tasks are refused, and the items already refused (card #824).
+    cwd: std::path::PathBuf,
+    guard: bool,
+    refused: HashSet<String>,
     acp: Acp,
     sid: String,
     /// Streamed command output by item id.
@@ -525,6 +529,10 @@ impl Translate {
                     }
                 });
             }
+            "item/commandExecution/requestApproval" if self.refuse_direct(me, p["itemId"].as_str(), p["command"].as_str()) => {
+                // Card #824: a declared task run directly is declined without asking; the refusal went into the turn.
+                me.send(&json!({"jsonrpc": "2.0", "id": id, "result": {"decision": "decline"}}));
+            }
             "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
                 let tool_call = approval_tool_call(method, p);
                 let weak = Arc::downgrade(me);
@@ -577,7 +585,14 @@ impl Translate {
                 let text = tail(out, LIVE_OUTPUT).to_string();
                 self.up(json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "content": [{"type": "content", "content": {"type": "text", "text": text}}]}));
             }
-            "item/started" | "item/completed" => self.item(&p["item"], method == "item/completed"),
+            "item/started" | "item/completed" => {
+                // Card #824: in bypass mode Codex asks nothing; a task run directly is told off as it starts (the cargo/npm shims
+                // refuse the run itself).
+                if method == "item/started" && p["item"]["type"] == "commandExecution" {
+                    self.refuse_direct(me, p["item"]["id"].as_str(), p["item"]["command"].as_str());
+                }
+                self.item(&p["item"], method == "item/completed");
+            }
             "turn/plan/updated" => {
                 let entries: Vec<Value> = p["plan"].as_array().into_iter().flatten().map(|s| json!({"content": s["step"], "priority": "medium", "status": step_status(s["status"].as_str().unwrap_or(""))})).collect();
                 self.up(json!({"sessionUpdate": "plan", "entries": entries}));
@@ -632,6 +647,23 @@ impl Translate {
             }
             other => tracing::trace!(method = other, "codex notification ignored"),
         }
+    }
+
+    /// Card #824: when `command` runs a declared task directly (and the refusal is on), steers the refusal into the turn, once per
+    /// item. True when it did.
+    fn refuse_direct(&mut self, me: &Arc<Codex>, item: Option<&str>, command: Option<&str>) -> bool {
+        let Some(command) = command else { return false };
+        let Some(msg) = moe_core::tasks::load::refusal_in(&self.cwd, &display_cmd(command), self.guard) else { return false };
+        let key = item.map_or_else(|| command.to_string(), str::to_string);
+        if self.refused.insert(key) {
+            tracing::info!("codex: direct run of a task refused");
+            me.steer(&[json!({"type": "text", "text": msg})], None, false, Box::new(|r| {
+                if let Err(e) = r {
+                    tracing::debug!(error = %e, "refusal steer not taken");
+                }
+            }));
+        }
+        true
     }
 
     fn item(&mut self, it: &Value, completed: bool) {
@@ -741,6 +773,38 @@ mod tests {
         form = p;
         form["_meta"]["codex_approval_kind"] = json!("browser_auth");
         assert!(mcp_approval(&form, &json!(42)).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_direct_cargo_test_is_declined_and_the_refusal_steered_into_the_turn() {
+        let d = std::env::temp_dir().join(format!("moe-codex-tasks-{}", std::process::id())).join("proj-a");
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        std::fs::write(d.join(".moe/tasks.toml"), "[[task]]\nname = \"test_This\"\ncmd = \"cargo test ${args}\"\n").unwrap();
+        let out = std::env::temp_dir().join(format!("moe-codex-refuse-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        let me = codex_capture(&out);
+        *me.thread.lock().unwrap() = "th".into();
+        *me.turn.lock().unwrap() = Some("tu".into());
+        *me.done.lock().unwrap() = Some(Box::new(|_| {}));
+        let mut tr = Translate { cwd: d, guard: true, ..translate() };
+        tr.server_request(&me, "item/commandExecution/requestApproval", json!(5), &json!({"itemId": "i1", "command": "/bin/zsh -lc 'cargo test -p x'"}));
+        // Bypass mode: no approval; the same item starting is not told twice.
+        tr.notification(&me, "item/started", &json!({"item": {"type": "commandExecution", "id": "i1", "command": "cargo test -p x"}}));
+        assert!(tr.acp.waiting.lock().unwrap().is_empty(), "nobody is asked");
+        let mut lines: Vec<Value> = vec![];
+        for _ in 0..100 {
+            lines = std::fs::read_to_string(&out).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+            if lines.len() >= 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        let steer = lines.iter().find(|l| l["method"] == "turn/steer").expect("the refusal goes into the turn");
+        assert_eq!(steer["params"]["input"][0]["text"], "DO NOT RUN `cargo test -p x` directly anymore. Use run_task {name: \"test_This\", args: \"-p x\"}");
+        assert_eq!(lines.iter().filter(|l| l["method"] == "turn/steer").count(), 1, "told once per item");
+        assert!(lines.iter().any(|l| l["id"] == 5 && l["result"]["decision"] == "decline"), "{lines:?}");
     }
 
     #[test]
@@ -860,7 +924,7 @@ mod tests {
     }
 
     fn translate() -> Translate {
-        Translate { acp: Acp::new(), sid: "s".into(), outputs: HashMap::new(), streamed: HashSet::new(), quota_error: None }
+        Translate { acp: Acp::new(), sid: "s".into(), outputs: HashMap::new(), streamed: HashSet::new(), quota_error: None, cwd: std::env::temp_dir(), guard: false, refused: HashSet::new() }
     }
 
     fn prompt_err(me: &Codex) -> std::sync::mpsc::Receiver<std::result::Result<Value, String>> {

@@ -230,7 +230,9 @@ impl Host {
     /// silence while the quota is out is not abandonment. Waiting on its own background task counts, capped so a
     /// task that never ends still loses the card.
     pub fn lease_beats(&self, now: SystemTime) -> Vec<(i64, i64)> {
-        let waits_on_task = |s: &Session| s.client.is_some() && s.t.tasks_running() && now.duration_since(s.last_activity).is_ok_and(|d| d < 2 * LEASE);
+        // Card #824: a run_task of the session still queued or running counts too (the run ends on its own; its note resumes the agent).
+        let runs = crate::run_task::live_sessions();
+        let waits_on_task = |s: &Session| (s.client.is_some() && s.t.tasks_running() && now.duration_since(s.last_activity).is_ok_and(|d| d < 2 * LEASE)) || runs.contains(&s.key);
         let mut beats = vec![];
         for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, self.sleep_until_of(s).is_some(), waits_on_task(s))) {
             if let Some(c) = s.card_id.and_then(|c| self.cached_card(c))

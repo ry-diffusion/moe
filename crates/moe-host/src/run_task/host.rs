@@ -1,0 +1,129 @@
+//! The Host's side of `run_task` (card #824): the `run_task` MCP tool, and the monitor's changes turned into short notes to the model
+//! (amends ADR 0070: every run gets this watcher without being asked for one).
+//!
+//! What a session hears, and when:
+//! - queued: in the reply of `run_task` itself (the id, the place, the paths);
+//! - started: only while the session is in a turn (steered into it); an idle agent is not woken for it;
+//! - done, failed (with the first error lines), cancelled: always, steered into a running turn or as a note that starts one;
+//! - its project's tasks.toml changed: steered into a running turn, else added to the next `run_task` reply.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use serde_json::Value;
+
+use super::{Ask, Event};
+use crate::edit::{Place, SessionEdit};
+use crate::host::Host;
+use crate::session::PendingMessage;
+
+/// Task lists waiting for a session that was idle when its tasks.toml changed (by session key).
+static PENDING_LISTS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+impl Host {
+    /// Starts the `run_task` monitor (once): its changes land on the actor as [`Host::run_task_events`].
+    pub fn start_run_tasks(&self) {
+        let Some(me) = self.mailbox.clone() else {
+            tracing::warn!("no actor mailbox: run_task state messages cannot be delivered");
+            return;
+        };
+        super::monitor(move |events| me.post_named("run_task_events", move |h| h.run_task_events(events)));
+    }
+
+    /// The monitor saw changes: each run's session gets its message, and sessions in a project whose tasks changed get the new list.
+    pub fn run_task_events(&mut self, events: Vec<Event>) {
+        for e in events {
+            match e {
+                Event::State { record, message } => {
+                    let Some(text) = message else { continue };
+                    let Some(sid) = record.session.as_deref().and_then(|k| self.sessions.iter().find(|s| s.key == k)).map(|s| s.id) else {
+                        tracing::info!(id = %record.id, "run_task changed state; its session is gone");
+                        continue;
+                    };
+                    self.task_note(sid, text, record.state.ended());
+                }
+                Event::TasksChanged { root, listing } => {
+                    let text = super::tasks_changed_message(&listing);
+                    let targets: Vec<(u64, String, bool)> = self
+                        .sessions
+                        .iter()
+                        .filter(|s| !s.archived && super::project_root(&s.cwd) == root)
+                        .map(|s| (s.id, s.key.clone(), s.running))
+                        .collect();
+                    for (sid, key, running) in targets {
+                        if running {
+                            self.task_note(sid, text.clone(), false);
+                        } else {
+                            PENDING_LISTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(key, text.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A short note to session `sid`: steered into its running turn, or (only when `wake`) sent as a note that starts one.
+    pub fn task_note(&mut self, sid: u64, text: String, wake: bool) {
+        let Some(s) = self.session(sid) else { return };
+        let (running, steers) = (s.running, s.agent != moe_acp::AgentKind::Agy);
+        if running {
+            let message = PendingMessage::new(text, vec![], Some("note"));
+            let mid = message.id;
+            self.edit(sid, SessionEdit::Enqueue { message, place: Place::Back });
+            self.persist_pending();
+            if steers {
+                self.steer(sid, mid, false);
+            }
+        } else if wake {
+            self.send_system(sid, text, "note");
+        }
+        self.save(sid);
+    }
+
+    /// The `run_task` tool for session `sid`: `{name, args?}` starts a run; `{action: "list"}` lists the project's tasks and runs;
+    /// `{action: "cancel", id}` cancels one.
+    pub fn run_task(&mut self, sid: u64, args: &Value) -> Result<String, String> {
+        let s = self.session(sid).ok_or("no such session")?;
+        let (cwd, key, card, perm_mode) = (s.cwd.clone(), s.key.clone(), s.card_id, s.perm_mode.clone());
+        let pending = PENDING_LISTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut().and_then(|m| m.remove(&key));
+        let with_pending = |text: String| match &pending {
+            Some(p) => format!("{text}\n\n{p}"),
+            None => text,
+        };
+        match args["action"].as_str().unwrap_or("run") {
+            "list" => {
+                let p = super::project_tasks(&cwd);
+                let runs: Vec<String> = super::tracked()
+                    .iter()
+                    .filter(|r| r.session.as_deref() == Some(key.as_str()))
+                    .map(|r| format!("- {} `{}` {} log: {}", r.id, r.name, r.why.as_ref().filter(|_| !r.state.ended()).map_or_else(|| r.state.word().to_string(), super::why_text), r.log))
+                    .collect();
+                let mut text = format!("Tasks of {} (.moe/tasks.toml, then Moe's defaults):\n{}", p.root.display(), moe_core::tasks::listing(&p.tasks));
+                if let Some(e) = p.error {
+                    text.push_str(&format!("\n(.moe/tasks.toml has an error: {e})"));
+                }
+                if !runs.is_empty() {
+                    text.push_str(&format!("\n\nYour runs:\n{}", runs.join("\n")));
+                }
+                text.push_str(&format!("\n\nAll queues: {}", super::status::status_path().display()));
+                Ok(text)
+            }
+            "cancel" => {
+                let id = args["id"].as_str().ok_or("id is required to cancel")?;
+                let mine = super::tracked().into_iter().any(|r| r.id == id && r.session.as_deref() == Some(key.as_str()));
+                if !mine {
+                    return Err(format!("no live run {id} of this session"));
+                }
+                if super::cancel(id) { Ok(format!("run {id} is being cancelled; Moe tells you when it stopped")) } else { Err(format!("run {id} already ended")) }
+            }
+            "run" => {
+                let name = args["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).ok_or("name is required: the task's name in .moe/tasks.toml (action=list shows them)")?;
+                let ask = Ask { name: name.to_string(), args: args["args"].as_str().unwrap_or_default().to_string(), cwd, session: Some(key), card, perm_mode };
+                super::watch_tasks_of(&ask.cwd);
+                let r = super::start(&ask, &self.perm_rules).map_err(|e| e.to_string())?;
+                Ok(with_pending(moe_core::tasks::record::queued_message(&r)))
+            }
+            other => Err(format!("unknown action {other:?}: run (default), list or cancel")),
+        }
+    }
+}

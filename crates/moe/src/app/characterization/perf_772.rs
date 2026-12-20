@@ -5,8 +5,8 @@
 //! and renders per virtual second for: a long chat scrolled, the sidebar opened and closed, a running session (the "Outbranching…"
 //! shimmer and the spinner), the progress chip ("CI running"), the Orchestrator ⇄ Board switch, and glass on / off.
 //!
-//! The regression tests (they run in the gate) count how many times the window renders per second: an idle app renders only for the
-//! composer's caret blink (2 a second); a running one renders only at its animations' own step rate.
+//! The regression tests (they run in the gate): an unfocused idle app renders 0 times, a focused one stops after the caret's idle timeout, and a
+//! running one renders at one shared 8-a-second grid with a cost ceiling (card #776).
 
 use std::time::{Duration, Instant};
 
@@ -165,25 +165,49 @@ fn renders_in(m: &Entity<Moe>, vcx: &mut VisualTestContext, frames: usize) -> u6
     renders(m, vcx) - before
 }
 
-/// An app that is open and still draws nothing asks the shell for no render but the composer's caret blink (each render rebuilds the whole
-/// window). Measured: the composer entity notifies every 500 ms and the window renders with it, so 2 a second is today's floor (4 in 2 s,
-/// plus one of slack); a timer or an animation that starts to ask for frames in an idle chat takes it past that.
+/// An app that is open and unfocused asks the shell for no render at all (card #776). Before, the composer's caret blinked on and
+/// rendered the whole window twice a second; the window is blurred here, so the caret holds still.
 #[gpui::test]
-fn an_idle_window_renders_only_for_the_caret_blink(cx: &mut gpui::TestAppContext) {
+fn an_idle_unfocused_window_does_not_render(cx: &mut gpui::TestAppContext) {
     let (m, vcx, _) = scene(cx, 60, false);
     vcx.update(gpui::Window::blur);
     frame(vcx, 600);
+    // `Window::blur` in the test platform leaves the caret's blink to run to its idle timeout; in the app the input's own blur stops it.
+    for _ in 0..((moe_ui::theme::CARET_IDLE.as_millis() as u64 + 1500) / 100) {
+        frame(vcx, 100);
+    }
     let n = renders_in(&m, vcx, 125);
-    assert!(n <= 5, "an idle window rendered {n} times in 2 s (the caret blink is 4): something asks for frames while nothing moves");
+    assert!(n <= 1, "an idle, unfocused window rendered {n} times in 2 s: something asks for frames while nothing moves");
 }
 
-/// A running session shows a spinner and a shimmer, which step on their own clocks; the window renders at the union of the steps and no
-/// faster (a ceiling, not a target: it was ~18 a second when measured). A continuous animation (a render at every frame, 60 a second)
-/// would break it.
+/// A focused composer stops blinking `CARET_IDLE` after the last activity (the caret stays visible): past it the window is as quiet as
+/// a blurred one.
 #[gpui::test]
-fn a_running_session_renders_at_the_step_rate_not_every_frame(cx: &mut gpui::TestAppContext) {
-    let (m, vcx, _) = scene(cx, 60, true);
+fn a_focused_idle_composer_stops_blinking(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, _) = scene(cx, 60, false);
+    // Walk the clock past the idle timeout, then count.
+    for _ in 0..((moe_ui::theme::CARET_IDLE.as_millis() as u64 + 1500) / 100) {
+        frame(vcx, 100);
+    }
     let n = renders_in(&m, vcx, 125);
+    assert!(n <= 1, "a composer idle for {:?} still rendered the window {n} times in 2 s", moe_ui::theme::CARET_IDLE);
+}
+
+/// A running session shows a spinner and a shimmer; they step on one shared 125 ms grid, so the window renders at most 12 times a second
+/// (it was ~17 on three clocks). The cost of a render is held too: p95 under 8 ms and no frame over the 16.7 ms budget.
+#[gpui::test]
+fn a_running_session_renders_cheaply_and_on_one_grid(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, _) = scene(cx, 60, true);
+    // The caret has stopped blinking by now (a running session is not a typing one).
+    for _ in 0..((moe_ui::theme::CARET_IDLE.as_millis() as u64 + 1500) / 100) {
+        frame(vcx, 100);
+    }
+    let before = renders(&m, vcx);
+    let times: Vec<_> = (0..125).map(|_| frame(vcx, 16)).collect();
+    let n = renders(&m, vcx) - before;
     assert!(n > 0, "a running session animates");
-    assert!(n <= 2 * 40, "{n} renders in 2 s: at most 40 a second while only a spinner and a shimmer move");
+    assert!(n <= 2 * 12, "{n} renders in 2 s: at most 12 a second while only a spinner and a shimmer move");
+    let s = summarize(&times);
+    assert!(s.p95_ms < 8., "p95 of a running frame is {:.2} ms (budget 8 ms)", s.p95_ms);
+    assert_eq!(s.over_budget, 0, "{} frames over 16.7 ms while a session runs", s.over_budget);
 }

@@ -253,6 +253,13 @@ fn main() -> Result<()> {
             println!("Moe {} ({})", moe_core::version::full(), env!("MOE_GIT"));
             return Ok(());
         }
+        // The `cargo` on a worker's PATH (card #822): waits for a heavy slot of the machine, then execs the real cargo. Nothing else starts.
+        Some("cargo-shim") => std::process::exit(moe_host::cargo_shim::main(&args[2..])),
+        // Card #824: the detached runner of a run_task, the Terminal tab that follows it, Claude's Bash hook and the npm/pnpm/yarn/bun shims.
+        Some("task-run") => std::process::exit(moe_host::run_task::runner::main(&args[2..])),
+        Some("task-attach") => std::process::exit(moe_host::run_task::runner::attach_main(&args[2..])),
+        Some("task-guard") => std::process::exit(moe_host::run_task::guard::hook_main()),
+        Some("tool-shim") => std::process::exit(moe_host::run_task::guard::shim_main(&args[2..])),
         Some("mcp") => {
             init_tracing(true);
             moe_host::platform::raise_nofile();
@@ -311,10 +318,13 @@ fn main() -> Result<()> {
             None
         }
     };
+    // The boot read of the settings runs on its own thread while gpui starts (card #822): the UI thread only waits for what is left.
+    moe_host::store::start_settings_prefill();
 
     gpui::application().with_assets(assets::Assets).run(|cx: &mut App| {
         moe_ui::platform::install(cx, native_platform::Native);
         gpui::component::init(cx);
+        moe_ui::theme::set_caret_policy(cx);
         cx.set_app_identity("br.com.zesmoi.moe", "Moe");
         load_fonts(cx);
         #[cfg(target_os = "macos")]

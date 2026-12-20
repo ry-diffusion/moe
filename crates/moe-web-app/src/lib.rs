@@ -257,6 +257,7 @@ impl WebShell {
             waiting,
             gates: 0,
             gates_max: 0,
+            machine: moe_ui::board_view::MachineHead::default(),
             orchestrator: picker(),
             workers: picker(),
             reviewers: picker(),

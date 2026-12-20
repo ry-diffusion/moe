@@ -22,7 +22,7 @@ use crate::motion;
 use crate::shimmer::ShimmerText;
 use crate::reveal::{next_shown, Reveal, FADE_TAIL, MIN_DT};
 use crate::shell::{QueueOp, ShellActions, ShellReads};
-use crate::theme::{z, Pal, RAD_MD, RAD_SM, ROW_GAP, ROW_LIST, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_SM};
+use crate::theme::{z, Pal, RAD_MD, RAD_SM, ROW_LIST, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_SM};
 use crate::ui::{TranscriptView, Ui};
 
 /// Normal icon size of the shell (`IC_MD`).
@@ -401,12 +401,15 @@ impl Ui {
 
     /// The buttons and the label under a queued message (card #648): send now, edit, remove. They show on hover and when one has the keyboard focus.
     pub fn queued_controls<V: ShellActions>(&self, i: &I18n, sid: u64, mid: u64, changing: bool, steering: bool, group: String, p: &Pal, cx: &mut Context<V>) -> Div {
+        // The controls are pills when the style's buttons are (card #756).
+        let pills = self.look().pill_buttons && self.chat_look;
         let act = |id: &'static str, label: &str, tip: &str, op: QueueOp, cx: &mut Context<V>| {
             let (label, tip) = (label.to_string(), tip.to_string());
             div().debug_selector(move || format!("{id}-{mid}")).child(
                 Button::new(eid(id, mid))
                     .ghost()
                     .xsmall()
+                    .when(pills, gpui::Styled::rounded_full)
                     .label(label)
                     .disabled(changing)
                     .opacity(0.)
@@ -550,7 +553,7 @@ impl Ui {
             self.item(i, shell, s, start, joined.as_ref().unwrap_or(it), p, cx)
         };
         let row = if start >= animate_from { step_in(row, eid("row", key(sid, start))).into_any_element() } else { row };
-        let top = row_gap(first, group, continued);
+        let top = row_gap(first, group, continued, self.look().row_gap);
         div().pt(z(top)).child(row).into_any_element()
     }
 
@@ -605,14 +608,14 @@ impl Ui {
 pub const COLUMN: f32 = 768.;
 
 /// Space above a chat row, in design units: the list's top inset for the first row, nothing for a message that continues its
-/// author's run in a group chat, else half a line ([`ROW_GAP`]) for every row, whoever spoke before.
-pub fn row_gap(first: bool, group: bool, continued: bool) -> f32 {
+/// author's run in a group chat, else `gap` (the style's: half a line, [`crate::scale::ROW_GAP`], by default) for every row, whoever spoke before.
+pub fn row_gap(first: bool, group: bool, continued: bool, gap: f32) -> f32 {
     if first {
         24.
     } else if group && continued {
         0.
     } else {
-        ROW_GAP
+        gap
     }
 }
 
@@ -747,7 +750,7 @@ impl Ui {
 #[cfg(test)]
 mod row_rhythm_tests {
     use super::*;
-    use crate::theme::LEAD_BASE;
+    use crate::theme::{LEAD_BASE, ROW_GAP};
 
     /// Card #678: every row sits half an answer line under the one before, whoever spoke; only the first row and a continued
     /// run in a group chat differ.
@@ -758,11 +761,11 @@ mod row_rhythm_tests {
         assert_eq!(ROW_GAP * 2., LEAD_BASE);
         // (first, group, continued)
         for (group, continued) in [(false, false), (true, false), (true, true)] {
-            let g = row_gap(false, group, continued);
+            let g = row_gap(false, group, continued, ROW_GAP);
             assert_eq!(g, if group && continued { 0. } else { ROW_GAP }, "group={group} continued={continued}");
         }
-        assert_eq!(row_gap(true, false, false), 24., "the list's top inset");
-        assert_eq!(row_gap(true, true, true), 24., "the first row keeps the inset even in a group");
+        assert_eq!(row_gap(true, false, false, ROW_GAP), 24., "the list's top inset");
+        assert_eq!(row_gap(true, true, true, ROW_GAP), 24., "the first row keeps the inset even in a group");
     }
 
     /// The face beside an answer is centred in a box as tall as the answer's line; both read `LEAD_BASE`, so they cannot drift.

@@ -91,6 +91,10 @@ pub struct Settings {
     /// The sidebar's project groups, their order and what is folded (card #735). Absent or malformed: the flat list of before.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "SidebarLayout::is_default")]
     pub sidebar_layout: SidebarLayout,
+    /// The chat's style (card #756): "antigravity", or absent for the default ("claude"). The UI reads it leniently
+    /// (`moe_ui::chat_look::Style::from_setting`): a value it does not know is the default.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub chat_style: Option<String>,
     /// The group column at the left of the sidebar (card #771): on only when true. Left out of the file while it was never turned on,
     /// so a file of before is written as before.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -456,6 +460,7 @@ mod format_tests {
             push_url: Some("https://ntfy.sh/t".into()),
             keep_awake: Some(KeepAwakeMode::Always),
             sidebar_layout: SidebarLayout::default(),
+            chat_style: None,
             group_column: None,
         }
     }
@@ -488,6 +493,28 @@ mod format_tests {
         let d = Settings::from_json("not json");
         assert_eq!(d, Settings { keep_awake: Some(KeepAwakeMode::default()), ..Settings::default() });
         assert_eq!(Settings::from_json("{}"), d);
+    }
+}
+
+#[cfg(test)]
+mod chat_style_tests {
+    use super::*;
+
+    /// Card #756: the key is additive. A file without it loads and saves as before; a value of the wrong type is absent, not an error;
+    /// a text is kept as written (the UI decides what it names).
+    #[test]
+    fn the_chat_style_key_is_additive_and_lenient() {
+        assert!(!Settings::default().to_json().contains("chat_style"), "the default writes nothing");
+        assert_eq!(Settings::from_json("{}").chat_style, None);
+        for wrong in [r#"{"chat_style": 3}"#, r#"{"chat_style": true}"#, r#"{"chat_style": ["antigravity"]}"#, r#"{"chat_style": null}"#] {
+            let s = Settings::from_json(wrong);
+            assert_eq!(s.chat_style, None, "{wrong}");
+            assert_eq!(s.lang, None, "and the rest of the file still loads: {wrong}");
+        }
+        let saved = Settings { chat_style: Some("antigravity".into()), lang: Some("en".into()), ..Settings::default() }.to_json();
+        let back = Settings::from_json(&saved);
+        assert_eq!((back.chat_style.as_deref(), back.lang.as_deref()), (Some("antigravity"), Some("en")));
+        assert_eq!(Settings::from_json(r#"{"chat_style": "moe-classic"}"#).chat_style.as_deref(), Some("moe-classic"), "an unknown name is kept; the reader falls back");
     }
 }
 
