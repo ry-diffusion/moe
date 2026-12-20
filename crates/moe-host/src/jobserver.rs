@@ -112,7 +112,7 @@ fn make_knows_fifo() -> bool {
     static KNOWS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *KNOWS.get_or_init(|| {
         let out = std::process::Command::new("make").arg("--version").output();
-        let first = out.ok().map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().to_owned()).unwrap_or_default();
+        let first = out.ok().map_or_else(String::new, |o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().to_owned());
         let knows = gnu_make_has_fifo(&first);
         tracing::info!(make = %first, knows, "fifo jobserver needs GNU Make 4.4 or later on PATH");
         knows
