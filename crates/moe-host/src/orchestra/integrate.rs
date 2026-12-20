@@ -239,8 +239,9 @@ impl IntegrateJob {
     /// host runtime (card #454). Refuses a dirty checkout or a changed revision.
     pub async fn run(self) -> Result<String, String> {
         // The gate config is read from the base checkout before the merge: after it the toml is the card's.
-        self.run_inner(|project| {
-            let config = GateConfig::read_integrate(project, project);
+        let (card, rev) = (self.card, self.revision.head.clone());
+        self.run_inner(move |project| {
+            let config = integrate_gate_config(project, card, &rev);
             move |p: &Path| run_integrate_gates(p, &config)
         })
         .await
@@ -279,6 +280,26 @@ impl IntegrateJob {
         );
         rx.await.unwrap_or_else(|_| Err("integrate thread died before finishing".into()))
     }
+}
+
+/// The integrate gate: the whole suite, or with the fast lane on and a small, low-risk diff (ADR 0119) the card plan, limited to what the
+/// diff can break, with the merge's first parent as its base (`MOE_GATE_BASE=HEAD^1`). Runs git on the gate slot thread, before the merge.
+pub fn integrate_gate_config(project: &Path, card: i64, rev: &str) -> GateConfig {
+    if super::fast_lane::enabled(project)
+        && let Some(base) = base_branch(project)
+    {
+        match super::fast_lane::check(project, &base, rev) {
+            Ok(size) => {
+                let mut config = GateConfig::read(project, project);
+                let (k, v) = super::fast_lane::BASE_ENV;
+                config.extra_env.push((k, v.into()));
+                crate::store::log_card("gate log", card, "gate", &format!("trilha rápida: a gate do integrate roda só o que o diff ({size}) pode quebrar (ADR 0119)"));
+                return config;
+            }
+            Err(why) => tracing::info!(card, why, "normal lane: the integrate gate runs the whole suite"),
+        }
+    }
+    GateConfig::read_integrate(project, project)
 }
 
 /// Why an integrate did not start.
@@ -600,6 +621,30 @@ mod tests {
         sh(&d, &["commit", "-qm", "b"]);
         sh(&d, &["checkout", "-q", "main"]);
         d
+    }
+
+    /// Card #839 (ADR 0119): with the fast lane on, a small diff gets the card plan with the merge's first parent as base; a big diff, or
+    /// the lane off, the whole suite.
+    #[test]
+    fn the_fast_lane_picks_the_card_plan_for_a_small_diff_only() {
+        let d = repo("fast-lane");
+        super::super::set_base_branch(&d, "main");
+        let plan = "gate_steps_on = true\ngate_steps = [[\"card: echo card\"]]\nintegrate_gate_steps = [[\"full: echo full\"]]\n";
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        std::fs::write(d.join(".moe/worktree.toml"), plan).unwrap();
+        let has_base = |c: &GateConfig| c.extra_env.iter().any(|(k, v)| *k == "MOE_GATE_BASE" && v == "HEAD^1");
+        let off = integrate_gate_config(&d, 839, "feat");
+        assert!(off.phase == super::super::gates::GatePhase::Integrate && !has_base(&off), "the lane is off by default");
+        std::fs::write(d.join(".moe/worktree.toml"), format!("fast_lane = true\n{plan}")).unwrap();
+        let fast = integrate_gate_config(&d, 839, "feat");
+        assert!(fast.phase == super::super::gates::GatePhase::Card && has_base(&fast), "a one-line diff takes the fast lane");
+        assert!(fast.plan.as_ref().is_some_and(|p| p.script().contains("echo card")), "the card plan runs");
+        sh(&d, &["checkout", "-q", "feat"]);
+        std::fs::write(d.join("b"), "x\n".repeat(200)).unwrap();
+        sh(&d, &["commit", "-qam", "big"]);
+        sh(&d, &["checkout", "-q", "main"]);
+        let big = integrate_gate_config(&d, 839, "feat");
+        assert!(big.phase == super::super::gates::GatePhase::Integrate && !has_base(&big), "a big diff runs the whole suite");
     }
 
     #[test]

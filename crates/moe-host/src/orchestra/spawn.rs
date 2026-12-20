@@ -342,6 +342,21 @@ impl Host {
         };
         let project = PathBuf::from(&card.project);
         let base = base_branch(&project).unwrap_or_else(|| "HEAD~1".into());
+        let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
+        // Fast lane (ADR 0119): a small, low-risk diff goes to ready without the reviewer. One quick `git diff --numstat` on the actor.
+        if !card.bundle && frames.is_empty() && super::fast_lane::enabled(&project) {
+            match super::fast_lane::check(&dir, &base, "HEAD") {
+                Ok(size) => {
+                    let note = format!("trilha rápida: gates passaram e o diff é pequeno ({size}); sem revisor (ADR 0119)");
+                    match self.move_card_planned(card.id, "ready", Some(&note)) {
+                        Ok(moved) => self.park_card_moved(moved),
+                        Err(e) => tracing::warn!(card = card.id, error = %e, "the fast-lane card was not moved to ready"),
+                    }
+                    return;
+                }
+                Err(why) => tracing::info!(card = card.id, why, "normal lane: the reviewer reads the diff"),
+            }
+        }
         let parent = self.coordinator(&project);
         let orch = parent.and_then(|c| self.session(c)).map_or(self.new_session.agent, |s| s.agent);
         let (agent, model) = super::cards::reviewer_pick(super::project_pick(&project, "reviewer_agent").as_deref(), super::project_pick(&project, "reviewer_model"), orch);
@@ -349,7 +364,6 @@ impl Host {
         self.edit(sid, SessionEdit::Assign(Assign { role: Some("reviewer"), model, level: Some(moe_core::Level::Off), card_id: Some(card.id), title: Some(format!("#{} {}", card.id, card.title)), ..Default::default() }));
         self.save(sid);
         tracing::info!(card = card.id, sid, "clean-context reviewer started");
-        let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
         let prompt = super::reviewer_prompt(card, &base, card.lease_epoch, &super::consequences::spec_mitigations(card), super::personas::for_card(card.id).as_ref().map(|p| p.name.as_str())) + &crate::design_link::review_instructions(&frames);
         let prompt = if card.bundle { prompt + &super::bundle::reviewer_block(&store::read("bundle members", |db| db.bundle_members(card.id)).unwrap_or_default()) } else { prompt };
         self.send_system(sid, prompt, "worker");

@@ -12,6 +12,7 @@ pub mod autopilot;
 pub mod bundle;
 pub mod cards;
 pub mod coordinator;
+pub mod fast_lane;
 pub mod council;
 pub mod launch_resume;
 pub mod leases;
