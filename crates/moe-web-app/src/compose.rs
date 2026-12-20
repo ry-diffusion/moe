@@ -57,6 +57,22 @@ pub struct Attached {
     pub failed: bool,
     /// Set for a file that is not a picture (card #728): its name for the chip. It goes up by `UploadFile` and `Send.uploads`.
     pub file_name: Option<String>,
+    /// Pieces of a chunked upload (card #730): how many, and how many the daemon took. 0 pieces: it goes up in one frame.
+    pub parts: u32,
+    pub parts_done: u32,
+}
+
+impl Attached {
+    /// How far its upload is, for the chip (card #749): bytes and the piece in flight, or sent once the daemon named it.
+    pub fn progress(&self) -> moe_ui::composer::FileUpload {
+        let total = self.img.bytes.len() as u64;
+        if self.sha256.is_some() {
+            return moe_ui::composer::FileUpload::Sent;
+        }
+        let parts = self.parts.max(1);
+        let sent = if self.parts == 0 { 0 } else { (u64::from(self.parts_done) * CHUNK_BYTES as u64).min(total) };
+        moe_ui::composer::FileUpload::Sending { sent, total, part: (self.parts_done + 1).min(parts), parts }
+    }
 }
 
 /// What a command in flight was for, so its answer lands in the right place.
@@ -100,12 +116,13 @@ impl WebShell {
     /// Sends the bytes of attachment `id`: one frame up to [`CHUNK_FROM_BYTES`], otherwise `UploadChunk`s and a closing `UploadFinish` that
     /// declares the size and SHA-256 (the daemon checks both). The answer that fills in the hash is the one to `UploadBlob`, `UploadFile` or
     /// `UploadFinish`; a failed piece removes the attachment.
-    fn upload(&mut self, id: u64, name: &str, mime: &str, bytes: &[u8], image: bool) {
+    /// Returns how many pieces it went in (0: one frame).
+    fn upload(&mut self, id: u64, name: &str, mime: &str, bytes: &[u8], image: bool) -> u32 {
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         if bytes.len() <= CHUNK_FROM_BYTES {
             let rid = self.client.send(if image { Command::UploadBlob { mime: mime.to_string(), data: b64(bytes) } } else { Command::UploadFile { name: name.to_string(), mime: mime.to_string(), data: b64(bytes) } });
             self.pending.insert(rid, Pending::Upload(id));
-            return;
+            return 0;
         }
         let sha256 = Img::new(mime, bytes.to_vec()).sha256().to_string();
         // The same file sent again after a reload restarts its own upload (piece 0 replaces), so the id needs no clock.
@@ -118,6 +135,7 @@ impl WebShell {
         }
         let rid = self.client.send(Command::UploadFinish { upload_id, name: name.to_string(), mime: mime.to_string(), chunks: count, size: bytes.len() as u64, sha256, image });
         self.pending.insert(rid, Pending::Upload(id));
+        count
     }
 
     /// A picture arrives in the composer (pasted, picked or dropped): it goes up at once, by `UploadBlob`.
@@ -137,8 +155,8 @@ impl WebShell {
         }
         self.next_attachment += 1;
         let id = self.next_attachment;
-        self.upload(id, "", mime, &bytes, true);
-        self.attachments.push(Attached { id, img: Img::new(mime, bytes), sha256: None, failed: false, file_name: None });
+        let parts = self.upload(id, "", mime, &bytes, true);
+        self.attachments.push(Attached { id, img: Img::new(mime, bytes), sha256: None, failed: false, file_name: None, parts, parts_done: 0 });
         cx.notify();
     }
 
@@ -161,8 +179,8 @@ impl WebShell {
         }
         self.next_attachment += 1;
         let id = self.next_attachment;
-        self.upload(id, name, mime, &bytes, false);
-        self.attachments.push(Attached { id, img: Img::new(mime, bytes), sha256: None, failed: false, file_name: Some(name.to_string()) });
+        let parts = self.upload(id, name, mime, &bytes, false);
+        self.attachments.push(Attached { id, img: Img::new(mime, bytes), sha256: None, failed: false, file_name: Some(name.to_string()), parts, parts_done: 0 });
         cx.notify();
     }
 
@@ -305,6 +323,12 @@ impl WebShell {
             (Pending::Upload(n), Ok(Reply::BlobStored(b))) => {
                 if let Some(a) = self.attachments.iter_mut().find(|a| a.id == n) {
                     a.sha256 = Some(b.sha256);
+                }
+            }
+            // A piece the daemon took: the chip moves on (card #749).
+            (Pending::Chunk(n), Ok(_)) => {
+                if let Some(a) = self.attachments.iter_mut().find(|a| a.id == n) {
+                    a.parts_done = (a.parts_done + 1).min(a.parts);
                 }
             }
             (Pending::Upload(n) | Pending::Chunk(n), Err(e)) => {

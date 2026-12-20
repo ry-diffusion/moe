@@ -60,6 +60,21 @@ pub struct ConnectSection {
 }
 
 impl ConnectSection {
+    /// The other Moe this screen links to, for the composer's "where the session runs" (card #749): its address and whether the link is up.
+    /// `None` before an address was used.
+    pub fn machine(&self) -> Option<(String, moe_ui::composer::MachineState)> {
+        use moe_ui::composer::MachineState;
+        if self.addr.is_empty() {
+            return None;
+        }
+        let state = match self.view.as_ref().and_then(RemoteView::link) {
+            Some(Link::Connected { .. }) => MachineState::Connected,
+            Some(Link::Connecting | Link::Reconnecting { .. }) => MachineState::Connecting,
+            _ => MachineState::Disconnected,
+        };
+        Some((self.addr.clone(), state))
+    }
+
     pub fn new(i18n: Arc<I18n>, tokens: Arc<TokenStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (a, t, m) = (i18n.t("set-connect-address"), i18n.t("set-connect-token"), i18n.t("set-connect-message"));
         let address = cx.new(|cx| InputState::new(window, cx).placeholder(a));

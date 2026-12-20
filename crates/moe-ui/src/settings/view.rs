@@ -109,7 +109,11 @@ impl<V: ShellReads + ShellActions> Render for SettingsView<V> {
         let i = m.i18n();
         let connections = super::page(i.t("set-connections"))
             .icon(gpui::component::Icon::empty().path(moe_core::ph!("globe-simple")))
-            .group(super::group().item(push).item(remote).items(connect));
+            .group(super::group().item(push).items(connect));
+        // Remote is a page of its own (card #749): the switch, the paired devices, the browser's origins and the pairing panel.
+        let remote = super::page(i.t("set-remote-page"))
+            .icon(gpui::component::Icon::empty().path(moe_core::ph!("laptop")))
+            .group(super::group().item(remote));
         let general = general::general_page(&main, win, p, cx);
         let work = general::work_page(&main, win, cx);
         let engines = super::engines::engines_page(&main, win, p, cx);
@@ -132,7 +136,7 @@ impl<V: ShellReads + ShellActions> Render for SettingsView<V> {
         let sections: Vec<(String, Vec<super::Page>)> = vec![
             (i.t("set-sec-app"), vec![general, work]),
             (i.t("set-sec-agents"), vec![engines, bots, rules, plugins]),
-            (i.t("set-sec-access"), vec![connections, perms]),
+            (i.t("set-sec-access"), vec![remote, connections, perms]),
             // Last, so the everyday pages keep their places (card #740).
             (i.t("set-sec-advanced"), vec![advanced]),
         ];
