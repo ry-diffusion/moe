@@ -78,6 +78,9 @@ pub mod slash;
 pub mod slow;
 pub mod spinner;
 pub mod splash;
+/// Card #816: the offscreen render of a view to a PNG (tests and the `moe-snapshot` tool only).
+#[cfg(all(any(test, feature = "snapshot"), any(target_os = "macos", target_os = "linux")))]
+pub mod snapshot;
 pub mod status;
 pub mod suggest;
 pub mod taskmgr;

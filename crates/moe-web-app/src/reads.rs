@@ -66,7 +66,7 @@ impl ShellReads for WebShell {
     fn create_flow(&self) -> Option<&moe_ui::create::CreateFlow> { None }
     fn create_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState> { &self.textarea }
     fn board_details(&self) -> bool { false }
-    fn tab(&self) -> moe_ui::tab::MainTab { moe_ui::tab::MainTab::Chat }
+    fn tab(&self) -> moe_ui::tab::MainTab { self.tab }
     fn tabs_enabled(&self) -> bool { false }
     fn door_bot_names(&self) -> Vec<String> { vec![] }
     fn sidebar_open(&self) -> bool { true }

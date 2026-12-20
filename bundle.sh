@@ -23,6 +23,11 @@ trap 'rm -rf "$LOCK"' EXIT
 # Debug while Moe is under development; PROFILE=release for an optimized build.
 PROFILE="${PROFILE:-debug}"
 if [ "$PROFILE" = release ]; then cargo build --release -p moe; else cargo build -p moe; fi
+# Card #816: the snapshot renderer (Moe draws its own UI offscreen for the snapshot_ui tool), opt-in: it compiles gpui a second time with
+# test-support, which the app itself never gets. MOE_BUNDLE_SNAPSHOT=1 ./bundle.sh puts it next to Moe, where snapshot_ui looks.
+if [ "${MOE_BUNDLE_SNAPSHOT:-0}" = 1 ]; then
+  if [ "$PROFILE" = release ]; then cargo build --release -p moe-snapshot --features snapshot; else cargo build -p moe-snapshot --features snapshot; fi
+fi
 # Built-in plugins (TypeScript → wasm); rebuilt when missing or when a source is newer than the build.
 W=assets/plugins/backboard.wasm
 { [ -f "$W" ] && [ -z "$(find plugins/*/src plugins/*/plugin.json plugins/*/locales -newer "$W" 2>/dev/null | head -1)" ]; } || ./scripts/build-plugins.sh
@@ -31,6 +36,7 @@ APP="dist/Moe.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "target/$PROFILE/moe" "$APP/Contents/MacOS/Moe"
+if [ "${MOE_BUNDLE_SNAPSHOT:-0}" = 1 ]; then cp "target/$PROFILE/moe-snapshot" "$APP/Contents/MacOS/moe-snapshot"; fi
 cp assets/icons/phosphor/LICENSE "$APP/Contents/Resources/Phosphor-LICENSE.txt"
 mkdir -p "$APP/Contents/Resources/plugins"
 cp assets/plugins/*.wasm assets/plugins/*.json "$APP/Contents/Resources/plugins/"
@@ -66,11 +72,10 @@ EOF
 # A stable identity keeps macOS privacy grants (TCC) and keychain access across rebuilds;
 # ad-hoc signatures change every build, so macOS asks again each time.
 SIGN_ID="${MOE_SIGN_ID:-675445212DA2B4E3C4A1AD973619C8DDB64476E3}"
-if security find-identity -v -p codesigning | grep -q "$SIGN_ID"; then
-  codesign --force --sign "$SIGN_ID" --timestamp=none "$APP"
-else
-  codesign --force --sign - --timestamp=none "$APP"
-fi
+if security find-identity -v -p codesigning | grep -q "$SIGN_ID"; then SIGN="$SIGN_ID"; else SIGN=-; fi
+# A nested executable is signed before the bundle that holds it.
+if [ -f "$APP/Contents/MacOS/moe-snapshot" ]; then codesign --force --sign "$SIGN" --timestamp=none "$APP/Contents/MacOS/moe-snapshot"; fi
+codesign --force --sign "$SIGN" --timestamp=none "$APP"
 # Make Finder and the Dock pick up the icon of a rebuilt bundle at the same path.
 touch "$APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" || true
