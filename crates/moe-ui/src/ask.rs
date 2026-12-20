@@ -212,7 +212,7 @@ impl Ui {
             )
             .children(body)
             .child(actions);
-        card.with_animation(eid("permpulse", k), Animation::new(Duration::from_millis(1600)).repeat().with_easing(pulsating_between(0.35, 0.9)).with_steps(16), move |el, v| el.border_color(p.amber.opacity(v))).into_any_element()
+        card.with_animation(eid("permpulse", k), Animation::new(Duration::from_millis(1500)).repeat_synced().with_easing(pulsating_between(0.35, 0.9)).with_steps(12), move |el, v| el.border_color(p.amber.opacity(v))).into_any_element()
     }
 
     /// Claude's `AskUserQuestion` card (Claude Desktop's `xR`): one question at a time, no header chip,

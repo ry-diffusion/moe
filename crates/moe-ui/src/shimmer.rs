@@ -20,8 +20,9 @@ const SHIMMER_LAYER_COUNT: usize = 12;
 const SPREAD: f32 = 0.3;
 /// Lightness difference below which a highlight would be indistinguishable from the text.
 const MIN_HIGHLIGHT_LIGHTNESS_GAP: f32 = 0.1;
-/// One re-render every 100 ms (10 fps).
-const STEP_MS: u128 = 100;
+/// One re-render every 125 ms (8 fps): the same grid as the spinner, the pulse and the glyph (card #776), so the steps of a running
+/// session land on the same frames and the window renders 8 times a second, not at the union of three clocks.
+const STEP_MS: u128 = 125;
 
 /// Animated text with a highlight sweeping left to right once per `duration`, drawn at 10 fps.
 #[derive(IntoElement)]
@@ -333,9 +334,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ten_frames_a_second() {
-        assert_eq!(steps_for(Duration::from_millis(3000)), 30);
-        assert_eq!(steps_for(Duration::from_millis(2600)), 26);
+    fn eight_frames_a_second() {
+        assert_eq!(steps_for(Duration::from_millis(3000)), 24);
+        assert_eq!(steps_for(Duration::from_millis(2500)), 20);
         assert_eq!(steps_for(Duration::from_millis(1)), 1);
     }
 

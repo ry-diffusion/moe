@@ -315,6 +315,7 @@ fn main() -> Result<()> {
     gpui::application().with_assets(assets::Assets).run(|cx: &mut App| {
         moe_ui::platform::install(cx, native_platform::Native);
         gpui::component::init(cx);
+        moe_ui::theme::set_caret_policy(cx);
         cx.set_app_identity("br.com.zesmoi.moe", "Moe");
         load_fonts(cx);
         #[cfg(target_os = "macos")]

@@ -1,5 +1,5 @@
 //! The iOS activity indicator, after iSpinner (MIT, assets/ispinner): 8 blades, 1 s
-//! linear, each blade fading 0.85 → 0.25 with a 125 ms phase offset.
+//! linear in 8 steps (one blade's phase offset each, card #776: 8 renders a second, not 12), each blade fading 0.85 → 0.25 with a 125 ms phase offset.
 
 use std::time::Duration;
 
@@ -28,7 +28,7 @@ pub fn ispinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoEl
             .left_0()
             .size(px(size))
             .text_color(color)
-            .with_animation(ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("blade-{i}").into()), Animation::new(Duration::from_secs(1)).repeat().with_steps(12), move |el, v| {
+            .with_animation(ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("blade-{i}").into()), Animation::new(Duration::from_secs(1)).repeat_synced().with_steps(8), move |el, v| {
                 el.opacity(blade_opacity((v + phase).rem_euclid(1.)))
             })
     }))
