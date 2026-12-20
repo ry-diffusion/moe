@@ -3,7 +3,7 @@
 //! to the shell as a [`SettingKey::Bot`] write.
 
 use gpui::component::button::Button;
-use gpui::component::setting::{SettingField, SettingItem, SettingPage};
+use gpui::component::setting::{SettingField, SettingItem};
 use gpui::component::{h_flex, Disableable as _, Icon, Sizable as _};
 use gpui::{div, prelude::*, px, App, Entity, SharedString};
 use moe_core::ph;
@@ -20,7 +20,7 @@ fn text_dropdown<V: ShellReads + ShellActions>(main: &Entity<V>, key: SettingKey
     SettingField::dropdown(options, move |cx| SharedString::from(get.read(cx).setting_text(&k_get)), move |v, cx| set.update(cx, |m, cx| m.set_setting_text(&key, v.to_string(), cx)))
 }
 
-pub fn bots_page<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &App) -> SettingPage {
+pub fn bots_page<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &App) -> super::Page {
     let m = main.read(cx);
     let i = m.i18n();
     let model = m.settings_bots();

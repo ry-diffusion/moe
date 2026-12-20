@@ -2,7 +2,7 @@
 //! is on the Advanced page since card #740, [`super::advanced`]). Every row reads a
 //! [`SettingKey`] through [`ShellReads`] and writes it through [`ShellActions`].
 
-use gpui::component::setting::{SettingField, SettingItem, SettingPage};
+use gpui::component::setting::{SettingField, SettingItem};
 use gpui::component::Icon;
 use gpui::{div, prelude::*, px, svg, AnyWindowHandle, App, Entity, SharedString};
 use moe_core::ph;
@@ -84,7 +84,7 @@ pub(crate) fn input<V: ShellReads + ShellActions>(main: &Entity<V>, key: Setting
     SettingField::input(move |cx| SharedString::from(get.read(cx).setting_text(&k_get)), move |v, cx| set.update(cx, |m, cx| m.set_setting_text(&key, v.to_string(), cx)))
 }
 
-pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, p: Pal, cx: &App) -> SettingPage {
+pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, p: Pal, cx: &App) -> super::Page {
     let m = main.read(cx);
     let i = m.i18n();
     let about = m.settings_about();
@@ -136,7 +136,7 @@ pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWind
         )
 }
 
-pub fn work_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> SettingPage {
+pub fn work_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> super::Page {
     let m = main.read(cx);
     let i = m.i18n();
     super::page(i.t("set-work"))

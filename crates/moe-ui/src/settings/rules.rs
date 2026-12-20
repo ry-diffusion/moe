@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::component::button::Button;
 use gpui::component::input::{Textarea, TextareaState};
-use gpui::component::setting::{SettingField, SettingItem, SettingPage};
+use gpui::component::setting::{SettingField, SettingItem};
 use gpui::component::{h_flex, v_flex, Disableable as _, Icon, Sizable as _};
 use gpui::{div, prelude::*, px, Entity, SharedString, Window};
 use moe_core::ph;
@@ -110,7 +110,7 @@ impl Rules {
     }
 }
 
-pub fn rules_page<V: ShellReads + ShellActions>(w: &mut SettingsView<V>, p: Pal, window: &mut Window, cx: &mut gpui::Context<SettingsView<V>>) -> SettingPage {
+pub fn rules_page<V: ShellReads + ShellActions>(w: &mut SettingsView<V>, p: Pal, window: &mut Window, cx: &mut gpui::Context<SettingsView<V>>) -> super::Page {
     let main = w.main().clone();
     let files = main.read(cx).settings_rule_files();
     if w.rules.selected.is_none() {

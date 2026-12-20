@@ -6,7 +6,7 @@ use std::path::Path;
 
 use gpui::component::button::Button;
 use gpui::component::input::{Input, InputState};
-use gpui::component::setting::{SettingItem, SettingPage};
+use gpui::component::setting::SettingItem;
 use gpui::component::{h_flex, v_flex, Icon, Sizable as _};
 use gpui::{div, prelude::*, px, Entity, SharedString, Window};
 use moe_core::permrules::{PermRule, Verdict};
@@ -105,7 +105,7 @@ impl<V: ShellReads + ShellActions> SettingsView<V> {
     }
 }
 
-pub fn permissions_page<V: ShellReads + ShellActions>(w: &SettingsView<V>, p: Pal, cx: &mut gpui::Context<SettingsView<V>>) -> SettingPage {
+pub fn permissions_page<V: ShellReads + ShellActions>(w: &SettingsView<V>, p: Pal, cx: &mut gpui::Context<SettingsView<V>>) -> super::Page {
     let m = w.main().read(cx);
     let i = m.i18n();
     let rules = m.settings_perm_rules();
