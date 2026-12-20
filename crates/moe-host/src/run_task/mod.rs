@@ -144,7 +144,16 @@ pub fn prepare(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Rec
         }
         return Err(e);
     };
-    let cmd = def.render(&ask.args);
+    // The args are words, never shell: outside bypass mode an operator or a substitution would run a command nobody approved.
+    let cmd = match tasks::shell::plain_words(&ask.args) {
+        Ok(words) => def.render_words(&words),
+        Err(_) if ask.perm_mode == "bypassPermissions" => def.render(&ask.args),
+        Err(bad) => {
+            return Err(StartError::Refused(format!(
+                "args must be plain words; run_task does not run shell operators (found {bad}). Quote a word that holds one, as in -E 'test(a) | test(b)'"
+            )));
+        }
+    };
     let kind = def.kind();
     let project = p.root.display().to_string();
     // The project's confirmation rules still apply (a deploy that needed the user's approval still does).

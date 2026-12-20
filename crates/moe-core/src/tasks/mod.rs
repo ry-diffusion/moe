@@ -53,6 +53,14 @@ impl TaskDef {
         line.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
+    /// The command with `args` already split into plain words ([`shell::plain_words`]): each word goes in quoted again, so a quoted
+    /// `-E 'test(a) | test(b)'` stays one word and nothing in the args can add a command.
+    pub fn render_words(&self, args: &[String]) -> String {
+        let tidy = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let Some((head, tail)) = self.cmd.split_once(ARGS) else { return tidy(&self.cmd) };
+        [tidy(head), shell::join(args), tidy(&tail.replace(ARGS, ""))].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
+    }
+
     /// Whether the user must approve each run.
     pub fn needs_confirm(&self) -> bool {
         self.confirm.unwrap_or(self.kind() == Kind::Deploy)

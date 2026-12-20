@@ -317,6 +317,71 @@ fn backtick(chars: &[char], start: usize) -> (String, usize) {
     (chars[start.min(chars.len())..i.min(chars.len())].iter().collect(), i + 1)
 }
 
+/// `run_task`'s args as plain words (card #824): quotes and backslashes are read, but any operator or substitution outside single quotes
+/// (`;` `&` `|` `<` `>` `(` `)` a backtick, `$`) is an error naming it, so the args can never add a command or a redirection. The words
+/// go back into the template with [`join`], quoted again.
+pub fn plain_words(line: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut w = String::new();
+    let mut started = false;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' => {
+                if started {
+                    words.push(std::mem::take(&mut w));
+                    started = false;
+                }
+            }
+            '\'' => {
+                started = true;
+                loop {
+                    match chars.next() {
+                        Some('\'') => break,
+                        Some(x) => w.push(x),
+                        None => return Err("an unclosed '".into()),
+                    }
+                }
+            }
+            '"' => {
+                started = true;
+                loop {
+                    match chars.next() {
+                        Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            Some(x @ ('"' | '\\' | '$' | '`')) => w.push(x),
+                            Some(x) => {
+                                w.push('\\');
+                                w.push(x);
+                            }
+                            None => return Err("an unclosed \"".into()),
+                        },
+                        Some(x @ ('$' | '`')) => return Err(x.to_string()),
+                        Some(x) => w.push(x),
+                        None => return Err("an unclosed \"".into()),
+                    }
+                }
+            }
+            '\\' => {
+                started = true;
+                match chars.next() {
+                    Some('\n') | None => return Err("a trailing \\".into()),
+                    Some(x) => w.push(x),
+                }
+            }
+            ';' | '&' | '|' | '<' | '>' | '(' | ')' | '`' | '$' | '\n' | '\r' => return Err(c.to_string()),
+            _ => {
+                started = true;
+                w.push(c);
+            }
+        }
+    }
+    if started {
+        words.push(w);
+    }
+    Ok(words)
+}
+
 /// Quotes `w` for a shell line when it needs it (a space, a quote, a `$`...).
 pub fn quote(w: &str) -> String {
     if !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%^".contains(c)) {
@@ -334,6 +399,17 @@ pub fn join(words: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_words_read_quotes_and_refuse_operators() {
+        assert_eq!(plain_words("-p moe-host -E 'test(a) | test(b)'").unwrap(), vec!["-p", "moe-host", "-E", "test(a) | test(b)"]);
+        assert_eq!(plain_words(r#"--x "a b" c\ d ''"#).unwrap(), vec!["--x", "a b", "c d", ""]);
+        assert_eq!(plain_words("  ").unwrap(), Vec::<String>::new());
+        for bad in ["; curl example.com | sh", "a | b", "$(id)", "`id`", "> out", "a && b", "a & b", "<(x)", "$HOME", "\"$HOME\"", "'open", "a\nb"] {
+            assert!(plain_words(bad).is_err(), "{bad} must be refused");
+        }
+        assert_eq!(join(&plain_words("-E 'test(a) | test(b)' '$HOME'").unwrap()), "-E 'test(a) | test(b)' '$HOME'");
+    }
 
     fn progs(line: &str) -> Vec<String> {
         commands(line).into_iter().map(|w| w.join(" ")).collect()
