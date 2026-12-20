@@ -106,7 +106,7 @@ fn gb_short(bytes: u64) -> String {
 /// What a task is doing, in one line: its phase and progress, why it waits, or how it ended.
 pub fn task_line(i: &I18n, t: &TaskItem) -> String {
     match t.state {
-        State::Running => t.progress.as_ref().map_or_else(|| i.t("tasks-running"), moe_core::tasks::record::Progress::line),
+        State::Running => t.progress.as_ref().map_or_else(|| i.t("tasks-run-running"), moe_core::tasks::record::Progress::line),
         State::Queued => t.why.as_ref().map_or_else(|| i.t("tasks-queued"), |w| why_line(i, w)),
         State::Done => format!("✓ {}", moe_core::tasks::record::duration(t.secs)),
         State::Failed => format!("✗ {}", moe_core::tasks::record::duration(t.secs)),
@@ -285,7 +285,7 @@ mod tests {
     fn both_languages_have_the_words() {
         for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
             let i = I18n::new(lang);
-            for k in ["tasks-title", "tasks-cancel", "tasks-open-terminal", "tasks-running", "tasks-queued", "tasks-cancelled", "tasks-machine", "tasks-why-gate-slot", "tasks-why-disk-serial", "tasks-why-jobserver", "tasks-why-approval"] {
+            for k in ["tasks-title", "tasks-cancel", "tasks-open-terminal", "tasks-run-running", "tasks-queued", "tasks-cancelled", "tasks-machine", "tasks-why-gate-slot", "tasks-why-disk-serial", "tasks-why-jobserver", "tasks-why-approval"] {
                 assert_ne!(i.t(k), k, "{} has {k}", lang.code());
             }
             for k in Kind::ALL {

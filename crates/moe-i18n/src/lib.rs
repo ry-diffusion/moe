@@ -183,6 +183,19 @@ mod tests {
     }
 
     #[test]
+    fn no_message_id_is_declared_twice() {
+        // A second declaration silently overrides the first one (card #824 reused "tasks-running").
+        for lang in [Lang::En, Lang::PtBr] {
+            let mut seen = std::collections::HashSet::new();
+            for line in lang.source().0.lines() {
+                if let Some((id, _)) = line.split_once(" =") && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                    assert!(seen.insert(id.to_owned()), "{lang:?}: {id} is declared twice");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn thinking_verbs_are_loaded_from_the_lists() {
         for lang in [Lang::En, Lang::PtBr] {
             let v = lang.thinking_verbs();
