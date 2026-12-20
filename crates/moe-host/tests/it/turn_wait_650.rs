@@ -103,7 +103,7 @@ fn a_result_of_an_old_connection_is_dropped() {
     assert!(running(&h), "a stale result never closes the new connection's turn");
 }
 
-/// Card #650, measurement (`cargo test -p moe-host --test turn_wait_650 -- --ignored --nocapture`): the time for the Host to apply 3000
+/// Card #650, measurement (`cargo test -p moe-host --test it turn_wait_650:: -- --ignored --nocapture`): the time for the Host to apply 3000
 /// small chunks, one message each against batches of 256. Only the actor's side of the round trip: the shell's UI hop comes on top of each message.
 #[test]
 #[ignore = "timing"]

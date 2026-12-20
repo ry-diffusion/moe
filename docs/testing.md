@@ -40,6 +40,14 @@ The same list drives the other steps: clippy runs `-p <affected>` with `--all-ta
 
 `sh scripts/gate-card.sh plan` prints what your branch would run. Tests of the selection: `python3 -I scripts/affected_test.py` and `sh scripts/gate-card.test.sh`.
 
+## Integration tests: one binary per crate (ADR 0118)
+
+Each `tests/*.rs` file is its own binary that links the whole crate (~60 MB in moe-host), so moe-host and moe-daemon keep their
+integration tests as modules of `tests/it/` (listed in `tests/it/main.rs`). Put a new integration test there and add its `mod`
+line. Keep a file directly in `tests/` only when it is in the run-alone group of `.config/nextest.toml` or reads outside its crate or
+`target/`, so the test cache (ADR 0117) can still keep the merged binary. The merged modules share one process under plain
+`cargo test`; nextest gives each test its own process.
+
 ## Tags: the module name is the tag
 
 Nextest filters match the test path, so a **module name is a tag**. Do not rename existing modules (open branches and filters depend on them); put a new test under the right name:
