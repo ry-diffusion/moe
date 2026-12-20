@@ -170,6 +170,8 @@ pub struct GateConfig {
     pub plan: Option<super::gate_plan::GatePlan>,
     /// Which gate this is: a card's (may be limited to what the diff touches) or an integrate's (always the whole suite). ADR 0105.
     pub phase: GatePhase,
+    /// Extra environment of the gate command: the test result cache's directory and its off switch (ADR 0117).
+    pub extra_env: Vec<(&'static str, String)>,
 }
 
 /// The gate a run belongs to. Exported to the gate command as `MOE_GATE_PHASE` (`card` | `integrate`).
@@ -200,8 +202,25 @@ impl GateConfig {
     }
 
     fn read_phase(root: &Path, dir: &Path, phase: GatePhase) -> Self {
-        Self { cmd: gates_cmd_from(root, dir), timeout: gates_timeout(root), plan: staged_plan(root, phase), phase }
+        Self { cmd: gates_cmd_from(root, dir), timeout: gates_timeout(root), plan: staged_plan(root, phase), phase, extra_env: cache_env(root, &crate::settings::data_dir()) }
     }
+}
+
+/// The per-binary test cache of the integrate gate (ADR 0117): `MOE_GATE_CACHE_DIR` is a directory of Moe's data dir private to the project
+/// (its folder name and a hash of the path), and `MOE_GATE_NO_CACHE=1` when `gate_test_cache = false`. A `MOE_GATE_NO_CACHE` already in Moe's
+/// own environment (a manual run of one round) is passed through by the shell, so it needs nothing here.
+pub fn cache_env(root: &Path, data: &Path) -> Vec<(&'static str, String)> {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325; // FNV-1a: stable across Rust versions, so the directory does not change under a project
+    for b in root.to_string_lossy().bytes() {
+        hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let name = root.file_name().map_or_else(|| "project".into(), |n| n.to_string_lossy().replace(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_', "_"));
+    let mut env = vec![("MOE_GATE_CACHE_DIR", data.join("gate-cache").join(format!("{name}-{hash:016x}")).to_string_lossy().into_owned())];
+    if worktree_scripts(root).and_then(|s| s.gate_test_cache) == Some(false) {
+        tracing::info!(root = %root.display(), "gate_test_cache is off: the integrate runs every test binary");
+        env.push(("MOE_GATE_NO_CACHE", "1".into()));
+    }
+    env
 }
 
 /// The staged plan of `root`'s `.moe/worktree.toml` when `gate_steps_on` is set (the base branch's file, so a worker cannot edit it). Decides
@@ -888,6 +907,9 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
         command.env(k, v);
     }
     command.env("MOE_GATE_PHASE", config.phase.as_str());
+    for (k, v) in &config.extra_env {
+        command.env(k, v);
+    }
     // `({cmd}) 2>&1` groups the chain: unparenthesised, `2>&1` binds to the last command only, so an earlier
     // step's stderr (cargo's compile errors) used to land in `err` and be dropped. Anything still on stderr is
     // appended to the output as a safety net.
@@ -970,7 +992,7 @@ mod tests {
     #[test]
     fn a_failing_first_step_reports_its_stderr() {
         let dir = std::env::temp_dir();
-        let config = GateConfig { cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()), timeout: Duration::from_secs(30), plan: None, phase: GatePhase::Card };
+        let config = GateConfig { cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()), timeout: Duration::from_secs(30), plan: None, phase: GatePhase::Card, extra_env: vec![] };
         let (ok, summary) = run_gates_with(&dir, &config, vec![]);
         assert!(!ok);
         assert!(summary.contains("boom"), "{summary}");
@@ -1304,7 +1326,7 @@ mod tests {
         let cfg = "gates = 'start /B ping.exe -n 30 127.0.0.1 & ping.exe -n 30 127.0.0.1'";
         std::fs::write(d.join(".moe/worktree.toml"), cfg).unwrap();
         let t = std::time::Instant::now();
-        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(1), plan: None, phase: GatePhase::Card });
+        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(1), plan: None, phase: GatePhase::Card, extra_env: vec![] });
         assert!(!ok && out.contains("timed out"), "{out}");
         assert!(t.elapsed() < Duration::from_secs(10), "the join must not wait for the grandchild");
         let _ = std::fs::remove_dir_all(&d);
@@ -1396,7 +1418,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/worktree.toml"), "gates = 'echo No space left on device; exit 1'").unwrap();
-        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(10), plan: None, phase: GatePhase::Card });
+        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(10), plan: None, phase: GatePhase::Card, extra_env: vec![] });
         assert!(!ok && out.starts_with(NO_SPACE) && out.contains("GB livres"), "{out}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1490,7 +1512,7 @@ mod tests {
         // The shell records the pid of a long sleeper it started, then waits on it.
         let cmd = format!("sh -c 'echo $$ > {}; sleep 300' & wait", pidfile.display());
         let dir = d.to_path_buf();
-        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5), plan: None, phase: GatePhase::Card }, vec![]));
+        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5), plan: None, phase: GatePhase::Card, extra_env: vec![] }, vec![]));
         let started = std::time::Instant::now();
         let (ok, out) = futures::executor::block_on(rx).unwrap();
         assert!(!ok && is_timeout(&out) && out.contains("(killed)"), "{out}");
@@ -1646,7 +1668,7 @@ mod tests {
     fn the_gate_command_sees_its_phase() {
         let d = tmp("gates-phase-env");
         for (phase, want) in [(GatePhase::Card, "card"), (GatePhase::Integrate, "integrate")] {
-            let cfg = GateConfig { cmd: Some("echo phase=$MOE_GATE_PHASE".into()), timeout: Duration::from_secs(10), plan: None, phase };
+            let cfg = GateConfig { cmd: Some("echo phase=$MOE_GATE_PHASE".into()), timeout: Duration::from_secs(10), plan: None, phase, extra_env: vec![] };
             let (ok, out) = run_gates_with(&d, &cfg, vec![]);
             assert!(ok && out.contains(&format!("phase={want}")), "{out}");
         }
@@ -1657,7 +1679,7 @@ mod tests {
     fn a_gate_that_ran_a_subset_leaves_the_partial_mark_in_its_result() {
         let d = tmp("gates-partial");
         let run = |echo: &str| {
-            let cfg = GateConfig { cmd: Some(format!("echo '{echo}'")), timeout: Duration::from_secs(10), plan: None, phase: GatePhase::Card };
+            let cfg = GateConfig { cmd: Some(format!("echo '{echo}'")), timeout: Duration::from_secs(10), plan: None, phase: GatePhase::Card, extra_env: vec![] };
             run_gates_with(&d, &cfg, vec![])
         };
         let (ok, out) = run("[gate-card] phase=card mode=subset step=test  affected: moe-ui");
@@ -1678,5 +1700,21 @@ mod tests {
         assert!(!integrate.contains("gate-card.sh") && !integrate.contains("rdeps"), "the integrate gate must not depend on the diff");
         let card = super::super::gate_plan::parse(&s.gate_steps.unwrap()).unwrap().script();
         assert!(card.contains("gate-card.sh"));
+        // Card #838: the cache wraps the same whole-suite command and leaves the plain one as the fallback.
+        assert!(integrate.contains("test-cache.py -- cargo nextest run --workspace --profile full"), "the integrate's nextest step goes through the cache");
+    }
+
+    #[test]
+    fn the_cache_dir_is_per_project_under_the_data_dir_and_the_setting_turns_it_off() {
+        let data = Path::new("/data/Moe");
+        let a = cache_env(Path::new("/p/one/moe"), data);
+        let b = cache_env(Path::new("/p/two/moe"), data);
+        assert_ne!(a[0].1, b[0].1, "two projects with the same folder name get their own directory");
+        assert!(a[0].1.starts_with("/data/Moe/gate-cache/moe-"), "{}", a[0].1);
+        assert_eq!(a.len(), 1, "on by default");
+        let root = staged_root("gates-cache-off", "gate_test_cache = false\n");
+        assert!(cache_env(&root, data).contains(&("MOE_GATE_NO_CACHE", "1".into())));
+        let root = staged_root("gates-cache-on", "gate_test_cache = true\n");
+        assert_eq!(cache_env(&root, data).len(), 1);
     }
 }

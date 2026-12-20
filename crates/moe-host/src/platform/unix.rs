@@ -350,6 +350,17 @@ fn macos_max_files_per_proc() -> libc::rlim_t {
     if rc == 0 && value > 0 { value as libc::rlim_t } else { MACOS_NOFILE_FALLBACK }
 }
 
+/// The kernel's free-memory percentage (`kern.memorystatus_level`, 0–100, what `memory_pressure` prints), or None when unreadable.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn memorystatus_level() -> Option<u32> {
+    let mut value: libc::c_int = 0;
+    let mut len = std::mem::size_of::<libc::c_int>();
+    // SAFETY: the name is a NUL-terminated string and `value`/`len` describe a valid c_int buffer.
+    let rc = unsafe { libc::sysctlbyname(c"kern.memorystatus_level".as_ptr(), (&raw mut value).cast(), &raw mut len, std::ptr::null_mut(), 0) };
+    u32::try_from(value).ok().filter(|v| rc == 0 && *v <= 100)
+}
+
 /// Raises this process's soft `RLIMIT_NOFILE` (card #499). launchd starts Moe with a soft limit of 256, which
 /// children (gates, sccache, holders, agents) inherit and then fail with "Too many open files".
 /// macOS: up to min(hard, kern.maxfilesperproc), never `RLIM_INFINITY` (setrlimit rejects it). Linux: up to the hard

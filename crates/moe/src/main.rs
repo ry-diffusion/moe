@@ -119,6 +119,8 @@ pub fn menus(i: &I18n) -> Vec<Menu> {
 
 /// Saves every session: a session is otherwise saved only when a turn ends, so quitting would lose the rest.
 pub fn save_sessions(cx: &mut App) {
+    // The window is going: its published state (card #817) goes with it.
+    moe_host::window_state::clear();
     let Some(handle) = cx.try_global::<tray::CurrentMoe>().and_then(|g| g.0.upgrade()).map(|m| m.read(cx).host_handle()) else { return };
     let (stats, took) = moe_host::lifecycle::quit_save(&handle);
     tracing::info!(ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX), ?stats, "quit save done");
