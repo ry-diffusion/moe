@@ -470,6 +470,7 @@ impl Ui {
 
     /// The composer, with the band, the "/" list and the dock over it and the chin under it.
     pub fn composer<V: ShellActions + ShellReads>(&self, shell: &V, props: ComposerProps, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+        shell.ui().frame_stats.count_region("composer");
         let i = shell.i18n();
         let p = *p;
         let ComposerProps { input, running, empty, multiline, wide, gutter, images, files, file_uploads, attach_hint, read_only, design_chips, slash, sleep, folder, branch, machines, can_pick_folder, model, mode, ring, ring_open, dock } = props;

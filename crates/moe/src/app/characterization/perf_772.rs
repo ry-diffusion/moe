@@ -212,3 +212,36 @@ fn a_running_session_renders_cheaply_and_on_one_grid(cx: &mut gpui::TestAppConte
     let s = summarize(&times);
     assert!(s.p95_ms < 16.7, "p95 of a running frame is {:.2} ms (the frame budget is 16.7 ms)", s.p95_ms);
 }
+
+/// Card #803: what the window builds while the composer's caret blinks. Prints, for 2 s of a focused composer in the first seconds
+/// (the caret blinks until `CARET_IDLE`), the renders of `Moe` and the builds of the chat and of the composer.
+#[gpui::test]
+#[ignore = "a measurement: cargo nextest run -p moe -E 'test(blink_803_numbers)' --run-ignored all --no-capture"]
+fn blink_803_numbers(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, _) = scene(cx, 400, false);
+    let builds = |m: &Entity<Moe>, vcx: &mut VisualTestContext| m.update(vcx, |m, _| (m.ui.frame_stats.region_builds("chat"), m.ui.frame_stats.region_builds("composer")));
+    let (r0, (c0, k0)) = (renders(&m, vcx), builds(&m, vcx));
+    let t: Vec<_> = (0..120).map(|_| frame(vcx, 16)).collect();
+    let (r1, (c1, k1)) = (renders(&m, vcx), builds(&m, vcx));
+    report("caret blinking, long chat (2 s)", &t, r1 - r0, 2.);
+    println!("perf_803 | Moe renders {} | chat builds {} | composer builds {}", r1 - r0, c1 - c0, k1 - k0);
+}
+
+/// Card #803: the chat is a cached view of its own. The caret's blink dirties the composer (and `Moe`, which gpui cannot spare), but a
+/// long chat is not built again; it is built when the shell notifies.
+#[gpui::test]
+fn the_caret_blinking_does_not_rebuild_the_chat(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, _) = scene(cx, 400, false);
+    let builds = |m: &Entity<Moe>, vcx: &mut VisualTestContext| m.update(vcx, |m, _| (m.ui.frame_stats.region_builds("chat"), m.ui.frame_stats.region_builds("composer")));
+    let (r0, (c0, k0)) = (renders(&m, vcx), builds(&m, vcx));
+    for _ in 0..120 {
+        frame(vcx, 16);
+    }
+    let (r1, (c1, k1)) = (renders(&m, vcx), builds(&m, vcx));
+    assert!(r1 > r0 && k1 > k0, "the caret blinks: the composer is built again ({} renders, {} composer builds)", r1 - r0, k1 - k0);
+    assert_eq!(c1, c0, "the chat was built {} times while only the caret blinked", c1 - c0);
+    // A change the shell announces does rebuild it.
+    m.update(vcx, |_, cx| cx.notify());
+    frame(vcx, 16);
+    assert!(builds(&m, vcx).0 > c1, "a notify of the shell rebuilds the chat");
+}
