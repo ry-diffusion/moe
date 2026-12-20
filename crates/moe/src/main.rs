@@ -255,6 +255,11 @@ fn main() -> Result<()> {
         }
         // The `cargo` on a worker's PATH (card #822): waits for a heavy slot of the machine, then execs the real cargo. Nothing else starts.
         Some("cargo-shim") => std::process::exit(moe_host::cargo_shim::main(&args[2..])),
+        // Card #824: the detached runner of a run_task, the Terminal tab that follows it, Claude's Bash hook and the npm/pnpm/yarn/bun shims.
+        Some("task-run") => std::process::exit(moe_host::run_task::runner::main(&args[2..])),
+        Some("task-attach") => std::process::exit(moe_host::run_task::runner::attach_main(&args[2..])),
+        Some("task-guard") => std::process::exit(moe_host::run_task::guard::hook_main()),
+        Some("tool-shim") => std::process::exit(moe_host::run_task::guard::shim_main(&args[2..])),
         Some("mcp") => {
             init_tracing(true);
             moe_host::platform::raise_nofile();

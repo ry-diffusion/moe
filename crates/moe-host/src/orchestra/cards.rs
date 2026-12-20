@@ -21,6 +21,8 @@ pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Op
         // A bot never creates cards or touches sessions itself (ADR 0007: the orchestrator decides which cards exist). The one that may reach
         // the orchestrator (Moe) sends it the request with `send_message`; the others cannot even do that.
         BOT | BOT_BOARD if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_bundle" | "board_move" | "board_link_design" | "start_session" | "spawn_task" | "restart_app" | "stop_session" | "dismiss_task") => Err(format!("a bot cannot call {tool}; ask the orchestrator with send_message")),
+        // Card #824: a bot or an unproven caller runs no commands.
+        BOT | BOT_BOARD | UNTRUSTED if tool == "run_task" => Err(format!("a {role} cannot run tasks")),
         BOT if tool == "send_message" => Err("this bot has no board tools and cannot send messages".into()),
         "worker" | "reviewer" | UNTRUSTED if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_bundle" | "board_link_design" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),
         "worker" | "reviewer" if tool == "board_move" && from_lane == Some("done") => Err("this card was already integrated and is done; nothing to do, end your turn".into()),

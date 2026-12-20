@@ -72,6 +72,7 @@ pub mod task_queue;
 pub mod turn;
 pub mod watchers;
 pub mod remote_view;
+pub mod run_task;
 pub mod token_store;
 pub mod ws_client;
 pub mod work;

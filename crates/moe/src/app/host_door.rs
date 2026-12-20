@@ -668,6 +668,8 @@ impl Moe {
     pub(crate) fn door_start_check_timer(&self) {
         self.hpost("door_start_check_timer", move |host| {
         host.start_check_timer();
+        // Card #824: the run_task monitor (state messages, the composer's item, status.txt).
+        host.start_run_tasks();
         });
     }
 }
