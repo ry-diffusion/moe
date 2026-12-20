@@ -6,7 +6,7 @@ Card: #822
 
 ## Context
 
-On 2026-12-20 the Mac (10 cores) reached load 489 to 748 with 0.35 GB of free RAM, and gates died by SIGTERM. Running together: 3 card gates of Moe (about 3,400 test processes), an integrate, workers of Moe and Velvet, and gates of Midas Club. Each project respected only its own WIP (ADR 0092) and Moe's gate slot. Nothing bounded the sum: each gate opened -j10, nextest ran 10 threads, and workers ran cargo when they liked. Worker builds were bounded only by what the model chose to type, which does not hold for every engine (Codex, AGY) or every model. The UI also logged "sync DB access on the UI thread: settings", and settings were read 182 times (459 ms each) in a few minutes. The autopilot tick took 3.5 s, spawning two `df` processes per project.
+On 2026-12-20 the Mac (10 cores) reached load 489 to 748 with 0.35 GB of free RAM, and gates died by SIGTERM. Running together: 3 card gates of Moe (about 3,400 test processes), an integrate, workers of two projects, and the gates of a third. Each project respected only its own WIP (ADR 0092) and Moe's gate slot. Nothing bounded the sum: each gate opened -j10, nextest ran 10 threads, and workers ran cargo when they liked. Worker builds were bounded only by what the model chose to type, which does not hold for every engine (Codex, AGY) or every model. The UI also logged "sync DB access on the UI thread: settings", and settings were read 182 times (459 ms each) in a few minutes. The autopilot tick took 3.5 s, spawning two `df` processes per project.
 
 ## Decision
 
