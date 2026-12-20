@@ -60,7 +60,7 @@ fn snapshot_ui_answers_with_the_png_path_from_the_worktree_renderer() {
     assert_eq!(&std::fs::read(&path).unwrap()[1..4], b"PNG");
     assert_eq!((v["screen"].as_str(), v["theme"].as_str(), v["width"].as_u64(), v["height"].as_u64()), (Some("settings/engines"), Some("dark"), Some(1280), Some(800)));
     let args = std::fs::read_to_string(&log).unwrap();
-    assert!(args.starts_with("--screen settings/engines --size 1280x800 --scale 1 --theme dark --out "), "{args}");
+    assert!(args.starts_with("--screen settings/engines --size 1280x800 --scale 1 --theme dark --tab code --out "), "{args}");
 
     // The real window needs the user's ask (card #817), and a bad screen is refused before anything runs.
     assert!(snapshot(&h, json!({"mode": "window"})).unwrap_err().contains("user_asked"));

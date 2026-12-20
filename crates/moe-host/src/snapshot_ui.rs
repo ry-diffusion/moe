@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn window_mode_needs_user_asked_and_scene_is_the_default() {
-        let open = || Ok(Spec { screen: Screen::Board, width: 1111, height: 777, scale: 2, theme: Theme::Dark });
+        let open = || Ok(Spec { screen: Screen::Board, width: 1111, height: 777, scale: 2, theme: Theme::Dark, tab: Default::default() });
         let never = || -> Result<Spec, String> { panic!("the window's state is not even read without the user's ask") };
         for a in [json!({"mode": "window"}), json!({"mode": "window", "user_asked": false}), json!({"mode": "window", "user_asked": "true"})] {
             assert_eq!(spec_with(&a, never).unwrap_err(), WINDOW_NEEDS_USER);
@@ -210,7 +210,7 @@ mod tests {
         assert!(spec_of(&json!({"mode": "screen"})).is_err());
         assert_eq!(spec_of(&json!({})).unwrap(), (Spec::default(), false));
         let (s, _) = spec_of(&json!({"screen": "ajustes › engines", "size": "1280x800", "theme": "escuro", "scale": 2})).unwrap();
-        assert_eq!(s, Spec { screen: Screen::Settings(SettingsPage::Engines), width: 1280, height: 800, scale: 2, theme: Theme::Dark });
+        assert_eq!(s, Spec { screen: Screen::Settings(SettingsPage::Engines), width: 1280, height: 800, scale: 2, theme: Theme::Dark, tab: Default::default() });
         assert_eq!(spec_of(&json!({"width": 1000})).unwrap().0.width, 1000);
         assert!(spec_of(&json!({"scale": 3})).is_err());
         assert!(spec_of(&json!({"screen": "desktop"})).is_err());

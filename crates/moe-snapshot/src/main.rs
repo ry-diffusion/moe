@@ -8,7 +8,7 @@ fn main() -> color_eyre::Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_env("MOE_SNAPSHOT_LOG")).with_writer(std::io::stderr).init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("moe-snapshot --screen <chat|sidebar|board|image|settings/<page>> [--theme light|dark] [--size 1400x900] [--scale 1|2] [--out file.png]");
+        println!("moe-snapshot --screen <chat|sidebar|board|image|settings/<page>> [--theme light|dark] [--size 1400x900] [--scale 1|2] [--tab code|chat] [--out file.png]");
         println!("screens: {}", moe_snapshot::scene::Screen::all().iter().map(ToString::to_string).collect::<Vec<_>>().join(", "));
         return Ok(());
     }

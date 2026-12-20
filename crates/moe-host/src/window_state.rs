@@ -1,4 +1,4 @@
-//! What the open window tells `snapshot_ui` (card #817): the screen, the size, the scale and the theme, nothing else.
+//! What the open window tells `snapshot_ui` (card #817): the screen (with the Settings page), the tab, the size, the scale and the theme, nothing else.
 //!
 //! gpui's readback of a painted frame needs `test-support`, which the user's app never gets, so the window does not hand over pixels: it
 //! publishes this small file and the `moe-snapshot` renderer draws the same state offscreen ([`moe_snapshot::scene::Spec`]). The file has
@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use moe_snapshot::scene::{Screen, Spec, Theme, parse_size};
+use moe_snapshot::scene::{Screen, Spec, Tab, Theme, parse_size};
 use serde_json::{Value, json};
 
 /// The variable that moves the state file (tests, and two Moe apps on one machine).
@@ -26,6 +26,7 @@ pub fn encode(spec: &Spec, pid: u32) -> String {
         "size": format!("{}x{}", spec.width, spec.height),
         "scale": spec.scale,
         "theme": spec.theme.name(),
+        "tab": spec.tab.name(),
     })
     .to_string()
 }
@@ -41,7 +42,8 @@ pub fn decode(text: &str) -> Result<(Spec, u32), String> {
         Some(2) => 2,
         other => return Err(format!("the window state has scale {other:?}")),
     };
-    let spec = Spec { screen, width, height, scale, theme };
+    let tab = Tab::parse(v["tab"].as_str().unwrap_or("code")).map_err(|e| e.to_string())?;
+    let spec = Spec { screen, width, height, scale, theme, tab };
     Ok((spec, v["pid"].as_u64().and_then(|p| u32::try_from(p).ok()).unwrap_or(0)))
 }
 
@@ -90,16 +92,16 @@ mod tests {
     #[test]
     fn the_state_round_trips_and_carries_only_the_four_fields() {
         for screen in Screen::all() {
-            let spec = Spec { screen, width: 1280, height: 800, scale: 2, theme: Theme::Dark };
+            let spec = Spec { screen, width: 1280, height: 800, scale: 2, theme: Theme::Dark, tab: Tab::Chat };
             let text = encode(&spec, 42);
             assert_eq!(decode(&text).unwrap(), (spec, 42));
             // Sorted: the map's order depends on serde_json's `preserve_order`, which other crates may turn on.
             let mut keys: Vec<String> = serde_json::from_str::<serde_json::Map<String, Value>>(&text).unwrap().keys().cloned().collect();
             keys.sort();
-            assert_eq!(keys, ["pid", "scale", "screen", "size", "theme"], "no title, path, token, key or setting");
+            assert_eq!(keys, ["pid", "scale", "screen", "size", "tab", "theme"], "no title, path, token, key or setting");
         }
         let extra = r#"{"pid":1,"screen":"chat","size":"800x600","scale":1,"theme":"light","token":"secret"}"#;
-        assert_eq!(decode(extra).unwrap().0, Spec { screen: Screen::Chat, width: 800, height: 600, scale: 1, theme: Theme::Light });
+        assert_eq!(decode(extra).unwrap().0, Spec { screen: Screen::Chat, width: 800, height: 600, scale: 1, theme: Theme::Light, tab: Tab::Code });
         assert_eq!(decode(&encode(&Spec { screen: Screen::Settings(SettingsPage::Bots), ..Spec::default() }, 1)).unwrap().0.screen, Screen::Settings(SettingsPage::Bots));
         assert!(decode("{}").is_err() && decode("nope").is_err());
     }

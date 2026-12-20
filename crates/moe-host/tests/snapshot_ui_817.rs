@@ -53,13 +53,13 @@ fn window_mode_draws_the_published_state_only_when_the_user_asked() {
     assert!(!log.exists());
 
     // The window of a live process (this one): its screen, size and theme reach the renderer, whatever the call says about them.
-    moe_host::window_state::publish(&moe_snapshot::scene::Spec { screen: moe_snapshot::scene::Screen::Board, width: 1111, height: 777, scale: 1, theme: moe_snapshot::scene::Theme::Dark });
+    moe_host::window_state::publish(&moe_snapshot::scene::Spec { screen: moe_snapshot::scene::Screen::Board, width: 1111, height: 777, scale: 1, theme: moe_snapshot::scene::Theme::Dark, tab: moe_snapshot::scene::Tab::Chat });
     let said = snapshot(&h, json!({"mode": "window", "user_asked": true, "screen": "chat", "theme": "light"})).unwrap();
     let v: Value = serde_json::from_str(&said).unwrap();
     assert_eq!((v["mode"].as_str(), v["screen"].as_str(), v["theme"].as_str(), v["width"].as_u64()), (Some("window"), Some("board"), Some("dark"), Some(1111)));
     let path = std::path::PathBuf::from(v["path"].as_str().unwrap());
     assert!(path.starts_with(std::env::temp_dir().join("moe-snapshots")) && !path.starts_with(&wt));
-    assert!(std::fs::read_to_string(&log).unwrap().starts_with("--screen board --size 1111x777 --scale 1 --theme dark --out "));
+    assert!(std::fs::read_to_string(&log).unwrap().starts_with("--screen board --size 1111x777 --scale 1 --theme dark --tab chat --out "));
 
     // The window closing removes its file.
     moe_host::window_state::clear();
