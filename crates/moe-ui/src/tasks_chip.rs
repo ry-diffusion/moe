@@ -78,6 +78,7 @@ pub fn why_line(i: &I18n, w: &Why) -> String {
         Why::Cpu { load, .. } => i.ta("tasks-why-cpu", &[("load", format!("{load:.0}").into())]),
         Why::Ram { free, min } => i.ta("tasks-why-ram", &[("free", gb(*free).into()), ("min", gb_short(*min).into())]),
         Why::Disk { free, need } => i.ta("tasks-why-disk", &[("free", gb(*free).into()), ("need", gb(*need).into())]),
+        Why::SameCard { card } => i.ta("tasks-why-same-card", &[("card", (*card).into())]),
         Why::GateSlot { .. } => i.t("tasks-why-gate-slot"),
         Why::DiskSerial => i.t("tasks-why-disk-serial"),
         Why::Jobserver => i.t("tasks-why-jobserver"),
@@ -301,6 +302,7 @@ mod tests {
         assert_eq!(why_line(&pt, &Why::Cpu { load: 31.0, max: 15.0 }), "Waiting for CPU… load 31");
         assert_eq!(why_line(&pt, &Why::Ram { free: 1_288_490_189, min: 2 << 30 }), "Waiting for RAM… 1,2 / 2 GB");
         assert_eq!(why_line(&pt, &Why::Behind { queue: "build".into(), place: 2, head: None, head_card: Some(749) }), "Na fila de Build: 2º (atrás do #749)");
+        assert_eq!(why_line(&pt, &Why::SameCard { card: 837 }), "Esperando outra tarefa do #837");
         assert_eq!(why_line(&pt, &Why::GateSlot { running: 2, cap: 2 }), "Waiting for gate slot…");
         assert_eq!(why_line(&pt, &Why::Jobserver), "Waiting for jobserver…");
         let en = I18n::new(moe_i18n::Lang::En);

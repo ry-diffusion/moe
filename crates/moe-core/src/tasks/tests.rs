@@ -276,6 +276,7 @@ fn the_reasons_carry_their_numbers() {
     assert_eq!(why_text(&Why::Cpu { load: 31.2, max: 15.0 }), "Waiting for CPU… load 31");
     assert_eq!(why_text(&Why::Ram { free: 1_288_490_189, min: 2 << 30 }), "Waiting for RAM… 1,2 / 2,0 GB");
     assert_eq!(why_text(&Why::GateSlot { running: 2, cap: 2 }), "Waiting for gate slot… 2/2");
+    assert_eq!(why_text(&Why::SameCard { card: 837 }), "Waiting for another task of #837");
     assert_eq!(why_text(&Why::Jobserver), "Waiting for jobserver…");
     assert_eq!(gb(0), "0,0");
     assert_eq!(duration(3_725), "1h 2m");

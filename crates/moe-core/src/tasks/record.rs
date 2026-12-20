@@ -48,6 +48,8 @@ pub enum Why {
     Ram { free: u64, min: u64 },
     /// Free disk `free` is under `need` (bytes).
     Disk { free: u64, need: u64 },
+    /// Another task of the same card runs in this queue; this one waits for it without a slot (card #837).
+    SameCard { card: i64 },
     /// Moe's gate slots are taken.
     GateSlot { running: usize, cap: usize },
     /// Another gate runs and the disk only holds one.
@@ -173,6 +175,7 @@ pub fn why_text(w: &Why) -> String {
         Why::Cpu { load, .. } => format!("Waiting for CPU… load {load:.0}"),
         Why::Ram { free, min } => format!("Waiting for RAM… {} / {} GB", gb(*free), gb(*min)),
         Why::Disk { free, need } => format!("Waiting for disk… {} / {} GB", gb(*free), gb(*need)),
+        Why::SameCard { card } => format!("Waiting for another task of #{card}"),
         Why::GateSlot { running, cap } => format!("Waiting for gate slot… {running}/{cap}"),
         Why::DiskSerial => "Waiting for another gate (disk)…".into(),
         Why::Jobserver => "Waiting for jobserver…".into(),
