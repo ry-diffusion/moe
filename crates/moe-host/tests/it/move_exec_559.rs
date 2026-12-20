@@ -171,6 +171,40 @@ fn ending_a_worker_leaves_a_ready_card_where_it_is() {
     assert_eq!(state(id, &p).0, "ready");
 }
 
+/// Card #853: ending a stale worker of a card that another session now holds leaves the holder's card where it is.
+#[test]
+fn ending_a_worker_without_the_lease_leaves_the_holders_card_alone() {
+    let (_actor, h) = start();
+    let p = Project::new("stop-stale");
+    let id = p.card("re-leased card", "building");
+    moe_host::store::with("test: lease", |db| db.lease(id, "new-worker", None, None, std::time::Duration::from_secs(600))).expect("leased");
+    cache(&h, id);
+    let target = moe_host::write::StopTarget { running: false, card: Some(id) };
+    let sid = h.test_call("s", move |host| host.create_background_session(moe_acp::AgentKind::Claude, PathBuf::from("/tmp"), None, None)).unwrap();
+    let (text, moved) = h.test_call("stop", move |host| host.stop_planned(sid, &target, true, "x", None)).unwrap();
+    assert!(moved.is_none(), "{text}");
+    assert!(text.contains("stays with the worker that holds its lease"), "{text}");
+    assert_eq!(state(id, &p).0, "building");
+    let holder = moe_host::store::read("card", |db| db.card(id)).and_then(|c| c.session_key);
+    assert_eq!(holder.as_deref(), Some("new-worker"));
+}
+
+/// Card #853: a `run_task` end note to an ended (archived) worker is dropped; it does not unarchive the session and start a turn.
+#[test]
+fn a_task_note_does_not_revive_an_ended_worker() {
+    let (_actor, h) = start();
+    let sid = h
+        .test_call("ended worker", move |host| {
+            let sid = host.create_background_session(moe_acp::AgentKind::Claude, PathBuf::from("/tmp"), None, None);
+            host.edit(sid, moe_host::edit::SessionEdit::HaltAndArchive);
+            host.task_note(sid, "[moe] run gate failed".into(), true);
+            sid
+        })
+        .unwrap();
+    let (archived, running) = h.test_read("after", move |host| host.session(sid).map(|s| (s.archived, s.running))).unwrap().unwrap();
+    assert!(archived && !running, "archived {archived}, running {running}");
+}
+
 /// ADR 0062: the daemon leaves Autopilot off until a project turns it on by name (the explicit setting UX is card #564). The app's default,
 /// "on when an orchestrator is open", does not apply to a headless Host.
 #[test]
