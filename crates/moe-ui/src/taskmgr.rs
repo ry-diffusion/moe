@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _};
+use gpui::component::{h_flex, v_flex, Disableable as _, Sizable as _, WindowExt as _};
 use gpui::{div, prelude::*, AnyElement, App, Context, FontWeight, Hsla, SharedString, Window};
 use moe_core::ph;
 use moe_core::resources::{self, Entry, Owner};
@@ -27,10 +27,19 @@ const W_ACT: f32 = 60.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SortBy {
+    /// By the row's human name, A to Z first (card #740).
+    Name,
     #[default]
     Cpu,
     Mem,
     Disk,
+}
+
+impl SortBy {
+    /// The direction a column starts in: names A to Z, numbers largest first.
+    pub fn starts_descending(self) -> bool {
+        self != Self::Name
+    }
 }
 
 /// What the pane remembers between frames.
@@ -39,6 +48,43 @@ pub struct TaskMgrState {
     /// Rows expanded to their processes.
     pub open: HashSet<Owner>,
     pub sort: SortBy,
+    /// The sort's direction is flipped from the column's own ([`SortBy::starts_descending`]): a second click on the same header.
+    pub flipped: bool,
+}
+
+impl TaskMgrState {
+    /// A click on a column's header: another column sorts by it in its own direction, the same column flips the direction.
+    pub fn click_sort(&mut self, by: SortBy) {
+        if self.sort == by {
+            self.flipped = !self.flipped;
+        } else {
+            self.sort = by;
+            self.flipped = false;
+        }
+    }
+
+    /// Largest (or Z) first.
+    pub fn descending(&self) -> bool {
+        self.sort.starts_descending() != self.flipped
+    }
+
+    /// Orders two rows by the sort: `name` and the column's number of each. Ties go by name, so a list never jumps between samples.
+    pub fn order(&self, a: (&str, f64), b: (&str, f64)) -> std::cmp::Ordering {
+        let by_name = || a.0.to_lowercase().cmp(&b.0.to_lowercase());
+        let o = match self.sort {
+            SortBy::Name => by_name(),
+            _ => a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal).then_with(by_name),
+        };
+        if self.descending() { o.reverse() } else { o }
+    }
+}
+
+/// The width of a row's usage bar: its share of the total, at least a hairline when it uses anything (card #740).
+pub fn bar_share(value: f64, total: f64) -> f32 {
+    if value <= 0. || total <= 0. {
+        return 0.;
+    }
+    ((value / total) as f32).clamp(0.04, 1.)
 }
 
 /// A session as the table names it, refreshed with every sample.
@@ -101,6 +147,18 @@ fn cell(w: f32, text: String, color: Hsla) -> gpui::Div {
     div().w(z(w)).flex_none().text_right().text_color(color).child(text)
 }
 
+/// A number with a thin bar under it, its share of the total (card #740).
+fn bar_cell(w: f32, text: String, share: f32, color: Hsla, p: &Pal) -> gpui::Div {
+    let track = p.line;
+    v_flex()
+        .w(z(w))
+        .flex_none()
+        .items_end()
+        .gap(z(2.))
+        .child(div().text_right().text_color(color).child(text))
+        .child(div().w_full().h(z(2.)).rounded(z(1.)).bg(track).child(div().h_full().w(gpui::relative(share)).rounded(z(1.)).bg(color.opacity(0.7))))
+}
+
 /// Indent steps shown before the depth hint takes over.
 const INDENT_LEVELS: usize = 4;
 const INDENT_STEP: f32 = SP_3;
@@ -137,13 +195,17 @@ impl Ui {
     /// One owner's row (click to expand its processes) and, when open, those processes.
     #[allow(clippy::too_many_arguments)]
     fn res_row<V: ShellActions>(&self, i: &I18n, data: &ResData, e: &Entry, label: String, disk: Option<u64>, actions: Vec<AnyElement>, indent: f32, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+        let (cpu_all, mem_all) = resources::totals(&data.snap);
         let open = self.taskmgr.open.contains(&e.owner);
         let hot = resources::is_hot(e.mem, data.streaks.get(&e.owner).copied().unwrap_or(0));
         let col = if hot { p.red } else { p.muted };
         let (owner, key) = (e.owner.clone(), SharedString::from(format!("res-{:?}", e.owner)));
+        let gid = SharedString::from(format!("res-g-{:?}", e.owner));
+        let has_actions = !actions.is_empty();
         let mut out = v_flex().child(
             h_flex()
                 .id(key.clone())
+                .group(gid.clone())
                 .debug_selector({
                     let key = key.clone();
                     move || key.to_string()
@@ -163,10 +225,23 @@ impl Ui {
                 .text_size(z(TXT_MD))
                 .child(crate::kit::icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 12., p.subtle))
                 .child(div().flex_1().min_w_0().truncate().child(label))
-                .child(cell(W_CPU, cpu_text(e.cpu), col))
-                .child(cell(W_MEM, moe_core::text::fmt_bytes(e.mem), col))
+                .child(bar_cell(W_CPU, cpu_text(e.cpu), bar_share(f64::from(e.cpu), f64::from(cpu_all)), col, p))
+                .child(bar_cell(W_MEM, moe_core::text::fmt_bytes(e.mem), bar_share(e.mem as f64, mem_all as f64), col, p))
                 .child(cell(W_DISK, disk.map_or_else(String::new, moe_core::text::fmt_bytes), p.muted))
-                .child(h_flex().w(z(W_ACT)).flex_none().justify_end().children(actions))
+                // The row's actions show while the pointer is on it (card #740).
+                .child(
+                    h_flex()
+                        .w(z(W_ACT))
+                        .flex_none()
+                        .justify_end()
+                        .when(has_actions, |d| d.debug_selector({
+                            let key = key.clone();
+                            move || format!("{key}-actions")
+                        }))
+                        .invisible()
+                        .group_hover(gid, gpui::Styled::visible)
+                        .children(actions),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let o = &mut this.ui_mut().taskmgr.open;
                     if !o.remove(&owner) {
@@ -189,11 +264,12 @@ impl Ui {
                     }))
                 });
                 let (step, hint) = indent_of(*depth);
-                let cmd = if pr.argv.is_empty() { pr.name.clone() } else { pr.argv.join(" ") };
+                let cmd = format!("{} · pid {}", if pr.argv.is_empty() { pr.name.clone() } else { pr.argv.join(" ") }, pr.pid);
                 let shown = if pr.label.is_empty() { pr.name.clone() } else { pr.label.clone() };
-                let mono = cx.theme().mono_font_family.clone();
                 out = out.child(
                     h_flex()
+                        .id(SharedString::from(format!("res-proc-{}", pr.pid)))
+                        .group(SharedString::from(format!("res-pg-{}", pr.pid)))
                         .h(z(GLYPH_LG))
                         .w_full()
                         .pl(z(SP_2 + indent + GLYPH_MD + step))
@@ -214,14 +290,13 @@ impl Ui {
                                 .gap(z(SP_2))
                                 .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(cmd.clone()).build(window, cx))
                                 .when_some(hint, |d, n| d.child(div().flex_none().child(format!("↳ {n}"))))
-                                .child(div().flex_shrink(1.).min_w_0().truncate().child(shown))
-                                // The pid is the first thing to go when the row is short.
-                                .child(div().flex_shrink(100.).min_w_0().overflow_hidden().whitespace_nowrap().font_family(mono).text_size(z(TXT_SM)).text_color(p.subtle.opacity(0.7)).child(pr.pid.to_string())),
+                                // The name only; the command and the pid are in the tooltip (card #740).
+                                .child(div().flex_shrink(1.).min_w_0().truncate().child(shown)),
                         )
                         .child(cell(W_CPU, cpu_text(pr.cpu), p.subtle))
                         .child(cell(W_MEM, moe_core::text::fmt_bytes(pr.mem), p.subtle))
                         .child(div().w(z(W_DISK)).flex_none())
-                        .child(h_flex().w(z(W_ACT)).flex_none().justify_end().children(sub)),
+                        .child(h_flex().w(z(W_ACT)).flex_none().justify_end().invisible().group_hover(SharedString::from(format!("res-pg-{}", pr.pid)), gpui::Styled::visible).children(sub)),
                 );
             }
         }
@@ -235,19 +310,22 @@ impl Ui {
         let (ui, r) = (shell.ui(), shell.res_data());
         let (p, i) = (*p, shell.i18n());
         let disk_of = |dir: &PathBuf| r.disk.get(dir).copied().flatten();
-        let sort = ui.taskmgr.sort;
+        let st = &ui.taskmgr;
+        let (sort, desc) = (st.sort, st.descending());
         let (cpu, mem) = resources::totals(&r.snap);
         let disk_total: u64 = r.wts.iter().filter_map(|w| disk_of(&w.dir)).sum();
         let busy = r.disk.values().any(Option::is_none);
 
+        // Every column sorts; a second click on the same one flips its direction (card #740).
         let sort_btn = |id: &'static str, by: SortBy, w: Option<f32>, text: String, cx: &mut Context<V>| {
-            let d = h_flex().id(id).debug_selector(move || id.to_string()).flex_none().justify_end().gap(z(SP_1)).cursor_pointer().text_color(if sort == by { p.text } else { p.subtle }).child(text);
+            let on = sort == by;
+            let d = h_flex().id(id).debug_selector(move || id.to_string()).gap(z(SP_1)).cursor_pointer().text_color(if on { p.text } else { p.subtle }).hover(move |s| s.text_color(p.text));
             let d = match w {
-                Some(w) => d.w(z(w)),
-                None => d,
+                Some(w) => d.w(z(w)).flex_none().justify_end(),
+                None => d.flex_1(),
             };
-            d.when(sort == by, |d| d.child(crate::kit::icon(ph!("caret-down"), 10., p.text))).on_click(cx.listener(move |this, _, _, cx| {
-                this.ui_mut().taskmgr.sort = by;
+            d.child(text).when(on, |d| d.child(crate::kit::icon(if desc { ph!("caret-down") } else { ph!("caret-up") }, 10., p.text))).on_click(cx.listener(move |this, _, _, cx| {
+                this.ui_mut().taskmgr.click_sort(by);
                 cx.notify();
             }))
         };
@@ -258,7 +336,9 @@ impl Ui {
             .gap(z(SP_2))
             .text_size(z(TXT_SM))
             .text_color(p.subtle)
-            .child(div().flex_1().child(i.t("res-name")))
+            .border_b_1()
+            .border_color(p.line)
+            .child(sort_btn("res-sort-name", SortBy::Name, None, i.t("res-name"), cx))
             .child(sort_btn("res-sort-cpu", SortBy::Cpu, Some(W_CPU), i.t("res-cpu"), cx))
             .child(sort_btn("res-sort-mem", SortBy::Mem, Some(W_MEM), i.t("res-ram"), cx))
             .child(sort_btn("res-sort-disk", SortBy::Disk, Some(W_DISK), i.t("res-disk"), cx))
@@ -277,17 +357,17 @@ impl Ui {
             .child(div().w(z(W_ACT)).flex_none());
 
         let mut body = v_flex().w_full().p(z(SP_2)).child(totals).child(header);
-        let by = |e: &&Entry, d: u64| -> f64 {
+        let num = |e: &Entry, d: u64| -> f64 {
             match sort {
                 SortBy::Cpu => f64::from(e.cpu),
                 SortBy::Mem => e.mem as f64,
                 SortBy::Disk => d as f64,
+                SortBy::Name => 0.,
             }
         };
-        let cmp = |a: f64, b: f64| b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal);
         let find = |o: &Owner| r.snap.iter().find(|e| &e.owner == o);
 
-        // Moe itself.
+        // Moe itself and its background work: always first, they are not "work" one picks.
         if let Some(e) = find(&Owner::Moe) {
             body = body.child(ui.res_row(i, r, e, i.t("res-moe"), None, vec![], 0., &p, cx));
         }
@@ -296,20 +376,21 @@ impl Ui {
         }
 
         // Sessions, by project; a project's place follows the sort too.
-        let mut projects: Vec<(PathBuf, Vec<(&ResSession, &Entry, u64)>)> = vec![];
+        let mut projects: Vec<(PathBuf, String, Vec<(&ResSession, &Entry, u64)>)> = vec![];
         for s in &r.sessions {
             let Some(e) = find(&Owner::Session(s.key.clone())) else { continue };
             let d = s.worktree.as_ref().and_then(disk_of).unwrap_or(0);
-            match projects.iter_mut().find(|(pr, _)| *pr == s.project) {
-                Some((_, v)) => v.push((s, e, d)),
-                None => projects.push((s.project.clone(), vec![(s, e, d)])),
+            match projects.iter_mut().find(|(pr, _, _)| *pr == s.project) {
+                Some((_, _, v)) => v.push((s, e, d)),
+                None => projects.push((s.project.clone(), shell.project_name(&s.project), vec![(s, e, d)])),
             }
         }
-        let weight = |v: &Vec<(&ResSession, &Entry, u64)>| v.iter().map(|(_, e, d)| by(e, *d)).sum::<f64>();
-        projects.sort_by(|a, b| cmp(weight(&a.1), weight(&b.1)));
-        for (project, mut rows) in projects {
-            rows.sort_by(|a, b| cmp(by(&a.1, a.2), by(&b.1, b.2)));
-            body = body.child(head(shell.project_name(&project), &p));
+        let weight = |v: &Vec<(&ResSession, &Entry, u64)>| v.iter().map(|(_, e, d)| num(e, *d)).sum::<f64>();
+        projects.sort_by(|a, b| st.order((&a.1, weight(&a.2)), (&b.1, weight(&b.2))));
+        let busy_rows = !projects.is_empty();
+        for (_, name, mut rows) in projects {
+            rows.sort_by(|a, b| st.order((&a.0.title, num(a.1, a.2)), (&b.0.title, num(b.1, b.2))));
+            body = body.child(head(name, &p));
             for (s, e, d) in rows {
                 let sid = s.sid;
                 let texts = (i.t("res-stop-title"), i.ta("res-stop-body", &[("title", s.title.clone().into())]), i.t("res-stop"), i.t("res-cancel"));
@@ -324,26 +405,30 @@ impl Ui {
 
         // Terminal tabs.
         let mut terms: Vec<(&String, &Entry)> = r.terms.iter().filter_map(|(o, t)| Some((t, find(o)?))).collect();
-        terms.sort_by(|a, b| cmp(by(&a.1, 0), by(&b.1, 0)));
+        terms.sort_by(|a, b| st.order((a.0, num(a.1, 0)), (b.0, num(b.1, 0))));
+        let busy_rows = busy_rows || !terms.is_empty();
         if !terms.is_empty() {
             body = body.child(head(i.t("res-terminals"), &p));
             for (t, e) in terms {
                 body = body.child(ui.res_row(i, r, e, t.clone(), None, vec![], 8., &p, cx));
             }
         }
-        if let Some(e) = find(&Owner::Figcraft) {
+        let figcraft = find(&Owner::Figcraft);
+        if let Some(e) = figcraft {
             body = body.child(head(i.t("res-figcraft"), &p)).child(ui.res_row(i, r, e, i.t("res-figcraft"), None, vec![], 8., &p, cx));
         }
 
-        // Holders no session claims (a session deleted or lost while its agent kept running).
+        // Holders no session claims (a session deleted or lost while its agent kept running): named by their program, not by an id.
         let known: HashSet<&String> = r.sessions.iter().map(|s| &s.key).collect();
         let strays: Vec<&Entry> = r.snap.iter().filter(|e| matches!(&e.owner, Owner::Session(k) if !known.contains(k))).collect();
+        let busy_rows = busy_rows || figcraft.is_some() || !strays.is_empty();
         if !strays.is_empty() {
             body = body.child(head(i.t("res-strays"), &p));
             for e in strays {
                 let Owner::Session(k) = &e.owner else { continue };
                 let procs = resources::subtree(e, 0);
-                let (owner_label, label) = (format!("{:?}", e.owner), format!("{} {k}", i.t("res-agent")));
+                let program = e.procs.first().map_or_else(String::new, |(_, pr)| if pr.label.is_empty() { pr.name.clone() } else { pr.label.clone() });
+                let (owner_label, label) = (format!("{:?}", e.owner), stray_name(&i.t("res-agent"), &program));
                 let texts = (i.t("res-kill-title"), i.ta("res-kill-body", &[("name", label.clone().into()), ("pid", e.procs[0].1.pid.to_string().into()), ("count", procs.len().to_string().into())]), i.t("res-kill"), i.t("res-cancel"));
                 let kill = icon_button(SharedString::from(format!("res-kill-stray-{k}")), ph!("x"), i.t("res-kill")).on_click(cx.listener(move |_, _, window, cx| {
                     ask_kill(cx, window, texts.clone(), owner_label.clone(), procs.clone());
@@ -352,12 +437,30 @@ impl Ui {
             }
         }
 
-        // Worktrees on disk: apparent size, measured on demand.
+        // Nothing of the user's is running: say so in words, with where things come from (card #740).
+        if !busy_rows {
+            body = body.child(
+                v_flex()
+                    .debug_selector(|| "res-empty".into())
+                    .items_center()
+                    .gap(z(SP_1))
+                    .px(z(SP_4))
+                    .py(z(SP_5))
+                    .text_center()
+                    .child(div().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.t("res-empty")))
+                    .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("res-empty-hint"))),
+            );
+        }
+
+        // Worktrees on disk: apparent size, measured on demand. Only when there are any.
         let mut wts: Vec<&ResWt> = r.wts.iter().collect();
-        wts.sort_by(|a, b| cmp(disk_of(&a.dir).unwrap_or(0) as f64, disk_of(&b.dir).unwrap_or(0) as f64));
-        let measure = icon_button("res-measure".into(), ph!("arrow-clockwise"), i.t(if busy { "res-measuring" } else { "res-measure" })).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.res_measure(cx)));
-        body = body.child(h_flex().items_center().child(head(i.t("res-worktrees"), &p).flex_1()).child(measure));
-        body = body.child(div().px(z(SP_3)).pb(z(SP_2)).text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("res-apparent")));
+        let wt_name = |w: &ResWt| format!("#{} · {}", w.card, w.branch);
+        wts.sort_by(|a, b| st.order((&wt_name(a), disk_of(&a.dir).unwrap_or(0) as f64), (&wt_name(b), disk_of(&b.dir).unwrap_or(0) as f64)));
+        if !wts.is_empty() {
+            let measure = icon_button("res-measure".into(), ph!("arrow-clockwise"), i.t(if busy { "res-measuring" } else { "res-measure" })).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.res_measure(cx)));
+            body = body.child(h_flex().items_center().child(head(i.t("res-worktrees"), &p).flex_1()).child(measure));
+            body = body.child(div().px(z(SP_3)).pb(z(SP_2)).text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("res-apparent")));
+        }
         for w in wts {
             let size = match r.disk.get(&w.dir) {
                 Some(Some(b)) => moe_core::text::fmt_bytes(*b),
@@ -380,26 +483,76 @@ impl Ui {
                     me.update(cx, |this, cx| this.res_remove_worktree(wt, window, cx));
                 });
             }));
+            let gid = SharedString::from(format!("res-wg-{}", w.card));
             body = body.child(
                 h_flex()
+                    .id(SharedString::from(format!("res-wt-{}", w.card)))
+                    .group(gid.clone())
                     .h(z(ROW_LIST))
                     .px(z(SP_2))
                     .pl(z(SP_5))
                     .gap(z(SP_2))
+                    .rounded(z(RAD_SM))
+                    .hover(move |st| st.bg(p.hover))
                     .text_size(z(TXT_MD))
-                    .child(div().flex_1().min_w_0().truncate().child(format!("#{} · {}", w.card, w.branch)))
+                    .child(div().flex_1().min_w_0().truncate().child(wt_name(w)))
                     .child(div().w(z(W_CPU + W_MEM)).flex_none())
                     .child(cell(W_DISK, size, p.muted))
-                    .child(h_flex().w(z(W_ACT)).flex_none().justify_end().child(reveal).child(remove)),
+                    .child(h_flex().w(z(W_ACT)).flex_none().justify_end().invisible().group_hover(gid, gpui::Styled::visible).child(reveal).child(remove)),
             );
         }
         div().id("resources").size_full().overflow_y_scroll().child(body).into_any_element()
     }
 }
 
+/// An agent no session claims, named by the program it runs ("Agent · claude"), never by the session's internal key (card #740).
+pub fn stray_name(agent: &str, program: &str) -> String {
+    if program.is_empty() { agent.to_string() } else { format!("{agent} · {program}") }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::indent_of;
+    use super::{bar_share, indent_of, stray_name, SortBy, TaskMgrState};
+
+    /// Card #740: every column sorts, a second click flips it, names start A to Z and numbers largest first; ties go by name.
+    #[test]
+    fn the_columns_sort_and_a_second_click_flips_the_direction() {
+        let rows = [("beta", 5.), ("Alpha", 9.), ("gamma", 5.)];
+        let sorted = |st: &TaskMgrState| {
+            let mut v = rows.to_vec();
+            v.sort_by(|a, b| st.order(*a, *b));
+            v.into_iter().map(|(n, _)| n).collect::<Vec<_>>()
+        };
+        let mut st = TaskMgrState::default();
+        assert_eq!(st.sort, SortBy::Cpu);
+        assert!(st.descending());
+        assert_eq!(sorted(&st), ["Alpha", "gamma", "beta"], "largest first; a tie keeps names in order, reversed with the rest");
+        st.click_sort(SortBy::Cpu);
+        assert!(!st.descending());
+        assert_eq!(sorted(&st), ["beta", "gamma", "Alpha"], "the same header flips");
+        st.click_sort(SortBy::Name);
+        assert!(!st.descending(), "another column starts in its own direction: names A to Z");
+        assert_eq!(sorted(&st), ["Alpha", "beta", "gamma"], "case does not matter");
+        st.click_sort(SortBy::Name);
+        assert_eq!(sorted(&st), ["gamma", "beta", "Alpha"]);
+        st.click_sort(SortBy::Mem);
+        assert!(st.descending());
+    }
+
+    #[test]
+    fn the_bars_are_a_share_of_the_total_with_a_visible_floor() {
+        assert_eq!(bar_share(0., 10.), 0.);
+        assert_eq!(bar_share(5., 0.), 0.);
+        assert_eq!(bar_share(5., 10.), 0.5);
+        assert_eq!(bar_share(0.001, 10.), 0.04, "anything in use shows");
+        assert_eq!(bar_share(20., 10.), 1., "never past the track");
+    }
+
+    #[test]
+    fn an_agent_without_a_session_is_named_by_its_program() {
+        assert_eq!(stray_name("Agent", "claude"), "Agent · claude");
+        assert_eq!(stray_name("Agent", ""), "Agent");
+    }
 
     #[test]
     fn indent_is_capped_and_deep_rows_get_a_depth_hint() {

@@ -69,6 +69,48 @@ pub fn glass_alpha(dark: bool) -> f32 {
     if dark { 0.94 } else { 0.96 }
 }
 
+/// The image viewer's colours (card #738). The viewer is dark in both themes (a picture reads best on black), so these do not follow
+/// `Pal::dark`: black and white at fixed opacities, named here so the viewer has no colour of its own (ADR 0111).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightboxPal {
+    /// The scrim over the whole window, under the picture.
+    pub scrim: Hsla,
+    /// The shade at the top and bottom edges, under the chrome (a gradient from this to clear).
+    pub shade: Hsla,
+    /// The opaque backing a neighbour is faded over.
+    pub peek_backing: Hsla,
+    /// How much of a neighbour shows over its backing (it is darkened by the rest).
+    pub peek_opacity: f32,
+    /// A round chrome button: fill, ring and fill under the pointer.
+    pub button: Hsla,
+    pub button_ring: Hsla,
+    pub button_hover: Hsla,
+    /// Text and icons over the scrim, and an arrow that cannot go further.
+    pub on_scrim: Hsla,
+    pub on_scrim_off: Hsla,
+    /// The box that stands in for a picture with no thumbnail yet.
+    pub placeholder: Hsla,
+}
+
+impl Pal {
+    /// The image viewer's colours, the same in both themes.
+    pub fn lightbox() -> LightboxPal {
+        let (black, white) = (gpui::black(), gpui::white());
+        LightboxPal {
+            scrim: black.opacity(0.8),
+            shade: black.opacity(0.82),
+            peek_backing: black,
+            peek_opacity: 0.35,
+            button: black.opacity(0.6),
+            button_ring: white.opacity(0.14),
+            button_hover: white.opacity(0.12),
+            on_scrim: white.opacity(0.94),
+            on_scrim_off: white.opacity(0.3),
+            placeholder: white.opacity(0.06),
+        }
+    }
+}
+
 impl Pal {
     /// The neutral greys of the approved design (card #732). The dark values are the frames' own; the light ones are our
     /// estimate, UNVERIFIED (the design has no light frame): the same steps mirrored on a near-white surface.
@@ -78,7 +120,7 @@ impl Pal {
         let (chrome, content, card, text, muted, subtle, acc, ink) = if dark {
             (0x262626, 0x191919, 0x303030, 0xF0F0F0, 0x9C9C9C, 0x999999, 0x6AABF1, 0xFFFFFF)
         } else {
-            (0xF0F0F0, 0xFAFAFA, 0xFFFFFF, 0x1A1A1A, 0x5C5C5C, 0x6B6B6B, 0x2A62BC, 0x000000)
+            (0xEBEBEB, 0xFAFAFA, 0xFFFFFF, 0x1A1A1A, 0x5C5C5C, 0x666666, 0x2A62BC, 0x000000)
         };
         let ink = c(ink);
         let acc = c(acc);
@@ -91,7 +133,7 @@ impl Pal {
             fill: ink.opacity(if dark { 0.10 } else { 0.07 }),
             // A selected row is the text colour over the surface: lighter, never tinted (reference: 16% in the dark theme).
             sel: text.opacity(crate::sidebar_measures::selected_alpha(dark)),
-            border: ink.opacity(0.12),
+            border: ink.opacity(if dark { 0.12 } else { 0.16 }),
             line: ink.opacity(0.10),
             text,
             muted: c(muted),
@@ -133,6 +175,12 @@ impl Pal {
     /// white card on the grey track in the light one.
     pub fn pill(self) -> Hsla {
         if self.dark { self.text.opacity(0.20) } else { self.card }
+    }
+
+    /// Your message's bubble: the card in the dark theme; in the light one a grey a step under the main area, since a white
+    /// bubble on the near-white chat disappeared.
+    pub fn bubble(self) -> Hsla {
+        if self.dark { self.card } else { c(0xEDEDED) }
     }
 
     /// Secondary text on a selected row (card #732): `muted` is too faint over the selection's grey, so it is the text

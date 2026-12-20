@@ -271,6 +271,50 @@ pub fn open_image_dialog(
     });
 }
 
+/// What a click on a picture opens (card #738): the viewer over the whole window with the conversation's gallery, or the old dialog
+/// with `MOE_LIGHTBOX=0`.
+pub struct ImageClick {
+    pub trigger: String,
+    pub tex: Arc<gpui::Image>,
+    pub image: Img,
+    pub gallery: std::rc::Rc<Vec<crate::lightbox::Pic>>,
+    pub labels: crate::lightbox::Labels,
+    pub title: String,
+    pub open_label: String,
+    pub download_label: String,
+}
+
+impl ImageClick {
+    fn new(ui: &Ui, i: &I18n, trigger: String, tex: Arc<gpui::Image>, image: Img) -> Self {
+        Self {
+            trigger,
+            tex,
+            image,
+            gallery: ui.gallery_pics(),
+            labels: crate::lightbox::labels(i),
+            title: i.t("img-dialog-title"),
+            open_label: i.t("img-open"),
+            download_label: i.t("img-download"),
+        }
+    }
+
+    pub fn open(&self, window: &mut Window, cx: &mut App) {
+        if crate::lightbox::enabled() {
+            let req = crate::lightbox::Request {
+                pics: self.gallery.clone(),
+                img: self.image.clone(),
+                tex: self.tex.clone(),
+                name: self.title.clone().into(),
+                trigger: self.trigger.clone(),
+                labels: self.labels.clone(),
+            };
+            crate::lightbox::open(window, cx, req);
+        } else {
+            open_image_dialog(window, cx, &self.trigger, self.tex.clone(), self.image.clone(), self.title.clone(), self.open_label.clone(), self.download_label.clone());
+        }
+    }
+}
+
 /// The tool's full Input and Output, each scrollable, selectable and copyable.
 pub fn open_tool_dialog(window: &mut Window, cx: &mut App, title: String, sections: Vec<(String, String, String)>, k: u64) {
     open_dialog(window, cx, title, 900., move |_, cx| {
@@ -341,11 +385,11 @@ impl Ui {
         let Some(t) = self.texture_cached(image) else {
             return div().text_color(p.muted).child(i.ta("queue-images", &[("n", 1u64.into())])).into_any_element();
         };
-        let (preview, dlg_tex, pal, file) = (t.clone(), t.clone(), *p, image.clone());
-        let (dlg_title, open_l, dl_l) = (i.t("img-dialog-title"), i.t("img-open"), i.t("img-download"));
+        let (preview, pal) = (t.clone(), *p);
         let key = (Arc::as_ptr(&image.bytes).cast::<u8>() as u64).wrapping_mul(31).wrapping_add(max as u64);
         let trigger = format!("thumb-{key}");
         let tracker = crate::morph::tracker(trigger.clone());
+        let click = ImageClick::new(self, i, trigger, t.clone(), image.clone());
         div().id(eid("thumb", key))
             .relative().flex_none().rounded(z(RAD_MD)).overflow_hidden().border_1().border_color(p.border).cursor_pointer()
             .child(match imagesize::blob_size(&image.bytes) {
@@ -358,9 +402,7 @@ impl Ui {
             })
             .child(tracker)
             .tooltip(move |_, cx| cx.new(|_| crate::artifacts::ImgPreview(preview.clone(), pal)).into())
-            .on_click(move |_, window, cx| {
-                open_image_dialog(window, cx, &trigger, dlg_tex.clone(), file.clone(), dlg_title.clone(), open_l.clone(), dl_l.clone());
-            })
+            .on_click(move |_, window, cx| click.open(window, cx))
             .into_any_element()
     }
 }
@@ -386,8 +428,7 @@ impl Ui {
             // No texture yet (still loading, or the bytes are no picture): the empty box keeps the place.
             let Some(t) = self.texture_cached(image) else { return cell.into_any_element() };
             let trigger = format!("thumb-{key}");
-            let (dlg_tex, file) = (t.clone(), (*image).clone());
-            let (dlg_title, open_l, dl_l) = (i.t("img-dialog-title"), i.t("img-open"), i.t("img-download"));
+            let click = ImageClick::new(self, i, trigger.clone(), t.clone(), (*image).clone());
             cell.cursor_pointer()
                 .child(img(t).size_full().object_fit(ObjectFit::Cover))
                 .child(div().absolute().size_full().rounded(z(SP_1)).border_1().border_color(p.line))
@@ -395,7 +436,7 @@ impl Ui {
                 .on_click(move |_, window, cx| {
                     // The line under the thumbnail folds and opens on a click: this one is the picture's.
                     cx.stop_propagation();
-                    open_image_dialog(window, cx, &trigger, dlg_tex.clone(), file.clone(), dlg_title.clone(), open_l.clone(), dl_l.clone());
+                    click.open(window, cx);
                 })
                 .into_any_element()
         });
@@ -471,11 +512,11 @@ impl Ui {
                 .border_1().border_color(p.line).flex().items_center().justify_center().overflow_hidden()
                 .child(div().px(z(SP_2)).text_size(z(TXT_SM)).text_color(p.muted).child(caption)).into_any_element();
         };
-        let (preview, dlg_tex, pal, file) = (t.clone(), t.clone(), *p, image.clone());
-        let (dlg_title, open_l, dl_l) = (i.t("img-dialog-title"), i.t("img-open"), i.t("img-download"));
+        let (preview, pal) = (t.clone(), *p);
         let key = (Arc::as_ptr(&image.bytes).cast::<u8>() as u64).wrapping_mul(31).wrapping_add(col as u64);
         let trigger = format!("thumb-{key}");
         let tracker = crate::morph::tracker(trigger.clone());
+        let click = ImageClick::new(self, i, trigger, t.clone(), image.clone());
         let frame = div().id(eid("thumb", key)).debug_selector(|| "image-block".to_string()).relative().flex_none().rounded(z(RAD_SM)).overflow_hidden().cursor_pointer();
         let frame = match boxed {
             Some((w, h)) => frame.w(z(w)).max_w_full().aspect_ratio(w / h).child(img(t).size_full().object_fit(ObjectFit::Contain)),
@@ -486,9 +527,7 @@ impl Ui {
             .child(div().absolute().size_full().rounded(z(RAD_SM)).border_1().border_color(p.line))
             .child(tracker)
             .tooltip(move |_, cx| cx.new(|_| crate::artifacts::ImgPreview(preview.clone(), pal)).into())
-            .on_click(move |_, window, cx| {
-                open_image_dialog(window, cx, &trigger, dlg_tex.clone(), file.clone(), dlg_title.clone(), open_l.clone(), dl_l.clone());
-            })
+            .on_click(move |_, window, cx| click.open(window, cx))
             .into_any_element()
     }
 }

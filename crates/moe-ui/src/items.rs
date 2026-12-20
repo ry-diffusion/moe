@@ -745,7 +745,7 @@ impl Ui {
                         .px(z(SP_4))
                         .py(z(SP_3))
                         .rounded(z(RAD_LG))
-                        .bg(p.card)
+                        .bg(p.bubble())
                         .text_size(z(TXT_BASE))
                         .line_height(z(LEAD_BASE))
                         .child(
@@ -760,8 +760,8 @@ impl Ui {
                                 .when(cutting, |d| {
                                     d.child(div().debug_selector(|| "ub-fade".into()).absolute().left_0().right_0().bottom_0().h(z(crate::chat_look::CUT_FADE)).bg(gpui::linear_gradient(
                                         180.,
-                                        gpui::linear_color_stop(p.card.opacity(0.), 0.),
-                                        gpui::linear_color_stop(p.card, 1.),
+                                        gpui::linear_color_stop(p.bubble().opacity(0.), 0.),
+                                        gpui::linear_color_stop(p.bubble(), 1.),
                                     )))
                                 }),
                         )

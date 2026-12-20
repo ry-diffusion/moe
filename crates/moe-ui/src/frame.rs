@@ -10,7 +10,7 @@ use crate::actions::{
     AttachImage, ClearSelection, CloseFind, CopyLast, FindInChat, FindNext, FindPrev, FocusComposer, GoBack, GoForward, Minimize, NewProject, NewSession, OpenBoard, OpenFolder,
     OpenSettings, ShowBrowser, ShowChanges, ShowDesign, ShowResources, ShowSide, ShowTerminal, Stop, ToggleInspector, ToggleLang, ToggleSideArea, ToggleSidebar, Zoom,
 };
-use crate::chrome::{BAR_H, SIDEBAR_W};
+use crate::chrome::BAR_H;
 use crate::scale::{SP_4, SP_6};
 use crate::shell::{OutgoingTab, ShellActions, ShellReads};
 use crate::theme::{Pal, z};
@@ -29,7 +29,7 @@ impl crate::Ui {
         let viewport = window.viewport_size().width;
         let mut chat_width = viewport;
         if shell.sidebar_open() {
-            chat_width -= z(SIDEBAR_W);
+            chat_width -= z(crate::sidebar::left_width(shell.ui()));
         }
         if let (Some(sid), None) = (shell.current_id(), &board) {
             if shell.is_group_chat(sid) {
@@ -154,6 +154,8 @@ impl crate::Ui {
             .child(div().debug_selector(|| "tb-wrap".into()).absolute().top_0().left_0().right_0().child(title_bar))
             .child(toasts)
             .child(morph::layer(cx))
+            // The image viewer covers the whole window, the sidebar and the title bar included (card #738).
+            .child(crate::lightbox::layer(cx))
             .children(splash)
     }
 }

@@ -16,6 +16,23 @@ use gpui::{ParentElement as _, Styled as _};
 use moe_ui::Ui;
 use moe_ui::shell::{OutgoingTab, QueueOp, ShellActions, ShellReads};
 
+/// Card #771: the sessions the fake lists (none unless a test adds some).
+#[derive(Default)]
+struct FakeSessions(Vec<moe_host::session::Session>);
+
+impl SessionsRead for FakeSessions {
+    fn get(&self, id: u64) -> Option<&dyn SessionRead> {
+        self.0.iter().find(|s| s.id == id).map(|s| s as &dyn SessionRead)
+    }
+    fn by_key(&self, _: &str) -> Option<&dyn SessionRead> {
+        None
+    }
+    fn all(&self) -> Box<dyn Iterator<Item = &dyn SessionRead> + '_> {
+        Box::new(self.0.iter().map(|s| s as &dyn SessionRead))
+    }
+}
+
+#[allow(dead_code)]
 struct NoSessions;
 
 impl SessionsRead for NoSessions {
@@ -51,6 +68,10 @@ struct Fake {
     layout: moe_core::sidebar_layout::SidebarLayout,
     code_tab: bool,
     folders: Vec<(PathBuf, String)>,
+    /// Card #771: the sessions, the lane of each card, and whether the sidebar is closed.
+    sessions: FakeSessions,
+    lanes: std::collections::HashMap<i64, String>,
+    closed: bool,
 }
 
 impl Fake {
@@ -73,6 +94,9 @@ impl Fake {
             layout: Default::default(),
             code_tab: false,
             folders: vec![],
+            sessions: FakeSessions::default(),
+            lanes: Default::default(),
+            closed: false,
         }
     }
 }
@@ -312,7 +336,7 @@ impl ShellReads for Fake {
     fn project_icon_file(&self, project: &Path) -> Option<PathBuf> { None }
     fn rewind_info(&self, sid: u64, idx: usize) -> Option<moe_ui::dialogs::RewindInfo> { None }
     fn cwd_name(&self) -> String { String::new() }
-    fn sessions(&self) -> &dyn SessionsRead { &NoSessions }
+    fn sessions(&self) -> &dyn SessionsRead { &self.sessions }
     fn items_of<'a>(&'a self, s: &'a dyn SessionRead) -> ItemWindow<'a> { unimplemented!("fake shell: items_of") }
     fn lane_count(&self, project: &Path, lane: &str) -> usize { 0 }
     fn is_open(&self, sid: u64, idx: usize) -> bool { false }
@@ -358,7 +382,7 @@ impl ShellReads for Fake {
     fn tab(&self) -> moe_ui::tab::MainTab { if self.code_tab { moe_ui::tab::MainTab::Code } else { moe_ui::tab::MainTab::Chat } }
     fn tabs_enabled(&self) -> bool { false }
     fn door_bot_names(&self) -> Vec<String> { vec![] }
-    fn sidebar_open(&self) -> bool { true }
+    fn sidebar_open(&self) -> bool { !self.closed }
     fn sidebar_anim(&self) -> u64 { 0 }
     fn code_projects(&self) -> Vec<PathBuf> { self.projects.clone() }
     fn hidden_from_code(&self, id: u64) -> bool { false }
@@ -382,7 +406,7 @@ impl ShellReads for Fake {
     fn sleeping_until(&self, sid: u64) -> Option<i64> { None }
     fn sleep_clock(&self, until: i64) -> String { String::new() }
     fn card_popover(&self, id: i64) -> Option<std::rc::Rc<dyn Fn(&mut App) -> AnyView>> { None }
-    fn card_badge_state(&self, card_id: i64) -> Option<(String, bool, bool, bool)> { None }
+    fn card_badge_state(&self, card_id: i64) -> Option<(String, bool, bool, bool)> { self.lanes.get(&card_id).map(|l| (l.clone(), false, false, false)) }
     fn persona_name(&self, card_id: i64) -> Option<String> { None }
     fn now_zoned(&self) -> jiff::ZonedDateTime { jiff::ZonedDateTime::now() }
     fn board_head(&self, project: &Path, cards: &[moe_proto::CardView]) -> moe_ui::board_view::BoardHead { unimplemented!("fake shell: board_head") }
@@ -429,7 +453,7 @@ impl ShellReads for Fake {
     fn plugins_loading(&self) -> moe_ui::bands::PluginsLoading { None }
     fn title_bar_model(&self, p: &moe_ui::theme::Pal) -> moe_ui::chrome::TitleBarModel {
         moe_ui::chrome::TitleBarModel {
-            has_session: false, board: None, sidebar_open: true, inspector_open: false, project: "moe".into(), title: "moe".into(), renaming: false, card_pop: None,
+            has_session: false, board: None, sidebar_open: !self.closed, inspector_open: false, project: "moe".into(), title: "moe".into(), renaming: false, card_pop: None,
             orch_switch: None, awake_mode: moe_core::keep_awake::KeepAwakeMode::default(), awake_hold: None, view_mode: moe_ui::ui::TranscriptView::Normal,
             back: false, fwd: false, side_on: false, current: None, plugin_buttons: vec![], pending_busy: false, host_pill: None, slow_io: None,
         }
@@ -604,4 +628,249 @@ fn dragging_a_project_onto_a_row_moves_it_across_groups(cx: &mut TestAppContext)
     let l = fake.read_with(vcx, |f, _| f.layout.clone());
     assert_eq!(l.groups[0].projects, ["/work/proj-c", "/work/proj-a"], "c landed before a, in Empresa: {l:?}");
     assert!(fake.read_with(vcx, |f, _| f.calls.borrow().iter().any(|c| c.contains("MoveProject"))));
+}
+
+// ── Card #771: the group column ─────────────────────────────────────────────────────────────────────────────────────────────
+
+fn bounds_of(vcx: &mut gpui::VisualTestContext, sels: &[&'static str]) -> Vec<Option<gpui::Bounds<gpui::Pixels>>> {
+    sels.iter().map(|s| vcx.debug_bounds(s)).collect()
+}
+
+fn set_column(fake: &Entity<Fake>, vcx: &mut gpui::VisualTestContext, on: bool) {
+    fake.update(vcx, |f, cx| {
+        f.ui.group_column = on;
+        cx.notify();
+    });
+    redraw(vcx);
+}
+
+const COLUMN_SELS: [&str; 5] = ["group-column", "gcol-all", "gcol-pinned", "gcol-0", "gcol-1"];
+const FRAME_SELS: [&str; 10] = ["tb-wrap", "tb-row", "tb-left", "tb-mid", "sb-top", "sb-footer", "grp-0", "grp-1", "proj-row-0", "proj-row-3"];
+
+/// Off (the default) nothing of the column is drawn and every part of the window sits where it sat; turning it on and off again
+/// (what the switch in Settings does, with no restart) gives the same window back, in the light and the dark theme.
+#[gpui::test]
+fn the_group_column_is_off_by_default_and_off_the_window_is_the_one_of_before(cx: &mut TestAppContext) {
+    let (fake, vcx) = grouped_fake(cx);
+    assert!(!fake.read_with(vcx, |f, _| f.ui.group_column), "off by default");
+    for mode in ["light", "dark"] {
+        theme(vcx, mode);
+        redraw(vcx);
+        for sel in COLUMN_SELS {
+            assert!(vcx.debug_bounds(sel).is_none(), "{mode}: {sel} is not drawn while the option is off");
+        }
+        let before = bounds_of(vcx, &FRAME_SELS);
+        assert!(before.iter().all(Option::is_some), "{mode}: {before:?}");
+        set_column(&fake, vcx, true);
+        assert!(vcx.debug_bounds("group-column").is_some(), "{mode}: on at once, with no restart");
+        assert_ne!(bounds_of(vcx, &FRAME_SELS), before, "{mode}: the column takes room");
+        set_column(&fake, vcx, false);
+        assert_eq!(bounds_of(vcx, &FRAME_SELS), before, "{mode}: off again, every bound is the one of before");
+        assert!(vcx.debug_bounds("group-column").is_none());
+    }
+    assert!(fake.read_with(vcx, |f, _| f.calls.borrow().is_empty()), "the option never edits the layout");
+}
+
+/// On, in both themes: the column is at the window's left edge with its measured width, the sidebar and the title bar's left
+/// group move over by exactly that, and the icons are All, Pinned and the groups in the order of card #735, All lit.
+#[gpui::test]
+fn the_group_column_draws_left_of_the_sidebar_in_light_and_dark(cx: &mut TestAppContext) {
+    let (fake, vcx) = grouped_fake(cx);
+    let (top0, left0, mid0) = (vcx.debug_bounds("sb-top").unwrap(), vcx.debug_bounds("tb-left").unwrap(), vcx.debug_bounds("tb-mid").unwrap());
+    set_column(&fake, vcx, true);
+    let col_w = f32::from(moe_ui::theme::z(moe_ui::group_column::COL_W));
+    let tile = f32::from(moe_ui::theme::z(moe_ui::group_column::TILE));
+    for mode in ["light", "dark"] {
+        theme(vcx, mode);
+        redraw(vcx);
+        let col = vcx.debug_bounds("group-column").unwrap_or_else(|| panic!("{mode}: the column is drawn"));
+        assert!(f32::from(col.origin.x).abs() < 0.5 && (f32::from(col.size.width) - col_w).abs() < 0.5, "{mode}: {col:?}");
+        let top = vcx.debug_bounds("sb-top").unwrap();
+        assert!((f32::from(top.origin.x - top0.origin.x) - col_w).abs() < 0.5, "{mode}: the sidebar starts after the column");
+        assert_eq!(top.size, top0.size, "{mode}: and keeps its own width");
+        let (left, mid) = (vcx.debug_bounds("tb-left").unwrap(), vcx.debug_bounds("tb-mid").unwrap());
+        assert!((f32::from(left.size.width - left0.size.width) - col_w).abs() < 0.5, "{mode}: the title bar's left group covers the column too");
+        assert!((f32::from(mid.origin.x - mid0.origin.x) - col_w).abs() < 0.5, "{mode}: the main area starts after both");
+        // Top to bottom: All, Pinned, Empresa, Pessoal; each a square inside the column, under the title bar.
+        let ys: Vec<f32> = ["gcol-all", "gcol-pinned", "gcol-0", "gcol-1"]
+            .into_iter()
+            .map(|sel| {
+                let b = vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{mode}: {sel} is drawn"));
+                assert!((f32::from(b.size.width) - tile).abs() < 0.5 && (f32::from(b.size.height) - tile).abs() < 0.5, "{mode}: {sel} {b:?}");
+                assert!(b.origin.x >= col.origin.x && b.origin.x + b.size.width <= col.origin.x + col.size.width, "{mode}: {sel} is inside the column");
+                f32::from(b.origin.y)
+            })
+            .collect();
+        assert!(ys.windows(2).all(|w| w[0] < w[1]), "{mode}: {ys:?}");
+        assert!(ys[0] > f32::from(moe_ui::theme::z(moe_ui::chrome::BAR_H)), "{mode}: the icons start under the title bar");
+        assert!(vcx.debug_bounds("gcol-2").is_none(), "{mode}: one icon per group, no more");
+        let (lit, all) = (vcx.debug_bounds("gcol-active").expect("one icon is lit"), vcx.debug_bounds("gcol-all").unwrap());
+        assert!(all.contains(&lit.origin), "{mode}: All is the one in use");
+    }
+}
+
+/// A click on a group's icon lists only that group; a click on the lit icon lists everything again; Pinned with nothing pinned
+/// says so; an empty group says it is empty; and a filter whose group is gone lists everything.
+#[gpui::test]
+fn a_click_on_a_group_icon_filters_the_sidebar_to_that_group(cx: &mut TestAppContext) {
+    let (fake, vcx) = grouped_fake(cx);
+    set_column(&fake, vcx, true);
+    assert_eq!(drawn_rows(vcx), 4);
+    let icon = |vcx: &mut gpui::VisualTestContext, sel: &'static str| vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn")).center();
+    // Empresa: its header and its one project; Pessoal and No group are gone.
+    let at = icon(vcx, "gcol-0");
+    click(vcx, at);
+    redraw(vcx);
+    assert_eq!(fake.read_with(vcx, |f, _| f.ui.group_filter), moe_ui::group_column::GroupFilter::Group(0));
+    assert_eq!(drawn_rows(vcx), 1, "only Empresa's project");
+    assert!(vcx.debug_bounds("grp-0").is_some() && vcx.debug_bounds("grp-1").is_none() && vcx.debug_bounds("grp-18446744073709551614").is_none());
+    let (lit, own) = (vcx.debug_bounds("gcol-active").unwrap(), vcx.debug_bounds("gcol-0").unwrap());
+    assert!(own.contains(&lit.origin), "Empresa is lit");
+    // Pessoal replaces it.
+    let at = icon(vcx, "gcol-1");
+    click(vcx, at);
+    redraw(vcx);
+    assert_eq!(drawn_rows(vcx), 1);
+    assert!(vcx.debug_bounds("grp-1").is_some() && vcx.debug_bounds("grp-0").is_none());
+    // The lit icon again: everything.
+    let at = icon(vcx, "gcol-1");
+    click(vcx, at);
+    redraw(vcx);
+    assert_eq!(fake.read_with(vcx, |f, _| f.ui.group_filter), moe_ui::group_column::GroupFilter::All);
+    assert_eq!(drawn_rows(vcx), 4);
+    // Pinned with nothing pinned: no row, and a line that says why.
+    let at = icon(vcx, "gcol-pinned");
+    click(vcx, at);
+    redraw(vcx);
+    assert_eq!(drawn_rows(vcx), 0);
+    assert!(vcx.debug_bounds("gcol-no-pinned").is_some());
+    // Pin a project: the Pinned filter lists it.
+    fake.update(vcx, |f, cx| {
+        f.layout.move_project("/work/proj-c", moe_core::sidebar_layout::Slot::Pinned, None);
+        cx.notify();
+    });
+    redraw(vcx);
+    assert_eq!(drawn_rows(vcx), 1);
+    assert!(vcx.debug_bounds("gcol-no-pinned").is_none() && vcx.debug_bounds("grp-18446744073709551615").is_some());
+    // An empty group is still a section, with its header.
+    fake.update(vcx, |f, cx| {
+        f.layout.create_group("Loja");
+        f.ui.group_filter = moe_ui::group_column::GroupFilter::Group(2);
+        cx.notify();
+    });
+    redraw(vcx);
+    assert_eq!(drawn_rows(vcx), 0);
+    assert!(vcx.debug_bounds("grp-2").is_some() && vcx.debug_bounds("gcol-2").is_some());
+    // The groups go away under the filter (another client deleted them): everything is listed, nothing is lost.
+    fake.update(vcx, |f, cx| {
+        f.layout = moe_core::sidebar_layout::SidebarLayout::default();
+        cx.notify();
+    });
+    redraw(vcx);
+    assert_eq!(drawn_rows(vcx), 4);
+    assert!(vcx.debug_bounds("gcol-0").is_none());
+    // The filter only reads: no layout edit came out of any click.
+    assert!(fake.read_with(vcx, |f, _| f.calls.borrow().is_empty()));
+    // With the option off the filter is not applied, whatever it was left at.
+    fake.update(vcx, |f, _| f.ui.group_filter = moe_ui::group_column::GroupFilter::Pinned);
+    set_column(&fake, vcx, false);
+    assert_eq!(drawn_rows(vcx), 4);
+}
+
+/// The dot comes from the sessions and card lanes the sidebar already has: a working session marks its group as working, a card
+/// in "needs you" marks it as waiting (and wins), a quiet group and All have none.
+#[gpui::test]
+fn a_group_icon_shows_a_dot_for_a_running_worker_or_a_card_waiting_for_you(cx: &mut TestAppContext) {
+    let (fake, vcx) = grouped_fake(cx);
+    set_column(&fake, vcx, true);
+    let dots = ["gcol-dot-0-working", "gcol-dot-0-waiting", "gcol-dot-1-working", "gcol-dot-1-waiting", "gcol-dot-pinned-working", "gcol-dot-all-working"];
+    let drawn = |vcx: &mut gpui::VisualTestContext| dots.into_iter().filter(|d| vcx.debug_bounds(d).is_some()).collect::<Vec<_>>();
+    assert!(drawn(vcx).is_empty(), "nothing runs: no dot");
+    let session = |id: u64, dir: &str| moe_host::session::Session::new(id, moe_acp::AgentKind::Claude, dir.into(), moe_core::Level::Off);
+    // A session works in proj-a (Empresa); one in proj-b (Pessoal) is idle.
+    fake.update(vcx, |f, cx| {
+        let mut a = session(1, "/work/proj-a");
+        a.running = true;
+        f.sessions.0 = vec![a, session(2, "/work/proj-b")];
+        cx.notify();
+    });
+    redraw(vcx);
+    assert_eq!(drawn(vcx), ["gcol-dot-0-working"]);
+    let (dot, own) = (vcx.debug_bounds("gcol-dot-0-working").unwrap(), vcx.debug_bounds("gcol-0").unwrap());
+    let size = f32::from(moe_ui::theme::z(moe_ui::group_column::DOT));
+    assert!((f32::from(dot.size.width) - size).abs() < 0.5, "{dot:?}");
+    assert!(dot.center().x > own.center().x && dot.center().y > own.center().y, "the dot sits at the icon's bottom right");
+    // Pessoal's session holds card 12, which waits for the user.
+    fake.update(vcx, |f, cx| {
+        f.sessions.0[1].card_id = Some(12);
+        f.lanes.insert(12, "needs_you".into());
+        cx.notify();
+    });
+    redraw(vcx);
+    assert_eq!(drawn(vcx), ["gcol-dot-0-working", "gcol-dot-1-waiting"]);
+    // Waiting wins over working inside one group; an archived session counts for nothing.
+    fake.update(vcx, |f, cx| {
+        f.sessions.0[0].card_id = Some(13);
+        f.lanes.insert(13, "needs_you".into());
+        f.sessions.0[1].archived = true;
+        cx.notify();
+    });
+    redraw(vcx);
+    assert_eq!(drawn(vcx), ["gcol-dot-0-waiting"]);
+    // The dots stay while a filter is on: they are about every group, not about what is listed.
+    fake.update(vcx, |f, cx| {
+        f.ui.group_filter = moe_ui::group_column::GroupFilter::Group(1);
+        cx.notify();
+    });
+    redraw(vcx);
+    assert_eq!(drawn(vcx), ["gcol-dot-0-waiting"]);
+}
+
+/// The sidebar closed: the column closes with it and the main area starts where it starts with the option off.
+#[gpui::test]
+fn the_group_column_closes_with_the_sidebar(cx: &mut TestAppContext) {
+    let (fake, vcx) = grouped_fake(cx);
+    fake.update(vcx, |f, cx| {
+        f.closed = true;
+        cx.notify();
+    });
+    redraw(vcx);
+    let sels = ["tb-left", "tb-mid", "composer-box"];
+    let off = bounds_of(vcx, &sels);
+    assert!(off.iter().all(Option::is_some), "{off:?}");
+    for mode in ["light", "dark"] {
+        theme(vcx, mode);
+        set_column(&fake, vcx, true);
+        assert_eq!(bounds_of(vcx, &sels), off, "{mode}: closed, the window is the same with the option on");
+        // Open: both are back.
+        fake.update(vcx, |f, cx| {
+            f.closed = false;
+            cx.notify();
+        });
+        redraw(vcx);
+        assert!(vcx.debug_bounds("gcol-all").is_some() && vcx.debug_bounds("sb-top").is_some(), "{mode}");
+        fake.update(vcx, |f, _| f.closed = true);
+        set_column(&fake, vcx, false);
+    }
+}
+
+/// The column's texts exist in pt-BR and in en, and the switch does not carry a brand name.
+#[test]
+fn the_group_column_texts_are_in_both_languages() {
+    let want = [
+        ("set-group-column", "Coluna de grupos", "Group column"),
+        ("gcol-all", "Todos", "All"),
+        ("gcol-empty", "Nenhum projeto neste grupo", "No projects in this group"),
+        ("gcol-no-pinned", "Nenhum projeto fixado", "No pinned projects"),
+    ];
+    let (pt, en) = (moe_i18n::I18n::new(moe_i18n::Lang::PtBr), moe_i18n::I18n::new(moe_i18n::Lang::En));
+    for (key, pt_text, en_text) in want {
+        assert_eq!(pt.t(key), pt_text, "{key}");
+        assert_eq!(en.t(key), en_text, "{key}");
+    }
+    for i in [&pt, &en] {
+        let hint = i.t("set-group-column-hint");
+        assert!(hint != "set-group-column-hint" && !hint.is_empty());
+        assert!(!format!("{} {hint}", i.t("set-group-column")).to_lowercase().contains("discord"));
+    }
 }

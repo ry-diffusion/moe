@@ -16,6 +16,7 @@ mod host_reads;
 mod mirror;
 mod mirror_612;
 mod frame_cost;
+mod perf_772;
 mod motion_620;
 mod motion_621;
 mod motion_633;
@@ -62,6 +63,7 @@ mod chrome_708;
 mod frame_691;
 mod chat_734;
 mod machine_749;
+mod screens_740;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;

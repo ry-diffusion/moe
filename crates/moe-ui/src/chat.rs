@@ -168,20 +168,22 @@ pub fn group_key(from: usize) -> usize {
     usize::MAX - 4 - from
 }
 
-/// The rows (by index) whose open step groups fold: far from `top` in a long transcript, in `Normal` view only (Verbose opens
-/// everything, and it wins).
-pub fn rows_to_fold(view: TranscriptView, top: usize, rows: usize, is_open_group: impl Fn(usize) -> bool) -> Vec<usize> {
+/// The rows (by index) whose open step groups fold: far from the rows on screen (`top` to `bottom`) in a long transcript, in `Normal`
+/// view only (Verbose opens everything, and it wins). A window of short rows shows more than `KEEP_OPEN_ROWS` of them (card #774).
+pub fn rows_to_fold(view: TranscriptView, top: usize, bottom: usize, rows: usize, is_open_group: impl Fn(usize) -> bool) -> Vec<usize> {
     if view != TranscriptView::Normal || rows < LONG_TRANSCRIPT_ROWS {
         return Vec::new();
     }
-    (0..rows).filter(|&ix| ix.abs_diff(top) > KEEP_OPEN_ROWS && is_open_group(ix)).collect()
+    (0..rows).filter(|&ix| (ix + KEEP_OPEN_ROWS < top || ix > bottom + KEEP_OPEN_ROWS) && is_open_group(ix)).collect()
 }
 
 impl Ui {
     /// Folds the open step groups far from the top row and opens them again when the list returns. Only `folded` changes: the person's
     /// own open flag stays, so the group is as they left it when they come back. Rows whose drawing changed are redrawn.
     pub fn sync_folds(&mut self, list: &ListState, sid: u64, view: TranscriptView, rows: &[(usize, usize)], top: usize, is_open_group: impl Fn(usize) -> bool) {
-        let want: HashSet<(u64, usize)> = rows_to_fold(view, top, rows.len(), |ix| is_open_group(rows[ix].0)).into_iter().map(|ix| (sid, group_key(rows[ix].0))).collect();
+        // The last row on screen: the list says which rows start above its bottom edge.
+        let bottom = (top..rows.len()).take_while(|&ix| list.item_is_below_viewport(ix) == Some(false)).last().unwrap_or(top);
+        let want: HashSet<(u64, usize)> = rows_to_fold(view, top, bottom, rows.len(), |ix| is_open_group(rows[ix].0)).into_iter().map(|ix| (sid, group_key(rows[ix].0))).collect();
         let was: HashSet<(u64, usize)> = self.folded.iter().filter(|k| k.0 == sid).copied().collect();
         if want == was {
             return;
@@ -651,6 +653,7 @@ impl Ui {
             rows.iter().map(|r| r.0).filter(|&start| matches!(items.get(start), Some(Item::Tool(_))) && shell.is_open(sid, group_key(start))).collect()
         };
         let (from_mirror, rev) = shell.items_rev(s);
+        shell.ui().refresh_gallery((sid, from_mirror, rev), shell.items_of(s).iter(), shell.i18n());
         let ui = shell.ui();
         let revealed = ui.tick_reveals(sid, s.working(), shell.items_of(s), motion::Motion::reduce(cx), ui.reveal_clock.get().unwrap_or_else(Instant::now));
         let queued_now = s.queued().filter(|m| m.system.is_none()).count();

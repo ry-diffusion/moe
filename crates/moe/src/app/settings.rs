@@ -19,6 +19,8 @@ impl Moe {
         let (auto_archive, io_warning, progress_in_header) = (self.auto_archive, self.io_warning, self.toasts.header());
         self.door_set_auto_archive(auto_archive);
         let (appearance, push_url) = (self.appearance.clone(), self.push_url.clone());
+        // Card #771: written only once it is on, so a settings file of someone who never touched it stays byte-for-byte the same.
+        let group_column = self.ui.group_column.then_some(true);
         let collapsed = {
             let mut c: Vec<_> = self.collapsed.iter().cloned().collect();
             c.sort();
@@ -53,6 +55,7 @@ impl Moe {
             push_url,
             keep_awake: Some(h.keep_awake),
             sidebar_layout: h.sidebar_layout,
+            group_column,
         });
     }
 
@@ -145,12 +148,11 @@ impl Moe {
         self.ss_probe(cx);
         tracing::info!("settings opened");
         let bg = crate::theme::Pal::of(cx).content;
-        let title = self.i18n.t("set-title");
         // Solid (the theme background is transparent so the window blur shows behind the sidebar), no padding: the navigation runs
-        // edge to edge under the title row.
+        // edge to edge under the title row, which the panel draws itself (card #740: the dialog's own title sat outside a panel with
+        // no padding).
         crate::view::open_dialog_with(window, cx, move |d, _, cx| {
             d.bg(bg)
-                .title(title.clone())
                 .p_0()
                 .overflow_hidden()
                 .rounded(crate::theme::z(moe_ui::scale::RAD_LG))

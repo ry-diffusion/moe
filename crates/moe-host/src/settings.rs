@@ -91,6 +91,10 @@ pub struct Settings {
     /// The sidebar's project groups, their order and what is folded (card #735). Absent or malformed: the flat list of before.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "SidebarLayout::is_default")]
     pub sidebar_layout: SidebarLayout,
+    /// The group column at the left of the sidebar (card #771): on only when true. Left out of the file while it was never turned on,
+    /// so a file of before is written as before.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub group_column: Option<bool>,
 }
 
 /// A value of the right type, else the default.
@@ -452,6 +456,7 @@ mod format_tests {
             push_url: Some("https://ntfy.sh/t".into()),
             keep_awake: Some(KeepAwakeMode::Always),
             sidebar_layout: SidebarLayout::default(),
+            group_column: None,
         }
     }
 
@@ -601,6 +606,24 @@ mod remote_tests {
 
 /// Card #735: the sidebar's project layout is one more key, additive with a default: an untouched layout is not written (so the frozen
 /// bytes above hold), a file without it reads as the flat list, and what the user organised comes back as it was saved.
+#[cfg(test)]
+mod group_column_tests {
+    use super::*;
+
+    /// Card #771: the key is additive. Absent or of a wrong type it is off, off it is not written, and on it round-trips.
+    #[test]
+    fn the_group_column_key_is_additive_and_off_by_default() {
+        assert_eq!(Settings::default().group_column, None);
+        assert!(!Settings::default().to_json().contains("group_column"));
+        assert_eq!(Settings::from_json("{}").group_column, None);
+        assert_eq!(Settings::from_json(r#"{"group_column": "yes"}"#).group_column, None, "a wrong type is off, not an error");
+        let on = Settings { group_column: Some(true), ..Settings::default() };
+        assert!(on.to_json().contains("\"group_column\":true"));
+        assert_eq!(Settings::from_json(&on.to_json()).group_column, Some(true));
+        assert_eq!(Settings::from_json(r#"{"group_column": false}"#).group_column, Some(false));
+    }
+}
+
 #[cfg(test)]
 mod sidebar_layout_tests {
     use super::*;

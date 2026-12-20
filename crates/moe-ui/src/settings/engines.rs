@@ -1,4 +1,4 @@
-//! The Engines page (card #698): which engine and model each role uses, what to do at a usage limit, the project notices, the signature in
+//! The Engines page (card #698): which engine and model each role uses, what to do at a usage limit, the signature in
 //! commits and PRs, and the status of each CLI with its accounts. The CLIs and accounts are read off the UI thread by the shell
 //! ([`ShellReads::settings_cli`]); a device without them draws that group disabled, with a warning.
 
@@ -20,7 +20,7 @@ fn project_name(proj: &std::path::Path) -> String {
 fn roles_group<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> SettingGroup {
     let m = main.read(cx);
     let i = m.i18n();
-    let mut g = SettingGroup::new()
+    let mut g = super::group()
         .title(i.t("set-role-engines"))
         .description(i.t("set-role-engines-hint"))
         .item(SettingItem::new(i.t("set-default-engine"), dropdown_field(main, win, SettingKey::DefaultEngine, cx)).description(i.t("set-default-engine-hint")))
@@ -33,11 +33,11 @@ fn roles_group<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHan
     g
 }
 
-fn notices_group<V: ShellReads + ShellActions>(main: &Entity<V>, cx: &App) -> SettingGroup {
+pub(crate) fn notices_group<V: ShellReads + ShellActions>(main: &Entity<V>, cx: &App) -> SettingGroup {
     let m = main.read(cx);
     let i = m.i18n();
     // Per project: batch routine [moe] notices into a digest (on) or wake the orchestrator for each (off).
-    let mut g = SettingGroup::new().title(i.t("set-notices")).description(i.t("set-notices-hint"));
+    let mut g = super::group().title(i.t("set-notices")).description(i.t("set-notices-hint"));
     for proj in m.settings_notice_projects() {
         let key = SettingKey::Notices(proj.clone());
         let (get, set, k_get) = (main.clone(), main.clone(), key.clone());
@@ -52,7 +52,7 @@ fn notices_group<V: ShellReads + ShellActions>(main: &Entity<V>, cx: &App) -> Se
 fn signature_group<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, cx: &App) -> SettingGroup {
     let m = main.read(cx);
     let i = m.i18n();
-    let mut g = SettingGroup::new().title(i.t("set-sign-title")).description(i.t("set-sign-hint"));
+    let mut g = super::group().title(i.t("set-sign-title")).description(i.t("set-sign-hint"));
     g = g.item(SettingItem::new(i.t("set-sign-mode"), dropdown_field(main, win, SettingKey::SignMode(None), cx)));
     g = g.item(SettingItem::new(i.t("set-sign-commit"), input(main, SettingKey::SignCommit)).description(i.t("set-sign-commit-hint")));
     g = g.item(SettingItem::new(i.t("set-sign-pr"), input(main, SettingKey::SignPr)).description(i.t("set-sign-pr-hint")));
@@ -74,7 +74,7 @@ fn cli_group<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &App) -
     use gpui::component::ActiveTheme as _;
     let m = main.read(cx);
     let i = m.i18n();
-    let mut g = SettingGroup::new().title(i.t("set-cli-status")).description(i.t("set-agents-hint"));
+    let mut g = super::group().title(i.t("set-cli-status")).description(i.t("set-agents-hint"));
     if !m.settings_native() {
         return g.item(native_only_item(i.t("set-cli-status"), i.t("set-agents-hint"), i.t("set-native-only"), p));
     }
@@ -155,10 +155,10 @@ fn cli_group<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &App) -
 pub fn engines_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowHandle, p: Pal, cx: &App) -> SettingPage {
     let m = main.read(cx);
     let i = m.i18n();
-    let limit = SettingGroup::new()
+    let limit = super::group()
         .title(i.t("set-limit-title"))
         .item(SettingItem::new(i.t("set-limit-mode"), dropdown_field(main, win, SettingKey::LimitMode, cx)).description(i.t("set-limit-hint")));
-    SettingPage::new(i.t("set-engines"))
+    super::page(i.t("set-engines"))
         .icon(Icon::empty().path(ph!("terminal-window")))
-        .groups(vec![roles_group(main, win, cx), limit, notices_group(main, cx), signature_group(main, win, cx), cli_group(main, p, cx)])
+        .groups(vec![roles_group(main, win, cx), limit, signature_group(main, win, cx), cli_group(main, p, cx)])
 }

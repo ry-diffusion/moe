@@ -3,7 +3,7 @@
 //! to the shell as a [`SettingKey::Bot`] write.
 
 use gpui::component::button::Button;
-use gpui::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
+use gpui::component::setting::{SettingField, SettingItem, SettingPage};
 use gpui::component::{h_flex, Disableable as _, Icon, Sizable as _};
 use gpui::{div, prelude::*, px, App, Entity, SharedString};
 use moe_core::ph;
@@ -29,9 +29,10 @@ pub fn bots_page<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &Ap
     let at_cap = model.custom.len() >= model.max;
     let (add_t, cap_t) = (i.t("set-bot-add"), i.ta("set-bot-cap", &[("n", (model.custom.len() as i64).into()), ("max", (model.max as i64).into())]));
     let (add_main, next_name) = (main.clone(), model.next_name.clone());
-    out.push(SettingGroup::new().title(i.t("set-bots-title")).description(i.t("set-bots-hint")).item(SettingItem::render(move |_, _, _| {
+    out.push(super::group().title(i.t("set-bots-title")).description(i.t("set-bots-hint")).item(SettingItem::render(move |_, _, _| {
         let (main, name) = (add_main.clone(), next_name.clone());
         h_flex()
+            .text_sm()
             .gap(px(10.))
             .items_center()
             .child(div().debug_selector(|| "bot-add".into()).child(Button::new("bot-add").small().label(add_t.clone()).disabled(at_cap).on_click(move |_, _, cx| main.update(cx, |m, cx| m.settings_bot_add(name.clone(), cx)))))
@@ -40,11 +41,11 @@ pub fn bots_page<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &Ap
 
     for b in &model.builtin {
         let text = format!("{}\n{}", b.about, b.cost);
-        out.push(SettingGroup::new().title(b.title.clone()).item(SettingItem::render(move |_, _, _| div().text_sm().child(text.clone()))));
+        out.push(super::group().title(b.title.clone()).item(SettingItem::render(move |_, _, _| div().text_sm().child(text.clone()))));
     }
 
     for (n, b) in model.custom.iter().enumerate() {
-        let mut g = SettingGroup::new().title(b.title.clone());
+        let mut g = super::group().title(b.title.clone());
         g = g.item(SettingItem::new(i.t("set-bot-name"), input(main, SettingKey::Bot(n, BotField::Name))).description(i.t("set-bot-name-hint")));
         g = g.item(SettingItem::new(i.t("set-bot-avatar"), input(main, SettingKey::Bot(n, BotField::Avatar))).description(i.t("set-bot-avatar-hint")));
         let engines = m.setting_options(&SettingKey::Bot(n, BotField::Engine));
@@ -71,5 +72,5 @@ pub fn bots_page<V: ShellReads + ShellActions>(main: &Entity<V>, p: Pal, cx: &Ap
         }));
         out.push(g);
     }
-    SettingPage::new(i.t("set-bots-page")).icon(Icon::empty().path(ph!("chat-circle"))).groups(out)
+    super::page(i.t("set-bots-page")).icon(Icon::empty().path(ph!("chat-circle"))).groups(out)
 }
