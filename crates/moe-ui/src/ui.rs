@@ -101,6 +101,9 @@ pub struct Ui {
     /// sidebar is filtered to. The filter is this window's: it is not saved.
     pub group_column: bool,
     pub group_filter: crate::group_column::GroupFilter,
+    /// Card #855: the composer's tasks item is the full line instead of the compact one (Settings › Work › Chat; the shell sets it from
+    /// the saved settings).
+    pub tasks_full: bool,
     pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// What the shell found about each presented file by path (card #699): the picture it read, or that the file is gone.
     pub presented: HashMap<String, crate::present::Presented>,
@@ -124,6 +127,13 @@ impl Ui {
             self.style = style;
             self.list_key = None;
         }
+    }
+
+    /// The screen state of a window whose saved settings ask for the full tasks line (card #855); compact otherwise.
+    #[must_use]
+    pub fn with_tasks_full(mut self, on: bool) -> Self {
+        self.tasks_full = on;
+        self
     }
 
     /// The screen state of a window whose saved settings have the group column on or off (card #771).
@@ -179,6 +189,7 @@ impl Default for Ui {
             row_hover: HashMap::new(),
             group_column: false,
             group_filter: crate::group_column::GroupFilter::All,
+            tasks_full: false,
             textures: HashMap::new(),
             presented: HashMap::new(),
             gallery: RefCell::default(),

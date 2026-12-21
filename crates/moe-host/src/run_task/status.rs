@@ -40,6 +40,7 @@ pub fn gate_item(t: &heavy::TaskState, now: i64) -> TaskItem {
     TaskItem {
         id: format!("gate-{}", t.id),
         label: t.label.clone(),
+        args: String::new(),
         kind: if integrate { Kind::Bundle } else { Kind::Test },
         state,
         why,
@@ -72,6 +73,7 @@ pub fn run_item(r: &Record, now: i64) -> TaskItem {
     TaskItem {
         id: r.id.clone(),
         label: r.name.clone(),
+        args: r.args.clone(),
         kind: r.kind,
         state: r.state,
         why: r.why.clone(),

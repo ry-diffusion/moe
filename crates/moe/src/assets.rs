@@ -63,6 +63,8 @@ impl AssetSource for Assets {
             "phosphor/tree-structure.svg" => Some(include_bytes!("../../../assets/icons/phosphor/tree-structure.svg")),
             "phosphor/warning-circle.svg" => Some(include_bytes!("../../../assets/icons/phosphor/warning-circle.svg")),
             "phosphor/wrench.svg" => Some(include_bytes!("../../../assets/icons/phosphor/wrench.svg")),
+            // Moe's own drawing in the set's style (card #855), not a Phosphor file: a cancelled task.
+            "phosphor/slash-circle.svg" => Some(include_bytes!("../../../assets/icons/phosphor/slash-circle.svg")),
             "phosphor/x.svg" => Some(include_bytes!("../../../assets/icons/phosphor/x.svg")),
             "agents/claude.svg" => Some(include_bytes!("../../../assets/agents/claude.svg")),
             "agents/codex.svg" => Some(include_bytes!("../../../assets/agents/codex.svg")),

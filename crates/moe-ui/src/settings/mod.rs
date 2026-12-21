@@ -54,6 +54,8 @@ pub enum SettingKey {
     KeepAwake,
     Notifications,
     ProgressInHeader,
+    /// The composer's tasks item spelled out in one line instead of the compact one (card #855).
+    TasksFull,
     /// The group column at the left of the sidebar (card #771).
     GroupColumn,
     ThinkingDisplay,

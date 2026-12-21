@@ -190,7 +190,7 @@ pub fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {
             "mode": {"type": "string", "enum": ["scene", "window"], "description": "scene (default): the screen you name, fictitious data. window: the open window's own screen, size and theme (screen, size and theme are ignored); needs user_asked"},
             "user_asked": {"type": "boolean", "description": "Required true for mode window, and only when the user asked for a picture of their window in words"},
-            "screen": {"type": "string", "description": "chat (default), sidebar, board, image (the image viewer) or settings/<page> with page one of general, work, engines, bots, rules, plugins, connections, permissions, advanced"},
+            "screen": {"type": "string", "description": "chat (default), sidebar, board, image (the image viewer), tasks (the composer's tasks item and its list) or settings/<page> with page one of general, work, engines, bots, rules, plugins, connections, permissions, advanced"},
             "size": {"type": "string", "description": "WIDTHxHEIGHT in logical pixels, each 320..4096 (default 1400x900)"},
             "theme": {"type": "string", "enum": ["light", "dark"], "description": "Default light"},
             "scale": {"type": "integer", "enum": [1, 2], "description": "Device pixels per logical pixel (default 1)"}}}},

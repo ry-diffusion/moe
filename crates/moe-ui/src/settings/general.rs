@@ -145,7 +145,10 @@ pub fn work_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowH
             super::group()
                 .title(i.t("set-grp-chat"))
                 .item(SettingItem::new(i.t("set-thinking-display"), dropdown(main, win, SettingKey::ThinkingDisplay, cx)).description(i.t("set-thinking-display-hint")))
-                .item(SettingItem::new(i.t("set-thinking"), flag(main, "set-thinking", SettingKey::Thinking)).description(i.t("set-thinking-hint"))),
+                .item(SettingItem::new(i.t("set-thinking"), flag(main, "set-thinking", SettingKey::Thinking)).description(i.t("set-thinking-hint")))
+                // Card #855: off by default (the compact item); it applies at once (the composer reads it on every frame). Here, with
+                // the chat's settings, and not in General: a row more there pushed its switches out of the panel's first screen.
+                .item(SettingItem::new(i.t("set-tasks-full"), flag(main, "set-tasks-full", SettingKey::TasksFull)).description(i.t("set-tasks-full-hint"))),
         )
         .group(
             super::group()
