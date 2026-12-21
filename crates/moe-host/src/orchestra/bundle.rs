@@ -388,7 +388,7 @@ mod tests {
         r
     }
 
-    /// A card the gate parked: a report that gates, the card in needs_you with the gate's own question as its note, no worker.
+    /// A card the gate parked: a report that gates, the card in `needs_you` with the gate's own question as its note, no worker.
     fn parked_by_gate(db: &moe_db::Db, title: &str, score: u8) -> i64 {
         let id = db.add_card(&moe_db::NewCard { project: "p".into(), title: title.into(), spec: format!("spec {title}"), ..Default::default() }).unwrap();
         let r = report(score, false);
