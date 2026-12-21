@@ -192,6 +192,7 @@ pub fn boot_host(s: &Settings, lang: moe_i18n::Lang, plugins: moe_plugins::Host,
     h.sidebar_layout = s.sidebar_layout.clone();
     h.custom_icons = s.icons.clone();
     h.projects.clone_from(&s.projects);
+    h.set_group_column(s.group_column.unwrap_or(false));
     h.cards_by_id = std::sync::Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
     h.cards_sorted = std::sync::Arc::new(crate::board::sorted_cards(boot.cards.iter().cloned()));
     h.card_meta = std::sync::Arc::new(boot.meta);

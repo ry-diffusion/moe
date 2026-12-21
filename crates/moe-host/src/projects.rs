@@ -131,13 +131,51 @@ pub fn new_project_action(picked: &std::path::Path, projects: &[PathBuf], is_wor
     }
 }
 
+fn group_unplaced(layout: &mut moe_core::sidebar_layout::SidebarLayout, path: &Path) {
+    use moe_core::sidebar_layout::Slot;
+    let Some(parent) = path.parent().and_then(Path::file_name).and_then(|n| n.to_str()).map(str::trim) else {
+        return;
+    };
+    let Some(first) = parent.chars().next() else { return };
+    let key = path.to_string_lossy();
+    if layout.slot_of(&key) != Slot::Ungrouped || layout.ungrouped.iter().any(|p| p == key.as_ref()) {
+        return;
+    }
+    let name = if parent.eq_ignore_ascii_case("personal") {
+        "Pessoal".to_owned()
+    } else {
+        format!("{}{}", first.to_uppercase(), &parent[first.len_utf8()..])
+    };
+    let folded = name.to_lowercase();
+    let existing = layout.groups.iter().position(|g| g.name.to_lowercase() == folded || g.name.eq_ignore_ascii_case(parent));
+    if let Some(index) = existing.or_else(|| layout.create_group(&name)) {
+        layout.groups[index].projects.push(key.into_owned());
+    }
+}
+
 impl Host {
+    /// ADR 0123: seed ordinary editable groups. Explicitly loose projects stay loose.
+    pub fn set_group_column(&mut self, enabled: bool) {
+        self.group_new_projects = enabled;
+        if enabled {
+            let chats = crate::settings::data_dir().join("chats");
+            for project in &self.projects {
+                if !project.starts_with(&chats) {
+                    group_unplaced(&mut self.sidebar_layout, project);
+                }
+            }
+        }
+    }
+
     /// Adds a project folder: false when it is known, or a worker's worktree. The shell saves and discovers.
     pub fn add_project(&mut self, p: PathBuf) -> bool {
         if self.projects.iter().any(|k| same_folder(k, &p)) || crate::orchestra::is_worker_worktree(&p) {
             return false;
         }
         tracing::info!(project = %p.display(), "project added");
+        if self.group_new_projects && !p.starts_with(crate::settings::data_dir().join("chats")) {
+            group_unplaced(&mut self.sidebar_layout, &p);
+        }
         self.projects.push(p);
         true
     }
@@ -248,6 +286,42 @@ mod tests {
         let text = "worktree /r\nHEAD a\nbranch refs/heads/main\n\nworktree /r-wt\nHEAD b\nbranch refs/heads/fix/x\n\nworktree /r-d\nHEAD c\ndetached\n";
         let w = parse_worktrees(text, std::path::Path::new("/r"));
         assert_eq!(w, vec![Worktree { path: "/r-wt".into(), branch: "fix/x".into() }, Worktree { path: "/r-d".into(), branch: "detached".into() }]);
+    }
+
+    #[test]
+    fn group_column_places_only_unassigned_projects_and_respects_later_edits() {
+        use moe_core::sidebar_layout::Slot;
+        let mut h = Host::new();
+        h.projects = vec!["/work/team/a".into(), "/work/team/b".into(), "/work/personal/c".into(), "/work/team/d".into(),
+            "/work/team/e".into(), crate::settings::data_dir().join("chats"), "/".into()];
+        let l = &mut h.sidebar_layout;
+        l.create_group("TEAM");
+        l.create_group("Custom");
+        l.move_project("/work/team/a", Slot::Pinned, None);
+        l.move_project("/work/team/b", Slot::Group(1), None);
+        l.move_project("/work/team/d", Slot::Ungrouped, None);
+        let before = l.clone();
+        h.set_group_column(false);
+        assert_eq!(h.sidebar_layout, before);
+        h.set_group_column(true);
+        h.set_group_column(true);
+        assert_eq!(h.sidebar_layout.groups.len(), 3);
+        assert_eq!(h.sidebar_layout.groups[0].projects, ["/work/team/e"]);
+        assert_eq!(h.sidebar_layout.groups[2].name, "Pessoal");
+        assert_eq!(h.sidebar_layout.groups[2].projects, ["/work/personal/c"]);
+        assert_eq!(h.sidebar_layout.pinned, before.pinned);
+        assert_eq!(h.sidebar_layout.groups[1], before.groups[1]);
+        assert_eq!(h.sidebar_layout.ungrouped, before.ungrouped);
+        assert!(h.add_project("/work/team/f".into()));
+        assert_eq!(h.sidebar_layout.groups[0].projects, ["/work/team/e", "/work/team/f"]);
+        h.sidebar_layout.delete_group(0);
+        h.set_group_column(false);
+        assert!(h.add_project("/work/other/g".into()));
+        assert_eq!(h.sidebar_layout.groups.len(), 2);
+        h.set_group_column(true);
+        assert_eq!(h.sidebar_layout.groups.len(), 3);
+        assert_eq!(h.sidebar_layout.groups[2].name, "Other");
+        assert_eq!(h.sidebar_layout.slot_of("/work/team/f"), Slot::Ungrouped);
     }
 
     #[test]

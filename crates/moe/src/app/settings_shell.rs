@@ -154,7 +154,10 @@ impl Moe {
             SettingKey::Notifications => self.notifications = on,
             SettingKey::ProgressInHeader => self.toasts.set_header(on),
             SettingKey::TasksFull => self.ui.tasks_full = on,
-            SettingKey::GroupColumn => self.ui.group_column = on,
+            SettingKey::GroupColumn => {
+                self.ui.group_column = on;
+                self.door_set_group_column(on);
+            }
             SettingKey::Thinking => self.thinking_expanded = on,
             SettingKey::BlastRadius => self.feat_blast_radius = on,
             SettingKey::AutoArchive => self.auto_archive = on,

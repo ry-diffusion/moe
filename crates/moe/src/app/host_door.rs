@@ -866,6 +866,10 @@ impl Moe {
         });
     }
 
+    pub(crate) fn door_set_group_column(&self, on: bool) {
+        self.hpost("door_set_group_column", move |host| host.set_group_column(on));
+    }
+
     pub(crate) fn door_set_auto_continue(&self, on: bool) {
         self.hpost("door_set_auto_continue", move |host| {
         host.auto_continue = on;
