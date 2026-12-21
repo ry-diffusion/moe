@@ -218,6 +218,8 @@ fn the_summary_keeps_the_first_error_lines() {
     assert_eq!(n, ["FAIL [   0.010s] proj-a tests::subtracts"].map(|s| format!("        {s}")));
     assert_eq!(summary::errors("a\nb\nexit 3\n", true), ["a", "b", "exit 3"], "nothing recognisable: the last lines");
     assert_eq!(summary::errors("all good\n", false), Vec::<String>::new());
+    let short = "    Checking proj-a v0.1.0\nsrc/a.rs:3:5: error[E0308]: mismatched types\nerror: could not compile `proj-a` due to 1 previous error\n";
+    assert_eq!(summary::errors(short, true), ["src/a.rs:3:5: error[E0308]: mismatched types"], "--message-format short");
 }
 
 fn record(state: State) -> Record {

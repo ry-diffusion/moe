@@ -44,7 +44,8 @@ fn cut(l: &str) -> String {
 }
 
 fn is_error(t: &str) -> bool {
-    (t.starts_with("error[") || t.starts_with("error:"))
+    // `--message-format short` puts the location first: `src/a.rs:3:5: error[E0308]: …` (card #857).
+    (t.starts_with("error[") || t.starts_with("error:") || t.contains(": error[") || t.contains(": error:"))
         && !t.starts_with("error: could not compile")
         && !t.starts_with("error: aborting due to")
         || t.starts_with("test ") && t.ends_with(" FAILED")
