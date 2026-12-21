@@ -267,14 +267,25 @@ impl Host {
         if target.running {
             self.cancel_turn(id);
         }
-        let text = stop_message(id, target, end, lane);
+        let mut text = stop_message(id, target, end, lane);
+        let key = self.session(id).map(|s| s.key.clone());
         if !end {
             return (text, None);
         }
         self.edit(id, crate::edit::SessionEdit::HaltAndArchive);
         self.save(id);
         let mut moved = None;
-        if let Some(c) = target.card.and_then(|c| crate::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
+        let card = target.card.and_then(|c| crate::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done"));
+        // Only the lease holder (or nobody) moves the card: ending a stale worker leaves its successor's card alone (card #853).
+        let card = card.filter(|c| {
+            let mine = c.session_key.is_none() || c.session_key == key;
+            if !mine {
+                tracing::info!(sid = id, card = c.id, holder = ?c.session_key, "ended worker does not hold the card's lease; card left alone");
+                text = format!("ended: session {id} stopped and archived; card #{} stays with the worker that holds its lease", c.id);
+            }
+            mine
+        });
+        if let Some(c) = card {
             match self.stop_card_planned(c.id, lane.unwrap_or(StopLane::Inbox).code(), &format!("worker ended: {reason}"), reason) {
                 Ok(m) => moved = Some(m),
                 Err(e) => tracing::warn!(card = c.id, error = %e, "the ended worker's card was not moved"),

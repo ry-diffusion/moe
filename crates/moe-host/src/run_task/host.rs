@@ -65,6 +65,11 @@ impl Host {
     /// A short note to session `sid`: steered into its running turn, or (only when `wake`) sent as a note that starts one.
     pub fn task_note(&mut self, sid: u64, text: String, wake: bool) {
         let Some(s) = self.session(sid) else { return };
+        // An ended worker stays ended: a note to an archived session would reconnect its agent (card #853).
+        if s.archived {
+            tracing::info!(sid, "run_task note dropped: the session is archived");
+            return;
+        }
         let (running, steers) = (s.running, s.agent != moe_acp::AgentKind::Agy);
         if running {
             let message = PendingMessage::new(text, vec![], Some("note"));
