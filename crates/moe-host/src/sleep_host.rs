@@ -126,6 +126,7 @@ impl Host {
         let first = change == sleep::SleepChange::First;
         if change != sleep::SleepChange::Same {
             self.save_sleeps();
+            self.rearm_sleep_timer(now);
         }
         let (sessions, projects) = self.cut_sessions_asleep(agent, profile);
         self.save_cuts();
@@ -158,6 +159,7 @@ impl Host {
             return;
         }
         self.save_sleeps();
+        self.rearm_sleep_timer(now_secs());
         let plan = self.wake_plan(key);
         tracing::info!(key, sessions = plan.len(), "agent awake; its sessions resume");
         let mut sends = Vec::new();
@@ -189,7 +191,36 @@ impl Host {
     /// the sleep back; otherwise (or when the agent is unknown) the agent wakes. `sleep_probing` never leaves the actor, so two ticks
     /// cannot start two probes of one account.
     pub fn wake_due(&mut self, now: i64) {
-        for key in self.sleeps.due(now) {
+        self.probe_due(now, sleep::WAKE_GRACE);
+        self.rearm_sleep_timer(now);
+    }
+
+    /// Arms the one-shot timer for the earliest reset still to come (card #854), so a session wakes seconds after `until`, not at the
+    /// next tick. Idempotent: the same reset keeps its timer; no pending sleep cancels it. Called whenever the sleeps change and on every tick.
+    pub fn rearm_sleep_timer(&mut self, now: i64) {
+        let next = self.sleeps.next_pending(now, sleep::TIMER_GRACE);
+        if self.sleep_timer.as_ref().map(|(u, _)| *u) == next {
+            return;
+        }
+        self.sleep_timer = None;
+        let (Some(until), Some(me)) = (next, self.mailbox.clone()) else { return };
+        let delay = std::time::Duration::from_secs((until + sleep::TIMER_GRACE - now).max(0) as u64);
+        let task = self.runtime.after(delay, move || me.post_named("sleep_timer", move |h| h.sleep_timer_fired(until, now_secs())));
+        self.sleep_timer = Some((until, task));
+    }
+
+    /// The one-shot timer for `until` fired: probes what is due and arms the next. A stale firing (the sleep moved) wakes nothing the
+    /// guards in [`Self::sleep_probed`] and [`Self::wake_agent`] would not also allow.
+    pub fn sleep_timer_fired(&mut self, until: i64, now: i64) {
+        if self.sleep_timer.as_ref().is_some_and(|(u, _)| *u == until) {
+            self.sleep_timer = None;
+        }
+        self.probe_due(now, sleep::TIMER_GRACE);
+        self.rearm_sleep_timer(now);
+    }
+
+    fn probe_due(&mut self, now: i64, grace: i64) {
+        for key in self.sleeps.due_after(now, grace) {
             let Some(expected_reset) = self.sleeps.until(&key) else { continue };
             if !self.sleep_probing.insert(key.clone()) {
                 continue;
@@ -236,6 +267,7 @@ impl Host {
                 tracing::info!(key, until, "quota still blocked at wake time; sleeping again");
                 if self.sleeps.set(&key, until) != sleep::SleepChange::Same {
                     self.save_sleeps();
+                    self.rearm_sleep_timer(now);
                 }
                 self.changes.notify(Change::Frame);
             }

@@ -275,6 +275,8 @@ pub struct Host {
     pub limit_mode: moe_core::sleep::LimitMode,
     /// Sleeping agents whose limits are being checked before they wake.
     pub sleep_probing: std::collections::BTreeSet<String>,
+    /// The one-shot wake timer (card #854): the reset it waits for, and the task (dropping it cancels).
+    pub sleep_timer: Option<(i64, smol::Task<()>)>,
     /// When each sleeping key was first seen asleep in this run (guard for the free-quota wake).
     pub sleep_started: BTreeMap<String, i64>,
     /// Keeps the computer awake while sessions run (`caffeinate` on macOS, execution state on Windows).
@@ -407,6 +409,7 @@ impl Host {
             sleeps: moe_core::sleep::Sleeps::default(),
             limit_mode: moe_core::sleep::LimitMode::default(),
             sleep_probing: std::collections::BTreeSet::new(),
+            sleep_timer: None,
             sleep_started: BTreeMap::new(),
             keep_awake: None,
             keep_awake_mode: crate::keep_awake::KeepAwakeMode::default(),
