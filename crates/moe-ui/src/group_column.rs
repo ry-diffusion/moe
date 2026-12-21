@@ -239,8 +239,10 @@ pub fn column<S: ShellActions + ShellReads>(entries: Vec<Entry>, now: Option<Gro
         .debug_selector(|| "group-column".into())
         .flex_none()
         .w(z(COL_W))
-        .h_full()
-        .pt(z(BAR_H + SP_2))
+        // Under the title bar, not behind it: the border would cross the window's traffic lights.
+        .self_stretch()
+        .mt(z(BAR_H))
+        .pt(z(SP_2))
         .pb(z(SP_2))
         .gap(z(TILE_GAP))
         .items_center()

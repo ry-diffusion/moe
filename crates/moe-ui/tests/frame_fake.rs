@@ -685,6 +685,10 @@ fn the_group_column_draws_left_of_the_sidebar_in_light_and_dark(cx: &mut TestApp
         redraw(vcx);
         let col = vcx.debug_bounds("group-column").unwrap_or_else(|| panic!("{mode}: the column is drawn"));
         assert!(f32::from(col.origin.x).abs() < 0.5 && (f32::from(col.size.width) - col_w).abs() < 0.5, "{mode}: {col:?}");
+        let bar = f32::from(moe_ui::theme::z(moe_ui::chrome::BAR_H));
+        assert!((f32::from(col.origin.y) - bar).abs() < 0.5, "{mode}: its border starts under the title bar, clear of the traffic lights: {col:?}");
+        let window_h = vcx.update(|w, _| f32::from(w.viewport_size().height));
+        assert!((f32::from(col.origin.y + col.size.height) - window_h).abs() < 0.5, "{mode}: and reaches the window's bottom: {col:?}");
         let top = vcx.debug_bounds("sb-top").unwrap();
         assert!((f32::from(top.origin.x - top0.origin.x) - col_w).abs() < 0.5, "{mode}: the sidebar starts after the column");
         assert_eq!(top.size, top0.size, "{mode}: and keeps its own width");
