@@ -1333,6 +1333,7 @@ bundle-refused-other-project = O card #{ $id } não pode entrar no pacote #{ $pa
 bundle-refused-is-bundle = O card #{ $id } não pode entrar no pacote #{ $pack }: ele mesmo é um pacote.
 bundle-refused-member = O card #{ $id } já é membro do pacote #{ $pack }.
 bundle-refused-not-free = O card #{ $id } não pode entrar no pacote #{ $pack }: só entram cards da caixa de entrada sem worker.
+bundle-refused-parked = O card #{ $id } não pode entrar no pacote #{ $pack }: ele espera em needs_you por algo além do portão de consequências; responda ou mova para a caixa de entrada antes.
 web-read-only = Este dispositivo só pode olhar. Peça o escopo de controle no host para enviar, anexar ou mover cards.
 web-too-many = Uma mensagem leva no máximo 8 imagens.
 web-bad-picture = Só dá para anexar imagens PNG, JPEG, GIF e WebP de até 8 MB.

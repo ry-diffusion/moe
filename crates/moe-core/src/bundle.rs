@@ -29,6 +29,8 @@ pub enum JoinRefusal {
     InOtherBundle { id: i64, other: i64 },
     AlreadyMember { id: i64, pack: i64 },
     NotFree { id: i64, pack: i64 },
+    /// In `needs_you` with no worker, but for a reason that is not the consequences gate (a question to the user, a failed gate).
+    Parked { id: i64, pack: i64 },
 }
 
 impl std::fmt::Display for JoinRefusal {
@@ -39,12 +41,19 @@ impl std::fmt::Display for JoinRefusal {
             Self::IsBundle { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: it is a bundle itself"),
             Self::AlreadyMember { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: it is already a member"),
             Self::NotFree { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: only cards in the inbox with no worker join a bundle"),
+            Self::Parked { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: it waits in needs_you for something other than the consequences gate (a question to the user or a failed gate); answer it or move it to the inbox first"),
         }
     }
 }
 
 /// Why `card` cannot join bundle `pack` (of `project`) now; `None` when it can.
 pub fn join_check<C: Packed>(card: &C, project: &str, pack: i64) -> Option<JoinRefusal> {
+    join_check_gated(card, project, pack, false)
+}
+
+/// [`join_check`] that also lets in a card in `needs_you` with no worker when `gate_parked`: the consequences gate is what holds it there
+/// (card #865). The caller proves that; any other `needs_you` card is refused with [`JoinRefusal::Parked`].
+pub fn join_check_gated<C: Packed>(card: &C, project: &str, pack: i64, gate_parked: bool) -> Option<JoinRefusal> {
     let id = card.id();
     if card.project() != project {
         Some(JoinRefusal::OtherProject { id, pack })
@@ -54,6 +63,8 @@ pub fn join_check<C: Packed>(card: &C, project: &str, pack: i64) -> Option<JoinR
         Some(JoinRefusal::InOtherBundle { id, other })
     } else if card.pack_id() == Some(pack) {
         Some(JoinRefusal::AlreadyMember { id, pack })
+    } else if card.lane() == "needs_you" && !card.held() {
+        (!gate_parked).then_some(JoinRefusal::Parked { id, pack })
     } else if card.lane() != "inbox" || card.held() {
         Some(JoinRefusal::NotFree { id, pack })
     } else {
@@ -167,6 +178,12 @@ mod tests {
         assert!(join_refusal(&C { pack: Some(8), ..c(1) }, "p", 9).unwrap().contains("already in bundle #8"));
         assert!(join_refusal(&C { lane: "building", ..c(1) }, "p", 9).unwrap().contains("inbox with no worker"));
         assert!(join_refusal(&C { held: true, ..c(1) }, "p", 9).unwrap().contains("inbox with no worker"));
+        // Card #865: needs_you with no worker joins only when the gate is what holds it.
+        let parked = C { lane: "needs_you", ..c(1) };
+        assert_eq!(join_check_gated(&parked, "p", 9, true), None);
+        assert_eq!(join_check_gated(&parked, "p", 9, false), Some(JoinRefusal::Parked { id: 1, pack: 9 }));
+        assert_eq!(join_check(&parked, "p", 9), Some(JoinRefusal::Parked { id: 1, pack: 9 }));
+        assert!(join_check_gated(&C { held: true, ..parked }, "p", 9, true).is_some(), "a worker holds it: refused even when the gate parked it");
     }
 
     #[test]

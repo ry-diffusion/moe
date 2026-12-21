@@ -28,3 +28,7 @@ A card takes about 7 h end to end and most of it is waiting: each card passes al
 ## Consequences
 
 One worker, gate, review and integrate for a set, and no conflicts between its members. The review is larger, so the limit is six. The pack_id column stays after a revert and leaves bundles as orphan cards to clean by hand; the pre-migration backup of ADR 0040 covers the rollback. The board screen for bundles is a separate card (#697): until it lands a bundle shows as a plain card and its members as inbox cards. A bundle never retries members on its own: an incomplete member goes back to the inbox and the orchestrator decides.
+
+### Update (card #865): cards the consequences gate parked
+
+A card in `needs_you` with no worker (no session, no lease) whose note is the very question the consequences gate asked for its current spec's report may join a bundle; it leaves `needs_you` for the inbox as part of the join, its log stays. Any other `needs_you` card is refused with its own reason. The gate's code path for single cards is unchanged. A bundle's gate report is its own with each axis raised to the worst of its members' reports (irreversible when one is), so starting it needs the `acknowledged` the highest member would.

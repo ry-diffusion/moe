@@ -488,6 +488,7 @@ impl Moe {
             Some(R::IsBundle { id, pack }) => self.i18n.ta("bundle-refused-is-bundle", &[("id", s(id).into()), ("pack", s(pack).into())]),
             Some(R::AlreadyMember { id, pack }) => self.i18n.ta("bundle-refused-member", &[("id", s(id).into()), ("pack", s(pack).into())]),
             Some(R::NotFree { id, pack }) => self.i18n.ta("bundle-refused-not-free", &[("id", s(id).into()), ("pack", s(pack).into())]),
+            Some(R::Parked { id, pack }) => self.i18n.ta("bundle-refused-parked", &[("id", s(id).into()), ("pack", s(pack).into())]),
             None => text.to_string(),
         };
         let n = moe_core::notice::Notification { title: self.i18n.t("bundle-refused"), body: Some(body), color: moe_core::notice::Color::Red, progress: moe_core::notice::Progress::None, sticky: false, buttons: vec![] };

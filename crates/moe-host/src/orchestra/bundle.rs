@@ -95,11 +95,16 @@ pub enum BundleEdit {
     Change { pack: i64, add: Vec<i64>, remove: Vec<i64>, note: Option<String> },
 }
 
+/// Of `ids`, the cards the consequences gate alone holds in `needs_you` with no worker: they may join a bundle (card #865, ADR 0095 item 2).
+fn gate_parked(db: &moe_db::Db, ids: &[i64]) -> std::collections::HashSet<i64> {
+    ids.iter().copied().filter(|id| db.card(*id).is_ok_and(|c| super::consequences::parked_by_gate_only(db, &c))).collect()
+}
+
 /// Writes `edit` in the database (all the rules are `moe_db::bundle`'s, which call `moe_core::bundle`) and says what happened.
 pub fn apply_edit(db: &moe_db::Db, project: &str, edit: &BundleEdit) -> Result<String, String> {
     match edit {
         BundleEdit::Create { title, spec, cards } => {
-            let id = db.create_bundle(project, title, spec, cards).map_err(|e| e.to_string())?;
+            let id = db.create_bundle_with(project, title, spec, cards, &gate_parked(db, cards)).map_err(|e| e.to_string())?;
             Ok(format!("bundle #{id} created in the inbox with {} member(s); Autopilot and spawn_worker start the bundle, never a member", cards.len()))
         }
         BundleEdit::Change { pack, add, remove, note } => {
@@ -107,7 +112,7 @@ pub fn apply_edit(db: &moe_db::Db, project: &str, edit: &BundleEdit) -> Result<S
                 return Err("add and/or remove is required with bundle=<id>".into());
             }
             if !add.is_empty() {
-                db.bundle_add_members(*pack, add).map_err(|e| e.to_string())?;
+                db.bundle_add_members_with(*pack, add, &gate_parked(db, add)).map_err(|e| e.to_string())?;
             }
             if !remove.is_empty() {
                 db.bundle_remove_members(*pack, remove, note.as_deref()).map_err(|e| e.to_string())?;
@@ -370,5 +375,126 @@ mod tests {
         }
         let log = store::read("events", move |db| db.events(pid)).unwrap();
         assert!(log.iter().any(|e| e.text.contains("did not list the complete members")), "the log says the worker did not answer");
+    }
+
+    // ---- card #865: bundles of cards the consequences gate parked in needs_you ----
+
+    use crate::orchestra::consequences::{GateStep, spec_key};
+    use moe_core::consequences::{self as cq, Report};
+
+    fn report(score: u8, irreversible: bool) -> Report {
+        let mut r = Report { irreversible, ..Report::default() };
+        r.axes[0].score = score;
+        r
+    }
+
+    /// A card the gate parked: a report that gates, the card in needs_you with the gate's own question as its note, no worker.
+    fn parked_by_gate(db: &moe_db::Db, title: &str, score: u8) -> i64 {
+        let id = db.add_card(&moe_db::NewCard { project: "p".into(), title: title.into(), spec: format!("spec {title}"), ..Default::default() }).unwrap();
+        let r = report(score, false);
+        db.set_consequences(id, "spec", &spec_key(&db.card(id).unwrap()), &serde_json::to_string(&r).unwrap()).unwrap();
+        let cq::Gate::Ask(q) = cq::gate(&r, true, false) else { panic!("the report gates") };
+        db.log(id, "decision", "the user wants it careful").unwrap();
+        db.move_card(id, "needs_you", None, Some(&q)).unwrap();
+        id
+    }
+
+    fn create(db: &moe_db::Db, cards: Vec<i64>) -> Result<String, String> {
+        apply_edit(db, "p", &BundleEdit::Create { title: "pacote".into(), spec: String::new(), cards })
+    }
+
+    #[test]
+    fn a_bundle_of_two_high_cards_parked_by_the_gate_is_accepted_and_they_leave_needs_you() {
+        let db = moe_db::Db::memory().unwrap();
+        let (a, b) = (parked_by_gate(&db, "a", 4), parked_by_gate(&db, "b", 5));
+        assert_eq!(db.card(a).unwrap().lane, "needs_you");
+        create(&db, vec![a, b]).expect("accepted");
+        for id in [a, b] {
+            let c = db.card(id).unwrap();
+            assert_eq!((c.lane.as_str(), c.pack_id.is_some()), ("inbox", true), "#{id} left needs_you as a member");
+            let log = db.events(id).unwrap();
+            assert!(log.iter().any(|e| e.kind == "decision" && e.text == "the user wants it careful"), "the decision log stays");
+            assert!(log.iter().any(|e| e.kind == "move" && e.text.contains("→ needs_you")) && log.iter().any(|e| e.text.contains("needs_you → inbox")));
+        }
+        // Adding one later takes the same road.
+        let c = parked_by_gate(&db, "c", 4);
+        let pack = db.card(a).unwrap().pack_id.unwrap();
+        apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![c], remove: vec![], note: None }).expect("added");
+        assert_eq!(db.card(c).unwrap().lane, "inbox");
+    }
+
+    #[test]
+    fn a_needs_you_card_with_a_worker_is_refused_even_when_the_gate_parked_it() {
+        let db = moe_db::Db::memory().unwrap();
+        let (a, b) = (parked_by_gate(&db, "a", 4), parked_by_gate(&db, "b", 4));
+        db.lease(b, "sess-1", None, None, std::time::Duration::from_secs(600)).unwrap();
+        let e = create(&db, vec![a, b]).unwrap_err();
+        assert!(e.contains(&format!("card #{b}")) && e.contains("no worker"), "{e}");
+        assert_eq!(db.card(a).unwrap().lane, "needs_you", "all or nothing: the other card did not move");
+        assert!(db.card(a).unwrap().pack_id.is_none());
+        assert_eq!(db.cards(Some("p")).unwrap().iter().filter(|c| c.bundle).count(), 0);
+    }
+
+    #[test]
+    fn a_needs_you_card_parked_by_a_question_or_a_failed_gate_is_refused_with_the_reason() {
+        let db = moe_db::Db::memory().unwrap();
+        let gate_card = parked_by_gate(&db, "a", 4);
+        let asked = db.add_card(&moe_db::NewCard { project: "p".into(), title: "q".into(), ..Default::default() }).unwrap();
+        db.move_card(asked, "needs_you", None, Some("Which database do you want?")).unwrap();
+        let failed = parked_by_gate(&db, "f", 4);
+        db.move_card(failed, "needs_you", None, Some("gate failed: clippy")).unwrap();
+        let bare = db.add_card(&moe_db::NewCard { project: "p".into(), title: "n".into(), ..Default::default() }).unwrap();
+        db.move_card(bare, "needs_you", None, None).unwrap();
+        for id in [asked, failed, bare] {
+            let e = create(&db, vec![gate_card, id]).unwrap_err();
+            assert!(e.contains(&format!("card #{id}")) && e.contains("other than the consequences gate"), "{e}");
+            assert_eq!(db.card(id).unwrap().lane, "needs_you");
+        }
+    }
+
+    #[test]
+    fn the_bundle_takes_the_highest_consequence_of_its_members_and_needs_that_acknowledgement() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let (pack, members) = stored_bundle(&mut h, "/tmp/bundle-865-gate", 3);
+        let put = |c: &Card, r: &Report| {
+            let (id, rev, json) = (c.id, spec_key(c), serde_json::to_string(r).unwrap());
+            store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).expect("stored");
+        };
+        put(&pack, &report(1, false));
+        put(&members[0], &report(2, false));
+        put(&members[1], &report(5, false));
+        put(&members[2], &report(3, true));
+        store::flush();
+        let merged = crate::orchestra::consequences::gate_report(&pack).expect("report");
+        assert_eq!((merged.max_axis(), merged.irreversible), (5, true), "the max of the members, and irreversible when one is");
+        let GateStep::Hold { reply, council, .. } = h.gate_step(&pack, false, true) else { panic!("a high member holds the bundle") };
+        assert!(reply.contains("max friction 5/5") && reply.contains("acknowledged=true") && !council, "{reply}");
+        assert_eq!(h.gate_step(&pack, true, true), GateStep::Start, "the same acknowledged the highest member would need");
+        store::flush();
+        assert_eq!(h.gate_step(&pack, false, true), GateStep::Start, "and it is remembered on the bundle");
+    }
+
+    #[test]
+    fn a_low_bundle_starts_and_a_single_card_is_gated_by_its_own_report_only() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let (pack, members) = stored_bundle(&mut h, "/tmp/bundle-865-low", 2);
+        let put = |c: &Card, r: &Report| {
+            let (id, rev, json) = (c.id, spec_key(c), serde_json::to_string(r).unwrap());
+            store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).expect("stored");
+        };
+        for c in std::iter::once(&pack).chain(&members) {
+            put(c, &report(1, false));
+        }
+        store::flush();
+        assert_eq!(h.gate_step(&pack, false, true), GateStep::Start);
+        // The single-card path: a card that is not a bundle reads its own report, whatever its neighbours say.
+        let single = &members[0];
+        assert_eq!(crate::orchestra::consequences::gate_report(single), crate::orchestra::consequences::spec_report(single));
+        put(&members[1], &report(5, true));
+        store::flush();
+        assert_eq!(h.gate_step(single, false, true), GateStep::Start, "a high sibling does not gate a low card");
+        assert!(matches!(h.gate_step(&pack, false, true), GateStep::Hold { .. }), "but it gates the bundle");
     }
 }

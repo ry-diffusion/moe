@@ -153,11 +153,12 @@ fn refresh_spec(conn: &Connection, pack: i64) -> Result<()> {
 }
 
 /// Each id is a card that may join `pack`'s project now: in the inbox, held by nobody, no bundle itself, in no bundle.
-fn check_joinable(conn: &Connection, project: &str, pack: i64, ids: &[i64]) -> Result<()> {
+/// `gate_parked` names the ids the caller proved to be held in `needs_you` by the consequences gate alone (card #865); they may join too.
+fn check_joinable(conn: &Connection, project: &str, pack: i64, ids: &[i64], gate_parked: &HashSet<i64>) -> Result<()> {
     for &id in ids {
         let c = get(conn, id)?;
-        if let Some(why) = moe_core::bundle::join_refusal(&c, project, pack) {
-            return Err(bad(why));
+        if let Some(why) = moe_core::bundle::join_check_gated(&c, project, pack, gate_parked.contains(&id)) {
+            return Err(bad(why.to_string()));
         }
     }
     let mut once = HashSet::new();
@@ -165,6 +166,17 @@ fn check_joinable(conn: &Connection, project: &str, pack: i64, ids: &[i64]) -> R
         return Err(bad(format!("card #{d} is listed twice")));
     }
     Ok(())
+}
+
+/// A member joins: a card the gate parked in `needs_you` leaves it for the inbox first (logged, its decision log stays), then takes the bundle.
+fn join(conn: &Connection, pack: i64, m: i64) -> Result<()> {
+    let card = get(conn, m)?;
+    if card.lane == "needs_you" {
+        conn.execute("UPDATE cards SET lane = 'inbox', updated_at = ?2 WHERE id = ?1", params![m, now()])?;
+        log(conn, m, "move", &format!("needs_you → inbox: joined bundle #{pack}, held by the consequences gate only"))?;
+    }
+    conn.execute("UPDATE cards SET pack_id = ?2 WHERE id = ?1", params![m, pack])?;
+    log(conn, m, "note", &format!("joined bundle #{pack}"))
 }
 
 impl Db {
@@ -176,6 +188,11 @@ impl Db {
     /// Creates a bundle of `members` (1 to [`MAX_MEMBERS`] inbox cards of `project`) and returns its id. The bundle lands in the inbox, urgent when a
     /// member is, with the members' specs under `spec`. All or nothing: a refused member or a dependency cycle leaves nothing behind.
     pub fn create_bundle(&self, project: &str, title: &str, spec: &str, members: &[i64]) -> Result<i64> {
+        self.create_bundle_with(project, title, spec, members, &HashSet::new())
+    }
+
+    /// [`Self::create_bundle`] where `gate_parked` members (in `needs_you`, the consequences gate their only holder) may join and leave `needs_you`.
+    pub fn create_bundle_with(&self, project: &str, title: &str, spec: &str, members: &[i64], gate_parked: &HashSet<i64>) -> Result<i64> {
         if members.is_empty() || members.len() > MAX_MEMBERS {
             return Err(bad(format!("a bundle holds 1 to {MAX_MEMBERS} cards, not {}", members.len())));
         }
@@ -185,11 +202,10 @@ impl Db {
             cards.push(get(&self.conn, m)?);
         }
         let pack = self.add_card(&super::NewCard { project: project.into(), title: title.into(), spec: spec.into(), urgent: cards.iter().any(|c| c.urgent), ..Default::default() })?;
-        check_joinable(&self.conn, project, pack, members)?;
+        check_joinable(&self.conn, project, pack, members, gate_parked)?;
         self.conn.execute("UPDATE cards SET bundle = 1 WHERE id = ?1", [pack])?;
         for &m in members {
-            self.conn.execute("UPDATE cards SET pack_id = ?2 WHERE id = ?1", params![m, pack])?;
-            log(&self.conn, m, "note", &format!("joined bundle #{pack}"))?;
+            join(&self.conn, pack, m)?;
         }
         log(&self.conn, pack, "note", &format!("bundle of {}", members.iter().map(|m| format!("#{m}")).collect::<Vec<_>>().join(", ")))?;
         refresh_deps(&self.conn, pack)?;
@@ -201,6 +217,11 @@ impl Db {
 
     /// Adds inbox cards to a bundle that has not started (it is in the inbox), up to [`MAX_MEMBERS`].
     pub fn bundle_add_members(&self, pack: i64, ids: &[i64]) -> Result<()> {
+        self.bundle_add_members_with(pack, ids, &HashSet::new())
+    }
+
+    /// [`Self::bundle_add_members`] with the `gate_parked` ids allowed in (see [`Self::create_bundle_with`]).
+    pub fn bundle_add_members_with(&self, pack: i64, ids: &[i64], gate_parked: &HashSet<i64>) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         let bundle = get(&self.conn, pack)?;
         if !bundle.bundle {
@@ -213,10 +234,9 @@ impl Db {
         if have + ids.len() > MAX_MEMBERS {
             return Err(bad(format!("bundle #{pack} holds {have} cards; {MAX_MEMBERS} is the most, so {} more do not fit", ids.len())));
         }
-        check_joinable(&self.conn, &bundle.project, pack, ids)?;
+        check_joinable(&self.conn, &bundle.project, pack, ids, gate_parked)?;
         for &m in ids {
-            self.conn.execute("UPDATE cards SET pack_id = ?2 WHERE id = ?1", params![m, pack])?;
-            log(&self.conn, m, "note", &format!("joined bundle #{pack}"))?;
+            join(&self.conn, pack, m)?;
         }
         refresh_deps(&self.conn, pack)?;
         refresh_spec(&self.conn, pack)?;
