@@ -101,8 +101,8 @@ pub struct Ui {
     /// sidebar is filtered to. The filter is this window's: it is not saved.
     pub group_column: bool,
     pub group_filter: crate::group_column::GroupFilter,
-    /// Card #855: the composer's tasks item is the full line instead of the compact one (Settings › General › Appearance; the shell
-    /// sets it from the saved settings).
+    /// Card #855: the composer's tasks item is the full line instead of the compact one (Settings › Work › Chat; the shell sets it from
+    /// the saved settings).
     pub tasks_full: bool,
     pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// What the shell found about each presented file by path (card #699): the picture it read, or that the file is gone.

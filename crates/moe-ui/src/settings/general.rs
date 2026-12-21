@@ -121,9 +121,7 @@ pub fn general_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWind
                 .item(SettingItem::new(i.t("set-chat-style"), style).description(i.t("set-chat-style-hint")))
                 .item(SettingItem::new(i.t("set-language"), dropdown(main, win, SettingKey::Language, cx)))
                 // Card #771: off by default; it applies at once (the sidebar reads it on every frame).
-                .item(SettingItem::new(i.t("set-group-column"), flag(main, "set-group-column", SettingKey::GroupColumn)).description(i.t("set-group-column-hint")))
-                // Card #855: off by default (the compact item); it applies at once (the composer reads it on every frame).
-                .item(SettingItem::new(i.t("set-tasks-full"), flag(main, "set-tasks-full", SettingKey::TasksFull)).description(i.t("set-tasks-full-hint"))),
+                .item(SettingItem::new(i.t("set-group-column"), flag(main, "set-group-column", SettingKey::GroupColumn)).description(i.t("set-group-column-hint"))),
         )
         .group(
             super::group()
@@ -147,7 +145,10 @@ pub fn work_page<V: ShellReads + ShellActions>(main: &Entity<V>, win: AnyWindowH
             super::group()
                 .title(i.t("set-grp-chat"))
                 .item(SettingItem::new(i.t("set-thinking-display"), dropdown(main, win, SettingKey::ThinkingDisplay, cx)).description(i.t("set-thinking-display-hint")))
-                .item(SettingItem::new(i.t("set-thinking"), flag(main, "set-thinking", SettingKey::Thinking)).description(i.t("set-thinking-hint"))),
+                .item(SettingItem::new(i.t("set-thinking"), flag(main, "set-thinking", SettingKey::Thinking)).description(i.t("set-thinking-hint")))
+                // Card #855: off by default (the compact item); it applies at once (the composer reads it on every frame). Here, with
+                // the chat's settings, and not in General: a row more there pushed its switches out of the panel's first screen.
+                .item(SettingItem::new(i.t("set-tasks-full"), flag(main, "set-tasks-full", SettingKey::TasksFull)).description(i.t("set-tasks-full-hint"))),
         )
         .group(
             super::group()
