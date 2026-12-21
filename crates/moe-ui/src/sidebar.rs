@@ -103,6 +103,27 @@ pub struct RowPlace {
     pub other_open: bool,
 }
 
+// A quota deadline belongs to the whole account. Only show it on rows with work.
+fn row_reset(reads: &impl ShellReads, session: &dyn SessionRead) -> Option<i64> {
+    if !has_reset_work(session.archived(), session.working(), session.sleep_cut(), session.has_unsent()) {
+        return None;
+    }
+    reads.sleeping_until(session.id()).filter(|&until| until > reads.now_zoned().timestamp().as_second())
+}
+
+fn has_reset_work(archived: bool, working: bool, interrupted: bool, pending: bool) -> bool {
+    !archived && (working || interrupted || pending)
+}
+
+#[test]
+fn sidebar_reset_is_local_to_the_session_even_on_a_shared_account() {
+    assert!(!has_reset_work(false, false, false, false));
+    assert!(has_reset_work(false, true, false, false));
+    assert!(has_reset_work(false, false, true, false));
+    assert!(has_reset_work(false, false, false, true));
+    assert!(!has_reset_work(true, true, true, true));
+}
+
 /// The "working" mark of a project row: a small pulsing dot, quiet next to the old orange text.
 fn working_dot(id: gpui::ElementId, p: Pal) -> impl IntoElement {
     div().size(z(SP_1)).flex_none().rounded_full().bg(p.acc).with_animation(id, pulse_animation(), gpui::Styled::opacity)
@@ -168,7 +189,7 @@ impl Ui {
             .child(div().flex_1().min_w_0().truncate().child(title.clone()))
             .when_some(model_chip, gpui::ParentElement::child)
             .when_some(badge, gpui::ParentElement::child)
-            .when_some(reads.sleeping_until(id), |d, until| {
+            .when_some(row_reset(reads, s), |d, until| {
                 d.child(h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(reads.sleep_clock(until)))
             })
             .when(s.has_activity(), |d| {
@@ -312,7 +333,7 @@ impl Ui {
             )
             .child(div().relative().debug_selector(move || format!("proj-icon-{n}")).size(z(PROJECT_ICON)).flex_none().child(reads.project_icon(proj, &p, PROJECT_ICON)))
             .child(div().flex_1().min_w_0().truncate().child(name))
-            .when_some(reads.sleeping_until(coord.map_or(0, SessionRead::id)).filter(|_| coord.is_some()), |d, until| {
+            .when_some(coord.and_then(|s| row_reset(reads, s)), |d, until| {
                 d.child(h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).font_weight(FontWeight::NORMAL).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(reads.sleep_clock(until)))
             })
             .when(coord.is_some_and(|c| c.failed() && !busy), |d| d.child(div().size(z(SP_1)).flex_none().rounded_full().bg(p.red)))
