@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Input, InputState};
-use gpui::component::{Sizable as _, h_flex, v_flex};
+use gpui::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui::{AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, px};
 use moe_host::remote_view::{Action, Outcome, RemoteView};
 use moe_host::token_store::{StoreError, TokenStore};
@@ -76,8 +76,10 @@ impl ConnectSection {
     }
 
     pub fn new(i18n: Arc<I18n>, tokens: Arc<TokenStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (a, t, m) = (i18n.t("set-connect-address"), i18n.t("set-connect-token"), i18n.t("set-connect-message"));
-        let address = cx.new(|cx| InputState::new(window, cx).placeholder(a));
+        let (t, m) = (i18n.t("set-connect-token-placeholder"), i18n.t("set-connect-message"));
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder("127.0.0.1:7777"));
+        // The buttons are enabled by the address.
+        cx.observe(&address, |_, _, cx| cx.notify()).detach();
         let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t));
         let message = cx.new(|cx| InputState::new(window, cx).placeholder(m));
         Self { i18n, tokens, unsaved: None, addr: String::new(), store_note: None, address, token, message, view: None, selected: None, note: None }
@@ -265,7 +267,7 @@ impl ConnectSection {
 
     fn board_text(&self) -> Option<String> {
         let counts = self.view.as_ref()?.lane_counts();
-        Some(counts.into_iter().map(|(l, n)| format!("{} {n}", l.code())).collect::<Vec<_>>().join(" · "))
+        Some(counts.into_iter().map(|(l, n)| format!("{} {n}", self.i18n.t(&format!("lane-{}", l.code())))).collect::<Vec<_>>().join(" · "))
     }
 
     /// Every line of text the screen shows, top to bottom (the test reads this; `render` draws the same strings).
@@ -297,74 +299,126 @@ impl ConnectSection {
     }
 }
 
+/// A field with its name above it.
+fn labelled(label: String, input: &Entity<InputState>, p: Pal) -> gpui::Div {
+    v_flex().flex_1().min_w_0().gap(px(6.)).child(div().text_size(px(12.)).text_color(p.muted).child(label)).child(Input::new(input).small())
+}
+
 impl Render for ConnectSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
         let i = self.i18n.clone();
         let this = cx.entity();
-        let connected = self.view.is_some();
-        let mut col = v_flex().w_full().gap(px(6.));
-        if connected {
-            let (stop, forget) = (this.clone(), this.clone());
+        let link = self.view.as_ref().and_then(RemoteView::link);
+        // A refused link goes back to the form: the reason is on the status line and the address is still there to correct.
+        let linked = self.view.is_some() && !matches!(link, Some(Link::Refused(_) | Link::Stopped));
+        let dot = match link {
+            Some(Link::Connected { .. }) => p.green,
+            Some(Link::Connecting | Link::Reconnecting { .. }) => p.amber,
+            Some(Link::Refused(_)) => p.red,
+            None | Some(Link::Stopped) => p.subtle,
+        };
+        let small = |text: String, color: gpui::Hsla| div().text_size(px(12.)).text_color(color).child(text);
+        let can_forget = !self.address_text(cx).is_empty();
+        let forget = {
+            let this = this.clone();
+            Button::new("connect-forget").small().ghost().label(i.t("set-connect-forget")).disabled(!can_forget).on_click(move |_, _, cx| this.update(cx, Self::forget))
+        };
+        let status = h_flex()
+            .debug_selector(|| "connect-status".into())
+            .flex_1()
+            .min_w_0()
+            .gap(px(8.))
+            .items_center()
+            .child(div().size(px(8.)).flex_none().rounded_full().bg(dot))
+            .child(div().min_w_0().text_size(px(13.)).child(self.link_text()));
+        let mut col = v_flex().debug_selector(|| "connect-card".into()).w_full().gap(px(14.)).p(px(16.)).rounded(px(10.)).border_1().border_color(p.border).bg(p.card);
+        if linked {
+            let stop = this.clone();
             col = col.child(
                 h_flex()
                     .gap(px(8.))
                     .items_center()
-                    .child(div().flex_1().child(self.link_text()))
-                    .child(Button::new("connect-stop").small().label(i.t("set-connect-stop")).on_click(move |_, _, cx| stop.update(cx, Self::disconnect)))
-                    .child(Button::new("connect-forget").small().label(i.t("set-connect-forget")).on_click(move |_, _, cx| forget.update(cx, Self::forget))),
+                    .child(status)
+                    .child(forget)
+                    .child(Button::new("connect-stop").small().label(i.t("set-connect-stop")).on_click(move |_, _, cx| stop.update(cx, Self::disconnect))),
             );
         } else {
-            let (go, forget) = (this.clone(), this.clone());
+            let go = this.clone();
             col = col
-                .child(Input::new(&self.address).small())
-                .child(h_flex().gap(px(8.)).items_center().child(div().flex_1().child(Input::new(&self.token).small())).child(Button::new("connect-go").small().primary().label(i.t("set-connect-go")).on_click(move |_, window, cx| go.update(cx, |s, cx| s.connect(window, cx)))))
-                .child(div().text_size(px(12.)).text_color(p.subtle).child(self.link_text()))
-                .child(Button::new("connect-forget-idle").small().label(i.t("set-connect-forget")).on_click(move |_, _, cx| forget.update(cx, Self::forget)));
+                .child(
+                    h_flex()
+                        .gap(px(12.))
+                        .items_start()
+                        .child(labelled(i.t("set-connect-address"), &self.address, p).debug_selector(|| "connect-address".into()))
+                        .child(labelled(i.t("set-connect-token"), &self.token, p).debug_selector(|| "connect-token".into())),
+                )
+                .child(small(i.t("set-connect-token-hint"), p.subtle))
+                .child(
+                    h_flex().gap(px(8.)).items_center().child(status).child(forget).child(
+                        div()
+                            .debug_selector(|| "connect-go".into())
+                            .child(Button::new("connect-go").small().primary().label(i.t("set-connect-go")).disabled(!can_forget).on_click(move |_, window, cx| go.update(cx, |s, cx| s.connect(window, cx)))),
+                    ),
+                );
         }
         if let Some(n) = self.store_note.clone() {
             let color = if matches!(n, StoreNote::Saved(_) | StoreNote::Forgotten) { p.green } else { p.red };
-            col = col.child(div().text_size(px(12.)).text_color(color).child(self.store_text(&n)));
+            col = col.child(small(self.store_text(&n), color));
         }
         if let Some(n) = self.note.clone() {
             let color = if matches!(n, Note::Done(_)) { p.green } else { p.red };
-            col = col.child(div().text_size(px(12.)).text_color(color).child(self.note_text(&n)));
+            col = col.child(small(self.note_text(&n), color));
         }
+        if !linked {
+            return col;
+        }
+        let heading = |text: String| div().pt(px(14.)).border_t_1().border_color(p.border).text_size(px(12.)).text_color(p.muted).child(text);
         let selected = self.selected.clone();
         if let Some(view) = self.view.as_mut() {
-            col = col.child(div().text_size(px(13.)).child(i.t("set-connect-sessions")));
-            let sessions: Vec<(String, String)> = view.sessions().iter().map(|s| (s.session_id.clone(), format!("{} · {:?}", s.title, s.status))).collect();
+            col = col.child(heading(i.t("set-connect-sessions")));
+            let sessions: Vec<(String, String, String)> = view.sessions().iter().map(|s| (s.session_id.clone(), s.title.clone(), format!("{:?}", s.status))).collect();
             if sessions.is_empty() {
-                col = col.child(div().text_size(px(12.)).text_color(p.subtle).child(i.t("set-connect-sessions-none")));
+                col = col.child(small(i.t("set-connect-sessions-none"), p.subtle));
             }
-            for (n, (key, text)) in sessions.into_iter().enumerate() {
-                let (this, k) = (this.clone(), key.clone());
-                let mut row = div().id(("connect-session", n)).text_size(px(12.)).cursor_pointer().child(text).on_click(move |_, _, cx| {
-                    let k = k.clone();
-                    this.update(cx, move |s, cx| s.select(&k, cx));
-                });
-                if selected.as_deref() == Some(key.as_str()) {
-                    row = row.text_color(p.green);
+            let mut list = v_flex().gap(px(2.));
+            for (n, (key, title, state)) in sessions.into_iter().enumerate() {
+                let (this, on) = (this.clone(), selected.as_deref() == Some(key.as_str()));
+                let mut row = h_flex()
+                    .id(("connect-session", n))
+                    .gap(px(8.))
+                    .items_center()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.hover))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).child(title))
+                    .child(small(state, p.subtle).flex_none())
+                    .on_click(move |_, _, cx| this.update(cx, |s, cx| s.select(&key, cx)));
+                if on {
+                    row = row.bg(p.sel);
                 }
-                col = col.child(row);
+                list = list.child(row);
             }
+            col = col.child(list);
             if let Some(key) = selected {
                 for line in view.transcript(&key) {
-                    col = col.child(div().text_size(px(12.)).text_color(p.subtle).child(line));
+                    col = col.child(small(line, p.muted));
                 }
                 let (send, steer) = (this.clone(), this.clone());
                 col = col.child(
                     h_flex()
                         .gap(px(8.))
                         .items_center()
-                        .child(div().flex_1().child(Input::new(&self.message).small()))
-                        .child(Button::new("connect-send").small().primary().label(i.t("set-connect-send")).on_click(move |_, window, cx| send.update(cx, |s, cx| s.act(Action::Send, window, cx))))
-                        .child(Button::new("connect-steer").small().label(i.t("set-connect-steer")).on_click(move |_, window, cx| steer.update(cx, |s, cx| s.act(Action::Steer, window, cx)))),
+                        .child(div().flex_1().min_w_0().child(Input::new(&self.message).small()))
+                        .child(Button::new("connect-steer").small().label(i.t("set-connect-steer")).on_click(move |_, window, cx| steer.update(cx, |s, cx| s.act(Action::Steer, window, cx))))
+                        .child(Button::new("connect-send").small().primary().label(i.t("set-connect-send")).on_click(move |_, window, cx| send.update(cx, |s, cx| s.act(Action::Send, window, cx)))),
                 );
             }
         }
         if let Some(b) = self.board_text() {
-            col = col.child(div().text_size(px(13.)).child(i.t("set-connect-board"))).child(div().text_size(px(12.)).text_color(p.subtle).child(b));
+            col = col.child(heading(i.t("set-connect-board"))).child(small(b, p.muted));
         }
         col
     }
@@ -386,7 +440,7 @@ pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, window: &mut Window, cx: &mu
         w.settings_shell.connect_ui = Some(v.clone());
         v
     };
-    SettingItem::new(i.t("set-connect"), SettingField::render(move |_, _, _| div().w_full().child(view.clone()).into_any_element())).description(i.t("set-connect-hint"))
+    SettingItem::new(i.t("set-connect"), SettingField::render(move |_, _, _| div().w_full().child(view.clone()).into_any_element())).description(i.t("set-connect-hint")).layout(gpui::Axis::Vertical)
 }
 
 #[cfg(test)]

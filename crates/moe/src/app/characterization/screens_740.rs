@@ -129,6 +129,32 @@ fn a_settings_row_has_its_control_at_the_right_of_the_page(cx: &mut gpui::TestAp
     }
 }
 
+/// The fields of Connections fit in the page and use its width (card #918), in both languages.
+#[gpui::test]
+fn the_connection_fields_fit_in_the_page(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, state) = settings(cx);
+    for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
+        m.update(vcx, |m, cx| {
+            m.i18n = moe_i18n::I18n::new(lang);
+            cx.notify();
+        });
+        let page = (0..10).find(|ix| {
+            go(vcx, &state, *ix);
+            drawn(vcx, "push-row")
+        });
+        assert!(page.is_some(), "a page has the push field ({})", lang.code());
+        let content = b(vcx, "settings-page");
+        for sel in ["push-row", "push-save", "connect-card", "connect-address", "connect-token", "connect-status", "connect-go"] {
+            assert!(inside(b(vcx, sel), content), "{sel} fits in {content:?}: {:?} ({})", b(vcx, sel), lang.code());
+        }
+        for sel in ["push-row", "connect-card"] {
+            assert!(b(vcx, sel).size.width > content.size.width * 0.9, "{sel} uses the width ({})", lang.code());
+        }
+        let (address, token) = (b(vcx, "connect-address"), b(vcx, "connect-token"));
+        assert!((address.size.width - token.size.width).abs() <= gpui::px(1.) && address.right() < token.left(), "two equal fields side by side: {address:?} {token:?}");
+    }
+}
+
 /// The title is the panel's own first row: inside the panel (so inside the dialog's border and fill), at its top left, in both themes.
 #[gpui::test]
 fn the_settings_title_is_inside_the_panel(cx: &mut gpui::TestAppContext) {

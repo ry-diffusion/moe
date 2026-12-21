@@ -1,4 +1,4 @@
-//! Settings → General: the ntfy topic URL for phone pushes (off while empty). The URL is a secret:
+//! Settings → Connections: the ntfy topic URL for phone pushes (off while empty). The URL is a secret:
 //! the field is masked, the value is validated before saving and never logged.
 
 use gpui::{AppContext as _, Context, Entity, InteractiveElement as _, ParentElement as _, Styled as _, Window, div, px};
@@ -61,7 +61,7 @@ pub fn item(m: &mut Moe, i: &I18n, p: Pal, window: &mut Window, cx: &mut Context
                     .gap(px(8.))
                     .items_center()
                     .child(div().flex_1().child(Input::new(&input).small()))
-                    .child(Button::new("push-save").small().label(save_t.clone()).on_click(move |_, _, cx| this.update(cx, Moe::save_push))),
+                    .child(div().debug_selector(|| "push-save".into()).child(Button::new("push-save").small().label(save_t.clone()).on_click(move |_, _, cx| this.update(cx, Moe::save_push)))),
             );
             if let Some((text, color)) = status.clone() {
                 col = col.child(div().text_size(px(12.)).text_color(color).child(text));
@@ -70,4 +70,5 @@ pub fn item(m: &mut Moe, i: &I18n, p: Pal, window: &mut Window, cx: &mut Context
         }),
     )
     .description(i.t("set-push-hint"))
+    .layout(gpui::Axis::Vertical)
 }

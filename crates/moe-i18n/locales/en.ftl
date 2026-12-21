@@ -1220,9 +1220,11 @@ sb-card-working = working
 
 # Settings → Connect to another Moe (card #604, debug builds only)
 set-connect = Connect to another Moe
-set-connect-hint = Reads and writes another Moe's sessions and board through its daemon. Use the address of an SSH tunnel or Tailscale port; the token comes from pairing (`moe-daemon pair`). It is never saved: you type it each time.
-set-connect-address = Address, for example 127.0.0.1:7777
-set-connect-token = Device token (never saved)
+set-connect-hint = Shows the sessions and the board of a Moe running on another machine. Use the address of an SSH tunnel or a Tailscale port.
+set-connect-address = Address
+set-connect-token = Device token
+set-connect-token-placeholder = Empty: use the saved one
+set-connect-token-hint = To get a token, run moe-daemon pair on the other machine. It is kept in this computer’s keychain, so you type it only once.
 set-connect-go = Connect
 set-connect-stop = Disconnect
 set-connect-state-none = Not connected
