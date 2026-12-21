@@ -103,6 +103,9 @@ pub struct Record {
     /// The queue's directory name (`build`, `deploy-<project>`...).
     pub queue: String,
     pub cmd: String,
+    /// What the caller put in the task's `${args}` (one line; empty for none, and in records of before card #855).
+    #[serde(default)]
+    pub args: String,
     pub cwd: String,
     /// The project root the task belongs to.
     pub project: String,

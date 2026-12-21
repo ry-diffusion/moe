@@ -91,6 +91,10 @@ pub struct Settings {
     /// The sidebar's project groups, their order and what is folded (card #735). Absent or malformed: the flat list of before.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "SidebarLayout::is_default")]
     pub sidebar_layout: SidebarLayout,
+    /// The composer's tasks item as one full line (card #855): on only when true; absent, the compact item. Additive like the group
+    /// column: not written while `None`, so a file of before is written as before.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub tasks_full: Option<bool>,
     /// The chat's style (card #756): "antigravity", or absent for the default ("claude"). The UI reads it leniently
     /// (`moe_ui::chat_look::Style::from_setting`): a value it does not know is the default.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -460,6 +464,7 @@ mod format_tests {
             push_url: Some("https://ntfy.sh/t".into()),
             keep_awake: Some(KeepAwakeMode::Always),
             sidebar_layout: SidebarLayout::default(),
+            tasks_full: None,
             chat_style: None,
             group_column: None,
         }
@@ -493,6 +498,25 @@ mod format_tests {
         let d = Settings::from_json("not json");
         assert_eq!(d, Settings { keep_awake: Some(KeepAwakeMode::default()), ..Settings::default() });
         assert_eq!(Settings::from_json("{}"), d);
+    }
+}
+
+/// Card #855: the full tasks line's key is additive. Absent or of a wrong type it is off (the compact item), off is not written (the
+/// frozen bytes above hold), and on round-trips.
+#[cfg(test)]
+mod tasks_full_tests {
+    use super::*;
+
+    #[test]
+    fn the_tasks_full_key_is_additive_and_off_by_default() {
+        assert_eq!(Settings::default().tasks_full, None);
+        assert!(!Settings::default().to_json().contains("tasks_full"));
+        assert_eq!(Settings::from_json("{}").tasks_full, None);
+        assert_eq!(Settings::from_json(r#"{"tasks_full": "yes"}"#).tasks_full, None, "a wrong type is off, not an error");
+        let on = Settings { tasks_full: Some(true), ..Settings::default() };
+        assert!(on.to_json().contains("\"tasks_full\":true"));
+        assert_eq!(Settings::from_json(&on.to_json()).tasks_full, Some(true));
+        assert_eq!(Settings::from_json(r#"{"tasks_full": false}"#).tasks_full, Some(false));
     }
 }
 

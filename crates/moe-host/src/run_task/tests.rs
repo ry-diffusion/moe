@@ -39,6 +39,9 @@ fn a_run_resolves_its_task_renders_args_and_refuses_unknown_names() {
     let r = prepare(&ask(&p, "test_This", "-p crate-a"), &[]).unwrap();
     assert_eq!((r.cmd.as_str(), r.kind, r.queue.as_str(), r.state), ("echo testing -p crate-a", moe_core::tasks::Kind::Test, "test", State::Queued));
     assert!(r.log.ends_with(&format!("{}-test_This.txt", r.id)) && r.summary.ends_with(".summary.txt"), "{r:?}");
+    // Card #855: the args stay on the record and reach the tasks item, so runs of one task can be told apart in its list.
+    assert_eq!((r.args.as_str(), status::run_item(&r, 0).args.as_str()), ("-p crate-a", "-p crate-a"));
+    assert_eq!(status::run_item(&prepare(&ask(&p, "test_This", "  "), &[]).unwrap(), 0).args, "");
     assert!(r.log.starts_with(&tasks_root().display().to_string()), "logs live under the private queue directory, not the worktree");
     let e = prepare(&ask(&p, "nope", ""), &[]).unwrap_err();
     assert!(e.to_string().contains("no task named \"nope\"") && e.to_string().contains("test_This"), "{e}");

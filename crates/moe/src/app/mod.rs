@@ -459,7 +459,7 @@ impl Moe {
             board_prefs_cache: std::cell::RefCell::default(),
             board_lanes_scroll: gpui::ScrollHandle::new(),
             launched: false,
-            ui: moe_ui::Ui::default().with_group_column(s.group_column.unwrap_or(false)),
+            ui: moe_ui::Ui::default().with_group_column(s.group_column.unwrap_or(false)).with_tasks_full(s.tasks_full.unwrap_or(false)),
             placeholder: String::new(),
             layouts: HashMap::new(),
             pane_flex: moe_host::store::read("pane flex", |db| db.setting("pane_flex")).flatten().and_then(|v| v.parse().ok()).unwrap_or(0.8),

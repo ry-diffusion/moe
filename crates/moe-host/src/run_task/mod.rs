@@ -182,6 +182,7 @@ pub fn prepare(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Rec
         kind,
         queue: queue_name(kind, &p.root),
         cmd,
+        args: ask.args.trim().to_string(),
         cwd: ask.cwd.display().to_string(),
         project,
         session: ask.session.clone(),

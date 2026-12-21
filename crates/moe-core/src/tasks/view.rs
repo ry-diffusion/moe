@@ -13,6 +13,9 @@ pub struct TaskItem {
     pub id: String,
     /// `test_This`, `gate #824`, `integrate #749`.
     pub label: String,
+    /// The run's args (card #855), so runs of one task can be told apart; empty for none and for Moe's own tasks.
+    #[serde(default)]
+    pub args: String,
     pub kind: Kind,
     pub state: State,
     pub why: Option<Why>,

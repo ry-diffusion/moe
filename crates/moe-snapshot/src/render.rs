@@ -72,6 +72,10 @@ fn session_id(shell: &Entity<WebShell>, key: &str, cx: &App) -> Option<u64> {
 
 /// Draws `spec` offscreen and returns the picture.
 pub fn render(spec: &Spec) -> Result<Shot, RenderError> {
+    if spec.screen == Screen::Tasks {
+        // The item on its own (the browser shell of the other scenes has no tasks: they are the desktop's), with its fictitious runs.
+        return Ok(moe_ui::snapshot::snapshot(frame_of(spec), |_, cx| cx.new(|_| moe_ui::tasks_chip::demo::Demo { lang: moe_i18n::Lang::En }))?);
+    }
     let mut cx = moe_ui::snapshot::context()?;
     let slot: std::rc::Rc<std::cell::RefCell<Option<Entity<WebShell>>>> = std::rc::Rc::default();
     let into = slot.clone();
@@ -114,7 +118,7 @@ pub fn render(spec: &Spec) -> Result<Shot, RenderError> {
             cx.update(|cx| shell.update(cx, |s, cx| s.open_board(PathBuf::from(fake::PROJ_A), cx)));
             moe_ui::snapshot::settle(&mut cx, any);
         }
-        Screen::Sidebar | Screen::Settings(_) => {}
+        Screen::Sidebar | Screen::Settings(_) | Screen::Tasks => {}
     }
     Ok(moe_ui::snapshot::capture(&mut cx, any)?)
 }
@@ -185,7 +189,7 @@ mod tests {
 
     #[test]
     fn sidebar_board_and_image_scenes_render() {
-        for screen in [Screen::Sidebar, Screen::Board, Screen::Image] {
+        for screen in [Screen::Sidebar, Screen::Board, Screen::Image, Screen::Tasks] {
             check(Spec { screen, width: 1000, height: 700, ..Spec::default() });
         }
     }

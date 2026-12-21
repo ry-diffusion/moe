@@ -79,17 +79,19 @@ pub enum Screen {
     Board,
     /// The image viewer over a conversation with pictures.
     Image,
+    /// The composer's tasks item (card #855) on its own: the compact chin, the full one and the open list.
+    Tasks,
 }
 
 impl Screen {
     /// Every screen a scene can draw, Settings at each page.
     pub fn all() -> Vec<Screen> {
-        let mut v = vec![Screen::Chat, Screen::Sidebar, Screen::Board, Screen::Image];
+        let mut v = vec![Screen::Chat, Screen::Sidebar, Screen::Board, Screen::Image, Screen::Tasks];
         v.extend(SettingsPage::ALL.into_iter().map(Screen::Settings));
         v
     }
 
-    /// Reads `chat`, `sidebar`, `board`, `image`, `settings`, `settings/<page>` (also `settings:<page>`, `ajustes › <page>` and the
+    /// Reads `chat`, `sidebar`, `board`, `image`, `tasks`, `settings`, `settings/<page>` (also `settings:<page>`, `ajustes › <page>` and the
     /// Portuguese names).
     pub fn parse(s: &str) -> Result<Self, SpecError> {
         let t = s.trim().to_lowercase();
@@ -102,6 +104,7 @@ impl Screen {
             "sidebar" | "barra" | "lateral" => Screen::Sidebar,
             "board" | "quadro" | "kanban" => Screen::Board,
             "image" | "imagem" | "lightbox" | "viewer" | "visualizador" => Screen::Image,
+            "tasks" | "tarefas" => Screen::Tasks,
             "settings" | "ajustes" | "preferences" => match page.as_deref() {
                 None | Some("") => Screen::Settings(SettingsPage::General),
                 Some(p) => Screen::Settings(SettingsPage::parse(p).ok_or_else(|| SpecError::Page(p.to_string()))?),
@@ -122,6 +125,7 @@ impl fmt::Display for Screen {
             Screen::Sidebar => f.write_str("sidebar"),
             Screen::Board => f.write_str("board"),
             Screen::Image => f.write_str("image"),
+            Screen::Tasks => f.write_str("tasks"),
             Screen::Settings(p) => write!(f, "settings/{}", p.name()),
         }
     }
@@ -197,7 +201,7 @@ impl Default for Spec {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SpecError {
-    #[error("unknown screen {0:?}: use chat, sidebar, board, image or settings/<page> ({pages})", pages = SettingsPage::ALL.map(SettingsPage::name).join(", "))]
+    #[error("unknown screen {0:?}: use chat, sidebar, board, image, tasks or settings/<page> ({pages})", pages = SettingsPage::ALL.map(SettingsPage::name).join(", "))]
     Screen(String),
     #[error("unknown settings page {0:?}: use one of {pages}", pages = SettingsPage::ALL.map(SettingsPage::name).join(", "))]
     Page(String),
@@ -301,6 +305,7 @@ mod tests {
         assert_eq!(Screen::parse("Settings").unwrap(), Screen::Settings(SettingsPage::General));
         assert_eq!(Screen::parse("quadro").unwrap(), Screen::Board);
         assert_eq!(Screen::parse("visualizador").unwrap(), Screen::Image);
+        assert_eq!(Screen::parse("tarefas").unwrap(), Screen::Tasks);
         assert!(matches!(Screen::parse("desktop"), Err(SpecError::Screen(_))));
         assert!(matches!(Screen::parse("chat/x"), Err(SpecError::Screen(_))));
         assert!(matches!(Screen::parse("settings/nope"), Err(SpecError::Page(_))));

@@ -227,6 +227,7 @@ fn record(state: State) -> Record {
         kind: Kind::Test,
         queue: "test".into(),
         cmd: "cargo test -p x".into(),
+        args: "-p x".into(),
         cwd: "/work/proj-a".into(),
         project: "/work/proj-a".into(),
         session: Some("k".into()),
