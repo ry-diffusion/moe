@@ -187,13 +187,11 @@ pub enum Saved {
     Conflict,
 }
 
-/// The reading column of a page (card #740): groups stop at this width, so a row's label and its control stay close on a wide panel.
-pub const READ_W: f32 = 640.;
 /// The size of a group's title: small and muted, under the page's own title (card #740).
 pub const GROUP_TITLE: f32 = 12.;
 
-/// A group of a page in the reference layout (card #740): at most [`READ_W`] wide, with a small muted title. The rows keep the library's
-/// layout: the label and a short grey description on the left, the control at the right end of the column.
+/// A group of a page in the reference layout (card #740): as wide as the page (card #916), with a small muted title. The rows keep the library's
+/// layout: the label and a short grey description on the left, the control at the right end of the page.
 ///
 /// It is the library's group plus a copy of its items: the panel draws its own navigation (card #815), which has to know which pages a
 /// search leaves, and the library keeps a group's items to itself.
@@ -205,7 +203,7 @@ pub struct Group {
 
 pub fn group() -> Group {
     use gpui::Styled as _;
-    Group { inner: gpui::component::setting::SettingGroup::new().w_full().max_w(px(READ_W)).text_size(px(GROUP_TITLE)), items: Vec::new() }
+    Group { inner: gpui::component::setting::SettingGroup::new().w_full().text_size(px(GROUP_TITLE)), items: Vec::new() }
 }
 
 impl Group {
@@ -248,7 +246,7 @@ fn item_matches(item: &gpui::component::setting::SettingItem, q: &str) -> bool {
     }
 }
 
-/// A page's title in the reference size (card #740): larger than a row, no rule under it, aligned with the reading column.
+/// A page's title in the reference size (card #740): larger than a row, no rule under it, aligned with the groups.
 pub const PAGE_TITLE: f32 = 18.;
 
 /// A page of the panel: the library's page with its title styled as [`PAGE_TITLE`], plus what the panel's own navigation draws and
