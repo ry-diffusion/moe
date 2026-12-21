@@ -54,9 +54,16 @@ fn clip(s: &str, n: usize) -> String {
     crate::text::ellipsize(s, n)
 }
 
+/// The tool whose runs are live cards (card #856).
+pub const RUN_TASK: &str = "run_task";
+
 /// Whether a call to `server`/`name` is drawn as a Moe card (the one definition grouping and drawing share).
 pub fn is_card(server: Option<&str>, name: Option<&str>) -> bool {
     let (Some("moe"), Some(name)) = (server, name) else { return false };
+    // A run of `run_task` is a card of its own too (card #856), drawn from the tasks view by `moe_ui::task_card`, not by [`card`].
+    if name == RUN_TASK {
+        return true;
+    }
     let look = Lookup { card_title: &|_| None, session: &|_| None };
     card(name, &Value::Null, "", State::Done, &look).is_some()
 }

@@ -197,6 +197,7 @@ pub fn prepare(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Rec
         ended: None,
         exit: None,
         errors: vec![],
+        result: None,
         pid: None,
     })
 }

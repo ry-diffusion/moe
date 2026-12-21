@@ -343,9 +343,26 @@ impl Ui {
             // A picture the tool brought: small at the line's right edge while the row is folded (open, the picture is in the output).
             .when_some(self.line_thumbs(i, &t.images.iter().collect::<Vec<_>>(), &p).filter(|_| self.chat_look && !open), |d, thumbs| d.w_full().child(div().flex_1()).child(thumbs))
             .on_click(cx.listener(move |this: &mut V, _, _, cx| this.toggle_open(sid, idx, cx)));
-        let header: AnyElement = match &mcard {
-            Some(c) => self.moe_card_header(i, c, k, open, sid, idx, &p, cx),
-            None => generic.into_any_element(),
+        // A run of `run_task` is a live card (card #856); a run nobody knows keeps the generic row.
+        let task = crate::task_card::run_of(t).and_then(|run| {
+            let chip = reads.tasks_chip();
+            crate::task_card::card_for(i, &run, chip.as_ref(), || crate::task_card::end_note(reads.items_of(s), idx, &run.id))
+        });
+        let header: AnyElement = match (&task, &mcard) {
+            (Some(c), _) => {
+                let (e1, e2, e3) = (cx.entity(), cx.entity(), cx.entity());
+                let acts = crate::task_card::CardActions {
+                    row: crate::tasks_chip::RowActions {
+                        open: std::rc::Rc::new(move |id, window, cx| e1.update(cx, |this, cx| this.task_open_terminal(id, window, cx))),
+                        cancel: std::rc::Rc::new(move |id, cx| e2.update(cx, |this, cx| this.task_cancel(id, cx))),
+                    },
+                    toggle: Some(std::rc::Rc::new(move |_, cx| e3.update(cx, |this, cx| this.toggle_open(sid, idx, cx)))),
+                    open,
+                };
+                crate::task_card::card(c, k, i, &p, mono.clone(), &acts).into_any_element()
+            }
+            (None, Some(c)) => self.moe_card_header(i, c, k, open, sid, idx, &p, cx),
+            (None, None) => generic.into_any_element(),
         };
         // Just toggled: the body stays mounted while its height animates (opening or closing); otherwise it exists only when open.
         let recent = self.toggled.get(&(sid, idx)).is_some_and(|t| t.elapsed() < crate::motion::ENTER_WINDOW);

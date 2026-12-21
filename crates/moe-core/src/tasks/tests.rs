@@ -244,8 +244,58 @@ fn record(state: State) -> Record {
         ended: Some(182),
         exit: None,
         errors: vec![],
+        result: None,
         pid: None,
     }
+}
+
+/// Card #856: the chat finds a run by the id in the reply of `run_task`, and reads a state message back for its card and its line.
+#[test]
+fn the_reply_and_the_state_messages_read_back() {
+    use super::record::{Note, accepted, note, notes};
+    let mut r = record(State::Queued);
+    r.id = "20261220-101500-ab12".into();
+    assert_eq!(accepted(&queued_message(&r)), Some(("20261220-101500-ab12", "test_This")));
+    assert_eq!(accepted(&format!("{{\"text\": \"{}\"}}", queued_message(&r))), Some(("20261220-101500-ab12", "test_This")), "wrapped by an engine");
+    for other in ["", "run 7 is being cancelled; Moe tells you when it stopped", "Tasks of /work/proj-a (.moe/tasks.toml, then Moe's defaults):", "run_task  `x` accepted", "run_task t1 `x` refused"] {
+        assert_eq!(accepted(other), None, "{other}");
+    }
+    let read = |r: &Record| note(&state_message(r, 200).unwrap()).unwrap();
+    let base = Note { id: r.id.clone(), name: "test_This".into(), state: State::Running, time: None, result: None, errors: vec![] };
+    r.state = State::Running;
+    assert_eq!(read(&r), base);
+    r.state = State::Done;
+    assert_eq!(read(&r), Note { state: State::Done, time: Some("1m 12s".into()), ..base.clone() });
+    r.result = Some("2212 passed, 20 skipped".into());
+    assert!(state_message(&r, 200).unwrap().contains("finished OK in 1m 12s (2212 passed, 20 skipped). summary: "));
+    assert_eq!(read(&r), Note { state: State::Done, time: Some("1m 12s".into()), result: r.result.clone(), ..base.clone() });
+    r.state = State::Failed;
+    r.exit = Some(101);
+    r.errors = vec!["error[E0308]: mismatched types".into(), " --> src/a.rs:1:1".into()];
+    let failed = read(&r);
+    assert_eq!(failed, Note { state: State::Failed, time: Some("1m 12s".into()), errors: r.errors.clone(), ..base.clone() });
+    r.exit = None;
+    assert_eq!(read(&r).time.as_deref(), Some("1m 12s"), "no exit code");
+    r.state = State::Cancelled;
+    assert_eq!(read(&r), Note { state: State::Cancelled, time: Some("1m 12s".into()), ..base });
+    // Notes that waited together are one row: every piece must be a task's, or the row is not a tasks row.
+    r.state = State::Failed;
+    let two = format!("{}\n{}", state_message(&r, 200).unwrap(), state_message(&record(State::Done), 200).unwrap());
+    assert_eq!(notes(&two).unwrap().iter().map(|n| (n.id.as_str(), n.state)).collect::<Vec<_>>(), [(r.id.as_str(), State::Failed), ("t1", State::Done)]);
+    assert_eq!(notes(&two).unwrap()[0].errors.len(), 2, "the next note is not an error line");
+    assert_eq!(notes(&format!("{two}\n[moe] card #7 moved building → validating")), None);
+    assert_eq!(note("[moe] .moe/tasks.toml changed."), None);
+    assert_eq!(note("[moe] task t1 `x` exploded"), None);
+}
+
+#[test]
+fn the_result_line_is_the_log_s_own_count() {
+    assert_eq!(summary::result_line(include_str!("fixtures/nextest.txt")).as_deref(), Some("3 passed, 1 failed, 1 skipped"));
+    assert_eq!(summary::result_line("     Summary [  12.0s] 2232 tests run: 2212 passed, 20 skipped\n").as_deref(), Some("2212 passed, 20 skipped"));
+    assert_eq!(summary::result_line(include_str!("fixtures/cargo_test.txt")).as_deref(), Some("1 passed, 1 failed, 1 ignored"));
+    let two = "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s\n\ntest result: ok. 3 passed; 0 failed; 2 ignored; 0 measured\n";
+    assert_eq!(summary::result_line(two).as_deref(), Some("15 passed, 2 ignored"));
+    assert_eq!(summary::result_line("   Compiling proj-a v0.1.0\n    Finished `dev` profile in 4.2s\n"), None);
 }
 
 #[test]

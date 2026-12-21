@@ -345,7 +345,7 @@ pub fn queue_icon(q: &QueueSum) -> Option<StateIcon> {
 }
 
 /// The side of a slot square in the chin, and in the list.
-const SQ: f32 = 7.;
+pub(crate) const SQ: f32 = 7.;
 const SQ_LIST: f32 = 8.;
 
 fn square(sq: Square, size: f32, p: &Pal) -> gpui::Div {
@@ -367,7 +367,7 @@ fn squares(s: &Slots, size: f32, p: &Pal) -> Option<gpui::Div> {
 }
 
 /// A state's icon in a fixed box, so rows line up whether it is the spinner or a drawn icon.
-fn state_el(ic: Option<StateIcon>, id: impl Into<gpui::ElementId>, size: f32, p: &Pal) -> gpui::Div {
+pub(crate) fn state_el(ic: Option<StateIcon>, id: impl Into<gpui::ElementId>, size: f32, p: &Pal) -> gpui::Div {
     let slot = div().flex_none().size(z(size)).flex().items_center().justify_center();
     match ic {
         None => slot,
@@ -379,7 +379,7 @@ fn state_el(ic: Option<StateIcon>, id: impl Into<gpui::ElementId>, size: f32, p:
 }
 
 /// The squares of the chin, with `+2` after them while tasks wait.
-fn chin_squares(s: &Slots, p: &Pal) -> Option<gpui::Div> {
+pub(crate) fn chin_squares(s: &Slots, p: &Pal) -> Option<gpui::Div> {
     let row = squares(s, SQ, p)?;
     Some(h_flex().flex_none().items_center().gap(z(SP_1)).child(row).when(s.waiting > 0, |d| d.child(div().flex_none().text_color(p.subtle).child(format!("+{}", s.waiting)))))
 }
@@ -456,7 +456,12 @@ const ARGS_MAX: usize = 60;
 /// A run's args as its row shows them, so three runs of one task are not three rows that only say `test`: the first line, cut.
 /// None with no args.
 pub fn args_detail(t: &TaskItem) -> Option<String> {
-    let line = t.args.lines().next().unwrap_or_default().trim();
+    args_line(&t.args)
+}
+
+/// [`args_detail`] of args that are not in a [`TaskItem`] (the input of a `run_task` call).
+pub fn args_line(args: &str) -> Option<String> {
+    let line = args.lines().next().unwrap_or_default().trim();
     if line.is_empty() {
         None
     } else if line.chars().count() > ARGS_MAX {
@@ -592,7 +597,7 @@ impl<V: ShellActions + ShellReads> Render for TasksList<V> {
     }
 }
 
-fn thin(p: &Pal, f: f32) -> gpui::Div {
+pub(crate) fn thin(p: &Pal, f: f32) -> gpui::Div {
     div().w_full().h(z(2.)).rounded_full().bg(p.fill).overflow_hidden().child(div().h_full().w(relative(f.clamp(0., 1.))).bg(p.muted))
 }
 
@@ -630,7 +635,7 @@ pub mod demo {
     use moe_core::tasks::record::Progress;
 
     fn item(id: &str, label: &str, kind: Kind, state: State) -> TaskItem {
-        TaskItem { id: id.into(), label: label.into(), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(180), session: Some("proj-a".into()), card: None, moe: false, log: Some("proj-a/build.txt".into()) }
+        TaskItem { id: id.into(), label: label.into(), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(180), session: Some("proj-a".into()), card: None, moe: false, log: Some("proj-a/build.txt".into()), result: None, errors: vec![] }
     }
 
     /// A session of proj-a: a build running, a test waiting, a lint that failed, a deploy done and a format cancelled.
@@ -693,7 +698,7 @@ mod tests {
     use moe_core::tasks::record::Progress;
 
     fn item(id: &str, kind: Kind, state: State) -> TaskItem {
-        TaskItem { id: id.into(), label: format!("{}_a", kind.queue()), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: Some(180), session: Some("k".into()), card: None, moe: false, log: Some("/tmp/x.txt".into()) }
+        TaskItem { id: id.into(), label: format!("{}_a", kind.queue()), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: Some(180), session: Some("k".into()), card: None, moe: false, log: Some("/tmp/x.txt".into()), result: None, errors: vec![] }
     }
 
     const STATES: [State; 5] = [State::Queued, State::Running, State::Done, State::Failed, State::Cancelled];

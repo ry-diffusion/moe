@@ -97,6 +97,7 @@ fn end(r: &mut Record, state: State, exit: Option<i32>, log_text: Option<&str>) 
     r.why = None;
     if let Some(text) = log_text {
         r.errors = moe_core::tasks::summary::errors(text, state == State::Failed);
+        r.result = moe_core::tasks::summary::result_line(text);
     }
     let _ = std::fs::write(&r.summary, summary_text(r, now()));
     save(r);

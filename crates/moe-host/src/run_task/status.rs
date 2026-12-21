@@ -51,6 +51,8 @@ pub fn gate_item(t: &heavy::TaskState, now: i64) -> TaskItem {
         card: t.card,
         moe: true,
         log: None,
+        result: None,
+        errors: vec![],
     }
 }
 
@@ -84,6 +86,8 @@ pub fn run_item(r: &Record, now: i64) -> TaskItem {
         card: r.card,
         moe: false,
         log: Some(r.log.clone()),
+        result: r.result.clone(),
+        errors: r.errors.clone(),
     }
 }
 

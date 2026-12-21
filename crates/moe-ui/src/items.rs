@@ -40,6 +40,21 @@ impl Ui {
                     k if k.starts_with("plugin:") => format!("{} · {}", &k[7..], text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim_start_matches(['>', ' '])),
                     _ => text.lines().next().unwrap_or_default().trim_start_matches("[moe] ").to_string(),
                 };
+                // "[moe] task … finished": one short line per run, which leads to the run's card (card #856, ADR 0121). The card says
+                // the rest; the paths and the error lines stay in the message the agent got.
+                if kind == "note"
+                    && let Some(notes) = moe_core::tasks::record::notes(text)
+                {
+                    let items = shell.items_of(s);
+                    let lines = notes.iter().enumerate().map(|(n, note)| {
+                        let go = crate::task_card::call_of(items, idx, &note.id).map(|at| {
+                            let me = cx.entity();
+                            std::rc::Rc::new(move |_: &mut gpui::Window, cx: &mut gpui::App| me.update(cx, |this, cx| this.reveal_item(sid, at, cx))) as std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>
+                        });
+                        crate::task_card::note_row(i, note, k.wrapping_add(n as u64 * 1_000_003), &p, go)
+                    });
+                    return v_flex().w_full().gap(z(SP_1)).children(lines.collect::<Vec<_>>()).into_any_element();
+                }
                 let more = kind != "note" || text.lines().count() > 1;
                 // "[moe] card #N … moved A → B: note" reads as a card; queued notes (joined with
                 // "\n[moe] ") get one card each. Any other line keeps the compact row.

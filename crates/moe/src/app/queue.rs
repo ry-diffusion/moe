@@ -119,6 +119,14 @@ impl moe_ui::shell::ShellActions for Moe {
         self.task_open_terminal_now(id, window, cx);
     }
 
+    fn reveal_item(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
+        // The list shows the open session only; its rows are the ranges of `chat_rows`.
+        let Some(row) = self.cur().filter(|s| s.id == sid).and_then(|s| self.chat_rows(s).iter().position(|&(a, b)| (a..b).contains(&idx))) else { return };
+        self.ui.follow = false;
+        self.list.scroll_to_reveal_item(row);
+        cx.notify();
+    }
+
     fn ui_mut(&mut self) -> &mut moe_ui::ui::Ui {
         &mut self.ui
     }

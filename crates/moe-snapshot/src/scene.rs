@@ -79,7 +79,8 @@ pub enum Screen {
     Board,
     /// The image viewer over a conversation with pictures.
     Image,
-    /// The composer's tasks item (card #855) on its own: the compact chin, the full one and the open list.
+    /// The composer's tasks item (card #855) on its own: the compact chin, the full one and the open list; beside it, the run cards
+    /// of the chat (card #856).
     Tasks,
 }
 

@@ -32,6 +32,41 @@ pub fn errors(log: &str, failed: bool) -> Vec<String> {
     out
 }
 
+/// The log's own last word on how it went, for a run's card (card #856): nextest's `3 passed, 1 skipped`, or cargo test's results
+/// added up over its binaries. None for a log with neither (a build, a lint).
+pub fn result_line(log: &str) -> Option<String> {
+    // nextest: `     Summary [  61.1s] 4 tests run: 3 passed, 1 failed, 1 skipped`; the last one counts (a retry prints another).
+    let nextest = log.lines().rev().find_map(|l| l.trim_start().strip_prefix("Summary [").and_then(|r| r.split_once(" run: ")).map(|(_, r)| cut(r.trim())));
+    if nextest.is_some() {
+        return nextest;
+    }
+    // cargo test: one `test result: ok. 12 passed; 0 failed; 1 ignored; …` per binary.
+    let (mut passed, mut failed, mut ignored, mut seen) = (0u64, 0u64, 0u64, false);
+    for l in log.lines().filter_map(|l| l.trim_start().strip_prefix("test result: ")) {
+        for part in l.split([';', '.']) {
+            let mut w = part.split_whitespace();
+            let (Some(n), Some(what)) = (w.next().and_then(|n| n.parse::<u64>().ok()), w.next()) else { continue };
+            match what {
+                "passed" => passed += n,
+                "failed" => failed += n,
+                "ignored" => ignored += n,
+                _ => continue,
+            }
+            seen = true;
+        }
+    }
+    seen.then(|| {
+        let mut s = format!("{passed} passed");
+        if failed > 0 {
+            s.push_str(&format!(", {failed} failed"));
+        }
+        if ignored > 0 {
+            s.push_str(&format!(", {ignored} ignored"));
+        }
+        s
+    })
+}
+
 fn push(out: &mut Vec<String>, l: &str) {
     let l = cut(l);
     if !out.contains(&l) {

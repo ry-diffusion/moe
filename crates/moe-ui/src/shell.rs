@@ -199,6 +199,11 @@ pub trait ShellActions: Sized + 'static {
     fn task_open_terminal(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let _ = (id, window, cx);
     }
+    /// A task note's line (card #856): scroll the chat of session `sid` to the row that holds item `idx` (the run's card). A shell
+    /// with no such list ignores it.
+    fn reveal_item(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
+        let _ = (sid, idx, cx);
+    }
     /// The create screen's example chip: fill the field with the start of a sentence.
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>);
     /// "See the plan": make the plan from the words in the field (nothing is written).

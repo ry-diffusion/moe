@@ -133,6 +133,9 @@ pub struct Record {
     /// The first error lines (failed runs).
     #[serde(default)]
     pub errors: Vec<String>,
+    /// The log's own result line (`2212 passed, 20 skipped`), when it has one (card #856); absent in records of before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
     /// The runner process (so a restarted Moe can tell a live run from one that died).
     #[serde(default)]
     pub pid: Option<u32>,
@@ -218,7 +221,10 @@ pub fn state_message(r: &Record, now: i64) -> Option<String> {
     Some(match r.state {
         State::Queued => return None,
         State::Running => format!("{head} started (`{}`). log: {}", r.cmd, r.log),
-        State::Done => format!("{head} finished OK in {}. summary: {} · log: {}", duration(r.secs(now)), r.summary, r.log),
+        State::Done => {
+            let result = r.result.as_ref().map_or_else(String::new, |x| format!(" ({x})"));
+            format!("{head} finished OK in {}{result}. summary: {} · log: {}", duration(r.secs(now)), r.summary, r.log)
+        }
         State::Failed => {
             let exit = r.exit.map_or_else(|| "no exit code".to_string(), |c| format!("exit {c}"));
             let errors = if r.errors.is_empty() { String::new() } else { format!("\n{}", r.errors.join("\n")) };
@@ -226,6 +232,65 @@ pub fn state_message(r: &Record, now: i64) -> Option<String> {
         }
         State::Cancelled => format!("{head} was cancelled after {}. log: {}", duration(r.secs(now)), r.log),
     })
+}
+
+/// The id and the name of the run a `run_task` reply accepted (`run_task <id> `name` accepted: …`, see [`queued_message`]). None for
+/// any other reply (a refusal, `list`, `cancel`).
+pub fn accepted(reply: &str) -> Option<(&str, &str)> {
+    let rest = &reply[reply.find("run_task ")? + "run_task ".len()..];
+    let (id, rest) = rest.split_once(" `")?;
+    let (name, rest) = rest.split_once('`')?;
+    (!id.is_empty() && !id.contains(char::is_whitespace) && !name.is_empty() && rest.starts_with(" accepted")).then_some((id, name))
+}
+
+/// One [`state_message`] read back (card #856): the chat draws it as a short line, and the run's card reads its end from it once the
+/// run has left the Host's view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    pub id: String,
+    pub name: String,
+    /// `Running` for "started".
+    pub state: State,
+    /// How long it took, as the message says it (`1m 12s`); None for "started".
+    pub time: Option<String>,
+    /// The log's result line of a run that ended well (`2212 passed, 20 skipped`).
+    pub result: Option<String>,
+    /// The first error lines of a failed run.
+    pub errors: Vec<String>,
+}
+
+/// Reads one [`state_message`]. None for any other text.
+pub fn note(text: &str) -> Option<Note> {
+    let rest = text.strip_prefix("[moe] task ")?;
+    let (id, rest) = rest.split_once(" `")?;
+    let (name, rest) = rest.split_once("` ")?;
+    let (first, tail) = rest.split_once('\n').unwrap_or((rest, ""));
+    let mut n = Note { id: id.to_string(), name: name.to_string(), state: State::Running, time: None, result: None, errors: vec![] };
+    // `1m 12s` ends at the first full stop, or at the ` (` of a result.
+    let time = |s: &str| Some(s[..s.find(['.', '('])?].trim().to_string()).filter(|t| !t.is_empty());
+    if let Some(r) = first.strip_prefix("finished OK in ") {
+        (n.state, n.time) = (State::Done, time(r));
+        n.result = r.split_once(" (").and_then(|(_, x)| x.split_once("). summary: ")).map(|(x, _)| x.to_string());
+    } else if let Some(r) = first.strip_prefix("FAILED (") {
+        (n.state, n.time) = (State::Failed, r.split_once(") in ").and_then(|(_, t)| time(t)));
+        n.errors = tail.lines().take_while(|l| !l.starts_with("summary: ")).map(str::to_string).collect();
+    } else if let Some(r) = first.strip_prefix("was cancelled after ") {
+        (n.state, n.time) = (State::Cancelled, time(r));
+    } else if !first.starts_with("started") {
+        return None;
+    }
+    Some(n)
+}
+
+/// The pieces of one transcript row, each read as a [`state_message`]: notes that waited together are one text joined by a line
+/// break. A piece that is something else (a card that moved) is None.
+pub fn each_note(text: &str) -> impl Iterator<Item = Option<Note>> + '_ {
+    text.split("\n[moe] ").enumerate().map(|(n, seg)| if n == 0 { note(seg) } else { note(&format!("[moe] {seg}")) })
+}
+
+/// The notes of a row whose every piece is a [`state_message`]; None for any other row.
+pub fn notes(text: &str) -> Option<Vec<Note>> {
+    each_note(text).collect()
 }
 
 /// The `.summary.txt` of an ended run: state, duration, exit code and the first error lines.
