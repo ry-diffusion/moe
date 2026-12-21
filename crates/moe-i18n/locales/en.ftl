@@ -1333,6 +1333,7 @@ bundle-refused-other-project = Card #{ $id } cannot join bundle #{ $pack }: it i
 bundle-refused-is-bundle = Card #{ $id } cannot join bundle #{ $pack }: it is a bundle itself.
 bundle-refused-member = Card #{ $id } is already a member of bundle #{ $pack }.
 bundle-refused-not-free = Card #{ $id } cannot join bundle #{ $pack }: only cards in the inbox with no worker join a bundle.
+bundle-refused-parked = Card #{ $id } cannot join bundle #{ $pack }: it waits in needs_you for something other than the consequences gate; answer it or move it to the inbox first.
 web-read-only = This device can only look. Ask for the control scope on the host to send, attach or move cards.
 web-too-many = A message carries at most 8 pictures.
 web-bad-picture = Only PNG, JPEG, GIF and WebP pictures up to 8 MB can be attached.

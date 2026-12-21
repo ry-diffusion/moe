@@ -98,7 +98,7 @@ pub fn record_ack(c: &Card, report: &Report, stored: bool) -> bool {
 
 /// `AcknowledgeConsequences`: the user says go ahead without spawning anything; a later `spawn_worker` finds the mark.
 pub fn acknowledge_consequences(c: &Card) -> Result<String, String> {
-    let Some(report) = spec_report(c) else {
+    let Some(report) = gate_report(c) else {
         return Err(format!("card #{} has no consequences report yet; Moe is computing it. Try again then.", c.id));
     };
     let wrote = record_ack(c, &report, ack_stored(c));
@@ -107,6 +107,53 @@ pub fn acknowledge_consequences(c: &Card) -> Result<String, String> {
 
 pub fn spec_report(c: &Card) -> Option<Report> {
     load(c.id, "spec").filter(|(rev, _)| *rev == spec_key(c)).map(|(_, r)| r)
+}
+
+/// The report the gate reads for `c`: its own, except for a bundle (card #865), whose consequences are the highest among its members': each axis
+/// takes the worst score, it is irreversible when a member is, and it lists what the members list. Starting the bundle then needs the same
+/// `acknowledged` the highest member would. A card that is not a bundle gets exactly [`spec_report`].
+pub fn gate_report(c: &Card) -> Option<Report> {
+    let own = spec_report(c)?;
+    if !c.bundle {
+        return Some(own);
+    }
+    let members = store::read("bundle members", |db| db.bundle_members(c.id)).unwrap_or_default();
+    Some(merge_reports(own, members.iter().filter_map(spec_report)))
+}
+
+/// `own` raised to the worst of `others`, axis by axis.
+pub fn merge_reports(mut own: Report, others: impl IntoIterator<Item = Report>) -> Report {
+    for r in others {
+        for (mine, theirs) in own.axes.iter_mut().zip(r.axes) {
+            if theirs.score > mine.score {
+                *mine = theirs;
+            }
+        }
+        own.irreversible |= r.irreversible;
+        for a in r.affected {
+            if !own.affected.contains(&a) {
+                own.affected.push(a);
+            }
+        }
+        for m in r.mitigations {
+            if !own.mitigations.contains(&m) {
+                own.mitigations.push(m);
+            }
+        }
+    }
+    own
+}
+
+/// Whether the consequences gate alone holds `c` in `needs_you` (card #865): no worker (no session, no lease), and its note is the very question
+/// the gate asked for the report of its current text. A question to the user, a failed gate or any other parking never matches. Reads `db` only,
+/// so the bundle write can ask it inside the store's own call.
+pub fn parked_by_gate_only(db: &moe_db::Db, c: &Card) -> bool {
+    if c.lane != "needs_you" || c.bundle || c.pack_id.is_some() || c.session_key.is_some() || c.lease_until.is_some() {
+        return false;
+    }
+    let Ok(Some((rev, json))) = db.consequences(c.id, "spec") else { return false };
+    let Ok(report) = serde_json::from_str::<Report>(&json) else { return false };
+    rev == spec_key(c) && matches!(cq::gate(&report, true, false), cq::Gate::Ask(q) if c.note.as_deref() == Some(q.as_str()))
 }
 
 /// Work never waits forever on a report: with the gate off, no claude CLI, or a failed analysis it proceeds.
@@ -588,7 +635,7 @@ impl Host {
             return GateStep::Start;
         }
         let stored_ack = ack_stored(card);
-        let Some(report) = spec_report(card) else {
+        let Some(report) = gate_report(card) else {
             if self.consequences.unavailable_with(cli, card.id, &spec_key(card)) {
                 return GateStep::StartUnreported;
             }
