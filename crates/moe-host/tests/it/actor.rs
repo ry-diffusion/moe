@@ -883,3 +883,51 @@ fn two_owners_of_one_epoch_race_and_only_one_wins() {
     }
     let _ = epoch;
 }
+
+// ---- card #854: a one-shot timer wakes a sleep seconds after its reset ----
+
+/// The timer is armed for the earliest pending reset, re-armed when the sleeps change, cancelled when none is left, and a firing
+/// that finds the sleep already gone wakes nothing twice.
+#[test]
+fn the_wake_timer_arms_for_the_earliest_sleep_rearms_and_cancels() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    let armed = |h: &HostHandle| h.test_read("timer", |host| host.sleep_timer.as_ref().map(|(u, _)| *u)).unwrap();
+    h.test_call("sleep", |host| host.sleep_agent(AgentKind::Claude, None, NOW + 600, NOW)).unwrap();
+    assert_eq!(armed(&h), Some(NOW + 600));
+    // An earlier sleep of another account moves the timer; the same reset leaves it alone.
+    h.test_call("earlier", |host| host.sleep_agent(AgentKind::Codex, None, NOW + 300, NOW)).unwrap();
+    assert_eq!(armed(&h), Some(NOW + 300));
+    h.test_call("same", |host| host.sleep_agent(AgentKind::Codex, None, NOW + 300, NOW)).unwrap();
+    assert_eq!(armed(&h), Some(NOW + 300));
+    // Waking the earlier one re-arms for the later; waking the last cancels.
+    h.test_call("wake codex", |host| host.wake_agent("codex")).unwrap();
+    assert_eq!(armed(&h), Some(NOW + 600));
+    h.test_call("wake claude", |host| host.wake_agent("claude")).unwrap();
+    assert_eq!(armed(&h), None);
+    // A late firing for a sleep that is gone does nothing and arms nothing.
+    h.test_call("stale", |host| {
+        host.sleep_timer_fired(NOW + 600, NOW + 700);
+        host.sleep_timer_fired(NOW + 600, NOW + 700);
+    })
+    .unwrap();
+    assert_eq!(armed(&h), None);
+    assert_eq!(h.test_read("probing", |host| host.sleep_probing.len()).unwrap(), 0);
+}
+
+/// The timer's grace is seconds, the tick's a minute: at `until + 3` only the timer path probes.
+#[test]
+fn the_timer_probes_seconds_after_the_reset_but_the_tick_waits_its_grace() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    let (tick, timer) = h
+        .test_call("grace", |host| {
+            host.sleeps.put("ghost", NOW);
+            host.wake_due(NOW + 3);
+            let tick = host.sleeps.until("ghost");
+            host.sleep_timer_fired(NOW, NOW + 3);
+            (tick, host.sleeps.until("ghost"))
+        })
+        .unwrap();
+    assert_eq!((tick, timer), (Some(NOW), None));
+}

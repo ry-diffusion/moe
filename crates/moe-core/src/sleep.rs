@@ -10,6 +10,8 @@ use jiff::{Timestamp, ZonedDateTime};
 
 /// Seconds after the reset before sessions wake (the quota rarely resets to the second).
 pub const WAKE_GRACE: i64 = 60;
+/// The one-shot timer wakes this many seconds after the reset (card #854), the 1-minute tick being the fallback at [`WAKE_GRACE`].
+pub const TIMER_GRACE: i64 = 2;
 /// A sleep younger than this is never ended by a usage poll that shows free quota: the API can
 /// lag behind the rejection that started the sleep.
 pub const FREE_WAKE_GUARD: i64 = 5 * 60;
@@ -245,10 +247,20 @@ impl Sleeps {
 
     /// Keys whose reset (plus the grace) has passed, oldest first.
     pub fn due(&self, now: i64) -> Vec<String> {
+        self.due_after(now, WAKE_GRACE)
+    }
+
+    /// The earliest reset that has not yet passed its `grace` (what the one-shot timer waits for).
+    pub fn next_pending(&self, now: i64, grace: i64) -> Option<i64> {
+        self.0.values().copied().filter(|u| *u + grace > now).min()
+    }
+
+    /// [`Self::due`] with a chosen grace.
+    pub fn due_after(&self, now: i64, grace: i64) -> Vec<String> {
         let mut due: Vec<_> = self
             .0
             .iter()
-            .filter(|(_, u)| **u + WAKE_GRACE <= now)
+            .filter(|(_, u)| **u + grace <= now)
             .collect();
         due.sort_by_key(|(_, u)| **u);
         due.into_iter().map(|(k, _)| k.clone()).collect()
