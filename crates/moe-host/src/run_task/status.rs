@@ -74,7 +74,7 @@ fn step_phase(step: Option<&str>) -> &'static str {
 pub fn run_item(r: &Record, now: i64) -> TaskItem {
     TaskItem {
         id: r.id.clone(),
-        label: r.name.clone(),
+        label: r.remote().map_or_else(|| r.name.clone(), |h| format!("{} · {h}", r.name)),
         args: r.args.clone(),
         kind: r.kind,
         state: r.state,

@@ -110,7 +110,8 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
     let label = format!("{} ({})", r.name, Path::new(&r.project).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()));
     // 1. The queue of the kind.
     let q = Queue::named(&r.queue);
-    let cap = q.cap().unwrap_or_else(|| r.kind.default_cap());
+    // On another machine the runs of a project share one folder there: one at a time (ADR 0124).
+    let cap = q.cap().unwrap_or_else(|| if r.remote().is_some() { 1 } else { r.kind.default_cap() });
     if q.cap().is_none() {
         let _ = q.set_cap(cap);
     }
@@ -150,7 +151,7 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
             return end(r, State::Failed, None, Some(&format!("Error: the {} queue cannot be used: {e}", r.queue)));
         }
     };
-    let queue_name = r.kind.queue().to_string();
+    let queue_name = r.remote().unwrap_or(r.kind.queue()).to_string();
     let rr = std::cell::RefCell::new(r.clone());
     let kind_slot = waiter.wait(
         task_queue::POLL.min(Duration::from_millis(500)),
@@ -168,7 +169,7 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
     // 2. The machine's heavy queue for what compiles or runs tests (ADR 0114): gates and integrates go first.
     let heavy_cmd = moe_core::tasks::shell::commands(&r.cmd).iter().any(|w| w.first().is_some_and(|p| moe_core::tasks::shell::basename(p) == "cargo") && crate::cargo_shim::is_heavy(&w[1..], false));
     let mut _heavy = None;
-    if r.kind.heavy() || heavy_cmd {
+    if r.remote().is_none() && (r.kind.heavy() || heavy_cmd) {
         let hq = Queue::named(task_queue::HEAVY);
         let cores = task_queue::cores();
         let hcap = || hq.cap().unwrap_or_else(|| task_queue::default_heavy_slots(cores));
@@ -205,8 +206,23 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
         Err(e) => return end(r, State::Failed, None, Some(&format!("Error: cannot write the log: {e}"))),
     };
     let _ = writeln!(log, "$ {}\n# cwd: {}\n# run_task {} `{}` ({} queue)", r.cmd, r.cwd, r.id, r.name, r.kind.queue());
+    let (mut line, mut dir, mut stdin) = (r.cmd.clone(), std::path::PathBuf::from(&r.cwd), std::process::Stdio::null());
+    match (&r.host, &r.target, super::remote::checkout(&dir)) {
+        (Some(host), Some(target), Some((top, sub))) => {
+            let _ = writeln!(log, "# on {host}: sending the working tree by git, then running there");
+            line = super::remote::script("ssh", target, &top, &sub, &r.cmd);
+            dir = top;
+            // Held open by `child` until the run ends: closing it is what stops the command on the host.
+            stdin = std::process::Stdio::piped();
+        }
+        (Some(host), Some(_), None) => return end(r, State::Failed, None, Some(&format!("Error: {} is not a git checkout any more; nothing ran on {host}", r.cwd))),
+        (Some(host), None, _) => {
+            let _ = writeln!(log, "# {host} is not in the user's {}: running on this machine", super::remote::HOSTS_FILE);
+        }
+        _ => {}
+    }
     let mut cmd = std::process::Command::new("/bin/sh");
-    cmd.arg("-c").arg(format!("exec 2>&1\n{}", r.cmd)).current_dir(&r.cwd).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    cmd.arg("-c").arg(format!("exec 2>&1\n{line}")).current_dir(&dir).stdin(stdin).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
     let shim = crate::cargo_shim::shim_dir();
     let path = std::env::split_paths(&std::ffi::OsString::from(moe_acp::search_path())).filter(|d| *d != shim).collect::<Vec<_>>();
     if let Ok(p) = std::env::join_paths(path) {

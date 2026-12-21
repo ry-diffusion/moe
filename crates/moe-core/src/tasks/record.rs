@@ -139,9 +139,20 @@ pub struct Record {
     /// The runner process (so a restarted Moe can tell a live run from one that died).
     #[serde(default)]
     pub pid: Option<u32>,
+    /// The machine the task asked for (ADR 0124), by its name in the user's hosts file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// Where `ssh` reaches it. None with a `host`: the user has not listed that name, so the run is here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 impl Record {
+    /// The other machine it runs on, if any.
+    pub fn remote(&self) -> Option<&str> {
+        self.target.as_ref().and(self.host.as_deref())
+    }
+
     /// Seconds it ran (or has run until `now`).
     pub fn secs(&self, now: i64) -> i64 {
         let from = self.started.unwrap_or(self.created);
@@ -206,12 +217,13 @@ fn ordinal(n: usize) -> String {
 pub fn queued_message(r: &Record) -> String {
     let wait = r.why.as_ref().map_or_else(|| format!("queued in {}", r.kind.queue()), why_text);
     format!(
-        "run_task {id} `{name}` accepted: {wait}.\ncmd: {cmd}\nlog: {log}\nsummary: {summary}\nMoe sends you a short message when it starts and when it ends (with the first error lines). Do not poll; end your turn if you have nothing else to do.",
+        "run_task {id} `{name}` accepted{on}: {wait}.\ncmd: {cmd}\nlog: {log}\nsummary: {summary}\nMoe sends you a short message when it starts and when it ends (with the first error lines). Do not poll; end your turn if you have nothing else to do.",
         id = r.id,
         name = r.name,
         cmd = r.cmd,
         log = r.log,
         summary = r.summary,
+        on = r.remote().map_or_else(String::new, |h| format!(" on {h}")),
     )
 }
 

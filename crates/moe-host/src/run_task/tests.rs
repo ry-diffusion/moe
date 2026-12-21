@@ -17,7 +17,7 @@ fn project(name: &str, tasks: &str) -> PathBuf {
 }
 
 fn ask(cwd: &Path, name: &str, args: &str) -> Ask {
-    Ask { name: name.into(), args: args.into(), cwd: cwd.to_path_buf(), session: Some("key-a".into()), card: Some(7), perm_mode: "default".into() }
+    Ask { name: name.into(), args: args.into(), cwd: cwd.to_path_buf(), session: Some("key-a".into()), card: Some(7), perm_mode: "default".into(), on: None }
 }
 
 fn wait_for(r: &Record, what: &str, f: impl Fn(&Record) -> bool) -> Record {
@@ -322,5 +322,137 @@ fn a_card_runs_one_task_at_a_time_in_a_queue_while_other_cards_and_chat_keep_the
     wait_for(&second, "the second runs after", |x| x.state == State::Running || x.state.ended());
     for r in [&second, &other, &chat_a, &chat_b] {
         assert_eq!(wait_for(r, "the end", |x| x.state.ended()).state, State::Done);
+    }
+}
+
+// ---- a task on another machine (card #455, ADR 0124) -------------------------------------------------------------------------
+
+fn box_hosts() -> Result<remote::Hosts, String> {
+    remote::parse_hosts("box = \"user@example.com\"\n")
+}
+
+#[test]
+fn the_hosts_file_takes_only_plain_names_and_ssh_hosts() {
+    assert_eq!(box_hosts().unwrap()["box"], "user@example.com");
+    assert!(remote::parse_hosts("").unwrap().is_empty());
+    for bad in ["box = \"-oProxyCommand=x\"", "box = \"a b\"", "box = \"a;b\"", "box = \"\"", "local = \"a\"", "\"a/b\" = \"c\"", "box = 1", "box"] {
+        assert!(remote::parse_hosts(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_task_leaves_this_machine_only_for_one_the_user_listed() {
+    use moe_core::permrules::{PermRule, Verdict};
+    let p = project("on", "[[task]]\nname = \"b\"\ncmd = \"make build ${args}\"\non = \"box\"\n[[task]]\nname = \"ship\"\ncmd = \"./ship.sh\"\nqueue = \"deploy\"\n");
+    let none = || Ok(remote::Hosts::new());
+    let on = |name: &str, on: &str| Ask { on: Some(on.into()), perm_mode: "bypassPermissions".into(), ..ask(&p, name, "") };
+    let r = prepare_with(&ask(&p, "b", ""), &[], box_hosts).unwrap();
+    assert_eq!((r.remote(), r.target.as_deref(), r.queue.clone()), (Some("box"), Some("user@example.com"), remote::queue_name("box", &p)));
+    assert_eq!(status::run_item(&r, 0).label, "b · box");
+    // Declared but not listed (someone else's clone): here, in the usual queue.
+    let r = prepare_with(&ask(&p, "b", ""), &[], none).unwrap();
+    assert_eq!((r.remote(), r.host.as_deref(), r.queue.as_str()), (None, Some("box"), "build"));
+    let r = prepare_with(&on("b", "local"), &[], box_hosts).unwrap();
+    assert_eq!((r.host, r.queue.as_str()), (None, "build"), "the caller's local wins");
+    // Asked for by the caller and not listed: refused, with the names that are.
+    let e = prepare_with(&on("b", "prod"), &[], box_hosts).unwrap_err().to_string();
+    assert!(e.contains("no machine named \"prod\"") && e.ends_with(": box"), "{e}");
+    assert!(prepare_with(&on("ship", "box"), &[], box_hosts).unwrap_err().to_string().contains("only runs on this machine"));
+    assert!(prepare_with(&on("b", "box"), &[], || Err("broken".into())).unwrap_err().to_string().contains("broken"));
+    let deny = PermRule { verdict: Verdict::Deny, tool: "Bash".into(), pattern: Some("ssh *".into()), project: None };
+    assert!(prepare_with(&on("b", "box"), std::slice::from_ref(&deny), box_hosts).unwrap_err().to_string().contains("denies"));
+    assert!(prepare_with(&on("b", "local"), &[deny], box_hosts).is_ok(), "a rule about ssh does not touch a local run");
+}
+
+/// A git repository and an `ssh` that runs its command on this machine with the "host"'s own home.
+#[cfg(unix)]
+fn fake_host(name: &str) -> (PathBuf, PathBuf, String) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let d = std::env::temp_dir().join(format!("moe-rt-host-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let (repo, home, ssh) = (d.join("proj-a"), d.join("home"), d.join("ssh"));
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(&ssh, format!("#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\n[ \"$1\" = user@example.com ] || exit 255\nshift\nexport HOME='{0}'\ncd '{0}'\nexec /bin/sh -c \"$*\"\n", home.display())).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&repo, "init -q -b main");
+    (repo, home, ssh.display().to_string())
+}
+
+#[cfg(unix)]
+fn git(repo: &Path, args: &str) -> String {
+    let out = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]).args(args.split(' ')).current_dir(repo).output().unwrap();
+    assert!(out.status.success(), "git {args}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[cfg(unix)]
+fn on_box(repo: &Path, ssh: &str, sub: &str, cmd: &str) -> std::process::Child {
+    use std::process::Stdio;
+    std::process::Command::new("/bin/sh").arg("-c").arg(format!("exec 2>&1\n{}", remote::script(ssh, "user@example.com", repo, Path::new(sub), cmd))).current_dir(repo).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap()
+}
+
+/// Runs `cmd` to its end with stdin held open, as the runner does.
+#[cfg(unix)]
+fn run_on_box(repo: &Path, ssh: &str, sub: &str, cmd: &str) -> (Option<i32>, String) {
+    use std::io::Read as _;
+    let mut c = on_box(repo, ssh, sub, cmd);
+    let stdin = c.stdin.take();
+    let mut out = String::new();
+    c.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    let code = c.wait().unwrap().code();
+    drop(stdin);
+    (code, out)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_host_gets_the_exact_working_tree_and_keeps_its_build_cache() {
+    let (repo, home, ssh) = fake_host("tree");
+    for (f, text) in [(".gitignore", "target\n.env\n"), ("kept", "old"), ("gone", "x"), ("sub/it's", "s")] {
+        std::fs::write(repo.join(f), text).unwrap();
+    }
+    git(&repo, "add -A");
+    git(&repo, "commit -qm first");
+    let (code, out) = run_on_box(&repo, &ssh, "sub", "cat \"it's\"; mkdir -p ../target; echo warm > ../target/cache; echo junk > ../junk; exit 7");
+    assert_eq!((code, out.as_str()), (Some(7), "s"), "the command's own exit code and output, in its folder");
+    // Changed, removed, new and ignored files, none of them staged.
+    std::fs::write(repo.join("kept"), "new").unwrap();
+    std::fs::remove_file(repo.join("gone")).unwrap();
+    std::fs::write(repo.join("untracked"), "u").unwrap();
+    std::fs::write(repo.join(".env"), "SECRET").unwrap();
+    let before = (git(&repo, "status --porcelain"), git(&repo, "for-each-ref"));
+    let (code, out) = run_on_box(&repo, &ssh, "", "cat kept untracked target/cache; ls -A; git log --format=%an%s");
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.starts_with("newuwarm\n"), "{out}");
+    for absent in ["gone", "junk", ".env"] {
+        assert!(!out.lines().any(|l| l == absent), "{absent} is not there: {out}");
+    }
+    assert!(out.ends_with("moemoe run_task\n"), "one commit, no history and no name of the user: {out}");
+    assert_eq!((git(&repo, "status --porcelain"), git(&repo, "for-each-ref")), before, "the user's index and refs are as they were");
+    assert!(home.join(".cache/moe/tasks").is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_the_link_stops_the_command_on_the_host() {
+    let (repo, home, ssh) = fake_host("stop");
+    std::fs::write(repo.join("a"), "a").unwrap();
+    let pid_file = home.join("pid");
+    let mut c = on_box(&repo, &ssh, "", "sleep 300 & echo $! > ~/pid.tmp; mv ~/pid.tmp ~/pid; wait");
+    let t = Instant::now();
+    while !pid_file.exists() {
+        assert!(t.elapsed() < Duration::from_secs(20), "the command never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+    assert!(alive(pid));
+    drop(c.stdin.take());
+    let status = c.wait().unwrap();
+    assert!(!status.success());
+    let t = Instant::now();
+    while alive(pid) {
+        assert!(t.elapsed() < Duration::from_secs(10), "the command's child outlived the link");
+        std::thread::sleep(Duration::from_millis(20));
     }
 }

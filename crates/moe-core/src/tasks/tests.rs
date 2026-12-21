@@ -246,6 +246,8 @@ fn record(state: State) -> Record {
         errors: vec![],
         result: None,
         pid: None,
+        host: None,
+        target: None,
     }
 }
 

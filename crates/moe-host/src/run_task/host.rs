@@ -85,7 +85,7 @@ impl Host {
         self.save(sid);
     }
 
-    /// The `run_task` tool for session `sid`: `{name, args?}` starts a run; `{action: "list"}` lists the project's tasks and runs;
+    /// The `run_task` tool for session `sid`: `{name, args?, on?}` starts a run; `{action: "list"}` lists the project's tasks and runs;
     /// `{action: "cancel", id}` cancels one.
     pub fn run_task(&mut self, sid: u64, args: &Value) -> Result<String, String> {
         let s = self.session(sid).ok_or("no such session")?;
@@ -107,6 +107,11 @@ impl Host {
                 if let Some(e) = p.error {
                     text.push_str(&format!("\n(.moe/tasks.toml has an error: {e})"));
                 }
+                match super::remote::hosts() {
+                    Ok(h) if h.is_empty() => {}
+                    Ok(h) => text.push_str(&format!("\n\nMachines for `on` (listed by the user): {}", h.into_keys().collect::<Vec<_>>().join(", "))),
+                    Err(e) => text.push_str(&format!("\n\n({e})")),
+                }
                 if !runs.is_empty() {
                     text.push_str(&format!("\n\nYour runs:\n{}", runs.join("\n")));
                 }
@@ -123,7 +128,7 @@ impl Host {
             }
             "run" => {
                 let name = args["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).ok_or("name is required: the task's name in .moe/tasks.toml (action=list shows them)")?;
-                let ask = Ask { name: name.to_string(), args: args["args"].as_str().unwrap_or_default().to_string(), cwd, session: Some(key), card, perm_mode };
+                let ask = Ask { name: name.to_string(), args: args["args"].as_str().unwrap_or_default().to_string(), cwd, session: Some(key), card, perm_mode, on: args["on"].as_str().map(str::trim).filter(|o| !o.is_empty()).map(String::from) };
                 super::watch_tasks_of(&ask.cwd);
                 let r = super::start(&ask, &self.perm_rules).map_err(|e| e.to_string())?;
                 Ok(with_pending(moe_core::tasks::record::queued_message(&r)))

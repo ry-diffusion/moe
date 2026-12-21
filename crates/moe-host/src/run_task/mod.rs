@@ -16,6 +16,7 @@
 
 pub mod guard;
 pub mod host;
+pub mod remote;
 pub mod runner;
 pub mod status;
 
@@ -94,6 +95,8 @@ pub struct Ask {
     pub card: Option<i64>,
     /// The session's permission mode (`bypassPermissions` lets a confirmed task through, as a direct run went before).
     pub perm_mode: String,
+    /// The machine asked for in the call: a name of the user's hosts file, or `local`. It wins over the task's own `on`.
+    pub on: Option<String>,
 }
 
 /// Why a run was not started.
@@ -132,6 +135,28 @@ fn to_base36(mut n: u128) -> String {
 
 /// Resolves a task and writes its record (queued), without starting anything: [`start`] does both.
 pub fn prepare(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Record, StartError> {
+    prepare_with(ask, rules, remote::hosts)
+}
+
+/// Where a run goes: the machine's name and address (None, None: here; a name with no address: declared, not listed, so here).
+fn place(ask: &Ask, def: &tasks::TaskDef, hosts: impl FnOnce() -> Result<remote::Hosts, String>) -> Result<(Option<String>, Option<String>), StartError> {
+    let Some(name) = ask.on.as_ref().or(def.on.as_ref()).filter(|n| *n != remote::LOCAL) else { return Ok((None, None)) };
+    if def.kind().per_project() {
+        return Err(StartError::Refused(format!("`{}` is a {}: it only runs on this machine", def.name, def.kind().queue())));
+    }
+    let hosts = hosts().map_err(StartError::Refused)?;
+    let target = hosts.get(name).cloned();
+    if target.is_none() && ask.on.is_some() {
+        let known = hosts.keys().cloned().collect::<Vec<_>>().join(", ");
+        return Err(StartError::Refused(format!("no machine named {name:?}. Listed by the user in {}: {}", remote::HOSTS_FILE, if known.is_empty() { "none" } else { &known })));
+    }
+    if target.is_some() && remote::checkout(&ask.cwd).is_none() {
+        return Err(StartError::Refused("a task on another machine needs a git checkout: the code goes there by git".into()));
+    }
+    Ok((Some(name.clone()), target))
+}
+
+fn prepare_with(ask: &Ask, rules: &[moe_core::permrules::PermRule], hosts: impl FnOnce() -> Result<remote::Hosts, String>) -> Result<Record, StartError> {
     if ask.args.contains('\n') {
         return Err(StartError::Multiline);
     }
@@ -156,11 +181,16 @@ pub fn prepare(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Rec
     };
     let kind = def.kind();
     let project = p.root.display().to_string();
+    let (host, target) = place(ask, def, hosts)?;
     // The project's confirmation rules still apply (a deploy that needed the user's approval still does).
-    if let Some(rule) = moe_core::permrules::decide(rules, &project, &ask.cwd.display().to_string(), "Bash", Some(&cmd))
-        && rule.verdict == moe_core::permrules::Verdict::Deny
-    {
-        return Err(StartError::Refused(format!("a permission rule ({}) denies `{cmd}`; run_task does not lift it", rule.label())));
+    // On another machine a rule about ssh counts too.
+    let over_ssh = host.as_ref().filter(|_| target.is_some()).map(|h| format!("ssh {h} {cmd}"));
+    for line in std::iter::once(&cmd).chain(&over_ssh) {
+        if let Some(rule) = moe_core::permrules::decide(rules, &project, &ask.cwd.display().to_string(), "Bash", Some(line))
+            && rule.verdict == moe_core::permrules::Verdict::Deny
+        {
+            return Err(StartError::Refused(format!("a permission rule ({}) denies `{line}`; run_task does not lift it", rule.label())));
+        }
     }
     if def.needs_confirm() {
         let allowed = moe_core::permrules::decide(rules, &project, &ask.cwd.display().to_string(), "Bash", Some(&cmd)).is_some_and(|r| r.verdict == moe_core::permrules::Verdict::Allow);
@@ -180,7 +210,10 @@ pub fn prepare(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Rec
         id: id.clone(),
         name: def.name.clone(),
         kind,
-        queue: queue_name(kind, &p.root),
+        queue: match (&host, &target, remote::checkout(&ask.cwd)) {
+            (Some(h), Some(_), Some((top, _))) => remote::queue_name(h, &top),
+            _ => queue_name(kind, &p.root),
+        },
         cmd,
         args: ask.args.trim().to_string(),
         cwd: ask.cwd.display().to_string(),
@@ -199,6 +232,8 @@ pub fn prepare(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Rec
         errors: vec![],
         result: None,
         pid: None,
+        host,
+        target,
     })
 }
 

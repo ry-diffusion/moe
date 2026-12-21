@@ -34,11 +34,14 @@ pub struct TaskDef {
     /// The user must approve every run (deploys are confirmed by default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<bool>,
+    /// The machine it runs on, by its name in the user's `task-hosts.toml` (ADR 0124); unset, or a name the user has not listed: here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
 }
 
 impl TaskDef {
     pub fn new(name: &str, cmd: &str) -> Self {
-        Self { name: name.into(), cmd: cmd.into(), queue: None, confirm: None }
+        Self { name: name.into(), cmd: cmd.into(), queue: None, confirm: None, on: None }
     }
 
     /// The kind of this task: the declared queue when it names one, else the classification of the command.
@@ -189,7 +192,7 @@ pub fn listing(tasks: &[TaskDef]) -> String {
             seen.push(t.name.clone());
             new
         })
-        .map(|t| format!("- {}: `{}` [{}{}]", t.name, t.cmd, t.kind().queue(), if t.needs_confirm() { ", needs approval" } else { "" }))
+        .map(|t| format!("- {}: `{}` [{}{}{}]", t.name, t.cmd, t.kind().queue(), t.on.as_ref().map_or_else(String::new, |h| format!(", on {h}")), if t.needs_confirm() { ", needs approval" } else { "" }))
         .collect::<Vec<_>>()
         .join("\n")
 }
