@@ -108,8 +108,8 @@ fn every_switch_of_the_general_and_work_pages_sets_its_field(cx: &mut gpui::Test
 fn every_page_draws_and_the_panel_stays_open(cx: &mut gpui::TestAppContext) {
     let (m, vcx) = moe(cx);
     open(&m, vcx);
-    // General, Work, Engines, Bots, Rules, Plugins, Remote (card #749), Connections, Permissions.
-    for ix in 0..9 {
+    // General, Work, Engines, Bots, Rules, Plugins, Remote (card #749), Connections, Machines, Permissions, Advanced.
+    for ix in 0..11 {
         page(&m, vcx, ix);
         assert!(vcx.update(WindowExt::has_active_dialog), "page {ix} draws inside the panel");
     }
@@ -151,7 +151,7 @@ fn opening_settings_leaves_the_listener_off(cx: &mut gpui::TestAppContext) {
     });
     moe_host::settings::set_remote_enabled(true);
     open(&m, vcx);
-    for ix in 0..9 {
+    for ix in 0..11 {
         page(&m, vcx, ix);
     }
     assert!(remote.addr().is_none(), "the listener is off at every start");
@@ -169,7 +169,7 @@ fn theme(vcx: &mut gpui::VisualTestContext, dark: bool) {
 }
 
 /// The page index and one control each page draws (the debug selector it is found by).
-const PAGES: [(usize, &str, &str); 9] = [
+const PAGES: [(usize, &str, &str); 10] = [
     (0, "general", "appearance-dark"),
     (1, "work", "switch-set-thinking"),
     (2, "engines", "cli-claude"),
@@ -178,7 +178,8 @@ const PAGES: [(usize, &str, &str); 9] = [
     (5, "plugins", "open-plugins"),
     (6, "remote", "remote-page"),
     (7, "connections", "push-row"),
-    (8, "permissions", "perm-rules"),
+    (8, "machines", "machines-card"),
+    (9, "permissions", "perm-rules"),
 ];
 
 /// Narrows the open page to the rows that match `query` (the Engines page is longer than the panel, and the library draws only what fits).
@@ -253,7 +254,7 @@ fn native_rows_draw_disabled_with_a_warning_where_the_device_has_none(cx: &mut g
     open(&m, vcx);
     for dark in [false, true] {
         theme(vcx, dark);
-        for (ix, name, native_sel, query) in [(2, "engines", "cli-claude", "CLI"), (6, "remote", "remote-page", ""), (7, "connections", "push-row", "")] {
+        for (ix, name, native_sel, query) in [(2, "engines", "cli-claude", "CLI"), (6, "remote", "remote-page", ""), (7, "connections", "push-row", ""), (8, "machines", "machines-card", "")] {
             search(&m, vcx, query);
             page(&m, vcx, ix);
             settle_page(vcx);

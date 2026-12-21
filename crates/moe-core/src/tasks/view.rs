@@ -27,6 +27,9 @@ pub struct TaskItem {
     /// The session that asked (its key); None for Moe's own tasks.
     pub session: Option<String>,
     pub card: Option<i64>,
+    /// The machine it runs on, by its name in the user's hosts file (card #917); None: this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     /// A gate or integrate of Moe (no cancel, no terminal).
     pub moe: bool,
     pub log: Option<String>,

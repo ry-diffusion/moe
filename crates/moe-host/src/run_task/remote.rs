@@ -7,6 +7,9 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use moe_core::tasks::shell::quote;
 
@@ -21,10 +24,18 @@ const SSH_OPTIONS: &str = "-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveI
 
 pub type Hosts = BTreeMap<String, String>;
 
+/// Where the list is.
+pub fn hosts_path() -> PathBuf {
+    moe_db::data_dir().join(HOSTS_FILE)
+}
+
 /// The listed machines; none when the file does not exist.
 pub fn hosts() -> Result<Hosts, String> {
-    let path = moe_db::data_dir().join(HOSTS_FILE);
-    match std::fs::read_to_string(&path) {
+    hosts_in(&hosts_path())
+}
+
+pub fn hosts_in(path: &Path) -> Result<Hosts, String> {
+    match std::fs::read_to_string(path) {
         Ok(text) => parse_hosts(&text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Hosts::new()),
         Err(e) => Err(format!("{}: {e}", path.display())),
@@ -111,4 +122,115 @@ GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "$commit:refs/moe/
         url = quote(&format!("{target}:{dir}")),
         run = quote(&format!("bash -lc {}", quote(&on_host(&dir, sub, cmd)))),
     )
+}
+
+// ---- testing a machine (card #917) -------------------------------------------------------------------------------------------
+
+/// How long a test may take in all: past it the ssh is killed.
+pub const PROBE_LIMIT: Duration = Duration::from_secs(30);
+
+/// What a machine that answered has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probe {
+    pub git: bool,
+    pub cargo: bool,
+    /// Free bytes in the home, where the code and the builds go; None when `df` did not say.
+    pub free: Option<u64>,
+}
+
+/// Why a machine cannot be used, in the kinds the screen has words for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeError {
+    /// It wants a password or does not know the key.
+    Login,
+    /// Its host key was never accepted on this computer.
+    NewHost,
+    /// Its host key is not the one this computer knows.
+    HostChanged,
+    /// The address has no machine.
+    Address,
+    Unreachable,
+    TimedOut,
+    /// It answered, but the check did not run there (no bash).
+    Shell,
+    /// The local ssh did not start.
+    NoSsh(String),
+    Other(String),
+}
+
+/// Connects once to `target` as a task would (no password, a login shell) and asks what is there. It blocks for up to `limit` and only
+/// runs when the user asks. `ssh` is the program (tests give a script).
+pub fn probe(ssh: &str, target: &str, limit: Duration) -> Result<Probe, ProbeError> {
+    let check = r#"echo moe-probe
+command -v git >/dev/null 2>&1 && echo moe-git
+command -v cargo >/dev/null 2>&1 && echo moe-cargo
+echo "moe-free $(df -Pk "$HOME" 2>/dev/null | awk 'END { print $4 }')""#;
+    // ControlPath=none: an open shared connection would answer for a login that no longer works.
+    let mut child = Command::new(ssh)
+        .args(SSH_OPTIONS.split(' '))
+        .args(["-o", "ControlPath=none", target, &format!("bash -lc {}", quote(check))])
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| ProbeError::NoSsh(e.to_string()))?;
+    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let end = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ProbeError::TimedOut);
+            }
+            Err(e) => return Err(ProbeError::NoSsh(e.to_string())),
+        }
+    };
+    // A proxy command of the user's ssh configuration may keep the pipes open after ssh ended: never wait on them for long.
+    let text = |rx: mpsc::Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    let (out, err) = (text(out), text(err));
+    // A login shell may print a greeting first: only our own lines count.
+    if out.lines().any(|l| l == "moe-probe") {
+        let has = |word: &str| out.lines().any(|l| l == word);
+        let free = out.lines().find_map(|l| l.strip_prefix("moe-free ")).and_then(|kb| kb.trim().parse::<u64>().ok()).map(|kb| kb.saturating_mul(1024));
+        return Ok(Probe { git: has("moe-git"), cargo: has("moe-cargo"), free });
+    }
+    // 255 is ssh's own failure; anything else is the remote command's.
+    Err(if status.code() == Some(255) { why_not(&err) } else { ProbeError::Shell })
+}
+
+fn drain(pipe: Option<impl std::io::Read + Send + 'static>) -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    let _ = std::thread::Builder::new().name("moe-ssh-read".into()).spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
+    rx
+}
+
+/// The kind of an ssh failure, from what it printed.
+fn why_not(err: &str) -> ProbeError {
+    let e = err.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|w| e.contains(w));
+    if says(&["remote host identification has changed"]) {
+        ProbeError::HostChanged
+    } else if says(&["host key verification failed"]) {
+        ProbeError::NewHost
+    } else if says(&["permission denied", "too many authentication failures"]) {
+        ProbeError::Login
+    } else if says(&["could not resolve"]) {
+        ProbeError::Address
+    } else if says(&["timed out"]) {
+        ProbeError::TimedOut
+    } else if says(&["connection refused", "no route to host", "network is unreachable", "host is down"]) {
+        ProbeError::Unreachable
+    } else {
+        ProbeError::Other(err.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("ssh").to_string())
+    }
 }

@@ -87,6 +87,7 @@ impl<V: ShellReads + ShellActions> SettingsView<V> {
             NativeRow::Push => (i.t("set-push"), i.t("set-push-hint")),
             NativeRow::Remote => (i.t("set-remote"), i.t("set-remote-hint")),
             NativeRow::Connect => (i.t("set-connect"), String::new()),
+            NativeRow::Machines => (i.t("set-machines"), i.t("set-machines-hint")),
         };
         super::native_only_item(title, hint, i.t("set-native-only"), p)
     }
@@ -105,11 +106,16 @@ impl<V: ShellReads + ShellActions> Render for SettingsView<V> {
         let remote = self.native(NativeRow::Remote, window, cx, p);
         // The remote client is debug-only and off until its security review passes (card #604).
         let connect = cfg!(debug_assertions).then(|| self.native(NativeRow::Connect, window, cx, p));
+        let machines = self.native(NativeRow::Machines, window, cx, p);
         let m = main.read(cx);
         let i = m.i18n();
         let connections = super::page(i.t("set-connections"))
             .icon(gpui::component::Icon::empty().path(moe_core::ph!("globe-simple")))
             .group(super::group().item(push).items(connect));
+        // Not part of Connections: these machines only run tasks (ADR 0124), while "Connect to another Moe" shows that Moe's sessions.
+        let machines = super::page(i.t("set-machines-page"))
+            .icon(gpui::component::Icon::empty().path(moe_core::ph!("terminal-window")))
+            .group(super::group().item(machines));
         // Remote is a page of its own (card #749): the switch, the paired devices, the browser's origins and the pairing panel.
         let remote = super::page(i.t("set-remote-page"))
             .icon(gpui::component::Icon::empty().path(moe_core::ph!("laptop")))
@@ -136,7 +142,7 @@ impl<V: ShellReads + ShellActions> Render for SettingsView<V> {
         let sections: Vec<(String, Vec<super::Page>)> = vec![
             (i.t("set-sec-app"), vec![general, work]),
             (i.t("set-sec-agents"), vec![engines, bots, rules, plugins]),
-            (i.t("set-sec-access"), vec![remote, connections, perms]),
+            (i.t("set-sec-access"), vec![remote, connections, machines, perms]),
             // Last, so the everyday pages keep their places (card #740).
             (i.t("set-sec-advanced"), vec![advanced]),
         ];

@@ -66,6 +66,7 @@ mod chat_734;
 mod style_756;
 mod machine_749;
 mod screens_740;
+mod machines_917;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;

@@ -1220,7 +1220,7 @@ sb-card-working = trabalhando
 
 # Ajustes → Conectar a outro Moe (card #604, só em builds de debug)
 set-connect = Conectar a outro Moe
-set-connect-hint = Mostra as sessões e o quadro de um Moe que roda em outra máquina. Use o endereço de um túnel SSH ou de uma porta do Tailscale.
+set-connect-hint = Mostra as sessões e o quadro de um Moe que roda em outra máquina. Use o endereço de um túnel SSH ou de uma porta do Tailscale. Para rodar tasks em outra máquina, use a página Máquinas.
 set-connect-address = Endereço
 set-connect-token = Token do dispositivo
 set-connect-token-placeholder = Vazio: usa o que está salvo
@@ -1413,3 +1413,41 @@ task-note-failed = { $name } falhou em { $time }
 task-note-cancelled = { $name } cancelada após { $time }
 set-run-task = Tarefas pelo run_task
 set-run-task-hint = Comandos pesados ou com efeito (lint, build, test, typecheck, bundle, migrações, deploy) rodam nas filas do Moe pelo run_task; rodar um deles direto no shell de um agente é recusado. Desligado: a ferramenta some, nada é recusado, as tarefas na fila são canceladas e os logs apagados. Um projeto pode sair com enforce = false no .moe/tasks.toml.
+
+# Ajustes → Máquinas (card #917): os computadores que rodam tasks por SSH
+set-machines-page = Máquinas
+set-machines = Máquinas que rodam tasks
+set-machines-hint = Seus outros computadores (devboxes) onde o Moe pode rodar builds e testes por SSH. Eles só rodam tasks: para ver as sessões e o quadro de um Moe em outra máquina, use Conexões. Só você muda esta lista; os agentes não.
+set-machines-none = Nenhuma máquina ainda. Tudo roda neste computador.
+set-machines-add = Adicionar máquina
+set-machines-name = Nome
+set-machines-address = Endereço SSH
+set-machines-save = Salvar
+set-machines-cancel = Cancelar
+set-machines-edit = Editar
+set-machines-remove = Remover
+set-machines-remove-ask = Remover { $name } da lista? Nada é apagado naquela máquina.
+set-machines-test = Testar conexão
+set-machines-testing = Testando a conexão…
+set-machines-running = Rodando agora: { $task }
+set-machines-queued = Esperando para rodar: { $task }
+set-machines-ok = Funciona: conectou sem senha.
+set-machines-tools = git e cargo estão instalados.
+set-machines-no-git = Falta o git lá: o Moe precisa dele para enviar o código.
+set-machines-no-cargo = Falta o cargo lá: tasks de Rust não vão rodar.
+set-machines-free = { $gb } GB livres.
+set-machines-fail-login = A máquina recusou o acesso. O Moe conecta sem senha, então configure uma chave SSH para ela.
+set-machines-fail-new = Este computador nunca conectou nessa máquina. Conecte uma vez com ssh no terminal e aceite a chave dela.
+set-machines-fail-changed = A identidade dessa máquina não é a que este computador conhece. Descubra o motivo antes de usar.
+set-machines-fail-address = Nenhuma máquina foi encontrada nesse endereço.
+set-machines-fail-unreachable = A máquina não aceitou a conexão. Veja se ela está ligada e com o SSH ativo.
+set-machines-fail-timeout = A máquina demorou demais para responder. Veja se ela está ligada e acessível daqui.
+set-machines-fail-shell = Conectou, mas a verificação não rodou lá. O Moe precisa do bash nessa máquina.
+set-machines-fail-ssh = O Moe não conseguiu abrir o ssh neste computador: { $why }
+set-machines-fail-other = Não deu para conectar: { $why }
+set-machines-bad-name = Esse nome não serve. Use só letras sem acento, números, - e _; “local” é este computador.
+set-machines-bad-address = Esse endereço não serve. Escreva como usuario@example.com, sem espaços nem porta.
+set-machines-taken = Já existe uma máquina com esse nome.
+set-machines-changed = O arquivo mudou nesse meio-tempo, então nada foi salvo. Confira a lista e tente de novo.
+set-machines-broken = O Moe não consegue ler { $path }, então não vai mexer nele. Corrija o arquivo e a lista volta sozinha.
+set-machines-io = Não deu para salvar a lista: { $why }

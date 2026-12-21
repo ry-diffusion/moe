@@ -13,9 +13,9 @@ use super::moe_rooted;
 use crate::app::Moe;
 
 /// The pages, in order, and where a section starts: Moe (General, Work), Agents and extensions (Agents, Bots, Rules, Plugins), Access
-/// and safety (Remote, Connections, Permissions), Advanced.
-const PAGES: usize = 10;
-const SECTION_STARTS: [usize; 4] = [0, 2, 6, 9];
+/// and safety (Remote, Connections, Machines, Permissions), Advanced.
+const PAGES: usize = 11;
+const SECTION_STARTS: [usize; 4] = [0, 2, 6, 10];
 
 fn frames(vcx: &mut VisualTestContext, n: usize) {
     for _ in 0..n {
@@ -67,7 +67,7 @@ fn go(vcx: &mut VisualTestContext, state: &Entity<SettingsState>, ix: usize) {
 fn the_navigation_is_a_flat_list_and_every_page_is_in_view(cx: &mut gpui::TestAppContext) {
     let (_m, vcx, _view, state) = settings(cx, moe_i18n::Lang::En);
     // General (two titled groups), Bots (a group per bot) and Advanced (three groups), each on display in turn.
-    for open in [0, 3, 9] {
+    for open in [0, 3, 10] {
         go(vcx, &state, open);
         let (nav, list) = (b(vcx, "settings-nav"), b(vcx, "settings-nav-list"));
         let rows: Vec<Bounds<Pixels>> = (0..PAGES).map(|ix| b(vcx, &format!("settings-nav-{ix}"))).collect();
@@ -131,7 +131,7 @@ fn no_page_name_is_cut_in_either_language(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_search_finds_a_setting_inside_a_page(cx: &mut gpui::TestAppContext) {
     let (_m, vcx, view, state) = settings(cx, moe_i18n::Lang::En);
-    go(vcx, &state, 8);
+    go(vcx, &state, 9);
     // "keep Mac awake" is a row of General only.
     let search = view.read_with(vcx, |v, _| v.search.clone());
     vcx.update(|window, cx| gpui::Focusable::focus_handle(search.read(cx), cx).focus(window, cx));
@@ -173,10 +173,10 @@ fn the_search_finds_a_setting_inside_a_page(cx: &mut gpui::TestAppContext) {
 fn a_click_on_a_row_shows_its_page(cx: &mut gpui::TestAppContext) {
     let (_m, vcx, _view, state) = settings(cx, moe_i18n::Lang::En);
     assert!(drawn(vcx, "appearance-dark"), "General is the first page");
-    let at = b(vcx, "settings-nav-9").center();
+    let at = b(vcx, "settings-nav-10").center();
     vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
     vcx.simulate_click(at, gpui::Modifiers::none());
     frames(vcx, 10);
-    assert_eq!(state.read_with(vcx, |s, _| s.selected_index().page_ix), 9);
+    assert_eq!(state.read_with(vcx, |s, _| s.selected_index().page_ix), 10);
     assert!(drawn(vcx, "switch-set-blast-radius") && !drawn(vcx, "appearance-dark"), "Advanced is on display");
 }

@@ -302,7 +302,7 @@ pub mod demo {
     use moe_core::tasks::record::{Progress, Why};
 
     fn item(id: &str, label: &str, args: &str, kind: Kind, state: State) -> TaskItem {
-        TaskItem { id: id.into(), label: label.into(), args: args.into(), kind, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(40), session: Some("proj-a".into()), card: None, moe: false, log: Some("proj-a/log.txt".into()), result: None, errors: vec![] }
+        TaskItem { id: id.into(), label: label.into(), args: args.into(), kind, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(40), session: Some("proj-a".into()), card: None, host: None, moe: false, log: Some("proj-a/log.txt".into()), result: None, errors: vec![] }
     }
 
     /// The runs of a session of proj-a: a test running with a total, a lint running with none, a build waiting behind a card, a test
@@ -370,7 +370,7 @@ mod tests {
     const REPLY: &str = "run_task 20261220-ab12 `nextest` accepted: In the test queue: 2nd (behind #7).\ncmd: nextest -p proj-a\nlog: /q/x.txt\nsummary: /q/x.summary.txt\nMoe sends you a short message when it starts";
 
     fn item(state: State) -> TaskItem {
-        TaskItem { id: "20261220-ab12".into(), label: "nextest".into(), args: "-p proj-a\n--no-fail-fast".into(), kind: Kind::Test, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(30), session: Some("k".into()), card: None, moe: false, log: Some("/q/x.txt".into()), result: None, errors: vec![] }
+        TaskItem { id: "20261220-ab12".into(), label: "nextest".into(), args: "-p proj-a\n--no-fail-fast".into(), kind: Kind::Test, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(30), session: Some("k".into()), card: None, host: None, moe: false, log: Some("/q/x.txt".into()), result: None, errors: vec![] }
     }
 
     fn chip(t: TaskItem) -> TasksChip {

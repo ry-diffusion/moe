@@ -31,6 +31,8 @@ mod suggest;
 mod local_auth;
 mod settings_push;
 mod settings_remote;
+mod settings_machines;
+mod machines_file;
 #[cfg(debug_assertions)]
 mod settings_connect;
 mod settings_bots;

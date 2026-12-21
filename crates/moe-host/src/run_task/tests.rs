@@ -456,3 +456,69 @@ fn closing_the_link_stops_the_command_on_the_host() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+// ---- testing a machine (card #917) ----
+
+/// A fake `ssh` that runs `body` as a shell script.
+#[cfg(unix)]
+fn probe_with(name: &str, body: &str, limit: Duration) -> Result<remote::Probe, remote::ProbeError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let d = std::env::temp_dir().join(format!("moe-rt-probe-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let ssh = d.join("ssh");
+    std::fs::write(&ssh, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let r = remote::probe(&ssh.display().to_string(), "user@example.com", limit);
+    let _ = std::fs::remove_dir_all(&d);
+    r
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_asks_with_no_password_and_reads_the_tools_and_the_space() {
+    let long = Duration::from_secs(20);
+    // The script it sends really runs, behind the options a task uses.
+    let r = probe_with("real", "case \"$*\" in *BatchMode=yes*ConnectTimeout=*user@example.com*) ;; *) exit 255 ;; esac\nfor last; do :; done\nexec /bin/sh -c \"$last\"", long).unwrap();
+    assert!(r.git && r.free.is_some_and(|b| b > 0), "{r:?}");
+    let r = probe_with("greeting", "echo Welcome; echo moe-probe; echo moe-cargo; echo 'moe-free 2048'", long).unwrap();
+    assert_eq!(r, remote::Probe { git: false, cargo: true, free: Some(2048 * 1024) });
+    let r = probe_with("no-df", "echo moe-probe; echo 'moe-free '", long).unwrap();
+    assert_eq!(r.free, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_that_fails_says_which_kind_and_never_hangs() {
+    use remote::ProbeError as E;
+    let long = Duration::from_secs(20);
+    for (n, (said, want)) in [
+        ("user@example.com: Permission denied (publickey,password).", E::Login),
+        ("Host key verification failed.", E::NewHost),
+        ("@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.", E::HostChanged),
+        ("ssh: Could not resolve hostname example.com: unknown", E::Address),
+        ("ssh: connect to host example.com port 22: Operation timed out", E::TimedOut),
+        ("ssh: connect to host example.com port 22: Connection refused", E::Unreachable),
+        ("first\nsomething else\n", E::Other("something else".into())),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(probe_with(&format!("fail-{n}"), &format!("cat >&2 <<'X'\n{said}\nX\nexit 255"), long), Err(want), "{said}");
+    }
+    assert_eq!(probe_with("no-bash", "echo 'bash: not found' >&2; exit 127", long), Err(E::Shell));
+    let t = Instant::now();
+    assert_eq!(probe_with("slow", "exec sleep 60", Duration::from_millis(300)), Err(E::TimedOut));
+    assert!(t.elapsed() < Duration::from_secs(20));
+    assert!(matches!(remote::probe("/nonexistent/ssh", "user@example.com", long), Err(E::NoSsh(_))));
+}
+
+#[test]
+fn a_remote_run_names_its_machine_in_the_view() {
+    let p = project("view-host", "[[task]]\nname = \"build\"\ncmd = \"true\"\n");
+    let mut a = ask(&p, "build", "");
+    let here = prepare_with(&a, &[], box_hosts).unwrap();
+    assert_eq!(status::run_item(&here, here.created).host, None);
+    a.on = Some("box".into());
+    let there = prepare_with(&a, &[], box_hosts).unwrap();
+    assert_eq!(status::run_item(&there, there.created).host.as_deref(), Some("box"));
+}
