@@ -65,6 +65,18 @@ fn frame_of(spec: &Spec) -> Frame {
     }
 }
 
+/// The `tasks` scene: the composer's item with its list, and the run cards of the chat in a column of their own.
+struct TasksScene {
+    item: Entity<moe_ui::tasks_chip::demo::Demo>,
+    cards: Entity<moe_ui::task_card::demo::Demo>,
+}
+
+impl Render for TasksScene {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex().child(div().flex_none().w(gpui::px(500.)).h_full().child(self.item.clone())).child(div().flex_1().min_w_0().h_full().child(self.cards.clone()))
+    }
+}
+
 /// The id the shell gave the session with `key`.
 fn session_id(shell: &Entity<WebShell>, key: &str, cx: &App) -> Option<u64> {
     shell.read(cx).sessions().by_key(key).map(moe_proto::SessionRead::id)
@@ -74,7 +86,12 @@ fn session_id(shell: &Entity<WebShell>, key: &str, cx: &App) -> Option<u64> {
 pub fn render(spec: &Spec) -> Result<Shot, RenderError> {
     if spec.screen == Screen::Tasks {
         // The item on its own (the browser shell of the other scenes has no tasks: they are the desktop's), with its fictitious runs.
-        return Ok(moe_ui::snapshot::snapshot(frame_of(spec), |_, cx| cx.new(|_| moe_ui::tasks_chip::demo::Demo { lang: moe_i18n::Lang::En }))?);
+        // Beside it, the cards of the runs in the chat (card #856).
+        return Ok(moe_ui::snapshot::snapshot(frame_of(spec), |_, cx| {
+            let item = cx.new(|_| moe_ui::tasks_chip::demo::Demo { lang: moe_i18n::Lang::En });
+            let cards = cx.new(|_| moe_ui::task_card::demo::Demo { lang: moe_i18n::Lang::En });
+            cx.new(|_| TasksScene { item, cards })
+        })?);
     }
     let mut cx = moe_ui::snapshot::context()?;
     let slot: std::rc::Rc<std::cell::RefCell<Option<Entity<WebShell>>>> = std::rc::Rc::default();

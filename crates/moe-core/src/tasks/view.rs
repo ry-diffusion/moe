@@ -30,6 +30,11 @@ pub struct TaskItem {
     /// A gate or integrate of Moe (no cancel, no terminal).
     pub moe: bool,
     pub log: Option<String>,
+    /// The log's result line of an ended run (`2212 passed, 20 skipped`) and the first error lines of a failed one (card #856).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
 }
 
 /// One queue as the item sums it up: `Build 2/3`, `Test 1 waiting`, `Deploy ✓ 3 min`.
