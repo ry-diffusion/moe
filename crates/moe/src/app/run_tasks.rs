@@ -122,10 +122,11 @@ impl Moe {
         };
         let Some(tab) = tab else { return };
         self.panels.task_tabs.insert(r.id.clone());
-        self.panels.term_tab.insert(sid, tab);
         if !self.layout_of(sid).is_some_and(|l| l.shows(Pane::Terminal)) {
             self.toggle_pane(Pane::Terminal, window, cx);
         }
+        // Like a click on the tab: shown and given the keyboard (card #857).
+        self.local_term_select(sid, tab, window, cx);
         cx.notify();
     }
 }
