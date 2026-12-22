@@ -635,7 +635,7 @@ pub mod demo {
     use moe_core::tasks::record::Progress;
 
     fn item(id: &str, label: &str, kind: Kind, state: State) -> TaskItem {
-        TaskItem { id: id.into(), label: label.into(), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(180), session: Some("proj-a".into()), card: None, moe: false, log: Some("proj-a/build.txt".into()), result: None, errors: vec![] }
+        TaskItem { id: id.into(), label: label.into(), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(180), session: Some("proj-a".into()), card: None, host: None, moe: false, log: Some("proj-a/build.txt".into()), result: None, errors: vec![] }
     }
 
     /// A session of proj-a: a build running, a test waiting, a lint that failed, a deploy done and a format cancelled.
@@ -698,7 +698,7 @@ mod tests {
     use moe_core::tasks::record::Progress;
 
     fn item(id: &str, kind: Kind, state: State) -> TaskItem {
-        TaskItem { id: id.into(), label: format!("{}_a", kind.queue()), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: Some(180), session: Some("k".into()), card: None, moe: false, log: Some("/tmp/x.txt".into()), result: None, errors: vec![] }
+        TaskItem { id: id.into(), label: format!("{}_a", kind.queue()), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: Some(180), session: Some("k".into()), card: None, host: None, moe: false, log: Some("/tmp/x.txt".into()), result: None, errors: vec![] }
     }
 
     const STATES: [State; 5] = [State::Queued, State::Running, State::Done, State::Failed, State::Cancelled];

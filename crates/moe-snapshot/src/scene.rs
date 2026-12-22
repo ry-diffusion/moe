@@ -13,20 +13,24 @@ pub enum SettingsPage {
     Bots,
     Rules,
     Plugins,
+    Remote,
     Connections,
+    Machines,
     Permissions,
     Advanced,
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 9] = [
+    pub const ALL: [SettingsPage; 11] = [
         SettingsPage::General,
         SettingsPage::Work,
         SettingsPage::Engines,
         SettingsPage::Bots,
         SettingsPage::Rules,
         SettingsPage::Plugins,
+        SettingsPage::Remote,
         SettingsPage::Connections,
+        SettingsPage::Machines,
         SettingsPage::Permissions,
         SettingsPage::Advanced,
     ];
@@ -44,7 +48,9 @@ impl SettingsPage {
             SettingsPage::Bots => "bots",
             SettingsPage::Rules => "rules",
             SettingsPage::Plugins => "plugins",
+            SettingsPage::Remote => "remote",
             SettingsPage::Connections => "connections",
+            SettingsPage::Machines => "machines",
             SettingsPage::Permissions => "permissions",
             SettingsPage::Advanced => "advanced",
         }
@@ -58,6 +64,7 @@ impl SettingsPage {
             "motores" | "agentes" => Some(SettingsPage::Engines),
             "regras" => Some(SettingsPage::Rules),
             "conexoes" | "conexões" => Some(SettingsPage::Connections),
+            "maquinas" | "máquinas" => Some(SettingsPage::Machines),
             "permissoes" | "permissões" => Some(SettingsPage::Permissions),
             "avancado" | "avançado" => Some(SettingsPage::Advanced),
             _ => None,

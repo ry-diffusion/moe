@@ -40,8 +40,9 @@ pub fn left_width(ui: &Ui) -> f32 {
 }
 pub const BAR_H: f32 = crate::chrome::BAR_H;
 const ROW_H: f32 = ROW_LIST;
-/// The row of a card's agent: the task's name over its model, state and time (card #973).
-const AGENT_ROW_H: f32 = 44.;
+/// The row of a card's agent: the task's name over its model, state and time (card #973). The two lines take 44 units, so this leaves
+/// 5 above and below them.
+const AGENT_ROW_H: f32 = 54.;
 
 /// The menu body of a row, as the shell builds it.
 pub type MenuFn = Rc<dyn Fn(gpui::component::menu::PopupMenu, &mut gpui::Window, &mut Context<gpui::component::menu::PopupMenu>) -> gpui::component::menu::PopupMenu>;
@@ -172,21 +173,28 @@ impl Ui {
         };
         let badge = show_badge.then(|| leading_card_id(s).and_then(|card_id| crate::card_badge::badge_element(reads, card_id, s.role(), &p))).flatten();
         // Card #745: a worker row shows the model it runs on.
-        let model_chip = (s.role() == "worker").then(|| crate::card_badge::model_chip(s.model(), &p)).flatten();
+        // On two lines it is quiet text: a filled chip in every row was as tall as the space it had.
+        let model = s.model().filter(|m| s.role() == "worker" && !m.is_empty());
         let reset = row_reset(reads, s).map(|until| h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(reads.sleep_clock(until)));
         let ago = s.has_activity().then(|| div().flex_none().text_right().text_size(z(TXT_SM)).text_color(if on || multi_on { p.on_sel() } else { p.subtle }).child(reads.ago(s.last_activity())));
         let name = div().debug_selector(move || format!("srow-title-{id}")).min_w_0().truncate().child(title.clone());
         let body = if two_lines {
-            let meta = h_flex().debug_selector(move || format!("srow-meta-{id}")).w_full().gap(z(SP_2)).items_center();
-            v_flex().flex_1().min_w_0().gap(z(SP_1 / 2.)).child(name.w_full()).child(meta.children(model_chip).children(badge).children(reset).children(ago))
+            // The dot and the time share the right edge, one on each line.
+            let line = || h_flex().w_full().gap(z(SP_2)).items_center();
+            let color = if on || multi_on { p.on_sel() } else { p.subtle };
+            let model = model.map(|m| div().min_w_0().truncate().text_size(z(TXT_SM)).font_weight(FontWeight::NORMAL).text_color(color).child(crate::card_badge::model_label(m)));
+            let meta = line().debug_selector(move || format!("srow-meta-{id}")).children(model).children(badge).children(reset).child(div().flex_1()).children(ago);
+            v_flex().flex_1().min_w_0().gap(z(SP_1 / 2.)).child(line().child(name.flex_1()).child(indicator)).child(meta)
         } else {
-            h_flex().flex_1().min_w_0().gap(z(SP_2)).child(name.flex_1()).children(model_chip).children(badge).children(reset).children(ago)
+            let model_chip = crate::card_badge::model_chip(model, &p);
+            h_flex().flex_1().min_w_0().gap(z(SP_2)).child(name.flex_1()).children(model_chip).children(badge).children(reset).children(ago).child(indicator)
         };
         let vis = visible.clone();
         let bulk_ids: Option<Vec<u64>> = (multi_on && selected.len() > 1).then(|| selected.iter().copied().collect());
         let menu = reads.session_menu(id, bulk_ids, cx);
         h_flex()
             .id(eid("srow", id))
+            .debug_selector(move || format!("srow-{id}"))
             .relative()
             .w_full()
             .h(z(if two_lines { AGENT_ROW_H } else { ROW_H }))
@@ -207,7 +215,6 @@ impl Ui {
                 icon_slot(img(format!("agents/{}.svg", s.agent_code())).size(z(SP_4))).into_any_element()
             })
             .child(body)
-            .child(indicator)
             .when_some(leading_card_id(s).and_then(|cid| reads.card_popover(cid)), |d, pop| d.tooltip(move |_, cx| pop(cx)))
             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                 this.click_session(id, ev.modifiers(), &vis, cx);

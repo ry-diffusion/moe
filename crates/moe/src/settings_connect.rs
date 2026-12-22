@@ -23,6 +23,7 @@ use moe_host::ws_client::{Link, Refusal, Secret, WsConfig};
 use moe_i18n::I18n;
 use moe_proto::ErrorCode;
 
+use crate::settings_machines::labelled;
 use crate::theme::Pal;
 
 /// What the last action said.
@@ -297,11 +298,6 @@ impl ConnectSection {
         }
         v
     }
-}
-
-/// A field with its name above it.
-fn labelled(label: String, input: &Entity<InputState>, p: Pal) -> gpui::Div {
-    v_flex().flex_1().min_w_0().gap(px(6.)).child(div().text_size(px(12.)).text_color(p.muted).child(label)).child(Input::new(input).small())
 }
 
 impl Render for ConnectSection {
