@@ -6,8 +6,13 @@
 //! Measured on this Mac (cargo 1.100.1, 2026-12-20): a workspace of 4 crates whose build scripts sleep 1.5 s ran 4 at once with -j4,
 //! 2 with a 1-token fifo, 1 with an empty one; two cargos on a 1-token fifo ran 3 at once. Only `CARGO_MAKEFLAGS` is set, never
 //! `MAKEFLAGS`, but cargo passes it on to build scripts and those that run `make` hand it to make: so the jobserver is on only when the
-//! `make` on PATH is GNU Make 4.4 or later (the make 3.81 of macOS stops on a fifo jobserver; it broke vendored OpenSSL on 2026-12-20). The path must not contain whitespace (cargo splits on it and
+//! `make` those cargos find is GNU Make 4.4 or later (the make 3.81 of macOS stops on a fifo jobserver; it broke vendored OpenSSL on 2026-12-20). The path must not contain whitespace (cargo splits on it and
 //! falls back to its own -j with a warning), so the fifo lives in the queues' directory under the temp dir.
+//!
+//! Homebrew installs GNU Make as `gmake`, with a `make` in its `gnubin` directory (card #977). That directory goes first on PATH only
+//! where the jobserver goes too ([`env`] and the cargo shim), so the user's own `make` stays what it was.
+//!
+//! A killed cargo never returns its tokens: [`top_up`] puts them back whenever no heavy slot is held.
 
 use std::path::{Path, PathBuf};
 
@@ -46,7 +51,6 @@ static OPEN: std::sync::Mutex<Option<(std::fs::File, String)>> = std::sync::Mute
 #[cfg(unix)]
 #[allow(unsafe_code)]
 pub fn open_at(path: &Path, tokens: usize) -> std::io::Result<(std::fs::File, String)> {
-    use std::io::{Read as _, Write as _};
     use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _};
     let flags = makeflags(path, tokens).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "the jobserver path has whitespace"))?;
@@ -68,14 +72,41 @@ pub fn open_at(path: &Path, tokens: usize) -> std::io::Result<(std::fs::File, St
     }
     // Read and write: opening never blocks waiting for the other end, and the fifo stays alive while Moe runs.
     let mut file = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(path)?;
-    let mut buf = [0u8; 256];
-    while let Ok(n) = file.read(&mut buf) {
-        if n == 0 {
-            break;
-        }
+    reset(&mut file, tokens)?;
+    Ok((file, flags))
+}
+
+/// Sets the fifo to exactly `tokens` tokens and returns how many it held. It drains and refills, because FIONREAD answers 0 on a macOS fifo.
+#[cfg(unix)]
+fn reset(file: &mut std::fs::File, tokens: usize) -> std::io::Result<usize> {
+    use std::io::{Read as _, Write as _};
+    let (mut had, mut buf) = (0, [0u8; 256]);
+    while let Ok(n @ 1..) = file.read(&mut buf) {
+        had += n;
     }
     file.write_all(&vec![b'+'; tokens])?;
-    Ok((file, flags))
+    Ok(had)
+}
+
+/// Puts back the tokens killed cargos took. Call it only while no heavy slot is held (every cargo with the jobserver holds one).
+#[cfg(unix)]
+pub fn top_up() {
+    let mut g = OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some((file, flags)) = g.as_mut() else { return };
+    let Some(tokens) = tokens_of(flags) else { return };
+    match reset(file, tokens) {
+        Ok(had) if had != tokens => tracing::info!(had, tokens, "jobserver tokens were off (a killed cargo takes its own); reset"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "could not refill the jobserver"),
+    }
+}
+
+#[cfg(not(unix))]
+pub fn top_up() {}
+
+/// The token count in a value of [`makeflags`].
+pub fn tokens_of(flags: &str) -> Option<usize> {
+    flags.strip_prefix("-j")?.split_whitespace().next()?.parse().ok()
 }
 
 /// Starts the machine's jobserver from the settings (once per process; later calls return the same value). None when it is off or
@@ -103,7 +134,17 @@ pub fn ensure() -> Option<String> {
     }
 }
 
-/// Whether the `make` on PATH understands a fifo jobserver (GNU Make 4.4 or later). Cargo hands its jobserver to build scripts, and
+/// Homebrew's directory with GNU Make under the name `make` (Apple silicon, then Intel).
+fn gnu_make_dir() -> Option<&'static Path> {
+    ["/opt/homebrew/opt/make/libexec/gnubin", "/usr/local/opt/make/libexec/gnubin"].into_iter().map(Path::new).find(|d| d.join("make").is_file())
+}
+
+/// `path` with Homebrew's GNU Make first, when it is installed.
+pub fn make_first(path: &str) -> String {
+    gnu_make_dir().map_or_else(|| path.to_owned(), |d| format!("{}:{path}", d.display()))
+}
+
+/// Whether the `make` a cargo with the jobserver finds (Homebrew's, else the one on PATH) understands a fifo jobserver (GNU Make 4.4 or later). Cargo hands its jobserver to build scripts, and
 /// those that run `make` (openssl-src, any vendored C library) pass it on: the make 3.81 of macOS stops with "invalid --jobserver-fds
 /// string 'fifo:…'". So with an older make, or none, there is no machine jobserver; the heavy queue's slots and the job budget still cap the
 /// load. Checked once per process.
@@ -111,7 +152,7 @@ pub fn ensure() -> Option<String> {
 fn make_knows_fifo() -> bool {
     static KNOWS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *KNOWS.get_or_init(|| {
-        let out = std::process::Command::new("make").arg("--version").output();
+        let out = std::process::Command::new(gnu_make_dir().map_or_else(|| "make".into(), |d| d.join("make"))).arg("--version").output();
         let first = out.ok().map_or_else(String::new, |o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or_default().to_owned());
         let knows = gnu_make_has_fifo(&first);
         tracing::info!(make = %first, knows, "fifo jobserver needs GNU Make 4.4 or later on PATH");
@@ -132,9 +173,9 @@ pub fn ensure() -> Option<String> {
     None
 }
 
-/// The environment pair for a cargo run, when the jobserver is on.
-pub fn env() -> Option<(&'static str, String)> {
-    ensure().map(|v| ("CARGO_MAKEFLAGS", v))
+/// The environment for a cargo run, when the jobserver is on: its value, and a PATH whose `make` understands it.
+pub fn env() -> Vec<(&'static str, String)> {
+    ensure().map_or_else(Vec::new, |v| vec![("CARGO_MAKEFLAGS", v), ("PATH", make_first(&moe_acp::search_path()))])
 }
 
 #[cfg(test)]
@@ -164,6 +205,25 @@ mod tests {
     fn a_path_with_a_space_is_refused_because_cargo_splits_it() {
         assert_eq!(makeflags(Path::new("/var/folders/x/T/moe/jobserver.fifo"), 8).as_deref(), Some("-j8 --jobserver-auth=fifo:/var/folders/x/T/moe/jobserver.fifo"));
         assert_eq!(makeflags(Path::new("/Users/me/Library/Application Support/Moe/f"), 8), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tokens_a_killed_cargo_took_are_put_back() {
+        use std::io::{Read as _, Write as _};
+        let path = std::env::temp_dir().join(format!("moe-js-topup-{}.fifo", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let (mut f, flags) = open_at(&path, 5).unwrap();
+        assert_eq!(tokens_of(&flags), Some(5));
+        let mut buf = [0u8; 64];
+        f.read_exact(&mut buf[..3]).unwrap();
+        reset(&mut f, 5).unwrap();
+        assert_eq!(f.read(&mut buf).unwrap(), 5, "the three lost tokens are back");
+        reset(&mut f, 5).unwrap();
+        f.write_all(b"++").unwrap();
+        reset(&mut f, 5).unwrap();
+        assert_eq!(f.read(&mut buf).unwrap(), 5, "extra tokens are removed");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[cfg(unix)]

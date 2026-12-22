@@ -275,9 +275,9 @@ fn ensure_dirs(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
-/// The environment a runner gets from the Host: the machine's jobserver. The runner adds its job budget when it takes its slot.
+/// The environment a runner gets from the Host: the machine's jobserver and the `make` that understands it. The runner adds its job budget when it takes its slot.
 fn runner_env() -> Vec<(String, String)> {
-    crate::jobserver::env().map_or_else(Vec::new, |(k, v)| vec![(k.to_string(), v)])
+    crate::jobserver::env().into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
 /// Resolves, records and starts a run. The reply carries the id, the place and the paths; the run lives on its own from here.

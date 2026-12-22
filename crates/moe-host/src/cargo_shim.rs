@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 
 use crate::task_queue::{self, Hold, Priority, Queue};
 
+/// The machine's jobserver in an agent's environment; the shim hands it to the cargo it runs.
+pub const JOBSERVER_ENV: &str = "MOE_JOBSERVER";
+
 /// The subcommands that wait for a heavy slot.
 const HEAVY: &[&str] = &["build", "b", "check", "c", "clippy", "test", "t", "nextest", "run", "r", "bench", "doc", "d", "fix", "install", "miri"];
 
@@ -151,6 +154,9 @@ pub fn main(args: &[String]) -> i32 {
                     // Values Moe put in the agent's environment (MOE_HEAVY_BUDGET) are replaced by the share of the moment; the user's are kept when smaller.
                     let moe_set = std::env::var_os("MOE_HEAVY_BUDGET").is_some();
                     cmd.envs(task_queue::budget_env(cores, running, |k| if moe_set { None } else { std::env::var(k).ok() }));
+                    if let Ok(flags) = std::env::var(JOBSERVER_ENV) {
+                        cmd.env("CARGO_MAKEFLAGS", flags).env("PATH", crate::jobserver::make_first(&path.to_string_lossy()));
+                    }
                     _slot = Some(slot);
                 }
             }

@@ -247,7 +247,7 @@ pub struct JobserverStatus {
 /// The machine's jobserver now.
 pub fn jobserver_status() -> Option<JobserverStatus> {
     let flags = crate::jobserver::ensure()?;
-    let tokens = flags.strip_prefix("-j").and_then(|r| r.split_whitespace().next()).and_then(|n| n.parse().ok())?;
+    let tokens = crate::jobserver::tokens_of(&flags)?;
     Some(JobserverStatus { tokens, path: crate::jobserver::fifo_path() })
 }
 
@@ -321,6 +321,9 @@ pub fn snapshot() -> Snapshot {
         let spawned = std::thread::Builder::new().name("moe-heavy-status".into()).spawn(|| {
             loop {
                 let s = read_snapshot();
+                if s.status.held == 0 {
+                    crate::jobserver::top_up();
+                }
                 *SNAPSHOT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(s);
                 std::thread::sleep(SNAPSHOT_EVERY);
             }
@@ -339,8 +342,10 @@ pub fn agent_env(card: i64, search_path: &str) -> Vec<(String, String)> {
     // A cargo run by its full path skips the shim: it still gets the share of a full queue (cores / slots). The shim replaces these
     // with the share of the moment when it takes its slot (MOE_HEAVY_BUDGET says the values are Moe's, not the user's).
     env.extend(task_queue::budget_env(task_queue::cores(), heavy_slots(), |_| None).into_iter().map(|(k, v)| (k.to_string(), v)));
-    if let Some((k, v)) = crate::jobserver::env() {
-        env.push((k.to_string(), v));
+    // Not CARGO_MAKEFLAGS: a login shell puts macOS's old make first again, and a cargo that skips the shim would hand it the fifo. The
+    // shim turns this into CARGO_MAKEFLAGS together with the right make.
+    if let Some(v) = crate::jobserver::ensure() {
+        env.push((crate::cargo_shim::JOBSERVER_ENV.to_string(), v));
     }
     if let Some(dir) = crate::cargo_shim::install() {
         env.push(("PATH".into(), format!("{}:{search_path}", dir.display())));
@@ -361,7 +366,8 @@ mod tests {
         assert_eq!(get("MOE_CARD").as_deref(), Some("42"));
         assert_eq!(get("CARGO_BUILD_JOBS"), Some(task_queue::job_budget(task_queue::cores(), heavy_slots()).to_string()));
         // The jobserver is there only when the make on PATH takes a fifo (GNU Make 4.4+); the make 3.81 of macOS does not.
-        assert_eq!(get("CARGO_MAKEFLAGS").is_some_and(|v| v.contains("--jobserver-auth=fifo:")), crate::jobserver::ensure().is_some());
+        assert_eq!(get("CARGO_MAKEFLAGS"), None, "only the shim sets it, with the make that understands it");
+        assert_eq!(get(crate::cargo_shim::JOBSERVER_ENV).is_some_and(|v| v.contains("--jobserver-auth=fifo:")), crate::jobserver::ensure().is_some());
         let path = get("PATH").unwrap();
         assert!(path.starts_with(&crate::cargo_shim::shim_dir().display().to_string()) && path.ends_with(":/usr/bin:/bin"), "{path}");
         assert!(crate::cargo_shim::shim_dir().join("cargo").is_file());
