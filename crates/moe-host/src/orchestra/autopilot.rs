@@ -284,6 +284,7 @@ impl ProbeExt for ProjectProbe {
             return probe;
         }
         probe.checked = true;
+        probe.batch = super::batch::batch_limit(project);
         probe.head = git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
         probe.dirty = git(project, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty());
         probe
@@ -1016,9 +1017,14 @@ impl Host {
         // a. integrate one ready card (the Host decides which, and why a project waits)
         if let Some(id) = self.autopilot_integrate_step(project, &probe, &cards, reads) {
             // Started on the runtime; the spawn pass below sees the merge lock (it is one actor message after the other).
-            match self.integrate_start(id, project) {
-                Ok(m) => tracing::info!(card = id, "autopilot: integrating: {m}"),
-                Err(e) => self.autopilot_skip(project, &format!("integrate #{id}: {}", super::short(&e, 160))),
+            // Card #971: the other ready cards join it when the project batches; it goes alone otherwise.
+            let others: Vec<i64> = cards.iter().filter(|c| c.lane == "ready").map(|c| c.id).collect();
+            match self.integrate_batch_start(id, &others, project, probe.batch, None) {
+                Some(m) => tracing::info!(card = id, "autopilot: {m}"),
+                None => match self.integrate_start(id, project) {
+                    Ok(m) => tracing::info!(card = id, "autopilot: integrating: {m}"),
+                    Err(e) => self.autopilot_skip(project, &format!("integrate #{id}: {}", super::short(&e, 160))),
+                },
             }
         }
         // c. spawn into free slots, d. disk

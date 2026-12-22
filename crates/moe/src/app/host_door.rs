@@ -685,7 +685,7 @@ impl Moe {
     pub(crate) fn door_card_badge_state(&self, id: i64) -> Option<(String, bool, bool, bool)> {
         let c = self.snap.cards_by_id.get(&id)?;
         let (back, reviewing) = self.snap.card_flags.get(&id).copied().unwrap_or_default();
-        Some((c.lane.clone(), back, reviewing, self.snap.integrating == Some(id)))
+        Some((c.lane.clone(), back, reviewing, self.snap.integrating == Some(id) || self.snap.integrating_batch.contains(&id)))
     }
 
     pub(crate) fn door_persona_name(&self, card: i64) -> Option<String> {

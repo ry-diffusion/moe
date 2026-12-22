@@ -109,6 +109,8 @@ pub struct Snapshot {
     pub personas_by_card: Arc<std::collections::HashMap<i64, crate::orchestra::personas::PersonaView>>,
     pub card_flags: Arc<std::collections::HashMap<i64, (bool, bool)>>,
     pub integrating: Option<i64>,
+    /// The cards of the running batch not settled yet (card #971); empty for a lone integrate.
+    pub integrating_batch: Vec<i64>,
     pub keep_awake_hold: Option<usize>,
     pub sleeps: moe_core::sleep::Sleeps,
     pub profile_limits: std::collections::HashMap<(moe_acp::AgentKind, Option<String>), crate::limits::PlanLimits>,
@@ -160,6 +162,7 @@ impl Snapshot {
             personas_by_card: h.personas_by_card.clone(),
             card_flags: h.card_flags.clone(),
             integrating: h.integrating,
+            integrating_batch: h.batch.as_ref().map(|b| b.pending.clone()).unwrap_or_default(),
             keep_awake_hold: h.keep_awake.is_some().then_some(h.keep_awake_count),
             sleeps: h.sleeps.clone(),
             profile_limits: h.profile_limits.clone(),
