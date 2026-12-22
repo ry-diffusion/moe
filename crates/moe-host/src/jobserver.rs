@@ -150,6 +150,15 @@ pub fn make_first(path: &str) -> String {
     gnu_make_dir().map_or_else(|| path.to_owned(), |d| format!("{}:{path}", d.display()))
 }
 
+/// The start of a script for a login shell. That shell puts /usr/bin first again after it reads our PATH, so the script sets it once more.
+/// Empty when the jobserver is off.
+pub fn login_prefix() -> String {
+    match (ensure(), gnu_make_dir()) {
+        (Some(_), Some(d)) => format!("export PATH=\"{}:$PATH\"; ", d.display()),
+        _ => String::new(),
+    }
+}
+
 /// Whether the `make` a cargo with the jobserver finds (Homebrew's, else the one on PATH) understands a fifo jobserver (GNU Make 4.4 or later). Cargo hands its jobserver to build scripts, and
 /// those that run `make` (openssl-src, any vendored C library) pass it on: the make 3.81 of macOS stops with "invalid --jobserver-fds
 /// string 'fifo:…'". So with an older make, or none, there is no machine jobserver; the heavy queue's slots and the job budget still cap the

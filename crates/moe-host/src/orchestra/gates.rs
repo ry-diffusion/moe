@@ -893,7 +893,7 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     let (Some(cmd), Some(label)) = (cmd, label) else { return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into()) };
     tracing::info!(dir = %dir.display(), cmd = %label, parallel = config.plan.as_ref().is_some_and(|p| p.parallel), "gates running");
     let started = std::time::Instant::now();
-    let mut command = crate::platform::shell_command(&format!("({cmd}) 2>&1{}", crate::resources::gate_marker(dir)), true);
+    let mut command = crate::platform::shell_command(&format!("{}({cmd}) 2>&1{}", crate::jobserver::login_prefix(), crate::resources::gate_marker(dir)), true);
     command.current_dir(dir).env("PATH", moe_acp::search_path());
     // A server that serialised itself would time this run out (card #637): stop it before it is used.
     if let Some((_, bin)) = env.iter().find(|(k, _)| *k == "RUSTC_WRAPPER") {
@@ -1664,6 +1664,18 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// The vendored OpenSSL of an integrate got the fifo with macOS's make 3.81, which stops on it (2026-12-22, card #977).
+    #[test]
+    fn a_gate_that_gets_the_jobserver_finds_a_make_that_takes_it() {
+        let d = moe_tmp::TempPath::dir("moe-gate-make");
+        std::fs::write(d.join("Makefile"), "all:\n\t@echo made\n").unwrap();
+        // As cargo hands it to a build script: the old make ignores --jobserver-auth and stops on --jobserver-fds.
+        let cmd = "test -z \"$CARGO_MAKEFLAGS\" || { A=\"${CARGO_MAKEFLAGS##*=}\"; MAKEFLAGS=\"-j --jobserver-fds=$A --jobserver-auth=$A\" make; }";
+        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: Some(cmd.into()), timeout: Duration::from_secs(30), plan: None, phase: GatePhase::Integrate, extra_env: vec![] });
+        assert!(ok, "{out}");
+        assert_eq!(out.contains("made"), crate::jobserver::ensure().is_some(), "{out}");
+    }
+
     #[test]
     fn the_gate_command_sees_its_phase() {
         let d = tmp("gates-phase-env");
