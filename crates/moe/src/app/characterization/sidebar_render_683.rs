@@ -111,6 +111,10 @@ fn an_agent_row_shows_the_task_name_over_its_model_and_time(cx: &mut gpui::TestA
         let title = vcx.debug_bounds(Box::leak(format!("srow-title-{worker}").into_boxed_str())).expect("the worker's title is drawn");
         let meta = vcx.debug_bounds(Box::leak(format!("srow-meta-{worker}").into_boxed_str())).expect("its second line is drawn");
         let column = vcx.debug_bounds("sb-footer").unwrap();
+        let row = vcx.debug_bounds(Box::leak(format!("srow-{worker}").into_boxed_str())).expect("the row is drawn");
+        let (above, below) = (title.top() - row.top(), row.bottom() - meta.bottom());
+        assert!(above >= gpui::px(4.) && below >= gpui::px(4.), "dark={dark}: both lines are inside the row with air around them: {above:?} {below:?}");
+        assert!((above - below).abs() <= gpui::px(2.), "dark={dark}: and centred: {above:?} {below:?}");
         assert!(meta.top() >= title.bottom(), "dark={dark}: the model and time are under the name: {title:?} {meta:?}");
         assert!(title.size.width > column.size.width * 0.65, "dark={dark}: the name has most of the column: {title:?} in {column:?}");
     }

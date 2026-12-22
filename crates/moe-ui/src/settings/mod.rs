@@ -29,6 +29,8 @@ use crate::theme::Pal;
 /// The panel's page of Remote and of Connections (where "Connect to another Moe" is), in the order `view.rs` lists the pages.
 pub const PAGE_REMOTE: usize = 6;
 pub const PAGE_CONNECTIONS: usize = 7;
+/// The machines that run tasks over SSH (card #917).
+pub const PAGE_MACHINES: usize = 8;
 
 /// One field of a bot of the user (the n-th of `custom`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -169,7 +171,7 @@ pub struct RuleOption {
     pub label: String,
 }
 
-/// A row of Connections that only the desktop can serve: it needs the machine's own listener, the system prompt, the Keychain or the push
+/// A row of Remote, Connections or Machines that only the desktop can serve: it needs the machine's own listener, the system prompt, the Keychain or the push
 /// service. The shell draws it; a device without them says so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeRow {
@@ -177,6 +179,8 @@ pub enum NativeRow {
     Remote,
     /// The remote client (debug builds only).
     Connect,
+    /// The list of machines that run tasks: a private file of this computer (card #917).
+    Machines,
 }
 
 /// The shell's answer to writing a rules file.

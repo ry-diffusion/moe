@@ -79,6 +79,7 @@ pub(crate) struct SettingsShell {
     profiles_seen: Option<Vec<(String, String, String)>>,
     pub(crate) push_ui: crate::settings_push::PushUi,
     pub(crate) remote_ui: Option<Entity<crate::settings_remote::RemoteSection>>,
+    pub(crate) machines_ui: Option<Entity<crate::settings_machines::MachinesSection>>,
     #[cfg(debug_assertions)]
     pub(crate) connect_ui: Option<Entity<crate::settings_connect::ConnectSection>>,
     i18n: Option<Arc<I18n>>,
@@ -95,6 +96,7 @@ impl Default for SettingsShell {
             profiles_seen: None,
             push_ui: crate::settings_push::PushUi::default(),
             remote_ui: None,
+            machines_ui: None,
             #[cfg(debug_assertions)]
             connect_ui: None,
             i18n: None,
@@ -555,6 +557,7 @@ impl Moe {
         match row {
             NativeRow::Push => crate::settings_push::item(self, &i, p, window, cx),
             NativeRow::Remote => crate::settings_remote::item(self, &i, cx),
+            NativeRow::Machines => crate::settings_machines::item(self, &i, window, cx),
             #[cfg(debug_assertions)]
             NativeRow::Connect => crate::settings_connect::item(self, &i, window, cx),
             #[cfg(not(debug_assertions))]

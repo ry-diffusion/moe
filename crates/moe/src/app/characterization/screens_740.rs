@@ -88,7 +88,7 @@ fn the_sections_of_settings_are_navigated_and_the_advanced_switches_moved_to_the
         go(vcx, &state, 1);
         assert!(drawn(vcx, "switch-set-thinking") && drawn(vcx, "switch-set-auto-archive"), "Work keeps the everyday switches (dark={dark})");
         assert!(!drawn(vcx, "switch-set-blast-radius") && !drawn(vcx, "switch-set-io-warning"), "and not the advanced ones (dark={dark})");
-        go(vcx, &state, 9);
+        go(vcx, &state, 10);
         for sel in ["switch-set-blast-radius", "switch-set-figcraft", "switch-set-auto-continue", "switch-set-io-warning"] {
             assert!(drawn(vcx, sel), "Advanced draws {sel} (dark={dark})");
         }
@@ -138,7 +138,7 @@ fn the_connection_fields_fit_in_the_page(cx: &mut gpui::TestAppContext) {
             m.i18n = moe_i18n::I18n::new(lang);
             cx.notify();
         });
-        let page = (0..10).find(|ix| {
+        let page = (0..11).find(|ix| {
             go(vcx, &state, *ix);
             drawn(vcx, "push-row")
         });

@@ -27,6 +27,9 @@ pub struct TaskItem {
     /// The session that asked (its key); None for Moe's own tasks.
     pub session: Option<String>,
     pub card: Option<i64>,
+    /// The machine it runs on, by its name in the user's hosts file (card #917); None: this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     /// A gate or integrate of Moe (no cancel, no terminal).
     pub moe: bool,
     pub log: Option<String>,
@@ -35,6 +38,13 @@ pub struct TaskItem {
     pub result: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<String>,
+}
+
+impl TaskItem {
+    /// Whether it runs (or waits to run) on the user's machine `name`.
+    pub fn runs_on(&self, name: &str) -> bool {
+        self.host.as_deref() == Some(name)
+    }
 }
 
 /// One queue as the item sums it up: `Build 2/3`, `Test 1 waiting`, `Deploy ✓ 3 min`.
