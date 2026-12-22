@@ -134,6 +134,12 @@ pub fn ensure() -> Option<String> {
     }
 }
 
+/// Whether this process holds the fifo open, without opening it.
+#[cfg(all(test, unix))]
+pub(crate) fn is_open() -> bool {
+    OPEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some()
+}
+
 /// Homebrew's directory with GNU Make under the name `make` (Apple silicon, then Intel).
 fn gnu_make_dir() -> Option<&'static Path> {
     ["/opt/homebrew/opt/make/libexec/gnubin", "/usr/local/opt/make/libexec/gnubin"].into_iter().map(Path::new).find(|d| d.join("make").is_file())

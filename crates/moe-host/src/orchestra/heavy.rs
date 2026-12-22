@@ -319,6 +319,9 @@ pub fn snapshot() -> Snapshot {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         let spawned = std::thread::Builder::new().name("moe-heavy-status".into()).spawn(|| {
+            // The jobserver opens with Moe, not with its first task or gate (card #980): a cargo that an agent which outlived a
+            // restart runs would find an empty fifo and build one crate at a time. A failure is logged and the loop goes on.
+            crate::jobserver::ensure();
             loop {
                 let s = read_snapshot();
                 if s.status.held == 0 {
@@ -357,6 +360,21 @@ pub fn agent_env(card: i64, search_path: &str) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn the_first_snapshot_opens_the_jobserver_with_no_task() {
+        super::snapshot();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !crate::jobserver::is_open() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // Read before ensure(), which would open it itself. With an old make or `jobserver_tokens = 0` neither opens.
+        let opened = crate::jobserver::is_open();
+        let later = crate::jobserver::ensure();
+        assert_eq!(opened, later.is_some(), "open before any task, whenever this machine takes a jobserver");
+        assert_eq!(crate::jobserver::ensure(), later, "a later call keeps the same jobserver");
+    }
+
     use super::*;
 
     #[test]
