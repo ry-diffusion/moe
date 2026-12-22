@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::{Bounds, Entity, Pixels, VisualTestContext};
 
-use super::{moe, settle};
+use super::{add_session, moe, set_projects, settle, sync_mirror_of};
 use crate::app::Moe;
 
 fn frame(vcx: &mut VisualTestContext) {
@@ -85,5 +85,33 @@ fn the_sidebar_rows_and_paddings_follow_the_reference_measures_in_light_and_dark
         assert!((left - want_inset).abs() <= 1., "dark={dark}: the row sits {left} points from the edge, want {want_inset}");
         let footer = vcx.debug_bounds("sb-footer").unwrap();
         assert!(footer.left() <= search.left(), "dark={dark}: the footer spans the column, at or left of the search row");
+    }
+}
+
+/// Card #973: the row of a card's agent gives the task's name the whole first line, with the model, state and time under it.
+#[gpui::test]
+fn an_agent_row_shows_the_task_name_over_its_model_and_time(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = setup(cx);
+    set_projects(&m, vcx, &["/tmp/row-973".into()]);
+    let coord = add_session(&m, vcx, "row-973-coord", "coordinator", "/tmp/row-973");
+    let worker = add_session(&m, vcx, "row-973-worker", "worker", "/tmp/row-973");
+    m.update(vcx, |m, cx| {
+        let mut s = m.session_mut(worker).expect("worker");
+        s.parent = Some(coord);
+        s.title = "#944 Download media through the daemon with progress and cancel".into();
+        s.model = Some("claude-opus-5-6".into());
+        s.t.push_user("hello".into(), vec![]);
+        drop(s);
+        cx.notify();
+    });
+    sync_mirror_of(&m, vcx, &["row-973-coord", "row-973-worker"]);
+    settle(&m, vcx);
+    for dark in [false, true] {
+        appearance(vcx, dark);
+        let title = vcx.debug_bounds(Box::leak(format!("srow-title-{worker}").into_boxed_str())).expect("the worker's title is drawn");
+        let meta = vcx.debug_bounds(Box::leak(format!("srow-meta-{worker}").into_boxed_str())).expect("its second line is drawn");
+        let column = vcx.debug_bounds("sb-footer").unwrap();
+        assert!(meta.top() >= title.bottom(), "dark={dark}: the model and time are under the name: {title:?} {meta:?}");
+        assert!(title.size.width > column.size.width * 0.65, "dark={dark}: the name has most of the column: {title:?} in {column:?}");
     }
 }

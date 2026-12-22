@@ -40,6 +40,8 @@ pub fn left_width(ui: &Ui) -> f32 {
 }
 pub const BAR_H: f32 = crate::chrome::BAR_H;
 const ROW_H: f32 = ROW_LIST;
+/// The row of a card's agent: the task's name over its model, state and time (card #973).
+const AGENT_ROW_H: f32 = 44.;
 
 /// The menu body of a row, as the shell builds it.
 pub type MenuFn = Rc<dyn Fn(gpui::component::menu::PopupMenu, &mut gpui::Window, &mut Context<gpui::component::menu::PopupMenu>) -> gpui::component::menu::PopupMenu>;
@@ -162,6 +164,18 @@ impl Ui {
         let badge = show_badge.then(|| leading_card_id(s).and_then(|card_id| crate::card_badge::badge_element(reads, card_id, s.role(), &p))).flatten();
         // Card #745: a worker row shows the model it runs on.
         let model_chip = (s.role() == "worker").then(|| crate::card_badge::model_chip(s.model(), &p)).flatten();
+        // Card #973: a card's agent gives its first line to the task's name; the model, the state and the time go under it.
+        // An archived row keeps one line: that list is laid out by a fixed row height.
+        let two_lines = show_badge && !s.archived() && matches!(s.role(), "worker" | "reviewer");
+        let reset = row_reset(reads, s).map(|until| h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(reads.sleep_clock(until)));
+        let ago = s.has_activity().then(|| div().flex_none().text_right().text_size(z(TXT_SM)).text_color(if on || multi_on { p.on_sel() } else { p.subtle }).child(reads.ago(s.last_activity())));
+        let name = div().debug_selector(move || format!("srow-title-{id}")).min_w_0().truncate().child(title.clone());
+        let body = if two_lines {
+            let meta = h_flex().debug_selector(move || format!("srow-meta-{id}")).w_full().gap(z(SP_2)).items_center();
+            v_flex().flex_1().min_w_0().gap(z(SP_1 / 2.)).child(name.w_full()).child(meta.children(model_chip).children(badge).children(reset).children(ago))
+        } else {
+            h_flex().flex_1().min_w_0().gap(z(SP_2)).child(name.flex_1()).children(model_chip).children(badge).children(reset).children(ago)
+        };
         let vis = visible.clone();
         let bulk_ids: Option<Vec<u64>> = (multi_on && selected.len() > 1).then(|| selected.iter().copied().collect());
         let menu = reads.session_menu(id, bulk_ids, cx);
@@ -169,7 +183,7 @@ impl Ui {
             .id(eid("srow", id))
             .relative()
             .w_full()
-            .h(z(ROW_H))
+            .h(z(if two_lines { AGENT_ROW_H } else { ROW_H }))
             .pl(z(indent))
             .pr(z(SP_2))
             .gap(z(SP_2))
@@ -186,15 +200,7 @@ impl Ui {
             } else {
                 icon_slot(img(format!("agents/{}.svg", s.agent_code())).size(z(SP_4))).into_any_element()
             })
-            .child(div().flex_1().min_w_0().truncate().child(title.clone()))
-            .when_some(model_chip, gpui::ParentElement::child)
-            .when_some(badge, gpui::ParentElement::child)
-            .when_some(row_reset(reads, s), |d, until| {
-                d.child(h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(reads.sleep_clock(until)))
-            })
-            .when(s.has_activity(), |d| {
-                d.child(div().flex_none().text_right().text_size(z(TXT_SM)).text_color(if on || multi_on { p.on_sel() } else { p.subtle }).child(reads.ago(s.last_activity())))
-            })
+            .child(body)
             .child(indicator)
             .when_some(leading_card_id(s).and_then(|cid| reads.card_popover(cid)), |d, pop| d.tooltip(move |_, cx| pop(cx)))
             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
