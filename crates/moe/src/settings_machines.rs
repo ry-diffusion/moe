@@ -238,7 +238,7 @@ impl MachinesSection {
     fn tasks_on(&self, name: &str, view: &TasksView) -> Vec<String> {
         let mut lines = Vec::new();
         for (state, key) in [(State::Running, "set-machines-running"), (State::Queued, "set-machines-queued")] {
-            for t in view.items.iter().filter(|t| t.state == state && t.host.as_deref() == Some(name)) {
+            for t in view.items.iter().filter(|t| t.state == state && t.runs_on(name)) {
                 // The label ends in the machine's name, which is this row's title.
                 let label = t.label.strip_suffix(name).and_then(|l| l.strip_suffix(" · ")).unwrap_or(&t.label);
                 let task = t.card.map_or_else(|| label.to_string(), |c| format!("{label} #{c}"));

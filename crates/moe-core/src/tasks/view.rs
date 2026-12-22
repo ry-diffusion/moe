@@ -40,6 +40,13 @@ pub struct TaskItem {
     pub errors: Vec<String>,
 }
 
+impl TaskItem {
+    /// Whether it runs (or waits to run) on the user's machine `name`.
+    pub fn runs_on(&self, name: &str) -> bool {
+        self.host.as_deref() == Some(name)
+    }
+}
+
 /// One queue as the item sums it up: `Build 2/3`, `Test 1 waiting`, `Deploy ✓ 3 min`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueSum {
