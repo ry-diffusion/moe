@@ -96,6 +96,53 @@ pub fn pending_integrate(events: &[Ev]) -> Option<(String, String)> {
     Some((field("base=")?, field("head=")?))
 }
 
+/// A batch step that started and never finished (card #971): its base and each member with the commit it merges, from the marker
+/// `integrate started base=<sha> batch=<card>:<sha>,...`.
+pub fn pending_batch(events: &[Ev]) -> Option<(String, Vec<(i64, String)>)> {
+    let last = events.iter().rposition(|(k, t)| k == "gate" && t.starts_with(INTEGRATE_STARTED))?;
+    if events[last + 1..].iter().any(|(k, t)| k == "gate" && t.starts_with(INTEGRATE_FINISHED)) {
+        return None;
+    }
+    let rest = events[last].1.strip_prefix(INTEGRATE_STARTED)?;
+    let field = |name: &str| rest.split_whitespace().find_map(|w| w.strip_prefix(name));
+    let members = field("batch=")?.split(',').map(|m| m.split_once(':').and_then(|(card, head)| Some((card.parse().ok()?, head.to_string())))).collect::<Option<Vec<_>>>()?;
+    Some((field("base=")?.to_string(), members))
+}
+
+/// Undoes what an unfinished batch step left in the checkout: an unfinished merge of a member, and the member merges on top of `base`.
+/// Anything else there (another commit, another merge, local changes) is never touched: Err says so.
+pub fn undo_batch(project: &Path, base: &str, heads: &[&str]) -> Result<String, String> {
+    let foreign = |why: &str| Err(format!("Moe restarted mid-integrate of a batch: {why}; check the project checkout by hand (it was at {base} before the batch)"));
+    let co = read_checkout(project)?;
+    if co.merge_head.as_deref().is_some_and(|m| !heads.contains(&m)) {
+        return foreign("a merge of another commit is in progress");
+    }
+    // From HEAD down the first parents to the base, every commit must be the merge of a member.
+    let mut at = co.head.clone();
+    for line in git(project, &["rev-list", "--first-parent", "--parents", &format!("{base}..HEAD")])?.lines() {
+        match line.split_whitespace().collect::<Vec<_>>()[..] {
+            [sha, first, second] if sha == at && heads.contains(&second) => at = first.to_string(),
+            _ => return foreign("the checkout has a commit that is not one of the batch's merges"),
+        }
+    }
+    if at != base {
+        return foreign("the checkout is not the batch's merges on its base");
+    }
+    let mut done = "the merge never started; nothing to undo".to_string();
+    if co.merge_head.is_some() {
+        git(project, &["merge", "--abort"])?;
+        done = "an unfinished merge was aborted".into();
+    }
+    if co.head == base {
+        return Ok(done);
+    }
+    if !git(project, &["status", "--porcelain"])?.is_empty() {
+        return foreign("the merges are in the checkout but it has local changes, so they were not undone");
+    }
+    git(project, &["reset", "--keep", base])?;
+    Ok(format!("the merges left by the interrupted batch were undone (reset to {base})"))
+}
+
 /// What the project checkout looks like.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Checkout {

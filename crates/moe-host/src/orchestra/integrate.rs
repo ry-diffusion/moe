@@ -89,7 +89,7 @@ pub fn gated_tree(card: i64, events: &[moe_db::CardEvent]) -> Option<GatedTree> 
 /// Whether the merge just made (`head` is the base before it) changed nothing but documentation, by the card gate's own criterion
 /// (`scripts/affected.py`, ADR 0105: `mode=none`). Any doubt returns None and the whole integrate gate runs: no script, a diff that touches
 /// `scripts/` (the script itself could be what changed), a failed run, any answer other than exactly `mode=none`.
-fn docs_only_merge(project: &Path, head: &str) -> Option<String> {
+pub(super) fn docs_only_merge(project: &Path, head: &str) -> Option<String> {
     let script = project.join("scripts/affected.py");
     if !script.is_file() {
         return None;
@@ -574,7 +574,7 @@ impl Host {
     }
 
     /// The integrate's move of its card: the Host moves and plans, the shell runs what follows (parked).
-    fn integrate_moves(&mut self, id: i64, lane: &str, note: Option<&str>) {
+    pub(super) fn integrate_moves(&mut self, id: i64, lane: &str, note: Option<&str>) {
         match self.move_card_planned(id, lane, note) {
             Ok(moved) => self.park_card_moved(moved),
             Err(e) => tracing::warn!(card = id, lane, error = %e, "integrate: the card was not moved"),

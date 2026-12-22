@@ -1694,12 +1694,14 @@ mod tests {
         let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.moe/worktree.toml")).unwrap();
         let s = crate::orchestra::parse_worktree_scripts(&text).unwrap();
         let integrate = super::super::gate_plan::parse(&s.integrate_gate_steps.expect("integrate_gate_steps is set")).unwrap().script();
-        for must in ["cargo clippy --workspace --all-targets", "--target wasm32-unknown-unknown", "check-linux.sh", "--workspace --profile full", "cargo build --workspace --bins"] {
+        for must in ["--target wasm32-unknown-unknown", "check-linux.sh", "--workspace --profile full", "cargo build --workspace --bins"] {
             assert!(integrate.contains(must), "the integrate gate lost `{must}`");
         }
         assert!(!integrate.contains("gate-card.sh") && !integrate.contains("rdeps"), "the integrate gate must not depend on the diff");
         let card = super::super::gate_plan::parse(&s.gate_steps.unwrap()).unwrap().script();
         assert!(card.contains("gate-card.sh"));
+        // Card #972: clippy runs once before a push, not in a gate.
+        assert!(!integrate.contains("clippy") && !card.contains("clippy"));
         // Card #838: the cache wraps the same whole-suite command and leaves the plain one as the fallback.
         assert!(integrate.contains("test-cache.py -- cargo nextest run --workspace --profile full"), "the integrate's nextest step goes through the cache");
     }

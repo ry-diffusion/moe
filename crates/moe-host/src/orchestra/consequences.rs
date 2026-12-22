@@ -534,7 +534,7 @@ impl Host {
     pub fn consequences_begin(&mut self, card: &Card, want_diff: bool, retry: bool, force: bool, revs: Option<&Revs>) -> Option<CheckStart> {
         let kind = if want_diff { "diff" } else { "spec" };
         let id = card.id;
-        if want_diff && skip_diff_report(id, self.integrating) {
+        if want_diff && (skip_diff_report(id, self.integrating) || self.is_integrating(id)) {
             return None;
         }
         let key = (id, kind);
