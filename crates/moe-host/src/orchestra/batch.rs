@@ -1,5 +1,9 @@
 //! Ready cards integrate as a batch with one gate, split in halves on failure (card #971, ADR 0126). On only with `integrate_batch = N`
-//! in `.moe/worktree.toml`; one card, or the key absent, takes the path in [`super::integrate`], untouched.
+//! in `.moe/worktree.toml`; with the key absent every card takes the path in [`super::integrate`], untouched.
+//!
+//! The first step closes its list of cards only when it gets the gate slot (card #979): whoever became ready while it waited joins
+//! ([`Host::batch_join`]). With the slot free, a ready card waits a little for another one that only misses its review
+//! ([`Host::batch_waits`]).
 //!
 //! A batch is a chain of steps: the whole batch first, then, after a failed gate, its halves, depth first, one at a time. Each step is one
 //! [`BatchJob`] on a gate slot (merges, one gate, undo on failure) and one actor message that applies its [`BatchReport`]. The pending
@@ -9,6 +13,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use moe_db::Card;
 
@@ -23,6 +28,9 @@ pub const MAX_BATCH: usize = 5;
 
 /// Start of the log line of a card that left a batch and from now on integrates alone, until it changes lane.
 pub const LEFT_BATCH: &str = "saiu do lote: ";
+
+/// How long a ready card waits for others that are about to be ready.
+pub const JOIN_WAIT: Duration = Duration::from_secs(10 * 60);
 
 /// The gate of a step, given by a test; the app runs the project's.
 pub type BatchGate = Arc<dyn Fn(&Path) -> (bool, String) + Send + Sync>;
@@ -48,6 +56,18 @@ pub fn stays_alone(events: &[moe_db::CardEvent]) -> bool {
     events.iter().any(|e| e.id > moved && e.kind == "gate" && e.text.starts_with(LEFT_BATCH))
 }
 
+/// The marker of a step (what a restart undoes) and the line people read, on every card of it.
+fn log_step(base: &str, members: &[(i64, String)]) {
+    let marker = format!("{}base={base} batch={}", resume::INTEGRATE_STARTED, members.iter().map(|(id, head)| format!("{id}:{head}")).collect::<Vec<_>>().join(","));
+    let ids: Vec<i64> = members.iter().map(|m| m.0).collect();
+    for &id in &ids {
+        crate::store::log_card("gate log", id, "gate", &marker);
+        if ids.len() > 1 {
+            crate::store::log_card("gate log", id, "gate", &format!("lote de {}: {}", ids.len(), list(&ids)));
+        }
+    }
+}
+
 fn list(ids: &[i64]) -> String {
     ids.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(", ")
 }
@@ -69,6 +89,8 @@ pub struct BatchJob {
     pub base: String,
     pub members: Vec<BatchMember>,
     gate: Option<BatchGate>,
+    /// Asked once the slot is won, on the first step only: the cards that became ready meanwhile.
+    join: Option<Box<dyn FnOnce() -> Vec<BatchMember> + Send>>,
 }
 
 /// Why a member was not part of the gate.
@@ -139,11 +161,20 @@ impl BatchJob {
         rx.await.unwrap_or_else(|_| BatchReport { cards: cards.clone(), left: vec![], end: StepEnd::LeftIn { merged: cards, why: "the integrate thread died before finishing; check the project checkout".into() }, secs: 0 })
     }
 
-    fn merge_and_gate(self) -> BatchReport {
+    fn merge_and_gate(mut self) -> BatchReport {
+        if let Some(join) = self.join.take().filter(|_| !self.lead_goes_alone()) {
+            self.members.extend(join());
+        }
         let cards = self.members.iter().map(|m| m.card).collect();
         let mut report = BatchReport { cards, left: vec![], end: StepEnd::Nothing, secs: 0 };
         report.end = self.step(&mut report.left, &mut report.secs);
         report
+    }
+
+    /// A lone card that changes how things are built takes nobody with it.
+    fn lead_goes_alone(&self) -> bool {
+        let [only] = self.members.as_slice() else { return false };
+        git(&self.project, &["diff", "--name-only", &format!("{}...{}", self.base, only.head)]).map_or(true, |files| alone_path(&files).is_some())
     }
 
     fn step(&self, left: &mut Vec<(i64, Left)>, secs: &mut u64) -> StepEnd {
@@ -270,8 +301,58 @@ impl Host {
         self.read_hold(card).is_empty().then_some(revision)
     }
 
-    /// Starts a batch of up to `max` cards, `lead` (what would integrate alone now) first and then `others` in their order. None when
-    /// there is no batch to make (the lead goes alone, or nothing can join it): the caller then integrates the lead as usual.
+    /// The assessed revision of card `id` when it may share a batch.
+    fn batch_joins(&self, id: i64) -> Option<DiffRevision> {
+        let rev = self.cached_card(id).filter(|c| !c.urgent).and_then(|c| self.batch_eligible(&c))?;
+        let alone = crate::store::read("events", |db| db.events(id)).is_some_and(|ev| stays_alone(&ev));
+        (!alone).then_some(rev)
+    }
+
+    /// Whether `lead`, ready to integrate now, waits for another card of its project (`cards`): one in review, or one just ready whose
+    /// report is being made. Only while no gate runs: with the slot busy it queues at once and they join it there. At most [`JOIN_WAIT`].
+    pub fn batch_waits(&mut self, lead: i64, cards: &[Card], max: usize) -> bool {
+        let coming = |c: &Card| match c.lane.as_str() {
+            "validating" => self.card_flags.get(&c.id).is_some_and(|f| f.1),
+            "ready" => c.branch.is_some() && super::blockers_list(c.id).is_none() && super::consequences::ready_diff_revision(c, &self.consequences).is_none(),
+            _ => false,
+        };
+        let next = (max > 1 && super::gates_running() == 0).then(|| cards.iter().find(|c| c.id != lead && !c.urgent && coming(c)).map(|c| c.id)).flatten();
+        let Some(next) = next.filter(|_| self.batch_joins(lead).is_some()) else {
+            self.autopilot.join_wait.remove(&lead);
+            return false;
+        };
+        let since = *self.autopilot.join_wait.entry(lead).or_insert_with(|| {
+            crate::store::log_card("gate log", lead, "gate", &format!("espera até {} min para integrar junto com o #{next}, que está quase pronto", JOIN_WAIT.as_secs() / 60));
+            Instant::now()
+        });
+        since.elapsed() < JOIN_WAIT
+    }
+
+    /// The first step won its slot: the ready cards that may join it, up to `max` in all. The marker is written again on every member,
+    /// so a restart finds the whole list.
+    fn batch_join(&mut self, max: usize) -> Vec<BatchMember> {
+        let Some(run) = &self.batch else { return vec![] };
+        let (key, base, inside) = (super::project_key(&run.project), run.expect.clone(), run.pending.clone());
+        let mut ready: Vec<i64> = self.cards_by_id.values().filter(|c| c.project == key && c.lane == "ready" && !inside.contains(&c.id)).map(|c| c.id).collect();
+        ready.sort_unstable();
+        let joined: Vec<(i64, DiffRevision)> = ready.into_iter().filter_map(|id| Some((id, self.batch_joins(id)?))).filter(|(_, rev)| rev.base == base).take(max.min(MAX_BATCH).saturating_sub(inside.len())).collect();
+        if joined.is_empty() {
+            return vec![];
+        }
+        tracing::info!(cards = ?joined.iter().map(|j| j.0).collect::<Vec<_>>(), "batch: cards that became ready while it waited join it");
+        let ids: Vec<i64> = joined.iter().map(|j| j.0).collect();
+        if let Some(run) = &mut self.batch {
+            run.pending.extend(&ids);
+            run.revs.extend(joined);
+        }
+        let new = self.members_of(ids);
+        let all: Vec<(i64, String)> = inside.iter().filter_map(|id| Some((*id, self.batch.as_ref()?.revs.get(id)?.head.clone()))).chain(new.iter().map(|m| (m.card, m.head.clone()))).collect();
+        log_step(&base, &all);
+        new
+    }
+
+    /// Starts a batch of up to `max` cards, `lead` (what would integrate alone now) first and then `others` in their order; one card is
+    /// enough, others may join while it waits for its slot. None when the lead goes alone: the caller then integrates it as usual.
     pub fn integrate_batch_start(&mut self, lead: i64, others: &[i64], project: &Path, max: usize, gate: Option<BatchGate>) -> Option<String> {
         if max < 2 || self.integrating.is_some() {
             return None;
@@ -282,10 +363,7 @@ impl Host {
             if ids.len() >= max.min(MAX_BATCH) {
                 break;
             }
-            let joins = self.cached_card(id).filter(|c| !c.urgent).and_then(|c| self.batch_eligible(&c)).filter(|rev| {
-                revs.values().all(|r| r.base == rev.base) && !crate::store::read("events", |db| db.events(id)).is_some_and(|ev| stays_alone(&ev))
-            });
-            match joins {
+            match self.batch_joins(id).filter(|rev| revs.values().all(|r| r.base == rev.base)) {
                 Some(rev) => {
                     revs.insert(id, rev);
                     ids.push(id);
@@ -294,22 +372,17 @@ impl Host {
                 None => {}
             }
         }
-        if ids.len() < 2 {
-            return None;
-        }
         let expect = revs.get(&lead)?.base.clone();
         self.batch = Some(BatchRun { project: project.to_path_buf(), queue: VecDeque::new(), expect, revs, pending: ids.clone(), gate });
-        if !self.start_step(ids.clone()) {
+        if !self.start_step(ids.clone(), Some(max)) {
             self.batch = None;
             return None;
         }
         Some(format!("integrating a batch of {}: {}", ids.len(), list(&ids)))
     }
 
-    /// Writes the marker of a step and starts it. False when none of its cards can go anymore (or there is nobody to land the end on).
-    fn start_step(&mut self, ids: Vec<i64>) -> bool {
-        let Some(run) = &self.batch else { return false };
-        let (project, base, gate) = (run.project.clone(), run.expect.clone(), run.gate.clone());
+    /// The cards of `ids` that can still go, as the step merges them; the others are settled.
+    fn members_of(&mut self, ids: Vec<i64>) -> Vec<BatchMember> {
         let mut members = Vec::new();
         for id in ids {
             let card = self.cached_card(id).filter(|c| c.lane == "ready" && super::blockers_list(id).is_none() && self.read_hold(c).is_empty());
@@ -322,15 +395,30 @@ impl Host {
                 self.settle(id);
             }
         }
+        members
+    }
+
+    /// Writes the marker of a step and starts it. `open`: others may join when it wins its slot, up to that many in all. False when none
+    /// of its cards can go anymore (or there is nobody to land the end on).
+    fn start_step(&mut self, ids: Vec<i64>, open: Option<usize>) -> bool {
+        let Some(run) = &self.batch else { return false };
+        let (project, base, gate) = (run.project.clone(), run.expect.clone(), run.gate.clone());
+        let members = self.members_of(ids);
         let (Some(first), Some(me)) = (members.first().map(|m| m.card), self.mailbox.clone()) else { return false };
         self.integrating = Some(first);
-        let marker = format!("{}base={base} batch={}", resume::INTEGRATE_STARTED, members.iter().map(|m| format!("{}:{}", m.card, m.head)).collect::<Vec<_>>().join(","));
-        let ids: Vec<i64> = members.iter().map(|m| m.card).collect();
-        for &id in &ids {
-            crate::store::log_card("gate log", id, "gate", &marker);
-            crate::store::log_card("gate log", id, "gate", &format!("lote de {}: {}", ids.len(), list(&ids)));
-        }
-        let job = BatchJob { project, base, members, gate };
+        log_step(&base, &members.iter().map(|m| (m.card, m.head.clone())).collect::<Vec<_>>());
+        let join = open.map(|max| {
+            let me = me.clone();
+            // On the slot's own thread, never the actor's. No answer (Moe is closing): the step goes with the cards it has.
+            Box::new(move || {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                me.post_named("batch_join", move |h| {
+                    let _ = tx.send(h.batch_join(max));
+                });
+                rx.recv().unwrap_or_default()
+            }) as Box<dyn FnOnce() -> Vec<BatchMember> + Send>
+        });
+        let job = BatchJob { project, base, members, gate, join };
         self.runtime
             .spawn(async move {
                 let report = job.run().await;
@@ -475,7 +563,7 @@ impl Host {
     /// Starts the next half, or releases the merge lock and commits the ADRs that waited. Returns how many commits it started.
     fn next_step(&mut self) -> usize {
         while let Some(ids) = self.batch.as_mut().and_then(|b| b.queue.pop_front()) {
-            if self.start_step(ids) {
+            if self.start_step(ids, None) {
                 return 0;
             }
         }
@@ -708,7 +796,7 @@ mod tests {
     }
 
     #[test]
-    fn urgent_and_held_and_alone_cards_stay_out_and_one_card_is_not_a_batch() {
+    fn urgent_and_held_and_alone_cards_do_not_lead_a_batch() {
         let d = repo("out", &[("c1", "f1", "1"), ("c2", "f2", "2"), ("c3", "f3", "3"), ("c4", "f4", "4")]);
         let cards = vec![ready(&d, "c1", false, false), ready(&d, "c2", true, false), ready(&d, "c3", false, true), ready(&d, "c4", false, false)];
         let ids: Vec<i64> = cards.iter().map(|c| c.0.id).collect();
@@ -720,17 +808,115 @@ mod tests {
         assert_eq!(host.integrate_batch_start(ids[1], &ids, &d, 4, None), None, "an urgent lead goes alone");
         assert_eq!(host.integrate_batch_start(ids[2], &ids, &d, 4, None), None, "a held lead is not batched");
         assert_eq!(host.integrate_batch_start(ids[0], &ids, &d, 1, None), None, "without the key");
-        assert_eq!(host.integrate_batch_start(ids[0], &ids[..3], &d, 4, None), None, "nothing can join: today's path");
         assert!(host.batch.is_none() && host.integrating.is_none());
         crate::store::log_card("test: left", ids[3], "gate", &format!("{LEFT_BATCH}conflito"));
         crate::store::flush();
-        assert_eq!(host.integrate_batch_start(ids[0], &ids, &d, 4, None), None, "a card that left a batch goes alone");
+        assert_eq!(host.integrate_batch_start(ids[3], &ids, &d, 4, None), None, "a card that left a batch goes alone");
         assert_eq!(batch_limit(&d), 1, "no key: one at a time");
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/worktree.toml"), "integrate_batch = 9\n").unwrap();
         assert_eq!(batch_limit(&d), MAX_BATCH);
         let probe = ProjectProbe::gather(&ProbeRequest { project: d.to_path_buf(), base: Some("main".into()), has_ready: true });
         assert_eq!(probe.batch, MAX_BATCH, "Autopilot reads the key with the checkout");
+    }
+
+    /// A Host that knows these cards and their reports.
+    fn host_with(cards: &[(Card, DiffRevision)]) -> Host {
+        let mut host = Host::new();
+        for (card, rev) in cards {
+            host.consequences.resolved.insert(card.id, rev.clone());
+            host.put_card_in_cache(card);
+        }
+        host
+    }
+
+    /// Starts a batch with the first card while the only gate slot is taken, makes the others ready, frees the slot and waits for the end.
+    fn join_while_waiting(d: &Path, cards: &[(Card, DiffRevision)], gate: BatchGate) -> HostActor {
+        let (free, held) = std::sync::mpsc::channel::<()>();
+        let (in_slot, taken) = std::sync::mpsc::channel::<()>();
+        let _other = super::super::run_in_gate_slot(|| {}, move || {
+            let _ = in_slot.send(());
+            let _ = held.recv();
+        });
+        taken.recv().unwrap();
+        let actor = HostActor::start(host_with(&cards[..1]));
+        let h = actor.handle();
+        let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+        let (lead, project) = (cards[0].0.id, d.to_path_buf());
+        assert!(h.test_call("batch", move |host| host.integrate_batch_start(lead, &[lead], &project, 4, Some(gate))).unwrap().is_some());
+        let late = cards[1..].to_vec();
+        h.test_call("late", move |host| {
+            for (card, rev) in late {
+                host.consequences.resolved.insert(card.id, rev);
+                host.put_card_in_cache(&card);
+            }
+        })
+        .unwrap();
+        free.send(()).unwrap();
+        while !h.test_read("over", |host| host.batch.is_none()).unwrap() {
+            use futures::StreamExt as _;
+            let _ = futures::executor::block_on(changes.next());
+        }
+        crate::store::flush();
+        actor
+    }
+
+    #[test]
+    fn cards_that_become_ready_while_it_waits_for_the_slot_join() {
+        let _q = super::super::gates::queue_test_lock();
+        let d = repo("join", &[("c1", "f1", "1"), ("c2", "f2", "2"), ("c3", "f3", "3")]);
+        let cards = vec![ready(&d, "c1", false, false), ready(&d, "c2", false, false), ready(&d, "c3", true, false)];
+        let ids: Vec<i64> = cards.iter().map(|c| c.0.id).collect();
+        let (gate, runs) = gate_failing_on_bad();
+        let actor = join_while_waiting(&d, &cards, gate);
+        let h = actor.handle();
+        assert_eq!(ids.iter().map(|id| lane_of(&h, *id)).collect::<Vec<_>>(), ["done", "done", "ready"], "the urgent one goes alone");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        let marker = format!("batch={}:{},{}:{}", ids[0], cards[0].1.head, ids[1], cards[1].1.head);
+        for id in &ids[..2] {
+            assert!(logged(*id, &marker) && logged(*id, &format!("lote de 2: {}", list(&ids[..2]))), "{:?}", log_of(*id));
+        }
+    }
+
+    #[test]
+    fn a_lone_card_that_touches_scripts_takes_nobody_with_it() {
+        let _q = super::super::gates::queue_test_lock();
+        let d = repo("join-alone", &[("c1", "scripts/x.sh", "1"), ("c2", "f2", "2")]);
+        let cards = vec![ready(&d, "c1", false, false), ready(&d, "c2", false, false)];
+        let (gate, _) = gate_failing_on_bad();
+        let actor = join_while_waiting(&d, &cards, gate);
+        let h = actor.handle();
+        assert_eq!([lane_of(&h, cards[0].0.id), lane_of(&h, cards[1].0.id)], ["done", "ready"]);
+    }
+
+    #[test]
+    fn a_ready_card_waits_a_little_for_one_in_review() {
+        let _q = super::super::gates::queue_test_lock();
+        let d = repo("wait", &[("c1", "f1", "1"), ("c2", "f2", "2"), ("c3", "f3", "3")]);
+        let mut cards = vec![ready(&d, "c1", false, false), ready(&d, "c2", false, false), ready(&d, "c3", true, false)];
+        cards[1].0.lane = "validating".into();
+        let mut host = host_with(&cards);
+        let (lead, other, urgent) = (cards[0].0.id, cards[1].0.id, cards[2].0.id);
+        let all: Vec<Card> = cards.iter().map(|c| c.0.clone()).collect();
+        let review = |host: &mut Host, on: bool| host.card_flags = Arc::new(HashMap::from([(other, (false, on))]));
+        review(&mut host, false);
+        assert!(!host.batch_waits(lead, &all, 4), "its gate has not passed yet");
+        review(&mut host, true);
+        assert!(host.batch_waits(lead, &all, 4));
+        assert!(!host.batch_waits(lead, &all, 1), "without the key nobody waits");
+        assert!(!host.batch_waits(urgent, &all, 4), "an urgent card never waits");
+        assert!(host.batch_waits(lead, &all, 4));
+        let Some(long_ago) = Instant::now().checked_sub(JOIN_WAIT) else { return };
+        host.autopilot.join_wait.insert(lead, long_ago);
+        assert!(!host.batch_waits(lead, &all, 4), "ten minutes at most");
+        // Reviewed and ready, its report still being made: the wait goes on until it can join.
+        host.autopilot.join_wait.clear();
+        let mut now_ready = all.clone();
+        now_ready[1].lane = "ready".into();
+        host.put_card_in_cache(&now_ready[1]);
+        assert!(!host.batch_waits(lead, &now_ready, 4), "it can join now");
+        host.consequences.resolved.remove(&other);
+        assert!(host.batch_waits(lead, &now_ready, 4));
     }
 
     #[test]

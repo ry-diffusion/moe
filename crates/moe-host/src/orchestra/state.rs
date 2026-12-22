@@ -33,6 +33,8 @@ pub struct Autopilot {
     pub held_told: HashSet<i64>,
     /// Ready cards held for the orchestrator to read their diff, with when it was last told (card #618).
     pub read_held: HashMap<i64, Held>,
+    /// Ready cards waiting for another one to integrate with, since when (card #979).
+    pub join_wait: HashMap<i64, std::time::Instant>,
     /// Cards whose worker could not start (worktree failed): not retried until they leave the inbox.
     pub spawn_failed: HashSet<i64>,
     /// Cards that landed (id, title, in the Moe project) since the last batch toast.

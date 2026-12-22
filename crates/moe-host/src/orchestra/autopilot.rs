@@ -1015,7 +1015,8 @@ impl Host {
         let key = project_key(project);
         let cards: Vec<Card> = reads.cards.iter().filter(|c| c.project == key).cloned().collect();
         // a. integrate one ready card (the Host decides which, and why a project waits)
-        if let Some(id) = self.autopilot_integrate_step(project, &probe, &cards, reads) {
+        // Card #979: it may first wait a little for a card in review, to go together.
+        if let Some(id) = self.autopilot_integrate_step(project, &probe, &cards, reads).filter(|id| !self.batch_waits(*id, &cards, probe.batch)) {
             // Started on the runtime; the spawn pass below sees the merge lock (it is one actor message after the other).
             // Card #971: the other ready cards join it when the project batches; it goes alone otherwise.
             let others: Vec<i64> = cards.iter().filter(|c| c.lane == "ready").map(|c| c.id).collect();

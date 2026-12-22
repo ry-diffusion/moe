@@ -338,10 +338,16 @@ pub fn worktree_scripts(dir: &Path) -> Option<WorktreeScripts> {
     }
 }
 
+/// Where a new worktree copies compiled dependencies from (card #978): the integrate's own target, the only one every integrate keeps
+/// fresh and built with the environment the gates use; the checkout's `target/` until there is one.
+fn warm_target(project: &Path) -> PathBuf {
+    Some(integrate_target_dir(project)).filter(|d| d.join("debug").is_dir()).unwrap_or_else(|| project.join("target"))
+}
+
 /// Shell command in the worktree, with the `MOE_*` variables.
 fn script_command(script: &str, project: &Path, dir: &Path, branch: &str, card: i64) -> std::process::Command {
     let mut c = crate::platform::shell_command(script, false);
-    c.current_dir(dir).env("MOE_PROJECT", project).env("MOE_WORKTREE", dir).env("MOE_BRANCH", branch).env("MOE_CARD", card.to_string());
+    c.current_dir(dir).env("MOE_PROJECT", project).env("MOE_WORKTREE", dir).env("MOE_BRANCH", branch).env("MOE_CARD", card.to_string()).env("MOE_WARM_TARGET", warm_target(project));
     c
 }
 
@@ -621,6 +627,17 @@ mod tests {
         assert_eq!(c.get_current_dir(), Some(Path::new("/w")));
         let env: std::collections::HashMap<_, _> = c.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.unwrap().to_string_lossy().into_owned())).collect();
         assert_eq!((env["MOE_PROJECT"].as_str(), env["MOE_WORKTREE"].as_str(), env["MOE_BRANCH"].as_str(), env["MOE_CARD"].as_str()), ("/p", "/w", "moe/card-3", "3"));
+        assert_eq!(env["MOE_WARM_TARGET"], "/p/target");
+    }
+
+    #[test]
+    fn a_new_worktree_is_warmed_from_the_integrate_target_once_there_is_one() {
+        let d = moe_tmp::TempPath::dir("moe-warm-978");
+        assert_eq!(warm_target(&d), d.join("target"));
+        let integrate = integrate_target_dir(&d);
+        std::fs::create_dir_all(integrate.join("debug")).unwrap();
+        assert_eq!(warm_target(&d), integrate);
+        let _ = std::fs::remove_dir_all(integrate);
     }
 
     #[test]

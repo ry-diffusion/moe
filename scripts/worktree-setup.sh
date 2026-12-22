@@ -30,7 +30,9 @@ esac
 [ -x "$CP" ] || exit 0
 [ -n "${MOE_PROJECT:-}" ] || exit 0
 [ -f "Cargo.toml" ] || exit 0
-[ -d "$MOE_PROJECT/target" ] || exit 0
+# The target Moe names is the integrate's (card #978): the checkout's own target/ is only as fresh as the last build someone made there.
+WARM="${MOE_WARM_TARGET:-$MOE_PROJECT/target}"
+[ -d "$WARM" ] || exit 0
 [ ! -e "target" ] || exit 0
 
 # Collect workspace + path-dependency package names offline; if metadata fails,
@@ -65,8 +67,16 @@ PY
 
 [ -n "$NAMES" ] || exit 0
 
+# macOS: one clonefile(2) call is an atomic snapshot, so an integrate building there can't make the copy fail halfway or mix two moments.
+snapshot() {
+    [ "$(uname -s)" = Darwin ] || return 1
+    python3 -c 'import ctypes, os, sys
+c = ctypes.CDLL(None).clonefile
+sys.exit(c(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 0) != 0)' "$1" "$2"
+}
+
 # shellcheck disable=SC2086 # CP_ARGS is a fixed list of flags
-if ! "$CP" $CP_ARGS "$MOE_PROJECT/target" "./target"; then
+if ! snapshot "$WARM" "./target" && ! "$CP" $CP_ARGS "$WARM" "./target"; then
     rm -rf "./target"
     exit 0
 fi
@@ -95,6 +105,14 @@ for e in os.scandir(target):
             p2 = os.path.join(sub.path, ".fingerprint")
             if os.path.isdir(p2):
                 fp_dirs.append(p2)
+
+# Newer Cargo has no .fingerprint/: it keeps target/<profile>/build/<pkg>/<hash>/fingerprint.
+for root, dirs, _ in os.walk(target):
+    if os.path.basename(root) == "build":
+        for d in dirs:
+            if d in names:
+                shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+        dirs.clear()
 
 for fp in fp_dirs:
     for entry in os.scandir(fp):
