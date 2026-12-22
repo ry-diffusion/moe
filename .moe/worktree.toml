@@ -22,6 +22,8 @@ fast_lane = true
 # their own target sub-dirs) when the disk has room, then test, daemon (kept: its process tests need a build without moe-host/test-support,
 # which --workspace unifies in) and the bins build (replaces the separate `cargo build --workspace`, run last). On since card #716 (timings in the card); set `gate_steps_on` back to false to return to `gates`. A gate already running is not changed (the file is read when a run starts).
 gate_steps_on = true
+# Card #972: clippy is in neither gate below. It runs once over develop before a push (`cargo clippy --workspace --all-targets -- -D warnings`
+# through run_task) and what it finds is fixed in one commit; CI runs it too. To block on it again, put the step back in the first group.
 # Card #736 (ADR 0105): the CARD gate runs scripts/gate-card.sh steps, limited to the crates the diff can break (reverse deps, cargo-nextest
 # profile `card`); anything uncertain runs the whole suite. The INTEGRATE gate never reads the diff: `integrate_gate_steps` below is the
 # whole suite on the merged tree and Moe also exports MOE_GATE_PHASE=integrate to every gate command. The daemon's process tests run in their
@@ -30,7 +32,7 @@ gate_steps_on = true
 # set `gate_steps_on = false` to return to it.
 # A branch made before card #736 has no scripts/gate-card.sh: its gate runs the whole suite instead of failing.
 gate_steps = [
-  ["clippy: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh clippy; else cargo clippy --workspace --all-targets --quiet -- -D warnings; fi", "wasm@gate-wasm: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh wasm; else cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app --quiet; fi", "linux@gate-linux: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh linux; else sh scripts/check-linux.sh; fi"],
+  ["wasm@gate-wasm: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh wasm; else cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app --quiet; fi", "linux@gate-linux: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh linux; else sh scripts/check-linux.sh; fi"],
   ["test: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh test; else cargo test --workspace --quiet; fi"],
   ["daemon: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh daemon; else cargo test -p moe-daemon --quiet; fi"],
   ["bins: if [ -f scripts/gate-card.sh ]; then sh scripts/gate-card.sh bins; else cargo build --workspace --bins --quiet; fi"],
@@ -39,7 +41,7 @@ gate_steps = [
 # passed whole with the same key. `gate_test_cache = false` (or MOE_GATE_NO_CACHE=1 for one run) runs every binary.
 # gate_test_cache = true
 integrate_gate_steps = [
-  ["clippy: cargo clippy --workspace --all-targets --quiet -- -D warnings", "wasm@gate-wasm: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app --quiet", "linux@gate-linux: sh scripts/check-linux.sh"],
+  ["wasm@gate-wasm: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui -p moe-web-app --quiet", "linux@gate-linux: sh scripts/check-linux.sh"],
   ["test: if cargo nextest --version >/dev/null 2>&1; then if [ -f scripts/test-cache.py ]; then python3 -I scripts/test-cache.py -- cargo nextest run --workspace --profile full -E 'not package(moe-daemon)'; else cargo nextest run --workspace --profile full -E 'not package(moe-daemon)'; fi; else cargo test --workspace --quiet; fi"],
   ["daemon: if cargo nextest --version >/dev/null 2>&1; then cargo nextest run -p moe-daemon --profile full; else cargo test -p moe-daemon --quiet; fi"],
   ["bins: cargo build --workspace --bins --quiet"],
