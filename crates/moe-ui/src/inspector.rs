@@ -266,7 +266,7 @@ impl Ui {
             for r in rows {
                 content = match r.key {
                     SubKey::Session(id) => match children.iter().find(|c| c.id() == id) {
-                        Some(c) => content.child(self.session_row(reads, *c, 4., &child_ids, p, cx)),
+                        Some(c) => content.child(self.session_row_compact(reads, *c, 4., &child_ids, p, cx)),
                         None => content,
                     },
                     SubKey::Own(tid) => {

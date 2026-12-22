@@ -133,7 +133,15 @@ fn working_dot(id: gpui::ElementId, p: Pal) -> impl IntoElement {
 
 impl Ui {
     pub fn session_row<S: ShellActions + ShellReads>(&self, reads: &S, s: &dyn SessionRead, indent: f32, visible: &Arc<Vec<u64>>, p: Pal, cx: &mut Context<S>) -> impl IntoElement + use<S> {
-        self.session_row_inner(reads, s, indent, None, true, visible, p, cx)
+        // Card #973: a card's agent gives its first line to the task's name; the model, the state and the time go under it.
+        // An archived row keeps one line: that list is laid out by a fixed row height.
+        let two_lines = !s.archived() && matches!(s.role(), "worker" | "reviewer");
+        self.session_row_inner(reads, s, indent, None, true, two_lines, visible, p, cx)
+    }
+
+    /// [`Self::session_row`] always on one line, for the inspector's short list.
+    pub fn session_row_compact<S: ShellActions + ShellReads>(&self, reads: &S, s: &dyn SessionRead, indent: f32, visible: &Arc<Vec<u64>>, p: Pal, cx: &mut Context<S>) -> impl IntoElement + use<S> {
+        self.session_row_inner(reads, s, indent, None, true, false, visible, p, cx)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -144,6 +152,7 @@ impl Ui {
         indent: f32,
         title_override: Option<String>,
         show_badge: bool,
+        two_lines: bool,
         visible: &Arc<Vec<u64>>,
         p: Pal,
         cx: &mut Context<S>,
@@ -164,9 +173,6 @@ impl Ui {
         let badge = show_badge.then(|| leading_card_id(s).and_then(|card_id| crate::card_badge::badge_element(reads, card_id, s.role(), &p))).flatten();
         // Card #745: a worker row shows the model it runs on.
         let model_chip = (s.role() == "worker").then(|| crate::card_badge::model_chip(s.model(), &p)).flatten();
-        // Card #973: a card's agent gives its first line to the task's name; the model, the state and the time go under it.
-        // An archived row keeps one line: that list is laid out by a fixed row height.
-        let two_lines = show_badge && !s.archived() && matches!(s.role(), "worker" | "reviewer");
         let reset = row_reset(reads, s).map(|until| h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(reads.sleep_clock(until)));
         let ago = s.has_activity().then(|| div().flex_none().text_right().text_size(z(TXT_SM)).text_color(if on || multi_on { p.on_sel() } else { p.subtle }).child(reads.ago(s.last_activity())));
         let name = div().debug_selector(move || format!("srow-title-{id}")).min_w_0().truncate().child(title.clone());
@@ -618,7 +624,7 @@ impl Ui {
                                         other if !other.is_empty() => other.to_string(),
                                         _ => w.display_title().to_string(),
                                     };
-                                    list = list.child(self.session_row_inner(reads, w, 40., Some(role_name), false, &visible, p, cx));
+                                    list = list.child(self.session_row_inner(reads, w, 40., Some(role_name), false, false, &visible, p, cx));
                                 }
                             }
                         }
