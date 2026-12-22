@@ -314,15 +314,12 @@ impl Host {
         for id in ids {
             let card = self.cached_card(id).filter(|c| c.lane == "ready" && super::blockers_list(id).is_none() && self.read_hold(c).is_empty());
             let head = self.batch.as_ref().and_then(|b| b.revs.get(&id)).map(|r| r.head.clone());
-            match (card.and_then(|c| c.branch), head) {
-                (Some(branch), Some(head)) => {
-                    let gated = crate::store::read("events", |db| db.events(id)).and_then(|ev| gated_tree(id, &ev));
-                    members.push(BatchMember { card: id, branch, head, gated });
-                }
-                _ => {
-                    crate::store::log_card("gate log", id, "gate", "fora deste lote: o card não está mais pronto para integrar");
-                    self.settle(id);
-                }
+            if let (Some(branch), Some(head)) = (card.and_then(|c| c.branch), head) {
+                let gated = crate::store::read("events", |db| db.events(id)).and_then(|ev| gated_tree(id, &ev));
+                members.push(BatchMember { card: id, branch, head, gated });
+            } else {
+                crate::store::log_card("gate log", id, "gate", "fora deste lote: o card não está mais pronto para integrar");
+                self.settle(id);
             }
         }
         let (Some(first), Some(me)) = (members.first().map(|m| m.card), self.mailbox.clone()) else { return false };
@@ -447,7 +444,7 @@ impl Host {
                     crate::store::log_card("gate log", id, "gate", &format!("lote interrompido antes do merge: {why}; o card continua pronto"));
                 }
                 if stale {
-                    refresh.extend(self.batch.as_ref().map(|b| b.pending.clone()).unwrap_or_default());
+                    refresh.extend(self.batch.as_ref().map_or_default(|b| b.pending.clone()));
                 }
                 self.stop_batch();
             }
@@ -633,7 +630,7 @@ mod tests {
         assert_eq!(run.moves, ids.iter().map(|id| (*id, "done".to_string())).collect::<Vec<_>>());
         assert_eq!(sh(&d, &["rev-list", "--merges", "--count", "HEAD"]), "3", "each card keeps its own merge");
         assert_eq!(actor.handle().snapshot().integrating, None);
-        assert!(actor.handle().snapshot().integrating_batch.is_empty());
+        assert_eq!(actor.handle().snapshot().integrating_batch, [] as [i64; 0]);
         let lote = format!("lote de 3: {}", list(&ids));
         for id in ids {
             assert!(logged(id, &lote) && logged(id, "gate do lote passou em") && logged(id, "integrated: "), "{:?}", log_of(id));
@@ -688,7 +685,7 @@ mod tests {
         assert_eq!(ids.iter().map(|id| lane_of(&h, *id)).collect::<Vec<_>>(), ["done", "done", "building", "done"]);
         assert_eq!(run.moves.iter().filter(|m| m.1 == "building").count(), 1, "only the card that failed alone goes back");
         assert!(!d.join("bad").exists() && d.join("f1").exists() && d.join("f2").exists() && d.join("f4").exists());
-        assert!(git(&d, &["status", "--porcelain"]).unwrap().is_empty());
+        assert_eq!(git(&d, &["status", "--porcelain"]).unwrap(), "");
         assert!(logged(ids[0], "lote desfeito e dividido em") && logged(ids[2], "integration failed"));
         assert!(!logged(ids[0], "integration failed"));
     }
@@ -707,7 +704,7 @@ mod tests {
         assert!(logged(ids[1], "saiu do lote: conflito de merge"));
         assert!(stays_alone(&log_of(ids[1])), "it integrates alone from now on");
         assert!(!stays_alone(&log_of(ids[0])));
-        assert!(git(&d, &["status", "--porcelain"]).unwrap().is_empty());
+        assert_eq!(git(&d, &["status", "--porcelain"]).unwrap(), "");
     }
 
     #[test]
@@ -879,7 +876,7 @@ mod tests {
         sh(&d, &["checkout", "-q", "main"]);
         sh(&d, &["merge", "--no-ff", "--no-commit", "other"]);
         assert!(undo().is_err());
-        assert!(!git(&d, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).unwrap().is_empty());
+        assert_ne!(git(&d, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).unwrap(), "");
     }
 
     #[test]

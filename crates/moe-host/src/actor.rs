@@ -162,7 +162,7 @@ impl Snapshot {
             personas_by_card: h.personas_by_card.clone(),
             card_flags: h.card_flags.clone(),
             integrating: h.integrating,
-            integrating_batch: h.batch.as_ref().map(|b| b.pending.clone()).unwrap_or_default(),
+            integrating_batch: h.batch.as_ref().map_or_default(|b| b.pending.clone()),
             keep_awake_hold: h.keep_awake.is_some().then_some(h.keep_awake_count),
             sleeps: h.sleeps.clone(),
             profile_limits: h.profile_limits.clone(),
