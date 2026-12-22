@@ -209,6 +209,8 @@ pub struct Host {
     pub card_edits: u64,
     /// A card is being merged (merges are serial).
     pub integrating: Option<i64>,
+    /// The batch being integrated (card #971, ADR 0126); `integrating` holds the merge lock for its whole chain.
+    pub batch: Option<crate::orchestra::batch::BatchRun>,
     /// ADR commits waiting for the integrate to release the checkout (project, card, commit).
     pub adr_deferred: Vec<(PathBuf, Option<i64>, crate::orchestra::AdrCommit)>,
     /// Autopilot's state, the consequences gate and the council (orchestra/*).
@@ -375,6 +377,7 @@ impl Host {
             lease_tick_inflight: false,
             card_edits: 0,
             integrating: None,
+            batch: None,
             adr_deferred: Vec::new(),
             autopilot: crate::orchestra::state::Autopilot::default(),
             consequences: crate::orchestra::state::Consequences::default(),

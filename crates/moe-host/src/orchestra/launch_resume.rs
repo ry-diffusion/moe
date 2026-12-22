@@ -54,9 +54,16 @@ impl Host {
     /// Picks up what the last run left in memory only (card #253).
     fn resume_in_flight(&mut self, dry: bool) {
         let cards = store::read("cards", |db| db.cards(None)).unwrap_or_default();
+        // A batch's marker is on every member: the step is settled once.
+        let mut batches = std::collections::HashSet::new();
         for card in cards {
             let events: Vec<r::Ev> = store::read("card events", |db| db.events(card.id)).unwrap_or_default().into_iter().map(|e| (e.kind, e.text)).collect();
             self.resume_integrate(&card, &events, dry);
+            if let Some((base, members)) = r::pending_batch(&events)
+                && batches.insert((card.project.clone(), base.clone(), members.clone()))
+            {
+                self.resume_batch(&card.project, base, members, dry);
+            }
             if r::council_interrupted(&events) {
                 tracing::info!(card = card.id, dry, "resume: council interrupted; the user decides");
                 if !dry {
@@ -93,6 +100,47 @@ impl Host {
                 match result {
                     Some(Ok(done)) => store::log_card("gate log", id, "gate", &format!("Moe restarted mid-integrate: {done}; the card stays {lane}")),
                     Some(Err(why)) => me.post_named("resume_integrate_failed", move |h| h.move_card_parked(id, "needs_you", Some(&why))),
+                    None => {}
+                }
+            })
+            .detach();
+    }
+
+    /// A batch step the last run cut (card #971): nothing of it was confirmed by a gate, so its merges are undone and no card moves to
+    /// done; the halves still waiting are forgotten and Autopilot batches the ready cards again. A checkout Moe cannot undo parks every
+    /// ready member in `needs_you`.
+    fn resume_batch(&mut self, project: &str, base: String, members: Vec<(i64, String)>, dry: bool) {
+        let project = PathBuf::from(project);
+        let Some(me) = self.mailbox.clone() else { return };
+        self.runtime
+            .spawn(async move {
+                let ids: Vec<i64> = members.iter().map(|m| m.0).collect();
+                let result = smol::unblock(move || {
+                    tracing::info!(?members, dry, "resume: batch integrate interrupted by the last run");
+                    if dry {
+                        return None;
+                    }
+                    let heads: Vec<&str> = members.iter().map(|m| m.1.as_str()).collect();
+                    let result = r::undo_batch(&project, &base, &heads);
+                    for (id, _) in &members {
+                        store::log_card("gate log", *id, "gate", r::INTEGRATE_FINISHED);
+                    }
+                    Some(result)
+                })
+                .await;
+                match result {
+                    Some(Ok(done)) => {
+                        for id in ids {
+                            store::log_card("gate log", id, "gate", &format!("Moe restarted mid-integrate of a batch: {done}; the card stays where it was"));
+                        }
+                    }
+                    Some(Err(why)) => me.post_named("resume_batch_failed", move |h| {
+                        for id in ids {
+                            if h.cached_card(id).is_some_and(|c| c.lane == "ready") {
+                                h.move_card_parked(id, "needs_you", Some(&why));
+                            }
+                        }
+                    }),
                     None => {}
                 }
             })

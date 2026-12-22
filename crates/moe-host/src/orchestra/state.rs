@@ -100,6 +100,8 @@ pub struct ProjectProbe {
     pub min_free: u64,
     /// `min_free` plus a cold-build allowance while the private integrate target does not exist yet (ADR 0041).
     pub integrate_min_free: u64,
+    /// `integrate_batch` of the project (card #971), read with the checkout; 0 or 1: cards integrate one at a time.
+    pub batch: usize,
 }
 
 

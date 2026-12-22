@@ -18,6 +18,9 @@ gate_disk_queue = true
 # migration, CI, .moe/, .config/, scripts/ or ADR goes to ready without the reviewer, and its integrate runs the card plan from the merge's
 # first parent (MOE_GATE_BASE=HEAD^1) instead of the whole suite. Set to false to give every card the reviewer and the whole suite.
 fast_lane = true
+# Batch integrate (ADR 0126, card #971): with `integrate_batch = N` (at most 5), Autopilot merges up to N cards that are already ready and
+# runs one integrate gate on the result; a failed batch is undone and split in halves. Off (1) until the first batch has been watched.
+# integrate_batch = 4
 # Staged gate (ADR 0093, card #714): the same checks as `gates` above, timed per step, with clippy, wasm and linux together (wasm and linux in
 # their own target sub-dirs) when the disk has room, then test, daemon (kept: its process tests need a build without moe-host/test-support,
 # which --workspace unifies in) and the bins build (replaces the separate `cargo build --workspace`, run last). On since card #716 (timings in the card); set `gate_steps_on` back to false to return to `gates`. A gate already running is not changed (the file is read when a run starts).
