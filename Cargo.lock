@@ -5613,7 +5613,7 @@ dependencies = [
 
 [[package]]
 name = "moe"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5662,7 +5662,7 @@ dependencies = [
 
 [[package]]
 name = "moe-acp"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "dirs 6.0.0",
  "futures",
@@ -5678,7 +5678,7 @@ dependencies = [
 
 [[package]]
 name = "moe-adapters"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "base64 0.22.1",
  "moe-acp",
@@ -5691,7 +5691,7 @@ dependencies = [
 
 [[package]]
 name = "moe-bench"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "futures",
  "moe-acp",
@@ -5705,7 +5705,7 @@ dependencies = [
 
 [[package]]
 name = "moe-core"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "base64 0.22.1",
  "jiff 1.0.3",
@@ -5721,7 +5721,7 @@ dependencies = [
 
 [[package]]
 name = "moe-daemon"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5758,7 +5758,7 @@ dependencies = [
 
 [[package]]
 name = "moe-db"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "dirs 6.0.0",
  "moe-core",
@@ -5773,7 +5773,7 @@ dependencies = [
 
 [[package]]
 name = "moe-figcraft"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -5787,7 +5787,7 @@ dependencies = [
 
 [[package]]
 name = "moe-host"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "base64 0.22.1",
  "futures",
@@ -5821,7 +5821,7 @@ dependencies = [
 
 [[package]]
 name = "moe-i18n"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "fluent-bundle",
  "tracing",
@@ -5831,7 +5831,7 @@ dependencies = [
 
 [[package]]
 name = "moe-mcp"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "moe-db",
  "moe-tmp",
@@ -5844,7 +5844,7 @@ dependencies = [
 
 [[package]]
 name = "moe-plugins"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "fluent-bundle",
  "moe-acp",
@@ -5862,7 +5862,7 @@ dependencies = [
 
 [[package]]
 name = "moe-proto"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "moe-core",
  "moe-mcp",
@@ -5874,7 +5874,7 @@ dependencies = [
 
 [[package]]
 name = "moe-snapshot"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "color-eyre",
  "gpui-kit",
@@ -5893,7 +5893,7 @@ dependencies = [
 
 [[package]]
 name = "moe-term"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "alacritty_terminal",
  "libc",
@@ -5903,11 +5903,11 @@ dependencies = [
 
 [[package]]
 name = "moe-tmp"
-version = "2026.12.143"
+version = "2026.12.144"
 
 [[package]]
 name = "moe-ui"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "gpui-kit",
  "gpui-pre-apple",
@@ -5929,7 +5929,7 @@ dependencies = [
 
 [[package]]
 name = "moe-web"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "raw-window-handle",
  "thiserror 2.0.21",
@@ -5939,7 +5939,7 @@ dependencies = [
 
 [[package]]
 name = "moe-web-app"
-version = "2026.12.143"
+version = "2026.12.144"
 dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",
