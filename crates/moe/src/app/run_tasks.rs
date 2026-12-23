@@ -34,7 +34,7 @@ impl Moe {
             State::Queued => 1,
             _ => 2,
         }, t.ended_ago.unwrap_or(0)));
-        let chip = TasksChip { mine, queues: view.queues, others, heavy: view.heavy };
+        let chip = TasksChip { mine, queues: view.queues, others, heavy: view.heavy, remotes: view.remotes };
         (!chip.is_empty()).then_some(chip)
     }
 

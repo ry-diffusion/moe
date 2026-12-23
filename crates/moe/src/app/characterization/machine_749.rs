@@ -34,6 +34,28 @@ fn the_chin_shows_where_the_session_runs_in_both_themes(cx: &mut gpui::TestAppCo
 
 }
 
+/// Card #1031: the menus of the chin open above it, so they cover neither their button nor the chin, and the machine menu's rows share a column.
+#[gpui::test]
+fn the_chin_s_menus_open_above_it_with_their_rows_in_one_column(cx: &mut gpui::TestAppContext) {
+    let (_, vcx, _) = setup(cx, "m1031", false);
+    for _ in 0..3 {
+        frame(vcx);
+    }
+    let button = vcx.debug_bounds("composer-machine").expect("the picker");
+    vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    for _ in 0..4 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(300));
+        frame(vcx);
+    }
+    let row = vcx.debug_bounds("machine-menu-row").expect("the menu is open");
+    assert!(row.bottom() <= button.top(), "above its button: {row:?} / {button:?}");
+    if cfg!(debug_assertions) {
+        let add = vcx.debug_bounds("machine-menu-add").expect("Add machine…");
+        assert!(add.bottom() <= button.top(), "above its button: {add:?} / {button:?}");
+        assert_eq!(add.left(), row.left(), "one column");
+    }
+}
+
 /// Picking goes to the shell: this computer opens nothing; another machine and "Add machine…" open Settings on Connections.
 #[gpui::test]
 fn another_machine_and_add_open_settings_on_connections(cx: &mut gpui::TestAppContext) {

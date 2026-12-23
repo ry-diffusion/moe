@@ -11,7 +11,7 @@ use gpui::{AnyElement, App, Context, Entity, FontWeight, Hsla, IntoElement, Rend
 use moe_core::ph;
 use moe_core::tasks::Kind;
 use moe_core::tasks::record::{State, Why, duration, gb};
-use moe_core::tasks::view::{QueueSum, TaskItem};
+use moe_core::tasks::view::{QueueSum, RemoteSum, TaskItem};
 use moe_i18n::I18n;
 
 use crate::kit::{IC_SM, IC_XS, icon};
@@ -31,12 +31,14 @@ pub struct TasksChip {
     pub others: usize,
     /// The machine's heavy queue: held, cap, waiting.
     pub heavy: (usize, usize, usize),
+    /// The user's other machines with a live run of any session.
+    pub remotes: Vec<RemoteSum>,
 }
 
 impl TasksChip {
     /// Nothing recent: the item is not drawn.
     pub fn is_empty(&self) -> bool {
-        self.mine.is_empty() && self.queues.is_empty()
+        self.mine.is_empty() && self.queues.is_empty() && self.remotes.is_empty()
     }
 
     /// The task the item leads with: the first running one, else the first waiting, else the last that ended.
@@ -46,14 +48,14 @@ impl TasksChip {
 
     /// The slots of one `run_task` queue: this session's running runs of that kind are "mine" (Moe's own gates hold no slot of it).
     pub fn queue_slots(&self, q: &QueueSum) -> Slots {
-        let mine = self.mine.iter().filter(|t| !t.moe && t.kind == q.kind && t.state == State::Running).count();
+        let mine = self.mine.iter().filter(|t| !t.moe && t.host.is_none() && t.kind == q.kind && t.state == State::Running).count();
         Slots::new(q.running, q.cap, mine, q.waiting)
     }
 
     /// The slots of the machine's heavy queue (ADR 0114): this session's running heavy tasks and its card's running gates are "mine".
     pub fn machine_slots(&self) -> Slots {
         let (held, cap, waiting) = self.heavy;
-        let mine = self.mine.iter().filter(|t| t.kind.heavy() && t.state == State::Running).count();
+        let mine = self.mine.iter().filter(|t| t.host.is_none() && t.kind.heavy() && t.state == State::Running).count();
         Slots::new(held, cap, mine, waiting)
     }
 }
@@ -289,6 +291,8 @@ pub struct Compact {
     pub icon: Option<StateIcon>,
     /// The queue's name (`Build`).
     pub name: String,
+    /// The other machine it runs on: drawn as the remote icon and its name, with no slot of this one.
+    pub host: Option<String>,
     /// How long it has run, how long ago it ended, or `3 waiting`.
     pub detail: Option<String>,
     /// The squares of the lead's own queue. Its `waiting` is 0 when the detail already says it.
@@ -313,7 +317,8 @@ fn waiting_text(i: &I18n, n: usize) -> String {
 pub fn compact(i: &I18n, c: &TasksChip) -> Option<Compact> {
     let machine = |kind: Kind| (kind.heavy() && c.heavy.1 > 0).then(|| c.machine_slots());
     if let Some(t) = c.lead() {
-        let q = c.queues.iter().find(|q| q.kind == t.kind).filter(|_| !t.moe);
+        let here = t.host.is_none();
+        let q = c.queues.iter().find(|q| q.kind == t.kind).filter(|_| !t.moe && here);
         let mut queue = q.map(|q| c.queue_slots(q));
         let detail = match t.state {
             State::Running => Some(duration(t.secs)),
@@ -324,13 +329,16 @@ pub fn compact(i: &I18n, c: &TasksChip) -> Option<Compact> {
             }
             State::Done | State::Failed | State::Cancelled => t.ended_ago.map(|a| ago(i, a)),
         };
-        return Some(Compact { icon: Some(state_icon(t.state)), name: kind_name(i, t.kind), detail, queue, machine: machine(t.kind) });
+        return Some(Compact { icon: Some(state_icon(t.state)), name: kind_name(i, t.kind), host: t.host.clone(), detail, queue, machine: machine(t.kind).filter(|_| here) });
     }
-    let q = c.queues.iter().find(|q| q.waiting > 0).or_else(|| c.queues.iter().find(|q| q.running > 0)).or_else(|| c.queues.first())?;
+    let Some(q) = c.queues.iter().find(|q| q.waiting > 0).or_else(|| c.queues.iter().find(|q| q.running > 0)).or_else(|| c.queues.first()) else {
+        let m = c.remotes.first()?;
+        return Some(Compact { icon: Some(remote_icon(m)), name: i.t("tasks-title"), host: Some(m.name.clone()), detail: None, queue: None, machine: None });
+    };
     let mut slots = c.queue_slots(q);
     let waiting = std::mem::take(&mut slots.waiting);
     let (icon, detail) = if waiting > 0 { (Some(StateIcon::Clock), Some(waiting_text(i, waiting))) } else { (queue_icon(q), None) };
-    Some(Compact { icon, name: kind_name(i, q.kind), detail, queue: Some(slots), machine: machine(q.kind) })
+    Some(Compact { icon, name: kind_name(i, q.kind), host: None, detail, queue: Some(slots), machine: machine(q.kind) })
 }
 
 /// A queue's own icon in the list: running, else waiting, else how its last run ended. None for a free queue with no history.
@@ -342,6 +350,11 @@ pub fn queue_icon(q: &QueueSum) -> Option<StateIcon> {
     } else {
         q.last.map(|(s, _)| state_icon(s))
     }
+}
+
+/// Another machine's icon: something runs there, else it only has runs waiting.
+const fn remote_icon(m: &RemoteSum) -> StateIcon {
+    if m.running > 0 { StateIcon::Spinner } else { StateIcon::Clock }
 }
 
 /// The side of a slot square in the chin, and in the list.
@@ -408,6 +421,7 @@ pub fn chin_row(c: &TasksChip, i: &I18n, p: &Pal, full: bool) -> gpui::Div {
         row = row
             .child(state_el(k.icon, "composer-tasks-sp", IC_XS, p))
             .child(div().flex_none().debug_selector(|| "composer-tasks-name".into()).child(k.name.clone()))
+            .children(k.host.clone().map(|h| h_flex().flex_none().gap(z(2.)).items_center().child(icon(ph!("globe-simple"), IC_XS, p.muted)).child(h)))
             .children(k.detail.clone().map(|d| div().flex_none().text_color(if failed { p.red } else { p.subtle }).child(d)));
     }
     let (queue, machine) = (k.queue.as_ref().and_then(|s| chin_squares(s, p)), k.machine.as_ref().and_then(|s| chin_squares(s, p)));
@@ -487,7 +501,19 @@ pub fn row_time(i: &I18n, t: &TaskItem) -> String {
 /// The session's runs of one queue in the order the list shows them: live first (running, then waiting), then the ended ones,
 /// newest first.
 pub fn rows_of(c: &TasksChip, kind: Kind) -> Vec<&TaskItem> {
-    let mut rows: Vec<&TaskItem> = c.mine.iter().filter(|t| t.kind == kind).collect();
+    let mut rows: Vec<&TaskItem> = c.mine.iter().filter(|t| t.host.is_none() && t.kind == kind).collect();
+    live_first(&mut rows);
+    rows
+}
+
+/// The session's runs on one of the user's other machines, in the same order.
+pub fn rows_on<'a>(c: &'a TasksChip, host: &str) -> Vec<&'a TaskItem> {
+    let mut rows: Vec<&TaskItem> = c.mine.iter().filter(|t| t.runs_on(host)).collect();
+    live_first(&mut rows);
+    rows
+}
+
+fn live_first(rows: &mut [&TaskItem]) {
     rows.sort_by_key(|t| {
         let rank = match t.state {
             State::Running => 0,
@@ -496,7 +522,14 @@ pub fn rows_of(c: &TasksChip, kind: Kind) -> Vec<&TaskItem> {
         };
         (rank, t.ended_ago.unwrap_or(0))
     });
-    rows
+}
+
+/// The machines the list has a section for: the ones with a live run of any session, and the ones this session used recently.
+pub fn hosts_of(c: &TasksChip) -> Vec<&str> {
+    let mut names: Vec<&str> = c.remotes.iter().map(|m| m.name.as_str()).chain(c.mine.iter().filter_map(|t| t.host.as_deref())).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 /// One run of the session under its queue: icon, name, its args, its time and the two buttons; a live run says under them what it
@@ -539,6 +572,26 @@ fn machine_row(c: &TasksChip, i: &I18n, p: &Pal) -> gpui::Div {
         .when(slots.waiting > 0, |d| d.child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(waiting_text(i, slots.waiting))))
 }
 
+/// Another machine's heading: the remote icon, its name, the word that says it is remote, and how many of its runs run and wait.
+fn remote_head(c: &TasksChip, name: &str, i: &I18n, p: &Pal) -> gpui::Div {
+    let (running, waiting) = c.remotes.iter().find(|m| m.name == name).map_or((0, 0), |m| (m.running, m.waiting));
+    let mut counts = Vec::new();
+    if running > 0 {
+        counts.push(i.ta("tasks-running-n", &[("n", (running as i64).into())]));
+    }
+    if waiting > 0 {
+        counts.push(waiting_text(i, waiting));
+    }
+    h_flex()
+        .debug_selector(|| "composer-tasks-remote".into())
+        .gap(z(SP_2))
+        .items_center()
+        .child(div().flex_none().size(z(IC_SM)).flex().items_center().justify_center().child(icon(ph!("globe-simple"), IC_SM, p.muted)))
+        .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(p.text).child(name.to_string()))
+        .child(div().flex_1().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("tasks-remote")))
+        .child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(counts.join(" · ")))
+}
+
 /// What the three squares mean.
 fn legend(i: &I18n, p: &Pal) -> gpui::Div {
     let item = |sq: Square, key: &str| h_flex().flex_none().gap(z(SP_1)).items_center().child(square(sq, SQ, p)).child(i.t(key));
@@ -554,7 +607,7 @@ fn legend(i: &I18n, p: &Pal) -> gpui::Div {
 
 /// The list the item opens: one group per queue (its slots, then the session's runs under it), the machine's row and the legend.
 pub fn list_body(c: &TasksChip, i: &I18n, p: &Pal, acts: &RowActions) -> gpui::Div {
-    let mut kinds: Vec<Kind> = c.mine.iter().map(|t| t.kind).chain(c.queues.iter().map(|q| q.kind)).collect();
+    let mut kinds: Vec<Kind> = c.mine.iter().filter(|t| t.host.is_none()).map(|t| t.kind).chain(c.queues.iter().map(|q| q.kind)).collect();
     kinds.sort_by_key(|k| k.rank());
     kinds.dedup();
     let mut list = v_flex()
@@ -575,7 +628,12 @@ pub fn list_body(c: &TasksChip, i: &I18n, p: &Pal, acts: &RowActions) -> gpui::D
             list = list.child(task_row(t, i, p, acts));
         }
     }
-    list.child(v_flex().mt(z(SP_1)).pt(z(SP_2)).gap(z(SP_2)).border_t_1().border_color(p.line).child(machine_row(c, i, p)).child(legend(i, p)))
+    let section = || v_flex().mt(z(SP_1)).pt(z(SP_2)).gap(z(SP_2)).border_t_1().border_color(p.line);
+    list = list.child(section().child(machine_row(c, i, p)).child(legend(i, p)));
+    for name in hosts_of(c) {
+        list = list.child(section().child(remote_head(c, name, i, p)).children(rows_on(c, name).into_iter().map(|t| task_row(t, i, p, acts))));
+    }
+    list
 }
 
 /// The popover: every queue with its slots and tasks, cancel and "open in terminal"; the machine's row under it.
@@ -661,6 +719,7 @@ pub mod demo {
             ],
             others: 5,
             heavy: (4, 5, 3),
+            remotes: vec![RemoteSum { name: "box".into(), running: 1, waiting: 1 }],
         }
     }
 
@@ -716,6 +775,7 @@ mod tests {
                 "tasks-cancelled",
                 "tasks-machine",
                 "tasks-machine-name",
+                "tasks-remote",
                 "tasks-legend-mine",
                 "tasks-legend-others",
                 "tasks-legend-free",
@@ -800,12 +860,32 @@ mod tests {
         // A gate of the session's card: a slot of the machine, none of the run_task Test queue.
         let mut gate = item("gate-1", Kind::Test, State::Running);
         gate.moe = true;
-        let g = TasksChip { mine: vec![gate], queues: vec![QueueSum { kind: Kind::Test, running: 1, cap: 3, waiting: 0, last: None }], others: 0, heavy: (2, 5, 0) };
+        let g = TasksChip { mine: vec![gate], queues: vec![QueueSum { kind: Kind::Test, running: 1, cap: 3, waiting: 0, last: None }], others: 0, heavy: (2, 5, 0), ..TasksChip::default() };
         assert_eq!(g.queue_slots(&g.queues[0]).mine, 0);
         assert_eq!(g.machine_slots(), Slots { mine: 1, others: 1, free: 3, waiting: 0 });
         // Lint is not heavy work: it is not counted on the machine.
         let l = TasksChip { mine: vec![item("t9", Kind::Lint, State::Running)], heavy: (1, 5, 0), ..TasksChip::default() };
         assert_eq!(l.machine_slots().mine, 0);
+    }
+
+    #[test]
+    fn a_run_on_another_machine_takes_no_slot_here_and_has_its_section_in_every_session() {
+        let en = I18n::new(moe_i18n::Lang::En);
+        let mut far = item("t1", Kind::Test, State::Running);
+        far.host = Some("box".into());
+        let queue = QueueSum { kind: Kind::Test, running: 3, cap: 3, waiting: 4, last: None };
+        let remotes = vec![RemoteSum { name: "box".into(), running: 1, waiting: 1 }];
+        let c = TasksChip { mine: vec![far], queues: vec![queue], others: 0, heavy: (1, 2, 3), remotes: remotes.clone() };
+        assert_eq!((c.queue_slots(&c.queues[0]).mine, c.machine_slots().mine), (0, 0));
+        assert!(rows_of(&c, Kind::Test).is_empty(), "it is under its machine, not under this one's queue");
+        assert_eq!((hosts_of(&c), rows_on(&c, "box").len()), (vec!["box"], 1));
+        let k = compact(&en, &c).unwrap();
+        assert_eq!((k.host.as_deref(), k.queue, k.machine), (Some("box"), None, None));
+        // A session that runs nothing there sees the machine too, even with no queue of this one in use.
+        let other = TasksChip { remotes, ..TasksChip::default() };
+        assert!(!other.is_empty());
+        assert_eq!((hosts_of(&other), rows_on(&other, "box").len()), (vec!["box"], 0));
+        assert_eq!(compact(&en, &other).unwrap().host.as_deref(), Some("box"));
     }
 
     #[test]
@@ -824,7 +904,7 @@ mod tests {
         assert_eq!(k.queue.map(|s| (s.others, s.waiting)), Some((3, 0)));
         // Ended: how long ago. Lint takes no slot of the machine, so only its own squares show.
         for (state, icon) in [(State::Done, StateIcon::Check), (State::Failed, StateIcon::Fail), (State::Cancelled, StateIcon::Slash)] {
-            let one = TasksChip { mine: vec![item("t", Kind::Lint, state)], queues: vec![QueueSum { kind: Kind::Lint, running: 0, cap: 4, waiting: 0, last: Some((state, 180)) }], others: 0, heavy: (0, 5, 0) };
+            let one = TasksChip { mine: vec![item("t", Kind::Lint, state)], queues: vec![QueueSum { kind: Kind::Lint, running: 0, cap: 4, waiting: 0, last: Some((state, 180)) }], others: 0, heavy: (0, 5, 0), ..TasksChip::default() };
             let k = compact(&en, &one).unwrap();
             assert_eq!((k.icon, k.text().as_str(), k.machine), (Some(icon), "Lint 3 min", None), "{state:?}");
             assert_eq!(k.queue.and_then(|s| s.squares()).map(|v| v.len()), Some(4));
@@ -832,7 +912,7 @@ mod tests {
         // A gate of the card has no run_task queue: the machine's squares only.
         let mut gate = item("gate-1", Kind::Test, State::Running);
         gate.moe = true;
-        let g = TasksChip { mine: vec![gate], queues: vec![], others: 0, heavy: (2, 5, 0) };
+        let g = TasksChip { mine: vec![gate], queues: vec![], others: 0, heavy: (2, 5, 0), ..TasksChip::default() };
         let k = compact(&en, &g).unwrap();
         assert_eq!((k.text().as_str(), k.queue, k.machine.map(|s| s.mine)), ("Test 1m 12s", None, Some(1)));
         // No task of this session: the queue with a wait leads.
@@ -867,6 +947,7 @@ mod tests {
             ],
             others: 3,
             heavy: (5, 5, 2),
+            ..TasksChip::default()
         };
         let part = |icon, text: &str| Part { icon, text: text.into() };
         assert_eq!(full_parts(&pt, &chip), vec![part(Some(StateIcon::Spinner), "Building moe-ui… 120/300"), part(None, "Test 1 na fila"), part(None, "Lint livre"), part(Some(StateIcon::Check), "Deploy 3 min")]);

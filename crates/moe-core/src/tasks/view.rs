@@ -58,6 +58,16 @@ pub struct QueueSum {
     pub last: Option<(State, i64)>,
 }
 
+/// What one of the user's other machines is doing (card #1030): every session's live runs there. It has no cap: each project has its own
+/// folder and its own turn on that machine (ADR 0124).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteSum {
+    /// Its name in the user's hosts file.
+    pub name: String,
+    pub running: usize,
+    pub waiting: usize,
+}
+
 /// Everything the item shows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TasksView {
@@ -65,13 +75,16 @@ pub struct TasksView {
     pub queues: Vec<QueueSum>,
     /// The machine-wide heavy queue: slots held of the cap, and tasks waiting (every project's).
     pub heavy: (usize, usize, usize),
+    /// The other machines with a live run, by name.
+    #[serde(default)]
+    pub remotes: Vec<RemoteSum>,
 }
 
 impl TasksView {
-    /// The items of one session (its runs), then Moe's own tasks of its card, for the item; the rest of the machine is a count.
+    /// The items of one session (its runs), then Moe's own tasks of its card, for the item; the rest of this machine is a count.
     pub fn for_session(&self, key: Option<&str>, card: Option<i64>) -> (Vec<&TaskItem>, usize) {
         let mine: Vec<&TaskItem> = self.items.iter().filter(|i| (key.is_some() && i.session.as_deref() == key) || (i.moe && card.is_some() && i.card == card)).collect();
-        let others = self.items.iter().filter(|i| !i.state.ended() && !mine.iter().any(|m| m.id == i.id)).count();
+        let others = self.items.iter().filter(|i| !i.state.ended() && i.host.is_none() && !mine.iter().any(|m| m.id == i.id)).count();
         (mine, others)
     }
 

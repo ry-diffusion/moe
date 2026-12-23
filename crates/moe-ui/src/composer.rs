@@ -308,7 +308,7 @@ impl Ui {
                 .items_center()
                 .child(img(format!("agents/{}.svg", agent.code)).size(z(SP_3)).flex_none())
                 .child(div().text_color(p.text).child(label)),
-        ).moe_dropdown(move |menu, _, _| {
+        ).moe_dropdown_with_anchor(gpui::Anchor::BottomRight, move |menu, _, _| {
             let mut menu = menu.min_w(z(220.));
             if let Some(sid) = m.locked {
                 menu = menu.label(m.agent.name.clone()).label(migrate_t.clone());
@@ -357,7 +357,7 @@ impl Ui {
             ["auto", "default", "acceptEdits", "plan", "bypassPermissions"].iter().map(|m| ((*m).to_string(), i.t(&format!("perm-{m}")), i.t(&format!("perm-{m}-d")))).collect();
         let label = modes.iter().find(|(m, ..)| *m == current).map_or_else(|| current.clone(), |(_, l, _)| l.clone());
         let header = i.t("mode");
-        Button::new("mode-picker").ghost().small().label(label).moe_dropdown(move |menu, _, _| {
+        Button::new("mode-picker").ghost().small().label(label).moe_dropdown_with_anchor(gpui::Anchor::BottomRight, move |menu, _, _| {
             let mut menu = menu.min_w(z(280.)).check_side(gpui::component::Side::Right).label(header.clone());
             for (m, l, d) in &modes {
                 let (e, m2) = (entity.clone(), m.clone());
@@ -402,8 +402,9 @@ impl Ui {
             .ghost()
             .small()
             .child(h_flex().gap(z(SP_1)).items_center().text_color(p.muted).child(icon(ph!("laptop"), IC_SM, p.muted)).child(current).child(icon(ph!("caret-down"), IC_XS, p.subtle)))
-            .moe_dropdown(move |menu, _, _| {
-                let mut menu = menu.min_w(z(340.)).check_side(gpui::component::Side::Right).label(header.clone());
+            // It opens upwards: the chin is at the window's bottom, and a menu with no room below is pushed over its own button.
+            .moe_dropdown_with_anchor(gpui::Anchor::BottomLeft, move |menu, _, _| {
+                let mut menu = menu.min_w(z(260.)).check_side(gpui::component::Side::Right).label(header.clone());
                 for (x, line) in &rows {
                     let (e, id) = (entity.clone(), x.id.clone());
                     let (name, line, state, here) = (x.name.clone(), line.clone(), x.state, x.state == MachineState::Here);
@@ -416,6 +417,7 @@ impl Ui {
                             MachineState::Here => None,
                         };
                         h_flex()
+                            .debug_selector(|| "machine-menu-row".into())
                             .w_full()
                             .gap(z(SP_2))
                             .items_center()
@@ -430,8 +432,12 @@ impl Ui {
                     }));
                 }
                 if let Some(add) = &add {
-                    let e = entity.clone();
-                    menu = menu.separator().item(PopupMenuItem::new(add.clone()).icon(gpui::component::Icon::empty().path(ph!("plus"))).on_click(move |_, window, cx| e.update(cx, |s, cx| s.composer_add_machine(window, cx))));
+                    let (e, add) = (entity.clone(), add.clone());
+                    menu = menu.separator().item(PopupMenuItem::element(move |_, cx| {
+                        // Drawn as the machines are, so their icons and names share one column (an icon of the library's own indents the others).
+                        let p = Pal::of(cx);
+                        h_flex().debug_selector(|| "machine-menu-add".into()).w_full().gap(z(SP_2)).items_center().child(icon(ph!("plus"), IC_SM, p.muted)).child(div().text_size(z(TXT_BASE)).child(add.clone()))
+                    }).on_click(move |_, window, cx| e.update(cx, |s, cx| s.composer_add_machine(window, cx))));
                 }
                 menu
             })

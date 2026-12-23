@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use moe_core::tasks::Kind;
 use moe_core::tasks::record::{Progress, Record, State, Why, why_text};
-use moe_core::tasks::view::{QueueSum, TaskItem, TasksView};
+use moe_core::tasks::view::{QueueSum, RemoteSum, TaskItem, TasksView};
 
 use crate::orchestra::heavy::{self, Phase, Wait};
 use crate::task_queue::{self, Queue};
@@ -99,7 +99,7 @@ pub fn build(runs: &[Record], gates: &[heavy::TaskState], counts: &[(String, usi
     items.extend(gates.iter().map(|g| gate_item(g, now)));
     let mut queues: Vec<QueueSum> = Vec::new();
     for kind in Kind::ALL {
-        let of: Vec<&Record> = runs.iter().filter(|r| r.kind == kind).collect();
+        let of: Vec<&Record> = runs.iter().filter(|r| r.kind == kind && r.remote().is_none()).collect();
         if of.is_empty() {
             continue;
         }
@@ -110,7 +110,13 @@ pub fn build(runs: &[Record], gates: &[heavy::TaskState], counts: &[(String, usi
         let last = of.iter().filter(|r| r.state.ended()).max_by_key(|r| r.ended).map(|r| (r.state, (now - r.ended.unwrap_or(now)).max(0)));
         queues.push(QueueSum { kind, running: held.max(running_here), cap, waiting: waiting.max(waiting_here), last });
     }
-    TasksView { items, queues, heavy: heavy_counts }
+    let mut remotes: std::collections::BTreeMap<&str, (usize, usize)> = std::collections::BTreeMap::new();
+    for (name, r) in runs.iter().filter(|r| !r.state.ended()).filter_map(|r| Some((r.remote()?, r))) {
+        let (running, waiting) = remotes.entry(name).or_default();
+        *(if r.state == State::Running { running } else { waiting }) += 1;
+    }
+    let remotes = remotes.into_iter().map(|(name, (running, waiting))| RemoteSum { name: name.into(), running, waiting }).collect();
+    TasksView { items, queues, heavy: heavy_counts, remotes }
 }
 
 /// The text of `status.txt`.
@@ -120,6 +126,9 @@ pub fn text(v: &TasksView, runs: &[Record], stamp: &str) -> String {
     s.push_str(&format!("heavy (machine-wide, ADR 0114): {held}/{cap} running · {waiting} waiting\n"));
     for q in &v.queues {
         s.push_str(&format!("{}: {}/{} running · {} waiting\n", q.kind.queue(), q.running, q.cap, q.waiting));
+    }
+    for m in &v.remotes {
+        s.push_str(&format!("{} (remote): {} running · {} waiting\n", m.name, m.running, m.waiting));
     }
     if !v.items.is_empty() {
         s.push('\n');

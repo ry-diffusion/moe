@@ -27,6 +27,7 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
         spec: if stub { String::new() } else { cut(&c.spec) },
         note: if stub { String::new() } else { c.note.as_deref().map_or_default(cut) },
         worker: c.session_key.clone(),
+        orchestrator: c.orchestrator_holds(),
         branch: c.branch.clone(),
         attempts: u32::try_from(c.attempts).unwrap_or(0),
         tokens: u64::try_from(c.spent_tokens).unwrap_or(0),

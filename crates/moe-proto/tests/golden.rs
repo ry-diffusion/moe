@@ -69,6 +69,7 @@ fn card() -> CardView {
         spec: s("Done when the thing works."),
         note: s("Waiting on a decision."),
         worker: Some(s("a1b2c3")),
+        orchestrator: false,
         branch: Some(s("moe/card-7")),
         attempts: 2,
         tokens: 900,

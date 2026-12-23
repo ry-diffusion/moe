@@ -521,4 +521,10 @@ fn a_remote_run_names_its_machine_in_the_view() {
     a.on = Some("box".into());
     let there = prepare_with(&a, &[], box_hosts).unwrap();
     assert_eq!(status::run_item(&there, there.created).host.as_deref(), Some("box"));
+    // It is counted on its machine, not in this one's queues or in "other sessions".
+    let v = status::build(std::slice::from_ref(&there), &[], &[], (0, 2, 0), there.created);
+    assert!(v.queues.is_empty());
+    assert_eq!(v.remotes.iter().map(|m| (m.name.as_str(), m.running, m.waiting)).collect::<Vec<_>>(), [("box", 0, 1)]);
+    assert_eq!(v.for_session(Some("someone-else"), None).1, 0);
+    assert!(status::text(&v, &[there], "now").contains("box (remote): 0 running · 1 waiting"));
 }

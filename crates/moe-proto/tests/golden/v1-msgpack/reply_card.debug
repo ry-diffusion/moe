@@ -19,6 +19,7 @@ Envelope {
                 worker: Some(
                     "a1b2c3",
                 ),
+                orchestrator: false,
                 branch: Some(
                     "moe/card-7",
                 ),

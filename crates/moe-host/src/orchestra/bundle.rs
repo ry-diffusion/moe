@@ -275,6 +275,7 @@ mod tests {
         // The bundle is one worker in the WIP count: it holds the slot, its members hold none.
         let mut running = pack.clone();
         running.session_key = Some("k".into());
+        running.lease_until = Some(1);
         running.lane = "building".into();
         assert_eq!(crate::orchestra::autopilot::wip_of(&[running, members[0].clone(), members[1].clone()]), 1);
     }

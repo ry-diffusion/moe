@@ -34,9 +34,9 @@ pub fn set_global_wip_limit(n: i64) {
 
 /// Workers that can be compiling right now, over every project: building cards with a worker. A `needs_you` card keeps its lease for the
 /// per-project WIP (ADR 0092), but it waits for the user and builds nothing, so it holds no machine-wide slot (parked cards filled the cap
-/// with closed sessions on 2026-12-20).
+/// with closed sessions on 2026-12-20). A card the orchestrator does itself holds none either (card #1032).
 pub fn global_wip_running(cards: &[Card]) -> i64 {
-    cards.iter().filter(|c| c.session_key.is_some() && c.lane == "building").count() as i64
+    cards.iter().filter(|c| c.lane == "building" && c.in_wip()).count() as i64
 }
 
 /// Whether the machine-wide cap is full for `cards` (every card of every project).
@@ -66,7 +66,7 @@ mod tests {
     use super::*;
 
     fn worker(id: i64, project: &str, lane: &str) -> Card {
-        Card { id, project: project.into(), lane: lane.into(), session_key: Some(format!("s{id}")), ..Default::default() }
+        Card { id, project: project.into(), lane: lane.into(), session_key: Some(format!("s{id}")), lease_until: Some(1), ..Default::default() }
     }
 
     #[test]
@@ -82,8 +82,8 @@ mod tests {
 
     #[test]
     fn the_total_counts_building_workers_of_every_project_only() {
-        let cards = [worker(1, "/a", "building"), worker(2, "/b", "needs_you"), worker(3, "/c", "validating"), worker(4, "/c", "ready"), Card { id: 5, lane: "building".into(), ..Default::default() }, worker(6, "/b", "building")];
-        assert_eq!(global_wip_running(&cards), 2, "parked (needs_you), gates (validating) and a building card with no worker do not count");
+        let cards = [worker(1, "/a", "building"), worker(2, "/b", "needs_you"), worker(3, "/c", "validating"), worker(4, "/c", "ready"), Card { id: 5, lane: "building".into(), ..Default::default() }, worker(6, "/b", "building"), Card { lease_until: None, ..worker(7, "/a", "building") }];
+        assert_eq!(global_wip_running(&cards), 2, "parked (needs_you), gates (validating) a building card with no worker and one the orchestrator holds do not count");
     }
 
     #[test]

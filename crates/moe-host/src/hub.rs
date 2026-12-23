@@ -529,6 +529,7 @@ mod tests {
             spec: String::new(),
             note: String::new(),
             worker: None,
+            orchestrator: false,
             branch: None,
             attempts: 0,
             tokens: 0,

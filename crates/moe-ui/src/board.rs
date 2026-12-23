@@ -594,7 +594,7 @@ mod bundle_tests {
     fn a_member_dragged_out_leaves_only_on_the_inbox() {
         let m = drag(&member(4, 2, Lane::Inbox));
         assert_eq!(drop_out_on_lane(&m, "inbox"), Some(BundleOp::Remove { pack: 2, card: 4 }));
-        for lane in ["building", "validating", "needs_you", "ready", "done"] {
+        for lane in ["building", "validating", "needs_you", "paused", "ready", "done"] {
             assert_eq!(drop_out_on_lane(&m, lane), None, "{lane}");
         }
         assert_eq!(drop_out_on_lane(&drag(&card(4, Lane::Inbox)), "inbox"), None, "a card of a lane is not taken out of anything");

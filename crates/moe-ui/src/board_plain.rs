@@ -29,7 +29,7 @@ pub fn summary(cards: &[CardView]) -> Summary {
             Lane::Ready => s.ready.push(t),
             Lane::NeedsYou => s.need_you.push(t),
             Lane::Done => s.done += 1,
-            Lane::Inbox => {}
+            Lane::Inbox | Lane::Paused => {}
         }
     }
     s

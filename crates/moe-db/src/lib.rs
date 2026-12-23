@@ -47,8 +47,8 @@ pub type Result<T, E = DbError> = std::result::Result<T, E>;
 
 /// Kanban lanes, in board order. Moe's flow after Orchestrator.inc's board: a demand
 /// waits in `inbox`, is worked in `building`, checked in `validating`, waits on a person
-/// in `needs_you`, is `ready` to integrate, then `done`.
-pub const LANES: [&str; 6] = ["inbox", "building", "validating", "needs_you", "ready", "done"];
+/// in `needs_you`, is `ready` to integrate, then `done`. `paused` is off the flow: a person or the orchestrator puts a card there, and nothing automatic takes it out.
+pub const LANES: [&str; 7] = ["inbox", "building", "validating", "needs_you", "paused", "ready", "done"];
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -247,9 +247,9 @@ pub enum QueuePlace {
     Next,
 }
 
-/// A card sent back to the inbox (by the orchestrator or the user) loses its worker's lease.
+/// A card sent back to the inbox, or paused, by the orchestrator or the user loses its worker's lease.
 pub fn ends_lease_on_move(from: &str, to: &str) -> bool {
-    to == "inbox" && from != "inbox"
+    matches!(to, "inbox" | "paused") && from != to
 }
 
 impl Card {
@@ -301,7 +301,13 @@ impl Card {
     /// work is not new work, and no WIP check guards `board_move`. Existing validating leases
     /// need no upgrade: the count is derived from lane + lease on every read.
     pub fn in_wip(&self) -> bool {
-        self.session_key.is_some() && matches!(self.lane.as_str(), "building" | "needs_you")
+        self.session_key.is_some() && matches!(self.lane.as_str(), "building" | "needs_you") && !self.orchestrator_holds()
+    }
+
+    /// The orchestrator does this card itself, with no worker: only [`Db::hold_for_coordinator`] leaves a holder with no lease clock in
+    /// `building`. It is not a worker, so it takes no worker slot (card #1032).
+    pub fn orchestrator_holds(&self) -> bool {
+        self.lane == "building" && self.session_key.is_some() && self.lease_until.is_none()
     }
 }
 
@@ -1587,7 +1593,7 @@ impl Db {
     pub fn wip(&self, project: &str) -> Result<i64> {
         // Same predicate as `Card::in_wip`, counted in SQL instead of loading every card.
         Ok(self.conn.query_row(
-            "SELECT COUNT(*) FROM cards WHERE project = ?1 AND session_key IS NOT NULL AND lane IN ('building', 'needs_you')",
+            "SELECT COUNT(*) FROM cards WHERE project = ?1 AND session_key IS NOT NULL AND (lane = 'needs_you' OR (lane = 'building' AND lease_until IS NOT NULL))",
             [project],
             |r| r.get(0),
         )?)
@@ -2047,6 +2053,7 @@ mod tests {
     #[test]
     fn moving_back_to_inbox_ends_the_lease() {
         assert!(ends_lease_on_move("building", "inbox") && ends_lease_on_move("needs_you", "inbox"));
+        assert!(ends_lease_on_move("building", "paused") && ends_lease_on_move("inbox", "paused") && !ends_lease_on_move("paused", "paused"));
         assert!(!ends_lease_on_move("inbox", "inbox") && !ends_lease_on_move("building", "validating"));
         let db = Db::memory().unwrap();
         let id = card(&db, "x", false);
@@ -2067,6 +2074,19 @@ mod tests {
         assert!(!db.heartbeat(id, e, Duration::from_secs(60)).unwrap());
         assert!(matches!(db.move_card(id, "validating", Some(e), None), Err(DbError::Fenced { .. })));
         assert_eq!(db.card(id).unwrap().lane, "done");
+    }
+
+    #[test]
+    fn a_paused_card_frees_its_worker_and_no_tick_takes_it_out() {
+        let db = Db::memory().unwrap();
+        let id = card(&db, "later", false);
+        let epoch = db.lease(id, "w1", Some("moe/card-1"), None, Duration::from_secs(60)).unwrap();
+        let c = db.move_card(id, "paused", None, Some("not now")).unwrap();
+        assert_eq!((c.lane.as_str(), c.session_key.clone(), c.lease_until, c.branch.as_deref()), ("paused", None, None, Some("moe/card-1")), "the branch stays");
+        assert!(db.move_card(id, "building", Some(epoch), None).is_err(), "the old worker is fenced");
+        assert_eq!(db.wip("p").unwrap(), 0);
+        assert!(db.expire_leases(now() + 1_000_000).unwrap().is_empty());
+        assert_eq!(db.card(id).unwrap().lane, "paused");
     }
 
     #[test]

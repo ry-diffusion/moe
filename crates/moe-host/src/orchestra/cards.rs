@@ -131,11 +131,11 @@ pub fn moved_from<'a>(before: &'a str, card: &Card) -> Option<&'a str> {
     (before != card.lane).then_some(before)
 }
 
-/// A card that lands in ready, done, inbox or wontdo needs no build target, whatever lane it came from (card #495:
+/// A card that lands in ready, done, inbox, paused or wontdo needs no build target, whatever lane it came from (card #495:
 /// the 47 GB one sat in a worktree whose card went to done from a lane the old rule did not list). Validating keeps
 /// its target: the gates and the reviewer build there (ADR 0036). Idempotent: nothing is left to delete the second time.
 pub fn frees_target(before: &str, after: &str) -> bool {
-    before != after && matches!(after, "ready" | "done" | "inbox" | "wontdo")
+    before != after && matches!(after, "ready" | "done" | "inbox" | "paused" | "wontdo")
 }
 
 /// `ran_before`: the agent has answered at least once (a turn counted or a resume token). The items alone cannot
@@ -1043,6 +1043,7 @@ mod plan_tests {
         worker_card.project = project_key(project);
         worker_card.id = 1;
         worker_card.session_key = Some("w1".into());
+        worker_card.lease_until = Some(1);
         let mut h = Host::new();
         h.cards_sorted = std::sync::Arc::new(vec![worker_card]);
         assert_eq!(h.cards_sorted.iter().filter(|c| c.in_wip()).count(), 1, "one worker building");

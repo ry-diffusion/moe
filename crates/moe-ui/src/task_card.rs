@@ -96,8 +96,8 @@ pub fn from_item(i: &I18n, t: &TaskItem, c: &TasksChip) -> TaskCard {
         },
         State::Queued => Body::Queued {
             why: t.why.as_ref().map_or_else(|| i.t("tasks-queued"), |w| why_line(i, w)),
-            queue: c.queues.iter().find(|q| q.kind == t.kind).filter(|_| !t.moe).map(|q| c.queue_slots(q)),
-            machine: (t.kind.heavy() && c.heavy.1 > 0).then(|| c.machine_slots()),
+            queue: c.queues.iter().find(|q| q.kind == t.kind).filter(|_| !t.moe && t.host.is_none()).map(|q| c.queue_slots(q)),
+            machine: (t.host.is_none() && t.kind.heavy() && c.heavy.1 > 0).then(|| c.machine_slots()),
         },
         State::Done => Body::Done { result: t.result.clone() },
         State::Failed => failed(&t.errors),
@@ -164,7 +164,8 @@ pub fn note_line(i: &I18n, n: &Note) -> (StateIcon, String) {
 /// The side of the header's state icon; the body starts under the name.
 const IC: f32 = 16.;
 
-/// The bar of a run with no total: a piece that crosses the track, 8 steps a second (the #776 grid).
+/// The bar of a run with no total: a piece that crosses the track. It travels, so the 8 steps a second of the spinners (#776) read as
+/// stutter on it: up to 60 frames a second, only while it is on screen (card #1034).
 fn moving_bar(id: ElementId, p: &Pal) -> gpui::Div {
     let piece = div().absolute().top_0().h_full().w(relative(0.3)).rounded_full().bg(p.muted);
     div()
@@ -174,7 +175,7 @@ fn moving_bar(id: ElementId, p: &Pal) -> gpui::Div {
         .rounded_full()
         .bg(p.fill)
         .overflow_hidden()
-        .child(piece.with_animation(id, Animation::new(Duration::from_secs(2)).repeat_synced().with_steps(16), |el, v| el.left(relative(v * 1.3 - 0.3))))
+        .child(piece.with_animation(id, Animation::new(Duration::from_secs(2)).repeat_synced().with_max_fps(60.), |el, v| el.left(relative(v * 1.3 - 0.3))))
 }
 
 /// What the card's buttons do: the two of a tasks row, and the caret that opens the call's Input and Output.
@@ -374,7 +375,7 @@ mod tests {
     }
 
     fn chip(t: TaskItem) -> TasksChip {
-        TasksChip { mine: vec![t], queues: vec![QueueSum { kind: Kind::Test, running: 3, cap: 3, waiting: 2, last: None }], others: 2, heavy: (4, 5, 1) }
+        TasksChip { mine: vec![t], queues: vec![QueueSum { kind: Kind::Test, running: 3, cap: 3, waiting: 2, last: None }], others: 2, heavy: (4, 5, 1), ..TasksChip::default() }
     }
 
     #[test]

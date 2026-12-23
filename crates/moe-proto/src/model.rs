@@ -98,12 +98,14 @@ pub enum Lane {
     Building,
     Validating,
     NeedsYou,
+    /// Put aside by a person or the orchestrator: nothing automatic takes it out (card #1032). A client from before it cannot read it.
+    Paused,
     Ready,
     Done,
 }
 
 impl Lane {
-    pub const ALL: [Lane; 6] = [Lane::Inbox, Lane::Building, Lane::Validating, Lane::NeedsYou, Lane::Ready, Lane::Done];
+    pub const ALL: [Lane; 7] = [Lane::Inbox, Lane::Building, Lane::Validating, Lane::NeedsYou, Lane::Paused, Lane::Ready, Lane::Done];
 }
 
 /// A card as the board mirror shows it (the `board_list` card).
@@ -121,6 +123,9 @@ pub struct CardView {
     /// The worker's session key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
+    /// The `worker` is the orchestrator, doing the card itself (card #1032). Additive in v1.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub orchestrator: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     #[serde(default)]
@@ -240,7 +245,7 @@ fn is_zero(n: &i64) -> bool {
 impl CardView {
     /// Held by a worker in `building` or `needs_you`: the cards the WIP limit counts (`moe_db::Card::in_wip`).
     pub fn in_wip(&self) -> bool {
-        self.worker.is_some() && matches!(self.lane, Lane::Building | Lane::NeedsYou)
+        self.worker.is_some() && !self.orchestrator && matches!(self.lane, Lane::Building | Lane::NeedsYou)
     }
 }
 
@@ -252,6 +257,7 @@ impl Lane {
             Lane::Building => "building",
             Lane::Validating => "validating",
             Lane::NeedsYou => "needs_you",
+            Lane::Paused => "paused",
             Lane::Ready => "ready",
             Lane::Done => "done",
         }

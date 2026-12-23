@@ -79,7 +79,7 @@ pub fn card_target_due(lane: &str, updated_at: i64, now: u64, after: u64) -> boo
 /// at least `needs_you_after`. building and validating: never.
 pub fn lane_target_due(c: &CardRef, now: u64, policy: Policy) -> bool {
     match c.lane.as_str() {
-        "ready" | "inbox" => true,
+        "ready" | "inbox" | "paused" => true,
         "done" | "wontdo" => card_target_due(&c.lane, c.updated_at, now, policy.done_after),
         "needs_you" => {
             let at = u64::try_from(c.worker_idle_since).unwrap_or(u64::MAX);
@@ -451,7 +451,7 @@ mod tests {
     #[test]
     fn the_lane_rule() {
         let c = |lane: &str| CardRef { id: 1, lane: lane.into(), worktree: None, updated_at: 0, worker_idle_since: 0 };
-        for lane in ["ready", "inbox", "done", "wontdo"] {
+        for lane in ["ready", "inbox", "paused", "done", "wontdo"] {
             assert!(lane_target_due(&c(lane), NOW, Policy::ROUTINE), "{lane}");
         }
         assert!(lane_target_due(&c("needs_you"), NOW, Policy::URGENT));

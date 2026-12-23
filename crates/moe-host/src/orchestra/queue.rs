@@ -176,7 +176,7 @@ mod tests {
     use super::*;
 
     fn card(id: i64, lane: &str, held: bool, urgent: bool) -> Card {
-        Card { id, lane: lane.into(), session_key: held.then(|| format!("s{id}")), urgent, created_at: id, project: "/p".into(), ..Default::default() }
+        Card { id, lane: lane.into(), session_key: held.then(|| format!("s{id}")), lease_until: held.then_some(1), urgent, created_at: id, project: "/p".into(), ..Default::default() }
     }
 
     #[test]
@@ -185,6 +185,7 @@ mod tests {
         assert_eq!(preempt_victim(&cards), Some(2), "the youngest building worker that is not urgent");
         assert_eq!(preempt_victim(&cards[2..]), None, "urgent, validating, ready, needs_you and inbox are never paused");
         assert_eq!(preempt_victim(&[]), None);
+        assert_eq!(preempt_victim(&[Card { lease_until: None, ..card(8, "building", true, false) }]), None, "a card the orchestrator does itself is not a worker to pause");
     }
 
     #[test]

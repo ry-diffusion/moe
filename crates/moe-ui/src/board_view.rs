@@ -634,6 +634,20 @@ impl Ui {
         if c.urgent {
             top_meta = top_meta.child(div().px(z(SP_2)).py(z(SP_1)).rounded_full().bg(p.tint(p.red)).text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.red).child(i.t("card-urgent")));
         }
+        if c.orchestrator {
+            top_meta = top_meta.child(
+                h_flex()
+                    .debug_selector(move || format!("card-orchestrator-{id}"))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
+                    .gap(z(SP_1))
+                    .items_center()
+                    .rounded_full()
+                    .bg(p.tint(p.acc))
+                    .child(icon(ph!("tree-structure"), 11., p.acc))
+                    .child(div().text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.acc).child(i.t("card-orchestrator"))),
+            );
+        }
         if let Some(n) = shell.heavy_place(id) {
             top_meta = top_meta.child(
                 div()

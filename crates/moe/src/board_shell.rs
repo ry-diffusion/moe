@@ -580,7 +580,7 @@ mod lane_accent_tests {
     fn lane_accents_pass_wcag_aa() {
         for dark in [false, true] {
             let p = Pal::new(dark);
-            for lane in ["inbox", "building", "validating", "needs_you", "ready", "done"] {
+            for lane in ["inbox", "building", "validating", "needs_you", "paused", "ready", "done"] {
                 for (name, surface) in [("content", p.content), ("card", p.card)] {
                     let r = moe_ui::status::contrast(lane_accent(lane, &p), surface);
                     assert!(r >= 4.5, "{lane} on {name} (dark={dark}): {r:.2}");
