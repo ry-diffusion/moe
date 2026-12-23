@@ -117,7 +117,7 @@ pub enum SnapshotError {
 }
 
 /// Moe's own images (Phosphor icons, the agents' marks, the spinner, the mark), read from the repository's `assets/` folder the binary was
-/// built from, with gpui-kit's icons behind them. The desktop embeds the same files (`crates/moe/src/assets.rs`); a missing file draws
+/// built from (a cross build names it in `MOE_ASSETS_DIR`: it was compiled from a copy elsewhere), with gpui-kit's icons behind them. The desktop embeds the same files (`crates/moe/src/assets.rs`); a missing file draws
 /// no icon instead of failing the picture.
 pub struct SnapshotAssets {
     root: PathBuf,
@@ -126,7 +126,8 @@ pub struct SnapshotAssets {
 
 impl Default for SnapshotAssets {
     fn default() -> Self {
-        Self { root: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets"), kit: gpui::assets::Assets::new("") }
+        let root = option_env!("MOE_ASSETS_DIR").map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets"), PathBuf::from);
+        Self { root, kit: gpui::assets::Assets::new("") }
     }
 }
 
