@@ -158,9 +158,9 @@ pub fn worker_cost_bytes(project: &Path) -> u64 {
     v
 }
 
-/// Largest `unshared_bytes` of `<worktrees>/card-*/target` against the project's own `target/`, clamped to 1 GB..4 GB.
+/// Largest `unshared_bytes` of `<worktrees>/card-*/target` against the folder they were cloned from, clamped to 1 GB..4 GB.
 pub fn measured_worker_cost(project: &Path, worktrees: &Path) -> Option<u64> {
-    let origin = project.join("target");
+    let origin = super::worktree::warm_target(project);
     let worst = std::fs::read_dir(worktrees)
         .ok()?
         .flatten()

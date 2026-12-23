@@ -177,9 +177,10 @@ impl Host {
                     return (false, format!("gates could not start: the card's worktree is missing and was not recreated: {e}"), None);
                 }
                 let head = head_of_guarded(&dir);
+                let start = std::time::SystemTime::now();
                 let (ok, out) = run_gates(&root, &dir);
                 if queued && !super::is_no_space(&out) {
-                    super::gate_disk::record_gate_cost(&root, super::gate_disk::measure_gate_cost(&root, &dir));
+                    super::gate_disk::record_gate_cost(&root, super::gate_disk::measure_gate_cost(&dir, start));
                 }
                 (ok, out, head)
             },

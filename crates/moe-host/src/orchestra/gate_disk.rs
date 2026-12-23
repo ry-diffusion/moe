@@ -154,16 +154,29 @@ pub fn gate_estimate(project: &Path) -> u64 {
     LAST_COST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|m| m.get(project)).copied().unwrap_or(DEFAULT_GATE_BYTES)
 }
 
-/// Remembers the cost a finished gate of `project` really had (in memory: a restart goes back to the default).
+/// Remembers the cost a finished gate of `project` really had (in memory: a restart goes back to the default). It falls by half at
+/// most, so one warm gate does not hide what a cold one needs.
 pub fn record_gate_cost(project: &Path, bytes: u64) {
     let bytes = bytes.clamp(MIN_GATE_BYTES, MAX_GATE_BYTES);
-    LAST_COST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(project.to_path_buf(), bytes);
+    let mut costs = LAST_COST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let last = costs.get_or_insert_with(HashMap::new).entry(project.to_path_buf()).or_insert(0);
+    *last = bytes.max(*last / 2);
 }
 
-/// The measure behind [`record_gate_cost`]: what the worker's target holds beyond the clone of the checkout's.
-pub fn measure_gate_cost(project: &Path, worktree: &Path) -> u64 {
-    let origin = project.join("target");
-    super::unit_prune::unshared_bytes(&worktree.join("target"), Some(origin.as_path()).filter(|o| o.is_dir()))
+/// The measure behind [`record_gate_cost`]: the files of the worktree's target written since `start`, when the gate began (ADR 0131).
+/// What was there before is already on the disk; a clone keeps its files' old times.
+pub fn measure_gate_cost(worktree: &Path, start: std::time::SystemTime) -> u64 {
+    fn walk(dir: &Path, start: std::time::SystemTime) -> u64 {
+        let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+        rd.flatten()
+            .map(|e| match e.metadata() {
+                Ok(m) if m.is_dir() => walk(&e.path(), start),
+                Ok(m) if m.modified().is_ok_and(|t| t >= start) => m.len(),
+                _ => 0,
+            })
+            .sum()
+    }
+    walk(&worktree.join("target"), start)
 }
 
 /// The note a card shows while its gate waits for disk.
@@ -236,7 +249,9 @@ mod tests {
         assert_eq!(gate_estimate(p), DEFAULT_GATE_BYTES);
         record_gate_cost(p, 3 * GB);
         assert_eq!(gate_estimate(p), 3 * GB);
-        record_gate_cost(p, 10);
+        record_gate_cost(p, 5);
+        assert_eq!(gate_estimate(p), 3 * GB / 2, "one warm gate only halves it");
+        record_gate_cost(p, 5);
         assert_eq!(gate_estimate(p), GB);
         record_gate_cost(p, 100 * GB);
         assert_eq!(gate_estimate(p), 16 * GB);
@@ -272,17 +287,22 @@ mod tests {
         assert!(queue_enabled(&d));
     }
 
-    /// Manual: `MOE_MEASURE_PROJECT=<checkout> MOE_MEASURE_WORKTREES="<wt>\n<wt>" cargo test -p moe-host --lib -- --ignored --nocapture measure_real_gate_cost`.
-    /// Prints what `measure_gate_cost` (the estimate's source) says for each worktree, next to its plain size.
+    /// Card #1013: the whole target counted as the cost of every gate, and gates waited for disk they did not need.
     #[test]
-    #[ignore = "manual measurement of real worktree targets"]
-    fn measure_real_gate_cost() {
-        let (Ok(project), Ok(list)) = (std::env::var("MOE_MEASURE_PROJECT"), std::env::var("MOE_MEASURE_WORKTREES")) else { return };
-        for wt in list.lines().filter(|l| !l.trim().is_empty()) {
-            let unshared = measure_gate_cost(Path::new(&project), Path::new(wt));
-            let plain = super::super::tmp_sweep::dir_size(&Path::new(wt).join("target"));
-            println!("MEASURE {wt}: unshared {:.2} GB, plain {:.2} GB", unshared as f64 / GB as f64, plain as f64 / GB as f64);
-        }
+    fn a_gate_costs_what_it_wrote_and_not_what_was_there() {
+        let d = moe_tmp::TempPath::dir("moe-gate-cost");
+        let put = |f: &str, n: usize, at: std::time::SystemTime| {
+            let p = d.join("target").join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, vec![0; n]).unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(at).unwrap();
+        };
+        let start = std::time::SystemTime::now();
+        put("debug/build/old", 5000, start - Duration::from_secs(60));
+        assert_eq!(measure_gate_cost(&d, start), 0, "a warm target costs nothing");
+        put("debug/build/a/new", 300, start + Duration::from_secs(1));
+        put("debug/bin", 40, start);
+        assert_eq!(measure_gate_cost(&d, start), 340);
     }
 
     #[test]

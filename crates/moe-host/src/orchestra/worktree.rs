@@ -340,7 +340,7 @@ pub fn worktree_scripts(dir: &Path) -> Option<WorktreeScripts> {
 
 /// Where a new worktree copies compiled dependencies from (card #978): the integrate's own target, the only one every integrate keeps
 /// fresh and built with the environment the gates use; the checkout's `target/` until there is one.
-fn warm_target(project: &Path) -> PathBuf {
+pub(super) fn warm_target(project: &Path) -> PathBuf {
     Some(integrate_target_dir(project)).filter(|d| d.join("debug").is_dir()).unwrap_or_else(|| project.join("target"))
 }
 
