@@ -125,7 +125,7 @@ GIT_INDEX_FILE="$tmp/index" git add -A </dev/null
 tree=$(GIT_INDEX_FILE="$tmp/index" git write-tree)
 commit=$(git commit-tree "$tree" -m "moe run_task" </dev/null)
 {ssh} {target} {init} </dev/null
-GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "$commit:refs/moe/run" </dev/null
+GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "${{commit}}:refs/moe/run" </dev/null
 {ssh} {target} {run}"#,
         target = quote(target),
         init = quote(&format!("git init -q {}", quote(&dir))),

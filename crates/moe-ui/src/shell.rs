@@ -278,6 +278,8 @@ pub trait ShellActions: Sized + 'static {
     // ---- The board (card #701). One block. ----
     /// The "Details" switch of the board: show or hide the lanes, gates and pickers behind the plain words.
     fn toggle_board_details(&mut self, cx: &mut Context<Self>);
+    /// Folds the Paused lane to a strip, or opens it again; the choice is kept.
+    fn toggle_paused_lane(&mut self, cx: &mut Context<Self>);
     /// The orchestrator's strip and the empty board's button: open the coordinator's session of `project`, or start it.
     fn board_open_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>);
     /// A click in one of the board's menus (a pick, the WIP limit, the restart).

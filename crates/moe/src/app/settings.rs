@@ -24,6 +24,7 @@ impl Moe {
         let chat_style = self.ui.style.to_setting();
         // Card #771: written only once it is on, so a settings file of someone who never touched it stays byte-for-byte the same.
         let group_column = self.ui.group_column.then_some(true);
+        let paused_folded = self.ui.paused_folded.then_some(true);
         let collapsed = {
             let mut c: Vec<_> = self.collapsed.iter().cloned().collect();
             c.sort();
@@ -61,6 +62,7 @@ impl Moe {
             tasks_full,
             chat_style,
             group_column,
+            paused_folded,
         });
     }
 

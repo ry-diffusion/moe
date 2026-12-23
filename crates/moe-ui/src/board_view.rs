@@ -24,6 +24,9 @@ use crate::theme::{z, Pal};
 use crate::theme::{LEAD_SM, RAD_LG, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, SP_6, TXT_BASE, TXT_HEAD, TXT_MD, TXT_SM};
 use crate::ui::Ui;
 
+/// The folded Paused lane: wide enough for its name and count.
+const PAUSED_STRIP_W: f32 = 72.;
+
 /// Which of the header's three engine pickers (and so which menu).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picker {
@@ -253,17 +256,23 @@ impl Ui {
                 div().flex_none().size(z(SP_2)).rounded_full().bg(accent).into_any_element()
             };
 
-            let lane_header = h_flex()
+            // The Paused lane folds to a strip that still takes a dropped card (card #1092).
+            let foldable = lane == "paused";
+            let folded = foldable && self.paused_folded;
+            let lane_header = div()
+                .id(SharedString::from(format!("lane-head-{lane}")))
+                .debug_selector(move || format!("lane-head-{lane}"))
+                .flex()
                 .flex_none()
-                .h(z(ROW_MAIN))
-                .px(z(SP_3))
+                .map(|d| if folded { d.flex_col().size_full().py(z(SP_3)).px(z(SP_1)) } else { d.h(z(ROW_MAIN)).px(z(SP_3)) })
+                .when(foldable, |d| d.cursor_pointer().hover(move |s| s.bg(p.hover)).on_click(cx.listener(|this, _, _, cx| this.toggle_paused_lane(cx))))
                 .gap(z(SP_2))
                 .items_center()
-                .border_b_1()
-                .border_color(p.line.opacity(0.75))
+                .when(!folded, |d| d.border_b_1().border_color(p.line.opacity(0.75)))
+                .when(foldable, |d| d.child(icon(if folded { ph!("caret-right") } else { ph!("caret-left") }, 12., p.subtle)))
                 .when(lane == "needs_you" && count > 0, |d| d.bg(p.amber.opacity(if p.dark { 0.08 } else { 0.07 })))
                 .child(lane_indicator)
-                .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(if count > 0 { p.text } else { p.muted }).child(i.t(&format!("lane-{lane}"))))
+                .child(div().when(!folded, |d| d.flex_1()).min_w_0().truncate().text_size(z(if folded { TXT_SM } else { TXT_MD })).font_weight(FontWeight::SEMIBOLD).text_color(if count > 0 { p.text } else { p.muted }).child(i.t(&format!("lane-{lane}"))))
                 .when(lane == "inbox", |d| {
                     d.child(
                         h_flex()
@@ -300,8 +309,7 @@ impl Ui {
                 v_flex()
                     .id(SharedString::from(format!("lane-{lane}")))
                     .debug_selector(move || format!("lane-{lane}"))
-                    .flex_1()
-                    .min_w(z(224.))
+                    .map(|d| if folded { d.flex_none().w(z(PAUSED_STRIP_W)) } else { d.flex_1().min_w(z(224.)) })
                     .h_full()
                     .min_h_0()
                     .overflow_hidden()
@@ -328,7 +336,7 @@ impl Ui {
                         }
                     }))
                     .child(lane_header)
-                    .child(list),
+                    .when(!folded, |d| d.child(list)),
             );
         }
 

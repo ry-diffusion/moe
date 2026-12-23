@@ -91,6 +91,35 @@ fn the_summary_stays_short_with_many_cards(cx: &mut TestAppContext) {
     assert!(long <= short * 2.5, "{long:?} with 60 cards, {short:?} with one");
 }
 
+/// The Paused lane folds to a strip on a click, gives its room to the others, still takes a dropped card, and opens again (card #1092).
+#[gpui::test]
+fn the_paused_lane_folds_and_still_takes_a_card(cx: &mut TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/1092-fold";
+    let id = show(&m, vcx, project, &["guardar"])[0];
+    let width = |vcx: &mut gpui::VisualTestContext, sel: &'static str| vcx.debug_bounds(sel).expect("the lane draws").size.width;
+    let (open, inbox) = (width(vcx, "lane-paused"), width(vcx, "lane-inbox"));
+    click(vcx, "lane-head-paused");
+    frame(vcx);
+    assert!(width(vcx, "lane-paused") < open * 0.5 && width(vcx, "lane-inbox") >= inbox && vcx.debug_bounds("lane-list-paused").is_none());
+    let from = vcx.debug_bounds(format!("card-{id}").leak()).expect("the card draws").center();
+    let to = vcx.debug_bounds("lane-paused").expect("the strip draws").center();
+    vcx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
+    for step in 1..=8 {
+        vcx.simulate_mouse_move(from + (to - from) * (step as f32 / 8.), gpui::MouseButton::Left, gpui::Modifiers::none());
+        vcx.run_until_parked();
+    }
+    vcx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(&m, vcx);
+    assert_eq!(lane_of(&m, vcx, project, id), Some(Lane::Paused), "the strip takes the card");
+    assert!(m.read_with(vcx, |m, _| m.ui.paused_folded), "a drop does not open it");
+    frame(vcx);
+    click(vcx, "lane-head-paused");
+    frame(vcx);
+    assert!(vcx.debug_bounds("lane-list-paused").is_some() && vcx.debug_bounds(format!("card-{id}").leak()).is_some());
+}
+
 /// A card dragged onto another lane is moved there (the write goes to the Host, the board shows the lane at once).
 #[gpui::test]
 fn dragging_a_card_onto_a_lane_moves_it(cx: &mut TestAppContext) {

@@ -104,6 +104,8 @@ pub struct Ui {
     /// Card #855: the composer's tasks item is the full line instead of the compact one (Settings › Work › Chat; the shell sets it from
     /// the saved settings).
     pub tasks_full: bool,
+    /// The board's Paused lane is folded to a strip (the setting `paused_folded`).
+    pub paused_folded: bool,
     pub(crate) textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// What the shell found about each presented file by path (card #699): the picture it read, or that the file is gone.
     pub presented: HashMap<String, crate::present::Presented>,
@@ -127,6 +129,13 @@ impl Ui {
             self.style = style;
             self.list_key = None;
         }
+    }
+
+    /// The screen state of a window whose saved settings keep the Paused lane folded (card #1092).
+    #[must_use]
+    pub fn with_paused_folded(mut self, on: bool) -> Self {
+        self.paused_folded = on;
+        self
     }
 
     /// The screen state of a window whose saved settings ask for the full tasks line (card #855); compact otherwise.
@@ -190,6 +199,7 @@ impl Default for Ui {
             group_column: false,
             group_filter: crate::group_column::GroupFilter::All,
             tasks_full: false,
+            paused_folded: false,
             textures: HashMap::new(),
             presented: HashMap::new(),
             gallery: RefCell::default(),

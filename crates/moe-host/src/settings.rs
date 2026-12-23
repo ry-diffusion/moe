@@ -103,6 +103,9 @@ pub struct Settings {
     /// so a file of before is written as before.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub group_column: Option<bool>,
+    /// The board's Paused lane folded to a strip (card #1092): written only while it is folded, like the group column.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub paused_folded: Option<bool>,
 }
 
 /// A value of the right type, else the default.
@@ -467,6 +470,7 @@ mod format_tests {
             tasks_full: None,
             chat_style: None,
             group_column: None,
+            paused_folded: None,
         }
     }
 

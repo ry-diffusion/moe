@@ -790,6 +790,12 @@ impl moe_ui::shell::ShellActions for Moe {
         cx.notify();
     }
 
+    fn toggle_paused_lane(&mut self, cx: &mut Context<Self>) {
+        self.ui.paused_folded = !self.ui.paused_folded;
+        self.save_settings();
+        cx.notify();
+    }
+
     // ---- The settings (card #698). One block, delegating to app/settings_shell.rs. ----
     fn set_setting_flag(&mut self, key: &moe_ui::settings::SettingKey, on: bool, cx: &mut Context<Self>) {
         self.ss_set_flag(key, on, cx);

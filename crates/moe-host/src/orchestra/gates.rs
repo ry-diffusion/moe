@@ -620,7 +620,9 @@ const REMOTE_END: &str = "[moe] the gate ran to its end";
 // send the base commit too.
 fn remote_line(h: &GateHost, target: &str, top: &Path, sub: &Path, cmd: &str, phase: GatePhase) -> String {
     let cmd = format!("export MOE_GATE_PHASE={}\n({cmd}\n)\ncode=$?\nprintf '\\n%s\\n' \"{REMOTE_END}: $code\"\nexit $code", phase.as_str());
-    format!("in=$(mktemp -u) && mkfifo -m 600 \"$in\" && exec 0<>\"$in\" && rm -f \"$in\" || exit 1\n{}", crate::run_task::remote::script(&h.ssh, target, top, sub, &cmd))
+    let script = format!("in=$(mktemp -u) && mkfifo -m 600 \"$in\" && exec 0<>\"$in\" && rm -f \"$in\" || exit 1\n{}", crate::run_task::remote::script(&h.ssh, target, top, sub, &cmd));
+    // Gates run in the user's shell and the script is POSIX: zsh reads `$commit:r` as a modifier (card #1085).
+    format!("/bin/sh -c {}", moe_core::tasks::shell::quote(&script))
 }
 
 /// The `last command: …` line of a timeout result, for the notice.

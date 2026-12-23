@@ -232,6 +232,7 @@ impl ShellActions for Fake {
     fn session_menu(&self, sid: u64, bulk: Option<Vec<u64>>, cx: &Context<Self>) -> moe_ui::sidebar::MenuFn { std::rc::Rc::new(|m, _, _| m) }
     fn project_menu(&self, entity: gpui::Entity<Self>, project: &Path, has_coord: bool) -> moe_ui::sidebar::MenuFn { std::rc::Rc::new(|m, _, _| m) }
     fn toggle_board_details(&mut self, cx: &mut Context<Self>) {}
+    fn toggle_paused_lane(&mut self, cx: &mut Context<Self>) {}
     fn board_open_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>) {}
     fn board_act(&mut self, project: &Path, act: moe_ui::board::BoardAct, cx: &mut Context<Self>) {}
     fn board_move_card(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String> { Ok(()) }
