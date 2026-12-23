@@ -85,14 +85,20 @@ fn embed_windows_icon() {
 }
 
 fn main() {
-    let commit = git(&["rev-parse", "--short=9", "HEAD"]).unwrap_or_else(|| "unknown".into());
-    println!("cargo:rustc-env=MOE_GIT={commit}");
+    // The builder may name the commit: a cross build's copy of the tree has no history (scripts/remote-mac-build.sh).
+    println!("cargo:rerun-if-env-changed=MOE_GIT");
+    let given = std::env::var("MOE_GIT").ok();
     // HEAD is a symbolic ref and does not change on commit; logs/HEAD is appended by every commit, checkout and reset.
-    for path in ["HEAD", "logs/HEAD"] {
-        if let Some(p) = git(&["rev-parse", "--git-path", path]) {
-            println!("cargo:rerun-if-changed={p}");
+    // Not watched when the commit is given: there every build is a checkout, and would rebuild the crate for nothing.
+    if given.is_none() {
+        for path in ["HEAD", "logs/HEAD"] {
+            if let Some(p) = git(&["rev-parse", "--git-path", path]) {
+                println!("cargo:rerun-if-changed={p}");
+            }
         }
     }
+    let commit = given.or_else(|| git(&["rev-parse", "--short=9", "HEAD"])).unwrap_or_else(|| "unknown".into());
+    println!("cargo:rustc-env=MOE_GIT={commit}");
     println!("cargo:rerun-if-changed=build.rs");
     embed_windows_icon();
 }

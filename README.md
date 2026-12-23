@@ -20,6 +20,8 @@ open dist/Moe.app
 
 `PROFILE=release ./bundle.sh` builds an optimized bundle on macOS. `cargo run` starts the app directly on macOS and Windows.
 
+`MOE_BUILD_HOST=<name> ./bundle.sh` compiles on a Linux machine listed in `task-hosts.toml` and only assembles the app here; see `scripts/remote-mac-build.sh` for what the machine needs (ADR 0132).
+
 Logs are written to `~/Library/Logs/Moe/moe.log` on macOS and `%LOCALAPPDATA%\Moe\logs\moe.log` on Windows (`MOE_LOG=debug` for more). Settings, projects and the database live in `~/Library/Application Support/Moe/` on macOS and `%LOCALAPPDATA%\Moe\` on Windows.
 
 ## Architecture

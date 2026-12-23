@@ -2,3 +2,12 @@
 [[task]]
 name = "test-cache"
 cmd = "python3 -I scripts/test-cache.py -- cargo nextest run ${args}"
+
+# dist/Moe.app compiled on the Linux machine "devbox" of the user's task-hosts.toml, assembled here (card #1086, ADR 0132). Plain ./bundle.sh stays local.
+[[task]]
+name = "bundle-remote"
+# Not the bundle queue: that one holds a heavy slot of this Mac (ADR 0114) while the compiling happens elsewhere.
+queue = "other"
+# Always here, whatever machine the project's tasks run on (ADR 0134): the script sends only the compiling away, by its own ssh.
+on = "local"
+cmd = "env MOE_BUILD_HOST=devbox ./bundle.sh"
