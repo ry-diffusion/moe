@@ -3,10 +3,10 @@
 //! `du` counts the blocks an APFS clone shares with its origin in full, so a worker's target looks like 16 GB when its
 //! own writes are 2 GB. [`unshared_bytes`] counts only the files that are not an untouched clone of the origin's
 //! (same path, same size, same mtime: `cp -cRp` keeps the mtime). [`prune_candidates`] lists the unit hashes a target no
-//! longer needs: per package, the newest [`KEEP_HASHES`] always stay, any other hash whose newest file is older than the
-//! age goes. It only ever lists; [`prune`] deletes, and the callers check that no build is alive first (ADR 0056).
+//! longer needs: per package, the newest [`KEEP_HASHES`] always stay, and so does what a recent unit depends on (ADR 0072 as
+//! amended by card #1005); any other hash whose newest file is older than the age goes. It only ever lists; [`prune`] deletes, and the callers check that no build is alive first (ADR 0056).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::tmp_sweep::{dir_size, secs};
@@ -17,6 +17,9 @@ pub const KEEP_HASHES: usize = 3;
 /// A hash older than this (and not among the newest [`KEEP_HASHES`]) is a candidate; the urgent sweep prunes at any age (the newest hashes still stay).
 pub const PRUNE_AFTER_SECS: u64 = 2 * 24 * 3600;
 pub const PRUNE_AFTER_URGENT_SECS: u64 = 0;
+/// Units compiled this recently protect what they depend on, whatever the prune's age: cargo never touches a unit it reuses, so a
+/// dependency in daily use looks as old as its first build.
+const IN_USE_SECS: u64 = 24 * 3600;
 /// Environment switch: the prune is on by default (decided for card #573); `MOE_PRUNE_UNITS=0` makes it a dry run that
 /// only logs what it would remove.
 pub const PRUNE_ENV: &str = "MOE_PRUNE_UNITS";
@@ -69,7 +72,38 @@ fn newest(p: &Path) -> u64 {
     }
 }
 
-/// Unit hashes of `target` that are older than `age` and not among the newest [`KEEP_HASHES`] of their package.
+/// Every hash the `recent` ones reach through the dependencies in cargo's fingerprint files, themselves included. Removing one of
+/// these makes cargo rebuild everything above it.
+fn in_use(units: &HashMap<String, (String, Vec<PathBuf>, u64)>, recent: impl Fn(u64) -> bool) -> HashSet<String> {
+    let mut by_print: HashMap<u64, Vec<&str>> = HashMap::new();
+    let mut deps: HashMap<&str, Vec<u64>> = HashMap::new();
+    for (hash, (_, paths, _)) in units {
+        // `build/<package>/<hash>/fingerprint/`, or `.fingerprint/<package>-<hash>/` itself.
+        for f in paths.iter().flat_map(|p| [p.join("fingerprint"), p.clone()]).filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten() {
+            let json = f.path();
+            if json.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            // Next to `lib-foo.json`, `lib-foo` holds the fingerprint: 16 hex digits, little endian.
+            if let Some(n) = std::fs::read_to_string(json.with_extension("")).ok().and_then(|s| u64::from_str_radix(s.trim(), 16).ok()) {
+                by_print.entry(n.swap_bytes()).or_default().push(hash);
+            }
+            let v = std::fs::read(&json).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
+            let of = v["deps"].as_array().into_iter().flatten().filter_map(|d| d.as_array()?.last()?.as_u64());
+            deps.entry(hash).or_default().extend(of);
+        }
+    }
+    let mut todo: Vec<&str> = units.iter().filter(|(_, u)| recent(u.2)).map(|(h, _)| h.as_str()).collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    while let Some(h) = todo.pop() {
+        if seen.insert(h.to_string()) {
+            todo.extend(deps.get(h).into_iter().flatten().filter_map(|n| by_print.get(n)).flatten());
+        }
+    }
+    seen
+}
+
+/// Unit hashes of `target` that no recent unit depends on, older than `age` and not among the newest [`KEEP_HASHES`] of their package.
 /// Pure listing: nothing is touched. Sizes are apparent bytes.
 pub fn prune_candidates(target: &Path, now: u64, age: u64) -> Vec<Candidate> {
     let mut out = vec![];
@@ -105,6 +139,7 @@ pub fn prune_candidates(target: &Path, now: u64, age: u64) -> Vec<Candidate> {
                 u.2 = u.2.max(m);
             }
         }
+        let used = in_use(&units, |m| m > now || now - m < age.max(IN_USE_SECS));
         let mut by_pkg: HashMap<String, Vec<(String, Vec<PathBuf>, u64)>> = HashMap::new();
         for (hash, (pkg, paths, m)) in units {
             by_pkg.entry(pkg).or_default().push((hash, paths, m));
@@ -112,7 +147,7 @@ pub fn prune_candidates(target: &Path, now: u64, age: u64) -> Vec<Candidate> {
         for (pkg, mut v) in by_pkg {
             v.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
             for (hash, paths, m) in v.into_iter().skip(KEEP_HASHES) {
-                if m > now || now - m < age {
+                if m > now || now - m < age || used.contains(&hash) {
                     continue;
                 }
                 let bytes = paths.iter().map(|p| if p.is_dir() { dir_size(p) } else { p.metadata().map_or(0, |m| m.len()) }).sum();
@@ -264,6 +299,33 @@ mod tests {
         assert_eq!(c.iter().map(|c| (c.package.as_str(), c.hash.as_str(), c.bytes)).collect::<Vec<_>>(), [("serde_json", "4444444444444444", 110)]);
         prune(&c);
         assert!(!t.join("debug/build/serde_json/4444444444444444").exists() && t.join("debug/build/serde_json/3333333333333333").exists());
+        let _ = std::fs::remove_dir_all(t.parent().unwrap());
+    }
+
+    /// Card #1005: the urgent prune took old units a fresh build still used, and cargo rebuilt everything above them.
+    #[test]
+    fn what_a_recent_unit_depends_on_stays_even_in_the_urgent_prune() {
+        let t = tmp("deps").join("target");
+        let put = |pkg: &str, n: u64, age: u64, deps: &[u64]| {
+            let dir = t.join(format!("debug/build/{pkg}/{n:016x}/fingerprint"));
+            file(&dir.join(format!("lib-{pkg}")), 1, age);
+            std::fs::write(dir.join(format!("lib-{pkg}")), format!("{:016x}", n.swap_bytes())).unwrap();
+            let deps: Vec<_> = deps.iter().map(|d| serde_json::json!([0, "x", false, d])).collect();
+            std::fs::write(dir.join(format!("lib-{pkg}.json")), serde_json::json!({ "deps": deps }).to_string()).unwrap();
+            for f in [format!("lib-{pkg}"), format!("lib-{pkg}.json")] {
+                let f = std::fs::File::options().write(true).open(dir.join(f)).unwrap();
+                f.set_modified(SystemTime::now() - Duration::from_secs(age * 86400)).unwrap();
+            }
+        };
+        put("app", 1, 0, &[2]);
+        put("mid", 2, 9, &[u64::MAX - 5]);
+        for n in 11..=13 {
+            put("base", n, 3, &[]);
+        }
+        put("base", u64::MAX - 5, 9, &[]); // 4th newest, reached by app through mid
+        put("base", 15, 9, &[]); // 5th newest, nobody uses it
+        let c = prune_candidates(&t, now_secs(), PRUNE_AFTER_URGENT_SECS);
+        assert_eq!(c.iter().map(|c| c.hash.as_str()).collect::<Vec<_>>(), ["000000000000000f"]);
         let _ = std::fs::remove_dir_all(t.parent().unwrap());
     }
 
