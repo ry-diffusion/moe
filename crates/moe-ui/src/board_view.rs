@@ -272,7 +272,7 @@ impl Ui {
                 .when(foldable, |d| d.child(icon(if folded { ph!("caret-right") } else { ph!("caret-left") }, 12., p.subtle)))
                 .when(lane == "needs_you" && count > 0, |d| d.bg(p.amber.opacity(if p.dark { 0.08 } else { 0.07 })))
                 .child(lane_indicator)
-                .child(div().when(!folded, |d| d.flex_1()).min_w_0().truncate().text_size(z(if folded { TXT_SM } else { TXT_MD })).font_weight(FontWeight::SEMIBOLD).text_color(if count > 0 { p.text } else { p.muted }).child(i.t(&format!("lane-{lane}"))))
+                .child(div().when(!folded, gpui::Styled::flex_1).min_w_0().truncate().text_size(z(if folded { TXT_SM } else { TXT_MD })).font_weight(FontWeight::SEMIBOLD).text_color(if count > 0 { p.text } else { p.muted }).child(i.t(&format!("lane-{lane}"))))
                 .when(lane == "inbox", |d| {
                     d.child(
                         h_flex()
