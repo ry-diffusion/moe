@@ -4,6 +4,8 @@
 /plugins/dist
 # Built by scripts/build-plugins.sh (bundle.sh runs it when they are missing).
 /assets/plugins/*.wasm
+# What each of them was built from (card #1096).
+/assets/plugins/*.hash
 /plugins/*/dist
 # Agent worktrees (Claude Code isolation)
 /.claude/worktrees/
