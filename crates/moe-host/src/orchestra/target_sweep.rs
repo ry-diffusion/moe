@@ -101,30 +101,53 @@ pub fn build_alive(dir: &Path, open: Option<&[PathBuf]>) -> bool {
     used_by(dir, open) || cargo_lock_held(dir)
 }
 
-/// Cargo holds an exclusive `flock` on `<target>/<profile>/.cargo-lock` for the whole build; if we cannot take it, a
-/// build is running. Looks at the target itself and one level down (`debug`, `release`, ...), for `dir` being either a
-/// worktree or a target directory.
+/// The lock files cargo holds (exclusive `flock`) in a profile directory while it builds; which ones depends on the version
+/// and on a separate build-dir.
+const CARGO_LOCKS: [&str; 3] = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
+
+/// Every cargo lock of `dir` (a worktree or a target), taken without waiting and held until dropped, so no build starts while
+/// files are removed. None when one is held or unreadable: a build is running.
+pub(super) struct TargetLocks(#[allow(dead_code)] Vec<std::fs::File>);
+
+impl TargetLocks {
+    pub(super) fn take(dir: &Path) -> Option<Self> {
+        // `<dir>`, `<dir>/target`, and two levels under them (`<profile>`, `<triple>/<profile>`).
+        let mut level = vec![dir.to_path_buf(), dir.join("target")];
+        let mut roots = level.clone();
+        for _ in 0..2 {
+            level = level.iter().filter_map(|r| std::fs::read_dir(r).ok()).flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
+            roots.extend(level.iter().cloned());
+        }
+        roots.sort();
+        roots.dedup();
+        let mut held = vec![];
+        for lock in roots.iter().flat_map(|r| CARGO_LOCKS.map(|n| r.join(n))).filter(|l| l.is_file()) {
+            let f = std::fs::File::open(&lock).ok()?;
+            if !try_lock(&f) {
+                return None;
+            }
+            held.push(f);
+        }
+        Some(Self(held))
+    }
+}
+
 #[cfg(unix)]
 #[allow(unsafe_code)]
-pub(super) fn cargo_lock_held(dir: &Path) -> bool {
+fn try_lock(f: &std::fs::File) -> bool {
     use std::os::fd::AsRawFd;
-    let mut roots = vec![dir.to_path_buf(), dir.join("target")];
-    for r in roots.clone() {
-        if let Ok(rd) = std::fs::read_dir(r) {
-            roots.extend(rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
-        }
-    }
-    roots.iter().map(|r| r.join(".cargo-lock")).filter(|l| l.is_file()).any(|lock| {
-        let Ok(f) = std::fs::File::open(&lock) else { return true };
-        // SAFETY: flock on a descriptor we own; the lock is dropped with `f`.
-        let got = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-        !got
-    })
+    // SAFETY: flock on a descriptor we own; the lock is dropped with `f`.
+    (unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }) == 0
 }
 
 #[cfg(not(unix))]
-pub(super) fn cargo_lock_held(_dir: &Path) -> bool {
-    false
+fn try_lock(_f: &std::fs::File) -> bool {
+    true
+}
+
+/// Whether a cargo build holds a lock in `dir`.
+pub(super) fn cargo_lock_held(dir: &Path) -> bool {
+    TargetLocks::take(dir).is_none()
 }
 
 /// The pure-ish core: sweeps the finished cards' worktree targets and the integrate targets under `integrate_root`.
@@ -200,6 +223,7 @@ pub fn prune_pass(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Po
         if !target.is_dir() || alive(&guard) {
             continue;
         }
+        let Some(_locks) = TargetLocks::take(&target) else { continue };
         let cands = prune_candidates(&target, now, policy.prune_after);
         let bytes: u64 = cands.iter().map(|c| c.bytes).sum();
         if cands.is_empty() {
@@ -216,26 +240,89 @@ pub fn prune_pass(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Po
     total
 }
 
+/// Card #1087: removes old builds of the project's own crates (`members`) from `targets`, (guard, target) pairs that the unit
+/// prune may touch. A live or locked target is skipped. Returns the bytes really freed on disk (blocks no listed target shares).
+pub fn own_units_pass(targets: &[(PathBuf, PathBuf)], members: &std::collections::HashSet<String>, now: u64, alive: &dyn Fn(&Path) -> bool) -> u64 {
+    use super::unit_prune::{own_unit_candidates, prune};
+    let mut total = 0;
+    for (guard, target) in targets {
+        if !target.is_dir() || alive(guard) {
+            continue;
+        }
+        let Some(_locks) = TargetLocks::take(target) else { continue };
+        let cands = own_unit_candidates(target, members, now);
+        if cands.is_empty() {
+            continue;
+        }
+        let doomed: Vec<PathBuf> = cands.iter().flat_map(|c| c.paths.clone()).collect();
+        let others: Vec<PathBuf> = targets.iter().map(|t| t.1.clone()).collect();
+        let real = super::real_disk::freed_bytes(&doomed, &others);
+        let apparent = prune(&cands);
+        tracing::info!(target = %target.display(), hashes = cands.len(), apparent_bytes = apparent, freed_bytes = real, "own-crate prune: target pruned");
+        total += real;
+    }
+    total
+}
+
+/// The targets [`own_units_pass`] may touch for `project`: the same ones as [`prune_pass`].
+fn own_unit_targets(project: &Path, cards: &[(String, CardRef)], integrate_busy: bool) -> Vec<(PathBuf, PathBuf)> {
+    let mut targets: Vec<(PathBuf, PathBuf)> = cards
+        .iter()
+        .filter(|(p, c)| Path::new(p) == project && prune_lane(&c.lane))
+        .filter_map(|(_, c)| c.worktree.as_ref().filter(|w| super::worktree::is_worker_worktree(w)).map(|w| (w.clone(), w.join("target"))))
+        .collect();
+    let integrate = super::worktree::integrate_target_dir(project);
+    if !integrate_busy && integrate.is_dir() {
+        targets.push((integrate.clone(), integrate));
+    }
+    targets
+}
+
+/// [`own_units_pass`] for every project of the board that sets `prune_own_units = true`.
+fn prune_own_units(cards: &[(String, CardRef)], now: u64, integrate_busy: bool) -> u64 {
+    let projects: std::collections::BTreeSet<&str> = cards.iter().map(|c| c.0.as_str()).collect();
+    let mut total = 0;
+    for project in projects.into_iter().map(Path::new) {
+        if !super::worktree::worktree_scripts(project).and_then(|s| s.prune_own_units).unwrap_or(false) {
+            continue;
+        }
+        let targets = own_unit_targets(project, cards, integrate_busy);
+        if targets.is_empty() {
+            continue;
+        }
+        let Some(members) = super::unit_prune::workspace_members(project) else {
+            tracing::warn!(project = %project.display(), "own-crate prune: cargo metadata failed, nothing deleted");
+            continue;
+        };
+        // lsof again for each project: a program may have started since the sweep began.
+        let open = open_paths();
+        total += own_units_pass(&targets, &members, now, &|d| build_alive(d, open.as_deref()));
+    }
+    total
+}
+
 /// The sweep over the real board and data dir. Blocking (database read, `lsof`, deletes); returns the bytes freed.
 pub fn sweep_stale_targets(now: u64, policy: Policy, integrate_busy: bool) -> u64 {
-    let cards: Vec<CardRef> = crate::store::read("target sweep: cards", |db| {
+    let by_project: Vec<(String, CardRef)> = crate::store::read("target sweep: cards", |db| {
         let sessions = db.session_rows()?;
         Ok(db
             .cards(None)?
             .into_iter()
             .map(|c| {
                 let s = c.session_key.as_ref().and_then(|k| sessions.iter().find(|s| &s.key == k));
-                CardRef {
+                let card = CardRef {
                     id: c.id,
                     lane: c.lane,
                     worktree: c.worktree.map(PathBuf::from),
                     updated_at: c.updated_at,
                     worker_idle_since: c.updated_at.max(s.map_or(0, |s| s.last_activity)),
-                }
+                };
+                (c.project, card)
             })
             .collect())
     })
     .unwrap_or_default();
+    let cards: Vec<CardRef> = by_project.iter().map(|c| c.1.clone()).collect();
     let open = open_paths();
     if open.is_none() {
         tracing::warn!("target sweep: lsof unavailable, nothing deleted");
@@ -243,7 +330,8 @@ pub fn sweep_stale_targets(now: u64, policy: Policy, integrate_busy: bool) -> u6
     let root = crate::settings::data_dir().join("integrate-targets");
     let alive = |d: &Path| build_alive(d, open.as_deref());
     let freed = sweep(&cards, &root, now, policy, integrate_busy, &alive).bytes();
-    freed + prune_pass(&cards, &root, now, policy, integrate_busy, &alive, super::unit_prune::prune_enabled())
+    let pruned = prune_pass(&cards, &root, now, policy, integrate_busy, &alive, super::unit_prune::prune_enabled());
+    freed + pruned + prune_own_units(&by_project, now, integrate_busy)
 }
 
 /// For the low-disk notice: the urgent sweep, now, whatever the hourly schedule says.
@@ -590,5 +678,49 @@ mod tests {
         let r = sweep(&[], &root, secs(std::time::SystemTime::now()) + 2 * 24 * 3600, Policy::ROUTINE, false, &never);
         assert!(young.exists(), "2 days idle < N");
         assert_eq!(r.bytes(), 0);
+    }
+
+    #[test]
+    fn every_cargo_lock_is_checked_and_held_while_deleting() {
+        let root = moe_tmp::TempPath::dir("moe-sweep-locks");
+        for (dir, name) in [("target/debug", ".cargo-build-lock"), ("target/wasm32/debug", ".cargo-artifact-lock"), ("target/debug", ".cargo-lock")] {
+            let wt = root.join(name);
+            let lock = wt.join(dir).join(name);
+            std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+            std::fs::write(&lock, "").unwrap();
+            let ours = TargetLocks::take(&wt).expect("nobody builds");
+            assert!(cargo_lock_held(&wt), "{name}: held by us while we delete");
+            drop(ours);
+            assert!(!cargo_lock_held(&wt), "{name}: released");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_own_crate_pass_skips_a_live_or_locked_target_and_counts_real_bytes() {
+        let root = moe_tmp::TempPath::dir("moe-sweep-own");
+        let target = root.join("target");
+        let mut units = vec![];
+        for (i, h) in ["1111111111111111", "2222222222222222"].iter().enumerate() {
+            let p = target.join(format!("debug/deps/libmine-{h}.rlib"));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, vec![b'x'; 8192]).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs((2 + i as u64) * 3600)).unwrap();
+            f.sync_all().unwrap();
+            units.push(p);
+        }
+        std::fs::create_dir_all(target.join("debug/.fingerprint")).unwrap();
+        std::fs::write(target.join("debug/.cargo-build-lock"), "").unwrap();
+        let members = ["mine".to_string()].into();
+        let targets = [(target.clone(), target.clone())];
+        let now = super::super::unit_prune::now_secs();
+        assert_eq!(own_units_pass(&targets, &members, now, &|_| true), 0);
+        let held = TargetLocks::take(&target).unwrap();
+        assert_eq!(own_units_pass(&targets, &members, now, &|_| false), 0);
+        assert!(units[1].exists(), "a locked target is skipped");
+        drop(held);
+        assert_eq!(own_units_pass(&targets, &members, now, &|_| false), 8192);
+        assert!(units[0].exists() && !units[1].exists());
     }
 }
