@@ -38,11 +38,18 @@ fn extents(path: &Path, out: &mut Ranges) {
 
 #[cfg(not(target_os = "macos"))]
 fn extents(path: &Path, out: &mut Ranges) {
-    // No extent map here: every file counts as its own blocks.
-    if let Ok(m) = path.metadata() {
-        let start = out.last().map_or(0, |r| r.2);
-        out.push((u64::MAX, start, start + m.len()));
+    // No extent map here: every file has a range of its own, shared only by its hard links.
+    use std::hash::{Hash as _, Hasher as _};
+    let Ok(m) = path.metadata() else { return };
+    let mut own = std::hash::DefaultHasher::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        (m.dev(), m.ino()).hash(&mut own);
     }
+    #[cfg(not(unix))]
+    path.hash(&mut own);
+    out.push((own.finish(), 0, m.len()));
 }
 
 /// Every file under `p` (or `p` itself), symlinks not followed.
@@ -161,5 +168,24 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod every_platform {
+    use super::*;
+
+    #[test]
+    fn distinct_files_share_nothing_and_a_hard_link_frees_nothing() {
+        let d = moe_tmp::TempPath::dir("moe-real-disk-files");
+        let (a, b, link) = (d.join("a"), d.join("b"), d.join("link"));
+        for (p, byte) in [(&a, b'a'), (&b, b'b')] {
+            std::fs::write(p, vec![byte; 1 << 20]).unwrap();
+            std::fs::File::options().write(true).open(p).unwrap().sync_all().unwrap();
+        }
+        std::fs::hard_link(&a, &link).unwrap();
+        assert_eq!(freed_bytes(std::slice::from_ref(&b), std::slice::from_ref(&a)), 1 << 20);
+        assert_eq!(freed_bytes(&[a.clone(), b], &[]), 2 << 20);
+        assert_eq!(freed_bytes(std::slice::from_ref(&link), std::slice::from_ref(&a)), 0);
     }
 }

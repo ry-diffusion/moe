@@ -351,7 +351,8 @@ fn shared_build_dir(project: &Path) -> Option<PathBuf> {
     if !project.join("Cargo.toml").is_file() {
         return None;
     }
-    let out = std::process::Command::new("cargo").args(["metadata", "--no-deps", "--offline", "--format-version", "1"]).current_dir(project).output().ok()?;
+    // The integrate gate exports these to point cargo elsewhere; here the question is what the project itself configures.
+    let out = std::process::Command::new("cargo").args(["metadata", "--no-deps", "--offline", "--format-version", "1"]).current_dir(project).env_remove("CARGO_BUILD_BUILD_DIR").env_remove("CARGO_TARGET_DIR").output().ok()?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let build = PathBuf::from(v["build_directory"].as_str()?);
     let built = v["packages"].as_array()?.iter().filter_map(|p| p["name"].as_str()).any(|n| build.join("debug/build").join(n).is_dir());
