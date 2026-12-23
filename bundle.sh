@@ -37,9 +37,8 @@ else
   cargo build $FLAGS -p moe
   [ -z "$SNAPSHOT" ] || cargo build $FLAGS -p moe-snapshot --features snapshot
 fi
-# Built-in plugins (TypeScript → wasm); rebuilt when missing or when a source is newer than the build.
-W=assets/plugins/backboard.wasm
-{ [ -f "$W" ] && [ -z "$(find plugins/*/src plugins/*/plugin.json plugins/*/locales -newer "$W" 2>/dev/null | head -1)" ]; } || ./scripts/build-plugins.sh
+# Built-in plugins (TypeScript → wasm); it builds only those whose content changed.
+./scripts/build-plugins.sh
 
 APP="dist/Moe.app"
 rm -rf "$APP"

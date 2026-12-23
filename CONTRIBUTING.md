@@ -17,7 +17,7 @@ cd backboard && bunx tsc -p tsconfig.json && node logic.test.mjs
 cd ../scm && bunx tsc -p tsconfig.json && node logic.test.mjs
 ```
 
-`./scripts/build-plugins.sh` builds the plugins into `assets/plugins`, where `bundle.sh` picks them up.
+`./scripts/build-plugins.sh` builds the plugins into `assets/plugins`, where `bundle.sh` picks them up. It builds only the plugins whose content changed; `sh scripts/build-plugins.test.sh` tests that.
 
 ## Changes
 
