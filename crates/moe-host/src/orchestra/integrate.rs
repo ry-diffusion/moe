@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::consequences::DiffRevision;
-use super::{base_branch, git, run_integrate_gates, GateConfig, short, NO_SPACE};
+use super::{base_branch, git, run_integrate_gates, GateConfig, short, HOST_DOWN, NO_SPACE};
 
 pub const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recomputing the pre-integrate consequences report";
 
@@ -209,7 +209,7 @@ pub fn tip_in_base(project: &Path, branch: &str) -> bool {
 
 /// An integrate that hit a full disk and whose merge was undone: the card stays ready.
 pub fn is_no_space_undone(e: &str) -> bool {
-    e.starts_with("gates failed after the merge (merge undone)") && e.contains(NO_SPACE)
+    e.starts_with("gates failed after the merge (merge undone)") && (e.contains(NO_SPACE) || e.contains(HOST_DOWN))
 }
 
 // ---- the host's half of an integrate (card #451, group integrate) ----
@@ -255,7 +255,7 @@ impl IntegrateJob {
     async fn run_inner<G: FnOnce(&Path) -> (bool, String) + Send + 'static>(self, make_gates: impl FnOnce(&Path) -> G + Send + 'static) -> Result<String, String> {
         let id = self.card;
         // Card #822: an integrate goes first in Moe's gate line and in the machine-wide heavy queue.
-        let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, Some(id), format!("integrate #{id}"));
+        let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, Some(id), format!("integrate #{id}")).for_project(&self.project);
         let rx = super::run_in_heavy_slot(
             task,
             Some(super::slot_watchdog(&self.project, id)),
@@ -285,7 +285,9 @@ impl IntegrateJob {
 /// The integrate gate: the whole suite, or with the fast lane on and a small, low-risk diff (ADR 0119) the card plan, limited to what the
 /// diff can break, with the merge's first parent as its base (`MOE_GATE_BASE=HEAD^1`). Runs git on the gate slot thread, before the merge.
 pub fn integrate_gate_config(project: &Path, card: i64, rev: &str) -> GateConfig {
-    if super::fast_lane::enabled(project)
+    // The fast lane compares with the base commit, which another machine does not get.
+    if super::environment(project).is_none()
+        && super::fast_lane::enabled(project)
         && let Some(base) = base_branch(project)
     {
         match super::fast_lane::check(project, &base, rev) {
@@ -401,7 +403,10 @@ impl Host {
                     // Retry only once free space has grown past what it was at the failure.
                     self.autopilot.nospace_free = super::autopilot::integrate_free_bytes(project);
                     tracing::warn!(card = id, "integrate stopped: {}", short(&e, 200));
-                    let note = format!("{NO_SPACE}: integrate of card #{id} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300));
+                    let note = if let Some(line) = e.lines().find(|l| l.starts_with(HOST_DOWN)) {
+                        // shortcut: Autopilot tries again by the same rule as a full disk (when space here grows); its own probe when a machine is often down.
+                        format!("{}: integrate of card #{id} stopped (merge undone, card stays ready); check the machine and integrate again", short(line, 300))
+                    } else { format!("{NO_SPACE}: integrate of card #{id} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300)) };
                     crate::store::log_card("no space note", id, "note", &note);
                     return IntegrateOutcome::NoSpace { note };
                 }

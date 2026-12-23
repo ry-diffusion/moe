@@ -90,7 +90,7 @@ impl GatePlan {
         // `__s name dir cmd`: runs the command (in its own target sub-dir when asked) and prints how long it took.
         let mut s = String::from(
             "T=\"${CARGO_TARGET_DIR:-target}\"; L=\"$T/gate-logs\"; mkdir -p \"$L\"; \
-             __s() { __t=$(date +%s); if [ -n \"$2\" ]; then CARGO_TARGET_DIR=\"$T/$2\" sh -c \"$3\"; else sh -c \"$3\"; fi; __r=$?; \
+             __s() { __t=$(date +%s); if [ -n \"$2\" ]; then CARGO_TARGET_DIR=\"$T/$2\" CARGO_BUILD_BUILD_DIR=\"$T/$2\" sh -c \"$3\"; else sh -c \"$3\"; fi; __r=$?; \
              echo \"[moe-gate-step] $1 $(( $(date +%s) - __t )) $__r\"; return $__r; }; ",
         );
         for (gi, group) in self.groups.iter().enumerate() {

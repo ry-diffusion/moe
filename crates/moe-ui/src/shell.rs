@@ -189,6 +189,8 @@ pub trait ShellActions: Sized + 'static {
     fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>);
     /// "Where the session runs" (card #749): a machine of the list, by its id.
     fn composer_pick_machine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>);
+    /// Where the open project's tasks and tests run (ADR 0133); None: this computer.
+    fn composer_pick_task_machine(&mut self, machine: Option<String>, cx: &mut Context<Self>);
     /// "Add machine…" of the same list.
     fn composer_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>);
     /// The tasks item's "Cancel" (card #824): stop run `id`. A shell that runs nothing (the browser) ignores it.

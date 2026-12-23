@@ -89,6 +89,7 @@ impl ShellActions for WebShell {
     fn composer_set_mode(&mut self, mode: String, cx: &mut Context<Self>) {}
     fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>) {}
     fn composer_pick_machine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {}
+    fn composer_pick_task_machine(&mut self, machine: Option<String>, cx: &mut Context<Self>) {}
     fn composer_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {}
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {}
     fn create_see_plan(&mut self, cx: &mut Context<Self>) {}

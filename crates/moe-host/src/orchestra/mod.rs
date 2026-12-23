@@ -81,6 +81,17 @@ pub fn set_wip_limit(project: &Path, n: i64) {
     store::set_setting("wip limit", &format!("wip:{}", project_key(project)), &n.to_string());
 }
 
+/// The machine this project's tasks and gates run on, by its name in the user's list (ADR 0133); None: this computer.
+pub fn environment(project: &Path) -> Option<String> {
+    store::setting(&format!("env:{}", project_key(project))).filter(|v| !v.is_empty())
+}
+
+/// The user's choice in the composer; no agent tool reaches it.
+pub fn set_environment(project: &Path, machine: Option<&str>) {
+    tracing::info!(project = %project.display(), ?machine, "project environment set");
+    store::set_setting("project environment", &format!("env:{}", project_key(project)), machine.unwrap_or_default());
+}
+
 /// A per-project orchestrator choice: `orch_agent`, `orch_model`, `worker_agent` or `worker_model`.
 pub fn project_pick(project: &Path, what: &str) -> Option<String> {
     store::setting(&format!("{what}:{}", project_key(project))).filter(|v| !v.is_empty())

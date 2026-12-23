@@ -192,6 +192,7 @@ impl ShellActions for Fake {
     fn composer_set_mode(&mut self, mode: String, cx: &mut Context<Self>) {}
     fn composer_ring_open(&mut self, open: bool, cx: &mut Context<Self>) {}
     fn composer_pick_machine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {}
+    fn composer_pick_task_machine(&mut self, machine: Option<String>, cx: &mut Context<Self>) {}
     fn composer_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {}
     fn create_example(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {}
     fn create_see_plan(&mut self, cx: &mut Context<Self>) {}
@@ -310,6 +311,7 @@ impl ShellActions for Fake {
             slash: None, sleep: None, folder: "moe".into(), branch: None, can_pick_folder: true,
             machines: Some(moe_ui::composer::MachinePick {
                 machines: vec![moe_ui::composer::Machine { id: "here".into(), name: self.i18n.t("this-computer"), os: None, state: moe_ui::composer::MachineState::Here, current: true }],
+                tasks: vec![],
                 can_add: false,
             }),
             model: ModelPick { agent: agent.clone(), agents: vec![agent], models: vec![], current: None, effort: None, locked: None },

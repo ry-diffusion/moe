@@ -12,7 +12,7 @@ impl Moe {
     /// "Where the session runs" (card #749): this computer, where every session of this window runs, and the other Moe the Connect screen
     /// links to (ADR 0087; debug builds only, as that screen). "Add machine…" opens that screen, so it is offered only where it exists.
     pub(crate) fn machine_pick(&self, cx: &gpui::App) -> moe_ui::composer::MachinePick {
-        use moe_ui::composer::{Machine, MachinePick, MachineState};
+        use moe_ui::composer::{Machine, MachinePick, MachineState, TaskPlace};
         let os = match std::env::consts::OS {
             "macos" => "macOS",
             "linux" => "Linux",
@@ -23,7 +23,17 @@ impl Moe {
         if let Some((addr, state)) = self.settings_shell.connect_ui.as_ref().and_then(|c| c.read(cx).machine()) {
             machines.push(Machine { id: format!("link:{addr}"), name: addr, os: None, state, current: false });
         }
-        MachinePick { machines, can_add: cfg!(debug_assertions) }
+        let chosen = moe_host::orchestra::environment(&self.composer_project());
+        let mut names = moe_host::run_task::remote::known();
+        // A machine taken off the list stays shown while the project points at it: its tasks are refused until the user picks again.
+        names.extend(chosen.clone().filter(|c| !names.contains(c)));
+        let tasks = if names.is_empty() { vec![] } else { std::iter::once(None).chain(names.into_iter().map(Some)).map(|machine| TaskPlace { current: machine == chosen, machine }).collect() };
+        MachinePick { machines, tasks, can_add: cfg!(debug_assertions) }
+    }
+
+    /// The project the composer writes to: the open session's, or the folder of a new conversation.
+    pub(crate) fn composer_project(&self) -> std::path::PathBuf {
+        self.current_id().and_then(|id| self.door_project_of(id)).unwrap_or_else(|| self.cwd.clone())
     }
 
     /// A machine picked in the composer: this computer is where the session already runs; another one is reached through its own screen

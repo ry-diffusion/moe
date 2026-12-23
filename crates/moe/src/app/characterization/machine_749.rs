@@ -56,6 +56,30 @@ fn the_chin_s_menus_open_above_it_with_their_rows_in_one_column(cx: &mut gpui::T
     }
 }
 
+/// Card #1085: with a machine listed, the same menu picks where the project's tasks and tests run, and the chip says so.
+#[gpui::test]
+fn the_menu_picks_where_the_project_s_tasks_run(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, _) = setup(cx, "m1085", false);
+    let places = |vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, cx| m.machine_pick(cx)).tasks.into_iter().map(|t| (t.machine, t.current)).collect::<Vec<_>>();
+    m.update(vcx, |m, cx| m.composer_pick_task_machine(Some("box".into()), cx));
+    let picked = places(vcx);
+    assert!(picked.contains(&(Some("box".into()), true)) && picked[0] == (None, false), "{picked:?}");
+    for _ in 0..3 {
+        frame(vcx);
+    }
+    let button = vcx.debug_bounds("composer-machine").expect("the picker");
+    vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    for _ in 0..4 {
+        vcx.executor().advance_clock(std::time::Duration::from_millis(300));
+        frame(vcx);
+    }
+    let here = vcx.debug_bounds("machine-menu-tasks-here").expect("this computer is offered");
+    assert_eq!(here.left(), vcx.debug_bounds("machine-menu-row").expect("the session's rows").left(), "one column");
+    vcx.simulate_click(here.center(), gpui::Modifiers::none());
+    frame(vcx);
+    assert!(!places(vcx).iter().any(|(machine, current)| machine.is_some() && *current), "back to this computer");
+}
+
 /// Picking goes to the shell: this computer opens nothing; another machine and "Add machine…" open Settings on Connections.
 #[gpui::test]
 fn another_machine_and_add_open_settings_on_connections(cx: &mut gpui::TestAppContext) {

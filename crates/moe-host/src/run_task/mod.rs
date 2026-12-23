@@ -135,18 +135,27 @@ fn to_base36(mut n: u128) -> String {
 
 /// Resolves a task and writes its record (queued), without starting anything: [`start`] does both.
 pub fn prepare(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Record, StartError> {
-    prepare_with(ask, rules, remote::hosts)
+    prepare_with(ask, rules, crate::orchestra::environment(&main_repo(&project_root(&ask.cwd))), remote::hosts)
 }
 
 /// Where a run goes: the machine's name and address (None, None: here; a name with no address: declared, not listed, so here).
-fn place(ask: &Ask, def: &tasks::TaskDef, hosts: impl FnOnce() -> Result<remote::Hosts, String>) -> Result<(Option<String>, Option<String>), StartError> {
-    let Some(name) = ask.on.as_ref().or(def.on.as_ref()).filter(|n| *n != remote::LOCAL) else { return Ok((None, None)) };
+///
+/// The user's choice for the project (`env`, ADR 0133) is above the task's own `on`: only a task declared `on = "local"`, a deploy and a
+/// migration stay here.
+fn place(ask: &Ask, def: &tasks::TaskDef, env: Option<&String>, hosts: impl FnOnce() -> Result<remote::Hosts, String>) -> Result<(Option<String>, Option<String>), StartError> {
+    let env = env.filter(|_| def.on.as_deref() != Some(remote::LOCAL) && !def.kind().per_project());
+    if let (Some(env), Some(on)) = (env, ask.on.as_ref())
+        && on != env
+    {
+        return Err(StartError::Refused(format!("the user set this project to run on {env}: call run_task without `on`")));
+    }
+    let Some(name) = env.or(ask.on.as_ref()).or(def.on.as_ref()).filter(|n| *n != remote::LOCAL) else { return Ok((None, None)) };
     if def.kind().per_project() {
         return Err(StartError::Refused(format!("`{}` is a {}: it only runs on this machine", def.name, def.kind().queue())));
     }
     let hosts = hosts().map_err(StartError::Refused)?;
     let target = hosts.get(name).cloned();
-    if target.is_none() && ask.on.is_some() {
+    if target.is_none() && (env.is_some() || ask.on.is_some()) {
         let known = hosts.keys().cloned().collect::<Vec<_>>().join(", ");
         return Err(StartError::Refused(format!("no machine named {name:?}. Listed by the user in {}: {}", remote::HOSTS_FILE, if known.is_empty() { "none" } else { &known })));
     }
@@ -156,7 +165,7 @@ fn place(ask: &Ask, def: &tasks::TaskDef, hosts: impl FnOnce() -> Result<remote:
     Ok((Some(name.clone()), target))
 }
 
-fn prepare_with(ask: &Ask, rules: &[moe_core::permrules::PermRule], hosts: impl FnOnce() -> Result<remote::Hosts, String>) -> Result<Record, StartError> {
+fn prepare_with(ask: &Ask, rules: &[moe_core::permrules::PermRule], env: Option<String>, hosts: impl FnOnce() -> Result<remote::Hosts, String>) -> Result<Record, StartError> {
     if ask.args.contains('\n') {
         return Err(StartError::Multiline);
     }
@@ -181,7 +190,7 @@ fn prepare_with(ask: &Ask, rules: &[moe_core::permrules::PermRule], hosts: impl 
     };
     let kind = def.kind();
     let project = p.root.display().to_string();
-    let (host, target) = place(ask, def, hosts)?;
+    let (host, target) = place(ask, def, env.as_ref(), hosts)?;
     // The project's confirmation rules still apply (a deploy that needed the user's approval still does).
     // On another machine a rule about ssh counts too.
     let over_ssh = host.as_ref().filter(|_| target.is_some()).map(|h| format!("ssh {h} {cmd}"));

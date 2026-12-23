@@ -602,6 +602,11 @@ impl moe_ui::shell::ShellActions for Moe {
         self.pick_machine(id, window, cx);
     }
 
+    fn composer_pick_task_machine(&mut self, machine: Option<String>, cx: &mut Context<Self>) {
+        moe_host::orchestra::set_environment(&self.composer_project(), machine.as_deref());
+        cx.notify();
+    }
+
     fn composer_add_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         tracing::info!("composer: add machine; opening Settings → Connections");
         self.open_settings_page(moe_ui::settings::PAGE_CONNECTIONS, window, cx);

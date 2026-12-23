@@ -34,6 +34,17 @@ pub fn hosts() -> Result<Hosts, String> {
     hosts_in(&hosts_path())
 }
 
+static KNOWN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The names of the listed machines as the task monitor read them last: memory only, for the UI thread.
+pub fn known() -> Vec<String> {
+    KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+pub(crate) fn set_known(names: Vec<String>) {
+    *KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = names;
+}
+
 pub fn hosts_in(path: &Path) -> Result<Hosts, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => parse_hosts(&text),

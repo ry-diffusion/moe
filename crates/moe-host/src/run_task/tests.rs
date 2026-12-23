@@ -283,7 +283,7 @@ fn status_txt_and_the_view_name_every_queue_and_reason() {
     let p = project("status", "[[task]]\nname = \"build\"\ncmd = \"cargo build ${args}\"\n");
     let mut r = prepare(&ask(&p, "build", ""), &[]).unwrap();
     r.why = Some(Why::Disk { free: 15_676_630_630, need: 19_756_849_561 });
-    let gate = heavy::TaskState { id: 3, priority: Priority::Gate, card: Some(749), label: "gate #749".into(), phase: heavy::Phase::Waiting(heavy::Wait::GateSlot { running: 2, cap: 2 }), queued_at: 0, phase_at: 0 };
+    let gate = heavy::TaskState { id: 3, priority: Priority::Gate, card: Some(749), label: "gate #749".into(), host: None, phase: heavy::Phase::Waiting(heavy::Wait::GateSlot { running: 2, cap: 2 }), queued_at: 0, phase_at: 0 };
     let v = status::build(std::slice::from_ref(&r), &[gate], &[("build".into(), 3, 3, 1)], (5, 5, 2), 10);
     assert_eq!(v.queues.len(), 1);
     assert_eq!((v.queues[0].running, v.queues[0].cap, v.queues[0].waiting), (3, 3, 1));
@@ -347,22 +347,85 @@ fn a_task_leaves_this_machine_only_for_one_the_user_listed() {
     let p = project("on", "[[task]]\nname = \"b\"\ncmd = \"make build ${args}\"\non = \"box\"\n[[task]]\nname = \"ship\"\ncmd = \"./ship.sh\"\nqueue = \"deploy\"\n");
     let none = || Ok(remote::Hosts::new());
     let on = |name: &str, on: &str| Ask { on: Some(on.into()), perm_mode: "bypassPermissions".into(), ..ask(&p, name, "") };
-    let r = prepare_with(&ask(&p, "b", ""), &[], box_hosts).unwrap();
+    let r = prepare_with(&ask(&p, "b", ""), &[], None, box_hosts).unwrap();
     assert_eq!((r.remote(), r.target.as_deref(), r.queue.clone()), (Some("box"), Some("user@example.com"), remote::queue_name("box", &p)));
     assert_eq!(status::run_item(&r, 0).label, "b · box");
     // Declared but not listed (someone else's clone): here, in the usual queue.
-    let r = prepare_with(&ask(&p, "b", ""), &[], none).unwrap();
+    let r = prepare_with(&ask(&p, "b", ""), &[], None, none).unwrap();
     assert_eq!((r.remote(), r.host.as_deref(), r.queue.as_str()), (None, Some("box"), "build"));
-    let r = prepare_with(&on("b", "local"), &[], box_hosts).unwrap();
+    let r = prepare_with(&on("b", "local"), &[], None, box_hosts).unwrap();
     assert_eq!((r.host, r.queue.as_str()), (None, "build"), "the caller's local wins");
     // Asked for by the caller and not listed: refused, with the names that are.
-    let e = prepare_with(&on("b", "prod"), &[], box_hosts).unwrap_err().to_string();
+    let e = prepare_with(&on("b", "prod"), &[], None, box_hosts).unwrap_err().to_string();
     assert!(e.contains("no machine named \"prod\"") && e.ends_with(": box"), "{e}");
-    assert!(prepare_with(&on("ship", "box"), &[], box_hosts).unwrap_err().to_string().contains("only runs on this machine"));
-    assert!(prepare_with(&on("b", "box"), &[], || Err("broken".into())).unwrap_err().to_string().contains("broken"));
+    assert!(prepare_with(&on("ship", "box"), &[], None, box_hosts).unwrap_err().to_string().contains("only runs on this machine"));
+    assert!(prepare_with(&on("b", "box"), &[], None, || Err("broken".into())).unwrap_err().to_string().contains("broken"));
     let deny = PermRule { verdict: Verdict::Deny, tool: "Bash".into(), pattern: Some("ssh *".into()), project: None };
-    assert!(prepare_with(&on("b", "box"), std::slice::from_ref(&deny), box_hosts).unwrap_err().to_string().contains("denies"));
-    assert!(prepare_with(&on("b", "local"), &[deny], box_hosts).is_ok(), "a rule about ssh does not touch a local run");
+    assert!(prepare_with(&on("b", "box"), std::slice::from_ref(&deny), None, box_hosts).unwrap_err().to_string().contains("denies"));
+    assert!(prepare_with(&on("b", "local"), &[deny], None, box_hosts).is_ok(), "a rule about ssh does not touch a local run");
+}
+
+#[test]
+fn the_user_s_choice_for_the_project_is_above_the_task_s_own() {
+    let p = project("env", "[[task]]\nname = \"front\"\ncmd = \"npm run check\"\nqueue = \"lint\"\n[[task]]\nname = \"app\"\ncmd = \"./bundle.sh\"\nqueue = \"build\"\non = \"local\"\n[[task]]\nname = \"ship\"\ncmd = \"./ship.sh\"\nqueue = \"deploy\"\n");
+    let env = || Some("box".to_string());
+    let on = |name: &str, on: &str| Ask { on: Some(on.into()), perm_mode: "bypassPermissions".into(), ..ask(&p, name, "") };
+    assert_eq!(prepare_with(&ask(&p, "front", ""), &[], env(), box_hosts).unwrap().remote(), Some("box"));
+    assert_eq!(prepare_with(&on("front", "box"), &[], env(), box_hosts).unwrap().remote(), Some("box"));
+    // An agent cannot bring it back here, and a machine that left the list is never replaced by this computer.
+    assert!(prepare_with(&on("front", "local"), &[], env(), box_hosts).unwrap_err().to_string().contains("the user set this project to run on box"));
+    assert!(prepare_with(&ask(&p, "front", ""), &[], env(), || Ok(remote::Hosts::new())).unwrap_err().to_string().contains("no machine named \"box\""));
+    // What only this computer can do stays here.
+    assert_eq!(prepare_with(&ask(&p, "app", ""), &[], env(), box_hosts).unwrap().host, None);
+    let ship = Ask { perm_mode: "bypassPermissions".into(), ..ask(&p, "ship", "") };
+    assert_eq!(prepare_with(&ship, &[], env(), box_hosts).unwrap().host, None);
+}
+
+/// ADR 0133: the gate runs in the machine's copy of the tree; its exit code is the code's, and any trouble of the machine is not.
+#[cfg(unix)]
+#[test]
+fn a_gate_on_another_machine_judges_the_code_only_when_it_ran_to_its_end() {
+    use crate::orchestra::{GateConfig, GateHost, GatePhase, GateVerdict, is_host_down, judge_gate_result, run_integrate_gates};
+    let (repo, home, ssh) = fake_host("gate");
+    std::fs::write(repo.join("a"), "from here").unwrap();
+    let gate = |cmd: &str, target: Result<String, String>| {
+        let host = Some(GateHost { name: "box".into(), target, ssh: ssh.clone() });
+        run_integrate_gates(&repo, &GateConfig { cmd: Some(cmd.into()), timeout: Duration::from_secs(60), plan: None, phase: GatePhase::Integrate, extra_env: vec![], host })
+    };
+    let there = || Ok("user@example.com".to_string());
+    let (ok, out) = gate("cat a && echo \" $MOE_GATE_PHASE\" && echo x > ~/ran", there());
+    assert!(ok && out.starts_with("$ [box] cat a") && out.contains("from here integrate") && !out.contains("ran to its end"), "{out}");
+    assert!(home.join("ran").is_file(), "it ran with the machine's home");
+    let (ok, out) = gate("echo 'error[E0308]'; exit 255", there());
+    assert!(!ok && !is_host_down(&out) && out.contains("error[E0308]") && out.contains("exit code 255"), "the code's own failure, even with ssh's exit code: {out}");
+    for (cmd, target, why) in [
+        ("true", Ok("user@nowhere.example.com".to_string()), "box"),
+        ("true", Err("not listed".to_string()), "not listed"),
+        ("kill -9 $PPID; sleep 5", there(), "box"),
+        ("echo 'No space left on device'; exit 1", there(), "disco cheio"),
+    ] {
+        let (ok, out) = gate(cmd, target);
+        assert!(!ok && is_host_down(&out) && out.contains(why), "{cmd}: {out}");
+    }
+    let (_, down) = gate("true", Err("not listed".into()));
+    assert_eq!((judge_gate_result(-1085, false, &down), judge_gate_result(-1085, false, &down)), (GateVerdict::Requeue, GateVerdict::HostDown));
+}
+
+/// ADR 0133: a gate for another machine waits in that machine's queue and takes no gate slot or heavy slot of this one.
+#[test]
+fn a_gate_on_another_machine_takes_no_slot_here() {
+    use crate::orchestra::{heavy, run_in_heavy_slot};
+    let queue = format!("remote-box-test-{}", std::process::id());
+    let mut task = heavy::HeavyTask::new(crate::task_queue::Priority::Gate, None, "gate far");
+    task.host = Some(("box".into(), queue.clone()));
+    let rx = run_in_heavy_slot(task, None, None, || panic!("it asked for a gate slot"), move || {
+        let mine = heavy::tasks().into_iter().find(|t| t.id == heavy::current()).unwrap();
+        (Queue::named(&queue).held(), mine)
+    });
+    let (held, mine) = futures::executor::block_on(rx).unwrap();
+    assert_eq!((held, mine.host.as_deref()), (1, Some("box")));
+    let v = status::build(&[], &[mine], &[], (0, 2, 0), 0);
+    assert_eq!((v.items[0].label.as_str(), v.remotes[0].name.as_str(), v.remotes[0].running), ("gate far · box", "box", 1));
 }
 
 /// A git repository and an `ssh` that runs its command on this machine with the "host"'s own home.
@@ -517,10 +580,10 @@ fn a_test_that_fails_says_which_kind_and_never_hangs() {
 fn a_remote_run_names_its_machine_in_the_view() {
     let p = project("view-host", "[[task]]\nname = \"build\"\ncmd = \"true\"\n");
     let mut a = ask(&p, "build", "");
-    let here = prepare_with(&a, &[], box_hosts).unwrap();
+    let here = prepare_with(&a, &[], None, box_hosts).unwrap();
     assert_eq!(status::run_item(&here, here.created).host, None);
     a.on = Some("box".into());
-    let there = prepare_with(&a, &[], box_hosts).unwrap();
+    let there = prepare_with(&a, &[], None, box_hosts).unwrap();
     assert_eq!(status::run_item(&there, there.created).host.as_deref(), Some("box"));
     // It is counted on its machine, not in this one's queues or in "other sessions".
     let v = status::build(std::slice::from_ref(&there), &[], &[], (0, 2, 0), there.created);

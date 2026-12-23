@@ -39,7 +39,7 @@ pub fn gate_item(t: &heavy::TaskState, now: i64) -> TaskItem {
     let integrate = t.priority == task_queue::Priority::Integrate;
     TaskItem {
         id: format!("gate-{}", t.id),
-        label: t.label.clone(),
+        label: t.host.as_ref().map_or_else(|| t.label.clone(), |h| format!("{} · {h}", t.label)),
         args: String::new(),
         kind: if integrate { Kind::Bundle } else { Kind::Test },
         state,
@@ -49,7 +49,7 @@ pub fn gate_item(t: &heavy::TaskState, now: i64) -> TaskItem {
         ended_ago: None,
         session: None,
         card: t.card,
-        host: None,
+        host: t.host.clone(),
         moe: true,
         log: None,
         result: None,
@@ -111,9 +111,9 @@ pub fn build(runs: &[Record], gates: &[heavy::TaskState], counts: &[(String, usi
         queues.push(QueueSum { kind, running: held.max(running_here), cap, waiting: waiting.max(waiting_here), last });
     }
     let mut remotes: std::collections::BTreeMap<&str, (usize, usize)> = std::collections::BTreeMap::new();
-    for (name, r) in runs.iter().filter(|r| !r.state.ended()).filter_map(|r| Some((r.remote()?, r))) {
+    for (name, state) in items.iter().filter(|i| !i.state.ended()).filter_map(|i| Some((i.host.as_deref()?, i.state))) {
         let (running, waiting) = remotes.entry(name).or_default();
-        *(if r.state == State::Running { running } else { waiting }) += 1;
+        *(if state == State::Running { running } else { waiting }) += 1;
     }
     let remotes = remotes.into_iter().map(|(name, (running, waiting))| RemoteSum { name: name.into(), running, waiting }).collect();
     TasksView { items, queues, heavy: heavy_counts, remotes }
@@ -152,6 +152,10 @@ pub fn text(v: &TasksView, runs: &[Record], stamp: &str) -> String {
 pub fn refresh(now: i64, read_counts: bool) {
     let runs = super::tracked();
     if read_counts {
+        // A file that does not parse keeps the last names; Settings → Machines says what is wrong with it.
+        if let Ok(hosts) = super::remote::hosts() {
+            super::remote::set_known(hosts.into_keys().collect());
+        }
         let mut counts = Vec::new();
         for kind in Kind::ALL {
             if !runs.iter().any(|r| r.kind == kind) || kind.per_project() {

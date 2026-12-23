@@ -110,10 +110,19 @@ pub struct Machine {
     pub current: bool,
 }
 
+/// A place the project's tasks can run: `machine` is None for this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskPlace {
+    pub machine: Option<String>,
+    pub current: bool,
+}
+
 /// The chin's "where the session runs" picker. `None` in [`ComposerProps::machines`] draws no picker (a browser runs nothing itself).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MachinePick {
     pub machines: Vec<Machine>,
+    /// Where the project's tasks and tests run (ADR 0133), this computer first; empty when the user listed no machine.
+    pub tasks: Vec<TaskPlace>,
     /// "Add machine…" is offered (it opens Settings).
     pub can_add: bool,
 }
@@ -381,6 +390,11 @@ impl Ui {
         let i = shell.i18n();
         let entity = cx.entity();
         let current = m.machines.iter().find(|x| x.current).or_else(|| m.machines.first()).map_or_else(|| i.t("this-computer"), |x| x.name.clone());
+        let current = match m.tasks.iter().find(|t| t.current).and_then(|t| t.machine.as_ref()) {
+            Some(machine) => i.ta("machine-tasks-on", &[("machine", machine.as_str().into())]),
+            None => current,
+        };
+        let (here, tasks_header, tasks) = (i.t("this-computer"), i.t("machine-tasks-where"), m.tasks);
         let header = i.t("machine-where");
         let add = m.can_add.then(|| i.t("machine-add"));
         let rows: Vec<(Machine, Option<String>)> = m
@@ -429,6 +443,27 @@ impl Ui {
                     menu = menu.item(item.checked(x.current).on_click(move |_, window, cx| {
                         let id = id.clone();
                         e.update(cx, |s, cx| s.composer_pick_machine(&id, window, cx));
+                    }));
+                }
+                if !tasks.is_empty() {
+                    menu = menu.separator().label(tasks_header.clone());
+                }
+                for t in &tasks {
+                    let (e, machine) = (entity.clone(), t.machine.clone());
+                    let (name, remote) = (machine.clone().unwrap_or_else(|| here.clone()), machine.is_some());
+                    let item = PopupMenuItem::element(move |_, cx| {
+                        let p = Pal::of(cx);
+                        h_flex()
+                            .debug_selector(move || if remote { "machine-menu-tasks-remote" } else { "machine-menu-tasks-here" }.into())
+                            .w_full()
+                            .gap(z(SP_2))
+                            .items_center()
+                            .child(icon(if remote { ph!("globe-simple") } else { ph!("laptop") }, IC_SM, p.muted))
+                            .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_BASE)).child(name.clone()))
+                    });
+                    menu = menu.item(item.checked(t.current).on_click(move |_, _, cx| {
+                        let machine = machine.clone();
+                        e.update(cx, |s, cx| s.composer_pick_task_machine(machine, cx));
                     }));
                 }
                 if let Some(add) = &add {

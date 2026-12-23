@@ -19,7 +19,7 @@ use moe_db::Card;
 
 use super::consequences::DiffRevision;
 use super::integrate::{docs_only_merge, gated_tree, landing, tip_in_base, GatedTree, IntegrateEnd, Landing, Sweep};
-use super::{base_branch, git, resume, run_integrate_gates, short, GateConfig, NO_SPACE};
+use super::{base_branch, git, resume, run_integrate_gates, short, GateConfig, HOST_DOWN, NO_SPACE};
 use crate::agent_event::UiEffect;
 use crate::host::Host;
 
@@ -131,7 +131,7 @@ pub struct BatchReport {
 
 /// The gate of a step: the whole suite, or, when every card is fast lane (ADR 0119), the card plan against the batch's base commit.
 pub fn batch_gate_config(project: &Path, base: &str, members: &[BatchMember]) -> GateConfig {
-    if super::fast_lane::enabled(project) && members.iter().all(|m| super::fast_lane::check(project, base, &m.head).is_ok()) {
+    if super::environment(project).is_none() && super::fast_lane::enabled(project) && members.iter().all(|m| super::fast_lane::check(project, base, &m.head).is_ok()) {
         let mut config = GateConfig::read(project, project);
         config.extra_env.push((super::fast_lane::BASE_ENV.0, base.into()));
         for m in members {
@@ -147,7 +147,7 @@ impl BatchJob {
     pub async fn run(self) -> BatchReport {
         let cards: Vec<i64> = self.members.iter().map(|m| m.card).collect();
         let lead = cards.first().copied().unwrap_or_default();
-        let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, Some(lead), format!("integrate {}", list(&cards)));
+        let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, Some(lead), format!("integrate {}", list(&cards))).for_project(&self.project);
         let waiting = cards.clone();
         let rx = super::run_in_heavy_slot(
             task,
@@ -495,11 +495,14 @@ impl Host {
                     }
                 }
             }
-            StepEnd::Failed { merged, out } if out.contains(NO_SPACE) => {
+            StepEnd::Failed { merged, out } if out.contains(NO_SPACE) || out.contains(HOST_DOWN) => {
                 // A full disk is nobody's fault: no split, the cards stay ready (the rule for one card).
                 self.autopilot.nospace_free = super::autopilot::integrate_free_bytes(&project);
                 let line = short(out.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&out), 300);
-                let note = format!("{NO_SPACE}: integrate of {} stopped (merges undone, the cards stay ready); free disk and integrate again. {line}", list(&merged));
+                let note = out.lines().find(|l| l.starts_with(HOST_DOWN)).map_or_else(
+                    || format!("{NO_SPACE}: integrate of {} stopped (merges undone, the cards stay ready); free disk and integrate again. {line}", list(&merged)),
+                    |l| format!("{}: integrate of {} stopped (merges undone, the cards stay ready); check the machine and integrate again", short(l, 300), list(&merged)),
+                );
                 for &id in &merged {
                     crate::store::log_card("no space note", id, "note", &note);
                     toasts.push(UiEffect::Integrated { card: id, landed: false, note: note.clone() });
