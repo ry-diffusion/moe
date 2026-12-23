@@ -299,7 +299,7 @@ mod tests {
     /// The numeric id differs between the two targets; nothing else may.
     fn norm(s: &str, id: u64) -> String {
         // "3 vezes" is the loop guard's repeat count, not an id: with one process per test (nextest) the ids are small and collide with it (card #736).
-        let count = format!("{id} vezes");
+        let count = format!("{id} {}", if s.contains(&format!("{id} vezes")) { "vezes" } else { "times" });
         s.replace(&count, "\u{0}").replace(&id.to_string(), "<id>").replace('\u{0}', &count)
     }
 
