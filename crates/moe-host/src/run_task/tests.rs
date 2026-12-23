@@ -28,7 +28,7 @@ fn wait_for(r: &Record, what: &str, f: impl Fn(&Record) -> bool) -> Record {
         {
             return now;
         }
-        assert!(t.elapsed() < Duration::from_secs(20), "timed out waiting for {what}: {:?}", read_record(&record_path(r)));
+        assert!(t.elapsed() < Duration::from_mins(1), "timed out waiting for {what}: {:?}", read_record(&record_path(r)));
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -298,7 +298,7 @@ fn status_txt_and_the_view_name_every_queue_and_reason() {
 #[test]
 fn a_card_runs_one_task_at_a_time_in_a_queue_while_other_cards_and_chat_keep_their_slots() {
     let _l = crate::orchestra::queue_test_lock();
-    let p = project("samecard", "[[task]]\nname = \"slow\"\ncmd = \"sleep 1.5; echo ${args}\"\nqueue = \"lint\"\n");
+    let p = project("samecard", "[[task]]\nname = \"slow\"\ncmd = \"while [ ! -e go ]; do sleep 0.1; done; echo ${args}\"\nqueue = \"lint\"\n");
     Queue::named("lint").set_cap(4).unwrap();
     let as_card = |card: Option<i64>| Ask { card, ..ask(&p, "slow", "ok") };
     let first = start(&as_card(Some(7)), &[]).unwrap();
@@ -316,7 +316,8 @@ fn a_card_runs_one_task_at_a_time_in_a_queue_while_other_cards_and_chat_keep_the
     assert_eq!(read_record(&record_path(&second)).unwrap().state, State::Queued, "still waiting while 4 others run");
     assert_eq!(Queue::named("lint").held(), 4, "the waiting task holds no slot: four slots, four running");
     assert!(Queue::named("lint").line().is_empty(), "the second is not in the line either");
-    // When the first ends, the second runs.
+    // When the first ends, the second runs. The tasks run until told: on a busy disk a start alone took 22 s, longer than any fixed sleep.
+    std::fs::write(p.join("go"), "").unwrap();
     let done = wait_for(&first, "the first end", |x| x.state.ended());
     assert_eq!(done.state, State::Done);
     wait_for(&second, "the second runs after", |x| x.state == State::Running || x.state.ended());
@@ -523,7 +524,7 @@ fn a_remote_run_names_its_machine_in_the_view() {
     assert_eq!(status::run_item(&there, there.created).host.as_deref(), Some("box"));
     // It is counted on its machine, not in this one's queues or in "other sessions".
     let v = status::build(std::slice::from_ref(&there), &[], &[], (0, 2, 0), there.created);
-    assert!(v.queues.is_empty());
+    assert_eq!(v.queues, vec![]);
     assert_eq!(v.remotes.iter().map(|m| (m.name.as_str(), m.running, m.waiting)).collect::<Vec<_>>(), [("box", 0, 1)]);
     assert_eq!(v.for_session(Some("someone-else"), None).1, 0);
     assert!(status::text(&v, &[there], "now").contains("box (remote): 0 running · 1 waiting"));

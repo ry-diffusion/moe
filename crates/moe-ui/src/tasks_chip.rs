@@ -877,7 +877,7 @@ mod tests {
         let remotes = vec![RemoteSum { name: "box".into(), running: 1, waiting: 1 }];
         let c = TasksChip { mine: vec![far], queues: vec![queue], others: 0, heavy: (1, 2, 3), remotes: remotes.clone() };
         assert_eq!((c.queue_slots(&c.queues[0]).mine, c.machine_slots().mine), (0, 0));
-        assert!(rows_of(&c, Kind::Test).is_empty(), "it is under its machine, not under this one's queue");
+        assert_eq!(rows_of(&c, Kind::Test), Vec::<&TaskItem>::new(), "it is under its machine, not under this one's queue");
         assert_eq!((hosts_of(&c), rows_on(&c, "box").len()), (vec!["box"], 1));
         let k = compact(&en, &c).unwrap();
         assert_eq!((k.host.as_deref(), k.queue, k.machine), (Some("box"), None, None));

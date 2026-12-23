@@ -2085,7 +2085,7 @@ mod tests {
         assert_eq!((c.lane.as_str(), c.session_key.clone(), c.lease_until, c.branch.as_deref()), ("paused", None, None, Some("moe/card-1")), "the branch stays");
         assert!(db.move_card(id, "building", Some(epoch), None).is_err(), "the old worker is fenced");
         assert_eq!(db.wip("p").unwrap(), 0);
-        assert!(db.expire_leases(now() + 1_000_000).unwrap().is_empty());
+        assert_eq!(db.expire_leases(now() + 1_000_000).unwrap(), Vec::<i64>::new());
         assert_eq!(db.card(id).unwrap().lane, "paused");
     }
 
