@@ -30,7 +30,7 @@ pub const MAX_BATCH: usize = 5;
 pub const LEFT_BATCH: &str = "saiu do lote: ";
 
 /// How long a ready card waits for others that are about to be ready.
-pub const JOIN_WAIT: Duration = Duration::from_secs(10 * 60);
+pub const JOIN_WAIT: Duration = Duration::from_mins(10);
 
 /// The gate of a step, given by a test; the app runs the project's.
 pub type BatchGate = Arc<dyn Fn(&Path) -> (bool, String) + Send + Sync>;
