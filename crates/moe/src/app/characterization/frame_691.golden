@@ -36,6 +36,7 @@ chat light lane-inbox -
 chat light lane-building -
 chat light lane-validating -
 chat light lane-needs_you -
+chat light lane-paused -
 chat light lane-ready -
 chat light lane-done -
 chat dark tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
@@ -76,6 +77,7 @@ chat dark lane-inbox -
 chat dark lane-building -
 chat dark lane-validating -
 chat dark lane-needs_you -
+chat dark lane-paused -
 chat dark lane-ready -
 chat dark lane-done -
 board light tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
@@ -116,8 +118,9 @@ board light lane-inbox Bounds { origin: Point { x: 326.5px, y: 236.5px }, size: 
 board light lane-building Bounds { origin: Point { x: 610px, y: 236.5px }, size: Size { 269px × 824.5px } }
 board light lane-validating Bounds { origin: Point { x: 893.5px, y: 236.5px }, size: Size { 269px × 824.5px } }
 board light lane-needs_you Bounds { origin: Point { x: 1177px, y: 236.5px }, size: Size { 269px × 824.5px } }
-board light lane-ready Bounds { origin: Point { x: 1460.5px, y: 236.5px }, size: Size { 269px × 824.5px } }
-board light lane-done Bounds { origin: Point { x: 1744px, y: 236.5px }, size: Size { 269px × 824.5px } }
+board light lane-paused Bounds { origin: Point { x: 1460.5px, y: 236.5px }, size: Size { 269px × 824.5px } }
+board light lane-ready Bounds { origin: Point { x: 1744px, y: 236.5px }, size: Size { 269px × 824.5px } }
+board light lane-done Bounds { origin: Point { x: 2027.5px, y: 236.5px }, size: Size { 269px × 824.5px } }
 board dark tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
 board dark tb-row Bounds { origin: Point { x: 91px, y: 0px }, size: Size { 1829px × 53px } }
 board dark tb-mid Bounds { origin: Point { x: 297.5px, y: 0px }, size: Size { 1622.5px × 53px } }
@@ -156,8 +159,9 @@ board dark lane-inbox Bounds { origin: Point { x: 326.5px, y: 236.5px }, size: S
 board dark lane-building Bounds { origin: Point { x: 610px, y: 236.5px }, size: Size { 269px × 824.5px } }
 board dark lane-validating Bounds { origin: Point { x: 893.5px, y: 236.5px }, size: Size { 269px × 824.5px } }
 board dark lane-needs_you Bounds { origin: Point { x: 1177px, y: 236.5px }, size: Size { 269px × 824.5px } }
-board dark lane-ready Bounds { origin: Point { x: 1460.5px, y: 236.5px }, size: Size { 269px × 824.5px } }
-board dark lane-done Bounds { origin: Point { x: 1744px, y: 236.5px }, size: Size { 269px × 824.5px } }
+board dark lane-paused Bounds { origin: Point { x: 1460.5px, y: 236.5px }, size: Size { 269px × 824.5px } }
+board dark lane-ready Bounds { origin: Point { x: 1744px, y: 236.5px }, size: Size { 269px × 824.5px } }
+board dark lane-done Bounds { origin: Point { x: 2027.5px, y: 236.5px }, size: Size { 269px × 824.5px } }
 settings light tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
 settings light tb-row Bounds { origin: Point { x: 91px, y: 0px }, size: Size { 1829px × 53px } }
 settings light tb-mid Bounds { origin: Point { x: 297.5px, y: 0px }, size: Size { 1622.5px × 53px } }
@@ -196,6 +200,7 @@ settings light lane-inbox -
 settings light lane-building -
 settings light lane-validating -
 settings light lane-needs_you -
+settings light lane-paused -
 settings light lane-ready -
 settings light lane-done -
 settings dark tb-wrap Bounds { origin: Point { x: 0px, y: 0px }, size: Size { 1920px × 54px } }
@@ -236,5 +241,6 @@ settings dark lane-inbox -
 settings dark lane-building -
 settings dark lane-validating -
 settings dark lane-needs_you -
+settings dark lane-paused -
 settings dark lane-ready -
 settings dark lane-done -

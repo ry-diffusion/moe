@@ -14,7 +14,7 @@ const SELECTORS: &[&str] = &[
     "sb-top", "sb-new", "sb-search", "sb-search-wrap", "sb-tabs", "sb-footer", "project-icon",
     "composer-box", "composer-dock", "composer-chin", "composer-send", "composer-model", "composer-mode", "composer-ring", "composer-attach",
     "insp", "insp-box", "insp-ctx", "agent-band", "term-area",
-    "board-plain", "board-details-toggle", "orch-status", "lanes", "lane-inbox", "lane-building", "lane-validating", "lane-needs_you", "lane-ready", "lane-done",
+    "board-plain", "board-details-toggle", "orch-status", "lanes", "lane-inbox", "lane-building", "lane-validating", "lane-needs_you", "lane-paused", "lane-ready", "lane-done",
 ];
 
 fn frame(vcx: &mut VisualTestContext) {
