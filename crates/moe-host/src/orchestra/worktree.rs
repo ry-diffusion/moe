@@ -358,10 +358,12 @@ fn shared_build_dir(project: &Path) -> Option<PathBuf> {
     (built && Some(build.as_path()) != v["target_directory"].as_str().map(Path::new)).then_some(build)
 }
 
-/// Where a new worktree copies compiled dependencies from: the configured [`shared_build_dir`], else (card #978) the integrate's own target, the only one every integrate keeps
-/// fresh and built with the environment the gates use; the checkout's `target/` until there is one.
+/// Where a new worktree copies compiled dependencies from: the integrate's own target (card #978), the only one every integrate
+/// keeps fresh, built with the environment and the targets (wasm32, Linux) the gates use; while it holds no build, the configured
+/// [`shared_build_dir`] (card #1087); else the checkout's `target/`. A target with only finished programs in it holds no build.
 pub(super) fn warm_target(project: &Path) -> PathBuf {
-    shared_build_dir(project).or_else(|| Some(integrate_target_dir(project)).filter(|d| d.join("debug").is_dir())).unwrap_or_else(|| project.join("target"))
+    let built = |d: &PathBuf| d.join("debug/build").is_dir() || d.join("debug/deps").is_dir();
+    Some(integrate_target_dir(project)).filter(built).or_else(|| shared_build_dir(project)).unwrap_or_else(|| project.join("target"))
 }
 
 /// Shell command in the worktree, with the `MOE_*` variables.
@@ -656,6 +658,8 @@ mod tests {
         assert_eq!(warm_target(&d), d.join("target"));
         let integrate = integrate_target_dir(&d);
         std::fs::create_dir_all(integrate.join("debug")).unwrap();
+        assert_eq!(warm_target(&d), d.join("target"), "finished programs alone are no warm start");
+        std::fs::create_dir_all(integrate.join("debug/deps")).unwrap();
         assert_eq!(warm_target(&d), integrate);
         let _ = std::fs::remove_dir_all(integrate);
     }
@@ -856,5 +860,9 @@ mod tests {
         assert_eq!(warm_target(&d), d.join("target"), "a build-dir holding only other projects is not used");
         std::fs::create_dir_all(d.join("shared/debug/build/warm")).unwrap();
         assert_eq!(warm_target(&d).canonicalize().unwrap(), d.join("shared").canonicalize().unwrap());
+        let integrate = integrate_target_dir(&d);
+        std::fs::create_dir_all(integrate.join("debug/build")).unwrap();
+        assert_eq!(warm_target(&d), integrate, "the integrate's own target goes before the build-dir");
+        let _ = std::fs::remove_dir_all(integrate);
     }
 }
