@@ -18,7 +18,7 @@ Velvet measured 93.9 GiB of real blocks in 6 targets, about 38 GiB of it its own
 1. With prune_own_units = true in .moe/worktree.toml (default false), the sweep also removes old builds of the workspace crates named by cargo metadata: per crate and kind of unit it keeps the newest, what is under 1 h old, and what those depend on. It skips a target with any unit compiled in the last 10 minutes, a live process or a held lock. It runs only where the unit prune may already run (ADR 0096).
 2. The three cargo locks (.cargo-lock, .cargo-build-lock, .cargo-artifact-lock) are checked, and held while files are removed, by every unit prune.
 3. With task_disk_gb = N (default unset), a worker's heavy cargo task on this machine takes a slot only while min_free_gb plus N for each running heavy task and for itself is free. Remote runs reserve nothing. Gates keep ADR 0088.
-4. A new worktree is warmed from the project's configured build-dir when it differs from target/ and holds debug/build; else as before.
+4. A new worktree is warmed from the project's configured build-dir when it differs from target/ and holds a unit of one of the project's own crates; else as before.
 5. Freed space is measured on physical extents (F_LOG2PHYS_EXT), so blocks shared with a clone do not count.
 
 ## Options considered

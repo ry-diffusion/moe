@@ -131,10 +131,10 @@ mod tests {
     #[test]
     #[ignore = "reads the real targets named in MOE_MEASURE or target/measure.txt"]
     fn measure_real_targets() {
-        use crate::orchestra::unit_prune::{own_unit_candidates, workspace_members};
+        use crate::orchestra::unit_prune::{PRUNE_AFTER_SECS, own_unit_candidates, prune_candidates, workspace_members};
         let spec = std::env::var("MOE_MEASURE").or_else(|_| std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/measure.txt"))).unwrap_or_default();
         let groups: Vec<(PathBuf, Vec<PathBuf>)> = spec.trim().split(';').filter_map(|g| g.split_once('|')).map(|(p, t)| (p.into(), t.split(':').map(PathBuf::from).collect())).collect();
-        let all: Vec<PathBuf> = groups.iter().flat_map(|g| g.1.clone()).collect();
+        let all: Vec<PathBuf> = groups.iter().flat_map(|g| g.1.clone()).filter(|t| !t.to_string_lossy().contains("measure-copy")).collect();
         let gib = |b: u64| b as f64 / f64::from(1u32 << 30);
         let now = crate::orchestra::unit_prune::now_secs() + 600;
         for (project, targets) in &groups {
@@ -152,6 +152,8 @@ mod tests {
                     gib(freed_bytes(&doomed, &all)),
                     gib(cands.iter().map(|c| c.bytes).sum()),
                 );
+                let old: Vec<PathBuf> = prune_candidates(t, now, PRUNE_AFTER_SECS).into_iter().flat_map(|c| c.paths).collect();
+                println!("{}: the unit prune of ADR 0072 (2 days) would free {:.2} GiB", t.display(), gib(freed_bytes(&old, &all)));
                 if t.to_string_lossy().contains("measure-copy") {
                     let apparent = crate::orchestra::unit_prune::prune(&cands);
                     println!("{}: copy pruned, {:.2} GiB apparent; {} candidates left", t.display(), gib(apparent), own_unit_candidates(t, &members, now).len());

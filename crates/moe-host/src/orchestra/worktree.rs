@@ -344,8 +344,9 @@ pub fn worktree_scripts(dir: &Path) -> Option<WorktreeScripts> {
     }
 }
 
-/// The project's cargo build-dir, when it is set apart from its target/ and holds a build (card #1087): with a shared
-/// `build.build-dir` the checkout's target/ has only the finished programs.
+/// The project's cargo build-dir, when it is set apart from its target/ and one of the project's own crates was built in it
+/// (card #1087): with a shared `build.build-dir` the checkout's target/ has only the finished programs, and the shared folder
+/// may hold only other projects' units.
 fn shared_build_dir(project: &Path) -> Option<PathBuf> {
     if !project.join("Cargo.toml").is_file() {
         return None;
@@ -353,7 +354,8 @@ fn shared_build_dir(project: &Path) -> Option<PathBuf> {
     let out = std::process::Command::new("cargo").args(["metadata", "--no-deps", "--offline", "--format-version", "1"]).current_dir(project).output().ok()?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let build = PathBuf::from(v["build_directory"].as_str()?);
-    (Some(build.as_path()) != v["target_directory"].as_str().map(Path::new) && build.join("debug/build").is_dir()).then_some(build)
+    let built = v["packages"].as_array()?.iter().filter_map(|p| p["name"].as_str()).any(|n| build.join("debug/build").join(n).is_dir());
+    (built && Some(build.as_path()) != v["target_directory"].as_str().map(Path::new)).then_some(build)
 }
 
 /// Where a new worktree copies compiled dependencies from: the configured [`shared_build_dir`], else (card #978) the integrate's own target, the only one every integrate keeps
@@ -850,8 +852,9 @@ mod tests {
         std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"warm\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n").unwrap();
         std::fs::write(d.join("src/lib.rs"), "").unwrap();
         std::fs::write(d.join(".cargo/config.toml"), "[build]\nbuild-dir = \"{workspace-root}/shared\"\n").unwrap();
-        assert_eq!(warm_target(&d), d.join("target"), "a build-dir with nothing built is not used");
-        std::fs::create_dir_all(d.join("shared/debug/build")).unwrap();
+        std::fs::create_dir_all(d.join("shared/debug/build/someone-else")).unwrap();
+        assert_eq!(warm_target(&d), d.join("target"), "a build-dir holding only other projects is not used");
+        std::fs::create_dir_all(d.join("shared/debug/build/warm")).unwrap();
         assert_eq!(warm_target(&d).canonicalize().unwrap(), d.join("shared").canonicalize().unwrap());
     }
 }
