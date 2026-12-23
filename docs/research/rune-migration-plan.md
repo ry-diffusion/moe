@@ -66,13 +66,59 @@ resposta (`crates/moe/src/app/read.rs`, `host_door.rs`, `connect.rs`) e leituras
 5. **Prova.** Um Host de teste que atrasa, falha ou nunca responde. Cada tela tem imagens nos quatro estados, e um teste mede que nenhum quadro
    espera por ele.
 
+## Liquid Glass
+
+O Rune já tem o vidro; não precisamos escrever shader. São três caminhos, e a diferença entre eles é **o que fica atrás do vidro**.
+
+| Caminho | O que o vidro mostra | Onde usar no Moe | Custo |
+|---|---|---|---|
+| **1. Vidro da Apple**: `.system_material(SystemMaterial::Glass)` | o que está atrás da **janela** (mesa, outros apps). É o `NSGlassEffectView` real, no macOS 26 ou mais novo | janelas soltas: menu da bandeja, avisos, janela rápida; a barra lateral pode usar `Sidebar` | 0,8 a 2 ms de CPU por quadro **só enquanto se move ou muda de tamanho**; limite padrão de 4 por janela |
+| **2. Lente**: `LensParams` do `rune-fx` num `El::effect` com `effect_backdrop(true)` | o conteúdo do **próprio app**: dobra a imagem na borda, separa cores, brilha no contorno e funde duas formas | o que flutua sobre a conversa: compositor, botão de ir ao fim, ilha de progresso, menus | 0,4 a 0,65 ms de GPU para uma área de 960 mil pixels |
+| **3. Fosco**: `.backdrop_blur(14.0).fill(cor)` | o conteúdo do próprio app, só desfocado | reserva do 2 em máquina fraca, Linux e navegador | libera a memória com a janela parada |
+
+Os custos são medições do próprio Rune (`research/26-system-material-sync.md`, `demo/fx/timings.md`), não nossas.
+
+O ponto que engana: o vidro da Apple fica **atrás** do que o Rune desenha. Num menu sobre a conversa ele mostraria a mesa, não a conversa.
+Para esse caso o caminho é a lente.
+
+```rust
+// Janela solta: vidro da Apple. A janela precisa ser transparente.
+el().radius(20.0).system_material(SystemMaterial::Glass).child(menu)
+
+// Flutuando sobre a conversa: a lente, com um véu para o texto continuar legível.
+LensParams { frost: 0.6, veil: 0.35, tint: fundo_do_tema, bevel: 14.0, ..Default::default() }
+```
+
+Os números da lente são ponto de partida, a acertar olhando.
+
+**Regras para o Moe**
+
+1. Vidro só no que **flutua**. Conversa, código, diff e quadro ficam em fundo sólido, porque ali se lê.
+2. Nunca vidro sobre vidro, e no máximo 4 superfícies por janela.
+3. Um componente só, `Superficie::Flutuante`, escolhe entre lente, fosco e sólido. Nenhuma tela chama o efeito direto.
+4. Com "Reduzir transparência" ligado, vira cor sólida (`cx.system_reduced_transparency()`). O fosco do Rune já obedece; na lente, o componente
+   é que garante. O Moe atual já respeita esse ajuste.
+5. O vidro aparece pela lente crescendo (`presence` de 0 a 1), não por transparência. Com "Reduzir movimento", aparece direto.
+6. Contraste do texto de pelo menos 4,5:1, conferido sobre fundo claro, escuro e colorido.
+
+**Limites conhecidos**
+
+- O vidro da Apple em movimento não chega a 120 quadros por segundo no Rune (perto de 80 num MacBook Pro), e em cerca de 2% dos quadros anda um quadro
+  à frente do conteúdo. Parado, não há esse custo. Por isso ele não vai em painel que se arrasta ou redimensiona.
+- No Windows 11 o caminho 1 vira Acrylic (opcional na compilação); no Linux, desfoque do Wayland. Fora disso, cor sólida.
+- As imagens headless não mostram o vidro da Apple, só a reserva. A lente é desenhada pelo Rune, mas falta confirmar que sai nessas imagens.
+- O OpenCode não usa nenhum dos dois vidros: só o fosco, em dois lugares. Aqui não há referência pronta para seguir.
+
+**Onde entra:** a etapa 0 mede uma lente sobre a conversa rolando. O componente nasce na etapa 1, e cada tela o usa na sua etapa. A decisão de
+manter o visual continua valendo: trocar o fundo dos flutuantes por vidro é a exceção proposta aqui, e pode ficar atrás de um ajuste.
+
 ## Etapas
 
 Cada etapa é um ou mais cards, entra no `develop` e deixa o app atual funcionando.
 
 | # | Etapa | Pronto quando |
 |---|---|---|
-| 0 | **Prova curta**: janela, lista de sessões e uma conversa real pelo protocolo | medidos em release: rolagem com 5 mil itens, memória, abertura, tempo de compilação, tamanho; acentos pt-BR; app assinado abre |
+| 0 | **Prova curta**: janela, lista de sessões e uma conversa real pelo protocolo | medidos em release: rolagem com 5 mil itens, memória, abertura, tempo de compilação, tamanho; uma lente sobre a conversa rolando; acentos pt-BR; app assinado abre |
 | 1 | **Base**: crate, tema, ícones, textos, `Load<T>`, transporte, Host de teste, imagens headless, regra da fronteira | a janela vazia passa nos quatro estados |
 | 2 | **Moldura e barra lateral**: projetos, grupos, sessões, busca, atalhos | dá para achar e abrir qualquer sessão |
 | 3 | **Conversa**: texto chegando ao vivo, ferramentas, diffs, imagens, tarefas, subagentes | uma sessão em andamento é igual à do app atual |
