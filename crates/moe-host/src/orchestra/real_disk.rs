@@ -136,7 +136,8 @@ mod tests {
         let groups: Vec<(PathBuf, Vec<PathBuf>)> = spec.trim().split(';').filter_map(|g| g.split_once('|')).map(|(p, t)| (p.into(), t.split(':').map(PathBuf::from).collect())).collect();
         let all: Vec<PathBuf> = groups.iter().flat_map(|g| g.1.clone()).filter(|t| !t.to_string_lossy().contains("measure-copy")).collect();
         let gib = |b: u64| b as f64 / f64::from(1u32 << 30);
-        let now = crate::orchestra::unit_prune::now_secs() + 600;
+        // Two hours ahead: nothing counts as just compiled or under an hour old, the most the rule can ever remove.
+        let now = crate::orchestra::unit_prune::now_secs() + 7200;
         for (project, targets) in &groups {
             let members = workspace_members(project).unwrap_or_default();
             for t in targets {

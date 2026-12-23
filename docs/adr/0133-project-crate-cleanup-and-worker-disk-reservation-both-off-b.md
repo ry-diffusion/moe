@@ -27,4 +27,4 @@ Cleaning before every gate or integrate: needs ADR 0096 and 0072 changed; left t
 
 ## Consequences
 
-A removed old build of a project crate is compiled again if something goes back to it. A worker waiting for reserved disk is at the head of the machine queue and holds back the workers behind it, other projects' too; gates have higher priority and pass. Until a project's first integrate, a shared build-dir as warm source carries other projects' units and has no wasm32 or Linux units unless they were built there. Showing per-target real space in the app is not built: it is only logged and measured by an ignored test.
+A removed old build of a project crate is compiled again if something goes back to it. A worker waiting for reserved disk is at the head of the machine queue and holds back the workers behind it, other projects' too; gates have higher priority and pass. Until a project's first integrate, a shared build-dir as warm source carries other projects' units and has no wasm32 or Linux units unless they were built there. Showing per-target real space in the app is left to its own card: here it is only logged and measured by an ignored test.
