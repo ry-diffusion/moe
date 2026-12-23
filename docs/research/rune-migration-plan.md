@@ -112,14 +112,92 @@ Os números da lente são ponto de partida, a acertar olhando.
 **Onde entra:** a etapa 0 mede uma lente sobre a conversa rolando. O componente nasce na etapa 1, e cada tela o usa na sua etapa. A decisão de
 manter o visual continua valendo: trocar o fundo dos flutuantes por vidro é a exceção proposta aqui, e pode ficar atrás de um ajuste.
 
+## Animação em tudo
+
+Pedido do usuário em 2026-12-23: o Moe está sério demais; no app novo tudo se anima, com base no `m3-svelte` (Material 3 Expressive) e no que o
+Velvet já tem. As cores e a disposição continuam as de hoje. O que muda é que a tela responde, estica e quica.
+
+**De onde vem cada parte**
+
+| Parte | Fonte | O que levar |
+|---|---|---|
+| Personalidade | `m3-svelte` (commit `2d17562`, Apache 2.0) | molas, o botão que muda de forma, a onda do clique, o carregador que vira outras formas, a barra ondulada, um elemento que cresce e vira outro |
+| Motor | `rune-motion` | molas que podem ser interrompidas sem pulo, entrada e saída, lista que se reacomoda, forma que vira outra (`rune-vector`) |
+| Gestos e regras | Velvet (`velvet-app/src/motion.rs`) | elástico no limite, velocidade do dedo, voltar arrastando, brilho de carregamento, qual eixo usar em cada troca de tela |
+
+O Velvet tem os mesmos números de mola do `m3-svelte`, e já roda em Rune (`velvet-rune`). **Não** levar os valores que o Velvet copiou do WhatsApp:
+são a cara de outro produto, e o Moe é público. O código do `m3-svelte` é CSS e Svelte: levamos os números e as formas, com o crédito da licença.
+
+**As molas (rigidez / amortecimento)**
+
+| Nome | Valor | Para |
+|---|---|---|
+| `mover_rapido` | 800 / 0,6 | botão, chave, aba, seleção. Quica |
+| `mover` | 380 / 0,8 | menu, card, painel. Quica pouco |
+| `mover_devagar` | 200 / 0,8 | tela inteira, janela grande |
+| `cor_rapida`, `cor`, `cor_devagar` | 3800, 1600, 800 / 1 | cor e transparência. Nunca quicam |
+
+**O que cada coisa faz**
+
+| Onde | Animação |
+|---|---|
+| Botão | aperta e os cantos ficam mais retos; solta e volta quicando; onda a partir do ponto do clique |
+| Chave, caixa, abas, seleção da barra lateral | a marca desliza e estica até o novo lugar |
+| Menu e diálogo | crescem a partir do que foi clicado e voltam para ele |
+| Lista e sessões | entram em cascata curta; ao mudar de ordem, cada linha anda até o lugar novo |
+| Card do quadro | levanta ao pegar, inclina com a velocidade, cai quicando na coluna; as outras abrem espaço |
+| Card concluído | comemoração curta, uma vez |
+| Mensagem | a sua sai do compositor e vira balão; a do agente aparece por trechos, sem animar letra por letra |
+| Compositor | cresce com o texto; enviar vira parar por mudança de forma |
+| Ferramenta | o ícone vira certo ou erro; o detalhe abre por altura |
+| Agente trabalhando | o carregador que muda de forma |
+| Progresso | barra ondulada enquanto anda, reta quando termina |
+| Números (tokens, tempo, contagem) | os dígitos rolam (`RollingText` do `rune-kit`) |
+| Esqueleto | o brilho passa, e o conteúdo toma o lugar sem piscar |
+| Erro | tremida curta, uma vez |
+
+**Regras, para ser divertido sem atrapalhar**
+
+1. A ação acontece na hora; a animação só mostra. Nada espera uma animação terminar, e um clique no meio dela vale.
+2. Texto que se está lendo não se mexe: conversa, código e diff só animam ao entrar.
+3. Quem se repete muito é curto. Troca de sessão e atalho de teclado: no máximo 150 ms.
+4. O que quica se move; cor e transparência nunca quicam.
+5. Parou, custa zero. Só o agente trabalhando e o progresso podem ficar em laço, e só se estiverem visíveis. Hoje a barra de progresso
+   chega a 64 a 75% de um núcleo no app atual: "em tudo" sem esta regra gastaria a bateria.
+6. Com "Reduzir movimento", tudo vira um esmaecer curto. O `rune-motion` já faz isso (0,18 s); a onda, o tremor e a comemoração somem.
+7. Um ajuste em Aparência: **Animado** (padrão) ou **Discreto**, que troca as molas por versões sem quique.
+
+**Prova:** as molas são fórmula fechada, então um teste para no instante que quiser e compara a imagem. Cada componente tem imagens do começo, meio e
+fim, e um teste confere que a janela parada não pede nenhum quadro.
+
+## Tudo componente
+
+Pedido do usuário em 2026-12-23. A animação mora **dentro** do componente: uma tela nunca escreve cor, medida, mola ou duração. É isso que torna possível
+"animação em tudo" sem repetir código em cada tela.
+
+| Camada | Crate | Contém |
+|---|---|---|
+| 1. Valores | `moe-kit` | cores, medidas, letras, cantos, molas. Entram no `Kit` do Rune, com o que é só nosso em `KitExt` |
+| 2. Peças | `moe-kit` | botão, chave, abas, campo, menu, diálogo, aviso, etiqueta, esqueleto, progresso, carregador, superfície flutuante (vidro) |
+| 3. Conjuntos | `moe-kit` | linha de lista, card, cabeçalho, estado vazio, estado de erro, bloco de código, diff, e `Carregavel`, que desenha os estados de `Load<T>` |
+| 4. Áreas | `moe-rune` | barra lateral, conversa, compositor, quadro, painéis. Só montam as camadas de cima e ligam os dados |
+
+1. **Primeiro o `rune-kit`.** Ele já tem botão, menu, diálogo, lista, tabela, diff, editor, linha do tempo e outros. O componente do Moe é o do
+   `rune-kit` com os nossos valores; só se escreve um novo quando falta (onda do clique, carregador, barra ondulada).
+2. **Apareceu em dois lugares, vira componente.** Usado uma vez só, fica na tela: componentizar antes disso cria opção que ninguém usa.
+3. **Componente não conhece o Host.** Recebe dados e devolve eventos, então a galeria e os testes o desenham sem app.
+4. **Galeria viva:** uma tela com cada componente em todos os estados, claro e escuro, com um controle para passar a animação devagar. É também a
+   fonte das imagens de teste.
+5. **Um teste recusa** cor, medida, duração ou mola escrita fora do `moe-kit`. O Moe já faz isso para animação (`scripts/check-motion.sh`).
+
 ## Etapas
 
 Cada etapa é um ou mais cards, entra no `develop` e deixa o app atual funcionando.
 
 | # | Etapa | Pronto quando |
 |---|---|---|
-| 0 | **Prova curta**: janela, lista de sessões e uma conversa real pelo protocolo | medidos em release: rolagem com 5 mil itens, memória, abertura, tempo de compilação, tamanho; uma lente sobre a conversa rolando; acentos pt-BR; app assinado abre |
-| 1 | **Base**: crate, tema, ícones, textos, `Load<T>`, transporte, Host de teste, imagens headless, regra da fronteira | a janela vazia passa nos quatro estados |
+| 0 | **Prova curta**: janela, lista de sessões e uma conversa real pelo protocolo | medidos em release: rolagem com 5 mil itens, memória, abertura, tempo de compilação, tamanho; uma lente sobre a conversa rolando; um botão e um menu com as molas; acentos pt-BR; app assinado abre |
+| 1 | **Base**: crates `moe-kit` e `moe-rune`, valores, molas, peças básicas, galeria, ícones, textos, `Load<T>`, transporte, Host de teste, imagens headless, regra da fronteira | a galeria mostra as peças animadas em todos os estados, e a janela parada não pede quadro |
 | 2 | **Moldura e barra lateral**: projetos, grupos, sessões, busca, atalhos | dá para achar e abrir qualquer sessão |
 | 3 | **Conversa**: texto chegando ao vivo, ferramentas, diffs, imagens, tarefas, subagentes | uma sessão em andamento é igual à do app atual |
 | 4 | **Compositor**: texto, anexos, `/`, menções, modelo, máquina, permissões, perguntas | dá para trabalhar um dia inteiro só no app novo |
@@ -149,6 +227,7 @@ porque cada área fica na sua pasta e não conhece as outras (o OpenCode separa 
 | Dois apps para manter por muito tempo | tela nova só no app novo a partir da etapa 2; no antigo, só correção |
 | O Rune muda todo dia | commit fixo, cópia própria, atualização deliberada |
 | Falta algo no Rune e não aceitam código nosso | abrir issue; na pior hipótese, manter um fork pequeno |
+| Animação em tudo cansa ou gasta bateria | regras da seção de animação, ajuste Discreto, e medir a CPU de cada etapa |
 | Navegador experimental | fica para a etapa 9; o cliente web atual segue no ar até lá |
 | Muita compilação no Mac | compilar no devbox (cards #1085 e #1086) |
 | A tela local passa pelo protocolo e fica mais lenta | medir na etapa 0; o transporte interno passa o dado sem serializar |
@@ -157,7 +236,9 @@ porque cada área fica na sua pasta e não conhece as outras (o OpenCode separa 
 
 Tomadas em 2026-12-23:
 
-1. **Aparência:** o visual atual fica. A migração não redesenha nada, e cada tela é comparada com a de hoje.
+1. **Aparência:** o visual atual fica. Cores e disposição são comparadas com as de hoje, com a tela parada. O movimento é novo (item 3).
 2. **Barra lateral nova:** nasce só no app novo. A partir da etapa 2, o app atual recebe só correções.
+3. **Animação em tudo**, com base no `m3-svelte` e no motor do Velvet: o Moe estava sério demais.
+4. **Componentizar tudo o que for possível.**
 
-Em aberto: quando começar a etapa 0. Até lá, isto é só um plano.
+Em aberto: o vidro nos flutuantes, e quando começar a etapa 0. Até lá, isto é só um plano.
