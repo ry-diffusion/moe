@@ -172,8 +172,9 @@ mod tests {
 
     #[test]
     fn wip_counts_workers_in_building_and_needs_you_only() {
-        let c = |lane: &str, key: Option<&str>| Card { lane: lane.into(), session_key: key.map(Into::into), ..Default::default() };
+        let c = |lane: &str, key: Option<&str>| Card { lane: lane.into(), session_key: key.map(Into::into), lease_until: key.map(|_| 1), ..Default::default() };
         assert_eq!(wip_of(&[c("building", Some("k")), c("needs_you", Some("k")), c("validating", Some("k")), c("building", None), c("inbox", None)]), 2);
+        assert_eq!(wip_of(&[Card { lease_until: None, ..c("building", Some("k")) }]), 0, "a card the orchestrator does itself has no lease and no worker");
     }
 
     /// MCP tools reuse a tick's readings only while they are recent, and only when the tick really read them.
