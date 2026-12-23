@@ -381,7 +381,7 @@ fn the_user_s_choice_for_the_project_is_above_the_task_s_own() {
     assert_eq!(prepare_with(&ship, &[], env(), box_hosts).unwrap().host, None);
 }
 
-/// ADR 0133: the gate runs in the machine's copy of the tree; its exit code is the code's, and any trouble of the machine is not.
+/// ADR 0134: the gate runs in the machine's copy of the tree; its exit code is the code's, and any trouble of the machine is not.
 #[cfg(unix)]
 #[test]
 fn a_gate_on_another_machine_judges_the_code_only_when_it_ran_to_its_end() {
@@ -411,7 +411,7 @@ fn a_gate_on_another_machine_judges_the_code_only_when_it_ran_to_its_end() {
     assert_eq!((judge_gate_result(-1085, false, &down), judge_gate_result(-1085, false, &down)), (GateVerdict::Requeue, GateVerdict::HostDown));
 }
 
-/// ADR 0133: a gate for another machine waits in that machine's queue and takes no gate slot or heavy slot of this one.
+/// ADR 0134: a gate for another machine waits in that machine's queue and takes no gate slot or heavy slot of this one.
 #[test]
 fn a_gate_on_another_machine_takes_no_slot_here() {
     use crate::orchestra::{heavy, run_in_heavy_slot};

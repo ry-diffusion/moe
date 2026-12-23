@@ -121,7 +121,7 @@ pub struct TaskPlace {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MachinePick {
     pub machines: Vec<Machine>,
-    /// Where the project's tasks and tests run (ADR 0133), this computer first; empty when the user listed no machine.
+    /// Where the project's tasks and tests run (ADR 0134), this computer first; empty when the user listed no machine.
     pub tasks: Vec<TaskPlace>,
     /// "Add machine…" is offered (it opens Settings).
     pub can_add: bool,

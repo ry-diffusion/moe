@@ -46,7 +46,7 @@ pub struct HeavyTask {
     pub label: String,
     /// True when the task no longer needs to run (its card left validating): the wait ends without a slot.
     pub cancelled: Option<Box<dyn Fn() -> bool + Send>>,
-    /// The machine it runs on and its queue there, when that is not this computer: it then takes no slot, load or disk here (ADR 0133).
+    /// The machine it runs on and its queue there, when that is not this computer: it then takes no slot, load or disk here (ADR 0134).
     pub host: Option<(String, String)>,
 }
 

@@ -172,7 +172,7 @@ pub struct GateConfig {
     pub phase: GatePhase,
     /// Extra environment of the gate command: the test result cache's directory and its off switch (ADR 0117).
     pub extra_env: Vec<(&'static str, String)>,
-    /// The machine it runs on, when the user chose one for the project (ADR 0133).
+    /// The machine it runs on, when the user chose one for the project (ADR 0134).
     pub host: Option<GateHost>,
 }
 
@@ -548,7 +548,7 @@ pub fn run_in_heavy_slot<T: Send + 'static>(task: super::heavy::HeavyTask, stuck
     let spawned = std::thread::Builder::new().name("moe-gates".into()).spawn(move || {
         let guard = super::heavy::register(task.priority, task.card, &task.label, Phase::Waiting(Wait::GateSlot { running: gates_running(), cap: gate_slots() }));
         guard.enter();
-        // On another machine it uses nothing of this one: no gate slot and no disk check here, only that machine's queue (ADR 0133).
+        // On another machine it uses nothing of this one: no gate slot and no disk check here, only that machine's queue (ADR 0134).
         let slot = task.host.is_none().then(|| acquire_gate_slot(task.priority, on_wait, stuck, disk));
         // None: cancelled while it waited (the job sees its card left validating and ends at once).
         let machine = super::heavy::acquire(task);

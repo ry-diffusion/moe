@@ -140,7 +140,7 @@ pub fn prepare(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Rec
 
 /// Where a run goes: the machine's name and address (None, None: here; a name with no address: declared, not listed, so here).
 ///
-/// The user's choice for the project (`env`, ADR 0133) is above the task's own `on`: only a task declared `on = "local"`, a deploy and a
+/// The user's choice for the project (`env`, ADR 0134) is above the task's own `on`: only a task declared `on = "local"`, a deploy and a
 /// migration stay here.
 fn place(ask: &Ask, def: &tasks::TaskDef, env: Option<&String>, hosts: impl FnOnce() -> Result<remote::Hosts, String>) -> Result<(Option<String>, Option<String>), StartError> {
     let env = env.filter(|_| def.on.as_deref() != Some(remote::LOCAL) && !def.kind().per_project());

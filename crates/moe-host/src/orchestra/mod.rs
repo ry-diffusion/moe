@@ -81,7 +81,7 @@ pub fn set_wip_limit(project: &Path, n: i64) {
     store::set_setting("wip limit", &format!("wip:{}", project_key(project)), &n.to_string());
 }
 
-/// The machine this project's tasks and gates run on, by its name in the user's list (ADR 0133); None: this computer.
+/// The machine this project's tasks and gates run on, by its name in the user's list (ADR 0134); None: this computer.
 pub fn environment(project: &Path) -> Option<String> {
     store::setting(&format!("env:{}", project_key(project))).filter(|v| !v.is_empty())
 }
