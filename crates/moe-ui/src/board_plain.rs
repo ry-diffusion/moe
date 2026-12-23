@@ -41,7 +41,8 @@ impl Ui {
         let p = *p;
         let details = shell.board_details();
         let line = |key: &str, titles: &[String], color: Hsla| -> Option<AnyElement> {
-            (!titles.is_empty()).then(|| div().text_size(z(TXT_BASE)).text_color(color).child(i.ta(key, &[("what", titles.join(", ").into())])).into_any_element())
+            // Two lines at most, the count first: the lanes below have every card (card #1090).
+            (!titles.is_empty()).then(|| div().w_full().text_size(z(TXT_BASE)).text_color(color).line_clamp(2).text_ellipsis().child(i.ta(key, &[("n", titles.len().into()), ("what", titles.join(" · ").into())])).into_any_element())
         };
         h_flex()
             .id("board-plain")

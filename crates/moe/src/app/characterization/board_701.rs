@@ -69,6 +69,28 @@ fn the_board_draws_in_light_and_dark_and_the_details_switch_flips(cx: &mut TestA
     }
 }
 
+/// Dozens of cards waiting for the user do not push the lanes off the window (card #1090).
+#[gpui::test]
+fn the_summary_stays_short_with_many_cards(cx: &mut TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/1090-many";
+    let titles: Vec<String> = (0..60).map(|n| format!("um título comprido de card esperando o usuário, número {n}")).collect();
+    let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let one = show(&m, vcx, project, &titles[..1])[0];
+    m.update(vcx, |m, cx| m.move_card_via_client(one, "needs_you", cx).expect("the card moves"));
+    settle(&m, vcx);
+    frame(vcx);
+    let short = vcx.debug_bounds("board-plain").expect("the summary draws").size.height;
+    for id in show(&m, vcx, project, &titles[1..]) {
+        m.update(vcx, |m, cx| m.move_card_via_client(id, "needs_you", cx).expect("the card moves"));
+    }
+    settle(&m, vcx);
+    frame(vcx);
+    let long = vcx.debug_bounds("board-plain").expect("the summary draws").size.height;
+    assert!(long <= short * 2.5, "{long:?} with 60 cards, {short:?} with one");
+}
+
 /// A card dragged onto another lane is moved there (the write goes to the Host, the board shows the lane at once).
 #[gpui::test]
 fn dragging_a_card_onto_a_lane_moves_it(cx: &mut TestAppContext) {
