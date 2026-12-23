@@ -109,6 +109,9 @@ porque cada área fica na sua pasta e não conhece as outras (o OpenCode separa 
 
 ## Decisões do usuário
 
-1. **Aparência:** manter o visual atual ou redesenhar junto. Recomendo manter: muda uma coisa por vez, e dá para comparar tela com tela.
-2. **App atual durante a migração:** só correções a partir da etapa 2. Recomendo que sim.
-3. **Quando começar a etapa 0.**
+Tomadas em 2026-12-23:
+
+1. **Aparência:** o visual atual fica. A migração não redesenha nada, e cada tela é comparada com a de hoje.
+2. **Barra lateral nova:** nasce só no app novo. A partir da etapa 2, o app atual recebe só correções.
+
+Em aberto: quando começar a etapa 0. Até lá, isto é só um plano.
