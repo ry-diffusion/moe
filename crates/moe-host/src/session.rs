@@ -222,6 +222,11 @@ pub fn is_placeholder_models(models: &[ModelOpt]) -> bool {
     models.is_empty() || (models.len() == 1 && models[0].id == "default")
 }
 
+/// The models a session may pick: the list its own agent gave, or what is known of the engine while there is only the placeholder.
+pub fn models_or(own: &[ModelOpt], of_agent: impl FnOnce() -> Vec<ModelOpt>) -> Vec<ModelOpt> {
+    if is_placeholder_models(own) { of_agent() } else { own.to_vec() }
+}
+
 /// "Orchestrator's choice" for a worker's model is only valid when the worker runs the same agent as the orchestrator.
 pub fn allow_orch_choice_for_worker_model(orch_agent: AgentKind, worker_agent: Option<AgentKind>) -> bool {
     worker_agent == Some(orch_agent)

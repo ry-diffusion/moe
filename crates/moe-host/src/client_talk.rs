@@ -16,6 +16,7 @@ use crate::host::Host;
 use crate::hub::Hub;
 use crate::queue::{QueueAction, QueueDone};
 use crate::run_task::{self, remote, status};
+use crate::session::models_or;
 use crate::sessions::{RetryRefusal, RewindRefusal, UserMessage, user_message};
 use crate::watchers::Owner;
 
@@ -308,8 +309,7 @@ impl Host {
         let engine = |a: AgentKind| Engine {
             agent: a.code().into(),
             name: a.name().into(),
-            // The session's own list is the one its agent gave.
-            models: if a == s.agent { s.models.clone() } else { self.models_for(a) },
+            models: if a == s.agent { models_or(&s.models, || self.models_for(a)) } else { self.models_for(a) },
             accounts: self.agent_profiles.iter().filter(|p| p.agent_kind() == Some(a)).map(|p| Account { id: p.id.clone(), label: p.label.clone() }).collect(),
         };
         let queued = |m: &crate::session::PendingMessage| QueuedMessage { id: m.id, text: m.text.clone(), images: m.images.len(), files: m.files.len(), system: m.system.clone(), steering: m.steering, changing: m.changing };
@@ -384,7 +384,7 @@ impl Host {
         if to.is_some() && !s.unstarted() {
             return Err(refuse(ErrorCode::Conflict, Reason::AlreadyStarted, "the agent ran already; migrate the session to change it"));
         }
-        let models = to.map_or_else(|| s.models.clone(), |a| self.models_for(a));
+        let models = to.map_or_else(|| models_or(&s.models, || self.models_for(s.agent)), |a| self.models_for(a));
         // What is not given stays, but an engine's model says nothing to another one.
         let (old_model, old_effort) = if to.is_some() { (None, None) } else { (s.model.clone(), s.effort.clone()) };
         let model = match model {

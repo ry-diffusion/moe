@@ -253,6 +253,26 @@ fn engine_model_effort_and_mode_of_one_session() {
     r.refused(mode("nobody", "plan"), NOBODY.0, NOBODY.1);
 }
 
+/// A session made after the discovery has only the placeholder until its agent connects: it is offered, and takes, what was discovered.
+#[test]
+fn a_session_that_never_connected_picks_among_the_discovered_models() {
+    let mut r = rig("1150-disc", false);
+    r.host(|h| {
+        let found = moe_proto::ModelOpt { id: "gpt-x".into(), name: "GPT X".into(), efforts: vec!["high".into()] };
+        h.discovered_models.insert(moe_acp::AgentKind::Codex, vec![found]);
+        let s = one(h);
+        s.agent = moe_acp::AgentKind::Codex;
+        s.models = moe_host::session::default_models(s.agent);
+    });
+    let c = composer(&mut r, "1150-disc-1");
+    let codex = c.engines.iter().find(|e| e.agent == "codex").unwrap();
+    assert_eq!(codex.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["gpt-x"]);
+    let set = |model: &str| Command::SetSessionModel { session_id: s("1150-disc-1"), agent: None, model: Some(s(model)), effort: Some(s("high")) };
+    r.ok(set("gpt-x"));
+    assert_eq!(composer(&mut r, "1150-disc-1").model.as_deref(), Some("gpt-x"));
+    r.refused(set("nope"), ErrorCode::NotFound, Reason::ModelNotFound);
+}
+
 #[test]
 fn a_session_migrates_only_to_what_exists() {
     let mut r = rig("1150-mig", false);
