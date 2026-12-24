@@ -15,9 +15,11 @@ use moe_host::hub::Hub;
 use moe_host::ownership::{Owner, Ownership, acquire};
 use moe_i18n::Lang;
 use moe_rune::app::{State, app};
+use moe_rune::bare::Bare;
+use moe_rune::model::Event;
 use moe_rune::writes::End;
 use moe_rune_app::this_computer;
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Env, Key, Mods, Runtime};
 
 mod common;
 use common::alone;
@@ -162,8 +164,8 @@ fn scenario() {
 /// Of each session of the Host: its key, its title, whether it is archived, and its role.
 type Listed = Vec<(String, String, bool, String)>;
 
-/// Frames until the Host has it so, with nothing refused on the way.
-fn host_has(rt: &mut Runtime<State>, moe: &Moe, what: &str, so: impl Fn(&Listed) -> bool) {
+/// Turns until the Host has it so, with nothing refused on the way.
+fn host_has(w: &mut Bare, moe: &Moe, what: &str, so: impl Fn(&Listed) -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         let list = moe.actor.handle().test_read("list", |h| {
@@ -173,91 +175,61 @@ fn host_has(rt: &mut Runtime<State>, moe: &Moe, what: &str, so: impl Fn(&Listed)
             h.sessions.iter().map(one).collect::<Listed>()
         });
         let list = list.unwrap();
-        let told = &rt.state.model.notices;
+        let told = &w.model.notices;
         let done = |n: &moe_rune::writes::Notice| matches!(n.end, End::Done { .. });
         assert!(told.iter().all(done), "{what}: {told:?}");
-        if so(&list) && rt.state.model.pending.is_empty() {
+        // The window has what the Host says of them too: the next action is about that.
+        let known = |s: &(String, String, bool, String)| {
+            let here = w.model.session(&s.0);
+            here.is_some_and(|i| moe_rune::tree::archived(i) == s.2)
+        };
+        if so(&list) && w.model.pending.is_empty() && list.iter().all(known) {
             return;
         }
         assert!(Instant::now() < end, "{what}: {list:?}");
-        std::thread::sleep(Duration::from_millis(10));
-        rt.frame(0.01);
+        std::thread::sleep(Duration::from_millis(5));
+        w.wait(0.005);
     }
 }
 
-/// The fixture of `moe-rune` says yes and no as we think the Host does. Here the same buttons are pressed over the Host itself.
+/// What the local channel lets this app do. That the Host takes every action is in `actions.rs`.
 fn session_actions() {
-    let moe = moe_with(&["Três", "Dois", "Um"]);
+    let moe = moe_with(&["Dois", "Um"]);
     let here = this_computer("Este computador".into(), moe_host::local::my_socket());
-    let mut rt = app(State::new(Lang::PtBr, vec![here]))
-        .headless_runtime((1200.0, 1000.0), Env::new(false, 1.0));
-    let rt = &mut rt;
-    until(rt, "Três");
+    let w = &mut Bare::new(State::new(Lang::PtBr, vec![here]));
+    host_has(w, &moe, "both", |l| l.len() == 2);
     let key = |title: &str| {
-        let title = title.to_string();
-        let find = move |h: &Host| {
-            h.sessions
-                .iter()
-                .find(|s| s.title == title)
-                .unwrap()
-                .key
-                .clone()
-        };
-        moe.actor.handle().test_read("key", find).unwrap()
+        let all = w.model.listed().iter();
+        let mut of = all.filter(|s| s.title == title);
+        of.next().unwrap().session_id.clone()
     };
     let (one, two) = (key("Um"), key("Dois"));
-    let press = |rt: &mut Runtime<State>, keys: &[&str]| {
-        for key in keys {
-            until(rt, &format!("Some(\"{key}\")"));
-            rt.click(key);
-            rt.frame(0.5);
-        }
-    };
     let out = |list: &Listed| {
         let archived = list.iter().filter(|s| s.2);
         archived.map(|s| s.1.clone()).collect::<Vec<_>>()
     };
-    let undo = KeyEvent {
-        key: Key::Command('z'),
-        mods: Mods::CMD,
-    };
 
-    press(
-        rt,
-        &[&format!("session-{one}"), "talk-more", "talk-archive"],
-    );
-    host_has(rt, &moe, "archive", |l| out(l) == ["Um"]);
-    rt.key(undo.clone());
-    host_has(rt, &moe, "undo", |l| out(l).is_empty());
-    press(rt, &["talk-more", "talk-archive"]);
-    host_has(rt, &moe, "archive again", |l| out(l) == ["Um"]);
-    press(rt, &["talk-more", "talk-unarchive"]);
-    host_has(rt, &moe, "unarchive", |l| out(l).is_empty());
-
-    rt.state.picked = vec![one.clone(), two.clone()];
-    press(rt, &["bulk-archive"]);
-    host_has(rt, &moe, "archive two", |l| out(l) == ["Um", "Dois"]);
-    rt.key(undo);
-    host_has(rt, &moe, "undo two", |l| out(l).is_empty());
-
-    press(rt, &["talk-more", "talk-rename"]);
-    until(rt, "Some(\"rename\")");
-    rt.frame(0.5);
-    for c in "Outro nome".chars() {
-        rt.key(KeyEvent::from(Key::Text(c.into())));
-    }
-    rt.key(KeyEvent::from(Key::Enter));
+    w.send(Event::Open(one.clone()));
+    w.act("session-archive");
+    host_has(w, &moe, "archive", |l| out(l) == ["Um"]);
+    w.key(Key::Command('z'), Mods::CMD);
+    host_has(w, &moe, "undo", |l| out(l).is_empty());
+    w.act("session-rename");
+    w.title(Some("Outro nome"));
     let named = |l: &Listed| l.iter().any(|s| s.0 == one && s.1 == "Outro nome");
-    host_has(rt, &moe, "rename", named);
-    press(rt, &["talk-more", "talk-copy"]);
-    until(rt, "Conversa copiada como Markdown");
-    press(rt, &["talk-more", "talk-orchestrator"]);
+    host_has(w, &moe, "rename", named);
+    w.act("session-copy");
+    host_has(w, &moe, "copy", |_| true);
+    assert_eq!(w.told("Conversa copiada como Markdown"), 1);
+    w.act("session-orchestrator");
     let leads = |l: &Listed| l.iter().any(|s| s.0 == one && s.3 == "coordinator");
-    host_has(rt, &moe, "orchestrator", leads);
-    press(rt, &[&format!("session-{two}"), "talk-more", "talk-fork"]);
-    host_has(rt, &moe, "fork", |l| l.len() == 4);
-    press(rt, &[&format!("session-{two}"), "talk-more", "talk-delete"]);
-    press(rt, &["delete-yes"]);
-    let gone = |l: &Listed| l.len() == 3 && l.iter().all(|s| s.0 != two);
-    host_has(rt, &moe, "delete", gone);
+    host_has(w, &moe, "orchestrator", leads);
+    w.send(Event::Open(two.clone()));
+    w.act("session-fork");
+    host_has(w, &moe, "fork", |l| l.len() == 3);
+    w.send(Event::Open(two.clone()));
+    w.act("session-delete");
+    w.yes();
+    let gone = |l: &Listed| l.len() == 2 && l.iter().all(|s| s.0 != two);
+    host_has(w, &moe, "delete", gone);
 }
