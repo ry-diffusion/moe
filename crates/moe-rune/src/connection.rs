@@ -63,13 +63,17 @@ pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
     }
     if s.model.link == Some(Link::Absent) && s.connections[s.model.connection].open_host.is_some() {
         let opening = s.model.opening.is_some();
-        let label = i.t(if opening { "rune-opening-moe" } else { "rune-open-moe" });
+        let label = i.t(if opening {
+            "rune-opening-moe"
+        } else {
+            "rune-open-moe"
+        });
         let open = Button::new(label)
             .disabled(opening)
             .on_press(|s: &mut State, tx: &mut Tx| {
                 s.send(tx.clock(), Event::OpenHost);
             });
-        bar = bar.child(row().child(press(s, k, "connection-open", open)));
+        bar = bar.child(row().child(button(k, "connection-open", open)));
     }
     Some(bar)
 }

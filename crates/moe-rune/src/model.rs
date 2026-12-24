@@ -17,7 +17,7 @@ pub const SKELETON_AFTER: f64 = 0.12;
 /// After this long without an answer the screen says what it waits for and offers to try again.
 pub const SLOW_AFTER: f64 = 10.0;
 /// How long a Host that was asked to open is waited for before the button can be pressed again.
-pub const OPENING_FOR: f64 = 20.0;
+pub const OPEN_AGAIN_AFTER: f64 = 20.0;
 /// The most a Host returns in one page.
 pub const PAGE: usize = 200;
 
@@ -137,7 +137,7 @@ pub struct Model {
     pub connection: usize,
     /// Where that connection is. `None` for a client that has no link to lose (made-up data, a Host in the same process).
     pub link: Option<Link>,
-    /// When the person asked to open the Host, until it answers or [`OPENING_FOR`] passes.
+    /// When the person asked to open the Host, until it answers or [`OPEN_AGAIN_AFTER`] passes.
     pub opening: Option<f64>,
     seq: Seq,
     asked: HashMap<RequestId, (Read, Attempt)>,
@@ -219,7 +219,7 @@ impl Model {
     /// When the screen has to look at the clock again. `None` when nothing is awaited, so a still window asks for no frame.
     pub fn due(&self) -> Option<f64> {
         let open = self.conversation().and_then(|(_, f)| f.due());
-        let opening = self.opening.map(|since| since + OPENING_FOR);
+        let opening = self.opening.map(|since| since + OPEN_AGAIN_AFTER);
         [self.sessions.due(), open, opening]
             .into_iter()
             .flatten()
@@ -454,7 +454,9 @@ pub fn step(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 .clone()
                 .and_then(|k| m.conversations.get_mut(&k))
                 .is_some_and(|f| f.tick(now));
-            let gave_up = m.opening.is_some_and(|since| now >= since + OPENING_FOR);
+            let gave_up = m
+                .opening
+                .is_some_and(|since| now >= since + OPEN_AGAIN_AFTER);
             if gave_up {
                 m.opening = None;
             }

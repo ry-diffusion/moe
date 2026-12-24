@@ -141,7 +141,8 @@ fn scenario() {
     let first = moe("Sessão de exemplo");
     let window = || {
         let here = this_computer("Este computador".into(), moe_host::local::my_socket());
-        app(State::new(Lang::PtBr, vec![here])).headless_runtime((1200.0, 800.0), Env::new(false, 1.0))
+        app(State::new(Lang::PtBr, vec![here]))
+            .headless_runtime((1200.0, 800.0), Env::new(false, 1.0))
     };
     let (mut a, mut b) = (window(), window());
     until(&mut a, "Sessão de exemplo");

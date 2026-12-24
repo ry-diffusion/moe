@@ -211,7 +211,11 @@ fn a_moe_that_is_not_open_is_said_and_can_be_opened_and_connects_by_itself() {
     rt.click("connection-open");
     host.link(up());
     run(&mut rt, 0.1);
-    see(&rt, &["session-s0"], &["connection-trouble", "connection-open"]);
+    see(
+        &rt,
+        &["session-s0"],
+        &["connection-trouble", "connection-open"],
+    );
 }
 
 #[test]
