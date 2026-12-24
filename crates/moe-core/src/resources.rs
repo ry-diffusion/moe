@@ -9,6 +9,34 @@ pub const HOT_MEM: u64 = 1 << 30;
 pub const HOT_CPU: f32 = 80.;
 pub const SUSTAIN: u32 = 3;
 
+/// Whose build a folder of compiled files is (card #1095).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildKind {
+    /// The project checkout's `target/`.
+    Project,
+    /// The integrate gate's private target.
+    Integrate,
+    /// A worker worktree's `target/`, by card.
+    Worktree(i64),
+    /// The configured cargo `build-dir`, which several projects may use.
+    Shared,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildFolder {
+    pub dir: std::path::PathBuf,
+    pub project: std::path::PathBuf,
+    pub kind: BuildKind,
+}
+
+/// What a folder really holds on disk, by physical blocks (card #1095): `occupied` counts every block it points at once,
+/// `freed` only those no other measured folder points at, which is what deleting it gives back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiskUse {
+    pub occupied: u64,
+    pub freed: u64,
+}
+
 /// One row of the process table.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Proc {

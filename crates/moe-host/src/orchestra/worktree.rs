@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use moe_core::resources::{BuildFolder, BuildKind};
+
 use super::short;
 
 /// Where a card's worker gets its own checkout, outside the repo.
@@ -359,6 +361,34 @@ fn shared_build_dir(project: &Path) -> Option<PathBuf> {
     (built && Some(build.as_path()) != v["target_directory"].as_str().map(Path::new)).then_some(build)
 }
 
+/// Every build folder on disk of `projects`: each one's `target/`, its integrate target, its worktrees' targets and the
+/// cargo build-dir when set apart (card #1095). Blocking (reads the disk, asks cargo).
+pub fn build_folders(projects: &[PathBuf]) -> Vec<BuildFolder> {
+    build_folders_in(&crate::settings::data_dir(), projects)
+}
+
+pub(super) fn build_folders_in(data: &Path, projects: &[PathBuf]) -> Vec<BuildFolder> {
+    let mut out: Vec<BuildFolder> = vec![];
+    let mut add = |dir: PathBuf, project: &Path, kind| {
+        if dir.is_dir() && !out.iter().any(|f| f.dir == dir) {
+            out.push(BuildFolder { dir, project: project.to_path_buf(), kind });
+        }
+    };
+    for project in projects {
+        add(project.join("target"), project, BuildKind::Project);
+        add(data.join("integrate-targets").join(project_slug(project)), project, BuildKind::Integrate);
+        for e in std::fs::read_dir(data.join("worktrees").join(project_slug(project))).into_iter().flatten().flatten() {
+            if let Some(card) = e.file_name().to_str().and_then(|n| n.strip_prefix("card-")?.parse().ok()) {
+                add(e.path().join("target"), project, BuildKind::Worktree(card));
+            }
+        }
+        if let Some(dir) = shared_build_dir(project) {
+            add(dir, project, BuildKind::Shared);
+        }
+    }
+    out
+}
+
 /// Where a new worktree copies compiled dependencies from: the integrate's own target (card #978), the only one every integrate
 /// keeps fresh, built with the environment and the targets (wasm32, Linux) the gates use; while it holds no build, the configured
 /// [`shared_build_dir`] (card #1087); else the checkout's `target/`. A target with only finished programs in it holds no build.
@@ -651,6 +681,19 @@ mod tests {
         let env: std::collections::HashMap<_, _> = c.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.unwrap().to_string_lossy().into_owned())).collect();
         assert_eq!((env["MOE_PROJECT"].as_str(), env["MOE_WORKTREE"].as_str(), env["MOE_BRANCH"].as_str(), env["MOE_CARD"].as_str()), ("/p", "/w", "moe/card-3", "3"));
         assert_eq!(env["MOE_WARM_TARGET"], "/p/target");
+    }
+
+    #[test]
+    fn build_folders_lists_what_exists_of_each_project_once() {
+        let d = moe_tmp::TempPath::dir("moe-build-folders");
+        let (data, project) = (d.join("data"), d.join("proj"));
+        let slug = project_slug(&project);
+        let worktrees = data.join("worktrees").join(&slug);
+        for p in [project.join("target"), data.join("integrate-targets").join(&slug), worktrees.join("card-7/target"), worktrees.join("card-8"), worktrees.join("other/target")] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        let found = build_folders_in(&data, &[project.clone(), project.clone()]);
+        assert_eq!(found.iter().map(|f| f.kind).collect::<Vec<_>>(), [BuildKind::Project, BuildKind::Integrate, BuildKind::Worktree(7)]);
     }
 
     #[test]

@@ -155,6 +155,10 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::local_res_measure(self, cx);
     }
 
+    fn res_measure_builds(&mut self, cx: &mut Context<Self>) {
+        Moe::local_res_measure_builds(self, cx);
+    }
+
     fn res_kill(&mut self, owner: &str, procs: Vec<(u32, String)>, cx: &mut Context<Self>) {
         Moe::local_res_kill(self, owner, procs, cx);
     }

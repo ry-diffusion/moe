@@ -12,7 +12,7 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{h_flex, v_flex, Disableable as _, Sizable as _, WindowExt as _};
 use gpui::{div, prelude::*, AnyElement, App, Context, FontWeight, Hsla, SharedString, Window};
 use moe_core::ph;
-use moe_core::resources::{self, Entry, Owner};
+use moe_core::resources::{self, BuildFolder, BuildKind, DiskUse, Entry, Owner};
 use moe_i18n::I18n;
 
 use crate::shell::{ShellActions, ShellReads};
@@ -118,6 +118,21 @@ pub struct ResData {
     pub wts: Vec<ResWt>,
     /// Worktree → apparent bytes; `None` while being measured.
     pub disk: HashMap<PathBuf, Option<u64>>,
+    pub builds: Builds,
+}
+
+/// The build folders section (card #1095).
+#[derive(Default)]
+pub enum Builds {
+    /// This device has no disk to measure (the browser): the section is not drawn.
+    #[default]
+    Absent,
+    /// Not measured yet.
+    Idle,
+    /// Looking for the folders and reading them.
+    Loading,
+    /// Each folder with its use, and what they hold together.
+    Ready { rows: Vec<(BuildFolder, DiskUse)>, total: u64 },
 }
 
 /// A modal asking before something destructive.
@@ -501,7 +516,68 @@ impl Ui {
                     .child(h_flex().w(z(W_ACT)).flex_none().justify_end().invisible().group_hover(gid, gpui::Styled::visible).child(reveal).child(remove)),
             );
         }
+        body = body.children(Self::res_builds(shell, &r.builds, st, &p, cx));
         div().id("resources").size_full().overflow_y_scroll().child(body).into_any_element()
+    }
+}
+
+impl Ui {
+    /// The build folders: what each really holds and what deleting it would give back (card #1095).
+    fn res_builds<V: ShellActions + ShellReads>(shell: &V, builds: &Builds, st: &TaskMgrState, p: &Pal, cx: &mut Context<V>) -> Option<AnyElement> {
+        if matches!(builds, Builds::Absent) {
+            return None;
+        }
+        let p = *p;
+        let i = shell.i18n();
+        let loading = matches!(builds, Builds::Loading);
+        let measure = icon_button("res-measure-builds".into(), ph!("arrow-clockwise"), i.t(if loading { "res-measuring" } else { "res-measure" })).disabled(loading).on_click(cx.listener(|this, _, _, cx| this.res_measure_builds(cx)));
+        let note = |key: &str| div().px(z(SP_3)).pb(z(SP_2)).text_size(z(TXT_SM)).text_color(p.subtle).child(i.t(key));
+        let mut out = v_flex()
+            .w_full()
+            .child(h_flex().items_center().child(head(i.t("res-builds"), &p).flex_1()).child(div().debug_selector(|| "res-builds-measure".into()).child(measure)))
+            .child(note("res-builds-hint"));
+        match builds {
+            Builds::Absent | Builds::Idle => {}
+            Builds::Loading => out = out.child(note("res-measuring").debug_selector(|| "res-builds-loading".into())),
+            Builds::Ready { rows, .. } if rows.is_empty() => out = out.child(note("res-builds-none")),
+            Builds::Ready { rows, total } => {
+                let name = |f: &BuildFolder| match f.kind {
+                    BuildKind::Project => format!("{} · {}", shell.project_name(&f.project), i.t("res-build-project")),
+                    BuildKind::Integrate => format!("{} · {}", shell.project_name(&f.project), i.t("res-build-integrate")),
+                    BuildKind::Worktree(card) => format!("{} · #{card}", shell.project_name(&f.project)),
+                    BuildKind::Shared => i.t("res-build-shared"),
+                };
+                let mut rows: Vec<(String, &BuildFolder, DiskUse)> = rows.iter().map(|(f, u)| (name(f), f, *u)).collect();
+                // By name when the table is sorted by name; else the most to free first, or last when flipped.
+                rows.sort_by(|a, b| match st.sort {
+                    SortBy::Name => st.order((&a.0, 0.), (&b.0, 0.)),
+                    _ => {
+                        let o = b.2.freed.cmp(&a.2.freed).then_with(|| a.0.cmp(&b.0));
+                        if st.flipped { o.reverse() } else { o }
+                    }
+                });
+                let line = |label: String, occupied: String, freed: String| {
+                    h_flex().w_full().px(z(SP_2)).pl(z(SP_5)).gap(z(SP_2)).child(div().flex_1().min_w_0().truncate().child(label)).child(cell(W_DISK, occupied, p.muted)).child(cell(W_DISK, freed, p.text))
+                };
+                out = out.child(line(String::new(), i.t("res-occupied"), i.t("res-freed")).text_size(z(TXT_SM)).text_color(p.subtle).border_b_1().border_color(p.line));
+                for (n, (label, f, u)) in rows.into_iter().enumerate() {
+                    let dir = f.dir.display().to_string();
+                    out = out.child(
+                        line(label, moe_core::text::fmt_bytes(u.occupied), moe_core::text::fmt_bytes(u.freed))
+                            .id(("res-build", n))
+                            .debug_selector(move || format!("res-build-{n}"))
+                            .h(z(ROW_LIST))
+                            .items_center()
+                            .rounded(z(RAD_SM))
+                            .hover(move |s| s.bg(p.hover))
+                            .text_size(z(TXT_MD))
+                            .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(dir.clone()).build(window, cx)),
+                    );
+                }
+                out = out.child(line(i.t("res-builds-total"), moe_core::text::fmt_bytes(*total), String::new()).h(z(ROW_MAIN)).items_center().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM));
+            }
+        }
+        Some(out.into_any_element())
     }
 }
 
