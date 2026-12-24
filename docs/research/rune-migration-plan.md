@@ -245,6 +245,9 @@ Tomadas em 2026-12-23:
 6. **Código no modo ponytail** (nível full), em todas as etapas: a menor mudança que resolve tudo; primeiro o que já existe no Moe, depois a biblioteca
    padrão e o `rune-kit`, e só então código novo; nada de opção ou abstração que ninguém pediu. Nunca corta tratamento de erro, segurança,
    acessibilidade nem estado de carregamento.
+7. **Tudo no devbox até terminar.** As conferências no Mac (fluidez, quadros por segundo, vidro, acentos, app assinado, medidas em release, clippy e
+   testes do Mac) ficam juntas no fim, antes de publicar. Nenhuma etapa espera por elas, nem a etapa 1 pelas medidas da etapa 0. O risco aceito:
+   um problema que só aparece no Mac é descoberto tarde.
 
 Adiado pelo usuário: o vidro nos flutuantes só se decide depois que a reescrita terminar. Até lá, as superfícies flutuantes são sólidas por padrão, e o
 vidro fica num componente só, atrás de um ajuste desligado.
