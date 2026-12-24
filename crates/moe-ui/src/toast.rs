@@ -21,8 +21,7 @@ use crate::theme::{Pal, z};
 pub const LIFETIME_MS: u64 = 6000;
 /// Toasts drawn at once; the rest collapse into "+N more".
 pub const MAX_VISIBLE: usize = 4;
-/// Owner name of toasts the app raises itself.
-pub const APP: &str = "Moe";
+pub use moe_core::notice::APP;
 
 pub struct Toast {
     pub plugin: String,
@@ -134,6 +133,11 @@ impl Toasts {
     /// Drops every plugin's toasts, keeping the app's own: a restarted plugin host has no memory of them.
     pub fn retain_app(&mut self) {
         self.items.retain(|t| t.plugin == APP);
+    }
+
+    /// Every notice on screen, by owner and id, without the ones that are leaving: what the Host keeps for its clients (card #1124).
+    pub fn shown(&self) -> Vec<(String, String, Notification)> {
+        self.items.iter().filter(|t| !self.is_leaving(&t.plugin, &t.id)).map(|t| (t.plugin.clone(), t.id.clone(), t.n.clone())).collect()
     }
 
     pub fn apply(&mut self, op: NoteOp, now: u64) {

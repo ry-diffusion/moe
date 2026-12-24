@@ -153,7 +153,7 @@ mod tests {
         let before = db_card(id);
         assert_eq!((before.lane.as_str(), before.session_key.clone(), before.lease_epoch), ("inbox", None, epoch + 1));
 
-        let moe_proto::ProtoError { code, message: msg } = run(&m, vcx, mv(id, Lane::Building, None), Some(w), Some(epoch)).unwrap_err();
+        let moe_proto::ProtoError { code, message: msg, .. } = run(&m, vcx, mv(id, Lane::Building, None), Some(w), Some(epoch)).unwrap_err();
         assert_eq!((code, msg.as_str()), (ErrorCode::Conflict, "move refused (stale lease epoch or bad lane)"));
         assert_eq!(db_card(id), before, "a refused move changes nothing");
         // Through the MCP tool: the same refusal, the same words.
@@ -162,15 +162,15 @@ mod tests {
         // A stale epoch also stops a depends_on rewrite (the lease is checked first).
         let other = new_card("/nonexistent/348-stale", "dep");
         let with_deps = Command::MoveCard { card: id, lane: Lane::Building, note: None, depends_on: Some(vec![other]), project: None };
-        let moe_proto::ProtoError { code, message: msg } = run(&m, vcx, with_deps, Some(w), Some(epoch)).unwrap_err();
+        let moe_proto::ProtoError { code, message: msg, .. } = run(&m, vcx, with_deps, Some(w), Some(epoch)).unwrap_err();
         assert_eq!(code, ErrorCode::Conflict);
         assert!(msg.contains("stale lease epoch"), "{msg}");
         assert_eq!(moe_host::store::with("test: deps", |db| db.card_deps(id)).unwrap().len(), 0);
         // A worker with no epoch, and a worker on another card.
-        let moe_proto::ProtoError { code, message: _ } = run(&m, vcx, mv(id, Lane::NeedsYou, None), Some(w), None).unwrap_err();
+        let moe_proto::ProtoError { code, message: _, .. } = run(&m, vcx, mv(id, Lane::NeedsYou, None), Some(w), None).unwrap_err();
         assert_eq!(code, ErrorCode::Conflict);
         let (stranger, _, _) = leased(&m, vcx, "/nonexistent/348-stale", "stale-x");
-        let moe_proto::ProtoError { code, message: _ } = run(&m, vcx, mv(stranger, Lane::NeedsYou, None), Some(w), Some(1)).unwrap_err();
+        let moe_proto::ProtoError { code, message: _, .. } = run(&m, vcx, mv(stranger, Lane::NeedsYou, None), Some(w), Some(1)).unwrap_err();
         assert_eq!(code, ErrorCode::Forbidden);
         // The right epoch (a live lease) goes.
         let (live, lw, le) = leased(&m, vcx, "/nonexistent/348-stale", "stale-live");
@@ -196,7 +196,7 @@ mod tests {
         assert_eq!((state(a).0, state(a).3), (state(b).0, state(b).3));
         assert_eq!(state(a).2 - ea, state(b).2 - eb);
         let e = mcp_call(&m, vcx, "board_move", json!({"card": a, "lane": "ready", "epoch": ea}), "mv-a").unwrap_err();
-        let moe_proto::ProtoError { code, message: msg } = run(&m, vcx, mv(b, Lane::Ready, None), Some(wb), Some(eb)).unwrap_err();
+        let moe_proto::ProtoError { code, message: msg, .. } = run(&m, vcx, mv(b, Lane::Ready, None), Some(wb), Some(eb)).unwrap_err();
         assert_eq!((code, msg.replace(&b.to_string(), "<id>")), (ErrorCode::Forbidden, e.replace(&a.to_string(), "<id>")));
 
         // The orchestrator: no epoch, and a send-back to the inbox ends the lease on both.

@@ -344,3 +344,95 @@ fn a_read_only_device_is_refused_every_write_before_anything_runs_and_each_refus
     // A read still works for the same device.
     assert!(matches!(watcher.ask(Command::Ping), Ok(Reply::Pong)));
 }
+
+/// Card #1124: the stage 2 writes a control device may send, on a session or project that does not exist (`nobody`, `/nonexistent/...`).
+fn stage_2_control(session: &str) -> Vec<Command> {
+    vec![
+        Command::RenameSession { session_id: session.into(), title: "Parser fix".into() },
+        Command::ForkSession { session_id: session.into() },
+        Command::PromoteOrchestrator { session_id: session.into(), replace: false },
+        Command::StartOrchestrator { project: "/nonexistent/1124".into() },
+        Command::SwitchBranch { project: "/nonexistent/1124".into(), branch: "main".into() },
+        Command::DismissNotice { owner: "Moe".into(), id: "none".into() },
+        Command::ActNotice { owner: "Moe".into(), id: "none".into(), action: "none".into() },
+    ]
+}
+
+/// Card #1124, ADR 0064: settings, folders outside the listed ones, the host's screen and deleting are for the host itself.
+fn stage_2_local(dir: &str) -> Vec<Command> {
+    vec![
+        Command::DeleteSessions { session_ids: vec!["chat-634".into()] },
+        Command::MoveSession { session_id: "chat-634".into(), before: "chat-634".into() },
+        Command::OpenFolder { session_id: "chat-634".into(), app: None },
+        Command::AddProject { path: dir.into() },
+        Command::NewProject { path: dir.into() },
+        Command::EditProject { project: dir.into(), name: Some("x".into()), icon: None },
+        Command::RemoveProject { project: dir.into() },
+        Command::EditSidebar { edit: moe_proto::LayoutOp::CreateGroup("x".into()) },
+    ]
+}
+
+#[test]
+fn stage_2_writes_are_refused_to_a_read_device_and_the_local_ones_to_every_device() {
+    let rig = Rig::new("moe-1124-ws-refused");
+    let (mut watcher, mut boss) = (rig.pair(Scope::Read, "watcher"), rig.pair(Scope::Control, "boss"));
+    let dir = rig.fake.dir.display().to_string();
+    let local = stage_2_local(&dir);
+    for cmd in stage_2_control("chat-634").into_iter().chain(local.clone()) {
+        let kind = cmd.kind();
+        assert_eq!(code(watcher.ask(cmd)), ErrorCode::Forbidden, "{kind}");
+        assert_eq!(rig.audit_of("watcher", kind).iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["denied"], "{kind}");
+    }
+    for cmd in local {
+        let kind = cmd.kind();
+        let e = boss.ask(cmd).expect_err(kind);
+        assert!(e.code == ErrorCode::Forbidden && e.message.contains("only on the host itself"), "{kind}: {e}");
+        assert_eq!(rig.audit_of("boss", kind).iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["denied"], "{kind}");
+    }
+    // Nothing ran.
+    let seen = rig.actor.handle().test_read("state", |h| (h.sessions.len(), h.session(1).map(|s| (s.title.clone(), s.role.clone())), h.projects.len(), h.sidebar_layout.is_default())).unwrap();
+    assert_eq!((seen.0, seen.1.map(|s| s.1), seen.2, seen.3), (1, Some("chat".to_string()), 0, true));
+    // Reading stays open to it.
+    assert!(matches!(watcher.ask(Command::ExportSession { session_id: "chat-634".into() }), Ok(Reply::Markdown(_))));
+    assert!(matches!(watcher.ask(Command::ListNotices), Ok(Reply::Notices(_))));
+}
+
+#[test]
+fn a_control_device_runs_the_stage_2_writes_and_hears_the_reason_of_a_refusal() {
+    let rig = Rig::new("moe-1124-ws-control");
+    let mut boss = rig.pair(Scope::Control, "boss");
+    for cmd in stage_2_control("nobody") {
+        let kind = cmd.kind();
+        let e = boss.ask(cmd).expect_err(kind);
+        assert!(e.code == ErrorCode::NotFound && e.reason.is_some(), "{kind}: {e:?}");
+        assert_eq!(rig.audit_of("boss", kind).last().map(|l| l.0.clone()), Some("error".to_string()), "{kind}");
+    }
+    let dir = rig.fake.dir.to_path_buf();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]).args(args).output().unwrap().status.success(), "{args:?}");
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&["branch", "side"]);
+    let listed = dir.clone();
+    rig.actor.handle().test_call("setup", move |h| {
+        h.projects.push(listed);
+        let button = moe_core::notice::Button { label: "Go".into(), action: "go".into() };
+        let n = moe_core::notice::Notification { title: "t".into(), body: None, color: moe_core::notice::Color::Accent, progress: moe_core::notice::Progress::None, sticky: true, buttons: vec![button] };
+        h.notices_shown(vec![("scm".into(), "a".into(), n.clone()), ("scm".into(), "b".into(), n)]);
+    }).unwrap();
+    let project = dir.display().to_string();
+    let chat = || "chat-634".to_string();
+    for cmd in [
+        Command::RenameSession { session_id: chat(), title: "Parser fix".into() },
+        Command::ForkSession { session_id: chat() },
+        Command::SwitchBranch { project: project.clone(), branch: "side".into() },
+        Command::PromoteOrchestrator { session_id: chat(), replace: false },
+        Command::StartOrchestrator { project },
+        Command::ActNotice { owner: "scm".into(), id: "a".into(), action: "go".into() },
+        Command::DismissNotice { owner: "scm".into(), id: "b".into() },
+    ] {
+        let kind = cmd.kind();
+        let r = boss.ask(cmd);
+        assert!(matches!(r, Ok(Reply::Ack | Reply::SessionStarted(_))), "{kind}: {r:?}");
+        assert_eq!(rig.audit_of("boss", kind).last().map(|l| l.0.clone()), Some("ok".to_string()), "{kind}");
+    }
+}

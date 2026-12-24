@@ -1,10 +1,70 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use moe_proto::{ErrorCode, ProtoError, Reason};
+
+use crate::edit::{Assign, SessionEdit};
 use crate::host::Host;
 use super::notices::{self, Routine};
 
+/// What makes a session its project's orchestrator. `brief`, the instructions, rides on the next message.
+pub fn coordinator_role(title: String, model: Option<String>, brief: Option<String>) -> Assign {
+    Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), model, brief, ..Default::default() }
+}
+
 impl Host {
+    /// The project's coordinator, or a new one (card #1124). Nothing is sent to it: the user's first message carries the instructions.
+    pub fn start_coordinator(&mut self, project: &Path, branch: Option<String>) -> Result<u64, ProtoError> {
+        if super::is_worker_worktree(project) {
+            return Err(crate::client_write::worker_worktree());
+        }
+        if let Some(id) = self.coordinator(project) {
+            return Ok(id);
+        }
+        let (agent, model) = super::role_pick(project, "orch");
+        let id = self.create_background_session(agent.unwrap_or(self.new_session.agent), project.to_path_buf(), None, branch);
+        self.make_coordinator(id, project, model);
+        tracing::info!(id, project = %project.display(), "orchestrator started");
+        Ok(id)
+    }
+
+    /// Makes a chat its project's orchestrator, keeping its conversation. With `replace`, the one there is is stopped and archived first.
+    pub fn promote_to_coordinator(&mut self, id: u64, replace: bool) -> Result<(), ProtoError> {
+        let Some(s) = self.session(id) else { return Err(ProtoError::because(ErrorCode::NotFound, Reason::SessionNotFound, "no such session")) };
+        if s.role != "chat" {
+            return Err(ProtoError::because(ErrorCode::Conflict, Reason::NotAChat, "only a chat becomes the orchestrator"));
+        }
+        let project = s.cwd.clone();
+        if super::is_worker_worktree(&project) {
+            return Err(crate::client_write::worker_worktree());
+        }
+        if self.coordinator(&project).is_some() {
+            if !replace {
+                return Err(ProtoError::because(ErrorCode::Conflict, Reason::OrchestratorExists, "the project already has an orchestrator"));
+            }
+            self.stop_coordinator(&project);
+        }
+        self.make_coordinator(id, &project, None);
+        tracing::info!(id, project = %project.display(), "session promoted to orchestrator");
+        Ok(())
+    }
+
+    fn make_coordinator(&mut self, id: u64, project: &Path, model: Option<String>) {
+        let board = super::cards_json(&super::board_cards(project), &self.sessions);
+        let brief = super::coordinator_prompt(project, &board);
+        self.edit(id, SessionEdit::Assign(coordinator_role(self.i18n.t("orchestrator"), model, Some(brief))));
+        self.save(id);
+    }
+
+    /// Switches the orchestrator off: its session is stopped and archived; workers already running keep their cards until they finish.
+    pub fn stop_coordinator(&mut self, project: &Path) {
+        let Some(cid) = self.coordinator(project) else { return };
+        self.edit(cid, SessionEdit::HaltAndArchive);
+        self.forget_coordinator(cid);
+        self.save(cid);
+        tracing::info!(project = %project.display(), cid, "orchestrator stopped");
+    }
+
     /// The project's coordinator session, if the orchestrator is on.
     pub fn coordinator(&self, project: &Path) -> Option<u64> {
         self.sessions.iter().find(|s| s.role == "coordinator" && s.cwd == project && !s.archived).map(|s| s.id)

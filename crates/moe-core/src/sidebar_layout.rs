@@ -17,7 +17,8 @@ pub struct ProjectGroup {
 }
 
 /// Where a project can sit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Slot {
     /// The "Pinned" group, always on top.
     Pinned,
@@ -96,7 +97,7 @@ impl SidebarLayout {
     /// A new, empty group at the end. `None` for a blank name or one that is taken (compared without case).
     pub fn create_group(&mut self, name: &str) -> Option<usize> {
         let name = name.trim();
-        if name.is_empty() || self.name_taken(name, None) {
+        if self.name_refusal(name, None).is_some() {
             return None;
         }
         self.groups.push(ProjectGroup { name: name.to_string(), ..ProjectGroup::default() });
@@ -105,7 +106,7 @@ impl SidebarLayout {
 
     pub fn rename_group(&mut self, i: usize, name: &str) -> bool {
         let name = name.trim();
-        if name.is_empty() || i >= self.groups.len() || self.name_taken(name, Some(i)) || self.groups[i].name == name {
+        if self.group_refusal(i).or_else(|| self.name_refusal(name, Some(i))).is_some() || self.groups[i].name == name {
             return false;
         }
         self.groups[i].name = name.to_string();
@@ -114,7 +115,7 @@ impl SidebarLayout {
 
     /// Takes the group away; its projects go back to No group, after the ones already there.
     pub fn delete_group(&mut self, i: usize) -> bool {
-        if i >= self.groups.len() {
+        if self.group_refusal(i).is_some() {
             return false;
         }
         let g = self.groups.remove(i);
@@ -203,24 +204,71 @@ impl SidebarLayout {
         }
     }
 
+    /// Why `name` cannot name a group (`except`: the group being renamed).
+    fn name_refusal(&self, name: &str, except: Option<usize>) -> Option<LayoutRefusal> {
+        let name = name.trim();
+        if name.is_empty() {
+            Some(LayoutRefusal::EmptyName)
+        } else {
+            self.name_taken(name, except).then_some(LayoutRefusal::NameTaken)
+        }
+    }
+
+    fn group_refusal(&self, i: usize) -> Option<LayoutRefusal> {
+        (i >= self.groups.len()).then_some(LayoutRefusal::NoSuchGroup)
+    }
+
     fn name_taken(&self, name: &str, except: Option<usize>) -> bool {
         self.groups.iter().enumerate().any(|(i, g)| Some(i) != except && g.name.to_lowercase() == name.to_lowercase())
     }
 }
 
-/// One edit of the layout, as the sidebar asks for it: the shell applies it on the Host and saves the settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Why an edit of the layout is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutRefusal {
+    EmptyName,
+    NameTaken,
+    NoSuchGroup,
+}
+
+/// One edit of the layout, as the sidebar asks for it: the shell applies it on the Host and saves the settings. Also the payload of the
+/// protocol's `edit_sidebar` (card #1124), so its serialised form is a wire contract. A group is named by its position.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LayoutOp {
     CreateGroup(String),
     RenameGroup(usize, String),
     DeleteGroup(usize),
     MoveGroup(usize, isize),
-    MoveProject { project: String, to: Slot, before: Option<String> },
+    MoveProject {
+        project: String,
+        to: Slot,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+    },
     ToggleFold(Slot),
     SetOpened(String, bool),
 }
 
 impl LayoutOp {
+    /// Why this edit cannot be made, by the checks [`Self::apply`] makes. `None` with `apply` false means it changes nothing.
+    pub fn refusal(&self, l: &SidebarLayout) -> Option<LayoutRefusal> {
+        match self {
+            Self::CreateGroup(n) => l.name_refusal(n, None),
+            Self::RenameGroup(i, n) => l.group_refusal(*i).or_else(|| l.name_refusal(n, Some(*i))),
+            Self::DeleteGroup(i) | Self::MoveGroup(i, _) | Self::ToggleFold(Slot::Group(i)) | Self::MoveProject { to: Slot::Group(i), .. } => l.group_refusal(*i),
+            Self::MoveProject { .. } | Self::ToggleFold(_) | Self::SetOpened(..) => None,
+        }
+    }
+
+    /// The project the edit names, if it names one.
+    pub fn project(&self) -> Option<&str> {
+        match self {
+            Self::MoveProject { project, .. } | Self::SetOpened(project, _) => Some(project),
+            _ => None,
+        }
+    }
+
     /// Applies the edit; true when the layout changed (so it is worth saving).
     pub fn apply(&self, l: &mut SidebarLayout) -> bool {
         match self {

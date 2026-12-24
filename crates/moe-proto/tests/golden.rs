@@ -134,6 +134,9 @@ fn commands() -> Vec<Command> {
         Command::GetCard { card: 7, project: Some(s("/work/demo")) },
         Command::GetBlob { sha256: image.sha256.clone(), session_id: None, path: None },
         Command::ListDir { path: s("/work/demo/src") },
+        Command::ExportSession { session_id: s("a1b2c3") },
+        Command::ListBranches { project: s("/work/demo") },
+        Command::ListNotices,
         Command::NewSession {
             title: Some(s("Try it")),
             prompt: Some(s("Look at the parser.")),
@@ -149,6 +152,21 @@ fn commands() -> Vec<Command> {
         Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: Some(s("allow")), answers: None, remember: None },
         Command::Stop { session_id: s("a1b2c3"), end: Some(true), reason: Some(s("No longer needed")), lane: None },
         Command::Archive { session_id: s("a1b2c3"), session_ids: vec![] },
+        Command::RenameSession { session_id: s("a1b2c3"), title: s("Parser fix") },
+        Command::ForkSession { session_id: s("a1b2c3") },
+        Command::DeleteSessions { session_ids: vec![s("a1b2c3"), s("d4e5f6")] },
+        Command::MoveSession { session_id: s("a1b2c3"), before: s("d4e5f6") },
+        Command::PromoteOrchestrator { session_id: s("a1b2c3"), replace: true },
+        Command::OpenFolder { session_id: s("a1b2c3"), app: Some(s("Terminal")) },
+        Command::AddProject { path: s("/work/demo") },
+        Command::NewProject { path: s("/work/demo") },
+        Command::StartOrchestrator { project: s("/work/demo") },
+        Command::EditProject { project: s("/work/demo"), name: Some(s("Demo")), icon: Some(s("/work/demo/icon.png")) },
+        Command::RemoveProject { project: s("/work/demo") },
+        Command::SwitchBranch { project: s("/work/demo"), branch: s("fix/parser") },
+        Command::EditSidebar { edit: LayoutOp::MoveProject { project: s("/work/demo"), to: Slot::Group(0), before: Some(s("/work/proj-a")) } },
+        Command::DismissNotice { owner: s("Moe"), id: s("autopilot-restart") },
+        Command::ActNotice { owner: s("Moe"), id: s("autopilot-restart"), action: s("autopilot-postpone") },
         Command::UploadBlob { mime: s("image/png"), data: s("iVBORw0KGgo=") },
         Command::UploadFile { name: s("notes.txt"), mime: s("text/plain"), data: s("aGk=") },
         Command::UploadChunk { upload_id: s("u-1"), index: 0, data: s("aGk=") },
@@ -181,7 +199,7 @@ fn commands() -> Vec<Command> {
 fn replies() -> Vec<Reply> {
     let item = || IndexedItem { index: 4, item: Item::Agent { text: s("Done."), images: vec![] } };
     vec![
-        Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None }),
+        Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names: Default::default() }),
         Reply::Sessions(SessionsReply { note: Some(s("1 of 3 sessions shown")), sessions: vec![session()] }),
         Reply::Session(SessionReply { session: session(), items: vec![item()], loaded: true }),
         Reply::TranscriptPage(TranscriptPage { items: vec![item()], total: 5, has_more: true, loaded: true }),
@@ -208,10 +226,19 @@ fn replies() -> Vec<Reply> {
         Reply::TermOpened(TermOpened { tab: s("t-1") }),
         Reply::StreamOpened(StreamOpened { stream: 1, window: Some(65_536) }),
         Reply::Devices(DevicesReply { devices: vec![DeviceInfo { device_id: s("d-1"), scope: s("read-only") }] }),
+        Reply::Markdown(Markdown { markdown: s("# Fix the parser\n\n**You:** Go on.\n\n") }),
+        Reply::Branches(BranchesReply { current: Some(s("main")), branches: vec![s("main"), s("fix/parser")] }),
+        Reply::Notices(NoticesReply { notices: vec![notice()] }),
         Reply::Ack,
         Reply::Pong,
         Reply::Unknown,
     ]
+}
+
+fn notice() -> Notice {
+    use moe_core::notice::{Button, Color, Notification, Progress};
+    let button = Button { label: s("Postpone"), action: s("autopilot-postpone") };
+    Notice { owner: s("Moe"), id: s("autopilot-restart"), notice: Notification { title: s("Restarting with 2 changes"), body: Some(s("In a minute.")), color: Color::Accent, progress: Progress::Fraction(0.5), sticky: true, buttons: vec![button] }, at: 1_780_000_000, open: true }
 }
 
 fn events() -> Vec<Event> {
@@ -271,6 +298,23 @@ fn settings_commands_match_their_cleared_fixtures() {
     golden("command_set_council_pick_auto", &cmd(Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: None, model: None }));
     golden("command_set_council_pick_engine", &cmd(Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: Some(s("claude")), model: None }));
     golden("event_settings_changed_global", &ev(Event::SettingsChanged { project: None, values: SettingsValues::gate(false) }));
+}
+
+/// Card #1124: the short forms of the stage 2 commands, the refusal with its reason and the project names. All of it is additive: a refusal
+/// without a reason keeps its old bytes (`event_error`), and one from before, or with a reason this build does not know, still reads.
+#[test]
+fn stage_2_commands_and_reasons_are_additive() {
+    golden("command_promote_orchestrator_plain", &cmd(Command::PromoteOrchestrator { session_id: s("a1b2c3"), replace: false }));
+    golden("command_edit_project_clear", &cmd(Command::EditProject { project: s("/work/demo"), name: Some(s("")), icon: None }));
+    golden("command_edit_sidebar_create_group", &cmd(Command::EditSidebar { edit: LayoutOp::CreateGroup(s("Team")) }));
+    golden("command_edit_sidebar_toggle_fold", &cmd(Command::EditSidebar { edit: LayoutOp::ToggleFold(Slot::Pinned) }));
+    golden("event_error_reason", &ev(Event::Error { id: Some(RequestId(1)), error: ProtoError::because(ErrorCode::Conflict, Reason::NameTaken, "there is a group with this name") }));
+    let names = [(s("/work/demo"), s("Demo"))].into_iter().collect();
+    golden("reply_projects_names", &ev(Event::Reply { id: RequestId(1), reply: Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names }) }));
+    let old: ProtoError = serde_json::from_str(r#"{"code":"not_found","message":"gone"}"#).unwrap();
+    assert_eq!(old, ProtoError::new(ErrorCode::NotFound, "gone"));
+    let newer: ProtoError = serde_json::from_str(r#"{"code":"conflict","message":"m","reason":"from_the_future"}"#).unwrap();
+    assert_eq!(newer.reason, Some(Reason::Unknown));
 }
 
 #[test]
@@ -350,7 +394,8 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     let kinds: Vec<_> = events().iter().map(Event::kind).collect();
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
-    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "reply_projects_layout"].map(s).into();
+    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "reply_projects_layout",
+        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
@@ -471,6 +516,6 @@ fn the_project_layout_is_additive_on_the_projects_reply() {
         ungrouped: vec![s("/work/proj-b")],
         ..SidebarLayout::default()
     };
-    let reply = Reply::Projects(ProjectsReply { projects: vec![s("/work/demo"), s("/work/proj-a"), s("/work/proj-b")], layout: Some(layout) });
+    let reply = Reply::Projects(ProjectsReply { projects: vec![s("/work/demo"), s("/work/proj-a"), s("/work/proj-b")], layout: Some(layout), names: Default::default() });
     golden("reply_projects_layout", &ev(Event::Reply { id: RequestId(1), reply }));
 }

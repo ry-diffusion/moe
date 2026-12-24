@@ -161,6 +161,44 @@ fn spawn_coordinator_returns_its_id_asynchronously(cx: &mut TestAppContext) {
     assert_eq!(m.update(vcx, |m, _| m.coordinator(&project)), Some(id));
 }
 
+/// Card #1124: the rule moved to the Host; from the window a promotion still replaces the project's orchestrator without asking, and
+/// switching it off still archives it.
+#[gpui::test]
+fn promoting_a_chat_replaces_the_orchestrator_and_stopping_archives_it(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/1124-promote";
+    let old = super::add_session(&m, vcx, "1124-old", "coordinator", project);
+    let chat = super::add_session(&m, vcx, "1124-chat", "chat", project);
+    let archived = |m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext, id: u64| m.update(vcx, |m, _| m.sessions().get(id).is_some_and(moe_proto::SessionRead::archived));
+    m.update(vcx, |m, cx| m.promote_to_orchestrator(chat, cx));
+    super::settle(&m, vcx);
+    assert_eq!(m.update(vcx, |m, _| m.coordinator(std::path::Path::new(project))), Some(chat));
+    assert!(archived(&m, vcx, old) && !archived(&m, vcx, chat));
+    m.update(vcx, |m, cx| m.stop_orchestrator(std::path::Path::new(project), cx));
+    super::settle(&m, vcx);
+    assert!(archived(&m, vcx, chat));
+}
+
+/// Card #1124: the Host lists the toasts on screen for its clients, and a client's dismissal takes the toast off the window.
+#[gpui::test]
+fn the_host_knows_the_toasts_and_a_clients_dismissal_removes_one(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    m.update(vcx, |m, _| {
+        m.notify("1124", moe_core::notice::Notification { title: "hello".into(), body: None, color: moe_core::notice::Color::Accent, progress: moe_core::notice::Progress::None, sticky: true, buttons: vec![] });
+        m.pump_toasts(std::time::Instant::now(), true);
+    });
+    super::settle(&m, vcx);
+    let open = |m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, _| m.with_host(|h| h.notices.iter().any(|n| n.id == "1124" && n.open)));
+    assert!(open(&m, vcx));
+    m.update(vcx, |m, cx| m.run_ui_effect(moe_host::agent_event::UiEffect::DismissNotice { owner: crate::toast::APP.into(), id: "1124".into() }, cx));
+    m.update(vcx, |m, _| {
+        assert!(m.toasts.shown().is_empty());
+        m.pump_toasts(std::time::Instant::now(), true);
+    });
+    super::settle(&m, vcx);
+    assert!(!open(&m, vcx));
+}
+
 /// Card #540: `/clear` on a coordinator reads the board on moe-io and builds the prompt on the Host. The UI call waits for neither: the
 /// conversation is cleared, with the fresh briefing, when the answer lands.
 #[gpui::test]

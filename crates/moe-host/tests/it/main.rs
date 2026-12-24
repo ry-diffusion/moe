@@ -26,6 +26,7 @@ mod send_message_560;
 mod spawn_533;
 mod spawn_551;
 mod spawn_745;
+mod stage2_1124;
 mod starter_624;
 mod stop_lane_615;
 mod stop_signal_671;

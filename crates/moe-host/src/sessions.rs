@@ -210,6 +210,15 @@ impl Host {
         self.session(sid).map(|s| fork_seed_of(s, upto))
     }
 
+    /// A new session in the same place with the whole conversation of `sid` as its context. `branch` is the folder's now, read off the actor.
+    pub fn fork_session(&mut self, sid: u64, branch: Option<String>) -> Option<u64> {
+        let seed = self.fork_seed(sid, None)?;
+        let id = self.create_background_session(seed.agent, seed.cwd.clone(), None, branch);
+        self.plant_fork(id, seed);
+        self.save(id);
+        Some(id)
+    }
+
     /// Puts the seed's conversation in the new session; its first message carries it as context.
     pub fn plant_fork(&mut self, id: u64, seed: ForkSeed) {
         if let Some(n) = self.session_mut(id) {

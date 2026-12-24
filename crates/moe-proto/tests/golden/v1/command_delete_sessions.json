@@ -1,0 +1,11 @@
+{
+  "data": {
+    "session_ids": [
+      "a1b2c3",
+      "d4e5f6"
+    ]
+  },
+  "id": "c-1",
+  "type": "delete_sessions",
+  "v": 1
+}

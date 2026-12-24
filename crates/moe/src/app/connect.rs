@@ -141,7 +141,7 @@ impl Moe {
     }
 
     /// The shell's half of an agent event (card #501): what the Host asked to be shown.
-    pub(super) fn run_ui_effect(&mut self, effect: moe_host::agent_event::UiEffect, cx: &mut Context<Self>) {
+    pub(in crate::app) fn run_ui_effect(&mut self, effect: moe_host::agent_event::UiEffect, cx: &mut Context<Self>) {
         use moe_host::agent_event::UiEffect;
         match effect {
             // A question card takes the keyboard when it shows (see `render`).
@@ -161,6 +161,8 @@ impl Moe {
                 let title = self.i18n.t("needs-you-toast");
                 self.notify_simple("needs-you", title, Some(text), moe_core::notice::Color::Amber, cx);
             }
+            UiEffect::DismissNotice { owner, id } => self.dismiss_toast(&owner, &id, cx),
+            UiEffect::ActNotice { id, action } => self.app_toast_action(&id, &action, cx),
             UiEffect::QuotaHit { agent, profile } => self.quota_hit(agent, profile.as_deref(), cx),
             effect @ UiEffect::Integrated { .. } => self.integrate_toast(effect, cx),
             effect => self.autopilot_effect(effect, cx),
