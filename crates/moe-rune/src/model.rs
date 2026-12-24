@@ -8,10 +8,11 @@ use std::sync::Arc;
 use moe_core::Img;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
-    BlobData, BoardSnapshotReply, Command, Envelope, ErrorCode, Event as Wire, GithubBoard,
-    GithubPreview, GithubStatus, Item, LayoutOp, Markdown, ProjectsReply, ProtoError, Reply,
-    RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted,
-    SessionStatus, SessionsReply, TasksReply, TranscriptPage,
+    BlobData, BoardSnapshotReply, BranchesReply, Command, Envelope, ErrorCode, Event as Wire,
+    GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown, Notice as HostNotice,
+    NoticesReply, ProjectsReply, ProtoError, Reply, RequestId, Response, SearchHit, SearchHits,
+    SessionDigest, SessionInfo, SessionStarted, SessionStatus, SessionsReply, TasksReply,
+    TranscriptPage,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -60,6 +61,10 @@ pub enum Read {
     Digest(String),
     /// The conversations with these words.
     Search(String),
+    /// The branches of this project's folder.
+    Branches(String),
+    /// What the Host told the person lately.
+    Notices,
     /// Every card, for the codes in the words. Without them the words stay plain: no wait and no failure of theirs is shown.
     Cards,
     /// How the board of this project goes to GitHub.
@@ -78,6 +83,10 @@ impl Read {
                 session_id: None,
             },
             Read::Projects => Command::ListProjects,
+            Read::Branches(project) => Command::ListBranches {
+                project: project.clone(),
+            },
+            Read::Notices => Command::ListNotices,
             Read::Digest(key) => Command::GetSessionDigest {
                 session_id: key.clone(),
             },
@@ -153,11 +162,22 @@ static NOTHING: ProjectsReply = ProjectsReply {
 };
 
 /// A [`Load`] and how long its current attempt has been out.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Fetch<T> {
     pub load: Load<T>,
     pub patience: Patience,
     since: f64,
+}
+
+// Derived, it would ask for a default of what is read.
+impl<T> Default for Fetch<T> {
+    fn default() -> Self {
+        Self {
+            load: Load::default(),
+            patience: Patience::default(),
+            since: f64::default(),
+        }
+    }
 }
 
 impl<T> Fetch<T> {
@@ -224,6 +244,10 @@ pub struct Model {
     pub finished: HashSet<String>,
     pub digests: HashMap<String, Load<SessionDigest>>,
     pub search: Option<Search>,
+    /// The branches of the projects that were looked at.
+    pub branches: HashMap<String, Fetch<BranchesReply>>,
+    /// The notices of the Host, the last one first. Read each time the list of them opens: no event tells of one.
+    pub told: Fetch<Vec<HostNotice>>,
     /// Every conversation opened since the window appeared: going back to one shows it at once and refreshes over it.
     pub conversations: HashMap<String, Fetch<Conversation>>,
     /// The page above each of them, while it is on its way or when it did not come.
@@ -293,6 +317,8 @@ impl Default for Model {
             finished: HashSet::new(),
             digests: HashMap::new(),
             search: None,
+            branches: HashMap::new(),
+            told: Fetch::default(),
             conversations: HashMap::new(),
             older: HashMap::new(),
             marks: HashMap::new(),
@@ -351,6 +377,10 @@ pub enum Event {
     Find(String),
     /// The summary of this session is about to be read.
     Peek(String),
+    /// The pointer or the keyboard rests on this project.
+    Look(String),
+    /// This write could not even be asked for, and why.
+    Failed(&'static str, String),
     /// The board of this project on GitHub is about to be read.
     Github(String),
     /// Sends a command that changes something. The only way one leaves.
@@ -540,14 +570,17 @@ impl Model {
             open,
             opening,
             search,
+            self.told.due(),
             self.github.due(),
             self.dry_run.due(),
             self.tasks_at.filter(|_| self.may_ask_tasks()),
             self.verb_at,
         ];
+        let branches = self.branches.values().map(Fetch::due);
         let writes = self.pending.iter().map(|p| due_at(p.patience, p.since));
         let notices = self.notices.iter().map(|n| n.until.filter(|_| !self.held));
         one.into_iter()
+            .chain(branches)
             .chain(writes)
             .chain(notices)
             .flatten()
@@ -579,6 +612,12 @@ impl Model {
                 self.tasks_at = None;
                 self.tasks.begin(attempt);
             }
+            Read::Branches(project) => self.branches.entry(project.clone()).or_default().begin(
+                attempt,
+                now,
+                Patience::Quiet,
+            ),
+            Read::Notices => self.told.begin(attempt, now, Patience::Quiet),
             Read::Cards => self.cards.begin(attempt),
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
             Read::DryRun(_) => self.dry_run.begin(attempt, now, Patience::Waiting),
@@ -608,6 +647,8 @@ impl Model {
         self.finished.clear();
         self.digests.clear();
         self.search = None;
+        self.branches.clear();
+        self.told = Fetch::default();
         self.unsure = false;
         // What was done there cannot be undone from here, and what was not answered never will be.
         self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
@@ -770,6 +811,13 @@ impl Model {
         if self.projects.load.is_offline() {
             effects.extend(self.ask(now, Read::Projects));
         }
+        if self.told.load.is_offline() {
+            effects.extend(self.ask(now, Read::Notices));
+        }
+        let lost = self.branches.iter().filter(|(_, f)| f.load.is_offline());
+        for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
+            effects.extend(self.ask(now, Read::Branches(project)));
+        }
         if let Some(s) = self.search.as_ref().filter(|s| s.hits.load.is_offline()) {
             let read = Read::Search(s.words.clone());
             effects.extend(self.ask(now, read));
@@ -885,6 +933,15 @@ impl Model {
                 }
                 taken
             }
+            Read::Branches(project) => {
+                let branches = answer.and_then(decode::<BranchesReply>);
+                let asked = self.branches.get_mut(project);
+                asked.is_some_and(|f| f.load.finish(attempt, branches))
+            }
+            Read::Notices => {
+                let told = answer.and_then(decode::<NoticesReply>).map(|r| r.notices);
+                self.told.load.finish(attempt, told)
+            }
             Read::Github(_) => {
                 let status = answer.and_then(decode::<GithubStatus>);
                 self.github.load.finish(attempt, status)
@@ -951,6 +1008,21 @@ impl Model {
         let undo = writes::undo(&command, grouped, self.listed()).filter(|_| back);
         self.count += 1;
         let write = self.count;
+        if let Command::EditSidebar {
+            edit: LayoutOp::MoveGroup(..) | LayoutOp::DeleteGroup(_),
+        } = &command
+        {
+            // These are kept by place, and another group is there now.
+            self.folds.retain(|key, _| !key.starts_with("section-"));
+            // The same for what takes back an earlier one, told already or still on its way.
+            let told = self.notices.iter_mut().filter_map(|n| match &mut n.end {
+                End::Done { undo } => Some(undo),
+                _ => None,
+            });
+            for undo in told.chain(self.pending.iter_mut().map(|p| &mut p.undo)) {
+                undo.take_if(|u| writes::is_by_place(u));
+            }
+        }
         tracing::info!(kind = command.kind(), write, "a write leaves");
         self.pending.push(Pending {
             id: write,
@@ -1004,6 +1076,9 @@ impl Model {
         } else {
             // It may have arrived before the connection fell: only the lists can tell, and nothing sends it twice.
             self.unsure = true;
+            if let Command::SwitchBranch { project, .. } = &command {
+                self.branches.remove(project);
+            }
             self.tell(None, what, End::Unknown);
         }
         Effects::one(Effect::Redraw)
@@ -1026,7 +1101,13 @@ impl Model {
         writes::apply(&command, what, projects, sessions);
         let mut effects = Effects::one(Effect::Redraw);
         match command {
-            Command::NewSession { .. } | Command::ForkSession { .. } => {
+            Command::NewSession { .. }
+            | Command::ForkSession { .. }
+            | Command::NewProject { .. }
+            | Command::StartOrchestrator { .. } => {
+                if matches!(command, Command::NewProject { .. }) {
+                    effects.extend(self.ask(now, Read::Projects));
+                }
                 match decode::<SessionStarted>(reply) {
                     Ok(new) => effects.extend(self.enter(now, new.session_id)),
                     Err(error) => tracing::warn!(?error, "a session started without its name"),
@@ -1056,6 +1137,23 @@ impl Model {
                 }
             }
             Command::OpenFolder { ref app, .. } => self.folder_app.clone_from(app),
+            // The Host may write the folder in its own way, and gives it a code.
+            Command::AddProject { ref path } => {
+                effects.extend(turn(self, now, Event::RevealProject(path.clone())));
+                effects.extend(self.ask(now, Read::Projects));
+            }
+            Command::SwitchBranch {
+                ref project,
+                ref branch,
+            } => {
+                let known = self.branches.get_mut(project);
+                if let Some(b) = known.and_then(|f| f.load.shown_mut()) {
+                    b.current = Some(branch.clone());
+                }
+            }
+            Command::DismissNotice { .. } | Command::ActNotice { .. } => {
+                effects.extend(self.ask(now, Read::Notices));
+            }
             _ => {}
         }
         if undo.is_some() || writes::is_told(&command) {
@@ -1462,6 +1560,17 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             }
             m.ask(now, Read::Digest(id))
         }
+        Event::Look(project) => {
+            if m.branches.contains_key(&project) || m.cut_off() {
+                return Effects::none();
+            }
+            m.ask(now, Read::Branches(project))
+        }
+        Event::Failed(what, why) => {
+            let error = ProtoError::new(ErrorCode::Internal, why);
+            m.tell(None, what, End::Refused(error));
+            Effects::one(Effect::Redraw)
+        }
         Event::Github(project) => {
             m.forget_github();
             m.ask(now, Read::Github(project))
@@ -1524,6 +1633,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 m.opening = None;
             }
             let mut changed = m.sessions.tick(now) | m.projects.tick(now) | open | gave_up;
+            changed |= m.told.tick(now);
+            for f in m.branches.values_mut() {
+                changed |= f.tick(now);
+            }
             changed |= m.github.tick(now) | m.dry_run.tick(now);
             for p in &mut m.pending {
                 changed |= grow(&mut p.patience, now - p.since);

@@ -73,9 +73,22 @@ pub(crate) fn row_menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let _ = menu_of(s, k, layer, Surface::Row, "row-menu", from, 0.0, entries);
 }
 
+/// The menu of the actions that say `trigger` in their path, for a row that is drawn in the list.
+pub(crate) fn menu_at(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    surface: Surface,
+    trigger: &str,
+    from: Anchor,
+) {
+    let (key, all) = (format!("{trigger}-menu"), actions::menu(trigger));
+    let _ = menu_of(s, k, layer, surface, &key, from, 0.0, all);
+}
+
 #[expect(
     clippy::too_many_arguments,
-    reason = "one private function behind the two above"
+    reason = "one private function behind the three above"
 )]
 fn menu_of(
     s: &State,

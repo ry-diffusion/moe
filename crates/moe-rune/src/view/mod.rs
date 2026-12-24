@@ -21,6 +21,7 @@ use crate::writes::End;
 
 mod conversation;
 pub mod github;
+mod project;
 mod session;
 mod sidebar;
 mod talk;
@@ -57,6 +58,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
     session::questions(s, &k, &mut layer, cx.window_size());
+    project::over(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
     root(base, layer)
 }
@@ -187,6 +189,13 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::NotAChat) => s.i18n.t("why-not-a-chat"),
         Some(Reason::OrchestratorExists) => s.i18n.t("why-orchestrator"),
         Some(Reason::WorkerWorktree) => s.i18n.t("why-worktree"),
+        Some(Reason::BranchNotFound) => s.i18n.t("why-branch-gone"),
+        Some(Reason::NoticeGone) => s.i18n.t("why-notice-gone"),
+        Some(Reason::NameTaken) => s.i18n.t("why-name-taken"),
+        Some(Reason::CodeInvalid) => s.i18n.t("why-code-invalid"),
+        Some(Reason::CodeTaken) => s.i18n.t("why-code-taken"),
+        Some(Reason::IconMissing) => s.i18n.t("why-icon-gone"),
+        Some(Reason::NeedsWindow) => s.i18n.t("why-needs-window"),
         Some(Reason::RepositoryInvalid) => s.i18n.t("why-repository"),
         Some(Reason::PersonInvalid) => s.i18n.t("why-person"),
         Some(Reason::PrivateListMissing) => s.i18n.t("why-private-list"),
@@ -272,7 +281,12 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Conversation(_) => "conversation-retry",
         Read::Older(..) => "older-retry",
         Read::Cards => "cards-retry",
-        Read::Digest(_) | Read::Search(_) | Read::Picture(_) | Read::Tasks(_) => "read-retry",
+        Read::Digest(_)
+        | Read::Search(_)
+        | Read::Branches(_)
+        | Read::Notices
+        | Read::Picture(_)
+        | Read::Tasks(_) => "read-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
     }

@@ -77,6 +77,16 @@ fn every_state_is_drawn() {
         ("thinking", "3", "thinking"),
         ("older", "3", "conversation-older"),
         ("older-failed", "3", "older-failed"),
+        ("project-menu", "3", "project-stop"),
+        ("project-menu-remote", "3", "Só dá para fazer no computador"),
+        ("group-menu", "3", "group-rename"),
+        ("project-move", "3", "move-group-0"),
+        ("project-branch", "3", "switch-ajuste/lista"),
+        ("project-edit", "3", "project-icon-pick"),
+        ("project-code-taken", "3", "PRB já é o código de proj-b"),
+        ("project-remove", "3", "A pasta e as sessões continuam"),
+        ("group-name", "3", "group-save"),
+        ("notices", "3", "há 10 min · Falta pouco"),
     ];
     // One program per scene and theme, four scenes at a time (`threads-required` in .config/nextest.toml).
     let next = std::sync::atomic::AtomicUsize::new(0);

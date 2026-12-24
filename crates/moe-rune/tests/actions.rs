@@ -139,6 +139,11 @@ fn ready_for(id: &str) -> Runtime<State> {
         rt.click("session-s0");
         run(&mut rt, 1.0);
     }
+    if id.starts_with("group-") && id != "group-new" {
+        // Closed, so the groups are on screen.
+        rt.click("fold-/exemplo/proj-a");
+        run(&mut rt, 1.0);
+    }
     match id {
         "conversation-latest" => {
             rt.wheel(700.0, 400.0, 2000.0);
@@ -154,6 +159,30 @@ fn ready_for(id: &str) -> Runtime<State> {
         }
         "row-fold" | "row-up" | "row-down" => {
             rt.state.at_row = Some("project-/exemplo/proj-b".into());
+        }
+        "project-new" | "project-add" | "group-new" => {}
+        "group-up" | "group-down" => {
+            for name in ["Um", "Dois"] {
+                let edit = moe_proto::LayoutOp::CreateGroup(name.into());
+                host.write(&moe_proto::Command::EditSidebar { edit });
+            }
+            // Closed, so the next group is on screen.
+            let edit = moe_proto::LayoutOp::SetOpened("/exemplo/proj-b".into(), false);
+            host.write(&moe_proto::Command::EditSidebar { edit });
+            rt.click("more");
+            run(&mut rt, 0.5);
+            rt.click("more-reload");
+            run(&mut rt, 0.5);
+            rt.state.at_row = Some("section-1".into());
+        }
+        _ if id.starts_with("group-") => rt.state.at_row = Some("section-0".into()),
+        _ if id.starts_with("project-") => {
+            // This one has its orchestrator.
+            let mut session = moe_rune::fixture::session(1);
+            session.place.as_mut().unwrap().role = "coordinator".into();
+            host.emit(moe_proto::Event::SessionUpserted { session });
+            run(&mut rt, 0.2);
+            rt.state.at_row = Some("project-/exemplo/proj-a".into());
         }
         "session-unarchive" => {
             rt.click("talk-more");
@@ -179,6 +208,16 @@ fn ready_for(id: &str) -> Runtime<State> {
     rt
 }
 
+/// The key of a menu that each row has, on the row the action is about.
+fn row_menu(rt: &Runtime<State>, menu: &str) -> Option<String> {
+    let row = rt.state.at_row.as_deref()?;
+    match menu {
+        "project-more" => Some(format!("{menu}-{}", row.strip_prefix("project-")?)),
+        "group-more" => Some(format!("{menu}-{}", row.strip_prefix("section-")?)),
+        _ => None,
+    }
+}
+
 #[test]
 fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
     for a in ACTIONS {
@@ -187,8 +226,12 @@ fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
         assert_eq!(a.blocked(&rt.state), None, "{}", a.id);
         let (last, before) = a.path.split_last().unwrap();
         for key in before {
+            let of_row = row_menu(&rt, key);
+            let key = of_row.as_deref().unwrap_or(key);
             // With the pointer: `Runtime::click` lands every motion first, and that alone takes a conversation back to its end.
-            let [x, y, w, h] = get(&rt, key).unwrap().rect;
+            let [x, y, w, h] = get(&rt, key)
+                .unwrap_or_else(|| panic!("{}: no {key}", a.id))
+                .rect;
             let (x, y) = (x + w / 2.0, y + h / 2.0);
             rt.pointer_move(x, y);
             rt.pointer_down(x, y);

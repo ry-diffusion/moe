@@ -7,6 +7,7 @@ use moe_core::sidebar_layout::project_folded;
 use moe_proto::{Command, Lane, LayoutOp, ProjectsReply, SessionInfo, SessionStatus, Slot};
 
 use crate::cards::{Card, Cards, inside};
+use crate::writes::orchestrates;
 
 /// What a person wants to know of a session without opening it. In order: of several, a closed row shows the last one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -56,6 +57,10 @@ pub enum Row {
         code: Option<String>,
         /// Where it is in the layout; `None` when it is no project of the list, so it has no place to be moved to.
         slot: Option<Slot>,
+        /// The session of its orchestrator, which has no row of its own: this row is it.
+        orchestrator: Option<String>,
+        /// What that one says, whether the row is open or not.
+        own: Mark,
         folded: bool,
         mark: Mark,
     },
@@ -250,6 +255,7 @@ pub fn build(look: &Look) -> Vec<Row> {
     let mut chats = Vec::new();
     // The Host's order holds inside each project; folders of no project go by name, so they do not move around.
     let mut of: BTreeMap<String, Under> = BTreeMap::new();
+    let listed = |path: &String| look.projects.is_some_and(|p| p.projects.contains(path));
     for s in look.sessions.iter().filter(|s| !hidden(s)) {
         let mark = mark(s, look.cards, look.finished);
         if (look.tab == Tab::Chats) != in_chats(s) || !keeps(look.filter, s, mark) {
@@ -267,7 +273,9 @@ pub fn build(look: &Look) -> Vec<Row> {
         let seen = mark == Mark::Finished && !look.finished.contains(&s.session_id);
         let up = if seen { Mark::Quiet } else { mark };
         under.mark = under.mark.max(up);
-        if worker(s) {
+        if orchestrates(s) && s.cwd == project && listed(&project) {
+            under.orchestrator = Some((s.session_id.clone(), mark));
+        } else if worker(s) {
             under
                 .workers
                 .push((running(s), up, row(s, Some(project), mark)));
@@ -334,6 +342,7 @@ struct Under {
     sessions: Vec<Row>,
     /// Whether it is at work, what it tells the rows above it, and its row.
     workers: Vec<(bool, Mark, Row)>,
+    orchestrator: Option<(String, Mark)>,
     mark: Mark,
     recent: bool,
 }
@@ -351,7 +360,11 @@ fn push_project(
     let [closed, opened] = layout.map_or([false; 2], |l| [l.is_closed(&path), l.is_opened(&path)]);
     let by_itself = project_folded(closed, opened, under.recent);
     let folded = everything && look.folds.get(&key).copied().unwrap_or(by_itself);
+    let (orchestrator, own) = under.orchestrator.unzip();
+    let alone = orchestrator.is_none();
     out.push(Row::Project {
+        orchestrator,
+        own: own.unwrap_or_default(),
         name: project_name(&path, look.projects),
         code: look.projects.and_then(|p| p.codes.get(&path)).cloned(),
         path: path.clone(),
@@ -362,7 +375,7 @@ fn push_project(
     if folded {
         return;
     }
-    if under.sessions.is_empty() && under.workers.is_empty() {
+    if alone && under.sessions.is_empty() && under.workers.is_empty() {
         out.push(Row::Nothing { of: key });
     }
     // The ones at work first; the sort keeps the Host's order among equals.
@@ -510,7 +523,8 @@ pub fn drop_on(
     }
 }
 
-/// What moves a row one place up or down, for the keyboard. A project goes on to the next section at the end of its own.
+/// What moves a row one place up or down, for the keyboard. A project goes on to the next section at the end of its own. A group goes with all that
+/// is in it.
 pub fn step_to(rows: &[Row], sessions: &[SessionInfo], key: &str, down: bool) -> Option<Command> {
     let from = at(rows, key)?;
     let ahead: Box<dyn Iterator<Item = &Row>> = if down {
@@ -519,6 +533,16 @@ pub fn step_to(rows: &[Row], sessions: &[SessionInfo], key: &str, down: bool) ->
         Box::new(rows[..from].iter().rev())
     };
     let next = match &rows[from] {
+        Row::Section {
+            slot: Some(Slot::Group(i)),
+            ..
+        } => {
+            let to = i.checked_add_signed(if down { 1 } else { -1 })?;
+            // A filter may leave some of them out: then the next one is not on screen, and nothing goes past what is not seen.
+            at(rows, &section_key(Some(Slot::Group(to))))?;
+            let edit = LayoutOp::MoveGroup(*i, if down { 1 } else { -1 });
+            return Some(Command::EditSidebar { edit });
+        }
         Row::Session {
             project,
             worker: false,

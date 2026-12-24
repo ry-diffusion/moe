@@ -2,7 +2,7 @@
 //! and what is said about it. The [`model`](crate::model) keeps what is on its way as a layer over what the Host confirmed, so a refusal takes
 //! the change back by dropping the layer. A new write is an arm in each function here and its two messages.
 
-use moe_proto::{Command, LayoutOp, ProjectsReply, ProtoError, SessionInfo};
+use moe_proto::{Command, LayoutOp, ProjectsReply, ProtoError, SessionInfo, Slot};
 
 use crate::model::Patience;
 use crate::tree::archived;
@@ -44,6 +44,9 @@ pub enum End {
 }
 
 const UNARCHIVE: &str = "write-unarchive";
+pub(crate) const ADD_PROJECT: &str = "write-add-project";
+pub(crate) const NEW_PROJECT: &str = "write-new-project";
+pub(crate) const EDIT_PROJECT: &str = "write-edit-project";
 
 /// The name of its messages: `<name>-done`, `<name>-failed` and `<name>-doing`. `sessions` are the ones from before it: the same command
 /// archives and brings back.
@@ -65,13 +68,35 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         }
         Command::DeleteSessions { .. } => "write-delete",
         Command::PromoteOrchestrator { .. } => "write-promote",
+        Command::Stop {
+            end: Some(true), ..
+        } => "write-orchestrator-off",
         Command::Stop { .. } => "write-stop",
         Command::OpenFolder { .. } => "write-open-folder",
         Command::MoveSession { .. } => "write-move-session",
         Command::EditSidebar {
             edit: LayoutOp::MoveProject { .. },
         } => "write-move-project",
+        Command::EditSidebar {
+            edit: LayoutOp::CreateGroup(_),
+        } => "write-group-new",
+        Command::EditSidebar {
+            edit: LayoutOp::RenameGroup(..),
+        } => "write-group-rename",
+        Command::EditSidebar {
+            edit: LayoutOp::DeleteGroup(_),
+        } => "write-group-delete",
+        Command::EditSidebar {
+            edit: LayoutOp::MoveGroup(..),
+        } => "write-group-move",
         Command::EditSidebar { .. } => "write-fold",
+        Command::AddProject { .. } => ADD_PROJECT,
+        Command::NewProject { .. } => NEW_PROJECT,
+        Command::StartOrchestrator { .. } => "write-orchestrator",
+        Command::EditProject { .. } => EDIT_PROJECT,
+        Command::RemoveProject { .. } => "write-remove-project",
+        Command::SwitchBranch { .. } => "write-branch",
+        Command::DismissNotice { .. } | Command::ActNotice { .. } => "write-notice",
         Command::SetGithubBoard { .. } => "write-github",
         _ => "write-other",
     }
@@ -92,6 +117,18 @@ pub const WHATS: &[&str] = &[
     "write-move-session",
     "write-move-project",
     "write-fold",
+    "write-group-new",
+    "write-group-rename",
+    "write-group-delete",
+    "write-group-move",
+    ADD_PROJECT,
+    NEW_PROJECT,
+    "write-orchestrator",
+    "write-orchestrator-off",
+    EDIT_PROJECT,
+    "write-remove-project",
+    "write-branch",
+    "write-notice",
     "write-github",
     "write-other",
 ];
@@ -126,6 +163,12 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::DeleteSessions { .. }
             | Command::PromoteOrchestrator { .. }
             | Command::Stop { .. }
+            | Command::AddProject { .. }
+            | Command::RemoveProject { .. }
+            | Command::SwitchBranch { .. }
+            | Command::EditSidebar {
+                edit: LayoutOp::DeleteGroup(_)
+            }
     )
 }
 
@@ -158,6 +201,48 @@ pub fn apply(
                 s.place.get_or_insert_default().archived = to;
             }
             changed
+        }
+        Command::Stop {
+            session_id,
+            end: Some(true),
+            ..
+        } => {
+            let session = position(sessions, session_id).map(|at| &mut sessions[at]);
+            session.is_some_and(|s| {
+                !std::mem::replace(&mut s.place.get_or_insert_default().archived, true)
+            })
+        }
+        Command::AddProject { path } | Command::NewProject { path } => {
+            let new = !projects.projects.contains(path);
+            if new {
+                projects.projects.push(path.clone());
+            }
+            new
+        }
+        Command::EditProject {
+            project,
+            name,
+            code,
+            ..
+        } => {
+            let was = (projects.names.clone(), projects.codes.clone());
+            match name.as_deref().map(str::trim) {
+                Some("") => drop(projects.names.remove(project)),
+                Some(name) => drop(projects.names.insert(project.clone(), name.into())),
+                None => {}
+            }
+            if let Some(code) = code {
+                projects.codes.insert(project.clone(), code.clone());
+            }
+            was != (projects.names.clone(), projects.codes.clone())
+        }
+        Command::RemoveProject { project } => {
+            let before = projects.projects.len();
+            projects.projects.retain(|p| p != project);
+            if let Some(layout) = &mut projects.layout {
+                layout.forget(project);
+            }
+            projects.projects.len() != before
         }
         Command::DeleteSessions { session_ids } => {
             let before = sessions.len();
@@ -195,6 +280,23 @@ pub fn apply(
     }
 }
 
+/// Whether it says a group by its place, so it is wrong once the groups are in other places.
+pub fn is_by_place(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::EditSidebar {
+            edit: LayoutOp::RenameGroup(..)
+                | LayoutOp::DeleteGroup(_)
+                | LayoutOp::MoveGroup(..)
+                | LayoutOp::ToggleFold(Slot::Group(_))
+                | LayoutOp::MoveProject {
+                    to: Slot::Group(_),
+                    ..
+                }
+        }
+    )
+}
+
 /// What takes it back, from the lists as they are before it. `None` for what the person undoes by doing it again.
 pub fn undo(cmd: &Command, projects: &ProjectsReply, sessions: &[SessionInfo]) -> Option<Command> {
     match cmd {
@@ -211,6 +313,47 @@ pub fn undo(cmd: &Command, projects: &ProjectsReply, sessions: &[SessionInfo]) -
                     to: home.slot,
                     before: home.projects.get(at + 1).cloned(),
                 },
+            })
+        }
+        Command::EditSidebar {
+            edit: LayoutOp::CreateGroup(_),
+        } => {
+            let last = projects.layout.as_ref().map_or(0, |l| l.groups.len());
+            Some(Command::EditSidebar {
+                edit: LayoutOp::DeleteGroup(last),
+            })
+        }
+        Command::EditSidebar {
+            edit: LayoutOp::RenameGroup(i, _),
+        } => {
+            let was = projects.layout.as_ref()?.groups.get(*i)?.name.clone();
+            Some(Command::EditSidebar {
+                edit: LayoutOp::RenameGroup(*i, was),
+            })
+        }
+        Command::EditSidebar {
+            edit: LayoutOp::MoveGroup(i, by),
+        } => Some(Command::EditSidebar {
+            edit: LayoutOp::MoveGroup(i.checked_add_signed(*by)?, -by),
+        }),
+        // The Host does not say which picture there was, so with a new one nothing is offered that would take back only a part. The same for a
+        // project that had no code.
+        Command::EditProject {
+            project,
+            name,
+            icon: None,
+            code,
+        } => {
+            let was = projects.codes.get(project).cloned();
+            if code.is_some() && was.is_none() {
+                return None;
+            }
+            let name = name.as_ref();
+            Some(Command::EditProject {
+                project: project.clone(),
+                name: name.map(|_| projects.names.get(project).cloned().unwrap_or_default()),
+                icon: None,
+                code: was.filter(|_| code.is_some()),
             })
         }
         Command::RenameSession { session_id, .. } => Some(Command::RenameSession {
@@ -241,10 +384,21 @@ pub fn undo(cmd: &Command, projects: &ProjectsReply, sessions: &[SessionInfo]) -
 pub fn is_about(cmd: &Command, row: &str) -> bool {
     match cmd {
         Command::EditSidebar { edit } => {
-            let key = edit.project().map(crate::tree::project_key);
+            let key = match edit {
+                LayoutOp::RenameGroup(i, _) => {
+                    Some(crate::tree::section_key(Some(Slot::Group(*i))))
+                }
+                _ => edit.project().map(crate::tree::project_key),
+            };
             key.as_deref() == Some(row)
         }
-        Command::NewSession { cwd, .. } => crate::tree::project_key(cwd) == row,
+        Command::NewSession { cwd: project, .. }
+        | Command::AddProject { path: project }
+        | Command::NewProject { path: project }
+        | Command::StartOrchestrator { project }
+        | Command::EditProject { project, .. }
+        | Command::RemoveProject { project }
+        | Command::SwitchBranch { project, .. } => crate::tree::project_key(project) == row,
         _ => {
             let id = row.strip_prefix(crate::tree::SESSION);
             id.is_some_and(|id| about(cmd).iter().any(|a| a == id))
@@ -264,12 +418,15 @@ pub fn archive(ids: Vec<String>) -> Option<Command> {
 
 const ORCHESTRATOR: &str = "coordinator";
 
+/// Whether it is the orchestrator of the project in its folder.
+pub fn orchestrates(s: &SessionInfo) -> bool {
+    !archived(s) && s.place.as_ref().is_some_and(|p| p.role == ORCHESTRATOR)
+}
+
 /// The orchestrator that the project of this session has already, as the Host looks for it.
 pub fn orchestrator<'a>(of: &SessionInfo, all: &'a [SessionInfo]) -> Option<&'a SessionInfo> {
-    all.iter().find(|s| {
-        let role = s.place.as_ref().is_some_and(|p| p.role == ORCHESTRATOR);
-        role && s.cwd == of.cwd && !archived(s) && s.session_id != of.session_id
-    })
+    all.iter()
+        .find(|s| orchestrates(s) && s.cwd == of.cwd && s.session_id != of.session_id)
 }
 
 fn position(sessions: &[SessionInfo], id: &str) -> Option<usize> {

@@ -11,6 +11,7 @@ mod connection;
 pub mod fixture;
 pub mod load;
 pub mod model;
+mod project;
 mod session;
 pub mod talk;
 pub mod tree;

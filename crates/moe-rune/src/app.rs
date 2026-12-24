@@ -15,6 +15,7 @@ use rune::{App, AppSpec, Image, ImageCache, TextEdit, Tx, WakeKey, Waker};
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
+use crate::project::{self, Asked};
 use crate::talk::Picture;
 use crate::view::{github::Form, view};
 
@@ -63,6 +64,19 @@ pub enum Surface {
     /// The question before sessions are deleted, and before an orchestrator takes the place of another.
     Delete,
     Replace,
+    /// The menu of a project, and the one of a group.
+    Project,
+    Group,
+    /// Where a project can be put, and the branches of its folder.
+    Move,
+    Branch,
+    EditProject,
+    /// The question before a project leaves the list.
+    RemoveProject,
+    /// The name of a new group, or of the one that is there.
+    NameGroup,
+    /// What the Host told the person lately.
+    Notices,
     Search,
     Help,
     /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
@@ -91,6 +105,10 @@ pub struct State {
     /// The sessions the menu of a row or the question that is open is about, and where the menu is.
     pub(crate) about: Vec<String>,
     pub(crate) menu_at: (f32, f32),
+    /// The project or the group that what is open is about, and what was typed there.
+    pub(crate) asked: Asked,
+    /// The project under the pointer or the keyboard, which shows its branch.
+    pub(crate) over: Option<String>,
     /// The session whose title is being changed, and the new one so far.
     pub(crate) renaming: Option<(String, TextEdit)>,
     /// What goes to the clipboard on the next turn.
@@ -138,6 +156,8 @@ impl State {
             anchor: None,
             about: Vec::new(),
             menu_at: (0.0, 0.0),
+            asked: Asked::default(),
+            over: None,
             renaming: None,
             copying: None,
             peek: None,
@@ -206,8 +226,11 @@ impl State {
                     self.anchor = None;
                     self.renaming = None;
                     // A question about the sessions of the other one is not for this one.
+                    self.over = None;
                     self.surface.take_if(|open| {
-                        matches!(open, Surface::Row | Surface::Delete | Surface::Replace)
+                        let about =
+                            matches!(open, Surface::Row | Surface::Delete | Surface::Replace);
+                        about || project::is_about(*open)
                     });
                     // Only a connection to this computer can open its Host.
                     let here = self.connections.get(to);
@@ -391,7 +414,7 @@ pub fn app(state: State) -> App<State> {
             }),
             ("selection", |s| {
                 fixture::act(s, true, |s, _| {
-                    s.picked = ["s1", "s2"].map(String::from).into()
+                    s.picked = ["s0", "s2"].map(String::from).into()
                 });
             }),
             ("renaming", |s| {
@@ -432,6 +455,51 @@ pub fn app(state: State) -> App<State> {
             }),
             ("older-failed", |s| {
                 fixture::from_the_middle(s, Scenario::OlderFails);
+            }),
+            ("project-menu", |s| {
+                fixture::act(s, true, |s, _| {
+                    fixture::menu_of(s, "project-/exemplo/proj-a")
+                });
+            }),
+            ("project-menu-remote", |s| {
+                fixture::act(s, false, |s, _| {
+                    fixture::menu_of(s, "project-/exemplo/proj-a")
+                });
+            }),
+            ("group-menu", |s| {
+                fixture::act(s, true, |s, now| {
+                    // Closed, so the group is on screen.
+                    s.send(now, Event::Fold("project-/exemplo/proj-a".into()));
+                    fixture::menu_of(s, "section-0");
+                });
+            }),
+            ("project-move", |s| {
+                fixture::act(s, true, |s, now| fixture::shows(s, now, Surface::Move));
+            }),
+            ("project-branch", |s| {
+                fixture::act(s, true, |s, now| fixture::shows(s, now, Surface::Branch));
+            }),
+            ("project-edit", |s| {
+                fixture::act(s, true, |s, now| {
+                    fixture::shows(s, now, Surface::EditProject)
+                });
+            }),
+            ("project-code-taken", |s| {
+                fixture::act(s, true, |s, now| {
+                    fixture::shows(s, now, Surface::EditProject);
+                    s.asked.code = TextEdit::new("PRB");
+                });
+            }),
+            ("project-remove", |s| {
+                fixture::act(s, true, |s, now| {
+                    fixture::shows(s, now, Surface::RemoveProject)
+                });
+            }),
+            ("group-name", |s| {
+                fixture::act(s, true, |s, _| project::name_group(s, true));
+            }),
+            ("notices", |s| {
+                fixture::act(s, true, |s, now| fixture::shows(s, now, Surface::Notices));
             }),
             ("reduced", |s| {
                 fixture::scene(s, Scenario::Ready, true);
