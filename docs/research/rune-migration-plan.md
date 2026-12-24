@@ -1,6 +1,6 @@
 # Plano: a interface do Moe em Rune
 
-Card #1089, 2026-12-23. Só o plano: nenhum código foi escrito. A decisão de usar o Rune é do usuário; este texto diz como chegar lá.
+Card #1089, 2026-12-23. O usuário aprovou a reescrita completa neste mesmo dia; o trabalho começa pela etapa 0. A decisão de usar o Rune é dele; este texto diz como chegar lá.
 
 Fontes lidas: o código do Rune (`anomalyco/rune`, commit `7d60e888`), o OpenCode desktop (`anomalyco/opencode`, `packages/desktop`, commit `9f6d91d`)
 e o código do Moe na versão 2026.12.143.1. Nada foi compilado nem medido para este plano. Os números de rolagem vêm
@@ -229,7 +229,7 @@ porque cada área fica na sua pasta e não conhece as outras (o OpenCode separa 
 | Falta algo no Rune e não aceitam código nosso | abrir issue; na pior hipótese, manter um fork pequeno |
 | Animação em tudo cansa ou gasta bateria | regras da seção de animação, ajuste Discreto, e medir a CPU de cada etapa |
 | Navegador experimental | fica para a etapa 9; o cliente web atual segue no ar até lá |
-| Muita compilação no Mac | compilar no devbox (cards #1085 e #1086) |
+| Muita compilação no Mac | compilar e testar no devbox (ver "Onde compilar e testar") |
 | A tela local passa pelo protocolo e fica mais lenta | medir na etapa 0; o transporte interno passa o dado sem serializar |
 
 ## Decisões do usuário
@@ -241,4 +241,17 @@ Tomadas em 2026-12-23:
 3. **Animação em tudo**, com base no `m3-svelte` e no motor do Velvet: o Moe estava sério demais.
 4. **Componentizar tudo o que for possível.**
 
-Em aberto: o vidro nos flutuantes, e quando começar a etapa 0. Até lá, isto é só um plano.
+5. **Reescrita aprovada por inteiro**, da etapa 0 à 10.
+
+Em aberto: o vidro nos flutuantes. Até o usuário decidir, ele fica no componente de superfície flutuante, atrás de um ajuste.
+
+## Onde compilar e testar
+
+| Onde | O que |
+|---|---|
+| Máquina Linux da lista do usuário (`on = "devbox"`) | compilar, testes de regra, árvore de elementos e imagens headless |
+| Mac | fluidez, quadros por segundo, vidro, acentos no teclado, app assinado, e as medidas em release da etapa 0 |
+
+O Rune gera a árvore (`--tree`) e a imagem (`--snap`) sem janela, e desenha no processador quando não há placa de vídeo. Efeitos que só existem na
+placa, como a lente, saem simplificados: imagem feita no Linux não prova o vidro. As imagens de referência são geradas sempre na mesma máquina,
+porque letras e bordas mudam entre sistemas. O projeto inteiro não muda de máquina: o app atual tem testes que só rodam no Mac.
