@@ -458,7 +458,7 @@ fn a_card_gate_on_another_machine_runs_only_what_the_card_changed() {
         git(&repo, "reset -q --hard start");
         git(&repo, "clean -fdq");
     };
-    let everything = |out: &str, why: &str| assert!(out.contains("mode=full") && out.contains("+ cargo nextest run --workspace --profile full") && !out.contains("[moe-gate-partial]"), "{why}: {out}");
+    let everything = |out: &str, why: &str| assert!(out.contains("mode=full") && out.contains("-- cargo nextest run --workspace --profile full") && !out.contains("[moe-gate-partial]"), "{why}: {out}");
     let only = |out: &str, crates: &str, filter: &str| assert!(out.contains(&format!("affected: {crates}\n")) && out.contains(&format!("-E ({filter}) & not")) && out.contains("[moe-gate-partial]"), "{out}");
 
     everything(&card(), "no change at all is a doubt");
@@ -527,7 +527,8 @@ fn fake_host(name: &str) -> (PathBuf, PathBuf, String) {
     let (repo, home, ssh) = (d.join("proj-a"), d.join("home"), d.join("ssh"));
     std::fs::create_dir_all(repo.join("sub")).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(&ssh, format!("#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\n# rsync asks as `-l user host`.\nif [ \"$1\" = -l ]; then to=\"$2@$3\"; shift 3; else to=$1; shift; fi\n[ \"$to\" = user@example.com ] || exit 255\nexport HOME='{0}'\ncd '{0}'\nexec /bin/sh -c \"$*\"\n", home.display())).unwrap();
+    // A real ssh carries none of this process's environment over; a gate in slot 2 of a machine runs with its build-dir set (card MOE-1178).
+    std::fs::write(&ssh, format!("#!/bin/sh\nunset CARGO_BUILD_BUILD_DIR\nwhile [ \"$1\" = -o ]; do shift 2; done\n# rsync asks as `-l user host`.\nif [ \"$1\" = -l ]; then to=\"$2@$3\"; shift 3; else to=$1; shift; fi\n[ \"$to\" = user@example.com ] || exit 255\nexport HOME='{0}'\ncd '{0}'\nexec /bin/sh -c \"$*\"\n", home.display())).unwrap();
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
     git(&repo, "init -q -b main");
     (repo, home, ssh.display().to_string())

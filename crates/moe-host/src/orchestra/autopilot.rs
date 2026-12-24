@@ -1026,15 +1026,15 @@ impl Host {
     fn autopilot_decide(&mut self, snapshot: Snapshot, reads: &TickReads) {
         let (projects, data_free) = self.autopilot_probed(snapshot);
         self.council_limit_reset(moe_db::now());
-        self.autopilot.spawned_in_tick = 0;
-        self.autopilot.global_held_in_tick = 0;
+        self.autopilot.spawned_in_tick.clear();
+        self.autopilot.held_in_tick.clear();
         for project in projects {
             // The project may have switched autopilot off while the snapshot was gathered.
             if self.autopilot_on(&project) {
                 self.autopilot_project(&project, reads, data_free);
             }
         }
-        super::set_global_wip_waiting(self.autopilot.global_held_in_tick);
+        super::set_machine_waiting(self.autopilot.held_in_tick.clone());
         self.restart_pass();
         self.autopilot.ticking = false;
         if std::mem::take(&mut self.autopilot.rerun) {
@@ -1089,10 +1089,12 @@ impl Host {
         if wip_of(&cards) >= limit {
             return;
         }
-        // Card #822: the cap over every project. The card stays in the inbox (its place in the start queue holds) until a slot opens anywhere.
-        if let Some(max) = super::global_wip_limit().filter(|m| super::global_wip_running(&reads.cards) + self.autopilot.spawned_in_tick >= *m) {
-            tracing::debug!(max, project = %project.display(), "autopilot: global worker limit full; the card waits");
-            self.autopilot.global_held_in_tick += 1;
+        // Card MOE-1175: the limit of the project's machine. The card stays in the inbox (its place in the start queue holds) until a slot opens there.
+        let mut load = super::MachineLoad::of(&reads.cards, project);
+        load.running += self.autopilot.spawned_in_tick.get(&load.machine).copied().unwrap_or(0);
+        if load.full() {
+            tracing::debug!(?load, project = %project.display(), "autopilot: the machine is full; the card waits");
+            *self.autopilot.held_in_tick.entry(load.machine).or_default() += 1;
             return;
         }
         let pass = self.autopilot_spawn_pass(&cards, reads);
@@ -1101,7 +1103,7 @@ impl Host {
         }
         let Some((id, brief)) = pass.pick else { return };
         let request = super::spawn::SpawnRequest { project: project.to_path_buf(), card: id, brief, acknowledged: false, agent: None, model: None, from: None, free: data_free, queue: None };
-        self.autopilot.spawned_in_tick += 1;
+        *self.autopilot.spawned_in_tick.entry(load.machine).or_default() += 1;
         let reply = self.spawn_worker(request);
         let (project, me) = (project.to_path_buf(), self.mailbox.clone());
         self.runtime

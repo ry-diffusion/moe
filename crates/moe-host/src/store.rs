@@ -185,11 +185,21 @@ pub fn apply_settings(rows: Vec<(String, String)>, started: u64) {
 
 /// Fills the cache before the first frame (boot only; steady state uses `load_settings`). Blocking: the daemon calls it on its own
 /// thread; the desktop goes through [`start_settings_prefill`] / [`wait_settings_prefill`] so the UI thread never reads the database.
+/// Then each machine gets a worker limit of its own, if it has none (card MOE-1175).
 pub fn prefill_settings() {
     SETTINGS_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let started = settings_generation();
     if let Some(rows) = read("settings", |db| db.settings_small(SETTING_MAX_LEN)) {
+        let hosts = crate::run_task::remote::hosts().unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "the list of machines cannot be read; their worker limits are looked at again on the next start");
+            crate::run_task::remote::Hosts::new()
+        });
+        // Worked out from the rows, not from the cache, which may not take them.
+        let limits = crate::orchestra::machine_wip::missing_limits(hosts.keys().map(String::as_str), |k| rows.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()));
         apply_settings(rows, started);
+        for (machine, n) in limits {
+            crate::orchestra::set_machine_limit(&machine, n);
+        }
     }
 }
 
