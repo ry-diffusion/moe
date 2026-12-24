@@ -1,0 +1,21 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Error {
+        id: Some(
+            RequestId(
+                1,
+            ),
+        ),
+        error: ProtoError {
+            code: Conflict,
+            message: "the code ZED already belongs to another project",
+            reason: Some(
+                CodeTaken,
+            ),
+        },
+    },
+}

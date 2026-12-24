@@ -122,6 +122,24 @@ fn s(x: &str) -> String {
 }
 
 #[test]
+fn a_project_has_a_code_that_can_be_edited_and_is_never_shared() {
+    let mut r = rig("1123-code", false);
+    let (a, b) = (r.path("1123-a/lanterna"), r.path("1123-b/lanterna"));
+    for p in [&a, &b] {
+        std::fs::create_dir_all(p).unwrap();
+        r.ok(Command::AddProject { path: p.clone() });
+    }
+    let codes = r.projects().codes;
+    assert_ne!(codes[&a], codes[&b], "two folders of the same name: {codes:?}");
+    let edit = |code: &str| Command::EditProject { project: a.clone(), name: None, icon: None, code: Some(s(code)) };
+    r.refused(edit(&codes[&b].to_lowercase()), ErrorCode::Conflict, Reason::CodeTaken);
+    r.refused(edit("Z3"), ErrorCode::BadRequest, Reason::CodeInvalid);
+    assert_eq!(r.projects().codes[&a], codes[&a], "a refusal changes nothing");
+    r.ok(edit("zedx"));
+    assert_eq!(r.projects().codes[&a], "ZEDX");
+}
+
+#[test]
 fn rename_export_and_fork_a_session() {
     for window in [true, false] {
         let name = if window { "1124-ren-w" } else { "1124-ren-d" };
@@ -206,7 +224,7 @@ fn a_project_is_added_edited_and_removed_and_the_settings_keep_it() {
 
     let icon = r.path("icon.png");
     std::fs::write(&icon, "png").unwrap();
-    let edit = |project: &str, name: Option<&str>, icon: Option<&str>| Command::EditProject { project: s(project), name: name.map(s), icon: icon.map(s) };
+    let edit = |project: &str, name: Option<&str>, icon: Option<&str>| Command::EditProject { project: s(project), name: name.map(s), icon: icon.map(s), code: None };
     r.ok(edit(&b, Some("Demo"), Some(&icon)));
     r.refused(edit(&b, Some("Other"), Some("/nonexistent/1124.png")), ErrorCode::NotFound, Reason::IconMissing);
     r.refused(edit("/nonexistent/1124", Some("x"), None), ErrorCode::NotFound, Reason::ProjectNotFound);

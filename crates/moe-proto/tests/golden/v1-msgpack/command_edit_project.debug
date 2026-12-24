@@ -13,5 +13,6 @@ CommandFrame {
         icon: Some(
             "/work/demo/icon.png",
         ),
+        code: None,
     },
 }

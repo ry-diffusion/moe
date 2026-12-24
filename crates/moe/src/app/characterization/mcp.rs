@@ -341,7 +341,7 @@ fn board_add_and_decide(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     add_session(&m, vcx, "ba-coord", "coordinator", "/nonexistent/343-ba");
     let r = call(&m, vcx, &req("board_add", json!({"title": "new thing", "spec": "do it", "urgent": true}), Some("ba-coord"))).unwrap();
-    let id: i64 = r.strip_prefix("card #").and_then(|r| r.strip_suffix(" added to the inbox")).expect(&r).parse().unwrap();
+    let id: i64 = r.strip_prefix("card ").and_then(|r| r.strip_suffix(" added to the inbox")).and_then(moe_core::code::parse).expect(&r).id;
     let c = db_card(id);
     assert_eq!((c.project.as_str(), c.title.as_str(), c.spec.as_str(), c.lane.as_str(), c.urgent), ("/nonexistent/343-ba", "new thing", "do it", "inbox", true));
     let e = call(&m, vcx, &req("board_add", json!({"title": "x", "project": "/nonexistent/343-other"}), Some("ba-coord"))).unwrap_err();

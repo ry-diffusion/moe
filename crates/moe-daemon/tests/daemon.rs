@@ -539,9 +539,9 @@ fn the_daemon_moves_a_card_and_ends_a_worker() {
     let call = |tool: &str, args: Value| mcp(&home.sock(), &json!({"tool": tool, "args": args, "from": "h", "token": "seedtoken"}));
 
     let r = call("board_move", json!({"card": moved, "lane": "needs_you", "note": "a question"}));
-    assert_eq!(r["ok"], format!("card #{moved} is now in needs_you"), "{r}\n{}", d.log());
+    assert!(r["ok"].as_str().is_some_and(|t| t.starts_with("card ") && t.ends_with(&format!("-{moved} is now in needs_you"))), "{r}\n{}", d.log());
     let r = call("stop_session", json!({"session_id": "w2", "end": true, "reason": "not needed"}));
-    assert!(r["ok"].as_str().is_some_and(|t| t.contains(&format!("card #{ended} back to the inbox"))), "{r}\n{}", d.log());
+    assert!(r["ok"].as_str().is_some_and(|t| t.contains(&format!("-{ended} back to the inbox"))), "{r}\n{}", d.log());
     // A caller that proved nothing cannot move a card it does not own.
     let r = mcp(&home.sock(), &json!({"tool": "board_move", "args": {"card": ended, "lane": "ready"}}));
     assert!(r["err"].is_string(), "{r}");

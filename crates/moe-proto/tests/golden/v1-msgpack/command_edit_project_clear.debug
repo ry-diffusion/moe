@@ -11,5 +11,6 @@ CommandFrame {
             "",
         ),
         icon: None,
+        code: None,
     },
 }

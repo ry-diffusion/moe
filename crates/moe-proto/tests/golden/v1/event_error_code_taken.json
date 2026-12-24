@@ -1,0 +1,12 @@
+{
+  "data": {
+    "code": "conflict",
+    "id": "c-1",
+    "message": "the code ZED already belongs to another project",
+    "reason": "code_taken"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "error",
+  "v": 1
+}

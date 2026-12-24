@@ -6,6 +6,7 @@ mod autopilot_533;
 mod autopilot_tick_533;
 mod bots_616;
 mod bots_restart_616;
+mod card_codes_1123;
 mod daemon_hub_488;
 mod deliver_512;
 mod done_effects_562;

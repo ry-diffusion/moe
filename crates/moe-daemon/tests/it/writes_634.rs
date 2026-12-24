@@ -366,7 +366,7 @@ fn stage_2_local(dir: &str) -> Vec<Command> {
         Command::OpenFolder { session_id: "chat-634".into(), app: None },
         Command::AddProject { path: dir.into() },
         Command::NewProject { path: dir.into() },
-        Command::EditProject { project: dir.into(), name: Some("x".into()), icon: None },
+        Command::EditProject { project: dir.into(), name: Some("x".into()), icon: None, code: None },
         Command::RemoveProject { project: dir.into() },
         Command::EditSidebar { edit: moe_proto::LayoutOp::CreateGroup("x".into()) },
     ]

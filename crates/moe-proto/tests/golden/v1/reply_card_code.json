@@ -1,0 +1,19 @@
+{
+  "data": {
+    "data": {
+      "attempts": 0,
+      "code": "ZED-7",
+      "id": 7,
+      "lane": "ready",
+      "title": "t",
+      "tokens": 0,
+      "urgent": false
+    },
+    "id": "c-1",
+    "kind": "card"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}
