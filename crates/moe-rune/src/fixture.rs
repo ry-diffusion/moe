@@ -8,9 +8,10 @@ use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
     BoardSnapshotReply, CardView, Command, Envelope, ErrorCode, Event, GithubBoard, GithubPreview,
-    GithubStatus, IndexedItem, Item, Lane, PROTOCOL, PlanStatus, PlanStep, ProjectsReply,
+    GithubStatus, IndexedItem, Item, Lane, Markdown, PROTOCOL, PlanStatus, PlanStep, ProjectsReply,
     ProtoError, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest,
-    SessionInfo, SessionPlace, SessionStatus, SessionsReply, SidebarLayout, TranscriptPage,
+    SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply, SidebarLayout,
+    TranscriptPage,
 };
 use rune::Waker;
 
@@ -130,6 +131,35 @@ pub(crate) fn moves(s: &mut State, scenario: Scenario) {
     });
 }
 
+/// Something was done to a session by the person, over an open conversation. On a remote Host when not `here`.
+pub(crate) fn act(s: &mut State, here: bool, then: fn(&mut State, f64)) {
+    let host = TestHost::new(Scenario::Ready);
+    host.with(|h| {
+        // One project has its orchestrator already.
+        let place = h.sessions[1].place.get_or_insert_default();
+        place.role = "coordinator".into();
+    });
+    scene_on(s, &host, true);
+    if !here {
+        s.connections[0].open_host = None;
+    }
+    s.once_listed = Some(then);
+}
+
+/// The menu of a row, or a question about it.
+pub(crate) fn asks(s: &mut State, surface: crate::app::Surface, of: &[usize]) {
+    s.about = of.iter().map(|i| session_key(*i)).collect();
+    s.at_row = of
+        .first()
+        .map(|i| crate::tree::session_key(&session_key(*i)));
+    let (width, height) = moe_kit::WINDOW;
+    s.menu_at = (
+        width - moe_kit::DIALOG_W - moe_kit::DIALOG_W,
+        height - moe_kit::DIALOG_W - moe_kit::BAR_H,
+    );
+    s.surface = Some(surface);
+}
+
 fn reconnecting() -> Link {
     Link::Reconnecting {
         attempt: 3,
@@ -181,7 +211,18 @@ struct Inner {
 fn is_write(cmd: &Command) -> bool {
     matches!(
         cmd,
-        Command::EditSidebar { .. } | Command::MoveSession { .. } | Command::SetGithubBoard { .. }
+        Command::EditSidebar { .. }
+            | Command::MoveSession { .. }
+            | Command::NewSession { .. }
+            | Command::ForkSession { .. }
+            | Command::ExportSession { .. }
+            | Command::RenameSession { .. }
+            | Command::Archive { .. }
+            | Command::DeleteSessions { .. }
+            | Command::PromoteOrchestrator { .. }
+            | Command::Stop { .. }
+            | Command::OpenFolder { .. }
+            | Command::SetGithubBoard { .. }
     )
 }
 
@@ -255,6 +296,17 @@ impl TestHost {
         self.with(|h| h.wrote.clone())
     }
 
+    /// A session of its list changes, and it tells.
+    pub fn change(&self, session: SessionInfo) {
+        self.with(|h| {
+            let old = |s: &&mut SessionInfo| s.session_id == session.session_id;
+            if let Some(old) = h.sessions.iter_mut().find(old) {
+                *old = session.clone();
+            }
+            h.push(1, Event::SessionUpserted { session });
+        });
+    }
+
     /// A live event.
     pub fn emit(&self, event: Event) {
         self.with(|h| h.push(1, event));
@@ -318,15 +370,9 @@ impl Inner {
             _ if is_write(cmd) => {
                 self.wrote.push(cmd.clone());
                 if self.scenario == Scenario::Refuses {
-                    let gone = "no such project";
-                    Err(ProtoError::because(
-                        ErrorCode::NotFound,
-                        Reason::ProjectNotFound,
-                        gone,
-                    ))
+                    Err(refusal(cmd))
                 } else {
-                    crate::writes::apply(cmd, &mut self.projects, &mut self.sessions);
-                    Ok(Reply::Ack)
+                    self.write(cmd)
                 }
             }
             Command::ListSessions { .. } if self.scenario != Scenario::Fails => Ok(SessionsReply {
@@ -342,6 +388,60 @@ impl Inner {
         self.answer(id, done);
     }
 
+    fn write(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
+        let about = crate::writes::about(cmd);
+        // As the real one: one id it does not know, or an empty one, and nothing is done.
+        let known = |id: &String| self.sessions.iter().any(|s| s.session_id == *id);
+        if !about.iter().all(known) {
+            return Err(refusal(cmd));
+        }
+        let what = crate::writes::what(cmd, &self.sessions);
+        crate::writes::apply(cmd, what, &mut self.projects, &mut self.sessions);
+        let of = self
+            .sessions
+            .iter()
+            .position(|s| about.contains(&s.session_id));
+        match cmd {
+            Command::NewSession { .. } | Command::ForkSession { .. } => {
+                let old = of.map(|at| self.sessions[at].clone());
+                let mut new = old.unwrap_or_else(|| session(self.sessions.len()));
+                new.session_id = format!("new{}", self.sessions.len());
+                (new.status, new.turns) = (SessionStatus::Idle, 0);
+                if let Command::NewSession { cwd, .. } = cmd {
+                    (new.title, new.cwd) = ("Nova sessão".into(), cwd.clone());
+                    new.place = Some(SessionPlace {
+                        role: "chat".into(),
+                        ..SessionPlace::default()
+                    });
+                }
+                self.sessions.push(new.clone());
+                let session_id = new.session_id.clone();
+                self.push(1, Event::SessionUpserted { session: new });
+                Ok(SessionStarted {
+                    session_id,
+                    status: "idle".into(),
+                }
+                .into())
+            }
+            Command::ExportSession { session_id } => Ok(Markdown {
+                markdown: format!("# {session_id}\n\nTexto de exemplo.\n"),
+            }
+            .into()),
+            // The real one tells what it did to a session before it answers.
+            Command::Stop { .. } | Command::Archive { .. } | Command::RenameSession { .. } => {
+                if let Some(at) = of {
+                    if matches!(cmd, Command::Stop { .. }) {
+                        self.sessions[at].status = SessionStatus::Idle;
+                    }
+                    let session = self.sessions[at].clone();
+                    self.push(1, Event::SessionUpserted { session });
+                }
+                Ok(Reply::Ack)
+            }
+            _ => Ok(Reply::Ack),
+        }
+    }
+
     fn answer(&mut self, id: RequestId, answer: Result<Reply, ProtoError>) {
         let event = match answer {
             Ok(reply) => Event::Reply { id, reply },
@@ -352,6 +452,20 @@ impl Inner {
         };
         self.push(1, event);
     }
+}
+
+/// What it says when it takes no write.
+fn refusal(cmd: &Command) -> ProtoError {
+    let (code, reason) = match cmd {
+        Command::EditSidebar { .. }
+        | Command::MoveSession { .. }
+        | Command::SetGithubBoard { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
+        Command::NewSession { .. } => (ErrorCode::BadRequest, Reason::FolderMissing),
+        Command::PromoteOrchestrator { .. } => (ErrorCode::Conflict, Reason::OrchestratorExists),
+        Command::OpenFolder { .. } => (ErrorCode::NotFound, Reason::AppMissing),
+        _ => (ErrorCode::NotFound, Reason::SessionNotFound),
+    };
+    ProtoError::because(code, reason, "refused by the made-up Host")
 }
 
 struct TestClient {

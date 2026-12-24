@@ -47,6 +47,7 @@ Points are units × 1.2. Read from the source by the test (`--no-capture` prints
 | icon slot | `scale.rs` | 20 | 24.0 | 24.0 |
 | icon button | `scale.rs` | 28 | 33.6 | 33.6 |
 | icon extra small | `kit.rs` | 11.5 | 13.8 | 13.8 |
+| icon small | `kit.rs` | 14 | 16.8 | 16.8 |
 | icon medium | `kit.rs` | 17 | 20.4 | 20.4 |
 | switch height | `kit.rs` | 28 | 33.6 | 33.6 |
 | switch segment | `kit.rs` | 36 | 43.2 | 43.2 |
@@ -56,6 +57,7 @@ Points are units × 1.2. Read from the source by the test (`--no-capture` prints
 | bar start | `chrome.rs` | 12 | 14.4 | 14.4 |
 | bar gap | `chrome.rs` | 2 | 2.4 | 2.4 |
 | bar project | `chrome.rs` | 140 | 168.0 | 168.0 |
+| title field | `chrome.rs` | 320 | 384.0 | 384.0 |
 | row gap | `sidebar_measures.rs` | 2.2 | 2.6 | 2.6 |
 | row radius | `sidebar_measures.rs` | 7 | 8.4 | 8.4 |
 | project icon | `sidebar_measures.rs` | 13.4 | 16.1 | 16.1 |
@@ -67,11 +69,14 @@ Points are units × 1.2. Read from the source by the test (`--no-capture` prints
 | caret | `sidebar.rs` | 10 | 12.0 | 12.0 |
 | chat icon | `sidebar.rs` | 15 | 18.0 | 18.0 |
 | mark start | `sidebar.rs` | 1 | 1.2 | 1.2 |
+| selected check | `sidebar.rs` | 10.5 | 12.6 | 12.6 |
 | mark width | `sidebar.rs` | 2 | 2.4 | 2.4 |
 | footer row | `sidebar_footer.rs` | 36 | 43.2 | 43.2 |
 | avatar | `sidebar_footer.rs` | 18 | 21.6 | 21.6 |
 | avatar radius | `sidebar_footer.rs` | 4.5 | 5.4 | 5.4 |
 | avatar letters | `sidebar_footer.rs` | 8.5 | 10.2 | 10.2 |
+| session menu | `chrome.rs` | 260 | 312.0 | 312.0 |
+| new menu | `sidebar_top.rs` | 230 | 276.0 | 276.0 |
 | notice width | `toast.rs` | 320 | 384.0 | 384.0 |
 | notice bottom | `toast.rs` | 110 | 132.0 | 132.0 |
 | notice detail | `toast.rs` | 13 | 15.6 | 15.6 |
@@ -129,7 +134,7 @@ The places, measured in the drawn window by `the_frame_and_the_sidebar_have_the_
 - The reason in a notice wraps instead of being cut.
 - The sidebar is solid; the current one is slightly see-through on a Mac.
 - The person's name is "Você": the protocol does not send the name.
-- The "+" beside the search waits for MOE-1151. A click on a project folds it instead of opening its orchestrator, and a card's worker and reviewer are two rows with no header over them: projects and groups are MOE-1152.
+- The "+" beside the search has only "New conversation" (MOE-1151, ADR 0153, which has the differences of the session menus). A click on a project folds it instead of opening its orchestrator, and a card's worker and reviewer are two rows with no header over them: projects and groups are MOE-1152.
 
 ## Options considered
 

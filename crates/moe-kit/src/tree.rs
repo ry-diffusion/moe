@@ -7,12 +7,12 @@ use rune_kit::{HoverCard, Kit, Placement, State};
 use crate::button::pressable;
 use crate::controls::{Tone, ink};
 use crate::icons;
-use crate::motion::{grow_last, moves};
+use crate::motion::{fade, grow_last, moves};
 use crate::values::{
     AVATAR, AVATAR_RADIUS, AVATAR_TEXT, CHAT_ICON, DOT_ROW, DROP_LINE, GLYPH, GLYPH_MD, IC_CARET,
-    IC_XS, MARK_LEFT, MARK_W, PAD_AGENT, PAD_MORE, PAD_SESSION, PROJECT_ICON, RAD_ROW, RAD_SM,
-    REST, REST_AWAY, ROW_AGENT, ROW_LIST, SECTION_H, SP_1, SP_2, SP_3, SP_5, SUMMARY_W,
-    initial_fill,
+    IC_XS, LINE, MARK_LEFT, MARK_W, PAD_AGENT, PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON,
+    RAD_MD, RAD_ROW, RAD_SM, REST, REST_AWAY, ROW_AGENT, ROW_LIST, SECTION_H, SP_1, SP_2, SP_3,
+    SP_4, SP_5, SUMMARY_W, initial_fill,
 };
 
 /// What a row says at a glance. It is never moving: a still window asks for no frame.
@@ -59,6 +59,8 @@ pub struct TreeRow {
     /// Quiet words at the end; an agent's are on its second line.
     pub note: Option<String>,
     pub selected: bool,
+    /// It is one of the ones selected to do something to all of them.
+    pub picked: bool,
     /// It changed here and the Host was not heard yet.
     pub saving: bool,
     pub drop: Option<Drop>,
@@ -77,6 +79,7 @@ impl TreeRow {
             calls: None,
             note: None,
             selected: false,
+            picked: false,
             saving: false,
             drop: None,
         }
@@ -161,11 +164,46 @@ pub fn caret(k: &Kit, folded: bool) -> El {
         .a11y_hidden()
 }
 
-/// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one. Add `on_press` to what
+/// The square of a selected session, in the place of its engine.
+fn check(k: &Kit) -> El {
+    let drawn = icon(&icons::CHECK, PICK_CHECK).color(k.c.text_contrast);
+    row()
+        .key("picked")
+        .size(SP_4, SP_4)
+        .center()
+        .radius(RAD_SM)
+        .fill(k.c.text_accent)
+        .child(drawn)
+        .a11y_hidden()
+}
+
+/// What can be done to the selected ones, under the list: how many they are, and the buttons.
+pub fn selection_bar(k: &Kit, words: String, ends: impl IntoIterator<Item = El>) -> El {
+    let words = text(words)
+        .font(k.ty.text_small_medium)
+        .color(k.c.text_base)
+        .truncate();
+    row()
+        .key("selection")
+        .w_full()
+        .px(SP_3)
+        .py(SP_2)
+        .gap(SP_2)
+        .items_center()
+        .radius(RAD_MD)
+        .border(LINE, k.c.text_accent.alpha(0.35))
+        .fill(k.c.layer_01)
+        .transition(fade())
+        .child(words.grow(1.0).shrink())
+        .children(ends)
+}
+
+/// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one; on a project it shows
+/// only while the pointer or the keyboard is there. Add `on_press` to what
 /// this returns.
 pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) -> El {
     let section = r.of == Of::Section;
-    let mark = r.selected.then(|| {
+    let mark = (r.selected && !r.picked).then(|| {
         let bar = el()
             .pin(Some(MARK_LEFT), Some(SP_2), None, Some(SP_2))
             .w(MARK_W)
@@ -186,7 +224,7 @@ pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) ->
         Of::Section => (k.ty.small, k.c.text_faint, k.c.text_muted),
         Of::Project(_) => (k.ty.ui, k.c.text_base, k.c.text_base),
         Of::More => (k.ty.ui, k.c.text_faint, k.c.text_base),
-        _ if r.selected => (k.ty.ui_medium, k.c.text_base, k.c.text_base),
+        _ if r.selected || r.picked => (k.ty.ui_medium, k.c.text_base, k.c.text_base),
         _ => (k.ty.ui, k.c.text_muted, k.c.text_base),
     };
     let slot = |e: El| row().size(GLYPH_MD, GLYPH_MD).center().child(e);
@@ -208,6 +246,11 @@ pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) ->
             (height, start, Some(slot(drawn)))
         }
         Of::More => (ROW_LIST, PAD_MORE, None),
+    };
+    let before = if r.picked {
+        Some(slot(check(k)))
+    } else {
+        before
     };
     let small = |s: &String, color| text(s.clone()).font(k.ty.small).color(color).nowrap();
     let title = text(r.title.clone())
@@ -236,6 +279,7 @@ pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) ->
                 .child(title.grow(1.0))
                 .children(note)
                 .children(sign)
+                .children(end.map(|e| e.group_opacity(0.0, 1.0)))
         }
         Of::Agent(_) => {
             let under = line()
@@ -291,7 +335,7 @@ pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) ->
         .role("treeitem")
         .level(level)
         .label(r.said.clone())
-        .a11y_selected(r.selected)
+        .a11y_selected(r.selected || r.picked)
         .busy(r.saving)
         .focusable(true)
         .press_on_return()
@@ -306,6 +350,12 @@ pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) ->
         base
     } else {
         k.overlay_state(base, State::Rest, false, true)
+    };
+    let base = if r.picked {
+        base.fill(k.c.pressed)
+            .border(LINE, k.c.text_accent.alpha(0.45))
+    } else {
+        base
     };
     let base = base
         .children(mark)

@@ -53,6 +53,7 @@ pub const TAB_GAP: f32 = z(2.0);
 
 /// `kit.rs`: the sizes of an icon, small to large, and the caret of a row that opens (`sidebar.rs`).
 pub const IC_XS: f32 = z(11.5);
+pub const IC_SM: f32 = z(14.0);
 pub const IC_MD: f32 = z(17.0);
 pub const IC_CARET: f32 = z(10.0);
 pub const GLYPH: f32 = z(16.0);
@@ -80,6 +81,11 @@ pub const CHROME: rune::Chrome = rune::Chrome {
 pub const BAR_GAP: f32 = z(2.0);
 /// The project's name in the bar is cut at this width; the title has the rest.
 pub const BAR_PROJECT_W: f32 = z(140.0);
+/// The field the title becomes while it is being changed.
+pub const RENAME_W: f32 = z(320.0);
+/// The menus of a session and of what can be started are at least this wide.
+pub const MENU_SESSION_W: f32 = z(260.0);
+pub const MENU_NEW_W: f32 = z(230.0);
 pub const SEG_H: f32 = z(28.0);
 pub const SEG_ICON_W: f32 = z(36.0);
 pub const SEG_RADIUS: f32 = z(8.0);
@@ -103,6 +109,8 @@ pub const DOT_ROW: f32 = SP_1;
 pub const CHAT_ICON: f32 = z(15.0);
 pub const MARK_LEFT: f32 = z(1.0);
 pub const MARK_W: f32 = z(2.0);
+/// The check of a selected session, on a square as large as [`SP_4`].
+pub const PICK_CHECK: f32 = z(10.5);
 
 // The notices: `toast.rs`.
 pub const TOAST_W: f32 = z(320.0);
@@ -475,6 +483,7 @@ mod tests {
         ("icon slot", "scale.rs", "GLYPH_MD: f32 = ", GLYPH_MD),
         ("icon button", "scale.rs", "GLYPH_LG: f32 = ", GLYPH_LG),
         ("icon extra small", "kit.rs", "IC_XS: f32 = ", IC_XS),
+        ("icon small", "kit.rs", "IC_SM: f32 = ", IC_SM),
         ("icon medium", "kit.rs", "IC_MD: f32 = ", IC_MD),
         ("switch height", "kit.rs", "SEG_H: f32 = ", SEG_H),
         ("switch segment", "kit.rs", "SEG_ICON_W: f32 = ", SEG_ICON_W),
@@ -502,6 +511,12 @@ mod tests {
             "chrome.rs",
             "\"tb-project\".into()).min_w_0().max_w(z(",
             BAR_PROJECT_W,
+        ),
+        (
+            "title field",
+            "chrome.rs",
+            "= if m.renaming {\n            div().w(z(",
+            RENAME_W,
         ),
         (
             "row gap",
@@ -559,6 +574,12 @@ mod tests {
             "div().absolute().left(z(",
             MARK_LEFT,
         ),
+        (
+            "selected check",
+            "sidebar.rs",
+            "icon(ph!(\"check\"), ",
+            PICK_CHECK,
+        ),
         ("mark width", "sidebar.rs", "bottom(z(SP_2)).w(z(", MARK_W),
         (
             "footer row",
@@ -579,6 +600,8 @@ mod tests {
             "AVATAR_TEXT: f32 = ",
             AVATAR_TEXT,
         ),
+        ("session menu", "chrome.rs", "menu.min_w(z(", MENU_SESSION_W),
+        ("new menu", "sidebar_top.rs", "menu.min_w(z(", MENU_NEW_W),
         ("notice width", "toast.rs", "TOAST_W: f32 = ", TOAST_W),
         (
             "notice bottom",

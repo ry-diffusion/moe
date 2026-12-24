@@ -18,6 +18,7 @@ macro_rules! phosphor {
 phosphor! {
     ARROW_CLOCKWISE "arrow-clockwise",
     ARROW_DOWN "arrow-down",
+    BOOKMARK_SIMPLE "bookmark-simple",
     CARET_DOWN "caret-down",
     CARET_LEFT "caret-left",
     CARET_RIGHT "caret-right",

@@ -13,14 +13,15 @@ use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
 
 use crate::app::{State, Surface};
-use crate::commands::dialogs;
+use crate::commands::{dialogs, row_menu};
 use crate::load::LoadError;
 use crate::model::{Event, Patience, Read};
 use crate::tree::{Mark, card_of, folder, mark, project_name, project_of};
-use crate::writes::{self, End};
+use crate::writes::End;
 
 mod conversation;
 pub mod github;
+mod session;
 mod sidebar;
 
 pub(crate) use conversation::talk_key;
@@ -53,6 +54,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     card_dialog(s, &k, &mut layer, cx.window_size());
     github::github(s, &k, &mut layer, cx.window_size());
     dialogs(s, &k, &mut layer, cx.window_size());
+    row_menu(s, &k, &mut layer);
+    session::questions(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
     root(base, layer)
 }
@@ -117,7 +120,7 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .filter(|p| p.patience == Patience::Slow);
     let mut all: Vec<Toast> = slow
         .map(|p| {
-            let doing = i.t(&format!("{}-doing", writes::what(&p.command)));
+            let doing = i.t(&format!("{}-doing", p.what));
             let said = Notice {
                 title: i.t("write-slow"),
                 detail: Some(doing),
@@ -140,7 +143,8 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
             End::NotSent => (Tone::Warning, Some(i.t("write-not-sent"))),
             End::Unknown => (Tone::Warning, Some(i.t("write-unknown"))),
         };
-        let undo = done.then(|| {
+        let back = matches!(n.end, End::Done { undo: Some(_) });
+        let undo = back.then(|| {
             notice_action(k, &format!("undo-{id}"), i.t("write-undo"), tone).on_press(
                 move |s: &mut State, tx: &mut Tx| {
                     s.send(tx.clock(), Event::Undo(id));
@@ -176,6 +180,12 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::SessionNotFound) => s.i18n.t("why-session-gone"),
         Some(Reason::ProjectNotFound) => s.i18n.t("why-project-gone"),
         Some(Reason::GroupNotFound) => s.i18n.t("why-group-gone"),
+        Some(Reason::EmptyName) => s.i18n.t("why-empty-name"),
+        Some(Reason::FolderMissing) => s.i18n.t("why-folder-gone"),
+        Some(Reason::AppMissing) => s.i18n.t("why-no-app"),
+        Some(Reason::NotAChat) => s.i18n.t("why-not-a-chat"),
+        Some(Reason::OrchestratorExists) => s.i18n.t("why-orchestrator"),
+        Some(Reason::WorkerWorktree) => s.i18n.t("why-worktree"),
         Some(Reason::RepositoryInvalid) => s.i18n.t("why-repository"),
         Some(Reason::PersonInvalid) => s.i18n.t("why-person"),
         Some(Reason::PrivateListMissing) => s.i18n.t("why-private-list"),

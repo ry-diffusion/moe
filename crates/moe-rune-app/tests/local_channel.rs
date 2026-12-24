@@ -15,21 +15,37 @@ use moe_host::hub::Hub;
 use moe_host::ownership::{Owner, Ownership, acquire};
 use moe_i18n::Lang;
 use moe_rune::app::{State, app};
+use moe_rune::writes::End;
 use moe_rune_app::this_computer;
-use rune::{Env, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 const CHILD: &str = "MOE_TEST_RUNE_LOCAL_CHILD";
-const NAME: &str = "the_app_opens_connected_and_follows_the_owner_with_no_network_socket";
 
 #[test]
 fn the_app_opens_connected_and_follows_the_owner_with_no_network_socket() {
+    alone(
+        "the_app_opens_connected_and_follows_the_owner_with_no_network_socket",
+        scenario,
+    );
+}
+
+#[test]
+fn what_is_done_to_sessions_is_taken_by_a_real_host() {
+    alone(
+        "what_is_done_to_sessions_is_taken_by_a_real_host",
+        session_actions,
+    );
+}
+
+/// Runs the test `name` in a process and a HOME of its own.
+fn alone(name: &str, scenario: fn()) {
     if std::env::var_os(CHILD).is_some() {
         return scenario();
     }
     let home = moe_tmp::TempPath::dir("rl");
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     child
-        .args(["--exact", NAME, "--nocapture"])
+        .args(["--exact", name, "--nocapture"])
         .env(CHILD, "1")
         .env("HOME", &*home);
     for var in [
@@ -78,22 +94,28 @@ fn network_sockets() -> Vec<String> {
 struct Moe {
     _server: LocalServer,
     _owner: Ownership,
-    _actor: HostActor,
+    actor: HostActor,
 }
 
 fn moe(title: &str) -> Moe {
+    moe_with(&[title])
+}
+
+fn moe_with(titles: &[&str]) -> Moe {
     const { assert!(moe_host::IN_MEMORY_STORE, "never on moe.db") };
     let mut host = Host::new();
     host.headless = true;
-    let id = host.insert_session(
-        AgentKind::Claude,
-        "/exemplo".into(),
-        None,
-        None,
-        Level::default(),
-        "default",
-    );
-    host.session_mut(id).unwrap().title = title.into();
+    for title in titles {
+        let id = host.insert_session(
+            AgentKind::Claude,
+            "/exemplo".into(),
+            None,
+            None,
+            Level::default(),
+            "default",
+        );
+        host.session_mut(id).unwrap().title = (*title).into();
+    }
     let actor = HostActor::start(host);
     let (h, hub) = (actor.handle(), Hub::default());
     let (served, shell) = (hub.clone(), Default::default());
@@ -111,7 +133,7 @@ fn moe(title: &str) -> Moe {
     Moe {
         _server: server,
         _owner: owner,
-        _actor: actor,
+        actor,
     }
 }
 
@@ -156,4 +178,107 @@ fn scenario() {
     until(&mut a, "Depois de reabrir");
     until(&mut b, "Depois de reabrir");
     assert_eq!(network_sockets(), Vec::<String>::new());
+}
+
+/// Of each session of the Host: its key, its title, whether it is archived, and its role.
+type Listed = Vec<(String, String, bool, String)>;
+
+/// Frames until the Host has it so, with nothing refused on the way.
+fn host_has(rt: &mut Runtime<State>, moe: &Moe, what: &str, so: impl Fn(&Listed) -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let list = moe.actor.handle().test_read("list", |h| {
+            let one = |s: &moe_host::session::Session| {
+                (s.key.clone(), s.title.clone(), s.archived, s.role.clone())
+            };
+            h.sessions.iter().map(one).collect::<Listed>()
+        });
+        let list = list.unwrap();
+        let told = &rt.state.model.notices;
+        let done = |n: &moe_rune::writes::Notice| matches!(n.end, End::Done { .. });
+        assert!(told.iter().all(done), "{what}: {told:?}");
+        if so(&list) && rt.state.model.pending.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < end, "{what}: {list:?}");
+        std::thread::sleep(Duration::from_millis(10));
+        rt.frame(0.01);
+    }
+}
+
+/// The fixture of `moe-rune` says yes and no as we think the Host does. Here the same buttons are pressed over the Host itself.
+fn session_actions() {
+    let moe = moe_with(&["Três", "Dois", "Um"]);
+    let here = this_computer("Este computador".into(), moe_host::local::my_socket());
+    let mut rt = app(State::new(Lang::PtBr, vec![here]))
+        .headless_runtime((1200.0, 1000.0), Env::new(false, 1.0));
+    let rt = &mut rt;
+    until(rt, "Três");
+    let key = |title: &str| {
+        let title = title.to_string();
+        let find = move |h: &Host| {
+            h.sessions
+                .iter()
+                .find(|s| s.title == title)
+                .unwrap()
+                .key
+                .clone()
+        };
+        moe.actor.handle().test_read("key", find).unwrap()
+    };
+    let (one, two) = (key("Um"), key("Dois"));
+    let press = |rt: &mut Runtime<State>, keys: &[&str]| {
+        for key in keys {
+            until(rt, &format!("Some(\"{key}\")"));
+            rt.click(key);
+            rt.frame(0.5);
+        }
+    };
+    let out = |list: &Listed| {
+        let archived = list.iter().filter(|s| s.2);
+        archived.map(|s| s.1.clone()).collect::<Vec<_>>()
+    };
+    let undo = KeyEvent {
+        key: Key::Command('z'),
+        mods: Mods::CMD,
+    };
+
+    press(
+        rt,
+        &[&format!("session-{one}"), "talk-more", "talk-archive"],
+    );
+    host_has(rt, &moe, "archive", |l| out(l) == ["Um"]);
+    rt.key(undo.clone());
+    host_has(rt, &moe, "undo", |l| out(l).is_empty());
+    press(rt, &["talk-more", "talk-archive"]);
+    host_has(rt, &moe, "archive again", |l| out(l) == ["Um"]);
+    press(rt, &["talk-more", "talk-unarchive"]);
+    host_has(rt, &moe, "unarchive", |l| out(l).is_empty());
+
+    rt.state.picked = vec![one.clone(), two.clone()];
+    press(rt, &["bulk-archive"]);
+    host_has(rt, &moe, "archive two", |l| out(l) == ["Um", "Dois"]);
+    rt.key(undo);
+    host_has(rt, &moe, "undo two", |l| out(l).is_empty());
+
+    press(rt, &["talk-more", "talk-rename"]);
+    until(rt, "Some(\"rename\")");
+    rt.frame(0.5);
+    for c in "Outro nome".chars() {
+        rt.key(KeyEvent::from(Key::Text(c.into())));
+    }
+    rt.key(KeyEvent::from(Key::Enter));
+    let named = |l: &Listed| l.iter().any(|s| s.0 == one && s.1 == "Outro nome");
+    host_has(rt, &moe, "rename", named);
+    press(rt, &["talk-more", "talk-copy"]);
+    until(rt, "Conversa copiada como Markdown");
+    press(rt, &["talk-more", "talk-orchestrator"]);
+    let leads = |l: &Listed| l.iter().any(|s| s.0 == one && s.3 == "coordinator");
+    host_has(rt, &moe, "orchestrator", leads);
+    press(rt, &[&format!("session-{two}"), "talk-more", "talk-fork"]);
+    host_has(rt, &moe, "fork", |l| l.len() == 4);
+    press(rt, &[&format!("session-{two}"), "talk-more", "talk-delete"]);
+    press(rt, &["delete-yes"]);
+    let gone = |l: &Listed| l.len() == 3 && l.iter().all(|s| s.0 != two);
+    host_has(rt, &moe, "delete", gone);
 }

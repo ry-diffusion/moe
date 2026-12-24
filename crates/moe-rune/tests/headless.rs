@@ -45,7 +45,7 @@ fn every_state_is_drawn() {
         ("conversation-empty", "3", "conversation-empty"),
         ("offline", "3", "connection-trouble"),
         ("lost-link", "3", "connection-trouble"),
-        ("search", "3", "commands-option-search"),
+        ("search", "3", "commands-option-session-open"),
         ("search-found", "3", "commands-option-session:s9"),
         ("search-none", "3", "Nada com essas palavras"),
         ("many", "3", "session-s0"),
@@ -56,6 +56,17 @@ fn every_state_is_drawn() {
         ("moved", "3", "Projeto movido"),
         ("help", "3", "help-search"),
         ("more", "3", "more-reload"),
+        ("new-menu", "3", "new-chat"),
+        ("session-menu", "3", "talk-rename"),
+        ("session-menu-remote", "3", "Só dá para fazer no computador"),
+        ("row-menu", "3", "talk-archive"),
+        ("open-in", "3", "open-in-zed"),
+        ("delete", "3", "Não dá para desfazer"),
+        ("delete-many", "3", "Apagar 2 sessões?"),
+        ("replace", "3", "Trocar o orquestrador?"),
+        ("selection", "3", "2 selecionados"),
+        ("renaming", "3", "rename"),
+        ("archived", "3", "Arquivada"),
     ];
     // One program per scene and theme, four scenes at a time (`threads-required` in .config/nextest.toml).
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -84,6 +95,34 @@ fn every_state_is_drawn() {
             });
         }
     });
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build has the headless flags only with the feature `rune/tooling`"
+)]
+fn the_plus_of_a_project_is_drawn_under_the_pointer() {
+    let script = out("over-project.json");
+    std::fs::write(
+        &script,
+        r#"[{"t":1.5,"type":"move","key":"project-/exemplo/proj-a"}]"#,
+    )
+    .unwrap();
+    for theme in ["light", "dark"] {
+        let images = [true, false].map(|over| {
+            let png = out(&format!("new-in-{over}-{theme}.png"));
+            let mut args = vec![
+                "--scene", "ready", "--theme", theme, "--at", "3", "--snap", &png,
+            ];
+            if over {
+                args.extend(["--script", &script]);
+            }
+            run(&args);
+            std::fs::read(&png).unwrap()
+        });
+        assert_ne!(images[0], images[1], "{theme}: nothing shows");
+    }
 }
 
 #[test]

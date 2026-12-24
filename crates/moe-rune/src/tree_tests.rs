@@ -44,7 +44,7 @@ impl Seen {
     /// Does it and gives the sections and the projects, in order.
     fn after(&mut self, cmd: &Command) -> Vec<String> {
         assert!(
-            crate::writes::apply(cmd, &mut self.projects, &mut self.sessions),
+            crate::writes::apply(cmd, "", &mut self.projects, &mut self.sessions),
             "{cmd:?} changes nothing"
         );
         order(&self.all())
