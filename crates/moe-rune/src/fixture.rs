@@ -7,11 +7,11 @@ use moe_core::{Tool, ToolStatus};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
-    BoardSnapshotReply, BranchesReply, CardView, Command, Envelope, ErrorCode, Event, IndexedItem,
-    Item, Lane, LayoutOp, Markdown, Notice, NoticesReply, PROTOCOL, PlanStatus, PlanStep,
-    ProjectsReply, ProtoError, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits,
-    SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply,
-    SidebarLayout, TranscriptPage,
+    BoardSnapshotReply, BranchesReply, CardView, Command, Envelope, ErrorCode, Event, GithubBoard,
+    GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp, Markdown, Notice, NoticesReply,
+    PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, Reason, Reply, RequestId,
+    ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted,
+    SessionStatus, SessionsReply, SidebarLayout, TranscriptPage,
 };
 use rune::Waker;
 
@@ -289,6 +289,7 @@ fn is_write(cmd: &Command) -> bool {
             | Command::SwitchBranch { .. }
             | Command::DismissNotice { .. }
             | Command::ActNotice { .. }
+            | Command::SetGithubBoard { .. }
     )
 }
 
@@ -368,6 +369,17 @@ impl TestHost {
     /// The writes that arrived, in order.
     pub fn wrote(&self) -> Vec<Command> {
         self.with(|h| h.wrote.clone())
+    }
+
+    /// A session of its list changes, and it tells.
+    pub fn change(&self, session: SessionInfo) {
+        self.with(|h| {
+            let old = |s: &&mut SessionInfo| s.session_id == session.session_id;
+            if let Some(old) = h.sessions.iter_mut().find(old) {
+                *old = session.clone();
+            }
+            h.push(1, Event::SessionUpserted { session });
+        });
     }
 
     /// A live event.
@@ -466,9 +478,14 @@ impl Inner {
     }
 
     fn write(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
+        let about = crate::writes::about(cmd);
+        // As the real one: one id it does not know, or an empty one, and nothing is done.
+        let known = |id: &String| self.sessions.iter().any(|s| s.session_id == *id);
+        if !about.iter().all(known) {
+            return Err(refusal(cmd));
+        }
         let what = crate::writes::what(cmd, &self.sessions);
         crate::writes::apply(cmd, what, &mut self.projects, &mut self.sessions);
-        let about = crate::writes::about(cmd);
         let of = self
             .sessions
             .iter()
@@ -567,9 +584,9 @@ fn refusal(cmd: &Command) -> ProtoError {
         Command::DismissNotice { .. } | Command::ActNotice { .. } => {
             (ErrorCode::NotFound, Reason::NoticeGone)
         }
-        Command::EditSidebar { .. } | Command::MoveSession { .. } => {
-            (ErrorCode::NotFound, Reason::ProjectNotFound)
-        }
+        Command::EditSidebar { .. }
+        | Command::MoveSession { .. }
+        | Command::SetGithubBoard { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
         Command::NewSession { .. } => (ErrorCode::BadRequest, Reason::FolderMissing),
         Command::PromoteOrchestrator { .. } => (ErrorCode::Conflict, Reason::OrchestratorExists),
         Command::OpenFolder { .. } => (ErrorCode::NotFound, Reason::AppMissing),
@@ -677,6 +694,21 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             cards: cards(),
         }
         .into()),
+        (Command::GetGithubBoard { .. }, _) => Ok(GithubStatus {
+            board: GithubBoard {
+                repo: "exemplo/proj-a".into(),
+                people: vec!["ana".into()],
+                ..GithubBoard::default()
+            },
+            ..GithubStatus::default()
+        }
+        .into()),
+        (Command::PreviewGithubBoard { .. }, _) => Ok(GithubPreview {
+            out: vec!["2 cards viram issues".into()],
+            back: vec![],
+            held: vec!["EXA-12: o título tem um e-mail".into()],
+        }
+        .into()),
         _ => Err(ProtoError::new(ErrorCode::Forbidden, "not here")),
     }
 }
@@ -730,6 +762,9 @@ pub fn cards() -> Vec<CardView> {
         model: None,
         agent: None,
         queue_place: None,
+        issue: None,
+        person: None,
+        public_spec: false,
     };
     vec![
         card(

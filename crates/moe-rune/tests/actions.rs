@@ -2,6 +2,7 @@
 
 use moe_i18n::{I18n, Lang};
 use moe_proto::client::{Link, Refusal};
+use moe_proto::{Command, GithubBoard};
 use moe_rune::actions::{ACTIONS, Group, find, search};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::fixture::{Scenario, TestHost, state, window};
@@ -455,4 +456,46 @@ fn both_dialogs_grow_and_shrink_and_with_reduce_motion_only_fade() {
             assert!(way.iter().any(|s| s.1 < 0.99), "{dialog} did not fade");
         }
     }
+}
+
+#[test]
+fn a_board_goes_on_github_only_over_the_dry_run_of_the_same_choices() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(window(vec![host.named("a")]));
+    rt.click("session-s0");
+    run(&mut rt, 1.0);
+    rt.click("talk-more");
+    run(&mut rt, 0.5);
+    rt.click("talk-github");
+    run(&mut rt, 1.0);
+    assert_eq!(rt.state.surface, Some(Surface::Github));
+    assert_eq!(rt.state.github.repo.text, "exemplo/proj-a");
+    assert!(get(&rt, "github-on").is_none(), "nothing was shown yet");
+    let sent = |on, people: &[&str]| Command::SetGithubBoard {
+        project: "/exemplo/proj-a".into(),
+        board: GithubBoard {
+            on,
+            repo: "exemplo/proj-a".into(),
+            number: None,
+            people: people.iter().map(|p| p.to_string()).collect(),
+        },
+    };
+    rt.click("github-preview");
+    run(&mut rt, 0.5);
+    assert_eq!(host.wrote(), [sent(false, &["ana"])]);
+    assert!(says(&rt, "dry-run", "2 cards viram issues"));
+    // Other choices than the ones shown: these are shown first.
+    rt.state.github.people.replace_text("ana, bia");
+    rt.click("github-on");
+    run(&mut rt, 0.5);
+    assert_eq!(host.wrote().last(), Some(&sent(false, &["ana", "bia"])));
+    rt.click("github-on");
+    run(&mut rt, 0.5);
+    assert_eq!(host.wrote().last(), Some(&sent(true, &["ana", "bia"])));
+    // A number that is not one goes nowhere.
+    rt.state.github.number.replace_text("quatro");
+    let before = host.wrote().len();
+    rt.click("github-preview");
+    run(&mut rt, 0.5);
+    assert_eq!(host.wrote().len(), before);
 }

@@ -249,6 +249,8 @@ fn record(state: State) -> Record {
         host: None,
         target: None,
         slot: None,
+        outputs: vec![],
+        needed: None,
     }
 }
 
@@ -336,4 +338,13 @@ fn the_reasons_carry_their_numbers() {
     assert_eq!(why_text(&Why::Jobserver), "Waiting for jobserver…");
     assert_eq!(gb(0), "0,0");
     assert_eq!(duration(3_725), "1h 2m");
+}
+
+#[test]
+fn outputs_stay_inside_the_project() {
+    let file = |path: &str| TasksFile::parse(&format!("[[task]]\nname = \"a\"\ncmd = \"make\"\noutputs = [\"{path}\"]\n"));
+    assert!(file("target/x86_64-apple-darwin/debug/moe").is_ok() && file("target/.cache").is_ok());
+    for bad in ["/etc/passwd", "../up", "a/../../b", "a//b", "a/", "", ".", "-rf", "a b", "$HOME/x", "~/x"] {
+        assert!(matches!(file(bad), Err(TasksError::BadOutput { .. })), "{bad:?}");
+    }
 }

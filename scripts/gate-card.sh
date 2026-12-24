@@ -40,13 +40,6 @@ scope() {
   if [ "$mode" = subset ]; then for c in $affected; do printf ' -p %s' "$c"; done; else printf ' --workspace'; fi
 }
 
-# nextest filter: the reverse deps of every affected crate (rdeps includes the crate), minus the daemon (its own step).
-filter() {
-  f=""
-  for c in $affected; do f="${f:+$f | }rdeps($c)"; done
-  printf '(%s) & not package(moe-daemon)' "$f"
-}
-
 has_nextest() { [ "${GATE_DRY_RUN:-}" = 1 ] || cargo nextest --version >/dev/null 2>&1; }
 
 # The tests that already passed as they are stay out (ADR 0154).
@@ -54,7 +47,11 @@ nextest() { run python3 -I "$here/test-cache.py" -- cargo nextest run "$@"; }
 
 has_crate() { case " $affected " in *" $1 "*) return 0 ;; esac; return 1; }
 
-echo "[gate-card] phase=$phase mode=$mode step=$step ${reason:+($reason)} affected: ${affected:-all}"
+# With the memory of the passed tests the test step proves the whole suite, so the tree that passes needs no second gate at the integrate
+# (ADR 0155). Moe takes "subset" and "none" for a partial gate; "changed" says that only what was left out was already proved.
+shown=$mode
+if [ "$mode" = subset ] && has_nextest; then shown=changed; fi
+echo "[gate-card] phase=$phase mode=$shown step=$step ${reason:+($reason)} affected: ${affected:-all}"
 
 case "$mode:$step" in
   *:plan) exit 0 ;;
@@ -76,7 +73,8 @@ case "$step" in
       # The daemon's process tests run in the daemon step: `--workspace` unifies features they cannot take (ADR 0093 item 5).
       run cargo test $(scope) --quiet
     elif [ "$mode" = subset ]; then
-      nextest --workspace --profile card --no-tests=pass -E "$(filter)"
+      # Every test, not only those of the affected crates: some read the files of a crate they do not depend on. The memory leaves out the rest.
+      nextest --workspace --profile card --no-tests=pass -E 'not package(moe-daemon)'
     else
       nextest --workspace --profile full --no-tests=pass -E 'not package(moe-daemon)'
     fi ;;

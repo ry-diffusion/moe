@@ -424,3 +424,46 @@ fn the_panel_draws_again_only_when_what_it_shows_changed(cx: &mut gpui::TestAppC
     m.update(vcx, |m, cx| m.set_setting_flag(&SettingKey::AutoArchive, !m.auto_archive, cx));
     assert_ne!(stamp(&m, vcx), before);
 }
+
+/// Scrolls the page until `sel` is in view, then clicks it: a click below the fold lands on nothing.
+fn reach(vcx: &mut gpui::VisualTestContext, sel: &'static str) {
+    for _ in 0..40 {
+        let (page, at) = (vcx.debug_bounds("settings-page").expect("the page"), vcx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel} is drawn")));
+        if at.top() >= page.top() && at.bottom() <= page.bottom() {
+            return click(vcx, sel);
+        }
+        let step = if at.bottom() > page.bottom() { -60. } else { 60. };
+        vcx.simulate_event(gpui::ScrollWheelEvent { position: page.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(step))), ..Default::default() });
+        settle_page(vcx);
+    }
+    panic!("{sel} never came into view: {:?} in {:?}", vcx.debug_bounds(sel), vcx.debug_bounds("settings-page"));
+}
+
+/// Card MOE-1160: a project's board on GitHub is set up on the Connections page. Nothing is sent while it is off, "switch on" is offered only
+/// after the dry run, and what the Host refuses is said in the user's words.
+#[gpui::test]
+fn the_board_on_github_is_set_up_on_the_connections_page(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = opened(cx);
+    super::set_projects(&m, vcx, &["/nonexistent/proj-gh".into()]);
+    search(&m, vcx, "");
+    page(&m, vcx, 7);
+    settle_page(vcx);
+    assert!(vcx.debug_bounds("gh-form").is_none());
+    reach(vcx, "gh-setup-proj-gh");
+    let drawn = |vcx: &mut gpui::VisualTestContext, sel: &'static str| {
+        (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            settle_page(vcx);
+            vcx.debug_bounds(sel).is_some()
+        })
+    };
+    // The buttons wait for what the Host has.
+    assert!(drawn(vcx, "gh-state") && vcx.debug_bounds("gh-preview").is_some());
+    assert!(vcx.debug_bounds("gh-on").is_none(), "not before a dry run");
+    // An empty repository is refused, and the form stays as it was.
+    reach(vcx, "gh-preview");
+    assert!(drawn(vcx, "gh-error"), "the refusal is said");
+    assert!(vcx.debug_bounds("gh-on").is_none());
+    reach(vcx, "gh-setup-proj-gh");
+    assert!(vcx.debug_bounds("gh-form").is_none(), "the same button closes it");
+}

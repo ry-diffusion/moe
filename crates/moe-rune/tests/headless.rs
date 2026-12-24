@@ -78,7 +78,9 @@ fn every_state_is_drawn() {
         ("group-name", "3", "group-save"),
         ("notices", "3", "há 10 min · Falta pouco"),
     ];
-    for (scene, at, expected) in states {
+    // One program per scene and theme, four scenes at a time (`threads-required` in .config/nextest.toml).
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let draw = |(scene, at, expected): (&str, &str, &str)| {
         let images = ["light", "dark"].map(|theme| {
             let name = format!("{scene}-{at}-{theme}");
             let (png, tree) = (out(&format!("{name}.png")), out(&format!("{name}.json")));
@@ -93,6 +95,43 @@ fn every_state_is_drawn() {
             png
         });
         assert_ne!(images[0], images[1], "{scene} is the same in both themes");
+    };
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(state) = states.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    draw(*state);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build has the headless flags only with the feature `rune/tooling`"
+)]
+fn the_plus_of_a_project_is_drawn_under_the_pointer() {
+    let script = out("over-project.json");
+    std::fs::write(
+        &script,
+        r#"[{"t":1.5,"type":"move","key":"project-/exemplo/proj-a"}]"#,
+    )
+    .unwrap();
+    for theme in ["light", "dark"] {
+        let images = [true, false].map(|over| {
+            let png = out(&format!("new-in-{over}-{theme}.png"));
+            let mut args = vec![
+                "--scene", "ready", "--theme", theme, "--at", "3", "--snap", &png,
+            ];
+            if over {
+                args.extend(["--script", &script]);
+            }
+            run(&args);
+            std::fs::read(&png).unwrap()
+        });
+        assert_ne!(images[0], images[1], "{theme}: nothing shows");
     }
 }
 

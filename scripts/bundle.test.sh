@@ -20,11 +20,8 @@ tool bin/cargo <<'S'
 [ "$FAIL" != compile ] || exit 1
 echo local >>built; mkdir -p target/debug; cp new-moe target/debug/moe
 S
-tool scripts/remote-mac-build.sh <<'S'
-#!/bin/sh
-[ "$FAIL" != compile ] || exit 1
-echo "remote $1" >>built; mkdir -p target/remote/debug; cp new-moe target/remote/debug/moe
-S
+cp "$root/scripts/mac-build.sh" scripts/
+tool bin/uname <<<$'#!/bin/sh\necho Darwin'
 tool scripts/build-plugins.sh <<'S'
 #!/bin/sh
 [ "$FAIL" != plugins ]
@@ -54,27 +51,29 @@ case "$FAIL $1" in "swap "*.new) exit 1;; esac
 exec /bin/mv "$@"
 S
 
-run() { # <failing step or none> <build host or empty>
-  FAIL=$1 MOE_BUILD_HOST=$2 PROFILE=debug MOE_BUNDLE_SNAPSHOT=0 MOE_LSREGISTER=true PATH="$tmp/bin:$PATH" bash ./bundle.sh >out 2>&1
+run() { # <failing step or none> <1 when the task mac-build already made the binaries, else empty>
+  FAIL=$1 MOE_PREBUILT=$2 PROFILE=debug MOE_BUNDLE_SNAPSHOT=0 MOE_LSREGISTER=true PATH="$tmp/bin:$PATH" bash ./bundle.sh >out 2>&1
 }
 previous() { rm -rf dist; mkdir -p dist/Moe.app/Contents/MacOS dist/Moe.app/Contents/Resources; echo old >dist/Moe.app/Contents/MacOS/Moe; echo old >dist/Moe.app/Contents/Resources/r; }
 only_the_app() { [ "$(ls -A dist)" = Moe.app ] || die "$1: left in dist: $(ls -A dist)"; [ ! -e target/.bundle.lock ] || die "$1: the lock stayed"; }
 
-for host in "" devbox; do
+for prebuilt in "" 1; do
   for step in compile plugins copy actool actool-silent sign verify swap; do
+    # Already compiled, there is no compile step to fail.
+    [ "$prebuilt$step" != 1compile ] || continue
     previous; rm -rf before; cp -Rp dist/Moe.app before
-    if run "$step" "$host"; then die "$step (host '$host') did not fail"; fi
-    diff -r before dist/Moe.app >&2 || die "$step (host '$host') changed the previous app"
-    only_the_app "$step (host '$host')"
+    if run "$step" "$prebuilt"; then die "$step (prebuilt '$prebuilt') did not fail"; fi
+    diff -r before dist/Moe.app >&2 || die "$step (prebuilt '$prebuilt') changed the previous app"
+    only_the_app "$step (prebuilt '$prebuilt')"
   done
-  previous; rm -f built
-  run none "$host" || die "a good run (host '$host') failed"
+  previous; rm -rf built target/mac-build
+  if [ -n "$prebuilt" ]; then mkdir -p target/mac-build/debug; cp new-moe target/mac-build/debug/moe; fi
+  run none "$prebuilt" || die "a good run (prebuilt '$prebuilt') failed"
   cmp -s new-moe dist/Moe.app/Contents/MacOS/Moe || die "the new binary is not in place"
   [ ! -e dist/Moe.app/Contents/Resources/r ] || die "a file of the previous app stayed"
   for f in Info.plist Resources/Assets.car Resources/plugins/a.wasm; do [ -s "dist/Moe.app/Contents/$f" ] || die "no $f"; done
   only_the_app "good run"
-  if [ -n "$host" ]; then want="remote $host"; else want=local; fi
-  [ "$(cat built)" = "$want" ] || die "built in the wrong place: $(cat built)"
+  if [ -n "$prebuilt" ]; then [ ! -e built ] || die "compiled again"; else [ "$(cat built)" = local ] || die "not compiled here"; fi
 done
 
 # A run killed between the two renames: the next one puts the previous app back before anything else.

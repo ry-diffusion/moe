@@ -1,0 +1,9 @@
+{
+  "data": {
+    "card": 7,
+    "public": true
+  },
+  "id": "c-1",
+  "type": "set_card_public",
+  "v": 1
+}

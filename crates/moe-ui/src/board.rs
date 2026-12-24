@@ -170,6 +170,8 @@ pub enum BoardAct {
     QueueReorder(Vec<i64>),
     /// Open the details of a bundle: its spec and log, and each member's (read off the UI thread into `Ui::board.pack_detail`).
     BundleDetail(i64),
+    /// Whether the spec of `card` may go to its issue on GitHub (ADR 0146).
+    PublicSpec { card: i64, on: bool },
 }
 
 /// Where a card enters the start queue (the menu's three entries).

@@ -10,12 +10,12 @@ use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardNote, CardStart, Card
 
 use super::stage2_1124::{Rig, rig, s};
 
-fn add(project: &str, title: &str) -> i64 {
+pub(super) fn add(project: &str, title: &str) -> i64 {
     let new = NewCard { project: project.into(), title: title.into(), spec: format!("spec of {title}"), ..Default::default() };
     store::with("test: add card", move |db| db.add_card(&new)).unwrap()
 }
 
-fn db_card(id: i64) -> Card {
+pub(super) fn db_card(id: i64) -> Card {
     store::flush();
     store::with("test: card", |db| db.card(id)).unwrap()
 }
@@ -44,7 +44,7 @@ fn edit(card: i64) -> Command {
 }
 
 /// Loads the project's cards into the Host's cache, as the board refresh does.
-fn load(r: &Rig, p: &str) {
+pub(super) fn load(r: &Rig, p: &str) {
     store::flush();
     let key = s(p);
     let cards: Vec<Card> = store::with("test: cards", move |db| db.cards(Some(&key))).unwrap();

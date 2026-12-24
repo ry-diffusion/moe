@@ -164,7 +164,7 @@ pub fn login_prefix() -> String {
 /// string 'fifo:…'". So with an older make, or none, there is no machine jobserver; the heavy queue's slots and the job budget still cap the
 /// load. Checked once per process.
 #[cfg(unix)]
-fn make_knows_fifo() -> bool {
+pub(crate) fn make_knows_fifo() -> bool {
     static KNOWS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *KNOWS.get_or_init(|| {
         let out = std::process::Command::new(gnu_make_dir().map_or_else(|| "make".into(), |d| d.join("make"))).arg("--version").output();

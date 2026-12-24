@@ -102,7 +102,9 @@ pub(crate) fn renamed(s: &mut State, tx: &Tx, keep: bool) {
 pub(crate) fn archive(s: &mut State, tx: &mut Tx) {
     let ids = ids(s);
     s.picked.retain(|id| !ids.contains(id));
-    write(s, tx, writes::archive(ids));
+    if let Some(archive) = writes::archive(ids) {
+        write(s, tx, archive);
+    }
 }
 
 /// What the question before it says yes to.

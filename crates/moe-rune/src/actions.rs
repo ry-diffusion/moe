@@ -12,7 +12,7 @@ use crate::app::{State, Surface};
 use crate::model::{Event, Read};
 use crate::project;
 use crate::session;
-use crate::tree::{Filter, Row, Tab, archived, running, step_to};
+use crate::tree::{Filter, Row, Tab, archived, project_of, running, step_to};
 use crate::view::talk_key;
 use crate::writes::End;
 
@@ -67,6 +67,16 @@ const CONVERSATION: Need = Need {
     met: |s| s.model.open.is_some(),
     why: "act-no-conversation",
     shown: false,
+};
+const PROJECT: Need = Need {
+    met: |s| project(s).is_some(),
+    why: "act-no-project",
+    shown: true,
+};
+const GITHUB_HERE: Need = Need {
+    met: |s| s.model.local,
+    why: "act-github-not-here",
+    shown: true,
 };
 const BEFORE: Need = Need {
     met: |s| !s.model.back.is_empty(),
@@ -185,9 +195,9 @@ const THIS_COMPUTER: Need = Need {
     shown: true,
 };
 
-const PROJECT: Need = Need {
+const LISTED: Need = Need {
     met: |s| project::project(s).is_some(),
-    why: "act-no-project",
+    why: "act-no-listed",
     shown: false,
 };
 const GROUP: Need = Need {
@@ -211,6 +221,13 @@ const ORCHESTRATED: Need = Need {
     shown: false,
 };
 
+/// The project of the open conversation, when it is one of the Host's.
+fn project(s: &State) -> Option<String> {
+    let all = s.model.grouped()?;
+    let path = project_of(s.model.session(s.model.open.as_deref()?)?, Some(all));
+    all.projects.contains(&path).then_some(path)
+}
+
 /// The row the keyboard was on last, while it is in the list.
 fn row(s: &State) -> Option<&Row> {
     let key = s.at_row.as_ref()?;
@@ -223,7 +240,7 @@ fn moved(s: &State, down: bool) -> Option<Command> {
 }
 
 fn last_done(s: &State) -> Option<u64> {
-    let done = |n: &&crate::writes::Notice| matches!(n.end, End::Done { .. });
+    let done = |n: &&crate::writes::Notice| matches!(n.end, End::Done { undo: Some(_) });
     s.model.notices.iter().find(done).map(|n| n.id)
 }
 
@@ -564,7 +581,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-move"],
-        &[PROJECT, THIS_COMPUTER],
+        &[LISTED, THIS_COMPUTER],
         |s, tx| project::show(s, tx.clock(), Surface::Move),
     ),
     act(
@@ -572,7 +589,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-edit"],
-        &[PROJECT, THIS_COMPUTER],
+        &[LISTED, THIS_COMPUTER],
         |s, tx| project::show(s, tx.clock(), Surface::EditProject),
     ),
     act(
@@ -580,7 +597,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-branch"],
-        &[PROJECT],
+        &[LISTED],
         |s, tx| project::show(s, tx.clock(), Surface::Branch),
     ),
     act(
@@ -588,7 +605,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-open"],
-        &[PROJECT],
+        &[LISTED],
         |s, tx| {
             if let Some(path) = project::project(s) {
                 project::open(s, tx.clock(), &path);
@@ -601,7 +618,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-stop"],
-        &[PROJECT, ORCHESTRATED],
+        &[LISTED, ORCHESTRATED],
         |s, tx| project::stop(s, tx.clock()),
     )
     .part(1),
@@ -610,7 +627,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-remove"],
-        &[PROJECT, THIS_COMPUTER],
+        &[LISTED, THIS_COMPUTER],
         |s, tx| project::show(s, tx.clock(), Surface::RemoveProject),
     )
     .part(2),
@@ -682,6 +699,19 @@ pub static ACTIONS: &[Action] = &[
         |s, tx| {
             if let Some(key) = s.model.open.clone() {
                 s.look_at(tx.clock(), &key, "talk-more".into());
+            }
+        },
+    )
+    .part(1),
+    act(
+        "conversation-github",
+        Group::Conversation,
+        "",
+        &["talk-more", "talk-github"],
+        &[CONVERSATION, PROJECT, GITHUB_HERE],
+        |s, tx| {
+            if let Some(project) = project(s) {
+                s.open_github(tx.clock(), project);
             }
         },
     )

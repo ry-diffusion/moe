@@ -643,6 +643,11 @@ impl moe_ui::shell::ShellActions for Moe {
         self.move_card_via_client(id, lane, cx)
     }
 
+    fn host_request(&mut self, cmd: moe_proto::Command, cx: &mut Context<Self>) -> gpui::Task<Result<moe_proto::Reply, moe_proto::ProtoError>> {
+        let answer = self.door_board_command(cmd);
+        cx.spawn(async move |_, _| answer.await)
+    }
+
     fn open_autopilot_dialog(&mut self, project: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
         let (entity, title) = (cx.entity(), self.i18n.t("autopilot-settings-title"));
         moe_ui::autopilot_dialog::open(window, cx, entity, project, title);

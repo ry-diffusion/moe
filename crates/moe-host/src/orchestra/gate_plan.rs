@@ -15,8 +15,9 @@ pub const STEP_MARK: &str = "[moe-gate-step]";
 /// integrate gate (ADR 0094), so the "gates passed" line is written without the tree.
 pub const PARTIAL_MARK: &str = "[moe-gate-partial]";
 
-/// Whether the output of a gate run shows that `scripts/gate-card.sh` limited it to the crates the diff touches (`mode=subset`) or ran
-/// nothing (`mode=none`). Any other output, including none at all, is a whole-suite gate: the safe answer for "can the integrate skip".
+/// Whether the output of a gate run shows that `scripts/gate-card.sh` limited its tests to the crates the diff touches (`mode=subset`) or ran
+/// nothing (`mode=none`). A script that leaves out only tests already proved says `mode=changed` (ADR 0155). Any other output, including
+/// none at all, is a whole-suite gate.
 pub fn was_partial(output: &str) -> bool {
     output.lines().any(|l| l.starts_with("[gate-card] phase=card ") && l.split_whitespace().any(|w| w == "mode=subset" || w == "mode=none"))
 }
