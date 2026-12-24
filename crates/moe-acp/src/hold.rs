@@ -79,6 +79,8 @@ fn close_and_remove(listener: &Mutex<Option<UnixListener>>, sock: &Path, id: Soc
 /// `extra_env` (e.g. `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) goes to the holder and its child agent process.
 pub fn spawn_with_env(key: &str, kind: AgentKind, cwd: &Path, extra_env: &[(String, String)]) -> Result<PathBuf> {
     check_key(key)?;
+    // Before anything is stopped: launchd would only report an exit code for a binary that cannot run.
+    let exe = crate::app_exe::current()?;
     let sock = sock_path(key);
     if alive_at(&sock) {
         tracing::info!(key, "clearing existing holder before spawning a fresh one");
@@ -88,7 +90,7 @@ pub fn spawn_with_env(key: &str, kind: AgentKind, cwd: &Path, extra_env: &[(Stri
     let logs = moe_db::logs_dir();
     std::fs::create_dir_all(&logs)?;
     let log = logs.join(format!("hold-{key}.log"));
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    let mut cmd = std::process::Command::new(exe);
     cmd.args(["hold", "--key", key, "--cwd"])
         .arg(cwd)
         .arg("--")
