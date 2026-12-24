@@ -1,0 +1,356 @@
+//! The registry of actions: nothing without words, no shortcut twice, nothing out of reach; and the search, the help and the menus drawn from it.
+
+use moe_i18n::{I18n, Lang};
+use moe_proto::client::{Link, Refusal};
+use moe_rune::actions::{ACTIONS, Group, find, search};
+use moe_rune::app::{State, Surface, app};
+use moe_rune::fixture::{Scenario, TestHost, state, window};
+use rune::{ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime};
+
+const FRAME: f64 = 1.0 / 60.0;
+const PLATFORMS: [KeyPlatform; 3] = [KeyPlatform::Mac, KeyPlatform::Windows, KeyPlatform::Linux];
+
+fn open(state: State) -> Runtime<State> {
+    let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    rt
+}
+
+fn run(rt: &mut Runtime<State>, secs: f64) {
+    for _ in 0..(secs / FRAME).ceil() as usize {
+        rt.frame(FRAME);
+    }
+}
+
+/// What is there, without what is only fading out.
+fn get(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
+    rt.elements()
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .cloned()
+}
+
+/// Whether something under the part keyed `key` says exactly `words`.
+fn says(rt: &Runtime<State>, key: &str, words: &str) -> bool {
+    let inside = |e: &&ElementInfo| {
+        e.key.as_deref() == Some(key) || e.path.to_string().contains(&format!("{key}/"))
+    };
+    rt.elements()
+        .iter()
+        .filter(inside)
+        .any(|e| e.label.as_deref() == Some(words) || e.text.as_deref() == Some(words))
+}
+
+fn press(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent::from(key));
+    run(rt, 0.1);
+}
+
+/// `mod` and a character, as this platform sends it.
+fn command(rt: &mut Runtime<State>, c: char) {
+    let mods = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Command(c),
+        mods,
+    });
+    run(rt, 0.1);
+}
+
+fn typed(rt: &mut Runtime<State>, words: &str) {
+    for c in words.chars() {
+        rt.key(KeyEvent::from(Key::Text(c.into())));
+        rt.frame(FRAME);
+    }
+    run(rt, 0.1);
+}
+
+/// The actions in the search, and the one that is lit.
+fn listed(rt: &Runtime<State>) -> (Vec<String>, Option<String>) {
+    let rows: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| {
+            let id = e.key.as_deref()?.strip_prefix("commands-option-")?;
+            Some((id.to_string(), e.fill.a))
+        })
+        .collect();
+    let lit = rows.iter().filter(|r| r.1 > 0.0);
+    // The light fades from one row to the next.
+    let lit = lit.max_by(|a, b| a.1.total_cmp(&b.1)).map(|r| r.0.clone());
+    (rows.into_iter().map(|r| r.0).collect(), lit)
+}
+
+#[test]
+fn every_action_has_a_name_an_explanation_and_its_reasons_in_both_languages() {
+    for lang in [Lang::PtBr, Lang::En] {
+        let i = I18n::new(lang);
+        let there = |id: &str| {
+            let words = i.t(id);
+            assert!(!words.trim().is_empty() && words != id, "{lang:?}: {id}");
+        };
+        for a in ACTIONS {
+            there(&format!("act-{}", a.id));
+            there(&format!("act-{}-help", a.id));
+            for need in a.needs {
+                there(need.why);
+            }
+        }
+        for g in Group::ALL {
+            assert!(!g.name(&i).starts_with("act-"), "{lang:?}: {g:?}");
+        }
+    }
+}
+
+#[test]
+fn no_id_and_no_shortcut_is_taken_twice_on_any_system() {
+    for (n, a) in ACTIONS.iter().enumerate() {
+        for b in &ACTIONS[n + 1..] {
+            assert_ne!(a.id, b.id);
+            assert_ne!(a.path, b.path, "{} and {}", a.id, b.id);
+            for on in PLATFORMS {
+                let (a_keys, b_keys) = (a.keybind(), b.keybind());
+                for x in a_keys.chords_on(on) {
+                    let taken = b_keys.chords_on(on).iter().any(|y| x.same_keys(y, on));
+                    assert!(!taken, "{} and {} on {on:?}", a.id, b.id);
+                }
+            }
+        }
+    }
+    let keys = |on| find("search").unwrap().keycaps(on).concat();
+    assert_eq!(keys(KeyPlatform::Mac), "⌘K");
+    assert_eq!(keys(KeyPlatform::Linux), "CtrlK");
+}
+
+#[test]
+fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
+    for a in ACTIONS {
+        assert!((1..=2).contains(&a.path.len()), "{}: {:?}", a.id, a.path);
+        let host = TestHost::new(Scenario::Ready);
+        let mut rt = open(window(vec![host.named("a"), host.named("b")]));
+        let (last, before) = a.path.split_last().unwrap();
+        for key in before {
+            rt.click(key);
+            run(&mut rt, 0.5);
+        }
+        let place = get(&rt, last).unwrap_or_else(|| panic!("{} is not at {:?}", a.id, a.path));
+        let [_, _, w, h] = place.visible;
+        assert!(w > 1.0 && h > 1.0, "{} is out of sight", a.id);
+        // A list is the place of what is done to its rows, and has a name of its own.
+        if place.role != "list" {
+            let name = a.name(&rt.state.i18n);
+            assert!(says(&rt, last, &name), "{last} does not say {name}");
+        }
+    }
+}
+
+#[test]
+fn the_search_finds_by_name_and_explanation_whatever_the_accents_and_the_case() {
+    let i = I18n::new(Lang::PtBr);
+    let ids = |q: &str| search(&i, q).iter().map(|a| a.id).collect::<Vec<_>>();
+    assert_eq!(ids("").len(), ACTIONS.len());
+    for q in ["conexao", "CONEXÃO", "conexáo", "  Conexão "] {
+        assert_eq!(ids(q)[0], "connection-pick", "{q}");
+    }
+    // Only its explanation has the word.
+    assert_eq!(ids("teclado sessoes"), ["session-open"]);
+    // By name before by explanation.
+    let reload = ids("recarregar");
+    assert_eq!(reload, ["sessions-reload", "conversation-reload"]);
+    assert!(ids("xyz").is_empty());
+}
+
+#[test]
+fn the_shortcut_opens_the_search_at_once_and_the_keyboard_does_the_rest() {
+    let mut rt = open(state(Scenario::Ready));
+    command(&mut rt, 'k');
+    assert_eq!(rt.state.surface, Some(Surface::Search));
+    let (all, lit) = listed(&rt);
+    assert_eq!(lit.as_deref(), Some("session-open"), "{all:?}");
+    press(&mut rt, Key::Down);
+    assert_eq!(listed(&rt).1.as_deref(), Some("sessions-reload"));
+    press(&mut rt, Key::Up);
+    press(&mut rt, Key::Up);
+    // Around the end, over nothing that is off.
+    assert_eq!(listed(&rt).1.as_deref(), Some("help"));
+    typed(&mut rt, "andamento");
+    assert_eq!(rt.state.query.text, "andamento");
+    let (some, lit) = listed(&rt);
+    assert_eq!(some, ["filter-running"]);
+    assert_eq!(lit.as_deref(), Some("filter-running"));
+    press(&mut rt, Key::Enter);
+    run(&mut rt, 1.0);
+    assert_eq!(rt.state.surface, None);
+    assert!(get(&rt, "search-dialog").is_none() && get(&rt, "session-s1").is_none());
+    // It opens empty again.
+    command(&mut rt, 'k');
+    assert_eq!(rt.state.query.text, "");
+    // And the same shortcut closes it.
+    command(&mut rt, 'k');
+    assert_eq!(rt.state.surface, None);
+}
+
+#[test]
+fn a_click_in_the_search_does_the_action_and_closes_it() {
+    let mut rt = open(state(Scenario::Ready));
+    rt.click("search");
+    run(&mut rt, 0.5);
+    rt.click("commands-option-filter-running");
+    run(&mut rt, 1.0);
+    assert_eq!(rt.state.surface, None);
+    assert!(get(&rt, "session-s0").is_some() && get(&rt, "session-s1").is_none());
+}
+
+#[test]
+fn what_cannot_be_done_is_dimmed_says_why_and_does_nothing() {
+    let mut rt = open(state(Scenario::Ready));
+    rt.click("search");
+    run(&mut rt, 0.5);
+    typed(&mut rt, "recarregar a conversa");
+    let row = "commands-option-conversation-reload";
+    let off = get(&rt, row).unwrap();
+    assert!(off.disabled, "{off:?}");
+    assert!(says(&rt, row, "Abra uma conversa primeiro."));
+    assert_eq!(listed(&rt).1, None);
+    press(&mut rt, Key::Enter);
+    rt.click(row);
+    run(&mut rt, 0.1);
+    assert_eq!(rt.state.surface, Some(Surface::Search));
+    // The menu says the same.
+    press(&mut rt, Key::Escape);
+    run(&mut rt, 1.0);
+    rt.click("more");
+    run(&mut rt, 0.5);
+    assert!(says(
+        &rt,
+        "more-conversation-reload",
+        "Abra uma conversa primeiro."
+    ));
+    // Nor does the shortcut do it.
+    assert!(
+        find("conversation-reload")
+            .unwrap()
+            .blocked(&rt.state)
+            .is_some()
+    );
+}
+
+#[test]
+fn escape_closes_and_the_focus_goes_back_to_where_it_was() {
+    for (c, dialog) in [('k', "search-dialog"), ('/', "help-dialog")] {
+        let mut rt = open(state(Scenario::Ready));
+        for _ in 0..3 {
+            press(&mut rt, Key::Tab);
+        }
+        let focused = |rt: &Runtime<State>| {
+            rt.elements()
+                .iter()
+                .find(|e| e.focused)
+                .map(|e| e.path.to_string())
+        };
+        let before = focused(&rt);
+        assert!(before.is_some(), "nothing takes the focus");
+        command(&mut rt, c);
+        assert!(get(&rt, dialog).is_some(), "{dialog} did not open");
+        assert_ne!(focused(&rt), before, "the focus stayed behind {dialog}");
+        press(&mut rt, Key::Escape);
+        run(&mut rt, 1.0);
+        assert_eq!(rt.state.surface, None);
+        assert!(get(&rt, dialog).is_none(), "{dialog} stayed");
+        assert_eq!(focused(&rt), before, "after {dialog}");
+    }
+}
+
+#[test]
+fn the_help_has_every_action_under_its_group_with_its_shortcut() {
+    let mut rt = open(state(Scenario::Ready));
+    rt.click("more");
+    run(&mut rt, 0.5);
+    rt.click("more-help");
+    run(&mut rt, 1.0);
+    assert_eq!(rt.state.surface, Some(Surface::Help));
+    let i = I18n::new(Lang::PtBr);
+    for a in ACTIONS {
+        let key = format!("help-{}", a.id);
+        assert!(says(&rt, &key, &a.name(&i)), "{key} has no name");
+        assert!(says(&rt, &key, &a.help(&i)), "{key} has no explanation");
+        for cap in a.keycaps(KeyPlatform::current()) {
+            assert!(says(&rt, &key, &cap), "{key} does not show {cap}");
+        }
+    }
+    for g in Group::ALL {
+        assert!(says(&rt, "help-dialog", &g.name(&i)), "{g:?}");
+    }
+    assert!(rt.duplicate_keys().is_empty(), "{:?}", rt.duplicate_keys());
+}
+
+#[test]
+fn an_action_that_goes_to_a_list_leaves_the_keyboard_there() {
+    let mut rt = open(state(Scenario::Ready));
+    command(&mut rt, 'k');
+    press(&mut rt, Key::Enter);
+    run(&mut rt, 1.0);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.model.open.as_deref(), Some("s0"));
+}
+
+#[test]
+fn a_refused_connection_is_asked_again_from_the_menu() {
+    let host = TestHost::new(Scenario::Ready);
+    host.link(Link::Refused(Refusal::Token));
+    let mut rt = open(window(vec![host.named("a")]));
+    let before = host.connected();
+    rt.click("more");
+    run(&mut rt, 0.5);
+    rt.click("more-connection-retry");
+    run(&mut rt, 0.5);
+    assert_eq!((host.connected(), rt.state.surface), (before + 1, None));
+}
+
+/// The scale and the opacity of a dialog, frame by frame, while it opens and then while it closes.
+fn moving(reduced: bool, c: char, dialog: &str) -> [Vec<(f32, f32)>; 2] {
+    let mut s = state(Scenario::Ready);
+    s.reduce_motion = reduced;
+    let mut rt = open(s);
+    let watch = |rt: &mut Runtime<State>| {
+        let mut seen = Vec::new();
+        for _ in 0..90 {
+            rt.frame(FRAME);
+            let all = rt.elements();
+            let panel = all.iter().find(|e| e.key.as_deref() == Some(dialog));
+            seen.extend(panel.map(|e| (e.scale, e.opacity)));
+        }
+        seen
+    };
+    let mods = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Command(c),
+        mods,
+    });
+    let opening = watch(&mut rt);
+    rt.key(KeyEvent::from(Key::Escape));
+    let closing = watch(&mut rt);
+    assert!(closing.len() < 90, "{dialog} never left");
+    [opening, closing]
+}
+
+#[test]
+fn both_dialogs_grow_and_shrink_and_with_reduce_motion_only_fade() {
+    for (c, dialog) in [('k', "search-dialog"), ('/', "help-dialog")] {
+        for way in moving(false, c, dialog) {
+            assert!(way.iter().any(|s| s.0 < 0.99), "{dialog}: {way:?}");
+        }
+        for way in moving(true, c, dialog) {
+            assert!(
+                way.iter().all(|s| (s.0 - 1.0).abs() < 0.0001),
+                "{dialog} moved: {way:?}"
+            );
+            assert!(way.iter().any(|s| s.1 < 0.99), "{dialog} did not fade");
+        }
+    }
+}

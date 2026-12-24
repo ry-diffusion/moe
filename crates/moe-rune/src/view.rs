@@ -6,20 +6,20 @@ use moe_kit::button::button;
 use moe_kit::containers::{ListRow, empty, failure as failed, header, list_row};
 use moe_kit::feedback::skeleton;
 use moe_kit::floating::{Glass, floating};
-use moe_kit::menu::{Choice, pick_one};
 use moe_kit::motion::Moves;
 use moe_kit::{
     BUBBLE_W, FLOAT_STRIP, LINE, MESSAGE_H, RAD_LG, ROW_TWO, SIDEBAR_W, SP_2, SP_4, TALK_W, icons,
 };
 use moe_proto::{Item, SessionInfo, SessionStatus};
 use rune::{Cx, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, Kit, Markdown, root};
+use rune_kit::{Button, Kit, Markdown, TooltipAppearance, TooltipStyle, root};
 
-use crate::app::State;
+use crate::actions;
+use crate::app::{State, Surface};
+use crate::commands::{action_button, action_menu, dialogs, more};
 use crate::load::{Load, LoadError};
 use crate::model::{Event, Filter, Patience, Read};
 
-const RELOAD: &str = "reload";
 const FILTER: &str = "filter";
 const LATEST: &str = "latest";
 
@@ -37,6 +37,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         s.lens,
         cfg!(target_os = "macos"),
     );
+    cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
     let mut layer = Vec::new();
     let base = row()
         .key("window")
@@ -45,6 +46,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(k.c.bg_base)
         .child(sidebar(s, &k, &mut layer))
         .child(conversation(s, &k, glass));
+    dialogs(s, &k, &mut layer, cx.window_size());
     root(base, layer)
 }
 
@@ -59,56 +61,33 @@ fn again(s: &State, k: &Kit, key: &'static str, read: Read) -> El {
 }
 
 fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let t = |id: &str| s.i18n.t(id);
-    let label = |f: Filter| {
-        t(match f {
-            Filter::All => "rune-filter-all",
-            Filter::Running => "rune-filter-running",
-            Filter::Idle => "rune-filter-idle",
-        })
-    };
-    let choices = Filter::ALL.map(|f| Choice {
-        key: match f {
-            Filter::All => "filter-all",
-            Filter::Running => "filter-running",
-            Filter::Idle => "filter-idle",
-        },
-        label: label(f),
-        on: s.model.filter == f,
-    });
+    let picked = actions::menu(FILTER)
+        .into_iter()
+        .find(|a| a.on.is_some_and(|on| on(s)))
+        .map_or_else(String::new, |a| a.name(&s.i18n));
     let trigger = button(
         k,
         FILTER,
-        Button::new(label(s.model.filter)).on_press(|s: &mut State| s.filter_open = !s.filter_open),
+        Button::new(picked).on_press(|s: &mut State| s.toggle(Surface::Filter)),
     );
-    let filter = pick_one(
-        k,
-        layer,
-        "filter-menu",
-        trigger,
-        s.filter_open,
-        choices.into(),
-        |s: &mut State, i| {
-            s.model.filter = Filter::ALL[i];
-            s.filter_open = false;
-        },
-        |s: &mut State| s.filter_open = false,
-    );
-    let reload = button(
-        k,
-        RELOAD,
-        Button::new(t("set-rules-reload")).on_press(|s: &mut State, tx: &mut Tx| {
-            s.send(tx.clock(), Event::Again(Read::Sessions));
-        }),
-    );
+    let filter = action_menu(s, k, layer, Surface::Filter, FILTER, trigger);
+    let buttons = [
+        action_button(s, k, "search", &icons::MAGNIFYING_GLASS),
+        action_button(s, k, "sessions-reload", &icons::ARROW_CLOCKWISE),
+        Some(more(s, k, layer)),
+    ];
     let head = col()
         .w_full()
         .px(SP_4)
         // The same as over the conversation, so the two titles are on one line.
         .py(SP_2)
         .gap(SP_2)
-        .child(header(k, &t("rune-sessions"), []))
-        .child(row().w_full().gap(SP_2).child(filter).child(reload));
+        .child(header(
+            k,
+            &s.i18n.t("rune-sessions"),
+            buttons.into_iter().flatten(),
+        ))
+        .child(row().w_full().child(filter));
     let sessions = &s.model.sessions;
     let slow = sessions.patience == Patience::Slow;
     let body = match &sessions.load {
@@ -185,6 +164,7 @@ fn session_list(s: &State, k: &Kit) -> El {
     col()
         .key("sessions")
         .role("list")
+        .label(s.i18n.t("rune-sessions"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -266,7 +246,7 @@ fn conversation(s: &State, k: &Kit, glass: Glass) -> El {
     };
     let talk = |area: El| {
         area.child(transcript(s, k, key))
-            .child(to_latest(s, k, glass, key))
+            .child(to_latest(s, k, glass))
     };
     match (&fetch.load, fetch.patience) {
         // Under 120 ms the area stays empty: a skeleton that flashes is worse than none.
@@ -291,7 +271,7 @@ fn conversation(s: &State, k: &Kit, glass: Glass) -> El {
     }
 }
 
-fn talk_key(key: &str) -> String {
+pub(crate) fn talk_key(key: &str) -> String {
     format!("talk-{key}")
 }
 
@@ -399,12 +379,12 @@ fn message(k: &Kit, item: &Item) -> El {
 }
 
 /// The way back to the end, only while the end is out of sight. Its strip is always there, so it neither covers a word nor moves one.
-fn to_latest(s: &State, k: &Kit, glass: Glass, key: &str) -> El {
-    let target = talk_key(key);
-    let go = (!s.at_end).then(|| {
-        let b = Button::new(s.i18n.t("chat-latest"))
+fn to_latest(s: &State, k: &Kit, glass: Glass) -> El {
+    let latest = actions::find("conversation-latest").filter(|a| a.blocked(s).is_none());
+    let go = latest.map(|a| {
+        let b = Button::new(a.name(&s.i18n))
             .icon(&icons::ARROW_DOWN)
-            .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(target.clone()));
+            .on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx));
         floating(k, glass, button(k, LATEST, b)).key("floating")
     });
     row()

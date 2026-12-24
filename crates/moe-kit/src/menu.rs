@@ -1,17 +1,23 @@
 //! `rune-kit`'s menu, which opens at once by design, with the plan's entrance: it grows from its trigger on the `mover` spring. With Reduce Motion `rune-motion` turns the same transition into a short fade.
 
-use rune::{El, Vec2};
-use rune_kit::{Kit, Menu, MenuItem};
+use rune::{El, Tx, Vec2};
+use rune_kit::{Keybind, Kit, Menu, MenuItem};
 
 use crate::motion::grow_last;
 
+#[derive(Default)]
 pub struct Choice {
     pub key: &'static str,
     pub label: String,
-    pub on: bool,
+    /// For one of several of which one is in use: whether it is this one.
+    pub on: Option<bool>,
+    /// The shortcut, a label for each key.
+    pub keys: Vec<String>,
+    /// Why it cannot be picked now: it is dimmed and says so.
+    pub off: Option<String>,
 }
 
-/// A menu that picks one of `choices`. `pick` gets the index; both callbacks must close it.
+/// A menu that picks one of `choices`. `pick` gets the index; both callbacks must close it, and `close` runs after a pick too.
 pub fn pick_one<S: 'static>(
     k: &Kit,
     layer: &mut Vec<El>,
@@ -19,22 +25,30 @@ pub fn pick_one<S: 'static>(
     trigger: El,
     open: bool,
     choices: Vec<Choice>,
-    pick: impl Fn(&mut S, usize) + Clone + 'static,
+    pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
     close: impl Fn(&mut S) + 'static,
 ) -> El {
     let before = layer.len();
+    // The only faint words in a menu are why an item is off, and the whole item is dimmed on top of that.
+    let k = &mut k.clone();
+    k.c.text_faint = k.c.text_base;
     let menu = Menu::new(key).trigger(trigger).open(open).on_close(close);
     let trigger = choices
         .into_iter()
         .enumerate()
         .fold(menu, |menu, (i, c)| {
             let pick = pick.clone();
-            menu.item(
-                MenuItem::new(c.label)
-                    .key(c.key)
-                    .radio(c.on)
-                    .on_select(move |s: &mut S| pick(s, i)),
-            )
+            let mut item = MenuItem::new(c.label).key(c.key);
+            if let Some(on) = c.on {
+                item = item.radio(on);
+            }
+            if !c.keys.is_empty() {
+                item = item.shortcut_keybind(Keybind::new(&c.keys));
+            }
+            menu.item(match c.off {
+                Some(why) => item.aria_disabled(true).description(why),
+                None => item.on_select_tx(move |s: &mut S, tx| pick(s, i, tx)),
+            })
         })
         .build(k, layer);
     grow_last(k, layer, before, Vec2::new(0.0, 0.0));

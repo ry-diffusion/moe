@@ -3,9 +3,9 @@
 
 use rune::{Color, Shadow, TextStyle};
 use rune_kit::{
-    BadgeMetrics, ButtonMetrics, BySize, DialogMetrics, FieldMetrics, IconButtonMetrics, Kit,
-    PopupRowMetrics, ProgressMetrics, SegmentedLook, SegmentedMetrics, StateColors, SwitchLook,
-    SwitchMetrics, over,
+    BadgeMetrics, ButtonMetrics, BySize, DialogMetrics, FieldMetrics, IconButtonMetrics,
+    KeybindMetrics, Kit, PopupRowMetrics, ProgressMetrics, SegmentedLook, SegmentedMetrics,
+    StateColors, SwitchLook, SwitchMetrics, over,
 };
 
 use crate::icons;
@@ -66,6 +66,10 @@ pub const MESSAGE_H: f32 = z(60.0);
 /// The strip kept free under a conversation, where the floating surface shows up without covering a word.
 pub const FLOAT_STRIP: f32 = ROW_LIST + 2.0 * SP_1 + 2.0 * SP_2;
 pub const DIALOG_W: f32 = z(400.0);
+/// The search of commands and the help: a row fits its explanation. The search keeps its height while the list changes.
+pub const PALETTE_W: f32 = z(520.0);
+/// Part of one more row shows at its end, so it is seen that the list goes on.
+pub const PALETTE_H: f32 = z(420.0);
 
 pub const WINDOW: (f32, f32) = (1200.0, 800.0);
 pub const WINDOW_MIN: (f32, f32) = (720.0, 480.0);
@@ -282,6 +286,16 @@ pub fn kit(dark: bool, moves: Moves) -> Kit {
         height: ROW_LIST,
         radius: RAD_SM,
         selected_fill: None,
+    });
+    m.keybind = Some(KeybindMetrics {
+        height: LEAD_SM,
+        padding_x: SP_1,
+        radius: RAD_SM / 2.0,
+        border_width: 0.0,
+        border_color: border,
+        label: letter(TXT_SM, LEAD_SM, 500.0),
+        fill: None,
+        text_color: None,
     });
     k.set_ext(moves);
     k
