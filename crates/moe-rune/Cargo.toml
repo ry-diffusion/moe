@@ -9,9 +9,9 @@ description = "Moe's new interface, in Rune (ADR 0135). It sees the Host only as
 [dependencies]
 moe-core.workspace = true
 moe-i18n.workspace = true
+moe-kit.workspace = true
 moe-proto.workspace = true
 rune.workspace = true
-rune-fx.workspace = true
 rune-kit.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

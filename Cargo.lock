@@ -5830,6 +5830,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moe-kit"
+version = "2026.12.151"
+dependencies = [
+ "rune",
+ "rune-fx",
+ "rune-kit",
+]
+
+[[package]]
 name = "moe-mcp"
 version = "2026.12.151"
 dependencies = [
@@ -5878,9 +5887,9 @@ version = "2026.12.151"
 dependencies = [
  "moe-core",
  "moe-i18n",
+ "moe-kit",
  "moe-proto",
  "rune",
- "rune-fx",
  "rune-kit",
  "thiserror 2.0.21",
  "tracing",

@@ -1,9 +1,9 @@
 //! `rune-kit`'s menu, which opens at once by design, with the plan's entrance: it grows from its trigger on the `mover` spring. With Reduce Motion `rune-motion` turns the same transition into a short fade.
 
-use rune::{El, SpringPair, Transition, Vec2};
+use rune::{El, Vec2};
 use rune_kit::{Kit, Menu, MenuItem};
 
-use super::motion;
+use crate::motion::grow_last;
 
 pub struct Choice {
     pub key: &'static str,
@@ -37,13 +37,6 @@ pub fn pick_one<S: 'static>(
             )
         })
         .build(k, layer);
-    let grow = Transition::scale_anchor(0.96, Vec2::new(0.0, 0.0))
-        .springs(SpringPair::new(motion::move_base(), motion::move_base()));
-    // The surface is the last thing an open menu puts in the layer (a scrim may come before it).
-    if layer.len() > before
-        && let Some(surface) = layer.pop()
-    {
-        layer.push(surface.transition(grow));
-    }
+    grow_last(k, layer, before, Vec2::new(0.0, 0.0));
     trigger
 }

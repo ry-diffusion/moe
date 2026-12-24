@@ -1,5 +1,6 @@
 //! The screen without a window, over the fixture.
 
+use moe_kit::{FLOAT_STRIP, LINE, RAD_LG, RAD_SM};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, state};
 use rune::{Env, Runtime};
@@ -192,6 +193,38 @@ fn choosing_in_the_menu_filters_the_list_and_closes_it() {
 }
 
 #[test]
+fn the_way_to_the_end_shows_only_away_from_it_and_covers_no_word() {
+    let mut rt = opened(Scenario::Ready);
+    run(&mut rt, 3.0);
+    assert!(!has(&rt, "\"floating\""), "{}", dump(&rt));
+    let rect = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no {key}"))
+            .rect
+    };
+    let talk = rect(&rt, "talk-s0");
+    rt.wheel(talk[0] + talk[2] / 2.0, talk[1] + 100.0, 2000.0);
+    run(&mut rt, 3.0);
+    let (floating, now) = (rect(&rt, "floating"), rect(&rt, "talk-s0"));
+    assert_eq!(talk, now, "the words changed place");
+    assert!(
+        floating[1] >= now[1] + now[3] && floating[3] <= FLOAT_STRIP,
+        "{floating:?} covers {now:?}"
+    );
+    // With the pointer: `Runtime::click` lands every motion first, and that alone takes the list back to its end.
+    let [x, y, w, h] = rect(&rt, "latest");
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    run(&mut rt, 3.0);
+    assert!(has(&rt, &format!("item-{}", ITEMS - 1)));
+    assert!(!has(&rt, "\"floating\""), "{}", dump(&rt));
+}
+
+#[test]
 fn no_two_parts_share_a_key() {
     let mut rt = opened(Scenario::Ready);
     run(&mut rt, 0.5);
@@ -215,6 +248,7 @@ fn pressing(reduced: bool) -> Vec<(f32, f32)> {
         .unwrap()
         .rect;
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    // The biggest shape of the button is its edge, one line outside it.
     let drawn = |rt: &Runtime<State>| {
         let here = |r: [f32; 4]| {
             (r[0] + r[2] / 2.0 - cx).abs() < 1.5
@@ -247,7 +281,9 @@ fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() 
     let (held, released) = seen.split_at(45);
     let (small, rest) = (held[44], released[44]);
     assert!(
-        (small.0 / rest.0 - 0.96).abs() < 0.005 && small.1 < 7.0 && rest.1 > 13.0,
+        (small.0 / rest.0 - 0.96).abs() < 0.005
+            && (small.1 - RAD_SM - LINE).abs() < 0.5
+            && (rest.1 - RAD_LG - LINE).abs() < 0.5,
         "it did not follow the press: {seen:?}"
     );
     // Past the value and back, on the way in and on the way out.
@@ -265,7 +301,9 @@ fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() 
         "it changed size: {seen:?}"
     );
     assert!(
-        !seen.iter().any(|s| s.1 > 7.0 && s.1 < 13.0),
+        !seen
+            .iter()
+            .any(|s| s.1 > RAD_SM + 2.0 * LINE && s.1 < RAD_LG),
         "the corners travelled: {seen:?}"
     );
 }
