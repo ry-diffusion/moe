@@ -5,6 +5,7 @@
 //! and that motion lives inside the part.
 
 pub mod button;
+pub mod commands;
 pub mod containers;
 pub mod controls;
 pub mod dialog;

@@ -55,6 +55,10 @@ pub(crate) fn last_press() -> Option<[f32; 2]> {
     pointer().borrow().ripple.map(|r| r.window)
 }
 
+pub(crate) fn forget_press() {
+    pointer().borrow_mut().ripple = None;
+}
+
 /// Keys `e` and tells [`is_down`] about its presses.
 pub(crate) fn pressable(key: &str, e: El) -> El {
     let (moving, pressing) = (pointer(), pointer());

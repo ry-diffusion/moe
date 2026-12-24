@@ -7,6 +7,7 @@ use moe_proto::client::{Link, Refusal};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, Kit};
 
+use crate::actions;
 use crate::app::State;
 use crate::load::LoadError;
 use crate::model::Event;
@@ -42,13 +43,15 @@ pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
         return None;
     }
     let mut bar = col()
-        .key("connections")
+        .key("connection-bar")
         .w_full()
         .px(SP_4)
         .pb(SP_2)
         .gap(SP_2);
     if s.connections.len() > 1 {
-        bar = bar.children((0..s.connections.len()).map(|at| pick(s, k, at)));
+        let all = (0..s.connections.len()).map(|at| pick(s, k, at));
+        let list = col().key("connections").role("list").w_full().gap(SP_2);
+        bar = bar.child(list.label(i.t("act-group-connection")).children(all));
     }
     if let Some(trouble) = trouble {
         let said = text(trouble)
@@ -66,18 +69,16 @@ pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
         });
         bar = bar.child(row().child(button(k, "connection-retry", again)));
     }
-    if s.model.link == Some(Link::Absent) && s.connections[s.model.connection].open_host.is_some() {
-        let opening = s.model.opening.is_some();
-        let label = i.t(if opening {
-            "rune-opening-moe"
-        } else {
-            "rune-open-moe"
-        });
-        let open = Button::new(label)
-            .disabled(opening)
-            .on_press(|s: &mut State, tx: &mut Tx| {
-                s.send(tx.clock(), Event::OpenHost);
-            });
+    let can_open = s.connections[s.model.connection].open_host.is_some();
+    if s.model.link == Some(Link::Absent)
+        && can_open
+        && let Some(a) = actions::find("host-open")
+    {
+        // While it opens, the reason it cannot be asked again says so.
+        let why = a.blocked(s);
+        let open = Button::new(why.clone().unwrap_or_else(|| a.name(i)))
+            .disabled(why.is_some())
+            .on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx));
         bar = bar.child(row().child(button(k, "connection-open", open)));
     }
     Some(bar)
