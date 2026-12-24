@@ -49,6 +49,9 @@ filter() {
 
 has_nextest() { [ "${GATE_DRY_RUN:-}" = 1 ] || cargo nextest --version >/dev/null 2>&1; }
 
+# The tests that already passed as they are stay out (ADR 0154).
+nextest() { run python3 -I "$here/test-cache.py" -- cargo nextest run "$@"; }
+
 has_crate() { case " $affected " in *" $1 "*) return 0 ;; esac; return 1; }
 
 echo "[gate-card] phase=$phase mode=$mode step=$step ${reason:+($reason)} affected: ${affected:-all}"
@@ -73,9 +76,9 @@ case "$step" in
       # The daemon's process tests run in the daemon step: `--workspace` unifies features they cannot take (ADR 0093 item 5).
       run cargo test $(scope) --quiet
     elif [ "$mode" = subset ]; then
-      run cargo nextest run --workspace --profile card --no-tests=pass -E "$(filter)"
+      nextest --workspace --profile card --no-tests=pass -E "$(filter)"
     else
-      run cargo nextest run --workspace --profile full --no-tests=pass -E 'not package(moe-daemon)'
+      nextest --workspace --profile full --no-tests=pass -E 'not package(moe-daemon)'
     fi ;;
   daemon)
     if [ "$mode" = subset ] && ! has_crate moe-daemon; then echo "[gate-card] daemon: not affected, skipped"; exit 0; fi
