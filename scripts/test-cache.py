@@ -5,7 +5,7 @@
 
 A test binary (what nextest runs) that passed whole, with no flaky retry, and whose key is unchanged is left out of the next run with
 `not binary_id(=...)`. The key is the sha256 of: the binary, every file of its crate (fixtures, goldens), the data dirs tests read across
-crates (wit, plugins, assets, scripts, bench, .config, .moe, root manifests and lock), the nextest profile name and .config/nextest.toml,
+crates (wit, plugins, assets, scripts, bench, .config, .moe, bundle.sh, root manifests and lock), the nextest profile name and .config/nextest.toml,
 the toolchain (`cargo -vV`) and this script's version. Never skipped: a binary holding a test of the run-alone group of
 .config/nextest.toml (clock, network, environment), a binary whose sources reach outside its crate or into target/, and any binary when
 anything here is in doubt: every failure of the cache logic runs the plain command. MOE_GATE_NO_CACHE=1 turns it off for a run.
@@ -25,7 +25,7 @@ MAX_ENTRIES = 3000
 MAX_AGE_DAYS = 30
 # Data dirs (relative to the workspace root) that tests read across crates. They go into every key.
 SHARED = ("wit", "plugins", "assets", "scripts", "bench", ".config", ".moe")
-SHARED_FILES = ("Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")
+SHARED_FILES = ("bundle.sh", "Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")
 SKIP_DIRS = {"target", ".git", "node_modules", "__pycache__"}
 
 

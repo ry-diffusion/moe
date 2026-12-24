@@ -5,6 +5,7 @@
 //! oneshots on its own executor. Updates are handed over as raw JSON; parsing them
 //! into chat items is moe-core's job.
 
+pub mod app_exe;
 pub mod attribution;
 pub mod hold;
 mod platform;
@@ -49,6 +50,9 @@ pub enum AcpError {
     Protocol(&'static str),
     #[error("could not select model {model}: {reason}")]
     ModelChoice { model: String, reason: String },
+    /// The binary holders, MCP servers and task runners start from cannot run (card #1164). In the user's words: it is shown as it is.
+    #[error("o app em dist está quebrado; rode bundle-remote ({}: {why})", exe.display())]
+    BrokenApp { exe: PathBuf, why: String },
     #[error("agent holder: {0}")]
     Hold(String),
     #[error("holder socket: {0}")]
@@ -214,6 +218,10 @@ impl Client {
     /// and permission requests go to `events`.
     pub fn spawn_with_env(kind: AgentKind, cwd: &Path, events: mpsc::UnboundedSender<Event>, extra_env: &[(String, String)]) -> Result<Arc<Self>> {
         let (bin, args) = kind.command();
+        // Moe's own adapters run from this binary; without the check a broken one shows as a bare OS error.
+        if std::env::current_exe().is_ok_and(|exe| exe == Path::new(&bin)) {
+            app_exe::current()?;
+        }
         tracing::info!(agent = kind.code(), "spawning agent");
         Self::spawn_command_with_env(&bin, &args, cwd, events, extra_env)
     }

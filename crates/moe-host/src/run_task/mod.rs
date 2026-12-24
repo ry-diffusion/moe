@@ -295,6 +295,9 @@ pub fn start(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Recor
         return Err(StartError::Off);
     }
     let r = prepare(ask, rules)?;
+    // Before the record: a run whose runner cannot start must not stay "queued" (card #1164).
+    #[cfg(not(test))]
+    let exe = moe_acp::app_exe::current().map_err(|e| StartError::Io(e.to_string()))?;
     write_record(&r).map_err(|e| StartError::Io(e.to_string()))?;
     // Tests run the runner on a thread of their own binary (which has no `task-run`); the detaching itself has its own test.
     #[cfg(test)]
@@ -305,8 +308,10 @@ pub fn start(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Recor
     }
     #[cfg(not(test))]
     {
-        let exe = std::env::current_exe().map_err(|e| StartError::Io(e.to_string()))?;
-        runner::spawn_detached(&exe, &record_path(&r), &runner_env()).map_err(|e| StartError::Io(e.to_string()))?;
+        runner::spawn_detached(&exe, &record_path(&r), &runner_env()).map_err(|e| {
+            let _ = std::fs::remove_file(record_path(&r));
+            StartError::Io(e.to_string())
+        })?;
     }
     tracing::info!(id = %r.id, name = %r.name, queue = %r.queue, cmd = %r.cmd, session = ?r.session, "run_task started");
     track(record_path(&r), r.clone(), false);
