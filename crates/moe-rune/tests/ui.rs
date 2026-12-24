@@ -197,3 +197,45 @@ fn no_two_parts_share_a_key() {
     run(&mut rt, 0.5);
     assert!(rt.duplicate_keys().is_empty(), "{:?}", rt.duplicate_keys());
 }
+
+/// The scales of the filter button while it is held for half a second and then let go.
+fn pressing(reduced: bool) -> Vec<f32> {
+    let mut s = state(Scenario::Ready);
+    s.reduce_motion = reduced;
+    let mut rt = window(s);
+    run(&mut rt, 1.0);
+    let button = |rt: &Runtime<State>| {
+        let trigger = |k: &str| k == "filter" || k == "filter-menu-trigger";
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref().is_some_and(trigger))
+            .map(|e| (e.rect, e.scale))
+            .unwrap()
+    };
+    let [x, y, w, h] = button(&rt).0;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    let mut seen = Vec::new();
+    for i in 0..60 {
+        if i == 30 {
+            rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        }
+        rt.frame(FRAME);
+        seen.push(button(&rt).1);
+    }
+    seen
+}
+
+#[test]
+fn the_button_shrinks_and_springs_back_and_with_reduce_motion_stays() {
+    let scales = pressing(false);
+    assert!(
+        scales[..30].iter().any(|s| *s < 0.97) && scales[30..].iter().any(|s| *s > 1.0001),
+        "{scales:?}"
+    );
+    let scales = pressing(true);
+    assert!(
+        scales.iter().all(|s| (s - 1.0).abs() < 0.0001),
+        "{scales:?}"
+    );
+}
