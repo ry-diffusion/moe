@@ -141,6 +141,6 @@ mod tests {
     fn the_running_binary_passes_and_the_error_says_what_to_do() {
         assert_eq!(current().unwrap(), std::env::current_exe().unwrap());
         let e = AcpError::BrokenApp { exe: "/x/dist/Moe.app/Contents/MacOS/Moe".into(), why: "cut".into() };
-        assert!(e.to_string().starts_with("o app em dist está quebrado; rode bundle-remote"), "{e}");
+        assert!(e.to_string().starts_with("o app em dist está quebrado; rode a task bundle"), "{e}");
     }
 }

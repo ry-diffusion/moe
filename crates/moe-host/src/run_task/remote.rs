@@ -195,6 +195,22 @@ GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "${{commit}}:refs/
     )
 }
 
+/// What runs here after [`script`] when the run ended well there (`set -e` stops before it otherwise): each of the task's `outputs`
+/// (plain paths inside the project, checked when tasks.toml is read) comes back to the same place in the checkout at `top`, where the
+/// script runs. They come from the folder of the `slot` the run held. Symbolic links are not copied.
+pub fn fetch(ssh: &str, target: &str, top: &Path, slot: usize, outputs: &[String]) -> String {
+    let dir = remote_dir(top, slot);
+    let rsh = quote(&format!("{} {SSH_OPTIONS}", quote(ssh)));
+    outputs
+        .iter()
+        .map(|path| {
+            let parent = path.rsplit_once('/').map_or(".", |(p, _)| p);
+            let from = quote(&format!("{target}:{dir}/{path}"));
+            format!("\necho {}\nmkdir -p {parent}\nrsync -rtz -e {rsh} {from} {parent}/ </dev/null", quote(&format!("# fetching {path}")))
+        })
+        .collect()
+}
+
 // ---- testing a machine (card #917) -------------------------------------------------------------------------------------------
 
 /// How long a test may take in all: past it the ssh is killed.
