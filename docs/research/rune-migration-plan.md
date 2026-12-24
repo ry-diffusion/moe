@@ -250,6 +250,11 @@ Tomadas em 2026-12-23:
    um problema que só aparece no Mac é descoberto tarde.
 8. **O orquestrador conduz a migração inteira sozinho**, da etapa 0 à 10: divide as etapas, abre os agentes, decide o que for técnico e registra. Trocar o
    app padrão e tirar o antigo só acontecem depois das conferências no Mac.
+9. **O foco do app novo é a experiência de uso**, e o visual pode melhorar junto. Isto ajusta o item 1: cores e disposição de hoje são o ponto de partida, e
+   mudam quando a tela fica mais fácil de usar.
+10. **Tudo a no máximo dois cliques.** Toda operação do Moe tem lugar na interface e texto de ajuda. O mapa das ações diz o que falta e qual etapa entrega;
+    um registro único de ações alimenta menus, busca de comandos, atalhos e ajuda, e um teste recusa ação sem lugar ou sem ajuda.
+11. **Códigos de projeto como no Jira** (`MOE-123` no lugar de `#123`), coloridos no chat e clicáveis. Quebra compatibilidade de propósito.
 
 Adiado pelo usuário: o vidro nos flutuantes só se decide depois que a reescrita terminar. Até lá, as superfícies flutuantes são sólidas por padrão, e o
 vidro fica num componente só, atrás de um ajuste desligado.
