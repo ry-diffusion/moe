@@ -53,7 +53,10 @@ fn extents(path: &Path, out: &mut Ranges) {
     }
     #[cfg(not(unix))]
     path.hash(&mut own);
-    out.push((own.finish(), 0, m.len()));
+    // An empty file holds nothing, and `measure` takes every range to have a length.
+    if m.len() > 0 {
+        out.push((own.finish(), 0, m.len()));
+    }
 }
 
 /// Every file under `p` (or `p` itself), symlinks not followed.
@@ -307,6 +310,8 @@ mod every_platform {
             std::fs::create_dir_all(p).unwrap();
         }
         put(a.join("shared"));
+        // Every real target has empty files (.cargo-lock).
+        std::fs::write(a.join(".cargo-lock"), "").unwrap();
         std::fs::hard_link(a.join("shared"), b.join("link")).unwrap();
         let dirs = [a.clone(), b.clone()];
         let mut cache = Cache::default();
