@@ -35,6 +35,7 @@ Envelope {
                         ],
                         ungrouped_folded: false,
                         opened: [],
+                        closed: [],
                     },
                 ),
                 names: {},
