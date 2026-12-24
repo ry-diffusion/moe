@@ -127,7 +127,7 @@ def run(cmd, cwd):
 
 
 def changed_files(cwd, base):
-    """Paths changed since the merge-base with `base`: committed, staged, unstaged and untracked."""
+    """Paths changed since the merge-base with `base`: committed, staged, unstaged and untracked. A moved file is both its paths."""
     candidates = [base] if base else []
     candidates += [os.environ.get("MOE_GATE_BASE", ""), "develop", "main", "origin/develop", "origin/main"]
     for ref in [c for c in candidates if c]:
@@ -135,7 +135,7 @@ def changed_files(cwd, base):
             mb = run(["git", "merge-base", ref, "HEAD"], cwd).strip()
         except Uncertain:
             continue
-        files = set(run(["git", "diff", "--name-only", mb], cwd).splitlines())
+        files = set(run(["git", "diff", "--name-only", "--no-renames", mb], cwd).splitlines())
         files |= set(run(["git", "ls-files", "--others", "--exclude-standard"], cwd).splitlines())
         return sorted(f for f in files if f)
     raise Uncertain("no base ref found (develop, main)")

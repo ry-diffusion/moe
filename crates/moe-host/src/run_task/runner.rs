@@ -213,7 +213,7 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
     match (&r.host, &r.target, super::remote::checkout(&dir)) {
         (Some(host), Some(target), Some((top, sub))) => {
             let _ = writeln!(log, "# on {host}: sending the working tree by git, then running there");
-            line = super::remote::script("ssh", target, &top, &sub, &r.cmd);
+            line = super::remote::script("ssh", target, &top, &sub, &r.cmd, None);
             dir = top;
             // Held open by `child` until the run ends: closing it is what stops the command on the host.
             stdin = std::process::Stdio::piped();
