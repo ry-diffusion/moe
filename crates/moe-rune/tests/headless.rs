@@ -45,7 +45,7 @@ fn every_state_is_drawn() {
         ("conversation-empty", "3", "conversation-empty"),
         ("offline", "3", "connection-trouble"),
         ("lost-link", "3", "connection-trouble"),
-        ("search", "3", "commands-option-search"),
+        ("search", "3", "commands-option-session-open"),
         ("search-found", "3", "commands-option-session:s9"),
         ("search-none", "3", "Nada com essas palavras"),
         ("many", "3", "session-s0"),
@@ -56,6 +56,17 @@ fn every_state_is_drawn() {
         ("moved", "3", "Projeto movido"),
         ("help", "3", "help-search"),
         ("more", "3", "more-reload"),
+        ("new-menu", "3", "new-chat"),
+        ("session-menu", "3", "talk-rename"),
+        ("session-menu-remote", "3", "Só dá para fazer no computador"),
+        ("row-menu", "3", "talk-archive"),
+        ("open-in", "3", "open-in-zed"),
+        ("delete", "3", "Não dá para desfazer"),
+        ("delete-many", "3", "Apagar 2 sessões?"),
+        ("replace", "3", "Trocar o orquestrador?"),
+        ("selection", "3", "2 selecionados"),
+        ("renaming", "3", "rename"),
+        ("archived", "3", "Arquivada"),
     ];
     for (scene, at, expected) in states {
         let images = ["light", "dark"].map(|theme| {

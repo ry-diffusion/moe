@@ -40,7 +40,18 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             words("/".into(), k.c.text_faint),
         ]
     });
-    let title = info.map(|i| words(i.title.clone(), k.c.text_base).shrink());
+    let title = info.map(|i| {
+        super::session::title_field(s, k).unwrap_or_else(|| {
+            words(i.title.clone(), k.c.text_base)
+                .key("title")
+                .shrink()
+                .on_double_press(|s: &mut State, tx: &mut Tx| {
+                    if let Some(a) = actions::find("session-rename") {
+                        a.press(s, tx);
+                    }
+                })
+        })
+    });
     let said = row()
         .grow(1.0)
         .min_w(0.0)
@@ -57,8 +68,12 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .items_center()
         .window_drag()
         .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted)
-        .children(s.sidebar_hidden.then(|| super::sidebar::controls(s, k)))
+        .children(
+            s.sidebar_hidden
+                .then(|| super::sidebar::controls(s, k, layer)),
+        )
         .child(said)
+        .children(super::session::folder(s, k, layer))
 }
 
 pub(super) fn conversation(s: &State, k: &Kit, layer: &mut Vec<El>, glass: Glass) -> El {
@@ -325,7 +340,15 @@ fn to_latest(s: &State, k: &Kit, glass: Glass) -> El {
 
 /// What is done to the conversation is asked for in its own head.
 fn talk_menu(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
-    menu_button(s, k, layer, Surface::Talk, "talk-more", "act-talk-more")
+    menu_button(
+        s,
+        k,
+        layer,
+        Surface::Talk,
+        "talk-more",
+        "session-menu",
+        &icons::DOTS_THREE,
+    )
 }
 
 /// The conversation's area with nothing in it: why, in the middle.

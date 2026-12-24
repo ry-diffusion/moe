@@ -13,11 +13,12 @@ use crate::controls::{Tone, field, icon_tabs, switch, tabs, tabs_in, tag, toolti
 use crate::dialog::{Notice, dialog, notice, notice_action, notice_body, notice_close};
 use crate::feedback::{loader, progress, skeleton};
 use crate::floating::{Glass, floating};
-use crate::menu::{Choice, pick_one};
+use crate::menu::{Anchor, Choice, pick_one};
 use crate::motion::{Feel, Moves};
 use crate::tree::{Drop, Of, Sign, TreeRow, tree_note, tree_row};
 use crate::values::{
-    LINE, ROW_GAP, ROW_LIST, SP_2, SP_3, SP_4, SP_5, SP_6, WINDOW, WINDOW_MIN, kit as values,
+    LINE, MENU_NEW_W, ROW_GAP, ROW_LIST, SP_2, SP_3, SP_4, SP_5, SP_6, WINDOW, WINDOW_MIN,
+    kit as values,
 };
 use crate::{icons, values::BUBBLE_W};
 
@@ -486,6 +487,10 @@ impl Side<'_> {
                 drop: Some(Drop::After),
                 ..named(Of::Session("agy".into()), "Waits")
             },
+            TreeRow {
+                picked: true,
+                ..named(Of::Session(on()), "Selected with others")
+            },
             named(Of::More, "More"),
             named(Of::Chat, "A chat"),
         ];
@@ -513,7 +518,8 @@ impl Side<'_> {
             k,
             layer,
             &self.key("menu"),
-            self.opener(Overlay::Menu, "menu-open", "Menu"),
+            Anchor::Trigger(self.opener(Overlay::Menu, "menu-open", "Menu")),
+            MENU_NEW_W,
             self.is_open(Overlay::Menu),
             vec![
                 Choice {
@@ -527,6 +533,7 @@ impl Side<'_> {
                     label: "Second".into(),
                     on: Some(self.s.picked == 1),
                     keys: vec!["Ctrl".into(), "K".into()],
+                    part: 1,
                     ..Choice::default()
                 },
             ],

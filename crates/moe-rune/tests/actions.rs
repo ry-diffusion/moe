@@ -133,7 +133,8 @@ fn ready_for(id: &str) -> Runtime<State> {
         _ => {}
     }
     let mut rt = open(window(vec![host.named("a"), host.named("b")]));
-    if id.starts_with("conversation-") || id.starts_with("nav-") {
+    let of_open = ["conversation-", "nav-", "session-", "folder-", "selection-"];
+    if of_open.iter().any(|p| id.starts_with(p)) && id != "session-open" {
         rt.click("session-s0");
         run(&mut rt, 1.0);
     }
@@ -152,6 +153,18 @@ fn ready_for(id: &str) -> Runtime<State> {
         }
         "row-fold" | "row-up" | "row-down" => {
             rt.state.at_row = Some("project-/exemplo/proj-b".into());
+        }
+        "session-unarchive" => {
+            rt.click("talk-more");
+            run(&mut rt, 0.5);
+            rt.click("talk-archive");
+            run(&mut rt, 0.5);
+        }
+        "selection-clear" => {
+            rt.click("talk-more");
+            run(&mut rt, 0.5);
+            rt.click("talk-select");
+            run(&mut rt, 0.5);
         }
         "undo" => {
             rt.state.at_row = Some("session-s1".into());

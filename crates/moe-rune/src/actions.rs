@@ -4,26 +4,31 @@
 
 use moe_i18n::I18n;
 use moe_proto::client::Link;
+use moe_proto::{Command, SessionInfo};
 use rune::{KeyPlatform, Keybind, Tx};
 use rune_kit::search::Fold;
 
 use crate::app::{State, Surface};
 use crate::model::{Event, Read};
-use crate::tree::{Filter, Row, Tab, step_to};
+use crate::session;
+use crate::tree::{Filter, Row, Tab, archived, running, step_to};
 use crate::view::talk_key;
 use crate::writes::End;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Sessions,
+    /// What is done to a session: the menu of a row and the one of the open conversation have the same.
+    Session,
     Conversation,
     Connection,
     Window,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [
+    pub const ALL: [Group; 5] = [
         Group::Sessions,
+        Group::Session,
         Group::Conversation,
         Group::Connection,
         Group::Window,
@@ -32,6 +37,7 @@ impl Group {
     pub fn name(self, i: &I18n) -> String {
         i.t(match self {
             Group::Sessions => "rune-sessions",
+            Group::Session => "act-group-session",
             Group::Conversation => "act-group-conversation",
             Group::Connection => "act-group-connection",
             Group::Window => "act-group-window",
@@ -43,59 +49,74 @@ impl Group {
 pub struct Need {
     met: fn(&State) -> bool,
     pub why: &'static str,
+    /// While it is missing the action is still in its menu, dimmed and with the reason. Otherwise the menu leaves it out.
+    shown: bool,
 }
 
 const LISTED: Need = Need {
     met: |s| !s.model.listed().is_empty(),
     why: "act-no-session",
+    shown: false,
 };
 const CONVERSATION: Need = Need {
     met: |s| s.model.open.is_some(),
     why: "act-no-conversation",
+    shown: false,
 };
 const BEFORE: Need = Need {
     met: |s| !s.model.back.is_empty(),
     why: "act-no-back",
+    shown: false,
 };
 const AFTER: Need = Need {
     met: |s| !s.model.forward.is_empty(),
     why: "act-no-forward",
+    shown: false,
 };
 const HERE: Need = Need {
     met: |s| s.model.local,
     why: "act-not-here",
+    shown: false,
 };
 const CAN_FOLD: Need = Need {
     met: |s| row(s).is_some_and(|r| r.folded().is_some()),
     why: "act-no-fold",
+    shown: false,
 };
 const CAN_GO_UP: Need = Need {
     met: |s| moved(s, false).is_some(),
     why: "act-no-up",
+    shown: false,
 };
 const CAN_GO_DOWN: Need = Need {
     met: |s| moved(s, true).is_some(),
     why: "act-no-down",
+    shown: false,
 };
 const DONE: Need = Need {
     met: |s| last_done(s).is_some(),
     why: "act-nothing-done",
+    shown: false,
 };
 const AWAY: Need = Need {
     met: |s| !s.at_end,
     why: "act-at-end",
+    shown: false,
 };
 const OTHERS: Need = Need {
     met: |s| s.connections.len() > 1,
     why: "act-no-other-connection",
+    shown: false,
 };
 const REFUSED: Need = Need {
     met: |s| matches!(s.model.link, Some(Link::Refused(_))),
     why: "act-not-refused",
+    shown: false,
 };
 const NOT_OPENING: Need = Need {
     met: |s| s.model.opening.is_none(),
     why: "rune-opening-moe",
+    shown: false,
 };
 const CLOSED_HOST: Need = Need {
     met: |s| {
@@ -103,6 +124,60 @@ const CLOSED_HOST: Need = Need {
         s.model.link == Some(Link::Absent) && host.is_some_and(|c| c.open_host.is_some())
     },
     why: "act-not-closed",
+    shown: false,
+};
+
+const NOT_STARTING: Need = Need {
+    met: |s| {
+        let new = |p: &crate::writes::Pending| matches!(p.command, Command::NewSession { .. });
+        !s.model.pending.iter().any(new)
+    },
+    why: "act-starting",
+    shown: true,
+};
+const ABOUT: Need = Need {
+    met: |s| !session::subject(s).is_empty(),
+    why: "act-no-conversation",
+    shown: false,
+};
+const ONE: Need = Need {
+    met: |s| session::subject(s).len() < 2,
+    why: "act-only-one",
+    shown: false,
+};
+const CHAT: Need = Need {
+    met: |s| {
+        let role = |i: &SessionInfo| i.place.as_ref().is_some_and(|p| p.role == "chat");
+        session::subject(s).iter().all(|i| role(i))
+    },
+    why: "why-not-a-chat",
+    shown: false,
+};
+const AT_WORK: Need = Need {
+    met: |s| session::subject(s).iter().any(|i| running(i)),
+    why: "act-not-working",
+    shown: false,
+};
+const IN_LIST: Need = Need {
+    met: |s| session::subject(s).iter().any(|i| !archived(i)),
+    why: "act-archived",
+    shown: false,
+};
+const ARCHIVED: Need = Need {
+    met: |s| session::subject(s).iter().all(|i| archived(i)),
+    why: "act-not-archived",
+    shown: false,
+};
+const PICKED: Need = Need {
+    met: |s| !session::picked(s).is_empty(),
+    why: "act-no-selection",
+    shown: false,
+};
+/// It changes this computer, so it can be asked only from here.
+const THIS_COMPUTER: Need = Need {
+    met: |s| s.model.local,
+    why: "act-only-here",
+    shown: true,
 };
 
 /// The row the keyboard was on last, while it is in the list.
@@ -111,7 +186,7 @@ fn row(s: &State) -> Option<&Row> {
     s.model.rows.iter().find(|r| r.key() == *key)
 }
 
-fn moved(s: &State, down: bool) -> Option<moe_proto::Command> {
+fn moved(s: &State, down: bool) -> Option<Command> {
     let key = s.at_row.as_ref()?;
     step_to(&s.model.rows, s.model.listed(), key, down)
 }
@@ -150,6 +225,8 @@ pub struct Action {
     pub needs: &'static [Need],
     /// For a choice: whether it is the one in use.
     pub on: Option<fn(&State) -> bool>,
+    /// The part of its menu it is in. There is a line between two parts.
+    pub part: u8,
     run: fn(&mut State, &mut Tx),
 }
 
@@ -168,6 +245,7 @@ const fn act(
         path,
         needs,
         on: None,
+        part: 0,
         run,
     }
 }
@@ -175,6 +253,11 @@ const fn act(
 impl Action {
     const fn on(mut self, on: fn(&State) -> bool) -> Self {
         self.on = Some(on);
+        self
+    }
+
+    const fn part(mut self, part: u8) -> Self {
+        self.part = part;
         self
     }
 
@@ -205,15 +288,21 @@ impl Action {
         Some(s.i18n.t(missing.why))
     }
 
+    /// Whether its menu has it now, even if it cannot be done.
+    pub fn is_listed(&self, s: &State) -> bool {
+        self.needs.iter().all(|n| n.shown || (n.met)(s))
+    }
+
     /// Does it, when it can be done. Whatever menu or dialog is open closes; asking for the one that is open only closes it.
     pub fn press(&self, s: &mut State, tx: &mut Tx) {
         if self.blocked(s).is_some() {
             return;
         }
         tracing::debug!(id = self.id, "action");
-        let was = s.surface.take();
+        // What it is about depends on the menu it was picked in, so that stays until it is done.
+        let was = s.surface;
         (self.run)(s, tx);
-        if was.is_some() && s.surface == was {
+        if s.surface == was {
             s.surface = None;
         }
     }
@@ -336,6 +425,81 @@ pub static ACTIONS: &[Action] = &[
         },
     ),
     act(
+        "session-new",
+        Group::Sessions,
+        "mod+n",
+        &["new", "new-chat"],
+        &[NOT_STARTING],
+        |s, tx| session::start(s, tx, None),
+    ),
+    act(
+        "selection-clear",
+        Group::Sessions,
+        "escape",
+        &["bulk-clear"],
+        &[PICKED],
+        |s, _| s.picked.clear(),
+    ),
+    act(
+        "session-rename",
+        Group::Session,
+        "f2",
+        &["talk-more", "talk-rename"],
+        &[ABOUT, ONE],
+        session::rename,
+    ),
+    act(
+        "session-fork",
+        Group::Session,
+        "",
+        &["talk-more", "talk-fork"],
+        &[ABOUT, ONE],
+        |s, tx| session::write_one(s, tx, |session_id| Command::ForkSession { session_id }),
+    ),
+    act(
+        "session-copy",
+        Group::Session,
+        "",
+        &["talk-more", "talk-copy"],
+        &[ABOUT, ONE],
+        |s, tx| session::write_one(s, tx, |session_id| Command::ExportSession { session_id }),
+    ),
+    act(
+        "session-orchestrator",
+        Group::Session,
+        "",
+        &["talk-more", "talk-orchestrator"],
+        &[ABOUT, ONE, CHAT],
+        session::promote,
+    ),
+    act(
+        "session-stop",
+        Group::Session,
+        "",
+        &["talk-more", "talk-stop"],
+        &[ABOUT, ONE, AT_WORK],
+        |s, tx| {
+            session::write_one(s, tx, |session_id| Command::Stop {
+                session_id,
+                end: None,
+                reason: None,
+                lane: None,
+            })
+        },
+    ),
+    act(
+        "session-select",
+        Group::Session,
+        "",
+        &["talk-more", "talk-select"],
+        &[ABOUT, ONE],
+        |s, _| {
+            if let Some(id) = session::one(s) {
+                session::pick(s, &id);
+            }
+        },
+    ),
+    act(
         "conversation-latest",
         Group::Conversation,
         "mod+down",
@@ -346,7 +510,8 @@ pub static ACTIONS: &[Action] = &[
                 tx.scroll_to_bottom(talk_key(key));
             }
         },
-    ),
+    )
+    .part(1),
     act(
         "conversation-reload",
         Group::Conversation,
@@ -358,7 +523,8 @@ pub static ACTIONS: &[Action] = &[
                 s.send(tx.clock(), Event::Again(Read::Conversation(key)));
             }
         },
-    ),
+    )
+    .part(1),
     act(
         "conversation-summary",
         Group::Conversation,
@@ -370,7 +536,89 @@ pub static ACTIONS: &[Action] = &[
                 s.look_at(tx.clock(), &key, "talk-more".into());
             }
         },
+    )
+    .part(1),
+    act(
+        "session-archive",
+        Group::Session,
+        "",
+        &["talk-more", "talk-archive"],
+        &[ABOUT, IN_LIST],
+        session::archive,
+    )
+    .part(2),
+    act(
+        "session-unarchive",
+        Group::Session,
+        "",
+        &["talk-more", "talk-unarchive"],
+        &[ABOUT, ARCHIVED],
+        session::archive,
+    )
+    .part(2),
+    act(
+        "session-delete",
+        Group::Session,
+        "",
+        &["talk-more", "talk-delete"],
+        &[ABOUT, THIS_COMPUTER],
+        |s, _| {
+            s.about = session::ids(s);
+            s.surface = Some(Surface::Delete);
+        },
+    )
+    .part(2),
+    act(
+        "folder-open",
+        Group::Conversation,
+        "mod+shift+o",
+        &["folder"],
+        &[CONVERSATION, THIS_COMPUTER],
+        |s, tx| session::open_folder(s, tx, s.model.folder_app.clone()),
     ),
+    act(
+        "folder-files",
+        Group::Conversation,
+        "",
+        &["open-in", "open-in-files"],
+        &[CONVERSATION, THIS_COMPUTER],
+        |s, tx| session::open_folder(s, tx, None),
+    ),
+    act(
+        "folder-terminal",
+        Group::Conversation,
+        "",
+        &["open-in", "open-in-terminal"],
+        &[CONVERSATION, THIS_COMPUTER],
+        |s, tx| session::open_folder(s, tx, Some("Terminal".into())),
+    ),
+    act(
+        "folder-zed",
+        Group::Conversation,
+        "",
+        &["open-in", "open-in-zed"],
+        &[CONVERSATION, THIS_COMPUTER],
+        |s, tx| session::open_folder(s, tx, Some("Zed".into())),
+    )
+    .part(1),
+    act(
+        "folder-code",
+        Group::Conversation,
+        "",
+        &["open-in", "open-in-code"],
+        &[CONVERSATION, THIS_COMPUTER],
+        |s, tx| session::open_folder(s, tx, Some("Visual Studio Code".into())),
+    )
+    .part(1),
+    act(
+        "folder-cursor",
+        Group::Conversation,
+        "",
+        &["open-in", "open-in-cursor"],
+        &[CONVERSATION, THIS_COMPUTER],
+        |s, tx| session::open_folder(s, tx, Some("Cursor".into())),
+    )
+    .part(1),
     act(
         "nav-back",
         Group::Conversation,
