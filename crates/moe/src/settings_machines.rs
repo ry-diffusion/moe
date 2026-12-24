@@ -241,7 +241,7 @@ impl MachinesSection {
             for t in view.items.iter().filter(|t| t.state == state && t.runs_on(name)) {
                 // The label ends in the machine's name, which is this row's title.
                 let label = t.label.strip_suffix(name).and_then(|l| l.strip_suffix(" · ")).unwrap_or(&t.label);
-                let task = t.card.map_or_else(|| label.to_string(), |c| format!("{label} #{c}"));
+                let task = t.card.map_or_else(|| label.to_string(), |c| format!("{label} {}", self.door_card_code(c)));
                 lines.push(self.i18n.ta(key, &[("task", task.into())]));
             }
         }

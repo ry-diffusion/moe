@@ -28,6 +28,7 @@ impl ShellReads for WebShell {
     fn lane_count(&self, project: &Path, lane: &str) -> usize { let key = project.to_string_lossy(); self.board.cards().iter().filter(|c| c.project == key && c.lane.code() == lane).count() }
     fn is_open(&self, sid: u64, idx: usize) -> bool { self.open.contains(&(sid, idx)) }
     fn card_title(&self, id: i64) -> Option<String> { self.board.cards().iter().find(|c| c.id == id).map(|c| c.title.clone()) }
+    fn card_code(&self, id: i64) -> String { self.board.cards().iter().find(|c| c.id == id).map_or_else(|| moe_core::code::write(None, id), moe_proto::CardView::code) }
     fn thinking_expanded(&self) -> bool { false }
     fn view_mode(&self) -> moe_ui::ui::TranscriptView { moe_ui::ui::TranscriptView::Normal }
     fn decision_text(&self, i: &moe_i18n::I18n, d: &moe_core::Decision) -> String { String::new() }

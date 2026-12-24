@@ -65,7 +65,7 @@ fn the_host_spawns_a_worker_for_a_card_with_no_shell() {
     // The worker's session is in the Host's list (the sidebar reads it from the snapshot), a worker on its card, named after it.
     let key = json["session_id"].as_str().unwrap().to_string();
     let (role, card_id, title) = h.test_read("session", move |host| host.sessions.iter().find(|s| s.key == key).map(|s| (s.role.clone(), s.card_id, s.title.clone()))).unwrap().expect("the session exists");
-    assert_eq!((role.as_str(), card_id, title.as_str()), ("worker", Some(id), &format!("#{id} the card") as &str));
+    assert_eq!((role.as_str(), card_id, title.as_str()), ("worker", Some(id), &format!("{id_code} the card", id_code = moe_host::store::code_of(id)) as &str));
     assert!(h.snapshot().sessions.iter().any(|s| s.card_id == Some(id)), "published in the snapshot");
     // The card is leased to it, and its brief is in the session's transcript (no agent is connected, so the prompt is buffered) once the worktree is made.
     moe_host::store::flush();

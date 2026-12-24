@@ -344,6 +344,7 @@ impl ShellReads for Fake {
     fn lane_count(&self, project: &Path, lane: &str) -> usize { 0 }
     fn is_open(&self, sid: u64, idx: usize) -> bool { false }
     fn card_title(&self, id: i64) -> Option<String> { None }
+    fn card_code(&self, id: i64) -> String { format!("ZED-{id}") }
     fn thinking_expanded(&self) -> bool { false }
     fn view_mode(&self) -> moe_ui::ui::TranscriptView { moe_ui::ui::TranscriptView::Normal }
     fn decision_text(&self, i: &moe_i18n::I18n, d: &moe_core::Decision) -> String { String::new() }

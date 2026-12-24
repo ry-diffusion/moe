@@ -315,7 +315,7 @@ pub mod demo {
         let mut lint = item("r2", "clippy", "-p proj-a --all-targets", Kind::Lint, State::Running);
         lint.progress = Some(Progress { phase: "Clippy".into(), item: None, done: None, total: None });
         let mut queued = item("r3", "build", "-p proj-a", Kind::Build, State::Queued);
-        queued.why = Some(Why::Behind { queue: "build".into(), place: 2, head: None, head_card: Some(7) });
+        queued.why = Some(Why::Behind { queue: "build".into(), place: 2, head: Some("ZED-7".into()), head_card: Some(7) });
         let mut done = item("r4", "nextest", "-p proj-a", Kind::Test, State::Done);
         (done.secs, done.result) = (211, Some("2212 passed, 20 skipped".into()));
         let mut failed = item("r5", "clippy", "-p proj-a", Kind::Lint, State::Failed);
@@ -368,7 +368,7 @@ mod tests {
         Tool { id: "c1".into(), title: "run task".into(), kind: "other".into(), status: ToolStatus::Done, command: None, output: output.into(), diffs: vec![], images: vec![], server: Some("moe".into()), name: Some(name.into()), input: Some(ToolInput::new(input)), activity: None, subagent_steps: vec![] }
     }
 
-    const REPLY: &str = "run_task 20261220-ab12 `nextest` accepted: In the test queue: 2nd (behind #7).\ncmd: nextest -p proj-a\nlog: /q/x.txt\nsummary: /q/x.summary.txt\nMoe sends you a short message when it starts";
+    const REPLY: &str = "run_task 20261220-ab12 `nextest` accepted: In the test queue: 2nd (behind ZED-7).\ncmd: nextest -p proj-a\nlog: /q/x.txt\nsummary: /q/x.summary.txt\nMoe sends you a short message when it starts";
 
     fn item(state: State) -> TaskItem {
         TaskItem { id: "20261220-ab12".into(), label: "nextest".into(), args: "-p proj-a\n--no-fail-fast".into(), kind: Kind::Test, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(30), session: Some("k".into()), card: None, host: None, moe: false, log: Some("/q/x.txt".into()), result: None, errors: vec![] }
@@ -414,10 +414,10 @@ mod tests {
         assert_eq!(card(t).body, Body::Running { phase: "Running…".into(), count: None, fraction: None });
         // Queued: why, in words, and the slots of its queue and of the machine (a test is heavy work).
         let mut t = item(State::Queued);
-        t.why = Some(Why::Behind { queue: "test".into(), place: 2, head: None, head_card: Some(7) });
+        t.why = Some(Why::Behind { queue: "test".into(), place: 2, head: Some("ZED-7".into()), head_card: Some(7) });
         let c = card(t.clone());
         assert_eq!(c.icon, StateIcon::Clock);
-        assert_eq!(c.body, Body::Queued { why: "In the Test queue: 2nd (behind #7)".into(), queue: Some(Slots { mine: 0, others: 3, free: 0, waiting: 2 }), machine: Some(Slots { mine: 0, others: 4, free: 1, waiting: 1 }) });
+        assert_eq!(c.body, Body::Queued { why: "In the Test queue: 2nd (behind ZED-7)".into(), queue: Some(Slots { mine: 0, others: 3, free: 0, waiting: 2 }), machine: Some(Slots { mine: 0, others: 4, free: 1, waiting: 1 }) });
         assert!(c.terminal && c.cancel);
         t.why = Some(Why::Cpu { load: 31., max: 15. });
         assert!(matches!(card(t.clone()).body, Body::Queued { why, .. } if why == "Waiting for CPU… load 31"));

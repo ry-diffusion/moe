@@ -70,7 +70,7 @@ impl Ui {
                         .map(|m| moe_core::moe_cards::MoeCard {
                             icon: ph!("columns"),
                             key: "mc-moved".into(),
-                            args: vec![("n", format!("#{}", m.id))],
+                            args: vec![("n", shell.card_code(m.id))],
                             title: Some(m.title),
                             lane: Some((m.from, m.to)),
                             detail: m.note,

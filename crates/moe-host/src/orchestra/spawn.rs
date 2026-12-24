@@ -127,7 +127,7 @@ impl Host {
     fn queued_reply(&mut self, project: &Path, id: i64, mode: QueueMode, why: Option<&str>) -> SpawnReply {
         let pos = self.queue_card(project, id, mode.place())?;
         let autopilot = self.autopilot_on(project);
-        let text = format!("queued: card #{id} is number {pos} in line{}{}", why.map_or_default(|w| format!(" ({w})")), if autopilot { "; Autopilot starts it when a slot opens" } else { "; Autopilot is off for this project, so call spawn_worker again when a slot opens" });
+        let text = format!("queued: card {id_code} is number {pos} in line{}{}", why.map_or_default(|w| format!(" ({w})")), if autopilot { "; Autopilot starts it when a slot opens" } else { "; Autopilot is off for this project, so call spawn_worker again when a slot opens" }, id_code = store::code_of(id));
         tracing::info!(card = id, pos, "spawn_worker queued");
         Ok(json!({"queued": true, "card": id, "position": pos, "message": text}).to_string())
     }
@@ -144,7 +144,7 @@ impl Host {
             return;
         };
         // Paths are known up front; the git work (worktree add) runs off the actor below.
-        let (dir, branch) = (worktree_dir(project, id), format!("moe/card-{id}"));
+        let (dir, branch) = (worktree_dir(project, id), super::worktree::card_branch(&card));
         let caller_agent = from.and_then(|f| self.session(f)).map(|s| s.agent);
         // The user's pick for workers (project override, else global) wins over the orchestrator's.
         let (picked, raw_model) = role_pick(project, "worker");
@@ -179,7 +179,7 @@ impl Host {
             sid
         } else {
             let sid = self.insert_session(agent, dir.clone(), parent, Some(branch.clone()), level, &mode);
-            self.edit(sid, SessionEdit::Assign(Assign { role: Some("worker"), level: Some(moe_core::Level::Off), model, card_id: Some(id), branch_name: Some(branch.clone()), worktree: Some(dir.clone()), title: Some(format!("#{id} {}", card.title)), ..Default::default() }));
+            self.edit(sid, SessionEdit::Assign(Assign { role: Some("worker"), level: Some(moe_core::Level::Off), model, card_id: Some(id), branch_name: Some(branch.clone()), worktree: Some(dir.clone()), title: Some(format!("{id_code} {}", card.title, id_code = store::code_of(id))), ..Default::default() }));
             sid
         };
         let skey = self.session(sid).map_or_default(|s| s.key.clone());
@@ -242,7 +242,7 @@ impl Host {
         }
         if let Some(v) = paused {
             reply["paused"] = json!(v);
-            reply["message"] = json!(format!("started; #{v} was paused and is next in line"));
+            reply["message"] = json!(format!("started; {v_code} was paused and is next in line", v_code = store::code_of(v)));
         }
         let _ = tx.send(Ok(reply.to_string()));
     }
@@ -252,7 +252,7 @@ impl Host {
     pub fn start_worker_brief(&mut self, sid: u64, id: i64, proj: PathBuf, base: String, epoch: i64, brief: String) {
         let Some(card) = self.cached_card(id) else { return };
         let Some(me) = self.mailbox.clone() else { return };
-        let (dir, branch) = (worktree_dir(&proj, id), format!("moe/card-{id}"));
+        let (dir, branch) = (worktree_dir(&proj, id), super::worktree::card_branch(&card));
         let (dir2, branch2) = (dir.clone(), branch.clone());
         // The consequences report's mitigations ride along with every brief (ADR 0030).
         let mitigations = super::shown_report(&card).map_or_default(|(_, r)| r.brief_block());
@@ -274,7 +274,7 @@ impl Host {
                 let design_project = proj.clone();
                 let design = smol::unblock(move || crate::design_link::design_section(&design_project, &frames));
                 let r = smol::unblock(move || {
-                    ensure_worktree(&proj, id, &base).map(|(_, _, created)| {
+                    ensure_worktree(&proj, id, &branch, &base).map(|(_, created)| {
                         let failed = setup_worktree(&proj, &dir, &branch, id, created);
                         // Only a reused worktree can be behind: a new one was just cut from the base.
                         let sync = if created { super::BaseSync::default() } else { super::sync_with_base(&dir, &branch, &base, id) };
@@ -361,7 +361,7 @@ impl Host {
         let orch = parent.and_then(|c| self.session(c)).map_or(self.new_session.agent, |s| s.agent);
         let (agent, model) = super::cards::reviewer_pick(super::project_pick(&project, "reviewer_agent").as_deref(), super::project_pick(&project, "reviewer_model"), orch);
         let sid = self.create_background_session(agent, dir, parent, card.branch.clone());
-        self.edit(sid, SessionEdit::Assign(Assign { role: Some("reviewer"), model, level: Some(moe_core::Level::Off), card_id: Some(card.id), title: Some(format!("#{} {}", card.id, card.title)), ..Default::default() }));
+        self.edit(sid, SessionEdit::Assign(Assign { role: Some("reviewer"), model, level: Some(moe_core::Level::Off), card_id: Some(card.id), title: Some(format!("{} {}", card.code(), card.title)), ..Default::default() }));
         self.save(sid);
         tracing::info!(card = card.id, sid, "clean-context reviewer started");
         let prompt = super::reviewer_prompt(card, &base, card.lease_epoch, &super::consequences::spec_mitigations(card), super::personas::for_card(card.id).as_ref().map(|p| p.name.as_str())) + &crate::design_link::review_instructions(&frames);

@@ -32,6 +32,7 @@ pub fn lane_older(count: usize) -> usize {
 #[derive(Clone)]
 pub struct DragCard {
     pub id: i64,
+    pub code: String,
     pub title: String,
     /// The bundle the card is dragged out of (it is a member shown inside that bundle's card); `None` for a card of a lane.
     pub pack: Option<i64>,
@@ -53,7 +54,7 @@ impl Render for DragCard {
             .border_1()
             .border_color(p.acc.opacity(0.65))
             .shadow_md()
-            .child(div().font_family(mono).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("#{}", self.id)))
+            .child(div().font_family(mono).text_size(z(TXT_SM)).text_color(p.subtle).child(self.code.clone()))
             .child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(p.text).line_clamp(2).child(self.title.clone()))
     }
 }
@@ -510,7 +511,7 @@ mod bundle_tests {
     }
 
     fn drag(c: &CardView) -> DragCard {
-        DragCard { id: c.id, title: c.title.clone(), pack: c.pack_id, free: moe_core::bundle::join_refusal(c, &c.project, 0).is_none() }
+        DragCard { id: c.id, code: c.code(), title: c.title.clone(), pack: c.pack_id, free: moe_core::bundle::join_refusal(c, &c.project, 0).is_none() }
     }
 
     #[test]

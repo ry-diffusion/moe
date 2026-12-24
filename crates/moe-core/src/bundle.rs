@@ -33,16 +33,18 @@ pub enum JoinRefusal {
     Parked { id: i64, pack: i64 },
 }
 
-impl std::fmt::Display for JoinRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match *self {
-            Self::InOtherBundle { id, other } => write!(f, "card #{id} is already in bundle #{other}; take it out of that one first"),
-            Self::OtherProject { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: it is in another project"),
-            Self::IsBundle { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: it is a bundle itself"),
-            Self::AlreadyMember { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: it is already a member"),
-            Self::NotFree { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: only cards in the inbox with no worker join a bundle"),
-            Self::Parked { id, pack } => write!(f, "card #{id} cannot join bundle #{pack}: it waits in needs_you for something other than the consequences gate (a question to the user or a failed gate); answer it or move it to the inbox first"),
-        }
+impl JoinRefusal {
+    /// The refusal in words; `code` writes a card (`MOE-1099`).
+    pub fn text(&self, code: impl Fn(i64) -> String) -> String {
+        let (id, pack, why) = match *self {
+            Self::InOtherBundle { id, other } => return format!("card {} is already in bundle {}; take it out of that one first", code(id), code(other)),
+            Self::OtherProject { id, pack } => (id, pack, "it is in another project"),
+            Self::IsBundle { id, pack } => (id, pack, "it is a bundle itself"),
+            Self::AlreadyMember { id, pack } => (id, pack, "it is already a member"),
+            Self::NotFree { id, pack } => (id, pack, "only cards in the inbox with no worker join a bundle"),
+            Self::Parked { id, pack } => (id, pack, "it waits in needs_you for something other than the consequences gate (a question to the user or a failed gate); answer it or move it to the inbox first"),
+        };
+        format!("card {} cannot join bundle {}: {why}", code(id), code(pack))
     }
 }
 
@@ -74,7 +76,7 @@ pub fn join_check_gated<C: Packed>(card: &C, project: &str, pack: i64, gate_park
 
 /// [`join_check`] as the text the MCP and the database give.
 pub fn join_refusal<C: Packed>(card: &C, project: &str, pack: i64) -> Option<String> {
-    join_check(card, project, pack).map(|r| r.to_string())
+    join_check(card, project, pack).map(|r| r.text(|id| crate::code::write(None, id)))
 }
 
 /// The members of bundle `pack`, in the order of `cards`.

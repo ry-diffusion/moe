@@ -347,7 +347,7 @@ fn board_add_and_decide(cx: &mut TestAppContext) {
     let e = call(&m, vcx, &req("board_add", json!({"title": "x", "project": "/nonexistent/343-other"}), Some("ba-coord"))).unwrap_err();
     assert!(e.contains("343-other") || e.contains("regist"), "{e}");
     adopt_card(&m, vcx, id);
-    assert_eq!(call(&m, vcx, &req("board_decide", json!({"card": id, "text": "go left"}), Some("ba-coord"))).unwrap(), format!("decision logged on card #{id}"));
+    assert_eq!(call(&m, vcx, &req("board_decide", json!({"card": id, "text": "go left"}), Some("ba-coord"))).unwrap(), format!("decision logged on card {id_code}", id_code = moe_host::store::code_of(id)));
     moe_host::store::flush();
     let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap();
     assert!(events.iter().any(|e| e.kind == "decision" && e.text == "go left"));
@@ -394,7 +394,7 @@ fn board_move_role_gate_for_workers(cx: &mut TestAppContext) {
     };
     assert_eq!(mv(&m, vcx, id, "ready", Some(1)).unwrap_err(), "a worker moves its card only to building, validating or needs_you");
     assert_eq!(mv(&m, vcx, id, "done", Some(1)).unwrap_err(), "a worker moves its card only to building, validating or needs_you");
-    assert_eq!(mv(&m, vcx, other, "building", Some(1)).unwrap_err(), format!("you work on card #{id}; you can only move that card"));
+    assert_eq!(mv(&m, vcx, other, "building", Some(1)).unwrap_err(), format!("you work on card {id_code}; you can only move that card", id_code = moe_host::store::code_of(id)));
     assert_eq!(mv(&m, vcx, id, "building", None).unwrap_err(), "pass the card's lease epoch");
     assert_eq!(mv(&m, vcx, id, "sideways", Some(1)).unwrap_err(), "a worker moves its card only to building, validating or needs_you");
     // A reviewer reads the board but may only take a card out of validating.
@@ -441,7 +441,7 @@ fn spawn_worker_refusals(cx: &mut TestAppContext) {
     moe_host::store::with("test: ready", |db| db.move_card(ready, "ready", None, None)).unwrap();
     adopt_card(&m, vcx, ready);
     let e = call(&m, vcx, &req("spawn_worker", json!({"card": ready, "brief": "go"}), Some("sp-coord"))).unwrap_err();
-    assert_eq!(e, format!("card #{ready} is in ready: spawn_worker only starts cards in inbox, building or needs_you"));
+    assert_eq!(e, format!("card {ready_code} is in ready: spawn_worker only starts cards in inbox, building or needs_you", ready_code = moe_host::store::code_of(ready)));
     assert_eq!(call(&m, vcx, &req("spawn_worker", json!({"card": next}), Some("sp-coord"))).unwrap_err(), "brief is required");
 }
 

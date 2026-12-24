@@ -181,7 +181,7 @@ impl Host {
         }
         let card = card_id.and_then(|cid| crate::store::read("card", |db| db.card(cid)));
         let card_lane = card.as_ref().map(|c| c.lane.clone());
-        let card_ctx = card.map(|c| CardContext { id: c.id, title: c.title, spec: c.spec, note: c.note, branch: c.branch });
+        let card_ctx = card.map(|c| CardContext { code: c.code(), title: c.title, spec: c.spec, note: c.note, branch: c.branch });
         let m = CrossMigration { sid, role, has_parent, was_active, was_sleep_cut, last_failed, from_label, to_label, target_agent, target_profile, target_models, target_model, card_lane, card_ctx, cwd: cwd.clone() };
         let Some(me) = self.mailbox.clone() else {
             self.finish_migration(m, None);

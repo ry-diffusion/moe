@@ -32,7 +32,8 @@ pub struct CouncilSeat {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CouncilDecisionView {
     pub id: i64,
-    pub card_id: i64,
+    /// The card it is about, as it is written.
+    pub code: String,
     pub choice: String,
     pub overturned: bool,
 }
@@ -116,7 +117,7 @@ impl<V: ShellReads + ShellActions> Render for AutopilotDialog<V> {
 
         let recent = model.decisions.iter().take(8).map(|d| {
             let (e, id) = (main.clone(), d.id);
-            let text = format!("#{} {}{}", d.card_id, if d.overturned { "↩ " } else { "" }, d.choice.chars().take(70).collect::<String>());
+            let text = format!("{} {}{}", d.code, if d.overturned { "↩ " } else { "" }, d.choice.chars().take(70).collect::<String>());
             h_flex()
                 .w_full()
                 .gap(z(SP_2))

@@ -783,7 +783,8 @@ pub fn judge_gate_result(card: i64, ok: bool, out: &str) -> GateVerdict {
 /// The coordinator notice for a gate stuck on infrastructure.
 pub fn stuck_infra_notice(card: i64, last_command: Option<&str>) -> String {
     format!(
-        "[moe] gates of card #{card} timed out twice in a row (killed each time): the gate is stuck on infrastructure, not on the code. Last command seen: {}. The card went to needs_you with no heal attempt counted.",
+        "[moe] gates of card {} timed out twice in a row (killed each time): the gate is stuck on infrastructure, not on the code. Last command seen: {}. The card went to needs_you with no heal attempt counted.",
+        crate::store::code_of(card),
         last_command.unwrap_or("unknown")
     )
 }

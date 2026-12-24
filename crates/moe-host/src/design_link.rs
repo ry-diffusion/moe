@@ -283,7 +283,7 @@ pub fn sync(source: &Source, projects: &[PathBuf], read_comments: bool, panel_do
                 let tag = changed_tag(f);
                 if !events.iter().any(|e| e.text.starts_with(&tag)) && store::with("design changed note", |db| db.log(card.id, "note", &format!("{tag} Design changed: \"{}\" moved past the revision linked to this card.", f.name))).is_some() {
                     out.touched = true;
-                    out.notes.push((card.project.clone(), format!("Design changed on card #{} \"{}\" ({}): frame \"{}\" moved past the revision linked to it. Use Compare on the card; re-link the frame once the change is handled.", card.id, card.title, card.lane, f.name)));
+                    out.notes.push((card.project.clone(), format!("Design changed on card {} \"{}\" ({}): frame \"{}\" moved past the revision linked to it. Use Compare on the card; re-link the frame once the change is handled.", card.code(), card.title, card.lane, f.name)));
                 }
             }
         }
@@ -330,7 +330,7 @@ fn propose_ready(source: &Source, cards: &[(Card, Vec<CardFrame>)], doc_id: &str
         if let Some(id) = made {
             tracing::info!(card = id, frame = item.id, doc = path, "ready-for-dev frame proposed as a card");
             out.touched = true;
-            out.notes.push((new.project, format!("FigCraft frame \"{}\" is ready for dev: proposed card #{id} in the inbox. It is held: start it yourself (spawn_worker) when the user wants it.", item.name)));
+            out.notes.push((new.project, format!("FigCraft frame \"{}\" is ready for dev: proposed card {id_code} in the inbox. It is held: start it yourself (spawn_worker) when the user wants it.", item.name, id_code = store::code_of(id))));
         }
     }
 }
@@ -348,7 +348,7 @@ pub fn reply_as_agent(card: i64, thread: i64, text: &str, agent: &str) -> Result
             return source.reply_comment(doc, thread, text, Some(agent)).map_err(|e| e.to_string());
         }
     }
-    Err(format!("no comment thread {thread} on a frame linked to card #{card}"))
+    Err(format!("no comment thread {thread} on a frame linked to card {card_code}", card_code = store::code_of(card)))
 }
 
 /// One frame the "Link design" popup offers.

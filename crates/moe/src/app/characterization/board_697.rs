@@ -358,7 +358,7 @@ fn a_refused_bundle_drop_says_why_in_a_toast_and_changes_nothing(cx: &mut TestAp
     assert_eq!(shown.len(), 1, "the refusal is a toast: {shown:?}");
     let (title, body) = &shown[0];
     assert_eq!(title, "Could not change the bundle");
-    assert_eq!(body, &format!("Card #{moved} is already in bundle #{a}; take it out of that one first."));
+    assert_eq!(body, &format!("Card {moved_code} is already in bundle {a_code}; take it out of that one first.", moved_code = moe_host::store::code_of(moved), a_code = moe_host::store::code_of(a)));
     assert_eq!((pack_of(moved), pack_of(b_members[0])), (before_a, before_b), "nothing changed");
     assert_eq!(pack_of(moved), Some(a));
     assert_eq!(pack_of(loose), Some(b));
@@ -369,5 +369,5 @@ fn a_refused_bundle_drop_says_why_in_a_toast_and_changes_nothing(cx: &mut TestAp
     });
     let shown = toast(&m, vcx);
     assert_eq!(shown[0].0, "Não foi possível mudar o pacote");
-    assert!(shown[0].1.contains(&format!("já está no pacote #{a}")), "{shown:?}");
+    assert!(shown[0].1.contains(&format!("já está no pacote {a_code}", a_code = moe_host::store::code_of(a))), "{shown:?}");
 }

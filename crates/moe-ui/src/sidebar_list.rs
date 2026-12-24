@@ -86,8 +86,8 @@ pub fn pulse_animation() -> Animation {
 }
 
 /// A card's title for a plain reader: the title first, the number only in the tooltip.
-pub fn plain_card_name(card_id: i64, title: Option<&str>, fallback: Option<&str>) -> String {
-    title.or(fallback).filter(|t| !t.is_empty()).map_or_else(|| format!("#{card_id}"), str::to_string)
+pub fn plain_card_name(code: &str, title: Option<&str>, fallback: Option<&str>) -> String {
+    title.or(fallback).filter(|t| !t.is_empty()).unwrap_or(code).to_string()
 }
 
 /// Shared "trailing meta + hover actions" cell of a sidebar row, used by every row that has

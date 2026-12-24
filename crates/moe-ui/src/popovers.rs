@@ -12,6 +12,7 @@ use crate::theme::{Pal, z};
 #[derive(Clone)]
 pub struct CardPopover {
     pub id: i64,
+    pub code: String,
     pub title: String,
     pub lane: String,
     pub lane_label: String,
@@ -64,7 +65,7 @@ impl Render for CardPopover {
                             .text_size(z(TXT_SM))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.acc)
-                            .child(format!("#{}", self.id)),
+                            .child(self.code.clone()),
                     )
                     .child(
                         h_flex()
@@ -244,6 +245,7 @@ mod tests {
     fn card() -> CardPopover {
         CardPopover {
             id: 7,
+            code: "ZED-7".into(),
             title: "A card".into(),
             lane: "building".into(),
             lane_label: "Building".into(),

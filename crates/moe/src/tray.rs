@@ -30,6 +30,7 @@ pub struct SessionRow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardRow {
     pub id: i64,
+    pub code: String,
     pub title: String,
     /// The loaded session of the worker holding it.
     pub session: Option<u64>,
@@ -104,7 +105,7 @@ impl Snapshot {
             entries.push(Entry::Item(format!("{label} · {}", s.project), Act::Focus(s.id)));
         }
         for c in &self.needs_you {
-            entries.push(Entry::Item(i.ta("tray-needs", &[("id", c.id.into()), ("title", c.title.as_str().into())]), c.session.map_or(Act::Open, Act::Focus)));
+            entries.push(Entry::Item(i.ta("tray-needs", &[("id", c.code.as_str().into()), ("title", c.title.as_str().into())]), c.session.map_or(Act::Open, Act::Focus)));
         }
         entries.extend([
             Entry::Separator,
@@ -152,7 +153,7 @@ impl Moe {
         let needs_you = cards
             .iter()
             .filter(|c| c.lane == "needs_you")
-            .map(|c| CardRow { id: c.id, title: c.title.clone(), session: c.session_key.as_deref().and_then(|k| self.sessions().by_key(k)).map(moe_proto::SessionRead::id) })
+            .map(|c| CardRow { id: c.id, code: c.code(), title: c.title.clone(), session: c.session_key.as_deref().and_then(|k| self.sessions().by_key(k)).map(moe_proto::SessionRead::id) })
             .collect();
         // As the board: cards in WIP over each such project's limit.
         let mut by_project: Vec<(&str, usize)> = vec![];
@@ -522,15 +523,15 @@ mod tests {
     fn needs_you_adds_dot_and_items() {
         let s = Snapshot {
             sessions: vec![row(1, true, true, false)],
-            needs_you: vec![CardRow { id: 7, title: "Pick".into(), session: Some(1) }, CardRow { id: 8, title: "Other".into(), session: None }],
+            needs_you: vec![CardRow { id: 7, code: "ZED-7".into(), title: "Pick".into(), session: Some(1) }, CardRow { id: 8, code: "ZED-8".into(), title: "Other".into(), session: None }],
             wip_limit: 3,
             wip: 1,
             ..Default::default()
         };
         let m = s.model();
         assert_eq!(m.title, "● 1/3");
-        assert!(m.entries.contains(&Entry::Item("Needs you: #7 Pick".into(), Act::Focus(1))));
-        assert!(m.entries.contains(&Entry::Item("Needs you: #8 Other".into(), Act::Open)));
+        assert!(m.entries.contains(&Entry::Item("Needs you: ZED-7 Pick".into(), Act::Focus(1))));
+        assert!(m.entries.contains(&Entry::Item("Needs you: ZED-8 Other".into(), Act::Open)));
         let waiting = Snapshot { sessions: vec![row(2, false, false, true)], ..Default::default() };
         assert_eq!(waiting.model().title, "●");
         assert!(waiting.model().entries.contains(&Entry::Item("Waiting for you: t2 · moe".into(), Act::Focus(2))));

@@ -94,7 +94,7 @@ pub struct Ui {
     pub design_refs: crate::design_ref::Refs,
     /// The agent band's analysis: rebuilt only when its payload is a different one (card #481, #708).
     pub(crate) band_cache: RefCell<Option<std::rc::Rc<crate::bands::BandInfo>>>,
-    pub card_titles: HashMap<i64, String>,
+    pub card_codes: HashMap<i64, String>,
     /// Hover state of the sidebar rows that carry hover-only actions (card #683).
     pub row_hover: HashMap<(&'static str, u64), bool>,
     /// Card #771: the group column is on (Settings › General › Appearance; the shell sets it from the saved settings), and what the
@@ -194,7 +194,7 @@ impl Default for Ui {
             design: crate::design::DesignState::default(),
             design_refs: crate::design_ref::Refs::default(),
             band_cache: RefCell::default(),
-            card_titles: HashMap::new(),
+            card_codes: HashMap::new(),
             row_hover: HashMap::new(),
             group_column: false,
             group_filter: crate::group_column::GroupFilter::All,

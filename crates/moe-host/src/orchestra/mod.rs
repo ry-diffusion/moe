@@ -150,7 +150,7 @@ pub fn role_pick(project: &Path, role: &str) -> (Option<moe_acp::AgentKind>, Opt
 /// "#4 (building), #7 (ready)": the open blockers of a card, or None when it is free.
 pub fn blockers_list(id: i64) -> Option<String> {
     let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
-    (!blockers.is_empty()).then(|| blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", "))
+    (!blockers.is_empty()).then(|| blockers.iter().map(|(bid, lane)| format!("{bid_code} ({lane})", bid_code = store::code_of(bid))).collect::<Vec<_>>().join(", "))
 }
 
 pub const LEASE: Duration = Duration::from_mins(30);

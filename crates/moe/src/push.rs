@@ -87,9 +87,9 @@ fn short(title: &str) -> String {
     }
 }
 
-/// The only text that ever leaves the Mac about cards: number, short title, "precisa de você".
+/// The only text that ever leaves the Mac about cards: code and short title (the caller joins them), "precisa de você".
 pub fn message(cards: &[(i64, String)]) -> (String, String) {
-    let line = |(id, t): &(i64, String)| format!("#{id} {} — precisa de você", short(t));
+    let line = |(_, t): &(i64, String)| format!("{} — precisa de você", short(t));
     let title = match cards {
         [_] => "Moe".to_string(),
         _ => format!("Moe: {} cards precisam de você", cards.len()),
@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(decide(&mut st, 1, &[c(1, "old")]), None);
         let (title, body) = decide(&mut st, 2, &[c(1, "old"), c(2, "a"), c(3, "b")]).unwrap();
         assert_eq!(title, "Moe: 2 cards precisam de você");
-        assert_eq!(body, "#2 a — precisa de você\n#3 b — precisa de você");
+        assert_eq!(body, "a — precisa de você\nb — precisa de você");
         assert_eq!(decide(&mut st, 3, &[c(1, "old"), c(2, "a"), c(3, "b")]), None, "still waiting: no repeat");
     }
 
@@ -307,7 +307,7 @@ mod tests {
             queue_pos: None,
             paused_session: None,
         };
-        let (t, b) = message(&[(card.id, card.title.clone())]);
+        let (t, b) = message(&[(card.id, format!("{} {}", card.code(), card.title))]);
         let (_, json) = payload("https://ntfy.sh/topic", &t, &b);
         assert!(json.contains("#270") && json.contains("Aviso no celular") && json.contains("precisa de você"));
         for secret in ["SECRET", "/secret", "hidden"] {

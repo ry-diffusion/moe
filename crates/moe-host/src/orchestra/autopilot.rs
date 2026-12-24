@@ -428,7 +428,7 @@ pub const BRIEF_CAP: usize = 12_000;
 pub const DECISIONS_TITLE: &str = "Decisões do orquestrador (valem sobre a spec)";
 
 /// Whether a decision record is bookkeeping that stays out of a brief: the automatic consequences go-ahead
-/// (`consequences acknowledged <rev>`) and the `leu o diff #<card>: ...` records (card #618). Exact prefixes, nothing else.
+/// (`consequences acknowledged <rev>`) and the `leu o diff <card>: ...` records (card #618). Exact prefixes, nothing else.
 pub fn is_bookkeeping_decision(text: &str) -> bool {
     let t = text.trim_start();
     t.starts_with(super::consequences::ACK_PREFIX) || t.get(..moe_core::consequences::READ_MARK.len()).is_some_and(|h| h.eq_ignore_ascii_case(moe_core::consequences::READ_MARK))
@@ -636,8 +636,8 @@ impl Host {
             store::log_card("read hold", id, "note", &format!("{READ_HOLD_NOTE}: {why}"));
         }
         let again = if first { "" } else { " (reminder: it is still waiting)" };
-        let record = moe_core::consequences::read_record(id, "<your decision>");
-        self.notify_coordinator(project, format!("Autopilot: card #{id} \"{}\" is ready but held{again}: {why}. Read its diff, then call board_decide with card={id} and text \"{record}\"; Autopilot integrates it after that.", card.title), first);
+        let record = moe_core::consequences::read_record(&store::code_of(id), "<your decision>");
+        self.notify_coordinator(project, format!("Autopilot: card {id_code} \"{}\" is ready but held{again}: {why}. Read its diff, then call board_decide with card={id_code} and text \"{record}\"; Autopilot integrates it after that.", card.title, id_code = store::code_of(id)), first);
     }
 
     /// Step c and d: whether workers start in the free slots of this project, and the disk check.
@@ -697,7 +697,7 @@ impl Host {
             if self.autopilot.held_told.insert(id) {
                 tracing::info!(card = id, "autopilot: held until its consequences report is ready");
                 let why = "its report is not ready. Moe will not start it without a report; retry spawn_worker once it appears, or disable the consequences gate.";
-                notices.push(format!("Autopilot: card #{id} is held: {why}"));
+                notices.push(format!("Autopilot: card {id_code} is held: {why}", id_code = store::code_of(id)));
             }
         }
         // A card without a brief waits for the orchestrator; it is told once.
@@ -709,7 +709,7 @@ impl Host {
             }
             if self.autopilot.briefless_told.insert(id) {
                 tracing::info!(card = id, "autopilot: no brief stored; leaving the card for the orchestrator");
-                notices.push(format!("Autopilot: card #{id} has no brief yet; Autopilot will not start it. Spawn it yourself with spawn_worker (its brief is then kept for re-spawns)."));
+                notices.push(format!("Autopilot: card {id_code} has no brief yet; Autopilot will not start it. Spawn it yourself with spawn_worker (its brief is then kept for re-spawns).", id_code = store::code_of(id)));
             }
             cands.retain(|c| c.id != id);
         };
@@ -1024,7 +1024,7 @@ impl Host {
                 Some(m) => tracing::info!(card = id, "autopilot: {m}"),
                 None => match self.integrate_start(id, project) {
                     Ok(m) => tracing::info!(card = id, "autopilot: integrating: {m}"),
-                    Err(e) => self.autopilot_skip(project, &format!("integrate #{id}: {}", super::short(&e, 160))),
+                    Err(e) => self.autopilot_skip(project, &format!("integrate {id_code}: {}", super::short(&e, 160), id_code = store::code_of(id))),
                 },
             }
         }
@@ -1079,7 +1079,7 @@ impl Host {
                     Ok(Err(e)) => {
                         tracing::warn!(card = id, error = %e, "autopilot: spawn failed");
                         if let Some(me) = me {
-                            me.post_named("autopilot_skip", move |h| h.autopilot_skip(&project, &format!("spawn #{id}: {}", super::short(&e, 160))));
+                            me.post_named("autopilot_skip", move |h| h.autopilot_skip(&project, &format!("spawn {id_code}: {}", super::short(&e, 160), id_code = store::code_of(id))));
                         }
                     }
                     Err(_) => {}
@@ -1389,7 +1389,7 @@ mod host_tests {
         h.autopilot_integrate_step(&p, &clean, &cards, &reads);
         assert!(h.autopilot.read_held[&880_101].at.elapsed() < READ_REMIND, "the reminder went out and restarted the clock");
         // the structured decision releases it
-        store::log_card("test: decision", 880_101, "decision", &moe_core::consequences::read_record(880_101, "read it"));
+        store::log_card("test: decision", 880_101, "decision", &moe_core::consequences::read_record("#880101", "read it"));
         store::flush();
         assert_eq!(h.autopilot_integrate_step(&p, &clean, &[sensitive], &TickReads { cards: vec![], revs: reads.revs.clone(), ..TickReads::default() }), Some(880_101));
     }

@@ -258,7 +258,7 @@ mod tests {
         let gate = m.update(vcx, |m, _| m.consequences_gate(&card, true));
         futures::executor::block_on(gate).unwrap();
         let r = run(&m, vcx, Command::AcknowledgeConsequences { card: via_command, project: None }, None, None).unwrap();
-        assert_eq!(r["message"], format!("consequences acknowledged on card #{via_command}"));
+        assert_eq!(r["message"], format!("consequences acknowledged on card {via_command_code}", via_command_code = moe_host::store::code_of(via_command)));
         // Same title and spec: the same mark, written once each.
         assert_eq!(marks(via_gate).len(), 1);
         assert_eq!(marks(via_gate), marks(via_command));

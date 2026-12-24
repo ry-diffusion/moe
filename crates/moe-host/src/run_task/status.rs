@@ -140,7 +140,7 @@ pub fn text(v: &TasksView, runs: &[Record], stamp: &str) -> String {
             (State::Running, _, Some(p)) => p.line(),
             (st, ..) => st.word().into(),
         };
-        let who = i.card.map_or_else(String::new, |c| format!(" #{c}"));
+        let who = i.card.map_or_else(String::new, |c| format!(" {c_code}", c_code = crate::store::code_of(c)));
         let log = runs.iter().find(|r| r.id == i.id).map_or_else(String::new, |r| format!("\n    log: {}", r.log));
         s.push_str(&format!("[{}] {} {}{who} — {what}{log}\n", i.kind.queue(), i.id, i.label));
     }

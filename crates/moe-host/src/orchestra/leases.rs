@@ -362,7 +362,7 @@ impl Host {
                 let workers: Vec<u64> = self.sessions.iter().filter(|s| s.card_id == Some(id) && s.role == "worker").map(|s| s.id).collect();
                 let now = self.cached_card(id);
                 let free_target = now.as_ref().filter(|c| super::cards::frees_target("building", &c.lane)).and_then(|c| c.worktree.clone().map(PathBuf::from));
-                let notice = now.as_ref().map(|c| (PathBuf::from(&c.project), if workers.is_empty() { format!("card #{id} \"{}\": it was in building with no worker; it is back in the inbox and Autopilot is starting a new one", c.title) } else { format!("card #{id} \"{}\": its worker went silent and lost the lease; it is back in the inbox", c.title) }, c.urgent));
+                let notice = now.as_ref().map(|c| (PathBuf::from(&c.project), if workers.is_empty() { format!("card {id_code} \"{}\": it was in building with no worker; it is back in the inbox and Autopilot is starting a new one", c.title, id_code = store::code_of(id)) } else { format!("card {id_code} \"{}\": its worker went silent and lost the lease; it is back in the inbox", c.title, id_code = store::code_of(id)) }, c.urgent));
                 Expired { card: id, workers, now, free_target, notice }
             })
             .collect()

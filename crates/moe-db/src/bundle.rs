@@ -45,6 +45,11 @@ fn get(conn: &Connection, id: i64) -> Result<Card> {
     conn.query_row(&format!("SELECT {CARD_COLS} FROM cards WHERE id = ?1"), [id], card_row).optional()?.ok_or(DbError::NoCard(id))
 }
 
+/// How card `id` is written in a text: `MOE-1099`.
+pub(crate) fn code(conn: &Connection, id: i64) -> String {
+    get(conn, id).map_or_else(|_| moe_core::code::write(None, id), |c| c.code())
+}
+
 fn members_of(conn: &Connection, pack: i64) -> Result<Vec<Card>> {
     let mut st = conn.prepare(&format!("SELECT {CARD_COLS} FROM cards WHERE pack_id = ?1 ORDER BY id ASC"))?;
     let rows = st.query_map([pack], card_row)?;
@@ -69,7 +74,8 @@ pub fn member_move_refusal(card: &Card, pack_lane: Option<&str>) -> Option<Strin
     if matches!(pack_lane, Some("done") | None) {
         return None;
     }
-    Some(format!("card #{} is a member of bundle #{pack}: move the bundle (#{pack}), or take the card out of it first with board_bundle (bundle={pack}, remove=[{}])", card.id, card.id))
+    let (me, pack_code) = (card.code(), moe_core::code::write(card.project_code.as_deref(), pack));
+    Some(format!("card {me} is a member of bundle {pack_code}: move the bundle ({pack_code}), or take the card out of it first with board_bundle (bundle={pack}, remove=[{}])", card.id))
 }
 
 pub(crate) fn refuse_member_move(conn: &Connection, card: &Card) -> Result<()> {
@@ -82,12 +88,12 @@ pub(crate) fn refuse_member_move(conn: &Connection, card: &Card) -> Result<()> {
 pub(crate) fn check_deps_target(conn: &Connection, card_id: i64, deps: &[i64]) -> Result<()> {
     let card = get(conn, card_id)?;
     if card.bundle {
-        return Err(DbError::BadDep { card: card_id, depends_on: deps.first().copied().unwrap_or(0), reason: "a bundle's dependencies come from its members: set them on the members" });
+        return Err(DbError::BadDep { card: card.code(), depends_on: code(conn, deps.first().copied().unwrap_or(0)), reason: "a bundle's dependencies come from its members: set them on the members" });
     }
     if let Some(pack) = card.pack_id
         && deps.contains(&pack)
     {
-        return Err(DbError::BadDep { card: card_id, depends_on: pack, reason: "a member cannot depend on its own bundle" });
+        return Err(DbError::BadDep { card: card.code(), depends_on: code(conn, pack), reason: "a member cannot depend on its own bundle" });
     }
     Ok(())
 }
@@ -109,7 +115,7 @@ fn refresh_deps(conn: &Connection, pack: i64) -> Result<()> {
         let (mut seen, mut queue) = (HashSet::new(), VecDeque::from([start]));
         while let Some(cur) = queue.pop_front() {
             if inside.contains(&cur) {
-                return Err(bad(format!("bundle #{pack} would wait for itself: a member depends on #{start}, which depends (through #{cur}) on the bundle")));
+                return Err(bad(format!("bundle {} would wait for itself: a member depends on {}, which depends (through {}) on the bundle", code(conn, pack), code(conn, start), code(conn, cur))));
             }
             if seen.insert(cur) {
                 queue.extend(deps_of(conn, cur)?);
@@ -141,7 +147,7 @@ pub fn compose_spec(own: &str, members: &[Card]) -> String {
     }
     let mut out = format!("{own}{SPEC_MARK}");
     for m in members {
-        out += &format!("\n\n### #{} {}\n{}", m.id, m.title, m.spec.trim());
+        out += &format!("\n\n### {} {}\n{}", m.code(), m.title, m.spec.trim());
     }
     out
 }
@@ -158,12 +164,12 @@ fn check_joinable(conn: &Connection, project: &str, pack: i64, ids: &[i64], gate
     for &id in ids {
         let c = get(conn, id)?;
         if let Some(why) = moe_core::bundle::join_check_gated(&c, project, pack, gate_parked.contains(&id)) {
-            return Err(bad(why.to_string()));
+            return Err(bad(why.text(|id| code(conn, id))));
         }
     }
     let mut once = HashSet::new();
     if let Some(d) = ids.iter().find(|i| !once.insert(**i)) {
-        return Err(bad(format!("card #{d} is listed twice")));
+        return Err(bad(format!("card {} is listed twice", code(conn, *d))));
     }
     Ok(())
 }
@@ -173,10 +179,10 @@ fn join(conn: &Connection, pack: i64, m: i64) -> Result<()> {
     let card = get(conn, m)?;
     if card.lane == "needs_you" {
         conn.execute("UPDATE cards SET lane = 'inbox', updated_at = ?2 WHERE id = ?1", params![m, now()])?;
-        log(conn, m, "move", &format!("needs_you → inbox: joined bundle #{pack}, held by the consequences gate only"))?;
+        log(conn, m, "move", &format!("needs_you → inbox: joined bundle {}, held by the consequences gate only", code(conn, pack)))?;
     }
     conn.execute("UPDATE cards SET pack_id = ?2 WHERE id = ?1", params![m, pack])?;
-    log(conn, m, "note", &format!("joined bundle #{pack}"))
+    log(conn, m, "note", &format!("joined bundle {}", code(conn, pack)))
 }
 
 impl Db {
@@ -207,7 +213,7 @@ impl Db {
         for &m in members {
             join(&self.conn, pack, m)?;
         }
-        log(&self.conn, pack, "note", &format!("bundle of {}", members.iter().map(|m| format!("#{m}")).collect::<Vec<_>>().join(", ")))?;
+        log(&self.conn, pack, "note", &format!("bundle of {}", members.iter().map(|m| code(&self.conn, *m)).collect::<Vec<_>>().join(", ")))?;
         refresh_deps(&self.conn, pack)?;
         refresh_spec(&self.conn, pack)?;
         tx.commit()?;
@@ -225,14 +231,14 @@ impl Db {
         let tx = self.conn.unchecked_transaction()?;
         let bundle = get(&self.conn, pack)?;
         if !bundle.bundle {
-            return Err(bad(format!("card #{pack} is not a bundle")));
+            return Err(bad(format!("card {} is not a bundle", bundle.code())));
         }
         if bundle.lane != "inbox" {
-            return Err(bad(format!("bundle #{pack} is in {}: members join only while it is in the inbox", bundle.lane)));
+            return Err(bad(format!("bundle {} is in {}: members join only while it is in the inbox", bundle.code(), bundle.lane)));
         }
         let have = members_of(&self.conn, pack)?.len();
         if have + ids.len() > MAX_MEMBERS {
-            return Err(bad(format!("bundle #{pack} holds {have} cards; {MAX_MEMBERS} is the most, so {} more do not fit", ids.len())));
+            return Err(bad(format!("bundle {} holds {have} cards; {MAX_MEMBERS} is the most, so {} more do not fit", bundle.code(), ids.len())));
         }
         check_joinable(&self.conn, &bundle.project, pack, ids, gate_parked)?;
         for &m in ids {
@@ -249,18 +255,19 @@ impl Db {
         let tx = self.conn.unchecked_transaction()?;
         let bundle = get(&self.conn, pack)?;
         if !bundle.bundle {
-            return Err(bad(format!("card #{pack} is not a bundle")));
+            return Err(bad(format!("card {} is not a bundle", bundle.code())));
         }
         for &m in ids {
-            if get(&self.conn, m)?.pack_id != Some(pack) {
-                return Err(bad(format!("card #{m} is not a member of bundle #{pack}")));
+            let c = get(&self.conn, m)?;
+            if c.pack_id != Some(pack) {
+                return Err(bad(format!("card {} is not a member of bundle {}", c.code(), bundle.code())));
             }
         }
         for &m in ids {
             self.conn.execute("UPDATE cards SET pack_id = NULL, note = COALESCE(?2, note), updated_at = ?3 WHERE id = ?1", params![m, note, now()])?;
             log(&self.conn, m, "note", &match note {
-                Some(n) => format!("left bundle #{pack}: {n}"),
-                None => format!("left bundle #{pack}"),
+                Some(n) => format!("left bundle {}: {n}", bundle.code()),
+                None => format!("left bundle {}", bundle.code()),
             })?;
         }
         refresh_deps(&self.conn, pack)?;
@@ -286,7 +293,7 @@ mod tests {
         let pack = db.create_bundle("p", "pacote", "goal", &[a, b]).unwrap();
         let p = db.card(pack).unwrap();
         assert!(p.bundle && p.pack_id.is_none() && p.lane == "inbox");
-        assert!(p.spec.starts_with("goal") && p.spec.contains(&format!("### #{a} a\nspec of a")) && p.spec.contains(&format!("### #{b} b")));
+        assert!(p.spec.starts_with("goal") && p.spec.contains(&format!("### PAA-{a} a\nspec of a")) && p.spec.contains(&format!("### PAA-{b} b")));
         assert_eq!(db.card(a).unwrap().pack_id, Some(pack));
         assert!(!db.card(a).unwrap().bundle);
         assert_eq!(db.bundle_members(pack).unwrap().iter().map(|m| m.id).collect::<Vec<_>>(), [a, b]);
@@ -333,7 +340,7 @@ mod tests {
         let (a, b) = (card(&db, "a"), card(&db, "b"));
         let pack = db.create_bundle("p", "t", "", &[a, b]).unwrap();
         let e = db.move_card(a, "building", None, None).unwrap_err().to_string();
-        assert!(e.contains(&format!("member of bundle #{pack}")) && e.contains("board_bundle"), "{e}");
+        assert!(e.contains(&format!("member of bundle PAA-{pack}")) && e.contains("board_bundle"), "{e}");
         assert_eq!(db.card(a).unwrap().lane, "inbox");
         db.move_card(pack, "building", None, None).unwrap();
         assert!(db.move_card(a, "done", None, None).is_err(), "still refused while the bundle builds");

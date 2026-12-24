@@ -18,8 +18,10 @@ mod storage;
 pub use devices::{AuditRow, DeviceRow};
 /// The app version, for the crates that reach moe-core only through this one.
 pub use moe_core::version;
+use moe_core::code::{CardRef, CodeRefusal};
 pub use storage::Progress;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -38,8 +40,12 @@ pub enum DbError {
     Fenced { card: i64, given: i64, current: i64 },
     #[error("{lane} is not a kanban lane")]
     BadLane { lane: String },
-    #[error("card #{card} cannot depend on #{depends_on}: {reason}")]
-    BadDep { card: i64, depends_on: i64, reason: &'static str },
+    #[error("card {card} cannot depend on {depends_on}: {reason}")]
+    BadDep { card: String, depends_on: String, reason: &'static str },
+    #[error(transparent)]
+    Code(#[from] CodeRefusal),
+    #[error("there is no card {given}: that number is {is}, of another project")]
+    WrongCode { given: String, is: String },
     /// A bundle rule refused the change (card #696, ADR 0095): the text says what to do instead.
     #[error("{0}")]
     Bundle(String),
@@ -168,6 +174,9 @@ pub struct SessionRow {
 pub struct Card {
     pub id: i64,
     pub project: String,
+    /// The code of the card's project (card #1123); `None` only for a row no database gave. Read it through [`Card::code`].
+    #[serde(default)]
+    pub project_code: Option<String>,
     pub title: String,
     pub spec: String,
     pub lane: String,
@@ -255,6 +264,11 @@ pub fn ends_lease_on_move(from: &str, to: &str) -> bool {
 }
 
 impl Card {
+    /// How the card is written everywhere: `MOE-1099`.
+    pub fn code(&self) -> String {
+        moe_core::code::write(self.project_code.as_deref(), self.id)
+    }
+
     /// The card as `Db::move_card` leaves it after a move without a lease epoch (a UI move): the same lane,
     /// note, timestamp and lease rules, computed in memory so the board shows the move before the write
     /// lands. `Err` for an unknown lane, as the database refuses it.
@@ -498,7 +512,33 @@ const MIGRATIONS: &[Migration] = &[
         add_column(conn, "cards", "queue_pos", "INTEGER")?;
         add_column(conn, "cards", "paused_session", "TEXT")
     },
+    // 12 -> 13: `project_codes`, the letters of `MOE-1099` (card #1123). Additive: every project with a card gets one, the oldest first.
+    |conn| {
+        conn.execute_batch(CODES_SCHEMA)?;
+        let projects = conn.prepare("SELECT project FROM cards GROUP BY project ORDER BY MIN(id)")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        projects.iter().try_for_each(|p| ensure_code(conn, p).map(|_| ()))
+    },
 ];
+
+const CODES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS project_codes(project TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE);";
+
+fn codes(conn: &Connection) -> Result<BTreeMap<String, String>> {
+    Ok(conn.prepare("SELECT project, code FROM project_codes")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The project's code, chosen from its folder's name the first time.
+fn ensure_code(conn: &Connection, project: &str) -> Result<String> {
+    let have = codes(conn)?;
+    if let Some(c) = have.get(project) {
+        return Ok(c.clone());
+    }
+    let name = project.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default();
+    let code = moe_core::code::suggest(name, |c| have.values().any(|t| t == c));
+    // Another connection (a plugin's) may have chosen since the read: UNIQUE refuses the clash, and the caller sees the error.
+    conn.execute("INSERT INTO project_codes(project, code) VALUES(?1, ?2)", params![project, code])?;
+    tracing::info!(project, code, "project code chosen");
+    Ok(code)
+}
 
 /// The ADR numbers a project has handed out (card #572): one row per number, so two calls can never share one.
 const ADR_SCHEMA: &str = "
@@ -624,7 +664,7 @@ fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
 mod bundle;
 pub use bundle::{MAX_MEMBERS, SPEC_MARK, compose_spec, member_move_refusal};
 
-const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle, model, agent, queue_pos, paused_session";
+const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle, model, agent, queue_pos, paused_session, (SELECT code FROM project_codes p WHERE p.project = cards.project)";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     Ok(Card {
@@ -655,6 +695,7 @@ fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         agent: r.get(24)?,
         queue_pos: r.get(25)?,
         paused_session: r.get(26)?,
+        project_code: r.get(27)?,
     })
 }
 
@@ -808,6 +849,7 @@ impl Db {
         conn.execute_batch(devices::SCHEMA)?;
         conn.execute_batch(ADR_SCHEMA)?;
         conn.execute_batch(WATCHERS_SCHEMA)?;
+        conn.execute_batch(CODES_SCHEMA)?;
         Ok(Db { conn, objects: None, blob_cursor: String::new() })
     }
 
@@ -1227,9 +1269,44 @@ impl Db {
 
     // ---- kanban ---------------------------------------------------------------
 
+    /// Every project's code, by folder.
+    pub fn project_codes(&self) -> Result<BTreeMap<String, String>> {
+        codes(&self.conn)
+    }
+
+    /// The project's code, chosen now if it has none.
+    pub fn ensure_project_code(&self, project: &str) -> Result<String> {
+        ensure_code(&self.conn, project)
+    }
+
+    /// Changes a project's code. The numbers of its cards stay; a code written with the old letters no longer names them.
+    pub fn set_project_code(&self, project: &str, code: &str) -> Result<String> {
+        let code = moe_core::code::normalize(code)?;
+        if codes(&self.conn)?.iter().any(|(p, c)| *c == code && p != project) {
+            return Err(CodeRefusal::Taken(code).into());
+        }
+        self.conn.execute("INSERT INTO project_codes(project, code) VALUES(?1, ?2) ON CONFLICT(project) DO UPDATE SET code = ?2", params![project, code])?;
+        Ok(code)
+    }
+
+    /// How card `id` is written (`MOE-1099`); `#1099` when there is no such card.
+    pub fn card_code(&self, id: i64) -> String {
+        bundle::code(&self.conn, id)
+    }
+
+    /// The card a reference names. Letters that are not its project's are refused: the number alone would be another project's card.
+    pub fn resolve_card(&self, r: &CardRef) -> Result<i64> {
+        let c = self.card(r.id)?;
+        match &r.code {
+            Some(given) if c.project_code.as_ref() != Some(given) => Err(DbError::WrongCode { given: moe_core::code::write(Some(given), r.id), is: c.code() }),
+            _ => Ok(c.id),
+        }
+    }
+
     pub fn add_card(&self, c: &NewCard) -> Result<i64> {
         let lane = c.lane.as_deref().unwrap_or("inbox");
         check_lane(lane)?;
+        ensure_code(&self.conn, &c.project)?;
         let t = now();
         self.conn.execute(
             "INSERT INTO cards(project, title, spec, lane, urgent, external_id, note, budget_tokens, model, agent, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?9, ?9)",
@@ -1737,7 +1814,7 @@ impl Db {
         unique.dedup();
         for &dep in &unique {
             if dep == card_id {
-                return Err(DbError::BadDep { card: card_id, depends_on: dep, reason: "a card cannot depend on itself" });
+                return Err(DbError::BadDep { card: self.card_code(card_id), depends_on: self.card_code(dep), reason: "a card cannot depend on itself" });
             }
             if self.card(dep).is_err() {
                 return Err(DbError::NoCard(dep));
@@ -1751,7 +1828,7 @@ impl Db {
                 }
                 for next in self.card_deps(cur)? {
                     if next == card_id {
-                        return Err(DbError::BadDep { card: card_id, depends_on: dep, reason: "would create a dependency cycle" });
+                        return Err(DbError::BadDep { card: self.card_code(card_id), depends_on: self.card_code(dep), reason: "would create a dependency cycle" });
                     }
                     queue.push_back(next);
                 }
@@ -2544,8 +2621,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn card_in(db: &Db, project: &str) -> i64 {
+        db.add_card(&NewCard { project: project.into(), title: "t".into(), ..Default::default() }).unwrap()
+    }
+
+    #[test]
+    fn a_projects_code_is_suggested_edited_and_never_shared() {
+        let db = Db::memory().unwrap();
+        let (a, b) = (card_in(&db, "/p/lanterna"), card_in(&db, "/q/lanterna"));
+        assert_eq!(db.card_code(a), format!("LAN-{a}"));
+        let other = db.ensure_project_code("/q/lanterna").unwrap();
+        assert_ne!(other, "LAN", "the same name gets another suggestion, not an error");
+        assert_eq!(db.card(b).unwrap().code(), format!("{other}-{b}"));
+
+        assert!(matches!(db.set_project_code("/q/lanterna", "lan"), Err(DbError::Code(CodeRefusal::Taken(c))) if c == "LAN"));
+        assert!(matches!(db.set_project_code("/q/lanterna", "L4N"), Err(DbError::Code(CodeRefusal::Invalid))));
+        assert!(db.conn.execute("UPDATE project_codes SET code = 'LAN' WHERE project = '/q/lanterna'", []).is_err(), "the table itself is UNIQUE");
+        assert_eq!(db.ensure_project_code("/q/lanterna").unwrap(), other, "a refusal changes nothing");
+
+        assert_eq!(db.set_project_code("/q/lanterna", "zed").unwrap(), "ZED");
+        assert_eq!(db.card(b).unwrap().code(), format!("ZED-{b}"), "the number stays");
+        assert_eq!(db.card_code(9999), "#9999");
+    }
+
+    #[test]
+    fn every_written_form_finds_the_card_and_another_projects_code_does_not() {
+        let db = Db::memory().unwrap();
+        let (a, b) = (card_in(&db, "/p/zed"), card_in(&db, "/p/lanterna"));
+        let find = |s: String| db.resolve_card(&moe_core::code::parse(&s).unwrap());
+        for s in [format!("ZED-{a}"), format!("zed-{a}"), format!("{a}"), format!("#{a}")] {
+            assert_eq!(find(s.clone()).unwrap(), a, "{s}");
+        }
+        let e = find(format!("ZED-{b}")).unwrap_err().to_string();
+        assert!(e.contains(&format!("ZED-{b}")) && e.contains(&format!("LAN-{b}")), "{e}");
+        assert!(matches!(find("ZED-9999".into()), Err(DbError::NoCard(9999))));
+    }
+
+    #[test]
+    fn an_older_database_gets_a_code_for_every_project_with_cards() {
+        let dir = temp_dir("v12codes");
+        let path = dir.join("moe.db");
+        let id = {
+            let old = Db::open(&path).unwrap();
+            let id = card_in(&old, "/p/lanterna");
+            card_in(&old, "/q/lanterna");
+            rewind_to(&old.conn, 12);
+            id
+        };
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.card(id).unwrap().code(), format!("LAN-{id}"), "the oldest project gets the first suggestion");
+        assert_eq!(db.project_codes().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 13 {
+            conn.execute_batch("DROP TABLE project_codes").unwrap();
+        }
         if v < 11 {
             conn.execute_batch("ALTER TABLE cards DROP COLUMN model; ALTER TABLE cards DROP COLUMN agent").unwrap();
         }
@@ -2586,7 +2719,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 12, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 13, "append a step, then update this and the rewind helper");
     }
 
     fn queued(db: &Db, title: &str) -> i64 {

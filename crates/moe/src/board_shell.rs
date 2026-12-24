@@ -418,7 +418,7 @@ impl Moe {
         let decisions = self
             .council_decisions(&project.display().to_string())
             .into_iter()
-            .map(|d| CouncilDecisionView { id: d.id, card_id: d.card_id, choice: d.choice, overturned: d.overturned })
+            .map(|d| CouncilDecisionView { id: d.id, code: self.door_card_code(d.card_id), choice: d.choice, overturned: d.overturned })
             .collect();
         AutopilotModel {
             auto_on: moe_host::orchestra::autopilot_enabled(project, has_orch),
@@ -481,7 +481,7 @@ impl Moe {
     /// The toast of a refused bundle gesture: the rule's reason in the app's language (an untyped error shows its own text under the title).
     pub(crate) fn bundle_refused(&mut self, typed: Option<moe_core::bundle::JoinRefusal>, text: &str) {
         use moe_core::bundle::JoinRefusal as R;
-        let s = |n: i64| n.to_string();
+        let s = |n: i64| self.door_card_code(n);
         let body = match typed {
             Some(R::InOtherBundle { id, other }) => self.i18n.ta("bundle-refused-other-bundle", &[("id", s(id).into()), ("other", s(other).into())]),
             Some(R::OtherProject { id, pack }) => self.i18n.ta("bundle-refused-other-project", &[("id", s(id).into()), ("pack", s(pack).into())]),

@@ -15,7 +15,7 @@ use crate::store;
 /// What each member's own spec and decisions may take in the brief (characters); the bundle's own part is capped by [`BRIEF_CAP`].
 pub const MEMBER_CAP: usize = 6_000;
 
-/// The marker the worker writes in the note of its move to validating: `complete: #12, #14`.
+/// The marker the worker writes in the note of its move to validating: `complete: MOE-12, #14`.
 const COMPLETE_MARKS: [&str; 2] = ["complete:", "completos:"];
 
 /// The ids named after a `complete:` (or `completos:`) marker in the newest event that has one, keeping only `members`.
@@ -23,19 +23,10 @@ const COMPLETE_MARKS: [&str; 2] = ["complete:", "completos:"];
 pub fn completed_members(events: &[CardEvent], members: &[i64]) -> Option<Vec<i64>> {
     for e in events.iter().rev().filter(|e| matches!(e.kind.as_str(), "move" | "note" | "decision")) {
         for line in e.text.lines() {
-            let lower = line.to_lowercase();
+            let lower = line.to_ascii_lowercase();
             let Some(at) = COMPLETE_MARKS.iter().filter_map(|m| lower.find(m).map(|i| i + m.len())).min() else { continue };
-            let mut ids = BTreeSet::new();
-            let mut rest = &lower[at..];
-            while let Some(i) = rest.find('#') {
-                rest = &rest[i + 1..];
-                let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-                if let Ok(n) = digits.parse::<i64>()
-                    && members.contains(&n)
-                {
-                    ids.insert(n);
-                }
-            }
+            // In capitals, so a code the worker wrote as `moe-12` counts too.
+            let ids: BTreeSet<i64> = moe_core::code::refs(&line[at..].to_ascii_uppercase()).into_iter().map(|(_, r)| r.id).filter(|id| members.contains(id)).collect();
             return Some(ids.into_iter().collect());
         }
     }
@@ -51,12 +42,12 @@ pub fn own_spec(spec: &str) -> &str {
 /// commit and how to say which members are complete.
 pub fn bundle_brief(own_brief: &str, pack_log: &[CardEvent], members: &[(Card, Vec<CardEvent>)]) -> String {
     let head = brief_with_decisions(own_spec(own_brief), pack_log, BRIEF_CAP);
-    let ids = members.iter().map(|(m, _)| format!("#{}", m.id)).collect::<Vec<_>>().join(", ");
+    let ids = members.iter().map(|(m, _)| m.code()).collect::<Vec<_>>().join(", ");
     let mut out = format!("{head}\n\nThis card is a BUNDLE of {} cards: {ids}. Do them all, in this order, in this one branch. Each member keeps its own spec and decisions below.", members.len());
     for (m, log) in members {
-        out += &format!("\n\n### Member #{} {}\n{}", m.id, m.title, brief_with_decisions(&m.spec, log, MEMBER_CAP));
+        out += &format!("\n\n### Member {} {}\n{}", m.code(), m.title, brief_with_decisions(&m.spec, log, MEMBER_CAP));
     }
-    out += "\n\nHow to work a bundle:\n- One commit per member, and the commit message names it: \"card #N: ...\".\n- When you finish, the note of your board_move to validating must have a line `complete: #A, #B` listing the members you completed. A member you did not complete goes back to the inbox with your note on what is left; never list one you did not finish.\n- The gates run once for the whole branch, and the reviewer checks each member's checklist.";
+    out += &format!("\n\nHow to work a bundle:\n- One commit per member, and the commit message names it by its code: \"card <code>: ...\".\n- When you finish, the note of your board_move to validating must have a line `complete: {ids}` listing the members you completed. A member you did not complete goes back to the inbox with your note on what is left; never list one you did not finish.\n- The gates run once for the whole branch, and the reviewer checks each member's checklist.");
     out
 }
 
@@ -67,14 +58,14 @@ pub fn reviewer_block(members: &[Card]) -> String {
     }
     let mut list = String::new();
     for m in members {
-        list += &format!("\n- #{} {}", m.id, m.title);
+        list += &format!("\n- {} {}", m.code(), m.title);
     }
-    format!("\n\nThis card is a bundle. Check the diff against EACH member's spec and its \"Done when\" / \"Must also do\" lines (the commits say \"card #N\"):{list}\nIn your note, say which members are complete; a member that is not complete goes back to the inbox when the bundle lands.")
+    format!("\n\nThis card is a bundle. Check the diff against EACH member's spec and its \"Done when\" / \"Must also do\" lines (the commits say \"card <code>\"):{list}\nIn your note, say which members are complete; a member that is not complete goes back to the inbox when the bundle lands.")
 }
 
 /// The member as `board_list` shows it inside its bundle.
 fn member_json(m: &Card) -> Value {
-    json!({"card": m.id, "title": m.title, "lane": m.lane})
+    json!({"card": m.id, "code": m.code(), "title": m.title, "lane": m.lane})
 }
 
 /// The extra fields of a card in `board_list`: `bundle` (the members) on a bundle, `bundle_of` (its id) on a member, nothing on any other card,
@@ -105,7 +96,7 @@ pub fn apply_edit(db: &moe_db::Db, project: &str, edit: &BundleEdit) -> Result<S
     match edit {
         BundleEdit::Create { title, spec, cards } => {
             let id = db.create_bundle_with(project, title, spec, cards, &gate_parked(db, cards)).map_err(|e| e.to_string())?;
-            Ok(format!("bundle #{id} created in the inbox with {} member(s); Autopilot and spawn_worker start the bundle, never a member", cards.len()))
+            Ok(format!("bundle {id_code} created in the inbox with {} member(s); Autopilot and spawn_worker start the bundle, never a member", cards.len(), id_code = db.card_code(id)))
         }
         BundleEdit::Change { pack, add, remove, note } => {
             if add.is_empty() && remove.is_empty() {
@@ -117,7 +108,7 @@ pub fn apply_edit(db: &moe_db::Db, project: &str, edit: &BundleEdit) -> Result<S
             if !remove.is_empty() {
                 db.bundle_remove_members(*pack, remove, note.as_deref()).map_err(|e| e.to_string())?;
             }
-            Ok(format!("bundle #{pack} updated"))
+            Ok(format!("bundle {pack_code} updated", pack_code = db.card_code(*pack)))
         }
     }
 }
@@ -143,12 +134,12 @@ impl Host {
         }
         for m in members.into_iter().filter(|m| m.lane != "done") {
             if done.contains(&m.id) {
-                match self.move_card_planned(m.id, "done", Some(&format!("landed with bundle #{pack}"))) {
+                match self.move_card_planned(m.id, "done", Some(&format!("landed with bundle {pack_code}", pack_code = store::code_of(pack)))) {
                     Ok(moved) => self.park_card_moved(moved),
                     Err(e) => tracing::warn!(card = m.id, pack, error = %e, "bundle member was not moved to done"),
                 }
             } else {
-                let note = format!("bundle #{pack} \"{}\" landed without this card: its worker did not complete it. What is left is in the bundle's log and in this card's own spec.", card.title);
+                let note = format!("bundle {pack_code} \"{}\" landed without this card: its worker did not complete it. What is left is in the bundle's log and in this card's own spec.", card.title, pack_code = store::code_of(pack));
                 let mut out = m.clone();
                 out.pack_id = None;
                 out.note = Some(note.clone());
@@ -216,7 +207,7 @@ mod tests {
         let said = apply_edit(&db, "p", &BundleEdit::Create { title: "pacote".into(), spec: String::new(), cards: vec![a, b] }).unwrap();
         assert!(said.contains("created in the inbox with 2 member(s)"), "{said}");
         let pack = db.card(a).unwrap().pack_id.expect("a joined");
-        assert_eq!(apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![c], remove: vec![], note: None }).unwrap(), format!("bundle #{pack} updated"));
+        assert_eq!(apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![c], remove: vec![], note: None }).unwrap(), format!("bundle {pack_code} updated", pack_code = crate::store::code_of(pack)));
         assert_eq!(db.card(c).unwrap().pack_id, Some(pack));
         apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![], remove: vec![b], note: None }).unwrap();
         assert_eq!(db.card(b).unwrap().pack_id, None);
@@ -270,7 +261,7 @@ mod tests {
         let only_members = &all[1..];
         assert_eq!(h.spawn_pass(only_members, &TickReads { cards: only_members.to_vec(), ..TickReads::default() }, false).pick, None, "no member runs alone");
         let e = h.spawn_refusal(std::path::Path::new(project), &members[0], None).unwrap_err();
-        assert!(e.contains("member of bundle") && e.contains(&format!("#{}", pack.id)), "{e}");
+        assert!(e.contains("member of bundle") && e.contains(&format!("{}", crate::store::code_of(pack.id))), "{e}");
         assert!(!h.spawn_refusal(std::path::Path::new(project), &pack, None).is_err_and(|e| e.contains("member of bundle")), "the bundle itself is not refused for that");
         // The bundle is one worker in the WIP count: it holds the slot, its members hold none.
         let mut running = pack.clone();
@@ -286,7 +277,7 @@ mod tests {
         let mut h = Host::new();
         let (pack, members) = stored_bundle(&mut h, "/tmp/bundle-696-move", 2);
         let e = h.move_card_unfenced(members[0].id, "building", None).unwrap_err();
-        assert!(e.contains(&format!("member of bundle #{}", pack.id)) && e.contains("board_bundle"), "{e}");
+        assert!(e.contains(&format!("member of bundle {}", crate::store::code_of(pack.id))) && e.contains("board_bundle"), "{e}");
         assert_eq!(h.cached_card(members[0].id).unwrap().lane, "inbox", "the cache did not move");
         let said = store::with("test: move_write", |db| {
             let args = MoveArgs { id: members[1].id, lane: "building".into(), epoch: None, note: None, deps: None };
@@ -336,7 +327,7 @@ mod tests {
         let mut h = Host::new();
         let (pack, members) = stored_bundle(&mut h, "/tmp/bundle-696-land", 3);
         let (a, b, c) = (members[0].id, members[1].id, members[2].id);
-        store::log_card("test: worker note", pack.id, "move", &format!("building → validating: did two.\ncomplete: #{a}, #{b}"));
+        store::log_card("test: worker note", pack.id, "move", &format!("building → validating: did two.\ncomplete: {a_code}, {b_code}", a_code = crate::store::code_of(a), b_code = crate::store::code_of(b)));
         let pid = pack.id;
         store::with("test: pack done", move |db| db.move_card(pid, "done", None, None).map(|_| ())).expect("stored");
         store::flush();
@@ -350,7 +341,7 @@ mod tests {
         assert_eq!(read(a).pack_id, Some(pack.id), "a done member keeps the bundle as its history");
         let left = read(c);
         assert_eq!((left.lane.as_str(), left.pack_id), ("inbox", None), "the incomplete member is a plain inbox card again");
-        assert!(left.note.is_some_and(|n| n.contains(&format!("bundle #{}", pack.id)) && n.contains("did not complete")));
+        assert!(left.note.is_some_and(|n| n.contains(&format!("bundle {}", crate::store::code_of(pack.id))) && n.contains("did not complete")));
         assert_eq!(h.cached_card(c).unwrap().pack_id, None, "and the cache agrees");
         // Landing twice changes nothing.
         h.bundle_landed(pack.id);
@@ -430,7 +421,7 @@ mod tests {
         let (a, b) = (parked_by_gate(&db, "a", 4), parked_by_gate(&db, "b", 4));
         db.lease(b, "sess-1", None, None, std::time::Duration::from_secs(600)).unwrap();
         let e = create(&db, vec![a, b]).unwrap_err();
-        assert!(e.contains(&format!("card #{b}")) && e.contains("no worker"), "{e}");
+        assert!(e.contains(&format!("card {b_code}", b_code = crate::store::code_of(b))) && e.contains("no worker"), "{e}");
         assert_eq!(db.card(a).unwrap().lane, "needs_you", "all or nothing: the other card did not move");
         assert!(db.card(a).unwrap().pack_id.is_none());
         assert_eq!(db.cards(Some("p")).unwrap().iter().filter(|c| c.bundle).count(), 0);
@@ -448,7 +439,7 @@ mod tests {
         db.move_card(bare, "needs_you", None, None).unwrap();
         for id in [asked, failed, bare] {
             let e = create(&db, vec![gate_card, id]).unwrap_err();
-            assert!(e.contains(&format!("card #{id}")) && e.contains("other than the consequences gate"), "{e}");
+            assert!(e.contains(&format!("card {id_code}", id_code = crate::store::code_of(id))) && e.contains("other than the consequences gate"), "{e}");
             assert_eq!(db.card(id).unwrap().lane, "needs_you");
         }
     }

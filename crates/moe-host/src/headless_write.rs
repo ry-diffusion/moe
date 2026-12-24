@@ -132,7 +132,7 @@ impl Host {
             return Err(ProtoError::new(ErrorCode::Forbidden, "only the orchestrator records that it read the diff"));
         }
         store::log_card("decision", id, "decision", text);
-        Ok(format!("decision logged on card #{id}"))
+        Ok(format!("decision logged on card {id_code}", id_code = store::code_of(id)))
     }
 
     /// `AcknowledgeConsequences`: the same acknowledgement `spawn_worker acknowledged=true` writes.

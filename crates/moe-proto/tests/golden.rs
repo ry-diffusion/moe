@@ -63,6 +63,7 @@ fn session() -> SessionInfo {
 fn card() -> CardView {
     CardView {
         id: 7,
+        code: s("ZED-7"),
         title: s("Add the thing"),
         lane: Lane::NeedsYou,
         urgent: true,

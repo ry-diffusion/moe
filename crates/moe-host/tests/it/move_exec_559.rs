@@ -75,7 +75,7 @@ fn state(id: i64, project: &Project) -> (String, Option<String>, Vec<(String, St
     let dir = project.dir.display().to_string();
     // Card #824: a gate's note ends with the path of its log, which names the project folder and a fresh run id: not compared.
     let no_log = |t: String| t.split_once("\nlog: ").map_or_else(|| t.clone(), |(head, _)| format!("{head}\nlog: <log>"));
-    let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().map(|e| (e.kind, no_log(e.text.replace(&format!("#{id}"), "#N").replace(&dir, "<dir>")))).collect();
+    let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().map(|e| (e.kind, no_log(e.text.replace(&format!("{id_code}", id_code = moe_host::store::code_of(id)), "#N").replace(&dir, "<dir>")))).collect();
     (card.lane, card.note, events)
 }
 
@@ -92,7 +92,7 @@ fn the_daemon_and_the_app_reach_the_same_state_after_the_same_move() {
     let a = daemon.card("same move", "building");
     cache(&h, a);
     let served: Served = futures::executor::block_on(serve_prepared(h.clone(), "board_move".into(), json!({"card": a, "lane": "validating", "note": note}), coordinator())).expect("board_move is served");
-    assert_eq!(served.text.as_deref(), Ok(format!("card #{a} is now in validating; Moe is running the gates").as_str()));
+    assert_eq!(served.text.as_deref(), Ok(format!("card {a_code} is now in validating; Moe is running the gates", a_code = moe_host::store::code_of(a)).as_str()));
     assert!(served.effects.iter().any(|e| matches!(e, UiEffect::Moved(m) if m.card.id == a)), "the window is told to show the move");
     wait_parked(&h, &mut changes, a, "ready");
 
@@ -150,7 +150,7 @@ fn stop_session_end_halts_the_worker_and_moves_its_card_on_the_host() {
     let prep = McpPrepared { target: Some(Ok(sid)), stop: Some(stop), ..coordinator() };
     let served = futures::executor::block_on(serve_prepared(h.clone(), "stop_session".into(), json!({"session_id": "x", "end": true, "reason": "done with it"}), prep)).unwrap();
     let text = served.text.unwrap();
-    assert!(text.contains(&format!("card #{id} back to the inbox")), "{text}");
+    assert!(text.contains(&format!("card {id_code} back to the inbox", id_code = moe_host::store::code_of(id))), "{text}");
     assert!(served.effects.iter().any(|e| matches!(e, UiEffect::Moved(m) if m.card.lane == "inbox")));
     assert!(h.test_read("archived", move |host| host.session(sid).is_some_and(|s| s.archived)).unwrap(), "the session is archived");
     let (lane, note, _) = state(id, &p);

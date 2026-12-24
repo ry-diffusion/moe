@@ -145,22 +145,22 @@ pub fn notice(card: i64, waited: Duration, limit: Duration, running: usize, judg
     Some(match judgement {
         Judgement::Wait => return None,
         Judgement::Disk { free, need } => super::gate_disk::stuck_wait_notice(card, w, running, Some((*free, *need))),
-        Judgement::Machine(hold) => format!("[moe] gate waiting for the machine, not leaked: card #{card} has waited {w} min (limit {l} min); {}. Heavy tasks of every project share the machine's slots (ADR 0114); it starts by itself.", super::heavy::hold_note(hold)),
+        Judgement::Machine(hold) => format!("[moe] gate waiting for the machine, not leaked: card {card_code} has waited {w} min (limit {l} min); {}. Heavy tasks of every project share the machine's slots (ADR 0114); it starts by itself.", super::heavy::hold_note(hold), card_code = crate::store::code_of(card)),
         Judgement::Queue { holder, ahead } => {
             let who = holder.as_ref().map_or_else(String::new, |h| {
                 let step = h.step.as_deref().map_or_else(String::new, |s| format!(", step `{s}`"));
-                let card = h.card.map_or_else(String::new, |c| format!(" card #{c}"));
+                let card = h.card.map_or_else(String::new, |c| format!(" card {c_code}", c_code = crate::store::code_of(c)));
                 format!(" Holding it:{card} in {}{step}, for {} min, alive and using CPU.", h.dir, mins(h.age))
             });
-            format!("[moe] gate slot busy, not leaked: card #{card} has waited {w} min for a gate slot (limit {l} min).{who} {ahead} gate(s) wait in front of it (gates of every project share the slot); it starts by itself when they end. {running} gate(s) hold slots now.")
+            format!("[moe] gate slot busy, not leaked: card {card_code} has waited {w} min for a gate slot (limit {l} min).{who} {ahead} gate(s) wait in front of it (gates of every project share the slot); it starts by itself when they end. {running} gate(s) hold slots now.", card_code = crate::store::code_of(card))
         }
-        Judgement::Unknown { ahead } => format!("[moe] card #{card} has waited {w} min for a gate slot (limit {l} min); {running} gate(s) hold slots and {ahead} wait in front of it. This platform cannot show the holder's process, so a leak is not ruled in or out."),
+        Judgement::Unknown { ahead } => format!("[moe] card {card_code} has waited {w} min for a gate slot (limit {l} min); {running} gate(s) hold slots and {ahead} wait in front of it. This platform cannot show the holder's process, so a leak is not ruled in or out.", card_code = crate::store::code_of(card)),
         Judgement::Leak { pid, idle } => {
             let holder = match pid {
                 Some(p) => format!("pid {p} has used no CPU for {} min", mins(*idle)),
                 None => format!("no gate process has been alive for {} min", mins(*idle)),
             };
-            format!("[moe] gate slots look stuck: card #{card} has waited {w} min for a gate slot (limit {l} min); a slot may be held by a process that never ended ({holder}). {running} gate(s) hold slots now.")
+            format!("[moe] gate slots look stuck: card {card_code} has waited {w} min for a gate slot (limit {l} min); a slot may be held by a process that never ended ({holder}). {running} gate(s) hold slots now.", card_code = crate::store::code_of(card))
         }
     })
 }

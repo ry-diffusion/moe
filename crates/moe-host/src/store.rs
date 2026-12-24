@@ -272,6 +272,13 @@ pub fn read<T>(what: &str, f: impl FnOnce(&Db) -> moe_db::Result<T>) -> Option<T
     }
 }
 
+/// How card `id` is written (`MOE-1099`, card #1123), `#1099` when there is no such card. Not inside a [`read`], [`call`] or [`with`] closure,
+/// which holds the connection: there it is `db.card_code(id)`.
+pub fn code_of(id: impl std::borrow::Borrow<i64>) -> String {
+    let id = *id.borrow();
+    read("card code", |db| Ok(db.card_code(id))).unwrap_or_else(|| moe_core::code::write(None, id))
+}
+
 /// A unique, sortable key for a new session. Strictly increasing within the process: the clock of some systems ticks in microseconds, so two
 /// sessions made back to back (a worker and its coordinator, a test) could get the same nanosecond count and the second row would replace the
 /// first on disk (card #506).

@@ -932,7 +932,7 @@ impl moe_ui::shell::ShellActions for Moe {
 
     // ---- The frame (card #691). ----
     fn begin_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_card_titles();
+        self.sync_card_codes();
         self.sync_exits(cx);
         self.sync_placeholder(window, cx);
         // A new question card takes the keyboard, unless the user is mid-message (Claude yields to a draft too).

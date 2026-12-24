@@ -43,7 +43,7 @@ pub fn serves(tool: &str) -> bool {
 const CLOSING: &str = "moe is closing";
 
 fn card_arg(a: &Value) -> Result<i64, String> {
-    a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or_else(|| "card is required".to_string())
+    a["card"].as_i64().ok_or_else(|| "card is required".to_string())
 }
 
 fn plain(text: Result<String, String>) -> Served {
@@ -69,26 +69,33 @@ pub async fn serve_board(h: HostHandle, tool: &str, a: Value, from: Option<u64>,
         },
     };
     let Some(project) = project else { return plain(Err("project is required (absolute path)".into())) };
+    // Read off this thread: the desktop runs this future on its UI thread.
+    let code = match a["card"].as_i64() {
+        Some(id) => smol::unblock(move || store::code_of(id)).await,
+        None => String::new(),
+    };
     match tool {
         "board_decide" => plain(card_arg(&a).and_then(|id| {
             let text = a["text"].as_str().ok_or("text is required")?;
-            // `leu o diff #<card>: ...` releases a held card (card #618): only the orchestrator writes it, about the card it names.
+            // `leu o diff <card>: ...` releases a held card (card #618): only the orchestrator writes it, about the card it names.
             if text.trim_start().get(..moe_core::consequences::READ_MARK.len()).is_some_and(|h| h.eq_ignore_ascii_case(moe_core::consequences::READ_MARK)) {
                 match moe_core::consequences::parse_read_record(text) {
-                    Some((card, _)) if card == id && role == "coordinator" => {}
-                    Some((card, _)) if card != id => return Err(format!("the record names card #{card} but the card argument is #{id}")),
+                    Some((card, _)) if card.id != id || card.code.is_some() && moe_core::code::parse(&code).as_ref() != Some(&card) => {
+                        return Err(format!("the record names card {} but the card argument is {code}", moe_core::code::write(card.code.as_deref(), card.id)));
+                    }
+                    Some(_) if role == "coordinator" => {}
                     Some(_) => return Err("only the orchestrator records that it read the diff".into()),
-                    None => return Err(format!("a read record looks like: {}", moe_core::consequences::read_record(id, "<your decision>"))),
+                    None => return Err(format!("a read record looks like: {}", moe_core::consequences::read_record(&code, "<your decision>"))),
                 }
             }
             store::log_card("decision", id, "decision", text);
-            Ok(format!("decision logged on card #{id}"))
+            Ok(format!("decision logged on card {code}"))
         })),
         "board_list" => board_list(&h, &project, &a).await,
         "board_add" => board_add(&h, &project, given.is_some(), &a).await,
         "board_bundle" => board_bundle(&h, &project, &a).await,
-        "board_link_design" => board_link_design(&h, &a).await,
-        "board_design_reply" => board_design_reply(&h, from, &role, &a).await,
+        "board_link_design" => board_link_design(&h, &a, &code).await,
+        "board_design_reply" => board_design_reply(&h, from, &role, &a, &code).await,
         "set_base_branch" => {
             let Some(b) = a["branch"].as_str().map(|b| b.trim().to_string()) else { return plain(Err("branch is required".into())) };
             let (p, b2) = (project.clone(), b.clone());
@@ -163,27 +170,27 @@ async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: boo
         let deps_ok = deps.is_empty() || db.set_card_deps(id, &deps).is_ok();
         // Card #696: `bundle` puts the new card in that bundle in the same call; a refusal leaves the card in the inbox, alone.
         let joined = bundle.map(|p| db.bundle_add_members(p, &[id]).map_err(|e| e.to_string()));
-        Ok((id, deps_ok, joined))
+        Ok((id, db.card_code(id), deps_ok, joined))
     })
     .await;
-    let Some((id, deps_ok, joined)) = added else { return plain(Err("could not add the card".into())) };
+    let Some((id, code, deps_ok, joined)) = added else { return plain(Err("could not add the card".into())) };
     if !deps_ok {
-        return board_changed(Err(format!("card #{id} added, but could not set depends_on (check for missing card or cycle)")));
+        return board_changed(Err(format!("card {code} added, but could not set depends_on (check for missing card or cycle)")));
     }
     if let Some(Err(e)) = joined {
-        return board_changed(Err(format!("card #{id} added to the inbox, but it did not join the bundle: {e}")));
+        return board_changed(Err(format!("card {code} added to the inbox, but it did not join the bundle: {e}")));
     }
     let refs = match crate::design_link::parse_refs(&a["design"]) {
         Ok(r) => r,
-        Err(e) => return board_changed(Err(format!("card #{id} added, but {e}"))),
+        Err(e) => return board_changed(Err(format!("card {code} added, but {e}"))),
     };
     let after = link_in_background(id, refs);
-    Served { text: Ok(format!("card #{id} added to the inbox")), effects: vec![UiEffect::BoardChanged { after }] }
+    Served { text: Ok(format!("card {code} added to the inbox")), effects: vec![UiEffect::BoardChanged { after }] }
 }
 
 /// `board_bundle` (card #696, ADR 0095): creates a bundle of inbox cards, or adds members to one / takes them out.
 async fn board_bundle(h: &HostHandle, project: &std::path::Path, a: &Value) -> Served {
-    let ids = |k: &str| -> Vec<i64> { a[k].as_array().map_or_default(|arr| arr.iter().filter_map(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim_start_matches('#').parse().ok()))).collect()) };
+    let ids = |k: &str| -> Vec<i64> { a[k].as_array().map_or_default(|arr| arr.iter().filter_map(Value::as_i64).collect()) };
     let (cards, add, remove) = (ids("cards"), ids("add"), ids("remove"));
     let pack = a["bundle"].as_i64();
     let note = a["note"].as_str().map(str::to_string);
@@ -237,7 +244,7 @@ async fn card_exists(h: &HostHandle, id: i64) -> Result<(), String> {
     }
 }
 
-async fn board_link_design(h: &HostHandle, a: &Value) -> Served {
+async fn board_link_design(h: &HostHandle, a: &Value, code: &str) -> Served {
     let id = match card_arg(a) {
         Ok(id) => id,
         Err(e) => return plain(Err(e)),
@@ -252,10 +259,10 @@ async fn board_link_design(h: &HostHandle, a: &Value) -> Served {
     }
     let n = refs.len();
     let after = link_in_background(id, refs);
-    Served { text: Ok(format!("linking {n} frame(s) to card #{id}; FigCraft is read in the background")), effects: vec![UiEffect::BoardChanged { after }] }
+    Served { text: Ok(format!("linking {n} frame(s) to card {code}; FigCraft is read in the background")), effects: vec![UiEffect::BoardChanged { after }] }
 }
 
-async fn board_design_reply(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) -> Served {
+async fn board_design_reply(h: &HostHandle, from: Option<u64>, role: &str, a: &Value, code: &str) -> Served {
     let id = match card_arg(a) {
         Ok(id) => id,
         Err(e) => return plain(Err(e)),
@@ -266,7 +273,7 @@ async fn board_design_reply(h: &HostHandle, from: Option<u64>, role: &str, a: &V
     }
     let Some(thread) = a["thread"].as_i64() else { return plain(Err("thread (the comment thread id) is required".into())) };
     let Some(text) = a["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string) else { return plain(Err("text is required".into())) };
-    let agent = if role == "coordinator" { "Moe orchestrator".to_string() } else { format!("Moe {role} #{id}") };
+    let agent = if role == "coordinator" { "Moe orchestrator".to_string() } else { format!("Moe {role} {code}") };
     if let Err(e) = card_exists(h, id).await {
         return plain(Err(e));
     }
@@ -280,7 +287,7 @@ async fn board_design_reply(h: &HostHandle, from: Option<u64>, role: &str, a: &V
         let _ = tx.send(());
     })
     .detach();
-    Served { text: Ok(format!("replying to FigCraft thread {thread} as the agent; a failure shows up as a note on card #{id}")), effects: vec![UiEffect::BoardChanged { after: Some(rx) }] }
+    Served { text: Ok(format!("replying to FigCraft thread {thread} as the agent; a failure shows up as a note on card {code}")), effects: vec![UiEffect::BoardChanged { after: Some(rx) }] }
 }
 
 async fn adr(h: &HostHandle, project: &std::path::Path, from: Option<u64>, role: &str, a: Value) -> Served {
@@ -316,7 +323,9 @@ async fn adr(h: &HostHandle, project: &std::path::Path, from: Option<u64>, role:
             }
             None => AdrCaller::Orchestrator,
         };
-        (record_adr(&p, base.as_deref(), &who, card, &a), reserved_adr_numbers(&p))
+        let recorded = record_adr(&p, base.as_deref(), &who, card, &a);
+        let held = reserved_adr_numbers(&p).iter().map(|(n, c, _)| format!("{n:04}{}", c.map_or(String::new(), |c| format!(" ({})", store::code_of(c))))).collect::<Vec<_>>().join(", ");
+        (recorded, held)
     })
     .await;
     let rec = match recorded {
@@ -326,7 +335,6 @@ async fn adr(h: &HostHandle, project: &std::path::Path, from: Option<u64>, role:
     if let Some(c) = card {
         store::log_card("decision", c, "decision", &format!("ADR {}", rec.file.display()));
     }
-    let held = held.iter().map(|(n, c, _)| format!("{n:04}{}", c.map_or(String::new(), |c| format!(" (#{c})")))).collect::<Vec<_>>().join(", ");
     let reserved = format!("Numbers reserved so far (unreleased): {held}.");
     let Some(commit) = rec.commit else {
         return plain(Ok(format!("ADR {:04} written in your worktree: {}. Commit it with your work, it goes with the card's branch. {reserved}", rec.number, rec.file.display())));

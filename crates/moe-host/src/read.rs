@@ -21,6 +21,7 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
     let stub = *shown == Shown::Stub;
     CardView {
         id: c.id,
+        code: c.code(),
         title: c.title.clone(),
         lane: Lane::from_code(&c.lane).unwrap_or(Lane::Inbox),
         urgent: c.urgent,
@@ -140,7 +141,7 @@ impl Host {
             Command::GetCard { card, project } => {
                 let q = BoardQuery { card: Some(*card), ..BoardQuery::default() };
                 let mut v = self.card_views(project.as_deref(), &q);
-                let mut found = v.pop().ok_or_else(|| not_found(format!("no card #{card}")))?;
+                let mut found = v.pop().ok_or_else(|| not_found(format!("no card {card_code}", card_code = crate::store::code_of(card))))?;
                 found.depends_on = crate::store::read("card deps", |db| db.card_deps(found.id)).unwrap_or_default();
                 Ok(found.into())
             }

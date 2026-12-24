@@ -207,5 +207,5 @@ fn a_card_without_its_report_tells_the_orchestrator_once() {
     barrier(&h);
     let queue = h.test_read("queue", |host| host.coord_queue.get(&2).cloned().unwrap_or_default()).unwrap();
     assert_eq!(queue.len(), 1, "told once per card and kind");
-    assert!(queue[0].contains(&format!("#{id}")));
+    assert!(queue[0].contains(&format!("{id_code}", id_code = moe_host::store::code_of(id))));
 }

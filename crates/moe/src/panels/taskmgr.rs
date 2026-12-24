@@ -64,7 +64,7 @@ impl Moe {
                 continue;
             }
             if let Some(c) = self.card_brief(card) {
-                wts.push(ResWt { dir, card, project: c.project, branch: c.branch, done: c.done });
+                wts.push(ResWt { dir, card, code: self.door_card_code(card), project: c.project, branch: c.branch, done: c.done });
             }
         }
         let r = &mut self.panels.res;

@@ -35,6 +35,7 @@ impl Moe {
             });
         Some(CardPopover {
             id: card.id,
+            code: card.code(),
             title: card.title.clone(),
             lane: card.lane.clone(),
             lane_label,

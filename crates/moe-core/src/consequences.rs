@@ -107,22 +107,21 @@ pub fn read_hold_reasons(report: Option<&Report>) -> Vec<String> {
     why
 }
 
-/// The marker of the structured decision: `leu o diff #<card>: <what was decided>`.
+/// The marker of the structured decision: `leu o diff <card>: <what was decided>`.
 pub const READ_MARK: &str = "leu o diff";
 
-/// The text to log with `board_decide` for card `id` (the decision after the colon).
-pub fn read_record(id: i64, decision: &str) -> String {
-    format!("{READ_MARK} #{id}: {}", decision.trim())
+/// The text to log with `board_decide` for the card written `code` (the decision after the colon).
+pub fn read_record(code: &str, decision: &str) -> String {
+    format!("{READ_MARK} {code}: {}", decision.trim())
 }
 
-/// The card and the decision of a `leu o diff #<card>: <decision>` record; `None` for any other text, an empty decision included.
-pub fn parse_read_record(text: &str) -> Option<(i64, &str)> {
+/// The card and the decision of a `leu o diff <card>: <decision>` record, the card in any form `code::parse` reads; `None` for any other text, an empty decision included.
+pub fn parse_read_record(text: &str) -> Option<(crate::code::CardRef, &str)> {
     let t = text.trim_start();
     let head = t.get(..READ_MARK.len()).filter(|h| h.eq_ignore_ascii_case(READ_MARK))?;
-    let rest = t[head.len()..].trim_start().strip_prefix('#')?;
-    let (num, decision) = rest.split_once(':')?;
+    let (card, decision) = t[head.len()..].split_once(':')?;
     let decision = decision.trim();
-    (!decision.is_empty()).then(|| num.trim().parse().ok().map(|id| (id, decision)))?
+    (!decision.is_empty()).then(|| crate::code::parse(card).map(|card| (card, decision)))?
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -469,9 +468,10 @@ mod tests {
 
     #[test]
     fn the_read_record_is_structured() {
-        assert_eq!(parse_read_record(&read_record(618, "  ok to land ")), Some((618, "ok to land")));
-        assert_eq!(parse_read_record("Leu o diff #7: fine"), Some((7, "fine")));
-        for bad in ["leu o diff", "leu o diff #7", "leu o diff #7:  ", "leu o diff 7: x", "leu o diff #x: y", "decided to ship", ""] {
+        let card = |code: Option<&str>, id| crate::code::CardRef { code: code.map(str::to_string), id };
+        assert_eq!(parse_read_record(&read_record("ZED-618", "  ok to land ")), Some((card(Some("ZED"), 618), "ok to land")));
+        assert_eq!(parse_read_record("Leu o diff #7: fine"), Some((card(None, 7), "fine")), "the records written before the codes");
+        for bad in ["leu o diff", "leu o diff #7", "leu o diff #7:  ", "leu o diff Z-7: x", "leu o diff #x: y", "decided to ship", ""] {
             assert_eq!(parse_read_record(bad), None, "{bad}");
         }
     }

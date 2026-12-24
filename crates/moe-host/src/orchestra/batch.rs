@@ -69,7 +69,7 @@ fn log_step(base: &str, members: &[(i64, String)]) {
 }
 
 fn list(ids: &[i64]) -> String {
-    ids.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(", ")
+    ids.iter().map(crate::store::code_of).collect::<Vec<_>>().join(", ")
 }
 
 #[derive(Debug, Clone)]
@@ -331,7 +331,7 @@ impl Host {
         };
         let Some(next) = cards.iter().find(|c| c.id != lead && !c.urgent && coming(c)).map(|c| c.id) else { return false };
         let since = *self.autopilot.join_wait.entry(lead).or_insert_with(|| {
-            crate::store::log_card("gate log", lead, "gate", &format!("espera até {} min para integrar junto com o #{next}, que está quase pronto", JOIN_WAIT.as_secs() / 60));
+            crate::store::log_card("gate log", lead, "gate", &format!("espera até {} min para integrar junto com o {next_code}, que está quase pronto", JOIN_WAIT.as_secs() / 60, next_code = crate::store::code_of(next)));
             Instant::now()
         });
         since.elapsed() < JOIN_WAIT

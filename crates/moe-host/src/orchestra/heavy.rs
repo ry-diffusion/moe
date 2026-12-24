@@ -207,7 +207,7 @@ pub fn wait_now() -> Option<Hold> {
 pub fn hold_note(hold: &Hold) -> String {
     match hold {
         Hold::Behind { ahead, head } => {
-            let who = head.as_ref().map_or_else(String::new, |h| format!("; na frente: {}{}", h.label, h.card.map_or_else(String::new, |c| format!(" (#{c})"))));
+            let who = head.as_ref().map_or_else(String::new, |h| format!("; na frente: {}{}", h.label, h.card.map_or_else(String::new, |c| format!(" ({c_code})", c_code = crate::store::code_of(c)))));
             format!("na fila da máquina: {ahead} tarefa(s) pesada(s) na frente, de todos os projetos{who}")
         }
         Hold::Full { held, cap } => format!("na fila da máquina: as {held} vagas de {cap} estão ocupadas; começa quando uma abrir"),

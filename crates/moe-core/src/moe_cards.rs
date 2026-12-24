@@ -1,4 +1,4 @@
-//! Moe's own MCP tools (board, workers, sessions) and its "[moe] card #N moved A → B" notes as
+//! Moe's own MCP tools (board, workers, sessions) and its "[moe] card MOE-N moved A → B" notes as
 //! compact cards in the conversation. Pure: the view only draws what `card`/`moved` return.
 
 use serde_json::Value;
@@ -16,7 +16,7 @@ pub struct MoeCard {
     pub icon: &'static str,
     /// i18n key of the headline (`mc-<tool>`, `-live` while running, `mc-failed` on error).
     pub key: String,
-    /// i18n args of the headline: `n` ("#33" for a card, "@7" for a session) and `what`.
+    /// i18n args of the headline: `n` ("MOE-33" for a card, "@7" for a session) and `what`.
     pub args: Vec<(&'static str, String)>,
     /// Card title (from the input or the board), shown after the headline.
     pub title: Option<String>,
@@ -32,6 +32,8 @@ pub struct MoeCard {
 /// What the view knows about the board and the sessions.
 pub struct Lookup<'a> {
     pub card_title: &'a dyn Fn(i64) -> Option<String>,
+    /// How a card is written (`MOE-33`).
+    pub card_code: &'a dyn Fn(i64) -> String,
     /// A session by the `session_id` a tool got (its key, or its numeric id): (id, its card, title).
     pub session: &'a dyn Fn(&Value) -> Option<(u64, Option<i64>, String)>,
 }
@@ -43,11 +45,14 @@ pub enum State {
     Failed,
 }
 
-/// First `#<digits>` in `s`.
-fn hash_num(s: &str) -> Option<i64> {
-    let rest = &s[s.find('#')? + 1..];
-    let n: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    n.parse().ok()
+/// The first card named in `s`.
+fn first_card(s: &str) -> Option<i64> {
+    crate::code::refs(s).first().map(|(_, r)| r.id)
+}
+
+/// The `card` argument of a call, in any written form.
+fn card_arg(input: &Value) -> Option<i64> {
+    input["card"].as_i64().or_else(|| crate::code::parse(input["card"].as_str()?).map(|r| r.id))
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -64,7 +69,7 @@ pub fn is_card(server: Option<&str>, name: Option<&str>) -> bool {
     if name == RUN_TASK {
         return true;
     }
-    let look = Lookup { card_title: &|_| None, session: &|_| None };
+    let look = Lookup { card_title: &|_| None, card_code: &|n| crate::code::write(None, n), session: &|_| None };
     card(name, &Value::Null, "", State::Done, &look).is_some()
 }
 
@@ -111,15 +116,15 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
         "send_message" | "stop_session" | "get_session" => (look.session)(&input["session_id"]),
         _ => None,
     };
-    // The card the call is about: input first, then the result ("card #40 added").
+    // The card the call is about: input first, then the result ("card MOE-40 added").
     let card_id = match name {
-        "board_add" => hash_num(output),
-        "board_move" | "board_decide" | "board_link_design" | "spawn_worker" | "integrate" | "adr" | "board_list" => input["card"].as_i64(),
+        "board_add" => first_card(output),
+        "board_move" | "board_decide" | "board_link_design" | "spawn_worker" | "integrate" | "adr" | "board_list" => card_arg(input),
         "send_message" | "stop_session" | "get_session" => session.as_ref().and_then(|s| s.1),
         _ => None,
     };
     if let Some(n) = card_id {
-        c.args.push(("n", format!("#{n}")));
+        c.args.push(("n", (look.card_code)(n)));
         c.title = text("title").map(|t| clip(t, 90)).or_else(|| (look.card_title)(n));
         c.target = Some(Target::Card(n));
     } else if let Some((sid, _, title)) = session {
@@ -139,7 +144,7 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
         }
         "board_decide" => c.detail = c.detail.or_else(|| text("text").map(|n| clip(n, 300))),
         "spawn_worker" => {
-            let branch = serde_json::from_str::<Value>(output).ok().and_then(|v| v["branch"].as_str().map(str::to_string)).or_else(|| card_id.map(|n| format!("moe/card-{n}")));
+            let branch = serde_json::from_str::<Value>(output).ok().and_then(|v| v["branch"].as_str().map(str::to_string)).or_else(|| card_id.map(|n| format!("moe/{}", (look.card_code)(n))));
             c.args.push(("what", branch.unwrap_or_default()));
         }
         "send_message" => {
@@ -184,7 +189,7 @@ fn board_list_row(c: &mut MoeCard, input: &Value) {
         parts.push(clip(p.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(p), 40));
     }
     let lanes: Vec<&str> = input["lanes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if input["card"].as_i64().is_some() {
+    if card_arg(input).is_some() {
         c.key = format!("mc-board_list-card{live}");
     } else if input["all"].as_bool() == Some(true) {
         c.key = format!("mc-board_list-all{live}");
@@ -215,7 +220,7 @@ fn ph(name: &'static str) -> &'static str {
     }
 }
 
-/// `[moe] card #19 "Title" moved inbox → building: note` (the line Moe writes to the coordinator).
+/// `[moe] card MOE-19 "Title" moved inbox → building: note` (the line Moe writes to the coordinator).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Moved {
     pub id: i64,
@@ -230,7 +235,7 @@ pub fn moved(text: &str) -> Option<Moved> {
     if text.contains("\n[moe] ") {
         return None;
     }
-    let rest = text.strip_prefix("[moe] card #")?;
+    let rest = text.strip_prefix("[moe] card ")?;
     let (id, rest) = rest.split_once(' ')?;
     let rest = rest.strip_prefix('"')?;
     let (title, rest) = rest.split_once("\" moved ")?;
@@ -241,7 +246,7 @@ pub fn moved(text: &str) -> Option<Moved> {
     };
     // Lane names are single words; anything else is not our line.
     let lane = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_ascii_lowercase() || c == '_');
-    let id = id.parse().ok()?;
+    let id = crate::code::parse(id)?.id;
     (lane(from) && lane(to)).then(|| Moved { id, title: title.to_string(), from: from.to_string(), to: to.to_string(), note })
 }
 
@@ -263,17 +268,17 @@ mod tests {
         }
     }
     fn run(name: &str, input: Value, out: &str, st: State) -> Option<MoeCard> {
-        card(name, &input, out, st, &Lookup { card_title: &titles, session: &sess })
+        card(name, &input, out, st, &Lookup { card_title: &titles, card_code: &|n| format!("ZED-{n}"), session: &sess })
     }
 
     #[test]
     fn every_tool_maps() {
         let c = run("integrate", json!({"card": 33}), "integrating card #33: merging moe/card-33", State::Done).unwrap();
         assert_eq!((c.key.as_str(), c.title.as_deref(), c.target), ("mc-integrate", Some("Fila de mensagens"), Some(Target::Card(33))));
-        assert_eq!(c.args, vec![("n", "#33".to_string())]);
-        let c = run("board_add", json!({"title": "Board: scroll"}), "card #40 added to the inbox", State::Done).unwrap();
-        assert_eq!((c.args[0].1.as_str(), c.title.as_deref()), ("#40", Some("Board: scroll")));
-        let c = run("board_move", json!({"card": 33, "lane": "ready", "note": "ok"}), "card #33 is now in ready", State::Live).unwrap();
+        assert_eq!(c.args, vec![("n", "ZED-33".to_string())]);
+        let c = run("board_add", json!({"title": "Board: scroll"}), "card ZED-40 added to the inbox", State::Done).unwrap();
+        assert_eq!((c.args[0].1.as_str(), c.title.as_deref()), ("ZED-40", Some("Board: scroll")));
+        let c = run("board_move", json!({"card": "zed-33", "lane": "ready", "note": "ok"}), "card #33 is now in ready", State::Live).unwrap();
         assert_eq!((c.key.as_str(), c.lane, c.detail.as_deref()), ("mc-board_move-live", Some((String::new(), "ready".into())), Some("ok")));
         let c = run("board_decide", json!({"card": 33, "text": "use X"}), "", State::Done).unwrap();
         assert_eq!(c.detail.as_deref(), Some("use X"));
@@ -281,12 +286,12 @@ mod tests {
         let c = run("spawn_worker", json!({"card": 33, "brief": "b"}), r#"{"session_id":"k","branch":"moe/card-34"}"#, State::Done).unwrap();
         assert_eq!(c.args[1], ("what", "moe/card-34".to_string()));
         let c = run("send_message", json!({"session_id": 7, "message": "hi"}), "interrupted: session 7's turn was stopped", State::Done).unwrap();
-        assert_eq!((c.args[0].1.as_str(), c.args[1].1.as_str(), c.target), ("#39", "mc-how-interrupted", Some(Target::Card(39))));
+        assert_eq!((c.args[0].1.as_str(), c.args[1].1.as_str(), c.target), ("ZED-39", "mc-how-interrupted", Some(Target::Card(39))));
         let c = run("send_message", json!({"session_id": "9", "message": "hi"}), "sent: x", State::Done).unwrap();
         assert_eq!((c.args[0].1.as_str(), c.target), ("side question", Some(Target::Session(9))));
         // The MCP passes the session's key (hex), not its numeric id: it must still resolve.
         let c = run("send_message", json!({"session_id": "18ecd115bb1d7e80", "message": "hi"}), "interrupted: x", State::Done).unwrap();
-        assert_eq!((c.args[0].1.as_str(), c.target), ("#39", Some(Target::Card(39))));
+        assert_eq!((c.args[0].1.as_str(), c.target), ("ZED-39", Some(Target::Card(39))));
         let c = run("send_message", json!({"session_id": "deadbeef", "message": "hi"}), "sent: x", State::Done).unwrap();
         assert_eq!(c.args[0].1, "deadbeef", "an unknown session shows what was named, never nothing");
         assert_eq!(run("adr", json!({"title": "T", "decision": "d"}), "ADR written: x", State::Done).unwrap().title.as_deref(), Some("T"));
@@ -306,7 +311,7 @@ mod tests {
         assert_eq!((c.key.as_str(), c.title.as_deref(), c.target.clone()), ("mc-board_list", None, None), "no arguments: plain row");
         assert_eq!(r(json!({}), State::Live).key, "mc-board_list-live");
         let c = r(json!({"card": 749, "project": "/Users/x/git/moe"}), State::Done);
-        assert_eq!((c.key.as_str(), c.args[0].1.as_str(), c.title.as_deref(), c.target), ("mc-board_list-card", "#749", Some("moe"), Some(Target::Card(749))));
+        assert_eq!((c.key.as_str(), c.args[0].1.as_str(), c.title.as_deref(), c.target), ("mc-board_list-card", "ZED-749", Some("moe"), Some(Target::Card(749))));
         assert_eq!(r(json!({"card": 749}), State::Live).key, "mc-board_list-card-live");
         let c = r(json!({"lanes": ["building", "validating"]}), State::Done);
         assert_eq!((c.key.as_str(), c.title.as_deref()), ("mc-board_list", Some("building, validating")));
@@ -350,6 +355,7 @@ mod tests {
         let m = moved("[moe] card #19 \"Fila: x\" moved inbox → needs_you: preciso de uma decisão\nmais").unwrap();
         assert_eq!((m.id, m.title.as_str(), m.from.as_str(), m.to.as_str()), (19, "Fila: x", "inbox", "needs_you"));
         assert!(m.note.unwrap().starts_with("preciso"));
+        assert_eq!(moved("[moe] card ZED-19 \"Fila\" moved inbox → ready").unwrap().id, 19);
         assert_eq!(moved("[moe] card #3 \"t\" moved ready → done").unwrap().note, None);
         assert!(moved("[moe] card #19 \"a\" moved inbox → building: x\n[moe] card #20 \"b\" moved inbox → ready").is_none());
         assert!(moved("[moe] Message from session 2:\nhi").is_none());

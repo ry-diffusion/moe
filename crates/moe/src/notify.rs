@@ -28,6 +28,7 @@ pub struct Sess {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardRow {
     pub id: i64,
+    pub code: String,
     pub title: String,
     pub session: Option<u64>,
 }
@@ -176,7 +177,7 @@ impl Moe {
         let needs_you = cards
             .iter()
             .filter(|c| c.lane == "needs_you")
-            .map(|c| CardRow { id: c.id, title: c.title.clone(), session: c.session_key.as_deref().and_then(|k| self.sessions().by_key(k)).map(moe_proto::SessionRead::id) })
+            .map(|c| CardRow { id: c.id, code: c.code(), title: c.title.clone(), session: c.session_key.as_deref().and_then(|k| self.sessions().by_key(k)).map(moe_proto::SessionRead::id) })
             .collect();
         Input { enabled: self.notifications, focused, current: self.current_id().filter(|_| self.board.is_none()), sessions, needs_you }
     }
@@ -293,7 +294,7 @@ mod native {
             });
             let Some(input) = input else { continue };
             let (notes, badge) = step(&mut st, &input);
-            crate::push::tick(&mut push, &input.needs_you.iter().map(|c| (c.id, c.title.clone())).collect::<Vec<_>>());
+            crate::push::tick(&mut push, &input.needs_you.iter().map(|c| (c.id, format!("{} {}", c.code, c.title))).collect::<Vec<_>>());
             if delegate.is_some() {
                 notes.iter().for_each(send);
             }
@@ -349,7 +350,7 @@ mod windows_notify {
             });
             if let Some(input) = input {
                 let (notes, _badge) = step(&mut st, &input);
-                crate::push::tick(&mut push, &input.needs_you.iter().map(|c| (c.id, c.title.clone())).collect::<Vec<_>>());
+                crate::push::tick(&mut push, &input.needs_you.iter().map(|c| (c.id, format!("{} {}", c.code, c.title))).collect::<Vec<_>>());
                 for n in &notes {
                     windows_tray::show_balloon(&n.title, &n.body, &n.target.id());
                 }
@@ -396,7 +397,7 @@ mod tests {
 
     #[test]
     fn first_tick_is_silent_but_counts() {
-        let i = input(false, None, vec![sess(1, false, &["Run rm?"])], vec![CardRow { id: 7, title: "c".into(), session: None }]);
+        let i = input(false, None, vec![sess(1, false, &["Run rm?"])], vec![CardRow { id: 7, code: "ZED-7".into(), title: "c".into(), session: None }]);
         assert_eq!(step(&mut State::default(), &i), (vec![], 2));
     }
 
@@ -449,7 +450,7 @@ mod tests {
 
     #[test]
     fn a_card_reaching_needs_you_notifies_unless_its_session_is_on_screen() {
-        let card = |session| vec![CardRow { id: 7, title: "Pick".into(), session }];
+        let card = |session| vec![CardRow { id: 7, code: "ZED-7".into(), title: "Pick".into(), session }];
         let mut st = primed(&input(true, Some(1), vec![sess(1, true, &[])], vec![]));
         let (n, badge) = step(&mut st, &input(true, Some(1), vec![sess(1, true, &[])], card(Some(1))));
         assert_eq!(n, vec![]);
