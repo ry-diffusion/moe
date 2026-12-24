@@ -28,14 +28,19 @@ fn draft(r: &mut Rig, cmd: Command) -> Draft {
     }
 }
 
+/// The first session of the rig; a fork made since comes before it in the list.
+fn one(h: &mut moe_host::host::Host) -> &mut moe_host::session::Session {
+    h.sessions.iter_mut().find(|s| s.key.ends_with("-1")).unwrap()
+}
+
 /// The first session of the rig, changed on the actor.
 fn first(r: &Rig, f: impl FnOnce(&mut moe_host::session::Session) + Send + 'static) {
-    r.host(move |h| f(&mut h.sessions[0]));
+    r.host(move |h| f(one(h)));
 }
 
 /// How many items the first session's conversation has.
 fn talked(r: &Rig) -> usize {
-    r.host(|h| h.sessions[0].t.items.len())
+    r.host(|h| one(h).t.items.len())
 }
 
 /// The agent sleeps, so what is sent waits in the queue and no agent starts.
@@ -90,6 +95,9 @@ fn a_rewind_cuts_the_conversation_only_when_the_files_went_back() {
     let mut r = rig("1150-rew", false);
     let dir = r.dir.join("proj-a");
     git(&dir, &["init", "-q"]);
+    // The copy of the files is a commit, and the machine may have no git identity.
+    git(&dir, &["config", "user.name", "t"]);
+    git(&dir, &["config", "user.email", "t@example.com"]);
     std::fs::write(dir.join("a.txt"), "before").unwrap();
     first(&r, |s| s.t.push_user("change it".into(), vec![]));
     moe_host::checkpoint::capture(&dir, &moe_host::checkpoint::ref_name("1150-rew-1", 2)).unwrap();
