@@ -1,0 +1,14 @@
+{
+  "data": {
+    "card": 7,
+    "design": [
+      {
+        "doc": "doc-1",
+        "frame": 12
+      }
+    ]
+  },
+  "id": "c-1",
+  "type": "link_design",
+  "v": 1
+}

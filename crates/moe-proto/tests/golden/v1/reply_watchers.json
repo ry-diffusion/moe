@@ -1,0 +1,24 @@
+{
+  "data": {
+    "data": {
+      "watchers": [
+        {
+          "id": "w-1",
+          "last_event": 1780000000,
+          "owner": "board",
+          "state": "watching",
+          "target": "owner/repo#7",
+          "triggers": [
+            "checks_finished"
+          ]
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "watchers"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

@@ -19,6 +19,7 @@
 //! The session and board commands mirror the sessions MCP tools (`moe_mcp::tools()`) so one
 //! handler can serve both transports; `tests/mcp_sync.rs` keeps them in step.
 
+mod board;
 mod command;
 mod envelope;
 mod error;
@@ -35,6 +36,7 @@ mod settings;
 mod version;
 pub mod wire;
 
+pub use board::*;
 pub use command::Command;
 pub use envelope::{CommandFrame, Envelope};
 pub use error::{ErrorCode, ProtoError, Reason, RequestId};

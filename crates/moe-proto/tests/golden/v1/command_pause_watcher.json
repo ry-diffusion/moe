@@ -1,0 +1,9 @@
+{
+  "data": {
+    "id": "w-1",
+    "paused": true
+  },
+  "id": "c-1",
+  "type": "pause_watcher",
+  "v": 1
+}

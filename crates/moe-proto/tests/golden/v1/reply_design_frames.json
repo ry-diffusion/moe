@@ -1,0 +1,20 @@
+{
+  "data": {
+    "data": {
+      "frames": [
+        {
+          "doc": "doc-1",
+          "frame": 12,
+          "name": "Home",
+          "page": "Page 1"
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "design_frames"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

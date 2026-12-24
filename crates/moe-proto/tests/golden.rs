@@ -192,6 +192,17 @@ fn commands() -> Vec<Command> {
         Command::RevokeDevice { device_id: s("dev-1") },
         Command::GrantScope { device_id: s("dev-1"), scope: s("control") },
         Command::Ping,
+        Command::GetCardLog { card: 7 },
+        Command::EditCard { card: 7, title: Some(s("Add the thing")), spec: Some(s("Done when it works.")), urgent: Some(true), depends_on: Some(vec![3]), model: Some(s("some-model")), agent: Some(s("claude")) },
+        Command::CreateBundle { project: s("/work/demo"), title: s("Small fixes"), spec: s("Do them together."), cards: vec![7, 8] },
+        Command::EditBundle { bundle: 9, add: vec![10], remove: vec![7], note: Some(s("On its own.")) },
+        Command::ListDesignFrames { project: s("/work/demo") },
+        Command::LinkDesign { card: 7, design: vec![DesignRef { doc: s("doc-1"), frame: 12 }] },
+        Command::MarkDesignSeen { card: 7 },
+        Command::ListWatchers { project: s("/work/demo") },
+        Command::WatchPr { project: s("/work/demo"), url: s("owner/repo#7"), triggers: vec![s("checks_finished")] },
+        Command::PauseWatcher { id: s("w-1"), paused: true },
+        Command::RemoveWatcher { id: s("w-1") },
     ]
 }
 
@@ -229,6 +240,9 @@ fn replies() -> Vec<Reply> {
         Reply::Markdown(Markdown { markdown: s("# Fix the parser\n\n**You:** Go on.\n\n") }),
         Reply::Branches(BranchesReply { current: Some(s("main")), branches: vec![s("main"), s("fix/parser")] }),
         Reply::Notices(NoticesReply { notices: vec![notice()] }),
+        Reply::CardLog(CardLog { card: 7, entries: vec![CardLogEntry { at: 1_780_000_000, kind: s("decision"), text: s("Use a flag.") }] }),
+        Reply::DesignFrames(DesignFrames { frames: vec![DesignFrame { doc: s("doc-1"), page: s("Page 1"), frame: 12, name: s("Home") }] }),
+        Reply::Watchers(Watchers { watchers: vec![WatcherView { id: s("w-1"), target: s("owner/repo#7"), triggers: vec![s("checks_finished")], state: s("watching"), owner: s("board"), last_event: 1_780_000_000 }] }),
         Reply::Ack,
         Reply::Pong,
         Reply::Unknown,

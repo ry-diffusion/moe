@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use moe_acp::AgentKind;
 use moe_core::{Img, Item};
-use moe_proto::{Delivery as Priority, ErrorCode, ImageRef, ProtoError};
+use moe_proto::{Delivery as Priority, ErrorCode, ImageRef, ProtoError, Reason};
 
 use crate::host::Host;
 use crate::mcp_rules::{Delivery, delivery, may_stop};
@@ -188,7 +188,22 @@ pub fn board_failure(e: String) -> Failure {
     } else {
         ErrorCode::BadRequest
     };
-    ProtoError::new(code, e)
+    ProtoError::because(code, board_reason(&e), e)
+}
+
+/// The [`Reason`] of a board refusal, so a screen says it in its own words (card #1125).
+fn board_reason(e: &str) -> Reason {
+    if e == "no such card" {
+        Reason::CardNotFound
+    } else if e.contains("is a member of bundle") {
+        Reason::CardInBundle
+    } else if e.contains("has no consequences report") {
+        Reason::ReportPending
+    } else if e.starts_with("could not update depends_on") {
+        Reason::DependencyInvalid
+    } else {
+        Reason::Refused
+    }
 }
 
 /// [`Host::start_target`] over the parent's agent and folder, which the shell reads from the snapshot (card #545).

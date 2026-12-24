@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Answers, Delivery, ImageRef, Lane, Remember, SessionStatus};
+use crate::{Answers, Delivery, DesignRef, ImageRef, Lane, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
@@ -323,6 +323,65 @@ pub enum Command {
     GrantScope { device_id: String, scope: String },
 
     Ping,
+
+    // The board of stage 5 of the Rune app (card #1125). A card is its id, a project its folder as `ListProjects` gives it.
+    /// Everything a card's log says, oldest first: moves, notes, decisions, what its gates answered.
+    GetCardLog { card: i64 },
+    /// Changes what is given. The title and the spec change only while no worker has the card; an empty `model` or `agent` clears it.
+    EditCard {
+        card: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spec: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        urgent: Option<bool>,
+        /// The whole new list of cards this one waits for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depends_on: Option<Vec<i64>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// The engine the `model` is named for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    },
+    /// MCP `board_bundle`: a new bundle of inbox cards.
+    CreateBundle {
+        project: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        spec: String,
+        cards: Vec<i64>,
+    },
+    /// MCP `board_bundle` with `bundle`: cards in, cards out.
+    EditBundle {
+        bundle: i64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add: Vec<i64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// The frames of the design documents open for the project, to pick from.
+    ListDesignFrames { project: String },
+    /// MCP `board_link_design`.
+    LinkDesign { card: i64, design: Vec<DesignRef> },
+    /// The change of the card's linked frames was handled: they count from today's revision on.
+    MarkDesignSeen { card: i64 },
+    /// The pull requests watched for a project, the ones that ended too.
+    ListWatchers { project: String },
+    /// Watches a pull request for the project's orchestrator. Done when it is watched already.
+    WatchPr {
+        project: String,
+        /// A GitHub pull request URL or `owner/repo#7`.
+        url: String,
+        /// `checks_finished`, `checks_failed`, `review`, `closed`; none for the usual ones.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        triggers: Vec<String>,
+    },
+    PauseWatcher { id: String, paused: bool },
+    RemoveWatcher { id: String },
 }
 
 impl Command {
@@ -339,6 +398,7 @@ impl Command {
         "term_open", "term_input", "term_resize", "term_close",
         "open_stream", "close_stream", "stream_credit", "forward_port", "unforward_port",
         "list_devices", "revoke_device", "grant_scope", "ping",
+        "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -405,6 +465,17 @@ impl Command {
             Command::RevokeDevice { .. } => "revoke_device",
             Command::GrantScope { .. } => "grant_scope",
             Command::Ping => "ping",
+            Command::GetCardLog { .. } => "get_card_log",
+            Command::EditCard { .. } => "edit_card",
+            Command::CreateBundle { .. } => "create_bundle",
+            Command::EditBundle { .. } => "edit_bundle",
+            Command::ListDesignFrames { .. } => "list_design_frames",
+            Command::LinkDesign { .. } => "link_design",
+            Command::MarkDesignSeen { .. } => "mark_design_seen",
+            Command::ListWatchers { .. } => "list_watchers",
+            Command::WatchPr { .. } => "watch_pr",
+            Command::PauseWatcher { .. } => "pause_watcher",
+            Command::RemoveWatcher { .. } => "remove_watcher",
         }
     }
 }

@@ -66,6 +66,36 @@ pub enum Reason {
     SystemFailed,
     /// Only a running window can do it, and there is none.
     NeedsWindow,
+    CardNotFound,
+    /// The card's column does not allow it.
+    CardWrongLane,
+    /// The card is a member of a bundle: the bundle is what moves, starts and lands.
+    CardInBundle,
+    /// The dependencies name a card that does not exist, the card itself or a circle.
+    DependencyInvalid,
+    /// A rule of the bundles refused it; its words are in `message`.
+    BundleRefused,
+    /// The consequences report is not ready yet; Moe is computing it.
+    ReportPending,
+    /// Only the orchestrator may record it.
+    OrchestratorOnly,
+    /// No such engine.
+    EngineUnknown,
+    /// The command changes nothing: it named no field, card or frame.
+    NothingToChange,
+    /// The card has no linked frames.
+    NoDesign,
+    /// The design tool is not open, or did not answer.
+    DesignUnavailable,
+    /// The text is not a pull request.
+    PullRequestInvalid,
+    /// No such event to watch a pull request for.
+    TriggerUnknown,
+    WatcherNotFound,
+    /// There are too many of them already.
+    TooMany,
+    /// Another rule of the board; its words are in `message`.
+    Refused,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

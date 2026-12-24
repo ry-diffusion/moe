@@ -56,6 +56,10 @@ pub fn need(c: &Command) -> Need {
         | Command::ListBranches { .. }
         | Command::ListNotices
         | Command::ListDevices
+        // Card #1125.
+        | Command::GetCardLog { .. }
+        | Command::ListDesignFrames { .. }
+        | Command::ListWatchers { .. }
         | Command::Ping => Need::Read,
         Command::NewSession { .. }
         | Command::Send { .. }
@@ -82,6 +86,15 @@ pub fn need(c: &Command) -> Need {
         | Command::DecideCard { .. }
         | Command::AcknowledgeConsequences { .. }
         | Command::CouncilOverturn { .. }
+        // Card #1125: work on the board of the projects the user already listed.
+        | Command::EditCard { .. }
+        | Command::CreateBundle { .. }
+        | Command::EditBundle { .. }
+        | Command::LinkDesign { .. }
+        | Command::MarkDesignSeen { .. }
+        | Command::WatchPr { .. }
+        | Command::PauseWatcher { .. }
+        | Command::RemoveWatcher { .. }
         | Command::TermOpen { .. }
         | Command::TermInput { .. }
         | Command::TermResize { .. }
@@ -142,9 +155,21 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::EditProject { project, .. }
         | Command::RemoveProject { project }
         | Command::SwitchBranch { project, .. }
-        | Command::ListBranches { project } => Some(format!("project:{project}")),
+        | Command::ListBranches { project }
+        | Command::CreateBundle { project, .. }
+        | Command::ListDesignFrames { project }
+        | Command::ListWatchers { project }
+        | Command::WatchPr { project, .. } => Some(format!("project:{project}")),
         Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
-        Command::GetCard { card, .. } | Command::MoveCard { card, .. } | Command::DecideCard { card, .. } | Command::AcknowledgeConsequences { card, .. } => Some(format!("card:{card}")),
+        Command::GetCard { card, .. }
+        | Command::MoveCard { card, .. }
+        | Command::DecideCard { card, .. }
+        | Command::AcknowledgeConsequences { card, .. }
+        | Command::GetCardLog { card }
+        | Command::EditCard { card, .. }
+        | Command::EditBundle { bundle: card, .. }
+        | Command::LinkDesign { card, .. }
+        | Command::MarkDesignSeen { card } => Some(format!("card:{card}")),
         Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
         Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
         Command::CloseStream { stream } | Command::StreamCredit { stream, .. } => Some(format!("stream:{stream}")),
@@ -153,6 +178,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::NewSession { cwd, .. } => Some(format!("cwd:{cwd}")),
         Command::TermOpen { cwd, .. } => cwd.as_ref().map(|c| format!("cwd:{c}")),
         Command::CouncilOverturn { decision } => Some(format!("decision:{decision}")),
+        Command::PauseWatcher { id, .. } | Command::RemoveWatcher { id } => Some(format!("watcher:{id}")),
         Command::UploadChunk { upload_id, .. } | Command::UploadFinish { upload_id, .. } => Some(format!("upload:{upload_id}")),
         _ => None,
     }
@@ -175,6 +201,33 @@ mod tests {
         }
         for t in [Command::TermOpen { cwd: None, title: None }, Command::ForwardPort { port: 3000 }, Command::OpenStream { port: 1, kind: None }] {
             assert!(refusal(Scope::Read, &t).is_some(), "terminals and ports need control: {t:?}");
+        }
+    }
+
+    /// Card #1125, one line per command: what each scope may do on the board, and what the audit log names.
+    #[test]
+    fn the_board_commands_are_read_control_or_only_for_the_host_itself() {
+        let project = || "/work/demo".to_string();
+        let read = [
+            (Command::GetCardLog { card: 7 }, "card:7"),
+            (Command::ListDesignFrames { project: project() }, "project:/work/demo"),
+            (Command::ListWatchers { project: project() }, "project:/work/demo"),
+        ];
+        let control = [
+            (Command::EditCard { card: 7, title: None, spec: Some("SECRET".into()), urgent: None, depends_on: None, model: None, agent: None }, "card:7"),
+            (Command::CreateBundle { project: project(), title: "t".into(), spec: String::new(), cards: vec![7] }, "project:/work/demo"),
+            (Command::EditBundle { bundle: 9, add: vec![7], remove: vec![], note: None }, "card:9"),
+            (Command::LinkDesign { card: 7, design: vec![] }, "card:7"),
+            (Command::MarkDesignSeen { card: 7 }, "card:7"),
+            (Command::WatchPr { project: project(), url: "owner/repo#7".into(), triggers: vec![] }, "project:/work/demo"),
+            (Command::PauseWatcher { id: "w".into(), paused: true }, "watcher:w"),
+            (Command::RemoveWatcher { id: "w".into() }, "watcher:w"),
+        ];
+        for (needs, list) in [(Need::Read, &read[..]), (Need::Control, &control[..])] {
+            for (c, target) in list {
+                assert_eq!((need(c), target_of(c).as_deref()), (needs, Some(*target)), "{c:?}");
+                assert_eq!((refusal(Scope::Read, c).is_none(), refusal(Scope::Control, c).is_none()), (needs == Need::Read, true), "{c:?}");
+            }
         }
     }
 
