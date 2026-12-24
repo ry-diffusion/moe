@@ -243,7 +243,8 @@ Tomadas em 2026-12-23:
 
 5. **Reescrita aprovada por inteiro**, da etapa 0 à 10.
 
-Em aberto: o vidro nos flutuantes. Até o usuário decidir, ele fica no componente de superfície flutuante, atrás de um ajuste.
+Adiado pelo usuário: o vidro nos flutuantes só se decide depois que a reescrita terminar. Até lá, as superfícies flutuantes são sólidas por padrão, e o
+vidro fica num componente só, atrás de um ajuste desligado.
 
 ## Onde compilar e testar
 
