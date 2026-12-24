@@ -25,6 +25,11 @@ pub enum Scenario {
     Fails,
     ConversationNoAnswer,
     ConversationFails,
+    /// There is no session.
+    Empty,
+    ConversationEmpty,
+    /// It answers the conversation, and then the link is gone.
+    LosesLink,
 }
 
 pub fn session_key(i: usize) -> String {
@@ -32,8 +37,26 @@ pub fn session_key(i: usize) -> String {
 }
 
 pub(crate) fn scene(s: &mut State, scenario: Scenario, open: bool) {
+    scene_on(s, &TestHost::new(scenario), open);
+}
+
+/// Nothing was read yet and there is no connection.
+pub(crate) fn offline(s: &mut State) {
+    let host = TestHost::new(Scenario::Ready);
+    host.link(reconnecting());
+    scene_on(s, &host, true);
+}
+
+fn reconnecting() -> Link {
+    Link::Reconnecting {
+        attempt: 3,
+        reason: "gone".into(),
+    }
+}
+
+fn scene_on(s: &mut State, host: &TestHost, open: bool) {
     let lens = s.lens;
-    *s = state(scenario);
+    *s = window(vec![host.named("Exemplo")]);
     s.lens = lens;
     s.open_first = open.then(|| session_key(0));
 }
@@ -214,6 +237,11 @@ impl Client for TestClient {
                 h.held.push((id, cmd));
             } else {
                 h.answer(id, answer(&cmd, h.scenario));
+                if h.scenario == Scenario::LosesLink
+                    && matches!(cmd, Command::GetTranscriptPage { .. })
+                {
+                    h.link = Some(reconnecting());
+                }
             }
         });
         id
@@ -235,22 +263,34 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
         | (Command::GetTranscriptPage { .. }, Scenario::ConversationFails) => {
             Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
         }
-        (Command::ListSessions { .. }, _) => Ok(SessionsReply {
-            note: None,
-            sessions: (0..SESSIONS).map(session).collect(),
+        (Command::ListSessions { .. }, _) => {
+            let count = if scenario == Scenario::Empty {
+                0
+            } else {
+                SESSIONS
+            };
+            Ok(SessionsReply {
+                note: None,
+                sessions: (0..count).map(session).collect(),
+            }
+            .into())
         }
-        .into()),
         (Command::GetTranscriptPage { limit, .. }, _) => {
-            let items = (ITEMS.saturating_sub(*limit)..ITEMS)
+            let total = if scenario == Scenario::ConversationEmpty {
+                0
+            } else {
+                ITEMS
+            };
+            let items = (total.saturating_sub(*limit)..total)
                 .map(|index| IndexedItem {
                     index,
                     item: item(index),
                 })
                 .collect::<Vec<_>>();
-            let has_more = items.len() < ITEMS;
+            let has_more = items.len() < total;
             Ok(TranscriptPage {
                 items,
-                total: ITEMS,
+                total,
                 has_more,
                 loaded: true,
             }

@@ -120,17 +120,66 @@ fn a_conversation_that_fails_says_why() {
     );
 }
 
+/// How many frames the window asks for, or changes something in, during `secs`.
+fn frames(rt: &mut Runtime<State>, secs: f64) -> usize {
+    (0..(secs / FRAME) as usize)
+        .filter(|_| {
+            let asked = rt.animating() || rt.wake_deadline().is_some();
+            rt.frame(FRAME) || asked
+        })
+        .count()
+}
+
 #[test]
-fn a_still_window_asks_for_no_frame() {
-    let mut rt = opened(Scenario::Ready);
-    run(&mut rt, 3.0);
-    assert!(
-        !rt.animating() && rt.wake_deadline().is_none(),
-        "animating {} wake {:?}",
-        rt.animating(),
-        rt.wake_deadline()
-    );
-    assert!(!rt.frame(FRAME), "a frame changed a still window");
+fn a_still_window_asks_for_no_frame_in_any_state() {
+    for scenario in [
+        Scenario::Ready,
+        Scenario::Fails,
+        Scenario::Empty,
+        Scenario::ConversationFails,
+        Scenario::ConversationEmpty,
+        Scenario::LosesLink,
+    ] {
+        let mut rt = window(state(scenario));
+        run(&mut rt, 0.1);
+        if has(&rt, "session-s0") {
+            rt.click("session-s0");
+        }
+        run(&mut rt, 3.0);
+        assert_eq!(frames(&mut rt, 11.0), 0, "{scenario:?}");
+    }
+}
+
+#[test]
+fn a_skeleton_asks_for_frames_only_while_it_is_there_and_none_with_reduce_motion() {
+    for scenario in [Scenario::NoAnswer, Scenario::ConversationNoAnswer] {
+        for reduced in [false, true] {
+            let mut s = state(scenario);
+            s.reduce_motion = reduced;
+            let mut rt = window(s);
+            run(&mut rt, 0.1);
+            if scenario == Scenario::ConversationNoAnswer {
+                rt.click("session-s0");
+            }
+            run(&mut rt, 3.0);
+            assert!(has(&rt, "-skeleton"), "{}", dump(&rt));
+            // The wait has a wake of its own, seconds away: what moves asks for the next frame.
+            let next = rt.wake_deadline().map(|at| at - rt.clock());
+            assert_eq!(
+                rt.animating() || next.is_some_and(|secs| secs < 0.1),
+                !reduced,
+                "{scenario:?}: the next frame in {next:?}"
+            );
+            // After 10 s the skeleton gives way to words, and nothing is left moving.
+            run(&mut rt, 9.0);
+            assert!(!has(&rt, "-skeleton"), "{}", dump(&rt));
+            assert_eq!(
+                frames(&mut rt, 5.0),
+                0,
+                "{scenario:?} reduced {reduced}, after the skeleton"
+            );
+        }
+    }
 }
 
 /// The scales the menu goes through while it opens, and its opacities.

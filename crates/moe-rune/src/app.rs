@@ -158,6 +158,14 @@ pub fn app(state: State) -> App<State> {
             ("conversation-failed", |s| {
                 fixture::scene(s, Scenario::ConversationFails, true)
             }),
+            ("empty", |s| fixture::scene(s, Scenario::Empty, false)),
+            ("conversation-empty", |s| {
+                fixture::scene(s, Scenario::ConversationEmpty, true)
+            }),
+            ("offline", fixture::offline),
+            ("lost-link", |s| {
+                fixture::scene(s, Scenario::LosesLink, true)
+            }),
             ("reduced", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.reduce_motion = true;
