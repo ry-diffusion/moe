@@ -80,6 +80,13 @@ impl<T> Load<T> {
         )
     }
 
+    pub fn error(&self) -> Option<&LoadError> {
+        match self {
+            Load::Failed { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+
     pub fn shown(&self) -> Option<&T> {
         match self {
             Load::Ready(v) | Load::Refreshing { shown: v, .. } => Some(v),

@@ -149,6 +149,8 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
             && old.info.turns == s.t.usage.turns
             && old.info.tokens == s.t.usage.tokens
             && status_of(s.status()) == old.info.status
+            // `waiting` moves with the items; the card's project does not change.
+            && old.info.place.as_ref().is_some_and(|p| p.archived == s.archived && p.card == s.card_id && p.role == s.role)
         {
             continue;
         }

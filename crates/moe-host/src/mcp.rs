@@ -66,6 +66,11 @@ pub fn check_role(tool: &str, args: &Value, role: &str) -> Result<(), String> {
     crate::orchestra::cards::tool_allowed(role, tool, from_lane.as_deref(), args["lane"].as_str())
 }
 
+/// An agent asks for a session to talk to it: the place in the lists is only words it would pay for.
+fn for_agents(info: moe_proto::SessionInfo) -> moe_proto::SessionInfo {
+    moe_proto::SessionInfo { place: None, ..info }
+}
+
 impl Host {
     /// The project a session works for: its card's, or its folder.
     pub fn project_of(&self, sid: u64) -> Option<PathBuf> {
@@ -103,13 +108,13 @@ impl Host {
         match tool {
             "list_sessions" => {
                 let q = ListArgs { all: args["all"].as_bool(), status: args["status"].as_str(), project: args["project"].as_str(), session_id: args["session_id"].as_str() };
-                prepared.text = Some(self.list_sessions_data(caller, &q).map(|(note, list)| match note {
+                prepared.text = Some(self.list_sessions_data(caller, &q).map(|(note, list)| (note, list.into_iter().map(for_agents).collect::<Vec<_>>())).map(|(note, list)| match note {
                     Some(n) => format!("{n}\n{}", serde_json::to_string_pretty(&list).unwrap_or_default()),
                     None => serde_json::to_string_pretty(&list).unwrap_or_default(),
                 }));
             }
             "get_session" => {
-                prepared.text = Some(target().and_then(|id| self.session_data(id)).map(|info| serde_json::to_string_pretty(&info).unwrap_or_default()));
+                prepared.text = Some(target().and_then(|id| self.session_data(id)).map(|info| serde_json::to_string_pretty(&for_agents(info)).unwrap_or_default()));
             }
             "send_message" => {
                 let target = target();
@@ -153,11 +158,24 @@ impl Host {
             last_message: s.t.last_agent_text().map(|t| cut.map_or_else(|| t.to_string(), |n| cut_text(t, n))),
             turns: s.t.usage.turns,
             tokens: s.t.usage.tokens,
+            place: Some(self.session_place(s)),
+        }
+    }
+
+    /// Where the lists of a client put the session (card #1101).
+    fn session_place(&self, s: &Session) -> moe_proto::SessionPlace {
+        moe_proto::SessionPlace {
+            role: s.role.clone(),
+            card: s.card_id,
+            project: s.card_id.and_then(|id| self.cards_by_id.get(&id)).map(|c| c.project.clone()),
+            archived: s.archived,
+            waiting: s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none())),
+            in_chats: s.cwd == crate::settings::data_dir().join("chats"),
         }
     }
 
     pub fn session_json(&self, s: &Session, cut: Option<usize>) -> Value {
-        serde_json::to_value(self.session_info(s, cut)).unwrap_or(Value::Null)
+        serde_json::to_value(for_agents(self.session_info(s, cut))).unwrap_or(Value::Null)
     }
 
     /// Resolves a `session_id` (a key, or the aliases "orchestrator" and "parent" relative to `caller`) to a

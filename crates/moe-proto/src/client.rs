@@ -610,6 +610,7 @@ mod refused_fetch_tests {
             last_message: None,
             turns: 0,
             tokens: 0,
+            place: None,
         }
     }
 
@@ -645,7 +646,7 @@ mod reset_tests {
     }
 
     fn info(key: &str) -> SessionInfo {
-        SessionInfo { session_id: key.into(), title: "t".into(), agent: "claude".into(), cwd: "/tmp".into(), status: SessionStatus::Idle, parent: None, plan: vec![], last_message: None, turns: 0, tokens: 0 }
+        SessionInfo { session_id: key.into(), title: "t".into(), agent: "claude".into(), cwd: "/tmp".into(), status: SessionStatus::Idle, parent: None, plan: vec![], last_message: None, turns: 0, tokens: 0, place: None }
     }
 
     fn agent(t: &str) -> crate::Item {

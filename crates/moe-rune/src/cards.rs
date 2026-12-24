@@ -35,15 +35,16 @@ impl From<CardView> for Card {
 /// Every card of the Host, by its number.
 pub type Cards = Arc<HashMap<i64, Card>>;
 
+/// Whether the folder `cwd` is `project` or is in it.
+pub fn inside(project: &str, cwd: &str) -> bool {
+    cwd.strip_prefix(project)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
+}
+
 /// The project a conversation is about: its card's, or the one its folder is in. A session that is in none only has whole codes as links.
 pub fn project_of(cards: &Cards, s: &SessionInfo) -> Option<String> {
-    let inside = |project: &str| {
-        s.cwd
-            .strip_prefix(project)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
-    };
     let own = |c: &&Card| c.worker.as_deref() == Some(s.session_id.as_str());
-    let around = |c: &&Card| !c.project.is_empty() && inside(&c.project);
+    let around = |c: &&Card| !c.project.is_empty() && inside(&c.project, &s.cwd);
     cards
         .values()
         .find(own)

@@ -1,0 +1,525 @@
+//! The rows of the sidebar, from what the Host said and what the person chose to see, and the command that puts a row in another place. Plain
+//! data: `view/sidebar.rs` draws one row at a time and asks nothing else.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use moe_core::sidebar_layout::project_folded;
+use moe_proto::{Command, Lane, LayoutOp, ProjectsReply, SessionInfo, SessionStatus, Slot};
+
+use crate::cards::{Card, Cards, inside};
+
+/// What a person wants to know of a session without opening it. In order: of several, a closed row shows the last one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Mark {
+    #[default]
+    Quiet,
+    /// It stopped working and was not opened since.
+    Finished,
+    Working,
+    /// It waits for an answer, or its card for a decision.
+    Waiting,
+}
+
+/// What of the list is shown. A view choice: nothing is sent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    Waiting,
+    Running,
+    Idle,
+    Archived,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    /// The conversations about no project.
+    Chats,
+    #[default]
+    Code,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Row {
+    Section {
+        /// `None` for the folders that are no project of the list.
+        slot: Option<Slot>,
+        name: Option<String>,
+        folded: bool,
+        mark: Mark,
+    },
+    Project {
+        path: String,
+        name: String,
+        code: Option<String>,
+        /// Where it is in the layout; `None` when it is no project of the list, so it has no place to be moved to.
+        slot: Option<Slot>,
+        folded: bool,
+        mark: Mark,
+    },
+    Session {
+        id: String,
+        title: String,
+        /// The folder it is under. `None` in the list of chats.
+        project: Option<String>,
+        /// It is one of the board's workers.
+        card: Option<(String, String)>,
+        worker: bool,
+        mark: Mark,
+        archived: bool,
+    },
+    /// The board's workers of a project, in one row until it is opened.
+    Workers {
+        project: String,
+        count: usize,
+        folded: bool,
+        mark: Mark,
+    },
+    /// An open row with nothing in it. It has the key of that row.
+    Nothing { of: String },
+}
+
+pub fn session_key(id: &str) -> String {
+    format!("session-{id}")
+}
+
+pub fn project_key(path: &str) -> String {
+    format!("project-{path}")
+}
+
+fn workers_key(project: &str) -> String {
+    format!("workers-{project}")
+}
+
+pub fn section_key(slot: Option<Slot>) -> String {
+    match slot {
+        Some(Slot::Pinned) => "section-pinned".into(),
+        Some(Slot::Group(i)) => format!("section-{i}"),
+        Some(Slot::Ungrouped) => "section-ungrouped".into(),
+        None => "section-elsewhere".into(),
+    }
+}
+
+impl Row {
+    pub fn key(&self) -> String {
+        match self {
+            Row::Section { slot, .. } => section_key(*slot),
+            Row::Project { path, .. } => project_key(path),
+            Row::Session { id, .. } => session_key(id),
+            Row::Workers { project, .. } => workers_key(project),
+            Row::Nothing { of } => format!("nothing-{of}"),
+        }
+    }
+
+    /// `None` for a row that does not open.
+    pub fn folded(&self) -> Option<bool> {
+        match self {
+            Row::Section { folded, .. }
+            | Row::Project { folded, .. }
+            | Row::Workers { folded, .. } => Some(*folded),
+            Row::Session { .. } | Row::Nothing { .. } => None,
+        }
+    }
+}
+
+/// Everything the rows are made of.
+pub struct Look<'a> {
+    /// `None` while the Host has not said its projects: the sessions are then under their folders.
+    pub projects: Option<&'a ProjectsReply>,
+    pub sessions: &'a [SessionInfo],
+    pub cards: Option<&'a Cards>,
+    pub filter: Filter,
+    pub tab: Tab,
+    /// What the person opened or closed in this window, by the key of the row.
+    pub folds: &'a HashMap<String, bool>,
+    /// The sessions that stopped working and were not opened since.
+    pub finished: &'a HashSet<String>,
+}
+
+fn running(s: &SessionInfo) -> bool {
+    matches!(s.status, SessionStatus::Running | SessionStatus::Connecting)
+}
+
+pub fn archived(s: &SessionInfo) -> bool {
+    s.place.as_ref().is_some_and(|p| p.archived)
+}
+
+pub fn in_chats(s: &SessionInfo) -> bool {
+    s.place.as_ref().is_some_and(|p| p.in_chats)
+}
+
+/// The helpers of a conversation, which no list shows.
+pub fn hidden(s: &SessionInfo) -> bool {
+    s.place.as_ref().is_some_and(|p| moe_core::is_side(&p.role))
+}
+
+fn worker(s: &SessionInfo) -> bool {
+    let place = s.place.as_ref();
+    place.is_some_and(|p| p.card.is_some() || matches!(p.role.as_str(), "worker" | "reviewer"))
+}
+
+pub fn card_of<'a>(s: &SessionInfo, cards: Option<&'a Cards>) -> Option<&'a Card> {
+    cards?.get(&s.place.as_ref()?.card?)
+}
+
+pub fn folder(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or_default()
+}
+
+/// The folder a session is listed under: the project of its card, the project its own folder is in, or its own folder.
+pub fn project_of(s: &SessionInfo, projects: Option<&ProjectsReply>) -> String {
+    if let Some(p) = s.place.as_ref().and_then(|p| p.project.clone()) {
+        return p;
+    }
+    let listed = projects.map(|p| p.projects.as_slice()).unwrap_or_default();
+    let around = listed.iter().filter(|p| inside(p, &s.cwd));
+    around.max_by_key(|p| p.len()).unwrap_or(&s.cwd).clone()
+}
+
+pub fn project_name(path: &str, projects: Option<&ProjectsReply>) -> String {
+    let given = projects.and_then(|p| p.names.get(path)).cloned();
+    given.unwrap_or_else(|| folder(path).to_string())
+}
+
+pub fn mark(s: &SessionInfo, cards: Option<&Cards>, finished: &HashSet<String>) -> Mark {
+    let lane = card_of(s, cards).map(|c| c.lane);
+    if s.place.as_ref().is_some_and(|p| p.waiting) || lane == Some(Lane::NeedsYou) {
+        Mark::Waiting
+    } else if running(s) {
+        Mark::Working
+    } else if finished.contains(&s.session_id) || lane == Some(Lane::Done) {
+        Mark::Finished
+    } else {
+        Mark::Quiet
+    }
+}
+
+fn keeps(filter: Filter, s: &SessionInfo, mark: Mark) -> bool {
+    if archived(s) {
+        return filter == Filter::Archived;
+    }
+    match filter {
+        Filter::All => true,
+        Filter::Waiting => mark == Mark::Waiting,
+        Filter::Running => running(s),
+        Filter::Idle => !running(s) && mark != Mark::Waiting,
+        Filter::Archived => false,
+    }
+}
+
+/// How many sessions of this tab wait for the person, whatever the filter.
+pub fn waiting(look: &Look, tab: Tab) -> usize {
+    let here = |s: &&SessionInfo| !hidden(s) && !archived(s) && (tab == Tab::Chats) == in_chats(s);
+    let waits = |s: &&SessionInfo| mark(s, look.cards, look.finished) == Mark::Waiting;
+    look.sessions.iter().filter(here).filter(waits).count()
+}
+
+pub fn build(look: &Look) -> Vec<Row> {
+    let row = |s: &SessionInfo, project: Option<String>, mark| Row::Session {
+        id: s.session_id.clone(),
+        title: s.title.clone(),
+        project,
+        card: card_of(s, look.cards).map(|c| (c.code.clone(), c.project.clone())),
+        worker: worker(s),
+        mark,
+        archived: archived(s),
+    };
+    let mut chats = Vec::new();
+    // The Host's order holds inside each project; folders of no project go by name, so they do not move around.
+    let mut of: BTreeMap<String, Under> = BTreeMap::new();
+    for s in look.sessions.iter().filter(|s| !hidden(s)) {
+        let mark = mark(s, look.cards, look.finished);
+        if (look.tab == Tab::Chats) != in_chats(s) || !keeps(look.filter, s, mark) {
+            continue;
+        }
+        if look.tab == Tab::Chats {
+            chats.push(row(s, None, mark));
+            continue;
+        }
+        let project = project_of(s, look.projects);
+        let under = of.entry(project.clone()).or_default();
+        // A project with a conversation starts open, as in the other interface; one with only finished work of the board does not.
+        under.recent |= !worker(s) || running(s) || mark == Mark::Waiting;
+        // A card that is done says so for good: only the end of a work that was not seen yet goes up to the project.
+        let seen = mark == Mark::Finished && !look.finished.contains(&s.session_id);
+        let up = if seen { Mark::Quiet } else { mark };
+        under.mark = under.mark.max(up);
+        if worker(s) {
+            under.workers_mark = under.workers_mark.max(up);
+            under.workers.push(row(s, Some(project), mark));
+        } else {
+            under.sessions.push(row(s, Some(project), mark));
+        }
+    }
+    if look.tab == Tab::Chats {
+        return chats;
+    }
+    let mut out = Vec::new();
+    let everything = look.filter == Filter::All;
+    let mut sections = Vec::new();
+    if let Some(p) = look.projects {
+        let layout = p.layout.clone().unwrap_or_default();
+        for s in layout.sections(&p.projects) {
+            sections.push((Some(s.slot), s.name, s.folded, s.header, s.projects));
+        }
+    }
+    let known = |path: &String| sections.iter().any(|s| s.4.contains(path));
+    let elsewhere: Vec<String> = of.keys().filter(|p| !known(p)).cloned().collect();
+    if !elsewhere.is_empty() {
+        let named = look.projects.is_some_and(|p| !p.projects.is_empty());
+        sections.push((None, None, false, named, elsewhere));
+    }
+    for (slot, name, folded, header, mut projects) in sections {
+        // A filter shows what it found, and only that.
+        if !everything {
+            projects.retain(|p| of.contains_key(p));
+            if projects.is_empty() {
+                continue;
+            }
+        }
+        if header {
+            let key = section_key(slot);
+            let folded = everything && look.folds.get(&key).copied().unwrap_or(folded);
+            let marks = projects.iter().filter_map(|p| of.get(p)).map(|u| u.mark);
+            let mark = marks.max().unwrap_or_default();
+            out.push(Row::Section {
+                slot,
+                name,
+                folded,
+                mark,
+            });
+            if folded {
+                continue;
+            }
+            if projects.is_empty() {
+                out.push(Row::Nothing { of: key });
+            }
+        }
+        for path in projects {
+            let under = of.remove(&path).unwrap_or_default();
+            push_project(look, &mut out, slot, path, under);
+        }
+    }
+    out
+}
+
+/// What is under one project.
+#[derive(Default)]
+struct Under {
+    sessions: Vec<Row>,
+    workers: Vec<Row>,
+    mark: Mark,
+    workers_mark: Mark,
+    recent: bool,
+}
+
+fn push_project(look: &Look, out: &mut Vec<Row>, slot: Option<Slot>, path: String, under: Under) {
+    let everything = look.filter == Filter::All;
+    let key = project_key(&path);
+    let layout = look.projects.and_then(|p| p.layout.as_ref());
+    let [closed, opened] = layout.map_or([false; 2], |l| [l.is_closed(&path), l.is_opened(&path)]);
+    let by_itself = project_folded(closed, opened, under.recent);
+    let folded = everything && look.folds.get(&key).copied().unwrap_or(by_itself);
+    out.push(Row::Project {
+        name: project_name(&path, look.projects),
+        code: look.projects.and_then(|p| p.codes.get(&path)).cloned(),
+        path: path.clone(),
+        slot,
+        folded,
+        mark: under.mark,
+    });
+    if folded {
+        return;
+    }
+    if under.sessions.is_empty() && under.workers.is_empty() {
+        out.push(Row::Nothing { of: key });
+    }
+    out.extend(under.sessions);
+    if !under.workers.is_empty() {
+        let shut = look.folds.get(&workers_key(&path)).copied().unwrap_or(true);
+        let folded = everything && shut;
+        out.push(Row::Workers {
+            project: path,
+            count: under.workers.len(),
+            folded,
+            mark: under.workers_mark,
+        });
+        if !folded {
+            out.extend(under.workers);
+        }
+    }
+}
+
+/// The rows that have to be open for this session to be seen.
+pub fn way_to(s: &SessionInfo, projects: Option<&ProjectsReply>) -> Vec<String> {
+    let path = project_of(s, projects);
+    let slot = projects.filter(|p| p.projects.contains(&path)).map(|p| {
+        let layout = p.layout.as_ref();
+        layout.map_or(Slot::Ungrouped, |l| l.slot_of(&path))
+    });
+    let mut way = vec![section_key(slot), project_key(&path)];
+    if worker(s) {
+        way.push(workers_key(&path));
+    }
+    way
+}
+
+fn at(rows: &[Row], key: &str) -> Option<usize> {
+    rows.iter().position(|r| r.key() == key)
+}
+
+fn put_project(project: &str, to: Slot, before: Option<String>) -> Command {
+    Command::EditSidebar {
+        edit: LayoutOp::MoveProject {
+            project: project.into(),
+            to,
+            before,
+        },
+    }
+}
+
+/// The project after `path` in its section, or `None` when it is the last.
+fn next_project(rows: &[Row], path: &str, but: &str) -> Option<String> {
+    let from = at(rows, &project_key(path))?;
+    let rest = rows[from + 1..].iter();
+    rest.take_while(|r| !matches!(r, Row::Section { .. }))
+        .find_map(|r| match r {
+            Row::Project { path, .. } if path != but => Some(path.clone()),
+            _ => None,
+        })
+}
+
+/// What puts the row `dragged` before or after the row `target`. `None` when it cannot go there, or is there already.
+pub fn drop_on(
+    rows: &[Row],
+    sessions: &[SessionInfo],
+    dragged: &str,
+    target: &str,
+    after: bool,
+) -> Option<Command> {
+    if dragged == target {
+        return None;
+    }
+    let (from, onto) = (&rows[at(rows, dragged)?], &rows[at(rows, target)?]);
+    match (from, onto) {
+        (
+            Row::Project {
+                path,
+                slot: Some(was),
+                ..
+            },
+            _,
+        ) => {
+            let (to, before) = match onto {
+                Row::Section { slot, .. } => ((*slot)?, None),
+                Row::Project {
+                    path: over, slot, ..
+                } if after => ((*slot)?, next_project(rows, over, path)),
+                Row::Project {
+                    path: over, slot, ..
+                } => ((*slot)?, Some(over.clone())),
+                // Anywhere under a project is after it.
+                Row::Session { .. } | Row::Workers { .. } | Row::Nothing { .. } => {
+                    let up = rows[..at(rows, target)?].iter().rev();
+                    let (over, slot) = up.into_iter().find_map(|r| match r {
+                        Row::Project { path, slot, .. } => Some((path, *slot)),
+                        _ => None,
+                    })?;
+                    if over == path {
+                        return None;
+                    }
+                    (slot?, next_project(rows, over, path))
+                }
+            };
+            let still = *was == to && before == next_project(rows, path, path);
+            (!still).then(|| put_project(path, to, before))
+        }
+        (
+            Row::Session {
+                id,
+                project,
+                worker: false,
+                ..
+            },
+            Row::Session {
+                id: over,
+                project: there,
+                worker: false,
+                ..
+            },
+        ) if project == there => {
+            let rest: Vec<&str> = sessions
+                .iter()
+                .map(|s| s.session_id.as_str())
+                .filter(|s| s != id)
+                .collect();
+            let to = rest.iter().position(|s| s == over)? + usize::from(after);
+            // What is between the two in the Host's list may be of another project: what counts is the order in this one.
+            let (from, to_row) = (at(rows, dragged)?, at(rows, target)?);
+            let still = if after {
+                from == to_row + 1
+            } else {
+                from + 1 == to_row
+            };
+            (!still).then(|| Command::MoveSession {
+                session_id: id.clone(),
+                before: rest.get(to).copied().unwrap_or_default().to_string(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// What moves a row one place up or down, for the keyboard. A project goes on to the next section at the end of its own.
+pub fn step_to(rows: &[Row], sessions: &[SessionInfo], key: &str, down: bool) -> Option<Command> {
+    let from = at(rows, key)?;
+    let ahead: Box<dyn Iterator<Item = &Row>> = if down {
+        Box::new(rows[from + 1..].iter())
+    } else {
+        Box::new(rows[..from].iter().rev())
+    };
+    let next = match &rows[from] {
+        Row::Session {
+            project,
+            worker: false,
+            ..
+        } => {
+            let same = |r: &&Row| matches!(r, Row::Session { project: p, worker: false, .. } if p == project);
+            ahead.take_while(same).next()?
+        }
+        Row::Project {
+            path,
+            slot: Some(slot),
+            ..
+        } => {
+            let stop = |r: &&Row| matches!(r, Row::Section { .. } | Row::Project { .. });
+            let next = ahead.filter(stop).next()?;
+            // Its own header is above it, so up from there is the end of the section before.
+            let Row::Section { slot: there, .. } = next else {
+                return drop_on(rows, sessions, key, &next.key(), down);
+            };
+            if down {
+                let first = rows[at(rows, &next.key())? + 1..].iter();
+                let first = first
+                    .take_while(|r| !matches!(r, Row::Section { .. }))
+                    .find_map(|r| match r {
+                        Row::Project { path, .. } => Some(path.clone()),
+                        _ => None,
+                    });
+                return Some(put_project(path, (*there)?, first));
+            }
+            let sections = rows[..from].iter().rev().filter_map(|r| match r {
+                Row::Section { slot, .. } => *slot,
+                _ => None,
+            });
+            let before = sections.into_iter().find(|s| s != slot)?;
+            return Some(put_project(path, before, None));
+        }
+        _ => return None,
+    };
+    drop_on(rows, sessions, key, &next.key(), down)
+}
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;

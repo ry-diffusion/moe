@@ -350,7 +350,7 @@ fn bench_open_session() {
             let reply = moe_proto::TranscriptPage { items: page, total, has_more: start > 0, loaded: true };
             let bytes = serde_json::to_string(&reply).map_or(0, |s| s.len());
             let mut mirror = crate::client::SessionMirror::default();
-            let info = moe_proto::SessionInfo { session_id: key.clone(), title: String::new(), agent: "claude".into(), cwd: String::new(), status: moe_proto::SessionStatus::Idle, parent: None, plan: vec![], last_message: None, turns: 0, tokens: 0 };
+            let info = moe_proto::SessionInfo { session_id: key.clone(), title: String::new(), agent: "claude".into(), cwd: String::new(), status: moe_proto::SessionStatus::Idle, parent: None, plan: vec![], last_message: None, turns: 0, tokens: 0, place: None };
             mirror.apply(moe_proto::Envelope { v: moe_proto::PROTOCOL, seq: 1, ts: 0, event: moe_proto::Event::SessionUpserted { session: info } });
             let (_, ask) = mirror.wanted(FIRST_PAGE).remove(0);
             mirror.sent(&key, moe_proto::RequestId(7));

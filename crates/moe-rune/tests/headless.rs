@@ -46,9 +46,16 @@ fn every_state_is_drawn() {
         ("offline", "3", "connection-trouble"),
         ("lost-link", "3", "connection-trouble"),
         ("search", "3", "commands-option-search"),
-        ("search-none", "3", "Nenhuma ação"),
+        ("search-found", "3", "commands-option-session:s9"),
+        ("search-none", "3", "Nada com essas palavras"),
+        ("many", "3", "session-s0"),
+        ("projects-failed", "3", "projects-failed"),
+        ("hidden", "3", "rail"),
+        ("summary", "3", "3 arquivos mudados"),
+        ("refused", "3", "O projeto não foi movido"),
+        ("moved", "3", "Projeto movido"),
         ("help", "3", "help-search"),
-        ("more", "3", "more-help"),
+        ("more", "3", "more-reload"),
     ];
     for (scene, at, expected) in states {
         let images = ["light", "dark"].map(|theme| {

@@ -1,0 +1,243 @@
+//! The screen: the frame of the window and what goes over it. The sidebar and the conversation are files of their own, and a new area is one too.
+
+use moe_kit::button::button;
+use moe_kit::containers::failure as failed;
+use moe_kit::dialog::{dialog, notices};
+use moe_kit::floating::Glass;
+use moe_kit::motion::Moves;
+use moe_kit::tree::summary;
+use moe_kit::{SP_2, SP_4};
+use moe_proto::{PlanStatus, Reason, SessionInfo};
+use rune::{Cx, El, Tx, col, row, text};
+use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
+
+use crate::app::{State, Surface};
+use crate::commands::dialogs;
+use crate::load::LoadError;
+use crate::model::{Event, Patience, Read};
+use crate::tree::{Mark, card_of, folder, mark, project_name, project_of};
+use crate::writes::{self, End};
+
+mod conversation;
+mod sidebar;
+
+pub(crate) use conversation::talk_key;
+
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    if s.reduce_motion {
+        cx.reduced_motion(true);
+    }
+    let moves = Moves {
+        feel: s.feel,
+        reduced: s.reduce_motion || cx.is_reduced_motion(),
+    };
+    let k = moe_kit::kit(cx.system_dark(), moves);
+    let glass = Glass::pick(
+        cx.system_reduced_transparency(),
+        s.lens,
+        cfg!(target_os = "macos"),
+    );
+    cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
+    let mut layer = Vec::new();
+    let (side, over) = if s.sidebar_hidden {
+        (sidebar::rail(s, &k), crate::connection::bar(s, &k))
+    } else {
+        (sidebar::sidebar(s, &k, &mut layer), None)
+    };
+    let base = row()
+        .key("window")
+        .w_full()
+        .h_full()
+        .fill(k.c.bg_base)
+        .child(side)
+        .child(conversation::conversation(s, &k, &mut layer, glass, over));
+    peek(s, &k, &mut layer);
+    card_dialog(s, &k, &mut layer, cx.window_size());
+    dialogs(s, &k, &mut layer, cx.window_size());
+    told(s, &k, &mut layer);
+    root(base, layer)
+}
+
+/// The state of a session, in words.
+pub(crate) fn state_of(s: &State, info: &SessionInfo) -> String {
+    mark_name(s, mark(info, s.model.cards.shown(), &s.model.finished))
+}
+
+fn mark_name(s: &State, mark: Mark) -> String {
+    s.i18n.t(match mark {
+        Mark::Waiting => "rune-mark-waiting",
+        Mark::Working => "rune-mark-working",
+        Mark::Finished => "rune-mark-finished",
+        Mark::Quiet => "rune-mark-quiet",
+    })
+}
+
+/// The summary of the session the pointer rests on, or of the open one when it was asked for.
+fn peek(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some((id, anchor)) = &s.peek else { return };
+    let Some(info) = s.model.session(id) else {
+        return;
+    };
+    let i = &s.i18n;
+    let projects = s.model.grouped();
+    let mut about = vec![
+        state_of(s, info),
+        project_name(&project_of(info, projects), projects),
+    ];
+    let card = card_of(info, s.model.cards.shown());
+    about.extend(card.map(|c| c.code.clone()));
+    let mut lines = vec![about.join(" · ")];
+    let step = info.plan.iter().find(|p| p.status == PlanStatus::Running);
+    let step = step.map(|p| i.ta("rune-peek-step", &[("step", p.content.as_str().into())]));
+    lines.extend(step);
+    lines.extend(info.last_message.clone().filter(|m| !m.trim().is_empty()));
+    let files = s.model.digests.get(id).and_then(|d| d.shown());
+    let files = files.map_or(0, |d| d.review_files.len());
+    if files > 0 {
+        lines.push(i.ta("rune-peek-files", &[("n", files.into())]));
+    }
+    summary(
+        k,
+        layer,
+        anchor,
+        info.title.clone(),
+        lines,
+        |s: &mut State| {
+            s.peek = None;
+        },
+    );
+}
+
+/// What became of the commands that were sent: in the corner, over everything.
+fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let i = &s.i18n;
+    let slow = s
+        .model
+        .pending
+        .iter()
+        .filter(|p| p.patience == Patience::Slow);
+    let mut all: Vec<Toast> = slow
+        .map(|p| {
+            let doing = i.t(&format!("{}-doing", writes::what(&p.command)));
+            Toast::new(format!("slow-{}", p.id), i.t("write-slow")).description(doing)
+        })
+        .collect();
+    for n in &s.model.notices {
+        let id = n.id;
+        let done = matches!(n.end, End::Done { .. });
+        let title = i.t(&format!(
+            "{}-{}",
+            n.what,
+            if done { "done" } else { "failed" }
+        ));
+        let toast = Toast::new(format!("notice-{id}"), title)
+            .on_close(move |s: &mut State| {
+                s.send(0.0, Event::Dismiss(id));
+            })
+            .on_hover_change(|s: &mut State, over, tx: &mut Tx| {
+                s.send(tx.clock(), Event::Hold(over));
+            })
+            .on_focus_within_change(|s: &mut State, there, tx: &mut Tx| {
+                s.send(tx.clock(), Event::Hold(there));
+            });
+        all.push(match &n.end {
+            End::Done { .. } => toast.action(
+                k,
+                &i.t("write-undo"),
+                true,
+                move |s: &mut State, tx: &mut Tx| {
+                    s.send(tx.clock(), Event::Undo(id));
+                },
+            ),
+            End::Refused(e) => toast.description(refusal(s, e.reason, &e.message)),
+            End::NotSent => toast.description(i.t("write-not-sent")),
+            End::Unknown => toast.description(i.t("write-unknown")),
+        });
+    }
+    notices(k, layer, all);
+}
+
+/// Why the Host refused, in our words where the reason is one a person can do something about; otherwise as it came.
+fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
+    match reason {
+        Some(Reason::SessionNotFound) => s.i18n.t("why-session-gone"),
+        Some(Reason::ProjectNotFound) => s.i18n.t("why-project-gone"),
+        Some(Reason::GroupNotFound) => s.i18n.t("why-group-gone"),
+        _ => said.to_string(),
+    }
+}
+
+/// The card whose code was clicked: its title, its code, its state and its project.
+fn card_dialog(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let card = match s.surface {
+        Some(Surface::Card(id)) => s.model.cards.shown().and_then(|c| c.get(&id)),
+        _ => None,
+    };
+    let title = card.map_or("", |c| c.title.as_str());
+    dialog(k, layer, window, "card", title, card.is_some(), |d| {
+        let about = card.map(|c| {
+            let lane = s.i18n.t(&format!("lane-{}", c.lane.code()));
+            format!("{} · {lane} · {}", c.code, folder(&c.project))
+        });
+        let shut = |s: &mut State| s.surface = None;
+        let shut_label = s.i18n.t("act-close");
+        let close = Button::new(shut_label.clone()).on_press(shut);
+        d.description(about.unwrap_or_default())
+            .footer(button(k, "card-close", close))
+            .close_label(shut_label)
+            .on_close(shut)
+    });
+}
+
+fn again(s: &State, k: &Kit, key: &'static str, read: Read) -> El {
+    button(
+        k,
+        key,
+        Button::new(s.i18n.t("u-retry")).on_press(move |s: &mut State, tx: &mut Tx| {
+            s.send(tx.clock(), Event::Again(read.clone()));
+        }),
+    )
+}
+
+/// It takes long: what is waited for, and the way to ask again.
+pub(super) fn waiting(s: &State, k: &Kit, key: &'static str, words: &str, read: Read) -> El {
+    let said = text(s.i18n.t(words))
+        .font(k.ty.ui)
+        .color(k.c.text_muted)
+        .wrap()
+        .w_full();
+    col()
+        .key(key)
+        .w_full()
+        .padding(SP_4)
+        .gap(SP_2)
+        .child(said)
+        .child(row().child(again(s, k, retry_key(&read), read)))
+}
+
+pub(super) fn failure(
+    s: &State,
+    k: &Kit,
+    key: &'static str,
+    words: &str,
+    error: &LoadError,
+    read: Read,
+) -> El {
+    failed(
+        k,
+        key,
+        s.i18n.t(words),
+        crate::connection::why(s, error),
+        again(s, k, retry_key(&read), read),
+    )
+}
+
+fn retry_key(read: &Read) -> &'static str {
+    match read {
+        Read::Sessions => "sessions-retry",
+        Read::Projects => "projects-retry",
+        Read::Conversation(_) => "conversation-retry",
+        Read::Cards => "cards-retry",
+        Read::Digest(_) | Read::Search(_) => "read-retry",
+    }
+}

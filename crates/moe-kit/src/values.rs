@@ -33,6 +33,8 @@ pub const RAD_LG: f32 = z(14.0);
 
 pub const ROW_LIST: f32 = z(32.0);
 pub const ROW_MAIN: f32 = z(36.0);
+/// A row of the sidebar's tree: lower than the others, because it is the list with the most rows.
+pub const ROW_TREE: f32 = z(28.0);
 /// A row with a title and a detail: their two lines and the space around them.
 pub const ROW_TWO: f32 = LEAD_BASE + LEAD_SM + SP_2;
 pub const ROW_GAP: f32 = z(2.2);
@@ -58,6 +60,17 @@ pub const DOT: f32 = z(8.0);
 pub const LINE: f32 = 1.0;
 
 pub const SIDEBAR_W: f32 = z(248.0);
+/// What stays of the sidebar when it is hidden: its buttons, one under the other.
+pub const RAIL_W: f32 = ROW_LIST + 2.0 * SP_1;
+/// How much further in a row is than the one it is under.
+pub const INDENT: f32 = SP_3;
+/// The line that shows where a row that is dragged will go.
+pub const DROP_LINE: f32 = z(2.0);
+/// The summary of a row, beside it.
+pub const SUMMARY_W: f32 = z(280.0);
+/// The pointer rests this long on a row before its summary shows, and is this long away before it goes.
+pub const REST: std::time::Duration = std::time::Duration::from_millis(450);
+pub const REST_AWAY: std::time::Duration = std::time::Duration::from_millis(120);
 pub const TALK_W: f32 = z(600.0);
 /// Your message's bubble is at most this wide.
 pub const BUBBLE_W: f32 = z(512.0);

@@ -140,7 +140,9 @@ impl Host {
             }
             Command::DeleteSessions { session_ids } => self.client_delete(session_ids),
             Command::MoveSession { session_id, before } => {
-                let (moved, before) = (self.sid(session_id)?, self.sid(before)?);
+                let moved = self.sid(session_id)?;
+                // No session has this id, and one that is not there is the end.
+                let before = if before.is_empty() { u64::MAX } else { self.sid(before)? };
                 self.move_session(moved, before);
                 Ok(Reply::Ack)
             }
@@ -288,7 +290,8 @@ impl Host {
             Some(LayoutRefusal::NoSuchGroup) => return Err(refuse(ErrorCode::NotFound, Reason::GroupNotFound, "no such group")),
             None => {}
         }
-        if edit.apply(&mut self.sidebar_layout) {
+        let listed: Vec<String> = self.projects.iter().map(|p| p.display().to_string()).collect();
+        if edit.apply_among(&mut self.sidebar_layout, &listed) {
             tracing::info!(?edit, "sidebar layout edited");
             self.save_projects();
         }
