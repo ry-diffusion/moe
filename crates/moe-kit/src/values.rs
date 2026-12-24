@@ -4,8 +4,8 @@
 use rune::{Color, PillStyle, Shadow, TextStyle};
 use rune_kit::{
     BadgeMetrics, ButtonMetrics, BySize, DialogMetrics, FieldMetrics, IconButtonMetrics,
-    KeybindMetrics, Kit, PopupRowMetrics, ProgressMetrics, SegmentedLook, SegmentedMetrics,
-    StateColors, SwitchLook, SwitchMetrics, over,
+    KeybindMetrics, Kit, PopoverMetrics, PopupRowMetrics, ProgressMetrics, SegmentedLook,
+    SegmentedMetrics, StateColors, SwitchLook, SwitchMetrics, over,
 };
 
 use crate::icons;
@@ -318,6 +318,12 @@ pub fn kit(dark: bool, moves: Moves) -> Kit {
     let quick = (colour_fast().into(), colour_fast().into());
     k.motion.hover = Some(quick);
 
+    // The ring of `elevation.md` is the outline; the popover's own border would draw it twice.
+    k.metrics.popover = Some(PopoverMetrics {
+        border_width: 0.0,
+        ..PopoverMetrics::kit(&k)
+    });
+
     // One size of each control, whatever size a `rune-kit` part asks for.
     let m = &mut k.metrics;
     m.button = Some(every(ButtonMetrics {
@@ -443,7 +449,7 @@ mod tests {
             .unwrap_or_else(|_| panic!("{file}: no number after {before}"))
     }
 
-    /// The table of ADR 0146: (what, the file, what is before its number there, ours in points). They go away with the old interface; until then
+    /// The table of ADR 0149: (what, the file, what is before its number there, ours in points). They go away with the old interface; until then
     /// the two must not drift apart. `--no-capture` prints it.
     const TABLE: &[(&str, &str, &str, f32)] = &[
         ("space 1", "scale.rs", "SP_1: f32 = ", SP_1),

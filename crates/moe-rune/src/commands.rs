@@ -136,6 +136,7 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         "more",
         button.help(i.t("act-more")),
     )
+    .w_full()
 }
 
 pub(crate) fn dialogs(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {

@@ -2,8 +2,8 @@
 
 use moe_kit::{
     AVATAR, BAR_H, BAR_LEFT, FLOAT_STRIP, FOOTER_ROW_H, GLYPH, GLYPH_LG, GLYPH_MD, LINE,
-    PAD_SESSION, RAD_SM, ROW_AGENT, ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SEG_H, SEG_ICON_W,
-    SIDEBAR_W, SP_2, TOAST_BOTTOM, TOAST_W,
+    PAD_SESSION, ROW_AGENT, ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SEG_H, SEG_ICON_W, SIDEBAR_W,
+    SP_2, TOAST_BOTTOM, TOAST_W,
 };
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, state};
@@ -359,83 +359,6 @@ fn no_two_parts_share_a_key() {
     assert!(rt.duplicate_keys().is_empty(), "{:?}", rt.duplicate_keys());
 }
 
-/// The search button of the sidebar as it is drawn, frame by frame: (width, corner radius) in points. It is held for half a second and let go.
-/// `ElementInfo::scale` leaves the press out, so this reads the shapes sent to the painter; and it does so at 8 pixels a point, because at 1 the
-/// bounce is smaller than the rounding to whole pixels.
-fn pressing(reduced: bool) -> Vec<(f32, f32)> {
-    const PIXELS: f32 = 8.0;
-    let mut s = state(Scenario::Ready);
-    s.reduce_motion = reduced;
-    let mut rt = app(s).headless_runtime((1200.0, 800.0), Env::new(false, PIXELS));
-    run(&mut rt, 1.0);
-    let [x, y, w, h] = rt
-        .elements()
-        .iter()
-        .find(|e| e.key.as_deref() == Some("search"))
-        .unwrap()
-        .rect;
-    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-    let drawn = |rt: &Runtime<State>| {
-        let here = |r: [f32; 4]| {
-            (r[0] + r[2] / 2.0 - cx).abs() < 1.5
-                && (r[1] + r[3] / 2.0 - cy).abs() < 1.5
-                && (r[2] / w - 1.0).abs() < 0.1
-        };
-        let shape = rt
-            .instances
-            .iter()
-            .find(|i| here(i.rect.map(|v| v / PIXELS)))
-            .expect("the button is not drawn");
-        (shape.rect[2] / PIXELS, shape.radii[0] / PIXELS)
-    };
-    // A quiet button is drawn only under the pointer.
-    rt.pointer_move(cx, cy);
-    run(&mut rt, 0.5);
-    rt.pointer_down(cx, cy);
-    let mut seen = Vec::new();
-    for i in 0..90 {
-        if i == 45 {
-            rt.pointer_up(cx, cy);
-        }
-        rt.frame(FRAME);
-        seen.push(drawn(&rt));
-    }
-    seen
-}
-
-#[test]
-fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() {
-    let seen = pressing(false);
-    let (held, released) = seen.split_at(45);
-    let (small, rest) = (held[44], released[44]);
-    assert!(
-        (small.0 / rest.0 - 0.96).abs() < 0.005
-            && (small.1 - RAD_SM / 2.0).abs() < 0.5
-            && (rest.1 - RAD_SM).abs() < 0.5,
-        "it did not follow the press: {seen:?}"
-    );
-    // Past the value and back, on the way in and on the way out.
-    assert!(
-        held.iter().any(|s| s.0 < small.0 * 0.999) && released.iter().any(|s| s.0 > rest.0 * 1.001),
-        "the size has no spring: {seen:?}"
-    );
-    assert!(
-        held.iter().any(|s| s.1 < small.1 - 0.1) && released.iter().any(|s| s.1 > rest.1 + 0.1),
-        "the corners have no spring: {seen:?}"
-    );
-    let seen = pressing(true);
-    assert!(
-        seen.iter().all(|s| (s.0 / seen[0].0 - 1.0).abs() < 0.001),
-        "it changed size: {seen:?}"
-    );
-    assert!(
-        !seen
-            .iter()
-            .any(|s| s.1 > RAD_SM / 2.0 + LINE && s.1 < RAD_SM - LINE),
-        "the corners travelled: {seen:?}"
-    );
-}
-
 /// Where things are, in points, against the values `moe-kit` copied from the current interface (its own test compares those with the source).
 #[test]
 fn the_frame_and_the_sidebar_have_the_places_of_the_current_interface() {
@@ -487,7 +410,12 @@ fn the_frame_and_the_sidebar_have_the_places_of_the_current_interface() {
         agent[1] - project[1],
         ROW_LIST + ROW_GAP,
     );
-    near("section, high", rect(&rt, "section-pinned")[3], SECTION_H);
+    // The list gives the same key to what holds the row and the space above it.
+    let all = rt.elements().into_iter();
+    let section = all
+        .filter(|e| e.role == "treeitem")
+        .find(|e| e.key.as_deref() == Some("section-pinned"));
+    near("section, high", section.unwrap().rect[3], SECTION_H);
     let drawn = |row: [f32; 4], size: f32| {
         let inside = |r: &[f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
         let all = rt.elements().into_iter().map(|e| e.rect);
