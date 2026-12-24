@@ -259,7 +259,7 @@ pub fn handle_rpc(msg: &Value, from: Option<&str>, call: &mut dyn FnMut(&str, Va
         "initialize" => json!({
             "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "moe", "version": env!("CARGO_PKG_VERSION")},
+            "serverInfo": {"name": "moe", "version": moe_db::version::short()},
             "instructions": "Moe sessions: start workers for separable tasks with start_session (complete brief, one writer per set of files), check them with get_session instead of polling in a loop, keep your plan current with update_plan, and close substantial turns with wrap_up (say what is not verified). For GitHub CI waits, call watch_pr once and END YOUR TURN; Moe notifies you when it ends. Do not spend agent turns polling."
         }),
         "ping" => json!({}),
@@ -435,6 +435,7 @@ mod tests {
         assert!(handle_rpc(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), None, &mut call).is_none());
         assert!(handle_rpc(&json!({"method": "bogus"}), None, &mut call).is_none(), "no id: never answered");
         let init = handle_rpc(&json!({"id": 2, "method": "initialize", "params": {"protocolVersion": "x"}}), None, &mut call).unwrap();
+        assert_eq!(init["result"]["serverInfo"]["version"], moe_db::version::short(), "the app's version, not Cargo's 0.0.0");
         assert_eq!(init["result"]["protocolVersion"], "x");
         assert_eq!(handle_rpc(&json!({"id": 3, "method": "ping"}), None, &mut call).unwrap()["result"], json!({}));
     }

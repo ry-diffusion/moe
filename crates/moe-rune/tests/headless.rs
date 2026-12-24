@@ -31,15 +31,15 @@ fn said(program: &mut Command) -> String {
 )]
 fn every_state_is_drawn() {
     for (scene, at, expected) in [
-        ("ready", "1", "session-s0"),
-        ("conversation", "1", "item-4999"),
+        ("ready", "3", "session-s0"),
+        ("conversation", "3", "item-4999"),
         ("no-answer", "1", "sessions-skeleton"),
         ("no-answer", "11", "sessions-waiting"),
-        ("failed", "1", "sessions-failed"),
+        ("failed", "3", "sessions-failed"),
         ("conversation-no-answer", "1", "conversation-skeleton"),
         ("conversation-no-answer", "11", "conversation-waiting"),
-        ("conversation-failed", "1", "conversation-failed"),
-        ("reduced", "1", "item-4999"),
+        ("conversation-failed", "3", "conversation-failed"),
+        ("reduced", "3", "item-4999"),
     ] {
         let (png, tree) = (
             out(&format!("{scene}-{at}.png")),
@@ -73,7 +73,7 @@ fn glass_is_drawn_when_asked_for() {
         "--scene",
         "conversation",
         "--at",
-        "1",
+        "3",
         "--snap",
         &png,
     ]));

@@ -8,7 +8,9 @@ exclude = ["plugins"]
 default-members = ["crates/moe"]
 
 [workspace.package]
-version = "2026.12.151"
+# Fixed on purpose: the app version lives only in VERSION (ADR 0016). A version here is part of every crate's
+# identity, so changing it leaves a dead copy of all of them in the build directory.
+version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-only"
@@ -42,6 +44,7 @@ gpui = { package = "gpui-kit", version = "=0.13.0", default-features = false, fe
 moe-acp = { path = "crates/moe-acp" }
 moe-core = { path = "crates/moe-core" }
 moe-i18n = { path = "crates/moe-i18n" }
+moe-kit = { path = "crates/moe-kit" }
 moe-mcp = { path = "crates/moe-mcp" }
 moe-proto = { path = "crates/moe-proto" }
 moe-ui = { path = "crates/moe-ui" }

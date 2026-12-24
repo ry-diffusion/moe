@@ -6,7 +6,6 @@
 pub mod app;
 mod connection;
 pub mod fixture;
-pub mod kit;
 pub mod load;
 pub mod model;
 mod view;
