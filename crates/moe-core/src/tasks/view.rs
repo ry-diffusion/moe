@@ -30,6 +30,9 @@ pub struct TaskItem {
     /// The machine it runs on, by its name in the user's hosts file (card #917); None: this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// Its slot on that machine, from 1, when its project has more than one there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<usize>,
     /// A gate or integrate of Moe (no cancel, no terminal).
     pub moe: bool,
     pub log: Option<String>,
@@ -58,13 +61,15 @@ pub struct QueueSum {
     pub last: Option<(State, i64)>,
 }
 
-/// What one of the user's other machines is doing (card #1030): every session's live runs there. It has no cap: each project has its own
-/// folder and its own turn on that machine (ADR 0124).
+/// What one of the user's other machines is doing (card #1030): every session's live runs there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteSum {
     /// Its name in the user's hosts file.
     pub name: String,
     pub running: usize,
+    /// The slots there of the projects with a live run (each project has its own, ADR 0124).
+    #[serde(default)]
+    pub cap: usize,
     pub waiting: usize,
 }
 

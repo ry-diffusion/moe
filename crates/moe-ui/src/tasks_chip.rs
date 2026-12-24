@@ -546,6 +546,7 @@ fn task_row(t: &TaskItem, i: &I18n, p: &Pal, acts: &RowActions) -> gpui::Div {
                 .items_center()
                 .child(state_el(Some(state_icon(t.state)), SharedString::from(format!("task-sp-{}", t.id)), IC_SM, p))
                 .child(div().flex_none().text_color(p.text).child(t.label.clone()))
+                .children(t.slot.map(|n| div().flex_none().text_size(z(TXT_SM)).text_color(p.muted).child(i.ta("tasks-slot", &[("n", (n as i64).into())]))))
                 .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_SM)).text_color(p.muted).children(args_detail(t)))
                 .child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(row_time(i, t)))
                 .when(!t.moe && t.log.is_some(), |d| {
@@ -573,10 +574,11 @@ fn machine_row(c: &TasksChip, i: &I18n, p: &Pal) -> gpui::Div {
 
 /// Another machine's heading: the remote icon, its name, the word that says it is remote, and how many of its runs run and wait.
 fn remote_head(c: &TasksChip, name: &str, i: &I18n, p: &Pal) -> gpui::Div {
-    let (running, waiting) = c.remotes.iter().find(|m| m.name == name).map_or((0, 0), |m| (m.running, m.waiting));
+    let (running, cap, waiting) = c.remotes.iter().find(|m| m.name == name).map_or((0, 0, 0), |m| (m.running, m.cap, m.waiting));
     let mut counts = Vec::new();
     if running > 0 {
-        counts.push(i.ta("tasks-running-n", &[("n", (running as i64).into())]));
+        let n = if cap > 1 { format!("{running}/{cap}") } else { running.to_string() };
+        counts.push(i.ta("tasks-running-n", &[("n", n.into())]));
     }
     if waiting > 0 {
         counts.push(waiting_text(i, waiting));
@@ -692,7 +694,7 @@ pub mod demo {
     use moe_core::tasks::record::Progress;
 
     fn item(id: &str, label: &str, kind: Kind, state: State) -> TaskItem {
-        TaskItem { id: id.into(), label: label.into(), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(180), session: Some("proj-a".into()), card: None, host: None, moe: false, log: Some("proj-a/build.txt".into()), result: None, errors: vec![] }
+        TaskItem { id: id.into(), label: label.into(), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(180), session: Some("proj-a".into()), card: None, host: None, slot: None, moe: false, log: Some("proj-a/build.txt".into()), result: None, errors: vec![] }
     }
 
     /// A session of proj-a: a build running, a test waiting, a lint that failed, a deploy done and a format cancelled.
@@ -718,7 +720,7 @@ pub mod demo {
             ],
             others: 5,
             heavy: (4, 5, 3),
-            remotes: vec![RemoteSum { name: "box".into(), running: 1, waiting: 1 }],
+            remotes: vec![RemoteSum { name: "box".into(), running: 1, cap: 1, waiting: 1 }],
         }
     }
 
@@ -756,7 +758,7 @@ mod tests {
     use moe_core::tasks::record::Progress;
 
     fn item(id: &str, kind: Kind, state: State) -> TaskItem {
-        TaskItem { id: id.into(), label: format!("{}_a", kind.queue()), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: Some(180), session: Some("k".into()), card: None, host: None, moe: false, log: Some("/tmp/x.txt".into()), result: None, errors: vec![] }
+        TaskItem { id: id.into(), label: format!("{}_a", kind.queue()), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: Some(180), session: Some("k".into()), card: None, host: None, slot: None, moe: false, log: Some("/tmp/x.txt".into()), result: None, errors: vec![] }
     }
 
     const STATES: [State; 5] = [State::Queued, State::Running, State::Done, State::Failed, State::Cancelled];
@@ -873,7 +875,7 @@ mod tests {
         let mut far = item("t1", Kind::Test, State::Running);
         far.host = Some("box".into());
         let queue = QueueSum { kind: Kind::Test, running: 3, cap: 3, waiting: 4, last: None };
-        let remotes = vec![RemoteSum { name: "box".into(), running: 1, waiting: 1 }];
+        let remotes = vec![RemoteSum { name: "box".into(), running: 1, cap: 1, waiting: 1 }];
         let c = TasksChip { mine: vec![far], queues: vec![queue], others: 0, heavy: (1, 2, 3), remotes: remotes.clone() };
         assert_eq!((c.queue_slots(&c.queues[0]).mine, c.machine_slots().mine), (0, 0));
         assert_eq!(rows_of(&c, Kind::Test), Vec::<&TaskItem>::new(), "it is under its machine, not under this one's queue");

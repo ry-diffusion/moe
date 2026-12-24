@@ -248,6 +248,7 @@ fn record(state: State) -> Record {
         pid: None,
         host: None,
         target: None,
+        slot: None,
         outputs: vec![],
         needed: None,
     }

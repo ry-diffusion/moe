@@ -256,6 +256,7 @@ fn prepare_one(ask: &Ask, rules: &[moe_core::permrules::PermRule], env: Option<S
         pid: None,
         host,
         target,
+        slot: None,
         outputs: def.outputs.clone(),
         needed: None,
     })
@@ -310,6 +311,11 @@ pub fn start(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Recor
         return Err(StartError::Off);
     }
     let r = prepare(ask, rules)?;
+    if let Some((top, _)) = remote::checkout(&ask.cwd) {
+        for host in std::iter::once(&r).chain(r.needed.as_deref()).filter_map(Record::remote) {
+            remote::publish_slots(&main_repo(&top), host);
+        }
+    }
     // Before the record: a run whose runner cannot start must not stay "queued" (card #1164).
     #[cfg(not(test))]
     let exe = moe_acp::app_exe::current().map_err(|e| StartError::Io(e.to_string()))?;

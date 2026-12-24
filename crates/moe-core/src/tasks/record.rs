@@ -145,6 +145,9 @@ pub struct Record {
     /// Where `ssh` reaches it. None with a `host`: the user has not listed that name, so the run is here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// The slot it took on that machine, from 1 (ADR 0124's amendment); None before it starts and for a run here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<usize>,
     /// What comes back from the other machine after it ended well (ADR 0150).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<String>,

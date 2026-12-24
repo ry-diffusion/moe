@@ -321,7 +321,7 @@ fn composer() -> Composer {
 fn session_tasks() -> TasksReply {
     use moe_core::tasks::{Kind, record::State, view::{QueueSum, TaskItem}};
     TasksReply {
-        mine: vec![TaskItem { id: s("t-9"), label: s("test"), args: s("-p demo"), kind: Kind::Test, state: State::Running, why: None, progress: None, secs: 12, ended_ago: None, session: Some(s("a1b2c3")), card: Some(7), host: None, moe: false, log: None, result: None, errors: vec![] }],
+        mine: vec![TaskItem { id: s("t-9"), label: s("test"), args: s("-p demo"), kind: Kind::Test, state: State::Running, why: None, progress: None, secs: 12, ended_ago: None, session: Some(s("a1b2c3")), card: Some(7), host: None, slot: None, moe: false, log: None, result: None, errors: vec![] }],
         others: 1,
         queues: vec![QueueSum { kind: Kind::Test, running: 1, cap: 2, waiting: 0, last: Some((State::Done, 60)) }],
         heavy: (1, 2, 0),

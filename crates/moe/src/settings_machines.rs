@@ -3,7 +3,7 @@
 //! "Test connection" does. What runs on a machine comes from the tasks view the composer's item reads.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,6 +52,8 @@ pub struct MachinesSection {
     pub(crate) source: Source,
     /// How each card is written (`Ui::card_codes`), given by [`item`].
     codes: HashMap<i64, String>,
+    /// The projects of the sidebar, given by [`item`].
+    projects: Vec<PathBuf>,
     /// The file as last read; None before the first read.
     list: Option<Result<Hosts, String>>,
     form: Option<Form>,
@@ -78,7 +80,7 @@ impl MachinesSection {
             })
             .detach();
         }
-        Self { i18n, source, codes: HashMap::new(), list: None, form: None, name, address, removing: None, error: None, saving: false, tested: HashMap::new(), refresh: None }
+        Self { i18n, source, codes: HashMap::new(), projects: vec![], list: None, form: None, name, address, removing: None, error: None, saving: false, tested: HashMap::new(), refresh: None }
     }
 
     /// Reads the file off the UI thread, then waits; the next draw starts it again, so it stops with the page.
@@ -250,6 +252,29 @@ impl MachinesSection {
         lines
     }
 
+    /// How many tasks of `project` run at once on `machine`, with a button on each side of the number.
+    fn slots(&self, machine: &str, project: &Path, p: Pal, cx: &mut Context<Self>) -> gpui::Div {
+        let n = remote::slots(project, machine);
+        let name = project.file_name().map_or_else(|| project.display().to_string(), |f| f.to_string_lossy().into_owned());
+        let step = |what: &str, label: &'static str, to: usize, cx: &mut Context<Self>| {
+            let id = format!("machine-slots-{what}-{machine}-{}", moe_host::run_task::slug(project));
+            let (sel, machine, project) = (id.clone(), machine.to_string(), project.to_path_buf());
+            div().flex_none().debug_selector(move || sel).child(
+                Button::new(gpui::SharedString::from(id)).xsmall().label(label).disabled(!(1..=remote::MAX_SLOTS).contains(&to)).on_click(cx.listener(move |_, _, _, cx| {
+                    remote::set_slots(&project, &machine, to);
+                    cx.notify();
+                })),
+            )
+        };
+        h_flex()
+            .gap(px(8.))
+            .items_center()
+            .child(small(self.i18n.ta("set-machines-slots", &[("project", name.clone().into())]), p.muted).flex_1().min_w_0().truncate())
+            .child(step("less", "−", n - 1, cx))
+            .child(small(n.to_string(), p.text))
+            .child(step("more", "+", n + 1, cx))
+    }
+
     fn row(&self, m: Machine, view: &TasksView, p: Pal, cx: &mut Context<Self>) -> gpui::Div {
         let i = &self.i18n;
         let sel = |what: &str| {
@@ -284,6 +309,9 @@ impl MachinesSection {
                     },
                 )))),
         );
+        for project in self.projects.iter().filter(|q| moe_host::orchestra::environment(q).as_deref() == Some(m.name.as_str())) {
+            col = col.child(self.slots(&m.name, project, p, cx));
+        }
         for line in self.tasks_on(&m.name, view) {
             col = col.child(small(line, p.amber).debug_selector(sel("task")));
         }
@@ -384,7 +412,6 @@ impl Render for MachinesSection {
 pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, window: &mut Window, cx: &mut Context<crate::app::Moe>) -> gpui::component::setting::SettingItem {
     use gpui::component::setting::{SettingField, SettingItem};
     let view = if let Some(v) = w.settings_shell.machines_ui.clone() {
-        v.update(cx, |s, _| (s.i18n, s.codes) = (i.clone(), w.ui.card_codes.clone()));
         v
     } else {
         let mut source = Source::system();
@@ -397,5 +424,6 @@ pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, window: &mut Window, cx: &mu
         w.settings_shell.machines_ui = Some(v.clone());
         v
     };
+    view.update(cx, |s, _| (s.i18n, s.codes, s.projects) = (i.clone(), w.ui.card_codes.clone(), w.projects().to_vec()));
     SettingItem::new(i.t("set-machines"), SettingField::render(move |_, _, _| div().w_full().child(view.clone()).into_any_element())).description(i.t("set-machines-hint")).layout(gpui::Axis::Vertical)
 }

@@ -283,7 +283,7 @@ fn status_txt_and_the_view_name_every_queue_and_reason() {
     let p = project("status", "[[task]]\nname = \"build\"\ncmd = \"cargo build ${args}\"\n");
     let mut r = prepare(&ask(&p, "build", ""), &[]).unwrap();
     r.why = Some(Why::Disk { free: 15_676_630_630, need: 19_756_849_561 });
-    let gate = heavy::TaskState { id: 3, priority: Priority::Gate, card: Some(749), label: "gate #749".into(), host: None, phase: heavy::Phase::Waiting(heavy::Wait::GateSlot { running: 2, cap: 2 }), queued_at: 0, phase_at: 0 };
+    let gate = heavy::TaskState { id: 3, priority: Priority::Gate, card: Some(749), label: "gate #749".into(), host: None, queue: None, slot: None, phase: heavy::Phase::Waiting(heavy::Wait::GateSlot { running: 2, cap: 2 }), queued_at: 0, phase_at: 0 };
     let v = status::build(std::slice::from_ref(&r), &[gate], &[("build".into(), 3, 3, 1)], (5, 5, 2), 10);
     assert_eq!(v.queues.len(), 1);
     assert_eq!((v.queues[0].running, v.queues[0].cap, v.queues[0].waiting), (3, 3, 1));
@@ -543,7 +543,7 @@ fn git(repo: &Path, args: &str) -> String {
 #[cfg(unix)]
 fn on_box(repo: &Path, ssh: &str, sub: &str, cmd: &str) -> std::process::Child {
     use std::process::Stdio;
-    std::process::Command::new("/bin/sh").arg("-c").arg(format!("exec 2>&1\n{}", remote::script(ssh, "user@example.com", repo, Path::new(sub), cmd, None))).current_dir(repo).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap()
+    std::process::Command::new("/bin/sh").arg("-c").arg(format!("exec 2>&1\n{}", remote::script(ssh, "user@example.com", repo, Path::new(sub), cmd, None, 1))).current_dir(repo).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap()
 }
 
 /// Runs `cmd` to its end with stdin held open, as the runner does.
@@ -609,6 +609,131 @@ fn closing_the_link_stops_the_command_on_the_host() {
         assert!(t.elapsed() < Duration::from_secs(10), "the command's child outlived the link");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+// ---- more than one slot on a machine (card MOE-1167) ----
+
+#[test]
+fn only_a_slot_after_the_first_has_its_own_folder_and_build_dir() {
+    let p = project("slot-script", "");
+    let script = |slot| remote::script("ssh", "user@example.com", &p, Path::new(""), "true", None, slot);
+    let (one, two, dir) = (script(1), script(2), format!(".cache/moe/tasks/{}", slug(&p)));
+    assert!(one.contains(&dir) && !one.contains(&format!("{dir}-")) && !one.contains("BUILD_BUILD_DIR"), "{one}");
+    assert!(two.contains("export CARGO_BUILD_BUILD_DIR=\"$HOME/.cargo/shared-build-2\""), "{two}");
+    assert_eq!(two.matches(&dir).count(), two.matches(&format!("{dir}-2")).count(), "nothing of slot 2 touches the first folder: {two}");
+}
+
+#[test]
+fn a_project_has_one_slot_on_a_machine_until_the_user_gives_it_more() {
+    let p = project("slot-setting", "");
+    assert_eq!((remote::slots(&p, "box"), remote::MAX_SLOTS), (1, 8));
+    remote::set_slots(&p, "box", 2);
+    assert_eq!((remote::slots(&p, "box"), remote::slots(&p, "other")), (2, 1), "per project and machine");
+    assert_eq!(Queue::named(&remote::queue_name("box", &p)).cap(), Some(2), "the runners, processes of their own, read it there");
+}
+
+/// Runs `cards` at once on the fake machine with `slots` slots, as the runner does. Each says where it is, and waits until `together` of them
+/// have started; it fails when it finds another in its folder.
+#[cfg(unix)]
+fn runs_there(name: &str, slots: usize, cards: [i64; 2], together: usize) -> (Vec<(Record, String)>, PathBuf, String) {
+    let (repo, home, ssh) = fake_host(name);
+    *remote::FAKE_SSH.lock().unwrap() = Some(ssh);
+    std::fs::create_dir_all(repo.join(".moe")).unwrap();
+    let cmd = format!("mkdir ~/$(basename $PWD).busy || exit 9; touch ~/started-$$; n=0; while [ $(ls ~ | grep -c started-) -lt {together} ]; do n=$((n+1)); [ $n -lt 400 ] || exit 8; sleep 0.05; done; echo at=$(basename $PWD) build=$CARGO_BUILD_BUILD_DIR; sleep 0.3; rmdir ~/$(basename $PWD).busy");
+    std::fs::write(repo.join(".moe/tasks.toml"), format!("[[task]]\nname = \"t\"\ncmd = \"{cmd}\"\nqueue = \"test\"\non = \"box\"\n")).unwrap();
+    remote::set_slots(&repo, "box", slots);
+    let runs: Vec<Record> = cards
+        .iter()
+        .map(|c| {
+            let r = prepare_with(&Ask { card: Some(*c), ..ask(&repo, "t", "") }, &[], None, box_hosts).unwrap();
+            write_record(&r).unwrap();
+            let path = record_path(&r).display().to_string();
+            std::thread::Builder::new().name("moe-task-run".into()).spawn(move || runner::main(&[path])).unwrap();
+            r
+        })
+        .collect();
+    let mut ended: Vec<(Record, String)> = runs
+        .iter()
+        .map(|r| {
+            let r = wait_for(r, "the end", |x| x.state.ended());
+            let log = std::fs::read_to_string(&r.log).unwrap();
+            assert_eq!(r.state, State::Done, "{log}");
+            (r, log)
+        })
+        .collect();
+    ended.sort_by_key(|(r, _)| r.slot);
+    (ended, home, slug(&repo))
+}
+
+#[cfg(unix)]
+#[test]
+fn runs_of_a_project_share_a_machine_only_in_different_slots() {
+    // Two slots, two cards: at the same time, each in its own folder with its own build-dir.
+    let (two, home, slug) = runs_there("slots-two", 2, [71, 72], 2);
+    assert_eq!(two.iter().map(|(r, _)| r.slot).collect::<Vec<_>>(), [Some(1), Some(2)]);
+    assert!(two[0].1.contains(&format!("at={slug} build=\n")), "{}", two[0].1);
+    assert!(two[1].1.contains(&format!("at={slug}-2 build={}/.cargo/shared-build-2\n", home.display())), "{}", two[1].1);
+    // Two slots, one card: one after the other.
+    let apart = |ended: &[(Record, String)]| {
+        let mut t: Vec<_> = ended.iter().map(|(r, _)| (r.started.unwrap(), r.ended.unwrap())).collect();
+        t.sort_unstable();
+        assert!(t[0].1 <= t[1].0, "{t:?}");
+        assert!(ended.iter().all(|(r, log)| r.slot == Some(1) && log.contains(" build=\n")), "{ended:?}");
+    };
+    let (same, ..) = runs_there("slots-card", 2, [73, 73], 1);
+    apart(&same);
+    // One slot, two cards: as before, one after the other in the only folder.
+    let (one, ..) = runs_there("slots-one", 1, [74, 75], 1);
+    apart(&one);
+    *remote::FAKE_SSH.lock().unwrap() = None;
+}
+
+/// Two gates of a project hold two slots there and each runs in its slot's folder; a gate waits for the card's own run.
+#[cfg(unix)]
+#[test]
+fn gates_take_the_slots_of_a_machine_and_one_card_takes_one() {
+    use crate::orchestra::{GateConfig, GateHost, GatePhase, run_in_heavy_slot, run_integrate_gates};
+    let (repo, home, ssh) = fake_host("slots-gates");
+    remote::set_slots(&repo, "box", 2);
+    let queue = remote::queue_name("box", &repo);
+    let gate = |card: i64| {
+        let (repo, ssh) = (repo.clone(), ssh.clone());
+        let mut task = HeavyTask::new(Priority::Gate, Some(card), "gate far");
+        task.host = Some(("box".into(), queue.clone()));
+        run_in_heavy_slot(task, None, None, || {}, move || {
+            let host = Some(GateHost { name: "box".into(), target: Ok("user@example.com".into()), ssh, base: None });
+            let cmd = "touch ~/gate-$$; n=0; while [ $(ls ~ | grep -c gate-) -lt 2 ]; do n=$((n+1)); [ $n -lt 400 ] || exit 8; sleep 0.05; done; echo at=$(basename $PWD) build=$CARGO_BUILD_BUILD_DIR";
+            let mine = heavy::tasks().into_iter().find(|t| t.id == heavy::current()).unwrap();
+            let r = run_integrate_gates(&repo, &GateConfig { cmd: Some(cmd.into()), timeout: Duration::from_secs(60), plan: None, phase: GatePhase::Card, extra_env: vec![], host });
+            assert!(r.0, "{}", r.1);
+            (mine, r.1)
+        })
+    };
+    // Card 81 has a run there: its gate waits outside the line, and card 82's is not held up by it.
+    let q = Queue::named(&queue);
+    let run = q.try_card(81).unwrap().unwrap();
+    let first = gate(81);
+    let t = Instant::now();
+    while heavy::task_of(81).map(|t| t.phase) != Some(heavy::Phase::Waiting(heavy::Wait::Machine(crate::task_queue::Hold::Behind { ahead: 1, head: None }))) {
+        assert!(t.elapsed() < Duration::from_secs(20), "{:?}", heavy::task_of(81));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(q.line().is_empty());
+    let second = gate(82);
+    while q.held() == 0 {
+        assert!(t.elapsed() < Duration::from_secs(20), "card 82's gate never started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(run);
+    let ((one, out1), (two, out2)) = futures::executor::block_on(async { (first.await.unwrap(), second.await.unwrap()) });
+    // 82 started first, so it has the first slot.
+    assert_eq!((two.slot, one.slot), (Some(1), Some(2)));
+    assert!(out2.contains(&format!("at={} build=\n", slug(&repo))), "{out2}");
+    assert!(out1.contains(&format!("at={}-2 build={}/.cargo/shared-build-2\n", slug(&repo), home.display())), "{out1}");
+    // The status names the machine's slots and each gate's.
+    let v = status::build(&[], &[one, two], &[(queue, 2, 2, 0)], (0, 2, 0), 0);
+    let text = status::text(&v, &[], "now");
+    assert!(text.contains("box (remote): 2/2 running · 0 waiting") && text.contains("gate far · box (slot 1)") && text.contains("gate far · box (slot 2)"), "{text}");
 }
 
 // ---- testing a machine (card #917) ----
@@ -680,7 +805,7 @@ fn a_remote_run_names_its_machine_in_the_view() {
     assert_eq!(v.queues, vec![]);
     assert_eq!(v.remotes.iter().map(|m| (m.name.as_str(), m.running, m.waiting)).collect::<Vec<_>>(), [("box", 0, 1)]);
     assert_eq!(v.for_session(Some("someone-else"), None).1, 0);
-    assert!(status::text(&v, &[there], "now").contains("box (remote): 0 running · 1 waiting"));
+    assert!(status::text(&v, &[there], "now").contains("box (remote): 0/1 running · 1 waiting"));
 }
 
 /// A git project on a fake host, with `mac-build` (brings target/mac-build back) and `bundle` (needs it, always here).
@@ -711,6 +836,24 @@ fn a_needed_task_goes_to_the_project_s_machine_and_its_outputs_come_back() {
     let needed = read_record(&record_path(done.needed.as_deref().unwrap())).unwrap();
     assert_eq!((done.state, needed.state, needed.remote(), done.remote()), (State::Done, State::Done, Some("box"), None), "{}", std::fs::read_to_string(&needed.log).unwrap_or_default());
     assert_eq!(std::fs::read_to_string(repo.join("bundled")).unwrap(), "built-away\nprebuilt=1\n");
+}
+
+/// Cards MOE-1174 and MOE-1167: a run in the second slot brings its outputs back from that slot's folder.
+#[test]
+fn outputs_come_back_from_the_folder_of_the_slot_the_run_held() {
+    let _l = crate::orchestra::queue_test_lock();
+    let repo = needs_project("needs-slot", "mkdir -p target/mac-build && basename $(pwd) > target/mac-build/where");
+    crate::orchestra::set_environment(&repo, Some("box"));
+    remote::set_slots(&repo, "box", 2);
+    // Something else holds the first slot.
+    let q = Queue::named(&remote::queue_name("box", &repo));
+    let first = q.enqueue(Priority::Worker, "other", None).unwrap().wait(Duration::from_millis(10), || 2, |_| Ok(()), |_| {}, || false).unwrap();
+    let r = start(&ask(&repo, "bundle", ""), &[]).unwrap();
+    let done = wait_for(&r, "the end", |x| x.state.ended());
+    drop(first);
+    let needed = read_record(&record_path(done.needed.as_deref().unwrap())).unwrap();
+    assert_eq!((done.state, needed.slot), (State::Done, Some(2)), "{}", std::fs::read_to_string(&needed.log).unwrap_or_default());
+    assert_eq!(std::fs::read_to_string(repo.join("bundled")).unwrap(), format!("{}-2\nprebuilt=1\n", slug(&repo)));
 }
 
 #[test]

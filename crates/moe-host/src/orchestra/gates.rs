@@ -625,7 +625,7 @@ fn remote_line(h: &GateHost, target: &str, top: &Path, sub: &Path, cmd: &str, ph
     let base = h.base.as_deref().filter(|_| phase == GatePhase::Card);
     let base_env = if base.is_some() { "export MOE_GATE_BASE='HEAD^1'\n" } else { "" };
     let cmd = format!("export MOE_GATE_PHASE={}\n{base_env}({cmd}\n)\ncode=$?\nprintf '\\n%s\\n' \"{REMOTE_END}: $code\"\nexit $code", phase.as_str());
-    let script = format!("in=$(mktemp -u) && mkfifo -m 600 \"$in\" && exec 0<>\"$in\" && rm -f \"$in\" || exit 1\n{}", crate::run_task::remote::script(&h.ssh, target, top, sub, &cmd, base));
+    let script = format!("in=$(mktemp -u) && mkfifo -m 600 \"$in\" && exec 0<>\"$in\" && rm -f \"$in\" || exit 1\n{}", crate::run_task::remote::script(&h.ssh, target, top, sub, &cmd, base, super::heavy::current_slot()));
     // Gates run in the user's shell and the script is POSIX: zsh reads `$commit:r` as a modifier (card #1085).
     format!("/bin/sh -c {}", moe_core::tasks::shell::quote(&script))
 }
