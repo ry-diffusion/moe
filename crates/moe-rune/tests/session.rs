@@ -378,6 +378,8 @@ fn the_plus_of_a_project_starts_there_and_a_second_one_waits() {
     let mut rt = open(&host);
     // Closed, so the next one is on screen.
     click(&mut rt, "project-/exemplo/proj-a");
+    // The rows under it are still on their way up.
+    run(&mut rt, 1.5);
     host.set(Scenario::HoldsWrites);
     click_with(&mut rt, "new-in-/exemplo/proj-b", Mods::NONE);
     let there = |rt: &Runtime<State>| match &rt.state.model.pending[..] {
