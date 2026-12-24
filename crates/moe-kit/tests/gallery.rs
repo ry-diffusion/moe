@@ -48,6 +48,7 @@ fn every_part_is_there_in_every_state_in_both_themes() {
             "icon-button",
             "switch-off",
             "switch-on",
+            "tabs",
             "field",
             "row",
         ] {
@@ -86,6 +87,29 @@ fn every_part_is_there_in_every_state_in_both_themes() {
         }
     }
     assert!(rt.duplicate_keys().is_empty(), "{:?}", rt.duplicate_keys());
+}
+
+#[test]
+fn a_tab_looks_different_in_each_state() {
+    let mut rt = window(Gallery::default());
+    run(&mut rt, 1.0);
+    for theme in THEMES {
+        // The tab that is not picked: the picked one already has the mark under it.
+        let tab = |state: &str| {
+            let place = format!("{theme}-tabs-{state}/");
+            rt.elements()
+                .iter()
+                .find(|e| {
+                    e.key.as_deref() == Some("segment1") && e.path.to_string().contains(&place)
+                })
+                .cloned()
+                .unwrap_or_else(|| panic!("no tab in {place}"))
+        };
+        let (rest, hover, pressed) = (tab("rest"), tab("hover"), tab("pressed"));
+        assert_ne!(rest.fill, hover.fill, "{theme}");
+        assert_ne!(hover.fill, pressed.fill, "{theme}");
+        assert!(tab("disabled").disabled && !rest.disabled, "{theme}");
+    }
 }
 
 #[test]
@@ -179,7 +203,7 @@ fn sliding(moves: Moves) -> Vec<[f32; 4]> {
         rt.elements()
             .iter()
             .find(|e| {
-                e.key.as_deref() == Some("indicator") && e.path.to_string().contains("light-tabs")
+                e.key.as_deref() == Some("indicator") && e.path.to_string().contains("light-tabs/")
             })
             .expect("no mark")
             .rect

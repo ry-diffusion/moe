@@ -28,7 +28,28 @@ pub fn tabs<S: 'static>(
     on: usize,
     pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
 ) -> El {
-    SegmentedControl::new(labels, Some(on))
+    tabs_in(k, key, labels, on, State::Rest, pick)
+}
+
+/// [`tabs`] with every tab in `state`, for the gallery; `Rest` leaves it to the pointer and the keyboard.
+pub(crate) fn tabs_in<S: 'static>(
+    k: &Kit,
+    key: &str,
+    labels: &[String],
+    on: usize,
+    state: State,
+    pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
+) -> El {
+    // `rune-kit` draws a held tab only under a real pointer; forced, it is the hover with the colour of a press.
+    let (held, k) = (state == State::Pressed, &mut k.clone());
+    if held {
+        k.c.hover = k.c.pressed;
+    }
+    let state = if held { State::Hover } else { state };
+    (0..labels.len())
+        .fold(SegmentedControl::new(labels, Some(on)), |t, i| {
+            t.segment_state(i, state)
+        })
         .as_tabs()
         .width(Some(tabs_width(k, labels)))
         .on_pick(pick)

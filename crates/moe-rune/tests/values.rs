@@ -1,5 +1,6 @@
 //! ADR 0135 item 4: a colour, a measure, a spring or a duration is written in `moe-kit` and nowhere else in the new interface.
-//! What is allowed: zero, a share of the free space (`grow(1.0)`), counts, and how long to wait for an answer (`model.rs`), which no part draws.
+//! Rune takes every measure and every time as a number with a point, so any such number is refused, wherever it goes. What is allowed: zero, a share
+//! of the free space (`.grow(1.0)`), whole numbers (counts), and how long to wait for an answer (the constants of `model.rs`), which no part draws.
 
 use std::path::{Path, PathBuf};
 
@@ -30,126 +31,115 @@ const MAKERS: &[&str] = &[
     "Kit::neutral",
     "KitMetrics",
     "time_scale(",
-];
-
-/// Methods that take a measure; a number inside their parentheses is one.
-const MEASURES: &[&str] = &[
-    "w",
-    "h",
-    "min_w",
-    "min_h",
-    "max_w",
-    "max_h",
-    "w_frac",
-    "h_frac",
-    "size",
-    "size_px",
-    "width",
-    "height",
-    "side",
-    "padding",
-    "p",
-    "px",
-    "py",
-    "pt",
-    "pb",
-    "pl",
-    "pr",
-    "m",
-    "mx",
-    "my",
-    "mt",
-    "mb",
-    "ml",
-    "mr",
-    "gap",
-    "gap_x",
-    "gap_y",
-    "radius",
-    "border",
-    "outline",
-    "absolute",
-    "pin",
-    "offset",
-    "opacity",
-    "layer_opacity",
-    "scale",
-    "press_scale",
-    "backdrop_blur",
-    "blur",
-    "lh",
-    "tracking",
-    "clip_rounded",
-    "clip_soft",
-    "lines",
+    // A whole number on its way to be a measure.
+    "as f32",
+    "as f64",
+    "f32::from",
+    "f64::from",
 ];
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// The code of a file with no comments and no spaces between symbols. Words stay apart, so `pub const X` does not become one name.
+/// The code of a file with no comments, nothing between quotes and no spaces between symbols. Words stay apart, so `pub const X` does not become
+/// one name.
 fn squeezed(source: &str) -> String {
-    let mut out = String::new();
-    for line in source.lines() {
-        let code = line.split("//").next().unwrap_or_default();
-        let mut gap = true;
-        for c in code.chars() {
-            if c.is_whitespace() {
-                gap = true;
-                continue;
+    let c: Vec<char> = source.chars().collect();
+    let at = |i: usize| c.get(i).copied().unwrap_or_default();
+    let (mut out, mut i, mut gap) = (String::new(), 0, false);
+    while i < c.len() {
+        if at(i) == '/' && at(i + 1) == '/' {
+            while i < c.len() && at(i) != '\n' {
+                i += 1;
             }
-            if gap && is_word(c) && out.chars().next_back().is_some_and(is_word) {
+        } else if at(i) == '/' && at(i + 1) == '*' {
+            let mut depth = 0;
+            loop {
+                match (at(i), at(i + 1)) {
+                    ('/', '*') => (depth, i) = (depth + 1, i + 2),
+                    ('*', '/') => (depth, i) = (depth - 1, i + 2),
+                    _ => i += 1,
+                }
+                if depth == 0 || i >= c.len() {
+                    break;
+                }
+            }
+            gap = true;
+        } else if let Some(end) = quoted(&c, i) {
+            out.push_str("\"\"");
+            (i, gap) = (end, false);
+        } else if at(i).is_whitespace() {
+            (i, gap) = (i + 1, true);
+        } else {
+            if gap && is_word(at(i)) && out.chars().next_back().is_some_and(is_word) {
                 out.push(' ');
             }
-            gap = false;
-            out.push(c);
+            out.push(at(i));
+            (i, gap) = (i + 1, false);
         }
     }
     out
 }
 
-/// The numbers written in `code`, without those that are part of a name (`SP_2`) and without text between quotes.
-fn numbers(code: &str) -> Vec<String> {
-    let (mut found, mut quoted, mut before) = (Vec::new(), false, ' ');
-    let mut chars = code.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '"' {
-            quoted = !quoted;
-        } else if !quoted && c.is_ascii_digit() && !is_word(before) && before != '.' {
-            let mut n = c.to_string();
-            while let Some(d) = chars.next_if(|d| is_word(*d) || *d == '.') {
-                n.push(d);
-            }
-            before = '0';
-            found.push(n);
+/// Where the text or character that starts at `i` ends, if one does.
+fn quoted(c: &[char], i: usize) -> Option<usize> {
+    let at = |i: usize| c.get(i).copied().unwrap_or_default();
+    let word_before = i > 0 && is_word(at(i - 1));
+    if at(i) == 'r' && (!word_before || at(i - 1) == 'b') {
+        let hashes = (i + 1..).take_while(|j| at(*j) == '#').count();
+        if at(i + 1 + hashes) == '"' {
+            let closes = |j: &usize| at(*j) == '"' && (1..=hashes).all(|h| at(j + h) == '#');
+            let end = (i + 2 + hashes..c.len()).find(closes)?;
+            return Some(end + 1 + hashes);
+        }
+    }
+    let mark = at(i);
+    // `'a` alone is a lifetime.
+    let text = mark == '"' || (mark == '\'' && (at(i + 1) == '\\' || at(i + 2) == '\''));
+    if !text {
+        return None;
+    }
+    let mut j = i + 1;
+    while j < c.len() && at(j) != mark {
+        j += if at(j) == '\\' { 2 } else { 1 };
+    }
+    Some(j + 1)
+}
+
+/// The numbers with a point written in `code` (or with `f32`, `f64` or an exponent, which is the same), other than zero. A field (`size.0`) and
+/// the ends of a range of whole numbers (`0..8`) are not such numbers.
+fn points(code: &str) -> Vec<String> {
+    let c: Vec<char> = code.chars().collect();
+    let at = |i: usize| c.get(i).copied().unwrap_or_default();
+    let (mut found, mut i) = (Vec::new(), 0);
+    while i < c.len() {
+        let field = i > 0 && at(i - 1) == '.' && !(i > 1 && at(i - 2) == '.');
+        if !at(i).is_ascii_digit() || (i > 0 && is_word(at(i - 1))) || field {
+            i += 1;
             continue;
         }
-        before = c;
+        let start = i;
+        let digits = |i: &mut usize| {
+            while is_word(at(*i)) || (matches!(at(*i), '+' | '-') && at(*i - 1) == 'e') {
+                *i += 1;
+            }
+        };
+        digits(&mut i);
+        if at(i) == '.' && at(i + 1) != '.' && !at(i + 1).is_alphabetic() {
+            i += 1;
+            digits(&mut i);
+        }
+        let n: String = c[start..i].iter().collect();
+        let typed = n.contains("f32") || n.contains("f64");
+        let float = !n.starts_with("0x")
+            && (n.contains('.') || (n.contains('e') && !n.ends_with("size")) || typed);
+        let value = n.trim_end_matches("f32").trim_end_matches("f64");
+        if float && value.contains(|d| ('1'..='9').contains(&d)) {
+            found.push(n);
+        }
     }
     found
-}
-
-/// What is inside the parenthesis opened right before `code`.
-fn inside(code: &str) -> &str {
-    let mut depth = 1;
-    for (i, c) in code.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            return &code[..i];
-        }
-    }
-    code
-}
-
-fn is_zero(n: &str) -> bool {
-    n.trim_end_matches("f32")
-        .trim_matches(['0', '.', '_'])
-        .is_empty()
 }
 
 fn loose(source: &str) -> Vec<String> {
@@ -164,23 +154,21 @@ fn loose(source: &str) -> Vec<String> {
         })
         .map(ToString::to_string)
         .collect();
-    for name in MEASURES {
-        let call = format!(".{name}(");
-        for (i, _) in code.match_indices(&call) {
-            let args = inside(&code[i + call.len()..]);
-            if numbers(args).iter().any(|n| !is_zero(n)) {
-                found.push(format!("{call}{args})"));
-            }
-        }
-    }
-    // Rune measures in f32, so a number given that type is a measure with a name.
-    for (i, _) in code.match_indices("f32=") {
-        let value = code[i + 4..].split(';').next().unwrap_or_default();
-        if !numbers(value).is_empty() {
-            found.push(format!("f32={value}"));
-        }
-    }
+    found.extend(points(&code.replace(".grow(1.0)", ".grow()")));
     found
+}
+
+/// `model.rs` without its `const NAME: f64 = 1.0;` lines: the waits for an answer. Anything else in it is checked like the rest.
+fn without_waits(source: &str) -> String {
+    let wait = |l: &str| {
+        let l = l.trim().trim_start_matches("pub ");
+        l.starts_with("const ") && l.contains("_AFTER: f64 = ")
+    };
+    source
+        .lines()
+        .filter(|l| !wait(l))
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -203,7 +191,16 @@ fn no_value_is_written_outside_moe_kit() {
     }
     assert!(files.len() > 5, "{files:?}");
     for file in files {
-        let mut found = loose(&std::fs::read_to_string(&file).unwrap());
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        // The model's own tests, which count time in made-up seconds.
+        if name == "model_tests.rs" {
+            continue;
+        }
+        let mut source = std::fs::read_to_string(&file).unwrap();
+        if name == "model.rs" {
+            source = without_waits(&source);
+        }
+        let mut found = loose(&source);
         // The binary draws nothing: its only `Duration` is how long the network may take to answer.
         if file.components().any(|c| c.as_os_str() == "moe-rune-app") {
             found.retain(|f| f != "Duration");
@@ -232,6 +229,26 @@ fn the_check_sees_what_it_must_and_lets_the_rest_pass() {
         "el().transition(Transition::opacity())",
         "text(x).font(TextStyle::new(14.0, 400.0))",
         "el().fill(k.c.text_base.alpha(0.5))",
+        "icon(&icons::X, 24.0)",
+        "list.virtual_rows(n, 52.0, key, row)",
+        "el().translate(0.0, 4.0)",
+        "el().delay(0.2)",
+        "tx.after(0.5, f)",
+        "el().hover_scale(1.05)",
+        "el().inset(12.0)",
+        "let w = 280.0; el().w(w)",
+        "const SIZE: (f32, f32) = (1200.0, 800.0);",
+        "pub const SLOW_AFTER: f64 = 10.0;",
+        "el().grow(2.0)",
+        "let w = 280f32;",
+        "let w = 28e1;",
+        "let w = 280.;",
+        "el().w(280 as f32)",
+        "el().w(f32::from(280u16))",
+        "(0.0..280.0).contains(&x)",
+        "let q = '\"'; el().w(280.0)",
+        "let u = \"http://x\"; el().w(280.0)",
+        "/* one */ el().w(280.0)",
     ] {
         assert!(!loose(bad).is_empty(), "it lets {bad} pass");
     }
@@ -240,10 +257,17 @@ fn the_check_sees_what_it_must_and_lets_the_rest_pass() {
         "(0..8).map(|_| skeleton(k, 2))",
         "// el().w(280.0)",
         "const PAGE: u32 = 200;",
-        "pub const SLOW_AFTER: f64 = 10.0;",
+        "let n = 20usize;",
+        "/* el().w(280.0) */ el()",
+        "let (w, h) = (size.0, size.1);",
+        "let said = \"1.5 \\\" 2.5\";",
+        "let said = r#\"a \" 1.5\"#;",
+        "fn f<'a>(x: &'a str) -> &'a str { x }",
         "el().key(\"row-2\").size(DOT, DOT)",
         "cx.window_size()",
     ] {
         assert!(loose(good).is_empty(), "{good}: {:?}", loose(good));
     }
+    let model = "pub const SLOW_AFTER: f64 = 10.0;\nlet w = 280.0;";
+    assert_eq!(loose(&without_waits(model)), ["280.0"]);
 }

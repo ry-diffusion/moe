@@ -9,7 +9,7 @@ use rune_kit::{
 
 use crate::button::{button, icon_button};
 use crate::containers::{ListRow, card, empty, failure, header, list_row};
-use crate::controls::{Tone, field, switch, tabs, tag, tooltip};
+use crate::controls::{Tone, field, switch, tabs, tabs_in, tag, tooltip};
 use crate::dialog::{dialog, notice};
 use crate::feedback::{loader, progress, skeleton};
 use crate::floating::{Glass, floating};
@@ -273,6 +273,14 @@ impl Side<'_> {
                 }),
             ));
         }
+        out.push(self.title(
+            "tabs",
+            STATES.map(|(state, st)| {
+                let labels = [state, "other"].map(String::from);
+                let key = self.key(&format!("tabs-{state}"));
+                tabs_in(k, &key, &labels, 0, st, |_: &mut Gallery, _, _| {})
+            }),
+        ));
         out.push(self.title("live", [self.live_switch(), self.live_tabs()]));
         out.push(self.fields());
         out.push(
