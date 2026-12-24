@@ -65,6 +65,21 @@ To mark a new test: put it in a module named with the tag (`mod characterization
 
 Handy filters: `cargo nextest run -E 'test(characterization::)'`, `cargo nextest run -E 'rdeps(moe-proto)'`, `cargo nextest run -p moe-ui`.
 
+## The new app: behaviour without a window, the screen with assertions (ADR 0158)
+
+For `moe-kit`, `moe-rune` and `moe-rune-app` only; the current app does not change.
+
+| what | where | how |
+| --- | --- | --- |
+| what the app decides: state, commands, refusals, undo, connection, loading | `moe-rune/tests/*.rs`, `src/model_tests.rs` | `moe_rune::bare::Bare`, the window with nothing drawn, over the made-up `TestHost` (it can be late, fail or lose the link) |
+| that the Host takes it | `moe-rune-app/tests/actions.rs` | every action of the registry once, over the real Host in memory; a new action has to be added there |
+| what every screen respects: no text cut, nothing to press out of sight, small, unnamed or unknown, one focus, one menu open, no skeleton beside old content, no key twice | `moe_kit::check` | `every_state_is_drawn` (all scenes) and `tests/walk.rs` run it; a new screen is a new scene |
+| focus, pointer, motion and measures | `moe-rune/tests/*.rs` | `headless_runtime`, as few as it takes |
+
+A button that is not in the registry goes in `moe-rune/src/parts.rs`; a text cut on purpose is under `trace_name(moe_kit::check::CUT)`.
+In the person's window a broken rule is one `ERROR` line per place, with words of the source only. Before a test of the screen is deleted,
+break the code on purpose and see what takes its place fail.
+
 ## The gate in `.moe/worktree.toml`
 
 - `gate_steps` is the **card** plan: every step is `sh scripts/gate-card.sh <step>`.
