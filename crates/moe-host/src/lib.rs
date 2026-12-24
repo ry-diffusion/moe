@@ -27,6 +27,7 @@ pub mod cargo_shim;
 pub mod checkpoint;
 pub mod check_watches;
 pub mod checks;
+pub mod client_write;
 pub mod connect;
 pub mod deliver;
 pub mod design_link;

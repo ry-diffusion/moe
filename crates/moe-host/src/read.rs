@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use moe_proto::{BoardSnapshotReply, CardView, Command, ErrorCode, IndexedItem, Lane, ProjectsReply, ProtoError, Reply, SessionReply, SessionStatus, SessionsReply, TranscriptPage};
+use moe_proto::{BoardSnapshotReply, CardView, Command, ErrorCode, IndexedItem, Lane, Markdown, NoticesReply, ProjectsReply, ProtoError, Reason, Reply, SessionReply, SessionStatus, SessionsReply, TranscriptPage};
 
 use crate::host::Host;
 use crate::mcp_rules::ListArgs;
@@ -97,7 +97,7 @@ impl Host {
     pub fn read_command(&self, cmd: &Command, caller: Option<u64>, board_version: u64) -> Result<Reply, Failure> {
         match cmd {
             Command::Ping => Ok(Reply::Pong),
-            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()) }.into()),
+            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()), names: self.project_names.clone() }.into()),
             Command::ListSessions { all, status, project, session_id } => {
                 let status = match status {
                     Some(s) => Some(status_code(*s).ok_or_else(|| ProtoError::new(ErrorCode::BadRequest, "unknown status"))?),
@@ -132,6 +132,12 @@ impl Host {
                 let s = self.sessions.iter().find(|s| s.id == id).ok_or_else(|| not_found("no such session".into()))?;
                 Ok(crate::search::digest_of(s).into())
             }
+            Command::ExportSession { session_id } => {
+                let id = self.resolve_session(session_id, caller).map_err(|e| ProtoError::because(ErrorCode::NotFound, Reason::SessionNotFound, e))?;
+                let s = self.session(id).ok_or_else(|| not_found("no such session".into()))?;
+                Ok(Markdown { markdown: crate::sessions::transcript_markdown(s) }.into())
+            }
+            Command::ListNotices => Ok(NoticesReply { notices: self.notices.clone() }.into()),
             Command::SearchSessions { query, archived_only, limit } => Ok(crate::search::search_sessions(&self.sessions, query, *limit, *archived_only).into()),
             Command::BoardSnapshot { project, card, lanes, all } => {
                 let q = BoardQuery { all: all.unwrap_or(false), card: *card, lanes: (!lanes.is_empty()).then(|| lanes.iter().map(|l| l.code().to_string()).collect()) };
@@ -166,7 +172,7 @@ impl Host {
         let key = match cmd {
             Command::GetTranscriptPage { session_id, .. } => session_id,
             Command::GetSession { session_id, since_item: Some(_) } => session_id,
-            Command::GetSessionDigest { session_id } => session_id,
+            Command::GetSessionDigest { session_id } | Command::ExportSession { session_id } | Command::ForkSession { session_id } => session_id,
             _ => return None,
         };
         let id = self.resolve_session(key, None).ok()?;

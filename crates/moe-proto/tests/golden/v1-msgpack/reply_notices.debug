@@ -1,0 +1,41 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Notices(
+            NoticesReply {
+                notices: [
+                    Notice {
+                        owner: "Moe",
+                        id: "autopilot-restart",
+                        notice: Notification {
+                            title: "Restarting with 2 changes",
+                            body: Some(
+                                "In a minute.",
+                            ),
+                            color: Accent,
+                            progress: Fraction(
+                                0.5,
+                            ),
+                            sticky: true,
+                            buttons: [
+                                Button {
+                                    label: "Postpone",
+                                    action: "autopilot-postpone",
+                                },
+                            ],
+                        },
+                        at: 1780000000,
+                        open: true,
+                    },
+                ],
+            },
+        ),
+    },
+}

@@ -13,6 +13,7 @@ Envelope {
         error: ProtoError {
             code: Forbidden,
             message: "scope read-only",
+            reason: None,
         },
     },
 }

@@ -1,0 +1,17 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: EditProject {
+        project: "/work/demo",
+        name: Some(
+            "Demo",
+        ),
+        icon: Some(
+            "/work/demo/icon.png",
+        ),
+    },
+}

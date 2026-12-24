@@ -40,7 +40,9 @@ impl Host {
                 }
                 continue;
             }
-            if is_shell_command(&cmd) {
+            if crate::client_write::is_client_command(&cmd) {
+                self.serve_client_command(hub, cid, id, cmd);
+            } else if is_shell_command(&cmd) {
                 shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((cid, id, cmd));
                 to_shell = true;
             } else {
