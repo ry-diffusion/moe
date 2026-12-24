@@ -744,6 +744,14 @@ impl Model {
         {
             // These are kept by place, and another group is there now.
             self.folds.retain(|key, _| !key.starts_with("section-"));
+            // The same for what takes back an earlier one, told already or still on its way.
+            let told = self.notices.iter_mut().filter_map(|n| match &mut n.end {
+                End::Done { undo } => Some(undo),
+                _ => None,
+            });
+            for undo in told.chain(self.pending.iter_mut().map(|p| &mut p.undo)) {
+                undo.take_if(|u| writes::is_by_place(u));
+            }
         }
         tracing::info!(kind = command.kind(), write, "a write leaves");
         self.pending.push(Pending {

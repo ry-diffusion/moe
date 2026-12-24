@@ -280,6 +280,23 @@ pub fn apply(
     }
 }
 
+/// Whether it says a group by its place, so it is wrong once the groups are in other places.
+pub fn is_by_place(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::EditSidebar {
+            edit: LayoutOp::RenameGroup(..)
+                | LayoutOp::DeleteGroup(_)
+                | LayoutOp::MoveGroup(..)
+                | LayoutOp::ToggleFold(Slot::Group(_))
+                | LayoutOp::MoveProject {
+                    to: Slot::Group(_),
+                    ..
+                }
+        }
+    )
+}
+
 /// What takes it back, from the lists as they are before it. `None` for what the person undoes by doing it again.
 pub fn undo(cmd: &Command, projects: &ProjectsReply, sessions: &[SessionInfo]) -> Option<Command> {
     match cmd {

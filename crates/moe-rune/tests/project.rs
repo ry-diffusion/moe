@@ -374,6 +374,41 @@ fn each_action_sends_one_command_and_the_list_has_it() {
 }
 
 #[test]
+fn an_undo_never_reaches_the_group_that_took_the_place_of_another() {
+    for id in ["group-rename", "group-new", "group-down", "project-move"] {
+        // The answers come before the next one leaves, or all at the end.
+        for held in [false, true] {
+            let host = TestHost::new(Scenario::Ready);
+            prepare(&host);
+            // Where taking back its move would put it.
+            host.write(&layout(LayoutOp::MoveProject {
+                project: PATH_A.into(),
+                to: Slot::Group(1),
+                before: None,
+            }));
+            let mut rt = open_in(host.named("a"));
+            if held {
+                host.set(Scenario::HoldsWrites);
+            }
+            act(&mut rt, id);
+            if !held {
+                let undo = moe_rune::actions::find("undo").unwrap();
+                assert!(undo.blocked(&rt.state).is_none(), "{id} can be undone");
+            }
+            act(&mut rt, "group-delete");
+            host.set(Scenario::Ready);
+            host.release(false);
+            run(&mut rt, 0.5);
+            assert!(rt.state.model.pending.is_empty(), "{id}, held: {held}");
+            let both = [sent(id), sent("group-delete")];
+            assert_eq!(host.wrote(), both, "{id}, held: {held}");
+            command(&mut rt, 'z');
+            assert_eq!(host.wrote(), both, "{id}, held: {held}: undone elsewhere");
+        }
+    }
+}
+
+#[test]
 fn a_refused_action_goes_back_and_says_why() {
     for (id, _, _, failed, why) in ALL {
         let host = TestHost::new(Scenario::Refuses);
