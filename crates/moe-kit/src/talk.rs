@@ -1,0 +1,1098 @@
+//! The parts a conversation is made of, with the look of the current interface (`moe-ui`: `chat.rs`, `chat_look.rs`, `items.rs`, `tools.rs`,
+//! `iobox.rs`, `task_card.rs`). They take words and give back an element: what an item says is decided by who calls them.
+
+use rune::{
+    Align, Beat, Color, Easing, El, Icon, Image, LoopSpec, ScrollSpec, Sequence, Span, SurfaceFit,
+    TextStyle, col, el, icon, row, text,
+};
+use rune_kit::{BarChart, Kit, LineChart, Markdown, MarkdownStyle};
+
+use crate::icons;
+use crate::motion::{fade, moves};
+use crate::values::*;
+
+/// The look of an agent's words: the sizes and the room around them are the ones of `gpui-base` 0.13 (`text/node.rs`), which the current
+/// interface draws them with.
+pub fn words(k: &Kit) -> MarkdownStyle {
+    const BELOW: f32 = 0.35;
+    let c = &k.c;
+    let mut style = MarkdownStyle::from_kit(k)
+        .body_font(k.ty.ui)
+        .paragraph_margin(0.0, PARAGRAPH_GAP)
+        .code_margin(0.0, PARAGRAPH_GAP)
+        .strong_weight(700.0)
+        .inline_code_bg(c.layer_03)
+        .inline_code_font(1.0, 400.0)
+        .shortcut_keycaps(false)
+        .code_block(c.hover, c.border_base)
+        .code_block_font(TextStyle {
+            line_height: TXT_MD * 1.6,
+            ..k.ty.mono
+        })
+        .code_block_padding(SP_4, CODE_PAD)
+        .code_block_radius(RAD_BASE)
+        .table_radius(RAD_BASE)
+        .quote(c.border_base, 3.0, SP_3, c.text_muted)
+        .rule(c.border_base);
+    // (size, line, room above), in the body's size.
+    let levels = [
+        (1.8, 1.25, 1.1),
+        (4.0 / 3.0, 1.35, 1.6),
+        (17.0 / 15.0, 1.35, 1.4),
+        (1.0, 1.35, 1.4),
+        (14.0 / 15.0, 1.35, 1.4),
+        (13.0 / 15.0, 1.35, 1.4),
+    ];
+    for (level, (size, line, above)) in (1..).zip(levels) {
+        let size = TXT_BASE * size;
+        let font = TextStyle {
+            size,
+            line_height: size * line,
+            weight: 600.0,
+            ..k.ty.ui
+        };
+        style = style
+            .heading_font(level, font)
+            .heading_level_color(level, if level < 6 { c.text_base } else { c.text_muted })
+            .heading_margin(level, size * above, size * BELOW);
+    }
+    style
+}
+
+/// The words of an agent; the ones that just came show softly while `live`.
+pub fn said(k: &Kit, words_in: Markdown, live: bool) -> El {
+    let words_in = words_in.streaming(live).streaming_motion(false);
+    let words_in = if live && !moves(k).reduced {
+        words_in.reveal(WORD_FADE)
+    } else {
+        words_in
+    };
+    words_in.render(&words(k)).w_full()
+}
+
+/// The same words, quieter: a thought, the message of a plugin.
+pub fn quieter(k: &Kit) -> Kit {
+    let mut k = k.clone();
+    k.c.text_base = k.c.text_muted;
+    k
+}
+
+/// Words that say something goes on: a light goes over them. Still with Reduce Motion.
+pub fn shimmer(k: &Kit, said: String, font: TextStyle, ink: Color) -> El {
+    let line = |ink| text(said.clone()).font(font).color(ink).truncate();
+    let sweep = |from: f32| {
+        LoopSpec::slide(SHIMMER, [from, 0.0], [-from, 0.0])
+            .easing(Easing::LINEAR)
+            .fps(LOOP_RATE)
+    };
+    // The window goes one way and the words in it go back as much, so only the light moves.
+    let light = (!moves(k).reduced).then(|| {
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .clip_rounded(0.0)
+            .a11y_hidden()
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .clip_rounded(0.0)
+                    .mask_fade_x(0.5, 0.5)
+                    .looping(sweep(-1.0))
+                    .child(line(k.c.text_base).w_full().looping(sweep(1.0))),
+            )
+    });
+    el().min_w(0.0).shrink().child(line(ink)).children(light)
+}
+
+/// `kit.rs`, `GLYPH_FRAMES`: · ✢ ✳ ✶ ✻ ✽ ✻ ✶ ✳ ✢, an eighth of a second each.
+const FRAMES: usize = 10;
+const GLYPHS: [&str; 6] = ["·", "✢", "✳", "✶", "✻", "✽"];
+static TURNS: [[Beat; FRAMES + 1]; GLYPHS.len()] =
+    [turn(0), turn(1), turn(2), turn(3), turn(4), turn(5)];
+
+/// Glyph `n` is seen on the way up and again on the way down.
+const fn turn(n: usize) -> [Beat; FRAMES + 1] {
+    let mut beats = [Beat::new(0.0); FRAMES + 1];
+    let mut at = 0;
+    while at <= FRAMES {
+        let seen = at % FRAMES == n || FRAMES - at == n;
+        beats[at] = Beat::new(at as f64 * 0.125).opacity(if seen { 1.0 } else { 0.0 });
+        at += 1;
+    }
+    beats
+}
+
+/// The mark beside "Thinking…".
+pub fn thinking_mark(k: &Kit) -> El {
+    let drawn = |glyph: &str| {
+        text(glyph.to_string())
+            .font(TextStyle {
+                weight: 700.0,
+                ..k.ty.ui
+            })
+            .color(k.c.text_accent)
+            .align(Align::Center)
+            .w(SP_4)
+    };
+    let mark = el().size(SP_4, LEAD_BASE).a11y_hidden();
+    if moves(k).reduced {
+        return mark.child(drawn("✻"));
+    }
+    mark.children(GLYPHS.iter().zip(&TURNS).map(|(glyph, beats)| {
+        drawn(glyph)
+            .absolute(0.0, 0.0)
+            .looping(LoopSpec::sequence(Sequence::new(beats).repeating()).fps(LOOP_RATE))
+    }))
+}
+
+/// `spinner.rs`, after iSpinner (MIT, `assets/ispinner`): eight blades, each a little fainter than the next.
+static SPINNER: Icon = Icon {
+    name: "moe-spinner",
+    view: 20.0,
+    body: r#"<rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.85"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.7" transform="rotate(-45 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.55" transform="rotate(-90 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.4" transform="rotate(-135 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.25" transform="rotate(-180 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.25" transform="rotate(-225 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.25" transform="rotate(-270 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.25" transform="rotate(-315 10 10)"/>"#,
+};
+
+/// How a thing in flight is going, as in `status.rs`: the same mark and colour everywhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Going {
+    Running,
+    /// Waiting its turn.
+    Queued,
+    Done,
+    Failed,
+    Stopped,
+    /// Not started.
+    Pending,
+}
+
+pub fn going(k: &Kit, is: Going, size: f32) -> El {
+    let c = &k.c;
+    let drawn = |i, ink| icon(i, size).color(ink).a11y_hidden();
+    match is {
+        Going::Running => {
+            let mark = drawn(&SPINNER, c.text_muted);
+            if moves(k).reduced {
+                mark
+            } else {
+                // One blade at a time.
+                mark.looping(LoopSpec::rotation(1.0).fps(8.0))
+            }
+        }
+        Going::Queued => drawn(&icons::CLOCK, c.text_faint),
+        Going::Done => drawn(&icons::CHECK_CIRCLE, c.success.fg),
+        Going::Failed => drawn(&icons::WARNING_CIRCLE, c.danger.fg),
+        Going::Stopped => drawn(&icons::SLASH_CIRCLE, c.text_faint),
+        Going::Pending => el()
+            .size(size, size)
+            .radius(size / 2.0)
+            .border(LINE, c.text_faint),
+    }
+}
+
+/// The same for a run, whose end is a bare mark (`task_card.rs`).
+pub fn run_mark(k: &Kit, is: Going) -> El {
+    let drawn = |i, ink| icon(i, GLYPH).color(ink).a11y_hidden();
+    match is {
+        Going::Done => drawn(&icons::CHECK, k.c.success.fg),
+        Going::Failed => drawn(&icons::X, k.c.danger.fg),
+        _ => going(k, is, GLYPH),
+    }
+}
+
+pub fn ink_icon(i: &'static Icon, ink: Color) -> El {
+    icon(i, IC_SM).color(ink).a11y_hidden()
+}
+
+pub fn small_icon(k: &Kit, i: &'static Icon) -> El {
+    ink_icon(i, k.c.text_faint)
+}
+
+/// Points right when what is under the line is closed, down when it is open.
+fn caret(k: &Kit, open: bool) -> El {
+    let i = if open {
+        &icons::CARET_DOWN
+    } else {
+        &icons::CARET_RIGHT
+    };
+    small_icon(k, i)
+}
+
+/// A piece of a line that opens. The quiet ones light up with the line.
+#[derive(Clone, Debug)]
+pub enum Word {
+    Quiet(String),
+    Strong(String),
+    Live(String),
+    /// It gives up its room first.
+    Long(String),
+    /// Words in one run, the ones that are `true` strong.
+    Mixed(Vec<(String, bool)>),
+    Added(usize),
+    Removed(usize),
+    Failed(String),
+    /// What a step did and to what ("Read a.rs"): nearer to each other than the rest of the line.
+    Step(Box<Word>, Box<Word>),
+}
+
+fn word(k: &Kit, w: Word) -> El {
+    let c = &k.c;
+    let said = |s: String, ink| text(s).font(k.ty.ui).color(ink);
+    let count = |s: String, ink| {
+        text(s)
+            .font(TextStyle {
+                size: TXT_SM,
+                ..k.ty.mono
+            })
+            .color(ink)
+    };
+    match w {
+        Word::Quiet(s) => said(s, c.text_faint).group_color(c.text_muted),
+        Word::Strong(s) => said(s, c.text_base).truncate().min_w(0.0).shrink(),
+        Word::Live(s) => shimmer(k, s, k.ty.ui, c.text_muted),
+        Word::Long(s) => said(s, c.text_faint)
+            .group_color(c.text_muted)
+            .truncate()
+            .min_w(0.0)
+            .shrink(),
+        Word::Mixed(parts) => {
+            let (mut all, mut strong) = (String::new(), Vec::new());
+            for (part, is_strong) in parts {
+                let from = all.len();
+                all.push_str(&part);
+                if is_strong {
+                    strong.push(Span::new(from, all.len()).color(c.text_base));
+                }
+            }
+            said(all, c.text_faint)
+                .group_color(c.text_muted)
+                .spans(strong)
+                .truncate()
+                .min_w(0.0)
+                .shrink()
+        }
+        Word::Step(verb, what) => row()
+            .gap(SP_1)
+            .items_center()
+            .min_w(0.0)
+            .shrink()
+            .child(word(k, *verb))
+            .child(word(k, *what)),
+        Word::Added(n) => count(format!("+{n}"), c.success.fg),
+        Word::Removed(n) => count(format!("−{n}"), c.danger.fg),
+        Word::Failed(s) => row()
+            .gap(SP_1)
+            .items_center()
+            .child(icon(&icons::WARNING_CIRCLE, IC_SM).color(c.danger.fg))
+            .child(said(s, c.danger.fg)),
+    }
+}
+
+/// A line that opens what is under it: its words, the arrow right after them and, at the far end, what the line brought. The caller adds
+/// `on_press`; `open` is `None` for a line with nothing under it.
+pub fn line(
+    k: &Kit,
+    key: String,
+    open: Option<bool>,
+    before: Option<El>,
+    words: impl IntoIterator<Item = Word>,
+    after: Option<El>,
+) -> El {
+    let line = row()
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .min_h(LEAD_BASE)
+        .gap(SP_2)
+        .items_center()
+        .children(before)
+        .children(words.into_iter().map(|w| word(k, w)))
+        .children(open.map(|open| caret(k, open)));
+    let line = match after {
+        Some(after) => line.child(el().grow(1.0)).child(after),
+        None => line,
+    };
+    match open {
+        Some(open) => k.focus_ring(
+            line.hover_group()
+                .role("button")
+                .expanded(open)
+                .focusable(true)
+                .press_on_return(),
+            LINE,
+            0.0,
+        ),
+        None => line,
+    }
+}
+
+/// What just opened shows with a short fade and takes its place at once: what is above never moves.
+pub fn opened(body: El) -> El {
+    body.transition(fade())
+}
+
+/// What opens under a line, beside a rule.
+pub fn under(k: &Kit, rule: f32, body: El) -> El {
+    let body = body
+        .pl(SP_3)
+        .border_sides([0.0, 0.0, 0.0, rule], k.c.border_muted);
+    opened(col().w_full().min_w(0.0).pt(SP_1).child(body))
+}
+
+/// An open thought: a long one scrolls inside.
+pub fn thought_body(k: &Kit, key: String, said: El) -> El {
+    let body = col()
+        .key(key)
+        .w_full()
+        .max_h(THOUGHT_H)
+        .scroll(ScrollSpec::default())
+        .child(said);
+    under(k, RULE, body).pl(SP_1)
+}
+
+/// The name of a part of an open step ("Input").
+pub fn part_name(k: &Kit, said: String) -> El {
+    text(said)
+        .font(TextStyle {
+            weight: 600.0,
+            ..k.ty.ui
+        })
+        .color(k.c.text_base)
+}
+
+fn boxed(k: &Kit) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .radius(RAD_MD)
+        .border(LINE, k.c.border_base)
+}
+
+/// A box that scrolls inside when what it holds is taller than `high`.
+pub fn scroll_box(k: &Kit, key: String, high: f32, body: El) -> El {
+    boxed(k).fill(k.c.hover).child(
+        col()
+            .key(key)
+            .w_full()
+            .max_h(high)
+            .px(SP_3)
+            .py(SP_2)
+            .scroll(ScrollSpec::default())
+            .child(body),
+    )
+}
+
+/// Fixed-width words as they came. They come between the fences of Markdown, with the language that says how to colour them.
+pub fn code(k: &Kit, fenced: &str) -> El {
+    let none = Color::TRANSPARENT;
+    let style = words(k)
+        .code_block(none, none)
+        .code_block_padding(0.0, 0.0)
+        .code_margin(0.0, 0.0);
+    Markdown::new(fenced)
+        .wrap_code(true)
+        .render(&style)
+        .w_full()
+}
+
+/// The command of a step, in its box.
+pub fn input_box(k: &Kit, fenced: &str) -> El {
+    boxed(k).px(SP_3).py(SP_2).child(
+        col()
+            .w_full()
+            .max_h(INPUT_H)
+            .clip_rounded(0.0)
+            .child(code(k, fenced)),
+    )
+}
+
+/// What a step changed and the pictures it brought, one under the other in a box.
+pub fn brought(k: &Kit, parts: Vec<El>) -> El {
+    boxed(k).clip_rounded(RAD_MD).children(parts)
+}
+
+/// One changed file: its path and the lines that left and came.
+pub fn diff(k: &Kit, path: String, gone: &[&str], come: &[&str]) -> El {
+    let lines = |sign: char, lines: &[&str], ink: Color| {
+        let one = |l: &&str| {
+            text(format!("{sign} {l}"))
+                .font(k.ty.mono)
+                .color(ink)
+                .wrap()
+                .w_full()
+                .px(SP_3)
+                .fill(ink.alpha(0.10))
+                .selectable(true)
+        };
+        lines.iter().map(one).collect::<Vec<_>>()
+    };
+    let path = text(path)
+        .font(k.ty.mono)
+        .color(k.c.text_faint)
+        .truncate()
+        .px(SP_3)
+        .py(SP_2);
+    col()
+        .w_full()
+        .border_sides([LINE, 0.0, 0.0, 0.0], k.c.border_muted)
+        .child(path)
+        .children(lines('-', gone, k.c.danger.fg))
+        .children(lines('+', come, k.c.success.fg))
+}
+
+/// One call of a subagent.
+pub fn sub_step(k: &Kit, is: Going, name: String, detail: Option<String>) -> El {
+    let ink = if is == Going::Failed {
+        k.c.danger.fg
+    } else {
+        k.c.text_base
+    };
+    row()
+        .w_full()
+        .min_w(0.0)
+        .gap(SP_2)
+        .items_center()
+        .child(going(k, is, IC_XS))
+        .child(text(name).font(k.ty.small).color(ink))
+        .children(detail.map(|d| {
+            text(d)
+                .font(TextStyle {
+                    size: TXT_SM,
+                    ..k.ty.mono
+                })
+                .color(k.c.text_faint)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+        }))
+}
+
+/// A person's words. The caller gives the words with their links; `more` is the way to the rest of a long message, and `cut` hides it.
+pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
+    let said = said.font(k.ty.ui).color(k.c.text_base).wrap();
+    let said = if cut {
+        // The last lines sink in the bubble: the words fade, and its colour is behind them.
+        el().w_full()
+            .h(CUT_H)
+            .clip_rounded(0.0)
+            .mask_fade_y(0.0, CUT_FADE / CUT_H)
+            .child(said.w_full())
+    } else {
+        said
+    };
+    let bubble = col()
+        .max_w(BUBBLE_W)
+        .min_w(0.0)
+        .shrink()
+        .px(SP_4)
+        .py(SP_3)
+        .radius(RAD_LG)
+        .fill(k.c.layer_02)
+        .child(said)
+        .children(more.map(|m| m.pt(SP_3)));
+    // Only a row shrinks it when the window is narrower than it.
+    row().w_full().justify_end().child(bubble)
+}
+
+/// Seen while the pointer or the keyboard is on the group; the room is always there, so nothing moves.
+pub fn on_hover(e: El) -> El {
+    e.group_opacity(0.0, 1.0)
+}
+
+/// Words that are pressed inside a bubble or a card.
+pub fn quiet_link(k: &Kit, key: String, said: String) -> El {
+    let link = row()
+        .key(key)
+        .role("button")
+        .hover_group()
+        .focusable(true)
+        .press_on_return()
+        .child(
+            text(said)
+                .font(k.ty.ui)
+                .color(k.c.text_base)
+                .group_color(k.c.text_muted),
+        );
+    k.focus_ring(link, LINE, 0.0)
+}
+
+/// A break in the conversation: a rule with words in the middle.
+pub fn divider(k: &Kit, i: Option<&'static Icon>, said: String, strong: bool) -> El {
+    let rule = || el().grow(1.0).h(LINE).fill(k.c.border_muted);
+    let font = if strong {
+        TextStyle {
+            weight: 600.0,
+            ..k.ty.small
+        }
+    } else {
+        k.ty.text_small
+    };
+    row()
+        .w_full()
+        .gap(SP_2)
+        .py(SP_1)
+        .items_center()
+        .child(rule())
+        .children(i.map(|i| small_icon(k, i)))
+        .child(text(said).font(font).color(k.c.text_faint).wrap().shrink())
+        .child(rule())
+}
+
+/// An icon and one line, both in `ink`.
+pub fn remark(k: &Kit, i: Option<El>, said: String, ink: Color) -> El {
+    row().w_full().gap(SP_2).items_center().children(i).child(
+        text(said)
+            .font(k.ty.text_small)
+            .color(ink)
+            .truncate()
+            .min_w(0.0)
+            .shrink(),
+    )
+}
+
+/// What went wrong: the headline, what was said and its notes, with what can be done at the end.
+pub fn trouble(
+    k: &Kit,
+    i: &'static Icon,
+    passes: bool,
+    headline: String,
+    said: String,
+    notes: Vec<String>,
+    actions: El,
+) -> El {
+    let tone = if passes {
+        k.c.warning.fg
+    } else {
+        k.c.danger.fg
+    };
+    let note = |s| text(s).font(k.ty.small).color(k.c.text_faint);
+    let notes = (!notes.is_empty()).then(|| {
+        row()
+            .pt(SP_1)
+            .gap(SP_2)
+            .flex_wrap()
+            .children(notes.into_iter().map(note))
+    });
+    row()
+        .role("alert")
+        .w_full()
+        .gap(SP_2)
+        .items_start()
+        .child(
+            row()
+                .h(LEAD_BASE)
+                .items_center()
+                .child(icon(i, IC_SM).color(tone).a11y_hidden()),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .gap(SP_1)
+                .child(text(headline).font(k.ty.ui_medium).color(tone).wrap())
+                .child(
+                    text(said)
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .wrap()
+                        .selectable(true),
+                )
+                .children(notes),
+        )
+        .child(actions)
+}
+
+/// The box of a run or of something done to a card: a line and what goes under it.
+pub fn card_box(k: &Kit) -> El {
+    boxed(k)
+        .border(LINE, k.c.border_muted)
+        .gap(SP_1)
+        .px(SP_3)
+        .py(SP_2)
+}
+
+/// A state of a card on the board, as a chip.
+pub fn chip(k: &Kit, said: String, ink: Color) -> El {
+    text(said)
+        .font(k.ty.small)
+        .color(ink)
+        .px(SP_2)
+        .radius(LEAD_SM / 2.0)
+        .fill(ink.alpha(if k.dark { 0.16 } else { 0.12 }))
+}
+
+/// Something done to a card or a session: what, its title, and the chips of where it went.
+pub struct Done {
+    pub icon: El,
+    pub headline: String,
+    pub live: bool,
+    pub failed: bool,
+    pub title: Option<String>,
+    pub chips: Vec<El>,
+    /// A press goes somewhere.
+    pub leads: bool,
+}
+
+pub fn done_line(k: &Kit, key: String, d: Done) -> El {
+    let ink = if d.failed {
+        k.c.danger.fg
+    } else {
+        k.c.text_base
+    };
+    let headline = if d.live {
+        shimmer(k, d.headline, k.ty.ui, k.c.text_muted)
+    } else {
+        text(d.headline).font(k.ty.ui).color(ink)
+    };
+    let arrow = |n| (n > 0).then(|| small_icon(k, &icons::CARET_RIGHT));
+    let chips = d
+        .chips
+        .into_iter()
+        .enumerate()
+        .flat_map(|(n, chip)| [arrow(n), Some(chip)])
+        .flatten();
+    let line = row()
+        .key(key)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .min_h(LEAD_MD)
+        .gap(SP_2)
+        .items_center()
+        .child(d.icon)
+        .child(headline)
+        .children(d.title.map(|t| {
+            text(t)
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .truncate()
+                .min_w(0.0)
+                .shrink()
+        }))
+        .children(chips);
+    if !d.leads {
+        return line;
+    }
+    let line = line.role("link").focusable(true).press_on_return();
+    k.focus_ring(line, LINE, 0.0)
+}
+
+/// The arrow of a card, which opens the rest of it: a button of its own, because the card's line leads somewhere.
+pub fn fold(k: &Kit, key: String, open: bool, label: String) -> El {
+    let arrow = caret(k, open)
+        .key(key)
+        .role("button")
+        .label(label)
+        .expanded(open)
+        .focusable(true)
+        .press_on_return();
+    k.focus_ring(arrow, LINE, 0.0)
+}
+
+/// A line under the head of a card, where its words start.
+pub fn card_note(k: &Kit, said: String, lines: Option<usize>) -> El {
+    let note = text(said)
+        .font(TextStyle {
+            line_height: LEAD_SM,
+            ..k.ty.text_small
+        })
+        .color(k.c.text_faint)
+        .wrap()
+        .w_full();
+    let note = match lines {
+        Some(n) => note.max_lines(n),
+        None => note,
+    };
+    note.pl(GLYPH + SP_2)
+}
+
+/// The head of a run: how it goes, its name, what it was asked and for how long.
+pub fn run_head(
+    k: &Kit,
+    is: Going,
+    name: String,
+    args: Option<String>,
+    time: Option<String>,
+) -> El {
+    let ink = if is == Going::Failed {
+        k.c.danger.fg
+    } else {
+        k.c.text_base
+    };
+    row()
+        .w_full()
+        .min_w(0.0)
+        .gap(SP_2)
+        .items_center()
+        .child(run_mark(k, is))
+        .child(text(name).font(k.ty.ui_medium).color(ink))
+        .child(
+            text(args.unwrap_or_default())
+                .font(k.ty.mono)
+                .color(k.c.text_muted)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink(),
+        )
+        .children(time.map(|t| text(t).font(k.ty.small).color(k.c.text_faint)))
+}
+
+/// What a run is doing and how far it is. `done` is `None` when nobody knows: a piece crosses the bar.
+pub fn run_progress(k: &Kit, phase: String, count: Option<String>, done: Option<f32>) -> El {
+    let piece = |w: f32| {
+        el().h_full()
+            .w_frac(w)
+            .radius(BAR / 2.0)
+            .fill(k.c.text_muted)
+    };
+    let bar = match done {
+        Some(done) => piece(done.clamp(0.0, 1.0)).motion(moves(k).base()),
+        None if moves(k).reduced => piece(PIECE),
+        // Its own width is the unit: it starts one before the bar and ends one after it.
+        None => piece(PIECE).looping(
+            LoopSpec::slide(2.0, [-1.0, 0.0], [1.0 / PIECE, 0.0])
+                .easing(Easing::LINEAR)
+                .fps(LOOP_RATE),
+        ),
+    };
+    let head = row()
+        .w_full()
+        .gap(SP_2)
+        .items_center()
+        .child(
+            text(phase)
+                .font(k.ty.text_small)
+                .color(k.c.text_muted)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink(),
+        )
+        .children(count.map(|n| text(n).font(k.ty.small).color(k.c.text_faint)));
+    col().w_full().gap(SP_1).pl(GLYPH + SP_2).child(head).child(
+        row()
+            .w_full()
+            .h(BAR)
+            .radius(BAR / 2.0)
+            .fill(k.c.layer_03)
+            .clip_rounded(BAR / 2.0)
+            .child(bar),
+    )
+}
+
+/// A place in a queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Mine,
+    Others,
+    Free,
+}
+
+/// The places of a queue and how many wait for one.
+pub fn places(k: &Kit, all: &[Place], waiting: usize) -> El {
+    let one = |p: &Place| {
+        let e = el().size(SQUARE, SQUARE).radius(BAR);
+        match p {
+            Place::Mine => e.fill(k.c.text_accent),
+            Place::Others => e.fill(k.c.text_accent.alpha(0.4)),
+            Place::Free => e.border(LINE, k.c.text_muted.alpha(0.55)),
+        }
+    };
+    let more = (waiting > 0).then(|| {
+        text(format!("+{waiting}"))
+            .font(k.ty.small)
+            .color(k.c.text_faint)
+    });
+    row()
+        .gap(SP_1)
+        .items_center()
+        .a11y_hidden()
+        .child(row().gap(BAR).children(all.iter().map(one)))
+        .children(more)
+}
+
+/// Why a run waits, with the places it waits for.
+pub fn run_waits(k: &Kit, why: String, queues: Vec<El>) -> El {
+    row()
+        .w_full()
+        .gap(SP_2)
+        .items_center()
+        .pl(GLYPH + SP_2)
+        .child(
+            text(why)
+                .font(k.ty.text_small)
+                .color(k.c.text_muted)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink(),
+        )
+        .children(queues)
+}
+
+/// The first lines of what went wrong in a run.
+pub fn run_errors(k: &Kit, lines: Vec<String>, more: Option<String>) -> El {
+    let mono = TextStyle {
+        size: TXT_SM,
+        line_height: LEAD_SM,
+        ..k.ty.mono
+    };
+    let line = |s, ink| text(s).font(mono).color(ink).truncate();
+    col()
+        .w_full()
+        .min_w(0.0)
+        .pl(GLYPH + SP_2)
+        .children(lines.into_iter().map(|l| line(l, k.c.text_muted)))
+        .children(more.map(|m| line(m, k.c.text_faint)))
+}
+
+/// Where the agent is in its plan.
+/// `done` is how many steps are and how many there are.
+pub fn plan_line(
+    k: &Kit,
+    key: String,
+    open: bool,
+    now: String,
+    count: String,
+    done: (usize, usize),
+) -> El {
+    let done = done.0 as f32 / done.1.max(1) as f32;
+    let track = row()
+        .w(PLAN_W)
+        .h(SP_1)
+        .radius(SP_1 / 2.0)
+        .fill(k.c.layer_03)
+        .clip_rounded(SP_1 / 2.0)
+        .child(
+            el().h_full()
+                .w_frac(done.clamp(0.0, 1.0))
+                .fill(k.c.success.fg)
+                .motion(moves(k).base()),
+        );
+    let line = row()
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .py(SP_1)
+        .gap(SP_2)
+        .items_center()
+        .radius(RAD_SM)
+        .hover_fill(k.c.hover)
+        .role("button")
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .child(small_icon(k, &icons::LIST_CHECKS))
+        .child(
+            text(now)
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink(),
+        )
+        .child(text(count).font(k.ty.ui).color(k.c.text_faint))
+        .child(track)
+        .child(caret(k, open));
+    k.focus_ring(line, LINE, 0.0)
+}
+
+pub fn plan_step(k: &Kit, is: Going, said: String) -> El {
+    let (font, ink) = match is {
+        Going::Done => (k.ty.ui, k.c.text_faint),
+        Going::Running => (k.ty.ui_medium, k.c.text_base),
+        _ => (k.ty.ui, k.c.text_base),
+    };
+    let end = said.len();
+    let words = text(said).font(font).color(ink).wrap().shrink();
+    let words = if is == Going::Done {
+        words.strike(0, end, None)
+    } else {
+        words
+    };
+    row()
+        .w_full()
+        .min_h(GLYPH_LG)
+        .gap(SP_2)
+        .items_center()
+        .child(row().w(SP_4).justify_center().child(going(k, is, IC_SM)))
+        .child(words)
+}
+
+/// A picture, whole and never larger than it is, or the room kept for it with why it is not there.
+pub fn picture(k: &Kit, name: &str, image: Option<&Image>, high: f32, why: String) -> El {
+    let frame = |e: El| e.radius(RAD_SM).border(LINE, k.c.border_muted);
+    let ready = image.filter(|i| i.is_ready());
+    let size = ready.and_then(|i| Some((i, i.intrinsic_size().or(i.size().map(points))?)));
+    let Some((image, [w, h])) = size.filter(|(_, [w, h])| *w > 0.0 && *h > 0.0) else {
+        return frame(row())
+            .size(PICTURE_W, PICTURE_H.min(high))
+            .fill(k.c.layer_03)
+            .items_center()
+            .justify_center()
+            .child(text(why).font(k.ty.small).color(k.c.text_muted).px(SP_2));
+    };
+    let (w, h) = (w * ZOOM, h * ZOOM);
+    let shown = (high / h).min(TALK_W / w).min(1.0);
+    frame(el())
+        .role("img")
+        .label(name.to_string())
+        .w(w * shown)
+        .max_w_full()
+        .aspect_ratio(w / h)
+        .pixels_fit(image.pixels(), SurfaceFit::Fit)
+}
+
+fn points([w, h]: [u32; 2]) -> [f32; 2] {
+    [w as f32, h as f32]
+}
+
+/// Several pictures side by side; the ones that do not fit are reached by scrolling.
+pub fn strip(key: String, pictures: Vec<El>) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .gap(SP_2)
+        .items_start()
+        .scroll_x()
+        .children(pictures)
+}
+
+/// A small picture at the end of a line.
+pub fn thumb(k: &Kit, image: Option<&Image>) -> El {
+    let ready = image.filter(|i| i.is_ready());
+    let ratio = ready
+        .and_then(|i| i.size())
+        .filter(|[_, h]| *h > 0)
+        .map_or(1.0, |[w, h]| w as f32 / h as f32);
+    let cell = el()
+        .size((THUMB_H * ratio).clamp(THUMB_H, THUMB_W), THUMB_H)
+        .radius(SP_1)
+        .fill(k.c.layer_03)
+        .border(LINE, k.c.border_muted);
+    match ready {
+        Some(i) => cell.pixels_fit(i.pixels(), SurfaceFit::Fill),
+        None => cell,
+    }
+}
+
+pub fn thumbs(k: &Kit, cells: Vec<El>, more: usize) -> El {
+    let more = (more > 0).then(|| {
+        text(format!("+{more}"))
+            .font(k.ty.small)
+            .color(k.c.text_faint)
+    });
+    row()
+        .gap(SP_1)
+        .items_center()
+        .children(cells)
+        .children(more)
+}
+
+/// A file: attached by the person, or delivered by the agent.
+pub fn file(k: &Kit, i: &'static Icon, name: String, about: String) -> El {
+    let slot = row()
+        .size(FILE_ICON, FILE_ICON)
+        .radius(RAD_SM)
+        .fill(k.c.layer_03)
+        .items_center()
+        .justify_center()
+        .child(icon(i, GLYPH).color(k.c.text_faint).a11y_hidden());
+    row()
+        .w_full()
+        .max_w(FILE_W)
+        .gap(SP_3)
+        .px(SP_3)
+        .py(SP_2)
+        .items_center()
+        .radius(RAD_MD)
+        .border(LINE, k.c.border_muted)
+        .fill(k.c.layer_01)
+        .child(slot)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .child(
+                    text(name)
+                        .font(k.ty.text_small)
+                        .color(k.c.text_base)
+                        .truncate(),
+                )
+                .child(
+                    text(about)
+                        .font(k.ty.small)
+                        .color(k.c.text_faint)
+                        .truncate(),
+                ),
+        )
+}
+
+/// Bars, or a line when the order says something.
+pub fn chart(
+    k: &Kit,
+    key: String,
+    title: Option<String>,
+    points: &[(String, f64)],
+    line: bool,
+) -> El {
+    let named = title.clone().unwrap_or_default();
+    let ink = k.c.text_accent;
+    let drawn = if line {
+        let values: Vec<f32> = points.iter().map(|p| p.1 as f32).collect();
+        LineChart::new(key)
+            .label(named.clone())
+            .labels(points.iter().map(|p| p.0.clone()))
+            .series_colored(named, values, ink)
+            .height(CHART_H)
+            .build(k)
+    } else {
+        BarChart::new(key)
+            .label(named)
+            .bars(points.iter().map(|(name, v)| (name.clone(), *v as f32)))
+            .color(ink)
+            .height(CHART_H)
+            .build(k)
+    };
+    let title = title.map(|t| text(t).font(k.ty.ui_medium).color(k.c.text_base).wrap());
+    boxed(k)
+        .padding(SP_4)
+        .gap(SP_2)
+        .radius(RAD_LG)
+        .fill(k.c.layer_01)
+        .children(title)
+        .child(drawn)
+}
+
+/// A drawing in a language nothing here draws: its source, under the name of the language.
+pub fn source_box(k: &Kit, language: &str, fenced: &str) -> El {
+    let name = text(language.to_string())
+        .font(k.ty.small)
+        .color(k.c.text_faint);
+    boxed(k)
+        .child(
+            row()
+                .w_full()
+                .px(SP_3)
+                .py(SP_2)
+                .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted)
+                .child(name),
+        )
+        .child(col().w_full().padding(SP_3).child(code(k, fenced)))
+}
+
+/// Something in the corner of a block, seen while the pointer or the keyboard is on the block.
+pub fn cornered(block: El, corner: El) -> El {
+    col().w_full().hover_group().child(block).child(
+        corner
+            .pin(None, Some(SP_1), Some(SP_1), None)
+            .group_opacity(0.0, 1.0),
+    )
+}
+
+/// Moves are only for what came while the conversation was on screen.
+pub fn arrives(e: El) -> El {
+    e.transition(fade())
+}
