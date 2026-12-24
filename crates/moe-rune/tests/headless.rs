@@ -3,6 +3,13 @@
 use std::path::Path;
 use std::process::Command;
 
+use moe_kit::check::{Broken, Rule, broken};
+use moe_kit::{WINDOW, WINDOW_MIN};
+use moe_rune::app::app;
+use moe_rune::fixture::{Scenario, state};
+use moe_rune::parts::part;
+use rune::Env;
+
 const PROGRAM: &str = env!("CARGO_BIN_EXE_moe-rune-fixture");
 
 fn out(name: &str) -> String {
@@ -22,6 +29,32 @@ fn said(program: &mut Command) -> String {
     let said = String::from_utf8_lossy(&done.stderr).into_owned();
     assert!(done.status.success(), "{program:?}: {said}");
     said
+}
+
+const FRAME: f64 = 1.0 / 30.0;
+
+/// MOE-1102: in the smallest window the bubble of the person's message goes past the left of the conversation. Its correction takes this away.
+fn known(size: (f32, f32), found: &Broken) -> bool {
+    size == WINDOW_MIN && found.rule == Rule::TextCut && format!("{found:?}").contains("\"Pedido ")
+}
+
+/// The rules of every screen (`moe_kit::check`), in both themes; the smallest window is where things are cut and pushed out.
+fn keeps_the_rules(scene: &str, secs: f64) {
+    for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+        let scenes = app(state(Scenario::Ready)).spec.scenes;
+        let mut state = state(Scenario::Ready);
+        scenes.iter().find(|s| s.0 == scene).unwrap().1(&mut state);
+        let mut rt = app(state).headless_runtime(size, Env::new(dark, 1.0));
+        for _ in 0..(secs / FRAME) as usize {
+            rt.frame(FRAME);
+        }
+        let mut found = broken(&rt, part);
+        found.retain(|b| !known(size, b));
+        assert!(
+            found.is_empty(),
+            "in {scene}, {size:?}, dark: {dark}: {found:#?}"
+        );
+    }
 }
 
 #[test]
@@ -77,10 +110,15 @@ fn every_state_is_drawn() {
         ("project-remove", "3", "A pasta e as sessões continuam"),
         ("group-name", "3", "group-save"),
         ("notices", "3", "há 10 min · Falta pouco"),
+        ("github", "3", "github-form"),
     ];
+    for (scene, _) in app(state(Scenario::Ready)).spec.scenes {
+        assert!(states.iter().any(|s| s.0 == *scene), "{scene} is not here");
+    }
     // One program per scene and theme, four scenes at a time (`threads-required` in .config/nextest.toml).
     let next = std::sync::atomic::AtomicUsize::new(0);
     let draw = |(scene, at, expected): (&str, &str, &str)| {
+        keeps_the_rules(scene, at.parse().unwrap());
         let images = ["light", "dark"].map(|theme| {
             let name = format!("{scene}-{at}-{theme}");
             let (png, tree) = (out(&format!("{name}.png")), out(&format!("{name}.json")));
@@ -99,7 +137,9 @@ fn every_state_is_drawn() {
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| {
-                while let Some(state) = states.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                while let Some(state) =
+                    states.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
                     draw(*state);
                 }
             });
