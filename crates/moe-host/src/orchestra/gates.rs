@@ -228,7 +228,7 @@ impl GateConfig {
     }
 }
 
-/// The per-binary test cache of the integrate gate (ADR 0117): `MOE_GATE_CACHE_DIR` is a directory of Moe's data dir private to the project
+/// The memory of the tests that passed, of both gates (ADR 0117, 0154): `MOE_GATE_CACHE_DIR` is a directory of Moe's data dir private to the project
 /// (its folder name and a hash of the path), and `MOE_GATE_NO_CACHE=1` when `gate_test_cache = false`. A `MOE_GATE_NO_CACHE` already in Moe's
 /// own environment (a manual run of one round) is passed through by the shell, so it needs nothing here.
 pub fn cache_env(root: &Path, data: &Path) -> Vec<(&'static str, String)> {
@@ -239,7 +239,7 @@ pub fn cache_env(root: &Path, data: &Path) -> Vec<(&'static str, String)> {
     let name = root.file_name().map_or_else(|| "project".into(), |n| n.to_string_lossy().replace(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_', "_"));
     let mut env = vec![("MOE_GATE_CACHE_DIR", data.join("gate-cache").join(format!("{name}-{hash:016x}")).to_string_lossy().into_owned())];
     if worktree_scripts(root).and_then(|s| s.gate_test_cache) == Some(false) {
-        tracing::info!(root = %root.display(), "gate_test_cache is off: the integrate runs every test binary");
+        tracing::info!(root = %root.display(), "gate_test_cache is off: the gates run every test");
         env.push(("MOE_GATE_NO_CACHE", "1".into()));
     }
     env
