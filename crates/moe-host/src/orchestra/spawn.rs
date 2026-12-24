@@ -53,6 +53,13 @@ pub struct SpawnRequest {
 /// The answer: the worker's JSON, or the text of a hold or a refusal.
 pub type SpawnReply = Result<String, String>;
 
+/// The user's go-ahead for a card that does not reach the gate now. Why it was not recorded, if it was not.
+fn acknowledge_early(card: &moe_db::Card) -> Option<String> {
+    let result = super::acknowledge_consequences(card);
+    tracing::info!(card = card.id, ?result, "spawn_worker did not start the card; its acknowledgement");
+    result.err()
+}
+
 impl Host {
     /// `spawn_worker`, decided on the actor. The answer arrives on the channel: at once for a refusal or a hold, after the lease for a start.
     pub fn spawn_worker(&mut self, req: SpawnRequest) -> oneshot::Receiver<SpawnReply> {
@@ -77,6 +84,10 @@ impl Host {
         let full = match self.spawn_check(&project, &card, free) {
             Ok(full) => full,
             Err(e) => {
+                // Refused, but the user's go-ahead stands: the card may start later from the line, without `acknowledged` (card #1156).
+                if acknowledged && queue_enabled(&project) {
+                    acknowledge_early(&card);
+                }
                 let _ = tx.send(Err(e.text));
                 return;
             }
@@ -133,11 +144,12 @@ impl Host {
 
     /// The answer of a spawn that joined the queue: never an error, the place in line (and why, when the card could not start at once).
     /// `acknowledged` is written on the card now: whoever starts it later (Autopilot) does not carry it. Without a report there is nothing to
-    /// acknowledge yet, and the answer says so.
+    /// acknowledge yet, and the answer says so. It is written before the card takes its place: a card in `needs_you` cannot queue, and that
+    /// refusal must not lose the go-ahead (card #1156).
     fn queued_reply(&mut self, project: &Path, card: &moe_db::Card, mode: QueueMode, acknowledged: bool, why: Option<&str>) -> SpawnReply {
         let id = card.id;
+        let unrecorded = if acknowledged { acknowledge_early(card).filter(|_| super::gate_enabled()) } else { None };
         let pos = self.queue_card(project, id, mode.place())?;
-        let unrecorded = if acknowledged { super::acknowledge_consequences(card).err().filter(|_| super::gate_enabled()) } else { None };
         let ack_note = unrecorded.map_or_default(|e| format!(". The acknowledgement was not recorded: {e}"));
         let autopilot = self.autopilot_on(project);
         let text = format!("queued: card {id_code} is number {pos} in line{}{}", why.map_or_default(|w| format!(" ({w})")), if autopilot { "; Autopilot starts it when a slot opens" } else { "; Autopilot is off for this project, so call spawn_worker again when a slot opens" }, id_code = store::code_of(id));
