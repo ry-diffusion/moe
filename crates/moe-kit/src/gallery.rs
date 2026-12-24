@@ -292,16 +292,18 @@ impl Side<'_> {
         out.push(self.title("icons", [self.icons()]));
         out.push(self.title("overlays", self.overlays(layer, window)));
         out.push(
-            floating(
-                k,
-                Glass::Solid,
-                button(
+            row().child(
+                floating(
                     k,
-                    &self.key("floating-button"),
-                    Button::new("Floating").on_press(|_: &mut Gallery| {}),
-                ),
-            )
-            .key(self.key("floating")),
+                    Glass::Solid,
+                    button(
+                        k,
+                        &self.key("floating-button"),
+                        Button::new("Floating").on_press(|_: &mut Gallery| {}),
+                    ),
+                )
+                .key(self.key("floating")),
+            ),
         );
         let words = text("A card and what is in it.")
             .font(k.ty.ui)
@@ -471,11 +473,7 @@ impl Side<'_> {
             |d| {
                 let close = Button::new("Close").on_press(|s: &mut Gallery| s.open = None);
                 d.description("It came from the button.")
-                    .footer(
-                        row()
-                            .padding(SP_4)
-                            .child(button(k, &self.key("dialog-done"), close)),
-                    )
+                    .footer(button(k, &self.key("dialog-done"), close))
                     .on_close(|s: &mut Gallery| s.open = None)
             },
         );

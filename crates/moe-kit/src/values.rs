@@ -125,6 +125,8 @@ pub fn kit(dark: bool, moves: Moves) -> Kit {
     c.layer_04 = over(p.ink.alpha(a(0.28, 0.30)), p.content);
     (c.bg_inverse, c.bg_contrast, c.bg_icon_button_contrast) = (p.text, p.acc, p.acc);
     (c.bg_button_neutral, c.bg_accent) = (raised, p.acc);
+    // A flat button, as today's: no light on its upper half.
+    c.submit_highlight = Color::TRANSPARENT;
     (c.submit_fg, c.submit_icon) = (p.button_ink, p.button_ink);
     (c.text_base, c.text_strong, c.std_text) = (p.text, p.text, p.text);
     (c.text_muted, c.text_weak, c.text_faint) = (p.muted, p.muted, p.subtle);
