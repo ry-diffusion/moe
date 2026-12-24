@@ -363,7 +363,7 @@ impl Ui {
         let entity = cx.entity();
         // Claude's order and copy: label over a one-line description, check on the right.
         let modes: Vec<(String, String, String)> =
-            ["auto", "default", "acceptEdits", "plan", "bypassPermissions"].iter().map(|m| ((*m).to_string(), i.t(&format!("perm-{m}")), i.t(&format!("perm-{m}-d")))).collect();
+            moe_core::permrules::MODES.iter().map(|m| ((*m).to_string(), i.t(&format!("perm-{m}")), i.t(&format!("perm-{m}-d")))).collect();
         let label = modes.iter().find(|(m, ..)| *m == current).map_or_else(|| current.clone(), |(_, l, _)| l.clone());
         let header = i.t("mode");
         Button::new("mode-picker").ghost().small().label(label).moe_dropdown_with_anchor(gpui::Anchor::BottomRight, move |menu, _, _| {

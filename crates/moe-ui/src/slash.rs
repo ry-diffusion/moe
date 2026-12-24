@@ -2,6 +2,7 @@
 //! The pure parts (trigger, filter, completion) are tested below; `Ui` holds the popup state; the shell wires it to the composer.
 
 use moe_core::Cmd;
+pub use moe_core::slash::{MOE_COMMANDS, with_builtin};
 use moe_i18n::I18n;
 
 use crate::ui::Ui;
@@ -66,25 +67,6 @@ pub fn complete(text: &str, mark: char, name: &str) -> String {
     format!("{}{mark}{name} ", &text[..start])
 }
 
-/// Moe's own commands first, then the agent's without the ones Moe already has.
-pub fn with_builtin(own: Vec<Cmd>, agent: &[Cmd]) -> Vec<Cmd> {
-    let mut all = own;
-    for c in agent {
-        if !all.iter().any(|o| o.name == c.name) {
-            all.push(c.clone());
-        }
-    }
-    all
-}
-
-/// Moe's own slash commands: they never reach the agent. One table feeds both the popup and
-/// `moe_command`, so a new command is one row here and one `MoeCmd` arm in `submit_message`.
-pub const MOE_COMMANDS: [(&str, &str, &str); 3] = [
-    ("clear", "cmd-clear", ""),
-    ("remember", "cmd-remember", "[rule]"),
-    ("map", "cmd-map", ""),
-];
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum MoeCmd {
     Clear,
@@ -108,7 +90,7 @@ pub fn moe_command(text: &str) -> Option<MoeCmd> {
 pub fn commands(text: &str, q: &str, agent: &[Cmd], i18n: &I18n) -> Vec<Cmd> {
     // /clear, /remember, and /map work on the whole composer input, so they are offered when "/" starts it.
     let own = if text.starts_with('/') {
-        MOE_COMMANDS.iter().map(|&(name, key, hint)| Cmd { name: name.into(), description: i18n.t(key), hint: hint.into() }).collect()
+        moe_core::slash::own(|key| i18n.t(key))
     } else {
         vec![]
     };

@@ -220,6 +220,28 @@ fn commands() -> Vec<Command> {
         Command::GetAdr { project: s("/work/demo"), number: 7 },
         Command::SetBaseBranch { project: s("/work/demo"), branch: s("main") },
         Command::MigrateSessions { project: s("/work/demo"), scope: MigrateScope::Workers, agent: s("claude"), model: Some(s("some-model")) },
+        Command::GetComposer { session_id: s("a1b2c3") },
+        Command::FindInSession { session_id: s("a1b2c3"), query: s("oauth") },
+        Command::ListTasks { session_id: s("a1b2c3") },
+        Command::ReadTaskOutput { session_id: s("a1b2c3"), task: s("t-9") },
+        Command::ListPlaces { project: s("/work/demo") },
+        Command::SymbolMap { session_id: s("a1b2c3") },
+        Command::ForkSessionAt { session_id: s("a1b2c3"), index: 12 },
+        Command::RewindSession { session_id: s("a1b2c3"), index: 12, files: true },
+        Command::RetryMessage { session_id: s("a1b2c3"), index: 12 },
+        Command::EditMessage { session_id: s("a1b2c3"), index: 12 },
+        Command::OpenArtifact { session_id: s("a1b2c3"), artifact: s("report"), version: Some(2) },
+        Command::CancelTask { session_id: s("a1b2c3"), task: s("t-9") },
+        Command::CancelWatch { session_id: s("a1b2c3"), watch: s("w-1") },
+        Command::ActOnQueued { session_id: s("a1b2c3"), message: 1_780_000_000_000_001, action: QueuedAction::SendNow },
+        Command::SetSessionModel { session_id: s("a1b2c3"), agent: Some(s("codex")), model: Some(s("some-model")), effort: Some(s("high")) },
+        Command::SetPermMode { session_id: s("a1b2c3"), mode: s("plan") },
+        Command::ClearSession { session_id: s("a1b2c3") },
+        Command::RememberRule { session_id: s("a1b2c3"), rule: s("Use tabs.") },
+        Command::SetTaskPlace { project: s("/work/demo"), machine: Some(s("builder")) },
+        Command::SendSuggestion { session_id: s("a1b2c3"), index: 12 },
+        Command::WakeSession { session_id: s("a1b2c3") },
+        Command::MigrateSession { session_id: s("a1b2c3"), agent: s("codex"), account: Some(s("codex-2")), model: Some(s("some-model")) },
     ]
 }
 
@@ -268,8 +290,53 @@ fn replies() -> Vec<Reply> {
         Reply::Migrating(Migrating { sessions: vec![s("abc")] }),
         Reply::Ack,
         Reply::Pong,
+        Reply::Composer(composer()),
+        Reply::FoundItems(FoundItems { indexes: vec![3, 12] }),
+        Reply::SessionTasks(session_tasks()),
+        Reply::TaskOutput(TaskOutput { text: s("12 passed\n"), truncated: false }),
+        Reply::Places(Places { system: s("linux"), machines: vec![s("builder")], task_machine: Some(s("builder")) }),
+        Reply::Draft(Draft { text: s("Fix the parser"), images: vec![ImageRef { mime: s("image/png"), sha256: s("0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100") }], files: vec![] }),
         Reply::Unknown,
     ]
+}
+
+fn composer() -> Composer {
+    Composer {
+        agent: s("claude"),
+        account: Some(s("claude-2")),
+        model: Some(s("some-model")),
+        effort: Some(s("high")),
+        perm_mode: s("default"),
+        perm_modes: vec![s("auto"), s("default")],
+        unstarted: false,
+        engines: vec![Engine { agent: s("claude"), name: s("Claude Code"), models: vec![ModelOpt { id: s("some-model"), name: s("Some model"), efforts: vec![s("low"), s("high")] }], accounts: vec![Account { id: s("claude-2"), label: s("Work") }] }],
+        commands: vec![moe_core::Cmd { name: s("clear"), description: s("Start over"), hint: s("") }],
+        suggestion: Some(s("Run the tests")),
+        asleep_until: Some(1_780_000_000),
+        queued: vec![QueuedMessage { id: 1_780_000_000_000_001, text: s("Then the lints"), images: 1, files: 0, system: None, steering: false, changing: false }],
+        watches: vec![Watch { id: s("w-1"), target: s("demo/app#12"), state: s("watching") }],
+    }
+}
+
+fn session_tasks() -> TasksReply {
+    use moe_core::tasks::{Kind, record::State, view::{QueueSum, TaskItem}};
+    TasksReply {
+        mine: vec![TaskItem { id: s("t-9"), label: s("test"), args: s("-p demo"), kind: Kind::Test, state: State::Running, why: None, progress: None, secs: 12, ended_ago: None, session: Some(s("a1b2c3")), card: Some(7), host: None, moe: false, log: None, result: None, errors: vec![] }],
+        others: 1,
+        queues: vec![QueueSum { kind: Kind::Test, running: 1, cap: 2, waiting: 0, last: Some((State::Done, 60)) }],
+        heavy: (1, 2, 0),
+        remotes: vec![],
+    }
+}
+
+/// Card #1150: the short forms, where what is not given is not on the wire, and a refusal of the new reasons.
+#[test]
+fn the_short_forms_of_the_conversation_commands_match_their_fixtures() {
+    golden("command_open_artifact_newest", &cmd(Command::OpenArtifact { session_id: s("a1b2c3"), artifact: s("report"), version: None }));
+    golden("command_set_session_model_effort", &cmd(Command::SetSessionModel { session_id: s("a1b2c3"), agent: None, model: None, effort: Some(s("high")) }));
+    golden("command_set_task_place_here", &cmd(Command::SetTaskPlace { project: s("/work/demo"), machine: None }));
+    golden("command_migrate_session_agent", &cmd(Command::MigrateSession { session_id: s("a1b2c3"), agent: s("codex"), account: None, model: None }));
+    golden("event_error_files_not_restored", &ev(Event::Error { id: Some(RequestId(1)), error: ProtoError::because(ErrorCode::Conflict, Reason::FilesNotRestored, "src/a.rs: permission denied") }));
 }
 
 fn notice() -> Notice {
@@ -449,7 +516,8 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
     let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "reply_projects_layout",
-        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code"].map(s).into();
+        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code",
+        "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));

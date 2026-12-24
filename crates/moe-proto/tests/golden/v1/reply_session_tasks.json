@@ -1,0 +1,48 @@
+{
+  "data": {
+    "data": {
+      "heavy": [
+        1,
+        2,
+        0
+      ],
+      "mine": [
+        {
+          "args": "-p demo",
+          "card": 7,
+          "ended_ago": null,
+          "id": "t-9",
+          "kind": "test",
+          "label": "test",
+          "log": null,
+          "moe": false,
+          "progress": null,
+          "secs": 12,
+          "session": "a1b2c3",
+          "state": "running",
+          "why": null
+        }
+      ],
+      "others": 1,
+      "queues": [
+        {
+          "cap": 2,
+          "kind": "test",
+          "last": [
+            "done",
+            60
+          ],
+          "running": 1,
+          "waiting": 0
+        }
+      ],
+      "remotes": []
+    },
+    "id": "c-1",
+    "kind": "session_tasks"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

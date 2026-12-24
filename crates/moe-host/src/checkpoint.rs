@@ -53,15 +53,21 @@ pub fn exists(dir: &Path, ref_name: &str) -> bool {
     git_out(dir, &["rev-parse", "--verify", "--quiet", ref_name], &[]).is_ok()
 }
 
+/// A path for an index of our own, with nothing there yet.
+fn temp_index() -> std::path::PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("moe-ckpt-idx-{}-{seq}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
 /// Captures the current working tree (tracked + untracked non-ignored files) into `ref_name`
 /// without touching `HEAD`, the active branch, or `.git/index`.
 pub fn capture(dir: &Path, ref_name: &str) -> Result<String, String> {
     if !is_git_worktree(dir) {
         return Err("not a git worktree".into());
     }
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_idx = std::env::temp_dir().join(format!("moe-ckpt-idx-{}-{seq}", std::process::id()));
-    let _ = std::fs::remove_file(&tmp_idx);
+    let tmp_idx = temp_index();
     let idx_str = tmp_idx.display().to_string();
     let env = [("GIT_INDEX_FILE", idx_str.as_str())];
 
@@ -90,28 +96,43 @@ pub fn capture(dir: &Path, ref_name: &str) -> Result<String, String> {
 
 /// Restores `dir`'s working tree to `target_ref`, saving the current state to `backup_ref` first
 /// so nothing is ever lost irreversibly. Ignored files (e.g. `target/`, `node_modules/`) are kept.
+/// All or an error: when one file does not go back, the ones that did return to what they were.
 pub fn restore(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<RewindReport, String> {
     if !exists(dir, target_ref) {
         return Err(format!("checkpoint {target_ref} not found"));
     }
     // 1. Always capture a safety backup before modifying any files.
     capture(dir, backup_ref)?;
+    // shortcut: the way back is a plain checkout of the backup, so a file only the checkpoint had stays in the folder; nothing is lost
+    // (the backup ref has everything), upgrade when a half-restored folder is seen in practice.
+    replace_files(dir, target_ref, backup_ref).map(|removed_files| RewindReport { backup_ref: backup_ref.to_string(), removed_files }).inspect_err(|_| {
+        // In an index of its own: a lock on the folder's is one way the restore fails, and it must not stop the way back too.
+        let tmp_idx = temp_index();
+        if let Err(e) = git_out(dir, &["checkout", backup_ref, "--", "."], &[("GIT_INDEX_FILE", &tmp_idx.display().to_string())]) {
+            tracing::warn!(backup_ref, error = %e, "files not all returned after a failed restore");
+        }
+        let _ = std::fs::remove_file(&tmp_idx);
+    })
+}
 
-    // 2. Find non-ignored files added after `target_ref` (present in `backup_ref` but not in `target_ref`).
-    let added = git_out(dir, &["diff", "--name-only", "--diff-filter=A", target_ref, backup_ref], &[])?;
-    let mut removed_files = 0usize;
-    for rel in added.lines().filter(|l| !l.trim().is_empty()) {
+/// Removes the files of `dir` that only `backup_ref` has, then makes the others those of `target_ref` (without moving HEAD); how many it
+/// removed. In this order: where names ignore case, `foo.txt` renamed from `Foo.txt` is an added file and the one the checkout writes.
+fn replace_files(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<usize, String> {
+    // `-z`: names come as they are, not quoted. `--relative`: `dir` may be a folder inside the repository.
+    let added = git_out(dir, &["diff", "-z", "--name-only", "--no-renames", "--relative", "--diff-filter=A", target_ref, backup_ref], &[])?;
+    let mut removed = 0;
+    for rel in added.split('\0').filter(|l| !l.is_empty()) {
         let path = dir.join(rel);
         if path.is_file() || path.is_symlink() {
-            let _ = std::fs::remove_file(&path);
-            removed_files += 1;
+            std::fs::remove_file(&path).map_err(|e| format!("{rel}: {e}"))?;
+            removed += 1;
         }
     }
-
-    // 3. Restore all files from `target_ref` into the working tree (without moving HEAD).
-    git_out(dir, &["checkout", target_ref, "--", "."], &[])?;
-
-    Ok(RewindReport { backup_ref: backup_ref.to_string(), removed_files })
+    // Git refuses to check out a folder that had no file then: there is nothing to put back.
+    if !git_out(dir, &["ls-tree", "-r", "--name-only", target_ref, "--", "."], &[])?.is_empty() {
+        git_out(dir, &["checkout", target_ref, "--", "."], &[])?;
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -160,5 +181,82 @@ mod tests {
         assert!(!dir.join("extra.txt").exists(), "post-checkpoint file removed");
         assert_eq!(std::fs::read_to_string(dir.join("ignored.log")).unwrap(), "keep-me\n", "ignored file kept");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Card #1150: a message sent while the folder had no file goes back to that, in a new repository and in a folder of one with files.
+    #[test]
+    fn a_folder_that_had_no_file_goes_back_to_none() {
+        let dir = moe_tmp::TempPath::dir("moe-ckpt-empty");
+        git(&dir, &["init", "-q"]);
+        for (k, v) in [("user.email", "test@example.com"), ("user.name", "Test"), ("commit.gpgsign", "false")] {
+            git(&dir, &["config", k, v]);
+        }
+        capture(&dir, "refs/moe/t1").unwrap();
+        std::fs::write(dir.join("a.txt"), "x\n").unwrap();
+        assert_eq!(restore(&dir, "refs/moe/t1", "refs/moe/b1").unwrap().removed_files, 1);
+        assert!(!dir.join("a.txt").exists());
+
+        std::fs::write(dir.join("a.txt"), "x\n").unwrap();
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        capture(&sub, "refs/moe/t2").unwrap();
+        std::fs::write(sub.join("b.txt"), "y\n").unwrap();
+        assert_eq!(restore(&sub, "refs/moe/t2", "refs/moe/b2").unwrap().removed_files, 1);
+        assert!(!sub.join("b.txt").exists());
+        assert!(dir.join("a.txt").exists(), "outside the folder nothing changes");
+    }
+
+    /// Card #1150: a file renamed only in its case comes back. The hook sees the folder as the checkout leaves it, so the order is checked
+    /// also where names do not ignore case.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_renamed_only_in_its_case_comes_back() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = moe_tmp::TempPath::dir("moe-ckpt-case");
+        git(&dir, &["init", "-q"]);
+        for (k, v) in [("user.email", "test@example.com"), ("user.name", "Test"), ("commit.gpgsign", "false")] {
+            git(&dir, &["config", k, v]);
+        }
+        let hook = dir.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nls > .git/at-checkout\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("Foo.txt"), "old\n").unwrap();
+        capture(&dir, "refs/moe/t").unwrap();
+        std::fs::rename(dir.join("Foo.txt"), dir.join("foo.txt")).unwrap();
+        std::fs::write(dir.join("foo.txt"), "new\n").unwrap();
+        restore(&dir, "refs/moe/t", "refs/moe/b").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("Foo.txt")).unwrap(), "old\n");
+        assert_eq!(std::fs::read_to_string(dir.join(".git/at-checkout")).unwrap(), "Foo.txt\n", "the renamed file went before the checkout");
+    }
+
+    /// Card #1150: a restore that cannot remove one file is an error, and the files it had changed are what they were. Odd names count too.
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_that_fails_puts_the_files_back() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = moe_tmp::TempPath::dir("moe-ckpt-fail");
+        git(&dir, &["init", "-q"]);
+        for (k, v) in [("user.email", "test@example.com"), ("user.name", "Test"), ("commit.gpgsign", "false")] {
+            git(&dir, &["config", k, v]);
+        }
+        std::fs::create_dir(dir.join("ro")).unwrap();
+        std::fs::write(dir.join("a.txt"), "old\n").unwrap();
+        std::fs::write(dir.join("ro/keep.txt"), "k\n").unwrap();
+        capture(&dir, "refs/moe/t").unwrap();
+        std::fs::write(dir.join("a.txt"), "new\n").unwrap();
+        std::fs::write(dir.join("ro/é \"x\".txt"), "extra\n").unwrap();
+        std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root writes anywhere: nothing to see there.
+        let root = std::fs::write(dir.join("ro/probe"), "").is_ok();
+        let r = restore(&dir, "refs/moe/t", "refs/moe/b1");
+        std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !root {
+            assert!(r.is_err(), "{r:?}");
+            assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "new\n");
+            restore(&dir, "refs/moe/t", "refs/moe/b2").unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "old\n");
+        assert!(!dir.join("ro/é \"x\".txt").exists());
     }
 }

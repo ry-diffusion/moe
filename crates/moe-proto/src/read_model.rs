@@ -11,9 +11,10 @@ use std::path::Path;
 use std::time::{Instant, SystemTime};
 
 use moe_core::{Img, Transcript};
+use serde::{Deserialize, Serialize};
 
 /// A model the agent offers, with the efforts it takes.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelOpt {
     pub id: String,
     pub name: String,

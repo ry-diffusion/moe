@@ -1,0 +1,11 @@
+{
+  "data": {
+    "agent": "codex",
+    "effort": "high",
+    "model": "some-model",
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "set_session_model",
+  "v": 1
+}

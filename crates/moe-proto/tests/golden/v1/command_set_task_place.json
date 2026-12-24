@@ -1,0 +1,9 @@
+{
+  "data": {
+    "machine": "builder",
+    "project": "/work/demo"
+  },
+  "id": "c-1",
+  "type": "set_task_place",
+  "v": 1
+}

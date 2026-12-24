@@ -2,7 +2,8 @@
 
 use moe_kit::button::button;
 use moe_kit::containers::failure as failed;
-use moe_kit::dialog::{dialog, notices};
+use moe_kit::controls::Tone;
+use moe_kit::dialog::{Notice, dialog, notice_action, notice_body, notice_close, notices};
 use moe_kit::floating::Glass;
 use moe_kit::motion::Moves;
 use moe_kit::tree::summary;
@@ -39,18 +40,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     );
     cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
     let mut layer = Vec::new();
-    let (side, over) = if s.sidebar_hidden {
-        (sidebar::rail(s, &k), crate::connection::bar(s, &k))
-    } else {
-        (sidebar::sidebar(s, &k, &mut layer), None)
-    };
+    let side = (!s.sidebar_hidden).then(|| sidebar::sidebar(s, &k, &mut layer));
     let base = row()
         .key("window")
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
-        .child(side)
-        .child(conversation::conversation(s, &k, &mut layer, glass, over));
+        .children(side)
+        .child(conversation::conversation(s, &k, &mut layer, glass));
     peek(s, &k, &mut layer);
     card_dialog(s, &k, &mut layer, cx.window_size());
     dialogs(s, &k, &mut layer, cx.window_size());
@@ -119,7 +116,12 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let mut all: Vec<Toast> = slow
         .map(|p| {
             let doing = i.t(&format!("{}-doing", writes::what(&p.command)));
-            Toast::new(format!("slow-{}", p.id), i.t("write-slow")).description(doing)
+            let said = Notice {
+                title: i.t("write-slow"),
+                detail: Some(doing),
+                tone: Tone::Accent,
+            };
+            Toast::custom(format!("slow-{}", p.id), notice_body(k, said, None))
         })
         .collect();
     for n in &s.model.notices {
@@ -130,29 +132,38 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
             n.what,
             if done { "done" } else { "failed" }
         ));
-        let toast = Toast::new(format!("notice-{id}"), title)
-            .on_close(move |s: &mut State| {
+        let (tone, detail) = match &n.end {
+            End::Done { .. } => (Tone::Success, None),
+            End::Refused(e) => (Tone::Danger, Some(refusal(s, e.reason, &e.message))),
+            End::NotSent => (Tone::Warning, Some(i.t("write-not-sent"))),
+            End::Unknown => (Tone::Warning, Some(i.t("write-unknown"))),
+        };
+        let undo = done.then(|| {
+            notice_action(k, &format!("undo-{id}"), i.t("write-undo"), tone).on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    s.send(tx.clock(), Event::Undo(id));
+                },
+            )
+        });
+        let close = notice_close(k, &format!("dismiss-{id}"), i.t("act-close")).on_press(
+            move |s: &mut State| {
                 s.send(0.0, Event::Dismiss(id));
-            })
+            },
+        );
+        let said = Notice {
+            title,
+            detail,
+            tone,
+        };
+        let body = notice_body(k, said, undo.into_iter().chain([close]));
+        let toast = Toast::custom(format!("notice-{id}"), body)
             .on_hover_change(|s: &mut State, over, tx: &mut Tx| {
                 s.send(tx.clock(), Event::Hold(over));
             })
             .on_focus_within_change(|s: &mut State, there, tx: &mut Tx| {
                 s.send(tx.clock(), Event::Hold(there));
             });
-        all.push(match &n.end {
-            End::Done { .. } => toast.action(
-                k,
-                &i.t("write-undo"),
-                true,
-                move |s: &mut State, tx: &mut Tx| {
-                    s.send(tx.clock(), Event::Undo(id));
-                },
-            ),
-            End::Refused(e) => toast.description(refusal(s, e.reason, &e.message)),
-            End::NotSent => toast.description(i.t("write-not-sent")),
-            End::Unknown => toast.description(i.t("write-unknown")),
-        });
+        all.push(toast);
     }
     notices(k, layer, all);
 }

@@ -1,0 +1,18 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: MigrateSession {
+        session_id: "a1b2c3",
+        agent: "codex",
+        account: Some(
+            "codex-2",
+        ),
+        model: Some(
+            "some-model",
+        ),
+    },
+}

@@ -45,6 +45,8 @@ pub enum Row {
         /// `None` for the folders that are no project of the list.
         slot: Option<Slot>,
         name: Option<String>,
+        /// How many projects are in it.
+        count: usize,
         folded: bool,
         mark: Mark,
     },
@@ -65,10 +67,14 @@ pub enum Row {
         /// It is one of the board's workers.
         card: Option<(String, String)>,
         worker: bool,
+        /// The code of the engine it runs on.
+        agent: String,
+        /// It has not taken a turn yet.
+        fresh: bool,
         mark: Mark,
         archived: bool,
     },
-    /// The board's workers of a project, in one row until it is opened.
+    /// The board's workers of a project that are left out until this row is opened. `count` is how many.
     Workers {
         project: String,
         count: usize,
@@ -99,6 +105,9 @@ pub fn section_key(slot: Option<Slot>) -> String {
         None => "section-elsewhere".into(),
     }
 }
+
+/// How many of a project's workers are listed before the others are left out, as in the current interface (`moe-ui`, `tasks::SUBS_SHOWN`).
+pub const WORKERS_SHOWN: usize = 5;
 
 impl Row {
     pub fn key(&self) -> String {
@@ -214,6 +223,14 @@ pub fn waiting(look: &Look, tab: Tab) -> usize {
     look.sessions.iter().filter(here).filter(waits).count()
 }
 
+/// How many sessions of this tab are at work, whatever the filter.
+pub fn at_work(look: &Look) -> usize {
+    let here =
+        |s: &&SessionInfo| !hidden(s) && !archived(s) && (look.tab == Tab::Chats) == in_chats(s);
+    let all = look.sessions.iter().filter(here);
+    all.filter(|s| running(s)).count()
+}
+
 pub fn build(look: &Look) -> Vec<Row> {
     let row = |s: &SessionInfo, project: Option<String>, mark| Row::Session {
         id: s.session_id.clone(),
@@ -221,6 +238,8 @@ pub fn build(look: &Look) -> Vec<Row> {
         project,
         card: card_of(s, look.cards).map(|c| (c.code.clone(), c.project.clone())),
         worker: worker(s),
+        agent: s.agent.clone(),
+        fresh: s.turns == 0,
         mark,
         archived: archived(s),
     };
@@ -245,8 +264,9 @@ pub fn build(look: &Look) -> Vec<Row> {
         let up = if seen { Mark::Quiet } else { mark };
         under.mark = under.mark.max(up);
         if worker(s) {
-            under.workers_mark = under.workers_mark.max(up);
-            under.workers.push(row(s, Some(project), mark));
+            under
+                .workers
+                .push((running(s), up, row(s, Some(project), mark)));
         } else {
             under.sessions.push(row(s, Some(project), mark));
         }
@@ -285,6 +305,7 @@ pub fn build(look: &Look) -> Vec<Row> {
             out.push(Row::Section {
                 slot,
                 name,
+                count: projects.len(),
                 folded,
                 mark,
             });
@@ -307,13 +328,19 @@ pub fn build(look: &Look) -> Vec<Row> {
 #[derive(Default)]
 struct Under {
     sessions: Vec<Row>,
-    workers: Vec<Row>,
+    /// Whether it is at work, what it tells the rows above it, and its row.
+    workers: Vec<(bool, Mark, Row)>,
     mark: Mark,
-    workers_mark: Mark,
     recent: bool,
 }
 
-fn push_project(look: &Look, out: &mut Vec<Row>, slot: Option<Slot>, path: String, under: Under) {
+fn push_project(
+    look: &Look,
+    out: &mut Vec<Row>,
+    slot: Option<Slot>,
+    path: String,
+    mut under: Under,
+) {
     let everything = look.filter == Filter::All;
     let key = project_key(&path);
     let layout = look.projects.and_then(|p| p.layout.as_ref());
@@ -334,20 +361,29 @@ fn push_project(look: &Look, out: &mut Vec<Row>, slot: Option<Slot>, path: Strin
     if under.sessions.is_empty() && under.workers.is_empty() {
         out.push(Row::Nothing { of: key });
     }
-    out.extend(under.sessions);
-    if !under.workers.is_empty() {
-        let shut = look.folds.get(&workers_key(&path)).copied().unwrap_or(true);
-        let folded = everything && shut;
-        out.push(Row::Workers {
+    // The ones at work first; the sort keeps the Host's order among equals.
+    under.workers.sort_by_key(|w| !w.0);
+    let shut = look.folds.get(&workers_key(&path)).copied().unwrap_or(true);
+    let folds = everything && under.workers.len() > WORKERS_SHOWN;
+    let rest = under.workers.split_off(if folds {
+        WORKERS_SHOWN
+    } else {
+        under.workers.len()
+    });
+    out.extend(under.workers.into_iter().map(|w| w.2));
+    if folds {
+        let more = Row::Workers {
             project: path,
-            count: under.workers.len(),
-            folded,
-            mark: under.workers_mark,
-        });
-        if !folded {
-            out.extend(under.workers);
+            count: rest.len(),
+            folded: shut,
+            mark: rest.iter().map(|w| w.1).max().unwrap_or_default(),
+        };
+        if !shut {
+            out.extend(rest.into_iter().map(|w| w.2));
         }
+        out.push(more);
     }
+    out.extend(under.sessions);
 }
 
 /// The rows that have to be open for this session to be seen.

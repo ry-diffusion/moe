@@ -1,13 +1,13 @@
 //! Switch, tabs, field, tag and tooltip.
 
-use rune::{Color, El, Tx, Vec2, row};
+use rune::{Color, El, Icon, Tx, Vec2, el, icon, row};
 use rune_kit::{
     Badge, ControlSize, Field, Kit, Placement, SegmentedControl, State, Switch, TextInput, Tooltip,
 };
 
 use crate::button::{is_down, pressable};
 use crate::motion::{grow_last, shake};
-use crate::values::{LINE, TAB_GAP, TAB_PAD};
+use crate::values::{DOT_ROW, IC_MD, LINE, SEG_H, SEG_ICON_W, SEG_RADIUS, TAB_GAP, TAB_PAD};
 
 /// The knob slides on the kit's spring and gets longer while it is held.
 pub fn switch(k: &Kit, key: &str, s: Switch) -> El {
@@ -57,6 +57,47 @@ pub(crate) fn tabs_in<S: 'static>(
         .key(key.to_string())
 }
 
+/// The switch of icons in the bar (`sidebar_tabs.rs`): the picked one is on a pill as large as its place. An icon with `true` has a dot, for
+/// something that waits there; its label says it in words.
+pub fn icon_tabs<S: 'static>(
+    k: &Kit,
+    key: &str,
+    all: &[(String, &'static Icon, bool)],
+    on: usize,
+    pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
+) -> El {
+    let k = &mut k.clone();
+    if let Some(m) = &mut k.metrics.segmented {
+        (m.height, m.radius) = (SEG_H, SEG_RADIUS);
+        (m.inset, m.gap) = (0.0, 0.0);
+    }
+    let named: Vec<(&str, &'static Icon)> = all.iter().map(|(l, i, _)| (&**l, *i)).collect();
+    let mark = k.c.warning.fg;
+    let tabs = SegmentedControl::icons_only(&named, Some(on))
+        .segment_size(SEG_ICON_W, SEG_H)
+        .icon_size(IC_MD);
+    all.iter()
+        .enumerate()
+        .filter(|(_, tab)| tab.2)
+        .fold(tabs, |tabs, (i, tab)| {
+            let drawn: &'static Icon = tab.1;
+            tabs.icon_with(i, move |ink| {
+                let dot = el()
+                    .pin(None, Some(0.0), Some(0.0), None)
+                    .size(DOT_ROW, DOT_ROW)
+                    .radius(DOT_ROW / 2.0)
+                    .fill(mark);
+                el().size(IC_MD, IC_MD)
+                    .child(icon(drawn, IC_MD).color(ink))
+                    .child(dot)
+            })
+        })
+        .as_tabs()
+        .on_pick(pick)
+        .build(k)
+        .key(key.to_string())
+}
+
 /// The room for each tab to be as wide as its words, so that the mark stretches on its way (`rune-kit` makes them equal otherwise).
 fn tabs_width(k: &Kit, labels: &[String]) -> f32 {
     let words = labels
@@ -91,6 +132,17 @@ pub enum Tone {
     Success,
     Warning,
     Danger,
+}
+
+/// The colour of a mark or a word in this tone.
+pub(crate) fn ink(k: &Kit, tone: Tone) -> Color {
+    match tone {
+        Tone::Neutral => k.c.text_faint,
+        Tone::Accent => k.c.text_accent,
+        Tone::Success => k.c.success.fg,
+        Tone::Warning => k.c.warning.fg,
+        Tone::Danger => k.c.danger.fg,
+    }
 }
 
 pub fn tag(k: &Kit, label: &str, tone: Tone) -> El {

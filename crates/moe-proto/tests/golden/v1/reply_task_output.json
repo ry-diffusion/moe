@@ -1,0 +1,14 @@
+{
+  "data": {
+    "data": {
+      "text": "12 passed\n",
+      "truncated": false
+    },
+    "id": "c-1",
+    "kind": "task_output"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

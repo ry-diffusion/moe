@@ -430,7 +430,12 @@ impl crate::host::Host {
     /// The permission mode of the open session: takes effect now, so what already waits is answered by it.
     /// False when no session is open (the shell still remembers the mode for the next new one).
     pub fn set_perm_mode(&mut self, mode: &str) -> bool {
-        let Some(s) = self.current.and_then(|id| self.session_mut(id)) else { return false };
+        self.current.is_some_and(|id| self.set_session_mode(id, mode))
+    }
+
+    /// The permission mode of session `sid`; what already waits is answered by it.
+    pub fn set_session_mode(&mut self, sid: u64, mode: &str) -> bool {
+        let Some(s) = self.session_mut(sid) else { return false };
         s.perm_mode = mode.to_string();
         s.choice_dirty = true;
         let pending: Vec<usize> = s.t.items.iter().enumerate().filter_map(|(i, it)| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()).then_some(i)).collect();
@@ -443,7 +448,12 @@ impl crate::host::Host {
     /// Model/effort from the composer's picker for the open session (sent with its next prompt). `Some(save_agy)` when a
     /// session took it (Antigravity keeps its choice in the saved row), `None` when none is open: the shell keeps it for the next one.
     pub fn set_choice(&mut self, model: &Option<String>, effort: &Option<String>) -> Option<Option<u64>> {
-        let s = self.current.and_then(|id| self.session_mut(id))?;
+        self.set_session_choice(self.current?, model, effort)
+    }
+
+    /// [`Self::set_choice`] for session `sid`.
+    pub fn set_session_choice(&mut self, sid: u64, model: &Option<String>, effort: &Option<String>) -> Option<Option<u64>> {
+        let s = self.session_mut(sid)?;
         // Efforts depend on the model: drop one the new model does not offer.
         let keep = effort.clone().filter(|e| model.as_ref().or(s.model.as_ref()).and_then(|m| s.models.iter().find(|x| &x.id == m)).is_none_or(|m| m.efforts.contains(e)));
         s.model.clone_from(model);
@@ -461,10 +471,12 @@ impl crate::host::Host {
 
     /// Also switches an unstarted open session so picking an engine before turn 1 works live; its id when it switched.
     pub fn set_agent_unstarted(&mut self, agent: moe_acp::AgentKind, models: Vec<crate::session::ModelOpt>) -> Option<u64> {
-        let s = self.current.and_then(|id| self.session_mut(id))?;
-        if s.client.is_some() || s.acp_id.is_some() || s.running || s.t.usage.turns != 0 {
-            return None;
-        }
+        self.set_session_agent(self.current?, agent, models)
+    }
+
+    /// [`Self::set_agent_unstarted`] for session `sid`.
+    pub fn set_session_agent(&mut self, sid: u64, agent: moe_acp::AgentKind, models: Vec<crate::session::ModelOpt>) -> Option<u64> {
+        let s = self.session_mut(sid).filter(|s| s.unstarted())?;
         s.agent = agent;
         s.models = models;
         s.model = None;

@@ -50,7 +50,7 @@ fn every_state_is_drawn() {
         ("search-none", "3", "Nada com essas palavras"),
         ("many", "3", "session-s0"),
         ("projects-failed", "3", "projects-failed"),
-        ("hidden", "3", "rail"),
+        ("hidden", "3", "sidebar-toggle"),
         ("summary", "3", "3 arquivos mudados"),
         ("refused", "3", "O projeto não foi movido"),
         ("moved", "3", "Projeto movido"),

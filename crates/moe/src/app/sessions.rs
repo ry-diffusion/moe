@@ -7,6 +7,7 @@ use moe_acp::AgentKind;
 use moe_core::Item;
 
 use moe_host::session::{Session, git_branch};
+use moe_host::sessions::RewindRefusal;
 use super::*;
 
 
@@ -143,18 +144,23 @@ impl Moe {
         self.select(id, cx);
     }
 
-    /// Sends user message `idx` again as a new turn.
-    pub fn retry(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
-        let Some(Item::User { text, images, files, .. }) = self.sessions().get(sid).and_then(|s| s.transcript().items.get(idx)).cloned() else { return };
-        if self.sessions().get(sid).is_some_and(moe_proto::SessionRead::running) {
-            return;
-        }
-        self.send_user_files(sid, text, images, files, cx);
+    /// Sends user message `idx` again as a new turn (the Host refuses while one runs).
+    pub fn retry(&mut self, sid: u64, idx: usize, _cx: &mut Context<Self>) {
+        self.hpost("retry_message", move |host| {
+            if let Err(why) = host.retry_message(sid, idx) {
+                tracing::info!(sid, idx, ?why, "message not sent again");
+            }
+        });
     }
 
     /// Puts user message `idx` back in the composer to edit and resend.
     pub fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Item::User { text, images, files, .. }) = self.sessions().get(sid).and_then(|s| s.transcript().items.get(idx)).cloned() else { return };
+        let Some(message) = self.sessions().get(sid).and_then(|s| moe_host::sessions::user_message(s.transcript(), idx)) else { return };
+        self.compose_again(message, window, cx);
+    }
+
+    /// The composer holds `message` and nothing else.
+    fn compose_again(&mut self, (text, images, files): moe_host::sessions::UserMessage, window: &mut Window, cx: &mut Context<Self>) {
         self.restore_attachments(images, true);
         self.files = files;
         self.composer.update(cx, |st, cx| {
@@ -172,36 +178,51 @@ impl Moe {
         Some(moe_ui::dialogs::RewindInfo { excerpt, has_checkpoint: moe_host::checkpoint::exists(s.cwd(), &ckpt) })
     }
 
-    /// Rewinds session `sid` to user message `idx`, optionally restoring worktree files from its
-    /// hidden checkpoint ref after saving a pre-rewind safety backup (ADR 0020).
+    /// Rewinds session `sid` to user message `idx`, optionally with the files of its hidden checkpoint ref after a safety backup (ADR 0020).
+    /// The Host does it, off this thread; when the files do not all go back, the conversation stays and the user is told.
     pub fn perform_rewind(&mut self, sid: u64, idx: usize, restore_files: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((cwd, key, text, images, files, was_running)) = self.sessions().get(sid).and_then(|s| {
-            let Item::User { text, images, files, .. } = s.transcript().items.get(idx)? else { return None };
-            Some((s.cwd().to_path_buf(), s.key().to_string(), text.clone(), images.clone(), files.clone(), s.running()))
-        }) else {
-            return;
-        };
-        if was_running {
-            self.cancel_turn(sid, cx);
-        }
-        if restore_files {
-            let target_ref = moe_host::checkpoint::ref_name(&key, idx);
-            let backup_ref = moe_host::checkpoint::backup_ref_name(&key, moe_db::now() as u64);
-            match moe_host::checkpoint::restore(&cwd, &target_ref, &backup_ref) {
-                Ok(rep) => tracing::info!(sid, idx, backup = %rep.backup_ref, removed = rep.removed_files, "worktree rewound to checkpoint"),
-                Err(e) => tracing::warn!(sid, idx, error = %e, "file checkpoint restore failed; rewinding conversation only"),
-            }
-            self.panels.changes = None;
-            self.ui.changes.open = None;
-        }
-        self.door_rewind_session(sid, idx);
-        self.ui.list_key = None;
-        self.restore_attachments(images, true);
-        self.files = files;
-        self.composer.update(cx, |st, cx| {
-            fill_composer(st, text, window, cx);
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.hpost("rewind", move |host| {
+            host.rewind(sid, idx, restore_files, move |_, r| {
+                tx.send(r).ok();
+            });
         });
-        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(r) = rx.await else { return };
+            this.update_in(cx, |this, window, cx| {
+                if restore_files {
+                    this.panels.changes = None;
+                    this.ui.changes.open = None;
+                }
+                match r {
+                    Ok(message) => {
+                        this.ui.list_key = None;
+                        this.rewound.push((sid, message));
+                        this.take_rewound(window, cx);
+                        cx.notify();
+                    }
+                    Err(why) => {
+                        let detail = match why {
+                            RewindRefusal::NotAMessage => return,
+                            RewindRefusal::NoCheckpoint => this.i18n.t("rewind-body-chat"),
+                            RewindRefusal::Files(e) => e,
+                        };
+                        this.notify_simple("rewind", this.i18n.t("rewind-files-failed"), Some(detail), moe_core::notice::Color::Red, cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Puts what a rewind gave back to the open session in the composer, before what was typed since. The answer can come long after the
+    /// click: another session's message waits here, and the frame asks again when its session opens.
+    pub(crate) fn take_rewound(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.current_id();
+        for (_, message) in self.rewound.extract_if(.., |(sid, _)| Some(*sid) == current).collect::<Vec<_>>() {
+            self.restore_message(message, window, cx);
+        }
     }
 
     /// The conversation as Markdown on the clipboard.
@@ -456,40 +477,16 @@ impl Moe {
         id
     }
 
-    /// /clear: empties the conversation and stops the agent. An orchestrator starts over
-    /// with fresh instructions and the current board, sent with the next message.
+    /// /clear, on the Host (`Host::clear_session`): the conversation, the agent and an orchestrator's fresh start. The window forgets its caches.
     pub fn clear_session(&mut self, id: u64, cx: &mut Context<Self>) {
-        let coordinator = self.sessions().get(id).is_some_and(|s| s.role() == "coordinator");
-        if !coordinator {
-            self.clear_with(id, None, false, cx);
-            return;
-        }
-        // The board is read on moe-io and the prompt is built on the Host; the session is cleared when both are here.
-        let cwd = self.sessions().get(id).map_or_default(|s| s.cwd().to_path_buf());
+        let cleared = self.hcall_async("clear_session", move |host| host.clear_session(id));
         cx.spawn(async move |this, cx| {
-            let p = cwd.clone();
-            let cards = moe_host::store::call("coordinator cards", move |db| db.cards(Some(&moe_host::orchestra::project_key(&p)))).await.unwrap_or_default();
-            let Ok(prompt) = this.update(cx, |this, _| this.door_coordinator_prompt(cwd, cards)) else { return };
-            let Some(prompt) = prompt.await else { return };
-            let _ = this.update(cx, |this, cx| this.clear_with(id, Some(prompt), true, cx));
-        })
-        .detach();
-    }
-
-    fn clear_with(&mut self, id: u64, instructions: Option<String>, coordinator: bool, cx: &mut Context<Self>) {
-        let cleared = self.door_edit_async(id, SessionEdit::Clear { instructions });
-        cx.spawn(async move |this, cx| {
-            // None: the Host has no such session. What follows posts to the Host, after the clear in the mailbox's order.
-            if cleared.await.is_none() {
+            if cleared.await != Some(true) {
                 return;
             }
             this.update(cx, |this, cx| {
-                this.door_forget_coord_notices(id);
-                this.persist_pending();
                 this.open.retain(|(sid, _)| *sid != id);
-                tracing::info!(id, coordinator, "session cleared");
                 this.forget_session_caches(&HashSet::from([id]));
-                this.save(id);
                 cx.notify();
             })
             .ok();

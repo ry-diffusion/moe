@@ -62,7 +62,7 @@ impl Moe {
         let (agent, models, model, effort, locked) = match self.current() {
             Some(s) => {
                 let agent = Self::agent_of(s);
-                let models = if moe_host::session::is_placeholder_models(s.models()) { self.models_for(agent) } else { s.models().to_vec() };
+                let models = moe_host::session::models_or(s.models(), || self.models_for(agent));
                 (agent, models, s.model().map(str::to_string), s.effort().map(str::to_string), s.engine_locked())
             }
             None => (self.agent, self.models_for(self.agent), self.new_model.clone(), self.new_effort.clone(), false),
