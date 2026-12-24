@@ -110,7 +110,7 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
     let label = format!("{} ({})", r.name, Path::new(&r.project).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()));
     // 1. The queue of the kind.
     let q = Queue::named(&r.queue);
-    // On another machine the runs of a project share one folder there: one at a time (ADR 0124).
+    // On another machine a project has the slots the user gave it (Moe wrote the cap), else one (ADR 0124).
     let cap = q.cap().unwrap_or_else(|| if r.remote().is_some() { 1 } else { r.kind.default_cap() });
     if q.cap().is_none() {
         let _ = q.set_cap(cap);
@@ -165,7 +165,8 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
         || cancelled(r),
     );
     *r = rr.into_inner();
-    let Some(_kind_slot) = kind_slot else { return end(r, State::Cancelled, None, None) };
+    let Some(kind_slot) = kind_slot else { return end(r, State::Cancelled, None, None) };
+    r.slot = r.remote().is_some().then(|| kind_slot.index() + 1);
     // 2. The machine's heavy queue for what compiles or runs tests (ADR 0114): gates and integrates go first.
     let heavy_cmd = moe_core::tasks::shell::commands(&r.cmd).iter().any(|w| w.first().is_some_and(|p| moe_core::tasks::shell::basename(p) == "cargo") && crate::cargo_shim::is_heavy(&w[1..], false));
     let mut _heavy = None;
@@ -212,8 +213,8 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
     let (mut line, mut dir, mut stdin) = (r.cmd.clone(), std::path::PathBuf::from(&r.cwd), std::process::Stdio::null());
     match (&r.host, &r.target, super::remote::checkout(&dir)) {
         (Some(host), Some(target), Some((top, sub))) => {
-            let _ = writeln!(log, "# on {host}: sending the working tree by git, then running there");
-            line = super::remote::script("ssh", target, &top, &sub, &r.cmd, None);
+            let _ = writeln!(log, "# on {host}, slot {}: sending the working tree by git, then running there", r.slot.unwrap_or(1));
+            line = super::remote::script(&super::remote::ssh_program(), target, &top, &sub, &r.cmd, None, r.slot.unwrap_or(1));
             dir = top;
             // Held open by `child` until the run ends: closing it is what stops the command on the host.
             stdin = std::process::Stdio::piped();

@@ -1,5 +1,6 @@
 # Warm worker worktrees with an APFS copy-on-write clone of target/ (ADR 0013).
-setup = "sh scripts/worktree-setup.sh"
+# MOE_WARM_FILTER=1 (card MOE-1165): the clone keeps only the debug units of Cargo.lock's packages, nothing of other projects.
+setup = "env MOE_WARM_FILTER=1 sh scripts/worktree-setup.sh"
 # Gates match CI. The wasm32 step checks the shared crates (ADR 0049); it needs `rustup target add wasm32-unknown-unknown`. The linux step
 # type-checks the daemon's crates for Linux x86-64 (ADR 0062 item 7); it needs `rustup target add x86_64-unknown-linux-gnu` and zig or a
 # cross gcc for the C build scripts (see scripts/check-linux.sh). The no-gpui tree tests of moe-host and moe-daemon run with `cargo test`; the daemon's process tests need a binary without moe-host/test-support, which

@@ -28,6 +28,7 @@ Envelope {
                             7,
                         ),
                         host: None,
+                        slot: None,
                         moe: false,
                         log: None,
                         result: None,
