@@ -32,8 +32,8 @@ Linux. O que depende de um Mac está na lista do fim e fica para antes de public
   O esqueleto só pede quadros enquanto existe e, com Reduzir Movimento, nenhum.
 - **Diálogo:** quadro a quadro, ele sai para o ponto de onde veio, mesmo que o último clique tenha sido em outro lugar.
 - **Imagens:** os testes geram uma por cena da galeria e uma por estado do `moe-rune` em cada tema (`kit-*.png` e `<estado>-<segundos>-<tema>.png`,
-  na pasta `tmp` do build). Elas não vão para o repositório: letras e bordas mudam entre sistemas. Os testes conferem que têm o conteúdo
-  esperado e que diferem entre si; a aparência foi olhada por uma pessoa ou agente, não comparada ponto a ponto.
+  na pasta `tmp` do build). `kit-parts-whole.png` é a página de peças inteira, com os dois temas lado a lado, em 1600x3200. Elas não vão para
+  o repositório: letras e bordas mudam entre sistemas. Os testes conferem que têm o conteúdo esperado e que diferem entre si; a aparência foi olhada por uma pessoa ou agente, não comparada ponto a ponto.
 
 ## Limites conhecidos
 

@@ -10,10 +10,11 @@ use rune::{ElementInfo, Env, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
 const THEMES: [&str; 2] = ["light", "dark"];
+/// Tall enough for nothing to be left out by scrolling.
+const WHOLE: (f32, f32) = (1600.0, 3200.0);
 
 fn window(g: Gallery) -> Runtime<Gallery> {
-    // Tall enough for nothing to be left out by scrolling.
-    let mut rt = app(g).headless_runtime((1600.0, 3200.0), Env::new(false, 1.0));
+    let mut rt = app(g).headless_runtime(WHOLE, Env::new(false, 1.0));
     rt.frame(0.0);
     rt
 }
@@ -78,6 +79,10 @@ fn every_part_is_there_in_every_state_in_both_themes() {
         ] {
             get(&rt, &format!("{theme}-{part}"));
         }
+        // The last part is whole in the window, so the image of this size has them all.
+        let last = get(&rt, &format!("{theme}-progress-done"));
+        assert!(last.rect[1] + last.rect[3] <= WHOLE.1, "{:?}", last.rect);
+        assert_eq!(last.visible, last.rect, "{theme}");
     }
     assert!(rt.duplicate_keys().is_empty(), "{:?}", rt.duplicate_keys());
     let rt = window(Gallery {
@@ -139,7 +144,7 @@ fn a_still_gallery_asks_for_no_frame() {
     }
 }
 
-/// The program itself, in a window of the usual size: what a scene opens is in its image.
+/// The program itself, in a window of the usual size: what a scene opens is in its image. `parts-whole` is the page of parts from top to bottom.
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -147,7 +152,9 @@ fn a_still_gallery_asks_for_no_frame() {
 )]
 fn every_scene_shows_something_of_its_own() {
     let mut seen: Vec<(&str, Vec<u8>)> = Vec::new();
+    let whole = format!("{}x{}", WHOLE.0, WHOLE.1);
     for scene in [
+        "parts-whole",
         "parts",
         "moving",
         "moving-reduced",
@@ -161,8 +168,14 @@ fn every_scene_shows_something_of_its_own() {
         "notice-dark",
     ] {
         let png = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("kit-{scene}.png"));
+        let (name, size) = match scene.strip_suffix("-whole") {
+            Some(name) => (name, &["--size", &whole][..]),
+            None => (scene, &[][..]),
+        };
         let done = Command::new(env!("CARGO_BIN_EXE_moe-kit-gallery"))
-            .args(["--scene", scene, "--at", "3", "--snap"])
+            .args(["--scene", name, "--at", "3"])
+            .args(size)
+            .arg("--snap")
             .arg(&png)
             .output()
             .unwrap();
