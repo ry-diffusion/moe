@@ -1,6 +1,6 @@
 # The daemon is a separate binary, `moe-daemon`, with one store owner and no listener (amends ADR 0049 sections 2 and 7.1, phase 2 first cut)
 
-Status: accepted
+Status: accepted (item 2 amended by [ADR 0152](0152-a-second-moe-on-the-same-data-directory-brings-the-first-one.md))
 Date: 2026-12-11
 Card: #487
 Amends: ADR 0049 (by reference; nothing in it is rewritten)
