@@ -184,13 +184,15 @@ pub struct GateHost {
     pub target: Result<String, String>,
     /// The ssh program (tests give a script).
     pub ssh: String,
+    /// The project's base branch: a card gate there compares the card with it. None runs everything.
+    pub base: Option<String>,
 }
 
 impl GateHost {
     fn of(root: &Path) -> Option<Self> {
         let name = super::environment(root)?;
         let target = crate::run_task::remote::hosts().and_then(|h| h.get(&name).cloned().ok_or_else(|| "a máquina não está mais na lista (Ajustes → Máquinas)".into()));
-        Some(Self { name, target, ssh: "ssh".into() })
+        Some(Self { name, target, ssh: "ssh".into(), base: super::base_branch(root) })
     }
 }
 
@@ -616,11 +618,14 @@ const REMOTE_END: &str = "[moe] the gate ran to its end";
 
 /// The local shell line that runs `cmd` in `dir`'s tree on another machine. Its stdin is a pipe only this process group holds open:
 /// when the group is killed the machine stops the command (see `run_task::remote`).
-// shortcut: the machine gets one commit without history, so a gate that compares with the base branch cannot; when a project needs it,
-// send the base commit too.
+///
+/// A card gate also gets the merge-base's tree as `HEAD^1`, and `MOE_GATE_BASE` says so. When it could not be made, `HEAD^1` does not
+/// resolve there and `scripts/affected.py` runs everything. An integrate gets no base: it always runs everything.
 fn remote_line(h: &GateHost, target: &str, top: &Path, sub: &Path, cmd: &str, phase: GatePhase) -> String {
-    let cmd = format!("export MOE_GATE_PHASE={}\n({cmd}\n)\ncode=$?\nprintf '\\n%s\\n' \"{REMOTE_END}: $code\"\nexit $code", phase.as_str());
-    let script = format!("in=$(mktemp -u) && mkfifo -m 600 \"$in\" && exec 0<>\"$in\" && rm -f \"$in\" || exit 1\n{}", crate::run_task::remote::script(&h.ssh, target, top, sub, &cmd));
+    let base = h.base.as_deref().filter(|_| phase == GatePhase::Card);
+    let base_env = if base.is_some() { "export MOE_GATE_BASE='HEAD^1'\n" } else { "" };
+    let cmd = format!("export MOE_GATE_PHASE={}\n{base_env}({cmd}\n)\ncode=$?\nprintf '\\n%s\\n' \"{REMOTE_END}: $code\"\nexit $code", phase.as_str());
+    let script = format!("in=$(mktemp -u) && mkfifo -m 600 \"$in\" && exec 0<>\"$in\" && rm -f \"$in\" || exit 1\n{}", crate::run_task::remote::script(&h.ssh, target, top, sub, &cmd, base));
     // Gates run in the user's shell and the script is POSIX: zsh reads `$commit:r` as a modifier (card #1085).
     format!("/bin/sh -c {}", moe_core::tasks::shell::quote(&script))
 }
