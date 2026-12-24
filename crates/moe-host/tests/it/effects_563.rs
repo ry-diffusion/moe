@@ -20,6 +20,16 @@ use moe_host::session::Session;
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
+/// One test at a time, on a store that says its two one-time backups are made: they copy the database to the real disk while the actor
+/// waits, and on a machine with a busy disk that alone passed the 5 s a call waits for the actor (card MOE-1160).
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    let one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for key in ["chunks_backup", "pending_backup"] {
+        moe_host::store::with("test: backups made", |db| db.set_setting(key, "test")).expect("setting saved");
+    }
+    one
+}
+
 const NOW: i64 = 1_800_000_000;
 
 struct Fake {
@@ -197,7 +207,7 @@ fn retry_scenario(door: Door) -> Outcome {
 
 #[test]
 fn the_app_and_the_daemon_send_the_same_continue_and_notice_and_save_the_same_queues() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = alone();
     let app = retry_scenario(Door::App);
     let daemon = retry_scenario(Door::Daemon);
     assert_eq!(app.worker_prompts.lines().count(), 1, "one continue, once: {}", app.worker_prompts);
@@ -239,7 +249,7 @@ fn idle_compaction_scenario(door: Door) -> (String, usize, bool) {
 
 #[test]
 fn the_app_and_the_daemon_start_the_same_idle_compaction_once() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = alone();
     let app = idle_compaction_scenario(Door::App);
     let daemon = idle_compaction_scenario(Door::Daemon);
     assert_eq!(app.0.lines().count(), 1, "{}", app.0);
@@ -303,7 +313,7 @@ fn sleep_scenario(door: Door) -> Slept {
 
 #[test]
 fn the_app_and_the_daemon_tell_the_orchestrator_once_and_wake_the_same_sessions() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = alone();
     let app = sleep_scenario(Door::App);
     let daemon = sleep_scenario(Door::Daemon);
     assert_eq!(app.coordinator.lines().count(), 1, "one note, on the first sleep only: {}", app.coordinator);
@@ -351,7 +361,7 @@ fn limits_scenario(door: Door) -> (String, Option<i64>, bool) {
 
 #[test]
 fn the_app_and_the_daemon_sleep_the_account_on_a_poll_that_hit_the_cap_and_tell_the_orchestrator_once() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = alone();
     let app = limits_scenario(Door::App);
     let daemon = limits_scenario(Door::Daemon);
     assert_eq!(app.0.lines().count(), 1, "one note: {}", app.0);
@@ -365,7 +375,7 @@ fn the_app_and_the_daemon_sleep_the_account_on_a_poll_that_hit_the_cap_and_tell_
 /// pass compacts: the app feeds the pass with its mirror from `Done.limits_polled`, the daemon with the Host's own field.
 #[test]
 fn the_flag_of_the_limits_poll_reaches_the_minute_pass_of_the_daemon_as_it_reaches_the_apps() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = alone();
     let run = |door: Door| {
         let fake = Fake::start("moe-563-flag");
         let base = SystemTime::now();
