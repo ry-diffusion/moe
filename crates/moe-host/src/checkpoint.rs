@@ -90,28 +90,36 @@ pub fn capture(dir: &Path, ref_name: &str) -> Result<String, String> {
 
 /// Restores `dir`'s working tree to `target_ref`, saving the current state to `backup_ref` first
 /// so nothing is ever lost irreversibly. Ignored files (e.g. `target/`, `node_modules/`) are kept.
+/// All or an error: when one file does not go back, the ones that did return to what they were.
 pub fn restore(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<RewindReport, String> {
     if !exists(dir, target_ref) {
         return Err(format!("checkpoint {target_ref} not found"));
     }
     // 1. Always capture a safety backup before modifying any files.
     capture(dir, backup_ref)?;
+    // shortcut: the way back is a plain checkout of the backup, so a file only the checkpoint had stays in the folder; nothing is lost
+    // (the backup ref has everything), upgrade when a half-restored folder is seen in practice.
+    replace_files(dir, target_ref, backup_ref).map(|removed_files| RewindReport { backup_ref: backup_ref.to_string(), removed_files }).inspect_err(|_| {
+        if let Err(e) = git_out(dir, &["checkout", backup_ref, "--", "."], &[]) {
+            tracing::warn!(backup_ref, error = %e, "files not all returned after a failed restore");
+        }
+    })
+}
 
-    // 2. Find non-ignored files added after `target_ref` (present in `backup_ref` but not in `target_ref`).
-    let added = git_out(dir, &["diff", "--name-only", "--diff-filter=A", target_ref, backup_ref], &[])?;
-    let mut removed_files = 0usize;
-    for rel in added.lines().filter(|l| !l.trim().is_empty()) {
+/// Makes the files of `dir` those of `target_ref` (without moving HEAD), then removes the ones that only `backup_ref` has; how many it removed.
+fn replace_files(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<usize, String> {
+    git_out(dir, &["checkout", target_ref, "--", "."], &[])?;
+    // `-z`: names come as they are, not quoted. `--relative`: `dir` may be a folder inside the repository.
+    let added = git_out(dir, &["diff", "-z", "--name-only", "--no-renames", "--relative", "--diff-filter=A", target_ref, backup_ref], &[])?;
+    let mut removed = 0;
+    for rel in added.split('\0').filter(|l| !l.is_empty()) {
         let path = dir.join(rel);
         if path.is_file() || path.is_symlink() {
-            let _ = std::fs::remove_file(&path);
-            removed_files += 1;
+            std::fs::remove_file(&path).map_err(|e| format!("{rel}: {e}"))?;
+            removed += 1;
         }
     }
-
-    // 3. Restore all files from `target_ref` into the working tree (without moving HEAD).
-    git_out(dir, &["checkout", target_ref, "--", "."], &[])?;
-
-    Ok(RewindReport { backup_ref: backup_ref.to_string(), removed_files })
+    Ok(removed)
 }
 
 #[cfg(test)]

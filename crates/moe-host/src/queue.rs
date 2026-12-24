@@ -74,6 +74,16 @@ pub enum QueuePlan {
     Removed(Option<PendingMessage>),
 }
 
+/// How a queue action ended, once the agent had its say.
+pub enum QueueDone {
+    /// No such message, one that is changing already, or a connection that changed meanwhile: nothing was done.
+    Gone,
+    /// Done. A `Some` goes back to the composer.
+    Done(Option<PendingMessage>),
+    /// The agent has the message and kept it.
+    Refused { take_back: bool },
+}
+
 /// How a change of steer ended.
 pub enum ChangeDone {
     Stale,
@@ -81,7 +91,7 @@ pub enum ChangeDone {
     Resent,
     /// The agent applied it. A `Some` goes back to the composer; `flush` says to send the next one.
     Applied { restore: Option<PendingMessage>, flush: bool },
-    /// The agent refused: show the toast `queue-take-back-failed` or `queue-change-failed`.
+    /// The agent refused.
     Failed { take_back: bool },
 }
 
@@ -138,6 +148,58 @@ impl Host {
             }
         }
         SteerDone::Settled
+    }
+
+    /// The user's action on queued message `mid`, whole: plans it, asks the agent when the agent has the message already, sends what comes
+    /// next and saves the queues. `done` runs on the actor when it ended, for the screen that asked (the window, or a client's answer).
+    pub fn queue_action(&mut self, sid: u64, mid: u64, action: QueueAction, done: impl FnOnce(&mut Host, QueueDone) + Send + 'static) {
+        let restore = match self.plan_queue_action(sid, mid, action) {
+            QueuePlan::Nothing => return done(self, QueueDone::Gone),
+            QueuePlan::ChangeSteer { client, acp, generation, now } => {
+                let Some(me) = self.mailbox.clone() else { return done(self, QueueDone::Gone) };
+                let rx = client.change_steer(&acp, mid, now);
+                self.runtime
+                    .spawn(async move {
+                        let reply = moe_acp::flat(rx.await);
+                        me.post_named("steer_changed", move |h| {
+                            let out = h.steer_changed(sid, generation, mid, action, reply);
+                            done(h, out);
+                        });
+                    })
+                    .detach();
+                self.persist_pending();
+                return;
+            }
+            QueuePlan::Steer => {
+                self.steer(sid, mid, true);
+                None
+            }
+            QueuePlan::CancelTurn => {
+                self.cancel_turn(sid);
+                None
+            }
+            QueuePlan::Flush => {
+                self.send_queued(sid);
+                None
+            }
+            QueuePlan::Removed(restore) => restore,
+        };
+        self.persist_pending();
+        done(self, QueueDone::Done(restore));
+    }
+
+    fn steer_changed(&mut self, sid: u64, generation: u64, mid: u64, action: QueueAction, reply: Result<Value, AcpError>) -> QueueDone {
+        let (out, flush) = match self.finish_change(sid, generation, mid, action, reply) {
+            ChangeDone::Stale => return QueueDone::Gone,
+            ChangeDone::Resent => (QueueDone::Done(None), true),
+            ChangeDone::Applied { restore, flush } => (QueueDone::Done(restore), flush),
+            ChangeDone::Failed { take_back } => (QueueDone::Refused { take_back }, false),
+        };
+        if flush {
+            self.send_queued(sid);
+        }
+        self.persist_pending();
+        out
     }
 
     /// What a queue action needs. Removes or reorders in place; the caller persists the queues afterwards

@@ -214,6 +214,11 @@ impl Host {
         self.watchers.iter().filter(|w| w.project == project).map(WatcherRow::of).collect()
     }
 
+    /// What session `key` itself waits for.
+    pub fn watchers_of_session(&self, key: &str) -> Vec<WatcherRow> {
+        self.watchers.iter().filter(|w| matches!(&w.owner, Owner::Session { key: k } if k == key)).map(WatcherRow::of).collect()
+    }
+
     /// Every watcher with its project, for the board's panel.
     pub fn watchers_view_all(&self) -> Vec<(String, WatcherRow)> {
         self.watchers.iter().map(|w| (w.project.clone(), WatcherRow::of(w))).collect()
@@ -236,7 +241,7 @@ impl Host {
         Ok(())
     }
 
-    fn watcher_remove_of(&mut self, owner: &Owner, id: &str) -> Result<(), String> {
+    pub(crate) fn watcher_remove_of(&mut self, owner: &Owner, id: &str) -> Result<(), String> {
         let before = self.watchers.len();
         self.watchers.retain(|w| !(w.id == id && &w.owner == owner));
         if self.watchers.len() == before {

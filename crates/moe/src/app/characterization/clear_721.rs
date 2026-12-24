@@ -77,7 +77,7 @@ fn a_rewind_shows_the_conversation_up_to_the_message_and_then_the_new_one(cx: &m
     m.update(vcx, |m, _| for i in 0..6 { say(m, id, &format!("m{i}")) });
     sync_mirror_of(&m, vcx, &[key]);
     m.update(vcx, |m, _| assert_eq!(on_screen(m, key).len(), 6));
-    m.update(vcx, |m, _| m.door_rewind_session(id, 2));
+    m.update(vcx, |m, _| m.hpost("rewind", move |h| drop(h.rewind_session(id, 2))));
     settle(&m, vcx);
     sync_mirror_of(&m, vcx, &[key]);
     m.update(vcx, |m, _| assert_eq!(on_screen(m, key), ["m0", "m1"], "the rows after the message are gone"));

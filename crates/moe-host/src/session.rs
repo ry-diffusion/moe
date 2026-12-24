@@ -501,6 +501,11 @@ impl Session {
         self.archived = false;
     }
 
+    /// The agent never ran: the engine may still change without a migration.
+    pub fn unstarted(&self) -> bool {
+        self.client.is_none() && self.acp_id.is_none() && !self.running && self.t.usage.turns == 0
+    }
+
     /// Drops the agent link after a stop, rewind, migration or exit: nothing is in flight any more,
     /// including a reattach (a stuck `reattaching` would block every later connect, card #318).
     pub fn reset_agent_link(&mut self) {

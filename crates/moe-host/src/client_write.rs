@@ -21,9 +21,9 @@ use crate::projects::{NewProjectAction, SwitchError, Worktree, list_worktrees, l
 /// How many notices the Host remembers; the ones still open are never dropped.
 const NOTICES_KEPT: usize = 50;
 
-type Answer = Result<Reply, ProtoError>;
+pub(crate) type Answer = Result<Reply, ProtoError>;
 
-fn refuse(code: ErrorCode, reason: Reason, message: impl Into<String>) -> ProtoError {
+pub(crate) fn refuse(code: ErrorCode, reason: Reason, message: impl Into<String>) -> ProtoError {
     ProtoError::because(code, reason, message)
 }
 
@@ -135,7 +135,7 @@ impl Host {
             }
             Command::ForkSession { session_id } => {
                 let from = self.sid(session_id)?;
-                let id = self.fork_session(from, git.branch).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::SessionNotFound, "no such session"))?;
+                let id = self.fork_session(from, None, git.branch).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::SessionNotFound, "no such session"))?;
                 Ok(self.started(id))
             }
             Command::DeleteSessions { session_ids } => self.client_delete(session_ids),
@@ -192,16 +192,16 @@ impl Host {
         }
     }
 
-    fn sid(&self, key: &str) -> Result<u64, ProtoError> {
+    pub(crate) fn sid(&self, key: &str) -> Result<u64, ProtoError> {
         self.resolve_session(key, None).map_err(|e| refuse(ErrorCode::NotFound, Reason::SessionNotFound, e))
     }
 
     /// A project by its folder, exactly as `ListProjects` gives it: a client reaches no folder the user did not list.
-    fn listed(&self, project: &str) -> Result<PathBuf, ProtoError> {
+    pub(crate) fn listed(&self, project: &str) -> Result<PathBuf, ProtoError> {
         self.projects.iter().find(|p| p.as_path() == Path::new(project)).cloned().ok_or_else(|| refuse(ErrorCode::NotFound, Reason::ProjectNotFound, "no such project"))
     }
 
-    fn started(&self, id: u64) -> Reply {
+    pub(crate) fn started(&self, id: u64) -> Reply {
         SessionStarted { session_id: self.session(id).map_or_default(|s| s.key.clone()), status: "started".into() }.into()
     }
 

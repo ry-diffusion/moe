@@ -66,6 +66,43 @@ pub enum Reason {
     SystemFailed,
     /// Only a running window can do it, and there is none.
     NeedsWindow,
+    /// The item is not a message of the user, or is gone.
+    MessageNotFound,
+    /// The agent is working: wait for the turn to end.
+    TurnRunning,
+    /// The message has no saved copy of the files.
+    CheckpointMissing,
+    /// The files could not all go back; the conversation was not touched. Git's words are in `message`.
+    FilesNotRestored,
+    ArtifactNotFound,
+    /// Only an HTML or SVG artifact opens in a browser.
+    ArtifactNotOpenable,
+    TaskNotFound,
+    /// The task ended already, or is one of Moe's own checks.
+    TaskNotCancellable,
+    WatchNotFound,
+    /// The message left the queue, or another action on it is still under way.
+    QueuedGone,
+    /// The agent kept the queued message.
+    AgentRefused,
+    /// The agent ran already: another engine is a migration.
+    AlreadyStarted,
+    AgentNotFound,
+    AccountNotFound,
+    ModelNotFound,
+    EffortNotFound,
+    ModeNotFound,
+    /// The session is on that engine, account and model already.
+    NothingToChange,
+    EmptyRule,
+    /// The memory has this rule already.
+    RuleExists,
+    /// The path is not inside the folder of a session, or a link leads out of it.
+    OutsideSession,
+    MachineNotFound,
+    NotAsleep,
+    /// There is no suggestion there, or it was sent already.
+    SuggestionGone,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

@@ -66,7 +66,6 @@ fn a_click_does_not_wait_with_the_actor_busy_and_the_result_arrives(cx: &mut Tes
     time("send_system", &mut || m.update(vcx, |m, cx| m.send_system(id, "[moe] note".into(), "note", cx)));
     time("queue_action SendNow", &mut || m.update_in(vcx, |m, w, cx| m.queue_action(id, mids[2], QueueAction::SendNow, w, cx)));
     time("queue_action Remove", &mut || m.update_in(vcx, |m, w, cx| m.queue_action(id, mids[1], QueueAction::Remove, w, cx)));
-    time("steer", &mut || m.update(vcx, |m, cx| m.steer(id, mids[0], true, cx)));
     time("cancel_turn", &mut || m.update(vcx, |m, cx| m.cancel_turn(id, cx)));
     time("send_queued", &mut || m.update(vcx, |m, cx| m.send_queued(id, cx)));
     time("set_choice", &mut || m.update(vcx, |m, cx| m.set_choice(Some("model-x".into()), None, cx)));

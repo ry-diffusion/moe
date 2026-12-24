@@ -122,11 +122,8 @@ pub fn open_image(image: &Img, cx: &gpui::App) {
 
 /// HTML/SVG artifacts open in the default browser from a temp file (the browser sandboxes them).
 fn open_in_browser(content: &str, kind: &str, cx: &gpui::App) {
-    let dir = std::env::temp_dir().join("moe-artifacts");
-    let path = dir.join(format!("{:x}.{}", content.len() ^ content.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)), if kind == "svg" { "svg" } else { "html" }));
-    let r = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, content));
-    match r {
-        Ok(()) => drop(crate::platform::platform(cx).open_path(path.as_os_str())),
+    match moe_core::artifact::browser_file(content, kind) {
+        Ok(path) => drop(crate::platform::platform(cx).open_path(path.as_os_str())),
         Err(e) => tracing::warn!(error = %e, "artifact not written"),
     }
 }
@@ -213,7 +210,7 @@ impl Ui {
             _ => TextView::markdown("art-md", a.content.clone()).selectable(true).into_any_element(),
         };
         let (cid, copy_text) = (a.id.clone(), a.content.clone());
-        let html = (a.kind == "html" || a.kind == "svg").then(|| (a.content.clone(), a.kind.clone()));
+        let html = a.opens_in_browser().then(|| (a.content.clone(), a.kind.clone()));
         let active_version = a.version;
         let artifact_entity = cx.entity();
         let version_entity = artifact_entity.clone();

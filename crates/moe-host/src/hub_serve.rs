@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use moe_proto::{Command, ErrorCode, ProtoError, RequestId};
+use moe_proto::{Command, ErrorCode, ProtoError, Reason, RequestId};
 
 use crate::edit::{Edited, SessionEdit};
 use crate::host::{Change, Host};
@@ -31,7 +31,7 @@ impl Host {
             if let Some(sid) = self.unloaded_target(&cmd) {
                 let gone = tries > 0 && self.session(sid).is_some_and(|s| !s.transcript_loading && !s.transcript_loaded);
                 if gone {
-                    hub.reply(cid, id, Err(ProtoError::new(ErrorCode::NotFound, "the stored transcript was not found")), ts);
+                    hub.reply(cid, id, Err(ProtoError::because(ErrorCode::NotFound, Reason::SessionNotFound, "the stored transcript was not found")), ts);
                 } else {
                     if let Some(Edited::Key(Some(key))) = self.edit(sid, SessionEdit::BeginLoad) {
                         self.load_transcripts_bg::<()>("load transcript", vec![key], None::<fn()>);
@@ -42,6 +42,8 @@ impl Host {
             }
             if crate::client_write::is_client_command(&cmd) {
                 self.serve_client_command(hub, cid, id, cmd);
+            } else if crate::client_talk::is_talk_command(&cmd) {
+                self.serve_talk_command(hub, cid, id, cmd);
             } else if is_shell_command(&cmd) {
                 shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((cid, id, cmd));
                 to_shell = true;

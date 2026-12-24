@@ -2,7 +2,7 @@
 use gpui::{Context, Window};
 
 use moe_host::session::PendingMessage;
-use moe_host::queue::{ChangeDone, QueuePlan};
+use moe_host::queue::QueueDone;
 use super::*;
 
 impl Moe {
@@ -35,62 +35,28 @@ impl Moe {
         self.door_send_queued(sid);
     }
 
-    /// The Host steers the message and flushes the queue once the agent settled it (card #560); the shell only repaints.
-    pub(super) fn steer(&mut self, sid: u64, mid: u64, now: bool, cx: &mut Context<Self>) {
-        self.hpost("steer", move |host| host.steer(sid, mid, now));
-        cx.notify();
-    }
-
+    /// The Host does it whole (`Host::queue_action`); the window puts a message back in the composer, or says the agent kept it.
     pub fn queue_action(&mut self, sid: u64, mid: u64, action: moe_host::queue::QueueAction, window: &mut Window, cx: &mut Context<Self>) {
-        let plan = self.door_edit_async(sid, SessionEdit::PlanQueueAction { mid, action });
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.hpost("queue_action", move |host| {
+            host.queue_action(sid, mid, action, move |_, done| {
+                tx.send(done).ok();
+            });
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let Some(Edited::Plan(plan)) = plan.await else { return };
-            this.update_in(cx, |this, window, cx| this.queue_planned(sid, mid, action, plan, window, cx)).ok();
+            let Ok(done) = rx.await else { return };
+            this.update_in(cx, |this, window, cx| {
+                match done {
+                    QueueDone::Gone => return,
+                    QueueDone::Done(None) => {}
+                    QueueDone::Done(Some(message)) => this.restore_message(message, window, cx),
+                    QueueDone::Refused { take_back } => window.push_notification(this.i18n.t(if take_back { "queue-take-back-failed" } else { "queue-change-failed" }), cx),
+                }
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
-    }
-
-    /// The Host planned what the queue action means: run it (the plan is the decision, this is the window and the agent).
-    fn queue_planned(&mut self, sid: u64, mid: u64, action: moe_host::queue::QueueAction, plan: QueuePlan, window: &mut Window, cx: &mut Context<Self>) {
-        match plan {
-            QueuePlan::Nothing => return,
-            QueuePlan::ChangeSteer { client, acp, generation, now } => {
-                let rx = client.change_steer(&acp, mid, now);
-                cx.spawn_in(window, async move |this, cx| {
-                    let r = moe_acp::flat(rx.await);
-                    let Ok(done) = this.update(cx, |this, _| this.door_edit_async(sid, SessionEdit::ChangeReply { generation, mid, action, reply: r })) else { return };
-                    let Some(Edited::ChangeDone(done)) = done.await else { return };
-                    this.update_in(cx, |this, window, cx| {
-                        match done {
-                            ChangeDone::Stale => return,
-                            ChangeDone::Resent => this.send_queued(sid, cx),
-                            ChangeDone::Applied { restore, flush } => {
-                                if let Some(message) = restore {
-                                    this.restore_message(message, window, cx);
-                                }
-                                if flush {
-                                    this.send_queued(sid, cx);
-                                }
-                            }
-                            ChangeDone::Failed { take_back } => {
-                                window.push_notification(this.i18n.t(if take_back { "queue-take-back-failed" } else { "queue-change-failed" }), cx);
-                            }
-                        }
-                        cx.notify();
-                    }).ok();
-                }).detach();
-            }
-            QueuePlan::Steer => self.steer(sid, mid, true, cx),
-            QueuePlan::CancelTurn => self.cancel_turn(sid, cx),
-            QueuePlan::Flush => self.send_queued(sid, cx),
-            QueuePlan::Removed(restore) => {
-                if let Some(message) = restore {
-                    self.restore_message(message, window, cx);
-                }
-            }
-        }
-        self.persist_pending();
-        cx.notify();
     }
 
     fn restore_message(&mut self, message: PendingMessage, window: &mut Window, cx: &mut Context<Self>) {
