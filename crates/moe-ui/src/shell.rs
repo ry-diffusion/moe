@@ -291,6 +291,8 @@ pub trait ShellActions: Sized + 'static {
     fn board_act(&mut self, project: &Path, act: crate::board::BoardAct, cx: &mut Context<Self>);
     /// A card dropped on (or moved by the menu to) lane `lane`: the write goes to the Host, the board shows the lane at once.
     fn board_move_card(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String>;
+    /// Sends a command of the board to the Host. The answer comes later: the interface never waits for it.
+    fn host_request(&mut self, cmd: moe_proto::Command, cx: &mut Context<Self>) -> gpui::Task<Result<moe_proto::Reply, moe_proto::ProtoError>>;
     /// The Autopilot button: the settings dialog (Autopilot, the consequence gate, the agent council) of `project`.
     fn open_autopilot_dialog(&mut self, project: &Path, window: &mut Window, cx: &mut Context<Self>);
     /// The inbox's watcher button: opens or closes the panel (and reads the watchers again).

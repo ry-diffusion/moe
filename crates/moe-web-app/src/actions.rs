@@ -129,6 +129,7 @@ impl ShellActions for WebShell {
     fn board_open_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>) {}
     fn board_act(&mut self, project: &Path, act: moe_ui::board::BoardAct, cx: &mut Context<Self>) {}
     fn board_move_card(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String> { self.move_card(id, lane, cx) }
+    fn host_request(&mut self, cmd: moe_proto::Command, cx: &mut Context<Self>) -> gpui::Task<Result<moe_proto::Reply, moe_proto::ProtoError>> { gpui::Task::ready(Err(moe_proto::ProtoError::new(moe_proto::ErrorCode::NotAvailable, "not here"))) }
     fn open_autopilot_dialog(&mut self, project: &Path, window: &mut Window, cx: &mut Context<Self>) {}
     fn watcher_toggle_panel(&mut self, cx: &mut Context<Self>) {}
     fn watcher_pause(&mut self, id: String, paused: bool, cx: &mut Context<Self>) {}

@@ -241,3 +241,36 @@ fn a_cards_external_link_is_a_chip_with_an_icon_and_the_number(cx: &mut TestAppC
     assert_eq!(link.owner.as_deref(), Some("Backboard"));
     assert!(!link.tip().contains("backboard:"));
 }
+
+/// Card MOE-1160: a card someone took on GitHub shows who has it and the number of its issue, on the card, in both themes.
+#[gpui::test]
+fn a_card_with_a_person_says_who_has_it(cx: &mut TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/1160-person";
+    let id = new_card(project, "com alguém");
+    let free = new_card(project, "sem ninguém");
+    moe_host::store::with("test: person", move |db| db.set_github_seen(id, Some(7), "{}").and_then(|()| db.set_card_person(id, Some("ana")))).expect("saved");
+    for id in [id, free] {
+        super::adopt_card(&m, vcx, id);
+    }
+    m.update(vcx, |m, cx| {
+        m.booting = false;
+        m.open_board(project.into(), cx);
+    });
+    settle(&m, vcx);
+    assert_eq!(board_cards(&m, vcx, project).iter().find(|c| c.id == id).and_then(|c| c.person.clone()).as_deref(), Some("ana"));
+    for mode in ["light", "dark"] {
+        m.update_in(vcx, |_, window, cx| {
+            moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
+            cx.notify();
+        });
+        frame(vcx);
+        let card = vcx.debug_bounds(format!("card-{id}").leak()).expect("the card");
+        for sel in [format!("card-person-{id}"), format!("card-issue-{id}-7")] {
+            let chip = vcx.debug_bounds(sel.clone().leak()).unwrap_or_else(|| panic!("{mode}: {sel} draws"));
+            assert!(chip.left() >= card.left() && chip.right() <= card.right() && chip.bottom() <= card.bottom(), "{mode}: {sel} is on the card: {chip:?} {card:?}");
+        }
+        assert!(vcx.debug_bounds(format!("card-person-{free}").leak()).is_none());
+    }
+}

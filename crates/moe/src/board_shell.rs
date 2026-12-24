@@ -160,6 +160,15 @@ impl Moe {
                 });
             }
             BoardAct::BundleDetail(pack) => self.open_bundle_detail(pack, cx),
+            BoardAct::PublicSpec { card, on } => {
+                let answer = moe_ui::shell::ShellActions::host_request(self, moe_proto::Command::SetCardPublic { card, public: on }, cx);
+                cx.spawn(async move |_, _| {
+                    if let Err(e) = answer.await {
+                        tracing::warn!(card, on, message = %e.message, "the spec's place on GitHub did not change");
+                    }
+                })
+                .detach();
+            }
         }
     }
 }
