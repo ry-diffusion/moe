@@ -96,6 +96,9 @@ fn card() -> CardView {
         model: None,
         agent: None,
         queue_place: None,
+        issue: None,
+        person: None,
+        public_spec: false,
     }
 }
 
@@ -244,7 +247,15 @@ fn commands() -> Vec<Command> {
         Command::SendSuggestion { session_id: s("a1b2c3"), index: 12 },
         Command::WakeSession { session_id: s("a1b2c3") },
         Command::MigrateSession { session_id: s("a1b2c3"), agent: s("codex"), account: Some(s("codex-2")), model: Some(s("some-model")) },
+        Command::GetGithubBoard { project: s("/work/demo") },
+        Command::SetGithubBoard { project: s("/work/demo"), board: github_board() },
+        Command::PreviewGithubBoard { project: s("/work/demo") },
+        Command::SetCardPublic { card: 7, public: true },
     ]
+}
+
+fn github_board() -> GithubBoard {
+    GithubBoard { on: true, repo: s("owner/repo"), number: Some(3), people: vec![s("ana"), s("bia")] }
 }
 
 /// One sample per [`Reply`] kind, in `Reply::KINDS` order.
@@ -290,6 +301,8 @@ fn replies() -> Vec<Reply> {
         Reply::ProjectRules(ProjectRules { text: s("gates = \"make check\"\n") }),
         Reply::Adrs(Adrs { adrs: vec![AdrInfo { number: 7, title: s("Use a flag"), status: s("accepted") }] }),
         Reply::Migrating(Migrating { sessions: vec![s("abc")] }),
+        Reply::GithubStatus(GithubStatus { board: github_board(), synced_at: Some(1_780_000_000), problem: Some(s("no network")) }),
+        Reply::GithubPreview(GithubPreview { out: vec![s("create the issue DEMO-7 Add the thing")], back: vec![s("DEMO-8: lane → done, by @ana")], held: vec![s("DEMO-9: it has a word of the private list")] }),
         Reply::MachineWorkers(MachineWorkersList { machines: vec![MachineWorkers { machine: s("local"), limit: 0, running: 1 }, MachineWorkers { machine: s("devbox"), limit: 6, running: 4 }] }),
         Reply::Ack,
         Reply::Pong,

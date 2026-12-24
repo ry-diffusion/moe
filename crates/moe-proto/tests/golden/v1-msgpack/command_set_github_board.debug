@@ -1,0 +1,22 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: SetGithubBoard {
+        project: "/work/demo",
+        board: GithubBoard {
+            on: true,
+            repo: "owner/repo",
+            number: Some(
+                3,
+            ),
+            people: [
+                "ana",
+                "bia",
+            ],
+        },
+    },
+}

@@ -549,6 +549,9 @@ mod tests {
             model: None,
             agent: None,
             queue_place: None,
+            issue: None,
+            person: None,
+            public_spec: false,
         }
     }
 

@@ -20,6 +20,7 @@ use crate::tree::{Mark, card_of, folder, mark, project_name, project_of};
 use crate::writes::{self, End};
 
 mod conversation;
+pub mod github;
 mod sidebar;
 
 pub(crate) use conversation::talk_key;
@@ -50,6 +51,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(conversation::conversation(s, &k, &mut layer, glass));
     peek(s, &k, &mut layer);
     card_dialog(s, &k, &mut layer, cx.window_size());
+    github::github(s, &k, &mut layer, cx.window_size());
     dialogs(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
     root(base, layer)
@@ -174,6 +176,10 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::SessionNotFound) => s.i18n.t("why-session-gone"),
         Some(Reason::ProjectNotFound) => s.i18n.t("why-project-gone"),
         Some(Reason::GroupNotFound) => s.i18n.t("why-group-gone"),
+        Some(Reason::RepositoryInvalid) => s.i18n.t("why-repository"),
+        Some(Reason::PersonInvalid) => s.i18n.t("why-person"),
+        Some(Reason::PrivateListMissing) => s.i18n.t("why-private-list"),
+        Some(Reason::CardWithPerson) => s.i18n.t("why-card-with-person"),
         _ => said.to_string(),
     }
 }
@@ -188,7 +194,12 @@ fn card_dialog(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     dialog(k, layer, window, "card", title, card.is_some(), |d| {
         let about = card.map(|c| {
             let lane = s.i18n.t(&format!("lane-{}", c.lane.code()));
-            format!("{} · {lane} · {}", c.code, folder(&c.project))
+            let who = c.person.as_deref().map(|who| {
+                let who = s.i18n.ta("card-person", &[("who", who.into())]);
+                format!(" · {who}")
+            });
+            let who = who.unwrap_or_default();
+            format!("{} · {lane}{who} · {}", c.code, folder(&c.project))
         });
         let shut = |s: &mut State| s.surface = None;
         let shut_label = s.i18n.t("act-close");
@@ -250,5 +261,7 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Conversation(_) => "conversation-retry",
         Read::Cards => "cards-retry",
         Read::Digest(_) | Read::Search(_) => "read-retry",
+        Read::Github(_) => "github-retry",
+        Read::DryRun(_) => "dry-run-retry",
     }
 }

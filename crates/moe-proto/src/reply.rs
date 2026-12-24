@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, MachineWorkersList, Migrating, ProjectRules, Watchers};
+use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, GithubPreview, GithubStatus, MachineWorkersList, Migrating, ProjectRules, Watchers};
 use crate::{CardView, Composer, Draft, FoundItems, Item, Lane, Places, ProtoError, SessionInfo, SettingsValues, TaskOutput, TasksReply};
 
 /// What a command answers with. `kind` is the answer's shape, not the command's name: `send` and `steer`
@@ -48,6 +48,8 @@ pub enum Reply {
     ProjectRules(ProjectRules),
     Adrs(Adrs),
     Migrating(Migrating),
+    GithubStatus(GithubStatus),
+    GithubPreview(GithubPreview),
     MachineWorkers(MachineWorkersList),
     /// The command had nothing to report (it was done).
     Ack,
@@ -69,7 +71,7 @@ impl Reply {
     pub const KINDS: &'static [&'static str] = &[
         "projects", "sessions", "session", "transcript_page", "session_digest", "search_hits", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
         "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices",
-        "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "machine_workers", "ack", "pong",
+        "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "github_status", "github_preview", "machine_workers", "ack", "pong",
         "composer", "found_items", "session_tasks", "task_output", "places", "draft", "unknown",
     ];
 
@@ -111,6 +113,8 @@ impl Reply {
             Reply::ProjectRules(_) => "project_rules",
             Reply::Adrs(_) => "adrs",
             Reply::Migrating(_) => "migrating",
+            Reply::GithubStatus(_) => "github_status",
+            Reply::GithubPreview(_) => "github_preview",
             Reply::MachineWorkers(_) => "machine_workers",
             Reply::Ack => "ack",
             Reply::Pong => "pong",
@@ -199,6 +203,8 @@ responses! {
     TaskOutput(TaskOutput) = "task_output",
     Places(Places) = "places",
     Draft(Draft) = "draft",
+    GithubStatus(GithubStatus) = "github_status",
+    GithubPreview(GithubPreview) = "github_preview",
 }
 
 impl Response for CardView {

@@ -13,7 +13,7 @@ use rune::{App, AppSpec, TextEdit, Tx, WakeKey, Waker};
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
-use crate::view::view;
+use crate::view::{github::Form, view};
 
 /// Makes a client. It is called on the interface's thread, so it must return at once: a connector starts its own thread and calls the waker when
 /// something arrived or the link changed. It is called again each time the person comes back to the connection.
@@ -55,6 +55,8 @@ pub enum Surface {
     Help,
     /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
     Card(i64),
+    /// The board of the project of the open conversation on GitHub.
+    Github,
 }
 
 pub struct State {
@@ -63,6 +65,7 @@ pub struct State {
     pub surface: Option<Surface>,
     /// What is typed in the search of commands.
     pub query: TextEdit,
+    pub github: Form,
     /// The search was opened to open a session, so it starts with all of them.
     pub(crate) only_sessions: bool,
     /// What the keyboard or the pointer is on there, by its key.
@@ -101,6 +104,7 @@ impl State {
             i18n: I18n::new(lang),
             surface: None,
             query: TextEdit::default(),
+            github: Form::default(),
             only_sessions: false,
             pointed: None,
             sidebar_hidden: false,
@@ -131,9 +135,24 @@ impl State {
         self.send(now, Event::Peek(id.to_string()));
     }
 
+    /// Shows how this project's board goes to GitHub.
+    pub(crate) fn open_github(&mut self, now: f64, project: String) {
+        self.github = Form {
+            project: project.clone(),
+            ..Form::default()
+        };
+        self.surface = Some(Surface::Github);
+        self.send(now, Event::Github(project));
+    }
+
     /// Steps the model and carries out what it asks for. True when the screen changed.
     pub(crate) fn send(&mut self, now: f64, event: Event) -> bool {
         let effects = step(&mut self.model, now, event);
+        if !self.github.filled
+            && let Some(st) = self.model.github.load.shown()
+        {
+            self.github.fill(&st.board);
+        }
         self.run(now, effects)
     }
 
@@ -229,6 +248,10 @@ pub fn app(state: State) -> App<State> {
             ("card", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.surface = Some(Surface::Card(12));
+            }),
+            ("github", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.once_listed = Some(|s, now| s.open_github(now, "/exemplo/proj-a".into()));
             }),
             ("no-answer", |s| {
                 fixture::scene(s, Scenario::NoAnswer, false)

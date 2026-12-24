@@ -17,6 +17,8 @@ pub struct Card {
     pub lane: Lane,
     /// The project's folder.
     pub project: String,
+    /// Who took it on GitHub: no worker starts on it.
+    pub person: Option<String>,
     worker: Option<String>,
 }
 
@@ -27,6 +29,7 @@ impl From<CardView> for Card {
             title: c.title,
             lane: c.lane,
             project: c.project,
+            person: c.person,
             worker: c.worker,
         }
     }

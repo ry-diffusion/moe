@@ -7,10 +7,10 @@ use moe_core::{Tool, ToolStatus};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
-    BoardSnapshotReply, CardView, Command, Envelope, ErrorCode, Event, IndexedItem, Item, Lane,
-    PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, Reason, Reply, RequestId,
-    ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStatus,
-    SessionsReply, SidebarLayout, TranscriptPage,
+    BoardSnapshotReply, CardView, Command, Envelope, ErrorCode, Event, GithubBoard, GithubPreview,
+    GithubStatus, IndexedItem, Item, Lane, PROTOCOL, PlanStatus, PlanStep, ProjectsReply,
+    ProtoError, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest,
+    SessionInfo, SessionPlace, SessionStatus, SessionsReply, SidebarLayout, TranscriptPage,
 };
 use rune::Waker;
 
@@ -181,7 +181,7 @@ struct Inner {
 fn is_write(cmd: &Command) -> bool {
     matches!(
         cmd,
-        Command::EditSidebar { .. } | Command::MoveSession { .. }
+        Command::EditSidebar { .. } | Command::MoveSession { .. } | Command::SetGithubBoard { .. }
     )
 }
 
@@ -450,6 +450,21 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             cards: cards(),
         }
         .into()),
+        (Command::GetGithubBoard { .. }, _) => Ok(GithubStatus {
+            board: GithubBoard {
+                repo: "exemplo/proj-a".into(),
+                people: vec!["ana".into()],
+                ..GithubBoard::default()
+            },
+            ..GithubStatus::default()
+        }
+        .into()),
+        (Command::PreviewGithubBoard { .. }, _) => Ok(GithubPreview {
+            out: vec!["2 cards viram issues".into()],
+            back: vec![],
+            held: vec!["EXA-12: o título tem um e-mail".into()],
+        }
+        .into()),
         _ => Err(ProtoError::new(ErrorCode::Forbidden, "not here")),
     }
 }
@@ -503,6 +518,9 @@ pub fn cards() -> Vec<CardView> {
         model: None,
         agent: None,
         queue_place: None,
+        issue: None,
+        person: None,
+        public_spec: false,
     };
     vec![
         card(
