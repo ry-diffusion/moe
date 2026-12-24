@@ -120,6 +120,7 @@ fn session_info_is_session_json() {
         last_message: None,
         turns: 0,
         tokens: 0,
+        place: None,
     })
     .unwrap();
     for field in keys(&info) {

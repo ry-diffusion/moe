@@ -192,8 +192,8 @@ fn no_value_is_written_outside_moe_kit() {
     assert!(files.len() > 5, "{files:?}");
     for file in files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
-        // The model's own tests, which count time in made-up seconds.
-        if name == "model_tests.rs" {
+        // Tests, which count time and points in made-up numbers.
+        if name.ends_with("_tests.rs") {
             continue;
         }
         let mut source = std::fs::read_to_string(&file).unwrap();

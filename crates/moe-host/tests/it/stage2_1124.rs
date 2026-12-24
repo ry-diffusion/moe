@@ -184,6 +184,8 @@ fn a_session_moves_before_another_and_its_folder_opens() {
     let mut r = rig("1124-mov", false);
     r.ok(Command::MoveSession { session_id: s("1124-mov-2"), before: s("1124-mov-1") });
     assert_eq!(r.host(|h| h.sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>()), ["1124-mov-2", "1124-mov-1"]);
+    r.ok(Command::MoveSession { session_id: s("1124-mov-2"), before: s("") });
+    assert_eq!(r.host(|h| h.sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>()), ["1124-mov-1", "1124-mov-2"], "no session named: the end");
     r.refused(Command::MoveSession { session_id: s("1124-mov-2"), before: s("nobody") }, ErrorCode::NotFound, Reason::SessionNotFound);
 
     // Test builds check everything and open nothing.
@@ -323,6 +325,49 @@ fn the_sidebar_groups_are_edited_with_a_reason_for_each_refusal() {
     r.refused(edit(LayoutOp::SetOpened(s("/nonexistent/1124"), true)), ErrorCode::NotFound, Reason::ProjectNotFound);
     assert_eq!(r.projects().layout, Some(layout), "refusals changed nothing");
     r.ok(edit(LayoutOp::DeleteGroup(1)));
+}
+
+/// Card #1101: what the sidebar needs of a session comes with it, a change of it is told, and what the agents read does not grow.
+#[test]
+fn a_client_learns_where_a_session_goes_in_its_lists_and_an_agent_does_not() {
+    let mut r = rig("1101-place", false);
+    let all = Command::ListSessions { all: Some(true), status: None, project: None, session_id: None };
+    let places = |r: &mut Rig| match r.ask(all.clone()) {
+        Ok(Reply::Sessions(l)) => l.sessions.into_iter().map(|i| i.place.unwrap()).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    r.client.follow_sessions();
+    let seen = places(&mut r);
+    assert!(seen.iter().all(|p| p.role == "chat" && p.card.is_none() && !p.archived && !p.waiting && !p.in_chats), "{seen:?}");
+    r.client.poll();
+    r.host(|h| h.sessions[0].archived = true);
+    let end = Instant::now() + Duration::from_secs(30);
+    let told = loop {
+        let told = r.client.poll().into_iter().find_map(|e| match e.event {
+            Event::SessionUpserted { session } if session.place.as_ref().is_some_and(|p| p.archived) => Some(session.session_id),
+            _ => None,
+        });
+        if let Some(told) = told {
+            break told;
+        }
+        assert!(Instant::now() < end, "archiving was not told");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(told, "1101-place-1");
+    let text = r.host(|h| h.session_json(&h.sessions[1], None).to_string());
+    assert!(!text.contains("place\":"), "{text}");
+}
+
+#[test]
+fn a_project_moves_among_the_ones_nobody_ordered() {
+    let mut r = rig("1101-order", false);
+    let paths: Vec<String> = ["proj-a", "proj-b", "proj-c"].iter().map(|p| r.path(p)).collect();
+    let listed = paths.iter().map(Into::into).collect();
+    r.host(move |h| h.projects = listed);
+    r.ok(Command::EditSidebar { edit: LayoutOp::MoveProject { project: paths[2].clone(), to: Slot::Ungrouped, before: Some(paths[1].clone()) } });
+    let reply = r.projects();
+    let shown: Vec<String> = reply.layout.unwrap().sections(&reply.projects).into_iter().flat_map(|s| s.projects).collect();
+    assert_eq!(shown, [paths[0].clone(), paths[2].clone(), paths[1].clone()]);
 }
 
 fn note(title: &str, action: Option<&str>) -> Notification {

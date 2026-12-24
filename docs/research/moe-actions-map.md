@@ -40,7 +40,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 |---|---|---|---|---|---|---|---|
 | S1 | Ver projetos e sessões | 0, barra lateral | sim | `list_projects`, `list_sessions`, `mcp:list_sessions` | `ui/sidebar.rs` | barra lateral, 0 | 2 |
 | S2 | Abrir uma sessão | 1 | sim | `get_session`, `mcp:get_session` | `ui/sidebar.rs` | 1 | 2 |
-| S3 | Ver o resumo de uma sessão ao passar o mouse | 0 | não | `get_session_digest` | `ui/sidebar.rs` | 0 pelo mouse; 1 em "Resumo" no painel de atividade | 2 |
+| S3 | Ver o resumo de uma sessão ao passar o mouse | 0 | não | `get_session_digest` | `ui/sidebar.rs` | 0 pelo mouse; menu da conversa ▸ "Resumo", 2 | 2 |
 | S4 | Nova conversa | 2, "+" e item (ou ⌘N) | mudo | `new_session`, `mcp:start_session` | `app/app/queue.rs` | botão "Nova conversa", 1 | 2 |
 | S5 | Nova sessão num projeto ou branch | 1, "+" da linha | mudo | `new_session` | `ui/sidebar.rs` | "+" da linha, 1 | 2 |
 | S6 | Criar sessão filha com pedido pronto | só agente | não | `mcp:start_session` | `host/mcp.rs` | menu da mensagem ▸ "Pedir em outra sessão", 2 | 3 |

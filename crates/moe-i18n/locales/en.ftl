@@ -82,7 +82,7 @@ st-tokens = tokens
 st-turns = { $n ->
     [one] 1 turn
    *[other] { $n } turns
-}
+    }
 m-new = New Session
 m-open-folder = Open Folder…
 m-attach = Attach Images…
@@ -135,7 +135,7 @@ subagent-steps = Steps · { $n }
 agents-more = More · { $n } { $n ->
     [one] agent
    *[other] agents
-}
+    }
 agents-less = Fewer agents
 thinking = Thinking…
 hero-sub-in = In { $name }. Describe the result you want below.
@@ -221,7 +221,7 @@ m-keep-awake-hint = Keep Mac awake
 m-keep-awake-on = { $n ->
     [one] Keeping the Mac awake: 1 agent working
    *[other] Keeping the Mac awake: { $n } agents working
-}
+    }
 keep-awake-off = Off
 keep-awake-while_agents_run = While agents run
 keep-awake-always = Always
@@ -257,40 +257,40 @@ artifacts-n = Artifacts · { $n }
 sum-ran = { $n ->
     [one] ran a command
    *[other] ran { $n } commands
-}
+    }
 sum-read = { $n ->
     [one] read a file
    *[other] read { $n } files
-}
+    }
 sum-edited = { $n ->
     [one] edited a file
    *[other] edited { $n } files
-}
+    }
 sum-created = { $n ->
     [one] created a file
    *[other] created { $n } files
-}
+    }
 sum-searched = searched code
 sum-fetched = { $n ->
     [one] fetched a page
    *[other] fetched { $n } pages
-}
+    }
 sum-agents = { $n ->
     [one] ran a subagent
    *[other] ran { $n } subagents
-}
+    }
 sum-used = { $n ->
     [one] used { $name }
    *[other] used { $name } { $n } times
-}
+    }
 sum-other = { $n ->
     [one] used a tool
    *[other] used { $n } tools
-}
+    }
 sum-more = { $n ->
     [one] and { $n } more step
    *[other] and { $n } more steps
-}
+    }
 sum-failed = { $n } failed
 perm-default = Manual
 perm-acceptEdits = Accept edits
@@ -644,7 +644,7 @@ tray-header = { $n ->
 } · { $w }/{ $l } workers{ $g ->
     [0] {""}
    *[other] {" · "}gates { $g }/{ $gl }
-}
+    }
 tray-idle = No sessions running
 tray-needs = Needs you: { $id } { $title }
 tray-session-needs = Waiting for you: { $title }
@@ -661,7 +661,7 @@ tray-confirm-cancel = Cancel
 tray-detached = { $n ->
     [one] 1 agent running in the background
    *[other] { $n } agents running in the background
-}
+    }
 tray-quit-app = Quit Moe only (agents keep running)
 
 suggest-example = Explain this project's architecture
@@ -873,7 +873,7 @@ autopilot-disk-low-body-freed = Only { $gb } GB free ({ $freed } GB of old build
 autopilot-landed = { $n ->
     [one] 1 change landed
    *[other] { $n } changes landed
-}
+    }
 autopilot-restart-toast = Restarting to apply { $n } changes
 autopilot-postpone = Postpone 15 min
 autopilot-build-failed = Autopilot: the build failed, Moe was not restarted
@@ -921,7 +921,7 @@ slow-io-slowest = Slowest operations
 slow-io-row = { $ms } ms · { $n ->
     [one] 1 time
    *[other] { $n } times
-}
+    }
 set-io-warning = Warn when Moe gets slow
 set-io-warning-hint = A small sign in the title bar while Moe's storage is slow.
 
@@ -1203,7 +1203,7 @@ sb-older = Earlier
 sb-running = { $n ->
     [one] 1 working
    *[other] { $n } working
-}
+    }
 grp-pinned = Pinned
 grp-none = No group
 grp-new = New group…
@@ -1290,7 +1290,7 @@ group-replying = Replying to
 group-tools = { $n ->
     [one] used 1 tool
    *[other] used { $n } tools
-}
+    }
 group-typing-one = { $name } is typing…
 group-typing-two = { $a } and { $b } are typing…
 group-typing-many = Several are typing…
@@ -1485,21 +1485,21 @@ rune-absent = Moe is not open on this computer. This window connects by itself w
 rune-opening-moe = Opening Moe…
 act-more = More actions
 act-close = Close
-act-search-placeholder = What do you want to do?
-act-search-none = No action with these words.
+act-search-placeholder = Session, project, word or action
+act-search-none = Nothing with these words.
 act-group-conversation = Conversation
 act-group-connection = Connection
 act-group-window = Window
 act-session-open = Open a session
-act-session-open-help = Takes the keyboard to the list of sessions; Enter opens one.
+act-session-open-help = Shows the sessions to pick one by name; Enter opens the conversation.
 act-sessions-reload = Reload the sessions
-act-sessions-reload-help = Asks for the list of sessions again.
+act-sessions-reload-help = Asks for the lists of projects and sessions again.
 act-filter-all = All sessions
-act-filter-all-help = Shows the whole list.
+act-filter-all-help = Shows the whole list, without the archived ones.
 act-filter-running = Running sessions
 act-filter-running-help = Shows only the sessions with an agent at work.
 act-filter-idle = Idle sessions
-act-filter-idle-help = Shows only the sessions that wait for you.
+act-filter-idle-help = Shows only the sessions with no agent working and nothing waiting for you.
 act-conversation-latest = Go to the end of the conversation
 act-conversation-latest-help = Goes down to the newest message.
 act-conversation-reload = Reload the conversation
@@ -1510,8 +1510,8 @@ act-connection-retry = Connect again
 act-connection-retry-help = Tries again a connection that was refused.
 act-host-open = Open Moe
 act-host-open-help = Opens Moe on this computer when it is closed.
-act-search = Search commands
-act-search-help = Finds any action by its name or by what it does.
+act-search = Search or run
+act-search-help = Finds sessions and projects by name, the words of the conversations and any action.
 act-help = Help and shortcuts
 act-help-help = Shows everything that can be done here, and the shortcuts.
 act-no-session = There is no session in the list now.
@@ -1520,3 +1520,92 @@ act-at-end = The conversation is already at its end.
 act-no-other-connection = This window has only one connection.
 act-not-refused = The connection was not refused.
 act-not-closed = Moe is already open, or is on another computer.
+rune-projects = Projects
+rune-actions = Actions
+rune-in-talks = In conversations
+rune-pinned = Pinned
+rune-ungrouped = No group
+rune-elsewhere = Other folders
+rune-group-empty = No project in this group.
+rune-workers = { $n ->
+    [one] 1 board agent
+   *[other] { $n } board agents
+    }
+rune-archived = archived
+rune-saving = saving
+rune-mark-waiting = needs you
+rune-mark-working = working
+rune-mark-finished = finished
+rune-mark-quiet = idle
+rune-tab-chats = Chats
+rune-tab-code = Code
+rune-tab-waiting = { $name } ({ $n })
+rune-filter = Choose what the list shows
+rune-only-all = All
+rune-only-waiting = Waiting
+rune-only-running = Running
+rune-only-idle = Idle
+rune-only-archived = Archived
+rune-chats-none = No chats outside the projects.
+rune-waiting-none = Nothing is waiting for you.
+rune-wait-projects = Still waiting for the list of projects.
+rune-failed-projects = The projects did not load. The sessions are listed by folder.
+rune-offline = Not connected to Moe. Reconnecting…
+rune-search-busy = Searching the conversations…
+rune-search-slow = The search in the conversations is taking long.
+rune-search-failed = The search in the conversations failed. Try again
+rune-search-offline = Not connected: the search goes on when the connection is back.
+rune-peek-step = Now: { $step }
+rune-peek-files = { $n ->
+    [one] 1 file changed
+   *[other] { $n } files changed
+    }
+write-undo = Undo
+write-slow = Moe has not confirmed yet
+write-not-sent = Not connected to Moe. Nothing was sent.
+write-unknown = The connection fell before the answer. Check the list: nothing is sent again by itself.
+write-move-session-done = Session moved
+write-move-session-failed = The session was not moved
+write-move-session-doing = Move the session.
+write-move-project-done = Project moved
+write-move-project-failed = The project was not moved
+write-move-project-doing = Move the project.
+write-fold-done = List closed
+write-fold-failed = What is open in the list was not saved
+write-fold-doing = Save what is open in the list.
+write-other-done = Done
+write-other-failed = Not done
+write-other-doing = Change sent.
+why-session-gone = This session no longer exists.
+why-project-gone = This project left the list.
+why-group-gone = This group no longer exists.
+act-talk-more = Conversation actions
+act-filter-waiting = Waiting for you
+act-filter-waiting-help = Shows only the sessions that need an answer from you.
+act-filter-archived = Archived sessions
+act-filter-archived-help = Shows what was archived; you can open and read it.
+act-tabs-switch = Switch between Chats and Code
+act-tabs-switch-help = Loose chats on one side, projects with their sessions on the other.
+act-row-fold = Close or open the row
+act-row-fold-help = Closes or opens the group, project or agents of the last row used. In the list, also with ← and →.
+act-row-up = Move up
+act-row-up-help = Moves up the project or session of the last row used. Dragging works too.
+act-row-down = Move down
+act-row-down-help = Moves down the project or session of the last row used. Dragging works too.
+act-conversation-summary = Conversation summary
+act-conversation-summary-help = Shows the state, the current step and the last message. In the list, rest the pointer on the session.
+act-nav-back = Back
+act-nav-back-help = Goes back to the conversation that was open before.
+act-nav-forward = Forward
+act-nav-forward-help = Goes to the conversation you came back from.
+act-sidebar = Show or hide the sidebar
+act-sidebar-help = Gives all the room to the conversation; the main buttons stay in a narrow strip.
+act-undo = Undo the last change
+act-undo-help = Takes back what the last notice says was done, while it shows.
+act-no-back = There is no earlier conversation.
+act-no-forward = You did not come back from any conversation.
+act-not-here = The order only changes on the computer where Moe runs.
+act-no-fold = Pick a row in the list that opens and closes.
+act-no-up = Pick a project or session in the list that can still go up.
+act-no-down = Pick a project or session in the list that can still go down.
+act-nothing-done = There is no change to undo now.

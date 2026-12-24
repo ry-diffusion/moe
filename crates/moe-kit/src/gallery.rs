@@ -15,6 +15,7 @@ use crate::feedback::{loader, progress, skeleton};
 use crate::floating::{Glass, floating};
 use crate::menu::{Choice, pick_one};
 use crate::motion::{Feel, Moves};
+use crate::tree::{Drop, Sign, TreeRow, tree_note, tree_row};
 use crate::values::{
     LINE, ROW_LIST, SP_2, SP_3, SP_4, SP_5, SP_6, WINDOW, WINDOW_MIN, kit as values,
 };
@@ -347,6 +348,7 @@ impl Side<'_> {
                 Button::new("Try again").on_press(|s: &mut Gallery| s.wrong = !s.wrong),
             ),
         ));
+        out.push(self.tree());
         out.push(
             col()
                 .key(self.key("progress-done"))
@@ -425,6 +427,65 @@ impl Side<'_> {
             .gap(LINE)
             .children(forced)
             .children(live)
+    }
+
+    fn tree(&self) -> El {
+        let k = &self.k;
+        let row = |i: usize, r: TreeRow| {
+            let r = TreeRow {
+                said: r.title.clone(),
+                ..r
+            };
+            tree_row(
+                k,
+                &self.key("tree"),
+                &self.key(&format!("tree-{i}")),
+                &r,
+                None,
+            )
+            .on_press(|_: &mut Gallery| {})
+        };
+        let named = |title: &str, depth| TreeRow {
+            title: title.into(),
+            depth,
+            ..TreeRow::default()
+        };
+        let rows = [
+            TreeRow {
+                heading: true,
+                folded: Some(false),
+                ..named("A part", 0)
+            },
+            TreeRow {
+                folded: Some(true),
+                note: Some("ABC".into()),
+                sign: Some(Sign::Dot(Tone::Warning)),
+                ..named("Closed", 0)
+            },
+            TreeRow {
+                selected: true,
+                sign: Some(Sign::Dot(Tone::Accent)),
+                ..named("Open now", 1)
+            },
+            TreeRow {
+                sign: Some(Sign::Dot(Tone::Warning)),
+                calls: Some("needs you".into()),
+                drop: Some(Drop::After),
+                ..named("Waits", 1)
+            },
+            TreeRow {
+                sign: Some(Sign::Check),
+                saving: true,
+                ..named("Done, being saved", 2)
+            },
+        ];
+        col()
+            .key(self.key("tree"))
+            .role("tree")
+            .w_full()
+            .max_w(BUBBLE_W)
+            .children(rows.into_iter().enumerate().map(|(i, r)| row(i, r)))
+            .child(tree_note(k, 1, "Nothing under it".into()))
     }
 
     fn icons(&self) -> El {

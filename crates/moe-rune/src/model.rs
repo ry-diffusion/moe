@@ -1,18 +1,21 @@
 //! What the window knows and how it changes: one state machine, `step(model, now, event) -> effects` (ADR 0135 item 3). Nothing here waits,
 //! draws or sends; the effects are carried out by [`crate::app`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use moe_proto::client::Link;
 use moe_proto::{
-    BoardSnapshotReply, Command, Envelope, ErrorCode, Event as Wire, Item, ProtoError, Reply,
-    RequestId, Response, SessionInfo, SessionStatus, SessionsReply, TranscriptPage,
+    BoardSnapshotReply, Command, Envelope, ErrorCode, Event as Wire, Item, LayoutOp, ProjectsReply,
+    ProtoError, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
+    SessionStatus, SessionsReply, TranscriptPage,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
 use crate::cards::Cards;
 use crate::load::{Load, LoadError};
+use crate::tree::{self, Filter, Look, Row, Tab};
+use crate::writes::{self, End, Notice, Pending};
 
 /// A skeleton shows only when the answer takes longer than this, so a fast one does not flash (plan: a first value, to tune in use).
 pub const SKELETON_AFTER: f64 = 0.12;
@@ -20,14 +23,29 @@ pub const SKELETON_AFTER: f64 = 0.12;
 pub const SLOW_AFTER: f64 = 10.0;
 /// How long a Host that was asked to open is waited for before the button can be pressed again.
 pub const OPEN_AGAIN_AFTER: f64 = 20.0;
+/// What is typed is looked for in the conversations once the typing stops for this long.
+pub const SEARCH_AFTER: f64 = 0.2;
+/// How long what was done offers to be undone.
+pub const UNDO_AFTER: f64 = 8.0;
 /// The most a Host returns in one page.
 pub const PAGE: usize = 200;
+/// The most conversations a search brings. With more than this the words are too few to choose by.
+pub const HITS: usize = 30;
+/// One letter is in every conversation.
+const LETTERS: usize = 2;
+/// How many notices are shown; the oldest leaves first.
+const NOTICES: usize = 3;
 
-/// The only things this interface asks for. All are reads: a write has no variant here, so this proof cannot send one.
+/// What this interface asks for. A read is asked again by itself when the connection comes back; a write ([`crate::writes`]) never is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Read {
     Sessions,
+    Projects,
     Conversation(String),
+    /// What a whole conversation did, for its summary.
+    Digest(String),
+    /// The conversations with these words.
+    Search(String),
     /// Every card, for the codes in the words. Without them the words stay plain: no wait and no failure of theirs is shown.
     Cards,
 }
@@ -40,6 +58,15 @@ impl Read {
                 status: None,
                 project: None,
                 session_id: None,
+            },
+            Read::Projects => Command::ListProjects,
+            Read::Digest(key) => Command::GetSessionDigest {
+                session_id: key.clone(),
+            },
+            Read::Search(words) => Command::SearchSessions {
+                query: words.clone(),
+                archived_only: false,
+                limit: HITS,
             },
             Read::Conversation(key) => Command::GetTranscriptPage {
                 session_id: key.clone(),
@@ -65,6 +92,33 @@ pub enum Patience {
     Slow,
 }
 
+/// Moves the patience on after `waited` seconds; true when it changes.
+fn grow(patience: &mut Patience, waited: f64) -> bool {
+    let next = if waited >= SLOW_AFTER {
+        Patience::Slow
+    } else if waited >= SKELETON_AFTER {
+        Patience::Waiting
+    } else {
+        *patience
+    };
+    std::mem::replace(patience, next) != next
+}
+
+fn due_at(patience: Patience, since: f64) -> Option<f64> {
+    match patience {
+        Patience::Quiet => Some(since + SKELETON_AFTER),
+        Patience::Waiting => Some(since + SLOW_AFTER),
+        Patience::Slow => None,
+    }
+}
+
+static NOTHING: ProjectsReply = ProjectsReply {
+    projects: Vec::new(),
+    layout: None,
+    names: std::collections::BTreeMap::new(),
+    codes: std::collections::BTreeMap::new(),
+};
+
 /// A [`Load`] and how long its current attempt has been out.
 #[derive(Debug, Default)]
 pub struct Fetch<T> {
@@ -85,24 +139,12 @@ impl<T> Fetch<T> {
         if self.load.waiting_for().is_none() {
             return false;
         }
-        let waited = now - self.since;
-        let next = if waited >= SLOW_AFTER {
-            Patience::Slow
-        } else if waited >= SKELETON_AFTER {
-            Patience::Waiting
-        } else {
-            self.patience
-        };
-        std::mem::replace(&mut self.patience, next) != next
+        grow(&mut self.patience, now - self.since)
     }
 
     fn due(&self) -> Option<f64> {
         self.load.waiting_for()?;
-        match self.patience {
-            Patience::Quiet => Some(self.since + SKELETON_AFTER),
-            Patience::Waiting => Some(self.since + SLOW_AFTER),
-            Patience::Slow => None,
-        }
+        due_at(self.patience, self.since)
     }
 }
 
@@ -114,35 +156,60 @@ pub struct Conversation {
     pub items: Vec<Item>,
 }
 
-/// What of the list is shown. A view choice: nothing is sent.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Filter {
-    #[default]
-    All,
-    Running,
-    Idle,
+/// The conversations with the words that were typed.
+#[derive(Debug)]
+pub struct Search {
+    pub words: String,
+    /// When to ask for them; `None` once that was done.
+    at: Option<f64>,
+    pub hits: Fetch<Vec<SearchHit>>,
 }
 
-impl Filter {
-    pub fn keeps(self, s: &SessionInfo) -> bool {
-        match self {
-            Filter::All => true,
-            Filter::Running => s.status == SessionStatus::Running,
-            Filter::Idle => s.status == SessionStatus::Idle,
-        }
-    }
+/// What is awaited under the id of a request.
+#[derive(Debug)]
+enum Asked {
+    Read(Read, Attempt),
+    Write(u64),
 }
 
 #[derive(Debug)]
 pub struct Model {
+    /// As the Host confirmed them; [`Model::listed`] has what is on its way too.
     pub sessions: Fetch<Vec<SessionInfo>>,
+    pub projects: Fetch<ProjectsReply>,
+    /// The two lists with the writes that were not answered yet. Only while there is one.
+    ahead: Option<(ProjectsReply, Vec<SessionInfo>)>,
+    /// The commands on their way, oldest first.
+    pub pending: Vec<Pending>,
+    pub notices: Vec<Notice>,
+    /// The pointer or the keyboard is on a notice: none leaves meanwhile.
+    held: bool,
+    /// The connection fell with a write on its way, so the lists are asked for again when it is back.
+    unsure: bool,
+    /// The rows of the sidebar. The same `Arc` while nothing in them changes.
+    pub rows: Arc<Vec<Row>>,
+    pub rows_rev: u64,
+    /// How many sessions wait for the person, in the list of chats and in the one of projects.
+    pub waiting: [usize; 2],
+    /// What the person opened or closed in this window, by the key of the row.
+    folds: HashMap<String, bool>,
+    /// The sessions that stopped working and were not opened since.
+    pub finished: HashSet<String>,
+    pub digests: HashMap<String, Load<SessionDigest>>,
+    pub search: Option<Search>,
     /// Every conversation opened since the window appeared: going back to one shows it at once and refreshes over it.
     pub conversations: HashMap<String, Fetch<Conversation>>,
     pub cards: Load<Cards>,
     /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
     pub cards_rev: u64,
     pub open: Option<String>,
+    /// The conversations open before this one, the last one last, and the ones gone back from.
+    pub back: Vec<String>,
+    pub forward: Vec<String>,
     pub filter: Filter,
+    pub tab: Tab,
+    /// The Host is on this computer, the only place where the order of the sidebar can be changed.
+    pub local: bool,
     pub page: usize,
     /// Which of the window's connections is in use.
     pub connection: usize,
@@ -151,24 +218,43 @@ pub struct Model {
     /// When the person asked to open the Host, until it answers or [`OPEN_AGAIN_AFTER`] passes.
     pub opening: Option<f64>,
     seq: Seq,
-    asked: HashMap<RequestId, (Read, Attempt)>,
+    asked: HashMap<RequestId, Asked>,
+    count: u64,
 }
 
 impl Default for Model {
     fn default() -> Self {
         Self {
             sessions: Fetch::default(),
+            projects: Fetch::default(),
+            ahead: None,
+            pending: Vec::new(),
+            notices: Vec::new(),
+            held: false,
+            unsure: false,
+            rows: Arc::default(),
+            rows_rev: 0,
+            waiting: [0; 2],
+            folds: HashMap::new(),
+            finished: HashSet::new(),
+            digests: HashMap::new(),
+            search: None,
             conversations: HashMap::new(),
             cards: Load::default(),
             cards_rev: 0,
             open: None,
+            back: Vec::new(),
+            forward: Vec::new(),
             filter: Filter::All,
+            tab: Tab::default(),
+            local: false,
             page: PAGE,
             connection: 0,
             link: None,
             opening: None,
             seq: Seq::new(),
             asked: HashMap::new(),
+            count: 0,
         }
     }
 }
@@ -182,6 +268,27 @@ pub enum Event {
     /// Start the Host of this connection, which is not running.
     OpenHost,
     Open(String),
+    /// To the conversation open before this one, and to the one that was left that way.
+    Back,
+    Forward,
+    Filter(Filter),
+    Tab(Tab),
+    /// Opens or closes the row with this key.
+    Fold(String),
+    /// Opens what has to be open for this session to be in the list.
+    Reveal(String),
+    RevealProject(String),
+    /// What is typed in the search, after each letter. Empty when it closes.
+    Find(String),
+    /// The summary of this session is about to be read.
+    Peek(String),
+    /// Sends a command that changes something. The only way one leaves.
+    Write(Command),
+    /// Takes back what this notice says was done.
+    Undo(u64),
+    Dismiss(u64),
+    /// The pointer or the keyboard came to the notices, or left them.
+    Hold(bool),
     /// Ask again: the retry button, or the reload button.
     Again(Read),
     /// The request for `attempt` left with this id.
@@ -190,12 +297,17 @@ pub enum Event {
         read: Read,
         attempt: Attempt,
     },
+    /// The write left with this id.
+    Wrote {
+        id: RequestId,
+        write: u64,
+    },
     Arrived(Envelope),
     /// Time passed.
     Tick,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     /// Close the client in use and make the one of this connection.
     Connect(usize),
@@ -203,6 +315,10 @@ pub enum Effect {
     Ask {
         read: Read,
         attempt: Attempt,
+    },
+    Write {
+        write: u64,
+        command: Command,
     },
     /// What is on screen changed.
     Redraw,
@@ -214,27 +330,102 @@ impl Model {
         Some((key, self.conversations.get(key)?))
     }
 
-    /// The sessions the filter keeps, as indices into the list.
-    pub fn visible(&self) -> Vec<usize> {
-        let list = self
-            .sessions
-            .load
-            .shown()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        list.iter()
-            .enumerate()
-            .filter(|(_, s)| self.filter.keeps(s))
-            .map(|(i, _)| i)
-            .collect()
+    /// Every session, in the order it is shown in.
+    pub fn listed(&self) -> &[SessionInfo] {
+        let confirmed = || self.sessions.load.shown().map(Vec::as_slice);
+        match &self.ahead {
+            Some((_, sessions)) => sessions,
+            None => confirmed().unwrap_or_default(),
+        }
+    }
+
+    pub fn session(&self, id: &str) -> Option<&SessionInfo> {
+        self.listed().iter().find(|s| s.session_id == id)
+    }
+
+    /// `None` until the Host said its projects.
+    pub fn grouped(&self) -> Option<&ProjectsReply> {
+        let confirmed = self.projects.load.shown()?;
+        Some(self.ahead.as_ref().map_or(confirmed, |(p, _)| p))
+    }
+
+    /// The conversations opened in this window, the last one first and each once, without the one that is open.
+    pub fn recent(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for id in self.forward.iter().chain(&self.back).rev() {
+            if self.open.as_ref() != Some(id) && !out.contains(&id.as_str()) {
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    /// The link is known to be down. A client that has none to lose never says so.
+    pub fn cut_off(&self) -> bool {
+        !matches!(self.link, None | Some(Link::Connected { .. }))
+    }
+
+    /// The write on its way for the row with this key.
+    pub fn saving(&self, row: &str) -> Option<&Pending> {
+        let about = |p: &&Pending| writes::row(&p.command).as_deref() == Some(row);
+        self.pending.iter().rfind(about)
+    }
+
+    fn look(&self) -> Look<'_> {
+        Look {
+            projects: self.grouped(),
+            sessions: self.listed(),
+            cards: self.cards.shown(),
+            filter: self.filter,
+            tab: self.tab,
+            folds: &self.folds,
+            finished: &self.finished,
+        }
+    }
+
+    /// After anything that may change the lists. The rows keep their `Arc` when they are the same.
+    fn refresh(&mut self) {
+        self.ahead = None;
+        if !self.pending.is_empty() {
+            let mut projects = self
+                .projects
+                .load
+                .shown()
+                .cloned()
+                .unwrap_or_else(|| NOTHING.clone());
+            let mut sessions = self.sessions.load.shown().cloned().unwrap_or_default();
+            for p in &self.pending {
+                writes::apply(&p.command, &mut projects, &mut sessions);
+            }
+            self.ahead = Some((projects, sessions));
+        }
+        let look = self.look();
+        let rows = tree::build(&look);
+        let waiting = [Tab::Chats, Tab::Code].map(|tab| tree::waiting(&look, tab));
+        self.waiting = waiting;
+        if *self.rows != rows {
+            self.rows = Arc::new(rows);
+            self.rows_rev += 1;
+        }
     }
 
     /// When the screen has to look at the clock again. `None` when nothing is awaited, so a still window asks for no frame.
     pub fn due(&self) -> Option<f64> {
         let open = self.conversation().and_then(|(_, f)| f.due());
         let opening = self.opening.map(|since| since + OPEN_AGAIN_AFTER);
-        [self.sessions.due(), open, opening]
-            .into_iter()
+        let search = self.search.as_ref().and_then(|s| s.at.or(s.hits.due()));
+        let one = [
+            self.sessions.due(),
+            self.projects.due(),
+            open,
+            opening,
+            search,
+        ];
+        let writes = self.pending.iter().map(|p| due_at(p.patience, p.since));
+        let notices = self.notices.iter().map(|n| n.until.filter(|_| !self.held));
+        one.into_iter()
+            .chain(writes)
+            .chain(notices)
             .flatten()
             .min_by(f64::total_cmp)
     }
@@ -244,6 +435,15 @@ impl Model {
         match &read {
             // The list is the window's own structure: its skeleton is there from the first frame.
             Read::Sessions => self.sessions.begin(attempt, now, Patience::Waiting),
+            Read::Projects => self.projects.begin(attempt, now, Patience::Waiting),
+            Read::Digest(key) => self.digests.entry(key.clone()).or_default().begin(attempt),
+            Read::Search(words) => match &mut self.search {
+                Some(s) if s.words == *words => {
+                    s.at = None;
+                    s.hits.begin(attempt, now, Patience::Waiting);
+                }
+                _ => return Effects::none(),
+            },
             Read::Conversation(key) => self.conversations.entry(key.clone()).or_default().begin(
                 attempt,
                 now,
@@ -254,6 +454,14 @@ impl Model {
         Effects::two(Effect::Ask { read, attempt }, Effect::Redraw)
     }
 
+    /// The two lists the sidebar is made of.
+    fn ask_lists(&mut self, now: f64) -> Effects<Effect> {
+        self.unsure = false;
+        let mut effects = self.ask(now, Read::Sessions);
+        effects.extend(self.ask(now, Read::Projects));
+        effects
+    }
+
     /// Another connection, or the same one from the start. Nothing read from the old one stays: it may be another Host, and the ids of its
     /// requests start again from 1. The attempts go on counting, so no answer to an old one can fit.
     fn connect(&mut self, now: f64, to: usize) -> Effects<Effect> {
@@ -261,13 +469,26 @@ impl Model {
         self.link = None;
         self.opening = None;
         self.open = None;
+        self.back.clear();
+        self.forward.clear();
+        self.folds.clear();
+        self.finished.clear();
+        self.digests.clear();
+        self.search = None;
+        self.unsure = false;
+        // What was done there cannot be undone from here, and what was not answered never will be.
+        self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
+        for p in std::mem::take(&mut self.pending) {
+            self.tell(None, writes::what(&p.command), End::Unknown);
+        }
+        self.projects = Fetch::default();
         self.sessions = Fetch::default();
         self.conversations.clear();
         self.cards = Load::default();
         self.cards_rev += 1;
         self.asked.clear();
         let mut effects = Effects::one(Effect::Connect(to));
-        effects.extend(self.ask(now, Read::Sessions));
+        effects.extend(self.ask_lists(now));
         effects
     }
 
@@ -284,10 +505,20 @@ impl Model {
         }
         self.opening = None;
         // Only reads are asked again by themselves (ADR 0138 item 6).
+        if self.unsure {
+            effects.extend(self.ask_lists(now));
+        }
         if self.sessions.load.is_offline() {
             effects.extend(self.ask(now, Read::Sessions));
         } else if self.cards.is_offline() {
             effects.extend(self.ask(now, Read::Cards));
+        }
+        if self.projects.load.is_offline() {
+            effects.extend(self.ask(now, Read::Projects));
+        }
+        if let Some(s) = self.search.as_ref().filter(|s| s.hits.load.is_offline()) {
+            let read = Read::Search(s.words.clone());
+            effects.extend(self.ask(now, read));
         }
         if let Some((key, fetch)) = self.conversation()
             && fetch.load.is_offline()
@@ -302,15 +533,34 @@ impl Model {
         &mut self,
         now: f64,
         id: RequestId,
-        answer: Result<Reply, LoadError>,
+        seq: u64,
+        answer: Result<Reply, ProtoError>,
     ) -> Effects<Effect> {
-        let Some((read, attempt)) = self.asked.remove(&id) else {
-            return Effects::none();
+        let (read, attempt) = match self.asked.remove(&id) {
+            Some(Asked::Read(read, attempt)) => (read, attempt),
+            Some(Asked::Write(write)) => return self.written(now, write, seq, answer.err()),
+            None => return Effects::none(),
         };
+        let answer = answer.map_err(|e| refused(seq, e));
         let taken = match &read {
             Read::Sessions => {
                 let list = answer.and_then(decode::<SessionsReply>).map(|r| r.sessions);
                 self.sessions.load.finish(attempt, list)
+            }
+            Read::Projects => {
+                let list = answer.and_then(decode::<ProjectsReply>);
+                self.projects.load.finish(attempt, list)
+            }
+            Read::Digest(key) => {
+                let digest = answer.and_then(decode::<SessionDigest>);
+                self.digests
+                    .get_mut(key)
+                    .is_some_and(|d| d.finish(attempt, digest))
+            }
+            Read::Search(words) => {
+                let hits = answer.and_then(decode::<SearchHits>).map(|r| r.hits);
+                let search = self.search.as_mut().filter(|s| s.words == *words);
+                search.is_some_and(|s| s.hits.load.finish(attempt, hits))
             }
             Read::Conversation(key) => {
                 let page = answer
@@ -346,6 +596,159 @@ impl Model {
         effects
     }
 
+    fn tell(&mut self, until: Option<f64>, what: &'static str, end: End) {
+        self.count += 1;
+        // One thing at a time can be undone: the last.
+        if matches!(end, End::Done { .. }) {
+            self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
+        }
+        self.notices.push(Notice {
+            id: self.count,
+            what,
+            end,
+            until,
+        });
+        if self.notices.len() > NOTICES {
+            self.notices.remove(0);
+        }
+    }
+
+    /// `back`: whether it can be undone.
+    fn write(&mut self, now: f64, command: Command, back: bool) -> Effects<Effect> {
+        let what = writes::what(&command);
+        if self.cut_off() {
+            self.refuse(&command);
+            self.tell(None, what, End::NotSent);
+            return Effects::one(Effect::Redraw);
+        }
+        let grouped = self.grouped().unwrap_or(&NOTHING);
+        let undo = writes::undo(&command, grouped, self.listed()).filter(|_| back);
+        self.count += 1;
+        let write = self.count;
+        tracing::info!(kind = command.kind(), write, "a write leaves");
+        self.pending.push(Pending {
+            id: write,
+            command: command.clone(),
+            undo,
+            since: now,
+            patience: Patience::Quiet,
+        });
+        Effects::two(Effect::Write { write, command }, Effect::Redraw)
+    }
+
+    /// What only this window remembers of a write that was not done.
+    fn refuse(&mut self, command: &Command) {
+        if let Command::EditSidebar {
+            edit: LayoutOp::SetOpened(path, _),
+        } = command
+        {
+            self.folds.remove(&tree::project_key(path));
+        }
+    }
+
+    /// The answer to a write. Refused or lost, its layer goes and the lists are again as the Host confirmed them.
+    fn written(
+        &mut self,
+        now: f64,
+        write: u64,
+        seq: u64,
+        error: Option<ProtoError>,
+    ) -> Effects<Effect> {
+        let Some(at) = self.pending.iter().position(|p| p.id == write) else {
+            return Effects::none();
+        };
+        let Pending { command, undo, .. } = self.pending.remove(at);
+        let what = writes::what(&command);
+        let Some(error) = error else {
+            // The Host says nothing of a new order to who asked for it, so it is done here with the function it uses itself.
+            let mut nobody = Vec::new();
+            let sessions = self.sessions.load.shown_mut().unwrap_or(&mut nobody);
+            let mut nothing = NOTHING.clone();
+            let projects = self.projects.load.shown_mut().unwrap_or(&mut nothing);
+            writes::apply(&command, projects, sessions);
+            if let Some(undo) = undo {
+                self.tell(Some(now + UNDO_AFTER), what, End::Done { undo });
+            }
+            return Effects::one(Effect::Redraw);
+        };
+        tracing::info!(write, ?error, "a write was not done");
+        self.refuse(&command);
+        if is_offline(seq, &error) {
+            // It may have arrived before the connection fell: only the lists can tell, and nothing sends it twice.
+            self.unsure = true;
+            self.tell(None, what, End::Unknown);
+        } else {
+            self.tell(None, what, End::Refused(error));
+        }
+        Effects::one(Effect::Redraw)
+    }
+
+    fn fold(&mut self, now: f64, key: String) -> Effects<Effect> {
+        let row = self.rows.iter().find(|r| r.key() == key).cloned();
+        let Some((row, folded)) = row.and_then(|r| r.folded().map(|f| (r, f))) else {
+            return Effects::none();
+        };
+        let layout = self.grouped().and_then(|p| p.layout.clone());
+        let layout = layout.unwrap_or_default();
+        let saved = self.local && !self.cut_off();
+        let edit = match row {
+            Row::Section {
+                slot: Some(slot), ..
+            } if saved => {
+                self.folds.remove(&key);
+                let sections = layout.sections(&self.grouped().unwrap_or(&NOTHING).projects);
+                let is = sections.iter().any(|s| s.slot == slot && s.folded);
+                (is == folded).then_some(LayoutOp::ToggleFold(slot))
+            }
+            Row::Project {
+                path,
+                slot: Some(_),
+                ..
+            } if saved => {
+                self.folds.remove(&key);
+                let said = if folded {
+                    layout.is_opened(&path)
+                } else {
+                    layout.is_closed(&path)
+                };
+                (!said).then_some(LayoutOp::SetOpened(path, folded))
+            }
+            _ => {
+                self.folds.insert(key, !folded);
+                None
+            }
+        };
+        match edit {
+            Some(edit) => self.write(now, Command::EditSidebar { edit }, false),
+            None => Effects::one(Effect::Redraw),
+        }
+    }
+
+    fn reveal(&mut self, way: Vec<String>) {
+        for key in way {
+            self.folds.insert(key, false);
+        }
+        if self.filter != Filter::All {
+            self.filter = Filter::All;
+        }
+    }
+
+    /// Shows this conversation, without a word about how it was reached.
+    fn show(&mut self, now: f64, id: String) -> Effects<Effect> {
+        self.finished.remove(&id);
+        self.open = Some(id.clone());
+        self.ask(now, Read::Conversation(id))
+    }
+
+    fn status(&mut self, id: &str, was: SessionStatus, is: SessionStatus) {
+        let works = |s| matches!(s, SessionStatus::Running | SessionStatus::Connecting);
+        if works(is) {
+            self.finished.remove(id);
+        } else if was == SessionStatus::Running && self.open.as_deref() != Some(id) {
+            self.finished.insert(id.to_string());
+        }
+    }
+
     /// An item at `index`: it goes in when it fits the window; a gap means events were lost, and the page is asked again.
     fn item(
         &mut self,
@@ -377,6 +780,33 @@ impl Model {
         Effects::one(Effect::Redraw)
     }
 
+    fn upserted(&mut self, now: f64, session: SessionInfo) -> Effects<Effect> {
+        let Some(list) = self.sessions.load.shown_mut() else {
+            return Effects::none();
+        };
+        let old = list.iter_mut().find(|s| s.session_id == session.session_id);
+        if let Some(old) = old {
+            if *old == session {
+                return Effects::none();
+            }
+            let (id, is) = (session.session_id.clone(), session.status);
+            let was = std::mem::replace(old, session).status;
+            self.status(&id, was, is);
+            return Effects::one(Effect::Redraw);
+        }
+        // No event says that there is a new project. The first session of one does.
+        let listed = self.projects.load.shown();
+        let project = tree::project_of(&session, listed);
+        let known = tree::in_chats(&session)
+            || tree::hidden(&session)
+            || listed.is_none_or(|p| p.projects.contains(&project));
+        list.push(session);
+        if known || self.projects.load.waiting_for().is_some() {
+            return Effects::one(Effect::Redraw);
+        }
+        self.ask(now, Read::Projects)
+    }
+
     fn arrived(&mut self, now: f64, env: Envelope) -> Effects<Effect> {
         let redraw = |changed: bool| {
             if changed {
@@ -386,31 +816,21 @@ impl Model {
             }
         };
         match env.event {
-            Wire::Reply { id, reply } => self.answered(now, id, Ok(reply)),
+            Wire::Reply { id, reply } => self.answered(now, id, env.seq, Ok(reply)),
             Wire::Error {
                 id: Some(id),
                 error,
-            } => {
-                let error = refused(env.seq, error);
-                self.answered(now, id, Err(error))
+            } => self.answered(now, id, env.seq, Err(error)),
+            Wire::SessionUpserted { session } => self.upserted(now, session),
+            Wire::StatusChanged { session_id, status } => {
+                let list = self.sessions.load.shown_mut();
+                let s = list.and_then(|l| l.iter_mut().find(|s| s.session_id == session_id));
+                let was = s.map(|s| std::mem::replace(&mut s.status, status));
+                if let Some(was) = was {
+                    self.status(&session_id, was, status);
+                }
+                redraw(was.is_some_and(|was| was != status))
             }
-            Wire::SessionUpserted { session } => {
-                redraw(self.sessions.load.shown_mut().is_some_and(|list| {
-                    match list.iter_mut().find(|s| s.session_id == session.session_id) {
-                        Some(old) if *old == session => return false,
-                        Some(old) => *old = session,
-                        None => list.push(session),
-                    }
-                    true
-                }))
-            }
-            Wire::StatusChanged { session_id, status } => redraw(
-                self.sessions
-                    .load
-                    .shown_mut()
-                    .and_then(|list| list.iter_mut().find(|s| s.session_id == session_id))
-                    .is_some_and(|s| std::mem::replace(&mut s.status, status) != status),
-            ),
             Wire::ItemAppended {
                 session_id,
                 index,
@@ -443,7 +863,7 @@ impl Model {
                 // Events were lost for good. Conversations that are not on screen are forgotten; opening one asks for it again.
                 let open = self.open.clone();
                 self.conversations.retain(|k, _| Some(k) == open.as_ref());
-                let mut effects = self.ask(now, Read::Sessions);
+                let mut effects = self.ask_lists(now);
                 if let Some(key) = open {
                     effects.extend(self.ask(now, Read::Conversation(key)));
                 }
@@ -456,8 +876,12 @@ impl Model {
 }
 
 /// A client that could not carry a request answers it itself, with `not_available` and no place in the Host's sequence (ADR 0087 item 2).
+fn is_offline(seq: u64, error: &ProtoError) -> bool {
+    seq == 0 && error.code == ErrorCode::NotAvailable
+}
+
 fn refused(seq: u64, error: ProtoError) -> LoadError {
-    if seq == 0 && error.code == ErrorCode::NotAvailable {
+    if is_offline(seq, &error) {
         LoadError::Offline
     } else {
         LoadError::Refused(error.message)
@@ -471,6 +895,22 @@ fn decode<T: Response>(reply: Reply) -> Result<T, LoadError> {
 }
 
 pub fn step(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
+    // The words of a conversation change many times a second and nothing in the lists comes from them.
+    let words = matches!(
+        &event,
+        Event::Arrived(Envelope {
+            event: Wire::ItemAppended { .. } | Wire::ItemUpdated { .. },
+            ..
+        })
+    );
+    let effects = turn(m, now, event);
+    if !words && !effects.is_empty() {
+        m.refresh();
+    }
+    effects
+}
+
+fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
     match event {
         Event::Connect(to) => {
             let refused = matches!(m.link, Some(Link::Refused(_)));
@@ -491,12 +931,107 @@ pub fn step(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             if m.open.as_deref() == Some(key.as_str()) {
                 return Effects::none();
             }
-            m.open = Some(key.clone());
-            m.ask(now, Read::Conversation(key))
+            m.back.extend(m.open.take());
+            m.forward.clear();
+            m.show(now, key)
         }
+        Event::Back | Event::Forward => {
+            let back = matches!(event, Event::Back);
+            let (from, to) = if back {
+                (&mut m.back, &mut m.forward)
+            } else {
+                (&mut m.forward, &mut m.back)
+            };
+            let Some(key) = from.pop() else {
+                return Effects::none();
+            };
+            to.extend(m.open.take());
+            m.show(now, key)
+        }
+        Event::Filter(filter) => {
+            m.filter = filter;
+            Effects::one(Effect::Redraw)
+        }
+        Event::Tab(tab) => {
+            m.tab = tab;
+            Effects::one(Effect::Redraw)
+        }
+        Event::Fold(key) => m.fold(now, key),
+        Event::Reveal(id) => {
+            let Some(s) = m.session(&id) else {
+                return Effects::none();
+            };
+            let (chat, old) = (tree::in_chats(s), tree::archived(s));
+            let way = tree::way_to(s, m.grouped());
+            m.reveal(way);
+            m.tab = if chat { Tab::Chats } else { Tab::Code };
+            if old {
+                m.filter = Filter::Archived;
+            }
+            Effects::one(Effect::Redraw)
+        }
+        Event::RevealProject(path) => {
+            let slot = m.grouped().map(|p| {
+                let layout = p.layout.as_ref();
+                layout.map_or(moe_proto::Slot::Ungrouped, |l| l.slot_of(&path))
+            });
+            m.reveal(vec![tree::section_key(slot), tree::project_key(&path)]);
+            m.tab = Tab::Code;
+            Effects::one(Effect::Redraw)
+        }
+        Event::Find(words) => {
+            let words = words.trim().to_string();
+            if m.search.as_ref().map_or("", |s| &s.words) == words {
+                return Effects::none();
+            }
+            // What was found for other words is not shown under these.
+            m.search = (words.chars().count() >= LETTERS).then(|| Search {
+                words,
+                at: Some(now + SEARCH_AFTER),
+                hits: Fetch::default(),
+            });
+            Effects::one(Effect::Redraw)
+        }
+        Event::Peek(id) => {
+            let out = m.digests.get(&id).and_then(Load::waiting_for);
+            if out.is_some() || m.cut_off() {
+                return Effects::none();
+            }
+            m.ask(now, Read::Digest(id))
+        }
+        Event::Write(command) => m.write(now, command, true),
+        Event::Undo(id) => {
+            let Some(at) = m.notices.iter().position(|n| n.id == id) else {
+                return Effects::none();
+            };
+            match m.notices.remove(at).end {
+                End::Done { undo } => m.write(now, undo, false),
+                End::Refused(_) | End::NotSent | End::Unknown => Effects::one(Effect::Redraw),
+            }
+        }
+        Event::Dismiss(id) => {
+            m.notices.retain(|n| n.id != id);
+            // It leaves from under the pointer, which then says nothing.
+            m.held = false;
+            Effects::one(Effect::Redraw)
+        }
+        Event::Hold(held) => {
+            m.held = held;
+            if !held {
+                for until in m.notices.iter_mut().filter_map(|n| n.until.as_mut()) {
+                    *until = until.max(now + UNDO_AFTER);
+                }
+            }
+            Effects::none()
+        }
+        Event::Again(Read::Sessions) => m.ask_lists(now),
         Event::Again(read) => m.ask(now, read),
         Event::Sent { id, read, attempt } => {
-            m.asked.insert(id, (read, attempt));
+            m.asked.insert(id, Asked::Read(read, attempt));
+            Effects::none()
+        }
+        Event::Wrote { id, write } => {
+            m.asked.insert(id, Asked::Write(write));
             Effects::none()
         }
         Event::Arrived(env) => m.arrived(now, env),
@@ -512,7 +1047,24 @@ pub fn step(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             if gave_up {
                 m.opening = None;
             }
-            if m.sessions.tick(now) | open | gave_up {
+            let mut changed = m.sessions.tick(now) | m.projects.tick(now) | open | gave_up;
+            for p in &mut m.pending {
+                changed |= grow(&mut p.patience, now - p.since);
+            }
+            if !m.held {
+                let before = m.notices.len();
+                m.notices.retain(|n| n.until.is_none_or(|at| now < at));
+                changed |= m.notices.len() != before;
+            }
+            let mut words = None;
+            if let Some(s) = &mut m.search {
+                changed |= s.hits.tick(now);
+                words = s.at.filter(|at| now >= *at).map(|_| s.words.clone());
+            }
+            if let Some(words) = words {
+                return m.ask(now, Read::Search(words));
+            }
+            if changed {
                 Effects::one(Effect::Redraw)
             } else {
                 Effects::none()

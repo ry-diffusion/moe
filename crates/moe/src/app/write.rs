@@ -449,7 +449,13 @@ mod tests {
         };
         pull(&m, vcx, &mut client);
         set(&m, vcx, id, |s| s.t.items.push(perm_item("Run ls")));
-        let got: Vec<Event> = pull(&m, vcx, &mut client).into_iter().map(|e| e.event).collect();
+        // The session is told again too: a list shows that it waits for the person, and then that it does not (card #1101).
+        let waits = |e: &Event| match e {
+            Event::SessionUpserted { session } => Some(session.place.as_ref().unwrap().waiting),
+            _ => None,
+        };
+        let (told, got): (Vec<Event>, Vec<Event>) = pull(&m, vcx, &mut client).into_iter().map(|e| e.event).partition(|e| waits(e).is_some());
+        assert_eq!(told.iter().filter_map(waits).collect::<Vec<_>>(), [true]);
         let kinds: Vec<_> = got.iter().map(Event::kind).collect();
         assert_eq!(kinds, ["item_appended", "permission_requested"]);
         let Event::PermissionRequested { session_id, index, permission } = &got[1] else { panic!("{got:?}") };
@@ -458,7 +464,8 @@ mod tests {
         // The answer is a command through the same client; newer items land in the same pull.
         let cid = client.send(Command::AnswerPermission { session_id: "wr-k".into(), index: 0, option_id: Some("yes".into()), answers: None, remember: None });
         set(&m, vcx, id, |s| s.t.items.push(moe_core::Item::Chapter { title: "later".into() }));
-        let got = pull(&m, vcx, &mut client);
+        let (told, got): (Vec<_>, Vec<_>) = pull(&m, vcx, &mut client).into_iter().partition(|e| waits(&e.event).is_some());
+        assert_eq!(told.iter().filter_map(|e| waits(&e.event)).collect::<Vec<_>>(), [false]);
         let kinds: Vec<_> = got.iter().map(|e| e.event.kind()).collect();
         assert_eq!(kinds, ["item_appended", "item_updated", "result"], "{kinds:?}");
         assert!(matches!(&got[2].event, Event::Reply { id, reply: moe_proto::Reply::Answered(moe_proto::Answered { answered: true }) } if *id == cid));

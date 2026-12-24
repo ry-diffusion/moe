@@ -38,6 +38,7 @@ Envelope {
                         ),
                         turns: 3,
                         tokens: 12345,
+                        place: None,
                     },
                 ],
             },

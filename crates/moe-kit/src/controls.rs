@@ -84,7 +84,7 @@ pub fn field(k: &Kit, label: &str, input: TextInput, error: Option<String>) -> E
         .build(k)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tone {
     Neutral,
     Accent,

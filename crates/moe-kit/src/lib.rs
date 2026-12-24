@@ -16,6 +16,7 @@ pub mod icons;
 pub mod lens;
 pub mod menu;
 pub mod motion;
+pub mod tree;
 pub mod values;
 
 pub use values::*;

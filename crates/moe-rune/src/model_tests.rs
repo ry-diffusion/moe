@@ -4,7 +4,8 @@ use super::*;
 use crate::fixture;
 
 /// Steps, and gives each request an id the way `app` does.
-fn run(m: &mut Model, now: f64, event: Event, id: u64) {
+/// The requests this makes are sent with `id`, `id + 500` and so on.
+fn run(m: &mut Model, now: f64, event: Event, mut id: u64) {
     for effect in step(m, now, event) {
         if let Effect::Ask { read, attempt } = effect {
             step(
@@ -16,6 +17,7 @@ fn run(m: &mut Model, now: f64, event: Event, id: u64) {
                     attempt,
                 },
             );
+            id += 500;
         }
     }
 }
@@ -165,7 +167,7 @@ fn asked(effects: Effects<Effect>) -> Vec<Read> {
         .into_iter()
         .filter_map(|e| match e {
             Effect::Ask { read, .. } => Some(read),
-            Effect::Connect(_) | Effect::OpenHost | Effect::Redraw => None,
+            _ => None,
         })
         .collect()
 }
@@ -197,6 +199,7 @@ fn what_failed_with_the_link_is_asked_again_when_it_is_up_and_only_then() {
     run(&mut m, 0.0, Event::Connect(0), 1);
     run(&mut m, 0.0, Event::Open("s1".into()), 2);
     run(&mut m, 1.0, lost(1), 0);
+    run(&mut m, 1.0, lost(501), 0);
     run(&mut m, 1.0, lost(2), 0);
     let down = Link::Reconnecting {
         attempt: 1,
@@ -205,7 +208,11 @@ fn what_failed_with_the_link_is_asked_again_when_it_is_up_and_only_then() {
     assert_eq!(asked(step(&mut m, 1.0, Event::Link(down))), []);
     assert_eq!(
         asked(step(&mut m, 2.0, up())),
-        [Read::Sessions, Read::Conversation("s1".into())]
+        [
+            Read::Sessions,
+            Read::Projects,
+            Read::Conversation("s1".into())
+        ]
     );
     assert_eq!(
         asked(step(&mut m, 2.0, up())),
@@ -283,4 +290,68 @@ fn the_cards_come_after_the_list_and_a_change_moves_their_revision_only_when_it_
     run(&mut m, 0.0, changed(&card), 0);
     assert_eq!(m.cards_rev, rev + 1);
     assert_eq!(m.cards.shown().unwrap()[&card.id].title, "Outro");
+}
+
+#[test]
+fn a_new_order_from_another_window_is_kept_under_a_write_on_its_way() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Connect(0), 1);
+    run(&mut m, 0.0, sessions(1, 9), 0);
+    let first = |m: &Model| m.listed()[0].session_id.clone();
+    let command = Command::MoveSession {
+        session_id: "s1".into(),
+        before: "s0".into(),
+    };
+    let sent = step(&mut m, 1.0, Event::Write(command));
+    let write = sent
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Write { write, .. } => Some(write),
+            _ => None,
+        })
+        .unwrap();
+    let id = RequestId(90);
+    step(&mut m, 1.0, Event::Wrote { id, write });
+    assert_eq!(first(&m), "s1", "at once");
+    assert_eq!(m.sessions.load.shown().unwrap()[0].session_id, "s0");
+    let mut renamed = fixture::session(1);
+    renamed.title = "Outro".into();
+    run(
+        &mut m,
+        1.0,
+        arrived(Wire::SessionUpserted { session: renamed }),
+        0,
+    );
+    assert_eq!(
+        (first(&m), m.listed()[0].title.as_str()),
+        ("s1".into(), "Outro")
+    );
+    let ack = Wire::Reply {
+        id,
+        reply: Reply::Ack,
+    };
+    run(&mut m, 1.0, arrived(ack), 0);
+    assert!(m.pending.is_empty());
+    assert_eq!(m.sessions.load.shown().unwrap()[0].session_id, "s1");
+    // While the pointer is on it the notice stays; then it leaves by itself, and the clock is let go.
+    step(&mut m, 1.0, Event::Hold(true));
+    step(&mut m, 1.0 + 2.0 * UNDO_AFTER, Event::Tick);
+    assert_eq!(m.notices.len(), 1);
+    step(&mut m, 20.0, Event::Hold(false));
+    step(&mut m, 20.0 + UNDO_AFTER, Event::Tick);
+    assert!(m.notices.is_empty());
+}
+
+#[test]
+fn what_is_said_of_a_write_has_words_in_both_languages() {
+    use moe_i18n::{I18n, Lang};
+    for lang in [Lang::PtBr, Lang::En] {
+        let i = I18n::new(lang);
+        for what in crate::writes::WHATS {
+            for end in ["done", "failed", "doing"] {
+                let id = format!("{what}-{end}");
+                assert_ne!(i.t(&id), id, "{lang:?}");
+            }
+        }
+    }
 }

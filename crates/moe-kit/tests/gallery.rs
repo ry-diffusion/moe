@@ -11,7 +11,7 @@ use rune::{ElementInfo, Env, Runtime};
 const FRAME: f64 = 1.0 / 60.0;
 const THEMES: [&str; 2] = ["light", "dark"];
 /// Tall enough for nothing to be left out by scrolling.
-const WHOLE: (f32, f32) = (1600.0, 3200.0);
+const WHOLE: (f32, f32) = (1600.0, 3500.0);
 
 fn window(g: Gallery) -> Runtime<Gallery> {
     let mut rt = app(g).headless_runtime(WHOLE, Env::new(false, 1.0));
@@ -75,6 +75,8 @@ fn every_part_is_there_in_every_state_in_both_themes() {
             "header",
             "empty",
             "failure",
+            "tree",
+            "tree-4",
             "progress-done",
         ] {
             get(&rt, &format!("{theme}-{part}"));

@@ -8,8 +8,9 @@ use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
     BoardSnapshotReply, CardView, Command, Envelope, ErrorCode, Event, IndexedItem, Item, Lane,
-    PROTOCOL, ProtoError, Reply, RequestId, SessionInfo, SessionStatus, SessionsReply,
-    TranscriptPage,
+    PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, Reason, Reply, RequestId,
+    ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStatus,
+    SessionsReply, SidebarLayout, TranscriptPage,
 };
 use rune::Waker;
 
@@ -31,6 +32,72 @@ pub enum Scenario {
     ConversationEmpty,
     /// It answers the conversation, and then the link is gone.
     LosesLink,
+    ProjectsFail,
+    /// It takes no write.
+    Refuses,
+    /// It never answers a write.
+    HoldsWrites,
+    SearchNoAnswer,
+    SearchFails,
+    /// 500 sessions in 20 projects.
+    Many,
+}
+
+const PROJECTS: [&str; 4] = [
+    "/exemplo/proj-a",
+    "/exemplo/proj-b",
+    "/exemplo/proj-c",
+    "/exemplo/proj-d",
+];
+
+/// Four projects: one pinned, one in a group, one with a name and one with nothing in it.
+pub fn projects() -> ProjectsReply {
+    let paths = |of: &[usize]| {
+        of.iter()
+            .map(|i| PROJECTS[*i].to_string())
+            .collect::<Vec<_>>()
+    };
+    ProjectsReply {
+        projects: paths(&[0, 1, 2, 3]),
+        layout: Some(SidebarLayout {
+            pinned: paths(&[0]),
+            groups: vec![moe_core::sidebar_layout::ProjectGroup {
+                name: "Loja".into(),
+                projects: paths(&[1]),
+                folded: false,
+            }],
+            ..SidebarLayout::default()
+        }),
+        names: [(PROJECTS[2].to_string(), "Pessoal".to_string())].into(),
+        codes: [(PROJECTS[0], "EXA"), (PROJECTS[1], "PRB")]
+            .map(|(p, c)| (p.to_string(), c.to_string()))
+            .into(),
+    }
+}
+
+/// What this Host has of projects and sessions.
+fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
+    match scenario {
+        Scenario::Empty => (ProjectsReply::default(), Vec::new()),
+        Scenario::Many => {
+            let path = |i: usize| format!("/exemplo/proj-{i:02}");
+            let projects = ProjectsReply {
+                projects: (0..20).map(path).collect(),
+                layout: None,
+                ..projects()
+            };
+            let one = |i: usize| SessionInfo {
+                cwd: path(i % 20),
+                place: Some(SessionPlace {
+                    role: "chat".into(),
+                    ..SessionPlace::default()
+                }),
+                ..session(i)
+            };
+            (projects, (0..500).map(one).collect())
+        }
+        _ => (projects(), (0..SESSIONS).map(session).collect()),
+    }
 }
 
 pub fn session_key(i: usize) -> String {
@@ -46,6 +113,21 @@ pub(crate) fn offline(s: &mut State) {
     let host = TestHost::new(Scenario::Ready);
     host.link(reconnecting());
     scene_on(s, &host, true);
+}
+
+/// A project was moved to the group, and the Host did it or not.
+pub(crate) fn moves(s: &mut State, scenario: Scenario) {
+    scene(s, scenario, true);
+    s.once_listed = Some(|s, now| {
+        let write = crate::model::Event::Write(Command::EditSidebar {
+            edit: moe_proto::LayoutOp::MoveProject {
+                project: PROJECTS[2].into(),
+                to: moe_proto::Slot::Group(0),
+                before: None,
+            },
+        });
+        s.send(now, write);
+    });
 }
 
 fn reconnecting() -> Link {
@@ -90,11 +172,26 @@ struct Inner {
     connected: usize,
     /// How many times a window asked for it to be opened.
     opened: usize,
+    projects: ProjectsReply,
+    sessions: Vec<SessionInfo>,
+    /// The writes that arrived.
+    wrote: Vec<Command>,
+}
+
+fn is_write(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::EditSidebar { .. } | Command::MoveSession { .. }
+    )
 }
 
 impl TestHost {
     pub fn new(scenario: Scenario) -> Self {
+        let (projects, sessions) = lists(scenario);
         Self(Arc::new(Mutex::new(Inner {
+            projects,
+            sessions,
+            wrote: Vec::new(),
             scenario,
             waker: None,
             link: None,
@@ -148,9 +245,14 @@ impl TestHost {
                 held.reverse();
             }
             for (id, cmd) in held {
-                h.answer(id, answer(&cmd, Scenario::Ready));
+                h.reply(id, &cmd);
             }
         });
+    }
+
+    /// The writes that arrived, in order.
+    pub fn wrote(&self) -> Vec<Command> {
+        self.with(|h| h.wrote.clone())
     }
 
     /// A live event.
@@ -210,6 +312,36 @@ impl Inner {
         );
     }
 
+    /// Does what the command says, as the real one: a list that is asked for afterwards has the change.
+    fn reply(&mut self, id: RequestId, cmd: &Command) {
+        let done = match cmd {
+            _ if is_write(cmd) => {
+                self.wrote.push(cmd.clone());
+                if self.scenario == Scenario::Refuses {
+                    let gone = "no such project";
+                    Err(ProtoError::because(
+                        ErrorCode::NotFound,
+                        Reason::ProjectNotFound,
+                        gone,
+                    ))
+                } else {
+                    crate::writes::apply(cmd, &mut self.projects, &mut self.sessions);
+                    Ok(Reply::Ack)
+                }
+            }
+            Command::ListSessions { .. } if self.scenario != Scenario::Fails => Ok(SessionsReply {
+                note: None,
+                sessions: self.sessions.clone(),
+            }
+            .into()),
+            Command::ListProjects if self.scenario != Scenario::ProjectsFail => {
+                Ok(self.projects.clone().into())
+            }
+            _ => answer(cmd, self.scenario),
+        };
+        self.answer(id, done);
+    }
+
     fn answer(&mut self, id: RequestId, answer: Result<Reply, ProtoError>) {
         let event = match answer {
             Ok(reply) => Event::Reply { id, reply },
@@ -239,13 +371,14 @@ impl Client for TestClient {
                         Command::GetTranscriptPage { .. },
                         Scenario::ConversationNoAnswer
                     )
-            );
+                    | (Command::SearchSessions { .. }, Scenario::SearchNoAnswer)
+            ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd));
             if h.down() {
                 h.lose(id);
             } else if holds {
                 h.held.push((id, cmd));
             } else {
-                h.answer(id, answer(&cmd, h.scenario));
+                h.reply(id, &cmd);
                 if h.scenario == Scenario::LosesLink
                     && matches!(cmd, Command::GetTranscriptPage { .. })
                 {
@@ -269,21 +402,28 @@ impl Client for TestClient {
 pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
     match (cmd, scenario) {
         (Command::ListSessions { .. }, Scenario::Fails)
+        | (Command::ListProjects, Scenario::ProjectsFail)
+        | (Command::SearchSessions { .. }, Scenario::SearchFails)
         | (Command::GetTranscriptPage { .. }, Scenario::ConversationFails) => {
             Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
         }
-        (Command::ListSessions { .. }, _) => {
-            let count = if scenario == Scenario::Empty {
-                0
-            } else {
-                SESSIONS
-            };
-            Ok(SessionsReply {
-                note: None,
-                sessions: (0..count).map(session).collect(),
-            }
-            .into())
+        (Command::ListSessions { .. }, _) => Ok(SessionsReply {
+            note: None,
+            sessions: lists(scenario).1,
         }
+        .into()),
+        (Command::ListProjects, _) => Ok(lists(scenario).0.into()),
+        (Command::GetSessionDigest { .. }, _) => Ok(SessionDigest {
+            total: ITEMS,
+            agent_tools: vec![],
+            review_files: ["um.rs", "dois.rs", "tres.rs"].map(file).into(),
+        }
+        .into()),
+        // One of them has the words in its name too.
+        (Command::SearchSessions { query, .. }, _) => Ok(SearchHits {
+            hits: [3, 9, 30].map(|i| hit(i, query)).into(),
+        }
+        .into()),
         (Command::GetTranscriptPage { limit, .. }, _) => {
             let total = if scenario == Scenario::ConversationEmpty {
                 0
@@ -310,8 +450,26 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             cards: cards(),
         }
         .into()),
-        // Anything else would be a write, or a read this interface does not make.
-        _ => Err(ProtoError::new(ErrorCode::Forbidden, "read only")),
+        _ => Err(ProtoError::new(ErrorCode::Forbidden, "not here")),
+    }
+}
+
+fn file(path: &str) -> ReviewFile {
+    ReviewFile {
+        path: path.into(),
+        added: 1,
+        removed: 0,
+    }
+}
+
+fn hit(i: usize, query: &str) -> SearchHit {
+    let s = session(i);
+    SearchHit {
+        archived: s.place.is_some_and(|p| p.archived),
+        session_id: s.session_id,
+        title: s.title,
+        snippet: Some(format!("trecho com {query}")),
+        match_count: 1,
     }
 }
 
@@ -373,21 +531,38 @@ pub fn session(i: usize) -> SessionInfo {
         "Organizar os ícones",
         "Testar a conexão",
     ];
+    // Of the first ones: one waits for the person, one is archived, one is a chat about no project and two work on cards.
+    let card = match i {
+        6 => Some((12, PROJECTS[0])),
+        7 => Some((31, PROJECTS[1])),
+        _ => None,
+    };
     SessionInfo {
         session_id: session_key(i),
         title: format!("{} {}", TITLES[i % TITLES.len()], i + 1),
         agent: "claude".into(),
-        cwd: format!("/exemplo/proj-{}", ["a", "b", "c"][i % 3]),
+        cwd: PROJECTS[(i / 8) % 3].into(),
         status: if i.is_multiple_of(5) {
             SessionStatus::Running
         } else {
             SessionStatus::Idle
         },
         parent: None,
-        plan: Vec::new(),
-        last_message: None,
+        plan: vec![PlanStep {
+            content: "Medir de novo".into(),
+            status: PlanStatus::Running,
+        }],
+        last_message: Some("A lista rola sem pular.".into()),
         turns: 1,
         tokens: 1_000,
+        place: Some(SessionPlace {
+            role: if card.is_some() { "worker" } else { "chat" }.into(),
+            card: card.map(|c| c.0),
+            project: card.map(|c| c.1.to_string()),
+            archived: i == 3,
+            waiting: i == 2,
+            in_chats: i == 4,
+        }),
     }
 }
 

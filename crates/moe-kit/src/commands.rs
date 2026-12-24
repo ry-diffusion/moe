@@ -10,8 +10,15 @@ pub fn keycaps(k: &Kit, keys: &[String]) -> Option<El> {
     (!keys.is_empty()).then(|| Keybind::new(keys).build(k))
 }
 
+/// One line of the list.
+pub enum Line {
+    /// The name of what follows.
+    Header(String),
+    Command(Command),
+}
+
 pub struct Command {
-    pub key: &'static str,
+    pub key: String,
     pub title: String,
     /// What it does, or why it cannot be done now.
     pub detail: String,
@@ -20,19 +27,29 @@ pub struct Command {
     pub off: bool,
 }
 
-/// The commands, with `active` lit and kept in sight. The keyboard stays in the line above it, so the caller moves `active`. A row is keyed
+/// The commands, with the line `active` lit and kept in sight. The keyboard stays in the line above it, so the caller moves `active`. A row is keyed
 /// `<key>-option-<command>`; both callbacks get the command's key.
 pub fn command_list<S: 'static>(
     k: &Kit,
     key: &str,
     none: String,
-    commands: Vec<Command>,
+    lines: Vec<Line>,
     active: Option<usize>,
     on_active: impl Fn(&mut S, &str) + 'static,
     on_choose: impl Fn(&mut S, &str, &mut Tx) + 'static,
 ) -> El {
-    let keys: Vec<_> = commands.iter().map(|c| c.key).collect();
-    let items = commands.into_iter().map(|c| {
+    let keys: Vec<_> = lines
+        .iter()
+        .map(|l| match l {
+            Line::Header(_) => String::new(),
+            Line::Command(c) => c.key.clone(),
+        })
+        .collect();
+    let items = lines.into_iter().enumerate().map(|(i, line)| {
+        let c = match line {
+            Line::Header(name) => return PopupItem::section_header(i.to_string(), name),
+            Line::Command(c) => c,
+        };
         // The whole row is dimmed, and why it is off still has to be read.
         let ink = if c.off { k.c.text_base } else { k.c.text_muted };
         let words = words(k, c.title.clone(), c.detail.clone(), ink, false);

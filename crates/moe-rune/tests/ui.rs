@@ -46,7 +46,7 @@ fn the_first_frame_already_has_the_structure_and_a_skeleton() {
         "sidebar",
         "sessions-skeleton",
         "conversation-none",
-        "Sessões",
+        "Busca e comandos",
     ] {
         assert!(has(&rt, part), "{part} missing:\n{}", dump(&rt));
     }
@@ -355,7 +355,7 @@ fn no_two_parts_share_a_key() {
     assert!(rt.duplicate_keys().is_empty(), "{:?}", rt.duplicate_keys());
 }
 
-/// The filter button as it is drawn, frame by frame: (width, corner radius) in points. It is held for half a second and let go.
+/// The search button of the sidebar as it is drawn, frame by frame: (width, corner radius) in points. It is held for half a second and let go.
 /// `ElementInfo::scale` leaves the press out, so this reads the shapes sent to the painter; and it does so at 8 pixels a point, because at 1 the
 /// bounce is smaller than the rounding to whole pixels.
 fn pressing(reduced: bool) -> Vec<(f32, f32)> {
@@ -364,15 +364,13 @@ fn pressing(reduced: bool) -> Vec<(f32, f32)> {
     s.reduce_motion = reduced;
     let mut rt = app(s).headless_runtime((1200.0, 800.0), Env::new(false, PIXELS));
     run(&mut rt, 1.0);
-    let trigger = |k: &str| k == "filter" || k == "filter-menu-trigger";
     let [x, y, w, h] = rt
         .elements()
         .iter()
-        .find(|e| e.key.as_deref().is_some_and(trigger))
+        .find(|e| e.key.as_deref() == Some("search"))
         .unwrap()
         .rect;
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-    // The biggest shape of the button is its edge, one line outside it.
     let drawn = |rt: &Runtime<State>| {
         let here = |r: [f32; 4]| {
             (r[0] + r[2] / 2.0 - cx).abs() < 1.5
@@ -406,8 +404,8 @@ fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() 
     let (small, rest) = (held[44], released[44]);
     assert!(
         (small.0 / rest.0 - 0.96).abs() < 0.005
-            && (small.1 - RAD_SM - LINE).abs() < 0.5
-            && (rest.1 - RAD_LG - LINE).abs() < 0.5,
+            && (small.1 - RAD_SM).abs() < 0.5
+            && (rest.1 - RAD_LG).abs() < 0.5,
         "it did not follow the press: {seen:?}"
     );
     // Past the value and back, on the way in and on the way out.

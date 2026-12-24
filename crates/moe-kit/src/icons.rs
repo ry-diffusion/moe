@@ -19,6 +19,7 @@ phosphor! {
     ARROW_CLOCKWISE "arrow-clockwise",
     ARROW_DOWN "arrow-down",
     CARET_DOWN "caret-down",
+    CARET_LEFT "caret-left",
     CARET_RIGHT "caret-right",
     CARET_UP "caret-up",
     CHAT_CIRCLE "chat-circle",
@@ -30,6 +31,7 @@ phosphor! {
     GEAR_SIX "gear-six",
     MAGNIFYING_GLASS "magnifying-glass",
     PLUS "plus",
+    SIDEBAR_SIMPLE "sidebar-simple",
     WARNING_CIRCLE "warning-circle",
     X "x",
 }

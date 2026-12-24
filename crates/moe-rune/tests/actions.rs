@@ -124,22 +124,68 @@ fn no_id_and_no_shortcut_is_taken_twice_on_any_system() {
     assert_eq!(keys(KeyPlatform::Linux), "CtrlK");
 }
 
+/// A window in which this action can be done.
+fn ready_for(id: &str) -> Runtime<State> {
+    let host = TestHost::new(Scenario::Ready);
+    match id {
+        "connection-retry" => host.link(Link::Refused(Refusal::Token)),
+        "host-open" => host.link(Link::Absent),
+        _ => {}
+    }
+    let mut rt = open(window(vec![host.named("a"), host.named("b")]));
+    if id.starts_with("conversation-") || id.starts_with("nav-") {
+        rt.click("session-s0");
+        run(&mut rt, 1.0);
+    }
+    match id {
+        "conversation-latest" => {
+            rt.wheel(700.0, 400.0, 2000.0);
+            run(&mut rt, 1.0);
+        }
+        "nav-back" | "nav-forward" => {
+            rt.click("session-s1");
+            run(&mut rt, 0.5);
+            if id == "nav-forward" {
+                rt.click("back");
+                run(&mut rt, 0.5);
+            }
+        }
+        "row-fold" | "row-up" | "row-down" => {
+            rt.state.at_row = Some("project-/exemplo/proj-b".into());
+        }
+        "undo" => {
+            rt.state.at_row = Some("session-s1".into());
+            rt.click("more");
+            run(&mut rt, 0.5);
+            rt.click("more-up");
+            run(&mut rt, 0.5);
+        }
+        _ => {}
+    }
+    rt
+}
+
 #[test]
 fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
     for a in ACTIONS {
         assert!((1..=2).contains(&a.path.len()), "{}: {:?}", a.id, a.path);
-        let host = TestHost::new(Scenario::Ready);
-        let mut rt = open(window(vec![host.named("a"), host.named("b")]));
+        let mut rt = ready_for(a.id);
+        assert_eq!(a.blocked(&rt.state), None, "{}", a.id);
         let (last, before) = a.path.split_last().unwrap();
         for key in before {
-            rt.click(key);
+            // With the pointer: `Runtime::click` lands every motion first, and that alone takes a conversation back to its end.
+            let [x, y, w, h] = get(&rt, key).unwrap().rect;
+            let (x, y) = (x + w / 2.0, y + h / 2.0);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
             run(&mut rt, 0.5);
         }
         let place = get(&rt, last).unwrap_or_else(|| panic!("{} is not at {:?}", a.id, a.path));
         let [_, _, w, h] = place.visible;
         assert!(w > 1.0 && h > 1.0, "{} is out of sight", a.id);
         // A list is the place of what is done to its rows, and has a name of its own.
-        if place.role != "list" {
+        if !["list", "tree", "tablist"].contains(&&*place.role) {
             let name = a.name(&rt.state.i18n);
             assert!(says(&rt, last, &name), "{last} does not say {name}");
         }
@@ -155,7 +201,7 @@ fn the_search_finds_by_name_and_explanation_whatever_the_accents_and_the_case() 
         assert_eq!(ids(q)[0], "connection-pick", "{q}");
     }
     // Only its explanation has the word.
-    assert_eq!(ids("teclado sessoes"), ["session-open"]);
+    assert_eq!(ids("mouse sessao"), ["conversation-summary"]);
     // By name before by explanation.
     let reload = ids("recarregar");
     assert_eq!(reload, ["sessions-reload", "conversation-reload"]);
@@ -168,9 +214,9 @@ fn the_shortcut_opens_the_search_at_once_and_the_keyboard_does_the_rest() {
     command(&mut rt, 'k');
     assert_eq!(rt.state.surface, Some(Surface::Search));
     let (all, lit) = listed(&rt);
-    assert_eq!(lit.as_deref(), Some("session-open"), "{all:?}");
+    assert_eq!(lit.as_deref(), Some("session:s2"), "{all:?}");
     press(&mut rt, Key::Down);
-    assert_eq!(listed(&rt).1.as_deref(), Some("sessions-reload"));
+    assert_eq!(listed(&rt).1.as_deref(), Some("session-open"));
     press(&mut rt, Key::Up);
     press(&mut rt, Key::Up);
     // Around the end, over nothing that is off.
@@ -178,7 +224,7 @@ fn the_shortcut_opens_the_search_at_once_and_the_keyboard_does_the_rest() {
     typed(&mut rt, "andamento");
     assert_eq!(rt.state.query.text, "andamento");
     let (some, lit) = listed(&rt);
-    assert_eq!(some, ["filter-running"]);
+    assert_eq!(some, ["filter-running", "busy"]);
     assert_eq!(lit.as_deref(), Some("filter-running"));
     press(&mut rt, Key::Enter);
     run(&mut rt, 1.0);
@@ -205,7 +251,7 @@ fn a_click_in_the_search_does_the_action_and_closes_it() {
 
 #[test]
 fn what_cannot_be_done_is_dimmed_says_why_and_does_nothing() {
-    let mut rt = open(state(Scenario::Ready));
+    let mut rt = open(state(Scenario::SearchNoAnswer));
     rt.click("search");
     run(&mut rt, 0.5);
     typed(&mut rt, "recarregar a conversa");
@@ -218,16 +264,13 @@ fn what_cannot_be_done_is_dimmed_says_why_and_does_nothing() {
     rt.click(row);
     run(&mut rt, 0.1);
     assert_eq!(rt.state.surface, Some(Surface::Search));
-    // The menu says the same.
+    // A menu has only what can be done.
     press(&mut rt, Key::Escape);
     run(&mut rt, 1.0);
     rt.click("more");
     run(&mut rt, 0.5);
-    assert!(says(
-        &rt,
-        "more-conversation-reload",
-        "Abra uma conversa primeiro."
-    ));
+    assert!(get(&rt, "more-reload").is_some() && get(&rt, "talk-more").is_none());
+    assert!(get(&rt, "more-connection-retry").is_none() && get(&rt, "more-host-open").is_none());
     // Nor does the shortcut do it.
     assert!(
         find("conversation-reload")
@@ -266,9 +309,7 @@ fn escape_closes_and_the_focus_goes_back_to_where_it_was() {
 #[test]
 fn the_help_has_every_action_under_its_group_with_its_shortcut() {
     let mut rt = open(state(Scenario::Ready));
-    rt.click("more");
-    run(&mut rt, 0.5);
-    rt.click("more-help");
+    rt.click("help");
     run(&mut rt, 1.0);
     assert_eq!(rt.state.surface, Some(Surface::Help));
     let i = I18n::new(Lang::PtBr);
@@ -287,13 +328,18 @@ fn the_help_has_every_action_under_its_group_with_its_shortcut() {
 }
 
 #[test]
-fn an_action_that_goes_to_a_list_leaves_the_keyboard_there() {
+fn opening_a_session_starts_with_all_of_them_and_nothing_else() {
     let mut rt = open(state(Scenario::Ready));
-    command(&mut rt, 'k');
+    command(&mut rt, 'o');
+    let all = listed(&rt).0;
+    assert!(
+        all.len() > 5 && all.iter().all(|k| k.starts_with("session:")),
+        "{all:?}"
+    );
+    typed(&mut rt, "salvar 2");
     press(&mut rt, Key::Enter);
     run(&mut rt, 1.0);
-    press(&mut rt, Key::Enter);
-    assert_eq!(rt.state.model.open.as_deref(), Some("s0"));
+    assert_eq!(rt.state.model.open.as_deref(), Some("s1"));
 }
 
 #[test]
