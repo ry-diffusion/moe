@@ -16,6 +16,8 @@ mod devices;
 pub mod objects;
 mod storage;
 pub use devices::{AuditRow, DeviceRow};
+/// The app version, for the crates that reach moe-core only through this one.
+pub use moe_core::version;
 pub use storage::Progress;
 
 use std::path::{Path, PathBuf};
