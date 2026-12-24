@@ -75,6 +75,7 @@ Points are units × 1.2. Read from the source by the test (`--no-capture` prints
 | avatar | `sidebar_footer.rs` | 18 | 21.6 | 21.6 |
 | avatar radius | `sidebar_footer.rs` | 4.5 | 5.4 | 5.4 |
 | avatar letters | `sidebar_footer.rs` | 8.5 | 10.2 | 10.2 |
+| project dialog | `dialogs.rs` | 460 | 552.0 | 552.0 |
 | session menu | `chrome.rs` | 260 | 312.0 | 312.0 |
 | new menu | `sidebar_top.rs` | 230 | 276.0 | 276.0 |
 | notice width | `toast.rs` | 320 | 384.0 | 384.0 |
@@ -134,7 +135,7 @@ The places, measured in the drawn window by `the_frame_and_the_sidebar_have_the_
 - The reason in a notice wraps instead of being cut.
 - The sidebar is solid; the current one is slightly see-through on a Mac.
 - The person's name is "Você": the protocol does not send the name.
-- The "+" beside the search has only "New conversation" (MOE-1151, ADR 0153, which has the differences of the session menus). A click on a project folds it instead of opening its orchestrator, and a card's worker and reviewer are two rows with no header over them: projects and groups are MOE-1152.
+- The differences of the menus are in ADR 0153 (sessions) and ADR 0156 (projects and groups). A card's worker and reviewer are two rows with no header over them.
 
 ## Options considered
 

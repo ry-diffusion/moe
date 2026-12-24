@@ -7,11 +7,11 @@ use moe_core::{Tool, ToolStatus};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
-    BoardSnapshotReply, CardView, Command, Envelope, ErrorCode, Event, GithubBoard, GithubPreview,
-    GithubStatus, IndexedItem, Item, Lane, Markdown, PROTOCOL, PlanStatus, PlanStep, ProjectsReply,
-    ProtoError, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest,
-    SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply, SidebarLayout,
-    TranscriptPage,
+    BoardSnapshotReply, BranchesReply, CardView, Command, Envelope, ErrorCode, Event, GithubBoard,
+    GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp, Markdown, Notice, NoticesReply,
+    PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, Reason, Reply, RequestId,
+    ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted,
+    SessionStatus, SessionsReply, SidebarLayout, TranscriptPage,
 };
 use rune::Waker;
 
@@ -50,6 +50,51 @@ const PROJECTS: [&str; 4] = [
     "/exemplo/proj-c",
     "/exemplo/proj-d",
 ];
+
+const BRANCHES: [&str; 3] = ["main", "ajuste/lista", "teste-de-rolagem"];
+
+/// Two notices: one can still be answered, and one is over.
+fn notices() -> Vec<Notice> {
+    use moe_core::notice::{Button, Color as Ink, Notification, Progress};
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_secs();
+    let now = i64::try_from(now).unwrap_or_default();
+    let one = |id: &str, title: &str, body: &str, color, open| Notice {
+        owner: "Moe".into(),
+        id: id.into(),
+        notice: Notification {
+            title: title.into(),
+            body: Some(body.into()),
+            color,
+            progress: Progress::None,
+            sticky: open,
+            buttons: vec![Button {
+                label: "Continuar".into(),
+                action: "go".into(),
+            }],
+        },
+        at: now - if open { 600 } else { 9_000 },
+        open,
+    };
+    vec![
+        one(
+            "over",
+            "A tradução terminou",
+            "Dois arquivos mudaram.",
+            Ink::Green,
+            false,
+        ),
+        one(
+            "asks",
+            "O limite de uso está perto",
+            "Falta pouco para a pausa.",
+            Ink::Amber,
+            true,
+        ),
+    ]
+}
 
 /// Four projects: one pinned, one in a group, one with a name and one with nothing in it.
 pub fn projects() -> ProjectsReply {
@@ -146,6 +191,17 @@ pub(crate) fn act(s: &mut State, here: bool, then: fn(&mut State, f64)) {
     s.once_listed = Some(then);
 }
 
+/// The menu of the project or the group on this row.
+pub(crate) fn menu_of(s: &mut State, row: &str) {
+    crate::project::ask(s, row, None);
+}
+
+/// A sheet or a dialog about the first project.
+pub(crate) fn shows(s: &mut State, now: f64, surface: crate::app::Surface) {
+    s.at_row = Some(crate::tree::project_key(PROJECTS[0]));
+    crate::project::show(s, now, surface);
+}
+
 /// The menu of a row, or a question about it.
 pub(crate) fn asks(s: &mut State, surface: crate::app::Surface, of: &[usize]) {
     s.about = of.iter().map(|i| session_key(*i)).collect();
@@ -204,6 +260,9 @@ struct Inner {
     opened: usize,
     projects: ProjectsReply,
     sessions: Vec<SessionInfo>,
+    /// The branch every folder is on.
+    branch: String,
+    notices: Vec<Notice>,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
@@ -222,6 +281,14 @@ fn is_write(cmd: &Command) -> bool {
             | Command::PromoteOrchestrator { .. }
             | Command::Stop { .. }
             | Command::OpenFolder { .. }
+            | Command::AddProject { .. }
+            | Command::NewProject { .. }
+            | Command::StartOrchestrator { .. }
+            | Command::EditProject { .. }
+            | Command::RemoveProject { .. }
+            | Command::SwitchBranch { .. }
+            | Command::DismissNotice { .. }
+            | Command::ActNotice { .. }
             | Command::SetGithubBoard { .. }
     )
 }
@@ -232,6 +299,8 @@ impl TestHost {
         Self(Arc::new(Mutex::new(Inner {
             projects,
             sessions,
+            branch: BRANCHES[0].into(),
+            notices: notices(),
             wrote: Vec::new(),
             scenario,
             waker: None,
@@ -289,6 +358,12 @@ impl TestHost {
                 h.reply(id, &cmd);
             }
         });
+    }
+
+    /// Another window changed something.
+    pub fn write(&self, cmd: &Command) {
+        let done = self.with(|h| h.write(cmd));
+        debug_assert!(done.is_ok(), "{cmd:?}");
     }
 
     /// The writes that arrived, in order.
@@ -383,6 +458,20 @@ impl Inner {
             Command::ListProjects if self.scenario != Scenario::ProjectsFail => {
                 Ok(self.projects.clone().into())
             }
+            Command::ListBranches { .. } | Command::ListNotices
+                if self.scenario == Scenario::Fails =>
+            {
+                Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
+            }
+            Command::ListBranches { .. } => Ok(BranchesReply {
+                current: Some(self.branch.clone()),
+                branches: BRANCHES.map(String::from).into(),
+            }
+            .into()),
+            Command::ListNotices => Ok(NoticesReply {
+                notices: self.notices.clone(),
+            }
+            .into()),
             _ => answer(cmd, self.scenario),
         };
         self.answer(id, done);
@@ -402,7 +491,10 @@ impl Inner {
             .iter()
             .position(|s| about.contains(&s.session_id));
         match cmd {
-            Command::NewSession { .. } | Command::ForkSession { .. } => {
+            Command::NewSession { .. }
+            | Command::ForkSession { .. }
+            | Command::NewProject { .. }
+            | Command::StartOrchestrator { .. } => {
                 let old = of.map(|at| self.sessions[at].clone());
                 let mut new = old.unwrap_or_else(|| session(self.sessions.len()));
                 new.session_id = format!("new{}", self.sessions.len());
@@ -411,6 +503,15 @@ impl Inner {
                     (new.title, new.cwd) = ("Nova sessão".into(), cwd.clone());
                     new.place = Some(SessionPlace {
                         role: "chat".into(),
+                        ..SessionPlace::default()
+                    });
+                }
+                if let Command::NewProject { path: cwd }
+                | Command::StartOrchestrator { project: cwd } = cmd
+                {
+                    (new.title, new.cwd) = ("Orquestrador".into(), cwd.clone());
+                    new.place = Some(SessionPlace {
+                        role: "coordinator".into(),
                         ..SessionPlace::default()
                     });
                 }
@@ -427,6 +528,15 @@ impl Inner {
                 markdown: format!("# {session_id}\n\nTexto de exemplo.\n"),
             }
             .into()),
+            Command::SwitchBranch { branch, .. } => {
+                self.branch.clone_from(branch);
+                Ok(Reply::Ack)
+            }
+            Command::DismissNotice { id, .. } | Command::ActNotice { id, .. } => {
+                let told = self.notices.iter_mut().filter(|n| n.id == *id);
+                told.for_each(|n| n.open = false);
+                Ok(Reply::Ack)
+            }
             // The real one tells what it did to a session before it answers.
             Command::Stop { .. } | Command::Archive { .. } | Command::RenameSession { .. } => {
                 if let Some(at) = of {
@@ -457,6 +567,23 @@ impl Inner {
 /// What it says when it takes no write.
 fn refusal(cmd: &Command) -> ProtoError {
     let (code, reason) = match cmd {
+        Command::EditSidebar {
+            edit:
+                LayoutOp::CreateGroup(_)
+                | LayoutOp::RenameGroup(..)
+                | LayoutOp::DeleteGroup(_)
+                | LayoutOp::MoveGroup(..),
+        } => (ErrorCode::NotFound, Reason::GroupNotFound),
+        Command::NewProject { .. } => (ErrorCode::BadRequest, Reason::WorkerWorktree),
+        Command::AddProject { .. } => (ErrorCode::BadRequest, Reason::FolderMissing),
+        Command::StartOrchestrator { .. } | Command::RemoveProject { .. } => {
+            (ErrorCode::NotFound, Reason::ProjectNotFound)
+        }
+        Command::EditProject { .. } => (ErrorCode::Conflict, Reason::CodeTaken),
+        Command::SwitchBranch { .. } => (ErrorCode::NotFound, Reason::BranchNotFound),
+        Command::DismissNotice { .. } | Command::ActNotice { .. } => {
+            (ErrorCode::NotFound, Reason::NoticeGone)
+        }
         Command::EditSidebar { .. }
         | Command::MoveSession { .. }
         | Command::SetGithubBoard { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
@@ -480,12 +607,15 @@ impl Client for TestClient {
         self.host.with(|h| {
             let holds = matches!(
                 (&cmd, h.scenario),
-                (Command::ListSessions { .. }, Scenario::NoAnswer)
-                    | (
-                        Command::GetTranscriptPage { .. },
-                        Scenario::ConversationNoAnswer
-                    )
-                    | (Command::SearchSessions { .. }, Scenario::SearchNoAnswer)
+                (
+                    Command::ListSessions { .. }
+                        | Command::ListBranches { .. }
+                        | Command::ListNotices,
+                    Scenario::NoAnswer
+                ) | (
+                    Command::GetTranscriptPage { .. },
+                    Scenario::ConversationNoAnswer
+                ) | (Command::SearchSessions { .. }, Scenario::SearchNoAnswer)
             ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd));
             if h.down() {
                 h.lose(id);

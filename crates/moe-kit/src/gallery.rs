@@ -452,7 +452,7 @@ impl Side<'_> {
         let k = &self.k;
         let row = |i: usize, r: TreeRow| {
             let (list, key) = (self.key("tree"), self.key(&format!("tree-{i}")));
-            tree_row(k, &list, &key, &r, None).on_press(|_: &mut Gallery| {})
+            tree_row(k, &list, &key, &r, None, None).on_press(|_: &mut Gallery| {})
         };
         let named = |of: Of, title: &str| TreeRow::new(of, title.into());
         let on = || "claude".to_string();

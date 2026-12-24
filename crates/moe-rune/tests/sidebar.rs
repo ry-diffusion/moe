@@ -11,7 +11,10 @@ use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 const FRAME: f64 = 1.0 / 60.0;
 const A: &str = "project-/exemplo/proj-a";
 const C: &str = "project-/exemplo/proj-c";
-const D: &str = "project-/exemplo/proj-d";
+/// The caret of a row, which alone closes it with the pointer.
+const FOLD_A: &str = "fold-/exemplo/proj-a";
+const FOLD_C: &str = "fold-/exemplo/proj-c";
+const FOLD_D: &str = "fold-/exemplo/proj-d";
 
 fn open_in(size: (f32, f32), connections: Vec<Connection>) -> Runtime<State> {
     let mut rt = app(window(connections)).headless_runtime(size, Env::new(false, 1.0));
@@ -177,12 +180,12 @@ fn what_waits_for_the_person_says_so_and_what_finished_until_it_is_opened() {
 fn closing_a_row_is_saved_where_the_host_keeps_it() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open(&host);
-    rt.click(A);
+    rt.click(FOLD_A);
     run(&mut rt, 0.3);
     assert!(get(&rt, "session-s0").is_none());
     rt.click("section-0");
     run(&mut rt, 0.3);
-    rt.click(D);
+    rt.click(FOLD_D);
     run(&mut rt, 0.3);
     let edits: Vec<_> = host
         .wrote()
@@ -230,7 +233,7 @@ fn a_project_is_dragged_to_another_place_and_the_notice_leaves_by_itself() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open(&host);
     // Closed, all of them are on screen.
-    for key in [A, "project-/exemplo/proj-b", C] {
+    for key in [FOLD_A, "fold-/exemplo/proj-b", FOLD_C] {
         rt.click(key);
         run(&mut rt, 0.3);
     }
@@ -310,7 +313,7 @@ fn from_another_computer_rows_close_here_and_the_order_stays() {
         ..host.named("a")
     };
     let mut rt = open_in((1200.0, 1500.0), vec![far]);
-    for key in ["section-0", C, D] {
+    for key in ["section-0", FOLD_C, FOLD_D] {
         rt.click(key);
         run(&mut rt, 0.3);
     }

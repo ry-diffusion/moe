@@ -25,6 +25,9 @@ pub enum Anchor {
     Trigger(El),
     /// At this point of the window, for the part with this key, which has the focus again when it closes.
     Point((f32, f32), String),
+    /// Under the part keyed `<key>-trigger`, which is drawn elsewhere (in a long list, say). The part with this key has the focus again when it
+    /// closes.
+    Part(String),
 }
 
 /// A menu that picks one of `choices`, at least `wide`. `pick` gets the index; both callbacks must close it, and `close` runs after a pick too.
@@ -47,6 +50,7 @@ pub fn pick_one<S: 'static>(
     let (menu, trigger) = match from {
         Anchor::Trigger(trigger) => (menu.trigger(trigger), true),
         Anchor::Point((x, y), part) => (menu.at(x, y).focus_return(part), false),
+        Anchor::Part(part) => (menu.focus_return(part), false),
     };
     let mut part = choices.first().map_or(0, |c| c.part);
     let menu = choices

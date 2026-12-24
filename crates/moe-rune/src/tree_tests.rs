@@ -250,6 +250,43 @@ fn the_keyboard_takes_a_project_through_every_section_and_back() {
 }
 
 #[test]
+fn a_group_goes_up_and_down_with_all_that_is_in_it() {
+    let mut s = seen();
+    let create = LayoutOp::CreateGroup("Casa".into());
+    s.after(&Command::EditSidebar { edit: create });
+    let start = order(&s.all());
+    let down = step_to(&s.all(), &s.sessions, "section-0", true).unwrap();
+    let back = crate::writes::undo(&down, &s.projects, &s.sessions).unwrap();
+    let now = s.after(&down);
+    let at = |k: &str| now.iter().position(|r| r == k).unwrap();
+    assert!(at("section-1") < at("project-proj-b"), "{now:?}");
+    assert_eq!(step_to(&s.all(), &s.sessions, "section-1", true), None);
+    assert_eq!(s.after(&back), start);
+    // Neither the pinned ones nor the rest are a group.
+    assert_eq!(step_to(&s.all(), &s.sessions, "section-pinned", true), None);
+}
+
+#[test]
+fn the_orchestrator_of_a_listed_project_is_the_row_of_the_project() {
+    let mut s = seen();
+    s.sessions[1].place.as_mut().unwrap().role = "coordinator".into();
+    let rows = s.all();
+    assert!(!ids(&rows).contains(&"s1"));
+    let of = |rows: &[Row]| match find(rows, A) {
+        Row::Project { orchestrator, .. } => orchestrator.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(of(&rows).as_deref(), Some("s1"));
+    // Out of the list, or archived, it is a session as any other.
+    s.sessions[1].place.as_mut().unwrap().archived = true;
+    assert_eq!(of(&s.all()), None);
+    assert!(ids(&s.rows(Filter::Archived, Tab::Code)).contains(&"s1"));
+    s.sessions[1].place.as_mut().unwrap().archived = false;
+    s.projects.projects.retain(|p| p != "/exemplo/proj-a");
+    assert!(ids(&s.all()).contains(&"s1"));
+}
+
+#[test]
 fn what_undoes_a_move_of_a_project_puts_it_back_where_it_was() {
     let mut s = seen();
     let start = order(&s.all());
