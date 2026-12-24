@@ -656,7 +656,7 @@ fn place(s: &State, from: &str, onto: &str, after: bool) -> Option<Drop> {
 }
 
 /// Left closes a row, or goes to the one it is under; right opens it. Up and down are the list's own.
-fn arrows(s: &mut State, key: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
+pub(crate) fn arrows(s: &mut State, key: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // On a project's row a new conversation is one in that project.
     let new = actions::find("session-new").filter(|a| a.keybind().matches_tx(ev, tx));
     if let (Some(a), Some(project)) = (new, key.strip_prefix(crate::tree::PROJECT)) {

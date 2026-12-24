@@ -5,6 +5,7 @@
 
 pub mod actions;
 pub mod app;
+pub mod bare;
 pub mod cards;
 mod commands;
 mod connection;

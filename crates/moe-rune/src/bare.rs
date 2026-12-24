@@ -1,0 +1,206 @@
+//! The window with nothing drawn, for the fast tests of what it does: the same state, turn, shortcuts and actions as in [`app`], over any
+//! connection. What a person answers in a question or types in a field is a method here, and it calls what the button and the field call.
+
+use moe_kit::WINDOW;
+use rune::{El, Env, Key, KeyEvent, Mods, Runtime, el};
+
+use crate::actions::{self, Action};
+use crate::app::{State, Surface, app};
+use crate::commands;
+use crate::model::Event;
+use crate::view::{arrows, said};
+use crate::{project, session};
+use moe_proto::Slot;
+
+pub struct Bare(Runtime<State>);
+
+impl std::ops::Deref for Bare {
+    type Target = State;
+    fn deref(&self) -> &State {
+        &self.0.state
+    }
+}
+
+impl std::ops::DerefMut for Bare {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.0.state
+    }
+}
+
+impl Bare {
+    /// The window after what its connection answers at once.
+    pub fn new(state: State) -> Self {
+        let mut app = app(state);
+        app.spec.view = |_, _| -> El { el() };
+        let mut bare = Self(app.headless_runtime(WINDOW, Env::default()));
+        bare.turn();
+        bare
+    }
+
+    /// Asks, takes the answers that are already there, and asks what they ask for.
+    pub fn turn(&mut self) {
+        for _ in 0..4 {
+            self.0.frame(0.0);
+        }
+    }
+
+    /// Goes to this much later at once.
+    pub fn wait(&mut self, secs: f64) {
+        self.0.frame(secs);
+        self.turn();
+    }
+
+    /// The runtime itself: its clipboard and its dialogs of the system.
+    pub fn runtime(&mut self) -> &mut Runtime<State> {
+        &mut self.0
+    }
+
+    pub fn send(&mut self, event: Event) {
+        self.0.update(|s, tx| {
+            s.send(tx.clock(), event);
+        });
+        self.turn();
+    }
+
+    /// Does this action, which must be one that can be done now.
+    #[track_caller]
+    pub fn act(&mut self, id: &str) {
+        let a = action(id);
+        assert_eq!(a.blocked(self), None, "{id} cannot be done");
+        self.0.update(|s, tx| a.press(s, tx));
+        self.turn();
+    }
+
+    /// A key while the row keyed `at_row` has the focus, when there is one: the row has it first, and then the shortcuts.
+    pub fn key(&mut self, key: Key, mods: Mods) {
+        let ev = KeyEvent { key, mods };
+        let row = self.at_row.clone();
+        let mut taken = false;
+        self.0.update(|s, tx| {
+            taken = row.is_some_and(|row| arrows(s, &row, &ev, tx));
+        });
+        if !taken {
+            self.0.key(ev);
+        }
+        self.turn();
+    }
+
+    /// Finds the action by its name in the search, and does it with Return.
+    #[track_caller]
+    pub fn find_and_do(&mut self, id: &str) {
+        self.act("search");
+        let name = action(id).name(&self.i18n);
+        self.look_for(&name);
+        for _ in 0..self.lines().len() {
+            if self.lit().as_deref() == Some(id) {
+                break;
+            }
+            self.in_search(Key::Down);
+        }
+        assert_eq!(self.lit().as_deref(), Some(id), "{:?}", self.lines());
+        self.in_search(Key::Enter);
+    }
+
+    /// Types this in the search.
+    pub fn look_for(&mut self, words: &str) {
+        self.0.update(|s, tx| {
+            s.query.replace_text(words);
+            commands::changed(s, tx);
+        });
+        self.turn();
+    }
+
+    pub fn in_search(&mut self, key: Key) {
+        self.0.update(|s, tx| {
+            commands::typed(s, &KeyEvent::from(key), tx);
+        });
+        self.turn();
+    }
+
+    /// The keys of what the search has, from the top, without what is off.
+    pub fn lines(&self) -> Vec<String> {
+        commands::offered(self).0
+    }
+
+    /// What Return would do there.
+    pub fn lit(&self) -> Option<String> {
+        commands::offered(self).1
+    }
+
+    /// The button of the question or of the dialog that is open, the one that does it.
+    #[track_caller]
+    pub fn yes(&mut self) {
+        let open = self.surface;
+        self.0.update(|s, tx| match open {
+            Some(Surface::Delete) => session::delete(s, tx),
+            Some(Surface::Replace) => session::replace(s, tx),
+            Some(Surface::RemoveProject) => project::remove(s, tx.clock()),
+            Some(Surface::EditProject) => project::save(s, tx.clock()),
+            Some(Surface::NameGroup) => project::save_group(s, tx.clock()),
+            other => panic!("{other:?} asks nothing"),
+        });
+        self.turn();
+    }
+
+    /// Types the name of the project or of the group in its dialog.
+    pub fn name(&mut self, words: &str) {
+        self.0.state.asked.name.replace_text(words);
+    }
+
+    pub fn code(&mut self, words: &str) {
+        self.0.state.asked.code.replace_text(words);
+    }
+
+    pub fn code_refusal(&self) -> Option<String> {
+        project::code_refusal(self)
+    }
+
+    /// The new title of the session being renamed; `None` gives it up.
+    #[track_caller]
+    pub fn title(&mut self, words: Option<&str>) {
+        self.0.update(|s, tx| {
+            let (_, edit) = s.renaming.as_mut().expect("nothing is being renamed");
+            edit.replace_text(words.unwrap_or_default());
+            session::renamed(s, tx, words.is_some());
+        });
+        self.turn();
+    }
+
+    pub fn put(&mut self, slot: Slot) {
+        self.0.update(|s, tx| project::put(s, tx.clock(), slot));
+        self.turn();
+    }
+
+    pub fn switch(&mut self, branch: &str) {
+        self.0
+            .update(|s, tx| project::switch(s, tx.clock(), branch.into()));
+        self.turn();
+    }
+
+    /// Answers the system's question for a folder or a file.
+    #[track_caller]
+    pub fn picked(&mut self, path: Option<&str>) {
+        let answered = self.0.resolve_file_dialog(path.map(Into::into));
+        answered.expect("the system was not asked for a file");
+        self.turn();
+    }
+
+    /// How many notices have these words, in the title or under it.
+    pub fn told(&self, words: &str) -> usize {
+        let all = self.model.notices.iter().map(|n| said(self, n));
+        let has = |(title, detail): &(String, Option<String>)| {
+            title.contains(words) || detail.as_ref().is_some_and(|d| d.contains(words))
+        };
+        all.filter(has).count()
+    }
+
+    /// The keys of the rows of the list, from the top.
+    pub fn rows(&self) -> Vec<String> {
+        self.model.rows.iter().map(|r| r.key()).collect()
+    }
+}
+
+#[track_caller]
+fn action(id: &str) -> &'static Action {
+    actions::find(id).unwrap_or_else(|| panic!("no action {id}"))
+}
