@@ -324,7 +324,12 @@ fn read_until(
     done: impl Fn(&str) -> bool,
 ) {
     c.until(what, |c| {
-        seen.push_str(&String::from_utf8_lossy(&c.mux.read(stream, usize::MAX)));
+        let new = c.mux.read(stream, usize::MAX);
+        if !new.is_empty() {
+            // Shown only when the test fails: what the terminal gave back until then.
+            eprintln!("terminal: {:?}", String::from_utf8_lossy(&new[..new.len().min(400)]));
+        }
+        seen.push_str(&String::from_utf8_lossy(&new));
         done(seen)
     });
 }

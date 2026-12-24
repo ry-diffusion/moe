@@ -330,4 +330,40 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+
+    /// A line typed before the shell is up waits in the tty and runs once the shell reads (card #1141). A shell that does not redraw its
+    /// input prints the prompt right before the answer, on the same line: `$ pid=1`, not `pid=1`.
+    #[test]
+    fn a_line_typed_before_the_shell_is_ready_is_not_lost() {
+        for shell in ["/bin/sh", "/bin/bash"] {
+            if !std::path::Path::new(shell).exists() {
+                continue;
+            }
+            let mut pty = RawPty::spawn_with(
+                std::path::Path::new("/"),
+                24,
+                80,
+                "/bin/sh",
+                &["-c".into(), format!("sleep 0.5; exec {shell} -i")],
+                &[
+                    ("HOME".into(), "/nonexistent".into()),
+                    ("ENV".into(), String::new()),
+                    ("PS1".into(), "$ ".into()),
+                ],
+            )
+            .expect("spawn");
+            let line = b"echo pid=$$\n";
+            assert_eq!(pty.write(line).expect("write"), line.len());
+            let want = format!("pid={}", pty.pid());
+            let (mut seen, mut buf) = (String::new(), [0u8; 4096]);
+            let end = Instant::now() + Duration::from_secs(10);
+            while !seen.contains(&want) {
+                assert!(Instant::now() < end, "{shell} never answered; the terminal gave {seen:?}");
+                let n = pty.read(&mut buf).expect("read");
+                seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            eprintln!("{shell}: {seen:?}");
+        }
+    }
 }
