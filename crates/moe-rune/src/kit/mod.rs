@@ -24,8 +24,5 @@ pub fn kit(dark: bool) -> Kit {
     k.motion.control = motion::move_fast();
     k.motion.overlay = motion::move_base();
     k.motion.disclosure = motion::move_base();
-    k.motion = k
-        .motion
-        .press_motion(motion::move_fast(), motion::move_fast());
     k
 }

@@ -16,4 +16,7 @@ pub fn button(k: &Kit, b: Button, pressed: bool) -> El {
         .radius(if pressed { PRESSED } else { ROUND })
         .motion(motion::move_fast())
         .press_scale(SHRINK)
+        // `rune-kit`'s button does not read the kit's press curves; without this it moves on Rune's own.
+        // shortcut: the press colour follows the same curve and may pass its value a little, until Rune has a curve for each.
+        .press_motion(motion::move_fast(), motion::move_fast())
 }

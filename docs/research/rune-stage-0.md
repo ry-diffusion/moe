@@ -24,7 +24,8 @@ pacotes; nenhuma versão existente mudou.
 
 - Os testes dos dois crates passam. Eles cobrem a lista, a conversa, cada estado de espera e de falha, o filtro, as molas e a janela parada, que
   não pede quadro nem deixa despertador.
-- Reduzir Movimento: o menu só esmaece. O teste da mola do botão está escrito, mas **ainda não rodou** (disco da máquina de build cheio).
+- O botão e o menu passam do ponto e voltam, medidos quadro a quadro. Com Reduzir Movimento, o menu só esmaece, o botão não muda de tamanho e o
+  canto troca de uma vez.
 - **Conversa de um Host de verdade:** um teste sobe um Host em memória, com pasta pessoal descartável, abre o listener real, pareia um aparelho de
   leitura e lê a sessão e a conversa pela rede local. É o caminho verificado. O listener aberto pelo app da mesa não foi.
 - Cada estado é desenhado sem janela, pelo pintor de CPU. O teste confere a árvore e que a imagem não é vazia. **Ninguém olhou as imagens.**
@@ -52,6 +53,8 @@ testes dos dois crates levam menos de 30 s. Os gates não foram mudados.
   da camada. Uma troca de versão do Rune pode quebrar isso; o teste do menu avisa.
 - **A mola de `token_motion` não vale para entrada e saída**, que usam a mola da própria transição. É fácil errar: compila e anima, mas sem o
   balanço.
+- **O botão do `rune-kit` ignora a mola de pressionar do kit** e usa a do próprio Rune. Passamos a nossa em cada botão. A cor de pressionado segue a
+  mesma curva, então pode passar um pouco do valor; o plano pede que cor nunca balance, e o Rune não separa as duas.
 - **Instalar o desenhista da lente exige placa de vídeo** até para gerar uma imagem sem janela. Por isso ele só entra quando a lente é pedida.
 - **`wake_at` não se cancela.** Uma espera que terminava deixava um despertador de até 10 s. `wake_at_key` resolve.
 - O canto do botão não tem animação de pressionar pronta; fazemos com `on_pressing_change`, um redesenho em cada ponta.

@@ -198,44 +198,74 @@ fn no_two_parts_share_a_key() {
     assert!(rt.duplicate_keys().is_empty(), "{:?}", rt.duplicate_keys());
 }
 
-/// The scales of the filter button while it is held for half a second and then let go.
-fn pressing(reduced: bool) -> Vec<f32> {
+/// The filter button as it is drawn, frame by frame: (width, corner radius) in points. It is held for half a second and let go.
+/// `ElementInfo::scale` leaves the press out, so this reads the shapes sent to the painter; and it does so at 8 pixels a point, because at 1 the
+/// bounce is smaller than the rounding to whole pixels.
+fn pressing(reduced: bool) -> Vec<(f32, f32)> {
+    const PIXELS: f32 = 8.0;
     let mut s = state(Scenario::Ready);
     s.reduce_motion = reduced;
-    let mut rt = window(s);
+    let mut rt = app(s).headless_runtime((1200.0, 800.0), Env::new(false, PIXELS));
     run(&mut rt, 1.0);
-    let button = |rt: &Runtime<State>| {
-        let trigger = |k: &str| k == "filter" || k == "filter-menu-trigger";
-        rt.elements()
+    let trigger = |k: &str| k == "filter" || k == "filter-menu-trigger";
+    let [x, y, w, h] = rt
+        .elements()
+        .iter()
+        .find(|e| e.key.as_deref().is_some_and(trigger))
+        .unwrap()
+        .rect;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let drawn = |rt: &Runtime<State>| {
+        let here = |r: [f32; 4]| {
+            (r[0] + r[2] / 2.0 - cx).abs() < 1.5
+                && (r[1] + r[3] / 2.0 - cy).abs() < 1.5
+                && (r[2] / w - 1.0).abs() < 0.1
+        };
+        let shape = rt
+            .instances
             .iter()
-            .find(|e| e.key.as_deref().is_some_and(trigger))
-            .map(|e| (e.rect, e.scale))
-            .unwrap()
+            .find(|i| here(i.rect.map(|v| v / PIXELS)))
+            .expect("the button is not drawn");
+        (shape.rect[2] / PIXELS, shape.radii[0] / PIXELS)
     };
-    let [x, y, w, h] = button(&rt).0;
-    rt.pointer_move(x + w / 2.0, y + h / 2.0);
-    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
     let mut seen = Vec::new();
-    for i in 0..60 {
-        if i == 30 {
-            rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    for i in 0..90 {
+        if i == 45 {
+            rt.pointer_up(cx, cy);
         }
         rt.frame(FRAME);
-        seen.push(button(&rt).1);
+        seen.push(drawn(&rt));
     }
     seen
 }
 
 #[test]
-fn the_button_shrinks_and_springs_back_and_with_reduce_motion_stays() {
-    let scales = pressing(false);
+fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() {
+    let seen = pressing(false);
+    let (held, released) = seen.split_at(45);
+    let (small, rest) = (held[44], released[44]);
     assert!(
-        scales[..30].iter().any(|s| *s < 0.97) && scales[30..].iter().any(|s| *s > 1.0001),
-        "{scales:?}"
+        (small.0 / rest.0 - 0.96).abs() < 0.005 && small.1 < 7.0 && rest.1 > 13.0,
+        "it did not follow the press: {seen:?}"
     );
-    let scales = pressing(true);
+    // Past the value and back, on the way in and on the way out.
     assert!(
-        scales.iter().all(|s| (s - 1.0).abs() < 0.0001),
-        "{scales:?}"
+        held.iter().any(|s| s.0 < small.0 * 0.999) && released.iter().any(|s| s.0 > rest.0 * 1.001),
+        "the size has no spring: {seen:?}"
+    );
+    assert!(
+        held.iter().any(|s| s.1 < small.1 - 0.3) && released.iter().any(|s| s.1 > rest.1 + 0.3),
+        "the corners have no spring: {seen:?}"
+    );
+    let seen = pressing(true);
+    assert!(
+        seen.iter().all(|s| (s.0 / seen[0].0 - 1.0).abs() < 0.001),
+        "it changed size: {seen:?}"
+    );
+    assert!(
+        !seen.iter().any(|s| s.1 > 7.0 && s.1 < 13.0),
+        "the corners travelled: {seen:?}"
     );
 }
