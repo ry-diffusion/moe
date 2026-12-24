@@ -903,6 +903,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn worktree_setup_script_takes_nothing_of_another_project() {
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/worktree-setup.test.sh");
+        let out = std::process::Command::new("sh").arg(script).env("CARGO", env!("CARGO")).output().expect("sh runs");
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+
     #[test]
     fn a_configured_build_dir_with_a_build_is_the_warm_source() {
         let d = moe_tmp::TempPath::dir("moe-warm-build-dir");
