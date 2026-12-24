@@ -306,7 +306,7 @@ mod tests {
         store::with("test: report", move |db| db.set_consequences(id, "diff", &key, &json)).expect("stored");
         store::flush();
         assert!(!h.read_hold(&pack).is_empty(), "the bundle is held while its diff is unread");
-        let record = |c: i64| moe_core::consequences::read_record(c, "read the whole diff");
+        let record = |c: i64| moe_core::consequences::read_record(&store::code_of(c), "read the whole diff");
         store::log_card("test: member read", members[0].id, "decision", &record(members[0].id));
         store::log_card("test: wrong card", pack.id, "decision", &record(members[0].id));
         store::flush();

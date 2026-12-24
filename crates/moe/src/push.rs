@@ -280,6 +280,7 @@ mod tests {
     fn spec_code_and_notes_never_reach_the_payload() {
         let card = moe_db::Card {
             id: 270,
+            project_code: None,
             project: "/secret/project".into(),
             title: "Aviso no celular".into(),
             spec: "SPEC-SECRET fn hidden() {}".into(),

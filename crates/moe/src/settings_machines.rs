@@ -50,6 +50,8 @@ struct Form {
 pub struct MachinesSection {
     i18n: Arc<I18n>,
     pub(crate) source: Source,
+    /// How each card is written (`Ui::card_codes`), given by [`item`].
+    codes: HashMap<i64, String>,
     /// The file as last read; None before the first read.
     list: Option<Result<Hosts, String>>,
     form: Option<Form>,
@@ -76,7 +78,7 @@ impl MachinesSection {
             })
             .detach();
         }
-        Self { i18n, source, list: None, form: None, name, address, removing: None, error: None, saving: false, tested: HashMap::new(), refresh: None }
+        Self { i18n, source, codes: HashMap::new(), list: None, form: None, name, address, removing: None, error: None, saving: false, tested: HashMap::new(), refresh: None }
     }
 
     /// Reads the file off the UI thread, then waits; the next draw starts it again, so it stops with the page.
@@ -241,7 +243,7 @@ impl MachinesSection {
             for t in view.items.iter().filter(|t| t.state == state && t.runs_on(name)) {
                 // The label ends in the machine's name, which is this row's title.
                 let label = t.label.strip_suffix(name).and_then(|l| l.strip_suffix(" · ")).unwrap_or(&t.label);
-                let task = t.card.map_or_else(|| label.to_string(), |c| format!("{label} {}", self.door_card_code(c)));
+                let task = t.card.map_or_else(|| label.to_string(), |c| format!("{label} {}", self.codes.get(&c).cloned().unwrap_or_else(|| moe_core::code::write(None, c))));
                 lines.push(self.i18n.ta(key, &[("task", task.into())]));
             }
         }
@@ -382,7 +384,7 @@ impl Render for MachinesSection {
 pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, window: &mut Window, cx: &mut Context<crate::app::Moe>) -> gpui::component::setting::SettingItem {
     use gpui::component::setting::{SettingField, SettingItem};
     let view = if let Some(v) = w.settings_shell.machines_ui.clone() {
-        v.update(cx, |s, _| s.i18n = i.clone());
+        v.update(cx, |s, _| (s.i18n, s.codes) = (i.clone(), w.ui.card_codes.clone()));
         v
     } else {
         let mut source = Source::system();

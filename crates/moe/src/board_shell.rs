@@ -447,7 +447,7 @@ impl Moe {
             if let BundleEdit::Change { pack, add, .. } = &edit
                 && let Some(why) = add.iter().find_map(|id| db.card(*id).ok().and_then(|c| join_check(&c, &key, *pack)))
             {
-                return Ok(Err((Some(why), why.to_string())));
+                return Ok(Err((Some(why), why.text(|id| db.card_code(id)))));
             }
             Ok(apply_edit(db, &key, &edit).map_err(|text| (None::<JoinRefusal>, text)))
         });
