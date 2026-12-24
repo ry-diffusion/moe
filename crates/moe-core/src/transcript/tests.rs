@@ -647,3 +647,14 @@ fn a_thought_takes_its_time_from_the_chunk_stamps_and_without_them_has_none() {
     // A stamp that goes backwards never underflows.
     assert!(matches!(fold(&[chunk("a", Some(9)), chunk("b", Some(3))]), Item::Thought { ms: 0, .. }));
 }
+
+#[test]
+fn a_picture_is_found_by_its_hash_only_while_its_bytes_are_here() {
+    let (here, gone) = (Img::new("image/png", b"here".to_vec()), Img::new("image/png", b"gone".to_vec()));
+    let mut t = Transcript::default();
+    t.push_user(String::new(), vec![here.clone(), gone.clone()]);
+    let Some(Item::User { images, .. }) = t.items.last_mut() else { panic!("no message") };
+    images[1].bytes = Img::unavailable().bytes;
+    assert_eq!(t.picture(here.sha256()).map(|i| i.bytes.clone()), Some(here.bytes.clone()));
+    assert!(t.picture(gone.sha256()).is_none(), "the placeholder is not the picture");
+}

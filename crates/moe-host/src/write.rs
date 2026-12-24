@@ -501,7 +501,8 @@ impl Host {
         r
     }
 
-    /// `GetBlob`: the bytes of the blob whose SHA-256 is `sha256`, from the upload stash or the store. Only a 64-hex hash is a name: no path
+    /// `GetBlob`: the bytes of the blob whose SHA-256 is `sha256`, from the upload stash, the store, or a
+    /// conversation that has not been saved yet (a client asks for a live picture as soon as its item comes). Only a 64-hex hash is a name: no path
     /// is accepted, none is read and none is returned, so the reply cannot tell a client where anything lives on the host.
     pub fn get_blob(&self, sha256: &str) -> Result<moe_proto::BlobData, Failure> {
         use base64::Engine as _;
@@ -509,7 +510,9 @@ impl Host {
             return Err(bad("a blob is named by its lowercase hex SHA-256"));
         }
         let from_stash = self.blob_stash.iter().find(|i| i.sha256() == sha256).map(|i| i.bytes.to_vec());
-        let bytes = from_stash.or_else(|| crate::store::read("blob", |db| db.get_blob(sha256)).flatten()).ok_or_else(|| ProtoError::new(ErrorCode::NotFound, "no such blob"))?;
+        let bytes = from_stash.or_else(|| crate::store::read("blob", |db| db.get_blob(sha256)).flatten());
+        let live = || self.sessions.iter().find_map(|s| s.t.picture(sha256)).map(|i| i.bytes.to_vec());
+        let bytes = bytes.or_else(live).ok_or_else(|| ProtoError::new(ErrorCode::NotFound, "no such blob"))?;
         if bytes.len() > BLOB_MAX_BYTES {
             return Err(bad(format!("blob is larger than {BLOB_MAX_BYTES} bytes")));
         }

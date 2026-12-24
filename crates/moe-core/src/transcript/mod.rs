@@ -128,6 +128,16 @@ impl Transcript {
         })
     }
 
+    /// The picture with this hash, when its bytes are here. The one that stands for a lost picture is not it.
+    pub fn picture(&self, sha256: &str) -> Option<&Img> {
+        let mut all = self.items.iter().flat_map(|i| match i {
+            Item::User { images, .. } | Item::Agent { images, .. } => images.as_slice(),
+            Item::Tool(t) => t.images.as_slice(),
+            _ => &[],
+        });
+        all.find(|i| !i.bytes.is_empty() && i.sha256() == sha256).filter(|i| i.bytes != Img::unavailable().bytes)
+    }
+
     /// Every image with bytes, for the store to keep by hash.
     pub fn images(&mut self) -> Vec<&Img> {
         self.images_mut().map(|i| &*i).filter(|i| !i.bytes.is_empty()).collect()
