@@ -220,6 +220,8 @@ fn commands() -> Vec<Command> {
         Command::GetAdr { project: s("/work/demo"), number: 7 },
         Command::SetBaseBranch { project: s("/work/demo"), branch: s("main") },
         Command::MigrateSessions { project: s("/work/demo"), scope: MigrateScope::Workers, agent: s("claude"), model: Some(s("some-model")) },
+        Command::ListMachineWorkers,
+        Command::SetMachineWorkerLimit { machine: s("devbox"), limit: 6 },
         Command::GetComposer { session_id: s("a1b2c3") },
         Command::FindInSession { session_id: s("a1b2c3"), query: s("oauth") },
         Command::ListTasks { session_id: s("a1b2c3") },
@@ -288,6 +290,7 @@ fn replies() -> Vec<Reply> {
         Reply::ProjectRules(ProjectRules { text: s("gates = \"make check\"\n") }),
         Reply::Adrs(Adrs { adrs: vec![AdrInfo { number: 7, title: s("Use a flag"), status: s("accepted") }] }),
         Reply::Migrating(Migrating { sessions: vec![s("abc")] }),
+        Reply::MachineWorkers(MachineWorkersList { machines: vec![MachineWorkers { machine: s("local"), limit: 0, running: 1 }, MachineWorkers { machine: s("devbox"), limit: 6, running: 4 }] }),
         Reply::Ack,
         Reply::Pong,
         Reply::Composer(composer()),
@@ -321,7 +324,7 @@ fn composer() -> Composer {
 fn session_tasks() -> TasksReply {
     use moe_core::tasks::{Kind, record::State, view::{QueueSum, TaskItem}};
     TasksReply {
-        mine: vec![TaskItem { id: s("t-9"), label: s("test"), args: s("-p demo"), kind: Kind::Test, state: State::Running, why: None, progress: None, secs: 12, ended_ago: None, session: Some(s("a1b2c3")), card: Some(7), host: None, moe: false, log: None, result: None, errors: vec![] }],
+        mine: vec![TaskItem { id: s("t-9"), label: s("test"), args: s("-p demo"), kind: Kind::Test, state: State::Running, why: None, progress: None, secs: 12, ended_ago: None, session: Some(s("a1b2c3")), card: Some(7), host: None, slot: None, moe: false, log: None, result: None, errors: vec![] }],
         others: 1,
         queues: vec![QueueSum { kind: Kind::Test, running: 1, cap: 2, waiting: 0, last: Some((State::Done, 60)) }],
         heavy: (1, 2, 0),

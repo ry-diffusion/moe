@@ -1,6 +1,7 @@
 //! The interface over the real transport and a server that is late, refuses, never answers or hangs up: no frame ever waits for it.
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use moe_host::ws_client::{Secret, WsConfig};
@@ -14,15 +15,33 @@ use moe_rune_app::connection;
 use rune::{Env, Runtime};
 use tungstenite::{Message, WebSocket};
 
-/// How late the late server is.
-const LATE: Duration = Duration::from_secs(3);
-/// Far above a frame on a busy machine without a graphics card, and far under every wait there is here ([`LATE`], the 10 s of a handshake).
-const LIMIT: Duration = Duration::from_secs(1);
+/// How long a closed [`Gate`] keeps an answer before the server gives up on the test.
+const HOLD: Duration = Duration::from_secs(60);
+/// Far above a frame on a stalled machine (1.2 s was seen with the build disk busy, card MOE-1178), and under every wait there is here:
+/// [`HOLD`] and the 10 s of a handshake. A frame that waits for a server is over it.
+const LIMIT: Duration = Duration::from_secs(5);
+
+/// The late server answers only while the test holds this open: how late it is depends on no clock.
+#[derive(Default)]
+struct Gate(Mutex<bool>, Condvar);
+
+impl Gate {
+    fn set(&self, open: bool) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = open;
+        self.1.notify_all();
+    }
+
+    fn pass(&self) {
+        let open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(self.1.wait_timeout_while(open, HOLD, |open| !*open));
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Server {
-    /// Answers each command after this long.
-    Answers(Duration),
+    Answers,
+    /// Answers each command when its gate is open.
+    Late(&'static Gate),
     Refuses,
     /// Says welcome and then nothing.
     NeverAnswers,
@@ -66,11 +85,11 @@ fn talk(how: Server, round: usize, tcp: TcpStream) -> Option<()> {
             Server::HangsUpOnce if round == 0 => return None,
             Server::NeverAnswers => continue,
             Server::Refuses => Scenario::Fails,
-            Server::Answers(late) => {
-                std::thread::sleep(late);
+            Server::Late(gate) => {
+                gate.pass();
                 Scenario::Ready
             }
-            Server::HangsUpOnce | Server::NeverWelcomes => Scenario::Ready,
+            Server::Answers | Server::HangsUpOnce | Server::NeverWelcomes => Scenario::Ready,
         };
         seq += 1;
         let event = match answer(&command, scenario) {
@@ -154,12 +173,21 @@ impl Timed {
 
 #[test]
 fn a_late_answer_holds_no_frame() {
-    let mut w = Timed::over(&[Server::Answers(LATE)]);
-    assert!(w.sees("sessions-skeleton"));
-    let took = w.until("session-s0");
-    assert!(took > LATE / 2, "the server was not late: {took:?}");
+    let gate: &'static Gate = Box::leak(Box::default());
+    let mut w = Timed::over(&[Server::Late(gate)]);
+    // Frames go on while the answer is held: one that waited for it would last [`HOLD`].
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(10));
+        w.frame(0.01);
+    }
+    assert!(w.sees("sessions-skeleton") && !w.sees("session-s0"));
+    gate.set(true);
+    w.until("session-s0");
+    gate.set(false);
     w.click("session-s0");
     w.until("conversation-skeleton");
+    assert!(!w.sees("item-"));
+    gate.set(true);
     w.until("item-");
 }
 
@@ -173,7 +201,7 @@ fn a_refusal_is_said_in_its_place() {
 #[test]
 fn a_server_that_never_answers_holds_no_frame_nor_the_change_to_another() {
     for silent in [Server::NeverAnswers, Server::NeverWelcomes] {
-        let mut w = Timed::over(&[silent, Server::Answers(Duration::ZERO)]);
+        let mut w = Timed::over(&[silent, Server::Answers]);
         // Long enough for the connection's thread to be in the middle of its wait.
         std::thread::sleep(Duration::from_millis(300));
         w.frame(0.3);

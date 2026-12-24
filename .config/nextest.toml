@@ -38,7 +38,9 @@ inherits = "default"
 [profile.full]
 inherits = "default"
 
-# The integrate's per-binary result cache (card #838, ADR 0117) reads target/nextest/full/junit.xml: a suite with a failure or a
-# flaky retry is never recorded as passed.
+# scripts/test-cache.py (ADR 0117, 0154) reads target/nextest/<profile>/junit.xml: which tests passed, at which try, in how long.
 [profile.full.junit]
+path = "junit.xml"
+
+[profile.card.junit]
 path = "junit.xml"

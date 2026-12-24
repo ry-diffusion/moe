@@ -13,7 +13,7 @@ use crate::host::Host;
 use crate::store;
 use super::model_pick::{ModelInputs, ModelSource, check_model_engine, choose_worker_model, is_design_card};
 use super::queue::{preempt_victim, queue_enabled, resume_text, QueueMode};
-use super::{global_wip_full, base_branch, ensure_worktree, project_key, role_pick, setup_worktree, wip_limit, worker_prompt, worktree_dir, LEASE};
+use super::{MachineLoad, base_branch, ensure_worktree, project_key, role_pick, setup_worktree, wip_limit, worker_prompt, worktree_dir, LEASE};
 
 /// What the Host starts a session with when nothing else says (what the user last picked in the window). The shell posts it when the
 /// user changes it; a Host with no window keeps the defaults.
@@ -136,10 +136,10 @@ impl Host {
         self.spawn_refusal_with(project, card, free, !full).map(|()| full)
     }
 
-    /// Whether the project's worker slots are full (the number `wip_refusal` compares), or the machine-wide cap is (card #822).
+    /// Whether the project's worker slots are full (the number `wip_refusal` compares), or the ones of its machine are (card MOE-1175).
     pub fn wip_full(&self, project: &Path) -> bool {
         let key = project_key(project);
-        self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64 >= wip_limit(project) || global_wip_full(&self.cards_sorted)
+        self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64 >= wip_limit(project) || MachineLoad::of(&self.cards_sorted, project).full()
     }
 
     /// The answer of a spawn that joined the queue: never an error, the place in line (and why, when the card could not start at once).
@@ -152,6 +152,8 @@ impl Host {
         let pos = self.queue_card(project, id, mode.place())?;
         let ack_note = unrecorded.map_or_default(|e| format!(". The acknowledgement was not recorded: {e}"));
         let autopilot = self.autopilot_on(project);
+        let machine = MachineLoad::of(&self.cards_sorted, project).full_text();
+        let why = why.or(machine.as_deref());
         let text = format!("queued: card {id_code} is number {pos} in line{}{}", why.map_or_default(|w| format!(" ({w})")), if autopilot { "; Autopilot starts it when a slot opens" } else { "; Autopilot is off for this project, so call spawn_worker again when a slot opens" }, id_code = store::code_of(id));
         tracing::info!(card = id, pos, "spawn_worker queued");
         Ok(json!({"queued": true, "card": id, "position": pos, "message": text + &ack_note}).to_string())

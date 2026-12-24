@@ -24,7 +24,7 @@ pub mod gate_stuck;
 pub mod gate_guard;
 pub mod gate_plan;
 pub mod gates;
-pub mod global_wip;
+pub mod machine_wip;
 pub mod heavy;
 pub mod batch;
 pub mod integrate;
@@ -48,7 +48,7 @@ pub use council::{Subject, council_roster, fsd_enabled};
 pub use autopilot::{autopilot_enabled, set_autopilot};
 pub use consequences::{Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations, acknowledge_consequences};
 pub use gates::*;
-pub use global_wip::*;
+pub use machine_wip::{MachineLoad, machine_limit, machine_of, machine_waiting, set_machine_limit, set_machine_waiting};
 pub use prompts::*;
 pub use worktree::*;
 

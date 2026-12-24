@@ -6,7 +6,7 @@ use std::path::Path;
 
 use moe_db::{Card, NewCard};
 use moe_host::store;
-use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardNote, CardStart, CardView, Command, CouncilDecisions, CouncilPick, DesignRef, ErrorCode, Lane, Markdown, MigrateScope, ProjectRules, Reason, Reply, StartState, TeamPick, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardNote, CardStart, CardView, Command, CouncilDecisions, CouncilPick, DesignRef, ErrorCode, Lane, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, ProjectRules, Reason, Reply, StartState, TeamPick, Watchers};
 
 use super::stage2_1124::{Rig, rig, s};
 
@@ -335,6 +335,33 @@ fn f2_f4_the_queue_is_switched_on_and_cards_take_places() {
         load(r, p);
         r.refused(put(a, None), ErrorCode::Conflict, Reason::CardWrongLane);
         r.refused(put(GONE, None), ErrorCode::NotFound, Reason::CardNotFound);
+    });
+}
+
+/// Card MOE-1175: each machine has its worker limit, and the old command sets the same one on all of them.
+#[test]
+fn the_worker_limit_of_each_machine_is_read_and_set() {
+    let data = moe_host::settings::data_dir();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("task-hosts.toml"), "box-1175 = \"user@example.com\"\n").unwrap();
+    both("machines", |r, p| {
+        let list = |r: &mut Rig| match r.ask(Command::ListMachineWorkers) {
+            Ok(Reply::MachineWorkers(MachineWorkersList { machines })) => machines.into_iter().map(|MachineWorkers { machine, limit, running }| (machine, limit, running)).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        let set = |machine: &str, limit| Command::SetMachineWorkerLimit { machine: s(machine), limit };
+        moe_host::orchestra::set_environment(Path::new(p), Some("box-1175"));
+        let id = add(p, "a");
+        store::with("test: lease", move |db| db.lease(id, "w", None, None, std::time::Duration::from_secs(600))).unwrap();
+        load(r, p);
+        r.ok(Command::SetGlobalWorkerLimit { limit: 8 });
+        assert_eq!(list(r), [(s("local"), 8, 0), (s("box-1175"), 8, 1)], "an older client's one number goes to every machine");
+        r.ok(set("box-1175", 6));
+        r.ok(set("local", 0));
+        assert_eq!(list(r), [(s("local"), 0, 0), (s("box-1175"), 6, 1)]);
+        assert_eq!(settings(r, p).global_worker_limit, 6, "the limit of the project's machine");
+        r.refused(set("box-1175", 65), ErrorCode::BadRequest, Reason::LimitInvalid);
+        r.refused(set("nowhere", 2), ErrorCode::NotFound, Reason::MachineNotFound);
     });
 }
 

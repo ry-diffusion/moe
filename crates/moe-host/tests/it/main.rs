@@ -14,6 +14,7 @@ mod done_effects_562;
 mod effects_563;
 mod file_blob_727;
 mod headless_writes_634;
+mod machine_wip_1175;
 mod move_exec_559;
 mod no_gpui;
 mod orchestra_511;
