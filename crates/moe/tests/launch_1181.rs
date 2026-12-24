@@ -24,8 +24,12 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.run_logging(args, "info")
+    }
+
+    fn run_logging(&self, args: &[&str], log: &str) -> Output {
         let mut c = Command::new(env!("CARGO_BIN_EXE_moe"));
-        c.args(args).env("HOME", &*self.dir).env("SHELL", "/bin/sh").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        c.args(args).env("HOME", &*self.dir).env("SHELL", "/bin/sh").env("MOE_LOG", log).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         for var in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"] {
             c.env_remove(var);
         }
@@ -66,6 +70,13 @@ fn a_second_moe_waits_then_exits_without_touching_the_database_or_the_socket() {
     // The holder is this test, which is not Moe.
     assert!(log.contains("nothing brought to the front"), "{log}");
     assert_eq!(home.data(), before, "no file changed and none appeared");
+}
+
+#[test]
+fn a_second_moe_says_why_on_stderr_even_with_the_log_off() {
+    let out = Home::taken().run_logging(&[], "off");
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Moe is already open on"), "{out:?}");
 }
 
 #[test]

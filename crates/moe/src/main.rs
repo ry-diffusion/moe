@@ -317,7 +317,11 @@ fn main() -> Result<()> {
     // is an error and a desktop is brought to the front instead of opening a second one.
     let store_owner = match launch::claim(&moe_db::data_dir(), launch::HANDOVER, launch::bring_forward) {
         Ok(launch::Claim::Open(owner)) => owner,
-        Ok(launch::Claim::Leave) => return Ok(()),
+        Ok(launch::Claim::Leave) => {
+            // Said whatever MOE_LOG filters: on Linux and Windows nothing else shows why no window opened.
+            eprintln!("Moe is already open on {}; not opening another one", moe_db::data_dir().display());
+            return Ok(());
+        }
         Err(e) => {
             tracing::error!(error = %e, "not starting: the daemon owns the store");
             return Err(eyre!("{e}"));
