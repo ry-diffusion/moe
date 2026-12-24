@@ -308,3 +308,99 @@ fn a_paused_card_is_not_held_as_stopped_but_an_ended_one_still_is() {
     let mut fresh = Host::new();
     assert_eq!(fresh.spawn_pass(&cards, &reads, false).pick.map(|(id, _)| id), Some(paused), "the paused card is first in line and Autopilot takes it");
 }
+
+// ---- card #1147: the acknowledgement of a card that joins the line ----
+
+/// Files a high-friction report for the card's text as it is now.
+fn high_report(id: i64) {
+    let card = card(id);
+    let mut report = moe_core::consequences::Report::default();
+    report.axes[0].score = moe_core::consequences::GATE_AT;
+    let (rev, json) = (moe_host::orchestra::consequences::spec_key(&card), serde_json::to_string(&report).unwrap());
+    moe_host::store::with("test: high report", move |db| db.set_consequences(id, "spec", &rev, &json)).expect("report stored");
+}
+
+/// Queues `id` with `acknowledged: true` behind the running card and returns the answer's message.
+fn queue_acknowledged(h: &HostHandle, p: &Path, id: i64) -> String {
+    let r = spawn(h, SpawnRequest { acknowledged: true, ..request(p, id, None) }).expect("queued");
+    assert_eq!(r["queued"], true, "{r}");
+    r["message"].as_str().unwrap().to_string()
+}
+
+/// The slot of `running` opens and `id` starts the way Autopilot starts it: without `acknowledged`. The raw answer (a hold is plain text).
+fn start_from_line(h: &HostHandle, p: &Path, running: i64, id: i64) -> String {
+    moe_host::store::with("test: validating", move |db| db.move_card(running, "validating", None, None)).unwrap();
+    load(h, p);
+    let req = request(p, id, None);
+    let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
+    futures::executor::block_on(rx).expect("the Host answers").expect("not an error")
+}
+
+fn lane_in_cache(h: &HostHandle, id: i64) -> String {
+    h.test_read("lane", move |host| host.cached_card(id).unwrap().lane).unwrap()
+}
+
+fn acknowledged_on_log(id: i64) -> bool {
+    moe_host::orchestra::consequences::ack_stored(&card(id))
+}
+
+#[test]
+fn an_acknowledged_card_that_waited_in_line_starts_without_asking_again() {
+    let p = project("ack", true);
+    let mut host = Host::new();
+    let (a, _) = building(&mut host, &p, "running", false);
+    let b = inbox_card(&p, "b");
+    high_report(b);
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    load(&h, &p);
+    let said = queue_acknowledged(&h, &p, b);
+    assert!(!said.contains("not recorded"), "{said}");
+    assert!(acknowledged_on_log(b));
+    let started = start_from_line(&h, &p, a, b);
+    assert!(moe_host::orchestra::autopilot::reply_has_session(&started), "{started}");
+    assert_eq!(lane_in_cache(&h, b), "building");
+}
+
+#[test]
+fn a_card_without_a_report_joins_the_line_but_its_acknowledgement_is_not_recorded() {
+    let p = project("ack-none", true);
+    let mut host = Host::new();
+    let (a, _) = building(&mut host, &p, "running", false);
+    let key = project_key(&p);
+    let b = moe_host::store::with("test: add card", move |db| db.add_card(&moe_db::NewCard { project: key, title: "b".into(), spec: "do it".into(), ..Default::default() })).unwrap();
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    load(&h, &p);
+    let said = queue_acknowledged(&h, &p, b);
+    assert!(said.contains("not recorded") && said.contains("no consequences report yet"), "{said}");
+    assert!(!acknowledged_on_log(b));
+    // The report arrives and it is high: nobody accepted it, so the gate asks.
+    high_report(b);
+    let held = start_from_line(&h, &p, a, b);
+    assert!(held.contains("was not started"), "{held}");
+    assert_eq!(lane_in_cache(&h, b), "needs_you");
+}
+
+#[test]
+fn an_acknowledgement_given_in_line_does_not_cover_a_spec_changed_after_it() {
+    let p = project("ack-spec", true);
+    let mut host = Host::new();
+    let (a, _) = building(&mut host, &p, "running", false);
+    // A tracker's card: its spec is edited by syncing it again.
+    let new = moe_db::NewCard { project: project_key(&p), title: "b".into(), spec: "do it".into(), external_id: Some("test:1147".into()), ..Default::default() };
+    let first = new.clone();
+    let b = moe_host::store::with("test: add card", move |db| db.upsert_external(&first)).unwrap();
+    high_report(b);
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    load(&h, &p);
+    queue_acknowledged(&h, &p, b);
+    assert!(acknowledged_on_log(b));
+    moe_host::store::with("test: edit spec", move |db| db.upsert_external(&moe_db::NewCard { spec: "do something else".into(), ..new })).unwrap();
+    high_report(b);
+    assert!(!acknowledged_on_log(b), "the mark follows the spec text");
+    let held = start_from_line(&h, &p, a, b);
+    assert!(held.contains("was not started"), "{held}");
+    assert_eq!(lane_in_cache(&h, b), "needs_you");
+}
