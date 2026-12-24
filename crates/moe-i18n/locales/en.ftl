@@ -1458,3 +1458,17 @@ set-machines-taken = There is already a machine with that name.
 set-machines-changed = The file changed in the meantime, so nothing was saved. Check the list and try again.
 set-machines-broken = Moe cannot read { $path }, so it will not change it. Fix the file and the list comes back by itself.
 set-machines-io = Could not save the list: { $why }
+
+# The new interface (crates/moe-rune, ADR 0135)
+rune-sessions = Sessions
+rune-pick = Pick a session to open its conversation.
+rune-empty = This conversation is still empty.
+rune-filter-all = All
+rune-filter-running = Running
+rune-filter-idle = Idle
+rune-filter-none = No session here with this filter.
+rune-wait-sessions = Still waiting for the list of sessions.
+rune-wait-conversation = Still waiting for this conversation.
+rune-failed-sessions = The sessions did not load.
+rune-failed-conversation = The conversation did not load.
+rune-older = { $n } older messages are not shown here yet.
