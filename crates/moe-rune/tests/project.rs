@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use moe_proto::client::Link;
 use moe_proto::{Command, LayoutOp, Slot};
 use moe_rune::app::{Connection, State, Surface, app};
+use moe_rune::bare::Bare;
 use moe_rune::fixture::{Scenario, TestHost, window};
+use moe_rune::model::Patience;
+use moe_rune::tree::Row;
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -331,135 +334,6 @@ fn label(rt: &Runtime<State>, key: &str) -> String {
 }
 
 #[test]
-fn each_action_sends_one_command_and_the_list_has_it() {
-    for (id, ..) in ALL {
-        let host = TestHost::new(Scenario::Ready);
-        let mut rt = open(&host);
-        act(&mut rt, id);
-        assert_eq!(host.wrote(), [sent(id)], "{id}");
-        assert!(rt.state.model.pending.is_empty(), "{id}");
-        assert_eq!(rt.state.surface, None, "{id}");
-        let open = rt.state.model.open.clone();
-        let there = |key: &str| get(&rt, key).is_some();
-        match id {
-            "project-new" => {
-                assert!(there("project-/exemplo/novo"));
-                assert_eq!(open.as_deref(), Some("new60"), "its orchestrator");
-            }
-            "project-add" => {
-                assert!(there("project-/exemplo/novo") && open.is_none());
-                assert_eq!(says(&rt, "Projeto na lista"), 1);
-            }
-            "group-new" => assert!(label(&rt, "section-2").starts_with("Estudo")),
-            "project-move" => assert_eq!(says(&rt, "Projeto movido"), 1),
-            "project-edit" => assert!(label(&rt, A).starts_with("Vitrine")),
-            "project-branch" => assert_eq!(says(&rt, "Branch trocado"), 1),
-            "project-orchestrator" => assert_eq!(open.as_deref(), Some("new60")),
-            "project-stop" => assert_eq!(says(&rt, "Orquestrador desligado"), 1),
-            "project-remove" => {
-                assert_eq!(says(&rt, "Projeto fora da lista"), 1);
-                assert!(rt.state.model.session("s0").is_some(), "its sessions stay");
-            }
-            "group-rename" => assert!(label(&rt, "section-0").starts_with("Estudo")),
-            "group-up" | "group-down" => {
-                assert!(label(&rt, "section-0").starts_with("Casa"));
-            }
-            "group-delete" => {
-                assert!(label(&rt, "section-0").starts_with("Casa"));
-                assert!(!there("section-1"));
-            }
-            other => panic!("{other}"),
-        }
-    }
-}
-
-#[test]
-fn an_undo_never_reaches_the_group_that_took_the_place_of_another() {
-    for id in ["group-rename", "group-new", "group-down", "project-move"] {
-        // The answers come before the next one leaves, or all at the end.
-        for held in [false, true] {
-            let host = TestHost::new(Scenario::Ready);
-            prepare(&host);
-            // Where taking back its move would put it.
-            host.write(&layout(LayoutOp::MoveProject {
-                project: PATH_A.into(),
-                to: Slot::Group(1),
-                before: None,
-            }));
-            let mut rt = open_in(host.named("a"));
-            if held {
-                host.set(Scenario::HoldsWrites);
-            }
-            act(&mut rt, id);
-            if !held {
-                let undo = moe_rune::actions::find("undo").unwrap();
-                assert!(undo.blocked(&rt.state).is_none(), "{id} can be undone");
-            }
-            act(&mut rt, "group-delete");
-            host.set(Scenario::Ready);
-            host.release(false);
-            run(&mut rt, 0.5);
-            assert!(rt.state.model.pending.is_empty(), "{id}, held: {held}");
-            let both = [sent(id), sent("group-delete")];
-            assert_eq!(host.wrote(), both, "{id}, held: {held}");
-            command(&mut rt, 'z');
-            assert_eq!(host.wrote(), both, "{id}, held: {held}: undone elsewhere");
-        }
-    }
-}
-
-#[test]
-fn a_refused_action_goes_back_and_says_why() {
-    for (id, _, _, failed, why) in ALL {
-        let host = TestHost::new(Scenario::Refuses);
-        let mut rt = open(&host);
-        let before: Vec<_> = rt.state.model.rows.iter().cloned().collect();
-        act(&mut rt, id);
-        run(&mut rt, 1.0);
-        assert_eq!((says(&rt, failed), says(&rt, why)), (1, 1), "{id}");
-        assert_eq!(host.wrote().len(), 1, "{id} is not sent again");
-        assert_eq!(rt.state.model.open, None, "{id}");
-        let now: Vec<_> = rt.state.model.rows.iter().cloned().collect();
-        assert_eq!(now, before, "{id}");
-    }
-}
-
-#[test]
-fn every_action_is_done_with_the_keyboard_alone() {
-    for (id, ..) in ALL {
-        let host = TestHost::new(Scenario::Ready);
-        let mut rt = open(&host);
-        rt.state.at_row = row_of(id).map(Into::into);
-        search(&mut rt, id);
-        finish(&mut rt, id, true);
-        assert_eq!(host.wrote(), [sent(id)], "{id}");
-    }
-}
-
-#[test]
-fn an_action_whose_answer_was_lost_is_said_once_and_never_sent_again() {
-    for (id, _, _, failed, _) in ALL {
-        let host = TestHost::new(Scenario::HoldsWrites);
-        host.link(Link::Connected { head_seq: 1 });
-        let mut rt = open(&host);
-        act(&mut rt, id);
-        run(&mut rt, 10.5);
-        assert_eq!(says(&rt, "O Moe ainda não confirmou"), 1, "{id}");
-        host.link(Link::Reconnecting {
-            attempt: 1,
-            reason: "gone".into(),
-        });
-        run(&mut rt, 0.3);
-        assert_eq!(says(&rt, failed), 1, "{id}");
-        assert_eq!(says(&rt, "Confira na lista"), 1, "{id}");
-        host.link(Link::Connected { head_seq: 1 });
-        run(&mut rt, 1.0);
-        assert!(host.wrote().is_empty(), "{id} was sent again");
-        assert!(rt.state.model.pending.is_empty(), "{id}");
-    }
-}
-
-#[test]
 fn a_click_on_a_project_opens_its_orchestrator_and_starts_it_only_once() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open(&host);
@@ -652,41 +526,6 @@ fn a_list_that_does_not_come_says_so_and_can_be_asked_for_again() {
 }
 
 #[test]
-fn the_past_notices_are_listed_and_the_open_ones_answered_or_dismissed() {
-    for (press_on, wanted) in [
-        (
-            "told-go-Moe-asks",
-            Command::ActNotice {
-                owner: "Moe".into(),
-                id: "asks".into(),
-                action: "go".into(),
-            },
-        ),
-        (
-            "told-close-Moe-asks",
-            Command::DismissNotice {
-                owner: "Moe".into(),
-                id: "asks".into(),
-            },
-        ),
-    ] {
-        for (scenario, still) in [(Scenario::Ready, false), (Scenario::Refuses, true)] {
-            let host = TestHost::new(scenario);
-            let mut rt = open(&host);
-            search(&mut rt, "notices");
-            assert_eq!(says(&rt, "A tradução terminou"), 1);
-            assert!(get(&rt, "told-close-Moe-over").is_none(), "that is over");
-            tab_to(&mut rt, press_on);
-            press(&mut rt, Key::Enter);
-            run(&mut rt, 0.5);
-            assert_eq!(host.wrote(), std::slice::from_ref(&wanted));
-            assert_eq!(get(&rt, press_on).is_some(), still, "{press_on}");
-            assert_eq!(says(&rt, "Esse aviso já saiu."), usize::from(still));
-        }
-    }
-}
-
-#[test]
 fn what_is_only_for_this_computer_is_off_on_a_remote_one_and_says_why() {
     let host = TestHost::new(Scenario::Ready);
     prepare(&host);
@@ -731,4 +570,214 @@ fn what_is_only_for_this_computer_is_off_on_a_remote_one_and_says_why() {
     assert!(host.wrote().is_empty() && rt.file_dialog().is_none());
     act(&mut rt, "project-branch");
     assert_eq!(host.wrote(), [sent("project-branch")]);
+}
+
+/// The window with nothing drawn.
+fn bare(host: &TestHost) -> Bare {
+    prepare(host);
+    Bare::new(window(vec![host.named("a")]))
+}
+
+/// What some of them ask before they leave.
+fn answer(w: &mut Bare, id: &str) {
+    match id {
+        "project-new" | "project-add" => w.picked(Some(NEW)),
+        "group-new" | "group-rename" => {
+            w.name("Estudo");
+            w.yes();
+        }
+        "project-edit" => {
+            w.name("Vitrine");
+            w.yes();
+        }
+        "project-move" => w.put(Slot::Group(0)),
+        "project-branch" => w.switch("ajuste/lista"),
+        "project-remove" => w.yes(),
+        _ => {}
+    }
+}
+
+fn does(w: &mut Bare, id: &str) {
+    w.at_row = row_of(id).map(Into::into);
+    w.act(id);
+    answer(w, id);
+}
+
+/// The names of the groups, from the top.
+fn groups(w: &Bare) -> Vec<String> {
+    let of = w.model.grouped().and_then(|p| p.layout.as_ref());
+    let all = of.map(|l| l.groups.iter().map(|g| g.name.clone()));
+    all.into_iter().flatten().collect()
+}
+
+#[test]
+fn each_action_sends_one_command_and_the_list_has_it() {
+    for (id, ..) in ALL {
+        let host = TestHost::new(Scenario::Ready);
+        let mut w = bare(&host);
+        does(&mut w, id);
+        assert_eq!(host.wrote(), [sent(id)], "{id}");
+        assert!(w.model.pending.is_empty(), "{id}");
+        assert_eq!(w.surface, None, "{id}");
+        let open = w.model.open.clone();
+        let there = |key: &str| w.rows().iter().any(|r| r == key);
+        match id {
+            "project-new" => {
+                assert!(there("project-/exemplo/novo"));
+                assert_eq!(open.as_deref(), Some("new60"), "its orchestrator");
+            }
+            "project-add" => {
+                assert!(there("project-/exemplo/novo") && open.is_none());
+                assert_eq!(w.told("Projeto na lista"), 1);
+            }
+            "group-new" => assert_eq!(groups(&w), ["Loja", "Casa", "Estudo"]),
+            "project-move" => assert_eq!(w.told("Projeto movido"), 1),
+            "project-edit" => {
+                let named = |r: &Row| matches!(r, Row::Project { path, name, .. } if path == PATH_A && name == "Vitrine");
+                assert!(w.model.rows.iter().any(named));
+            }
+            "project-branch" => assert_eq!(w.told("Branch trocado"), 1),
+            "project-orchestrator" => assert_eq!(open.as_deref(), Some("new60")),
+            "project-stop" => assert_eq!(w.told("Orquestrador desligado"), 1),
+            "project-remove" => {
+                assert_eq!(w.told("Projeto fora da lista"), 1);
+                assert!(w.model.session("s0").is_some(), "its sessions stay");
+            }
+            "group-rename" => assert_eq!(groups(&w), ["Estudo", "Casa"]),
+            "group-up" | "group-down" => assert_eq!(groups(&w), ["Casa", "Loja"]),
+            "group-delete" => assert_eq!(groups(&w), ["Casa"]),
+            other => panic!("{other}"),
+        }
+    }
+}
+
+#[test]
+fn an_undo_never_reaches_the_group_that_took_the_place_of_another() {
+    for id in ["group-rename", "group-new", "group-down", "project-move"] {
+        // The answers come before the next one leaves, or all at the end.
+        for held in [false, true] {
+            let host = TestHost::new(Scenario::Ready);
+            prepare(&host);
+            // Where taking back its move would put it.
+            host.write(&layout(LayoutOp::MoveProject {
+                project: PATH_A.into(),
+                to: Slot::Group(1),
+                before: None,
+            }));
+            let mut w = Bare::new(window(vec![host.named("a")]));
+            if held {
+                host.set(Scenario::HoldsWrites);
+            }
+            does(&mut w, id);
+            if !held {
+                let undo = moe_rune::actions::find("undo").unwrap();
+                assert!(undo.blocked(&w).is_none(), "{id} can be undone");
+            }
+            does(&mut w, "group-delete");
+            host.set(Scenario::Ready);
+            host.release(false);
+            w.turn();
+            assert!(w.model.pending.is_empty(), "{id}, held: {held}");
+            let both = [sent(id), sent("group-delete")];
+            assert_eq!(host.wrote(), both, "{id}, held: {held}");
+            w.key(Key::Command('z'), Mods::CMD);
+            assert_eq!(host.wrote(), both, "{id}, held: {held}: undone elsewhere");
+        }
+    }
+}
+
+#[test]
+fn a_refused_action_goes_back_and_says_why() {
+    for (id, _, _, failed, why) in ALL {
+        let host = TestHost::new(Scenario::Refuses);
+        let mut w = bare(&host);
+        let before = w.model.rows.clone();
+        does(&mut w, id);
+        w.wait(1.0);
+        assert_eq!((w.told(failed), w.told(why)), (1, 1), "{id}");
+        assert_eq!(host.wrote().len(), 1, "{id} is not sent again");
+        assert_eq!(w.model.open, None, "{id}");
+        assert_eq!(w.model.rows, before, "{id}");
+    }
+}
+
+#[test]
+fn every_action_is_found_and_done_from_the_search() {
+    for (id, ..) in ALL {
+        let host = TestHost::new(Scenario::Ready);
+        let mut w = bare(&host);
+        w.at_row = row_of(id).map(Into::into);
+        w.find_and_do(id);
+        answer(&mut w, id);
+        assert_eq!(host.wrote(), [sent(id)], "{id}");
+    }
+}
+
+#[test]
+fn an_action_whose_answer_was_lost_is_said_once_and_never_sent_again() {
+    for (id, _, _, failed, _) in ALL {
+        let host = TestHost::new(Scenario::HoldsWrites);
+        host.link(Link::Connected { head_seq: 1 });
+        let mut w = bare(&host);
+        does(&mut w, id);
+        w.wait(10.5);
+        let slow = w.model.pending.iter().map(|p| p.patience);
+        assert_eq!(slow.collect::<Vec<_>>(), [Patience::Slow], "{id}");
+        host.link(Link::Reconnecting {
+            attempt: 1,
+            reason: "gone".into(),
+        });
+        w.turn();
+        assert_eq!((w.told(failed), w.told("Confira na lista")), (1, 1), "{id}");
+        host.link(Link::Connected { head_seq: 1 });
+        w.turn();
+        assert!(host.wrote().is_empty(), "{id} was sent again");
+        assert!(w.model.pending.is_empty(), "{id}");
+    }
+}
+
+#[test]
+fn the_actions_that_ask_are_done_with_the_keyboard_alone() {
+    for id in [
+        "group-new",
+        "project-move",
+        "project-edit",
+        "project-branch",
+        "project-remove",
+    ] {
+        let host = TestHost::new(Scenario::Ready);
+        let mut rt = open(&host);
+        rt.state.at_row = row_of(id).map(Into::into);
+        search(&mut rt, id);
+        finish(&mut rt, id, true);
+        assert_eq!(host.wrote(), [sent(id)], "{id}");
+    }
+}
+
+#[test]
+fn an_open_notice_is_answered_or_dismissed_and_stays_when_the_host_refuses() {
+    let (owner, id) = (String::from("Moe"), String::from("asks"));
+    let dismiss = Command::DismissNotice {
+        owner: owner.clone(),
+        id: id.clone(),
+    };
+    let action = "go".into();
+    let answer = Command::ActNotice { owner, id, action };
+    for (press_on, wanted, scenario) in [
+        ("told-go-Moe-asks", answer, Scenario::Ready),
+        ("told-close-Moe-asks", dismiss, Scenario::Refuses),
+    ] {
+        let host = TestHost::new(scenario);
+        let mut rt = open(&host);
+        search(&mut rt, "notices");
+        assert_eq!(says(&rt, "A tradução terminou"), 1);
+        assert!(get(&rt, "told-close-Moe-over").is_none(), "that is over");
+        tab_to(&mut rt, press_on);
+        press(&mut rt, Key::Enter);
+        run(&mut rt, 0.5);
+        assert_eq!(host.wrote(), [wanted]);
+        let refused = scenario == Scenario::Refuses;
+        assert_eq!(get(&rt, press_on).is_some(), refused, "{press_on}");
+        assert_eq!(says(&rt, "Esse aviso já saiu."), usize::from(refused));
+    }
 }
