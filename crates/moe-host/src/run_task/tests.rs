@@ -527,7 +527,7 @@ fn fake_host(name: &str) -> (PathBuf, PathBuf, String) {
     let (repo, home, ssh) = (d.join("proj-a"), d.join("home"), d.join("ssh"));
     std::fs::create_dir_all(repo.join("sub")).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(&ssh, format!("#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\n[ \"$1\" = user@example.com ] || exit 255\nshift\nexport HOME='{0}'\ncd '{0}'\nexec /bin/sh -c \"$*\"\n", home.display())).unwrap();
+    std::fs::write(&ssh, format!("#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\n# rsync asks as `-l user host`.\nif [ \"$1\" = -l ]; then to=\"$2@$3\"; shift 3; else to=$1; shift; fi\n[ \"$to\" = user@example.com ] || exit 255\nexport HOME='{0}'\ncd '{0}'\nexec /bin/sh -c \"$*\"\n", home.display())).unwrap();
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
     git(&repo, "init -q -b main");
     (repo, home, ssh.display().to_string())
@@ -681,4 +681,78 @@ fn a_remote_run_names_its_machine_in_the_view() {
     assert_eq!(v.remotes.iter().map(|m| (m.name.as_str(), m.running, m.waiting)).collect::<Vec<_>>(), [("box", 0, 1)]);
     assert_eq!(v.for_session(Some("someone-else"), None).1, 0);
     assert!(status::text(&v, &[there], "now").contains("box (remote): 0 running · 1 waiting"));
+}
+
+/// A git project on a fake host, with `mac-build` (brings target/mac-build back) and `bundle` (needs it, always here).
+fn needs_project(name: &str, build: &str) -> PathBuf {
+    let (repo, _home, ssh) = fake_host(name);
+    std::fs::create_dir_all(repo.join(".moe")).unwrap();
+    let tasks = format!(
+        "[[task]]\nname = \"mac-build\"\nqueue = \"other\"\ncmd = \"{build}\"\noutputs = [\"target/mac-build\"]\n\n[[task]]\nname = \"bundle\"\nqueue = \"other\"\non = \"local\"\nneeds = \"mac-build\"\ncmd = \"echo prebuilt=$MOE_PREBUILT | cat target/mac-build/where - > bundled\"\n"
+    );
+    std::fs::write(repo.join(".moe/tasks.toml"), tasks).unwrap();
+    std::fs::write(repo.join(".gitignore"), "target/\nbundled\n").unwrap();
+    std::fs::create_dir_all(crate::settings::data_dir()).unwrap();
+    std::fs::write(remote::hosts_path(), "box = \"user@example.com\"\n").unwrap();
+    *remote::FAKE_SSH.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ssh);
+    repo
+}
+
+const BUILD: &str = "mkdir -p target/mac-build && echo built-${MOE_LOCAL_TOP:+away} > target/mac-build/where";
+
+/// Card MOE-1174: the needed task follows the project's environment and its outputs come back; the one that needs it runs here.
+#[test]
+fn a_needed_task_goes_to_the_project_s_machine_and_its_outputs_come_back() {
+    let _l = crate::orchestra::queue_test_lock();
+    let repo = needs_project("needs-remote", BUILD);
+    crate::orchestra::set_environment(&repo, Some("box"));
+    let r = start(&ask(&repo, "bundle", ""), &[]).unwrap();
+    let done = wait_for(&r, "the end", |x| x.state.ended());
+    let needed = read_record(&record_path(done.needed.as_deref().unwrap())).unwrap();
+    assert_eq!((done.state, needed.state, needed.remote(), done.remote()), (State::Done, State::Done, Some("box"), None), "{}", std::fs::read_to_string(&needed.log).unwrap_or_default());
+    assert_eq!(std::fs::read_to_string(repo.join("bundled")).unwrap(), "built-away\nprebuilt=1\n");
+}
+
+#[test]
+fn without_a_machine_the_needed_task_runs_here_and_an_unlisted_one_refuses() {
+    let _l = crate::orchestra::queue_test_lock();
+    let repo = needs_project("needs-local", BUILD);
+    let r = start(&ask(&repo, "bundle", ""), &[]).unwrap();
+    assert_eq!(wait_for(&r, "the end", |x| x.state.ended()).state, State::Done);
+    assert_eq!(std::fs::read_to_string(repo.join("bundled")).unwrap(), "built-\nprebuilt=1\n");
+    crate::orchestra::set_environment(&repo, Some("ghost"));
+    let e = start(&ask(&repo, "bundle", ""), &[]).unwrap_err();
+    assert!(e.to_string().contains("no machine named \"ghost\""), "{e}");
+}
+
+#[test]
+fn a_needed_task_that_fails_brings_nothing_back_and_stops_the_one_that_needs_it() {
+    let _l = crate::orchestra::queue_test_lock();
+    let repo = needs_project("needs-fail", &format!("{BUILD}; exit 3"));
+    crate::orchestra::set_environment(&repo, Some("box"));
+    let r = start(&ask(&repo, "bundle", ""), &[]).unwrap();
+    let done = wait_for(&r, "the end", |x| x.state.ended());
+    assert_eq!((done.state, done.exit), (State::Failed, Some(3)), "{done:?}");
+    assert!(!repo.join("target").exists() && !repo.join("bundled").exists());
+}
+
+#[test]
+fn cancelling_a_run_cancels_the_task_it_is_waiting_for() {
+    let _l = crate::orchestra::queue_test_lock();
+    let repo = needs_project("needs-cancel", "sleep 60");
+    let r = start(&ask(&repo, "bundle", ""), &[]).unwrap();
+    let needed = r.needed.as_deref().unwrap().clone();
+    wait_for(&needed, "the needed run", |x| x.state == State::Running);
+    assert!(cancel(&r.id));
+    assert_eq!(wait_for(&r, "the end", |x| x.state.ended()).state, State::Cancelled);
+    assert_eq!(read_record(&record_path(&needed)).unwrap().state, State::Cancelled);
+    assert!(!repo.join("bundled").exists());
+}
+
+#[test]
+fn a_run_nobody_asked_for_is_in_every_tasks_item() {
+    let p = project("nobody", "[[task]]\nname = \"a\"\ncmd = \"true\"\n");
+    let nobody = prepare(&Ask { session: None, card: None, ..ask(&p, "a", "") }, &[]).unwrap();
+    let v = status::build(std::slice::from_ref(&nobody), &[], &[], (0, 1, 0), 0);
+    assert_eq!(v.for_session(Some("key-z"), None).0.len(), 1);
 }

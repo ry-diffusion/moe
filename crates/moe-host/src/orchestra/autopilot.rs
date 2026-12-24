@@ -853,38 +853,40 @@ impl Host {
     }
 }
 
-/// The variable of `bundle.sh` that names the machine that compiles (ADR 0132).
-const BUILD_HOST: &str = "MOE_BUILD_HOST";
-
-/// The machine Moe's rebuild compiles on (card #1164, ADR 0147): the one the project's `bundle-remote` task names, when the user listed it
-/// in task-hosts.toml. None: this computer.
-fn bundle_host(project: &Path, hosts: &crate::run_task::remote::Hosts) -> Option<String> {
-    let tasks = moe_core::tasks::load::project_tasks(project).tasks;
-    let task = tasks.iter().find(|t| t.name == "bundle-remote")?;
-    let name = task.cmd.split_whitespace().find_map(|w| w.strip_prefix(BUILD_HOST)?.strip_prefix('='))?;
-    hosts.contains_key(name).then(|| name.to_string())
+/// The real build of Moe's rebuild (ADR 0150): the project's `bundle` task, through the `run_task` queues, so it shows in the status, can
+/// be cancelled and compiles where the user set the project to run (`env:<project>`). With `run_task` off, or in a project without that
+/// task, the script here. `Err` says why, with the log.
+pub fn run_bundle(project: &Path) -> Result<(), String> {
+    let has_task = moe_core::tasks::load::project_tasks(project).tasks.iter().any(|t| t.name == "bundle");
+    if !has_task || !crate::run_task::enabled() {
+        tracing::info!(has_task, "autopilot: bundling here, outside run_task");
+        return run_bundle_sh(project);
+    }
+    // No session and no card: it is nobody's, so every tasks item lists it.
+    let ask = crate::run_task::Ask { name: "bundle".into(), args: String::new(), cwd: project.to_path_buf(), session: None, card: None, perm_mode: "default".into(), on: None };
+    let run = crate::run_task::start(&ask, &[]).map_err(|e| e.to_string())?;
+    let record = crate::run_task::record_path(&run);
+    loop {
+        let Some(r) = crate::run_task::read_record(&record) else { return Err("the bundle task was removed".into()) };
+        if r.state.ended() {
+            if r.state == moe_core::tasks::record::State::Done {
+                return Ok(());
+            }
+            return Err(super::short(&format!("bundle {}: {}\n{}", r.state.word(), r.log, r.errors.join("\n")), 400));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
 }
 
-/// The real build: `./bundle.sh` in the project, `Err` with the tail of stderr.
-pub fn run_bundle_sh(project: &Path) -> Result<(), String> {
-    let hosts = crate::run_task::remote::hosts().unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "autopilot: the list of machines cannot be read; building here");
-        crate::run_task::remote::Hosts::new()
-    });
-    run_bundle_on(project, bundle_host(project, &hosts))
-}
-
-fn run_bundle_on(project: &Path, host: Option<String>) -> Result<(), String> {
-    tracing::info!(host = host.as_deref().unwrap_or("local"), "autopilot: where bundle.sh compiles");
-    // Card #822: the bundle is a heavy task (it compiles the app): it waits for a slot of the machine, at integrate priority. Compiled
-    // elsewhere it takes none, like the bundle-remote task.
-    let _slot = host.is_none().then(|| super::heavy::acquire(super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, None, "bundle")));
-    std::process::Command::new("./bundle.sh").current_dir(project).envs(super::heavy::task_env()).envs(host.map(|h| (BUILD_HOST, h))).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(super::short(&String::from_utf8_lossy(&o.stderr), 400)) })
+fn run_bundle_sh(project: &Path) -> Result<(), String> {
+    // Card #822: it compiles the app, a heavy task: it waits for a slot of the machine, at integrate priority.
+    let _slot = super::heavy::acquire(super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, None, "bundle"));
+    std::process::Command::new("./bundle.sh").current_dir(project).envs(super::heavy::task_env()).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(super::short(&String::from_utf8_lossy(&o.stderr), 400)) })
 }
 
 impl Host {
     fn restart_hooks(&self) -> crate::orchestra::state::RestartHooks {
-        self.autopilot.hooks.clone().unwrap_or_else(|| crate::orchestra::state::RestartHooks { bundle: std::sync::Arc::new(run_bundle_sh), announce: ANNOUNCE })
+        self.autopilot.hooks.clone().unwrap_or_else(|| crate::orchestra::state::RestartHooks { bundle: std::sync::Arc::new(run_bundle), announce: ANNOUNCE })
     }
 
     /// The window's half of being quiet, posted by the shell when a composer or a popup changes (card #533).
@@ -1502,23 +1504,23 @@ mod host_tests {
         Quiet { idle: Duration::from_secs(idle_s), typed_text: false, popup_open: false, youngest_agent: None, integrating: false, validating: false }
     }
 
-    /// Card #1164: Moe's rebuild compiles on the machine its bundle-remote task names, only when the user listed that machine.
+    /// Card MOE-1174: the rebuild is the project's `bundle` task, in the run_task queues.
     #[cfg(unix)]
     #[test]
-    fn the_rebuild_compiles_on_the_listed_machine_and_here_without_one() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let moe = temp_project("bundle-host");
-        let hosts = |name: &str| crate::run_task::remote::Hosts::from([(name.to_string(), "me@example.com".to_string())]);
-        assert_eq!(bundle_host(&moe, &hosts("box")), None, "no bundle-remote task");
+    fn the_rebuild_is_the_bundle_task_in_the_queues() {
+        let _q = crate::orchestra::queue_test_lock();
+        let moe = temp_project("bundle-task");
+        std::fs::create_dir_all(moe.join(".git")).unwrap();
         std::fs::create_dir_all(moe.join(".moe")).unwrap();
-        std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle-remote\"\ncmd = \"env MOE_BUILD_HOST=box ./bundle.sh\"\n").unwrap();
-        assert_eq!(bundle_host(&moe, &hosts("other")), None, "not listed: here");
-        assert_eq!(bundle_host(&moe, &hosts("box")), Some("box".into()));
+        std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle\"\nqueue = \"other\"\non = \"local\"\ncmd = \"touch built\"\n").unwrap();
+        run_bundle(&moe).unwrap();
+        assert!(moe.join("built").is_file());
+        let listed = crate::run_task::tracked().into_iter().find(|r| r.name == "bundle" && r.project == moe.display().to_string()).expect("the status knows the run");
+        assert_eq!((listed.session, listed.card), (None, None));
 
-        std::fs::write(moe.join("bundle.sh"), "#!/bin/sh\necho \"$MOE_BUILD_HOST\" > host\n").unwrap();
-        std::fs::set_permissions(moe.join("bundle.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        run_bundle_on(&moe, Some("box".into())).unwrap();
-        assert_eq!(std::fs::read_to_string(moe.join("host")).unwrap(), "box\n");
+        std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle\"\nqueue = \"other\"\ncmd = \"echo boom; exit 1\"\n").unwrap();
+        let e = run_bundle(&moe).unwrap_err();
+        assert!(e.starts_with("bundle failed:"), "{e}");
     }
 
     /// Card #1164: a bundle.sh that fails at any step, compiled here or elsewhere, leaves the app that was in dist as it was.

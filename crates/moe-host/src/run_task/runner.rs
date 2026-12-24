@@ -83,12 +83,26 @@ pub fn main(args: &[String]) -> i32 {
     };
     r.pid = Some(std::process::id());
     save(&r);
-    run(&mut r, &path)
+    // What it needs runs first (ADR 0150), with a record of its own: it takes its own queues and goes where its task goes, so this run
+    // holds nothing while it waits. Cancelling this run cancels it.
+    let needed = r.needed.as_deref().map(|n| read_record(&super::record_path(n)).unwrap_or_else(|| n.clone()));
+    if let Some(mut needed) = needed {
+        needed.pid = r.pid;
+        save(&needed);
+        let code = run(&mut needed, Some(&cancel_path(&r)));
+        if needed.state != State::Done {
+            let why = format!("`{}`, which `{}` needs, ended {}: {}", needed.name, r.name, needed.state.word(), needed.log);
+            let _ = std::fs::write(&r.log, format!("Error: {why}\n{}\n", needed.errors.join("\n")));
+            if needed.state == State::Cancelled {
+                return end(&mut r, State::Cancelled, None, None);
+            }
+            let text = format!("Error: {why}\n{}", needed.errors.join("\n"));
+            return end(&mut r, State::Failed, Some(code), Some(&text));
+        }
+    }
+    run(&mut r, None)
 }
 
-fn cancelled(r: &Record) -> bool {
-    cancel_path(r).exists()
-}
 
 fn end(r: &mut Record, state: State, exit: Option<i32>, log_text: Option<&str>) -> i32 {
     r.state = state;
@@ -106,7 +120,9 @@ fn end(r: &mut Record, state: State, exit: Option<i32>, log_text: Option<&str>) 
     exit.unwrap_or(1)
 }
 
-fn run(r: &mut Record, _path: &Path) -> i32 {
+/// `also` is one more cancel marker: the one of the run that needs this one.
+fn run(r: &mut Record, also: Option<&Path>) -> i32 {
+    let cancelled = |r: &Record| cancel_path(r).exists() || also.is_some_and(Path::exists);
     let label = format!("{} ({})", r.name, Path::new(&r.project).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()));
     // 1. The queue of the kind.
     let q = Queue::named(&r.queue);
@@ -209,11 +225,23 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
         Err(e) => return end(r, State::Failed, None, Some(&format!("Error: cannot write the log: {e}"))),
     };
     let _ = writeln!(log, "$ {}\n# cwd: {}\n# run_task {} `{}` ({} queue)", r.cmd, r.cwd, r.id, r.name, r.kind.queue());
-    let (mut line, mut dir, mut stdin) = (r.cmd.clone(), std::path::PathBuf::from(&r.cwd), std::process::Stdio::null());
+    // `MOE_PREBUILT`: the task it needs ran (ADR 0150).
+    let prebuilt = if r.needed.is_some() { "export MOE_PREBUILT=1; " } else { "" };
+    let (mut line, mut dir, mut stdin) = (format!("{prebuilt}{}", r.cmd), std::path::PathBuf::from(&r.cwd), std::process::Stdio::null());
     match (&r.host, &r.target, super::remote::checkout(&dir)) {
         (Some(host), Some(target), Some((top, sub))) => {
             let _ = writeln!(log, "# on {host}: sending the working tree by git, then running there");
-            line = super::remote::script("ssh", target, &top, &sub, &r.cmd, None);
+            // What a build that comes back may need to know of this checkout: there the commit has no history and the path differs.
+            let from = if r.outputs.is_empty() {
+                String::new()
+            } else {
+                let head = std::process::Command::new("git").args(["rev-parse", "--short=9", "HEAD"]).current_dir(&top).output().ok().filter(|o| o.status.success());
+                let head = head.map_or_else(String::new, |o| format!(" MOE_GIT={}", String::from_utf8_lossy(&o.stdout).trim()));
+                format!("export MOE_LOCAL_TOP={}{head}; ", moe_core::tasks::shell::quote(&top.display().to_string()))
+            };
+            let ssh = super::remote::ssh_program();
+            line = super::remote::script(&ssh, target, &top, &sub, &format!("{from}{line}"), None);
+            line.push_str(&super::remote::fetch(&ssh, target, &top, &r.outputs));
             dir = top;
             // Held open by `child` until the run ends: closing it is what stops the command on the host.
             stdin = std::process::Stdio::piped();

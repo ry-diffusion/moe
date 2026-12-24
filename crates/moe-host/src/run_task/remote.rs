@@ -17,6 +17,18 @@ use moe_core::tasks::shell::quote;
 /// `~/.ssh/config` alone never runs anything (that file may name production servers).
 pub const HOSTS_FILE: &str = "task-hosts.toml";
 
+/// The ssh program a run uses; a test sets its own.
+#[cfg(test)]
+pub(crate) static FAKE_SSH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn ssh_program() -> String {
+    #[cfg(test)]
+    if let Some(ssh) = FAKE_SSH.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
+        return ssh;
+    }
+    "ssh".into()
+}
+
 /// The `on` value that forces this machine.
 pub const LOCAL: &str = "local";
 
@@ -26,7 +38,7 @@ pub type Hosts = BTreeMap<String, String>;
 
 /// Where the list is.
 pub fn hosts_path() -> PathBuf {
-    moe_db::data_dir().join(HOSTS_FILE)
+    crate::settings::data_dir().join(HOSTS_FILE)
 }
 
 /// The listed machines; none when the file does not exist.
@@ -146,6 +158,22 @@ GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "${{commit}}:refs/
         url = quote(&format!("{target}:{dir}")),
         run = quote(&format!("bash -lc {}", quote(&on_host(&dir, sub, cmd)))),
     )
+}
+
+/// What runs here after [`script`] when the run ended well there (`set -e` stops before it otherwise): each of the task's `outputs`
+/// (plain paths inside the project, checked when tasks.toml is read) comes back to the same place in the checkout at `top`, where the
+/// script runs. Symbolic links are not copied.
+pub fn fetch(ssh: &str, target: &str, top: &Path, outputs: &[String]) -> String {
+    let dir = remote_dir(top);
+    let rsh = quote(&format!("{} {SSH_OPTIONS}", quote(ssh)));
+    outputs
+        .iter()
+        .map(|path| {
+            let parent = path.rsplit_once('/').map_or(".", |(p, _)| p);
+            let from = quote(&format!("{target}:{dir}/{path}"));
+            format!("\necho {}\nmkdir -p {parent}\nrsync -rtz -e {rsh} {from} {parent}/ </dev/null", quote(&format!("# fetching {path}")))
+        })
+        .collect()
 }
 
 // ---- testing a machine (card #917) -------------------------------------------------------------------------------------------
