@@ -100,10 +100,10 @@ pub fn about(cmd: &Command) -> Vec<String> {
         Command::Archive {
             session_id,
             session_ids,
-        } => {
-            let first = (!session_id.is_empty()).then_some(session_id);
-            first.into_iter().chain(session_ids).cloned().collect()
-        }
+        } => std::iter::once(session_id)
+            .chain(session_ids)
+            .cloned()
+            .collect(),
         Command::DeleteSessions { session_ids } => session_ids.clone(),
         Command::MoveSession { session_id, .. }
         | Command::ForkSession { session_id }
@@ -222,7 +222,7 @@ pub fn undo(cmd: &Command, projects: &ProjectsReply, sessions: &[SessionInfo]) -
             let (ids, back) = (about(cmd), what(cmd, sessions) == UNARCHIVE);
             let these = sessions.iter().filter(|s| ids.contains(&s.session_id));
             let changed = these.filter(|s| archived(s) == back);
-            Some(archive(changed.map(|s| s.session_id.clone()).collect()))
+            archive(changed.map(|s| s.session_id.clone()).collect())
         }
         Command::MoveSession { session_id, .. } => {
             let next = sessions.get(position(sessions, session_id)? + 1);
@@ -250,12 +250,14 @@ pub fn is_about(cmd: &Command, row: &str) -> bool {
     }
 }
 
-/// Archives these, or brings them back when all of them are archived.
-pub fn archive(session_ids: Vec<String>) -> Command {
-    Command::Archive {
-        session_id: String::new(),
-        session_ids,
-    }
+/// Archives these, or brings them back when all of them are archived. The Host looks for every id there is, so the first one goes in the
+/// field of its own, never empty.
+pub fn archive(ids: Vec<String>) -> Option<Command> {
+    let mut ids = ids.into_iter();
+    Some(Command::Archive {
+        session_id: ids.next()?,
+        session_ids: ids.collect(),
+    })
 }
 
 const ORCHESTRATOR: &str = "coordinator";

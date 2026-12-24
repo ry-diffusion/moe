@@ -387,9 +387,14 @@ impl Inner {
     }
 
     fn write(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
+        let about = crate::writes::about(cmd);
+        // As the real one: one id it does not know, or an empty one, and nothing is done.
+        let known = |id: &String| self.sessions.iter().any(|s| s.session_id == *id);
+        if !about.iter().all(known) {
+            return Err(refusal(cmd));
+        }
         let what = crate::writes::what(cmd, &self.sessions);
         crate::writes::apply(cmd, what, &mut self.projects, &mut self.sessions);
-        let about = crate::writes::about(cmd);
         let of = self
             .sessions
             .iter()

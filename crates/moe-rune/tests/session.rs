@@ -218,6 +218,14 @@ fn act(rt: &mut Runtime<State>, id: &str) {
     finish(rt, id);
 }
 
+/// What the Host takes: the first session in the field of its own, and the others.
+fn archives(first: &str, others: &[&str]) -> Command {
+    Command::Archive {
+        session_id: first.into(),
+        session_ids: others.iter().map(|id| id.to_string()).collect(),
+    }
+}
+
 fn title(rt: &Runtime<State>, id: &str) -> String {
     rt.state.model.session(id).unwrap().title.clone()
 }
@@ -265,15 +273,16 @@ fn each_action_sends_one_command_and_shows_what_it_did() {
             ("session-stop", Command::Stop { end: None, .. }) => {
                 assert_eq!(says(&rt, "Agente parado"), 1);
             }
-            ("session-archive", Command::Archive { .. }) => {
+            ("session-archive", archive) => {
+                assert_eq!(*archive, archives("s0", &[]));
                 assert!(get(&rt, "session-s0").is_none());
                 assert_eq!(says(&rt, "Arquivada"), 1);
                 command(&mut rt, 'z');
                 assert!(get(&rt, "session-s0").is_some(), "undone");
-                assert_eq!(host.wrote().len(), 2);
+                assert_eq!(host.wrote()[1..], [archives("s0", &[])]);
             }
-            ("session-unarchive", Command::Archive { session_ids, .. }) => {
-                assert_eq!(session_ids, &["s0"]);
+            ("session-unarchive", unarchive) => {
+                assert_eq!(*unarchive, archives("s0", &[]));
                 assert!(get(&rt, "session-s0").is_some());
                 assert_eq!(says(&rt, "De volta à lista"), 1);
                 command(&mut rt, 'z');
@@ -478,6 +487,8 @@ fn several_are_selected_and_archived_together_and_come_back_together() {
     for key in ["session-s0", "session-s1", "session-s2"] {
         assert!(get(&rt, key).is_some(), "{key} did not come back");
     }
+    let three = || archives("s0", &["s1", "s2"]);
+    assert_eq!(host.wrote(), [three(), three()]);
 }
 
 #[test]

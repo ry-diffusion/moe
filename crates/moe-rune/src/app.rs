@@ -360,7 +360,9 @@ pub fn app(state: State) -> App<State> {
             }),
             ("archived", |s| {
                 fixture::act(s, true, |s, now| {
-                    s.send(now, Event::Write(crate::writes::archive(vec!["s2".into()])));
+                    if let Some(archive) = crate::writes::archive(vec!["s2".into()]) {
+                        s.send(now, Event::Write(archive));
+                    }
                 });
             }),
             ("reduced", |s| {
