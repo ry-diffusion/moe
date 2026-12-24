@@ -242,6 +242,9 @@ Tomadas em 2026-12-23:
 4. **Componentizar tudo o que for possível.**
 
 5. **Reescrita aprovada por inteiro**, da etapa 0 à 10.
+6. **Código no modo ponytail** (nível full), em todas as etapas: a menor mudança que resolve tudo; primeiro o que já existe no Moe, depois a biblioteca
+   padrão e o `rune-kit`, e só então código novo; nada de opção ou abstração que ninguém pediu. Nunca corta tratamento de erro, segurança,
+   acessibilidade nem estado de carregamento.
 
 Adiado pelo usuário: o vidro nos flutuantes só se decide depois que a reescrita terminar. Até lá, as superfícies flutuantes são sólidas por padrão, e o
 vidro fica num componente só, atrás de um ajuste desligado.
