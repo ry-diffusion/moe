@@ -115,7 +115,7 @@ pub fn apply_edit(db: &moe_db::Db, project: &str, edit: &BundleEdit) -> Result<S
 
 impl Host {
     /// The bundle landed (the Host moved it to done): the members it completed follow it to done, the others leave it and wait in the inbox
-    /// with a note. Which are complete is what the worker wrote (`complete: #A, #B`); without that line every member is taken as complete,
+    /// with a note. Which are complete is what the worker wrote (`complete: MOE-12, #14`); without that line every member is taken as complete,
     /// because the gates and the reviewer already checked each one.
     pub fn bundle_landed(&mut self, pack: i64) {
         let Some(card) = self.cached_card(pack).filter(|c| c.bundle) else { return };
@@ -184,7 +184,7 @@ mod tests {
         assert!(brief.starts_with("goal of the bundle") && !brief.contains("SPEC-A-DUP"), "the composed members list is not repeated");
         let (i1, i2) = (brief.find("### Member #5 first").unwrap(), brief.find("### Member #6 second").unwrap());
         assert!(i1 < i2 && brief.contains("spec of second") && brief.contains("use the flag"));
-        assert!(brief.contains("One commit per member") && brief.contains("card #N") && brief.contains("complete: #A, #B"));
+        assert!(brief.contains("One commit per member") && brief.contains("card <code>") && brief.contains("complete: #5, #6"));
     }
 
     #[test]
