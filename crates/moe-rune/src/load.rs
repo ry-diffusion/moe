@@ -6,6 +6,9 @@ use rune::machine::Attempt;
 /// Why something did not load, in the words the Host used where it gave any.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LoadError {
+    /// The request never reached the Host, or its answer was lost with the connection. Asked again by itself when the connection is back.
+    #[error("not connected to the Host")]
+    Offline,
     #[error("{0}")]
     Refused(String),
     #[error("the answer has a shape this version cannot read: {0}")]
@@ -61,6 +64,20 @@ impl<T> Load<T> {
             Load::Loading { attempt } | Load::Refreshing { attempt, .. } => Some(*attempt),
             Load::Idle | Load::Ready(_) | Load::Failed { .. } => None,
         }
+    }
+
+    pub fn is_idle(&self) -> bool {
+        matches!(self, Load::Idle)
+    }
+
+    pub fn is_offline(&self) -> bool {
+        matches!(
+            self,
+            Load::Failed {
+                error: LoadError::Offline,
+                ..
+            }
+        )
     }
 
     pub fn shown(&self) -> Option<&T> {

@@ -3,9 +3,10 @@
 
 use std::collections::HashMap;
 
+use moe_proto::client::Link;
 use moe_proto::{
-    Command, Envelope, Event as Wire, Item, Reply, RequestId, Response, SessionInfo, SessionStatus,
-    SessionsReply, TranscriptPage,
+    Command, Envelope, ErrorCode, Event as Wire, Item, ProtoError, Reply, RequestId, Response,
+    SessionInfo, SessionStatus, SessionsReply, TranscriptPage,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -130,6 +131,10 @@ pub struct Model {
     pub open: Option<String>,
     pub filter: Filter,
     pub page: usize,
+    /// Which of the window's connections is in use.
+    pub connection: usize,
+    /// Where that connection is. `None` for a client that has no link to lose (made-up data, a Host in the same process).
+    pub link: Option<Link>,
     seq: Seq,
     asked: HashMap<RequestId, (Read, Attempt)>,
 }
@@ -142,6 +147,8 @@ impl Default for Model {
             open: None,
             filter: Filter::All,
             page: PAGE,
+            connection: 0,
+            link: None,
             seq: Seq::new(),
             asked: HashMap::new(),
         }
@@ -150,8 +157,10 @@ impl Default for Model {
 
 #[derive(Debug)]
 pub enum Event {
-    /// The window's first turn.
-    Start,
+    /// Use this connection: the window's first turn, another one picked, or the same one again after it was refused.
+    Connect(usize),
+    /// Where the connection is now. Sent every turn, after what arrived in it, so a link that broke and came back between two turns is not missed.
+    Link(Link),
     Open(String),
     /// Ask again: the retry button, or the reload button.
     Again(Read),
@@ -168,6 +177,8 @@ pub enum Event {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
+    /// Close the client in use and make the one of this connection.
+    Connect(usize),
     Ask {
         read: Read,
         attempt: Attempt,
@@ -220,6 +231,44 @@ impl Model {
         Effects::two(Effect::Ask { read, attempt }, Effect::Redraw)
     }
 
+    /// Another connection, or the same one from the start. Nothing read from the old one stays: it may be another Host, and the ids of its
+    /// requests start again from 1. The attempts go on counting, so no answer to an old one can fit.
+    fn connect(&mut self, now: f64, to: usize) -> Effects<Effect> {
+        self.connection = to;
+        self.link = None;
+        self.open = None;
+        self.sessions = Fetch::default();
+        self.conversations.clear();
+        self.asked.clear();
+        let mut effects = Effects::one(Effect::Connect(to));
+        effects.extend(self.ask(now, Read::Sessions));
+        effects
+    }
+
+    fn linked(&mut self, now: f64, link: Link) -> Effects<Effect> {
+        let up = matches!(link, Link::Connected { .. });
+        let mut effects = Effects::none();
+        if self.link.as_ref() != Some(&link) {
+            tracing::info!(?link, "the connection changed");
+            self.link = Some(link);
+            effects.push(Effect::Redraw);
+        }
+        if !up {
+            return effects;
+        }
+        // Only reads are asked again by themselves (ADR 0138 item 6).
+        if self.sessions.load.is_offline() {
+            effects.extend(self.ask(now, Read::Sessions));
+        }
+        if let Some((key, fetch)) = self.conversation()
+            && fetch.load.is_offline()
+        {
+            let read = Read::Conversation(key.to_string());
+            effects.extend(self.ask(now, read));
+        }
+        effects
+    }
+
     fn answered(&mut self, id: RequestId, answer: Result<Reply, LoadError>) -> bool {
         let Some((read, attempt)) = self.asked.remove(&id) else {
             return false;
@@ -256,19 +305,20 @@ impl Model {
         item: Item,
         appended: bool,
     ) -> Effects<Effect> {
-        let Some(c) = self
-            .conversations
-            .get_mut(&key)
-            .and_then(|f| f.load.shown_mut())
-        else {
+        let Some(load) = self.conversations.get_mut(&key).map(|f| &mut f.load) else {
             return Effects::none();
         };
-        let end = c.base + c.items.len();
-        if (c.base..end).contains(&index) {
-            c.items[index - c.base] = item;
+        let waiting = load.waiting_for().is_some();
+        let Some(c) = load.shown_mut() else {
+            return Effects::none();
+        };
+        let (base, end) = (c.base, c.base + c.items.len());
+        if (base..end).contains(&index) {
+            c.items[index - base] = item;
         } else if appended && index == end {
             c.items.push(item);
-        } else if index > end {
+        } else if index > end && !waiting {
+            // While a page is on its way nothing is asked: it was cut after this item, and asking again would drop it, forever in a busy session.
             tracing::info!(%key, index, end, "items were lost; asking for the page again");
             return self.ask(now, Read::Conversation(key));
         } else {
@@ -290,7 +340,10 @@ impl Model {
             Wire::Error {
                 id: Some(id),
                 error,
-            } => redraw(self.answered(id, Err(LoadError::Refused(error.message)))),
+            } => {
+                let error = refused(env.seq, error);
+                redraw(self.answered(id, Err(error)))
+            }
             Wire::SessionUpserted { session } => {
                 redraw(self.sessions.load.shown_mut().is_some_and(|list| {
                     match list.iter_mut().find(|s| s.session_id == session.session_id) {
@@ -339,6 +392,15 @@ impl Model {
     }
 }
 
+/// A client that could not carry a request answers it itself, with `not_available` and no place in the Host's sequence (ADR 0087 item 2).
+fn refused(seq: u64, error: ProtoError) -> LoadError {
+    if seq == 0 && error.code == ErrorCode::NotAvailable {
+        LoadError::Offline
+    } else {
+        LoadError::Refused(error.message)
+    }
+}
+
 fn decode<T: Response>(reply: Reply) -> Result<T, LoadError> {
     reply
         .into_response()
@@ -347,7 +409,14 @@ fn decode<T: Response>(reply: Reply) -> Result<T, LoadError> {
 
 pub fn step(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
     match event {
-        Event::Start => m.ask(now, Read::Sessions),
+        Event::Connect(to) => {
+            let refused = matches!(m.link, Some(Link::Refused(_)));
+            if to == m.connection && !m.sessions.load.is_idle() && !refused {
+                return Effects::none();
+            }
+            m.connect(now, to)
+        }
+        Event::Link(link) => m.linked(now, link),
         Event::Open(key) => {
             if m.open.as_deref() == Some(key.as_str()) {
                 return Effects::none();

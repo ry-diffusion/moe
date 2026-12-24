@@ -19,6 +19,33 @@ pub trait Client {
     fn scope(&self) -> Option<String> {
         None
     }
+    /// Where the connection is, for a client that has one to lose. `None` for an in-process client, which is always there.
+    fn link(&self) -> Option<Link> {
+        None
+    }
+}
+
+/// Why a connection ended for good.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The daemon refused the token (401 or 403): unknown, revoked or expired. Pair again and enter the new one.
+    Token,
+    /// No protocol version in common (the daemon's message says which it serves).
+    Protocol(String),
+    /// Anything else that retrying cannot fix (a path that is not a Moe daemon, a bad address).
+    Other(String),
+}
+
+/// Where the connection is, for the connection screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Link {
+    Connecting,
+    Connected { head_seq: u64 },
+    /// The link broke (or the first try failed) and the client is trying again: attempt number and the last reason.
+    Reconnecting { attempt: u32, reason: String },
+    Refused(Refusal),
+    /// The client was dropped.
+    Stopped,
 }
 
 /// The board as a client sees it: every card, kept current by events. Reading it costs nothing

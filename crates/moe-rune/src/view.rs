@@ -156,6 +156,7 @@ fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .h_full()
         .fill(k.c.bg_deep)
         .child(head)
+        .children(crate::connection::bar(s, k))
         .child(body)
 }
 
@@ -447,7 +448,7 @@ fn failure(
         k,
         key,
         s.i18n.t(words),
-        error.to_string(),
+        crate::connection::why(s, error),
         again(s, k, retry_key(&read), read),
     )
 }

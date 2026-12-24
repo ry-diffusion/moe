@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use moe_proto::wire::Frame;
 use moe_proto::client::Client;
+pub use moe_proto::client::{Link, Refusal};
 use moe_proto::{ClientKind, Command, CommandFrame, Envelope, ErrorCode, Event, Hello, HelloFrame, PROTOCOL, ProtoError, RequestId, WelcomeFrame};
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::protocol::CloseFrame;
@@ -50,29 +51,6 @@ impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("<redacted>")
     }
-}
-
-/// Why a connection ended for good.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Refusal {
-    /// The daemon refused the token (401 or 403): unknown, revoked or expired. Pair again and enter the new one.
-    Token,
-    /// No protocol version in common (the daemon's message says which it serves).
-    Protocol(String),
-    /// Anything else that retrying cannot fix (a path that is not a Moe daemon, a bad address).
-    Other(String),
-}
-
-/// Where the connection is, for the connection screen.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Link {
-    Connecting,
-    Connected { head_seq: u64 },
-    /// The link broke (or the first try failed) and the client is trying again: attempt number and the last reason.
-    Reconnecting { attempt: u32, reason: String },
-    Refused(Refusal),
-    /// The client was dropped.
-    Stopped,
 }
 
 /// What to connect to. `addr` is `host:port` (the daemon listens on loopback; a remote host is reached through a tunnel).
@@ -162,6 +140,10 @@ impl Client for WsClient {
             all.push(env);
         }
         all
+    }
+
+    fn link(&self) -> Option<Link> {
+        Some(WsClient::link(self))
     }
 }
 
