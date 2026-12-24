@@ -248,6 +248,8 @@ Tomadas em 2026-12-23:
 7. **Tudo no devbox até terminar.** As conferências no Mac (fluidez, quadros por segundo, vidro, acentos, app assinado, medidas em release, clippy e
    testes do Mac) ficam juntas no fim, antes de publicar. Nenhuma etapa espera por elas, nem a etapa 1 pelas medidas da etapa 0. O risco aceito:
    um problema que só aparece no Mac é descoberto tarde.
+8. **O orquestrador conduz a migração inteira sozinho**, da etapa 0 à 10: divide as etapas, abre os agentes, decide o que for técnico e registra. Trocar o
+   app padrão e tirar o antigo só acontecem depois das conferências no Mac.
 
 Adiado pelo usuário: o vidro nos flutuantes só se decide depois que a reescrita terminar. Até lá, as superfícies flutuantes são sólidas por padrão, e o
 vidro fica num componente só, atrás de um ajuste desligado.
