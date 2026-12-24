@@ -611,9 +611,13 @@ impl Model {
 
     fn tell(&mut self, until: Option<f64>, what: &'static str, end: End) {
         self.count += 1;
-        // One thing at a time can be undone: the last.
-        if matches!(end, End::Done { .. }) {
-            self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
+        // One thing at a time can be undone: the last. What cannot be undone does not take that away.
+        if let End::Done { undo } = &end {
+            let stays = |n: &Notice| match &n.end {
+                End::Done { undo: old } => undo.is_none() && old.is_some(),
+                _ => true,
+            };
+            self.notices.retain(stays);
         }
         self.notices.push(Notice {
             id: self.count,
@@ -622,7 +626,9 @@ impl Model {
             until,
         });
         if self.notices.len() > NOTICES {
-            self.notices.remove(0);
+            let undoes = |n: &Notice| matches!(n.end, End::Done { undo: Some(_) });
+            let oldest = self.notices.iter().position(|n| !undoes(n));
+            self.notices.remove(oldest.unwrap_or(0));
         }
     }
 
@@ -757,6 +763,13 @@ impl Model {
         self.open.take_if(|id| !stays(id));
         self.back.retain(stays);
         self.forward.retain(stays);
+        self.notices.retain(|n| match &n.end {
+            End::Done { undo: Some(undo) } => {
+                let about = writes::about(undo);
+                about.is_empty() || about.iter().any(stays)
+            }
+            _ => true,
+        });
         for id in ids {
             self.conversations.remove(id);
             self.digests.remove(id);

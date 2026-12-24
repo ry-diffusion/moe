@@ -91,6 +91,34 @@ fn every_state_is_drawn() {
     not(debug_assertions),
     ignore = "a release build has the headless flags only with the feature `rune/tooling`"
 )]
+fn the_plus_of_a_project_is_drawn_under_the_pointer() {
+    let script = out("over-project.json");
+    std::fs::write(
+        &script,
+        r#"[{"t":1.5,"type":"move","key":"project-/exemplo/proj-a"}]"#,
+    )
+    .unwrap();
+    for theme in ["light", "dark"] {
+        let images = [true, false].map(|over| {
+            let png = out(&format!("new-in-{over}-{theme}.png"));
+            let mut args = vec![
+                "--scene", "ready", "--theme", theme, "--at", "3", "--snap", &png,
+            ];
+            if over {
+                args.extend(["--script", &script]);
+            }
+            run(&args);
+            std::fs::read(&png).unwrap()
+        });
+        assert_ne!(images[0], images[1], "{theme}: nothing shows");
+    }
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build has the headless flags only with the feature `rune/tooling`"
+)]
 fn glass_is_drawn_when_asked_for() {
     let png = out("glass.png");
     said(Command::new(PROGRAM).env("MOE_RUNE_LENS", "1").args([

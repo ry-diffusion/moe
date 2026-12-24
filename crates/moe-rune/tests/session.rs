@@ -29,6 +29,19 @@ fn open(host: &TestHost) -> Runtime<State> {
     open_in(host.named("a"))
 }
 
+/// As [`open`]; what brings a session back needs one that is archived.
+fn open_for(host: &TestHost, id: &str) -> Runtime<State> {
+    let mut rt = open(host);
+    if id == "session-unarchive" {
+        let mut out = session(0);
+        out.place.get_or_insert_default().archived = true;
+        host.change(out);
+        run(&mut rt, 0.5);
+        assert!(get(&rt, "session-s0").is_none());
+    }
+    rt
+}
+
 fn remote(host: &TestHost) -> Connection {
     Connection {
         open_host: None,
@@ -117,7 +130,7 @@ fn down() -> Link {
 }
 
 /// An action, its place, what it says when it was not done, and why the made-up Host refuses it.
-const ALL: [(&str, [&str; 2], &str, &str); 10] = [
+const ALL: [(&str, [&str; 2], &str, &str); 11] = [
     (
         "session-new",
         ["new", "new-chat"],
@@ -158,6 +171,12 @@ const ALL: [(&str, [&str; 2], &str, &str); 10] = [
         "session-archive",
         ["talk-more", "talk-archive"],
         "Não foi arquivada",
+        "Essa sessão não existe mais.",
+    ),
+    (
+        "session-unarchive",
+        ["talk-more", "talk-unarchive"],
+        "Não voltou para a lista",
         "Essa sessão não existe mais.",
     ),
     (
@@ -207,7 +226,7 @@ fn title(rt: &Runtime<State>, id: &str) -> String {
 fn each_action_sends_one_command_and_shows_what_it_did() {
     for (id, ..) in ALL {
         let host = TestHost::new(Scenario::Ready);
-        let mut rt = open(&host);
+        let mut rt = open_for(&host, id);
         let clipboard = rune::clipboard::memory();
         rt.use_clipboard(&clipboard);
         act(&mut rt, id);
@@ -253,6 +272,13 @@ fn each_action_sends_one_command_and_shows_what_it_did() {
                 assert!(get(&rt, "session-s0").is_some(), "undone");
                 assert_eq!(host.wrote().len(), 2);
             }
+            ("session-unarchive", Command::Archive { session_ids, .. }) => {
+                assert_eq!(session_ids, &["s0"]);
+                assert!(get(&rt, "session-s0").is_some());
+                assert_eq!(says(&rt, "De volta à lista"), 1);
+                command(&mut rt, 'z');
+                assert!(get(&rt, "session-s0").is_none(), "undone");
+            }
             ("session-delete", Command::DeleteSessions { session_ids }) => {
                 assert_eq!(session_ids, &["s0"]);
                 assert_eq!(open, None);
@@ -281,13 +307,14 @@ fn each_action_sends_one_command_and_shows_what_it_did() {
 fn a_refused_action_goes_back_and_says_why() {
     for (id, _, failed, why) in ALL {
         let host = TestHost::new(Scenario::Refuses);
-        let mut rt = open(&host);
+        let mut rt = open_for(&host, id);
         act(&mut rt, id);
         run(&mut rt, 12.0);
         assert_eq!((says(&rt, failed), says(&rt, why)), (1, 1), "{id}");
         assert_eq!(host.wrote().len(), 1, "{id} is not sent again");
         assert_eq!(rt.state.model.open.as_deref(), Some("s0"), "{id}");
-        assert!(get(&rt, "session-s0").is_some(), "{id}");
+        let listed = get(&rt, "session-s0").is_some();
+        assert_eq!(listed, id != "session-unarchive", "{id}");
         assert_eq!(title(&rt, "s0"), session(0).title, "{id}");
     }
 }
@@ -297,7 +324,7 @@ fn an_action_whose_answer_was_lost_is_said_once_and_never_sent_again() {
     for (id, _, failed, _) in ALL {
         let host = TestHost::new(Scenario::HoldsWrites);
         host.link(up());
-        let mut rt = open(&host);
+        let mut rt = open_for(&host, id);
         act(&mut rt, id);
         run(&mut rt, 10.5);
         assert_eq!(says(&rt, "O Moe ainda não confirmou"), 1, "{id}");
@@ -313,7 +340,9 @@ fn an_action_whose_answer_was_lost_is_said_once_and_never_sent_again() {
         host.link(up());
         run(&mut rt, 1.0);
         assert!(host.wrote().is_empty(), "{id} was sent again");
-        assert!(rt.state.model.pending.is_empty() && get(&rt, "session-s0").is_some());
+        assert!(rt.state.model.pending.is_empty(), "{id}");
+        let listed = get(&rt, "session-s0").is_some();
+        assert_eq!(listed, id != "session-unarchive", "{id}");
     }
 }
 
@@ -321,7 +350,7 @@ fn an_action_whose_answer_was_lost_is_said_once_and_never_sent_again() {
 fn every_action_is_done_with_the_keyboard_alone() {
     for (id, ..) in ALL {
         let host = TestHost::new(Scenario::Ready);
-        let mut rt = open(&host);
+        let mut rt = open_for(&host, id);
         command(&mut rt, 'k');
         let name = moe_rune::actions::find(id).unwrap().name(&rt.state.i18n);
         typed(&mut rt, &name);
@@ -528,4 +557,93 @@ fn with_no_connection_nothing_is_sent_and_it_says_so() {
     act(&mut rt, "session-archive");
     assert!(get(&rt, "session-s0").is_some() && host.wrote().is_empty());
     assert_eq!(says(&rt, "Nada foi enviado"), 1);
+}
+
+#[test]
+fn what_cannot_be_undone_does_not_take_the_undo_of_what_can() {
+    let undo = moe_rune::actions::find("undo").unwrap();
+    for (id, words) in [
+        ("session-copy", "Conversa copiada como Markdown"),
+        ("session-stop", "Agente parado"),
+    ] {
+        let host = TestHost::new(Scenario::Ready);
+        let mut rt = open(&host);
+        act(&mut rt, id);
+        assert_eq!(says(&rt, words), 1);
+        assert!(undo.blocked(&rt.state).is_some(), "{id} is not undone");
+        let host = TestHost::new(Scenario::Ready);
+        let mut rt = open(&host);
+        act(&mut rt, "session-archive");
+        act(&mut rt, id);
+        assert_eq!((says(&rt, "Arquivada"), says(&rt, words)), (1, 1));
+        assert!(get(&rt, "session-s0").is_none());
+        command(&mut rt, 'z');
+        assert!(get(&rt, "session-s0").is_some(), "after {id}");
+    }
+    // Neither do refusals, which stay until they are closed.
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(&host);
+    act(&mut rt, "session-archive");
+    host.set(Scenario::Refuses);
+    for _ in 0..3 {
+        act(&mut rt, "session-copy");
+    }
+    host.set(Scenario::Ready);
+    command(&mut rt, 'z');
+    assert!(get(&rt, "session-s0").is_some(), "after three refusals");
+    // A session that is gone does not come back.
+    act(&mut rt, "session-archive");
+    act(&mut rt, "session-delete");
+    assert!(undo.blocked(&rt.state).is_some());
+}
+
+/// Goes with the arrows to what is keyed `key`.
+fn arrow_to(rt: &mut Runtime<State>, key: &str) {
+    for _ in 0..30 {
+        if focused(rt).as_deref() == Some(key) {
+            return;
+        }
+        press(rt, Key::Down);
+    }
+    panic!("the arrows never reach {key}: {:?}", focused(rt));
+}
+
+#[test]
+fn several_are_selected_with_the_keyboard_alone() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(&host);
+    let in_tree = |rt: &Runtime<State>| {
+        let at = rt.elements().into_iter().find(|e| e.focused);
+        at.is_some_and(|e| e.role == "treeitem")
+    };
+    for _ in 0..30 {
+        if in_tree(&rt) {
+            break;
+        }
+        press(&mut rt, Key::Tab);
+    }
+    press(&mut rt, Key::Home);
+    let menu = KeyEvent::from(Key::ContextMenu);
+    let shift_f10 = KeyEvent {
+        key: Key::Function(10),
+        mods: Mods::SHIFT,
+    };
+    for (row, key) in [("session-s1", menu), ("session-s2", shift_f10)] {
+        arrow_to(&mut rt, row);
+        rt.key(key);
+        run(&mut rt, 0.5);
+        assert_eq!(rt.state.surface, Some(Surface::Row), "{row}");
+        arrow_to(&mut rt, "talk-select");
+        press(&mut rt, Key::Enter);
+        run(&mut rt, 0.5);
+        assert_eq!(rt.state.surface, None);
+        assert_eq!(focused(&rt).as_deref(), Some(row), "back on the row");
+    }
+    assert_eq!(
+        rt.state.picked,
+        ["s0", "s1", "s2"],
+        "the open one goes along"
+    );
+    assert_eq!(says(&rt, "3 selecionados"), 1);
+    assert!(host.wrote().is_empty());
 }

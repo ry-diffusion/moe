@@ -294,6 +294,17 @@ impl TestHost {
         self.with(|h| h.wrote.clone())
     }
 
+    /// A session of its list changes, and it tells.
+    pub fn change(&self, session: SessionInfo) {
+        self.with(|h| {
+            let old = |s: &&mut SessionInfo| s.session_id == session.session_id;
+            if let Some(old) = h.sessions.iter_mut().find(old) {
+                *old = session.clone();
+            }
+            h.push(1, Event::SessionUpserted { session });
+        });
+    }
+
     /// A live event.
     pub fn emit(&self, event: Event) {
         self.with(|h| h.push(1, event));

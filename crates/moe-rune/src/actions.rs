@@ -192,7 +192,7 @@ fn moved(s: &State, down: bool) -> Option<Command> {
 }
 
 fn last_done(s: &State) -> Option<u64> {
-    let done = |n: &&crate::writes::Notice| matches!(n.end, End::Done { .. });
+    let done = |n: &&crate::writes::Notice| matches!(n.end, End::Done { undo: Some(_) });
     s.model.notices.iter().find(done).map(|n| n.id)
 }
 
