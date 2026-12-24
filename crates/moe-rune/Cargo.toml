@@ -1,0 +1,25 @@
+[package]
+name = "moe-rune"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Moe's new interface, in Rune (ADR 0135). It sees the Host only as moe-proto messages: no moe-host, no moe-db, no disk, no waiting."
+
+[dependencies]
+moe-core.workspace = true
+moe-i18n.workspace = true
+moe-proto.workspace = true
+rune.workspace = true
+rune-fx.workspace = true
+rune-kit.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+# Made-up data only: this binary cannot reach a Host. The one that can is crates/moe-rune-app.
+[[bin]]
+name = "moe-rune-fixture"
+path = "src/bin/fixture.rs"
+
+[lints]
+workspace = true

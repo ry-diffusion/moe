@@ -1,0 +1,32 @@
+[package]
+name = "moe-rune-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The binary that connects moe-rune to a Moe daemon (ADR 0135 item 2). The only place where the new interface and moe-host meet."
+
+[dependencies]
+color-eyre.workspace = true
+moe-host.workspace = true
+moe-i18n.workspace = true
+moe-proto.workspace = true
+moe-rune.workspace = true
+tungstenite.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+moe-acp.workspace = true
+moe-core.workspace = true
+moe-daemon = { path = "../moe-daemon" }
+moe-db.workspace = true
+moe-host = { path = "../moe-host", features = ["test-support"] }
+moe-tmp = { path = "../moe-tmp" }
+rune.workspace = true
+
+[[bin]]
+name = "moe-rune"
+path = "src/main.rs"
+
+[lints]
+workspace = true
