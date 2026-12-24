@@ -261,11 +261,11 @@ fn a_decision_is_logged_on_a_card_that_exists_and_never_writes_the_orchestrators
     let a = add_card("a", "inbox");
     cache(&r, a);
     let Ok(Reply::CardNote(n)) = r.ask(Command::DecideCard { card: a, text: "go left".into(), project: None }) else { panic!("decide") };
-    assert_eq!((n.card, n.message.as_str()), (a, format!("decision logged on card #{a}").as_str()));
+    assert_eq!((n.card, n.message.as_str()), (a, format!("decision logged on card {a_code}", a_code = moe_host::store::code_of(a)).as_str()));
     moe_host::store::flush();
     assert!(moe_host::store::with("test: events", move |db| db.events(a)).unwrap().iter().any(|e| e.kind == "decision" && e.text == "go left"));
     assert_eq!(code(r.ask(Command::DecideCard { card: 9_999_999, text: "x".into(), project: None })), ErrorCode::NotFound);
-    let read = moe_core::consequences::read_record(a, "ok");
+    let read = moe_core::consequences::read_record(&moe_host::store::code_of(a), "ok");
     assert_eq!(code(r.ask(Command::DecideCard { card: a, text: read, project: None })), ErrorCode::Forbidden, "ADR 0085: only the orchestrator records that it read the diff");
 }
 

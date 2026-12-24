@@ -50,6 +50,8 @@ pub enum Surface {
     More,
     Search,
     Help,
+    /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
+    Card(i64),
 }
 
 pub struct State {
@@ -180,6 +182,10 @@ pub fn app(state: State) -> App<State> {
         scenes: &[
             ("ready", |s| fixture::scene(s, Scenario::Ready, false)),
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
+            ("card", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.surface = Some(Surface::Card(12));
+            }),
             ("no-answer", |s| {
                 fixture::scene(s, Scenario::NoAnswer, false)
             }),

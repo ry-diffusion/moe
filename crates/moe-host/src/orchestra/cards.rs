@@ -50,7 +50,7 @@ pub struct MoveArgs {
 pub fn move_precheck(role: &str, caller_card: Option<i64>, id: i64, epoch: Option<i64>) -> Result<(), String> {
     if matches!(role, "worker" | "reviewer" | UNTRUSTED) {
         if caller_card != Some(id) {
-            return Err(format!("you work on card #{}; you can only move that card", caller_card.unwrap_or_default()));
+            return Err(format!("you work on card {}; you can only move that card", crate::store::code_of(caller_card.unwrap_or_default())));
         }
         if epoch.is_none() {
             return Err("pass the card's lease epoch".into());
@@ -83,13 +83,13 @@ pub fn move_write(db: &mut moe_db::Db, role: &str, args: &MoveArgs) -> Result<Re
 
 /// The answer to a move, the same text for the MCP tool and the command.
 pub fn moved_message(c: &Card) -> String {
-    format!("card #{} is now in {}{}", c.id, c.lane, if c.lane == "validating" { "; Moe is running the gates" } else { "" })
+    format!("card {} is now in {}{}", c.code(), c.lane, if c.lane == "validating" { "; Moe is running the gates" } else { "" })
 }
 
 /// A worker or reviewer acts only on the card it works on; the orchestrator and outside callers on any.
 pub fn own_card_only(role: &str, caller_card: Option<i64>, card: i64) -> Result<(), String> {
     if matches!(role, "worker" | "reviewer" | UNTRUSTED) && caller_card != Some(card) {
-        return Err(format!("you work on card #{}; you can only reply on that card's designs", caller_card.unwrap_or_default()));
+        return Err(format!("you work on card {}; you can only reply on that card's designs", crate::store::code_of(caller_card.unwrap_or_default())));
     }
     Ok(())
 }
@@ -247,7 +247,7 @@ pub fn result_is_current(started_at: Option<&str>, now: Option<&str>) -> bool {
 /// done has a live reviewer or is finished: leasing it would fence the reviewer and start a second
 /// worker.
 pub fn spawn_lane_refusal(id: i64, lane: &str) -> Option<String> {
-    (!matches!(lane, "inbox" | "building" | "needs_you")).then(|| format!("card #{id} is in {lane}: spawn_worker only starts cards in inbox, building or needs_you"))
+    (!matches!(lane, "inbox" | "building" | "needs_you")).then(|| format!("card {id_code} is in {lane}: spawn_worker only starts cards in inbox, building or needs_you", id_code = crate::store::code_of(id)))
 }
 
 #[cfg(test)]
@@ -543,7 +543,7 @@ pub fn set_deps_fenced(db: &mut moe_db::Db, role: &str, id: i64, epoch: Option<i
     }
     let current = db.card(id).ok().map(|c| c.lease_epoch);
     if is_fenced(role, epoch, current) {
-        return Err(format!("stale lease epoch for card #{id} (or card unreadable); you lost the card"));
+        return Err(format!("stale lease epoch for card {} (or card unreadable); you lost the card", db.card_code(id)));
     }
     db.set_card_deps(id, deps).map_err(|e| format!("could not update depends_on (check for missing card or cycle): {e}"))
 }
@@ -808,7 +808,7 @@ impl Host {
     /// The line the coordinator hears for a lane change, with the dependents it warns (ADR 0019).
     fn move_notice(&self, before: &Card, card: &Card, note: Option<&str>, worker_alive: bool) -> MoveNotice {
         let id = card.id;
-        let mut text = format!("card #{id} \"{}\" moved {} → {}", card.title, before.lane, card.lane);
+        let mut text = format!("card {} \"{}\" moved {} → {}", card.code(), card.title, before.lane, card.lane);
         if let Some(n) = note {
             text.push_str(&format!(": {}", short(n, 600)));
         }
@@ -820,8 +820,8 @@ impl Host {
                 if let Some(dc) = self.cached_card(dep_id)
                     && matches!(dc.lane.as_str(), "building" | "validating" | "ready")
                 {
-                    crate::store::log_card("dep note", dep_id, "note", &format!("dependency #{id} moved back to building"));
-                    affected.push(format!("#{dep_id}"));
+                    crate::store::log_card("dep note", dep_id, "note", &format!("dependency {} moved back to building", card.code()));
+                    affected.push(dc.code());
                 }
             }
             if !affected.is_empty() {
@@ -843,7 +843,8 @@ impl Host {
     pub fn spawn_refusal_with(&self, project: &Path, card: &Card, free: Option<u64>, check_wip: bool) -> Result<(), String> {
         let id = card.id;
         if let Some(pack) = card.pack_id.filter(|p| self.cached_card(*p).is_some_and(|k| k.lane != "done")) {
-            let e = format!("card #{id} is a member of bundle #{pack}: members do not run alone. Spawn the bundle (#{pack}), or take the card out of it with board_bundle first");
+            let (id_code, pack_code) = (card.code(), crate::store::code_of(pack));
+            let e = format!("card {id_code} is a member of bundle {pack_code}: members do not run alone. Spawn the bundle ({pack_code}), or take the card out of it with board_bundle first");
             crate::store::log_card("spawn refused", id, "note", &format!("spawn_worker refused: {e}"));
             return Err(e);
         }
@@ -869,10 +870,10 @@ impl Host {
             return Err(e);
         }
         if let Some(list) = blockers_list(id) {
-            return Err(format!("card #{id} is blocked by {list}; finish dependencies first"));
+            return Err(format!("card {} is blocked by {list}; finish dependencies first", card.code()));
         }
         if holds_session(card.session_key.as_deref(), self.sessions.iter().filter(|s| s.role != "coordinator").map(|s| (s.key.as_str(), s.archived))) {
-            return Err(format!("card #{id} already has a worker session; call stop_session(end) on it first, then spawn again"));
+            return Err(format!("card {} already has a worker session; call stop_session(end) on it first, then spawn again", card.code()));
         }
         Ok(())
     }

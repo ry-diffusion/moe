@@ -11,6 +11,7 @@ Envelope {
         reply: Card(
             CardView {
                 id: 7,
+                code: "",
                 title: "Add the thing",
                 lane: NeedsYou,
                 urgent: true,

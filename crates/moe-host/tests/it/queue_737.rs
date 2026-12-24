@@ -155,12 +155,12 @@ fn now_pauses_the_lowest_priority_worker_and_it_is_the_next_to_come_back_in_the_
     spawn(&h, request(&p, c, None)).unwrap();
     let started = spawn(&h, request(&p, b, Some(QueueMode::Now))).expect("started");
     assert_eq!(started["paused"], a, "{started}");
-    assert!(started["message"].as_str().unwrap().contains(&format!("#{a} was paused")));
+    assert!(started["message"].as_str().unwrap().contains(&format!("{a_code} was paused", a_code = moe_host::store::code_of(a))));
     // The paused card is first in line, ahead of the one that queued earlier, with its session remembered and the pause in its log.
     assert_eq!(queue(&h, &p), vec![a, c]);
     let paused = card(a);
     assert_eq!((paused.lane.as_str(), paused.session_key.clone(), paused.paused_session.clone()), ("inbox", None, Some(a_key.clone())));
-    assert!(moe_host::store::with("test: events", move |db| db.events(a)).unwrap().iter().any(|e| e.kind == "paused" && e.text.contains(&format!("paused for #{b}"))));
+    assert!(moe_host::store::with("test: events", move |db| db.events(a)).unwrap().iter().any(|e| e.kind == "paused" && e.text.contains(&format!("paused for {b_code}", b_code = moe_host::store::code_of(b)))));
     assert_eq!(card(b).lane, "building");
     // The session is intact: still there, not archived, still the worker of its card.
     let key = a_key.clone();
@@ -240,7 +240,7 @@ fn board_list_shows_the_place_in_line_and_queue_position_reorders() {
     let h = actor.handle();
     load(&h, &p);
     let said = h.test_call("move to", move |host| host.queue_move_to(c, 1)).unwrap().unwrap();
-    assert_eq!(said, format!("card #{c} is number 1 in line"));
+    assert_eq!(said, format!("card {c_code} is number 1 in line", c_code = moe_host::store::code_of(c)));
     assert_eq!(queue(&h, &p), vec![c, a, b]);
     assert!(h.test_call("beyond", move |host| host.queue_move_to(c, 99)).unwrap().unwrap().ends_with("number 3 in line"), "a place past the end is the end");
     moe_host::store::flush();

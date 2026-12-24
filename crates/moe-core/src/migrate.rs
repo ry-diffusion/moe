@@ -9,7 +9,8 @@ use crate::{Item, StepStatus, Transcript};
 /// Extra card context for migrating a worker or reviewer session.
 #[derive(Clone, Debug, Default)]
 pub struct CardContext {
-    pub id: i64,
+    /// How the card is written (`MOE-76`).
+    pub code: String,
     pub title: String,
     pub spec: String,
     pub note: Option<String>,
@@ -229,7 +230,7 @@ pub fn build_handoff(
     }
 
     if let Some(c) = card {
-        out.push_str(&format!("\n## Card #{}: {}\n", c.id, c.title));
+        out.push_str(&format!("\n## Card {}: {}\n", c.code, c.title));
         if let Some(br) = &c.branch {
             out.push_str(&format!("Branch: `{br}`\n"));
         }
@@ -360,7 +361,7 @@ mod tests {
         t.items.push(Item::User { text: "Now finish the settings button please".into(), images: vec![], files: vec![], at: 3, system: None });
 
         let card = CardContext {
-            id: 76,
+            code: "ZED-76".into(),
             title: "Dark mode".into(),
             spec: "Support light and dark themes".into(),
             note: Some("halfway done".into()),
@@ -369,7 +370,7 @@ mod tests {
         let active = build_handoff(&t, "Claude Code · Opus", "Codex · GPT-6.2-Sol", Some("M src/theme.rs"), Some(&card), true);
         assert!(!active.contains("GitLab plugin"), "pre-compaction history must not leak");
         assert!(active.contains("Resume immediately"));
-        assert!(active.contains("Card #76: Dark mode"));
+        assert!(active.contains("Card ZED-76: Dark mode"));
         assert!(active.contains("[x] Add theme state"));
         assert!(active.contains("[~] Wire settings button"));
         assert!(active.contains("`src/theme.rs`"));

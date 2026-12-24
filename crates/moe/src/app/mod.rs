@@ -214,7 +214,7 @@ pub struct Moe {
     digest_cache: std::cell::RefCell<HashMap<u64, cache::DigestEntry>>,
     digest_client: std::cell::RefCell<Option<crate::client::Transport>>,
     /// The board's cards the `Ui`'s titles were last copied from (card #657).
-    card_titles_src: Option<Arc<HashMap<i64, moe_db::Card>>>,
+    card_codes_src: Option<Arc<HashMap<i64, moe_db::Card>>>,
     composer_empty: bool,
     notify_scheduled: bool,
     pub selected_sessions: HashSet<u64>,
@@ -444,7 +444,7 @@ impl Moe {
                     digest_cache: std::cell::RefCell::default(),
             digest_client: std::cell::RefCell::new(None),
                     rows_cache: std::cell::RefCell::default(),
-            card_titles_src: None,
+            card_codes_src: None,
             composer_empty: true,
             notify_scheduled: false,
             selected_sessions: HashSet::new(),

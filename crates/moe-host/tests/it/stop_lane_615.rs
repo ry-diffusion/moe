@@ -90,7 +90,7 @@ fn an_ended_workers_card_stays_put_across_autopilot_ticks() {
     assert_eq!(card(parked).lane, "building");
     let before = card(parked).lease_epoch;
     let text = stop(&h, a, json!({"session_id": "x", "end": true, "reason": "free the slot", "lane": "needs_you"})).unwrap();
-    assert!(text.contains(&format!("card #{parked} in needs_you")), "{text}");
+    assert!(text.contains(&format!("card {parked_code} in needs_you", parked_code = moe_host::store::code_of(parked))), "{text}");
     stop(&h, b, json!({"session_id": "x", "end": true, "reason": "free the slot"})).unwrap();
     let c = card(parked);
     assert_eq!((c.lane.as_str(), c.session_key, c.lease_until, c.lease_epoch), ("needs_you", None, None, before + 1));

@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use moe_core::code::CodeRefusal;
 use moe_core::notice::{APP, Notification};
 use moe_core::sidebar_layout::{LayoutOp, LayoutRefusal};
 use moe_proto::{BranchesReply, Command, ErrorCode, Notice, ProtoError, Reason, Reply, RequestId, SessionStarted};
@@ -14,6 +15,7 @@ use moe_proto::{BranchesReply, Command, ErrorCode, Notice, ProtoError, Reason, R
 use crate::agent_event::UiEffect;
 use crate::host::Host;
 use crate::hub::Hub;
+use crate::orchestra::project_key;
 use crate::projects::{NewProjectAction, SwitchError, Worktree, list_worktrees, local_branches, switch_branch};
 
 /// How many notices the Host remembers; the ones still open are never dropped.
@@ -171,7 +173,7 @@ impl Host {
                 let id = self.start_coordinator(&p, git.branch)?;
                 Ok(self.started(id))
             }
-            Command::EditProject { project, name, icon } => self.client_edit_project(project, name.as_deref(), icon.as_deref()),
+            Command::EditProject { project, name, icon, code } => self.client_edit_project(project, name.as_deref(), icon.as_deref(), code.as_deref()),
             Command::RemoveProject { project } => {
                 let p = self.listed(project)?;
                 self.remove_project(&p);
@@ -239,7 +241,7 @@ impl Host {
         }
     }
 
-    fn client_edit_project(&mut self, project: &str, name: Option<&str>, icon: Option<&str>) -> Answer {
+    fn client_edit_project(&mut self, project: &str, name: Option<&str>, icon: Option<&str>, code: Option<&str>) -> Answer {
         let p = self.listed(project)?;
         let icon = icon.map(|i| (!i.is_empty()).then(|| PathBuf::from(i)));
         // Checked before anything changes: the edit is whole or not at all.
@@ -247,6 +249,24 @@ impl Host {
             && !(file.is_absolute() && file.is_file())
         {
             return Err(refuse(ErrorCode::NotFound, Reason::IconMissing, "the icon is not a file on this computer"));
+        }
+        if let Some(code) = code {
+            let key = project_key(&p);
+            let code = code.to_string();
+            match crate::store::with("project code", move |db| Ok(db.set_project_code(&key, &code))) {
+                Some(Ok(code)) => tracing::info!(project = %p.display(), code, "project code changed"),
+                Some(Err(e)) => {
+                    let (kind, reason) = match &e {
+                        moe_db::DbError::Code(CodeRefusal::Invalid) => (ErrorCode::BadRequest, Some(Reason::CodeInvalid)),
+                        moe_db::DbError::Code(CodeRefusal::Taken(_)) => (ErrorCode::Conflict, Some(Reason::CodeTaken)),
+                        _ => (ErrorCode::Internal, None),
+                    };
+                    return Err(ProtoError { reason, ..ProtoError::new(kind, e.to_string()) });
+                }
+                None => return Err(ProtoError::new(ErrorCode::Internal, "the database is not available")),
+            }
+            // The cards in memory carry the letters.
+            self.board_dirty();
         }
         if let Some(name) = name {
             self.rename_project(&p, name.trim());

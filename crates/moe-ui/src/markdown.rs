@@ -1,5 +1,5 @@
 //! Markdown of the chat (card #657): card references as links, the table layout, and the `TextView` the screens draw answers with.
-//! The card titles it links against are plain data the `Ui` keeps (the shell fills them from the board); a click or a hover on a card
+//! The card codes it links against are plain data the `Ui` keeps (the shell fills them from the board); a click or a hover on a card
 //! link goes through [`ShellActions`].
 
 use gpui::component::text::TextView;
@@ -8,10 +8,10 @@ use gpui::{AnyView, Context, ElementId};
 use crate::shell::ShellActions;
 use crate::ui::Ui;
 
-/// Rewrites `#<id>` references to existing board cards as `[#<id>](moe-card://<id>)` links,
+/// Rewrites references to existing board cards (`cards`: each id's code) as links, `[MOE-7](moe-card://7)` and `[#7](moe-card://7)`,
 /// skipping fenced code blocks, inline code spans, existing markdown links, and URL fragments.
 pub fn linkify_card_refs(md: &str, cards: &std::collections::HashMap<i64, String, impl std::hash::BuildHasher>) -> String {
-    if cards.is_empty() || !md.contains('#') {
+    if cards.is_empty() {
         return md.to_string();
     }
     let mut out = String::with_capacity(md.len() + 32);
@@ -96,30 +96,15 @@ pub fn linkify_card_refs(md: &str, cards: &std::collections::HashMap<i64, String
                 }
                 continue;
             }
-            if b == b'#' && !in_link_text {
-                let prev_ok = if i == 0 {
-                    true
-                } else {
-                    let prev = line[..i].chars().next_back().unwrap();
-                    !(prev.is_alphanumeric() || matches!(prev, '_' | '#' | '/' | '&' | '\\'))
-                };
-                if prev_ok {
-                    let mut j = i + 1;
-                    while j < bytes.len() && bytes[j].is_ascii_digit() {
-                        j += 1;
-                    }
-                    let digit_len = j - (i + 1);
-                    let next_ok = j == bytes.len() || !line[j..].chars().next().unwrap().is_alphanumeric();
-                    if (1..=6).contains(&digit_len)
-                        && next_ok
-                        && let Ok(id) = line[i + 1..j].parse::<i64>()
-                        && cards.contains_key(&id)
-                    {
-                        out.push_str(&format!("[#{id}](moe-card://{id})"));
-                        i = j;
-                        continue;
-                    }
-                }
+            if (b == b'#' || b.is_ascii_uppercase())
+                && !in_link_text
+                && let Some((end, card)) = moe_core::code::ref_at(line, i)
+                && let Some(code) = cards.get(&card.id)
+                && card.code.is_none_or(|_| *code == line[i..end])
+            {
+                out.push_str(&format!("[{}](moe-card://{})", &line[i..end], card.id));
+                i = end;
+                continue;
             }
             let ch = line[i..].chars().next().unwrap();
             out.push(ch);
@@ -163,7 +148,7 @@ pub fn table_style(nowrap: bool) -> gpui::component::text::TextViewStyle {
 impl Ui {
     /// One markdown view: card references linked, tables laid out, links clickable (a card link opens the card, its hover shows its popover).
     pub fn md_view<V: ShellActions>(&self, id: ElementId, text: &str, cx: &mut Context<V>) -> TextView {
-        let linked = linkify_card_refs(text, &self.card_titles);
+        let linked = linkify_card_refs(text, &self.card_codes);
         let entity = cx.entity();
         let entity_tip = entity.clone();
         let style = table_style(table_has_long_word(&linked));
@@ -195,7 +180,7 @@ mod tests {
 
     #[test]
     fn linkify_card_refs_rewrites_known_cards_and_skips_code_and_links() {
-        let cards: std::collections::HashMap<i64, String> = [12, 16, 28].into_iter().map(|id| (id, format!("Card {id}"))).collect();
+        let cards: std::collections::HashMap<i64, String> = [12, 16, 28].into_iter().map(|id| (id, format!("ZED-{id}"))).collect();
         assert_eq!(
             linkify_card_refs("A regra do #28 continua (#16) e **#12**.", &cards),
             "A regra do [#28](moe-card://28) continua ([#16](moe-card://16)) e **[#12](moe-card://12)**."
@@ -203,6 +188,11 @@ mod tests {
         assert_eq!(
             linkify_card_refs("Ignore `#28`, #999, foo#16, https://a.b/#12 and [#16](https://x).", &cards),
             "Ignore `#28`, #999, foo#16, https://a.b/#12 and [#16](https://x)."
+        );
+        assert_eq!(
+            linkify_card_refs("ZED-28 e **ZED-12**, não ZED-999, LAN-28, `ZED-28`, https://a.b/ZED-12 nem [ZED-16](https://x).", &cards),
+            "[ZED-28](moe-card://28) e **[ZED-12](moe-card://12)**, não ZED-999, LAN-28, `ZED-28`, https://a.b/ZED-12 nem [ZED-16](https://x).",
+            "another project's code and a card that does not exist stay text"
         );
         assert_eq!(
             linkify_card_refs("```\n#28\n```\nFora #28", &cards),

@@ -100,7 +100,7 @@ impl Host {
         if let Some(n) = plan.notice {
             match n.wake {
                 Wake::Now => self.notify_coordinator(&project, n.text, n.urgent),
-                Wake::Later => self.note_routine(&project, format!("#{id}"), format!("#{id} → {}", card.lane), n.text),
+                Wake::Later => self.note_routine(&project, card.code(), format!("{} → {}", card.code(), card.lane), n.text),
             }
             self.plugins.card_moved(card, &before.lane);
         }
@@ -162,7 +162,7 @@ impl Host {
             d
         });
         // Card #822: the gate also takes a slot of the machine-wide heavy queue (behind integrates, ahead of worker builds).
-        let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Gate, Some(id), format!("gate #{id}")).for_project(&root).cancelled_when(move || !super::gate_guard::is_current(id, generation));
+        let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Gate, Some(id), format!("gate {id_code}", id_code = store::code_of(id))).for_project(&root).cancelled_when(move || !super::gate_guard::is_current(id, generation));
         let here = task.host.is_none();
         let rx = super::run_in_heavy_slot(
             task,
@@ -266,7 +266,7 @@ impl Host {
             GateVerdict::HostDown => {
                 tracing::warn!(card = id, "the project's machine failed twice in a row: {out}");
                 self.move_card_parked(id, "needs_you", Some(&format!("{}\nO código não foi julgado. Confira a máquina e mova o card de volta para validating.", short(out, 800))));
-                self.notify_coordinator(Path::new(&card.project), format!("[moe] gates of card #{id} did not run, twice in a row: {}. The code was not judged and no heal attempt was counted; the card went to needs_you.", short(out.lines().next().unwrap_or_default(), 300)), true);
+                self.notify_coordinator(Path::new(&card.project), format!("[moe] gates of card {id_code} did not run, twice in a row: {}. The code was not judged and no heal attempt was counted; the card went to needs_you.", short(out.lines().next().unwrap_or_default(), 300), id_code = store::code_of(id)), true);
             }
             GateVerdict::CodeFailed => self.gates_failed(card, out),
         }

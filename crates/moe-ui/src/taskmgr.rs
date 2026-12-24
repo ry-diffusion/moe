@@ -102,6 +102,7 @@ pub struct ResSession {
 pub struct ResWt {
     pub dir: PathBuf,
     pub card: i64,
+    pub code: String,
     pub project: PathBuf,
     pub branch: String,
     pub done: bool,
@@ -469,7 +470,7 @@ impl Ui {
 
         // Worktrees on disk: apparent size, measured on demand. Only when there are any.
         let mut wts: Vec<&ResWt> = r.wts.iter().collect();
-        let wt_name = |w: &ResWt| format!("#{} · {}", w.card, w.branch);
+        let wt_name = |w: &ResWt| format!("{} · {}", w.code, w.branch);
         wts.sort_by(|a, b| st.order((&wt_name(a), disk_of(&a.dir).unwrap_or(0) as f64), (&wt_name(b), disk_of(&b.dir).unwrap_or(0) as f64)));
         if !wts.is_empty() {
             let measure = icon_button("res-measure".into(), ph!("arrow-clockwise"), i.t(if busy { "res-measuring" } else { "res-measure" })).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.res_measure(cx)));
@@ -489,7 +490,7 @@ impl Ui {
                 }
             }));
             let wt = w.clone();
-            let texts = (i.t("res-remove-title"), i.ta("res-remove-body", &[("card", w.card.to_string().into())]), i.t("res-remove"), i.t("res-cancel"));
+            let texts = (i.t("res-remove-title"), i.ta("res-remove-body", &[("card", w.code.clone().into())]), i.t("res-remove"), i.t("res-cancel"));
             let remove = icon_button(SharedString::from(format!("res-rm-{}", w.card)), ph!("download-simple"), i.t(if w.done { "res-remove" } else { "res-remove-open" })).disabled(!w.done).on_click(cx.listener(move |_, _, window, cx| {
                 let (me, wt) = (cx.entity(), wt.clone());
                 let (title, bodytxt, ok, cancel) = texts.clone();
@@ -544,7 +545,7 @@ impl Ui {
                 let name = |f: &BuildFolder| match f.kind {
                     BuildKind::Project => format!("{} · {}", shell.project_name(&f.project), i.t("res-build-project")),
                     BuildKind::Integrate => format!("{} · {}", shell.project_name(&f.project), i.t("res-build-integrate")),
-                    BuildKind::Worktree(card) => format!("{} · #{card}", shell.project_name(&f.project)),
+                    BuildKind::Worktree(card) => format!("{} · {}", shell.project_name(&f.project), shell.card_code(card)),
                     BuildKind::Shared => i.t("res-build-shared"),
                 };
                 let mut rows: Vec<(String, &BuildFolder, DiskUse)> = rows.iter().map(|(f, u)| (name(f), f, *u)).collect();

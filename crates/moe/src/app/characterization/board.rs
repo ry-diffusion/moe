@@ -114,7 +114,7 @@ fn ui_move_against_a_fenced_worker_move(cx: &mut TestAppContext) {
     // Worker, right epoch: allowed, and answers with the new lane.
     let args = json!({"card": id, "lane": "needs_you", "epoch": epoch});
     let r = super::mcp_call(&m, vcx, "board_move", args, "fence-w").unwrap();
-    assert_eq!(r, format!("card #{id} is now in needs_you"));
+    assert_eq!(r, format!("card {id_code} is now in needs_you", id_code = moe_host::store::code_of(id)));
     assert_eq!(db_card(id).lane, "needs_you");
 
     // UI move to the inbox: cache first, database after the writer drains.

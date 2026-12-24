@@ -63,6 +63,7 @@ fn session() -> SessionInfo {
 fn card() -> CardView {
     CardView {
         id: 7,
+        code: String::new(),
         title: s("Add the thing"),
         lane: Lane::NeedsYou,
         urgent: true,
@@ -160,7 +161,7 @@ fn commands() -> Vec<Command> {
         Command::AddProject { path: s("/work/demo") },
         Command::NewProject { path: s("/work/demo") },
         Command::StartOrchestrator { project: s("/work/demo") },
-        Command::EditProject { project: s("/work/demo"), name: Some(s("Demo")), icon: Some(s("/work/demo/icon.png")) },
+        Command::EditProject { project: s("/work/demo"), name: Some(s("Demo")), icon: Some(s("/work/demo/icon.png")), code: None },
         Command::RemoveProject { project: s("/work/demo") },
         Command::SwitchBranch { project: s("/work/demo"), branch: s("fix/parser") },
         Command::EditSidebar { edit: LayoutOp::MoveProject { project: s("/work/demo"), to: Slot::Group(0), before: Some(s("/work/proj-a")) } },
@@ -198,7 +199,7 @@ fn commands() -> Vec<Command> {
 fn replies() -> Vec<Reply> {
     let item = || IndexedItem { index: 4, item: Item::Agent { text: s("Done."), images: vec![] } };
     vec![
-        Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names: Default::default() }),
+        Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names: Default::default(), codes: Default::default() }),
         Reply::Sessions(SessionsReply { note: Some(s("1 of 3 sessions shown")), sessions: vec![session()] }),
         Reply::Session(SessionReply { session: session(), items: vec![item()], loaded: true }),
         Reply::TranscriptPage(TranscriptPage { items: vec![item()], total: 5, has_more: true, loaded: true }),
@@ -299,17 +300,34 @@ fn settings_commands_match_their_cleared_fixtures() {
     golden("event_settings_changed_global", &ev(Event::SettingsChanged { project: None, values: SettingsValues::gate(false) }));
 }
 
+/// A card as a Host from before the codes sends it.
+fn old_card() -> CardView {
+    serde_json::from_str(r#"{"id":7,"title":"t","lane":"ready"}"#).unwrap()
+}
+
+/// Card #1123: the project codes are additive. A reply without them and an edit that names none keep their old bytes.
+#[test]
+fn the_project_codes_are_additive() {
+    golden("command_edit_project_code", &cmd(Command::EditProject { project: s("/work/demo"), name: None, icon: None, code: Some(s("ZED")) }));
+    golden("event_error_code_taken", &ev(Event::Error { id: Some(RequestId(1)), error: ProtoError::because(ErrorCode::Conflict, Reason::CodeTaken, "the code ZED already belongs to another project") }));
+    let codes = [(s("/work/demo"), s("ZED"))].into_iter().collect();
+    golden("reply_projects_codes", &ev(Event::Reply { id: RequestId(1), reply: Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names: Default::default(), codes }) }));
+    golden("reply_card_code", &ev(Event::Reply { id: RequestId(1), reply: Reply::Card(Box::new(CardView { code: s("ZED-7"), ..old_card() })) }));
+    let old = old_card();
+    assert_eq!(old.code(), "#7", "a card from an older Host");
+}
+
 /// Card #1124: the short forms of the stage 2 commands, the refusal with its reason and the project names. All of it is additive: a refusal
 /// without a reason keeps its old bytes (`event_error`), and one from before, or with a reason this build does not know, still reads.
 #[test]
 fn stage_2_commands_and_reasons_are_additive() {
     golden("command_promote_orchestrator_plain", &cmd(Command::PromoteOrchestrator { session_id: s("a1b2c3"), replace: false }));
-    golden("command_edit_project_clear", &cmd(Command::EditProject { project: s("/work/demo"), name: Some(s("")), icon: None }));
+    golden("command_edit_project_clear", &cmd(Command::EditProject { project: s("/work/demo"), name: Some(s("")), icon: None, code: None }));
     golden("command_edit_sidebar_create_group", &cmd(Command::EditSidebar { edit: LayoutOp::CreateGroup(s("Team")) }));
     golden("command_edit_sidebar_toggle_fold", &cmd(Command::EditSidebar { edit: LayoutOp::ToggleFold(Slot::Pinned) }));
     golden("event_error_reason", &ev(Event::Error { id: Some(RequestId(1)), error: ProtoError::because(ErrorCode::Conflict, Reason::NameTaken, "there is a group with this name") }));
     let names = [(s("/work/demo"), s("Demo"))].into_iter().collect();
-    golden("reply_projects_names", &ev(Event::Reply { id: RequestId(1), reply: Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names }) }));
+    golden("reply_projects_names", &ev(Event::Reply { id: RequestId(1), reply: Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names, codes: Default::default() }) }));
     let old: ProtoError = serde_json::from_str(r#"{"code":"not_found","message":"gone"}"#).unwrap();
     assert_eq!(old, ProtoError::new(ErrorCode::NotFound, "gone"));
     let newer: ProtoError = serde_json::from_str(r#"{"code":"conflict","message":"m","reason":"from_the_future"}"#).unwrap();
@@ -394,7 +412,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
     let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "reply_projects_layout",
-        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names"].map(s).into();
+        "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
@@ -515,6 +533,6 @@ fn the_project_layout_is_additive_on_the_projects_reply() {
         ungrouped: vec![s("/work/proj-b")],
         ..SidebarLayout::default()
     };
-    let reply = Reply::Projects(ProjectsReply { projects: vec![s("/work/demo"), s("/work/proj-a"), s("/work/proj-b")], layout: Some(layout), names: Default::default() });
+    let reply = Reply::Projects(ProjectsReply { projects: vec![s("/work/demo"), s("/work/proj-a"), s("/work/proj-b")], layout: Some(layout), names: Default::default(), codes: Default::default() });
     golden("reply_projects_layout", &ev(Event::Reply { id: RequestId(1), reply }));
 }

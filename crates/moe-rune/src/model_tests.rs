@@ -251,3 +251,36 @@ fn picking_the_connection_in_use_does_nothing_unless_it_was_refused() {
     let effects: Vec<_> = step(&mut m, 2.0, Event::Connect(0)).into_iter().collect();
     assert!(effects.contains(&Effect::Connect(0)), "{effects:?}");
 }
+
+#[test]
+fn the_cards_come_after_the_list_and_a_change_moves_their_revision_only_when_it_is_one() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Connect(0), 1);
+    let asks = |effects: Effects<Effect>| {
+        effects.into_iter().any(|e| {
+            matches!(
+                e,
+                Effect::Ask {
+                    read: Read::Cards,
+                    ..
+                }
+            )
+        })
+    };
+    assert!(asks(step(&mut m, 0.0, sessions(1, 1))));
+    run(&mut m, 0.0, Event::Again(Read::Cards), 2);
+    let reply = fixture::answer(&Read::Cards.command(PAGE), fixture::Scenario::Ready).unwrap();
+    let id = RequestId(2);
+    run(&mut m, 0.0, arrived(Wire::Reply { id, reply }), 0);
+    let mut card = fixture::cards().remove(0);
+    let rev = m.cards_rev;
+    // A note is nothing this interface shows.
+    card.note = "outra".into();
+    let changed = |card: &moe_proto::CardView| arrived(Wire::CardChanged { card: card.clone() });
+    run(&mut m, 0.0, changed(&card), 0);
+    assert_eq!(m.cards_rev, rev);
+    card.title = "Outro".into();
+    run(&mut m, 0.0, changed(&card), 0);
+    assert_eq!(m.cards_rev, rev + 1);
+    assert_eq!(m.cards.shown().unwrap()[&card.id].title, "Outro");
+}

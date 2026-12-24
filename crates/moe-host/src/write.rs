@@ -255,7 +255,7 @@ pub fn stop_message(id: u64, target: &StopTarget, end: bool, lane: Option<StopLa
         StopLane::Inbox => "back to the inbox".to_string(),
         StopLane::NeedsYou => "in needs_you with no worker (Autopilot leaves it there)".to_string(),
     };
-    format!("ended: session {id} stopped and archived{}", target.card.map_or(String::new(), |c| format!("; card #{c} {to}")))
+    format!("ended: session {id} stopped and archived{}", target.card.map_or(String::new(), |c| format!("; card {c_code} {to}", c_code = crate::store::code_of(c))))
 }
 
 impl Host {
@@ -281,7 +281,7 @@ impl Host {
             let mine = c.session_key.is_none() || c.session_key == key;
             if !mine {
                 tracing::info!(sid = id, card = c.id, holder = ?c.session_key, "ended worker does not hold the card's lease; card left alone");
-                text = format!("ended: session {id} stopped and archived; card #{} stays with the worker that holds its lease", c.id);
+                text = format!("ended: session {id} stopped and archived; card {} stays with the worker that holds its lease", c.code());
             }
             mine
         });

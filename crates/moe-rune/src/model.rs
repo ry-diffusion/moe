@@ -2,14 +2,16 @@
 //! draws or sends; the effects are carried out by [`crate::app`].
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use moe_proto::client::Link;
 use moe_proto::{
-    Command, Envelope, ErrorCode, Event as Wire, Item, ProtoError, Reply, RequestId, Response,
-    SessionInfo, SessionStatus, SessionsReply, TranscriptPage,
+    BoardSnapshotReply, Command, Envelope, ErrorCode, Event as Wire, Item, ProtoError, Reply,
+    RequestId, Response, SessionInfo, SessionStatus, SessionsReply, TranscriptPage,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
+use crate::cards::Cards;
 use crate::load::{Load, LoadError};
 
 /// A skeleton shows only when the answer takes longer than this, so a fast one does not flash (plan: a first value, to tune in use).
@@ -21,11 +23,13 @@ pub const OPEN_AGAIN_AFTER: f64 = 20.0;
 /// The most a Host returns in one page.
 pub const PAGE: usize = 200;
 
-/// The only things this interface asks for. Both are reads: a write has no variant here, so this proof cannot send one.
+/// The only things this interface asks for. All are reads: a write has no variant here, so this proof cannot send one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Read {
     Sessions,
     Conversation(String),
+    /// Every card, for the codes in the words. Without them the words stay plain: no wait and no failure of theirs is shown.
+    Cards,
 }
 
 impl Read {
@@ -41,6 +45,12 @@ impl Read {
                 session_id: key.clone(),
                 before: None,
                 limit: page,
+            },
+            Read::Cards => Command::BoardSnapshot {
+                project: None,
+                card: None,
+                lanes: vec![],
+                all: Some(true),
             },
         }
     }
@@ -128,6 +138,9 @@ pub struct Model {
     pub sessions: Fetch<Vec<SessionInfo>>,
     /// Every conversation opened since the window appeared: going back to one shows it at once and refreshes over it.
     pub conversations: HashMap<String, Fetch<Conversation>>,
+    pub cards: Load<Cards>,
+    /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
+    pub cards_rev: u64,
     pub open: Option<String>,
     pub filter: Filter,
     pub page: usize,
@@ -146,6 +159,8 @@ impl Default for Model {
         Self {
             sessions: Fetch::default(),
             conversations: HashMap::new(),
+            cards: Load::default(),
+            cards_rev: 0,
             open: None,
             filter: Filter::All,
             page: PAGE,
@@ -234,6 +249,7 @@ impl Model {
                 now,
                 Patience::Quiet,
             ),
+            Read::Cards => self.cards.begin(attempt),
         }
         Effects::two(Effect::Ask { read, attempt }, Effect::Redraw)
     }
@@ -247,6 +263,8 @@ impl Model {
         self.open = None;
         self.sessions = Fetch::default();
         self.conversations.clear();
+        self.cards = Load::default();
+        self.cards_rev += 1;
         self.asked.clear();
         let mut effects = Effects::one(Effect::Connect(to));
         effects.extend(self.ask(now, Read::Sessions));
@@ -268,6 +286,8 @@ impl Model {
         // Only reads are asked again by themselves (ADR 0138 item 6).
         if self.sessions.load.is_offline() {
             effects.extend(self.ask(now, Read::Sessions));
+        } else if self.cards.is_offline() {
+            effects.extend(self.ask(now, Read::Cards));
         }
         if let Some((key, fetch)) = self.conversation()
             && fetch.load.is_offline()
@@ -278,9 +298,14 @@ impl Model {
         effects
     }
 
-    fn answered(&mut self, id: RequestId, answer: Result<Reply, LoadError>) -> bool {
+    fn answered(
+        &mut self,
+        now: f64,
+        id: RequestId,
+        answer: Result<Reply, LoadError>,
+    ) -> Effects<Effect> {
         let Some((read, attempt)) = self.asked.remove(&id) else {
-            return false;
+            return Effects::none();
         };
         let taken = match &read {
             Read::Sessions => {
@@ -298,11 +323,27 @@ impl Model {
                     .get_mut(key)
                     .is_some_and(|f| f.load.finish(attempt, page))
             }
+            Read::Cards => {
+                let cards = answer
+                    .and_then(decode::<BoardSnapshotReply>)
+                    .map(|r| Arc::new(r.cards.into_iter().map(|c| (c.id, c.into())).collect()));
+                if let Err(error) = &cards {
+                    tracing::info!(?error, "no cards: their codes stay plain words");
+                }
+                self.cards_rev += 1;
+                self.cards.finish(attempt, cards)
+            }
         };
         if !taken {
             tracing::debug!(%id, ?read, ?attempt, "late answer dropped");
+            return Effects::none();
         }
-        taken
+        let mut effects = Effects::one(Effect::Redraw);
+        // The cards come after the list, the first thing a person waits for, and again whenever it is read again.
+        if read == Read::Sessions && matches!(self.sessions.load, Load::Ready(_)) {
+            effects.extend(self.ask(now, Read::Cards));
+        }
+        effects
     }
 
     /// An item at `index`: it goes in when it fits the window; a gap means events were lost, and the page is asked again.
@@ -345,13 +386,13 @@ impl Model {
             }
         };
         match env.event {
-            Wire::Reply { id, reply } => redraw(self.answered(id, Ok(reply))),
+            Wire::Reply { id, reply } => self.answered(now, id, Ok(reply)),
             Wire::Error {
                 id: Some(id),
                 error,
             } => {
                 let error = refused(env.seq, error);
-                redraw(self.answered(id, Err(error)))
+                self.answered(now, id, Err(error))
             }
             Wire::SessionUpserted { session } => {
                 redraw(self.sessions.load.shown_mut().is_some_and(|list| {
@@ -385,6 +426,19 @@ impl Model {
             {
                 self.ask(now, Read::Conversation(session_id))
             }
+            Wire::CardChanged { card } => {
+                let (id, card) = (card.id, card.into());
+                let new = self
+                    .cards
+                    .shown_mut()
+                    .filter(|cards| cards.get(&id) != Some(&card));
+                let changed = new.is_some();
+                if let Some(cards) = new {
+                    Arc::make_mut(cards).insert(id, card);
+                    self.cards_rev += 1;
+                }
+                redraw(changed)
+            }
             Wire::Resync { .. } => {
                 // Events were lost for good. Conversations that are not on screen are forgotten; opening one asks for it again.
                 let open = self.open.clone();
@@ -395,7 +449,7 @@ impl Model {
                 }
                 effects
             }
-            // The board, settings, terminals and streams have no screen here yet; an unknown event comes from a newer Host.
+            // The board's version, settings, terminals and streams have no screen here yet; an unknown event comes from a newer Host.
             _ => Effects::none(),
         }
     }

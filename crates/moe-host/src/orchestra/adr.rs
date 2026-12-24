@@ -46,12 +46,12 @@ fn adr_file_number(name: &str) -> Option<u32> {
 }
 
 /// The highest ADR number anywhere it could already be taken (card #572): `docs/adr` on `base` (HEAD when there is
-/// none), on every `moe/card-*` branch not merged into it yet (git, no checkout), and in the working folders of
+/// none), on every `moe/*` branch not merged into it yet (git, no checkout), and in the working folders of
 /// `roots` (files written and not committed). Blocking (git): call it off the UI thread.
 pub fn highest_adr_number(project: &Path, base: Option<&str>, roots: &[&Path]) -> u32 {
     let base = base.unwrap_or("HEAD");
     let mut refs = vec![base.to_string()];
-    if let Ok(open) = git(project, &["branch", "--no-merged", base, "--list", "moe/card-*", "--format=%(refname:short)"]) {
+    if let Ok(open) = git(project, &["branch", "--no-merged", base, "--list", "moe/*", "--format=%(refname:short)"]) {
         refs.extend(open.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string));
     }
     let mut top = 0;
@@ -141,7 +141,7 @@ pub fn write_adr(root: &Path, n: u32, card: Option<i64>, a: &Value) -> Result<(P
         md.push_str(&format!("Supersedes: ADR {s:04}\n"));
     }
     if let Some(c) = card {
-        md.push_str(&format!("Card: #{c}\n"));
+        md.push_str(&format!("Card: {c_code}\n", c_code = crate::store::code_of(c)));
     }
     md.push_str(&format!("\n## Context\n\n{}\n\n## Decision\n\n{decision}\n", opt("context").unwrap_or("(not given)")));
     if let Some(o) = opt("options") {

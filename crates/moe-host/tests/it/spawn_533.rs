@@ -60,12 +60,12 @@ fn the_host_spawns_a_worker_for_a_card_with_no_shell() {
     let reply = futures::executor::block_on(rx).expect("the Host answers").expect("the spawn went through");
     let json: serde_json::Value = serde_json::from_str(&reply).unwrap();
     assert_eq!(json["card"], id);
-    assert_eq!(json["branch"], format!("moe/card-{id}"));
+    assert_eq!(json["branch"], format!("moe/{}", moe_host::store::code_of(id)), "a new card's branch has its code");
     assert_eq!(json["epoch"], 1, "the lease is the card's first");
     // The worker's session is in the Host's list (the sidebar reads it from the snapshot), a worker on its card, named after it.
     let key = json["session_id"].as_str().unwrap().to_string();
     let (role, card_id, title) = h.test_read("session", move |host| host.sessions.iter().find(|s| s.key == key).map(|s| (s.role.clone(), s.card_id, s.title.clone()))).unwrap().expect("the session exists");
-    assert_eq!((role.as_str(), card_id, title.as_str()), ("worker", Some(id), &format!("#{id} the card") as &str));
+    assert_eq!((role.as_str(), card_id, title.as_str()), ("worker", Some(id), &format!("{id_code} the card", id_code = moe_host::store::code_of(id)) as &str));
     assert!(h.snapshot().sessions.iter().any(|s| s.card_id == Some(id)), "published in the snapshot");
     // The card is leased to it, and its brief is in the session's transcript (no agent is connected, so the prompt is buffered) once the worktree is made.
     moe_host::store::flush();
@@ -79,6 +79,27 @@ fn the_host_spawns_a_worker_for_a_card_with_no_shell() {
         let Some(_) = futures::executor::block_on(changes.next()) else { panic!("the Host stopped before the brief was held") };
     }
     assert!(moe_host::orchestra::worktree_dir(&p, id).join("a").exists(), "the worktree is checked out");
+}
+
+/// Card #1123: a card that already has a branch goes on in it, whatever its name, with the commits it holds.
+#[test]
+fn a_card_from_before_the_codes_keeps_its_branch() {
+    let p = project("old");
+    let id = inbox_card(&p, "half done").id;
+    let old = format!("moe/card-{id}");
+    git(&p, &["checkout", "-qb", &old]);
+    std::fs::write(p.join("kept"), "work").unwrap();
+    git(&p, &["add", "."]);
+    git(&p, &["commit", "-qm", "work"]);
+    git(&p, &["checkout", "-q", "main"]);
+    let card = moe_host::store::with("test: an old lease", |db| {
+        db.lease(id, "gone", Some(&old), None, std::time::Duration::from_secs(60))?;
+        db.move_card(id, "inbox", None, None)
+    })
+    .unwrap();
+    assert_eq!(moe_host::orchestra::worktree::card_branch(&card), old);
+    let (dir, created) = moe_host::orchestra::worktree::ensure_worktree(&p, id, &old, "main").unwrap();
+    assert!(created && dir.join("kept").exists(), "the checkout is the old branch's");
 }
 
 #[test]

@@ -523,6 +523,7 @@ mod tests {
     fn card(id: i64, lane: Lane, urgent: bool) -> CardView {
         CardView {
             id,
+            code: String::new(),
             title: format!("c{id}"),
             lane,
             urgent,

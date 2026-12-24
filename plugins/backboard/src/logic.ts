@@ -42,8 +42,8 @@ export const addedId = (out: string): number | undefined => {
   return m ? Number(m[1]) : undefined;
 };
 
-/** "<repo>:moe/card-N": the branch of a Moe worker (Session.branch, a task's branch). */
-export const isWorkerBranch = (branch: string | null | undefined): boolean => /:moe\/card-\d+$/.test(branch ?? "");
+/** "<repo>:moe/MOE-N", or "moe/card-N" before the card codes: the branch of a Moe worker (Session.branch, a task's branch). */
+export const isWorkerBranch = (branch: string | null | undefined): boolean => /:moe\/(card|[A-Z]{2,5})-\d+$/.test(branch ?? "");
 
 // Combining marks by range: the plugin's JS engine has no \p{M} regex escapes (the build fails).
 // shortcut: the plugin's JS engine has no String.prototype.normalize either, so there accents still count; fine while titles come from the same writers.

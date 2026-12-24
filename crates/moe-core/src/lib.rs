@@ -6,6 +6,7 @@ pub mod artifact;
 pub mod blast_radius;
 pub mod budget;
 pub mod bundle;
+pub mod code;
 pub mod consequences;
 pub mod council;
 pub mod design;

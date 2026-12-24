@@ -10,7 +10,7 @@ pub const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recompu
 pub fn read_hold_for(report: Option<&moe_core::consequences::Report>, events: &[moe_db::CardEvent], id: i64) -> Vec<String> {
     let why = moe_core::consequences::read_hold_reasons(report);
     let moved = events.iter().filter(|e| e.kind == "move").map(|e| e.id).max().unwrap_or(0);
-    let decided = events.iter().any(|e| e.id > moved && e.kind == "decision" && moe_core::consequences::parse_read_record(&e.text).is_some_and(|(card, _)| card == id));
+    let decided = events.iter().any(|e| e.id > moved && e.kind == "decision" && moe_core::consequences::parse_read_record(&e.text).is_some_and(|(card, _)| card.id == id));
     if decided { vec![] } else { why }
 }
 
@@ -255,7 +255,7 @@ impl IntegrateJob {
     async fn run_inner<G: FnOnce(&Path) -> (bool, String) + Send + 'static>(self, make_gates: impl FnOnce(&Path) -> G + Send + 'static) -> Result<String, String> {
         let id = self.card;
         // Card #822: an integrate goes first in Moe's gate line and in the machine-wide heavy queue.
-        let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, Some(id), format!("integrate #{id}")).for_project(&self.project);
+        let task = super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, Some(id), format!("integrate {id_code}", id_code = crate::store::code_of(id))).for_project(&self.project);
         let rx = super::run_in_heavy_slot(
             task,
             Some(super::slot_watchdog(&self.project, id)),
@@ -344,26 +344,26 @@ impl Host {
         use IntegrateRefusal::Said;
         let card = self.cached_card(id).ok_or_else(|| Said("no such card".into()))?;
         if let Some(pack) = card.pack_id.filter(|p| self.cached_card(*p).is_some_and(|k| k.lane != "done")) {
-            return Err(Said(format!("card #{id} is a member of bundle #{pack}: members are not integrated alone. Integrate the bundle (#{pack}); its completed members go to done with it")));
+            return Err(Said(format!("card {id_code} is a member of bundle {pack_code}: members are not integrated alone. Integrate the bundle ({pack_code}); its completed members go to done with it", id_code = crate::store::code_of(id), pack_code = crate::store::code_of(pack))));
         }
         if card.lane != "ready" {
-            return Err(Said(format!("card #{id} is in {}, not ready: only ready cards are integrated", card.lane)));
+            return Err(Said(format!("card {id_code} is in {}, not ready: only ready cards are integrated", card.lane, id_code = crate::store::code_of(id))));
         }
         if let Some(list) = super::blockers_list(id) {
-            return Err(Said(format!("card #{id} cannot be integrated while blocked by {list}")));
+            return Err(Said(format!("card {id_code} cannot be integrated while blocked by {list}", id_code = crate::store::code_of(id))));
         }
         if self.integrating.is_some() {
             return Err(Said("another card is being integrated; merges are serial. Try again when it is done.".into()));
         }
         let branch = card.branch.clone().ok_or_else(|| Said("this card has no branch to merge".into()))?;
         let Some(revision) = super::consequences::ready_diff_revision(&card, &self.consequences) else {
-            let msg = format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card.");
+            let msg = format!("card {id_code} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card.", id_code = crate::store::code_of(id));
             return Err(IntegrateRefusal::NeedsReport(Box::new(card), msg));
         };
         let why = self.read_hold(&card);
         if !why.is_empty() {
-            let record = moe_core::consequences::read_record(id, "<your decision>");
-            return Err(Said(format!("card #{id} is held until the orchestrator reads its diff ({}). Read it, then board_decide card={id} text \"{record}\"; integrate works after that.", why.join("; "))));
+            let record = moe_core::consequences::read_record(&crate::store::code_of(id), "<your decision>");
+            return Err(Said(format!("card {id_code} is held until the orchestrator reads its diff ({}). Read it, then board_decide card={id_code} text \"{record}\"; integrate works after that.", why.join("; "), id_code = crate::store::code_of(id))));
         }
         let gated = crate::store::read("events", |db| db.events(id)).and_then(|ev| gated_tree(id, &ev));
         self.integrating = Some(id);
@@ -405,8 +405,8 @@ impl Host {
                     tracing::warn!(card = id, "integrate stopped: {}", short(&e, 200));
                     let note = if let Some(line) = e.lines().find(|l| l.starts_with(HOST_DOWN)) {
                         // shortcut: Autopilot tries again by the same rule as a full disk (when space here grows); its own probe when a machine is often down.
-                        format!("{}: integrate of card #{id} stopped (merge undone, card stays ready); check the machine and integrate again", short(line, 300))
-                    } else { format!("{NO_SPACE}: integrate of card #{id} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300)) };
+                        format!("{}: integrate of card {id_code} stopped (merge undone, card stays ready); check the machine and integrate again", short(line, 300), id_code = crate::store::code_of(id))
+                    } else { format!("{NO_SPACE}: integrate of card {id_code} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300), id_code = crate::store::code_of(id)) };
                     crate::store::log_card("no space note", id, "note", &note);
                     return IntegrateOutcome::NoSpace { note };
                 }
@@ -512,7 +512,7 @@ impl Host {
                 me.post_named("integrate_end", move |h| h.integrate_end(id, &project, r, tip));
             })
             .detach();
-        Ok(format!("integrating card #{id}: merging {branch_for_note} and running the gates; you will get a [moe] note"))
+        Ok(format!("integrating card {id_code}: merging {branch_for_note} and running the gates; you will get a [moe] note", id_code = crate::store::code_of(id)))
     }
 
     /// An integrate ended (one actor message): the host applies it, then does what follows in the order the shell used to: the card moves, the
@@ -1037,8 +1037,15 @@ mod tests {
     #[test]
     fn a_reopened_card_gets_its_worktree_back_and_its_new_commits_reach_the_base() {
         let d = repo("reopen-cycle");
-        let card = 880_631;
-        let branch = format!("moe/card-{card}");
+        // A branch from before the codes: the card keeps it.
+        let project = d.display().to_string();
+        let (card, branch) = crate::store::with("test: card with an old branch", move |db| {
+            let id = db.add_card(&moe_db::NewCard { project, title: "reopened".into(), ..Default::default() })?;
+            let branch = format!("moe/card-{id}");
+            db.lease(id, "sess-631", Some(&branch), None, std::time::Duration::from_secs(600))?;
+            Ok((id, branch))
+        })
+        .unwrap();
         super::super::set_base_branch(&d, "main");
         sh(&d, &["branch", "-m", "feat", &branch]);
         // First integrate: lands.
@@ -1266,13 +1273,13 @@ mod tests {
             .unwrap()
         };
         let refused = start(&h).expect_err("held");
-        assert!(refused.contains("held until the orchestrator reads its diff") && refused.contains("sensitive") && refused.contains(&format!("leu o diff #{id}:")), "{refused}");
+        assert!(refused.contains("held until the orchestrator reads its diff") && refused.contains("sensitive") && refused.contains(&format!("leu o diff {id_code}:", id_code = crate::store::code_of(id))), "{refused}");
         assert_eq!(h.snapshot().integrating, None, "nothing started");
         decide_read(id, "decided to ship it");
         assert!(start(&h).is_err(), "free text is not the record");
         decide_read(id, &format!("leu o diff #{}: fine", id + 1));
         assert!(start(&h).is_err(), "a record for another card is not this card's");
-        decide_read(id, &moe_core::consequences::read_record(id, "read it, the pairing check is intact"));
+        decide_read(id, &moe_core::consequences::read_record(&crate::store::code_of(id), "read it, the pairing check is intact"));
         assert!(start(&h).is_ok_and(|m| m.contains("integrating card")), "integrates after the decision");
         let done = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
         assert_eq!(done.card_moves.iter().map(|m| (m.card.id, m.card.lane.as_str())).collect::<Vec<_>>(), [(id, "done")]);

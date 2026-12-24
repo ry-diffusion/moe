@@ -597,7 +597,7 @@ impl Ui {
                         }
                         AgentGroup::Card { card_id, sessions } => {
                             let first = sessions.first().and_then(|sid| ix.get(*sid)).map(|s| s.display_title().to_string());
-                            let card_title = plain_card_name(card_id, reads.card_title(card_id).as_deref(), first.as_deref());
+                            let card_title = plain_card_name(&reads.card_code(card_id), reads.card_title(card_id).as_deref(), first.as_deref());
                             let badge = crate::card_badge::badge_element(reads, card_id, "worker", &p).or_else(|| crate::card_badge::badge_element(reads, card_id, "reviewer", &p));
                             let first_sid = sessions.first().copied();
                             list = list.child(

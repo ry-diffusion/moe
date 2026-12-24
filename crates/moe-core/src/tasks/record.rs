@@ -180,19 +180,15 @@ pub fn gb(bytes: u64) -> String {
 /// The reason in English, for the model and `status.txt` (the UI words it with Fluent from the same data).
 pub fn why_text(w: &Why) -> String {
     match w {
-        Why::Behind { queue, place, head, head_card } => {
-            let who = match (head, head_card) {
-                (_, Some(c)) => format!(" (behind #{c})"),
-                (Some(h), None) => format!(" (behind {h})"),
-                _ => String::new(),
-            };
+        Why::Behind { queue, place, head, .. } => {
+            let who = head.as_ref().map_or_else(String::new, |h| format!(" (behind {h})"));
             format!("In the {queue} queue: {}{who}", ordinal(*place))
         }
         Why::Full { queue, held, cap } => format!("Waiting for a {queue} slot… {held}/{cap} busy"),
         Why::Cpu { load, .. } => format!("Waiting for CPU… load {load:.0}"),
         Why::Ram { free, min } => format!("Waiting for RAM… {} / {} GB", gb(*free), gb(*min)),
         Why::Disk { free, need } => format!("Waiting for disk… {} / {} GB", gb(*free), gb(*need)),
-        Why::SameCard { card } => format!("Waiting for another task of #{card}"),
+        Why::SameCard { .. } => "Waiting for another task of this card".into(),
         Why::GateSlot { running, cap } => format!("Waiting for gate slot… {running}/{cap}"),
         Why::DiskSerial => "Waiting for another gate (disk)…".into(),
         Why::Jobserver => "Waiting for jobserver…".into(),

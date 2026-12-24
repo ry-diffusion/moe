@@ -94,14 +94,12 @@ pub fn model_chip(model: Option<&str>, p: &crate::theme::Pal) -> Option<gpui::An
     Some(div().flex_none().px(z(SP_2)).py(z(SP_1 / 2.)).rounded_full().bg(p.fill).text_size(z(TXT_SM)).text_color(p.subtle).child(model_label(m)).into_any_element())
 }
 
-/// The card a session works on: its own card id, else the number its title starts with (`#123 ...`).
+/// The card a session works on: its own card id, else the number its title starts with (`MOE-123 ...`, or `#123 ...` in the sessions named before the codes).
 pub fn leading_card_id(s: &dyn moe_proto::SessionRead) -> Option<i64> {
     if let Some(id) = s.card_id() {
         return Some(id);
     }
-    let rest = s.display_title().trim_start().strip_prefix('#')?;
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    if digits.is_empty() { None } else { digits.parse().ok() }
+    moe_core::code::ref_at(s.display_title().trim_start(), 0).map(|(_, card)| card.id)
 }
 
 #[cfg(test)]

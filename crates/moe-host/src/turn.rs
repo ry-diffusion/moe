@@ -243,8 +243,8 @@ impl Host {
     fn worker_turn_tail(&mut self, c: &Card, sid: u64, sleep_cut: bool, last: &str) {
         let asleep = self.session(sid).is_some_and(|s| self.sleep_until_of(s).is_some());
         if !sleep_cut || !asleep {
-            let full = format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(last, 500));
-            self.note_routine(std::path::Path::new(&c.project), format!("turn #{}", c.id), format!("#{} worker ended a turn in {}: {}", c.id, c.lane, short(last, 200)), full);
+            let full = format!("worker of card {} \"{}\" ended a turn (card in {}): {}", c.code(), c.title, c.lane, short(last, 500));
+            self.note_routine(std::path::Path::new(&c.project), format!("turn {}", c.code()), format!("{} worker ended a turn in {}: {}", c.code(), c.lane, short(last, 200)), full);
         }
         self.stop_finished_agents(Some(c.id), self.auto_archive);
         self.board_dirty();

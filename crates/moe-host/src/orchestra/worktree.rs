@@ -85,27 +85,37 @@ fn git_worktree(project: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// A worktree on `moe/card-<id>` for the card (reused on a retry); the bool says it was just created.
-pub fn ensure_worktree(project: &Path, card: i64, base: &str) -> Result<(PathBuf, String, bool), String> {
+/// The card's branch: the one it already has, whatever its name, or `moe/MOE-1099` for its first worker (card #1123). The worktree's folder
+/// stays `card-<id>`.
+pub fn card_branch(card: &moe_db::Card) -> String {
+    card.branch.clone().unwrap_or_else(|| format!("moe/{}", card.code()))
+}
+
+/// [`card_branch`] of the card with this id. Blocking.
+fn branch_by_id(card: i64) -> Result<String, String> {
+    crate::store::read("card", |db| db.card(card)).map(|c| card_branch(&c)).ok_or_else(|| "no such card".into())
+}
+
+/// A worktree on `branch` for the card (reused on a retry); the bool says it was just created.
+pub fn ensure_worktree(project: &Path, card: i64, branch: &str, base: &str) -> Result<(PathBuf, bool), String> {
     let dir = worktree_dir(project, card);
-    let branch = format!("moe/card-{card}");
     if dir.join(".git").exists() {
         link_sibling_deps(project, &dir);
-        return Ok((dir, branch, false));
+        return Ok((dir, false));
     }
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let d = dir.display().to_string();
-    let made = if git(project, &["rev-parse", "--verify", "--quiet", &branch]).is_ok() {
-        git_worktree(project, &["worktree", "add", &d, &branch])
+    let made = if git(project, &["rev-parse", "--verify", "--quiet", branch]).is_ok() {
+        git_worktree(project, &["worktree", "add", &d, branch])
     } else {
-        git_worktree(project, &["worktree", "add", "-b", &branch, &d, base])
+        git_worktree(project, &["worktree", "add", "-b", branch, &d, base])
     };
     made?;
     link_sibling_deps(project, &dir);
     tracing::info!(card, dir = %dir.display(), %branch, "worker worktree created");
-    Ok((dir, branch, true))
+    Ok((dir, true))
 }
 
 /// What [`sync_with_base`] found; both parts are optional.
@@ -182,7 +192,7 @@ pub fn restore_session_worktree(project: &Path, card: i64, cwd: &Path) -> Result
         return Err(format!("working directory is unavailable: {}", cwd.display()));
     }
     let base = super::base_branch(project).ok_or("project base branch is not set")?;
-    ensure_worktree(project, card, &base).map(|_| ())
+    ensure_worktree(project, card, &branch_by_id(card)?, &base).map(|_| ())
 }
 
 /// A card reopened after its integrate lost its worktree (the landing swept it, card #631): recreate it from the card's branch, which
@@ -196,8 +206,9 @@ pub fn recreate_worktree(project: &Path, card: i64, dir: &Path) -> Result<bool, 
         return Err(format!("working directory is unavailable: {}", dir.display()));
     }
     let base = super::base_branch(project).ok_or("project base branch is not set")?;
-    match ensure_worktree(project, card, &base) {
-        Ok((d, branch, created)) => {
+    let branch = branch_by_id(card)?;
+    match ensure_worktree(project, card, &branch, &base) {
+        Ok((d, created)) => {
             tracing::info!(card, dir = %d.display(), created, "reopened card: worktree recreated from its branch");
             if created && let Some(e) = setup_worktree(project, &d, &branch, card, true) {
                 crate::store::log_card("setup note", card, "note", &e);

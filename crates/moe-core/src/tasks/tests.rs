@@ -304,9 +304,9 @@ fn the_result_line_is_the_log_s_own_count() {
 fn each_change_of_state_has_a_short_message_with_the_log_path() {
     let mut r = record(State::Queued);
     assert_eq!(state_message(&r, 200), None, "queued is the reply of run_task itself");
-    r.why = Some(Why::Behind { queue: "test".into(), place: 2, head: None, head_card: Some(749) });
+    r.why = Some(Why::Behind { queue: "test".into(), place: 2, head: Some("ZED-749".into()), head_card: Some(749) });
     let q = queued_message(&r);
-    assert!(q.starts_with("run_task t1 `test_This` accepted: In the test queue: 2nd (behind #749)."), "{q}");
+    assert!(q.starts_with("run_task t1 `test_This` accepted: In the test queue: 2nd (behind ZED-749)."), "{q}");
     assert!(q.contains("log: /tmp/q/tasks/proj-a/t1-test_This.txt") && q.contains("Do not poll"), "{q}");
     r.state = State::Running;
     assert_eq!(state_message(&r, 200).unwrap(), "[moe] task t1 `test_This` started (`cargo test -p x`). log: /tmp/q/tasks/proj-a/t1-test_This.txt");
@@ -331,7 +331,7 @@ fn the_reasons_carry_their_numbers() {
     assert_eq!(why_text(&Why::Cpu { load: 31.2, max: 15.0 }), "Waiting for CPU… load 31");
     assert_eq!(why_text(&Why::Ram { free: 1_288_490_189, min: 2 << 30 }), "Waiting for RAM… 1,2 / 2,0 GB");
     assert_eq!(why_text(&Why::GateSlot { running: 2, cap: 2 }), "Waiting for gate slot… 2/2");
-    assert_eq!(why_text(&Why::SameCard { card: 837 }), "Waiting for another task of #837");
+    assert_eq!(why_text(&Why::SameCard { card: 837 }), "Waiting for another task of this card");
     assert_eq!(why_text(&Why::Jobserver), "Waiting for jobserver…");
     assert_eq!(gb(0), "0,0");
     assert_eq!(duration(3_725), "1h 2m");

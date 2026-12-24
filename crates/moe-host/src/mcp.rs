@@ -38,10 +38,31 @@ pub struct Planned {
     pub unarchived: bool,
 }
 
+/// Turns every card a tool call names into its number, so nothing after this reads a written form (card #1123): `MOE-1099`, `moe-1099`,
+/// `#1099`, `"1099"` and `1099` are the same card. The code of another project is refused with the card that number is.
+pub fn number_cards(args: &mut Value) -> Result<(), String> {
+    fn number(v: &mut Value) -> Result<(), String> {
+        let Some(s) = v.as_str() else { return Ok(()) };
+        let card = moe_core::code::parse(s).ok_or_else(|| format!("{s:?} is not a card: write its code, like MOE-1099, or its number"))?;
+        let id = match card.code {
+            None => card.id,
+            Some(_) => crate::store::read("card by code", |db| Ok(db.resolve_card(&card).map_err(|e| e.to_string()))).unwrap_or_else(|| Err("could not read the board".into()))?,
+        };
+        *v = json!(id);
+        Ok(())
+    }
+    for key in ["card", "bundle"] {
+        args.get_mut(key).map_or(Ok(()), number)?;
+    }
+    for key in ["cards", "add", "remove", "depends_on"] {
+        args.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten().try_for_each(number)?;
+    }
+    Ok(())
+}
+
 /// The one role guard of the sessions MCP; `board_tool` keeps only the own-card/epoch check.
 pub fn check_role(tool: &str, args: &Value, role: &str) -> Result<(), String> {
-    let card = args["card"].as_i64().or_else(|| args["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
-    let from_lane = card.filter(|_| tool == "board_move").and_then(|c| crate::store::read("card", |db| db.card(c))).map(|c| c.lane);
+    let from_lane = args["card"].as_i64().filter(|_| tool == "board_move").and_then(|c| crate::store::read("card", |db| db.card(c))).map(|c| c.lane);
     crate::orchestra::cards::tool_allowed(role, tool, from_lane.as_deref(), args["lane"].as_str())
 }
 
@@ -71,7 +92,8 @@ impl Host {
     /// The Host's half of a sessions-MCP call (card #537): who called, the role guard, the target session and the tools that only read sessions.
     pub fn mcp_prepare(&mut self, tool: &str, args: &Value, from: Option<&str>, token: Option<&str>) -> McpPrepared {
         let auth = self.authenticate_call(tool, from, token);
-        let refused = check_role(tool, args, &auth.role);
+        let mut args = args.clone();
+        let refused = number_cards(&mut args).and_then(|()| check_role(tool, &args, &auth.role));
         let mut prepared = McpPrepared { auth, refused, target: None, text: None, delivery: None, stop: None };
         if prepared.refused.is_err() {
             return prepared;

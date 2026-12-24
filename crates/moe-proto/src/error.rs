@@ -44,6 +44,10 @@ pub enum Reason {
     NothingSelected,
     EmptyName,
     NameTaken,
+    /// A project's code is 2 to 5 letters from A to Z.
+    CodeInvalid,
+    /// Another project has this code.
+    CodeTaken,
     /// The folder does not exist, is not a folder or is not an absolute path.
     FolderMissing,
     /// The icon is not a file on this computer.

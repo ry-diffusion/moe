@@ -74,7 +74,7 @@ pub fn label_of(name: &str, argv: &[String], tag: Option<&str>) -> Label {
         let Some(script) = argv.get(at + 2) else { return Label { text: first.to_string(), job: false } };
         if let Some(m) = script.rfind(GATE_MARK) {
             let card = script[m + GATE_MARK.len()..].trim();
-            return Label { text: if card.is_empty() { "Gates".into() } else { format!("Gates {card}") }, job: true };
+            return Label { text: if card.is_empty() { "Gates".into() } else { format!("Gates {}", card.strip_prefix('#').and_then(|n| n.parse().ok()).map_or_else(|| card.to_string(), |id: i64| crate::store::code_of(id))) }, job: true };
         }
         return Label { text: format!("{first} -c {}", clip(script.trim(), 40)), job: false };
     }

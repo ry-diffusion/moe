@@ -74,6 +74,12 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
         return Some(Served::text(Err(e)));
     }
     let from = prep.auth.session;
+    // On the actor: a code is looked up in the database, and the desktop runs this future on its UI thread.
+    let args = match h.call_async("mcp_number_cards", move |_| { let mut args = args; crate::mcp::number_cards(&mut args).map(|()| args) }).await {
+        Some(Ok(args)) => args,
+        Some(Err(e)) => return Some(Served::text(Err(e))),
+        None => return Some(Served::text(Err(CLOSING.into()))),
+    };
     Some(match tool {
         "list_sessions" | "get_session" => Served::text(prep.text.unwrap_or_else(|| Err("no answer".into()))),
         "artifact" => Served::text(
@@ -184,7 +190,7 @@ async fn start_session(h: &HostHandle, a: &Value, from: Option<u64>) -> Served {
 /// `board_move`: the caller's own-card rule, the fenced write on moe-io (awaited: its result decides who owns the card) and then one Host
 /// message that lands the card and runs what follows (gates, notices, stops), the same for the desktop and the daemon (card #559).
 async fn board_move(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) -> Served {
-    let id = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
+    let id = a["card"].as_i64();
     let (Some(id), Some(lane)) = (id, a["lane"].as_str()) else { return Served::text(Err(if id.is_none() { "card is required" } else { "lane is required" }.into())) };
     // The start queue (card #737): a place in line, nothing else changes. Only the orchestrator orders the line.
     if let Some(n) = a["queue_position"].as_i64() {

@@ -187,6 +187,9 @@ pub enum Command {
         /// A picture on the host, by absolute path.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         icon: Option<String>,
+        /// The letters of its cards' codes, 2 to 5 (card #1123). The cards keep their numbers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
     },
     /// Takes the project off the list; its folder and sessions stay.
     RemoveProject { project: String },

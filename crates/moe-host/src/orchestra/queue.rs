@@ -86,7 +86,7 @@ impl Host {
     pub fn queue_card(&mut self, project: &Path, id: i64, place: QueuePlace) -> Result<usize, String> {
         let card = self.cached_card(id).ok_or("no such card")?;
         if card.lane != "inbox" {
-            return Err(format!("card #{id} is in {}: only inbox cards queue", card.lane));
+            return Err(format!("card {id_code} is in {}: only inbox cards queue", card.lane, id_code = crate::store::code_of(id)));
         }
         let key = project_key(project);
         let mine: Vec<Card> = self.cards_sorted.iter().filter(|c| c.project == key).cloned().collect();
@@ -103,14 +103,14 @@ impl Host {
             return Err("the start queue is off for this project (setting queue:<project>)".into());
         }
         if card.lane != "inbox" {
-            return Err(format!("card #{id} is in {}: only inbox cards have a place in line", card.lane));
+            return Err(format!("card {id_code} is in {}: only inbox cards have a place in line", card.lane, id_code = crate::store::code_of(id)));
         }
         let mut order = self.queue_ready(&project);
         order.retain(|c| *c != id);
         let at = (n.max(1) as usize - 1).min(order.len());
         order.insert(at, id);
         self.queue_reorder(&project, order);
-        Ok(format!("card #{id} is number {} in line", self.queue_place_of(&project, id).unwrap_or(at + 1)))
+        Ok(format!("card {id_code} is number {} in line", self.queue_place_of(&project, id).unwrap_or(at + 1), id_code = crate::store::code_of(id)))
     }
 
     /// Reorders the queue: `ids` first, in that order.
@@ -153,7 +153,7 @@ impl Host {
         let before = self.cached_card(victim).ok_or("no such card")?;
         let skey = before.session_key.clone().filter(|_| before.lane == "building" && !before.urgent).ok_or("only a building, non-urgent worker can be paused")?;
         let Some(sid) = self.sessions.iter().find(|s| s.key == skey).map(|s| s.id) else { return Err("the worker has no session".into()) };
-        let note = format!("paused for #{for_card}: a slot was needed; this card is first in line and resumes in the same session");
+        let note = format!("paused for {for_card_code}: a slot was needed; this card is first in line and resumes in the same session", for_card_code = crate::store::code_of(for_card));
         let key = project_key(Path::new(&before.project));
         let top = self.cards_sorted.iter().filter(|c| c.project == key && c.lane == "inbox").filter_map(|c| c.queue_pos).min().unwrap_or(0) - 1;
         let card = before.paused(&skey, Some(&note), moe_db::now(), top).map_err(|e| e.to_string())?;

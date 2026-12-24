@@ -199,6 +199,9 @@ pub struct ProjectsReply {
     /// The names the user gave, by project (card #1124); a project without one shows its folder's name.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub names: std::collections::BTreeMap<String, String>,
+    /// The letters of each project's card codes, by project (card #1123).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub codes: std::collections::BTreeMap<String, String>,
 }
 
 /// `ListSessions`.

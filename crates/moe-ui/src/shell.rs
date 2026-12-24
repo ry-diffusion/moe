@@ -504,6 +504,8 @@ pub trait ShellReads {
     fn is_open(&self, sid: u64, idx: usize) -> bool;
     /// The title of card `id` on the board, when it is there.
     fn card_title(&self, id: i64) -> Option<String>;
+    /// How card `id` is written: `MOE-1099`, or `#1099` when it is not known here.
+    fn card_code(&self, id: i64) -> String;
     /// The "show thinking" setting: thoughts draw open.
     fn thinking_expanded(&self) -> bool;
     /// How much of the work the chat shows.

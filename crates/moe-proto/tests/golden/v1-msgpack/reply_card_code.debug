@@ -1,0 +1,43 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Card(
+            CardView {
+                id: 7,
+                code: "ZED-7",
+                title: "t",
+                lane: Ready,
+                urgent: false,
+                spec: "",
+                note: "",
+                worker: None,
+                orchestrator: false,
+                branch: None,
+                attempts: 0,
+                tokens: 0,
+                depends_on: [],
+                consequences: None,
+                project: "",
+                created_at: 0,
+                external_id: None,
+                blockers: [],
+                frames: [],
+                design_checked: false,
+                sent_back: false,
+                persona: None,
+                pack_id: None,
+                bundle: false,
+                model: None,
+                agent: None,
+                queue_place: None,
+            },
+        ),
+    },
+}

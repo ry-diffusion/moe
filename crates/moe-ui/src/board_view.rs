@@ -342,7 +342,7 @@ impl Ui {
 
         let pick = self.design_pick_view(shell, &p, cx);
         let watcher_panel = self.watcher_panel_view(shell, project, &p, cx);
-        let pack_detail = self.pack_detail_view(shell.i18n(), &p, cx);
+        let pack_detail = self.pack_detail_view(shell, &p, cx);
         v_flex()
             .size_full()
             .relative()
@@ -638,7 +638,7 @@ impl Ui {
         let wid = worker.map(moe_proto::SessionRead::id);
         let (id, title) = (c.id, c.title.clone());
         // Wraps: the chips (waits for, attempt) must never push the card wider than its lane.
-        let mut top_meta = h_flex().w_full().min_w_0().flex_wrap().items_center().gap(z(SP_2)).child(div().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("#{id}")));
+        let mut top_meta = h_flex().w_full().min_w_0().flex_wrap().items_center().gap(z(SP_2)).child(div().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(c.code()));
         if c.urgent {
             top_meta = top_meta.child(div().px(z(SP_2)).py(z(SP_1)).rounded_full().bg(p.tint(p.red)).text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.red).child(i.t("card-urgent")));
         }
@@ -688,7 +688,7 @@ impl Ui {
         }
         let blockers = &c.blockers;
         if !blockers.is_empty() && c.lane != Lane::Done {
-            let refs = blockers.iter().map(|b| format!("#{}", b.id)).collect::<Vec<_>>().join(", ");
+            let refs = blockers.iter().map(|b| shell.card_code(b.id)).collect::<Vec<_>>().join(", ");
             top_meta = top_meta.child(div().px(z(SP_2)).py(z(SP_1)).rounded_full().bg(p.tint(p.amber)).text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.amber).child(i.ta("card-waits-for", &[("deps", refs.into())])));
         }
         let report = c.consequences.clone();
@@ -931,10 +931,10 @@ impl Ui {
                     .bg(p.fill)
                     .when(draggable, |d| d.cursor_grab().hover(move |s| s.bg(p.hover)))
                     .child(div().debug_selector(move || format!("member-{mid}-{}", state.code())).flex_none().child(state_icon))
-                    .child(div().flex_none().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("#{mid}")))
+                    .child(div().flex_none().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(m.code()))
                     .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_SM)).text_color(p.text).child(m.title.clone()))
                     .child(div().flex_none().text_size(z(TXT_SM)).text_color(state_color).child(i.t(&format!("bundle-state-{}", state.code()))))
-                    .when(draggable, |d| d.on_drag(DragCard { id: mid, title: mtitle, pack: Some(id), free: false }, |d, _, _, cx| cx.new(|_| d.clone())))
+                    .when(draggable, |d| d.on_drag(DragCard { id: mid, code: m.code(), title: mtitle, pack: Some(id), free: false }, |d, _, _, cx| cx.new(|_| d.clone())))
                     .moe_context_menu(move |menu, _, _| fill_menu(menu, &entity, &proj, menu_entries.clone()))
             }))
         });
@@ -1007,7 +1007,7 @@ impl Ui {
             .when_some(chips, gpui::ParentElement::child)
             .when_some(branch_pill, gpui::ParentElement::child)
             .when_some(worker_footer, gpui::ParentElement::child)
-            .on_drag(DragCard { id, title, pack: None, free }, |d, _, _, cx| cx.new(|_| d.clone()))
+            .on_drag(DragCard { id, code: c.code(), title, pack: None, free }, |d, _, _, cx| cx.new(|_| d.clone()))
             .when(free, |d| {
                 d.tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(picked_tip.clone()).build(window, cx))
             })
@@ -1078,8 +1078,8 @@ impl Ui {
     }
 
     /// The details of a bundle (card #697), over the board: its own spec and log, then each member's. None when closed.
-    fn pack_detail_view<V: ShellReads + ShellActions>(&self, i: &moe_i18n::I18n, p: &Pal, cx: &mut Context<V>) -> Option<AnyElement> {
-        let p = *p;
+    fn pack_detail_view<V: ShellReads + ShellActions>(&self, shell: &V, p: &Pal, cx: &mut Context<V>) -> Option<AnyElement> {
+        let (i, p) = (shell.i18n(), *p);
         let mono = cx.theme().mono_font_family.clone();
         let d = self.board.pack_detail.as_ref()?;
         let pack = d.pack;
@@ -1102,7 +1102,7 @@ impl Ui {
                             h_flex()
                                 .w_full()
                                 .gap(z(SP_2))
-                                .child(div().flex_none().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("#{}", part.id)))
+                                .child(div().flex_none().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(shell.card_code(part.id)))
                                 .child(div().flex_1().min_w_0().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(part.title.clone())),
                         )
                         .child(section(i.t("bundle-detail-spec")))
@@ -1142,7 +1142,7 @@ impl Ui {
                         .border_b_1()
                         .border_color(p.line)
                         .child(icon(ph!("package"), 14., p.acc))
-                        .child(div().flex_1().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.ta("bundle-detail-title", &[("id", pack.into())])))
+                        .child(div().flex_1().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.ta("bundle-detail-title", &[("id", shell.card_code(pack).into())])))
                         .child(div().id("pack-detail-close").debug_selector(|| "pack-detail-close".into()).cursor_pointer().child(icon(ph!("x"), 13., p.subtle)).on_click(cx.listener(|this, _, _, cx| {
                             this.ui_mut().board.pack_detail = None;
                             cx.notify();
@@ -1206,7 +1206,7 @@ impl Ui {
                         .items_center()
                         .border_b_1()
                         .border_color(p.line)
-                        .child(div().flex_1().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.ta("card-link-design-title", &[("id", card.into())])))
+                        .child(div().flex_1().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.ta("card-link-design-title", &[("id", shell.card_code(card).into())])))
                         .child(div().id("design-pick-close").cursor_pointer().child(icon(ph!("x"), 13., p.subtle)).on_click(cx.listener(|this, _, _, cx| {
                             this.ui_mut().board.design_pick = None;
                             cx.notify();

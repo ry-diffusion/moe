@@ -99,10 +99,10 @@ pub fn record_ack(c: &Card, report: &Report, stored: bool) -> bool {
 /// `AcknowledgeConsequences`: the user says go ahead without spawning anything; a later `spawn_worker` finds the mark.
 pub fn acknowledge_consequences(c: &Card) -> Result<String, String> {
     let Some(report) = gate_report(c) else {
-        return Err(format!("card #{} has no consequences report yet; Moe is computing it. Try again then.", c.id));
+        return Err(format!("card {} has no consequences report yet; Moe is computing it. Try again then.", c.code()));
     };
     let wrote = record_ack(c, &report, ack_stored(c));
-    Ok(if wrote { format!("consequences acknowledged on card #{}", c.id) } else { format!("card #{} needs no acknowledgement (none pending)", c.id) })
+    Ok(if wrote { format!("consequences acknowledged on card {}", c.code()) } else { format!("card {} needs no acknowledgement (none pending)", c.code()) })
 }
 
 pub fn spec_report(c: &Card) -> Option<Report> {
@@ -274,7 +274,7 @@ impl ReportContext {
             .map(|c| {
                 let branch = c.branch.as_deref().unwrap_or("no branch");
                 let head = refs.get(branch).map(ToString::to_string);
-                OtherWork { id: c.id, description: format!("#{} {} ({}, {branch})", c.id, c.title, c.lane), head }
+                OtherWork { id: c.id, description: format!("{} {} ({}, {branch})", c.code(), c.title, c.lane), head }
             })
             .collect();
         work.sort_unstable_by_key(|c| c.id);
@@ -622,7 +622,7 @@ impl Host {
             return None;
         }
         tracing::warn!(card = card.id, kind, why, "consequences: no report; work proceeds without it");
-        Some(format!("Consequences report unavailable for card #{} ({kind}: {}); it proceeds without one.", card.id, short(why, 160)))
+        Some(format!("Consequences report unavailable for card {} ({kind}: {}); it proceeds without one.", card.code(), short(why, 160)))
     }
 
     /// The gate in front of a worker (`spawn_worker`, and so Autopilot; ADR 0030). Records the user's acknowledgement when given.
@@ -639,7 +639,7 @@ impl Host {
             if self.consequences.unavailable_with(cli, card.id, &spec_key(card)) {
                 return GateStep::StartUnreported;
             }
-            return GateStep::WaitForReport(format!("card #{} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.id));
+            return GateStep::WaitForReport(format!("card {} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.code()));
         };
         if acknowledged {
             record_ack(card, &report, stored_ack);
@@ -647,7 +647,7 @@ impl Host {
         let acked = acknowledged || stored_ack;
         let cq::Gate::Ask(question) = cq::gate(&report, true, acked) else { return GateStep::Start };
         tracing::info!(card = card.id, max = report.max_axis(), irreversible = report.irreversible, "consequences gate: card goes to needs_you");
-        let reply = format!("card #{} was not started: its consequences are high (max friction {}/5{}), so it waits in needs_you for the user. If the user says to go ahead, call spawn_worker again with acknowledged=true.", card.id, report.max_axis(), if report.irreversible { ", irreversible" } else { "" });
+        let reply = format!("card {} was not started: its consequences are high (max friction {}/5{}), so it waits in needs_you for the user. If the user says to go ahead, call spawn_worker again with acknowledged=true.", card.code(), report.max_axis(), if report.irreversible { ", irreversible" } else { "" });
         GateStep::Hold { question, council: !report.irreversible, reply }
     }
 }

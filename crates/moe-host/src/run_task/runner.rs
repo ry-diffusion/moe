@@ -63,7 +63,7 @@ fn save(r: &Record) {
 
 pub fn why_of(queue: &str, hold: &Hold) -> Why {
     match hold {
-        Hold::Behind { ahead, head } => Why::Behind { queue: queue.to_string(), place: ahead + 1, head: head.as_ref().map(|h| h.label.clone()), head_card: head.as_ref().and_then(|h| h.card) },
+        Hold::Behind { ahead, head } => Why::Behind { queue: queue.to_string(), place: ahead + 1, head: head.as_ref().map(|h| h.card.map_or_else(|| h.label.clone(), crate::store::code_of)), head_card: head.as_ref().and_then(|h| h.card) },
         Hold::Full { held, cap } => Why::Full { queue: queue.to_string(), held: *held, cap: *cap },
         Hold::Refused(Refusal::Load { load, max, .. }) => Why::Cpu { load: *load, max: *max },
         Hold::Refused(Refusal::Ram { free, min }) => Why::Ram { free: *free, min: *min },

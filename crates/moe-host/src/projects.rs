@@ -205,6 +205,19 @@ impl Host {
         true
     }
 
+    /// The letters of each listed project's card codes; one that has no code yet gets its suggestion now.
+    pub fn project_codes(&self) -> std::collections::BTreeMap<String, String> {
+        let known = crate::store::read("project codes", moe_db::Db::project_codes).unwrap_or_default();
+        self.projects
+            .iter()
+            .filter_map(|p| {
+                let key = crate::orchestra::project_key(p);
+                let code = known.get(&key).cloned().or_else(|| crate::store::with("project code", |db| db.ensure_project_code(&key)))?;
+                Some((p.display().to_string(), code))
+            })
+            .collect()
+    }
+
     /// Takes the project out of the list (its folder and sessions stay on disk).
     pub fn remove_project(&mut self, project: &Path) {
         self.projects.retain(|p| p != project);

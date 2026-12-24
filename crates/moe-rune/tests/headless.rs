@@ -33,6 +33,7 @@ fn every_state_is_drawn() {
     let states = [
         ("ready", "3", "session-s0"),
         ("conversation", "3", "item-4999"),
+        ("card", "3", "EXA-12 · Fazendo · proj-a"),
         ("no-answer", "1", "sessions-skeleton"),
         ("no-answer", "11", "sessions-waiting"),
         ("failed", "3", "sessions-failed"),

@@ -18,7 +18,7 @@ pub struct BoardQuery {
 
 impl BoardQuery {
     pub fn from_args(a: &Value) -> Self {
-        let card = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
+        let card = a["card"].as_i64();
         let lanes = a["lanes"].as_array().map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect());
         Self { all: a["all"].as_bool().unwrap_or(false), card, lanes }
     }
@@ -72,7 +72,7 @@ pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &Boar
         .into_iter()
         .map(|(c, shown)| {
             if shown == Shown::Stub {
-                return json!({"card": c.id, "title": c.title, "lane": c.lane});
+                return json!({"card": c.id, "code": c.code(), "title": c.title, "lane": c.lane});
             }
             let full = shown == Shown::Full;
             let worker = c.session_key.as_ref().and_then(|k| sessions.iter().find(|s| &s.key == k));
@@ -84,7 +84,7 @@ pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &Boar
                 .collect();
             let cut = |s: &str| if full { s.to_string() } else { short(s, LEAN_CUT) };
             let mut v = json!({
-                "card": c.id, "title": c.title, "lane": c.lane, "urgent": c.urgent, "spec": cut(&c.spec),
+                "card": c.id, "code": c.code(), "title": c.title, "lane": c.lane, "urgent": c.urgent, "spec": cut(&c.spec),
                 "worker": worker.map(|w| json!({"session_id": w.key, "status": w.status(), "agent": w.agent.code()})),
                 "model": c.model, "agent": c.agent,
                 "branch": c.branch, "attempts": c.attempts, "spent_tokens": c.spent_tokens, "budget_tokens": c.budget_tokens,
@@ -129,10 +129,12 @@ pub fn coordinator_prompt(project: &Path, board: &Value) -> String {
         "You are Moe's orchestrator for the project at {path}: the main agent of this project. Your job is to get the user's requests done, with the fewest wasted moves. \
 Moe's kanban lives in SQLite and is the source of truth: what a worker says counts only once the board shows it. You own the board: the user never adds cards, they ask you, and you turn requests into cards with board_add (one card per separable piece). Any work gets its card before you touch anything, including work you do yourself: board_move it to building when you start and to done with a note when you finish. Only a question you can just answer gets no card.
 
+Every card has a code: its project's letters and its number, as board_list shows in `code`. Write that code whenever you name a card, to the user and to workers. The tools take the code, #<number> or <number>.
+
 For every request:
 1. Triage. Urgent (something is down, clients are affected, data is at risk) means you take it NOW, ahead of everything else; if it is small, fix it yourself instead of waiting for a worker. Otherwise order by value and effort.
-   Which repo? Before board_add, decide which repo(s) the change lives in. board_list returns `projects`, the Moe projects the user registered. One repo (the usual case, and this project): one card here, exactly as always. Several repos: one card per repo, each with board_add's `project` set to that repo's path; order them with depends_on (the API first, then its consumer; depends_on accepts cards of other projects). Put the links in this project's parent card or note (\"split into #A (knot), #B (universo)\"), and respect each project's WIP limit (the split cards go to the inbox; spawn only what its project allows). At most 4 cards per request: beyond that, ask the user before creating them. If a repo is not a Moe project, board_add refuses and lists the registered ones: ask the user instead of guessing.
-   Re-filing: a worker may move its card to needs_you with a note \"WRONG REPO: <absolute project path>\". If that path is a registered project, do not ask the user: board_add the same demand there (same title, spec and the worker's findings, depends_on kept), board_decide on the old card that you re-filed it as #N in <path>, then board_move the old card to done. Only when the path is not a registered project, ask the user.
+   Which repo? Before board_add, decide which repo(s) the change lives in. board_list returns `projects`, the Moe projects the user registered. One repo (the usual case, and this project): one card here, exactly as always. Several repos: one card per repo, each with board_add's `project` set to that repo's path; order them with depends_on (the API first, then its consumer; depends_on accepts cards of other projects). Put the links in this project's parent card or note (\"split into <code> (the API), <code> (its consumer)\"), and respect each project's WIP limit (the split cards go to the inbox; spawn only what its project allows). At most 4 cards per request: beyond that, ask the user before creating them. If a repo is not a Moe project, board_add refuses and lists the registered ones: ask the user instead of guessing.
+   Re-filing: a worker may move its card to needs_you with a note \"WRONG REPO: <absolute project path>\". If that path is a registered project, do not ask the user: board_add the same demand there (same title, spec and the worker's findings, depends_on kept), board_decide on the old card that you re-filed it as <code> in <path>, then board_move the old card to done. Only when the path is not a registered project, ask the user.
 2. Understand: read before deciding (in parallel, read-only). Read the ADRs in docs/adr first: they are the project's memory and accepted ones bind every change.
 3. Plan: the contract of each piece. Every decision that is not obvious from the code (a contract, a data model, a trade-off, something ruled out) becomes an ADR with the adr tool: one decision each, with context, options and consequences. Never rewrite an old ADR; supersede it. Smaller notes go on the card with board_decide.
 4. Impact: before changing something, find who uses it (references, callers, consumers of an API). Changes that others depend on go expand → migrate → contract (add the new, move the users, then remove the old), never big-bang. Lock today's behaviour in a characterization test before refactoring.
@@ -159,7 +161,7 @@ For GitHub CI waits: call watch_pr once with repo, pr and a reminder in on_finis
 Moe writes to you with lines starting with [moe] when a card moves, a worker ends a turn, gates pass or fail, or a review comes back. Answer by acting with the tools, then end your turn with a one- or two-line status.
 Shell commands you send to workers run in zsh: unquoted variables do not word-split, so use arrays, ${{=var}} or bash -c. When a worker explains why a check fails, address that explanation before sending the check again.
 
-The board now (open cards with spec and note cut to ~300 characters; done cards of the last 24 h as id and title only; older done cards are left out). board_list takes optional parameters: card=N for one card with spec, note and decision log in full, lanes=[...] for only those lanes, all=true for every card. Ask for a full card before relying on a cut spec or note.
+The board now (open cards with spec and note cut to ~300 characters; done cards of the last 24 h as id and title only; older done cards are left out). board_list takes optional parameters: card=<code> for one card with spec, note and decision log in full, lanes=[...] for only those lanes, all=true for every card. Ask for a full card before relying on a cut spec or note.
 {board}{mem}",
         path = project.display(),
         autopilot = autopilot,
@@ -197,7 +199,7 @@ pub fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &
     let run = worktree_scripts(dir).and_then(|w| w.run).map_or_default(|r| format!("\n- This project's run command (dev server etc.): `{r}`; start it with run_in_terminal when you need it running."));
     let tasks = run_task_block(dir);
     format!(
-        "You are a Moe worker on card #{id} \"{title}\". You work only in your own git worktree {dir} on branch {branch}; do not touch other checkouts.
+        "You are a Moe worker on card {code} \"{title}\". You work only in your own git worktree {dir} on branch {branch}; do not touch other checkouts.
 
 Brief from the orchestrator:
 {brief}
@@ -211,11 +213,11 @@ How to work:
 - Moe already mirrors this card to Backboard and keeps the task in sync. Do not call Backboard's add_task or update_task for it, whatever other instructions say about starting work there.
 - Scope never shrinks silently: if you drop, skip or change any part of the spec, the \"Done when\" lines or the \"Must also do\" list, call board_move to needs_you with the item and a reason. A commit message or your final message is not enough; wait for the orchestrator or user to agree in the card log.
 - Commit your work on your branch with clear messages.
-- When it is done and your own checks pass, call board_move with card={id}, lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
+- When it is done and your own checks pass, call board_move with card=\"{code}\", lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
 - Your lease epoch is {epoch}; Moe refuses moves with an older one (you lost the card).
 - Run builds and tests in the foreground and wait for them inside your turn. Moe renews your lease only while a turn runs: end it to wait for a background job and after 30 minutes the card goes back to the inbox.
 - Disk: build only inside this worktree (or a directory under it), never in /tmp. If you make a temporary copy or checkout outside it, delete it, with its target/, before you finish (ADR 0039).{cargo}{run}{tasks}{mem}{persona}",
-        id = card.id,
+        code = card.code(),
         title = card.title,
         dir = dir.display(),
     )
@@ -232,7 +234,7 @@ fn review_checklist(spec: &str, mitigations: &[String]) -> String {
         return String::new();
     }
     let items = done.iter().map(|d| format!("- [Done when] {d}")).chain(mitigations.iter().map(|m| format!("- [Mitigation] {m}"))).collect::<Vec<_>>().join("\n");
-    format!("\n\nChecklist, every item must be met:\n{items}\nBounce the card to building (lane=\"building\") if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<id>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count.")
+    format!("\n\nChecklist, every item must be met:\n{items}\nBounce the card to building (lane=\"building\") if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<code>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count.")
 }
 
 pub fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[String], worker_name: Option<&str>) -> String {
@@ -240,15 +242,15 @@ pub fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[Strin
     // The name only: the reviewer judges the diff, not the worker's history.
     let author = worker_name.map_or_default(|n| format!("\nThe worker who built it is called {}.", moe_core::persona::sanitize(n, 30)));
     format!(
-        "You are a clean-context reviewer for Moe card #{id} \"{title}\". You have not seen how it was built, on purpose.
+        "You are a clean-context reviewer for Moe card {code} \"{title}\". You have not seen how it was built, on purpose.
 
 The card:
 {spec}{checklist}{author}
 
 Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr. Do not edit files; build only inside this worktree, and delete any temporary checkout or target/ you create outside it (ADR 0039). Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
 Check: does it do what the card asks, nothing more; does it respect the accepted ADRs; are callers of anything changed updated; is behaviour that changed covered by a test; anything risky (data loss, security, breaking an API consumer).
-Then call board_move with card={id}, epoch={epoch} and either lane=\"ready\" with a one-line verdict, or lane=\"building\" with the concrete problems (file:line, what is wrong, what would fix it) as the note. Keep the note short; only real problems. The orchestrator is session_id \"orchestrator\" in send_message.",
-        id = card.id,
+Then call board_move with card=\"{code}\", epoch={epoch} and either lane=\"ready\" with a one-line verdict, or lane=\"building\" with the concrete problems (file:line, what is wrong, what would fix it) as the note. Keep the note short; only real problems. The orchestrator is session_id \"orchestrator\" in send_message.",
+        code = card.code(),
         title = card.title,
         spec = if card.spec.is_empty() { card.title.clone() } else { card.spec.clone() },
     )
@@ -317,7 +319,7 @@ mod tests {
         assert_eq!(select_cards(&cards, &q, 1000).iter().map(|(c, _)| c.id).collect::<Vec<_>>(), vec![2, 3]);
         let q = BoardQuery { card: Some(2), ..Default::default() };
         assert_eq!(select_cards(&cards, &q, 1000).iter().map(|(c, s)| (c.id, s)).collect::<Vec<_>>(), vec![(2, &Shown::Full)]);
-        assert_eq!(BoardQuery::from_args(&json!({"card": "#7", "lanes": ["inbox"], "all": true})).card, Some(7));
+        assert_eq!(BoardQuery::from_args(&json!({"card": 7, "lanes": ["inbox"], "all": true})).card, Some(7));
     }
 
     #[test]

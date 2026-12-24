@@ -112,6 +112,9 @@ impl Lane {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CardView {
     pub id: i64,
+    /// How the card is written: its project's code and its number, `MOE-1099` (card #1123). Additive in v1: read it through [`CardView::code`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub code: String,
     pub title: String,
     pub lane: Lane,
     #[serde(default)]
@@ -243,6 +246,11 @@ fn is_zero(n: &i64) -> bool {
 }
 
 impl CardView {
+    /// `MOE-1099`, or `#1099` from a Host older than the codes.
+    pub fn code(&self) -> String {
+        if self.code.is_empty() { moe_core::code::write(None, self.id) } else { self.code.clone() }
+    }
+
     /// Held by a worker in `building` or `needs_you`: the cards the WIP limit counts (`moe_db::Card::in_wip`).
     pub fn in_wip(&self) -> bool {
         self.worker.is_some() && !self.orchestrator && matches!(self.lane, Lane::Building | Lane::NeedsYou)

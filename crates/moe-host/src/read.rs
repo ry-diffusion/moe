@@ -21,6 +21,7 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
     let stub = *shown == Shown::Stub;
     CardView {
         id: c.id,
+        code: c.code(),
         title: c.title.clone(),
         lane: Lane::from_code(&c.lane).unwrap_or(Lane::Inbox),
         urgent: c.urgent,
@@ -97,7 +98,7 @@ impl Host {
     pub fn read_command(&self, cmd: &Command, caller: Option<u64>, board_version: u64) -> Result<Reply, Failure> {
         match cmd {
             Command::Ping => Ok(Reply::Pong),
-            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()), names: self.project_names.clone() }.into()),
+            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()), names: self.project_names.clone(), codes: self.project_codes() }.into()),
             Command::ListSessions { all, status, project, session_id } => {
                 let status = match status {
                     Some(s) => Some(status_code(*s).ok_or_else(|| ProtoError::new(ErrorCode::BadRequest, "unknown status"))?),
@@ -146,7 +147,7 @@ impl Host {
             Command::GetCard { card, project } => {
                 let q = BoardQuery { card: Some(*card), ..BoardQuery::default() };
                 let mut v = self.card_views(project.as_deref(), &q);
-                let mut found = v.pop().ok_or_else(|| not_found(format!("no card #{card}")))?;
+                let mut found = v.pop().ok_or_else(|| not_found(format!("no card {card_code}", card_code = crate::store::code_of(card))))?;
                 found.depends_on = crate::store::read("card deps", |db| db.card_deps(found.id)).unwrap_or_default();
                 Ok(found.into())
             }

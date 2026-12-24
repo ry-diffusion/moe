@@ -154,9 +154,9 @@ pub fn stuck_wait_notice(card: i64, limit_min: u64, running: usize, disk: Option
     match disk {
         Some((free, need)) => {
             let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
-            format!("[moe] gates waiting for disk: card #{card} has waited {limit_min} min; esperando disco: {:.1} GiB livres, precisa de {:.1} GiB. Free space (or lower min_free_gb); the gates start by themselves. {running} gate(s) hold slots now.", gib(free), gib(need))
+            format!("[moe] gates waiting for disk: card {card_code} has waited {limit_min} min; esperando disco: {:.1} GiB livres, precisa de {:.1} GiB. Free space (or lower min_free_gb); the gates start by themselves. {running} gate(s) hold slots now.", gib(free), gib(need), card_code = crate::store::code_of(card))
         }
-        None => format!("[moe] gate slots look stuck: card #{card} has waited {limit_min} min for a gate slot (limit {limit_min} min); a slot may be held by a process that never ended. {running} gate(s) hold slots now."),
+        None => format!("[moe] gate slots look stuck: card {card_code} has waited {limit_min} min for a gate slot (limit {limit_min} min); a slot may be held by a process that never ended. {running} gate(s) hold slots now.", card_code = crate::store::code_of(card)),
     }
 }
 
@@ -218,7 +218,7 @@ pub fn forget_card(card: i64) {
 }
 
 pub fn enospc_notice(card: i64) -> String {
-    format!("[moe] gates of card #{card} stopped for a full disk; the card stays in validating and its gate went back to the queue (it waits for disk before it starts again, no heal attempt counted). Free disk to speed it up; this notice is sent once per card.")
+    format!("[moe] gates of card {card_code} stopped for a full disk; the card stays in validating and its gate went back to the queue (it waits for disk before it starts again, no heal attempt counted). Free disk to speed it up; this notice is sent once per card.", card_code = crate::store::code_of(card))
 }
 
 /// Whether the urgent sweep should run now for waiting gates: some wait, and none ran in the last two minutes.

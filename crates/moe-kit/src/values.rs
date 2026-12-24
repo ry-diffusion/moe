@@ -1,7 +1,7 @@
 //! Today's colours, measures and letters (`crates/moe-ui/src/theme.rs`, `scale.rs` and `sidebar_measures.rs`), copied, not imported: this
 //! crate must not bring the old interface along. A test here compares the numbers with those files while they exist.
 
-use rune::{Color, Shadow, TextStyle};
+use rune::{Color, PillStyle, Shadow, TextStyle};
 use rune_kit::{
     BadgeMetrics, ButtonMetrics, BySize, DialogMetrics, FieldMetrics, IconButtonMetrics,
     KeybindMetrics, Kit, PopupRowMetrics, ProgressMetrics, SegmentedLook, SegmentedMetrics,
@@ -109,6 +109,30 @@ pub fn colours(dark: bool) -> Colours {
         bubble: c(0x303030, 0xEDEDED),
         button_ink: c(0x10151C, 0xFFFFFF),
     }
+}
+
+/// The colours a project may have: the code of its cards is written in one. (dark, light)
+const INKS: [(u32, u32); PROJECT_INKS] = [
+    (0x8ABDF5, 0x2559AB),
+    (0x7FD08C, 0x246338),
+    (0xF0A94A, 0x7A4E00),
+    (0xD3AFF6, 0x6B3FA8),
+    (0xF5A5C8, 0xA12C67),
+    (0x68CFCF, 0x0F6262),
+    (0xF5A19A, 0xA32E25),
+    (0xBCC965, 0x545C12),
+];
+pub const PROJECT_INKS: usize = 8;
+
+/// The chip a card's code is drawn as in running text. `i` is one of [`PROJECT_INKS`].
+pub fn code_pill(dark: bool, i: usize) -> PillStyle {
+    let (d, l) = INKS[i % PROJECT_INKS];
+    let ink = Color::srgb(if dark { d } else { l });
+    PillStyle::new()
+        .bg(ink.alpha(if dark { 0.16 } else { 0.12 }))
+        .fg(ink)
+        .radius(RAD_SM)
+        .pad_x(SP_1)
 }
 
 /// `rune-kit`'s values, all replaced by ours.
@@ -374,6 +398,22 @@ mod tests {
     fn contrast(a: Color, b: Color) -> f32 {
         let (a, b) = (a.luminance(), b.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn a_cards_code_is_readable_on_its_chip_in_every_project_colour() {
+        for dark in [false, true] {
+            let k = kit(dark, Moves::default());
+            // The conversation, and a person's bubble in it.
+            for surface in [k.c.bg_base, k.c.layer_02] {
+                for i in 0..PROJECT_INKS {
+                    let pill = code_pill(dark, i);
+                    let (ink, chip) = (pill.fg.unwrap(), over(pill.bg.unwrap(), surface));
+                    let is = contrast(ink, chip);
+                    assert!(is >= 4.5, "dark {dark}, colour {i}: {is}");
+                }
+            }
+        }
     }
 
     #[test]

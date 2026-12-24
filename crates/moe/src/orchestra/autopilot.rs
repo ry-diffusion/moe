@@ -68,7 +68,7 @@ impl Moe {
             return;
         }
         let title = self.i18n.ta("autopilot-landed", &[("n", (landed.len() as i64).into())]);
-        let list = landed.iter().map(|(id, t, _)| format!("#{id} {t}")).collect::<Vec<_>>().join("\n");
+        let list = landed.iter().map(|(id, t, _)| format!("{} {t}", self.door_card_code(*id))).collect::<Vec<_>>().join("\n");
         tracing::info!(n = landed.len(), "autopilot: a batch landed");
         self.notify_user(&title, &short(&list, 300), landed[0].0);
         self.notify("autopilot-landed", Notification { title, body: Some(list), color: Color::Green, progress: Progress::None, sticky: false, buttons: vec![] });

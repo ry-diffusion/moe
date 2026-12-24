@@ -670,6 +670,11 @@ impl Moe {
         Some(super::cache::CardBrief { project: std::path::PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" })
     }
 
+    /// How card `id` is written (`MOE-1099`), from the cards in memory.
+    pub(crate) fn door_card_code(&self, id: i64) -> String {
+        self.snap.cards_by_id.get(&id).map_or_else(|| moe_core::code::write(None, id), moe_db::Card::code)
+    }
+
     /// (lane, sent back, in review, being integrated)
     pub(crate) fn door_card_badge_state(&self, id: i64) -> Option<(String, bool, bool, bool)> {
         let c = self.snap.cards_by_id.get(&id)?;

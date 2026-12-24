@@ -44,7 +44,7 @@ test("only new work is imported: no worker tasks, no titles of open cards", () =
   assert.ok(importable(task({ session: "acp-chat", branch: "moe:main" }), "moe", cards, workers));
   assert.ok(!importable(task({ title: "  corrigir   LOGIN " }), "moe", cards, workers), "same title as an open card");
   assert.ok(importable(task({ title: "Exportar relatório" }), "moe", cards, workers), "a done card does not block");
-  assert.ok(isWorkerBranch("moe:moe/card-2") && !isWorkerBranch("moe:moe/card-x") && !isWorkerBranch(null));
+  assert.ok(isWorkerBranch("moe:moe/card-2") && isWorkerBranch("moe:moe/ZED-2") && !isWorkerBranch("moe:moe/zed-2") && !isWorkerBranch("moe:moe/card-x") && !isWorkerBranch(null));
 });
 
 test("importable works in the plugin engine, which has no String.prototype.normalize", () => {

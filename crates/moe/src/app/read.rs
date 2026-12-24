@@ -333,6 +333,10 @@ impl moe_ui::shell::ShellReads for Moe {
         self.door_card(id).map(|c| c.title)
     }
 
+    fn card_code(&self, id: i64) -> String {
+        self.door_card_code(id)
+    }
+
     fn thinking_expanded(&self) -> bool {
         self.thinking_expanded
     }
