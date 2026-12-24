@@ -211,6 +211,15 @@ pub struct Card {
     pub queue_pos: Option<i64>,
     /// The worker session a preemption paused on this card: the next spawn resumes that very session instead of starting a new one.
     pub paused_session: Option<String>,
+    /// The card's issue on GitHub (card MOE-1160, ADR 0146).
+    #[serde(default)]
+    pub issue: Option<i64>,
+    /// The GitHub login of the person who does this card, in place of a worker: no worker starts on it.
+    #[serde(default)]
+    pub person: Option<String>,
+    /// A person said the spec may be shown outside. Every other card's never is.
+    #[serde(default)]
+    pub public_spec: bool,
 }
 
 /// What [`Db::edit_card`] changes: only the fields that are given (card #1125). An empty `model` or `agent` clears it.
@@ -396,7 +405,8 @@ CREATE TABLE IF NOT EXISTS cards(
   lease_epoch INTEGER NOT NULL DEFAULT 0, lease_until INTEGER, heartbeat_at INTEGER,
   attempts INTEGER NOT NULL DEFAULT 0, heal_attempts INTEGER NOT NULL DEFAULT 0, budget_tokens INTEGER, spent_tokens INTEGER NOT NULL DEFAULT 0, agent_secs INTEGER NOT NULL DEFAULT 0,
   external_id TEXT UNIQUE, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-  pack_id INTEGER, bundle INTEGER NOT NULL DEFAULT 0, model TEXT, agent TEXT, queue_pos INTEGER, paused_session TEXT);
+  pack_id INTEGER, bundle INTEGER NOT NULL DEFAULT 0, model TEXT, agent TEXT, queue_pos INTEGER, paused_session TEXT,
+  issue INTEGER, person TEXT, public_spec INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS cards_project ON cards(project, lane);
 CREATE TABLE IF NOT EXISTS card_events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -530,6 +540,9 @@ const MIGRATIONS: &[Migration] = &[
         let projects = conn.prepare("SELECT project FROM cards GROUP BY project ORDER BY COUNT(*) DESC, MIN(id)")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
         projects.iter().try_for_each(|p| ensure_code(conn, p).map(|_| ()))
     },
+    // 13 -> 14: `cards.issue`, `cards.person`, `cards.public_spec`, `github_boards` and `github_cards` (card MOE-1160, ADR 0146). Additive:
+    // every existing card has no issue and no person, and its spec is private.
+    github::create,
 ];
 
 const CODES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS project_codes(project TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE);";
@@ -674,9 +687,11 @@ fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
 }
 
 mod bundle;
+mod github;
+pub use github::GithubRow;
 pub use bundle::{MAX_MEMBERS, SPEC_MARK, compose_spec, member_move_refusal};
 
-const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle, model, agent, queue_pos, paused_session, (SELECT code FROM project_codes p WHERE p.project = cards.project)";
+const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs, pack_id, bundle, model, agent, queue_pos, paused_session, (SELECT code FROM project_codes p WHERE p.project = cards.project), issue, person, public_spec";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     Ok(Card {
@@ -708,6 +723,9 @@ fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         queue_pos: r.get(25)?,
         paused_session: r.get(26)?,
         project_code: r.get(27)?,
+        issue: r.get(28)?,
+        person: r.get(29)?,
+        public_spec: r.get(30)?,
     })
 }
 
@@ -862,6 +880,7 @@ impl Db {
         conn.execute_batch(ADR_SCHEMA)?;
         conn.execute_batch(WATCHERS_SCHEMA)?;
         conn.execute_batch(CODES_SCHEMA)?;
+        github::create(&conn)?;
         Ok(Db { conn, objects: None, blob_cursor: String::new() })
     }
 
@@ -1540,10 +1559,12 @@ impl Db {
     ///
     /// A card the coordinator holds (see [`Self::hold_for_coordinator`]) does not expire while that session lives, with or
     /// without a lease clock; once the session is archived or gone it takes the same road back to the inbox (card #567).
+    ///
+    /// A card a person does (`person`, ADR 0146) has no lease to run out.
     pub fn expire_leases(&self, at: i64) -> Result<Vec<i64>> {
         let ids: Vec<i64> = {
             let mut st = self.conn.prepare(&format!(
-                "SELECT id FROM cards WHERE lane = 'building' AND
+                "SELECT id FROM cards WHERE lane = 'building' AND person IS NULL AND
                    (((lease_until IS NOT NULL AND lease_until < ?1) OR (lease_until IS NULL AND session_key IS NULL AND updated_at < ?1 - ?2))
                     AND NOT {LIVE_COORDINATOR_HOLDS}
                     OR (lease_until IS NULL AND session_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.key = cards.session_key AND s.archived = 0)))"
@@ -2723,6 +2744,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 14 {
+            conn.execute_batch("DROP INDEX cards_issue; DROP TABLE github_boards; DROP TABLE github_cards; ALTER TABLE cards DROP COLUMN issue; ALTER TABLE cards DROP COLUMN person; ALTER TABLE cards DROP COLUMN public_spec").unwrap();
+        }
         if v < 13 {
             conn.execute_batch("DROP TABLE project_codes").unwrap();
         }
@@ -2766,7 +2790,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 13, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 14, "append a step, then update this and the rewind helper");
     }
 
     fn queued(db: &Db, title: &str) -> i64 {
@@ -2867,7 +2891,7 @@ mod tests {
                 uniq.dedup();
                 assert_eq!(cols.len(), uniq.len(), "duplicate column in {t} from v{v}");
             }
-            for c in ["agent_secs", "spent_session_key", "spent_session_tokens", "heal_attempts", "pack_id", "bundle", "model", "agent", "queue_pos", "paused_session"] {
+            for c in ["agent_secs", "spent_session_key", "spent_session_tokens", "heal_attempts", "pack_id", "bundle", "model", "agent", "queue_pos", "paused_session", "issue", "person", "public_spec"] {
                 assert!(columns(&db, "cards").iter().any(|x| x == c), "{c} missing from v{v}");
             }
             assert_eq!(db.card(id).unwrap().title, "kept");
