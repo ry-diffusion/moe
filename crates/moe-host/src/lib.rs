@@ -41,6 +41,7 @@ pub mod jobserver;
 pub mod keep_awake;
 pub mod lifecycle;
 pub mod limits;
+pub mod local;
 pub mod mcp;
 pub mod mcp_board;
 pub mod mcp_rules;

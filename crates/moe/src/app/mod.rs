@@ -119,6 +119,8 @@ pub struct Moe {
     pub notifications: bool,
     /// ntfy topic URL for phone pushes (secret, never logged); `None` = off.
     pub push_url: Option<String>,
+    /// Serves the user's other Moe windows on this computer (ADR 0139), for as long as this one lives.
+    _local_channel: crate::local_channel::LocalChannel,
     /// The embedded daemon's listener controller (card #546), made the first time Settings needs it. Off at every start.
     pub(crate) remote: std::cell::OnceCell<Result<Arc<moe_daemon::remote::Remote>, String>>,
     /// Claude's --thinking-display: summarized, highlights or omitted.
@@ -371,6 +373,7 @@ impl Moe {
             let (serve_hub, serve_shell) = (hub.clone(), hub_shell.clone());
             host_actor.handle().set_hook(move |host| host.serve_hub(&serve_hub, &serve_shell));
         }
+        let local_channel = crate::local_channel::LocalChannel::start(hub.clone(), moe_daemon::remote::roots_of(&host_actor.handle()));
         let mut me = Moe {
             i18n,
             host: host_actor.handle(),
@@ -399,6 +402,7 @@ impl Moe {
             thinking_expanded: s.thinking.unwrap_or(false),
             notifications: s.notifications.unwrap_or(true),
             push_url: s.push_url.clone().filter(|u| crate::push::valid_url(u).is_ok()),
+            _local_channel: local_channel,
             remote: std::cell::OnceCell::new(),
             new_model: None,
             new_perm_mode: s.perm_mode.clone().unwrap_or_else(|| "default".into()),

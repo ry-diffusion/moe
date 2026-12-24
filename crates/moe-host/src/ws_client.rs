@@ -11,16 +11,20 @@
 //!   (`not_available`, `seq` 0) at once; the caller decides whether to ask again. A message sent twice would be worse than one that failed.
 //! * **A refused token ends the connection** ([`Link::Refused`]). Trying again with the same token cannot work, so nothing retries and the
 //!   screen can ask for another one.
+//! * **The local channel** ([`WsConfig::local`], ADR 0139) is the same protocol over a Unix socket, with no token. A link of it that broke
+//!   means the Host's process ended, so the next `hello` asks for a `Resync` instead of resuming by the `seq` of a run that is gone.
 //! * **The token is a [`Secret`]**: `Debug` prints `<redacted>`, it has no `Display`, it is read once to build the upgrade header (marked
 //!   sensitive) and is never logged or written anywhere by this module.
 
 use std::net::{TcpStream, ToSocketAddrs as _};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::local::Stream;
 use moe_proto::wire::Frame;
 use moe_proto::client::Client;
 pub use moe_proto::client::{Link, Refusal};
@@ -58,6 +62,8 @@ impl std::fmt::Debug for Secret {
 pub struct WsConfig {
     pub addr: String,
     pub token: Secret,
+    /// The local channel's socket; `addr` and `token` are not used then.
+    pub local: Option<PathBuf>,
     pub client: ClientKind,
     /// The pause before the first retry, doubled up to `backoff_max`.
     pub backoff_min: Duration,
@@ -72,7 +78,12 @@ impl std::fmt::Debug for WsConfig {
 
 impl WsConfig {
     pub fn new(addr: impl Into<String>, token: Secret) -> Self {
-        Self { addr: addr.into(), token, client: ClientKind::Desktop, backoff_min: Duration::from_millis(250), backoff_max: Duration::from_secs(10) }
+        Self { addr: addr.into(), token, local: None, client: ClientKind::Desktop, backoff_min: Duration::from_millis(250), backoff_max: Duration::from_secs(10) }
+    }
+
+    /// The Moe that owns the store on this computer, by its socket ([`crate::local::socket_path`]). Trying costs next to nothing, so it tries often.
+    pub fn local(socket: PathBuf) -> Self {
+        Self { local: Some(socket), backoff_min: Duration::from_millis(100), backoff_max: Duration::from_secs(1), ..Self::new("this computer", Secret::new("")) }
     }
 }
 
@@ -167,9 +178,12 @@ enum Ended {
     Stopped,
     Refused(Refusal),
     Lost(String),
+    /// Nobody serves the local channel.
+    #[cfg_attr(not(unix), allow(dead_code))] // Windows has no local channel until stage 8.
+    Absent,
 }
 
-type Ws = WebSocket<TcpStream>;
+type Ws = WebSocket<Stream>;
 
 struct Ctx {
     cfg: WsConfig,
@@ -186,8 +200,10 @@ fn now_ms() -> u64 {
 
 impl Ctx {
     fn set(&self, link: Link) {
-        *self.link.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = link;
-        self.wake();
+        // A Host that stays away is found out again every second; that is no news to wake the window for.
+        if std::mem::replace(&mut *self.link.lock().unwrap_or_else(std::sync::PoisonError::into_inner), link.clone()) != link {
+            self.wake();
+        }
     }
 
     fn wake(&self) {
@@ -246,13 +262,21 @@ impl Ctx {
                     }
                     return;
                 }
-                Ended::Lost(why) => {
-                    tracing::info!(addr = %self.cfg.addr, %why, "the link to the host broke");
+                ended @ (Ended::Lost(_) | Ended::Absent) => {
+                    let (why, link) = match ended {
+                        Ended::Lost(why) => (why.clone(), Link::Reconnecting { attempt: attempt + 1, reason: why }),
+                        _ => ("no Moe is running".to_string(), Link::Absent),
+                    };
+                    if link == Link::Absent {
+                        tracing::debug!("no Moe on this computer to connect to");
+                    } else {
+                        tracing::info!(addr = %self.cfg.addr, %why, "the link to the host broke");
+                    }
                     for id in pending {
                         self.fail(id, &why);
                     }
                     attempt += 1;
-                    self.set(Link::Reconnecting { attempt, reason: why.clone() });
+                    self.set(link);
                     // Wait out the pause in slices: a stop ends it, and a command sent meanwhile is answered now.
                     let until = Instant::now() + pause;
                     while Instant::now() < until && !self.stopping() {
@@ -272,7 +296,9 @@ impl Ctx {
             Ok(ws) => ws,
             Err(e) => return e,
         };
-        let hello = HelloFrame { hello: Hello { protocol: PROTOCOL, client: self.cfg.client, resume_from: *last_seq } };
+        // Ahead of every run: the hub answers it with a `Resync`.
+        let resume_from = if self.cfg.local.is_some() { last_seq.map(|_| u64::MAX) } else { *last_seq };
+        let hello = HelloFrame { hello: Hello { protocol: PROTOCOL, client: self.cfg.client, resume_from } };
         let sent = hello.to_wire().map_err(|e| e.to_string()).and_then(|b| ws.send(Message::Binary(b.into())).map_err(|e| e.to_string()));
         if let Err(e) = sent {
             return Ended::Lost(e);
@@ -364,6 +390,9 @@ impl Ctx {
 
     /// TCP connect and the HTTP upgrade, with the token in the `Authorization` header.
     fn open(&self) -> Result<Ws, Ended> {
+        if let Some(socket) = &self.cfg.local {
+            return open_local(socket);
+        }
         let addr = self.cfg.addr.to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or_else(|| Ended::Refused(Refusal::Other(format!("{:?} is not an address (use host:port)", self.cfg.addr))))?;
         let tcp = TcpStream::connect_timeout(&addr, HANDSHAKE_WITHIN).map_err(|e| Ended::Lost(e.to_string()))?;
         let _ = tcp.set_nodelay(true);
@@ -373,16 +402,7 @@ impl Ctx {
         let mut value = tungstenite::http::HeaderValue::from_str(&format!("Bearer {}", self.cfg.token.expose())).map_err(|_| Ended::Refused(Refusal::Token))?;
         value.set_sensitive(true);
         req.headers_mut().insert("Authorization", value);
-        match tungstenite::client(req, tcp) {
-            Ok((ws, _)) => Ok(ws),
-            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(resp))) => match resp.status().as_u16() {
-                401 | 403 => Err(Ended::Refused(Refusal::Token)),
-                404 => Err(Ended::Refused(Refusal::Other("that address is not a Moe daemon (no /v1)".into()))),
-                // Rate limited or full: the daemon says try later.
-                s => Err(Ended::Lost(format!("the host answered HTTP {s}"))),
-            },
-            Err(e) => Err(Ended::Lost(e.to_string())),
-        }
+        upgrade(req, Stream::Tcp(tcp))
     }
 
     /// The daemon's `welcome` (or its typed refusal of the `hello`). Returns the head `seq`.
@@ -419,6 +439,41 @@ impl Ctx {
             }
         }
     }
+}
+
+/// The HTTP upgrade over a connected stream.
+fn upgrade(req: tungstenite::handshake::client::Request, stream: Stream) -> Result<Ws, Ended> {
+    match tungstenite::client(req, stream) {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(resp))) => match resp.status().as_u16() {
+            401 | 403 => Err(Ended::Refused(Refusal::Token)),
+            404 => Err(Ended::Refused(Refusal::Other("that address is not a Moe daemon (no /v1)".into()))),
+            // Rate limited or full: the daemon says try later.
+            s => Err(Ended::Lost(format!("the host answered HTTP {s}"))),
+        },
+        Err(e) => Err(Ended::Lost(e.to_string())),
+    }
+}
+
+/// The local channel: the peer has to be this very user, and no token is sent.
+#[cfg(unix)]
+fn open_local(socket: &std::path::Path) -> Result<Ws, Ended> {
+    use std::io::ErrorKind;
+    let unix = std::os::unix::net::UnixStream::connect(socket).map_err(|e| match e.kind() {
+        // No file, or the file of a process that is gone.
+        ErrorKind::NotFound | ErrorKind::ConnectionRefused => Ended::Absent,
+        _ => Ended::Lost(e.to_string()),
+    })?;
+    crate::local::check_peer(&unix, crate::local::my_uid()).map_err(|why| Ended::Refused(Refusal::Other(why)))?;
+    let _ = unix.set_read_timeout(Some(HANDSHAKE_WITHIN));
+    let _ = unix.set_write_timeout(Some(HANDSHAKE_WITHIN));
+    let req = tungstenite::client::IntoClientRequest::into_client_request("ws://localhost/v1").map_err(|e| Ended::Refused(Refusal::Other(e.to_string())))?;
+    upgrade(req, Stream::Unix(unix))
+}
+
+#[cfg(not(unix))]
+fn open_local(_: &std::path::Path) -> Result<Ws, Ended> {
+    Err(Ended::Refused(Refusal::Other("the Moe on this computer cannot be reached on this system yet (ADR 0139)".into())))
 }
 
 #[cfg(test)]

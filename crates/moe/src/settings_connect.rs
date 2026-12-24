@@ -243,7 +243,8 @@ impl ConnectSection {
             _ => String::new(),
         };
         match self.view.as_ref().and_then(RemoteView::link) {
-            None | Some(Link::Stopped) => i.t("set-connect-state-none"),
+            // `Absent` is only of the local channel, which this screen never uses.
+            None | Some(Link::Stopped | Link::Absent) => i.t("set-connect-state-none"),
             Some(Link::Connecting) => i.t("set-connect-state-connecting"),
             Some(Link::Connected { .. }) => i.ta("set-connect-state-on", &[("addr", addr().into())]),
             Some(Link::Reconnecting { attempt, .. }) => i.ta("set-connect-state-retry", &[("n", i64::from(attempt).into())]),
@@ -312,7 +313,7 @@ impl Render for ConnectSection {
             Some(Link::Connected { .. }) => p.green,
             Some(Link::Connecting | Link::Reconnecting { .. }) => p.amber,
             Some(Link::Refused(_)) => p.red,
-            None | Some(Link::Stopped) => p.subtle,
+            None | Some(Link::Stopped | Link::Absent) => p.subtle,
         };
         let small = |text: String, color: gpui::Hsla| div().text_size(px(12.)).text_color(color).child(text);
         let can_forget = !self.address_text(cx).is_empty();

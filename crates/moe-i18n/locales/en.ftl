@@ -1482,3 +1482,7 @@ rune-failed-sessions = The sessions did not load.
 rune-failed-conversation = The conversation did not load.
 rune-older = { $n } older messages are not shown here yet.
 rune-unreadable = The answer has a shape this version cannot read: { $why }
+rune-this-computer = This computer
+rune-absent = Moe is not open on this computer. This window connects by itself when it opens.
+rune-open-moe = Open Moe
+rune-opening-moe = Opening Moe…

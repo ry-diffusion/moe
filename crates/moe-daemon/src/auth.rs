@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -59,12 +59,15 @@ pub enum Actor {
     /// The person at the host's shell (`moe-daemon grant`, `revoke`, `pair`).
     Host,
     Device { id: String, name: String, addr: IpAddr },
+    /// The person, through an app on the local channel (ADR 0139).
+    Local,
 }
 
 impl Actor {
     pub(crate) fn stamp(&self, e: &mut AuditEntry) {
         match self {
             Actor::Host => e.device_name = Some("host".into()),
+            Actor::Local => e.device_name = Some("local app".into()),
             Actor::Device { id, name, addr } => {
                 e.device_id = Some(id.clone());
                 e.device_name = Some(name.clone());
@@ -395,7 +398,18 @@ impl Auth {
         let _ = self.db().touch_device(&device.id, i64::try_from(now / 1000).unwrap_or(0), &addr.to_string());
         e.target = Some("connect".into());
         self.audit(e);
-        Ok(Session { auth: self.clone(), device_id: device.id, name: device.name, addr, closed })
+        Ok(Session { auth: self.clone(), device_id: device.id, name: device.name, addr: Some(addr), closed })
+    }
+
+    /// A session of the host's own user on the local channel (ADR 0139). Only the code that checked the peer's uid may ask for one: no token,
+    /// scope or grant leads here. Each has an id of its own, so two windows do not share what is counted per device.
+    #[cfg_attr(not(unix), allow(dead_code))] // Windows has no local channel until stage 8.
+    pub(crate) fn local_session(self: &Arc<Self>) -> Session {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let device_id = format!("local-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        let s = Session { auth: self.clone(), device_id, name: "local app".into(), addr: None, closed: Arc::default() };
+        self.audit_for(&s, "local", AuditResult::Ok, Some("connect".into()), None);
+        s
     }
 
     /// The device whose token hashes to `hash`. Every stored hash is compared; the loop never ends early.
@@ -507,7 +521,8 @@ pub struct Session {
     auth: Arc<Auth>,
     pub device_id: String,
     pub name: String,
-    pub addr: IpAddr,
+    /// `None` on the local channel, which has no address.
+    pub addr: Option<IpAddr>,
     closed: Arc<AtomicBool>,
 }
 
@@ -517,7 +532,15 @@ pub struct Gone;
 
 impl Session {
     pub fn actor(&self) -> Actor {
-        Actor::Device { id: self.device_id.clone(), name: self.name.clone(), addr: self.addr }
+        match self.addr {
+            Some(addr) => Actor::Device { id: self.device_id.clone(), name: self.name.clone(), addr },
+            None => Actor::Local,
+        }
+    }
+
+    /// The host's own user, not a device: the rules for devices do not apply (ADR 0139 item 3).
+    pub fn is_local(&self) -> bool {
+        self.addr.is_none()
     }
 
     /// Set the moment this device is revoked in this process.
@@ -529,6 +552,9 @@ impl Session {
     pub fn scope_now(&self) -> Result<Scope, Gone> {
         if self.is_closed() {
             return Err(Gone);
+        }
+        if self.is_local() {
+            return Ok(Scope::Control);
         }
         match self.auth.db().device(&self.device_id) {
             Ok(Some(d)) => Ok(Scope::parse(&d.scope).unwrap_or(Scope::Read)),
@@ -542,11 +568,11 @@ impl Session {
     }
 
     pub fn take_command(&self) -> bool {
-        self.auth.take_command(&self.device_id)
+        self.is_local() || self.auth.take_command(&self.device_id)
     }
 
     pub fn take_stream_frame(&self) -> bool {
-        self.auth.take_stream_frame(&self.device_id)
+        self.is_local() || self.auth.take_stream_frame(&self.device_id)
     }
 
     pub fn auth(&self) -> &Arc<Auth> {
@@ -572,8 +598,6 @@ impl std::fmt::Debug for Session {
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
-    use std::sync::atomic::AtomicU64;
-
     use super::*;
 
     const IP: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
