@@ -611,7 +611,7 @@ impl Host {
         if let Some(why) = self.integrate_hold(probe).filter(|_| ready) {
             self.autopilot_skip(project, &why);
         } else if self.integrating.is_none() {
-            let open: Vec<&Card> = cards.iter().filter(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision_in(c, &self.consequences, &reads.revs).is_some() && reads.blockers.get(&c.id).is_none_or(Vec::is_empty)).collect();
+            let open: Vec<&Card> = cards.iter().filter(|c| c.lane == "ready" && c.person.is_none() && c.branch.is_some() && super::consequences::ready_diff_revision_in(c, &self.consequences, &reads.revs).is_some() && reads.blockers.get(&c.id).is_none_or(Vec::is_empty)).collect();
             // A card that left ready is forgotten only once its reminder would be due anyway: one that flickers out of ready for a tick
             // (a gate pass, a stale read) must not be told as new again on every return (card #694).
             self.autopilot.read_held.retain(|id, held| held.at.elapsed() < READ_REMIND || cards.iter().any(|c| c.id == *id && c.lane == "ready"));
@@ -691,7 +691,7 @@ impl Host {
         let pending_ids: HashSet<i64> = fresh.iter().filter(|c| c.pack_id.is_none() && self.consequences.pending_with(cli, c, &reads.revs)).map(|c| c.id).collect();
         let mut cands: Vec<Candidate> = fresh
             .iter()
-            .filter(|c| c.lane == "inbox" && c.session_key.is_none() && c.pack_id.is_none())
+            .filter(|c| c.lane == "inbox" && c.session_key.is_none() && c.pack_id.is_none() && c.person.is_none())
             .map(|c| Candidate {
                 id: c.id,
                 urgent: c.urgent,
@@ -1053,7 +1053,7 @@ impl Host {
         if let Some(id) = self.autopilot_integrate_step(project, &probe, &cards, reads).filter(|id| !self.batch_waits(*id, &cards, probe.batch)) {
             // Started on the runtime; the spawn pass below sees the merge lock (it is one actor message after the other).
             // Card #971: the other ready cards join it when the project batches; it goes alone otherwise.
-            let others: Vec<i64> = cards.iter().filter(|c| c.lane == "ready").map(|c| c.id).collect();
+            let others: Vec<i64> = cards.iter().filter(|c| c.lane == "ready" && c.person.is_none()).map(|c| c.id).collect();
             match self.integrate_batch_start(id, &others, project, probe.batch, None) {
                 Some(m) => tracing::info!(card = id, "autopilot: {m}"),
                 None => match self.integrate_start(id, project) {

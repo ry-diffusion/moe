@@ -653,6 +653,9 @@ impl Ui {
         let (id, title) = (c.id, c.title.clone());
         // Wraps: the chips (waits for, attempt) must never push the card wider than its lane.
         let mut top_meta = h_flex().w_full().min_w_0().flex_wrap().items_center().gap(z(SP_2)).child(div().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(c.code()));
+        if let Some(n) = c.issue {
+            top_meta = top_meta.child(div().debug_selector(move || format!("card-issue-{id}-{n}")).font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("GitHub #{n}")));
+        }
         if c.urgent {
             top_meta = top_meta.child(div().px(z(SP_2)).py(z(SP_1)).rounded_full().bg(p.tint(p.red)).text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.red).child(i.t("card-urgent")));
         }
@@ -668,6 +671,23 @@ impl Ui {
                     .bg(p.tint(p.acc))
                     .child(icon(ph!("tree-structure"), 11., p.acc))
                     .child(div().text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.acc).child(i.t("card-orchestrator"))),
+            );
+        }
+        if let Some(who) = &c.person {
+            let tip = i.t("card-person-tip");
+            top_meta = top_meta.child(
+                h_flex()
+                    .id(eid("card-person", id))
+                    .debug_selector(move || format!("card-person-{id}"))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
+                    .gap(z(SP_1))
+                    .items_center()
+                    .rounded_full()
+                    .bg(p.tint(p.acc))
+                    .child(icon(ph!("github-logo"), 11., p.acc))
+                    .child(div().text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.acc).child(i.ta("card-person", &[("who", who.as_str().into())])))
+                    .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)),
             );
         }
         if let Some(n) = shell.heavy_place(id) {
@@ -1005,6 +1025,8 @@ impl Ui {
         let lanes_tr: Vec<(&'static str, String)> = Lane::ALL.iter().map(|l| (l.code(), i.t(&format!("lane-{}", l.code())))).collect();
         let move_to = i.t("card-move");
         let link_design = i.t("card-link-design");
+        let public_spec = c.issue.map(|_| (i.t("card-public-spec"), c.public_spec));
+        let project_public = project.to_path_buf();
         let entity = cx.entity();
         v_flex()
             .id(eid("card", id))
@@ -1095,6 +1117,10 @@ impl Ui {
                     let e = entity.clone();
                     move |_, _, cx| e.update(cx, |m, cx| m.design_pick_open(id, cx))
                 }));
+                if let Some((label, on)) = public_spec.clone() {
+                    let (e, project) = (entity.clone(), project_public.clone());
+                    menu = menu.item(PopupMenuItem::new(label).checked(on).on_click(move |_, _, cx| e.update(cx, |m, cx| m.board_act(&project, BoardAct::PublicSpec { card: id, on: !on }, cx))));
+                }
                 if let Some(l) = seen_l.clone() {
                     let e = entity.clone();
                     menu = menu.item(PopupMenuItem::new(l).on_click(move |_, _, cx| e.update(cx, |m, cx| m.design_seen(id, cx))));

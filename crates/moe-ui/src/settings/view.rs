@@ -23,6 +23,8 @@ pub struct SettingsView<V: ShellReads + ShellActions> {
     pub(crate) rules: Rules,
     /// The Permissions page: the rule being edited.
     pub(crate) perm_edit: Option<Edit>,
+    /// The Connections page: the project whose board on GitHub is being set up.
+    pub(crate) github: Option<super::github::Form>,
     last_stamp: Option<u64>,
     /// The panel's page and search, kept here so the search can be driven from outside (card #684).
     pub state: Entity<SettingsState>,
@@ -70,7 +72,7 @@ impl<V: ShellReads + ShellActions> SettingsView<V> {
             }
             cx.notify();
         });
-        Self { main, main_window, rules: Rules::default(), perm_edit: None, last_stamp: None, state, search, _sub_search, _sub, _sub_focus, _sub_state }
+        Self { main, main_window, rules: Rules::default(), perm_edit: None, github: None, last_stamp: None, state, search, _sub_search, _sub, _sub_focus, _sub_state }
     }
 
     pub(crate) fn main(&self) -> &Entity<V> {
@@ -107,11 +109,13 @@ impl<V: ShellReads + ShellActions> Render for SettingsView<V> {
         // The remote client is debug-only and off until its security review passes (card #604).
         let connect = cfg!(debug_assertions).then(|| self.native(NativeRow::Connect, window, cx, p));
         let machines = self.native(NativeRow::Machines, window, cx, p);
+        let github = super::github::github_group(self, p, cx);
         let m = main.read(cx);
         let i = m.i18n();
         let connections = super::page(i.t("set-connections"))
             .icon(gpui::component::Icon::empty().path(moe_core::ph!("globe-simple")))
-            .group(super::group().item(push).items(connect));
+            .group(super::group().item(push).items(connect))
+            .group(github);
         // Not part of Connections: these machines only run tasks (ADR 0124), while "Connect to another Moe" shows that Moe's sessions.
         let machines = super::page(i.t("set-machines-page"))
             .icon(gpui::component::Icon::empty().path(moe_core::ph!("terminal-window")))

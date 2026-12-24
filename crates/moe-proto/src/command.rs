@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Answers, Delivery, DesignRef, ImageRef, Lane, MigrateScope, QueuedAction, Remember, SessionStatus};
+use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, MigrateScope, QueuedAction, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
@@ -519,6 +519,16 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+
+    // The board on GitHub (card MOE-1160, ADR 0146).
+    /// What the project publishes and how the last round went.
+    GetGithubBoard { project: String },
+    /// Writes those choices whole. Another repository forgets the issues of the one before.
+    SetGithubBoard { project: String, board: GithubBoard },
+    /// The dry run: what a round would send, bring and hold with the choices as they are saved, on or off. It writes nothing on either side.
+    PreviewGithubBoard { project: String },
+    /// Says that the card's spec may be shown on GitHub, or not any more.
+    SetCardPublic { card: i64, public: bool },
 }
 
 impl Command {
@@ -541,6 +551,10 @@ impl Command {
         "list_machine_workers", "set_machine_worker_limit",
         "get_composer", "find_in_session", "list_tasks", "read_task_output", "list_places", "symbol_map", "fork_session_at", "rewind_session", "retry_message", "edit_message", "open_artifact",
         "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "clear_session", "remember_rule", "set_task_place", "send_suggestion", "wake_session", "migrate_session",
+        "get_github_board",
+        "set_github_board",
+        "preview_github_board",
+        "set_card_public",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -658,6 +672,10 @@ impl Command {
             Command::SendSuggestion { .. } => "send_suggestion",
             Command::WakeSession { .. } => "wake_session",
             Command::MigrateSession { .. } => "migrate_session",
+            Command::GetGithubBoard { .. } => "get_github_board",
+            Command::SetGithubBoard { .. } => "set_github_board",
+            Command::PreviewGithubBoard { .. } => "preview_github_board",
+            Command::SetCardPublic { .. } => "set_card_public",
         }
     }
 }

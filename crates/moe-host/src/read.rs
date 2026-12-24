@@ -47,6 +47,9 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
         model: c.model.clone(),
         agent: c.agent.clone(),
         queue_place: None,
+        issue: c.issue,
+        person: c.person.clone(),
+        public_spec: c.public_spec,
     }
 }
 

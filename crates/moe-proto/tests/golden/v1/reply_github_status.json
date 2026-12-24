@@ -1,0 +1,23 @@
+{
+  "data": {
+    "data": {
+      "board": {
+        "number": 3,
+        "on": true,
+        "people": [
+          "ana",
+          "bia"
+        ],
+        "repo": "owner/repo"
+      },
+      "problem": "no network",
+      "synced_at": 1780000000
+    },
+    "id": "c-1",
+    "kind": "github_status"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

@@ -16,6 +16,7 @@ pub mod bots;
 pub mod engines;
 pub mod advanced;
 pub mod general;
+pub mod github;
 pub mod nav;
 pub mod permissions;
 pub mod plugins;

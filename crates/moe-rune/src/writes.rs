@@ -72,6 +72,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
             edit: LayoutOp::MoveProject { .. },
         } => "write-move-project",
         Command::EditSidebar { .. } => "write-fold",
+        Command::SetGithubBoard { .. } => "write-github",
         _ => "write-other",
     }
 }
@@ -91,6 +92,7 @@ pub const WHATS: &[&str] = &[
     "write-move-session",
     "write-move-project",
     "write-fold",
+    "write-github",
     "write-other",
 ];
 

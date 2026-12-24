@@ -1,0 +1,33 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: GithubStatus(
+            GithubStatus {
+                board: GithubBoard {
+                    on: true,
+                    repo: "owner/repo",
+                    number: Some(
+                        3,
+                    ),
+                    people: [
+                        "ana",
+                        "bia",
+                    ],
+                },
+                synced_at: Some(
+                    1780000000,
+                ),
+                problem: Some(
+                    "no network",
+                ),
+            },
+        ),
+    },
+}

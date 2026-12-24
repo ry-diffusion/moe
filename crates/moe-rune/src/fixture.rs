@@ -7,10 +7,11 @@ use moe_core::{Tool, ToolStatus};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
-    BoardSnapshotReply, CardView, Command, Envelope, ErrorCode, Event, IndexedItem, Item, Lane,
-    Markdown, PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, Reason, Reply, RequestId,
-    ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted,
-    SessionStatus, SessionsReply, SidebarLayout, TranscriptPage,
+    BoardSnapshotReply, CardView, Command, Envelope, ErrorCode, Event, GithubBoard, GithubPreview,
+    GithubStatus, IndexedItem, Item, Lane, Markdown, PROTOCOL, PlanStatus, PlanStep, ProjectsReply,
+    ProtoError, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest,
+    SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply, SidebarLayout,
+    TranscriptPage,
 };
 use rune::Waker;
 
@@ -221,6 +222,7 @@ fn is_write(cmd: &Command) -> bool {
             | Command::PromoteOrchestrator { .. }
             | Command::Stop { .. }
             | Command::OpenFolder { .. }
+            | Command::SetGithubBoard { .. }
     )
 }
 
@@ -455,9 +457,9 @@ impl Inner {
 /// What it says when it takes no write.
 fn refusal(cmd: &Command) -> ProtoError {
     let (code, reason) = match cmd {
-        Command::EditSidebar { .. } | Command::MoveSession { .. } => {
-            (ErrorCode::NotFound, Reason::ProjectNotFound)
-        }
+        Command::EditSidebar { .. }
+        | Command::MoveSession { .. }
+        | Command::SetGithubBoard { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
         Command::NewSession { .. } => (ErrorCode::BadRequest, Reason::FolderMissing),
         Command::PromoteOrchestrator { .. } => (ErrorCode::Conflict, Reason::OrchestratorExists),
         Command::OpenFolder { .. } => (ErrorCode::NotFound, Reason::AppMissing),
@@ -562,6 +564,21 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             cards: cards(),
         }
         .into()),
+        (Command::GetGithubBoard { .. }, _) => Ok(GithubStatus {
+            board: GithubBoard {
+                repo: "exemplo/proj-a".into(),
+                people: vec!["ana".into()],
+                ..GithubBoard::default()
+            },
+            ..GithubStatus::default()
+        }
+        .into()),
+        (Command::PreviewGithubBoard { .. }, _) => Ok(GithubPreview {
+            out: vec!["2 cards viram issues".into()],
+            back: vec![],
+            held: vec!["EXA-12: o título tem um e-mail".into()],
+        }
+        .into()),
         _ => Err(ProtoError::new(ErrorCode::Forbidden, "not here")),
     }
 }
@@ -615,6 +632,9 @@ pub fn cards() -> Vec<CardView> {
         model: None,
         agent: None,
         queue_place: None,
+        issue: None,
+        person: None,
+        public_spec: false,
     };
     vec![
         card(

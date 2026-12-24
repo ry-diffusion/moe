@@ -109,6 +109,7 @@ impl Host {
     /// The poll interval elapsed: the watches still waiting are probed on the runtime, and a window is told so it can refresh its watcher list.
     pub fn check_tick(&mut self) {
         self.probe_checks(self.watchers_due(moe_db::now()));
+        self.github_tick();
         self.changes.notify(Change::CheckTick);
     }
 

@@ -71,7 +71,8 @@ impl Host {
                     store::log_card("council note", card.id, "note", "Moe restarted while the council was deliberating; council interrupted, the user decides");
                 }
             }
-            if card.lane == "validating" {
+            // A person's card has nothing here to test (ADR 0146).
+            if card.lane == "validating" && card.person.is_none() {
                 self.resume_validating(card, events, dry);
             }
         }

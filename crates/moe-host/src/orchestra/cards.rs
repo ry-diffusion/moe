@@ -775,7 +775,8 @@ impl Host {
         if lane_changed {
             self.auto_unarchive_for_card(id, &card.lane);
         }
-        let run_gates = card.lane == "validating" && before.lane != "validating";
+        // A person's work is not in a branch of Moe: the gates would only test the project as it is (ADR 0146).
+        let run_gates = card.lane == "validating" && before.lane != "validating" && card.person.is_none();
         // The lease ran out while the card sat in validating/ready; back in building, its clock starts again.
         // The coordinator that holds a card (#567) has no lease clock to restart.
         let coordinator_holds = card.session_key.as_ref().is_some_and(|k| self.sessions.iter().any(|s| &s.key == k && s.role == "coordinator"));
@@ -848,6 +849,9 @@ impl Host {
             let e = format!("card {id_code} is a member of bundle {pack_code}: members do not run alone. Spawn the bundle ({pack_code}), or take the card out of it with board_bundle first");
             crate::store::log_card("spawn refused", id, "note", &format!("spawn_worker refused: {e}"));
             return Err(Refusal::new(Reason::CardInBundle, e));
+        }
+        if let Some(who) = &card.person {
+            return Err(Refusal::new(Reason::CardWithPerson, format!("card {} is with @{who}, who took it on GitHub: no worker starts on it until they give it back", card.code())));
         }
         if let Some(e) = spawn_lane_refusal(id, &card.lane) {
             crate::store::log_card("spawn refused", id, "note", &format!("spawn_worker refused: {e}"));

@@ -1,7 +1,6 @@
 # cargo-nextest profiles (card #736, ADR 0105). Tags are test-module names; see docs/testing.md.
 #
-#   card : what the card gate runs. scripts/gate-card.sh adds `-E 'rdeps(<touched crate>) | ...'`, so only the
-#          crates the diff can break run. The profile itself is the same as `full`; the filter is the difference.
+#   card : what the card gate runs, through the memory of the passed tests (ADR 0154, 0155). The same as `full` but for the name.
 #   full : the whole suite. The integrate gate and CI run it (never filtered).
 
 [profile.default]
@@ -14,6 +13,23 @@ final-status-level = "flaky"
 # and the font system: a few at a time are stable, all at once are not (frame_691, panels_703 flaked).
 [test-groups]
 headless-ui = { max-threads = 2 }
+# The build host draws with no window system nor GPU, so they do not fight there (card MOE-1187).
+headless-ui-linux = { max-threads = 6 }
+
+# The long tests start first (card MOE-1187): nothing waits for them at the end. The run-alone group below is before even these.
+[[profile.default.overrides]]
+filter = 'test(=every_state_is_drawn) | test(frame_cost_700_sessions_long_transcript) | (package(moe-snapshot) & test(render::))'
+priority = 50
+
+# It draws its scenes in parallel.
+[[profile.default.overrides]]
+filter = 'package(moe-rune) & test(=every_state_is_drawn)'
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'test(characterization::)'
+test-group = 'headless-ui-linux'
 
 [[profile.default.overrides]]
 filter = 'test(characterization::)'
@@ -26,6 +42,9 @@ test-group = 'headless-ui'
 [[profile.default.overrides]]
 filter = 'binary(quit_506) | binary(mailbox_506) | test(open_long::) | test(last_view_625::) | test(idle_sessions_cost_next_to_nothing_per_step) | test(full_save_of_a_long_transcript_round_trips_and_costs_the_delta) | test(closing_a_stream_whose_shell_floods_the_tty) | test(dropping_a_pty_whose_shell_floods_the_tty) | test(the_daemon_creates_a_session_over_mcp_and_saves_it_on_sigterm) | test(the_terminal_draws_in_light_and_dark_switches_tabs_and_types_into_the_shell) | test(a_check_timeout_returns_on_time_and_kills_the_tree) | test(kill_without_a_client_ends_the_holder) | test(perf_772::) | test(lightbox::tests::open_latency_before_and_after)'
 threads-required = "num-test-threads"
+# First of all: in the middle of a run each one first waits, with nothing new starting, for the longest test to end (146 of 293 s had one
+# test running, card MOE-1187).
+priority = 100
 # Alone is not enough when other projects' builds load the Mac (load 489 on 10 cores, 2026-12-20): a clock test gets two
 # retries, and nextest reports it as flaky, not passed. Only this group; every other test still fails on its first run.
 retries = 2

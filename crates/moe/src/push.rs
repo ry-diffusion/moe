@@ -307,6 +307,9 @@ mod tests {
             agent: None,
             queue_pos: None,
             paused_session: None,
+            issue: None,
+            person: None,
+            public_spec: false,
         };
         let (t, b) = message(&[(card.id, format!("{} {}", card.code(), card.title))]);
         let (_, json) = payload("https://ntfy.sh/topic", &t, &b);

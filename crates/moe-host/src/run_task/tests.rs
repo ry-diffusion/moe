@@ -459,7 +459,7 @@ fn a_card_gate_on_another_machine_runs_only_what_the_card_changed() {
         git(&repo, "clean -fdq");
     };
     let everything = |out: &str, why: &str| assert!(out.contains("mode=full") && out.contains("-- cargo nextest run --workspace --profile full") && !out.contains("[moe-gate-partial]"), "{why}: {out}");
-    let only = |out: &str, crates: &str, filter: &str| assert!(out.contains(&format!("affected: {crates}\n")) && out.contains(&format!("-E ({filter}) & not")) && out.contains("[moe-gate-partial]"), "{out}");
+    let only = |out: &str, crates: &str| assert!(out.contains("mode=changed") && out.contains(&format!("affected: {crates}\n")) && out.contains("--profile card") && !out.contains("[moe-gate-partial]"), "{out}");
 
     everything(&card(), "no change at all is a doubt");
 
@@ -480,22 +480,22 @@ fn a_card_gate_on_another_machine_runs_only_what_the_card_changed() {
 
     reset();
     write("crates/low/src/lib.rs", "// changed, not committed\n");
-    only(&card(), "high low", "rdeps(high) | rdeps(low)");
+    only(&card(), "high low");
     reset();
     write("crates/high/src/new.rs", "");
-    only(&card(), "high", "rdeps(high)");
+    only(&card(), "high");
     reset();
     std::fs::remove_file(repo.join("crates/other/src/extra.rs")).unwrap();
-    only(&card(), "other", "rdeps(other)");
+    only(&card(), "other");
     // A move counts on both sides, even when the new side is documentation.
     reset();
     std::fs::rename(repo.join("crates/other/src/extra.rs"), repo.join("docs/extra.md")).unwrap();
-    only(&card(), "other", "rdeps(other)");
+    only(&card(), "other");
     reset();
     std::fs::rename(repo.join("crates/other/src/extra.rs"), repo.join("crates/high/src/moved.rs")).unwrap();
     git(&repo, "add -A");
     git(&repo, "commit -qm move");
-    only(&card(), "high other", "rdeps(high) | rdeps(other)");
+    only(&card(), "high other");
 
     reset();
     assert_eq!(git(&repo, "for-each-ref"), refs, "the commits made for the runs are in no ref here");
