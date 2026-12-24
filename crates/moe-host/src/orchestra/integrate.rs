@@ -1037,8 +1037,15 @@ mod tests {
     #[test]
     fn a_reopened_card_gets_its_worktree_back_and_its_new_commits_reach_the_base() {
         let d = repo("reopen-cycle");
-        let card = 880_631;
-        let branch = format!("moe/card-{card}");
+        // A branch from before the codes: the card keeps it.
+        let project = d.display().to_string();
+        let (card, branch) = store::with("test: card with an old branch", move |db| {
+            let id = db.add_card(&moe_db::NewCard { project, title: "reopened".into(), ..Default::default() })?;
+            let branch = format!("moe/card-{id}");
+            db.lease(id, "sess-631", Some(&branch), None, std::time::Duration::from_secs(600))?;
+            Ok((id, branch))
+        })
+        .unwrap();
         super::super::set_base_branch(&d, "main");
         sh(&d, &["branch", "-m", "feat", &branch]);
         // First integrate: lands.

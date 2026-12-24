@@ -192,7 +192,7 @@ mod tests {
         let pack = Card { id: 1, bundle: true, ..Default::default() };
         let (a, plain) = (member(5, "a", ""), Card { id: 9, ..Default::default() });
         let all = [pack.clone(), a.clone(), plain.clone()];
-        assert_eq!(board_fields(&pack, &all), vec![("bundle", json!({"members": [{"card": 5, "title": "a", "lane": ""}]}))]);
+        assert_eq!(board_fields(&pack, &all), vec![("bundle", json!({"members": [{"card": 5, "code": "#5", "title": "a", "lane": ""}]}))]);
         assert_eq!(board_fields(&a, &all), vec![("bundle_of", json!(1))]);
         assert!(board_fields(&plain, &all).is_empty(), "a card outside bundles keeps the shape it always had");
         assert!(reviewer_block(&[]).is_empty() && reviewer_block(&[a]).contains("#5 a"));
@@ -207,7 +207,7 @@ mod tests {
         let said = apply_edit(&db, "p", &BundleEdit::Create { title: "pacote".into(), spec: String::new(), cards: vec![a, b] }).unwrap();
         assert!(said.contains("created in the inbox with 2 member(s)"), "{said}");
         let pack = db.card(a).unwrap().pack_id.expect("a joined");
-        assert_eq!(apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![c], remove: vec![], note: None }).unwrap(), format!("bundle {pack_code} updated", pack_code = crate::store::code_of(pack)));
+        assert_eq!(apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![c], remove: vec![], note: None }).unwrap(), format!("bundle {} updated", db.card_code(pack)));
         assert_eq!(db.card(c).unwrap().pack_id, Some(pack));
         apply_edit(&db, "p", &BundleEdit::Change { pack, add: vec![], remove: vec![b], note: None }).unwrap();
         assert_eq!(db.card(b).unwrap().pack_id, None);
@@ -421,7 +421,7 @@ mod tests {
         let (a, b) = (parked_by_gate(&db, "a", 4), parked_by_gate(&db, "b", 4));
         db.lease(b, "sess-1", None, None, std::time::Duration::from_secs(600)).unwrap();
         let e = create(&db, vec![a, b]).unwrap_err();
-        assert!(e.contains(&format!("card {b_code}", b_code = crate::store::code_of(b))) && e.contains("no worker"), "{e}");
+        assert!(e.contains(&format!("card {}", db.card_code(b))) && e.contains("no worker"), "{e}");
         assert_eq!(db.card(a).unwrap().lane, "needs_you", "all or nothing: the other card did not move");
         assert!(db.card(a).unwrap().pack_id.is_none());
         assert_eq!(db.cards(Some("p")).unwrap().iter().filter(|c| c.bundle).count(), 0);
@@ -439,7 +439,7 @@ mod tests {
         db.move_card(bare, "needs_you", None, None).unwrap();
         for id in [asked, failed, bare] {
             let e = create(&db, vec![gate_card, id]).unwrap_err();
-            assert!(e.contains(&format!("card {id_code}", id_code = crate::store::code_of(id))) && e.contains("other than the consequences gate"), "{e}");
+            assert!(e.contains(&format!("card {}", db.card_code(id))) && e.contains("other than the consequences gate"), "{e}");
             assert_eq!(db.card(id).unwrap().lane, "needs_you");
         }
     }
