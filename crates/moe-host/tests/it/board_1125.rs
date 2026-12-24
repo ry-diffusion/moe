@@ -6,7 +6,7 @@ use std::path::Path;
 
 use moe_db::{Card, NewCard};
 use moe_host::store;
-use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardNote, CardStart, CardView, Command, CouncilDecisions, CouncilPick, DesignRef, ErrorCode, Lane, Markdown, ProjectRules, Reason, Reply, StartState, TeamPick, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardNote, CardStart, CardView, Command, CouncilDecisions, CouncilPick, DesignRef, ErrorCode, Lane, Markdown, MigrateScope, ProjectRules, Reason, Reply, StartState, TeamPick, Watchers};
 
 use super::stage2_1124::{Rig, rig, s};
 
@@ -523,5 +523,44 @@ fn i9_the_adrs_are_listed_and_read() {
         assert_eq!(r.ask(Command::GetAdr { project: s(p), number: 7 }), Ok(Reply::Markdown(Markdown { markdown: s(text) })));
         r.refused(Command::GetAdr { project: s(p), number: 8 }, ErrorCode::NotFound, Reason::AdrNotFound);
         r.refused(Command::ListAdrs { project: s("/nonexistent/1125") }, ErrorCode::NotFound, Reason::ProjectNotFound);
+    });
+}
+
+/// S26: the base is a branch git lists in the project.
+#[test]
+fn s26_the_base_branch_is_chosen() {
+    both("base", |r, p| {
+        repo(p);
+        git(p, &["branch", "develop"]);
+        let base = |project: &str, branch: &str| Command::SetBaseBranch { project: s(project), branch: s(branch) };
+        r.ok(base(p, "develop"));
+        assert_eq!(settings(r, p).base.as_deref(), Some("develop"));
+        r.refused(base(p, "nope"), ErrorCode::NotFound, Reason::BranchNotFound);
+        r.refused(base("/nonexistent/1125", "main"), ErrorCode::NotFound, Reason::ProjectNotFound);
+        assert_eq!(settings(r, p).base.as_deref(), Some("develop"), "a refusal changes nothing");
+    });
+}
+
+/// S27: the project's sessions move, and new workers follow.
+#[test]
+fn s27_the_sessions_of_a_project_migrate() {
+    both("migrate", |r, p| {
+        let go = |scope, agent: &str| Command::MigrateSessions { project: s(p), scope, agent: s(agent), model: Some(s("some-model")) };
+        r.refused(go(MigrateScope::Orchestrator, "codex"), ErrorCode::Conflict, Reason::NothingToChange);
+        let dir = std::path::PathBuf::from(p);
+        let all = r.host(move |h| {
+            h.insert_session(moe_acp::AgentKind::Claude, dir.clone(), None, None, moe_core::Level::Off, "default");
+            // The rig has sessions of its own, in this project and in another.
+            h.sessions.iter().filter(|s| s.cwd == dir).map(|s| s.key.clone()).collect::<Vec<_>>()
+        });
+        let moved = |r: &mut Rig, cmd| match r.ask(cmd) {
+            Ok(Reply::Migrating(m)) => m.sessions,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(moved(r, go(MigrateScope::Workers, "codex")), Vec::<String>::new(), "it is no worker");
+        assert_eq!(settings(r, p).team["worker"], TeamPick { agent: Some(s("codex")), model: Some(s("some-model")) }, "new workers follow");
+        assert_eq!(moved(r, go(MigrateScope::All, "claude")), all);
+        r.refused(go(MigrateScope::All, "nope"), ErrorCode::BadRequest, Reason::EngineUnknown);
+        r.refused(Command::MigrateSessions { project: s("/nonexistent/1125"), scope: MigrateScope::All, agent: s("codex"), model: None }, ErrorCode::NotFound, Reason::ProjectNotFound);
     });
 }

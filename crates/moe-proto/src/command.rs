@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Answers, Delivery, DesignRef, ImageRef, Lane, Remember, SessionStatus};
+use crate::{Answers, Delivery, DesignRef, ImageRef, Lane, MigrateScope, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
@@ -429,6 +429,20 @@ pub enum Command {
     ListAdrs { project: String },
     /// One of them. Answered with `Markdown`.
     GetAdr { project: String, number: u32 },
+
+    // The project as a whole (card #1125).
+    /// The branch the project's work starts from and merges into: one git lists there.
+    SetBaseBranch { project: String, branch: String },
+    /// Moves the project's sessions to another engine and model, each in place. New workers follow it, unless only the orchestrator moves.
+    MigrateSessions {
+        project: String,
+        scope: MigrateScope,
+        /// `claude`, `codex`, `agy`.
+        agent: String,
+        /// `None`: the engine's default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
 }
 
 impl Command {
@@ -447,7 +461,7 @@ impl Command {
         "list_devices", "revoke_device", "grant_scope", "ping",
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
-        "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr",
+        "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "set_base_branch", "migrate_sessions",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -539,6 +553,8 @@ impl Command {
             Command::SetProjectRules { .. } => "set_project_rules",
             Command::ListAdrs { .. } => "list_adrs",
             Command::GetAdr { .. } => "get_adr",
+            Command::SetBaseBranch { .. } => "set_base_branch",
+            Command::MigrateSessions { .. } => "migrate_sessions",
         }
     }
 }

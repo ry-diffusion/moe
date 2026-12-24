@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, ProjectRules, Watchers};
+use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, Migrating, ProjectRules, Watchers};
 use crate::{CardView, Item, Lane, ProtoError, SessionInfo, SettingsValues};
 
 /// What a command answers with. `kind` is the answer's shape, not the command's name: `send` and `steer`
@@ -47,6 +47,7 @@ pub enum Reply {
     CouncilDecisions(CouncilDecisions),
     ProjectRules(ProjectRules),
     Adrs(Adrs),
+    Migrating(Migrating),
     /// The command had nothing to report (it was done).
     Ack,
     /// The answer to `Ping`.
@@ -61,7 +62,7 @@ impl Reply {
     pub const KINDS: &'static [&'static str] = &[
         "projects", "sessions", "session", "transcript_page", "session_digest", "search_hits", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
         "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices",
-        "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "ack", "pong", "unknown",
+        "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "ack", "pong", "unknown",
     ];
 
     /// The wire `kind`. No wildcard: a new variant fails to compile until it is named here and in [`Self::KINDS`].
@@ -101,6 +102,7 @@ impl Reply {
             Reply::CouncilDecisions(_) => "council_decisions",
             Reply::ProjectRules(_) => "project_rules",
             Reply::Adrs(_) => "adrs",
+            Reply::Migrating(_) => "migrating",
             Reply::Ack => "ack",
             Reply::Pong => "pong",
             Reply::Unknown => "unknown",
@@ -174,6 +176,7 @@ responses! {
     CouncilDecisions(CouncilDecisions) = "council_decisions",
     ProjectRules(ProjectRules) = "project_rules",
     Adrs(Adrs) = "adrs",
+    Migrating(Migrating) = "migrating",
 }
 
 impl Response for CardView {

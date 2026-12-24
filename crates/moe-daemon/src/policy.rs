@@ -116,7 +116,9 @@ pub fn need(c: &Command) -> Need {
         // Card #1125: the same, for the queue, the limits and the team.
         Command::SetStartQueue { .. } | Command::SetWorkerLimit { .. } | Command::SetGlobalWorkerLimit { .. } | Command::SetTeamPick { .. } => Need::LocalOnly,
         // Card #1125: what lands on the base branch, and the commands its gates run, are decided at the host itself.
-        Command::IntegrateCard { .. } | Command::SetProjectRules { .. } => Need::LocalOnly,
+        Command::IntegrateCard { .. } | Command::SetProjectRules { .. } | Command::SetBaseBranch { .. } => Need::LocalOnly,
+        // Card #1125: it changes the engine new workers get, as `SetTeamPick` does.
+        Command::MigrateSessions { .. } => Need::LocalOnly,
         // Card #1124: the project list, its names, icons, groups and order are settings; a new project is a folder outside the ones listed.
         Command::AddProject { .. } | Command::NewProject { .. } | Command::EditProject { .. } | Command::RemoveProject { .. } | Command::EditSidebar { .. } | Command::MoveSession { .. } => Need::LocalOnly,
         // Card #1124: deleting is for good, and a folder opens on the host's own screen.
@@ -180,7 +182,9 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::GetProjectRules { project }
         | Command::SetProjectRules { project, .. }
         | Command::ListAdrs { project }
-        | Command::GetAdr { project, .. } => Some(format!("project:{project}")),
+        | Command::GetAdr { project, .. }
+        | Command::SetBaseBranch { project, .. }
+        | Command::MigrateSessions { project, .. } => Some(format!("project:{project}")),
         Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
         Command::GetCard { card, .. }
         | Command::MoveCard { card, .. }
@@ -262,6 +266,8 @@ mod tests {
             (Command::SetTeamPick { project: project(), role: "worker".into(), agent: None, model: None }, "project:/work/demo"),
             (Command::IntegrateCard { card: 7 }, "card:7"),
             (Command::SetProjectRules { project: project(), text: "SECRET".into() }, "project:/work/demo"),
+            (Command::SetBaseBranch { project: project(), branch: "SECRET".into() }, "project:/work/demo"),
+            (Command::MigrateSessions { project: project(), scope: moe_proto::MigrateScope::All, agent: "claude".into(), model: None }, "project:/work/demo"),
         ];
         assert_eq!(need(&Command::SetGlobalWorkerLimit { limit: 4 }), Need::LocalOnly);
         for (needs, list) in [(Need::Read, &read[..]), (Need::Control, &control[..]), (Need::LocalOnly, &host[..])] {

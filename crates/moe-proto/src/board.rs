@@ -164,3 +164,19 @@ pub struct AdrInfo {
 pub struct Adrs {
     pub adrs: Vec<AdrInfo>,
 }
+
+/// Which sessions of the project `MigrateSessions` moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MigrateScope {
+    All,
+    /// The workers with work to finish.
+    Workers,
+    Orchestrator,
+}
+
+/// `MigrateSessions`: the sessions that are moving, by `session_id`. Empty when only the choice for new workers changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Migrating {
+    pub sessions: Vec<String>,
+}

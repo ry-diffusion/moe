@@ -9,8 +9,9 @@
 use std::path::{Path, PathBuf};
 
 use moe_acp::AgentKind;
+use moe_core::migrate::BatchScope;
 use moe_db::{Card, CardEdit};
-use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, ErrorCode, Lane, Markdown, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, ErrorCode, Lane, Markdown, MigrateScope, Migrating, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
 
 use crate::actor::HostHandle;
 use crate::client_write::{Answer, refuse};
@@ -26,7 +27,8 @@ use crate::orchestra::queue::{QueueMode, keep_brief, queue_enabled, set_queue_en
 use crate::orchestra::spawn::SpawnRequest;
 use crate::orchestra::integrate::IntegrateRefusal;
 use crate::orchestra::worktree::{git, parse_worktree_scripts};
-use crate::orchestra::{AdrCommit, Refusal, Shown, base_branch, gate_enabled, gate_plan, project_key, project_pick, set_project_pick, set_wip_limit, wip_limit};
+use crate::orchestra::{AdrCommit, Refusal, Shown, base_branch, gate_enabled, gate_plan, project_key, project_pick, set_base_branch, set_project_pick, set_wip_limit, wip_limit};
+use crate::projects::local_branches;
 use crate::settings::{TEAM, check_team_pick};
 use crate::store;
 use crate::watchers::{Target, Trigger};
@@ -60,6 +62,8 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::SetProjectRules { .. }
             | Command::ListAdrs { .. }
             | Command::GetAdr { .. }
+            | Command::SetBaseBranch { .. }
+            | Command::MigrateSessions { .. }
     )
 }
 
@@ -258,6 +262,37 @@ async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             let dir = on(h, move |h| h.listed(&project)).await?;
             let text = smol::unblock(move || list_adrs(&dir).into_iter().find(|(n, ..)| *n == number).and_then(|(_, _, _, file)| std::fs::read_to_string(file).ok())).await;
             text.map(|markdown| Markdown { markdown }.into()).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::AdrNotFound, format!("the project has no ADR {number:04}")))
+        }
+        Command::SetBaseBranch { project, branch } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let (d, b) = (dir.clone(), branch.clone());
+            if !smol::unblock(move || local_branches(&d).iter().any(|(x, _)| *x == b)).await {
+                return Err(refuse(ErrorCode::NotFound, Reason::BranchNotFound, format!("{branch} is not a branch of this project")));
+            }
+            on(h, move |h| {
+                set_base_branch(&dir, &branch);
+                Ok(h.settings_edited())
+            })
+            .await
+        }
+        Command::MigrateSessions { project, scope, agent, model } => {
+            on(h, move |h| {
+                let key = project_key(&h.listed(&project)?);
+                let to = AgentKind::from_code(&agent).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::EngineUnknown, format!("{agent} is not an engine")))?;
+                let batch = match scope {
+                    MigrateScope::All => BatchScope::ProjectSessions { project: key },
+                    MigrateScope::Workers => BatchScope::ActiveWorkers { project: key },
+                    MigrateScope::Orchestrator => BatchScope::OrchestratorOnly { project: key },
+                };
+                let moved = h.migrate_batch(&batch, to, model.as_deref());
+                if moved.is_empty() && scope == MigrateScope::Orchestrator {
+                    return Err(refuse(ErrorCode::Conflict, Reason::NothingToChange, "the project has no orchestrator to move, or it is there already"));
+                }
+                let sessions = moved.into_iter().filter_map(|id| h.session(id).map(|s| s.key.clone())).collect();
+                h.settings_edited();
+                Ok(Migrating { sessions }.into())
+            })
+            .await
         }
         other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a board command", other.kind()))),
     }

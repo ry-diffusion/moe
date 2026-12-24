@@ -217,6 +217,8 @@ fn commands() -> Vec<Command> {
         Command::SetProjectRules { project: s("/work/demo"), text: s("gates = \"make check\"\n") },
         Command::ListAdrs { project: s("/work/demo") },
         Command::GetAdr { project: s("/work/demo"), number: 7 },
+        Command::SetBaseBranch { project: s("/work/demo"), branch: s("main") },
+        Command::MigrateSessions { project: s("/work/demo"), scope: MigrateScope::Workers, agent: s("claude"), model: Some(s("some-model")) },
     ]
 }
 
@@ -262,6 +264,7 @@ fn replies() -> Vec<Reply> {
         Reply::CouncilDecisions(CouncilDecisions { decisions: vec![CouncilDecisionView { id: 12, card: Some(7), at: 1_780_000_000, question: s("Which?"), choice: s("A flag"), record: s("risk: A flag"), overturned: false }] }),
         Reply::ProjectRules(ProjectRules { text: s("gates = \"make check\"\n") }),
         Reply::Adrs(Adrs { adrs: vec![AdrInfo { number: 7, title: s("Use a flag"), status: s("accepted") }] }),
+        Reply::Migrating(Migrating { sessions: vec![s("abc")] }),
         Reply::Ack,
         Reply::Pong,
         Reply::Unknown,

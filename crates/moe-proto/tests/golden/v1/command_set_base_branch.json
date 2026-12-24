@@ -1,0 +1,9 @@
+{
+  "data": {
+    "branch": "main",
+    "project": "/work/demo"
+  },
+  "id": "c-1",
+  "type": "set_base_branch",
+  "v": 1
+}
