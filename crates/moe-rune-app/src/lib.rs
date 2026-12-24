@@ -1,8 +1,11 @@
 //! What the interface does not know: how to reach a Moe and prove who asks (ADR 0138).
 //!
-//! Pairing with a one-time code, so the device token stays in this process's memory: never on disk, in the environment or on screen.
+//! The Moe of this computer is reached by its local channel, with no pairing (ADR 0139). Another machine's is paired
+//! with a one-time code, so the device token stays in this process's memory: never on disk, in the environment or on screen.
 
 use std::net::TcpStream;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use color_eyre::eyre::{Result, WrapErr, bail};
@@ -18,6 +21,45 @@ pub fn connection(cfg: WsConfig) -> Connection {
     Connection {
         name: cfg.addr.clone(),
         connect: Box::new(move |waker| Box::new(WsClient::connect(cfg.clone(), Some(waker)))),
+        open_host: None,
+    }
+}
+
+/// The Moe that owns the store on this computer, by its local channel.
+pub fn this_computer(name: String, socket: PathBuf) -> Connection {
+    Connection {
+        name,
+        open_host: Some(Box::new(open_moe)),
+        ..connection(WsConfig::local(socket))
+    }
+}
+
+/// Opens the current app. Only the person's press leads here. It waits on a thread of its own, so nothing is left behind and a failure is told.
+fn open_moe() {
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut open = Command::new("/usr/bin/open");
+        open.args(["-b", "br.com.zesmoi.moe"]);
+        open
+    } else {
+        let name = format!("moe{}", std::env::consts::EXE_SUFFIX);
+        let beside = std::env::current_exe().map(|exe| exe.with_file_name(&name));
+        Command::new(beside.ok().filter(|p| p.is_file()).unwrap_or(name.into()))
+    };
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Closing this window with Ctrl+C in a terminal must not take Moe with it.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let started = std::thread::Builder::new()
+        .name("moe-rune-open".into())
+        .spawn(move || match cmd.status() {
+            Ok(done) if done.success() => {}
+            Ok(done) => tracing::warn!(%done, "Moe did not open"),
+            Err(error) => tracing::warn!(%error, "Moe did not open"),
+        });
+    if let Err(error) = started {
+        tracing::warn!(%error, "no thread to open Moe on");
     }
 }
 

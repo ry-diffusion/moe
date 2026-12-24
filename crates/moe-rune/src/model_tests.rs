@@ -165,7 +165,7 @@ fn asked(effects: Effects<Effect>) -> Vec<Read> {
         .into_iter()
         .filter_map(|e| match e {
             Effect::Ask { read, .. } => Some(read),
-            Effect::Connect(_) | Effect::Redraw => None,
+            Effect::Connect(_) | Effect::OpenHost | Effect::Redraw => None,
         })
         .collect()
 }

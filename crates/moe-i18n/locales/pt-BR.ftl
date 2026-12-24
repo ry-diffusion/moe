@@ -1483,3 +1483,7 @@ rune-failed-conversation = A conversa não carregou.
 rune-older = { $n } mensagens mais antigas ainda não aparecem aqui.
 rune-close = Fechar
 rune-unreadable = A resposta veio num formato que esta versão não lê: { $why }
+rune-this-computer = Este computador
+rune-absent = O Moe não está aberto neste computador. Esta janela conecta sozinha quando ele abrir.
+rune-open-moe = Abrir o Moe
+rune-opening-moe = Abrindo o Moe…

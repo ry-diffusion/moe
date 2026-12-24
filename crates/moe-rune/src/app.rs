@@ -21,6 +21,8 @@ pub type Connect = Box<dyn Fn(Waker) -> Box<dyn Client + Send>>;
 pub struct Connection {
     pub name: String,
     pub connect: Connect,
+    /// Starts the Host when it is not running, for a connection to this computer. It must return at once.
+    pub open_host: Option<Box<dyn Fn()>>,
 }
 
 /// The client in use. Closing one may wait for its thread, 10 s in the middle of a connect, so it is closed on a thread of its own.
@@ -97,6 +99,12 @@ impl State {
                         self.client = InUse(Some((to.connect)(waker.clone())));
                     } else {
                         tracing::error!(to, "there is no such connection");
+                    }
+                }
+                Effect::OpenHost => {
+                    let host = self.connections.get(self.model.connection);
+                    if let Some(open) = host.and_then(|c| c.open_host.as_ref()) {
+                        open();
                     }
                 }
                 Effect::Ask { read, attempt } => {

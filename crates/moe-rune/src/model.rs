@@ -18,6 +18,8 @@ use crate::load::{Load, LoadError};
 pub const SKELETON_AFTER: f64 = 0.12;
 /// After this long without an answer the screen says what it waits for and offers to try again.
 pub const SLOW_AFTER: f64 = 10.0;
+/// How long a Host that was asked to open is waited for before the button can be pressed again.
+pub const OPEN_AGAIN_AFTER: f64 = 20.0;
 /// The most a Host returns in one page.
 pub const PAGE: usize = 200;
 
@@ -148,6 +150,8 @@ pub struct Model {
     pub connection: usize,
     /// Where that connection is. `None` for a client that has no link to lose (made-up data, a Host in the same process).
     pub link: Option<Link>,
+    /// When the person asked to open the Host, until it answers or [`OPEN_AGAIN_AFTER`] passes.
+    pub opening: Option<f64>,
     seq: Seq,
     asked: HashMap<RequestId, (Read, Attempt)>,
 }
@@ -164,6 +168,7 @@ impl Default for Model {
             page: PAGE,
             connection: 0,
             link: None,
+            opening: None,
             seq: Seq::new(),
             asked: HashMap::new(),
         }
@@ -176,6 +181,8 @@ pub enum Event {
     Connect(usize),
     /// Where the connection is now. Sent every turn, after what arrived in it, so a link that broke and came back between two turns is not missed.
     Link(Link),
+    /// Start the Host of this connection, which is not running.
+    OpenHost,
     Open(String),
     /// Ask again: the retry button, or the reload button.
     Again(Read),
@@ -194,6 +201,7 @@ pub enum Event {
 pub enum Effect {
     /// Close the client in use and make the one of this connection.
     Connect(usize),
+    OpenHost,
     Ask {
         read: Read,
         attempt: Attempt,
@@ -226,7 +234,8 @@ impl Model {
     /// When the screen has to look at the clock again. `None` when nothing is awaited, so a still window asks for no frame.
     pub fn due(&self) -> Option<f64> {
         let open = self.conversation().and_then(|(_, f)| f.due());
-        [self.sessions.due(), open]
+        let opening = self.opening.map(|since| since + OPEN_AGAIN_AFTER);
+        [self.sessions.due(), open, opening]
             .into_iter()
             .flatten()
             .min_by(f64::total_cmp)
@@ -252,6 +261,7 @@ impl Model {
     fn connect(&mut self, now: f64, to: usize) -> Effects<Effect> {
         self.connection = to;
         self.link = None;
+        self.opening = None;
         self.open = None;
         self.sessions = Fetch::default();
         self.conversations.clear();
@@ -274,6 +284,7 @@ impl Model {
         if !up {
             return effects;
         }
+        self.opening = None;
         // Only reads are asked again by themselves (ADR 0138 item 6).
         if self.sessions.load.is_offline() {
             effects.extend(self.ask(now, Read::Sessions));
@@ -471,6 +482,13 @@ pub fn step(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.connect(now, to)
         }
         Event::Link(link) => m.linked(now, link),
+        Event::OpenHost => {
+            if m.opening.is_some() || m.link != Some(Link::Absent) {
+                return Effects::none();
+            }
+            m.opening = Some(now);
+            Effects::two(Effect::OpenHost, Effect::Redraw)
+        }
         Event::Open(key) => {
             if m.open.as_deref() == Some(key.as_str()) {
                 return Effects::none();
@@ -490,7 +508,13 @@ pub fn step(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 .clone()
                 .and_then(|k| m.conversations.get_mut(&k))
                 .is_some_and(|f| f.tick(now));
-            if m.sessions.tick(now) | open {
+            let gave_up = m
+                .opening
+                .is_some_and(|since| now >= since + OPEN_AGAIN_AFTER);
+            if gave_up {
+                m.opening = None;
+            }
+            if m.sessions.tick(now) | open | gave_up {
                 Effects::one(Effect::Redraw)
             } else {
                 Effects::none()

@@ -193,6 +193,32 @@ fn a_refused_connection_says_so_and_connects_again_when_asked() {
 }
 
 #[test]
+fn a_moe_that_is_not_open_is_said_and_can_be_opened_and_connects_by_itself() {
+    let host = TestHost::new(Scenario::Ready);
+    host.link(Link::Absent);
+    let mut rt = open(window(vec![host.named("a")]));
+    see(&rt, &["O Moe não está aberto", "Abrir o Moe"], &[]);
+    assert_eq!(host.opened(), 0, "nothing opens it but the person");
+    rt.click("connection-open");
+    run(&mut rt, 0.1);
+    see(&rt, &["Abrindo o Moe"], &["Abrir o Moe"]);
+    rt.click("connection-open");
+    run(&mut rt, 0.1);
+    assert_eq!(host.opened(), 1, "one press opens it once");
+    // It did not open: after a while the button is back.
+    run(&mut rt, 20.0);
+    see(&rt, &["Abrir o Moe"], &["Abrindo o Moe"]);
+    rt.click("connection-open");
+    host.link(up());
+    run(&mut rt, 0.1);
+    see(
+        &rt,
+        &["session-s0"],
+        &["connection-trouble", "connection-open"],
+    );
+}
+
+#[test]
 fn another_connection_shows_its_own_sessions_and_nothing_of_the_old_one() {
     let (a, b) = (
         TestHost::new(Scenario::ConversationNoAnswer),

@@ -13,14 +13,19 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-const BIN: &str = env!("CARGO_BIN_EXE_moe-daemon");
+/// Names a daemon built apart from the tests (its absolute path, or one relative to this crate).
+const REAL: &str = "MOE_TEST_DAEMON_BIN";
 
-/// Under `cargo test --workspace` Cargo unifies `moe-host/test-support` (the shell's dev-dependency) into the daemon binary too, and the
-/// daemon then refuses to run: its store would be in memory. These tests need the real binary, so they say so and stop; the gates run them
-/// for real with `cargo test -p moe-daemon` (see `.moe/worktree.toml`).
+fn bin() -> std::ffi::OsString {
+    std::env::var_os(REAL).unwrap_or_else(|| env!("CARGO_BIN_EXE_moe-daemon").into())
+}
+
+/// A test build of the daemon has `moe-host/test-support` in it (from the shell's dev-dependency, and from this crate's own), and the daemon
+/// then refuses to run: its store would be in memory. These tests need the real binary, so without [`REAL`] they say so and stop. For real:
+/// build the `moe-daemon` package with `--target-dir target/real`, then run them with `MOE_TEST_DAEMON_BIN=../../target/real/debug/moe-daemon`.
 fn real_binary() -> bool {
-    if moe_host::IN_MEMORY_STORE {
-        eprintln!("SKIPPED: moe-daemon is built with moe-host/test-support in this run; run `cargo test -p moe-daemon` for the process tests");
+    if std::env::var_os(REAL).is_none() && moe_host::IN_MEMORY_STORE {
+        eprintln!("SKIPPED: moe-daemon is built with moe-host/test-support in this run; set {REAL} to a real build for the process tests");
         return false;
     }
     true
@@ -52,7 +57,7 @@ impl Home {
     }
 
     fn command(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = Command::new(bin());
         c.args(["run", "--expect-data-dir-under"]).arg(&*self.root).env("HOME", &*self.root).env("MOE_SOCK", self.sock());
         for var in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "RUST_LOG"] {
             c.env_remove(var);
@@ -338,7 +343,7 @@ fn a_data_dir_outside_the_expected_one_opens_nothing() {
 impl Home {
     /// A `moe-daemon` subcommand (`pair`, `devices`, `revoke`, ...) on this HOME.
     fn cli(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = Command::new(bin());
         c.args(args).env("HOME", &*self.root).env("MOE_SOCK", self.sock());
         for var in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"] {
             c.env_remove(var);
@@ -462,6 +467,49 @@ fn listen_needs_a_paired_device_binds_loopback_only_and_a_revoke_from_the_shell_
     d.event("stopped", 30);
     assert!(d.wait_exit(30).success(), "clean exit\n{}", d.log());
     assert!(!d.log().contains(&token), "the token is not in the daemon's log");
+}
+
+/// ADR 0139: the local channel of a real daemon. No pairing and no network socket; the socket a killed daemon leaves does not stop the next one,
+/// and the client that was connected comes back by itself.
+#[test]
+fn the_local_channel_opens_no_port_and_outlives_a_killed_daemon() {
+    use moe_host::ws_client::{Link, WsClient, WsConfig};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    if !real_binary() {
+        return;
+    }
+    let home = Home::new("l");
+    let sock = moe_host::local::socket_path(&home.data_dir());
+    let mut d = Daemon::start(&home, "first");
+    let ready = d.event("ready", 60);
+    assert_eq!(ready["local_socket"].as_str(), sock.to_str(), "{ready}\n{}", d.log());
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode(sock.parent().unwrap()), mode(&sock)), (0o700, 0o600));
+
+    let app = WsClient::connect(WsConfig::local(sock.clone()), None);
+    let until = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !ok() {
+            assert!(Instant::now() < end, "{what}: {:?}", app.link());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until("connected", &|| app.is_connected());
+    assert_eq!(network_sockets(d.child.id()), Vec::<String>::new(), "a network socket with the local channel in use");
+
+    d.child.kill().unwrap();
+    d.child.wait().unwrap();
+    until("nobody there", &|| app.link() == Link::Absent);
+    assert!(sock.exists(), "a killed process leaves its socket");
+    let mut d = Daemon::start(&home, "second");
+    d.event("ready", 60);
+    until("connected again", &|| app.is_connected());
+
+    d.sigterm();
+    d.event("stopped", 30);
+    d.wait_exit(30);
+    assert!(!sock.exists(), "a clean stop removes it");
 }
 
 /// `moe-daemon pair`: prints a code on the console, serves the handshake on loopback, and a device that sends the code gets a token and

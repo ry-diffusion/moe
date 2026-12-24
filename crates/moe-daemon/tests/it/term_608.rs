@@ -51,7 +51,9 @@ impl Kinds for PlainShell {
         if kind == "term" {
             let env = [
                 ("HOME".to_string(), self.home.display().to_string()),
-                ("PS1".to_string(), "$ ".to_string()),
+                // The prompt ends its own line: dash does not redraw input, so the answer to a line typed before the prompt came out
+                // glued to it (`$ pid=1`), and the waits for a line that starts with the answer never ended (card #1141).
+                ("PS1".to_string(), "$ \n".to_string()),
                 ("ENV".to_string(), String::new()),
             ];
             return moe_daemon::term_stream::open_with(roots, "/bin/sh", &[], &env);
@@ -324,7 +326,12 @@ fn read_until(
     done: impl Fn(&str) -> bool,
 ) {
     c.until(what, |c| {
-        seen.push_str(&String::from_utf8_lossy(&c.mux.read(stream, usize::MAX)));
+        let new = c.mux.read(stream, usize::MAX);
+        if !new.is_empty() {
+            // Shown only when the test fails: what the terminal gave back until then.
+            eprintln!("terminal: {:?}", String::from_utf8_lossy(&new[..new.len().min(400)]));
+        }
+        seen.push_str(&String::from_utf8_lossy(&new));
         done(seen)
     });
 }

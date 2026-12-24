@@ -8,6 +8,9 @@
 //! ADR 0100): plain GETs of a verified file set, no data, no upgrade. A path that is not in [`ROUTES`] is a 404 before anything is read. The test `every_route_needs_auth_or_is_the_pairing_handshake` enumerates [`ROUTES`] and fails when a row is added
 //! without auth.
 //!
+//! The one way in beside it is no network at all: the local channel (`crate::local`, ADR 0139) lets the host's own user in by the uid the
+//! kernel gives for the peer, and shares the loop that serves a connection.
+//!
 //! The address is fixed: `127.0.0.1`, and [`ensure_loopback`] refuses anything else (reach it from elsewhere through an SSH tunnel or a
 //! mesh, ADR 0049 section 7.3).
 //!
@@ -107,6 +110,8 @@ pub fn ensure_loopback(addr: SocketAddr) -> Result<SocketAddr, BindError> {
 }
 
 pub use server::{Server, start};
+#[cfg(unix)]
+pub(crate) use server::{Acceptor, local_connection};
 
 /// The project folders a remote client may name as a working directory. `None` means no folder is allowed.
 pub type RootsFn = Arc<dyn Fn() -> Vec<std::path::PathBuf> + Send + Sync>;
@@ -147,6 +152,7 @@ mod server {
     use std::time::{Duration, Instant};
 
     use moe_host::hub::{Client as _, Hub};
+    use moe_host::local::Stream;
     use moe_proto::pair::{PairFrame, Paired, PairedFrame};
     use moe_proto::wire::Frame;
     use moe_proto::{Command, CommandFrame, DeviceInfo, DevicesReply, Envelope, ErrorCode, Event, HelloFrame, PROTOCOL, ProtoError, Reply, RequestId, Welcome, WelcomeFrame};
@@ -174,9 +180,7 @@ mod server {
     /// The running server. Dropping it stops the accept loop and every connection.
     pub struct Server {
         addr: SocketAddr,
-        stop: Arc<AtomicBool>,
-        accept: Option<JoinHandle<()>>,
-        conns: Arc<Mutex<Vec<JoinHandle<()>>>>,
+        _acceptor: Acceptor,
         registry: Arc<Registry>,
     }
 
@@ -200,29 +204,61 @@ mod server {
         let listener = TcpListener::bind(ensure_loopback(addr)?).map_err(BindError::Io)?;
         let addr = ensure_loopback(listener.local_addr().map_err(BindError::Io)?)?;
         hub.retain_events(cfg.ring.max(1));
-        let (stop, conns, open) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<JoinHandle<()>>::new())), Arc::new(AtomicUsize::new(0)));
         let role = cfg.role;
         let cfg = Arc::new(cfg);
         let registry = Arc::new(Registry::default());
-        let accept = {
-            let (stop, conns, registry) = (stop.clone(), conns.clone(), registry.clone());
-            std::thread::Builder::new()
-                .name("moe-daemon-accept".into())
-                .spawn(move || {
-                    for stream in listener.incoming() {
+        let served = registry.clone();
+        let acceptor = Acceptor::start(
+            "moe-daemon",
+            move || listener.accept().map(|(s, _)| s),
+            move || TcpStream::connect(addr).is_ok(),
+            move |stream, stop| connection(stream, &hub, &cfg, stop, &served),
+        )
+        .map_err(BindError::Io)?;
+        tracing::info!(%addr, role = ?role, "protocol v1 listener open (every route needs auth or is the pairing handshake)");
+        Ok(Server { addr, _acceptor: acceptor, registry })
+    }
+
+    /// The accept loop and the threads of its connections, for the network listener and for the local channel. Dropping it ends them all.
+    pub(crate) struct Acceptor {
+        stop: Arc<AtomicBool>,
+        accept: Option<JoinHandle<()>>,
+        conns: Arc<Mutex<Vec<JoinHandle<()>>>>,
+        /// Connects to ourselves, because the loop is blocked in `accept`. False when that did not work.
+        wake: Box<dyn Fn() -> bool + Send + Sync>,
+    }
+
+    impl Acceptor {
+        pub(crate) fn start<S: std::io::Write + Send + 'static>(
+            name: &'static str,
+            accept: impl Fn() -> std::io::Result<S> + Send + 'static,
+            wake: impl Fn() -> bool + Send + Sync + 'static,
+            serve: impl Fn(S, &AtomicBool) + Send + Sync + 'static,
+        ) -> std::io::Result<Self> {
+            let (stop, conns, open) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<JoinHandle<()>>::new())), Arc::new(AtomicUsize::new(0)));
+            let serve = Arc::new(serve);
+            let thread = {
+                let (stop, conns) = (stop.clone(), conns.clone());
+                std::thread::Builder::new().name(format!("{name}-accept")).spawn(move || {
+                    loop {
+                        let stream = accept();
                         if stop.load(Ordering::Acquire) {
                             break;
                         }
-                        let Ok(stream) = stream else { continue };
+                        let Ok(stream) = stream else {
+                            // Out of descriptors, most likely: trying again at once would only spin.
+                            std::thread::sleep(POLL);
+                            continue;
+                        };
                         if open.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
                             open.fetch_sub(1, Ordering::AcqRel);
                             tracing::warn!("connection refused: {MAX_CONNECTIONS} are open");
                             refuse_busy(stream);
                             continue;
                         }
-                        let (hub, cfg, stop, open, registry) = (hub.clone(), cfg.clone(), stop.clone(), open.clone(), registry.clone());
-                        let t = std::thread::Builder::new().name("moe-daemon-conn".into()).spawn(move || {
-                            connection(stream, &hub, &cfg, &stop, &registry);
+                        let (serve, stop, open) = (serve.clone(), stop.clone(), open.clone());
+                        let t = std::thread::Builder::new().name(format!("{name}-conn")).spawn(move || {
+                            serve(stream, &stop);
                             open.fetch_sub(1, Ordering::AcqRel);
                         });
                         match t {
@@ -234,20 +270,23 @@ mod server {
                             Err(e) => tracing::error!(error = %e, "connection thread did not start"),
                         }
                     }
-                })
-                .map_err(BindError::Io)?
-        };
-        tracing::info!(%addr, role = ?role, "protocol v1 listener open (every route needs auth or is the pairing handshake)");
-        Ok(Server { addr, stop, accept: Some(accept), conns, registry })
+                })?
+            };
+            Ok(Self { stop, accept: Some(thread), conns, wake: Box::new(wake) })
+        }
     }
 
-    impl Drop for Server {
+    impl Drop for Acceptor {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Release);
-            // The accept loop is blocked in `accept`: a connection to ourselves wakes it.
-            let _ = TcpStream::connect(self.addr);
+            let woken = (self.wake)();
             if let Some(t) = self.accept.take() {
-                let _ = t.join();
+                if woken {
+                    let _ = t.join();
+                } else {
+                    // Somebody removed the socket's file: the loop cannot be reached, and waiting for it would hang the quit.
+                    tracing::warn!("the accept loop was not reached; it ends with the process");
+                }
             }
             let conns = std::mem::take(&mut *self.conns.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
             for t in conns {
@@ -256,8 +295,7 @@ mod server {
         }
     }
 
-    fn refuse_busy(mut stream: TcpStream) {
-        use std::io::Write as _;
+    fn refuse_busy(mut stream: impl std::io::Write) {
         let _ = stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     }
 
@@ -265,7 +303,7 @@ mod server {
         u64::try_from(moe_db::now()).unwrap_or(0) * 1000
     }
 
-    type Ws = WebSocket<TcpStream>;
+    type Ws = WebSocket<Stream>;
 
     /// Why a read gave no frame.
     enum Ended {
@@ -447,7 +485,7 @@ mod server {
             }
             Err(r) => Err(r),
         };
-        let mut ws = match tungstenite::accept_hdr_with_config(stream, check, Some(config)) {
+        let mut ws = match tungstenite::accept_hdr_with_config(Stream::Tcp(stream), check, Some(config)) {
             Ok(ws) => ws,
             Err(e) => return tracing::debug!(error = %e, "websocket upgrade refused"),
         };
@@ -459,6 +497,32 @@ mod server {
             Some(Admitted::Pairing) => serve_pairing(ws, peer.ip(), cfg, stop),
             None => close(&mut ws, CloseCode::Policy, "unauthorized"),
         }
+    }
+
+    /// A connection of the local channel (ADR 0139). It never passes through [`admit`]: what lets it in is the uid the kernel gives for the
+    /// peer, checked before a byte is read, and the session it gets is the host's own user, not a device.
+    #[cfg(unix)]
+    pub(crate) fn local_connection(stream: std::os::unix::net::UnixStream, uid: u32, hub: &Hub, cfg: &Config, stop: &AtomicBool, registry: &Arc<Registry>) {
+        if let Err(why) = moe_host::local::check_peer(&stream, uid) {
+            tracing::warn!(%why, "local connection refused");
+            let mut e = AuditEntry::new("local", AuditResult::Denied);
+            e.target = Some(why);
+            return cfg.auth.audit(e);
+        }
+        let _ = stream.set_read_timeout(Some(HELLO_WITHIN));
+        let _ = stream.set_write_timeout(Some(WRITE_STALL));
+        #[allow(clippy::result_large_err)] // the error is tungstenite's: a whole HTTP response
+        let check = |req: &tungstenite::handshake::server::Request, resp: tungstenite::handshake::server::Response| {
+            // No browser reaches a Unix socket by itself; one that came through some proxy is not the user.
+            if req.uri().path() == super::PATH && !req.headers().contains_key("origin") { Ok(resp) } else { Err(http(403, None)) }
+        };
+        let config = WebSocketConfig::default().max_message_size(Some(MAX_FRAME)).max_frame_size(Some(MAX_FRAME));
+        let ws = match tungstenite::accept_hdr_with_config(Stream::Unix(stream), check, Some(config)) {
+            Ok(ws) => ws,
+            Err(e) => return tracing::debug!(error = %e, "local upgrade refused"),
+        };
+        let _ = ws.get_ref().set_read_timeout(Some(POLL));
+        serve_device(ws, cfg.auth.local_session(), hub, cfg, stop, registry);
     }
 
     /// Looks at the request head without consuming it. A WebSocket upgrade is left for tungstenite (and `admit`); any other request on the
@@ -610,6 +674,8 @@ mod server {
         kind: &'static str,
         target: Option<String>,
         digest: String,
+        /// A read on the local channel: not audited (ADR 0139 item 7).
+        quiet: bool,
     }
 
     fn serve_device(mut ws: Ws, session: Session, hub: &Hub, cfg: &Config, stop: &AtomicBool, registry: &Arc<Registry>) {
@@ -729,7 +795,9 @@ mod server {
                     Event::Reply { id, .. } | Event::Error { id: Some(id), .. } => {
                         if let Some(p) = asked.remove(id) {
                             let result = if matches!(env.event, Event::Reply { .. }) { AuditResult::Ok } else { AuditResult::Error };
-                            auth.audit_for(&session, p.kind, result, p.target, Some(p.digest));
+                            if !p.quiet {
+                                auth.audit_for(&session, p.kind, result, p.target, Some(p.digest));
+                            }
                             if let Event::Reply { id, .. } | Event::Error { id: Some(id), .. } = &mut env.event {
                                 *id = p.theirs;
                             }
@@ -800,9 +868,9 @@ mod server {
                                 let in_budget = if matches!(frame.command, Command::StreamCredit { .. } | Command::CloseStream { .. }) { session.take_stream_frame() } else { session.take_command() };
                                 if !in_budget {
                                     deny(ErrorCode::RateLimited, AuditResult::RateLimited, "too many commands; slow down".into());
-                                } else if let Some(why) = policy::refusal(scope, &frame.command) {
+                                } else if let Some(why) = policy::refusal(scope, &frame.command).filter(|_| !session.is_local()) {
                                     deny(ErrorCode::Forbidden, AuditResult::Denied, why);
-                                } else if let Some(cwd) = policy::cwd_of(&frame.command).filter(|cwd| !inside_a_project(cfg, cwd)) {
+                                } else if let Some(cwd) = policy::cwd_of(&frame.command).filter(|cwd| !session.is_local() && !inside_a_project(cfg, cwd)) {
                                     deny(ErrorCode::Forbidden, AuditResult::Denied, format!("{cwd} is not a project folder; a free-form working directory is available only on the host itself"));
                                 } else if let Some(answer) = upload_command(&cfg.uploads, &session.device_id, &frame.command) {
                                     let result = if answer.is_ok() { AuditResult::Ok } else { AuditResult::Denied };
@@ -810,7 +878,7 @@ mod server {
                                     match answer {
                                         Ok(Some(whole)) => {
                                             let ours = client.send(whole);
-                                            asked.insert(ours, Pending { theirs: frame.id, kind, target, digest });
+                                            asked.insert(ours, Pending { theirs: frame.id, kind, target, digest, quiet: false });
                                         }
                                         Ok(None) => {
                                             auth.audit_for(&session, kind, result, target, Some(digest));
@@ -858,8 +926,9 @@ mod server {
                                         Err(error) => Event::Error { id: Some(frame.id), error },
                                     });
                                 } else {
+                                    let quiet = session.is_local() && policy::need(&frame.command) == policy::Need::Read;
                                     let ours = client.send(frame.command);
-                                    asked.insert(ours, Pending { theirs: frame.id, kind, target, digest });
+                                    asked.insert(ours, Pending { theirs: frame.id, kind, target, digest, quiet });
                                 }
                             }
                             Err((id, error)) => refused(&client, id, error),
@@ -886,7 +955,7 @@ mod server {
         }
         drop(mux);
         // What the Host did not answer before this connection ended is in the log as such.
-        for (_, p) in asked {
+        for (_, p) in asked.into_iter().filter(|(_, p)| !p.quiet) {
             auth.audit_for(&session, p.kind, AuditResult::Unanswered, p.target, Some(p.digest));
         }
     }
