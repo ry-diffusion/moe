@@ -44,6 +44,7 @@ gpui = { package = "gpui-kit", version = "=0.13.0", default-features = false, fe
 moe-acp = { path = "crates/moe-acp" }
 moe-core = { path = "crates/moe-core" }
 moe-i18n = { path = "crates/moe-i18n" }
+moe-kit = { path = "crates/moe-kit" }
 moe-mcp = { path = "crates/moe-mcp" }
 moe-proto = { path = "crates/moe-proto" }
 moe-ui = { path = "crates/moe-ui" }

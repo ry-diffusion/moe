@@ -1,14 +1,15 @@
 //! What the screen says about the connection: why something did not load, whether the link is up, and which connection is in use.
 
+use moe_kit::button::button;
+use moe_kit::containers::{ListRow, list_row};
+use moe_kit::{SP_2, SP_4};
 use moe_proto::client::{Link, Refusal};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, Kit};
 
 use crate::app::State;
-use crate::kit::{GAP, PAD};
 use crate::load::LoadError;
 use crate::model::Event;
-use crate::view::press;
 
 /// Why something did not load. What the Host wrote is shown as it came.
 pub(crate) fn why(s: &State, error: &LoadError) -> String {
@@ -39,7 +40,7 @@ pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
     if trouble.is_none() && s.connections.len() < 2 {
         return None;
     }
-    let mut bar = col().key("connections").w_full().px(PAD).gap(GAP);
+    let mut bar = col().key("connections").w_full().px(SP_4).gap(SP_2);
     if s.connections.len() > 1 {
         bar = bar.children((0..s.connections.len()).map(|at| pick(s, k, at)));
     }
@@ -57,25 +58,20 @@ pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
         let again = Button::new(i.t("u-retry")).on_press(move |s: &mut State, tx: &mut Tx| {
             s.send(tx.clock(), Event::Connect(at));
         });
-        bar = bar.child(row().child(press(s, k, "connection-retry", again)));
+        bar = bar.child(row().child(button(k, "connection-retry", again)));
     }
     Some(bar)
 }
 
 fn pick(s: &State, k: &Kit, at: usize) -> El {
-    let (name, on) = (s.connections[at].name.clone(), s.model.connection == at);
-    row()
-        .key(format!("connection-{at}"))
-        .w_full()
-        .padding(GAP)
-        .radius(GAP)
-        .role("button")
-        .label(name.clone())
-        .a11y_selected(on)
-        .fill(if on { k.c.layer_02 } else { k.c.bg_deep })
-        .hover_fill(k.c.layer_01)
-        .on_press(move |s: &mut State, tx: &mut Tx| {
+    let look = ListRow {
+        title: s.connections[at].name.clone(),
+        selected: s.model.connection == at,
+        ..ListRow::default()
+    };
+    list_row(k, "connections", &format!("connection-{at}"), look).on_press(
+        move |s: &mut State, tx: &mut Tx| {
             s.send(tx.clock(), Event::Connect(at));
-        })
-        .child(text(name).font(k.ty.ui).color(k.c.text_base).truncate())
+        },
+    )
 }

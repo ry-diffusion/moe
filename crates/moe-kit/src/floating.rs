@@ -1,11 +1,11 @@
 //! The one floating surface. It is solid; when glass is asked for (only to measure it, for now) it is the plan's lens or its frosted fallback.
 
-use rune::{El, SpringPair, Transition, row};
+use rune::{El, row};
 use rune_kit::Kit;
 
-use super::{lens, motion};
+use crate::values::{LINE, RAD_LG, SP_1};
+use crate::{lens, motion};
 
-const RADIUS: f32 = 18.0;
 const BLUR: f32 = 14.0;
 /// How much of the surface's own colour covers the frosted content.
 const FROSTED_FILL: f32 = 0.72;
@@ -32,13 +32,11 @@ impl Glass {
 }
 
 pub fn floating(k: &Kit, glass: Glass, content: El) -> El {
-    let solid = k.c.layer_02;
+    let solid = k.c.layer_01;
     let base = row()
-        .radius(RADIUS)
-        .transition(Transition::opacity().springs(SpringPair::new(
-            motion::colour_fast(),
-            motion::colour_fast(),
-        )));
+        .radius(RAD_LG + SP_1)
+        .padding(SP_1)
+        .transition(motion::fade());
     let surface = match glass {
         // Drawn by `lens::LensCompositor`; the fallback is what a renderer with no graphics card paints in its place.
         Glass::Lens => base
@@ -48,12 +46,12 @@ pub fn floating(k: &Kit, glass: Glass, content: El) -> El {
             .effect_bleed(lens::BLEED)
             .effect_data([f32::from(u8::from(k.dark)), 0.0, 0.0, 0.0])
             .effect_fallback(solid)
-            .effect_fallback_border(super::LINE, k.c.border_base),
+            .effect_fallback_border(LINE, k.c.border_base),
         Glass::Frosted => base
             .backdrop_blur(BLUR)
             .fill(solid.alpha(FROSTED_FILL))
-            .border(super::LINE, k.c.border_base),
-        Glass::Solid => base.fill(solid).border(super::LINE, k.c.border_base),
+            .border(LINE, k.c.border_base),
+        Glass::Solid => k.elevate(base.fill(solid), &k.elevation.floating),
     };
     surface.child(content)
 }
