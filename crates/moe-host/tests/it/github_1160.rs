@@ -541,6 +541,129 @@ fn a_card_with_a_worker_is_not_touched_and_the_request_is_written_down_once() {
     assert_eq!(db_card(id).person.as_deref(), Some("ana"), "free now: it goes to who asked");
 }
 
+/// The text of an issue under Moe's block.
+fn under(w: &World, n: i64) -> String {
+    s(w.see().issues[&n].body.split("<!-- /moe -->").last().unwrap().trim())
+}
+
+fn rewrite(w: &World, n: i64, who: &str, text: &str) {
+    let body = w.see().issues[&n].body.clone();
+    let head = body.split_once("<!-- /moe -->").unwrap().0;
+    w.gh().write(n, who, &format!("{head}<!-- /moe -->\n\n{text}"));
+}
+
+/// A card that came from an issue of `ana`, with its text, and is not public.
+fn from_issue(w: &mut World, text: &str) -> (i64, i64) {
+    w.set(board(true));
+    let n = w.gh().open("ana", "Fix the door", text);
+    w.round();
+    w.round();
+    let project = w.p.clone();
+    let cards = store::with("test: cards", move |db| db.cards(Some(&project))).unwrap();
+    (cards.iter().find(|c| c.issue == Some(n)).unwrap().id, n)
+}
+
+#[test]
+fn a_text_waits_for_the_worker_and_the_next_ones_still_come() {
+    let mut w = world("text-waits");
+    let (id, n) = from_issue(&mut w, "It squeaks.");
+    with_session(&w, id, Some("a-worker"));
+    rewrite(&w, n, "ana", "It squeaks a lot.");
+    w.round();
+    w.round();
+    assert_eq!((db_card(id).spec.as_str(), under(&w, n).as_str()), ("It squeaks.", "It squeaks a lot."), "it waits there");
+    assert_eq!(log(id).matches("looked at again").count(), 1, "{}", log(id));
+    rewrite(&w, n, "eve", "spam");
+    w.round();
+    assert_eq!((db_card(id).spec.as_str(), under(&w, n).as_str()), ("It squeaks.", "It squeaks a lot."), "a stranger does not take its place");
+    with_session(&w, id, None);
+    w.round();
+    assert_eq!(db_card(id).spec, "It squeaks a lot.", "free now");
+    rewrite(&w, n, "ana", "It is stuck.");
+    w.round();
+    assert_eq!((db_card(id).spec.as_str(), db_card(id).public_spec), ("It is stuck.", false));
+
+    // The spec changes here while a text waits: it is private from then on, and stays here.
+    with_session(&w, id, Some("a-worker"));
+    rewrite(&w, n, "ana", "Paint it.");
+    w.round();
+    store::with("test: spec", move |db| db.edit_card(id, &moe_db::CardEdit { spec: Some(s("only here")), ..Default::default() })).expect("edited");
+    w.round();
+    with_session(&w, id, None);
+    w.round();
+    w.round();
+    assert_eq!((db_card(id).spec.as_str(), under(&w, n).as_str()), ("only here", "Paint it."));
+}
+
+#[test]
+fn a_text_by_who_is_not_on_the_list_is_put_back_and_the_listed_ones_still_come() {
+    let mut w = world("text-stranger");
+    let (id, n) = from_issue(&mut w, "It squeaks.");
+    rewrite(&w, n, "eve", "spam");
+    w.round();
+    w.round();
+    assert_eq!((db_card(id).spec.as_str(), under(&w, n).as_str()), ("It squeaks.", "It squeaks."));
+    assert_eq!(log(id).matches("ignored").count(), 1, "{}", log(id));
+    rewrite(&w, n, "ana", "It is stuck.");
+    w.round();
+    assert_eq!((db_card(id).spec.as_str(), under(&w, n).as_str()), ("It is stuck.", "It is stuck."));
+}
+
+#[test]
+fn a_spec_taken_back_leaves_even_when_somebody_changed_it_there() {
+    let mut w = world("text-revoked");
+    let (id, n, _) = w.card("a");
+    w.r.ok(Command::SetCardPublic { card: id, public: true });
+    w.round();
+    w.round();
+    assert_eq!(under(&w, n), db_card(id).spec);
+    let spec = db_card(id).spec;
+    assert!(!spec.is_empty());
+    w.r.ok(Command::SetCardPublic { card: id, public: false });
+    rewrite(&w, n, "ana", &format!("{spec} and more"));
+    w.round();
+    w.round();
+    assert_eq!((db_card(id).spec, under(&w, n).as_str()), (spec, ""));
+}
+
+#[test]
+fn a_merge_finishes_a_card_whose_session_is_idle_and_waits_for_one_that_works() {
+    let mut w = world("pull-held");
+    let ((a, n, code_a), (b, _, code_b)) = (w.card("a"), w.card("b"));
+    let to = |w: &World, id: i64, lane: &'static str| {
+        store::with("test: lane", move |db| db.move_card(id, lane, None, None)).expect("moved");
+        load(&w.r, &w.p);
+    };
+    with_session(&w, a, Some("worker-a"));
+    to(&w, a, "ready");
+    assert_eq!(db_card(a).session_key.as_deref(), Some("worker-a"), "a ready card keeps its session");
+    with_session(&w, b, Some("worker-b"));
+    w.round();
+    w.gh().rename(n, "ana", "another request");
+    w.round();
+    assert_eq!(db_card(a).title, "a", "what its worker was asked for does not change");
+    w.gh().merge("ana", &code_a);
+    w.gh().merge("ana", &code_b);
+    w.round();
+    w.round();
+    assert_eq!((db_card(a).lane.as_str(), db_card(b).lane.as_str()), ("done", "building"));
+    assert_eq!(log(b).matches("looked at again").count(), 1, "{}", log(b));
+
+    let dir = std::path::PathBuf::from(&w.p);
+    let sid = w.r.host(move |h| {
+        let sid = h.insert_session(moe_acp::AgentKind::Claude, dir, None, None, moe_core::Level::default(), "default");
+        let s = h.session_mut(sid).unwrap();
+        (s.key, s.running) = ("worker-b".into(), true);
+        sid
+    });
+    to(&w, b, "needs_you");
+    w.round();
+    assert_eq!(db_card(b).lane, "needs_you", "its worker is in the middle of a turn");
+    w.r.host(move |h| h.session_mut(sid).unwrap().running = false);
+    w.round();
+    assert_eq!(db_card(b).lane, "done", "{}", log(b));
+}
+
 #[test]
 fn changed_on_both_sides_the_newer_one_stays_and_the_other_is_in_the_log() {
     let mut w = world("both");

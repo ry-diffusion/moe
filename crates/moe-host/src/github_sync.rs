@@ -1,6 +1,7 @@
 //! The rounds of the board on GitHub (card MOE-1160, ADR 0146), off the Host's actor: read there, decide ([`crate::github::plan`]), change the
 //! cards, then write there. The same reading and the same decision make the dry run. A card changes through the functions the board uses.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -99,10 +100,15 @@ impl Host {
         Some(Context { api: self.github.api(), words: self.github.words.clone(), i: I18n::new(self.i18n.lang), base: crate::orchestra::base_branch(dir), stop: self.github.stop.clone() })
     }
 
+    /// The keys of the sessions that are working now.
+    fn github_working(&self) -> HashSet<String> {
+        self.sessions.iter().filter(|s| s.working()).map(|s| s.key.clone()).collect()
+    }
+
     /// Whether the card is still the one the plan saw, and free to change.
     fn github_unchanged(&self, seen: &moe_db::Card) -> bool {
         let same = |c: moe_db::Card| (&c.lane, &c.title, &c.spec, c.urgent, &c.session_key, &c.person) == (&seen.lane, &seen.title, &seen.spec, seen.urgent, &seen.session_key, &seen.person);
-        self.integrating != Some(seen.id) && self.cached_card(seen.id).is_some_and(same)
+        !self.is_integrating(seen.id) && !github::in_hand(seen, &self.github_working()) && self.cached_card(seen.id).is_some_and(same)
     }
 }
 
@@ -117,14 +123,15 @@ fn read_words(file: &std::path::Path) -> Result<Vec<String>, String> {
 }
 
 /// Reads GitHub and decides. Writes nothing.
-async fn decide(cx: &Context, project: &str, board: &GithubBoard, state: &State) -> Result<(Plan, github::Remote), String> {
+async fn decide(me: &HostHandle, cx: &Context, project: &str, board: &GithubBoard, state: &State) -> Result<(Plan, github::Remote), String> {
     let words = read_words(&cx.words)?;
     let (api, repo, base, st) = (cx.api.clone()?, board.repo.clone(), cx.base.clone(), state.clone());
     let remote = smol::unblock(move || github::read(&*api, &repo, base.as_deref(), &st)).await?;
+    let working = me.call_async("github_working", |h| h.github_working()).await.ok_or("the host is not answering")?;
     let (key, board, lang) = (project.to_string(), board.clone(), cx.i.lang);
     store::call("github plan", move |db| {
         let i = I18n::new(lang);
-        let rules = Rules { board: &board, words: &words, i: &i, now: moe_db::now() };
+        let rules = Rules { board: &board, words: &words, working: &working, i: &i, now: moe_db::now() };
         github::plan(db, &key, &rules, &remote).map(|p| (p, remote))
     })
     .await
@@ -160,7 +167,7 @@ async fn round(me: &HostHandle, cx: &Context, project: &str, board: &GithubBoard
         *state = st;
         r?;
     }
-    let (plan, remote) = decide(cx, project, board, state).await?;
+    let (plan, remote) = decide(me, cx, project, board, state).await?;
     let ids = Arc::new(state.project.clone().unwrap_or_default());
     for stranger in &plan.strangers {
         tracing::info!(project, "{stranger}");
@@ -449,7 +456,7 @@ pub(crate) async fn preview(me: &HostHandle, project: &str) -> Result<GithubPrev
         let (api, repo) = (cx.api.clone().map_err(failed)?, board.repo.clone());
         state.project = Some(smol::unblock(move || find_project(&*api, &repo, n)).await.map_err(failed)?);
     }
-    let (plan, _) = decide(&cx, project, &board, &state).await.map_err(failed)?;
+    let (plan, _) = decide(me, &cx, project, &board, &state).await.map_err(failed)?;
     Ok(github::preview(&plan, &cx.i, state.project.is_none()))
 }
 

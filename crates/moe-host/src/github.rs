@@ -66,6 +66,22 @@ pub struct State {
     pub retry_at: i64,
 }
 
+/// What a listed person asked for on GitHub while the card could not change: it is looked at again until it can.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Asked {
+    pub who: String,
+    pub at: i64,
+    /// The text, or the number of the pull request that landed.
+    pub what: String,
+}
+
+impl Asked {
+    fn by(&self) -> Change {
+        Change { who: self.who.clone(), at: self.at }
+    }
+}
+
 /// What a card and its issue last agreed on, and what was said about them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -76,6 +92,13 @@ pub struct Seen {
     /// Moe's block of the body, and the text under it.
     pub head: String,
     pub text: String,
+    /// The spec when it and the text there were last the same. While the card's spec is still this one, the text is of both sides, also when
+    /// `text` is a change that was not taken.
+    pub agreed: Option<String>,
+    /// A text that waits for the card to be free. Moe leaves it there meanwhile.
+    pub asked: Option<Asked>,
+    /// A pull request that landed and waits the same way.
+    pub pull: Option<Asked>,
     /// The text there is the card's spec, put there by Moe.
     pub published: bool,
     pub urgent: bool,
@@ -345,6 +368,8 @@ pub struct Rules<'a> {
     pub board: &'a GithubBoard,
     /// The user's private words.
     pub words: &'a [String],
+    /// The keys of the sessions that are working now.
+    pub working: &'a HashSet<String>,
     pub i: &'a I18n,
     pub now: i64,
 }
@@ -446,6 +471,18 @@ pub fn card_of(project: &str, i: &Issue) -> (moe_db::NewCard, Seen) {
     (new, Seen { node: i.node.clone(), title: i.title.clone(), head, text, urgent: i.urgent, lane: "inbox".into(), ..Default::default() })
 }
 
+/// Whether a session has the card, idle or not. What a worker was asked for does not change under it, as with an edit on the board.
+fn has_session(card: &Card) -> bool {
+    card.lane != "done" && card.session_key.is_some()
+}
+
+/// Whether a worker or the orchestrator is at the card, so it does not move: it is in progress, or its session is working now. A card keeps
+/// its session in `ready` and `needs_you`, where nobody may be at it any more.
+pub(crate) fn in_hand(card: &Card, working: &HashSet<String>) -> bool {
+    let at_it = |key: &String| matches!(card.lane.as_str(), "building" | "validating") || working.contains(key);
+    has_session(card) && card.session_key.as_ref().is_some_and(at_it)
+}
+
 /// One card's plan while it is made.
 struct Draft<'a> {
     rules: &'a Rules<'a>,
@@ -483,9 +520,7 @@ fn plan_card(rules: &Rules, remote: &Remote, card: Card, before: Option<Seen>, i
     let before = before.unwrap_or_default();
     let first = before.node.is_empty();
     let mut seen = before.clone();
-    // A worker or the orchestrator has it: nothing changes under them.
-    let held = card.session_key.is_some() && card.lane != "done";
-    let mut d = Draft { rules, held, took: vec![], not: vec![] };
+    let mut d = Draft { rules, held: has_session(&card), took: vec![], not: vec![] };
     let mut edit = CardEdit::default();
     let (mut title, mut spec, mut urgent, mut lane) = (card.title.clone(), card.spec.clone(), card.urgent, card.lane.clone());
     let what = |key: &str, x: &str| i.ta(key, &[("x", crate::checks::short(x, 300).into())]);
@@ -496,6 +531,17 @@ fn plan_card(rules: &Rules, remote: &Remote, card: Card, before: Option<Seen>, i
         let published = card.public_spec && text == plain(&spec);
         seen = Seen { published, node: x.node.clone(), title: x.title.clone(), head, text, urgent: x.urgent, lane: card.lane.clone(), labels: x.lanes.clone(), closed: x.closed, ..seen };
     }
+    if plain(&spec) == seen.text {
+        seen.agreed = Some(seen.text.clone());
+    }
+    // Not public any more: what Moe put there leaves, and what is there is not the card's.
+    let revoked = !card.public_spec && seen.published;
+    if revoked {
+        (seen.agreed, seen.asked) = (None, None);
+    }
+    // The spec there and here are the same text: published by a person's choice, or come from GitHub in the first place and not changed here since.
+    let shared = card.public_spec || seen.agreed.as_ref() == Some(&plain(&spec));
+    let mut news = false;
     if let Some(x) = issue {
         if x.title != seen.title {
             let new = x.title.trim().strip_prefix(&code).unwrap_or(&x.title).trim().to_string();
@@ -517,18 +563,16 @@ fn plan_card(rules: &Rules, remote: &Remote, card: Card, before: Option<Seen>, i
         }
         let (head, body) = split_body(&x.body);
         if body != seen.text {
-            // The spec there and here are the same text, or were until now: published by a person's choice, or come from GitHub in the first place.
-            let shared = card.public_spec || plain(&spec) == seen.text;
-            if body != plain(&spec) {
-                let mine = (plain(&spec) != seen.text).then(|| (at("spec"), what("gh-text", &spec)));
-                if !shared {
-                    d.not.push(rules.say("gh-private-text", &x.edited.who, &crate::checks::short(&body, 300)));
-                } else if d.takes(&x.edited, &what("gh-text", &body), mine) {
-                    (spec, edit.spec) = (body.clone(), Some(body.clone()));
-                }
+            let (who, same) = (&x.edited.who, body == plain(&spec));
+            if !same && !shared {
+                d.not.push(rules.say("gh-private-text", who, &crate::checks::short(&body, 300)));
+            } else if rules.listed(who) {
+                news = !same;
+                seen.asked = news.then(|| Asked { who: who.clone(), at: x.edited.at, what: body.clone() });
+            } else if !same {
+                d.takes(&x.edited, &what("gh-text", &body), None);
             }
             seen.text = body;
-            seen.published &= card.public_spec;
         }
         seen.head = head;
         let last = seen.comment;
@@ -539,7 +583,27 @@ fn plan_card(rules: &Rules, remote: &Remote, card: Card, before: Option<Seen>, i
         }
     }
 
+    if let Some(a) = seen.asked.clone() {
+        if !shared {
+            // It changed here while the text waited, and that is private.
+            d.not.push(rules.say("gh-private-text", &a.who, &crate::checks::short(&a.what, 300)));
+            seen.asked = None;
+        } else if d.held && rules.listed(&a.who) {
+            if news {
+                d.not.push(rules.say("gh-waits", &a.who, &what("gh-text", &a.what)));
+            }
+        } else {
+            seen.asked = None;
+            let mine = (seen.agreed.as_ref() != Some(&plain(&spec))).then(|| (at("spec"), what("gh-text", &spec)));
+            if a.what != plain(&spec) && d.takes(&a.by(), &what("gh-text", &a.what), mine) {
+                (spec, edit.spec) = (a.what.clone(), Some(a.what.clone()));
+                seen.agreed = Some(a.what);
+            }
+        }
+    }
+
     let item = remote.items.as_ref().and_then(|items| items.get(&card.issue?));
+    d.held = in_hand(&card, rules.working);
     let mut lane_after = plan_lane(&mut d, remote, &card, issue, item, &mut seen, first, at, &lane_name);
     if let Some((to, _)) = &lane_after {
         lane.clone_from(to);
@@ -560,14 +624,17 @@ fn plan_card(rules: &Rules, remote: &Remote, card: Card, before: Option<Seen>, i
     let mut refused = None;
     let mut publish = seen.text.clone();
     let mut publishes = seen.published;
-    if card.public_spec && plain(&spec) != seen.text {
-        match private::find(&spec, rules.words) {
+    // What the text there should be. For a card that shares none, what is there stays.
+    let target = match &seen.asked {
+        _ if revoked => Some(String::new()),
+        Some(a) => Some(a.what.clone()),
+        None => shared.then(|| plain(&spec)),
+    };
+    if let Some(t) = target.filter(|t| *t != seen.text) {
+        match private::find(&t, rules.words) {
             Some(p) => refused = Some(("gh-private-spec", p)),
-            None => (publish, publishes) = (plain(&spec), true),
+            None => (publish, publishes) = (t, !revoked && (seen.published || (card.public_spec && seen.asked.is_none()))),
         }
-    } else if !card.public_spec && seen.published {
-        // Not public any more: what Moe put there leaves.
-        (publish, publishes) = (String::new(), false);
     }
     let stop = private::find(&new_title, rules.words).or_else(|| private::find(&head, rules.words));
     if let Some(p) = stop {
@@ -620,12 +687,30 @@ fn plan_lane(d: &mut Draft, remote: &Remote, card: &Card, issue: Option<&Issue>,
         // Taken out of the Project: it goes back in.
         (seen.item, seen.column) = (None, None);
     }
+    let i = d.rules.i;
+    let landed = |n: &str| i.ta("gh-pull", &[("n", n.to_string().into())]);
+    let mut news = false;
     for p in &remote.pulls {
         // Only by the project's letters: `#12` is GitHub's own number.
         if moe_core::code::refs(&p.text).iter().any(|(_, r)| r.id == card.id && r.code.is_some() && r.code == card.project_code) {
-            let what = d.rules.i.ta("gh-pull", &[("n", p.number.into())]);
-            asked.push(("done".into(), p.by.clone(), what));
+            let pull = Asked { who: p.by.who.clone(), at: p.by.at, what: p.number.to_string() };
+            if !d.rules.listed(&pull.who) {
+                asked.push(("done".into(), pull.by(), landed(&pull.what)));
+            } else if seen.pull.as_ref() != Some(&pull) {
+                (seen.pull, news) = (Some(pull), true);
+            }
         }
+    }
+    // The merge happened, whatever the card did since: it waits for whoever is on the card, and no later move of theirs undoes it.
+    let mut merged = None;
+    if card.lane == "done" {
+        seen.pull = None;
+    } else if !d.held {
+        merged = seen.pull.take().map(|p| (p.by(), landed(&p.what)));
+        asked.extend(merged.iter().map(|(by, what)| ("done".into(), by.clone(), what.clone())));
+    } else if let Some(p) = seen.pull.as_ref().filter(|_| news) {
+        let said = d.rules.say("gh-waits", &p.who, &landed(&p.what));
+        d.not.push(said);
     }
     asked.retain(|(l, ..)| *l != card.lane);
     // The newest last: it is the one that stays. One that does not count never hides one that does.
@@ -635,7 +720,8 @@ fn plan_lane(d: &mut Draft, remote: &Remote, card: &Card, issue: Option<&Issue>,
         d.takes(by, what, None);
     }
     let (to, by, what) = last?;
-    let mine = (!first && card.issue.is_some() && card.lane != seen.lane).then(|| (at("lane"), name(&card.lane)));
+    let by_merge = merged.is_some_and(|(_, m)| m == what);
+    let mine = (!first && !by_merge && card.issue.is_some() && card.lane != seen.lane).then(|| (at("lane"), name(&card.lane)));
     if !d.takes(&by, &what, mine) {
         return None;
     }
@@ -662,7 +748,8 @@ fn plan_person(d: &mut Draft, card: &Card, issue: Option<&Issue>, seen: &mut See
         return None;
     }
     match &seen.assignee {
-        Some(who) if d.held => {
+        // Its session may come back to it, so an idle one counts here.
+        Some(who) if has_session(card) => {
             if news {
                 d.not.push(r.say("gh-person-waits", who, ""));
             }
@@ -705,7 +792,7 @@ pub fn preview(plan: &Plan, i: &I18n, no_project: bool) -> GithubPreview {
             parts.push(i.t(if u { "gh-urgent" } else { "gh-not-urgent" }));
         }
         if spec {
-            parts.push(i.t("gh-out-spec"));
+            parts.push(i.t(if c.publishes { "gh-out-spec" } else { "gh-out-text" }));
         } else if push.body.is_some() && parts.is_empty() {
             parts.push(i.t("gh-out-block"));
         }
