@@ -1,20 +1,21 @@
 //! What draws the registry of [`actions`](crate::actions): its buttons, its menus, the search and the help.
 
-use moe_kit::button::quiet_icon;
+use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::commands::{Command, Line, command_list, described, section};
 use moe_kit::dialog::{dialog, from_the_middle};
 use moe_kit::menu::{Choice, pick_one};
-use moe_kit::{PALETTE_H, PALETTE_W, SP_2, SP_3, icons};
+use moe_kit::tree::{avatar, caret};
+use moe_kit::{FOOTER_ROW_H, PALETTE_H, PALETTE_W, SP_1, SP_2, SP_3, icons};
 use moe_proto::SessionInfo;
-use rune::{El, Icon, Key, KeyEvent, KeyPlatform, Tx, col, row};
-use rune_kit::{IconButton, Kit, TextInput};
+use rune::{El, Icon, Key, KeyEvent, KeyPlatform, Tx, col, row, text};
+use rune_kit::{Button, IconButton, Kit, TextInput};
 
 use crate::actions::{self, ACTIONS, Action, Group};
 use crate::app::{State, Surface};
 use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::tree::{
-    Mark, archived, hidden, mark, project_key, project_name, project_of, session_key,
+    Mark, archived, hidden, in_chats, mark, project_key, project_name, project_of, session_key,
 };
 use crate::view::state_of;
 
@@ -90,6 +91,51 @@ pub(crate) fn menu_button(
         .on_press(move |s: &mut State| s.toggle(surface));
     let button = quiet_icon(k, trigger, look).help(s.i18n.t(name));
     any.then(|| action_menu(s, k, layer, surface, trigger, button))
+}
+
+/// The menu at the foot of the sidebar, opened by the person's name and the project on screen, as the account of the current interface.
+pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let i = &s.i18n;
+    let name = i.t("sb-account-fallback");
+    let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
+    let of = s.model.grouped();
+    let project = open
+        .filter(|o| !in_chats(o))
+        .map(|o| project_name(&project_of(o, of), of));
+    let (small, faded, kit) = (k.ty.text_small, k.c.text_muted, k.clone());
+    let look = Button::new(i.t("act-more"))
+        .label_with(move |font, _| {
+            let word = |s: String, font, ink| text(s).font(font).color(ink);
+            let context = project.map(|p| {
+                let context = word(p, small, faded).truncate().shrink();
+                [word("·".into(), font, faded), context]
+            });
+            let who = row()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(SP_1)
+                .items_center()
+                .child(word(name.clone(), font, kit.c.text_base))
+                .children(context.into_iter().flatten());
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(SP_2)
+                .items_center()
+                .child(avatar(&kit, &name))
+                .child(who)
+                .child(caret(&kit, false))
+        })
+        .on_press(|s: &mut State| s.toggle(Surface::More));
+    let button = quiet(k, "more", look).w_full().h(FOOTER_ROW_H).px(SP_2);
+    action_menu(
+        s,
+        k,
+        layer,
+        Surface::More,
+        "more",
+        button.help(i.t("act-more")),
+    )
 }
 
 pub(crate) fn dialogs(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {

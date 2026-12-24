@@ -1,6 +1,10 @@
 //! The screen without a window, over the fixture.
 
-use moe_kit::{FLOAT_STRIP, LINE, RAD_LG, RAD_SM};
+use moe_kit::{
+    AVATAR, BAR_H, BAR_LEFT, FLOAT_STRIP, FOOTER_ROW_H, GLYPH, GLYPH_LG, GLYPH_MD, LINE,
+    PAD_SESSION, RAD_SM, ROW_AGENT, ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SEG_H, SEG_ICON_W,
+    SIDEBAR_W, SP_2, TOAST_BOTTOM, TOAST_W,
+};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, state};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -384,7 +388,9 @@ fn pressing(reduced: bool) -> Vec<(f32, f32)> {
             .expect("the button is not drawn");
         (shape.rect[2] / PIXELS, shape.radii[0] / PIXELS)
     };
+    // A quiet button is drawn only under the pointer.
     rt.pointer_move(cx, cy);
+    run(&mut rt, 0.5);
     rt.pointer_down(cx, cy);
     let mut seen = Vec::new();
     for i in 0..90 {
@@ -404,8 +410,8 @@ fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() 
     let (small, rest) = (held[44], released[44]);
     assert!(
         (small.0 / rest.0 - 0.96).abs() < 0.005
-            && (small.1 - RAD_SM).abs() < 0.5
-            && (rest.1 - RAD_LG).abs() < 0.5,
+            && (small.1 - RAD_SM / 2.0).abs() < 0.5
+            && (rest.1 - RAD_SM).abs() < 0.5,
         "it did not follow the press: {seen:?}"
     );
     // Past the value and back, on the way in and on the way out.
@@ -414,7 +420,7 @@ fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() 
         "the size has no spring: {seen:?}"
     );
     assert!(
-        held.iter().any(|s| s.1 < small.1 - 0.3) && released.iter().any(|s| s.1 > rest.1 + 0.3),
+        held.iter().any(|s| s.1 < small.1 - 0.1) && released.iter().any(|s| s.1 > rest.1 + 0.1),
         "the corners have no spring: {seen:?}"
     );
     let seen = pressing(true);
@@ -425,7 +431,98 @@ fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() 
     assert!(
         !seen
             .iter()
-            .any(|s| s.1 > RAD_SM + 2.0 * LINE && s.1 < RAD_LG),
+            .any(|s| s.1 > RAD_SM / 2.0 + LINE && s.1 < RAD_SM - LINE),
         "the corners travelled: {seen:?}"
     );
+}
+
+/// Where things are, in points, against the values `moe-kit` copied from the current interface (its own test compares those with the source).
+#[test]
+fn the_frame_and_the_sidebar_have_the_places_of_the_current_interface() {
+    let mut rt = window(state(Scenario::Refuses));
+    run(&mut rt, 0.5);
+    rt.click("session-s0");
+    run(&mut rt, 1.0);
+    let rect = |rt: &Runtime<State>, key: &str| {
+        let all = rt.elements();
+        let part = all.iter().find(|e| e.key.as_deref() == Some(key));
+        part.unwrap_or_else(|| panic!("no {key}")).rect
+    };
+    let near = |what: &str, is: f32, wanted: f32| {
+        println!("| {what} | {wanted:.1} | {is:.1} |");
+        assert!((is - wanted).abs() < 0.6, "{what}: {is}, not {wanted}");
+    };
+    let [x, y, w, h] = rect(&rt, "sidebar");
+    near("sidebar", w, SIDEBAR_W);
+    assert_eq!([x, y, h], [0.0, 0.0, 800.0]);
+    let bar = rect(&rt, "bar");
+    near("bar starts after the sidebar", bar[0], SIDEBAR_W);
+    near("bar", bar[3], BAR_H);
+    let toggle = rect(&rt, "sidebar-toggle");
+    near("first button", toggle[0], BAR_LEFT);
+    near("button, wide", toggle[2], GLYPH_LG);
+    near("button, high", toggle[3], GLYPH_LG);
+    near("button, middle", toggle[1] + toggle[3] / 2.0, BAR_H / 2.0);
+    let tabs = rect(&rt, "tabs");
+    near("switch, wide", tabs[2], 2.0 * SEG_ICON_W);
+    near("switch, high", tabs[3], SEG_H);
+    near("switch ends", tabs[0] + tabs[2], SIDEBAR_W - SP_2);
+    let search = rect(&rt, "search");
+    near("search, high", search[3], ROW_MAIN);
+    near("search, top", search[1], BAR_H + SP_2);
+    near("search, left", search[0], SP_2);
+    let (project, agent) = (
+        rect(&rt, "project-/exemplo/proj-a"),
+        rect(&rt, "session-s6"),
+    );
+    let (first, second) = (rect(&rt, "session-s0"), rect(&rt, "session-s1"));
+    near("row, left", first[0], SP_2);
+    near("row, wide", first[2], SIDEBAR_W - 2.0 * SP_2);
+    near("row, high", first[3], ROW_LIST);
+    near("rows, apart", second[1] - first[1], ROW_LIST + ROW_GAP);
+    near("project, high", project[3], ROW_LIST);
+    near("agent, high", agent[3], ROW_AGENT);
+    near(
+        "agent under its project",
+        agent[1] - project[1],
+        ROW_LIST + ROW_GAP,
+    );
+    near("section, high", rect(&rt, "section-pinned")[3], SECTION_H);
+    let drawn = |row: [f32; 4], size: f32| {
+        let inside = |r: &[f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
+        let all = rt.elements().into_iter().map(|e| e.rect);
+        all.filter(inside)
+            .find(|r| (r[2] - size).abs() < 0.1 && (r[3] - size).abs() < 0.1)
+            .unwrap_or_else(|| panic!("nothing of {size} in {row:?}"))
+    };
+    let mark = drawn(first, GLYPH);
+    let slot = SP_2 + PAD_SESSION + (GLYPH_MD - GLYPH) / 2.0;
+    near("engine, left", mark[0], slot);
+    let more = rect(&rt, "more");
+    near("account, high", more[3], FOOTER_ROW_H);
+    near(
+        "account, middle",
+        more[1] + more[3] / 2.0,
+        800.0 - BAR_H / 2.0,
+    );
+    near("avatar, left", drawn(more, AVATAR)[0], more[0] + SP_2);
+    // A refused move, for the notice.
+    rt.state.at_row = Some("session-s0".into());
+    let alt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: alt,
+    });
+    run(&mut rt, 2.0);
+    let notice = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("notice-")));
+    let [x, y, w, h] = notice.expect("no notice").rect;
+    near("notice, wide", w, TOAST_W);
+    near("notice, right", 1200.0 - x - w, moe_kit::SP_4);
+    near("notice, bottom", 800.0 - y - h, TOAST_BOTTOM);
 }

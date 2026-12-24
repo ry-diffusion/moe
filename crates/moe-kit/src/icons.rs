@@ -25,6 +25,7 @@ phosphor! {
     CHAT_CIRCLE "chat-circle",
     CHECK "check",
     CHECK_CIRCLE "check-circle",
+    CODE "code",
     COPY_SIMPLE "copy-simple",
     DOTS_THREE "dots-three",
     FOLDER_SIMPLE "folder-simple",
@@ -34,6 +35,29 @@ phosphor! {
     SIDEBAR_SIMPLE "sidebar-simple",
     WARNING_CIRCLE "warning-circle",
     X "x",
+}
+
+macro_rules! engine {
+    ($file:literal) => {
+        Icon::svg(
+            concat!("moe-agent-", $file),
+            include_str!(concat!("../../../assets/agents/", $file, ".svg")),
+        )
+    };
+}
+
+static CLAUDE: Icon = engine!("claude");
+static CODEX: Icon = engine!("codex");
+static AGY: Icon = engine!("agy");
+
+/// The mark of the engine a session runs on, in its own colours, by the engine's code.
+pub fn engine(code: &str) -> Option<&'static Icon> {
+    match code {
+        "claude" => Some(&CLAUDE),
+        "codex" => Some(&CODEX),
+        "agy" => Some(&AGY),
+        _ => None,
+    }
 }
 
 /// `rune-kit`'s own drawings, replaced where we have ours.

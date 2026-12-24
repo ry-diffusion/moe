@@ -9,15 +9,15 @@ use rune_kit::{
 
 use crate::button::{button, icon_button};
 use crate::containers::{ListRow, card, empty, failure, header, list_row};
-use crate::controls::{Tone, field, switch, tabs, tabs_in, tag, tooltip};
-use crate::dialog::{dialog, notice};
+use crate::controls::{Tone, field, icon_tabs, switch, tabs, tabs_in, tag, tooltip};
+use crate::dialog::{Notice, dialog, notice, notice_action, notice_body, notice_close};
 use crate::feedback::{loader, progress, skeleton};
 use crate::floating::{Glass, floating};
 use crate::menu::{Choice, pick_one};
 use crate::motion::{Feel, Moves};
-use crate::tree::{Drop, Sign, TreeRow, tree_note, tree_row};
+use crate::tree::{Drop, Of, Sign, TreeRow, tree_note, tree_row};
 use crate::values::{
-    LINE, ROW_LIST, SP_2, SP_3, SP_4, SP_5, SP_6, WINDOW, WINDOW_MIN, kit as values,
+    LINE, ROW_GAP, ROW_LIST, SP_2, SP_3, SP_4, SP_5, SP_6, WINDOW, WINDOW_MIN, kit as values,
 };
 use crate::{icons, values::BUBBLE_W};
 
@@ -281,7 +281,10 @@ impl Side<'_> {
                 tabs_in(k, &key, &labels, 0, st, |_: &mut Gallery, _, _| {})
             }),
         ));
-        out.push(self.title("live", [self.live_switch(), self.live_tabs()]));
+        out.push(self.title(
+            "live",
+            [self.live_switch(), self.live_tabs(), self.live_icons()],
+        ));
         out.push(self.fields());
         out.push(
             self.title(
@@ -376,6 +379,21 @@ impl Side<'_> {
         )
     }
 
+    fn live_icons(&self) -> El {
+        let all = [
+            ("Chat".to_string(), &icons::CHAT_CIRCLE, false),
+            ("Code".to_string(), &icons::CODE, true),
+        ];
+        let on = self.s.tab.min(1);
+        icon_tabs(
+            &self.k,
+            &self.key("icon-tabs"),
+            &all,
+            on,
+            |s: &mut Gallery, i, _| s.tab = i,
+        )
+    }
+
     fn fields(&self) -> El {
         let k = &self.k;
         let input = || TextInput::new(&self.s.edit).on_edit(|s: &mut Gallery| &mut s.edit);
@@ -432,60 +450,53 @@ impl Side<'_> {
     fn tree(&self) -> El {
         let k = &self.k;
         let row = |i: usize, r: TreeRow| {
-            let r = TreeRow {
-                said: r.title.clone(),
-                ..r
-            };
-            tree_row(
-                k,
-                &self.key("tree"),
-                &self.key(&format!("tree-{i}")),
-                &r,
-                None,
-            )
-            .on_press(|_: &mut Gallery| {})
+            let (list, key) = (self.key("tree"), self.key(&format!("tree-{i}")));
+            tree_row(k, &list, &key, &r, None).on_press(|_: &mut Gallery| {})
         };
-        let named = |title: &str, depth| TreeRow {
-            title: title.into(),
-            depth,
-            ..TreeRow::default()
-        };
+        let named = |of: Of, title: &str| TreeRow::new(of, title.into());
+        let on = || "claude".to_string();
         let rows = [
             TreeRow {
-                heading: true,
                 folded: Some(false),
-                ..named("A part", 0)
+                ..named(Of::Section, "A part")
             },
             TreeRow {
                 folded: Some(true),
-                note: Some("ABC".into()),
                 sign: Some(Sign::Dot(Tone::Warning)),
-                ..named("Closed", 0)
+                ..named(Of::Project("closed".into()), "Closed")
+            },
+            TreeRow {
+                sign: Some(Sign::Dot(Tone::Accent)),
+                note: Some("at work".into()),
+                ..named(Of::Agent(on()), "Works on a card")
             },
             TreeRow {
                 selected: true,
-                sign: Some(Sign::Dot(Tone::Accent)),
-                ..named("Open now", 1)
+                sign: Some(Sign::Dot(Tone::Success)),
+                ..named(Of::Session(on()), "Open now")
+            },
+            TreeRow {
+                sign: Some(Sign::Check),
+                saving: true,
+                ..named(Of::Session("codex".into()), "Done, being saved")
             },
             TreeRow {
                 sign: Some(Sign::Dot(Tone::Warning)),
                 calls: Some("needs you".into()),
                 drop: Some(Drop::After),
-                ..named("Waits", 1)
+                ..named(Of::Session("agy".into()), "Waits")
             },
-            TreeRow {
-                sign: Some(Sign::Check),
-                saving: true,
-                ..named("Done, being saved", 2)
-            },
+            named(Of::More, "More"),
+            named(Of::Chat, "A chat"),
         ];
         col()
             .key(self.key("tree"))
             .role("tree")
             .w_full()
             .max_w(BUBBLE_W)
+            .gap(ROW_GAP)
             .children(rows.into_iter().enumerate().map(|(i, r)| row(i, r)))
-            .child(tree_note(k, 1, "Nothing under it".into()))
+            .child(tree_note(k, "Nothing under it".into()))
     }
 
     fn icons(&self) -> El {
@@ -548,10 +559,19 @@ impl Side<'_> {
             },
         );
         if self.is_open(Overlay::Notice) {
-            let t = Toast::new(self.key("notice"), "Done")
-                .description("It worked.")
-                .icon(k, &icons::CHECK_CIRCLE)
-                .on_close(|s: &mut Gallery| s.open = None);
+            let said = Notice {
+                title: "Done".into(),
+                detail: Some("It worked.".into()),
+                tone: Tone::Success,
+            };
+            let undo = self.key("undo");
+            let close = self.key("close");
+            let ends = [
+                notice_action(k, &undo, "Undo".into(), Tone::Success)
+                    .on_press(|s: &mut Gallery| s.open = None),
+                notice_close(k, &close, "Close".into()).on_press(|s: &mut Gallery| s.open = None),
+            ];
+            let t = Toast::custom(self.key("notice"), notice_body(k, said, ends));
             layer.push(ToastRegion::new().toast(notice(k, t)).build(k));
         }
         [

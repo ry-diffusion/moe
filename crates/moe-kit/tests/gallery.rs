@@ -5,7 +5,7 @@ use std::process::Command;
 
 use moe_kit::gallery::{Gallery, Overlay, Page, STATES, app};
 use moe_kit::motion::{Feel, Moves};
-use moe_kit::values::{GLYPH, RAD_LG, RAD_SM};
+use moe_kit::values::{IC_MD, RAD_LG, RAD_SM};
 use rune::{ElementInfo, Env, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -76,7 +76,8 @@ fn every_part_is_there_in_every_state_in_both_themes() {
             "empty",
             "failure",
             "tree",
-            "tree-4",
+            "tree-7",
+            "icon-tabs",
             "progress-done",
         ] {
             get(&rt, &format!("{theme}-{part}"));
@@ -296,7 +297,7 @@ fn the_dialog_goes_back_to_the_point_it_came_from_and_its_x_ends_with_the_footer
             .unwrap_or_else(|| panic!("no {key} in the dialog"))
     };
     let close = inside("close");
-    let glyph = end(close.clone()) - (close.rect[2] - GLYPH) / 2.0;
+    let glyph = end(close.clone()) - (close.rect[2] - IC_MD) / 2.0;
     assert!((glyph - end(get(&rt, "light-dialog-done"))).abs() < 0.6);
 
     press(&mut rt, "light-dialog-done");

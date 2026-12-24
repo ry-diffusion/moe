@@ -1,5 +1,5 @@
 //! Today's colours, measures and letters (`crates/moe-ui/src/theme.rs`, `scale.rs` and `sidebar_measures.rs`), copied, not imported: this
-//! crate must not bring the old interface along. A test here compares the numbers with those files while they exist.
+//! crate must not bring the old interface along. The tests here compare the numbers with those files while they exist.
 
 use rune::{Color, PillStyle, Shadow, TextStyle};
 use rune_kit::{
@@ -33,8 +33,6 @@ pub const RAD_LG: f32 = z(14.0);
 
 pub const ROW_LIST: f32 = z(32.0);
 pub const ROW_MAIN: f32 = z(36.0);
-/// A row of the sidebar's tree: lower than the others, because it is the list with the most rows.
-pub const ROW_TREE: f32 = z(28.0);
 /// A row with a title and a detail: their two lines and the space around them.
 pub const ROW_TWO: f32 = LEAD_BASE + LEAD_SM + SP_2;
 pub const ROW_GAP: f32 = z(2.2);
@@ -53,17 +51,65 @@ pub const LEAD_TITLE: f32 = z(24.0);
 pub const TAB_PAD: f32 = SP_3;
 pub const TAB_GAP: f32 = z(2.0);
 
+/// `kit.rs`: the sizes of an icon, small to large, and the caret of a row that opens (`sidebar.rs`).
+pub const IC_XS: f32 = z(11.5);
+pub const IC_MD: f32 = z(17.0);
+pub const IC_CARET: f32 = z(10.0);
 pub const GLYPH: f32 = z(16.0);
 pub const GLYPH_MD: f32 = z(20.0);
 pub const GLYPH_LG: f32 = z(28.0);
 pub const DOT: f32 = z(8.0);
 pub const LINE: f32 = 1.0;
 
+// The frame: `chrome.rs`, `sidebar_tabs.rs` (its switch is in `kit.rs`) and `sidebar_footer.rs`.
 pub const SIDEBAR_W: f32 = z(248.0);
-/// What stays of the sidebar when it is hidden: its buttons, one under the other.
-pub const RAIL_W: f32 = ROW_LIST + 2.0 * SP_1;
-/// How much further in a row is than the one it is under.
-pub const INDENT: f32 = SP_3;
+/// The bar at the top of the window, and the sidebar's foot.
+pub const BAR_H: f32 = z(45.0);
+/// Where the bar's first button starts: past the window's own three buttons, which only a Mac draws there.
+pub const BAR_LEFT: f32 = if cfg!(target_os = "macos") {
+    z(76.0)
+} else {
+    z(12.0)
+};
+/// The window's own buttons on a Mac: in the middle of the bar, as in `crates/moe/src/main.rs`.
+pub const CHROME: rune::Chrome = rune::Chrome {
+    full_size_content: true,
+    traffic_lights: Some((21.0, 20.0)),
+    drag_regions: true,
+};
+pub const BAR_GAP: f32 = z(2.0);
+/// The project's name in the bar is cut at this width; the title has the rest.
+pub const BAR_PROJECT_W: f32 = z(140.0);
+pub const SEG_H: f32 = z(28.0);
+pub const SEG_ICON_W: f32 = z(36.0);
+pub const SEG_RADIUS: f32 = z(8.0);
+pub const FOOTER_ROW_H: f32 = z(36.0);
+pub const AVATAR: f32 = z(18.0);
+pub const AVATAR_RADIUS: f32 = z(4.5);
+pub const AVATAR_TEXT: f32 = z(8.5);
+
+// The sidebar's rows: `sidebar_measures.rs` and `sidebar.rs`.
+pub const SECTION_H: f32 = z(24.0);
+pub const PROJECT_ICON: f32 = z(13.4);
+/// A row with a card's agent: its name over its state.
+pub const ROW_AGENT: f32 = z(54.0);
+/// Where a session, a card's agent and the row that shows more of them start.
+pub const PAD_SESSION: f32 = z(12.0);
+pub const PAD_AGENT: f32 = z(26.0);
+pub const PAD_MORE: f32 = z(49.0);
+/// The dot at the end of a row.
+pub const DOT_ROW: f32 = SP_1;
+/// The icon of a chat, and the bar beside the open session.
+pub const CHAT_ICON: f32 = z(15.0);
+pub const MARK_LEFT: f32 = z(1.0);
+pub const MARK_W: f32 = z(2.0);
+
+// The notices: `toast.rs`.
+pub const TOAST_W: f32 = z(320.0);
+pub const TOAST_BOTTOM: f32 = z(110.0);
+/// Where a notice's second line starts: under the title, after the mark.
+pub const TOAST_INDENT: f32 = SP_2 + z(13.0);
+
 /// The line that shows where a row that is dragged will go.
 pub const DROP_LINE: f32 = z(2.0);
 /// The summary of a row, beside it.
@@ -124,6 +170,31 @@ pub fn colours(dark: bool) -> Colours {
     }
 }
 
+/// `sidebar_list.rs`: the hues a project's initial may be on.
+const HUES: [f32; 8] = [0.02, 0.08, 0.13, 0.33, 0.52, 0.6, 0.75, 0.9];
+
+/// The square behind a project's initial, always the same for the same folder name (`kit.rs`, `hash`).
+pub(crate) fn initial_fill(dark: bool, folder: &str) -> Color {
+    let hash = folder.bytes().fold(1469598103934665603u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(1099511628211)
+    });
+    hsl(
+        HUES[(hash % HUES.len() as u64) as usize],
+        0.55,
+        if dark { 0.45 } else { 0.55 },
+    )
+}
+
+/// Every part from 0 to 1, as GPUI's `hsla`.
+fn hsl(h: f32, s: f32, l: f32) -> Color {
+    let a = s * l.min(1.0 - l);
+    let part = |n: f32| {
+        let k = (n + h * 12.0) % 12.0;
+        ((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0).round() as u8
+    };
+    Color::srgb_u8(part(0.0), part(8.0), part(4.0))
+}
+
 /// The colours a project may have: the code of its cards is written in one. (dark, light)
 const INKS: [(u32, u32); PROJECT_INKS] = [
     (0x8ABDF5, 0x2559AB),
@@ -178,7 +249,9 @@ pub fn kit(dark: bool, moves: Moves) -> Kit {
     (c.icon_inverse, c.icon_contrast, c.icon_accent) = (p.content, p.button_ink, p.acc);
     (c.icon_weaker, c.std_icon, c.std_icon_strong) = (p.muted, p.muted, p.text);
     c.std_icon_invert = p.content;
-    (c.border_base, c.border_muted, c.border_strong) = (border, border, button_border);
+    // The muted one is today's `line`: the rules between the sidebar, the bar and the conversation.
+    let line = p.ink.alpha(0.10);
+    (c.border_base, c.border_muted, c.border_strong) = (border, line, button_border);
     (c.border_weak, c.std_border, c.border_disabled) = (border, border, border);
     (c.border_hover, c.border_active, c.border_focus) = (button_border, p.acc, p.acc);
     c.hover = p.ink.alpha(a(0.08, 0.05));
@@ -254,9 +327,9 @@ pub fn kit(dark: bool, moves: Moves) -> Kit {
         icon: GLYPH,
     }));
     m.icon_button = Some(every(IconButtonMetrics {
-        size: ROW_LIST,
-        radius: RAD_LG,
-        icon: GLYPH,
+        size: GLYPH_LG,
+        radius: RAD_SM,
+        icon: IC_MD,
     }));
     m.switch = Some(every(SwitchMetrics {
         track_width: z(36.0),
@@ -357,10 +430,186 @@ mod tests {
         std::fs::read_to_string(ui.join(file)).ok()
     }
 
-    /// Goes away with the old interface; until then the two must not drift apart.
+    /// The number written after `before` in one of the current interface's files.
+    fn written(file: &str, before: &str) -> f32 {
+        let source = old(file).unwrap_or_else(|| panic!("no {file}"));
+        let at = source
+            .find(before)
+            .unwrap_or_else(|| panic!("{file} no longer has {before}"));
+        let rest = &source[at + before.len()..];
+        let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.');
+        let n = rest[..end.unwrap_or(rest.len())].trim_end_matches('.');
+        n.parse()
+            .unwrap_or_else(|_| panic!("{file}: no number after {before}"))
+    }
+
+    /// The table of ADR 0146: (what, the file, what is before its number there, ours in points). They go away with the old interface; until then
+    /// the two must not drift apart. `--no-capture` prints it.
+    const TABLE: &[(&str, &str, &str, f32)] = &[
+        ("space 1", "scale.rs", "SP_1: f32 = ", SP_1),
+        ("space 2", "scale.rs", "SP_2: f32 = ", SP_2),
+        ("space 3", "scale.rs", "SP_3: f32 = ", SP_3),
+        ("space 4", "scale.rs", "SP_4: f32 = ", SP_4),
+        ("space 5", "scale.rs", "SP_5: f32 = ", SP_5),
+        ("space 6", "scale.rs", "SP_6: f32 = ", SP_6),
+        ("radius small", "scale.rs", "RAD_SM: f32 = ", RAD_SM),
+        ("radius medium", "scale.rs", "RAD_MD: f32 = ", RAD_MD),
+        ("radius large", "scale.rs", "RAD_LG: f32 = ", RAD_LG),
+        ("row", "scale.rs", "ROW_LIST: f32 = ", ROW_LIST),
+        ("search row", "scale.rs", "ROW_MAIN: f32 = ", ROW_MAIN),
+        ("text small", "scale.rs", "TXT_SM: f32 = ", TXT_SM),
+        ("text medium", "scale.rs", "TXT_MD: f32 = ", TXT_MD),
+        ("text base", "scale.rs", "TXT_BASE: f32 = ", TXT_BASE),
+        ("text title", "scale.rs", "TXT_TITLE: f32 = ", TXT_TITLE),
+        ("text head", "scale.rs", "TXT_HEAD: f32 = ", TXT_HEAD),
+        ("line small", "scale.rs", "LEAD_SM: f32 = ", LEAD_SM),
+        ("line medium", "scale.rs", "LEAD_MD: f32 = ", LEAD_MD),
+        ("line base", "scale.rs", "LEAD_BASE: f32 = ", LEAD_BASE),
+        ("line title", "scale.rs", "LEAD_TITLE: f32 = ", LEAD_TITLE),
+        ("icon slot", "scale.rs", "GLYPH_MD: f32 = ", GLYPH_MD),
+        ("icon button", "scale.rs", "GLYPH_LG: f32 = ", GLYPH_LG),
+        ("icon extra small", "kit.rs", "IC_XS: f32 = ", IC_XS),
+        ("icon medium", "kit.rs", "IC_MD: f32 = ", IC_MD),
+        ("switch height", "kit.rs", "SEG_H: f32 = ", SEG_H),
+        ("switch segment", "kit.rs", "SEG_ICON_W: f32 = ", SEG_ICON_W),
+        ("switch radius", "kit.rs", "SEG_RADIUS: f32 = ", SEG_RADIUS),
+        ("bar height", "chrome.rs", "BAR_H: f32 = ", BAR_H),
+        ("sidebar width", "chrome.rs", "SIDEBAR_W: f32 = ", SIDEBAR_W),
+        (
+            "bar start",
+            "chrome.rs",
+            if cfg!(target_os = "macos") {
+                "target_os = \"macos\")]\n        let left_pad = "
+            } else {
+                "not(target_os = \"macos\"))]\n        let left_pad = "
+            },
+            BAR_LEFT,
+        ),
+        (
+            "bar gap",
+            "chrome.rs",
+            "\"tb-left\".into()).flex_none().h_full().gap(z(",
+            BAR_GAP,
+        ),
+        (
+            "bar project",
+            "chrome.rs",
+            "\"tb-project\".into()).min_w_0().max_w(z(",
+            BAR_PROJECT_W,
+        ),
+        (
+            "row gap",
+            "sidebar_measures.rs",
+            "ITEM_GAP: f32 = ",
+            ROW_GAP,
+        ),
+        (
+            "row radius",
+            "sidebar_measures.rs",
+            "ITEM_RADIUS: f32 = ",
+            RAD_ROW,
+        ),
+        (
+            "project icon",
+            "sidebar_measures.rs",
+            "PROJECT_ICON: f32 = ",
+            PROJECT_ICON,
+        ),
+        (
+            "section",
+            "sidebar_measures.rs",
+            "SECTION_H: f32 = ",
+            SECTION_H,
+        ),
+        ("agent row", "sidebar.rs", "AGENT_ROW_H: f32 = ", ROW_AGENT),
+        (
+            "agent start",
+            "sidebar.rs",
+            "self.session_row(reads, w, ",
+            PAD_AGENT,
+        ),
+        (
+            "session start",
+            "sidebar.rs",
+            "self.session_row(reads, s, if b == NO_BRANCH && main { ",
+            PAD_SESSION,
+        ),
+        (
+            "more start",
+            "sidebar.rs",
+            "\"agents-more\", cid))\n                            .w_full()\n                            .h(z(ROW_H))\n                            .pl(z(",
+            PAD_MORE,
+        ),
+        ("caret", "sidebar.rs", "ph!(\"caret-down\") }, ", IC_CARET),
+        (
+            "chat icon",
+            "sidebar.rs",
+            "icon(ph!(\"chat-circle\"), ",
+            CHAT_ICON,
+        ),
+        (
+            "mark start",
+            "sidebar.rs",
+            "div().absolute().left(z(",
+            MARK_LEFT,
+        ),
+        ("mark width", "sidebar.rs", "bottom(z(SP_2)).w(z(", MARK_W),
+        (
+            "footer row",
+            "sidebar_footer.rs",
+            "FOOTER_ROW_H: f32 = ",
+            FOOTER_ROW_H,
+        ),
+        ("avatar", "sidebar_footer.rs", "AVATAR: f32 = ", AVATAR),
+        (
+            "avatar radius",
+            "sidebar_footer.rs",
+            "AVATAR_RADIUS: f32 = ",
+            AVATAR_RADIUS,
+        ),
+        (
+            "avatar letters",
+            "sidebar_footer.rs",
+            "AVATAR_TEXT: f32 = ",
+            AVATAR_TEXT,
+        ),
+        ("notice width", "toast.rs", "TOAST_W: f32 = ", TOAST_W),
+        (
+            "notice bottom",
+            "toast.rs",
+            ".right(z(SP_4)).bottom(z(",
+            TOAST_BOTTOM,
+        ),
+        (
+            "notice detail",
+            "toast.rs",
+            ".pl(z(SP_2) + z(",
+            TOAST_INDENT - SP_2,
+        ),
+    ];
+
     #[test]
-    fn the_numbers_are_the_ones_of_the_current_interface() {
-        let (Some(theme), Some(scale)) = (old("theme.rs"), old("scale.rs")) else {
+    fn the_measures_are_the_ones_of_the_current_interface() {
+        if old("theme.rs").is_none() {
+            return;
+        }
+        println!(
+            "| Medida | Arquivo | Atual (unidades) | Atual (pt) | Novo (pt) |\n|---|---|---|---|---|"
+        );
+        for (what, file, before, ours) in TABLE {
+            let units = written(file, before);
+            let points = units * ZOOM;
+            println!("| {what} | `{file}` | {units} | {points:.1} | {ours:.1} |");
+            assert!(
+                (points - ours).abs() < 0.001,
+                "{what}: {points}, not {ours}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_colours_are_the_ones_of_the_current_interface() {
+        let Some(theme) = old("theme.rs") else {
             return;
         };
         for tuple in [
@@ -371,40 +620,26 @@ mod tests {
             "if dark { 0x6CC47A } else { 0x2A753E }",
             "if p.dark { 0x10151C } else { 0xFFFFFF }",
             "self.card } else { c(0xEDEDED)",
+            "line: ink.opacity(0.10)",
         ] {
             assert!(theme.contains(tuple), "theme.rs no longer has {tuple}");
         }
-        for (name, points) in [
-            ("SP_1", SP_1),
-            ("SP_2", SP_2),
-            ("SP_3", SP_3),
-            ("SP_4", SP_4),
-            ("SP_5", SP_5),
-            ("SP_6", SP_6),
-            ("RAD_SM", RAD_SM),
-            ("RAD_MD", RAD_MD),
-            ("RAD_LG", RAD_LG),
-            ("ROW_LIST", ROW_LIST),
-            ("ROW_MAIN", ROW_MAIN),
-            ("TXT_SM", TXT_SM),
-            ("TXT_MD", TXT_MD),
-            ("TXT_BASE", TXT_BASE),
-            ("TXT_TITLE", TXT_TITLE),
-            ("TXT_HEAD", TXT_HEAD),
-            ("LEAD_SM", LEAD_SM),
-            ("LEAD_MD", LEAD_MD),
-            ("LEAD_BASE", LEAD_BASE),
-            ("LEAD_TITLE", LEAD_TITLE),
-            ("GLYPH_MD", GLYPH_MD),
-            ("GLYPH_LG", GLYPH_LG),
+        for (file, tuple) in [
+            ("sidebar_measures.rs", "if dark { 0.16 } else { 0.09 }"),
+            (
+                "sidebar_list.rs",
+                "[0.02, 0.08, 0.13, 0.33, 0.52, 0.6, 0.75, 0.9]",
+            ),
+            (
+                "sidebar_list.rs",
+                "hsla(hue, 0.55, if p.dark { 0.45 } else { 0.55 }, 1.)",
+            ),
         ] {
-            let start = format!("pub const {name}: f32 = ");
-            let units: f32 = scale
-                .lines()
-                .find_map(|l| l.strip_prefix(&start)?.trim_end_matches(';').parse().ok())
-                .unwrap_or_else(|| panic!("scale.rs has no {name}"));
-            assert!((units * ZOOM - points).abs() < 0.001, "{name}: {points}");
+            let source = old(file).unwrap_or_default();
+            assert!(source.contains(tuple), "{file} no longer has {tuple}");
         }
+        assert_eq!(hsl(0.0, 1.0, 0.5), Color::srgb(0xFF0000));
+        assert_eq!(hsl(1.0 / 3.0, 1.0, 0.5), Color::srgb(0x00FF00));
     }
 
     /// WCAG's contrast between two solid colours.
