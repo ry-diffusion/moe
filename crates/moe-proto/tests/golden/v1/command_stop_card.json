@@ -1,0 +1,9 @@
+{
+  "data": {
+    "card": 7,
+    "reason": "Not now."
+  },
+  "id": "c-1",
+  "type": "stop_card",
+  "v": 1
+}

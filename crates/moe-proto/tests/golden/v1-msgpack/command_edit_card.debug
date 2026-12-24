@@ -1,0 +1,31 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: EditCard {
+        card: 7,
+        title: Some(
+            "Add the thing",
+        ),
+        spec: Some(
+            "Done when it works.",
+        ),
+        urgent: Some(
+            true,
+        ),
+        depends_on: Some(
+            [
+                3,
+            ],
+        ),
+        model: Some(
+            "some-model",
+        ),
+        agent: Some(
+            "claude",
+        ),
+    },
+}

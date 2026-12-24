@@ -16,11 +16,11 @@ use moe_host::hub::{Client as _, Hub, InProcess};
 use moe_host::session::Session;
 use moe_proto::{BranchesReply, Command, ErrorCode, Event, LayoutOp, NoticesReply, ProjectsReply, ProtoError, Reason, Reply, Slot};
 
-struct Rig {
-    actor: HostActor,
-    client: InProcess,
-    done: Arc<Mutex<moe_host::work::Done>>,
-    dir: moe_tmp::TempPath,
+pub(super) struct Rig {
+    pub(super) actor: HostActor,
+    pub(super) client: InProcess,
+    pub(super) done: Arc<Mutex<moe_host::work::Done>>,
+    pub(super) dir: moe_tmp::TempPath,
 }
 
 fn chat(id: u64, key: &str, cwd: &Path) -> Session {
@@ -39,7 +39,7 @@ fn next(host: &Host) -> u64 {
 }
 
 /// Two chats in the listed project `<dir>/proj-a`.
-fn rig(name: &str, window: bool) -> Rig {
+pub(super) fn rig(name: &str, window: bool) -> Rig {
     let dir = moe_tmp::TempPath::new(name, "");
     let _ = std::fs::remove_dir_all(&dir);
     let a = dir.join("proj-a");
@@ -59,7 +59,7 @@ fn rig(name: &str, window: bool) -> Rig {
 }
 
 impl Rig {
-    fn ask(&mut self, cmd: Command) -> Result<Reply, ProtoError> {
+    pub(super) fn ask(&mut self, cmd: Command) -> Result<Reply, ProtoError> {
         let id = self.client.send(cmd);
         let end = Instant::now() + Duration::from_secs(30);
         loop {
@@ -75,11 +75,11 @@ impl Rig {
         }
     }
 
-    fn ok(&mut self, cmd: Command) {
+    pub(super) fn ok(&mut self, cmd: Command) {
         assert_eq!(self.ask(cmd), Ok(Reply::Ack));
     }
 
-    fn refused(&mut self, cmd: Command, code: ErrorCode, reason: Reason) {
+    pub(super) fn refused(&mut self, cmd: Command, code: ErrorCode, reason: Reason) {
         let e = self.ask(cmd.clone()).expect_err(cmd.kind());
         assert_eq!((e.code, e.reason), (code, Some(reason)), "{}: {e}", cmd.kind());
     }
@@ -91,7 +91,7 @@ impl Rig {
         }
     }
 
-    fn host<R: Send + 'static>(&self, f: impl FnOnce(&mut Host) -> R + Send + 'static) -> R {
+    pub(super) fn host<R: Send + 'static>(&self, f: impl FnOnce(&mut Host) -> R + Send + 'static) -> R {
         self.actor.handle().test_call("test", f).unwrap()
     }
 
@@ -102,7 +102,7 @@ impl Rig {
         }
     }
 
-    fn path(&self, name: &str) -> String {
+    pub(super) fn path(&self, name: &str) -> String {
         self.dir.join(name).display().to_string()
     }
 
@@ -117,7 +117,7 @@ impl Drop for Rig {
     }
 }
 
-fn s(x: &str) -> String {
+pub(super) fn s(x: &str) -> String {
     x.to_string()
 }
 

@@ -1,0 +1,39 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: BoardSettings(
+            BoardSettings {
+                base: Some(
+                    "main",
+                ),
+                queue: true,
+                worker_limit: 3,
+                global_worker_limit: 4,
+                autopilot: true,
+                gate: true,
+                fsd: false,
+                team: {
+                    "worker": TeamPick {
+                        agent: Some(
+                            "claude",
+                        ),
+                        model: None,
+                    },
+                },
+                council: {
+                    "risk": TeamPick {
+                        agent: None,
+                        model: None,
+                    },
+                },
+            },
+        ),
+    },
+}

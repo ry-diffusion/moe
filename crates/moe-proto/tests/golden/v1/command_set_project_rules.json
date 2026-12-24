@@ -1,0 +1,9 @@
+{
+  "data": {
+    "project": "/work/demo",
+    "text": "gates = \"make check\"\n"
+  },
+  "id": "c-1",
+  "type": "set_project_rules",
+  "v": 1
+}

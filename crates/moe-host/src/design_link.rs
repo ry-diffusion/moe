@@ -45,6 +45,15 @@ pub fn link_frame_to_card(card: i64, doc: &str, frame: i64) -> Result<CardFrame,
     Ok(f)
 }
 
+/// The change of the card's frames was handled: links each one again at today's revision, which clears "design changed". Returns how many. Blocking.
+pub fn mark_design_seen(card: i64) -> Result<usize, String> {
+    let frames = store::read("card frames", |db| db.card_frames(card)).unwrap_or_default();
+    for f in &frames {
+        link_frame_to_card(card, &f.doc, f.frame)?;
+    }
+    Ok(frames.len())
+}
+
 /// Per frame, so one huge frame cannot swamp the brief.
 const BRIEF_CAP: usize = 6000;
 /// The whole fetch; FigCraft slower than this is treated as unreachable.

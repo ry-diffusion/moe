@@ -333,6 +333,16 @@ pub enum OverturnRefusal {
     AlreadyOverturned,
 }
 
+impl From<OverturnRefusal> for moe_proto::ProtoError {
+    fn from(e: OverturnRefusal) -> Self {
+        use moe_proto::{ErrorCode, Reason};
+        match e {
+            OverturnRefusal::NoSuchDecision => Self::because(ErrorCode::NotFound, Reason::DecisionNotFound, "there is no such council decision"),
+            OverturnRefusal::AlreadyOverturned => Self::because(ErrorCode::Conflict, Reason::AlreadyOverturned, "the decision was overturned already"),
+        }
+    }
+}
+
 /// What an overturn that landed asks the shell to do.
 pub struct OverturnPlan {
     /// The card to send back to `needs_you` with `note`, when the decision had one.

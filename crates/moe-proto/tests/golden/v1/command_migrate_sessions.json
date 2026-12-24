@@ -1,0 +1,11 @@
+{
+  "data": {
+    "agent": "claude",
+    "model": "some-model",
+    "project": "/work/demo",
+    "scope": "workers"
+  },
+  "id": "c-1",
+  "type": "migrate_sessions",
+  "v": 1
+}

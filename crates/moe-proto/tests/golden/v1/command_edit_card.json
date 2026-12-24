@@ -1,0 +1,16 @@
+{
+  "data": {
+    "agent": "claude",
+    "card": 7,
+    "depends_on": [
+      3
+    ],
+    "model": "some-model",
+    "spec": "Done when it works.",
+    "title": "Add the thing",
+    "urgent": true
+  },
+  "id": "c-1",
+  "type": "edit_card",
+  "v": 1
+}

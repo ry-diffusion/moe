@@ -158,6 +158,38 @@ pub const LEASE: Duration = Duration::from_mins(30);
 /// An idle agent (no turn running) is stopped after this; its session resumes it later.
 pub const AGENT_TTL: Duration = Duration::from_mins(30);
 
+/// A rule that said no: which one, for a screen, and the words every caller always got (card #1125). It reads as its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub reason: moe_proto::Reason,
+    pub text: String,
+}
+
+impl Refusal {
+    pub fn new(reason: moe_proto::Reason, text: impl Into<String>) -> Self {
+        Self { reason, text: text.into() }
+    }
+}
+
+impl std::ops::Deref for Refusal {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl From<Refusal> for String {
+    fn from(r: Refusal) -> String {
+        r.text
+    }
+}
+
 pub fn project_key(p: &Path) -> String {
     p.display().to_string()
 }

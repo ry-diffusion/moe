@@ -111,7 +111,7 @@ pub async fn serve_board(h: HostHandle, tool: &str, a: Value, from: Option<u64>,
         "integrate" => plain(match card_arg(&a) {
             Err(e) => Err(e),
             // The Host decides and starts it (card #511): the reply is the refusal or "integrating ...", the end comes by `Done`.
-            Ok(id) => h.call_async("integrate", move |host| host.integrate_start(id, &project)).await.unwrap_or_else(|| Err(CLOSING.into())),
+            Ok(id) => h.call_async("integrate", move |host| host.integrate_start(id, &project).map_err(String::from)).await.unwrap_or_else(|| Err(CLOSING.into())),
         }),
         other => plain(Err(format!("unknown board tool {other}"))),
     }
@@ -347,16 +347,20 @@ async fn adr(h: &HostHandle, project: &std::path::Path, from: Option<u64>, role:
     plain(Ok(format!("ADR {number:04} written: {} (committed as docs(adr) in the background, or right after an integrate that holds the checkout; a failure is logged as a note on the card). {reserved}", file.display())))
 }
 
+/// Free bytes of Moe's data volume: what Autopilot read a moment ago, else read now.
+pub(crate) async fn data_free(h: &HostHandle) -> Option<u64> {
+    match h.call_async("mcp_recent_data_free", |host| host.autopilot.recent_data_free()).await.flatten() {
+        Some(f) => Some(f),
+        None => smol::unblock(|| crate::orchestra::autopilot::free_bytes(&moe_db::data_dir())).await,
+    }
+}
+
 async fn spawn_worker(h: &HostHandle, project: PathBuf, from: Option<u64>, role: &str, a: &Value) -> Served {
     if role == "worker" {
         return plain(Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into()));
     }
     // The disk reading (`df`) is the only slow step before the session is made; every refusal runs after it, on the state of that moment.
-    let recent = h.call_async("mcp_recent_data_free", |host| host.autopilot.recent_data_free()).await.flatten();
-    let free = match recent {
-        Some(f) => Some(f),
-        None => smol::unblock(|| crate::orchestra::autopilot::free_bytes(&moe_db::data_dir())).await,
-    };
+    let free = data_free(h).await;
     let card = match card_arg(a) {
         Ok(c) => c,
         Err(e) => return plain(Err(e)),

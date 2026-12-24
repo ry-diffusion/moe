@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, Migrating, ProjectRules, Watchers};
 use crate::{CardView, Item, Lane, ProtoError, SessionInfo, SettingsValues};
 
 /// What a command answers with. `kind` is the answer's shape, not the command's name: `send` and `steer`
@@ -38,6 +39,15 @@ pub enum Reply {
     Markdown(Markdown),
     Branches(BranchesReply),
     Notices(NoticesReply),
+    CardLog(CardLog),
+    DesignFrames(DesignFrames),
+    Watchers(Watchers),
+    BoardSettings(BoardSettings),
+    CardStart(CardStart),
+    CouncilDecisions(CouncilDecisions),
+    ProjectRules(ProjectRules),
+    Adrs(Adrs),
+    Migrating(Migrating),
     /// The command had nothing to report (it was done).
     Ack,
     /// The answer to `Ping`.
@@ -52,7 +62,7 @@ impl Reply {
     pub const KINDS: &'static [&'static str] = &[
         "projects", "sessions", "session", "transcript_page", "session_digest", "search_hits", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
         "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices",
-        "markdown", "branches", "notices", "ack", "pong", "unknown",
+        "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "ack", "pong", "unknown",
     ];
 
     /// The wire `kind`. No wildcard: a new variant fails to compile until it is named here and in [`Self::KINDS`].
@@ -84,6 +94,15 @@ impl Reply {
             Reply::Markdown(_) => "markdown",
             Reply::Branches(_) => "branches",
             Reply::Notices(_) => "notices",
+            Reply::CardLog(_) => "card_log",
+            Reply::DesignFrames(_) => "design_frames",
+            Reply::Watchers(_) => "watchers",
+            Reply::BoardSettings(_) => "board_settings",
+            Reply::CardStart(_) => "card_start",
+            Reply::CouncilDecisions(_) => "council_decisions",
+            Reply::ProjectRules(_) => "project_rules",
+            Reply::Adrs(_) => "adrs",
+            Reply::Migrating(_) => "migrating",
             Reply::Ack => "ack",
             Reply::Pong => "pong",
             Reply::Unknown => "unknown",
@@ -149,6 +168,15 @@ responses! {
     Markdown(Markdown) = "markdown",
     Branches(BranchesReply) = "branches",
     Notices(NoticesReply) = "notices",
+    CardLog(CardLog) = "card_log",
+    DesignFrames(DesignFrames) = "design_frames",
+    Watchers(Watchers) = "watchers",
+    BoardSettings(BoardSettings) = "board_settings",
+    CardStart(CardStart) = "card_start",
+    CouncilDecisions(CouncilDecisions) = "council_decisions",
+    ProjectRules(ProjectRules) = "project_rules",
+    Adrs(Adrs) = "adrs",
+    Migrating(Migrating) = "migrating",
 }
 
 impl Response for CardView {

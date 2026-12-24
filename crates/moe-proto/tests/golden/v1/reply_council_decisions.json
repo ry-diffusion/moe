@@ -1,0 +1,23 @@
+{
+  "data": {
+    "data": {
+      "decisions": [
+        {
+          "at": 1780000000,
+          "card": 7,
+          "choice": "A flag",
+          "id": 12,
+          "overturned": false,
+          "question": "Which?",
+          "record": "risk: A flag"
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "council_decisions"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

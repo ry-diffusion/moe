@@ -1,0 +1,24 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: CardLog(
+            CardLog {
+                card: 7,
+                entries: [
+                    CardLogEntry {
+                        at: 1780000000,
+                        kind: "decision",
+                        text: "Use a flag.",
+                    },
+                ],
+            },
+        ),
+    },
+}

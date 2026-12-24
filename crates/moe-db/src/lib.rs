@@ -213,6 +213,17 @@ pub struct Card {
     pub paused_session: Option<String>,
 }
 
+/// What [`Db::edit_card`] changes: only the fields that are given (card #1125). An empty `model` or `agent` clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardEdit {
+    pub title: Option<String>,
+    pub spec: Option<String>,
+    pub urgent: Option<bool>,
+    pub depends_on: Option<Vec<i64>>,
+    pub model: Option<String>,
+    pub agent: Option<String>,
+}
+
 /// How long a `building` card may have neither holder nor lease before the lease tick sends it back to the inbox
 /// (seconds): room for a spawn whose lease write is still in flight.
 pub const UNHELD_GRACE: i64 = 120;
@@ -1351,6 +1362,37 @@ impl Db {
     pub fn set_card_model(&self, id: i64, model: Option<&str>, agent: Option<&str>) -> Result<Card> {
         self.card(id)?;
         self.conn.execute("UPDATE cards SET model = ?2, agent = ?3, updated_at = ?4 WHERE id = ?1", params![id, model, agent, now()])?;
+        self.card(id)
+    }
+
+    /// Changes what `edit` gives, and says so in the card's log (card #1125). A bundle keeps its members' list under its new text, and the
+    /// bundle of an edited member is composed again. When the spec or the title changed and a brief was stored, the next start reads the new text.
+    pub fn edit_card(&mut self, id: i64, edit: &CardEdit) -> Result<Card> {
+        let before = self.card(id)?;
+        // First, because it is the one part that can be refused.
+        if let Some(deps) = &edit.depends_on {
+            self.set_card_deps(id, deps)?;
+        }
+        let tx = self.conn.transaction()?;
+        let title = edit.title.as_ref().unwrap_or(&before.title);
+        let spec = edit.spec.as_ref().unwrap_or(&before.spec);
+        let urgent = edit.urgent.unwrap_or(before.urgent);
+        let model = edit.model.as_ref().map_or(before.model.as_ref(), |m| Some(m).filter(|m| !m.is_empty()));
+        let agent = edit.agent.as_ref().map_or(before.agent.as_ref(), |a| Some(a).filter(|a| !a.is_empty()));
+        tx.execute("UPDATE cards SET title = ?2, spec = ?3, urgent = ?4, model = ?5, agent = ?6, updated_at = ?7 WHERE id = ?1", params![id, title, spec, urgent, model, agent, now()])?;
+        let text_changed = edit.title.is_some() || edit.spec.is_some();
+        if text_changed {
+            if let Some(pack) = before.pack_id.or(before.bundle.then_some(id)) {
+                bundle::refresh_spec(&tx, pack)?;
+            }
+            // Only over a stored brief: without one, a start already takes the title and the spec.
+            tx.execute("INSERT INTO card_events(card_id, at, kind, text) SELECT ?1, ?2, 'brief', ?3 WHERE EXISTS (SELECT 1 FROM card_events WHERE card_id = ?1 AND kind = 'brief')", params![id, now(), format!("{title}\n\n{spec}")])?;
+        }
+        let what = [("title", edit.title.is_some()), ("spec", edit.spec.is_some()), ("urgent", edit.urgent.is_some()), ("depends_on", edit.depends_on.is_some()), ("model", edit.model.is_some() || edit.agent.is_some())];
+        let what: Vec<&str> = what.into_iter().filter(|(_, on)| *on).map(|(w, _)| w).collect();
+        tx.execute("INSERT INTO card_events(card_id, at, kind, text) VALUES(?1, ?2, 'note', ?3)", params![id, now(), format!("edited by the user: {}", what.join(", "))])?;
+        tx.commit()?;
+        tracing::info!(id, ?what, "card edited");
         self.card(id)
     }
 

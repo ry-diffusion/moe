@@ -9,6 +9,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::keep_awake::KeepAwakeMode;
+use crate::orchestra::{self, Refusal};
+use moe_proto::{Command, ErrorCode, ProtoError, Reason, SettingsValues};
 use moe_core::sidebar_layout::SidebarLayout;
 
 /// The saved settings. The field ORDER is the on-disk key order (frozen by `format_tests`), and
@@ -260,19 +262,61 @@ pub fn check_project(project: &str) -> Result<&std::path::Path, String> {
 const COUNCIL_ENGINES: [&str; 2] = ["claude", "codex"];
 
 /// `SetCouncilPick`'s validation: a known role, a known engine, and no model without an engine.
-pub fn check_council_pick(role: &str, agent: Option<&str>, model: Option<&str>) -> Result<(), String> {
+pub fn check_council_pick(role: &str, agent: Option<&str>, model: Option<&str>) -> Result<(), Refusal> {
     if !moe_core::council::ROLES.contains(&role) {
-        return Err(format!("no council role {role:?}"));
+        return Err(Refusal::new(Reason::RoleUnknown, format!("no council role {role:?}")));
     }
     if let Some(a) = agent
         && !COUNCIL_ENGINES.contains(&a)
     {
-        return Err(format!("no engine {a:?} (claude or codex)"));
+        return Err(Refusal::new(Reason::EngineUnknown, format!("no engine {a:?} (claude or codex)")));
     }
-    if agent.is_none() && model.is_some() {
-        return Err("a model needs an agent".into());
+    model_needs_agent(agent, model)
+}
+
+/// The settings commands of the Autopilot dialog (card #351), checked and written: whose they are (`None`: every project's) and what they are
+/// now. The window and the daemon both end here (card #1125); each tells its own screen after it.
+pub fn write_setting(cmd: &Command) -> Result<(Option<String>, SettingsValues), ProtoError> {
+    let bad = |r: Refusal| ProtoError::because(ErrorCode::BadRequest, r.reason, r.text);
+    let project_of = |p: &str| check_project(p).map(std::path::Path::to_path_buf).map_err(|e| bad(Refusal::new(Reason::ProjectNotFound, e)));
+    Ok(match cmd {
+        Command::SetAutopilot { project, on } => {
+            orchestra::set_autopilot(&project_of(project)?, *on);
+            (Some(project.clone()), SettingsValues::autopilot(*on))
+        }
+        Command::SetGate { on } => {
+            orchestra::set_gate_enabled(*on);
+            (None, SettingsValues::gate(*on))
+        }
+        Command::SetFsd { project, on } => {
+            orchestra::council::set_fsd(&project_of(project)?, *on);
+            (Some(project.clone()), SettingsValues::fsd(*on))
+        }
+        Command::SetCouncilPick { project, role, agent, model } => {
+            let path = project_of(project)?;
+            check_council_pick(role, agent.as_deref(), model.as_deref()).map_err(bad)?;
+            orchestra::set_project_pick(&path, &format!("council_{role}_agent"), agent.as_deref());
+            orchestra::set_project_pick(&path, &format!("council_{role}_model"), model.as_deref());
+            (Some(project.clone()), SettingsValues::council_pick(role, agent.as_deref(), model.as_deref()))
+        }
+        other => return Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a settings write command", other.kind()))),
+    })
+}
+
+fn model_needs_agent(agent: Option<&str>, model: Option<&str>) -> Result<(), Refusal> {
+    if agent.is_none() && model.is_some() { Err(Refusal::new(Reason::ModelNeedsEngine, "a model needs an agent")) } else { Ok(()) }
+}
+
+/// The roles of a project's team as the protocol names them, with the prefix of their settings.
+pub const TEAM: [(&str, &str); 3] = [("orchestrator", "orch"), ("worker", "worker"), ("reviewer", "reviewer")];
+
+/// `SetTeamPick`'s validation (card #1125): the prefix of the role's settings, for a known role and engine, and no model without an engine.
+pub fn check_team_pick(role: &str, agent: Option<&str>, model: Option<&str>) -> Result<&'static str, Refusal> {
+    let key = TEAM.iter().find(|(r, _)| *r == role).map(|(_, k)| *k).ok_or_else(|| Refusal::new(Reason::RoleUnknown, format!("no role {role:?} (orchestrator, worker or reviewer)")))?;
+    if let Some(a) = agent.filter(|a| moe_acp::AgentKind::from_code(a).is_none()) {
+        return Err(Refusal::new(Reason::EngineUnknown, format!("no engine {a:?} (claude, codex or agy)")));
     }
-    Ok(())
+    model_needs_agent(agent, model).map(|()| key)
 }
 
 impl crate::host::Host {
@@ -605,11 +649,11 @@ mod settings_command_tests {
     fn council_picks_are_validated() {
         assert!(check_project("  ").is_err());
         assert!(check_project("/p").is_ok());
-        assert_eq!(check_council_pick("nope", None, None).unwrap_err(), "no council role \"nope\"");
+        assert_eq!(check_council_pick("nope", None, None).unwrap_err().text, "no council role \"nope\"");
         let role = moe_core::council::ROLES[0];
         assert!(check_council_pick(role, Some("claude"), Some("m")).is_ok());
-        assert_eq!(check_council_pick(role, Some("agy"), None).unwrap_err(), "no engine \"agy\" (claude or codex)");
-        assert_eq!(check_council_pick(role, None, Some("m")).unwrap_err(), "a model needs an agent");
+        assert_eq!(check_council_pick(role, Some("agy"), None).unwrap_err().text, "no engine \"agy\" (claude or codex)");
+        assert_eq!(check_council_pick(role, None, Some("m")).unwrap_err().text, "a model needs an agent");
     }
 
     #[test]

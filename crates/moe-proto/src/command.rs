@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Answers, Delivery, ImageRef, Lane, Remember, SessionStatus};
+use crate::{Answers, Delivery, DesignRef, ImageRef, Lane, MigrateScope, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
@@ -323,6 +323,126 @@ pub enum Command {
     GrantScope { device_id: String, scope: String },
 
     Ping,
+
+    // The board of stage 5 of the Rune app (card #1125). A card is its id, a project its folder as `ListProjects` gives it.
+    /// Everything a card's log says, oldest first: moves, notes, decisions, what its gates answered.
+    GetCardLog { card: i64 },
+    /// Changes what is given. The title and the spec change only while no worker has the card; an empty `model` or `agent` clears it.
+    EditCard {
+        card: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spec: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        urgent: Option<bool>,
+        /// The whole new list of cards this one waits for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        depends_on: Option<Vec<i64>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// The engine the `model` is named for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    },
+    /// MCP `board_bundle`: a new bundle of inbox cards.
+    CreateBundle {
+        project: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        spec: String,
+        cards: Vec<i64>,
+    },
+    /// MCP `board_bundle` with `bundle`: cards in, cards out.
+    EditBundle {
+        bundle: i64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add: Vec<i64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// The frames of the design documents open for the project, to pick from.
+    ListDesignFrames { project: String },
+    /// MCP `board_link_design`.
+    LinkDesign { card: i64, design: Vec<DesignRef> },
+    /// The change of the card's linked frames was handled: they count from today's revision on.
+    MarkDesignSeen { card: i64 },
+    /// The pull requests watched for a project, the ones that ended too.
+    ListWatchers { project: String },
+    /// Watches a pull request for the project's orchestrator. Done when it is watched already.
+    WatchPr {
+        project: String,
+        /// A GitHub pull request URL or `owner/repo#7`.
+        url: String,
+        /// `checks_finished`, `checks_failed`, `review`, `closed`; none for the usual ones.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        triggers: Vec<String>,
+    },
+    PauseWatcher { id: String, paused: bool },
+    RemoveWatcher { id: String },
+
+    // The start queue and the team (card #1125).
+    /// How the project's board runs: base branch, limits, switches and who works on it.
+    GetBoardSettings { project: String },
+    /// Starts a worker on the card now. With the project's queue on and the slots full it may take a place in line instead; the answer says which.
+    StartCard { card: i64 },
+    /// Puts an inbox card in the project's start queue: at `position` (1 starts first), or at the end.
+    QueueCard {
+        card: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<u32>,
+    },
+    /// Ends the card's worker and gives the card back to the inbox; Autopilot does not start it again by itself.
+    StopCard {
+        card: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// The project's start queue on or off (setting `queue:<project>`).
+    SetStartQueue { project: String, on: bool },
+    /// Workers at once in the project, 1 to 10 (setting `wip:<project>`).
+    SetWorkerLimit { project: String, limit: u32 },
+    /// Workers at once over every project, up to 64; 0 for no limit (setting `global_wip`).
+    SetGlobalWorkerLimit { limit: u32 },
+    /// The engine and model of `orchestrator`, `worker` or `reviewer` in the project, both set exactly as given, as [`Self::SetCouncilPick`].
+    SetTeamPick {
+        project: String,
+        role: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+
+    // Integration and the project's rules (card #1125).
+    /// Merges a ready card into the base branch, behind every check Autopilot makes. The answer says it started; the card's lane says how it ended.
+    IntegrateCard { card: i64 },
+    /// What the council decided in the project, newest first.
+    ListCouncilDecisions { project: String },
+    /// The project's `.moe/worktree.toml`: its gates and the rules of its integrations.
+    GetProjectRules { project: String },
+    /// Writes that file and commits it on the base branch. Refused when it does not parse, or when the checkout is not free for a commit.
+    SetProjectRules { project: String, text: String },
+    /// The architecture decisions written in the project's `docs/adr`.
+    ListAdrs { project: String },
+    /// One of them. Answered with `Markdown`.
+    GetAdr { project: String, number: u32 },
+
+    // The project as a whole (card #1125).
+    /// The branch the project's work starts from and merges into: one git lists there.
+    SetBaseBranch { project: String, branch: String },
+    /// Moves the project's sessions to another engine and model, each in place. New workers follow it, unless only the orchestrator moves.
+    MigrateSessions {
+        project: String,
+        scope: MigrateScope,
+        /// `claude`, `codex`, `agy`.
+        agent: String,
+        /// `None`: the engine's default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
 }
 
 impl Command {
@@ -339,6 +459,9 @@ impl Command {
         "term_open", "term_input", "term_resize", "term_close",
         "open_stream", "close_stream", "stream_credit", "forward_port", "unforward_port",
         "list_devices", "revoke_device", "grant_scope", "ping",
+        "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
+        "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
+        "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "set_base_branch", "migrate_sessions",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -405,6 +528,33 @@ impl Command {
             Command::RevokeDevice { .. } => "revoke_device",
             Command::GrantScope { .. } => "grant_scope",
             Command::Ping => "ping",
+            Command::GetCardLog { .. } => "get_card_log",
+            Command::EditCard { .. } => "edit_card",
+            Command::CreateBundle { .. } => "create_bundle",
+            Command::EditBundle { .. } => "edit_bundle",
+            Command::ListDesignFrames { .. } => "list_design_frames",
+            Command::LinkDesign { .. } => "link_design",
+            Command::MarkDesignSeen { .. } => "mark_design_seen",
+            Command::ListWatchers { .. } => "list_watchers",
+            Command::WatchPr { .. } => "watch_pr",
+            Command::PauseWatcher { .. } => "pause_watcher",
+            Command::RemoveWatcher { .. } => "remove_watcher",
+            Command::GetBoardSettings { .. } => "get_board_settings",
+            Command::StartCard { .. } => "start_card",
+            Command::QueueCard { .. } => "queue_card",
+            Command::StopCard { .. } => "stop_card",
+            Command::SetStartQueue { .. } => "set_start_queue",
+            Command::SetWorkerLimit { .. } => "set_worker_limit",
+            Command::SetGlobalWorkerLimit { .. } => "set_global_worker_limit",
+            Command::SetTeamPick { .. } => "set_team_pick",
+            Command::IntegrateCard { .. } => "integrate_card",
+            Command::ListCouncilDecisions { .. } => "list_council_decisions",
+            Command::GetProjectRules { .. } => "get_project_rules",
+            Command::SetProjectRules { .. } => "set_project_rules",
+            Command::ListAdrs { .. } => "list_adrs",
+            Command::GetAdr { .. } => "get_adr",
+            Command::SetBaseBranch { .. } => "set_base_branch",
+            Command::MigrateSessions { .. } => "migrate_sessions",
         }
     }
 }

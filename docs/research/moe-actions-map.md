@@ -7,12 +7,12 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 
 ## Resumo
 
-- O Moe tem **60 comandos** no protocolo, **32 ferramentas** para agentes e **189 ações** que a interface pode disparar. Os anexos A, B e C ligam cada
+- O Moe tem **87 comandos** no protocolo, **32 ferramentas** para agentes e **190 ações** que a interface pode disparar. Os anexos A, B e C ligam cada
   um a uma linha do mapa.
 - **O maior buraco é o protocolo.** O app novo só pode falar `moe-proto`, e a maior parte das ações de hoje não tem comando: o app atual chama o
-  Host direto. Os da etapa 2 (sessões, projetos e avisos) já existem; fila, painéis e quase todos os Ajustes precisam de comando novo na etapa que
-  entrega a tela.
-- **Coisas importantes só um agente faz hoje:** ler um card inteiro, marcar urgente, registrar decisão, aceitar consequências, integrar agora, rodar
+  Host direto. Os da etapa 2 (sessões, projetos e avisos) e os da etapa 5 (quadro, fila e integração) já existem; painéis e quase todos os Ajustes
+  precisam de comando novo na etapa que entrega a tela.
+- **Coisas importantes só um agente faz na interface de hoje:** ler um card inteiro, marcar urgente, registrar decisão, aceitar consequências, integrar agora, rodar
   uma tarefa do projeto, abrir outra aba de terminal.
 - **Nem todo comando novo é para todos.** Gravar ajustes, integrar, reiniciar, cuidar de plugins e usar pasta fora dos projetos só valem no próprio
   computador, por regra já aceita (seção 2.2). Num aparelho ou no web, o controle aparece desligado, com o motivo.
@@ -63,8 +63,8 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | S23 | Editar nome e ícone do projeto | 2, só clique direito | mudo | `edit_project`; **só neste computador** | `app/view/sidebar_menus.rs` | menu do projeto, 2 | 2 |
 | S24 | Tirar projeto da lista | 2, **sem confirmação** | mudo | `remove_project`; **só neste computador** | `app/app/projects.rs` (`remove_project`) | menu do projeto, 2, com confirmação | 2 |
 | S25 | Trocar a branch da pasta | 3 | mudo | `list_branches`, `switch_branch` | `app/view/sidebar_menus.rs` | nome da branch na linha ▸ branch, 2 | 2 |
-| S26 | Escolher a branch base | 3 | mudo | falta; `mcp:set_base_branch`; **só neste computador** | `app/view/sidebar_menus.rs` | cabeçalho do quadro ▸ base, 2 | 5 |
-| S27 | Migrar todas as sessões de um projeto | 4 | mudo | falta | `app/view/sidebar_menus.rs` (`orch_menu`) | menu do projeto ▸ "Migrar…" abre uma folha com tudo, 2 | 5 |
+| S26 | Escolher a branch base | 3 | mudo | `set_base_branch`; `mcp:set_base_branch`; **só neste computador** | `app/view/sidebar_menus.rs` | cabeçalho do quadro ▸ base, 2 | 5 |
+| S27 | Migrar todas as sessões de um projeto | 4 | mudo | `migrate_sessions`; **só neste computador** | `app/view/sidebar_menus.rs` (`orch_menu`) | menu do projeto ▸ "Migrar…" abre uma folha com tudo, 2 | 5 |
 | S28 | Criar grupo de projetos | 2, só clique direito no título | mudo | `edit_sidebar`; **só neste computador** | `ui/group_column.rs` | "+" ▸ grupo, 2 | 2 |
 | S29 | Renomear, mover ou apagar grupo; pôr projeto num grupo | 2; pôr no grupo 3, ou arrastar | mudo | `edit_sidebar`; **só neste computador** | `ui/group_column.rs` | menu do grupo, 2; arrastar, ou menu do projeto ▸ folha "Mover", 2 | 2 |
 | S30 | Reordenar e recolher a barra lateral, mostrar mais agentes | 1 ou arrastar | mudo | `edit_sidebar`, `move_session`; guardar a ordem: **só neste computador** | `ui/sidebar.rs` | igual, 1 | 2 |
@@ -123,18 +123,18 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
 | Q1 | Abrir o quadro | 1 | sim | `board_snapshot`, `mcp:board_list` | `ui/board_view.rs` | 1 | 5 |
-| Q2 | Ler um card inteiro (pedido, notas, decisões) | **não há**; o clique abre a sessão do worker, e sem worker não faz nada | não | `get_card`, `mcp:board_list` | `ui/board_view.rs` | clique abre o card, 1; "Abrir sessão" dentro, 2 | 5 |
+| Q2 | Ler um card inteiro (pedido, notas, decisões) | **não há**; o clique abre a sessão do worker, e sem worker não faz nada | não | `get_card`, `get_card_log`, `mcp:board_list` | `ui/board_view.rs` | clique abre o card, 1; "Abrir sessão" dentro, 2 | 5 |
 | Q3 | Pedir um card | escrevendo ao orquestrador | sim (mensagem) | `send`; `mcp:board_add` | `host/mcp_board.rs` | "Pedir trabalho" no quadro escreve ao orquestrador, 1 | 5 |
 | Q4 | Mover de coluna | 3 (menu ▸ Mover para), ou arrastar; a recusa só vai ao log | sim | `move_card`, `mcp:board_move` | `app/app/board_write.rs`, `app/orchestra/cards.rs` | arrastar, ou botão da coluna no card, 2; a recusa diz o motivo | 5 |
-| Q5 | Marcar urgente | só agente, ao criar | não | falta; `mcp:board_add` | `host/mcp_board.rs` | etiqueta no card aberto, 2 | 5 |
-| Q6 | Mudar o pedido, as dependências ou o modelo de um card | só agente | não | `move_card` (dependências); o resto falta; `mcp:board_move` | `host/mcp_board.rs` | card aberto ▸ campo, 2 | 5 |
+| Q5 | Marcar urgente | só agente, ao criar | não | `edit_card`; `mcp:board_add` | `host/mcp_board.rs` | etiqueta no card aberto, 2 | 5 |
+| Q6 | Mudar o pedido, as dependências ou o modelo de um card | só agente | não | `edit_card`; `mcp:board_move` | `host/mcp_board.rs` | card aberto ▸ campo, 2 | 5 |
 | Q7 | Registrar uma decisão no card | só agente | não | `decide_card`, `mcp:board_decide` | `app/app/board_write.rs` | card aberto ▸ "Decidir", 2 | 5 |
 | Q8 | Ler as consequências | 1 | mudo | vem em `get_card` | `ui/board_view.rs` | 1 | 5 |
 | Q9 | Aceitar as consequências | **sem botão** | não | `acknowledge_consequences` | `app/app/board_write.rs` | botão no relatório, 2, com confirmação | 5 |
-| Q10 | Juntar cards num pacote, tirar, ver o pacote | 2 a 3, ou arrastar | mudo | falta; `mcp:board_bundle` | `ui/board_view.rs`, `host/orchestra/bundle.rs` | selecionar e "Juntar", 2 | 5 |
-| Q11 | Ligar um design ao card, marcar como tratado | 2 e diálogo | mudo | falta; `mcp:board_link_design` | `host/design_link.rs` | card aberto ▸ "Design", 2 | 5 |
+| Q10 | Juntar cards num pacote, tirar, ver o pacote | 2 a 3, ou arrastar | mudo | `create_bundle`, `edit_bundle`; `mcp:board_bundle` | `ui/board_view.rs`, `host/orchestra/bundle.rs` | selecionar e "Juntar", 2 | 5 |
+| Q11 | Ligar um design ao card, marcar como tratado | 2 e diálogo | mudo | `list_design_frames`, `link_design`, `mark_design_seen`; `mcp:board_link_design` | `host/design_link.rs` | card aberto ▸ "Design", 2 | 5 |
 | Q12 | Responder um comentário de design | só agente | não | falta; `mcp:board_design_reply` | `host/mcp_board.rs` | comentário ▸ responder, 2 | 6 |
-| Q13 | Vigiar um PR, pausar, tirar | 2 a 3, só no inbox do quadro | mudo | falta; `mcp:watch_pr` | `ui/board_view.rs`, `host/watchers.rs` | "Vigiar PR" no quadro, 2 | 5 |
+| Q13 | Vigiar um PR, pausar, tirar | 2 a 3, só no inbox do quadro | mudo | `list_watchers`, `watch_pr`, `pause_watcher`, `remove_watcher`; `mcp:watch_pr` | `ui/board_view.rs`, `host/watchers.rs` | "Vigiar PR" no quadro, 2 | 5 |
 | Q14 | Mostrar detalhes, dobrar coluna pausada | 1 | mudo | não precisa | `ui/board_view.rs` | igual, 1; os controles importantes não ficam atrás de "detalhes" | 5 |
 | Q15 | Falar com o orquestrador a partir do quadro | 1 | mudo | `send` | `ui/chrome.rs` | 1 | 5 |
 
@@ -142,31 +142,31 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
-| F1 | Começar um card já | 2, só com a fila ligada; a recusa fica no registro do card, que não se lê | mudo | falta; `mcp:spawn_worker` | `host/orchestra/queue.rs` (`queue_start`), `app/board_shell.rs` | botão "Começar" no card, 1; com a fila ligada ou não | 5 |
-| F2 | Pôr em próximo ou no fim da fila | 2, ou arrastar | mudo | falta; `mcp:board_move` | `app/board_shell.rs` | menu do card, 2 | 5 |
-| F3 | Parar o worker e devolver o card | 3, em dois lugares | não | `stop`, `mcp:stop_session` | `host/mcp_serve.rs` | card ▸ "Parar e devolver", 2 | 5 |
-| F4 | Ligar a fila de início | 2 a 3, só com "detalhes" aberto | mudo | falta; **só neste computador** | `ui/board_view.rs` | cabeçalho ▸ "Fila", 2 | 5 |
-| F5 | Limite de workers do projeto | 3 | mudo | falta; **só neste computador** | `app/view/sidebar_menus.rs` | cabeçalho ▸ "Fila", 2 | 5 |
-| F6 | Limite de workers no computador todo | **sem tela** (`global_wip`) | não | falta; **só neste computador** | `host/orchestra/global_wip.rs` | cabeçalho ▸ "Fila" ▸ mesma folha, 2 | 5 |
+| F1 | Começar um card já | 2, só com a fila ligada; a recusa fica no registro do card, que não se lê | mudo | `start_card`; `mcp:spawn_worker` | `host/orchestra/queue.rs` (`queue_start`), `app/board_shell.rs` | botão "Começar" no card, 1; com a fila ligada ou não | 5 |
+| F2 | Pôr em próximo ou no fim da fila | 2, ou arrastar | mudo | `queue_card`; `mcp:board_move` | `app/board_shell.rs` | menu do card, 2 | 5 |
+| F3 | Parar o worker e devolver o card | 3, em dois lugares | não | `stop_card`, `stop`, `mcp:stop_session` | `host/mcp_serve.rs` | card ▸ "Parar e devolver", 2 | 5 |
+| F4 | Ligar a fila de início | 2 a 3, só com "detalhes" aberto | mudo | `set_start_queue`; ler: `get_board_settings`; **só neste computador** | `ui/board_view.rs` | cabeçalho ▸ "Fila", 2 | 5 |
+| F5 | Limite de workers do projeto | 3 | mudo | `set_worker_limit`; ler: `get_board_settings`; **só neste computador** | `app/view/sidebar_menus.rs` | cabeçalho ▸ "Fila", 2 | 5 |
+| F6 | Limite de workers no computador todo | **sem tela** (`global_wip`) | não | `set_global_worker_limit`; ler: `get_board_settings`; **só neste computador** | `host/orchestra/global_wip.rs` | cabeçalho ▸ "Fila" ▸ mesma folha, 2 | 5 |
 | F7 | Quantas tarefas pesadas, verificações e núcleos ao mesmo tempo | **sem tela** (`heavy_slots`, `gate_slots`, `jobserver_tokens`) | não | falta; **só neste computador** | `host/orchestra/heavy.rs`, `host/orchestra/gates.rs`, `host/jobserver.rs` | Ajustes ▸ Máquinas ▸ controle, 2 | 7 |
 | F8 | Rodar uma tarefa do projeto | só agente | não | falta; `mcp:run_task` | `host/run_task/` | painel Tarefas ▸ tarefa, 2 | 6 |
 | F9 | Ver e mudar as tarefas do projeto | editando `.moe/tasks.toml` | não | falta; **só neste computador** | `host/run_task/` | painel Tarefas ▸ "Editar", 2 | 6 |
-| F10 | Agente e modelo do orquestrador, dos workers e dos revisores | 2 a 3 | mudo | falta; **só neste computador** | `ui/board_view.rs`, `app/view/sidebar_menus.rs` | cabeçalho ▸ "Equipe", 2 | 5 |
+| F10 | Agente e modelo do orquestrador, dos workers e dos revisores | 2 a 3 | mudo | `set_team_pick`; ler: `get_board_settings`; **só neste computador** | `ui/board_view.rs`, `app/view/sidebar_menus.rs` | cabeçalho ▸ "Equipe", 2 | 5 |
 | F11 | Adicionar, editar, testar e tirar máquina | 2 | não | falta; **só neste computador** | `app/settings_machines.rs` | Ajustes ▸ Máquinas, 2 | 7 |
 
 ### Integração (I)
 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
-| I1 | Integrar um card pronto | só Autopilot ou agente | não | falta; `mcp:integrate`; **só neste computador** | `host/orchestra/integrate.rs` | botão "Integrar" no card pronto, 1, com confirmação; respeita as mesmas travas | 5 |
+| I1 | Integrar um card pronto | só Autopilot ou agente | não | `integrate_card`; `mcp:integrate`; **só neste computador** | `host/orchestra/integrate.rs` | botão "Integrar" no card pronto, 1, com confirmação; respeita as mesmas travas | 5 |
 | I2 | Ligar o Autopilot | 2 | mudo | `set_autopilot`; **só neste computador** | `ui/autopilot_dialog.rs` | cabeçalho, 2 | 5 |
 | I3 | Ligar a trava de consequências | 2 | mudo | `set_gate`; **só neste computador** | `ui/autopilot_dialog.rs` | 2 | 5 |
 | I4 | Deixar o conselho decidir | 2 | mudo | `set_fsd`; **só neste computador** | `ui/autopilot_dialog.rs` | 2 | 5 |
 | I5 | Escolher o agente de cada membro do conselho | 3 ou mais | mudo | `set_council_pick`; **só neste computador** | `app/board_shell.rs` | folha "Equipe", junto de F10, 2 | 5 |
-| I6 | Ver e reverter decisões do conselho | 2, só as 8 últimas | mudo | `council_overturn` | `ui/autopilot_dialog.rs` | aba "Decisões" do quadro com a lista inteira, 2 | 5 |
-| I7 | Ver por que a verificação falhou | aviso e registro; sem tela própria | não | `get_card` | `host/orchestra/gates.rs` | card aberto ▸ "Verificação", 2, com "Tentar de novo" | 5 |
-| I8 | Mudar as verificações e regras de integração | editando `.moe/worktree.toml` | não | falta; **só neste computador** | `host/orchestra/gate_plan.rs`, `host/orchestra/batch.rs`, `host/orchestra/worktree.rs` | cabeçalho do quadro ▸ "Regras", 2 | 5 |
-| I9 | Ler e registrar decisões de arquitetura (ADRs) | só agente ou arquivo | não | falta; `mcp:adr` | `host/orchestra/adr.rs` | aba "Decisões" do quadro, 2; registrar passa pelo orquestrador | 5 |
+| I6 | Ver e reverter decisões do conselho | 2, só as 8 últimas | mudo | `list_council_decisions`, `council_overturn` | `ui/autopilot_dialog.rs` | aba "Decisões" do quadro com a lista inteira, 2 | 5 |
+| I7 | Ver por que a verificação falhou | aviso e registro; sem tela própria | não | `get_card`, `get_card_log`; tentar de novo: `move_card` | `host/orchestra/gates.rs` | card aberto ▸ "Verificação", 2, com "Tentar de novo" | 5 |
+| I8 | Mudar as verificações e regras de integração | editando `.moe/worktree.toml` | não | `get_project_rules`, `set_project_rules`; **só neste computador** (ler pode) | `host/orchestra/gate_plan.rs`, `host/orchestra/batch.rs`, `host/orchestra/worktree.rs` | cabeçalho do quadro ▸ "Regras", 2 | 5 |
+| I9 | Ler e registrar decisões de arquitetura (ADRs) | só agente ou arquivo | não | `list_adrs`, `get_adr`; `mcp:adr` | `host/orchestra/adr.rs` | aba "Decisões" do quadro, 2; registrar passa pelo orquestrador | 5 |
 
 ### Painéis (N)
 
@@ -248,7 +248,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 
 ## 2. As lacunas
 
-A etapa entre parênteses é a que resolve.
+A etapa entre parênteses é a que resolve. As da etapa 5 já têm comando ([ADR 0144](../adr/0144-stage-5-commands-of-the-rune-app-the-board-the-queue-and-int.md)); falta a tela.
 
 ### 2.1 Só por agente, arquivo ou terminal
 
@@ -300,7 +300,7 @@ web, **mesmo com permissão de controle**, que é a padrão ao parear:
 
 | Proibido de longe | Linhas |
 |---|---|
-| Gravar ajustes, inclusive os do projeto, das máquinas e das regras | S23, S24, S26, S28 a S30, P15, F4 a F7, F9 a F11, I2 a I5, I8, J1 a J10, N6 (ligar), X1, X5 a X8 |
+| Gravar ajustes, inclusive os do projeto, das máquinas e das regras | S23, S24, S26 a S30, P15, F4 a F7, F9 a F11, I2 a I5, I8, J1 a J10, N6 (ligar), X1, X5 a X8 |
 | Integrar | I1 |
 | Reiniciar o app | M4 |
 | Cuidar de plugins (ligar, abrir a pasta, criar) | G2, G3 |
@@ -316,8 +316,9 @@ Como cada etapa cumpre:
 4. S30: recolher e mostrar mais valem em qualquer lugar, só naquela tela; guardar a ordem, não.
 5. **Mudar esta regra, mesmo para uma linha só, exige ADR novo.** Nenhuma etapa pode abrir exceção por conta própria.
 
-O ADR 0064 também registra que `integrate`, `restart_app` e plugins nem existem no protocolo. Como o app novo só fala o protocolo (ADR 0135), eles
-precisam entrar como `LocalOnly`: a proibição continua igual, mas a etapa que os criar deve registrar em ADR que essa frase mudou.
+O ADR 0064 também registra que `integrate`, `restart_app` e plugins nem existem no protocolo. Integrar entrou como `integrate_card`, `LocalOnly`: a
+proibição continua igual, e o ADR 0144 registra que essa frase mudou. `restart_app` e plugins ainda não entraram; a etapa que os criar deve fazer o
+mesmo. S27 também é só deste computador, porque troca o agente dos próximos workers, que é um ajuste.
 
 Outros limites do ADR 0049 (seção 2): abrir no editor ou no Finder (S18, M5) é só local, e de longe oferece "copiar caminho"; o navegador (N9) não existe
 no web, onde a porta abre numa aba; o Design (N12) fica desligado de longe, salvo se o FigCraft estiver na mesma máquina do Moe; telas de plugin (G1)
@@ -338,7 +339,7 @@ outro aparelho o botão fica desligado, com o motivo. As demais passam a funcion
 
 | Grupo | Linhas | Etapa que cria o comando | Só neste computador |
 |---|---|---|---|
-| Criar, renomear, apagar, buscar, menus de sessão e projeto | S3 a S32 | 2 (S15: 4; S26 e S27: 5; S6: 3) | S18, S19, S20, S23, S24, S26, S28, S29, S30 (guardar a ordem) |
+| Criar, renomear, apagar, buscar, menus de sessão e projeto | S3 a S32 | 2 (S15: 4; S26 e S27: 5; S6: 3) | S18, S19, S20, S23, S24, S26, S27, S28, S29, S30 (guardar a ordem) |
 | Voltar, editar, tentar de novo, procurar, artefatos, tarefas | C4 a C9, C11, C14, C15, C17 | 3 | nenhuma |
 | Parar, fila, modelo, modo, permissões, perguntas, `/` e `@` | P3, P5 a P18 | 4 | P13 (fora dos projetos), P15; P8 e P11 em parte |
 | Quadro além de mover, Autopilot, conselho | Q2, Q5 a Q15, F1 a F6, F10, I1 a I9 | 5 (Q12: 6) | F4, F5, F6, F10, I1 a I5, I8 |
@@ -372,8 +373,8 @@ Também contam como escondidas, mesmo com dois cliques: o que só existe no cliq
 
 | O que acontece | Linha | Código | Etapa |
 |---|---|---|---|
-| Card recusado volta para a coluna antiga sem dizer por quê | Q4 | `app/orchestra/cards.rs` (`move_card_async`) | 5 |
-| "Iniciar agora" recusado só fica no registro do card | F1 | `host/orchestra/queue.rs` (`queue_start`) | 5 |
+| Card recusado volta para a coluna antiga sem dizer por quê | Q4 | `app/orchestra/cards.rs` (`move_card_async`); o comando já responde o motivo | 5 |
+| "Iniciar agora" recusado só fica no registro do card | F1 | `host/orchestra/queue.rs` (`queue_start`); `start_card` responde o motivo | 5 |
 | Card de pacote solto na coluna errada não reage | Q10 | `ui/board_view.rs` | 5 |
 | Clique em card sem worker não faz nada | Q2 | `ui/board_view.rs` | 5 |
 | Sessão que não pode virar orquestradora não avisa; a que existia para sem perguntar | S16 | `host/orchestra/coordinator.rs` | 2 |
@@ -486,7 +487,7 @@ print(len(linhas), "linhas; anexos citam linha que não existe:", sorted(set(re.
 PY
 ```
 
-Resultado em 2026-12-24: `Command::KINDS` igual aos nomes de `kind()`; **60** comandos, **32** ferramentas, **189** ações e **152** linhas no mapa;
+Resultado em 2026-12-24: `Command::KINDS` igual aos nomes de `kind()`; **87** comandos, **32** ferramentas, **190** ações e **152** linhas no mapa;
 nada faltando. A lista de ferramentas é a de `tools()`; o Host ainda aceita `spawn_task`, um nome antigo de `start_session` que não aparece nela.
 
 Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das telas e das funções vazias de `web/actions.rs`, sem abrir o app. Os
@@ -535,7 +536,7 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `upload_file` | P4 |
 | `upload_chunk` | P4 |
 | `upload_finish` | P4 |
-| `move_card` | Q4, Q6 |
+| `move_card` | Q4, I7 |
 | `decide_card` | Q7 |
 | `acknowledge_consequences` | Q9 |
 | `set_autopilot` | I2 |
@@ -556,6 +557,33 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `revoke_device` | X2 |
 | `grant_scope` | X2 |
 | `ping` | X7 |
+| `get_card_log` | Q2, I7 |
+| `edit_card` | Q5, Q6 |
+| `create_bundle` | Q10 |
+| `edit_bundle` | Q10 |
+| `list_design_frames` | Q11 |
+| `link_design` | Q11 |
+| `mark_design_seen` | Q11 |
+| `list_watchers` | Q13 |
+| `watch_pr` | Q13 |
+| `pause_watcher` | Q13 |
+| `remove_watcher` | Q13 |
+| `get_board_settings` | F4, F5, F6, F10, I2 a I5 |
+| `start_card` | F1 |
+| `queue_card` | F2 |
+| `stop_card` | F3 |
+| `set_start_queue` | F4 |
+| `set_worker_limit` | F5 |
+| `set_global_worker_limit` | F6 |
+| `set_team_pick` | F10 |
+| `integrate_card` | I1 |
+| `list_council_decisions` | I6 |
+| `get_project_rules` | I8 |
+| `set_project_rules` | I8 |
+| `list_adrs` | I9 |
+| `get_adr` | I9 |
+| `set_base_branch` | S26 |
+| `migrate_sessions` | S27 |
 
 ## Anexo B: ferramentas do Host para agentes
 
@@ -668,7 +696,7 @@ Cada uma aparece na linha principal; ajustes genéricos (`set_setting…`) serve
 | N6 | `open_blast_radius` |
 | N7 | `toggle_inspector` |
 | N9 | `browser_prepare`, `browser_nav`, `browser_pick`, `browser_place`, `hide_browser` |
-| N11 | `res_start`, `res_measure`, `res_kill`, `res_stop_session`, `res_remove_worktree`, `reveal_item` |
+| N11 | `res_start`, `res_measure`, `res_measure_builds`, `res_kill`, `res_stop_session`, `res_remove_worktree`, `reveal_item` |
 | N12 | `design_open_ref`, `design_compare`, `design_refresh`, `design_drop_source`, `design_render`, `design_layers`, `design_pick`, `design_comment`, `design_preview`, `design_set_thumb_h`, `design_to_composer` |
 | G1 | `show_plugin_view`, `toggle_plugin_view`, `plugin_action`, `agent_ui_press` |
 | G2 | `settings_plugin_enabled` |
