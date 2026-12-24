@@ -8,6 +8,7 @@
 //! - [`LIGHT`] and [`is_light`]: commands that are never refused (git, ls, rg, cargo fmt, cargo metadata...).
 //! - [`find_direct`]: the first command of a shell line that matches a task, with the refusal text ([`refusal`]).
 
+pub mod card;
 pub mod load;
 pub mod progress;
 pub mod record;

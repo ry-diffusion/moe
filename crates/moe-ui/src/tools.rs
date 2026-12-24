@@ -7,6 +7,8 @@ use std::time::Duration;
 use gpui::component::{h_flex, v_flex, ActiveTheme as _};
 use gpui::{div, prelude::*, AnyElement, Context, ElementId, FontWeight};
 use moe_core::{ph, Diff, Tool, ToolStatus, one_line};
+pub use moe_core::steps::{SumPart, group_images, steps_summary, steps_summary_parts, verb_id, verb_key};
+use moe_core::steps::{output_tail, step_activity, StepLabel, step_label};
 use moe_i18n::I18n;
 use moe_proto::SessionRead;
 
@@ -20,174 +22,22 @@ use crate::theme::{z, Pal};
 use crate::theme::{LEAD_MD, LEAD_SM, RAD_MD, SP_1, SP_2, SP_3, SP_5, TXT_BASE, TXT_MD, TXT_SM};
 use crate::ui::Ui;
 
-/// A tool's one-line text; an MCP call reads like Claude's: "Used backboard: list tasks".
-fn tool_text(i: &I18n, t: &Tool, base: &str) -> String {
-    let title = if t.command.is_some() { moe_core::text::display_command(&t.title) } else { t.title.clone() };
-    let title = one_line(&title.replace(base, ""));
-    if t.server.is_none() {
-        return title;
-    }
-    let key = match t.status {
-        ToolStatus::Done => "mcp-used",
-        ToolStatus::Failed => "mcp-use-failed",
-        ToolStatus::Pending | ToolStatus::Running => "mcp-using",
-    };
-    i.ta(key, &[("label", title.into())])
-}
-
-/// The verb a step wears, as the base of its i18n keys (None: the row is one text). Only kinds the engine already reports in
-/// `Tool.kind`: a page fetch is "fetch" and a web search is "fetch" too, told apart by its title ("Search q"; card #675).
-pub fn verb_key(t: &Tool) -> Option<&'static str> {
-    match t.kind.as_str() {
-        _ if t.server.is_some() => None,
-        _ if t.title.starts_with("Agent: ") => Some("verb-agent"),
-        "execute" => Some("verb-ran"),
-        "read" => Some("verb-read"),
-        "edit" => Some("verb-edited"),
-        "search" => Some("verb-searched"),
-        "fetch" if t.title.starts_with("Search ") => Some("verb-websearched"),
-        "fetch" => Some("verb-fetched"),
-        _ => None,
-    }
-}
-
-/// The i18n key of a verb in a state: "doing" while it runs, "did" when done, "failed to" when it failed.
-pub fn verb_id(verb: &str, status: ToolStatus) -> String {
-    match status {
-        ToolStatus::Failed => format!("{verb}-failed"),
-        ToolStatus::Pending | ToolStatus::Running => format!("{verb}-live"),
-        ToolStatus::Done => verb.to_string(),
-    }
-}
-
 /// A step's label like Claude Code's: a quiet verb ("Ran", "Read", "Failed to read"; shimmering
 /// while it runs) and the subject in full ink: a command's description or the command, a file, a
 /// subagent's description. Other tools (MCP calls say "Used …" themselves) are one text.
 pub fn tool_label(i: &I18n, t: &Tool, base: &str, p: &Pal, id: &ElementId) -> AnyElement {
-    let text = tool_text(i, t, base);
-    let agent = t.title.strip_prefix("Agent: ");
-    let verb = verb_key(t);
-    let meta = match t.kind.as_str() {
-        _ if t.server.is_some() => text,
-        _ if let Some(d) = agent => one_line(d),
-        // "Read a.rs", "Grep x", "Fetch url", "Search q": the first word is the old verb; the subject is what is left.
-        "read" | "edit" | "search" | "fetch" => text.split_once(' ').map_or(text.as_str(), |(_, r)| r).to_string(),
-        _ => text,
-    };
-    let live = matches!(t.status, ToolStatus::Pending | ToolStatus::Running);
+    let StepLabel { verb, what: meta } = step_label(i, t, base);
+    let live = t.status.is_live();
     let shimmer = |s: String| ShimmerText::new(s).id(id.clone()).highlight_color(p.text).duration(Duration::from_millis(3000));
     let Some(verb) = verb else {
         return div().min_w_0().truncate().when(live, |d| d.child(shimmer(meta.clone()))).when(!live, |d| d.child(meta.clone())).into_any_element();
     };
-    let verb = i.t(&verb_id(verb, t.status));
     h_flex()
         .gap(z(SP_1))
         .min_w_0()
         .child(div().flex_none().text_color(p.subtle).when(live, |d| d.child(shimmer(verb.clone()))).when(!live, |d| d.child(verb.clone())))
         .child(div().min_w_0().truncate().text_color(p.text).child(meta))
         .into_any_element()
-}
-
-/// The caption for a settled group of steps: "Ran 3 commands, read 2 files, used a tool", at most
-/// 3 kinds (or 2 and "and 4 more steps"), the failures as one tail: "Ran 3 commands, read 2 files, 1 failed".
-pub fn steps_summary(i: &I18n, tools: &[&Tool]) -> String {
-    use moe_core::StepWork as W;
-    let (parts, more) = moe_core::step_counts(tools);
-    let mut words: Vec<String> = parts
-        .iter()
-        .map(|c| {
-            let n = ("n", c.n.into());
-            match &c.work {
-                W::Commands => i.ta("sum-ran", &[n]),
-                W::Reads => i.ta("sum-read", &[n]),
-                W::Edits => i.ta("sum-edited", &[n]),
-                W::Creates => i.ta("sum-created", &[n]),
-                W::Searches => i.t("sum-searched"),
-                W::Fetches => i.ta("sum-fetched", &[n]),
-                W::Subagents => i.ta("sum-agents", &[n]),
-                W::Server(s) => i.ta("sum-used", &[n, ("name", s.clone().into())]),
-                W::Tools => i.ta("sum-other", &[n]),
-            }
-        })
-        .collect();
-    let failed = parts.iter().map(|c| c.failed).sum::<usize>() + more.as_ref().map_or(0, |m| m.failed);
-    words.extend(more.map(|m| i.ta("sum-more", &[("n", m.n.into())])));
-    if failed > 0 {
-        words.push(i.ta("sum-failed", &[("n", failed.into())]));
-    }
-    let s = words.join(", ");
-    let mut c = s.chars();
-    c.next().map_or(s.clone(), |f| f.to_uppercase().chain(c).collect())
-}
-
-/// One piece of a settled group's caption: quiet words and, when the piece is about a single file, that file's name (drawn in the text
-/// colour after the words).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SumPart {
-    pub text: String,
-    pub name: Option<String>,
-}
-
-/// The name of the only file a kind of work touched in a group (`None` when the kind has no file or more than one).
-fn single_file(tools: &[&Tool], work: &moe_core::StepWork) -> Option<String> {
-    use moe_core::StepWork as W;
-    let t = tools.iter().find(|t| {
-        let created = !t.diffs.is_empty() && t.diffs.iter().all(|d| d.old.is_none());
-        t.server.is_none()
-            && !t.title.starts_with("Agent: ")
-            && match (work, t.kind.as_str()) {
-                (W::Reads, "read") => true,
-                (W::Creates, "edit") => created,
-                (W::Edits, "edit") => !created,
-                (W::Edits, "delete" | "move") => true,
-                _ => false,
-            }
-    })?;
-    match t.diffs.first() {
-        Some(d) => d.path.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).map(str::to_string),
-        None => crate::chat_look::file_name_of(&t.title),
-    }
-}
-
-/// [`steps_summary`] in pieces (card #734): the same words and order, but a kind of file work that touched one file names it
-/// ("ran a command, read h.png") instead of counting it ("read a file"). The failures stay the last piece.
-pub fn steps_summary_parts(i: &I18n, tools: &[&Tool]) -> Vec<SumPart> {
-    use moe_core::StepWork as W;
-    let (parts, more) = moe_core::step_counts(tools);
-    let mut out: Vec<SumPart> = parts
-        .iter()
-        .map(|c| {
-            let n = ("n", c.n.into());
-            let named = |key: &str| (c.n == 1).then(|| single_file(tools, &c.work)).flatten().map(|name| SumPart { text: i.t(key), name: Some(name) });
-            let plain = |text: String| SumPart { text, name: None };
-            match &c.work {
-                W::Commands => plain(i.ta("sum-ran", &[n])),
-                W::Reads => named("sum-read-named").unwrap_or_else(|| plain(i.ta("sum-read", &[n]))),
-                W::Edits => named("sum-edited-named").unwrap_or_else(|| plain(i.ta("sum-edited", &[n]))),
-                W::Creates => named("sum-created-named").unwrap_or_else(|| plain(i.ta("sum-created", &[n]))),
-                W::Searches => plain(i.t("sum-searched")),
-                W::Fetches => plain(i.ta("sum-fetched", &[n])),
-                W::Subagents => plain(i.ta("sum-agents", &[n])),
-                W::Server(s) => plain(i.ta("sum-used", &[n, ("name", s.clone().into())])),
-                W::Tools => plain(i.ta("sum-other", &[n])),
-            }
-        })
-        .collect();
-    let failed = parts.iter().map(|c| c.failed).sum::<usize>() + more.as_ref().map_or(0, |m| m.failed);
-    out.extend(more.map(|m| SumPart { text: i.ta("sum-more", &[("n", m.n.into())]), name: None }));
-    if failed > 0 {
-        out.push(SumPart { text: i.ta("sum-failed", &[("n", failed.into())]), name: None });
-    }
-    if let Some(first) = out.first_mut() {
-        let mut c = first.text.chars();
-        first.text = c.next().map_or_default(|f| f.to_uppercase().chain(c).collect());
-    }
-    out
-}
-
-/// The pictures the tools of a group brought (a picture that was read, a screenshot a tool took), in order.
-pub fn group_images<'a>(tools: &[&'a Tool]) -> Vec<&'a moe_core::Img> {
-    tools.iter().flat_map(|t| t.images.iter()).collect()
 }
 
 impl Ui {
@@ -288,16 +138,7 @@ impl Ui {
         let (rem, add) = t.diffs.iter().map(Diff::stats).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
         let label = tool_label(i, t, &base, &p, &eid("tool-sh", k));
         // A running subagent: "<latest tool> · <count>", or finished step count when collapsed.
-        let activity = if live {
-            t.activity.as_ref().map(|(name, n)| {
-                let name = moe_core::text::ellipsize(name, 24);
-                format!("{name} · {n}")
-            })
-        } else if !t.subagent_steps.is_empty() {
-            Some(i.ta("subagent-steps", &[("n", (t.subagent_steps.len() as i64).into())]))
-        } else {
-            None
-        };
+        let activity = step_activity(i, t);
         let mcard = self.moe_card_for(reads, t);
         // The line's pieces, in order: what was done, a failure, a subagent's activity, the lines changed, the arrow.
         let mut words: Vec<AnyElement> = vec![label.into_any_element()];
@@ -370,11 +211,7 @@ impl Ui {
             return v_flex().w_full().child(header).into_any_element();
         }
         let folder = format!("~/…/{} $", s.folder());
-        let out_tail: String = {
-            let lines: Vec<&str> = t.output.lines().collect();
-            let from = lines.len().saturating_sub(400);
-            lines[from..].join("\n")
-        };
+        let out_tail = output_tail(t);
         let heading = |key: &str| div().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(i.t(key));
         let card_radius = self.look().steps_card.filter(|_| self.chat_look).map_or(RAD_MD, |c| c.radius);
         let card = || v_flex().w_full().min_w_0().rounded(z(card_radius)).border_1().border_color(p.border).overflow_hidden().font_family(mono.clone()).text_size(z(TXT_MD)).line_height(z(LEAD_MD));

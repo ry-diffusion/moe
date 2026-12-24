@@ -490,6 +490,11 @@ impl<'a> ItemWindow<'a> {
         Self { base: 0, total: items.len(), src: Src::Items(items) }
     }
 
+    /// The part of a transcript that starts at `base` and goes to its end.
+    pub fn tail(base: usize, items: &'a [crate::Item]) -> Self {
+        Self { base, total: base + items.len(), src: Src::Slice(items) }
+    }
+
     /// How many items the transcript has (not how many the window holds).
     pub fn len(&self) -> usize {
         self.total

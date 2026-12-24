@@ -32,6 +32,7 @@ pub mod mux;
 pub mod pair;
 mod read_model;
 mod reply;
+pub mod rows;
 mod settings;
 mod talk;
 mod version;

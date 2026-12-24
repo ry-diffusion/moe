@@ -10,8 +10,9 @@ use gpui::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Hsla, IntoElement, Render, SharedString, Window, div, prelude::*, relative};
 use moe_core::ph;
 use moe_core::tasks::Kind;
-use moe_core::tasks::record::{State, Why, duration, gb};
+use moe_core::tasks::record::{State, duration};
 use moe_core::tasks::view::{QueueSum, RemoteSum, TaskItem};
+pub use moe_core::tasks::card::{MAX_SQUARES, Slots, Square, StateIcon, args_detail, args_line, kind_name, state_icon, why_line};
 use moe_i18n::I18n;
 
 use crate::kit::{IC_SM, IC_XS, icon};
@@ -21,144 +22,16 @@ use crate::theme::{Pal, z};
 use crate::ui::Ui;
 
 /// What the item shows, as the shell gives it.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct TasksChip {
-    /// The session's runs and its card's gates (live first, then the recent ended ones).
-    pub mine: Vec<TaskItem>,
-    /// The queues used recently.
-    pub queues: Vec<QueueSum>,
-    /// Live tasks of other sessions and projects on this machine.
-    pub others: usize,
-    /// The machine's heavy queue: held, cap, waiting.
-    pub heavy: (usize, usize, usize),
-    /// The user's other machines with a live run of any session.
-    pub remotes: Vec<RemoteSum>,
-}
+pub type TasksChip = moe_core::tasks::view::SessionTasks;
 
-impl TasksChip {
-    /// Nothing recent: the item is not drawn.
-    pub fn is_empty(&self) -> bool {
-        self.mine.is_empty() && self.queues.is_empty() && self.remotes.is_empty()
+/// A status colour only where it says something: green done, the error colour failed; the rest is neutral.
+pub fn state_color(ic: StateIcon, p: &Pal) -> Hsla {
+    match ic {
+        StateIcon::Check => p.green,
+        StateIcon::Fail => p.red,
+        StateIcon::Spinner => p.muted,
+        StateIcon::Clock | StateIcon::Slash => p.subtle,
     }
-
-    /// The task the item leads with: the first running one, else the first waiting, else the last that ended.
-    pub fn lead(&self) -> Option<&TaskItem> {
-        self.mine.iter().find(|t| t.state == State::Running).or_else(|| self.mine.iter().find(|t| t.state == State::Queued)).or_else(|| self.mine.iter().filter(|t| t.state.ended()).min_by_key(|t| t.ended_ago))
-    }
-
-    /// The slots of one `run_task` queue: this session's running runs of that kind are "mine" (Moe's own gates hold no slot of it).
-    pub fn queue_slots(&self, q: &QueueSum) -> Slots {
-        let mine = self.mine.iter().filter(|t| !t.moe && t.host.is_none() && t.kind == q.kind && t.state == State::Running).count();
-        Slots::new(q.running, q.cap, mine, q.waiting)
-    }
-
-    /// The slots of the machine's heavy queue (ADR 0114): this session's running heavy tasks and its card's running gates are "mine".
-    pub fn machine_slots(&self) -> Slots {
-        let (held, cap, waiting) = self.heavy;
-        let mine = self.mine.iter().filter(|t| t.host.is_none() && t.kind.heavy() && t.state == State::Running).count();
-        Slots::new(held, cap, mine, waiting)
-    }
-}
-
-/// The icon of a task's state (card #855): drawn, never a text glyph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StateIcon {
-    /// Running: the app's loader.
-    Spinner,
-    Clock,
-    Check,
-    Fail,
-    Slash,
-}
-
-/// Which icon a state gets: running a spinner, queued a clock, done a check, failed an x, cancelled a slash.
-pub const fn state_icon(s: State) -> StateIcon {
-    match s {
-        State::Running => StateIcon::Spinner,
-        State::Queued => StateIcon::Clock,
-        State::Done => StateIcon::Check,
-        State::Failed => StateIcon::Fail,
-        State::Cancelled => StateIcon::Slash,
-    }
-}
-
-impl StateIcon {
-    /// The icon's file; None for the spinner, which is the animated loader.
-    pub const fn path(self) -> Option<&'static str> {
-        match self {
-            Self::Spinner => None,
-            Self::Clock => Some(ph!("clock")),
-            Self::Check => Some(ph!("check")),
-            Self::Fail => Some(ph!("x")),
-            Self::Slash => Some(ph!("slash-circle")),
-        }
-    }
-
-    /// A status colour only where it says something: green done, the error colour failed; the rest is neutral.
-    pub fn color(self, p: &Pal) -> Hsla {
-        match self {
-            Self::Check => p.green,
-            Self::Fail => p.red,
-            Self::Spinner => p.muted,
-            Self::Clock | Self::Slash => p.subtle,
-        }
-    }
-}
-
-/// One slot of a queue, as a square.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Square {
-    /// In use by this session: the accent.
-    Mine,
-    /// In use by another session: the accent, faded.
-    Others,
-    /// Free: an outline.
-    Free,
-}
-
-/// More slots than this are a number (`7/16`), not a row of squares.
-pub const MAX_SQUARES: usize = 12;
-
-/// A queue's slots as the squares show them: `mine + others + free` is the cap.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Slots {
-    pub mine: usize,
-    pub others: usize,
-    pub free: usize,
-    pub waiting: usize,
-}
-
-impl Slots {
-    /// From the queue's counts. A count over the cap is cut to it, and "mine" to what is held: the row never grows past the cap.
-    pub fn new(held: usize, cap: usize, mine: usize, waiting: usize) -> Self {
-        let held = held.min(cap);
-        let mine = mine.min(held);
-        Self { mine, others: held - mine, free: cap - held, waiting }
-    }
-
-    pub const fn cap(&self) -> usize {
-        self.mine + self.others + self.free
-    }
-
-    pub const fn held(&self) -> usize {
-        self.mine + self.others
-    }
-
-    /// One square per slot: mine, then the others', then the free ones. None with no cap or with more than [`MAX_SQUARES`].
-    pub fn squares(&self) -> Option<Vec<Square>> {
-        let cap = self.cap();
-        (1..=MAX_SQUARES).contains(&cap).then(|| {
-            let mut v = vec![Square::Mine; self.mine];
-            v.extend(std::iter::repeat_n(Square::Others, self.others));
-            v.extend(std::iter::repeat_n(Square::Free, self.free));
-            v
-        })
-    }
-}
-
-/// A kind's name in the UI.
-pub fn kind_name(i: &I18n, k: Kind) -> String {
-    i.t(&format!("tasks-kind-{}", k.queue()))
 }
 
 /// `3 min`, `40 s`, `2 h`.
@@ -171,51 +44,6 @@ pub fn ago(i: &I18n, secs: i64) -> String {
     } else {
         i.ta("tasks-ago-h", &[("n", (s / 3600).into())])
     }
-}
-
-/// Why a task has not started, in short words with the numbers.
-pub fn why_line(i: &I18n, w: &Why) -> String {
-    match w {
-        Why::Behind { queue, place, head, .. } => {
-            let kind = Kind::parse(queue).map_or_else(|| queue.clone(), |k| kind_name(i, k));
-            // pt-BR says `2º`, English `2nd`: both are passed, each language uses its own.
-            let (place, ord) = (place.to_string(), ordinal(*place));
-            match head.clone() {
-                Some(b) => i.ta("tasks-why-behind-of", &[("queue", kind.into()), ("place", place.into()), ("ord", ord.into()), ("who", b.into())]),
-                None => i.ta("tasks-why-behind", &[("queue", kind.into()), ("place", place.into()), ("ord", ord.into())]),
-            }
-        }
-        Why::Full { queue, held, cap } => {
-            let kind = if queue == "heavy" { i.t("tasks-machine") } else { Kind::parse(queue).map_or_else(|| queue.clone(), |k| kind_name(i, k)) };
-            i.ta("tasks-why-full", &[("queue", kind.into()), ("held", (*held as i64).into()), ("cap", (*cap as i64).into())])
-        }
-        Why::Cpu { load, .. } => i.ta("tasks-why-cpu", &[("load", format!("{load:.0}").into())]),
-        Why::Ram { free, min } => i.ta("tasks-why-ram", &[("free", gb(*free).into()), ("min", gb_short(*min).into())]),
-        Why::Disk { free, need } => i.ta("tasks-why-disk", &[("free", gb(*free).into()), ("need", gb(*need).into())]),
-        Why::SameCard { .. } => i.t("tasks-why-same-card"),
-        Why::GateSlot { .. } => i.t("tasks-why-gate-slot"),
-        Why::DiskSerial => i.t("tasks-why-disk-serial"),
-        Why::Jobserver => i.t("tasks-why-jobserver"),
-        Why::Approval => i.t("tasks-why-approval"),
-    }
-}
-
-/// `1st`, `2nd`, `11th`.
-fn ordinal(n: usize) -> String {
-    let suffix = match (n % 10, n % 100) {
-        (_, 11..=13) => "th",
-        (1, _) => "st",
-        (2, _) => "nd",
-        (3, _) => "rd",
-        _ => "th",
-    };
-    format!("{n}{suffix}")
-}
-
-/// `2` for 2 GB, `1,5` otherwise (the RAM floor reads "2 GB").
-fn gb_short(bytes: u64) -> String {
-    let s = gb(bytes);
-    s.strip_suffix(",0").map_or(s.clone(), str::to_string)
 }
 
 /// What a task is doing, in one line: its phase and progress, why it waits, or how long it took. The state itself is the row's icon
@@ -384,8 +212,8 @@ pub(crate) fn state_el(ic: Option<StateIcon>, id: impl Into<gpui::ElementId>, si
     match ic {
         None => slot,
         Some(ic) => match ic.path() {
-            Some(path) => slot.child(icon(path, size, ic.color(p))),
-            None => slot.child(crate::spinner::ispinner(id, size, ic.color(p))),
+            Some(path) => slot.child(icon(path, size, state_color(ic, p))),
+            None => slot.child(crate::spinner::ispinner(id, size, state_color(ic, p))),
         },
     }
 }
@@ -461,27 +289,6 @@ fn queue_head(c: &TasksChip, kind: Kind, i: &I18n, p: &Pal) -> gpui::Div {
         .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(p.text).child(kind_name(i, kind)))
         .children(slots.as_ref().and_then(|s| squares(s, SQ_LIST, p)))
         .children(note.map(|n| div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(n)))
-}
-
-/// The longest args a row shows; the row cuts what does not fit before that.
-const ARGS_MAX: usize = 60;
-
-/// A run's args as its row shows them, so three runs of one task are not three rows that only say `test`: the first line, cut.
-/// None with no args.
-pub fn args_detail(t: &TaskItem) -> Option<String> {
-    args_line(&t.args)
-}
-
-/// [`args_detail`] of args that are not in a [`TaskItem`] (the input of a `run_task` call).
-pub fn args_line(args: &str) -> Option<String> {
-    let line = args.lines().next().unwrap_or_default().trim();
-    if line.is_empty() {
-        None
-    } else if line.chars().count() > ARGS_MAX {
-        Some(format!("{}…", line.chars().take(ARGS_MAX - 1).collect::<String>().trim_end()))
-    } else {
-        Some(line.to_string())
-    }
 }
 
 /// A row's time, at its right: how long so far for a live run; how long it took and how long ago it ended for an ended one
@@ -691,7 +498,7 @@ impl Ui {
 #[cfg(any(test, feature = "snapshot"))]
 pub mod demo {
     use super::*;
-    use moe_core::tasks::record::Progress;
+    use moe_core::tasks::record::{Progress, Why};
 
     fn item(id: &str, label: &str, kind: Kind, state: State) -> TaskItem {
         TaskItem { id: id.into(), label: label.into(), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(180), session: Some("proj-a".into()), card: None, host: None, slot: None, moe: false, log: Some("proj-a/build.txt".into()), result: None, errors: vec![] }
@@ -755,7 +562,7 @@ pub mod demo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use moe_core::tasks::record::Progress;
+    use moe_core::tasks::record::{Progress, Why};
 
     fn item(id: &str, kind: Kind, state: State) -> TaskItem {
         TaskItem { id: id.into(), label: format!("{}_a", kind.queue()), args: String::new(), kind, state, why: None, progress: None, secs: 72, ended_ago: Some(180), session: Some("k".into()), card: None, host: None, slot: None, moe: false, log: Some("/tmp/x.txt".into()), result: None, errors: vec![] }
@@ -825,10 +632,10 @@ mod tests {
         }
         // Failed is the error colour, done the green; the others stay neutral.
         let p = Pal::new(false);
-        assert_eq!(StateIcon::Fail.color(&p), p.red);
-        assert_eq!(StateIcon::Check.color(&p), p.green);
+        assert_eq!(state_color(StateIcon::Fail, &p), p.red);
+        assert_eq!(state_color(StateIcon::Check, &p), p.green);
         for ic in [StateIcon::Clock, StateIcon::Slash, StateIcon::Spinner] {
-            assert!(![p.red, p.green, p.acc].contains(&ic.color(&p)), "{ic:?} is neutral");
+            assert!(![p.red, p.green, p.acc].contains(&state_color(ic, &p)), "{ic:?} is neutral");
         }
     }
 
@@ -1005,7 +812,7 @@ mod tests {
         t.args = "  --test a\n--test b ".into();
         assert_eq!(args_detail(&t).as_deref(), Some("--test a"));
         t.args = "x".repeat(200);
-        assert_eq!(args_detail(&t).map(|s| s.chars().count()), Some(ARGS_MAX));
+        assert_eq!(args_detail(&t).map(|s| s.chars().count()), Some(60));
         t.args = "  ".into();
         assert_eq!(args_detail(&t), None);
         // A cancelled run with no args: how long ago.

@@ -10,12 +10,14 @@ use gpui::component::text::TextView;
 use gpui::component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 use gpui::{div, prelude::*, relative, AnimationExt as _, AnyElement, Context, ElementId, FontWeight, IntoElement};
 use moe_core::{ph, Decision, Img, Item, Next, Segment, Step, StepStatus, Tool};
+use moe_core::say::{Trouble, error_parts, thought_line};
+pub use moe_core::say::{plan_current, thought_caption};
 use moe_i18n::I18n;
 use moe_proto::SessionRead;
 
 use crate::artifacts::{chart_view, mermaid_view, svg_view};
 use crate::chat::legacy_error_text;
-use crate::kit::{cds_icon_btn, eid, icon, key, reveal, secs_text, thinking_glyph, thinking_verb_label, tokens_text};
+use crate::kit::{cds_icon_btn, eid, icon, key, reveal, secs_text, thinking_glyph, thinking_verb_label};
 use crate::shell::{ShellActions, ShellReads};
 use crate::shimmer::ShimmerText;
 use crate::theme::{z, Pal};
@@ -298,15 +300,7 @@ impl Ui {
                 .child(ShimmerText::new(i.t(if *idle { "compacting-idle" } else { "compacting" })).id(eid("compact-sh", k)).highlight_color(p.text).duration(Duration::from_millis(3000)))
                 .into_any_element(),
             Item::Compact { from, to, idle, .. } => {
-                let saved = to.and_then(|t| (*from > t).then_some(*from - t));
-                let label = match (*idle, saved, *from) {
-                    (true, Some(s), _) => i.ta("compacted-idle-saved", &[("tokens", tokens_text(s).into())]),
-                    (true, None, f) if f > 0 => i.ta("compacted-idle-from", &[("tokens", tokens_text(f).into())]),
-                    (true, None, _) => i.t("compacted-idle"),
-                    (false, Some(s), _) => i.ta("compacted-saved", &[("tokens", tokens_text(s).into())]),
-                    (false, None, f) if f > 0 => i.ta("compacted-from", &[("tokens", tokens_text(f).into())]),
-                    (false, None, _) => i.t("compacted"),
-                };
+                let label = moe_core::say::compacted(i, *from, *to, *idle);
                 h_flex()
                     .gap(z(SP_2))
                     .py(z(SP_1))
@@ -368,23 +362,11 @@ impl Ui {
     /// Styled, deduplicated error callout (rate limits, connection failures, turn errors).
     fn error_card<V: ShellActions + ShellReads>(&self, i: &I18n, shell: &V, s: &dyn SessionRead, idx: usize, text: &str, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let (sid, k, p) = (s.id(), key(s.id(), idx), *p);
-        let lower = text.to_lowercase();
-        let is_limit = lower.contains("limit") || lower.contains("credits") || lower.contains("quota") || lower.contains("rate");
-        let is_conn = lower.contains("exited") || lower.contains("connect") || lower.contains("timed out") || lower.contains("network");
-        let (headline, tone, ic) = if moe_core::sleep::is_context_limit(text) {
-            (i.t("err-context"), p.amber, ph!("warning-circle"))
-        } else if is_limit {
-            (i.t("err-rate-limit"), p.amber, ph!("clock"))
-        } else if is_conn {
-            (i.t("err-connection"), p.red, ph!("warning-circle"))
-        } else {
-            (i.t("err-generic"), p.red, ph!("warning-circle"))
-        };
-        let parts: Vec<&str> = text.split(" · ").map(str::trim).filter(|s| !s.is_empty()).collect();
-        let (main_msg, meta) = match parts.split_first() {
-            Some((first, rest)) if !rest.is_empty() => ((*first).to_string(), rest.iter().map(|x| (*x).to_string()).collect::<Vec<_>>()),
-            _ => (text.trim().to_string(), vec![]),
-        };
+        let trouble = Trouble::of(text);
+        let tone = if trouble.passes() { p.amber } else { p.red };
+        let (headline, ic) = (i.t(trouble.key()), if trouble == Trouble::Limit { ph!("clock") } else { ph!("warning-circle") });
+        let (main_msg, meta) = error_parts(text);
+        let main_msg = main_msg.to_string();
         let retry_idx = (!s.running()).then(|| {
             shell.items_of(s).rposition_in(0..idx, |it| matches!(it, Item::User { system: None, .. }))
         }).flatten();
@@ -430,6 +412,7 @@ impl Ui {
                                 .gap(z(SP_2))
                                 .flex_wrap()
                                 .children(meta.into_iter().map(|tag| {
+                                    let tag = tag.to_string();
                                     div()
                                         .when(!look, |d| d.px(z(SP_2)).py(z(SP_1)).rounded(z(RAD_SM)).bg(tone.opacity(0.13)))
                                         .text_size(z(TXT_SM))
@@ -475,11 +458,7 @@ impl Ui {
         }
         let expanded = shell.thinking_expanded() || shell.view_mode() != TranscriptView::Normal;
         let open = !trimmed.is_empty() && ((streaming || expanded) ^ shell.is_open(sid, idx));
-        let preview = |t: &str, last: bool| {
-            let mut parts = t.split('\n').map(str::trim).filter(|x| !x.is_empty());
-            let x = if last { parts.next_back() } else { parts.next() };
-            x.map_or_else(|| i.t("thought"), str::to_string)
-        };
+        let preview = |t: &str, last: bool| thought_line(t, last).map_or_else(|| i.t("thought"), str::to_string);
         let label: AnyElement = if streaming && trimmed.is_empty() {
             div().min_w_0().truncate().child(thinking_verb_label(eid("think-verbs", k), i.lang, crate::chat::thinking_seed(shell.items_of(s), s.id()), p.text)).into_any_element()
         } else if streaming {
@@ -827,11 +806,6 @@ impl Ui {
     }
 }
 
-/// The step a plan strip names: the one running, else the first still pending, else (all done) the last one.
-pub fn plan_current(steps: &[Step]) -> Option<usize> {
-    steps.iter().position(|s| s.status == StepStatus::Running).or_else(|| steps.iter().position(|s| s.status == StepStatus::Pending)).or_else(|| steps.len().checked_sub(1))
-}
-
 /// A settled thought's row label: the caption alone when open, else the caption and a one-line preview of what it thought.
 pub fn settled_thought_label(i: &I18n, ms: u64, open: bool, preview: &str, p: &Pal) -> AnyElement {
     let caption = thought_caption(i, ms);
@@ -845,17 +819,6 @@ pub fn settled_thought_label(i: &I18n, ms: u64, open: bool, preview: &str, p: &P
         .child(div().flex_none().text_color(p.muted).child(caption))
         .child(div().min_w_0().truncate().text_color(p.subtle).child(preview.to_string()))
         .into_any_element()
-}
-
-/// The label of a settled thought: "Thought for 5s" once it streamed at least a second, plain "Thought" when it has no time
-/// (a transcript from before thoughts were timed, or a replay that came all at once). While it streams the row shimmers instead.
-pub fn thought_caption(i: &I18n, ms: u64) -> String {
-    let secs = ms / 1000;
-    if secs == 0 {
-        return i.t("thought");
-    }
-    let time = if secs >= 60 { i.ta("thought-time-ms", &[("m", (secs / 60).into()), ("s", (secs % 60).into())]) } else { i.ta("thought-time-s", &[("s", secs.into())]) };
-    i.ta("thought-for", &[("time", time.into())])
 }
 
 #[cfg(test)]

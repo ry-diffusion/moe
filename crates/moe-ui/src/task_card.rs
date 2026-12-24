@@ -11,155 +11,15 @@ use std::time::Duration;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui::{Animation, AnimationExt as _, App, ElementId, FontWeight, SharedString, Window, div, prelude::*, relative};
-use moe_core::tasks::record::{Note, State, duration};
-use moe_core::tasks::view::TaskItem;
-use moe_core::{Item, Tool, ph};
+use moe_core::ph;
+use moe_core::tasks::record::Note;
+pub use moe_core::tasks::card::{Body, ERR_LINES, Run, TaskCard, card_for, from_item, from_note, note_line, run_of};
 use moe_i18n::I18n;
-use moe_proto::client::ItemWindow;
+pub use moe_proto::rows::{call_of, end_note};
 
 use crate::kit::icon;
-use crate::tasks_chip::{RowActions, SQ, Slots, StateIcon, TasksChip, args_detail, args_line, chin_squares, state_el, state_icon, thin, why_line};
+use crate::tasks_chip::{RowActions, SQ, chin_squares, state_el, thin};
 use crate::theme::{LEAD_MD, LEAD_SM, Pal, RAD_MD, SP_1, SP_2, SP_3, TXT_BASE, TXT_MD, TXT_SM, z};
-
-/// The run a `run_task` call started, as the call itself tells it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Run {
-    pub id: String,
-    pub name: String,
-    pub args: String,
-}
-
-/// The run of a tool call: Moe's `run_task` whose reply accepted a run (`run_task <id> `name` accepted`). None for any other call, and
-/// for a `run_task` that listed, cancelled or was refused.
-pub fn run_of(t: &Tool) -> Option<Run> {
-    if t.server.as_deref() != Some("moe") || t.name.as_deref() != Some(moe_core::moe_cards::RUN_TASK) {
-        return None;
-    }
-    let (id, name) = moe_core::tasks::record::accepted(&t.output)?;
-    let args = t.input.as_ref().and_then(|i| i.value()["args"].as_str()).unwrap_or_default();
-    Some(Run { id: id.to_string(), name: name.to_string(), args: args.to_string() })
-}
-
-/// At most this many error lines in the card; the rest is a count.
-pub const ERR_LINES: usize = 4;
-
-/// What the card says under its header.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Body {
-    /// `Building proj-a` and `120/300`; the bar is filled to `fraction`, or moves on its own with no total.
-    Running { phase: String, count: Option<String>, fraction: Option<f32> },
-    /// Why it waits, with the slots of its queue and of the machine where it takes one.
-    Queued { why: String, queue: Option<Slots>, machine: Option<Slots> },
-    /// The log's result line (`2212 passed, 20 skipped`), when it has one.
-    Done { result: Option<String> },
-    /// The first error lines, and how many more there are.
-    Failed { errors: Vec<String>, more: usize },
-    Cancelled,
-}
-
-/// The card of one run.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TaskCard {
-    pub id: String,
-    pub icon: StateIcon,
-    pub name: String,
-    /// The args cut to one line.
-    pub args: Option<String>,
-    /// How long it has run or waited, or how long it took.
-    pub time: Option<String>,
-    pub body: Body,
-    /// "Open in terminal" (the run is still in the Host's list) and "Cancel" (it is live).
-    pub terminal: bool,
-    pub cancel: bool,
-}
-
-fn failed(errors: &[String]) -> Body {
-    let lines: Vec<String> = errors.iter().map(|l| l.trim_end().to_string()).filter(|l| !l.trim().is_empty()).collect();
-    let more = lines.len().saturating_sub(ERR_LINES);
-    Body::Failed { errors: lines.into_iter().take(ERR_LINES).collect(), more }
-}
-
-/// The card of a run the Host's view has: live, or ended in the last minutes.
-pub fn from_item(i: &I18n, t: &TaskItem, c: &TasksChip) -> TaskCard {
-    let body = match t.state {
-        State::Running => match &t.progress {
-            Some(p) => Body::Running {
-                phase: p.item.as_ref().map_or_else(|| p.phase.clone(), |item| format!("{} {item}", p.phase)),
-                count: match (p.done, p.total) {
-                    (Some(d), Some(t)) => Some(format!("{d}/{t}")),
-                    (Some(d), None) => Some(d.to_string()),
-                    _ => None,
-                },
-                fraction: p.fraction(),
-            },
-            None => Body::Running { phase: i.t("tasks-run-running"), count: None, fraction: None },
-        },
-        State::Queued => Body::Queued {
-            why: t.why.as_ref().map_or_else(|| i.t("tasks-queued"), |w| why_line(i, w)),
-            queue: c.queues.iter().find(|q| q.kind == t.kind).filter(|_| !t.moe && t.host.is_none()).map(|q| c.queue_slots(q)),
-            machine: (t.host.is_none() && t.kind.heavy() && c.heavy.1 > 0).then(|| c.machine_slots()),
-        },
-        State::Done => Body::Done { result: t.result.clone() },
-        State::Failed => failed(&t.errors),
-        State::Cancelled => Body::Cancelled,
-    };
-    TaskCard {
-        id: t.id.clone(),
-        icon: state_icon(t.state),
-        name: t.label.clone(),
-        args: args_detail(t),
-        time: Some(duration(t.secs)),
-        body,
-        terminal: !t.moe && t.log.is_some(),
-        cancel: !t.moe && !t.state.ended(),
-    }
-}
-
-/// The card of a run the view no longer has, from the note that told its end. None for a note that is not an end.
-pub fn from_note(run: &Run, n: &Note) -> Option<TaskCard> {
-    let body = match n.state {
-        State::Done => Body::Done { result: n.result.clone() },
-        State::Failed => failed(&n.errors),
-        State::Cancelled => Body::Cancelled,
-        State::Queued | State::Running => return None,
-    };
-    Some(TaskCard { id: run.id.clone(), icon: state_icon(n.state), name: run.name.clone(), args: args_line(&run.args), time: n.time.clone(), body, terminal: false, cancel: false })
-}
-
-/// How far after a call its end note is looked for (items): a run's note lands in the same turn or opens the next one.
-const NOTE_SCAN: usize = 600;
-
-/// The note that told the end of run `id`, among the items after `idx`.
-pub fn end_note(items: ItemWindow<'_>, idx: usize, id: &str) -> Option<Note> {
-    items.range(idx + 1..(idx + 1).saturating_add(NOTE_SCAN)).find_map(|it| match it {
-        Item::User { text, system: Some(kind), .. } if kind == "note" && text.contains(id) => moe_core::tasks::record::each_note(text).flatten().find(|n| n.id == id && n.state.ended()),
-        _ => None,
-    })
-}
-
-/// The card of a run: from the tasks view while it is there, else from its end note. None: neither knows the run, and the generic
-/// row is drawn.
-pub fn card_for(i: &I18n, run: &Run, chip: Option<&TasksChip>, end: impl FnOnce() -> Option<Note>) -> Option<TaskCard> {
-    let live = chip.and_then(|c| c.mine.iter().find(|t| !t.moe && t.id == run.id).map(|t| from_item(i, t, c)));
-    live.or_else(|| end().and_then(|n| from_note(run, &n)))
-}
-
-/// The index of the `run_task` call that started run `id`, among the items before `idx` (a note's line leads there).
-pub fn call_of(items: ItemWindow<'_>, idx: usize, id: &str) -> Option<usize> {
-    items.rposition_in(0..idx, |it| matches!(it, Item::Tool(t) if run_of(t).is_some_and(|r| r.id == id)))
-}
-
-/// A note's line: the run's state icon and `nextest finished in 3m 31s`.
-pub fn note_line(i: &I18n, n: &Note) -> (StateIcon, String) {
-    let time = n.time.clone().unwrap_or_default();
-    let key = match n.state {
-        State::Queued | State::Running => "task-note-started",
-        State::Done => "task-note-done",
-        State::Failed => "task-note-failed",
-        State::Cancelled => "task-note-cancelled",
-    };
-    (state_icon(n.state), i.ta(key, &[("name", n.name.clone().into()), ("time", time.into())]))
-}
 
 /// The side of the header's state icon; the body starts under the name.
 const IC: f32 = 16.;
@@ -300,7 +160,8 @@ pub mod demo {
     use super::*;
     use gpui::{Context, IntoElement, Render};
     use moe_core::tasks::Kind;
-    use moe_core::tasks::record::{Progress, Why};
+    use moe_core::tasks::record::{Progress, State, Why};
+    use moe_core::tasks::view::TaskItem;
 
     fn item(id: &str, label: &str, args: &str, kind: Kind, state: State) -> TaskItem {
         TaskItem { id: id.into(), label: label.into(), args: args.into(), kind, state, why: None, progress: None, secs: 72, ended_ago: state.ended().then_some(40), session: Some("proj-a".into()), card: None, host: None, slot: None, moe: false, log: Some("proj-a/log.txt".into()), result: None, errors: vec![] }
@@ -360,9 +221,11 @@ pub mod demo {
 mod tests {
     use super::*;
     use moe_core::tasks::Kind;
-    use moe_core::tasks::record::{Progress, Why};
-    use moe_core::tasks::view::QueueSum;
-    use moe_core::{ToolInput, ToolStatus};
+    use moe_core::tasks::record::{Progress, State, Why};
+    use moe_core::tasks::view::{QueueSum, TaskItem};
+    use moe_core::{Item, Tool, ToolInput, ToolStatus};
+    use moe_proto::client::ItemWindow;
+    use crate::tasks_chip::{Slots, StateIcon, TasksChip};
 
     fn call(name: &str, input: serde_json::Value, output: &str) -> Tool {
         Tool { id: "c1".into(), title: "run task".into(), kind: "other".into(), status: ToolStatus::Done, command: None, output: output.into(), diffs: vec![], images: vec![], server: Some("moe".into()), name: Some(name.into()), input: Some(ToolInput::new(input)), activity: None, subagent_steps: vec![] }

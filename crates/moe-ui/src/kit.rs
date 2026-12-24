@@ -1,6 +1,7 @@
 //! The small drawing helpers every screen shares (card #659): a phosphor icon, a named element id, a stable per-row key. They used to sit in
 //! the shell's `view` module; the screens that moved to `moe-ui` need them there.
 
+pub use moe_core::say::{secs_text, tokens_text};
 use std::time::Duration;
 
 use gpui::{Animation, AnimationExt as _, AnyElement, Div, ElementId, FontWeight, Hsla, IntoElement, Stateful, Styled as _, div, prelude::*, svg};
@@ -22,14 +23,6 @@ pub fn eid(name: &'static str, n: u64) -> ElementId {
 /// Stable per-row key across sessions.
 pub fn key(sid: u64, idx: usize) -> u64 {
     sid * 1_000_000 + idx as u64
-}
-
-pub fn secs_text(s: u64) -> String {
-    if s >= 3600 { format!("{}h{:02}m", s / 3600, s / 60 % 60) } else if s >= 60 { format!("{}m{:02}s", s / 60, s % 60) } else { format!("{s}s") }
-}
-
-pub fn tokens_text(n: u64) -> String {
-    if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else if n >= 1000 { format!("{:.1}k", n as f64 / 1e3) } else { n.to_string() }
 }
 
 pub fn thinking_glyph(id: ElementId, color: Hsla) -> impl IntoElement {
