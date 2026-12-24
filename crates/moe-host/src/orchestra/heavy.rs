@@ -496,7 +496,14 @@ mod tests {
             s.store(true, SeqCst);
             slot
         });
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        // The thread may take long to get to the queue on a loaded machine. Until its first answer from it, the task is absent or shows
+        // the placeholder `acquire` registers it with.
+        let placeholder = Phase::Waiting(Wait::Machine(Hold::Full { held: 0, cap: 0 }));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while task_of(2).is_none_or(|t| t.phase == placeholder) {
+            assert!(std::time::Instant::now() < until, "the queue never answered the second task in 10 s: {:?}", task_of(2));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         assert!(!started.load(SeqCst), "held back by the load");
         assert_eq!(wait_now(), Some(Hold::Refused(task_queue::Refusal::Load { load: 40.0, max: 15.0, cores: 10 })));
         assert_eq!(task_of(2).map(|t| t.phase), Some(Phase::Waiting(Wait::Machine(Hold::Refused(task_queue::Refusal::Load { load: 40.0, max: 15.0, cores: 10 })))), "typed, for the UI");
