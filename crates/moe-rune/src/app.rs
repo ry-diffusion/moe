@@ -4,6 +4,7 @@ use moe_i18n::{I18n, Lang};
 use moe_kit::floating::Glass;
 use moe_kit::lens::LensCompositor;
 use moe_kit::motion::Feel;
+use moe_kit::tree::Drop as DropAt;
 use moe_kit::{WINDOW, WINDOW_MIN, icons};
 use moe_proto::client::Client;
 use rune::machine::Effects;
@@ -48,6 +49,8 @@ pub enum Surface {
     Filter,
     /// The menu of the actions that have no button.
     More,
+    /// The menu of the open conversation.
+    Talk,
     Search,
     Help,
     /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
@@ -60,8 +63,17 @@ pub struct State {
     pub surface: Option<Surface>,
     /// What is typed in the search of commands.
     pub query: TextEdit,
-    /// The action the keyboard or the pointer is on there.
-    pub(crate) pointed: Option<&'static str>,
+    /// The search was opened to open a session, so it starts with all of them.
+    pub(crate) only_sessions: bool,
+    /// What the keyboard or the pointer is on there, by its key.
+    pub(crate) pointed: Option<String>,
+    pub sidebar_hidden: bool,
+    /// The row of the sidebar the keyboard was on last, by its key: what the menu moves and closes.
+    pub at_row: Option<String>,
+    /// The session whose summary is shown, and the part it is beside.
+    pub(crate) peek: Option<(String, String)>,
+    /// The row under what is dragged, and where it would go.
+    pub(crate) drop: Option<(String, DropAt)>,
     /// What is open was asked for by a shortcut or the search, not by a button.
     pub(crate) from_keys: bool,
     /// The open conversation shows its end, so there is nowhere to jump to.
@@ -74,6 +86,8 @@ pub struct State {
     pub lens: bool,
     pub(crate) connections: Vec<Connection>,
     pub(crate) open_first: Option<String>,
+    /// What a scene does as soon as the lists are there.
+    pub(crate) once_listed: Option<fn(&mut State, f64)>,
     client: InUse,
     waker: Option<Waker>,
     started: bool,
@@ -87,7 +101,12 @@ impl State {
             i18n: I18n::new(lang),
             surface: None,
             query: TextEdit::default(),
+            only_sessions: false,
             pointed: None,
+            sidebar_hidden: false,
+            at_row: None,
+            peek: None,
+            drop: None,
             from_keys: false,
             at_end: true,
             feel: Feel::default(),
@@ -95,6 +114,7 @@ impl State {
             lens: false,
             connections,
             open_first: None,
+            once_listed: None,
             client: InUse(None),
             waker: None,
             started: false,
@@ -103,6 +123,12 @@ impl State {
 
     pub(crate) fn toggle(&mut self, surface: Surface) {
         self.surface = (self.surface != Some(surface)).then_some(surface);
+    }
+
+    /// Shows the summary of this session beside the part keyed `anchor`.
+    pub(crate) fn look_at(&mut self, now: f64, id: &str, anchor: String) {
+        self.peek = Some((id.to_string(), anchor));
+        self.send(now, Event::Peek(id.to_string()));
     }
 
     /// Steps the model and carries out what it asks for. True when the screen changed.
@@ -118,6 +144,11 @@ impl State {
                 Effect::Redraw => redraw = true,
                 Effect::Connect(to) => {
                     self.client = InUse(None);
+                    self.at_row = None;
+                    self.peek = None;
+                    // Only a connection to this computer can open its Host.
+                    let here = self.connections.get(to);
+                    self.model.local = here.is_some_and(|c| c.open_host.is_some());
                     if let (Some(to), Some(waker)) = (self.connections.get(to), &self.waker) {
                         self.client = InUse(Some((to.connect)(waker.clone())));
                     } else {
@@ -136,6 +167,13 @@ impl State {
                     };
                     let id = client.send(read.command(self.model.page));
                     step(&mut self.model, now, Event::Sent { id, read, attempt });
+                }
+                Effect::Write { write, command } => {
+                    let Some(client) = self.client.0.as_mut() else {
+                        continue;
+                    };
+                    let id = client.send(command);
+                    step(&mut self.model, now, Event::Wrote { id, write });
                 }
             }
         }
@@ -162,6 +200,12 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     if let Some(link) = link {
         changed |= s.send(now, Event::Link(link));
+    }
+    if !s.model.rows.is_empty()
+        && let Some(act) = s.once_listed.take()
+    {
+        act(s, now);
+        changed = true;
     }
     changed |= s.send(now, Event::Tick);
     // Keyed, so an answer also cancels the wake its wait had asked for: "never" is infinity.
@@ -217,6 +261,28 @@ pub fn app(state: State) -> App<State> {
                 fixture::scene(s, Scenario::Ready, true);
                 s.surface = Some(Surface::Help);
             }),
+            ("many", |s| fixture::scene(s, Scenario::Many, false)),
+            ("projects-failed", |s| {
+                fixture::scene(s, Scenario::ProjectsFail, false)
+            }),
+            ("hidden", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.sidebar_hidden = true;
+            }),
+            ("search-found", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.surface = Some(Surface::Search);
+                s.query = TextEdit::new("rolagem");
+                s.once_listed = Some(|s, now| {
+                    s.send(now, Event::Find("rolagem".into()));
+                });
+            }),
+            ("summary", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.once_listed = Some(|s, now| s.look_at(now, "s2", "session-s2".into()));
+            }),
+            ("refused", |s| fixture::moves(s, Scenario::Refuses)),
+            ("moved", |s| fixture::moves(s, Scenario::Ready)),
             ("more", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.surface = Some(Surface::More);

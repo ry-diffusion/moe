@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rune::{Beat, El, LoopSpec, Sequence, Transition, el, runtime_slot};
-use rune_kit::{Button, ControlSize, IconButton, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::motion::moves;
 use crate::values::{RAD_LG, RAD_SM};
@@ -124,6 +124,16 @@ fn ripple(k: &Kit, key: &str, radius: f32) -> Option<El> {
 
 pub fn button(k: &Kit, key: &str, b: Button) -> El {
     springy(k, key, b.control_size(ControlSize::Regular).build(k))
+}
+
+/// A button that is only its words until the pointer or the keyboard is on it.
+pub fn quiet(k: &Kit, key: &str, b: Button) -> El {
+    button(k, key, b.variant(ButtonVariant::GhostMuted))
+}
+
+/// The same for an icon.
+pub fn quiet_icon(k: &Kit, key: &str, b: IconButton) -> El {
+    icon_button(k, key, b.variant(IconButtonVariant::GhostMuted))
 }
 
 /// Give it a `label`: it is the only name a screen reader has for it.

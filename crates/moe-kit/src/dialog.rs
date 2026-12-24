@@ -1,11 +1,11 @@
 //! `rune-kit`'s dialog, growing from what was clicked and going back there.
 
 use rune::{El, Vec2, runtime_slot};
-use rune_kit::{Dialog, Kit, Toast};
+use rune_kit::{Dialog, Kit, Toast, ToastRegion};
 
 use crate::button::{forget_press, last_press};
 use crate::motion::{fade, grow, moves};
-use crate::values::{DIALOG_W, GLYPH, LEAD_TITLE, ROW_LIST};
+use crate::values::{DIALOG_W, GLYPH, LEAD_TITLE, ROW_LIST, SP_2, SP_4};
 
 /// Never smaller than this: from there it reads as growing without the words being squeezed.
 const FROM: f32 = 0.9;
@@ -72,6 +72,22 @@ fn align_close(panel: &mut El) {
             .my((LEAD_TITLE - ROW_LIST) / 2.0);
         header.children.push(close);
     }
+}
+
+/// The messages, in the corner, the newest one last.
+pub fn notices(k: &Kit, layer: &mut Vec<El>, shown: Vec<Toast>) {
+    if shown.is_empty() {
+        return;
+    }
+    let region = shown
+        .into_iter()
+        .fold(ToastRegion::new(), |region, t| region.toast(notice(k, t)));
+    layer.push(
+        region
+            .pin(None, None, Some(SP_4), Some(SP_4))
+            .gap(SP_2)
+            .build(k),
+    );
 }
 
 /// A short message that comes up from the bottom; put it in a `rune_kit::ToastRegion`.

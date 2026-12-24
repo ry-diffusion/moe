@@ -5,7 +5,7 @@ use rune::{Beat, El, LoopSpec, Sequence, Spring, SpringPair, Transition, Vec2};
 use rune_kit::{Kit, KitExt};
 
 /// The Appearance setting for motion.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Feel {
     /// "Animado".
     #[default]
@@ -30,6 +30,16 @@ impl KitExt for Moves {
 
 pub fn moves(k: &Kit) -> Moves {
     *k.ext::<Moves>()
+}
+
+/// The same kit with nothing moving, for what waits on something that is said elsewhere.
+pub fn still(k: &Kit) -> Kit {
+    let mut k = k.clone();
+    k.set_ext(Moves {
+        reduced: true,
+        ..moves(&k)
+    });
+    k
 }
 
 /// Unit mass: the angular frequency is the square root of the stiffness.

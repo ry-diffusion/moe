@@ -1,262 +1,60 @@
-//! The screen: the sessions on the left, one conversation on the right. It only puts the kit's parts together and reads the [`Model`].
+//! One conversation: its head, its words and the way back to its end.
 
 use std::borrow::Cow;
 
 use moe_core::code;
 use moe_kit::button::button;
-use moe_kit::containers::{ListRow, empty, failure as failed, header, list_row};
-use moe_kit::dialog::dialog;
+use moe_kit::containers::{empty, header};
 use moe_kit::feedback::skeleton;
 use moe_kit::floating::{Glass, floating};
-use moe_kit::motion::Moves;
+use moe_kit::motion::still;
 use moe_kit::{
-    BUBBLE_W, FLOAT_STRIP, LINE, MESSAGE_H, RAD_LG, ROW_TWO, SIDEBAR_W, SP_2, SP_4, TALK_W,
-    code_pill, icons,
+    BUBBLE_W, FLOAT_STRIP, LINE, MESSAGE_H, RAD_LG, SP_2, SP_4, TALK_W, code_pill, icons,
 };
-use moe_proto::{Item, SessionInfo, SessionStatus};
-use rune::{Cx, El, GrowthSpec, Link, PillStyle, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, Kit, Markdown, TooltipAppearance, TooltipStyle, root};
+use moe_proto::Item;
+use rune::{El, GrowthSpec, Link, PillStyle, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::{Button, Kit, Markdown};
 
+use super::{failure, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::cards::{self, Card, Cards};
-use crate::commands::{action_button, action_menu, dialogs, more};
+use crate::commands::menu_button;
 use crate::load::{Load, LoadError};
-use crate::model::{Event, Filter, Patience, Read};
+use crate::model::{Patience, Read};
 
-const FILTER: &str = "filter";
 const LATEST: &str = "latest";
 
-pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    if s.reduce_motion {
-        cx.reduced_motion(true);
-    }
-    let moves = Moves {
-        feel: s.feel,
-        reduced: s.reduce_motion || cx.is_reduced_motion(),
-    };
-    let k = moe_kit::kit(cx.system_dark(), moves);
-    let glass = Glass::pick(
-        cx.system_reduced_transparency(),
-        s.lens,
-        cfg!(target_os = "macos"),
-    );
-    cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
-    let mut layer = Vec::new();
-    let base = row()
-        .key("window")
-        .w_full()
-        .h_full()
-        .fill(k.c.bg_base)
-        .child(sidebar(s, &k, &mut layer))
-        .child(conversation(s, &k, glass));
-    card_dialog(s, &k, &mut layer, cx.window_size());
-    dialogs(s, &k, &mut layer, cx.window_size());
-    root(base, layer)
-}
-
-/// The card whose code was clicked: its title, its code, its state and its project.
-fn card_dialog(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
-    let card = match s.surface {
-        Some(Surface::Card(id)) => s.model.cards.shown().and_then(|c| c.get(&id)),
-        _ => None,
-    };
-    let title = card.map_or("", |c| c.title.as_str());
-    dialog(k, layer, window, "card", title, card.is_some(), |d| {
-        let about = card.map(|c| {
-            let lane = s.i18n.t(&format!("lane-{}", c.lane.code()));
-            format!("{} · {lane} · {}", c.code, folder(&c.project))
-        });
-        let shut = |s: &mut State| s.surface = None;
-        let shut_label = s.i18n.t("act-close");
-        let close = Button::new(shut_label.clone()).on_press(shut);
-        d.description(about.unwrap_or_default())
-            .footer(button(k, "card-close", close))
-            .close_label(shut_label)
-            .on_close(shut)
-    });
-}
-
-fn folder(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or_default()
-}
-
-fn again(s: &State, k: &Kit, key: &'static str, read: Read) -> El {
-    button(
-        k,
-        key,
-        Button::new(s.i18n.t("u-retry")).on_press(move |s: &mut State, tx: &mut Tx| {
-            s.send(tx.clock(), Event::Again(read.clone()));
-        }),
-    )
-}
-
-fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let picked = actions::menu(FILTER)
-        .into_iter()
-        .find(|a| a.on.is_some_and(|on| on(s)))
-        .map_or_else(String::new, |a| a.name(&s.i18n));
-    let trigger = button(
-        k,
-        FILTER,
-        Button::new(picked).on_press(|s: &mut State| s.toggle(Surface::Filter)),
-    );
-    let filter = action_menu(s, k, layer, Surface::Filter, FILTER, trigger);
-    let buttons = [
-        action_button(s, k, "search", &icons::MAGNIFYING_GLASS),
-        action_button(s, k, "sessions-reload", &icons::ARROW_CLOCKWISE),
-        Some(more(s, k, layer)),
-    ];
-    let head = col()
-        .w_full()
-        .px(SP_4)
-        // The same as over the conversation, so the two titles are on one line.
-        .py(SP_2)
-        .gap(SP_2)
-        .child(header(
-            k,
-            &s.i18n.t("rune-sessions"),
-            buttons.into_iter().flatten(),
-        ))
-        .child(row().w_full().child(filter));
-    let sessions = &s.model.sessions;
-    let slow = sessions.patience == Patience::Slow;
-    let body = match &sessions.load {
-        Load::Idle => skeleton_list(k),
-        Load::Loading { .. } if slow => waiting(
-            s,
-            k,
-            "sessions-waiting",
-            "rune-wait-sessions",
-            Read::Sessions,
-        ),
-        Load::Loading { .. } => skeleton_list(k),
-        Load::Ready(_) => session_list(s, k),
-        Load::Refreshing { .. } if slow => col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(waiting(
-                s,
-                k,
-                "sessions-waiting",
-                "rune-wait-sessions",
-                Read::Sessions,
-            ))
-            .child(session_list(s, k)),
-        Load::Refreshing { .. } => session_list(s, k),
-        Load::Failed { error, shown } => {
-            let error = failure(
-                s,
-                k,
-                "sessions-failed",
-                "rune-failed-sessions",
-                error,
-                Read::Sessions,
-            );
-            let body = col().w_full().grow(1.0).min_h(0.0).child(error);
-            if shown.is_some() {
-                body.child(session_list(s, k))
-            } else {
-                body
-            }
-        }
-    };
-    col()
-        .key("sidebar")
-        .w(SIDEBAR_W)
-        .h_full()
-        .fill(k.c.bg_deep)
-        .child(head)
-        .children(crate::connection::bar(s, k))
-        .child(body)
-}
-
-fn session_list(s: &State, k: &Kit) -> El {
-    let visible = s.model.visible();
-    if visible.is_empty() {
-        let id = if s.model.filter == Filter::All {
-            "set-connect-sessions-none"
-        } else {
-            "rune-filter-none"
-        };
-        return empty(k, "sessions-empty", &icons::CHAT_CIRCLE, s.i18n.t(id), None);
-    }
-    let (kit, rows) = (k.clone(), visible.clone());
-    let list = col().w_full().growth(GrowthSpec::default()).virtual_rows(
-        visible.len(),
-        ROW_TWO,
-        move |s: &State, i| match listed(s, visible[i]) {
-            Some(info) => Cow::Owned(format!("session-{}", info.session_id)),
-            None => Cow::Owned(format!("gone-{i}")),
-        },
-        move |s: &State, i| listed(s, rows[i]).map_or_else(el, |info| session_row(s, &kit, info)),
-    );
-    col()
-        .key("sessions")
-        .role("list")
-        .label(s.i18n.t("rune-sessions"))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(SP_2)
-        .scroll(ScrollSpec::default())
-        .child(list)
-}
-
-fn listed(s: &State, i: usize) -> Option<&SessionInfo> {
-    s.model.sessions.load.shown()?.get(i)
-}
-
-fn session_row(s: &State, k: &Kit, info: &SessionInfo) -> El {
-    let open = s.model.open.as_deref() == Some(info.session_id.as_str());
-    let key = info.session_id.clone();
-    let dot = if info.status == SessionStatus::Running {
-        k.c.text_accent
-    } else {
-        k.c.icon_muted
-    };
-    let look = ListRow {
-        title: info.title.clone(),
-        detail: Some(folder(&info.cwd).to_string()),
-        dot: Some(dot),
-        selected: open,
-        ..ListRow::default()
-    };
-    list_row(k, "sessions", &format!("session-{key}"), look).on_press(
-        move |s: &mut State, tx: &mut Tx| {
-            s.send(tx.clock(), Event::Open(key.clone()));
-        },
-    )
-}
-
-fn conversation(s: &State, k: &Kit, glass: Glass) -> El {
+/// `over` goes above everything, for when there is no sidebar to say it.
+pub(super) fn conversation(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    glass: Glass,
+    over: Option<El>,
+) -> El {
     let area = col()
         .key("conversation")
         .grow(1.0)
         .shrink()
         .h_full()
-        .min_h(0.0);
+        .min_h(0.0)
+        .children(over);
     let Some((key, fetch)) = s.model.conversation() else {
         return area.child(nothing(k, "conversation-none", s.i18n.t("rune-pick")));
     };
     let read = Read::Conversation(key.to_string());
     let title = s
         .model
-        .sessions
-        .load
-        .shown()
-        .and_then(|l| l.iter().find(|i| i.session_id == key))
+        .session(key)
         .map(|i| i.title.clone())
         .unwrap_or_default();
-    let area = area
-        .child(
-            col()
-                .w_full()
-                .px(SP_4)
-                .py(SP_2)
-                .child(header(k, &title, [])),
-        )
+    let area =
+        area.child(col().w_full().px(SP_4).py(SP_2).child(header(
+            k,
+            &title,
+            talk_menu(s, k, layer),
+        )))
         .child(el().w_full().h(LINE).fill(k.c.border_base));
     // Over the words, or where they will be.
     let column = |said: El| row().w_full().justify_center().child(said.max_w(TALK_W));
@@ -282,6 +80,20 @@ fn conversation(s: &State, k: &Kit, glass: Glass) -> El {
             talk(area)
         }
         (Load::Refreshing { .. }, Patience::Slow) => talk(wait(area)),
+        // The connection says so itself, once; this waits for it without a word.
+        (
+            Load::Failed {
+                error: LoadError::Offline,
+                shown,
+            },
+            _,
+        ) => {
+            if shown.is_some() {
+                talk(area)
+            } else {
+                area.child(skeleton_talk(&still(k)))
+            }
+        }
         (Load::Failed { error, shown }, _) => {
             let area = area.child(column(failure(
                 s,
@@ -358,17 +170,19 @@ struct Known {
 impl Known {
     fn new(s: &State, key: &str) -> Self {
         let cards = s.model.cards.shown().cloned().unwrap_or_default();
-        let sessions = s.model.sessions.load.shown();
-        let info = sessions.and_then(|l| l.iter().find(|i| i.session_id == key));
+        let info = s.model.session(key);
         Self {
-            project: info.and_then(|i| cards::project_of(&cards, i)),
+            project: info.and_then(|i| {
+                let own = i.place.as_ref().and_then(|p| p.project.clone());
+                own.or_else(|| cards::project_of(&cards, i))
+            }),
             cards,
             rev: s.model.cards_rev,
         }
     }
 }
 
-fn card_pill(k: &Kit, card: &Card) -> PillStyle {
+pub(super) fn card_pill(k: &Kit, card: &Card) -> PillStyle {
     code_pill(
         k.dark,
         code::colour_of(&card.project, moe_kit::PROJECT_INKS),
@@ -488,6 +302,11 @@ fn to_latest(s: &State, k: &Kit, glass: Glass) -> El {
         .children(go)
 }
 
+/// What is done to the conversation is asked for in its own head.
+fn talk_menu(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    menu_button(s, k, layer, Surface::Talk, "talk-more", "act-talk-more")
+}
+
 /// The conversation's area with nothing in it: why, in the middle.
 fn nothing(k: &Kit, key: &str, words: String) -> El {
     col()
@@ -505,56 +324,6 @@ fn note(k: &Kit, key: &'static str, words: String) -> El {
             .wrap()
             .w_full(),
     )
-}
-
-fn waiting(s: &State, k: &Kit, key: &'static str, words: &str, read: Read) -> El {
-    let said = text(s.i18n.t(words))
-        .font(k.ty.ui)
-        .color(k.c.text_muted)
-        .wrap()
-        .w_full();
-    col()
-        .key(key)
-        .w_full()
-        .padding(SP_4)
-        .gap(SP_2)
-        .child(said)
-        .child(row().child(again(s, k, retry_key(&read), read)))
-}
-
-fn failure(
-    s: &State,
-    k: &Kit,
-    key: &'static str,
-    words: &str,
-    error: &LoadError,
-    read: Read,
-) -> El {
-    failed(
-        k,
-        key,
-        s.i18n.t(words),
-        crate::connection::why(s, error),
-        again(s, k, retry_key(&read), read),
-    )
-}
-
-fn retry_key(read: &Read) -> &'static str {
-    match read {
-        Read::Sessions => "sessions-retry",
-        Read::Conversation(_) => "conversation-retry",
-        Read::Cards => "cards-retry",
-    }
-}
-
-fn skeleton_list(k: &Kit) -> El {
-    col()
-        .key("sessions-skeleton")
-        .busy(true)
-        .w_full()
-        .padding(SP_4)
-        .gap(SP_4)
-        .children((0..8).map(|_| skeleton(k, 2)))
 }
 
 fn skeleton_talk(k: &Kit) -> El {

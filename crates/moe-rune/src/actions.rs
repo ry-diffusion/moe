@@ -8,8 +8,10 @@ use rune::{KeyPlatform, Keybind, Tx};
 use rune_kit::search::Fold;
 
 use crate::app::{State, Surface};
-use crate::model::{Event, Filter, Read};
+use crate::model::{Event, Read};
+use crate::tree::{Filter, Row, Tab, step_to};
 use crate::view::talk_key;
+use crate::writes::End;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -44,12 +46,40 @@ pub struct Need {
 }
 
 const LISTED: Need = Need {
-    met: |s| !s.model.visible().is_empty(),
+    met: |s| !s.model.listed().is_empty(),
     why: "act-no-session",
 };
 const CONVERSATION: Need = Need {
     met: |s| s.model.open.is_some(),
     why: "act-no-conversation",
+};
+const BEFORE: Need = Need {
+    met: |s| !s.model.back.is_empty(),
+    why: "act-no-back",
+};
+const AFTER: Need = Need {
+    met: |s| !s.model.forward.is_empty(),
+    why: "act-no-forward",
+};
+const HERE: Need = Need {
+    met: |s| s.model.local,
+    why: "act-not-here",
+};
+const CAN_FOLD: Need = Need {
+    met: |s| row(s).is_some_and(|r| r.folded().is_some()),
+    why: "act-no-fold",
+};
+const CAN_GO_UP: Need = Need {
+    met: |s| moved(s, false).is_some(),
+    why: "act-no-up",
+};
+const CAN_GO_DOWN: Need = Need {
+    met: |s| moved(s, true).is_some(),
+    why: "act-no-down",
+};
+const DONE: Need = Need {
+    met: |s| last_done(s).is_some(),
+    why: "act-nothing-done",
 };
 const AWAY: Need = Need {
     met: |s| !s.at_end,
@@ -74,6 +104,41 @@ const CLOSED_HOST: Need = Need {
     },
     why: "act-not-closed",
 };
+
+/// The row the keyboard was on last, while it is in the list.
+fn row(s: &State) -> Option<&Row> {
+    let key = s.at_row.as_ref()?;
+    s.model.rows.iter().find(|r| r.key() == *key)
+}
+
+fn moved(s: &State, down: bool) -> Option<moe_proto::Command> {
+    let key = s.at_row.as_ref()?;
+    step_to(&s.model.rows, s.model.listed(), key, down)
+}
+
+fn last_done(s: &State) -> Option<u64> {
+    let done = |n: &&crate::writes::Notice| matches!(n.end, End::Done { .. });
+    s.model.notices.iter().find(done).map(|n| n.id)
+}
+
+/// The row goes, and stays in sight and under the keyboard.
+fn go(s: &mut State, tx: &mut Tx, down: bool) {
+    if let Some(cmd) = moved(s, down) {
+        s.send(tx.clock(), Event::Write(cmd));
+    }
+    if let Some(key) = &s.at_row {
+        tx.scroll_into_view(key.clone());
+        tx.focus(key.clone(), true);
+    }
+}
+
+fn look_for(s: &mut State, tx: &mut Tx, only_sessions: bool) {
+    s.query.replace_text("");
+    s.send(tx.clock(), Event::Find(String::new()));
+    s.pointed = None;
+    s.only_sessions = only_sessions;
+    s.surface = Some(Surface::Search);
+}
 
 pub struct Action {
     pub id: &'static str,
@@ -158,20 +223,10 @@ pub static ACTIONS: &[Action] = &[
     act(
         "session-open",
         Group::Sessions,
-        "",
+        "mod+o",
         &["sessions"],
         &[LISTED],
-        |_, tx| tx.focus_next_in("sessions", true),
-    ),
-    act(
-        "sessions-reload",
-        Group::Sessions,
-        "mod+r",
-        &["reload"],
-        &[],
-        |s, tx| {
-            s.send(tx.clock(), Event::Again(Read::Sessions));
-        },
+        |s, tx| look_for(s, tx, true),
     ),
     act(
         "filter-all",
@@ -179,16 +234,31 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["filter", "filter-all"],
         &[],
-        |s, _| s.model.filter = Filter::All,
+        |s, tx| {
+            s.send(tx.clock(), Event::Filter(Filter::All));
+        },
     )
     .on(|s| s.model.filter == Filter::All),
+    act(
+        "filter-waiting",
+        Group::Sessions,
+        "",
+        &["filter", "filter-waiting"],
+        &[],
+        |s, tx| {
+            s.send(tx.clock(), Event::Filter(Filter::Waiting));
+        },
+    )
+    .on(|s| s.model.filter == Filter::Waiting),
     act(
         "filter-running",
         Group::Sessions,
         "",
         &["filter", "filter-running"],
         &[],
-        |s, _| s.model.filter = Filter::Running,
+        |s, tx| {
+            s.send(tx.clock(), Event::Filter(Filter::Running));
+        },
     )
     .on(|s| s.model.filter == Filter::Running),
     act(
@@ -197,14 +267,79 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["filter", "filter-idle"],
         &[],
-        |s, _| s.model.filter = Filter::Idle,
+        |s, tx| {
+            s.send(tx.clock(), Event::Filter(Filter::Idle));
+        },
     )
     .on(|s| s.model.filter == Filter::Idle),
+    act(
+        "filter-archived",
+        Group::Sessions,
+        "",
+        &["filter", "filter-archived"],
+        &[],
+        |s, tx| {
+            s.send(tx.clock(), Event::Filter(Filter::Archived));
+        },
+    )
+    .on(|s| s.model.filter == Filter::Archived),
+    act(
+        "tabs-switch",
+        Group::Sessions,
+        "mod+e",
+        &["tabs"],
+        &[],
+        |s, tx| {
+            let to = match s.model.tab {
+                Tab::Chats => Tab::Code,
+                Tab::Code => Tab::Chats,
+            };
+            s.send(tx.clock(), Event::Tab(to));
+        },
+    ),
+    act(
+        "row-fold",
+        Group::Sessions,
+        "",
+        &["more", "more-fold"],
+        &[CAN_FOLD],
+        |s, tx| {
+            if let Some(key) = s.at_row.clone() {
+                s.send(tx.clock(), Event::Fold(key));
+            }
+        },
+    ),
+    act(
+        "row-up",
+        Group::Sessions,
+        "alt+up",
+        &["more", "more-up"],
+        &[HERE, CAN_GO_UP],
+        |s, tx| go(s, tx, false),
+    ),
+    act(
+        "row-down",
+        Group::Sessions,
+        "alt+down",
+        &["more", "more-down"],
+        &[HERE, CAN_GO_DOWN],
+        |s, tx| go(s, tx, true),
+    ),
+    act(
+        "sessions-reload",
+        Group::Sessions,
+        "mod+r",
+        &["more", "more-reload"],
+        &[],
+        |s, tx| {
+            s.send(tx.clock(), Event::Again(Read::Sessions));
+        },
+    ),
     act(
         "conversation-latest",
         Group::Conversation,
         "mod+down",
-        &["more", "more-latest"],
+        &["talk-more", "talk-latest"],
         &[CONVERSATION, AWAY],
         |s, tx| {
             if let Some(key) = &s.model.open {
@@ -216,12 +351,44 @@ pub static ACTIONS: &[Action] = &[
         "conversation-reload",
         Group::Conversation,
         "mod+shift+r",
-        &["more", "more-conversation-reload"],
+        &["talk-more", "talk-reload"],
         &[CONVERSATION],
         |s, tx| {
             if let Some(key) = s.model.open.clone() {
                 s.send(tx.clock(), Event::Again(Read::Conversation(key)));
             }
+        },
+    ),
+    act(
+        "conversation-summary",
+        Group::Conversation,
+        "mod+i",
+        &["talk-more", "talk-summary"],
+        &[CONVERSATION],
+        |s, tx| {
+            if let Some(key) = s.model.open.clone() {
+                s.look_at(tx.clock(), &key, "talk-more".into());
+            }
+        },
+    ),
+    act(
+        "nav-back",
+        Group::Conversation,
+        "mod+[",
+        &["back"],
+        &[BEFORE],
+        |s, tx| {
+            s.send(tx.clock(), Event::Back);
+        },
+    ),
+    act(
+        "nav-forward",
+        Group::Conversation,
+        "mod+]",
+        &["forward"],
+        &[AFTER],
+        |s, tx| {
+            s.send(tx.clock(), Event::Forward);
         },
     ),
     act(
@@ -258,20 +425,34 @@ pub static ACTIONS: &[Action] = &[
         "mod+k",
         &["search"],
         &[],
+        |s, tx| look_for(s, tx, false),
+    ),
+    act(
+        "sidebar",
+        Group::Window,
+        "mod+b",
+        &["sidebar-toggle"],
+        &[],
         |s, _| {
-            s.query.replace_text("");
-            s.pointed = None;
-            s.surface = Some(Surface::Search);
+            s.peek = None;
+            s.sidebar_hidden = !s.sidebar_hidden;
         },
     ),
     act(
-        "help",
+        "undo",
         Group::Window,
-        "mod+/",
-        &["more", "more-help"],
-        &[],
-        |s, _| s.surface = Some(Surface::Help),
+        "mod+z",
+        &["more", "more-undo"],
+        &[DONE],
+        |s, tx| {
+            if let Some(id) = last_done(s) {
+                s.send(tx.clock(), Event::Undo(id));
+            }
+        },
     ),
+    act("help", Group::Window, "mod+/", &["help"], &[], |s, _| {
+        s.surface = Some(Surface::Help)
+    }),
 ];
 
 pub fn find(id: &str) -> Option<&'static Action> {
@@ -284,15 +465,19 @@ pub fn menu(trigger: &str) -> Vec<&'static Action> {
     ACTIONS.iter().filter(here).collect()
 }
 
-/// The actions with every word of `query` in their name or explanation, whatever the accents and the case; the ones with all of them in the name
-/// come first.
-pub fn search(i: &I18n, query: &str) -> Vec<&'static Action> {
+/// Whether a text has every word of `query`, whatever the accents and the case.
+pub fn has_words(query: &str) -> impl Fn(&str) -> bool {
     let query: String = query.chars().map(plain).collect();
-    let all = |text: &str| {
+    move |text| {
         query
             .split_whitespace()
             .all(|w| Fold::default().contains(text, w))
-    };
+    }
+}
+
+/// The actions with every word of `query` in their name or explanation; the ones with all of them in the name come first.
+pub fn search(i: &I18n, query: &str) -> Vec<&'static Action> {
+    let all = has_words(query);
     let mut found: Vec<_> = ACTIONS
         .iter()
         .filter(|a| all(&format!("{} {}", a.name(i), a.help(i))))

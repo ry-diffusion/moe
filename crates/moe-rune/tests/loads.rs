@@ -65,7 +65,9 @@ fn the_list_is_loading_then_ready_then_refreshing_then_failed_and_never_blank() 
     run(&mut rt, 0.0);
     see(&rt, &["session-s0"], &["sessions-skeleton"]);
     // Refreshing: what was shown stays, and after 10 s the screen says what it waits for.
-    rt.click("reload");
+    rt.click("more");
+    run(&mut rt, 0.5);
+    rt.click("more-reload");
     run(&mut rt, 1.0);
     see(
         &rt,
@@ -167,13 +169,17 @@ fn a_lost_link_keeps_what_is_shown_and_catches_up_when_it_is_back() {
     // What is asked meanwhile says there is no connection, and comes by itself afterwards.
     rt.click("session-s0");
     run(&mut rt, 0.1);
-    see(&rt, &["conversation-failed", "Sem conexão"], &[]);
+    see(
+        &rt,
+        &["conversation-skeleton", "Sem conexão"],
+        &["conversation-failed"],
+    );
     host.link(up());
     run(&mut rt, 0.5);
     see(
         &rt,
         &[&last()],
-        &["conversation-failed", "connection-trouble"],
+        &["conversation-skeleton", "connection-trouble"],
     );
 }
 
@@ -182,7 +188,12 @@ fn a_refused_connection_says_so_and_connects_again_when_asked() {
     let host = TestHost::new(Scenario::Ready);
     host.link(Link::Refused(Refusal::Token));
     let mut rt = open(window(vec![host.named("a")]));
-    see(&rt, &["connection-trouble", "connection-retry"], &[]);
+    // The words are the ones of the registry of actions.
+    see(
+        &rt,
+        &["connection-trouble", "connection-retry", "Conectar de novo"],
+        &[],
+    );
     assert_eq!(host.connected(), 1, "nothing retries by itself");
     rt.click("connection-retry");
     run(&mut rt, 0.1);

@@ -1,15 +1,22 @@
 //! What draws the registry of [`actions`](crate::actions): its buttons, its menus, the search and the help.
 
-use moe_kit::button::icon_button;
-use moe_kit::commands::{Command, command_list, described, section};
+use moe_kit::button::quiet_icon;
+use moe_kit::commands::{Command, Line, command_list, described, section};
 use moe_kit::dialog::{dialog, from_the_middle};
 use moe_kit::menu::{Choice, pick_one};
 use moe_kit::{PALETTE_H, PALETTE_W, SP_2, SP_3, icons};
+use moe_proto::SessionInfo;
 use rune::{El, Icon, Key, KeyEvent, KeyPlatform, Tx, col, row};
 use rune_kit::{IconButton, Kit, TextInput};
 
 use crate::actions::{self, ACTIONS, Action, Group};
 use crate::app::{State, Surface};
+use crate::load::{Load, LoadError};
+use crate::model::{Event, Patience, Read};
+use crate::tree::{
+    Mark, archived, hidden, mark, project_key, project_name, project_of, session_key,
+};
+use crate::view::state_of;
 
 /// The button of an action that is always on screen, keyed as its path says. The name and the shortcut show when the pointer rests on it.
 pub(crate) fn action_button(s: &State, k: &Kit, id: &str, i: &'static Icon) -> Option<El> {
@@ -22,11 +29,12 @@ pub(crate) fn action_button(s: &State, k: &Kit, id: &str, i: &'static Icon) -> O
             s.from_keys = false;
             a.press(s, tx);
         });
-    let button = icon_button(k, a.path.last()?, look).help(name);
+    let button = quiet_icon(k, a.path.last()?, look).help(name);
     Some(button.help_keys(a.keycaps(KeyPlatform::current())))
 }
 
-/// The menu of the actions that say `trigger` in their path, opened by `button`.
+/// The menu of the actions that say `trigger` in their path, opened by `button`. It has only what can be done now; the search and the help have
+/// the others, and why not.
 pub(crate) fn action_menu(
     s: &State,
     k: &Kit,
@@ -35,7 +43,8 @@ pub(crate) fn action_menu(
     trigger: &str,
     button: El,
 ) -> El {
-    let entries = actions::menu(trigger);
+    let mut entries = actions::menu(trigger);
+    entries.retain(|a| a.blocked(s).is_none());
     let choices = entries
         .iter()
         .map(|a| Choice {
@@ -43,7 +52,7 @@ pub(crate) fn action_menu(
             label: a.name(&s.i18n),
             on: a.on.map(|on| on(s)),
             keys: a.keycaps(KeyPlatform::current()),
-            off: a.blocked(s),
+            off: None,
         })
         .collect();
     pick_one(
@@ -64,13 +73,23 @@ pub(crate) fn action_menu(
     )
 }
 
-/// What has no button of its own.
-pub(crate) fn more(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+/// The button of the menu keyed `trigger`: what has no button of its own. `None` while there is nothing in it.
+pub(crate) fn menu_button(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    surface: Surface,
+    trigger: &str,
+    name: &str,
+) -> Option<El> {
+    let any = actions::menu(trigger)
+        .iter()
+        .any(|a| a.blocked(s).is_none());
     let look = IconButton::new(&icons::DOTS_THREE)
-        .label(s.i18n.t("act-more"))
-        .on_press(|s: &mut State| s.toggle(Surface::More));
-    let button = icon_button(k, "more", look).help(s.i18n.t("act-more"));
-    action_menu(s, k, layer, Surface::More, "more", button)
+        .label(s.i18n.t(name))
+        .on_press(move |s: &mut State| s.toggle(surface));
+    let button = quiet_icon(k, trigger, look).help(s.i18n.t(name));
+    any.then(|| action_menu(s, k, layer, surface, trigger, button))
 }
 
 pub(crate) fn dialogs(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
@@ -108,43 +127,201 @@ pub(crate) fn dialogs(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32
     });
 }
 
-/// The actions that match what was typed, and which one Return does: the one pointed at, or else the first that can be done.
-fn found(s: &State) -> (Vec<&'static Action>, Option<usize>) {
-    let found = actions::search(&s.i18n, &s.query.text);
-    let free = |a: &&&Action| a.blocked(s).is_none();
-    let pointed = found
-        .iter()
-        .filter(free)
-        .find(|a| Some(a.id) == s.pointed)
-        .or_else(|| found.iter().find(free))
-        .map(|a| a.id);
-    let at = found.iter().position(|a| Some(a.id) == pointed);
-    (found, at)
+/// How many sessions are shown for what was typed. shortcut: more words find the rest; a list that builds only what is on screen ends this.
+const FOUND: usize = 20;
+/// How many of each kind the search starts with, before anything is typed.
+const USEFUL: usize = 5;
+const SESSION: &str = "session:";
+const PROJECT: &str = "project:";
+const RETRY: &str = "retry";
+
+/// What the search shows: sessions, projects, actions and then the conversations with those words.
+fn lines(s: &State) -> Vec<Line> {
+    let i = &s.i18n;
+    let words = s.query.text.trim();
+    let mut out = Vec::new();
+    let mut add = |name: &str, found: Vec<Command>| {
+        if !found.is_empty() {
+            out.push(Line::Header(i.t(name)));
+            out.extend(found.into_iter().map(Line::Command));
+        }
+    };
+    let sessions = sessions(s, words);
+    let named: Vec<&str> = sessions.iter().map(|i| i.session_id.as_str()).collect();
+    let listed: Vec<_> = sessions.iter().map(|i| session_line(s, i, None)).collect();
+    let has = actions::has_words(words);
+    let mut projects = Vec::new();
+    if !words.is_empty() {
+        let of = s.model.grouped();
+        let all = of.map(|p| p.projects.as_slice()).unwrap_or_default();
+        let found = all.iter().filter_map(|path| {
+            let name = project_name(path, of);
+            has(&name).then(|| Command {
+                key: format!("{PROJECT}{path}"),
+                title: name,
+                detail: path.clone(),
+                keys: Vec::new(),
+                off: false,
+            })
+        });
+        projects.extend(found);
+    }
+    // The name of a project finds the project before all that is in it.
+    if sessions.iter().any(|i| has(&i.title)) {
+        add("rune-sessions", listed);
+        add("rune-projects", projects);
+    } else {
+        add("rune-projects", projects);
+        add("rune-sessions", listed);
+    }
+    if !s.only_sessions || !words.is_empty() {
+        let mut found = actions::search(i, words);
+        // What cannot be done now is last, with the reason.
+        found.sort_by_key(|a| a.blocked(s).is_some());
+        add(
+            "rune-actions",
+            found.into_iter().map(|a| action_line(s, a)).collect(),
+        );
+    }
+    add("rune-in-talks", in_talks(s, &named));
+    out
+}
+
+/// By name, the ones with the words in the name itself first. Before anything is typed: what waits for the person, then where they were.
+fn sessions<'a>(s: &'a State, words: &str) -> Vec<&'a SessionInfo> {
+    let all = || s.model.listed().iter().filter(|i| !hidden(i));
+    let now = || all().filter(|i| !archived(i));
+    if words.is_empty() {
+        let cards = s.model.cards.shown();
+        let waits = |i: &&SessionInfo| mark(i, cards, &s.model.finished) == Mark::Waiting;
+        let waiting = now().filter(waits).take(USEFUL);
+        let recent = s.model.recent().into_iter();
+        let recent = recent.filter_map(|id| s.model.session(id)).take(USEFUL);
+        let rest = now().take(if s.only_sessions { FOUND } else { 0 });
+        let mut out: Vec<&SessionInfo> = Vec::new();
+        for i in waiting.chain(recent).chain(rest) {
+            if !out.iter().any(|o| o.session_id == i.session_id) {
+                out.push(i);
+            }
+        }
+        return out;
+    }
+    let has = actions::has_words(words);
+    let of = s.model.grouped();
+    let place = |i: &SessionInfo| project_name(&project_of(i, of), of);
+    let mut found: Vec<_> = all()
+        .filter(|i| has(&i.title) || has(&format!("{} {}", i.title, place(i))))
+        .collect();
+    found.sort_by_key(|i| (archived(i), !has(&i.title)));
+    found.truncate(FOUND);
+    found
+}
+
+fn session_line(s: &State, info: &SessionInfo, said: Option<String>) -> Command {
+    let of = s.model.grouped();
+    let mut detail = vec![project_name(&project_of(info, of), of)];
+    if archived(info) {
+        detail.push(s.i18n.t("rune-archived"));
+    }
+    detail.push(said.unwrap_or_else(|| state_of(s, info)));
+    Command {
+        key: format!("{SESSION}{}", info.session_id),
+        title: info.title.clone(),
+        detail: detail.join(" · "),
+        keys: Vec::new(),
+        off: false,
+    }
+}
+
+fn action_line(s: &State, a: &Action) -> Command {
+    let off = a.blocked(s);
+    Command {
+        key: a.id.into(),
+        title: a.name(&s.i18n),
+        off: off.is_some(),
+        detail: off.unwrap_or_else(|| a.help(&s.i18n)),
+        keys: a.keycaps(KeyPlatform::current()),
+    }
+}
+
+/// The conversations with the words, without the sessions already `named` above; or what is being waited for, or why there are none.
+fn in_talks(s: &State, named: &[&str]) -> Vec<Command> {
+    let Some(search) = &s.model.search else {
+        return Vec::new();
+    };
+    let i = &s.i18n;
+    let says = |key: &str, title: String, detail: String, off| {
+        vec![Command {
+            key: key.into(),
+            title,
+            detail,
+            keys: Vec::new(),
+            off,
+        }]
+    };
+    match &search.hits.load {
+        Load::Idle | Load::Loading { .. } | Load::Refreshing { .. } => {
+            if search.hits.patience == Patience::Slow {
+                says(RETRY, i.t("u-retry"), i.t("rune-search-slow"), false)
+            } else {
+                says("busy", i.t("rune-search-busy"), String::new(), true)
+            }
+        }
+        // It comes by itself with the connection.
+        Load::Failed {
+            error: LoadError::Offline,
+            ..
+        } => says("busy", i.t("rune-search-offline"), String::new(), true),
+        Load::Failed { error, .. } => {
+            let why = crate::connection::why(s, error);
+            says(RETRY, i.t("rune-search-failed"), why, false)
+        }
+        Load::Ready(hits) => hits
+            .iter()
+            .filter(|h| !named.contains(&h.session_id.as_str()))
+            .filter_map(|h| {
+                Some(session_line(
+                    s,
+                    s.model.session(&h.session_id)?,
+                    h.snippet.clone(),
+                ))
+            })
+            .collect(),
+    }
+}
+
+/// The lines, and which one Return does: the one pointed at, or else the first that can be done.
+fn found(s: &State) -> (Vec<Line>, Option<usize>) {
+    let lines = lines(s);
+    let first = |is: &dyn Fn(&str) -> bool| lines.iter().position(|l| free(l).is_some_and(is));
+    let pointed = s.pointed.as_deref();
+    let at = first(&|key| Some(key) == pointed).or_else(|| first(&|_| true));
+    (lines, at)
+}
+
+/// The key of a line that can be chosen.
+fn free(line: &Line) -> Option<&str> {
+    match line {
+        Line::Command(c) if !c.off => Some(&c.key),
+        _ => None,
+    }
 }
 
 fn palette(s: &State, k: &Kit, label: &str) -> El {
-    let (found, at) = found(s);
-    let commands = found
-        .iter()
-        .map(|a| {
-            let off = a.blocked(s);
-            Command {
-                key: a.id,
-                title: a.name(&s.i18n),
-                off: off.is_some(),
-                detail: off.unwrap_or_else(|| a.help(&s.i18n)),
-                keys: a.keycaps(KeyPlatform::current()),
-            }
-        })
-        .collect();
+    let (lines, at) = found(s);
+    let lit = at.and_then(|at| free(&lines[at]));
     let line = TextInput::new(&s.query)
         .label(label)
         .placeholder(s.i18n.t("act-search-placeholder"))
         .width(None)
         .autofocus()
-        .active_descendant(at.map(|at| format!("commands-option-{}", found[at].id)))
+        .active_descendant(lit.map(|key| format!("commands-option-{key}")))
         .on_edit(|s: &mut State| &mut s.query)
-        .on_change(|s: &mut State, _: &mut Tx| s.pointed = None)
+        .on_change(|s: &mut State, tx: &mut Tx| {
+            s.pointed = None;
+            let words = s.query.text.clone();
+            s.send(tx.clock(), Event::Find(words));
+        })
         .on_key_preview(typed)
         .build(k)
         .w_full();
@@ -152,10 +329,10 @@ fn palette(s: &State, k: &Kit, label: &str) -> El {
         k,
         "commands",
         s.i18n.t("act-search-none"),
-        commands,
+        lines,
         at,
-        |s: &mut State, id| s.pointed = actions::find(id).map(|a| a.id),
-        |s: &mut State, id, tx| choose(s, id, tx),
+        |s: &mut State, key| s.pointed = Some(key.to_string()),
+        |s: &mut State, key, tx| choose(s, key, tx),
     );
     col()
         .w_full()
@@ -168,33 +345,49 @@ fn palette(s: &State, k: &Kit, label: &str) -> El {
         .child(list)
 }
 
-fn choose(s: &mut State, id: &str, tx: &mut Tx) {
+fn choose(s: &mut State, key: &str, tx: &mut Tx) {
     // The search is over the whole window: what it opens does not come from the button pressed before it.
     s.from_keys = true;
-    if let Some(a) = actions::find(id) {
+    let now = tx.clock();
+    if let Some(id) = key.strip_prefix(SESSION) {
+        s.surface = None;
+        s.send(now, Event::Reveal(id.into()));
+        s.send(now, Event::Open(id.into()));
+        tx.scroll_into_view(session_key(id));
+    } else if let Some(path) = key.strip_prefix(PROJECT) {
+        s.surface = None;
+        s.sidebar_hidden = false;
+        s.send(now, Event::RevealProject(path.into()));
+        tx.scroll_into_view(project_key(path));
+        tx.focus(project_key(path), true);
+    } else if key == RETRY {
+        if let Some(words) = s.model.search.as_ref().map(|f| f.words.clone()) {
+            s.send(now, Event::Again(Read::Search(words)));
+        }
+    } else if let Some(a) = actions::find(key) {
         a.press(s, tx);
     }
 }
 
 /// The keys of the list, while the words stay in the line above it.
 fn typed(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let (found, at) = found(s);
-    let Some(at) = at else {
-        return matches!(ev.key, Key::Up | Key::Down | Key::Enter);
-    };
-    let n = found.len();
-    let mut around: Box<dyn Iterator<Item = usize>> = match ev.key {
-        Key::Down => Box::new((1..=n).map(|d| (at + d) % n)),
-        Key::Up => Box::new((1..=n).map(|d| (at + n - d) % n)),
-        Key::Enter => {
-            choose(s, found[at].id, tx);
-            return true;
-        }
+    let up = match ev.key {
+        Key::Up => true,
+        Key::Down | Key::Enter => false,
         _ => return false,
     };
-    let next = around.find(|i| found[*i].blocked(s).is_none());
-    drop(around);
-    s.pointed = next.map(|i| found[i].id);
+    let (lines, at) = found(s);
+    let Some(at) = at else { return true };
+    let keys: Vec<&str> = lines.iter().filter_map(free).collect();
+    let is = free(&lines[at]).and_then(|key| keys.iter().position(|k| *k == key));
+    let is = is.unwrap_or_default();
+    if ev.key == Key::Enter {
+        let key = keys[is].to_string();
+        choose(s, &key, tx);
+        return true;
+    }
+    let step = if up { keys.len() - 1 } else { 1 };
+    s.pointed = Some(keys[(is + step) % keys.len()].to_string());
     true
 }
 

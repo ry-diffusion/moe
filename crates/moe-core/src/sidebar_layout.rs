@@ -51,6 +51,9 @@ pub struct SidebarLayout {
     pub ungrouped_folded: bool,
     /// Projects with no recent session open by default; these are the ones the user opened by hand.
     pub opened: Vec<String>,
+    /// The projects the user folded by hand, whatever is in them (card #1101). A window that keeps its own list of these does not read it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<String>,
 }
 
 impl SidebarLayout {
@@ -171,12 +174,12 @@ impl SidebarLayout {
         true
     }
 
-    /// Records that the user opened (`true`) or folded (`false`) a project that has no recent session.
+    /// Records that the user opened (`true`) or folded (`false`) a project.
     pub fn set_opened(&mut self, project: &str, open: bool) {
         self.opened.retain(|p| p != project);
-        if open {
-            self.opened.push(project.to_string());
-        }
+        self.closed.retain(|p| p != project);
+        let list = if open { &mut self.opened } else { &mut self.closed };
+        list.push(project.to_string());
     }
 
     /// Forgets the project in every list (it left the sidebar).
@@ -184,6 +187,7 @@ impl SidebarLayout {
         self.pinned.retain(|p| p != project);
         self.ungrouped.retain(|p| p != project);
         self.opened.retain(|p| p != project);
+        self.closed.retain(|p| p != project);
         for g in &mut self.groups {
             g.projects.retain(|p| p != project);
         }
@@ -191,6 +195,10 @@ impl SidebarLayout {
 
     pub fn is_opened(&self, project: &str) -> bool {
         self.opened.iter().any(|p| p == project)
+    }
+
+    pub fn is_closed(&self, project: &str) -> bool {
+        self.closed.iter().any(|p| p == project)
     }
 
     /// Where a project sits now, for the "Move to group" menu's check mark.
@@ -279,9 +287,9 @@ impl LayoutOp {
             Self::MoveProject { project, to, before } => l.move_project(project, *to, before.as_deref()),
             Self::ToggleFold(slot) => l.toggle_fold(*slot),
             Self::SetOpened(p, open) => {
-                let was = l.is_opened(p);
+                let said = if *open { l.is_opened(p) } else { l.is_closed(p) };
                 l.set_opened(p, *open);
-                was != *open
+                !said
             }
         }
     }
@@ -470,8 +478,10 @@ mod tests {
         assert!(!project_folded(false, true, false), "opened by hand");
         assert!(project_folded(true, true, true), "folded by hand");
         let mut l = SidebarLayout::default();
+        assert!(LayoutOp::SetOpened("proj-a".into(), false).apply(&mut l) && l.is_closed("proj-a"));
+        assert!(!LayoutOp::SetOpened("proj-a".into(), false).apply(&mut l), "said already");
         l.set_opened("proj-a", true);
-        assert!(l.is_opened("proj-a"));
+        assert!(l.is_opened("proj-a") && !l.is_closed("proj-a"));
         l.forget("proj-a");
         assert!(!l.is_opened("proj-a"));
     }
