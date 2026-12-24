@@ -78,6 +78,12 @@ impl Moe {
 }
 
 impl Moe {
+    /// A command of the board, answered when its work is done (card MOE-1160); the UI thread never waits.
+    pub(crate) fn door_board_command(&self, cmd: moe_proto::Command) -> impl std::future::Future<Output = Result<moe_proto::Reply, moe_proto::ProtoError>> + Send + 'static + use<> {
+        let host = self.host.clone();
+        async move { moe_host::client_board::board_command(&host, &cmd).await }
+    }
+
     /// `SessionEdit`, answered later (card #507): posted now, in order, and awaited inside a `cx.spawn`; the UI thread never waits.
     pub(crate) fn door_edit_async(&self, sid: u64, edit: super::SessionEdit) -> impl std::future::Future<Output = Option<super::Edited>> + Send + 'static + use<> {
         let reply = self.hcall_async("door_edit_async", move |host| host.edit(sid, edit));

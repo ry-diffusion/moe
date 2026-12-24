@@ -644,8 +644,8 @@ impl moe_ui::shell::ShellActions for Moe {
     }
 
     fn host_request(&mut self, cmd: moe_proto::Command, cx: &mut Context<Self>) -> gpui::Task<Result<moe_proto::Reply, moe_proto::ProtoError>> {
-        let host = self.host.clone();
-        cx.spawn(async move |_, _| moe_host::client_board::board_command(&host, &cmd).await)
+        let answer = self.door_board_command(cmd);
+        cx.spawn(async move |_, _| answer.await)
     }
 
     fn open_autopilot_dialog(&mut self, project: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
