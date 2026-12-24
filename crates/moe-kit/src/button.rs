@@ -1,0 +1,128 @@
+//! `rune-kit`'s buttons with the plan's press: they shrink a little, their corners get straighter, a ripple leaves the point of the click, and
+//! all of it springs back on release.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use rune::{Beat, El, LoopSpec, Sequence, Transition, el, runtime_slot};
+use rune_kit::{Button, ControlSize, IconButton, Kit};
+
+use crate::motion::moves;
+use crate::values::{RAD_LG, RAD_SM};
+
+const SHRINK: f32 = 0.96;
+/// How much of the ink the ripple is at its start.
+const RIPPLE_INK: f32 = 0.14;
+const RIPPLE: &[Beat] = &[
+    Beat::new(0.0).scale(0.1),
+    Beat::new(0.45).scale(1.0).opacity(0.0),
+];
+
+/// What the pointer does to the parts of this window. There is one pointer, so there is one of these and no part asks its caller to remember it.
+#[derive(Default)]
+pub(crate) struct Pointer {
+    /// The last part pressed, and whether it still is.
+    key: String,
+    down: bool,
+    presses: u32,
+    ripple: Option<Ripple>,
+    /// Where the pointer last was: the part under it, and the ripple a press there would start.
+    over: Option<(String, Ripple)>,
+}
+
+#[derive(Clone, Copy)]
+struct Ripple {
+    /// The centre, in the part.
+    at: [f32; 2],
+    /// Far enough to reach the farthest corner.
+    radius: f32,
+    window: [f32; 2],
+}
+
+fn pointer() -> Rc<RefCell<Pointer>> {
+    runtime_slot(Pointer::default, None)
+}
+
+/// Whether the part keyed `key` is held down now.
+pub(crate) fn is_down(key: &str) -> bool {
+    let p = pointer();
+    let p = p.borrow();
+    p.down && p.key == key
+}
+
+/// Where in the window the last press was; `None` when the pointer was not on the part pressed.
+pub(crate) fn last_press() -> Option<[f32; 2]> {
+    pointer().borrow().ripple.map(|r| r.window)
+}
+
+/// Keys `e` and tells [`is_down`] about its presses.
+pub(crate) fn pressable(key: &str, e: El) -> El {
+    let (moving, pressing) = (pointer(), pointer());
+    let (over, held) = (key.to_string(), key.to_string());
+    e.key(key.to_string())
+        .on_pointer_move_any(move |at, tx| {
+            let far = |v: f32, size: f32| v.max(size - v);
+            let ripple = Ripple {
+                at: [at.x, at.y],
+                radius: far(at.x, at.w).hypot(far(at.y, at.h)),
+                window: [at.window_x, at.window_y],
+            };
+            moving.borrow_mut().over = Some((over.clone(), ripple));
+            // Nothing on screen reads it until the press.
+            tx.live_only();
+        })
+        .on_pressing_change_any(move |down, _| {
+            let mut p = pressing.borrow_mut();
+            if down {
+                p.key.clone_from(&held);
+                p.presses = p.presses.wrapping_add(1);
+                // A key press on a part the pointer never was over has no point to leave from.
+                p.ripple = p.over.as_ref().filter(|(k, _)| *k == held).map(|(_, r)| *r);
+            }
+            p.down = down;
+        })
+}
+
+fn springy(k: &Kit, key: &str, e: El) -> El {
+    let fast = moves(k).fast();
+    let radius = if is_down(key) { RAD_SM } else { RAD_LG };
+    pressable(key, e)
+        .radius(radius)
+        .motion(fast)
+        .press_scale(SHRINK)
+        // `rune-kit`'s button does not read the kit's press curves; without this it moves on Rune's own.
+        // shortcut: the press colour follows the same curve and may pass its value a little, until Rune has a curve for each.
+        .press_motion(fast, fast)
+        .children(ripple(k, key, radius))
+}
+
+fn ripple(k: &Kit, key: &str, radius: f32) -> Option<El> {
+    let p = pointer();
+    let p = p.borrow();
+    let r = p.ripple.filter(|_| p.key == key && !moves(k).reduced)?;
+    let wave = el()
+        .key(format!("wave-{}", p.presses))
+        .absolute(r.at[0] - r.radius, r.at[1] - r.radius)
+        .size(2.0 * r.radius, 2.0 * r.radius)
+        .radius(r.radius)
+        .fill(k.c.text_base.alpha(RIPPLE_INK))
+        .transition(Transition::none())
+        .looping(LoopSpec::sequence(Sequence::new(RIPPLE)));
+    let window = el()
+        .key("ripple")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .clip_rounded(radius)
+        .motion(moves(k).fast())
+        .transition(Transition::none())
+        .a11y_hidden();
+    Some(window.child(wave))
+}
+
+pub fn button(k: &Kit, key: &str, b: Button) -> El {
+    springy(k, key, b.control_size(ControlSize::Regular).build(k))
+}
+
+/// Give it a `label`: it is the only name a screen reader has for it.
+pub fn icon_button(k: &Kit, key: &str, b: IconButton) -> El {
+    springy(k, key, b.control_size(ControlSize::Regular).build(k))
+}

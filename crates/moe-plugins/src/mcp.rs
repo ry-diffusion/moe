@@ -37,7 +37,7 @@ fn call_within(command: &str, args: &[String], tool: &str, arguments: &Value, ti
     let mut server = Server { child, group };
     let mut stdin = server.child.stdin.take().ok_or("no stdin")?;
     let msgs = [
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "moe", "version": env!("CARGO_PKG_VERSION")}}}),
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "moe", "version": moe_db::version::short()}}}),
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}),
     ];

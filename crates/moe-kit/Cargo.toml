@@ -1,0 +1,20 @@
+[package]
+name = "moe-kit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The values and parts of Moe's new interface, on top of rune-kit (ADR 0135 item 4). It knows no Host, no app state and no words."
+
+[dependencies]
+rune.workspace = true
+rune-fx.workspace = true
+rune-kit.workspace = true
+
+# Every part in every state, light beside dark, with Rune's headless flags (`--scene`, `--tree`, `--snap`).
+[[bin]]
+name = "moe-kit-gallery"
+path = "src/bin/gallery.rs"
+
+[lints]
+workspace = true

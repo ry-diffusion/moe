@@ -30,35 +30,36 @@ fn said(program: &mut Command) -> String {
     ignore = "a release build has the headless flags only with the feature `rune/tooling`"
 )]
 fn every_state_is_drawn() {
-    for (scene, at, expected) in [
-        ("ready", "1", "session-s0"),
-        ("conversation", "1", "item-4999"),
+    let states = [
+        ("ready", "3", "session-s0"),
+        ("conversation", "3", "item-4999"),
         ("no-answer", "1", "sessions-skeleton"),
         ("no-answer", "11", "sessions-waiting"),
-        ("failed", "1", "sessions-failed"),
+        ("failed", "3", "sessions-failed"),
         ("conversation-no-answer", "1", "conversation-skeleton"),
         ("conversation-no-answer", "11", "conversation-waiting"),
-        ("conversation-failed", "1", "conversation-failed"),
-        ("reduced", "1", "item-4999"),
-    ] {
-        let (png, tree) = (
-            out(&format!("{scene}-{at}.png")),
-            out(&format!("{scene}-{at}.json")),
-        );
-        run(&[
-            "--scene", scene, "--at", at, "--snap", &png, "--tree", &tree,
-        ]);
-        let tree = std::fs::read_to_string(&tree).unwrap();
-        assert!(
-            tree.contains(expected),
-            "{scene} at {at}s has no {expected}"
-        );
-        // An image of one flat colour packs into a few KB.
-        let bytes = std::fs::metadata(&png).unwrap().len();
-        assert!(
-            bytes > 10_000,
-            "{scene} at {at}s drew almost nothing: {bytes} bytes"
-        );
+        ("conversation-failed", "3", "conversation-failed"),
+        ("reduced", "3", "item-4999"),
+        ("empty", "3", "sessions-empty"),
+        ("conversation-empty", "3", "conversation-empty"),
+        ("offline", "3", "connection-trouble"),
+        ("lost-link", "3", "connection-trouble"),
+    ];
+    for (scene, at, expected) in states {
+        let images = ["light", "dark"].map(|theme| {
+            let name = format!("{scene}-{at}-{theme}");
+            let (png, tree) = (out(&format!("{name}.png")), out(&format!("{name}.json")));
+            run(&[
+                "--scene", scene, "--theme", theme, "--at", at, "--snap", &png, "--tree", &tree,
+            ]);
+            let tree = std::fs::read_to_string(&tree).unwrap();
+            assert!(tree.contains(expected), "{name} has no {expected}");
+            // An image of one flat colour packs into a few KB.
+            let png = std::fs::read(&png).unwrap();
+            assert!(png.len() > 10_000, "{name}: {} bytes", png.len());
+            png
+        });
+        assert_ne!(images[0], images[1], "{scene} is the same in both themes");
     }
 }
 
@@ -73,7 +74,7 @@ fn glass_is_drawn_when_asked_for() {
         "--scene",
         "conversation",
         "--at",
-        "1",
+        "3",
         "--snap",
         &png,
     ]));

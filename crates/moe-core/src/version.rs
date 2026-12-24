@@ -1,12 +1,12 @@
 //! The app version, YYYY.MM.PATCH.MINOR (ADR 0016). The full string lives in the VERSION file at
-//! the repo root; Cargo only takes three parts, so Cargo.toml holds YYYY.MM.PATCH.
+//! the repo root and nowhere else: Cargo.toml's version is a fixed 0.0.0, never the app's.
 
 /// "2026.11.0.0": YYYY.MM, the release within that month, a small fix on top of it.
 pub fn full() -> &'static str {
     include_str!("../../../VERSION").trim()
 }
 
-/// "2026.11.0": what Cargo and `CFBundleShortVersionString` carry.
+/// "2026.11.0": what `CFBundleShortVersionString` and the protocol handshakes carry.
 pub fn short() -> &'static str {
     let f = full();
     f.rsplit_once('.').map_or(f, |(head, _)| head)
@@ -35,7 +35,7 @@ mod tests {
     fn version_file_agrees_with_cargo() {
         let parts = parse(full()).expect("VERSION is YYYY.MM.PATCH.MINOR");
         assert_eq!(parts.len(), 4, "VERSION has four parts");
-        assert_eq!(short(), env!("CARGO_PKG_VERSION"), "VERSION's first three parts are Cargo's version");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.0.0", "the app version lives only in VERSION; a version in Cargo.toml duplicates every build");
         assert!((1..=12).contains(&parts[1]), "MM is a month");
     }
 
