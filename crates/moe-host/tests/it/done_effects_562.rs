@@ -136,7 +136,7 @@ fn expiry_scenario(door: Door, landings: usize) -> Outcome {
     barrier(&h);
     let card = moe_host::store::with("test: reload", |db| db.card(id)).unwrap();
     let worker_halted = h.test_read("halted", |host| host.session(1).is_some_and(|s| s.client.is_none())).unwrap();
-    let out = Outcome { lane: card.lane, holder: card.session_key, epochs_moved: card.lease_epoch - epoch, coordinator_prompts: coordinator.prompts().replace(&format!("#{id} "), "#N "), worker_halted };
+    let out = Outcome { lane: card.lane, holder: card.session_key, epochs_moved: card.lease_epoch - epoch, coordinator_prompts: coordinator.prompts().replace(&moe_host::store::code_of(id), "<card>"), worker_halted };
     drop(actor);
     out
 }
@@ -387,7 +387,8 @@ impl Project {
             Some((head, path)) => format!("{head}\nlog: {}", path.rsplit_once('/').map_or(path, |(dir, _)| dir).to_string() + "/<run>" + &name_tail(path)),
             None => t,
         };
-        let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().map(|e| (e.kind, log_id(e.text.replace(&format!("#{id}"), "#N").replace(&dir, "<dir>")))).collect();
+        let code = moe_host::store::code_of(id);
+        let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().map(|e| (e.kind, log_id(e.text.replace(&code, "<card>").replace(&dir, "<dir>")))).collect();
         (card.lane, events)
     }
 }
@@ -523,7 +524,7 @@ fn worker_scenario(door: Door, brief: Brief, launches: usize) -> WorkerOutcome {
     moe_host::store::flush();
     let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
     let resumed = h.test_read("resumed", |host| host.launch_resumed_workers.clone()).unwrap();
-    let out = WorkerOutcome { resumed, session_kept: h.test_read("kept", |host| host.session(1).is_some()).unwrap(), lane: card.lane, note: card.note.map(|n| n.replace(&p.dir.display().to_string(), "<dir>").replace(&format!("card-{id}"), "card-N")), prompts: fake.prompts() };
+    let out = WorkerOutcome { resumed, session_kept: h.test_read("kept", |host| host.session(1).is_some()).unwrap(), lane: card.lane, note: card.note.map(|n| n.replace(&p.dir.display().to_string(), "<dir>").replace(&format!("card-{id}"), "card-N").replace(&moe_host::store::code_of(id), "<card>")), prompts: fake.prompts() };
     drop(actor);
     out
 }
