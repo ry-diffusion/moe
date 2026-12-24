@@ -527,7 +527,8 @@ fn fake_host(name: &str) -> (PathBuf, PathBuf, String) {
     let (repo, home, ssh) = (d.join("proj-a"), d.join("home"), d.join("ssh"));
     std::fs::create_dir_all(repo.join("sub")).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(&ssh, format!("#!/bin/sh\nwhile [ \"$1\" = -o ]; do shift 2; done\n[ \"$1\" = user@example.com ] || exit 255\nshift\nexport HOME='{0}'\ncd '{0}'\nexec /bin/sh -c \"$*\"\n", home.display())).unwrap();
+    // A real ssh carries none of this process's environment over; a gate in slot 2 of a machine runs with its build-dir set (card MOE-1178).
+    std::fs::write(&ssh, format!("#!/bin/sh\nunset CARGO_BUILD_BUILD_DIR\nwhile [ \"$1\" = -o ]; do shift 2; done\n[ \"$1\" = user@example.com ] || exit 255\nshift\nexport HOME='{0}'\ncd '{0}'\nexec /bin/sh -c \"$*\"\n", home.display())).unwrap();
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
     git(&repo, "init -q -b main");
     (repo, home, ssh.display().to_string())
