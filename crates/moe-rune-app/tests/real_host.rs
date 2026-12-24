@@ -11,10 +11,10 @@ use moe_daemon::policy::Scope;
 use moe_host::actor::HostActor;
 use moe_host::host::Host;
 use moe_host::hub::Hub;
-use moe_host::ws_client::{WsClient, WsConfig};
+use moe_host::ws_client::WsConfig;
 use moe_i18n::Lang;
 use moe_rune::app::{State, app};
-use moe_rune_app::pair_to_read;
+use moe_rune_app::{connection, pair_to_read};
 use rune::{Env, Runtime};
 
 const CHILD: &str = "MOE_TEST_RUNE_CHILD";
@@ -102,10 +102,7 @@ fn scenario() {
     let server = net::start(hub, 0, Config::new(auth, Role::Main)).unwrap();
 
     let cfg = WsConfig::new(server.addr().to_string(), token);
-    let state = State::new(
-        Lang::PtBr,
-        Box::new(move |waker| Box::new(WsClient::connect(cfg, Some(waker)))),
-    );
+    let state = State::new(Lang::PtBr, vec![connection(cfg)]);
     let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
     until(&mut rt, "Sessão de exemplo");
     rt.click(&format!("session-{key}"));

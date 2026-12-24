@@ -1,14 +1,25 @@
+//! What the interface does not know: how to reach a Moe and prove who asks (ADR 0138).
+//!
 //! Pairing with a one-time code, so the device token stays in this process's memory: never on disk, in the environment or on screen.
 
 use std::net::TcpStream;
 use std::time::Duration;
 
 use color_eyre::eyre::{Result, WrapErr, bail};
-use moe_host::ws_client::Secret;
+use moe_host::ws_client::{Secret, WsClient, WsConfig};
 use moe_proto::pair::{PairFrame, PairRequest, PairedFrame};
+use moe_rune::app::Connection;
 use tungstenite::Message;
 
 const WAIT: Duration = Duration::from_secs(10);
+
+/// A Moe the window can show, named by its address.
+pub fn connection(cfg: WsConfig) -> Connection {
+    Connection {
+        name: cfg.addr.clone(),
+        connect: Box::new(move |waker| Box::new(WsClient::connect(cfg.clone(), Some(waker)))),
+    }
+}
 
 /// Trades the code Moe shows for a token. A device that could also write is refused: this interface only reads, and the Host must hold it to that.
 pub fn pair_to_read(addr: &str, code: &str) -> Result<Secret> {

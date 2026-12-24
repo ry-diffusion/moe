@@ -43,7 +43,7 @@ fn held(s: &State, key: &'static str) -> bool {
 }
 
 /// A button of this screen: keyed, and telling the state when it is held (see [`button`]).
-fn press(s: &State, k: &Kit, key: &'static str, b: Button) -> El {
+pub(crate) fn press(s: &State, k: &Kit, key: &'static str, b: Button) -> El {
     button(k, b, held(s, key))
         .key(key)
         .on_pressing_change(move |s: &mut State, down, _| s.pressed = down.then_some(key))
@@ -164,6 +164,7 @@ fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .h_full()
         .fill(k.c.bg_deep)
         .child(head)
+        .children(crate::connection::bar(s, k))
         .child(body)
 }
 
@@ -475,7 +476,7 @@ fn failure(
         .color(k.c.text_base)
         .wrap()
         .w_full();
-    let why = text(error.to_string())
+    let why = text(crate::connection::why(s, error))
         .font(k.ty.small)
         .color(k.c.danger.fg)
         .wrap()

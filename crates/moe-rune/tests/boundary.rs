@@ -90,6 +90,7 @@ fn no_disk_no_process_no_blocking_call() {
         for banned in [
             "std::fs",
             "std::process",
+            "std::net",
             "std::{",
             "usestd;",
             "usestdas",
