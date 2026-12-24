@@ -61,6 +61,7 @@ fn a_task() -> TasksView {
         session: None,
         card: Some(7),
         host: host.map(String::from),
+        slot: None,
         moe: false,
         log: None,
         result: None,
@@ -173,6 +174,27 @@ fn a_machine_is_tested_only_when_asked_and_a_running_task_shows(cx: &mut gpui::T
     frames(vcx, 5);
     assert_eq!(asked.load(Ordering::SeqCst), 1);
     assert!(at(vcx, "machine-result-devbox-1").is_some() && at(vcx, "machine-result-devbox-2").is_none());
+}
+
+/// Card MOE-1167: a project that runs on a machine has its number of tasks at once there, one until the user raises it.
+#[gpui::test]
+fn the_slots_of_a_project_are_set_under_its_machine(cx: &mut gpui::TestAppContext) {
+    let dir = moe_tmp::TempPath::dir("machines-1167");
+    std::fs::write(dir.path().join("task-hosts.toml"), "devbox-1 = \"user@example.com\"\ndevbox-2 = \"example.org\"\n").unwrap();
+    let project = dir.path().join("proj-a");
+    moe_host::orchestra::set_environment(&project, Some("devbox-1"));
+    let (m, vcx, _) = machines(cx, &dir, OK);
+    super::set_projects(&m, vcx, std::slice::from_ref(&project));
+    refresh(vcx);
+    let sel = |what: &str, machine: &str| format!("machine-slots-{what}-{machine}-{}", moe_host::run_task::slug(&project));
+    let slots = || moe_host::run_task::remote::slots(&project, "devbox-1");
+    assert!(at(vcx, &sel("more", "devbox-1")).is_some() && at(vcx, &sel("more", "devbox-2")).is_none(), "only under the machine it runs on");
+    click(vcx, &sel("less", "devbox-1"));
+    assert_eq!(slots(), 1, "never under one");
+    click(vcx, &sel("more", "devbox-1"));
+    assert_eq!(slots(), 2);
+    click(vcx, &sel("less", "devbox-1"));
+    assert_eq!(slots(), 1);
 }
 
 /// Card MOE-1175: this computer and each machine have a worker limit of their own; under one there is no limit, and a renamed machine keeps its own.

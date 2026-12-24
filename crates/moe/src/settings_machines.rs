@@ -3,7 +3,7 @@
 //! "Test connection" does. What runs on a machine comes from the tasks view the composer's item reads.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -61,6 +61,8 @@ pub struct MachinesSection {
     pub(crate) source: Source,
     /// How each card is written (`Ui::card_codes`), given by [`item`].
     codes: HashMap<i64, String>,
+    /// The projects of the sidebar, given by [`item`].
+    projects: Vec<PathBuf>,
     /// The workers building now, by machine, given by [`item`].
     workers: HashMap<String, i64>,
     /// The window, given by [`item`]: a new limit is a change of the board, and Autopilot looks at it.
@@ -91,7 +93,7 @@ impl MachinesSection {
             })
             .detach();
         }
-        Self { i18n, source, codes: HashMap::new(), workers: HashMap::new(), app: None, list: None, form: None, name, address, removing: None, error: None, saving: false, tested: HashMap::new(), refresh: None }
+        Self { i18n, source, codes: HashMap::new(), projects: vec![], workers: HashMap::new(), app: None, list: None, form: None, name, address, removing: None, error: None, saving: false, tested: HashMap::new(), refresh: None }
     }
 
     /// Reads the file off the UI thread, then waits; the next draw starts it again, so it stops with the page.
@@ -267,6 +269,19 @@ impl MachinesSection {
         lines
     }
 
+    /// How many tasks of `project` run at once on `machine`, with a button on each side of the number.
+    fn slots(&self, machine: &str, project: &Path, p: Pal, cx: &mut Context<Self>) -> gpui::Div {
+        let n = remote::slots(project, machine);
+        let name = project.file_name().map_or_else(|| project.display().to_string(), |f| f.to_string_lossy().into_owned());
+        let id = |what: &str| format!("machine-slots-{what}-{machine}-{}", moe_host::run_task::slug(project));
+        let to = |n: usize| {
+            let (machine, project) = (machine.to_string(), project.to_path_buf());
+            (1..=remote::MAX_SLOTS).contains(&n).then_some(move |_: &mut Self, _: &mut Context<Self>| remote::set_slots(&project, &machine, n))
+        };
+        let label = self.i18n.ta("set-machines-slots", &[("project", name.into())]);
+        stepper(label, n.to_string(), (id("less"), to(n - 1)), (id("more"), to(n + 1)), p, cx)
+    }
+
     /// How many workers build on `machine` at once, over every project there, and how many do now; 0 is no limit.
     fn worker_limit(&self, machine: &str, p: Pal, cx: &mut Context<Self>) -> gpui::Div {
         use moe_host::orchestra::machine_wip::{MACHINE_WIP_MAX, machine_limit, set_machine_limit};
@@ -335,6 +350,9 @@ impl MachinesSection {
                 )))),
         );
         col = col.child(self.worker_limit(&m.name, p, cx));
+        for project in self.projects.iter().filter(|q| moe_host::orchestra::environment(q).as_deref() == Some(m.name.as_str())) {
+            col = col.child(self.slots(&m.name, project, p, cx));
+        }
         for line in self.tasks_on(&m.name, view) {
             col = col.child(small(line, p.amber).debug_selector(sel("task")));
         }
@@ -467,7 +485,7 @@ pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, window: &mut Window, cx: &mu
     };
     let app = cx.entity().downgrade();
     view.update(cx, |s, _| {
-        (s.i18n, s.codes) = (i.clone(), w.ui.card_codes.clone());
+        (s.i18n, s.codes, s.projects) = (i.clone(), w.ui.card_codes.clone(), w.projects().to_vec());
         (s.workers, s.app) = (moe_host::orchestra::machine_wip::workers_by_machine(&w.door_cards_sorted()), Some(app));
     });
     SettingItem::new(i.t("set-machines"), SettingField::render(move |_, _, _| div().w_full().child(view.clone()).into_any_element())).description(i.t("set-machines-hint")).layout(gpui::Axis::Vertical)

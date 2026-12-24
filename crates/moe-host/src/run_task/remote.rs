@@ -17,6 +17,18 @@ use moe_core::tasks::shell::quote;
 /// `~/.ssh/config` alone never runs anything (that file may name production servers).
 pub const HOSTS_FILE: &str = "task-hosts.toml";
 
+/// The ssh program a run uses; a test sets its own.
+#[cfg(test)]
+pub(crate) static FAKE_SSH: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn ssh_program() -> String {
+    #[cfg(test)]
+    if let Some(ssh) = FAKE_SSH.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
+        return ssh;
+    }
+    "ssh".into()
+}
+
 /// The `on` value that forces this machine.
 pub const LOCAL: &str = "local";
 
@@ -73,24 +85,59 @@ pub fn checkout(cwd: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((top.to_path_buf(), cwd.strip_prefix(top).ok()?.to_path_buf()))
 }
 
-/// The project's folder on the host, relative to the home there: one for the repository and all its worktrees, so its build stays warm.
-fn remote_dir(top: &Path) -> String {
-    format!(".cache/moe/tasks/{}", super::slug(&super::main_repo(top)))
+/// The most slots a project may have on a host.
+pub const MAX_SLOTS: usize = 8;
+
+fn slots_key(project: &Path, host: &str) -> String {
+    format!("env_slots:{host}:{}", crate::orchestra::project_key(project))
 }
 
-/// The queue of a project on a host: its runs share one folder there, so they go one at a time.
+/// How many tasks and gates of `project` (its main checkout) run at once on `host`: the user's choice in Settings → Machines, else 1.
+pub fn slots(project: &Path, host: &str) -> usize {
+    crate::store::setting(&slots_key(project, host)).and_then(|v| v.parse().ok()).filter(|n| (1..=MAX_SLOTS).contains(n)).unwrap_or(1)
+}
+
+/// The user's choice; the runs already waiting there see it too.
+pub fn set_slots(project: &Path, host: &str, n: usize) {
+    let n = n.clamp(1, MAX_SLOTS);
+    tracing::info!(project = %project.display(), host, n, "slots on a machine set");
+    crate::store::set_setting("machine slots", &slots_key(project, host), &n.to_string());
+    publish_slots(project, host);
+}
+
+/// Writes the count where every waiter reads it (a runner is a process of its own, with no settings).
+pub(crate) fn publish_slots(project: &Path, host: &str) {
+    let (q, n) = (crate::task_queue::Queue::named(&queue_name(host, project)), slots(project, host));
+    if q.cap() != Some(n)
+        && let Err(e) = q.set_cap(n)
+    {
+        tracing::warn!(error = %e, host, "could not write a machine's slot count");
+    }
+}
+
+/// The folder of a project's `slot` (from 1) on the host, relative to the home there: one for the repository and all its worktrees, so its
+/// build stays warm. The first slot's has no number.
+fn remote_dir(top: &Path, slot: usize) -> String {
+    let n = if slot > 1 { format!("-{slot}") } else { String::new() };
+    format!(".cache/moe/tasks/{}{n}", super::slug(&super::main_repo(top)))
+}
+
+/// The queue of a project on a host: it has as many slots as the user gave it there ([`slots`]), each with its own folder.
 pub fn queue_name(host: &str, top: &Path) -> String {
     format!("remote-{host}-{}", super::slug(&super::main_repo(top)))
 }
 
 /// What the host runs, in a login shell (its PATH has the toolchains): check the pushed commit out, then the command in a process group
 /// of its own, killed when stdin closes. Ignored files stay (`clean` without -x): the build cache is there.
-fn on_host(dir: &str, sub: &Path, cmd: &str) -> String {
+///
+/// Cargo locks its build folder, and the host's configuration may name one for everything: a slot after the first has its own.
+fn on_host(dir: &str, slot: usize, sub: &Path, cmd: &str) -> String {
+    let build_dir = if slot > 1 { format!("export CARGO_BUILD_BUILD_DIR=\"$HOME/.cargo/shared-build-{slot}\"\n") } else { String::new() };
     let sub = if sub.as_os_str().is_empty() { ".".into() } else { sub.display().to_string() };
     format!(
         r#"cd "$HOME"/{dir} && git checkout -q -f --detach refs/moe/run && git clean -ffdq && cd {sub} || exit 1
 export CARGO_TERM_PROGRESS_WHEN=always CARGO_TERM_PROGRESS_WIDTH=120
-exec 3<&0
+{build_dir}exec 3<&0
 set -m
 sh -c {cmd} </dev/null 3<&- 2>&1 &
 job=$!
@@ -108,7 +155,7 @@ exit $code"#,
 }
 
 /// The whole run as one local shell script, for `/bin/sh -c` with its folder at `top` and stdin held open. `ssh` is the program (tests
-/// give a script).
+/// give a script), `slot` the one the run holds there, from 1.
 ///
 /// With `base` (a card gate, ADR 0134's amendment) the pushed commit gets one parent: a commit of the merge-base's tree, without its
 /// history, so `HEAD^1` there is what the card started from. Without it, or when git finds no merge-base, there is no parent and
@@ -116,8 +163,8 @@ exit $code"#,
 /// `refs/moe/run` does (the next run replaces it), and nothing is ever pushed back from there.
 // shortcut: submodules, Git LFS files and ignored files are not sent, and the host's login shell must read POSIX quotes; when a project
 // needs them, a setup command per host.
-pub fn script(ssh: &str, target: &str, top: &Path, sub: &Path, cmd: &str, base: Option<&str>) -> String {
-    let dir = remote_dir(top);
+pub fn script(ssh: &str, target: &str, top: &Path, sub: &Path, cmd: &str, base: Option<&str>, slot: usize) -> String {
+    let dir = remote_dir(top, slot);
     let parent = base.map_or_else(String::new, |base| {
         format!(
             r#"if base=$(git merge-base {} HEAD </dev/null) && base=$(git commit-tree "$base^{{tree}}" -m "moe base" </dev/null); then parent="-p $base"; fi
@@ -144,7 +191,7 @@ GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "${{commit}}:refs/
         init = quote(&format!("git init -q {}", quote(&dir))),
         ssh_q = quote(&ssh),
         url = quote(&format!("{target}:{dir}")),
-        run = quote(&format!("bash -lc {}", quote(&on_host(&dir, sub, cmd)))),
+        run = quote(&format!("bash -lc {}", quote(&on_host(&dir, slot, sub, cmd)))),
     )
 }
 
