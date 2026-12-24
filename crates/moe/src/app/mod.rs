@@ -98,6 +98,8 @@ pub struct Moe {
     pub attachments: Vec<Img>,
     /// Files and folders attached by path, shown as chips (card #493); sent as `resource_link`s.
     pub files: Vec<moe_core::FileRef>,
+    /// Messages a rewind gave back, with their session: the composer is one for every session, so each waits until its own is open.
+    pub rewound: Vec<(u64, moe_host::sessions::UserMessage)>,
     pub agent: AgentKind,
     pub cwd: PathBuf,
     pub level: Level,
@@ -388,6 +390,7 @@ impl Moe {
             composer,
             attachments: vec![],
             files: vec![],
+            rewound: vec![],
             agent: s.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(AgentKind::Claude),
             cwd,
             level: s.level.as_deref().and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l)).unwrap_or_default(),

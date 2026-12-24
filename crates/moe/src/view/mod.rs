@@ -156,6 +156,9 @@ impl Render for Moe {
         // Nothing a frame reads may wait for the Host's mailbox (card #502): the guard counts it if something does.
         let _no_waiting = moe_host::actor::render_scope();
         let started = std::time::Instant::now();
+        if self.rewound.iter().any(|(sid, _)| Some(*sid) == self.current_id()) {
+            cx.defer_in(window, Self::take_rewound);
+        }
         let frame = moe_ui::Ui::frame(self, window, cx);
         self.publish_window_state(window, cx);
         self.ui.frame_stats.record(started.elapsed());

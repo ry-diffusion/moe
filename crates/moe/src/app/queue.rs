@@ -1,7 +1,6 @@
 
 use gpui::{Context, Window};
 
-use moe_host::session::PendingMessage;
 use moe_host::queue::QueueDone;
 use super::*;
 
@@ -49,7 +48,7 @@ impl Moe {
                 match done {
                     QueueDone::Gone => return,
                     QueueDone::Done(None) => {}
-                    QueueDone::Done(Some(message)) => this.restore_message(message, window, cx),
+                    QueueDone::Done(Some(m)) => this.restore_message((m.text, m.images, m.files), window, cx),
                     QueueDone::Refused { take_back } => window.push_notification(this.i18n.t(if take_back { "queue-take-back-failed" } else { "queue-change-failed" }), cx),
                 }
                 cx.notify();
@@ -59,11 +58,12 @@ impl Moe {
         .detach();
     }
 
-    fn restore_message(&mut self, message: PendingMessage, window: &mut Window, cx: &mut Context<Self>) {
+    /// Puts a message back in the composer, before the draft that is there.
+    pub(super) fn restore_message(&mut self, (text, images, files): moe_host::sessions::UserMessage, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.composer.read(cx).value().to_string();
-        let text = [message.text, draft].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
-        self.restore_attachments(message.images, false);
-        self.files.extend(message.files);
+        let text = [text, draft].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+        self.restore_attachments(images, false);
+        self.files.extend(files);
         self.composer.update(cx, |s, cx| {
             crate::app::fill_composer(s, text, window, cx);
         });

@@ -197,7 +197,9 @@ impl Moe {
                 match r {
                     Ok(message) => {
                         this.ui.list_key = None;
-                        this.compose_again(message, window, cx);
+                        this.rewound.push((sid, message));
+                        this.take_rewound(window, cx);
+                        cx.notify();
                     }
                     Err(why) => {
                         let detail = match why {
@@ -212,6 +214,15 @@ impl Moe {
             .ok();
         })
         .detach();
+    }
+
+    /// Puts what a rewind gave back to the open session in the composer, before what was typed since. The answer can come long after the
+    /// click: another session's message waits here, and the frame asks again when its session opens.
+    pub(crate) fn take_rewound(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.current_id();
+        for (_, message) in self.rewound.extract_if(.., |(sid, _)| Some(*sid) == current).collect::<Vec<_>>() {
+            self.restore_message(message, window, cx);
+        }
     }
 
     /// The conversation as Markdown on the clipboard.
