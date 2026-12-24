@@ -33,8 +33,9 @@ fn first(r: &Rig, f: impl FnOnce(&mut moe_host::session::Session) + Send + 'stat
     r.host(move |h| f(&mut h.sessions[0]));
 }
 
-fn texts(r: &Rig) -> Vec<String> {
-    r.host(|h| h.sessions[0].t.items.iter().map(|i| moe_core::search::item_text(i).to_string()).collect())
+/// How many items the first session's conversation has.
+fn talked(r: &Rig) -> usize {
+    r.host(|h| h.sessions[0].t.items.len())
 }
 
 /// The agent sleeps, so what is sent waits in the queue and no agent starts.
@@ -80,7 +81,7 @@ fn find_fork_edit_and_retry_a_message() {
         r.refused(retry(1), ErrorCode::NotFound, Reason::MessageNotFound);
         r.ok(retry(0));
         assert_eq!(composer(&mut r, &key).queued.iter().map(|q| q.text.clone()).collect::<Vec<_>>(), ["hello"], "it waits for the sleeping agent");
-        assert_eq!(texts(&r).len(), 3, "the conversation is as it was");
+        assert_eq!(talked(&r), 3, "the conversation is as it was");
     }
 }
 
@@ -102,7 +103,7 @@ fn a_rewind_cuts_the_conversation_only_when_the_files_went_back() {
     // Git cannot write its index: no file goes back, so nothing of the conversation goes either.
     std::fs::write(dir.join(".git/index.lock"), "").unwrap();
     r.refused(back(2, true), ErrorCode::Conflict, Reason::FilesNotRestored);
-    assert_eq!(texts(&r).len(), 3);
+    assert_eq!(talked(&r), 3);
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "after");
     assert!(dir.join("new.txt").exists());
     std::fs::remove_file(dir.join(".git/index.lock")).unwrap();
@@ -110,9 +111,9 @@ fn a_rewind_cuts_the_conversation_only_when_the_files_went_back() {
     assert_eq!(draft(&mut r, back(2, true)).text, "change it");
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "before");
     assert!(!dir.join("new.txt").exists());
-    assert_eq!(texts(&r).len(), 2);
+    assert_eq!(talked(&r), 2);
     assert_eq!(draft(&mut r, back(0, false)).text, "hello");
-    assert_eq!(texts(&r).len(), 0);
+    assert_eq!(talked(&r), 0);
 }
 
 #[test]
@@ -200,7 +201,7 @@ fn moes_own_commands_are_listed_and_done() {
     r.refused(Command::SymbolMap { session_id: s("nobody") }, NOBODY.0, NOBODY.1);
 
     r.ok(Command::ClearSession { session_id: s("1150-cmd-1") });
-    assert_eq!(texts(&r).len(), 0);
+    assert_eq!(talked(&r), 0);
     r.refused(Command::ClearSession { session_id: s("nobody") }, NOBODY.0, NOBODY.1);
     // An orchestrator starts over with its instructions, and the notices held for it go.
     r.host(|h| {
