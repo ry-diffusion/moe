@@ -3,7 +3,7 @@
 use moe_kit::{FLOAT_STRIP, LINE, RAD_LG, RAD_SM};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, state};
-use rune::{Env, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
 
@@ -271,6 +271,81 @@ fn the_way_to_the_end_shows_only_away_from_it_and_covers_no_word() {
     run(&mut rt, 3.0);
     assert!(has(&rt, &format!("item-{}", ITEMS - 1)));
     assert!(!has(&rt, "\"floating\""), "{}", dump(&rt));
+}
+
+/// The codes that are links on screen: (target, words, tooltip).
+fn chips(rt: &Runtime<State>) -> Vec<(String, String, String)> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| e.role == "link")
+        .map(|e| {
+            (
+                e.key.unwrap_or_default(),
+                e.accessible_name.or(e.label).or(e.text).unwrap_or_default(),
+                e.help.unwrap_or_default(),
+            )
+        })
+        .filter(|(target, _, _)| target.starts_with("card:"))
+        .collect()
+}
+
+#[test]
+fn the_code_of_a_card_that_exists_is_a_chip_with_its_title_and_no_other_is() {
+    let mut rt = opened(Scenario::Ready);
+    run(&mut rt, 0.5);
+    let chip = |id: i64, words: &str, title: &str| {
+        (format!("card:{id}"), words.to_string(), title.to_string())
+    };
+    let (a, b) = ("Medir a rolagem da lista", "Traduzir os avisos");
+    let mut seen = chips(&rt);
+    seen.sort();
+    // One is in the person's bubble. The text also has two codes of no card, another project's number, inline code, an address and a code block.
+    assert_eq!(
+        seen,
+        [
+            chip(12, "#12", a),
+            chip(12, "EXA-12", a),
+            chip(31, "PRB-31", b),
+            chip(31, "PRB-31", b),
+        ],
+        "{}",
+        dump(&rt)
+    );
+}
+
+#[test]
+fn a_chip_opens_its_card_with_the_pointer_and_with_the_keyboard() {
+    let mut rt = opened(Scenario::Ready);
+    run(&mut rt, 0.5);
+    let about = "EXA-12 · Fazendo · proj-a";
+    rt.click("card:12");
+    run(&mut rt, 0.5);
+    assert!(has(&rt, about), "{}", dump(&rt));
+    rt.click("card-close");
+    run(&mut rt, 1.0);
+    assert!(!has(&rt, about), "{}", dump(&rt));
+    let key = |rt: &mut Runtime<State>, key| {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        rt.frame(FRAME);
+    };
+    let on_chip = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("card:12"))
+    };
+    for _ in 0..200 {
+        if on_chip(&rt) {
+            break;
+        }
+        key(&mut rt, Key::Tab);
+    }
+    assert!(on_chip(&rt), "Tab never reaches it");
+    key(&mut rt, Key::Enter);
+    run(&mut rt, 0.5);
+    assert!(has(&rt, about), "{}", dump(&rt));
 }
 
 #[test]

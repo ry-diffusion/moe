@@ -7,8 +7,9 @@ use moe_core::{Tool, ToolStatus};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
-    Command, Envelope, ErrorCode, Event, IndexedItem, Item, PROTOCOL, ProtoError, Reply, RequestId,
-    SessionInfo, SessionStatus, SessionsReply, TranscriptPage,
+    BoardSnapshotReply, CardView, Command, Envelope, ErrorCode, Event, IndexedItem, Item, Lane,
+    PROTOCOL, ProtoError, Reply, RequestId, SessionInfo, SessionStatus, SessionsReply,
+    TranscriptPage,
 };
 use rune::Waker;
 
@@ -296,9 +297,63 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             }
             .into())
         }
+        (Command::BoardSnapshot { .. }, _) => Ok(BoardSnapshotReply {
+            version: 1,
+            cards: cards(),
+        }
+        .into()),
         // Anything else would be a write, or a read this interface does not make.
         _ => Err(ProtoError::new(ErrorCode::Forbidden, "read only")),
     }
+}
+
+/// Two made-up projects with a card each; the first is the project of the first session.
+pub fn cards() -> Vec<CardView> {
+    let card = |id: i64, code: &str, title: &str, lane, project: &str| CardView {
+        id,
+        code: format!("{code}-{id}"),
+        title: title.into(),
+        lane,
+        project: project.into(),
+        worker: (id == 12).then(|| session_key(0)),
+        urgent: false,
+        spec: String::new(),
+        note: String::new(),
+        orchestrator: false,
+        branch: None,
+        attempts: 0,
+        tokens: 0,
+        depends_on: vec![],
+        consequences: None,
+        created_at: 0,
+        external_id: None,
+        blockers: vec![],
+        frames: vec![],
+        design_checked: false,
+        sent_back: false,
+        persona: None,
+        pack_id: None,
+        bundle: false,
+        model: None,
+        agent: None,
+        queue_place: None,
+    };
+    vec![
+        card(
+            12,
+            "EXA",
+            "Medir a rolagem da lista",
+            Lane::Building,
+            "/exemplo/proj-a",
+        ),
+        card(
+            31,
+            "PRB",
+            "Traduzir os avisos",
+            Lane::Done,
+            "/exemplo/proj-b",
+        ),
+    ]
 }
 
 pub fn session(i: usize) -> SessionInfo {
@@ -330,10 +385,22 @@ pub fn session(i: usize) -> SessionInfo {
 
 /// Rows of different kinds and heights, so the scrolling is not measured on identical ones.
 pub fn item(i: usize) -> Item {
+    // The end of the conversation names cards, in every place where a code may show up.
+    if i == ITEMS - 1 {
+        return Item::Agent {
+            text: "O EXA-12 espera o PRB-31; no texto antigo ele é #12. Não existem EXA-99 nem PRB-12, e #31 é de outro projeto.\n\nNem em `EXA-12`, nem em https://exemplo.invalid/EXA-12, nem aqui:\n\n```text\nEXA-12\n```".into(),
+            images: vec![],
+        };
+    }
     match i % 5 {
         0 => Item::User {
             text: format!(
-                "Pedido {i}: a janela abre na hora? Não esqueça os acentos: ação, você, à, ü."
+                "Pedido {i}: a janela abre na hora? Não esqueça os acentos: ação, você, à, ü.{}",
+                if i == ITEMS - 5 {
+                    " Veja o PRB-31."
+                } else {
+                    ""
+                }
             ),
             images: vec![],
             files: vec![],

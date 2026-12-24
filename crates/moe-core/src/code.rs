@@ -1,4 +1,4 @@
-//! Card codes (ADR of card #1123): `MOE-1099` is card 1099 of the project whose code is `MOE`. The number is the card's id, so a code names a
+//! Card codes (ADR 0142): `MOE-1099` is card 1099 of the project whose code is `MOE`. The number is the card's id, so a code names a
 //! card with or without its letters. Everything that reads or writes one goes through here.
 
 use std::ops::Range;

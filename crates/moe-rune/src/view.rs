@@ -2,20 +2,24 @@
 
 use std::borrow::Cow;
 
+use moe_core::code;
 use moe_kit::button::button;
 use moe_kit::containers::{ListRow, empty, failure as failed, header, list_row};
+use moe_kit::dialog::dialog;
 use moe_kit::feedback::skeleton;
 use moe_kit::floating::{Glass, floating};
 use moe_kit::menu::{Choice, pick_one};
 use moe_kit::motion::Moves;
 use moe_kit::{
-    BUBBLE_W, FLOAT_STRIP, LINE, MESSAGE_H, RAD_LG, ROW_TWO, SIDEBAR_W, SP_2, SP_4, TALK_W, icons,
+    BUBBLE_W, FLOAT_STRIP, LINE, MESSAGE_H, RAD_LG, ROW_TWO, SIDEBAR_W, SP_2, SP_4, TALK_W,
+    code_pill, icons,
 };
 use moe_proto::{Item, SessionInfo, SessionStatus};
-use rune::{Cx, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
+use rune::{Cx, El, GrowthSpec, Link, PillStyle, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, Kit, Markdown, root};
 
 use crate::app::State;
+use crate::cards::{self, Card, Cards};
 use crate::load::{Load, LoadError};
 use crate::model::{Event, Filter, Patience, Read};
 
@@ -45,7 +49,31 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(k.c.bg_base)
         .child(sidebar(s, &k, &mut layer))
         .child(conversation(s, &k, glass));
+    card_dialog(s, &k, &mut layer, cx.window_size());
     root(base, layer)
+}
+
+/// The card whose code was clicked: its title, its code, its state and its project.
+fn card_dialog(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let card = s
+        .card_open
+        .and_then(|id| s.model.cards.shown()?.get(&id).cloned());
+    let title = card.as_ref().map_or("", |c| c.title.as_str());
+    dialog(k, layer, window, "card", title, card.is_some(), |d| {
+        let about = card.as_ref().map(|c| {
+            let lane = s.i18n.t(&format!("lane-{}", c.lane.code()));
+            format!("{} · {lane} · {}", c.code, folder(&c.project))
+        });
+        let shut = |s: &mut State| s.card_open = None;
+        let close = Button::new(s.i18n.t("rune-close")).on_press(shut);
+        d.description(about.unwrap_or_default())
+            .footer(button(k, "card-close", close))
+            .on_close(shut)
+    });
+}
+
+fn folder(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or_default()
 }
 
 fn again(s: &State, k: &Kit, key: &'static str, read: Read) -> El {
@@ -200,12 +228,6 @@ fn listed(s: &State, i: usize) -> Option<&SessionInfo> {
 fn session_row(s: &State, k: &Kit, info: &SessionInfo) -> El {
     let open = s.model.open.as_deref() == Some(info.session_id.as_str());
     let key = info.session_id.clone();
-    let folder = info
-        .cwd
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .to_string();
     let dot = if info.status == SessionStatus::Running {
         k.c.text_accent
     } else {
@@ -213,7 +235,7 @@ fn session_row(s: &State, k: &Kit, info: &SessionInfo) -> El {
     };
     let look = ListRow {
         title: info.title.clone(),
-        detail: Some(folder),
+        detail: Some(folder(&info.cwd).to_string()),
         dot: Some(dot),
         selected: open,
         ..ListRow::default()
@@ -303,6 +325,7 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
         return nothing(k, "conversation-empty", s.i18n.t("rune-empty"));
     }
     let (base, kit) = (c.base, k.clone());
+    let known = Known::new(s, key);
     let rows = col()
         .w_full()
         .max_w(TALK_W)
@@ -315,7 +338,7 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
                 s.model
                     .conversation()
                     .and_then(|(_, f)| f.load.shown()?.items.get(i))
-                    .map_or_else(el, |item| message(&kit, item))
+                    .map_or_else(el, |item| message(&kit, &known, item))
             },
         )
         // The keys are the Host's indices, so new items only ever go at the end; without this every commit asks for all the keys again.
@@ -342,8 +365,75 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
         .child(rows)
 }
 
+/// The cards the words of a conversation may name.
+struct Known {
+    cards: Cards,
+    project: Option<String>,
+    rev: u64,
+}
+
+impl Known {
+    fn new(s: &State, key: &str) -> Self {
+        let cards = s.model.cards.shown().cloned().unwrap_or_default();
+        let sessions = s.model.sessions.load.shown();
+        let info = sessions.and_then(|l| l.iter().find(|i| i.session_id == key));
+        Self {
+            project: info.and_then(|i| cards::project_of(&cards, i)),
+            cards,
+            rev: s.model.cards_rev,
+        }
+    }
+}
+
+fn card_pill(k: &Kit, card: &Card) -> PillStyle {
+    code_pill(
+        k.dark,
+        code::colour_of(&card.project, moe_kit::PROJECT_INKS),
+    )
+}
+
+fn follow(s: &mut State, target: &str, tx: &mut Tx) {
+    if let Some(id) = cards::id_of(target) {
+        s.card_open = Some(id);
+    } else if let Err(error) = tx.open_url(target) {
+        tracing::warn!(%error, "a link did not open");
+    }
+}
+
+/// An agent's words. A card's code is a link drawn as a chip; Rune leaves code and written links alone.
+fn markdown(k: &Kit, known: &Known, said: &str) -> El {
+    let (cards, project) = (known.cards.clone(), known.project.clone());
+    let (named, painted, kit) = (known.cards.clone(), known.cards.clone(), k.clone());
+    Markdown::new(said)
+        .text_links((known.rev, project.clone()), move |run: &str| {
+            cards::text_links(&cards, project.as_deref(), run)
+        })
+        .link_pill(move |url| {
+            let card = painted.get(&cards::id_of(url)?)?;
+            Some((card_pill(&kit, card), None))
+        })
+        .link_pill_key((known.rev, k.dark))
+        .link_help(move |url| Some(named.get(&cards::id_of(url)?)?.title.clone()))
+        .link_help_key(known.rev)
+        .on_link_tx(follow)
+        .build(k)
+        .w_full()
+}
+
+/// A person's words, as they were typed, with the same chips.
+fn typed(k: &Kit, known: &Known, said: &str) -> El {
+    let named = cards::links(&known.cards, known.project.as_deref(), said);
+    let words = text(said.to_string());
+    let words = named.into_iter().fold(words, |words, (at, id)| {
+        let card = &known.cards[&id];
+        let link = Link::new(at.clone(), cards::target(id)).help(card.title.clone());
+        words.pill(at, card_pill(k, card)).link(link)
+    });
+    words.on_link(follow)
+}
+
 /// One item of the transcript. Stage 3 draws tools, diffs, images and forms; here they are one line each.
-fn message(k: &Kit, item: &Item) -> El {
+fn message(k: &Kit, known: &Known, item: &Item) -> El {
     let line = |s: &str, color| {
         text(s.to_string())
             .font(k.ty.small)
@@ -352,14 +442,14 @@ fn message(k: &Kit, item: &Item) -> El {
             .truncate()
     };
     let quiet = |s: &str| line(s, k.c.text_muted);
-    let markdown = |s: &str| Markdown::new(s).build(k).w_full();
+    let markdown = |s: &str| markdown(k, known, s);
     let body = match item {
         Item::User {
             text: said,
             system: None,
             ..
         } => {
-            let bubble = text(said.clone())
+            let bubble = typed(k, known, said)
                 .font(k.ty.ui)
                 .color(k.c.text_base)
                 .wrap()
@@ -470,6 +560,7 @@ fn retry_key(read: &Read) -> &'static str {
     match read {
         Read::Sessions => "sessions-retry",
         Read::Conversation(_) => "conversation-retry",
+        Read::Cards => "cards-retry",
     }
 }
 

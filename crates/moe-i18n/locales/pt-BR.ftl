@@ -1481,4 +1481,5 @@ rune-wait-conversation = Ainda esperando esta conversa.
 rune-failed-sessions = As sessões não carregaram.
 rune-failed-conversation = A conversa não carregou.
 rune-older = { $n } mensagens mais antigas ainda não aparecem aqui.
+rune-close = Fechar
 rune-unreadable = A resposta veio num formato que esta versão não lê: { $why }

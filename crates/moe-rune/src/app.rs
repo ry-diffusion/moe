@@ -43,6 +43,8 @@ pub struct State {
     pub model: Model,
     pub i18n: I18n,
     pub filter_open: bool,
+    /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
+    pub card_open: Option<i64>,
     /// The open conversation shows its end, so there is nowhere to jump to.
     pub at_end: bool,
     /// The Appearance setting "Animado" or "Discreto". The settings screen (a later stage) saves it.
@@ -65,6 +67,7 @@ impl State {
             model: Model::default(),
             i18n: I18n::new(lang),
             filter_open: false,
+            card_open: None,
             at_end: true,
             feel: Feel::default(),
             reduce_motion: false,
