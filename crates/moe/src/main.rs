@@ -30,6 +30,7 @@ mod slash;
 mod suggest;
 mod local_auth;
 mod local_channel;
+mod launch;
 mod settings_push;
 mod settings_remote;
 mod settings_machines;
@@ -258,6 +259,10 @@ fn main() -> Result<()> {
             println!("Moe {} ({})", moe_core::version::full(), env!("MOE_GIT"));
             return Ok(());
         }
+        Some("--help" | "-h") => {
+            println!("{}", launch::HELP);
+            return Ok(());
+        }
         // The `cargo` on a worker's PATH (card #822): waits for a heavy slot of the machine, then execs the real cargo. Nothing else starts.
         Some("cargo-shim") => std::process::exit(moe_host::cargo_shim::main(&args[2..])),
         // Card #824: the detached runner of a run_task, the Terminal tab that follows it, Claude's Bash hook and the npm/pnpm/yarn/bun shims.
@@ -294,15 +299,13 @@ fn main() -> Result<()> {
             moe_host::platform::raise_nofile();
             return moe_acp::hold::run_cli(&args[2..]).wrap_err("agent holder failed");
         }
-        Some(other) if !other.starts_with('-') => return Err(eyre!("unknown subcommand {other} (expected mcp, acp, hold or warm-plugins)")),
+        // Never open the app for something it does not know (card MOE-1181, ADR 0152).
+        other if !launch::opens_app(other) => return Err(eyre!("unknown argument {} (see moe --help)", other.unwrap_or_default())),
         _ => {}
     }
     use_login_path();
     init_tracing(true);
     moe_host::platform::raise_nofile();
-    // Leftover launchd plists (they can carry tokens) and the finished relauncher job.
-    #[cfg(target_os = "macos")]
-    moe_acp::launchd::startup_cleanup();
     // A panic in the UI (or across a native callback) must leave a trace in moe.log.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -310,19 +313,19 @@ fn main() -> Result<()> {
         previous(info);
     }));
     tracing::info!(version = moe_core::version::full(), commit = env!("MOE_GIT"), "moe starting");
-    // One owner of the store (ADR 0062): a running `moe-daemon` keeps the desktop out. A desktop with no daemon behaves as before: another
-    // desktop instance holding the lock is not a reason to refuse here.
-    let store_owner = match moe_host::ownership::acquire(&moe_db::data_dir(), moe_host::ownership::Owner::Desktop) {
-        Ok(owner) => Some(owner),
-        Err(e) if e.held_by_daemon() => {
+    // One owner of the store (ADR 0062, 0152), before the database, the Host or moe.sock: with another Moe on this data directory, a daemon
+    // is an error and a desktop is brought to the front instead of opening a second one.
+    let store_owner = match launch::claim(&moe_db::data_dir(), launch::HANDOVER, launch::bring_forward) {
+        Ok(launch::Claim::Open(owner)) => owner,
+        Ok(launch::Claim::Leave) => return Ok(()),
+        Err(e) => {
             tracing::error!(error = %e, "not starting: the daemon owns the store");
             return Err(eyre!("{e}"));
         }
-        Err(e) => {
-            tracing::warn!(error = %e, "store ownership not taken; starting as before");
-            None
-        }
     };
+    // Leftover launchd plists (they can carry tokens) and the finished relauncher job.
+    #[cfg(target_os = "macos")]
+    moe_acp::launchd::startup_cleanup();
     local_channel::keep(store_owner);
     // The boot read of the settings runs on its own thread while gpui starts (card #822): the UI thread only waits for what is left.
     moe_host::store::start_settings_prefill();
