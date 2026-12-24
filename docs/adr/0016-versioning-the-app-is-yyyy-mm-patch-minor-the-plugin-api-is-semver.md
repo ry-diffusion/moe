@@ -3,6 +3,7 @@
 Status: accepted
 Date: 2026-11-30
 Card: #75
+Amended by [ADR 0140](0140-the-app-version-lives-only-in-version-cargo-s-version-is-a-f.md) (the version lives only in VERSION; Cargo.toml stays at 0.0.0 and `release.sh` no longer touches it).
 
 ## Context
 

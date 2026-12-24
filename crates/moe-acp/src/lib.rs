@@ -350,7 +350,7 @@ impl Client {
     /// `meta` goes in `_meta.moe` (model, effort, resume token).
     pub async fn open_session(&self, cwd: &Path, mcp_servers: Vec<Value>, meta: Value) -> Result<(String, Value)> {
         let caps = json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false});
-        let init = flat(self.request("initialize", json!({"protocolVersion": 1, "clientCapabilities": caps, "clientInfo": {"name": "moe", "title": "Moe", "version": env!("CARGO_PKG_VERSION")}})).await)?;
+        let init = flat(self.request("initialize", json!({"protocolVersion": 1, "clientCapabilities": caps, "clientInfo": {"name": "moe", "title": "Moe", "version": moe_db::version::short()}})).await)?;
         let can_load = init["agentCapabilities"]["loadSession"] == true;
         if let (true, Some(id)) = (can_load, meta["resume"].as_str()) {
             tracing::info!(session = id, "session/load");

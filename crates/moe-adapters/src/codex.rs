@@ -115,7 +115,7 @@ impl Codex {
             },
         );
 
-        me.call("initialize", json!({"clientInfo": {"name": "moe", "title": "Moe", "version": env!("CARGO_PKG_VERSION")}}))?;
+        me.call("initialize", json!({"clientInfo": {"name": "moe", "title": "Moe", "version": moe_core::version::short()}}))?;
         me.send(&json!({"jsonrpc": "2.0", "method": "initialized"}));
         let config = thread_config(mcp);
         let bypass = choice.permission_mode.as_deref() == Some("bypassPermissions");
