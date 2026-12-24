@@ -403,6 +403,7 @@ impl Auth {
 
     /// A session of the host's own user on the local channel (ADR 0139). Only the code that checked the peer's uid may ask for one: no token,
     /// scope or grant leads here. Each has an id of its own, so two windows do not share what is counted per device.
+    #[cfg_attr(not(unix), allow(dead_code))] // Windows has no local channel until stage 8.
     pub(crate) fn local_session(self: &Arc<Self>) -> Session {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let device_id = format!("local-{}", NEXT.fetch_add(1, Ordering::Relaxed));

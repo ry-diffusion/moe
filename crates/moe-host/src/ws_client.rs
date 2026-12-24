@@ -179,6 +179,7 @@ enum Ended {
     Refused(Refusal),
     Lost(String),
     /// Nobody serves the local channel.
+    #[cfg_attr(not(unix), allow(dead_code))] // Windows has no local channel until stage 8.
     Absent,
 }
 
