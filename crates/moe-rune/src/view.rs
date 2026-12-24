@@ -2,14 +2,20 @@
 
 use std::borrow::Cow;
 
+use moe_kit::button::button;
+use moe_kit::containers::{ListRow, empty, failure as failed, header, list_row};
+use moe_kit::feedback::skeleton;
+use moe_kit::floating::{Glass, floating};
+use moe_kit::menu::{Choice, pick_one};
+use moe_kit::motion::Moves;
+use moe_kit::{
+    BUBBLE_W, FLOAT_STRIP, LINE, MESSAGE_H, RAD_LG, ROW_TWO, SIDEBAR_W, SP_2, SP_4, TALK_W, icons,
+};
 use moe_proto::{Item, SessionInfo, SessionStatus};
 use rune::{Cx, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, Kit, Markdown, Skeleton, root};
+use rune_kit::{Button, Kit, Markdown, root};
 
 use crate::app::State;
-use crate::kit::floating::{Glass, floating};
-use crate::kit::menu::{Choice, pick_one};
-use crate::kit::{self, GAP, LINE, PAD, button::button};
 use crate::load::{Load, LoadError};
 use crate::model::{Event, Filter, Patience, Read};
 
@@ -21,7 +27,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.reduce_motion {
         cx.reduced_motion(true);
     }
-    let k = kit::kit(cx.system_dark());
+    let moves = Moves {
+        feel: s.feel,
+        reduced: s.reduce_motion || cx.is_reduced_motion(),
+    };
+    let k = moe_kit::kit(cx.system_dark(), moves);
     let glass = Glass::pick(
         cx.system_reduced_transparency(),
         s.lens,
@@ -38,20 +48,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     root(base, layer)
 }
 
-fn held(s: &State, key: &'static str) -> bool {
-    s.pressed == Some(key)
-}
-
-/// A button of this screen: keyed, and telling the state when it is held (see [`button`]).
-fn press(s: &State, k: &Kit, key: &'static str, b: Button) -> El {
-    button(k, b, held(s, key))
-        .key(key)
-        .on_pressing_change(move |s: &mut State, down, _| s.pressed = down.then_some(key))
-}
-
 fn again(s: &State, k: &Kit, key: &'static str, read: Read) -> El {
-    press(
-        s,
+    button(
         k,
         key,
         Button::new(s.i18n.t("u-retry")).on_press(move |s: &mut State, tx: &mut Tx| {
@@ -78,8 +76,7 @@ fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         label: label(f),
         on: s.model.filter == f,
     });
-    let trigger = press(
-        s,
+    let trigger = button(
         k,
         FILTER,
         Button::new(label(s.model.filter)).on_press(|s: &mut State| s.filter_open = !s.filter_open),
@@ -97,8 +94,7 @@ fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         },
         |s: &mut State| s.filter_open = false,
     );
-    let reload = press(
-        s,
+    let reload = button(
         k,
         RELOAD,
         Button::new(t("set-rules-reload")).on_press(|s: &mut State, tx: &mut Tx| {
@@ -107,14 +103,10 @@ fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     );
     let head = col()
         .w_full()
-        .padding(PAD)
-        .gap(GAP)
-        .child(
-            text(t("rune-sessions"))
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
-        .child(row().w_full().gap(GAP).child(filter).child(reload));
+        .padding(SP_4)
+        .gap(SP_2)
+        .child(header(k, &t("rune-sessions"), []))
+        .child(row().w_full().gap(SP_2).child(filter).child(reload));
     let sessions = &s.model.sessions;
     let slow = sessions.patience == Patience::Slow;
     let body = match &sessions.load {
@@ -142,7 +134,7 @@ fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(session_list(s, k)),
         Load::Refreshing { .. } => session_list(s, k),
         Load::Failed { error, shown } => {
-            let failed = failure(
+            let error = failure(
                 s,
                 k,
                 "sessions-failed",
@@ -150,7 +142,7 @@ fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 error,
                 Read::Sessions,
             );
-            let body = col().w_full().grow(1.0).min_h(0.0).child(failed);
+            let body = col().w_full().grow(1.0).min_h(0.0).child(error);
             if shown.is_some() {
                 body.child(session_list(s, k))
             } else {
@@ -160,7 +152,7 @@ fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     };
     col()
         .key("sidebar")
-        .w(kit::SIDEBAR_W)
+        .w(SIDEBAR_W)
         .h_full()
         .fill(k.c.bg_deep)
         .child(head)
@@ -175,12 +167,12 @@ fn session_list(s: &State, k: &Kit) -> El {
         } else {
             "rune-filter-none"
         };
-        return note(k, "sessions-empty", s.i18n.t(id));
+        return empty(k, "sessions-empty", &icons::CHAT_CIRCLE, s.i18n.t(id), None);
     }
     let (kit, rows) = (k.clone(), visible.clone());
     let list = col().w_full().growth(GrowthSpec::default()).virtual_rows(
         visible.len(),
-        kit::SESSION_H,
+        ROW_TWO,
         move |s: &State, i| match listed(s, visible[i]) {
             Some(info) => Cow::Owned(format!("session-{}", info.session_id)),
             None => Cow::Owned(format!("gone-{i}")),
@@ -193,6 +185,7 @@ fn session_list(s: &State, k: &Kit) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .px(SP_2)
         .scroll(ScrollSpec::default())
         .child(list)
 }
@@ -213,40 +206,20 @@ fn session_row(s: &State, k: &Kit, info: &SessionInfo) -> El {
     let dot = if info.status == SessionStatus::Running {
         k.c.text_accent
     } else {
-        k.c.border_base
+        k.c.icon_muted
     };
-    row()
-        .w_full()
-        .h(kit::SESSION_H)
-        .px(PAD)
-        .gap(GAP)
-        .items_center()
-        .role("button")
-        .label(info.title.clone())
-        .a11y_selected(open)
-        .fill(if open { k.c.layer_02 } else { k.c.bg_deep })
-        .hover_fill(k.c.layer_01)
-        .on_press(move |s: &mut State, tx: &mut Tx| {
+    let look = ListRow {
+        title: info.title.clone(),
+        detail: Some(folder),
+        dot: Some(dot),
+        selected: open,
+        ..ListRow::default()
+    };
+    list_row(k, "sessions", &format!("session-{key}"), look).on_press(
+        move |s: &mut State, tx: &mut Tx| {
             s.send(tx.clock(), Event::Open(key.clone()));
-        })
-        .child(el().size(GAP, GAP).radius(GAP / 2.0).fill(dot))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .child(
-                    text(info.title.clone())
-                        .font(k.ty.ui)
-                        .color(k.c.text_base)
-                        .truncate(),
-                )
-                .child(
-                    text(folder)
-                        .font(k.ty.small)
-                        .color(k.c.text_muted)
-                        .truncate(),
-                ),
-        )
+        },
+    )
 }
 
 fn conversation(s: &State, k: &Kit, glass: Glass) -> El {
@@ -270,12 +243,11 @@ fn conversation(s: &State, k: &Kit, glass: Glass) -> El {
         .unwrap_or_default();
     let area = area
         .child(
-            row().w_full().padding(PAD).child(
-                text(title)
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base)
-                    .truncate(),
-            ),
+            col()
+                .w_full()
+                .px(SP_4)
+                .py(SP_2)
+                .child(header(k, &title, [])),
         )
         .child(el().w_full().h(LINE).fill(k.c.border_base));
     let wait = |area: El| {
@@ -328,11 +300,11 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
     let (base, kit) = (c.base, k.clone());
     let rows = col()
         .w_full()
-        .max_w(kit::TALK_W)
+        .max_w(TALK_W)
         .growth(GrowthSpec::default())
         .virtual_rows(
             c.items.len(),
-            kit::MESSAGE_H,
+            MESSAGE_H,
             move |_: &State, i| Cow::Owned(format!("item-{}", base + i)),
             move |s: &State, i| {
                 s.model
@@ -360,6 +332,7 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
         .min_h(0.0)
         .items_center()
         .scroll(ScrollSpec::stick_bottom())
+        .on_at_bottom(|s: &mut State, at| s.at_end = at)
         .children(older)
         .child(rows)
 }
@@ -385,10 +358,10 @@ fn message(k: &Kit, item: &Item) -> El {
                 .font(k.ty.ui)
                 .color(k.c.text_base)
                 .wrap()
-                .max_w(kit::TALK_W * 0.8)
-                .px(PAD)
-                .py(GAP)
-                .radius(PAD)
+                .max_w(BUBBLE_W)
+                .px(SP_4)
+                .py(SP_2)
+                .radius(RAD_LG)
                 .fill(k.c.layer_02);
             row().w_full().justify_end().child(bubble)
         }
@@ -417,28 +390,28 @@ fn message(k: &Kit, item: &Item) -> El {
         | Item::TurnEnd { .. }
         | Item::Unknown => return el(),
     };
-    col().w_full().px(PAD).py(GAP).child(body)
+    col().w_full().px(SP_4).py(SP_2).child(body)
 }
 
-/// Floats over the end of the conversation: a strip with no height of its own, whose child hangs above it.
+/// The way back to the end, only while the end is out of sight. Its strip is always there, so it neither covers a word nor moves one.
 fn to_latest(s: &State, k: &Kit, glass: Glass, key: &str) -> El {
     let target = talk_key(key);
-    let go = press(
-        s,
-        k,
-        LATEST,
-        Button::new(s.i18n.t("chat-latest"))
-            .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(target.clone())),
-    );
-    row().w_full().h(0.0).justify_center().items_end().child(
-        floating(k, glass, el().padding(GAP).child(go))
-            .key("floating")
-            .mb(PAD),
-    )
+    let go = (!s.at_end).then(|| {
+        let b = Button::new(s.i18n.t("chat-latest"))
+            .icon(&icons::ARROW_DOWN)
+            .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(target.clone()));
+        floating(k, glass, button(k, LATEST, b)).key("floating")
+    });
+    row()
+        .w_full()
+        .h(FLOAT_STRIP)
+        .justify_center()
+        .items_center()
+        .children(go)
 }
 
 fn note(k: &Kit, key: &'static str, words: String) -> El {
-    row().key(key).w_full().padding(PAD).child(
+    row().key(key).w_full().padding(SP_4).child(
         text(words)
             .font(k.ty.ui)
             .color(k.c.text_muted)
@@ -456,8 +429,8 @@ fn waiting(s: &State, k: &Kit, key: &'static str, words: &str, read: Read) -> El
     col()
         .key(key)
         .w_full()
-        .padding(PAD)
-        .gap(GAP)
+        .padding(SP_4)
+        .gap(SP_2)
         .child(said)
         .child(row().child(again(s, k, retry_key(&read), read)))
 }
@@ -470,24 +443,13 @@ fn failure(
     error: &LoadError,
     read: Read,
 ) -> El {
-    let said = text(s.i18n.t(words))
-        .font(k.ty.ui_medium)
-        .color(k.c.text_base)
-        .wrap()
-        .w_full();
-    let why = text(error.to_string())
-        .font(k.ty.small)
-        .color(k.c.danger.fg)
-        .wrap()
-        .w_full();
-    col()
-        .key(key)
-        .w_full()
-        .padding(PAD)
-        .gap(GAP)
-        .child(said)
-        .child(why)
-        .child(row().child(again(s, k, retry_key(&read), read)))
+    failed(
+        k,
+        key,
+        s.i18n.t(words),
+        error.to_string(),
+        again(s, k, retry_key(&read), read),
+    )
 }
 
 fn retry_key(read: &Read) -> &'static str {
@@ -498,25 +460,23 @@ fn retry_key(read: &Read) -> &'static str {
 }
 
 fn skeleton_list(k: &Kit) -> El {
-    let bars = (0..8).map(|_| Skeleton::new().lines(2).build(k));
     col()
         .key("sessions-skeleton")
         .busy(true)
         .w_full()
-        .padding(PAD)
-        .gap(PAD)
-        .children(bars)
+        .padding(SP_4)
+        .gap(SP_4)
+        .children((0..8).map(|_| skeleton(k, 2)))
 }
 
 fn skeleton_talk(k: &Kit) -> El {
-    let bars = (0..5).map(|_| Skeleton::new().lines(3).build(k));
     col()
         .key("conversation-skeleton")
         .busy(true)
         .w_full()
-        .max_w(kit::TALK_W)
+        .max_w(TALK_W)
         .self_center()
-        .padding(PAD)
-        .gap(PAD)
-        .children(bars)
+        .padding(SP_4)
+        .gap(SP_4)
+        .children((0..5).map(|_| skeleton(k, 3)))
 }
