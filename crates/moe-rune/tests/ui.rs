@@ -1,9 +1,9 @@
 //! The screen without a window, over the fixture.
 
 use moe_kit::{
-    AVATAR, BAR_H, BAR_LEFT, FLOAT_STRIP, FOOTER_ROW_H, GLYPH, GLYPH_LG, GLYPH_MD, LINE,
-    PAD_SESSION, ROW_AGENT, ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SEG_H, SEG_ICON_W, SIDEBAR_W,
-    SP_2, TOAST_BOTTOM, TOAST_W,
+    AVATAR, BAR_H, BAR_LEFT, FLOAT_STRIP, FOOTER_ROW_H, GLYPH, GLYPH_LG, GLYPH_MD, PAD_SESSION,
+    ROW_AGENT, ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SEG_H, SEG_ICON_W, SIDEBAR_W, SP_2,
+    TOAST_BOTTOM, TOAST_W,
 };
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, state};
