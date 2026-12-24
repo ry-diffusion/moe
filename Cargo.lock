@@ -5831,7 +5831,7 @@ dependencies = [
 
 [[package]]
 name = "moe-kit"
-version = "2026.12.151"
+version = "0.0.0"
 dependencies = [
  "rune",
  "rune-fx",
