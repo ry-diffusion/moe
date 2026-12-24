@@ -3,11 +3,27 @@
 name = "test-cache"
 cmd = "python3 -I scripts/test-cache.py -- cargo nextest run ${args}"
 
-# dist/Moe.app compiled on the Linux machine "devbox" of the user's task-hosts.toml, assembled here (card #1086, ADR 0132). Plain ./bundle.sh stays local.
+# The Mac binaries, in target/mac-build (ADR 0150). Where it runs is the project's environment (ADR 0134): on another machine it
+# cross-compiles there and the folder comes back.
+[[task]]
+name = "mac-build"
+queue = "build"
+cmd = "./scripts/mac-build.sh ${args}"
+outputs = ["target/mac-build"]
+
+# dist/Moe.app: mac-build first, then assembled and signed here. Args: release, snapshot.
+[[task]]
+name = "bundle"
+# Not the bundle queue: that one holds a heavy slot of this Mac (ADR 0114), and assembling is light; compiling is mac-build's.
+queue = "other"
+on = "local"
+needs = "mac-build"
+cmd = "./bundle.sh ${args}"
+
+# The old name, for one cycle: remove it after the next release.
 [[task]]
 name = "bundle-remote"
-# Not the bundle queue: that one holds a heavy slot of this Mac (ADR 0114) while the compiling happens elsewhere.
 queue = "other"
-# Always here, whatever machine the project's tasks run on (ADR 0134): the script sends only the compiling away, by its own ssh.
 on = "local"
-cmd = "env MOE_BUILD_HOST=devbox ./bundle.sh"
+needs = "mac-build"
+cmd = "./bundle.sh ${args}"

@@ -37,11 +37,18 @@ pub struct TaskDef {
     /// The machine it runs on, by its name in the user's `task-hosts.toml` (ADR 0124); unset, or a name the user has not listed: here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<String>,
+    /// A task of the same project that runs first, with the same args and wherever that one goes; this one then starts with
+    /// `MOE_PREBUILT=1` (ADR 0150).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
+    /// Files and folders that come back from another machine after a run that ended well, relative to the checkout (ADR 0150).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<String>,
 }
 
 impl TaskDef {
     pub fn new(name: &str, cmd: &str) -> Self {
-        Self { name: name.into(), cmd: cmd.into(), queue: None, confirm: None, on: None }
+        Self { name: name.into(), cmd: cmd.into(), queue: None, confirm: None, on: None, needs: None, outputs: Vec::new() }
     }
 
     /// The kind of this task: the declared queue when it names one, else the classification of the command.
@@ -91,6 +98,8 @@ pub enum TasksError {
     Incomplete { file: String, index: usize },
     #[error("{file}: task name {name:?} must be letters, digits, '_', '-' or '.'")]
     BadName { file: String, name: String },
+    #[error("{file}: output {path:?} must be a path inside the project (letters, digits, '_', '-', '.' and '/'; no '..')")]
+    BadOutput { file: String, path: String },
 }
 
 impl TasksFile {
@@ -104,9 +113,18 @@ impl TasksFile {
             if !t.name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c)) {
                 return Err(TasksError::BadName { file: TASKS_FILE.into(), name: t.name.clone() });
             }
+            if let Some(path) = t.outputs.iter().find(|p| !inside_project(p)) {
+                return Err(TasksError::BadOutput { file: TASKS_FILE.into(), path: path.clone() });
+            }
         }
         Ok(file)
     }
+}
+
+/// Whether `path` is a plain relative path that stays inside the project. The characters are few because it is also read by the
+/// other machine's shell.
+fn inside_project(path: &str) -> bool {
+    !path.starts_with('-') && path.chars().all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c)) && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
 /// What a project looks like, for the default tasks.

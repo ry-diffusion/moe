@@ -47,8 +47,8 @@ enum Server {
     NeverAnswers,
     /// Takes the connection and never even finishes the handshake.
     NeverWelcomes,
-    /// Hangs up on the first command of the first connection; answers from the second on.
-    HangsUpOnce,
+    /// Hangs up on the first command of the first connection; takes the next ones when its gate is open, and answers them.
+    HangsUpOnce(&'static Gate),
 }
 
 fn serve(how: Server) -> SocketAddr {
@@ -68,6 +68,11 @@ fn talk(how: Server, round: usize, tcp: TcpStream) -> Option<()> {
         std::thread::sleep(Duration::from_secs(60));
         return None;
     }
+    if let Server::HangsUpOnce(gate) = how
+        && round > 0
+    {
+        gate.pass();
+    }
     let mut ws = tungstenite::accept(tcp).ok()?;
     HelloFrame::from_wire(&binary(&mut ws)?).ok()?;
     let welcome = Welcome {
@@ -82,14 +87,14 @@ fn talk(how: Server, round: usize, tcp: TcpStream) -> Option<()> {
     loop {
         let CommandFrame { id, command, .. } = CommandFrame::from_wire(&binary(&mut ws)?).ok()?;
         let scenario = match how {
-            Server::HangsUpOnce if round == 0 => return None,
+            Server::HangsUpOnce(_) if round == 0 => return None,
             Server::NeverAnswers => continue,
             Server::Refuses => Scenario::Fails,
             Server::Late(gate) => {
                 gate.pass();
                 Scenario::Ready
             }
-            Server::Answers | Server::HangsUpOnce | Server::NeverWelcomes => Scenario::Ready,
+            Server::Answers | Server::HangsUpOnce(_) | Server::NeverWelcomes => Scenario::Ready,
         };
         seq += 1;
         let event = match answer(&command, scenario) {
@@ -218,8 +223,11 @@ fn a_server_that_never_answers_holds_no_frame_nor_the_change_to_another() {
 
 #[test]
 fn a_connection_that_breaks_comes_back_by_itself_with_what_was_asked() {
-    let mut w = Timed::over(&[Server::HangsUpOnce]);
+    // The trouble is on screen only until the link is back, a quarter of a second later: a stalled machine draws no frame in between.
+    let gate: &'static Gate = Box::leak(Box::default());
+    let mut w = Timed::over(&[Server::HangsUpOnce(gate)]);
     w.until("connection-trouble");
+    gate.set(true);
     w.until("session-s0");
     assert!(!w.sees("connection-trouble") && !w.sees("sessions-failed"));
 }
