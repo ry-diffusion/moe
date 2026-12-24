@@ -30,9 +30,12 @@ if [ "$(uname -s)" != Darwin ]; then
   # clang 19 (older ones cannot read the current SDK headers) compiles the C and links, with the lld and llvm-ar that rustup ships.
   # The linker wrapper's name ends in "-clang": rustc reads the flavor from it, and otherwise passes ld's arguments, not clang's.
   # -mlinker-version: clang does not ask lld its version, and passes an old linker's arguments without it.
-  printf '#!/bin/sh\nexec clang-19 --target=arm64-apple-macosx11.0 -isysroot "%s" "$@"\n' "$SDK" > "$W/cc"
-  printf '#!/bin/sh\nexec clang-19 --target=arm64-apple-macosx11.0 -isysroot "%s" -fuse-ld="%s" -mlinker-version=705 "$@"\n' "$SDK" "$LLVM/gcc-ld/ld64.lld" > "$W/mac-clang"
-  chmod +x "$W/cc" "$W/mac-clang"
+  printf '#!/bin/sh\nexec clang-19 --target=arm64-apple-macosx11.0 -isysroot "%s" "$@"\n' "$SDK" > "$W/cc.$$"
+  printf '#!/bin/sh\nexec clang-19 --target=arm64-apple-macosx11.0 -isysroot "%s" -fuse-ld="%s" -mlinker-version=705 "$@"\n' "$SDK" "$LLVM/gcc-ld/ld64.lld" > "$W/mac-clang.$$"
+  chmod +x "$W/cc.$$" "$W/mac-clang.$$"
+  # Two slots build at once on one machine (ADR 0148) and share this folder: each file is swapped in whole, never written in place.
+  mv -f "$W/cc.$$" "$W/cc"
+  mv -f "$W/mac-clang.$$" "$W/mac-clang"
   export SDKROOT=$SDK
   export CC_aarch64_apple_darwin=$W/cc AR_aarch64_apple_darwin=$LLVM/llvm-ar
   export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=$W/mac-clang
@@ -44,15 +47,17 @@ if [ "$(uname -s)" != Darwin ]; then
   P=$W/patch/gpui-pre-apple-$V
   if [ ! -d "$P" ]; then
     mkdir -p "$W/patch"
-    rm -rf "$P.tmp"
-    cp -a "$HOME"/.cargo/registry/src/*/gpui-pre-apple-"$V" "$P.tmp"
+    TMP=$P.tmp.$$
+    trap 'rm -rf "$TMP"' EXIT
+    cp -a "$HOME"/.cargo/registry/src/*/gpui-pre-apple-"$V" "$TMP"
     GATE='^ *#\[cfg(any(target_os = "macos", target_os = "ios"))\]$'
-    [ "$(grep -c "$GATE" "$P.tmp/build.rs")" = 2 ] || { echo "mac-build: gpui-pre-apple $V's build.rs changed; update the patch" >&2; exit 1; }
-    sed -i "/$GATE/d" "$P.tmp/build.rs"
+    [ "$(grep -c "$GATE" "$TMP/build.rs")" = 2 ] || { echo "mac-build: gpui-pre-apple $V's build.rs changed; update the patch" >&2; exit 1; }
+    sed -i "/$GATE/d" "$TMP/build.rs"
     DEP="^\[target\.'cfg(any(target_os = \"macos\", target_os = \"ios\"))'\.build-dependencies\.cbindgen\]$"
-    grep -q "$DEP" "$P.tmp/Cargo.toml" || { echo "mac-build: gpui-pre-apple $V's Cargo.toml changed; update the patch" >&2; exit 1; }
-    sed -i "s/$DEP/[build-dependencies.cbindgen]/" "$P.tmp/Cargo.toml"
-    mv "$P.tmp" "$P"
+    grep -q "$DEP" "$TMP/Cargo.toml" || { echo "mac-build: gpui-pre-apple $V's Cargo.toml changed; update the patch" >&2; exit 1; }
+    sed -i "s/$DEP/[build-dependencies.cbindgen]/" "$TMP/Cargo.toml"
+    # The other slot may have made it meanwhile: the same copy, so either one does.
+    mv -T "$TMP" "$P" 2>/dev/null || [ -d "$P" ]
   fi
   CARGO=(cargo --config "patch.crates-io.gpui-pre-apple.path='$P'")
   FLAGS+=(--target aarch64-apple-darwin)
