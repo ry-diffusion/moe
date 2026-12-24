@@ -86,13 +86,15 @@ pub fn progress(k: &Kit, label: &str, value: Option<f32>) -> El {
             .h(TRACK_H)
             .w_frac(value.map_or(1.0, |v| v.clamp(0.0, 1.0)))
             .motion(moves(k).base())
-            .clip_rounded(0.0)
+            .clip_rounded(RAD_SM)
             .child(strip);
         let track = row()
             .w_full()
             .h(TRACK_H)
             .radius(RAD_SM)
             .fill(k.c.layer_03)
+            // The window's own corners are smaller than the track's while it is narrower than two of them.
+            .clip_rounded(RAD_SM)
             .child(window);
         let wave = col()
             .key("wave")

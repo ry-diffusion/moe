@@ -5,7 +5,7 @@ use rune_kit::{Dialog, Kit, Toast};
 
 use crate::button::last_press;
 use crate::motion::{fade, grow, moves};
-use crate::values::DIALOG_W;
+use crate::values::{DIALOG_W, GLYPH, LEAD_TITLE, ROW_LIST};
 
 /// Never smaller than this: from there it reads as growing without the words being squeezed.
 const FROM: f32 = 0.9;
@@ -48,10 +48,26 @@ pub fn dialog(
         .build(k, layer);
     // The last thing it puts in the layer is the box that centres the panel, and the panel is that box's only child.
     if let Some(mut frame) = layer.pop() {
-        if let Some(panel) = frame.children.pop() {
+        if let Some(mut panel) = frame.children.pop() {
+            align_close(&mut panel);
             frame.children.push(panel.transition(grow(k, FROM, anchor)));
         }
         layer.push(frame);
+    }
+}
+
+/// `rune-kit` puts the edge of the X's button, which is not drawn, where the footer's button ends. Here the X itself ends there, on the middle of
+/// the title's first line.
+fn align_close(panel: &mut El) {
+    // The header comes first, and in it the title and then the X, when there is one.
+    if let Some(header) = panel.children.first_mut()
+        && header.children.len() > 1
+        && let Some(close) = header.children.pop()
+    {
+        let close = close
+            .mr((GLYPH - ROW_LIST) / 2.0)
+            .my((LEAD_TITLE - ROW_LIST) / 2.0);
+        header.children.push(close);
     }
 }
 

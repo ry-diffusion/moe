@@ -1,8 +1,11 @@
 //! The gallery without a window: every part is there in every state, in both themes, and moves as the plan says.
 
+use std::path::Path;
+use std::process::Command;
+
 use moe_kit::gallery::{Gallery, Overlay, Page, STATES, app};
 use moe_kit::motion::{Feel, Moves};
-use moe_kit::values::RAD_LG;
+use moe_kit::values::{GLYPH, RAD_LG};
 use rune::{ElementInfo, Env, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -114,15 +117,66 @@ fn a_tab_looks_different_in_each_state() {
 
 #[test]
 fn a_still_gallery_asks_for_no_frame() {
-    let mut rt = window(Gallery::default());
-    run(&mut rt, 3.0);
-    assert!(
-        !rt.animating() && rt.wake_deadline().is_none(),
-        "animating {} wake {:?}",
-        rt.animating(),
-        rt.wake_deadline()
-    );
-    assert!(!rt.frame(FRAME), "a frame changed a still window");
+    let overlays = [
+        Overlay::Menu,
+        Overlay::Dialog,
+        Overlay::Tooltip,
+        Overlay::Notice,
+    ];
+    for open in overlays.map(|o| Some((o, false))).into_iter().chain([None]) {
+        let mut rt = window(Gallery {
+            open,
+            ..Gallery::default()
+        });
+        run(&mut rt, 3.0);
+        let asked = (0..600)
+            .filter(|_| {
+                let asked = rt.animating() || rt.wake_deadline().is_some();
+                rt.frame(FRAME) || asked
+            })
+            .count();
+        assert_eq!(asked, 0, "{open:?}");
+    }
+}
+
+/// The program itself, in a window of the usual size: what a scene opens is in its image.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build has the headless flags only with the feature `rune/tooling`"
+)]
+fn every_scene_shows_something_of_its_own() {
+    let mut seen: Vec<(&str, Vec<u8>)> = Vec::new();
+    for scene in [
+        "parts",
+        "moving",
+        "moving-reduced",
+        "menu",
+        "menu-dark",
+        "dialog",
+        "dialog-dark",
+        "tooltip",
+        "tooltip-dark",
+        "notice",
+        "notice-dark",
+    ] {
+        let png = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("kit-{scene}.png"));
+        let done = Command::new(env!("CARGO_BIN_EXE_moe-kit-gallery"))
+            .args(["--scene", scene, "--at", "3", "--snap"])
+            .arg(&png)
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "{scene}: {}",
+            String::from_utf8_lossy(&done.stderr)
+        );
+        let image = std::fs::read(&png).unwrap();
+        for (other, before) in &seen {
+            assert_ne!(&image, before, "{scene} looks like {other}");
+        }
+        seen.push((scene, image));
+    }
 }
 
 #[test]
@@ -190,6 +244,61 @@ fn every_overlay_opens_grows_and_closes_in_both_themes() {
             assert_eq!(rt.elements().len(), before, "{theme} {part} stayed");
         }
     }
+}
+
+#[test]
+fn the_dialog_goes_back_to_the_point_it_came_from_and_its_x_ends_with_the_footers_button() {
+    let mut rt = window(Gallery::default());
+    run(&mut rt, 1.0);
+    let press = |rt: &mut Runtime<Gallery>, key: &str| {
+        let [x, y, w, h] = get(rt, key).rect;
+        let at = [x + w / 2.0, y + h / 2.0];
+        rt.pointer_move(at[0], at[1]);
+        rt.frame(FRAME);
+        rt.pointer_down(at[0], at[1]);
+        rt.pointer_up(at[0], at[1]);
+        at
+    };
+    // Where a panel that is still growing or shrinking grows from: the point its scale leaves in place.
+    let origin = |rt: &Runtime<Gallery>, rest: [f32; 4]| {
+        let e = rt
+            .elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("light-dialog"))?;
+        (e.scale < 0.99).then(|| [0, 1].map(|i| (e.rect[i] - e.scale * rest[i]) / (1.0 - e.scale)))
+    };
+    let from = press(&mut rt, "light-dialog-open");
+    run(&mut rt, 2.0);
+    let rest = get(&rt, "light-dialog").rect;
+    let end = |e: ElementInfo| e.rect[0] + e.rect[2];
+    let inside = |key: &str| {
+        rt.elements()
+            .iter()
+            .filter(|e| e.path.to_string().contains("light-dialog/"))
+            .find(|e| e.key.as_deref() == Some(key))
+            .cloned()
+            .unwrap_or_else(|| panic!("no {key} in the dialog"))
+    };
+    let close = inside("close");
+    let glyph = end(close.clone()) - (close.rect[2] - GLYPH) / 2.0;
+    assert!((glyph - end(get(&rt, "light-dialog-done"))).abs() < 0.6);
+
+    let done = press(&mut rt, "light-dialog-done");
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        rt.frame(FRAME);
+        seen.extend(origin(&rt, rest));
+    }
+    println!("{from:?} {done:?} {rest:?} {seen:?}");
+    assert!(!seen.is_empty(), "it left without moving");
+    for [x, y] in seen {
+        // The height is a guess in `dialog`, so up and down only the side is right.
+        assert!(
+            (x - from[0]).abs() < 8.0 && y < rest[1],
+            "to {x} {y}, not {from:?}"
+        );
+    }
+    assert!(find(&rt, "light-dialog").is_none(), "it stayed");
 }
 
 /// The left edge and the width of the mark under the picked tab, frame by frame, after picking the last one.
