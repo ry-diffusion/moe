@@ -22,6 +22,14 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 const NOW: i64 = 1_800_000_000;
 
+/// How long a test waits for the actor before it calls it stuck: on a loaded machine one pass can take longer than the product's
+/// [`moe_host::actor::QUEUE_BUDGET`], and a starved thread is not a stuck actor (card MOE-1178). A passing test never waits this long.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn start(host: Host) -> HostActor {
+    HostActor::start_with_budget(host, PATIENCE)
+}
+
 struct Fake {
     dir: moe_tmp::TempPath,
     client: std::sync::Arc<Client>,
@@ -85,7 +93,7 @@ fn wait_idle(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedRece
             return;
         }
         let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
-            smol::Timer::after(std::time::Duration::from_secs(30)).await;
+            smol::Timer::after(PATIENCE).await;
             None
         }));
         assert!(next.is_some(), "the turn of session {sid} never ended");
@@ -101,7 +109,7 @@ fn wait_notified(h: &HostHandle, changes: &mut futures::channel::mpsc::Unbounded
             break;
         }
         let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
-            smol::Timer::after(std::time::Duration::from_secs(30)).await;
+            smol::Timer::after(PATIENCE).await;
             None
         }));
         assert!(next.is_some(), "the notice for session {cid} never went out");
@@ -172,7 +180,7 @@ fn retry_scenario(door: Door) -> Outcome {
     chat.title = "Chat 563".into();
     chat.t.push_user("hello".into(), vec![]);
     host.sessions.extend([w, c, chat]);
-    let actor = HostActor::start(host);
+    let actor = start(host);
     let h = actor.handle();
     let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
 
@@ -217,7 +225,7 @@ fn idle_compaction_scenario(door: Door) -> (String, usize, bool) {
     s.t.cache_ttl_secs = Some(3600);
     s.last_activity = base;
     host.sessions.push(s);
-    let actor = HostActor::start(host);
+    let actor = start(host);
     let h = actor.handle();
     let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     // Not yet 54 minutes: nothing is sent.
@@ -276,7 +284,7 @@ fn sleep_scenario(door: Door) -> Slept {
     q.cwd = project;
     q.queued.push(moe_host::session::PendingMessage::new("the queued message".into(), vec![], None));
     host.sessions.extend([c, w, q]);
-    let actor = HostActor::start(host);
+    let actor = start(host);
     let h = actor.handle();
     let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
 
@@ -330,7 +338,7 @@ fn limits_scenario(door: Door) -> (String, Option<i64>, bool) {
     let mut w = connected(2, "w-563l", "worker", Some(card), &worker);
     w.cwd = project;
     host.sessions.extend([c, w]);
-    let actor = HostActor::start(host);
+    let actor = start(host);
     let h = actor.handle();
     let window = moe_host::limits::LimitWindow { utilization: 1.0, resets_at: Some(NOW + 3600), status: Some("rejected".into()) };
     let hit = moe_host::limits::PlanLimits { five_hour: Some(window), ..Default::default() };
@@ -375,7 +383,7 @@ fn the_flag_of_the_limits_poll_reaches_the_minute_pass_of_the_daemon_as_it_reach
         s.t.cache_ttl_secs = Some(3600);
         s.last_activity = base;
         host.sessions.push(s);
-        let actor = HostActor::start(host);
+        let actor = start(host);
         let h = actor.handle();
         let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
         let at = base + std::time::Duration::from_mins(55);
