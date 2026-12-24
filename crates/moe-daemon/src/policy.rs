@@ -65,6 +65,7 @@ pub fn need(c: &Command) -> Need {
         | Command::GetProjectRules { .. }
         | Command::ListAdrs { .. }
         | Command::GetAdr { .. }
+        | Command::GetGithubBoard { .. }
         | Command::Ping => Need::Read,
         Command::NewSession { .. }
         | Command::Send { .. }
@@ -119,6 +120,8 @@ pub fn need(c: &Command) -> Need {
         Command::IntegrateCard { .. } | Command::SetProjectRules { .. } | Command::SetBaseBranch { .. } => Need::LocalOnly,
         // Card #1125: it changes the engine new workers get, as `SetTeamPick` does.
         Command::MigrateSessions { .. } => Need::LocalOnly,
+        // Card MOE-1160 (ADR 0146): what of the board leaves this computer, and with this computer's GitHub account.
+        Command::SetGithubBoard { .. } | Command::PreviewGithubBoard { .. } | Command::SetCardPublic { .. } => Need::LocalOnly,
         // Card #1124: the project list, its names, icons, groups and order are settings; a new project is a folder outside the ones listed.
         Command::AddProject { .. } | Command::NewProject { .. } | Command::EditProject { .. } | Command::RemoveProject { .. } | Command::EditSidebar { .. } | Command::MoveSession { .. } => Need::LocalOnly,
         // Card #1124: deleting is for good, and a folder opens on the host's own screen.
@@ -184,7 +187,10 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::ListAdrs { project }
         | Command::GetAdr { project, .. }
         | Command::SetBaseBranch { project, .. }
-        | Command::MigrateSessions { project, .. } => Some(format!("project:{project}")),
+        | Command::MigrateSessions { project, .. }
+        | Command::GetGithubBoard { project }
+        | Command::SetGithubBoard { project, .. }
+        | Command::PreviewGithubBoard { project } => Some(format!("project:{project}")),
         Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
         Command::GetCard { card, .. }
         | Command::MoveCard { card, .. }
@@ -198,7 +204,8 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::StartCard { card }
         | Command::QueueCard { card, .. }
         | Command::StopCard { card, .. }
-        | Command::IntegrateCard { card } => Some(format!("card:{card}")),
+        | Command::IntegrateCard { card }
+        | Command::SetCardPublic { card, .. } => Some(format!("card:{card}")),
         Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
         Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
         Command::CloseStream { stream } | Command::StreamCredit { stream, .. } => Some(format!("stream:{stream}")),
@@ -246,6 +253,7 @@ mod tests {
             (Command::GetProjectRules { project: project() }, "project:/work/demo"),
             (Command::ListAdrs { project: project() }, "project:/work/demo"),
             (Command::GetAdr { project: project(), number: 7 }, "project:/work/demo"),
+            (Command::GetGithubBoard { project: project() }, "project:/work/demo"),
         ];
         let control = [
             (Command::EditCard { card: 7, title: None, spec: Some("SECRET".into()), urgent: None, depends_on: None, model: None, agent: None }, "card:7"),
@@ -268,6 +276,9 @@ mod tests {
             (Command::SetProjectRules { project: project(), text: "SECRET".into() }, "project:/work/demo"),
             (Command::SetBaseBranch { project: project(), branch: "SECRET".into() }, "project:/work/demo"),
             (Command::MigrateSessions { project: project(), scope: moe_proto::MigrateScope::All, agent: "claude".into(), model: None }, "project:/work/demo"),
+            (Command::SetGithubBoard { project: project(), board: moe_proto::GithubBoard { repo: "SECRET".into(), ..Default::default() } }, "project:/work/demo"),
+            (Command::PreviewGithubBoard { project: project() }, "project:/work/demo"),
+            (Command::SetCardPublic { card: 7, public: true }, "card:7"),
         ];
         assert_eq!(need(&Command::SetGlobalWorkerLimit { limit: 4 }), Need::LocalOnly);
         for (needs, list) in [(Need::Read, &read[..]), (Need::Control, &control[..]), (Need::LocalOnly, &host[..])] {

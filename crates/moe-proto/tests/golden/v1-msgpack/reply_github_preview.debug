@@ -1,0 +1,25 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: GithubPreview(
+            GithubPreview {
+                out: [
+                    "create the issue DEMO-7 Add the thing",
+                ],
+                back: [
+                    "DEMO-8: lane → done, by @ana",
+                ],
+                held: [
+                    "DEMO-9: it has a word of the private list",
+                ],
+            },
+        ),
+    },
+}

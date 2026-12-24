@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Answers, Delivery, DesignRef, ImageRef, Lane, MigrateScope, Remember, SessionStatus};
+use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, MigrateScope, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
@@ -443,6 +443,16 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+
+    // The board on GitHub (card MOE-1160, ADR 0146).
+    /// What the project publishes and how the last round went.
+    GetGithubBoard { project: String },
+    /// Writes those choices whole. Another repository forgets the issues of the one before.
+    SetGithubBoard { project: String, board: GithubBoard },
+    /// The dry run: what a round would send, bring and hold with the choices as they are saved, on or off. It writes nothing on either side.
+    PreviewGithubBoard { project: String },
+    /// Says that the card's spec may be shown on GitHub, or not any more.
+    SetCardPublic { card: i64, public: bool },
 }
 
 impl Command {
@@ -462,6 +472,10 @@ impl Command {
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
         "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "set_base_branch", "migrate_sessions",
+        "get_github_board",
+        "set_github_board",
+        "preview_github_board",
+        "set_card_public",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -555,6 +569,10 @@ impl Command {
             Command::GetAdr { .. } => "get_adr",
             Command::SetBaseBranch { .. } => "set_base_branch",
             Command::MigrateSessions { .. } => "migrate_sessions",
+            Command::GetGithubBoard { .. } => "get_github_board",
+            Command::SetGithubBoard { .. } => "set_github_board",
+            Command::PreviewGithubBoard { .. } => "preview_github_board",
+            Command::SetCardPublic { .. } => "set_card_public",
         }
     }
 }

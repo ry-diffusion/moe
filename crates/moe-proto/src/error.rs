@@ -126,6 +126,16 @@ pub enum Reason {
     /// The rules file does not parse; what is wrong is in `message`.
     RulesInvalid,
     AdrNotFound,
+    /// The repository is not written `owner/repo`.
+    RepositoryInvalid,
+    /// Not a GitHub login.
+    PersonInvalid,
+    /// The file with the user's private words is missing, so nothing may be published.
+    PrivateListMissing,
+    /// GitHub did not answer, or refused; what it said is in `message`.
+    GithubFailed,
+    /// A person does this card: no worker starts on it.
+    CardWithPerson,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

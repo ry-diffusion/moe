@@ -197,6 +197,15 @@ pub struct CardView {
     /// Place in the project's start queue, 1 starts first (card #737, ADR 0107). Only a ready inbox card of a project with the queue on has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_place: Option<u32>,
+    /// The card's issue on GitHub (ADR 0146). Additive in v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<i64>,
+    /// The GitHub login of the person who does this card, in place of a worker. Additive in v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// The spec may be shown on GitHub. Additive in v1: absent means private.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub public_spec: bool,
 }
 
 impl moe_core::bundle::Packed for CardView {

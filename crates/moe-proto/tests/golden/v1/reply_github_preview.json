@@ -1,0 +1,21 @@
+{
+  "data": {
+    "data": {
+      "back": [
+        "DEMO-8: lane → done, by @ana"
+      ],
+      "held": [
+        "DEMO-9: it has a word of the private list"
+      ],
+      "out": [
+        "create the issue DEMO-7 Add the thing"
+      ]
+    },
+    "id": "c-1",
+    "kind": "github_preview"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

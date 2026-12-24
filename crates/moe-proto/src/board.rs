@@ -180,3 +180,40 @@ pub enum MigrateScope {
 pub struct Migrating {
     pub sessions: Vec<String>,
 }
+
+/// What the user chose about a project's board on GitHub (ADR 0146).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubBoard {
+    pub on: bool,
+    /// `owner/repo`.
+    pub repo: String,
+    /// The number of the GitHub Project, one of the repository's owner. `None`: Moe creates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    /// The GitHub logins whose changes there count. The repository's owner always does.
+    #[serde(default)]
+    pub people: Vec<String>,
+}
+
+/// `GetGithubBoard`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubStatus {
+    pub board: GithubBoard,
+    /// When a round last ended well, Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced_at: Option<i64>,
+    /// Why the last round did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// `PreviewGithubBoard`: one line for each thing, none of it done.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubPreview {
+    /// From Moe to GitHub.
+    pub out: Vec<String>,
+    /// From GitHub to Moe.
+    pub back: Vec<String>,
+    /// What stays where it is, and why: private data, a person who is not on the list, a card with a worker.
+    pub held: Vec<String>,
+}
