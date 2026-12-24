@@ -195,7 +195,7 @@ const THIS_COMPUTER: Need = Need {
     shown: true,
 };
 
-const LISTED: Need = Need {
+const ON_PROJECT: Need = Need {
     met: |s| project::project(s).is_some(),
     why: "act-no-listed",
     shown: false,
@@ -581,7 +581,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-move"],
-        &[LISTED, THIS_COMPUTER],
+        &[ON_PROJECT, THIS_COMPUTER],
         |s, tx| project::show(s, tx.clock(), Surface::Move),
     ),
     act(
@@ -589,7 +589,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-edit"],
-        &[LISTED, THIS_COMPUTER],
+        &[ON_PROJECT, THIS_COMPUTER],
         |s, tx| project::show(s, tx.clock(), Surface::EditProject),
     ),
     act(
@@ -597,7 +597,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-branch"],
-        &[LISTED],
+        &[ON_PROJECT],
         |s, tx| project::show(s, tx.clock(), Surface::Branch),
     ),
     act(
@@ -605,7 +605,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-open"],
-        &[LISTED],
+        &[ON_PROJECT],
         |s, tx| {
             if let Some(path) = project::project(s) {
                 project::open(s, tx.clock(), &path);
@@ -618,7 +618,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-stop"],
-        &[LISTED, ORCHESTRATED],
+        &[ON_PROJECT, ORCHESTRATED],
         |s, tx| project::stop(s, tx.clock()),
     )
     .part(1),
@@ -627,7 +627,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Project,
         "",
         &["project-more", "project-remove"],
-        &[LISTED, THIS_COMPUTER],
+        &[ON_PROJECT, THIS_COMPUTER],
         |s, tx| project::show(s, tx.clock(), Surface::RemoveProject),
     )
     .part(2),
