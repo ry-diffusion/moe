@@ -19,7 +19,8 @@ use moe_rune::writes::End;
 use moe_rune_app::this_computer;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
-const CHILD: &str = "MOE_TEST_RUNE_LOCAL_CHILD";
+mod common;
+use common::alone;
 
 #[test]
 fn the_app_opens_connected_and_follows_the_owner_with_no_network_socket() {
@@ -35,28 +36,6 @@ fn what_is_done_to_sessions_is_taken_by_a_real_host() {
         "what_is_done_to_sessions_is_taken_by_a_real_host",
         session_actions,
     );
-}
-
-/// Runs the test `name` in a process and a HOME of its own.
-fn alone(name: &str, scenario: fn()) {
-    if std::env::var_os(CHILD).is_some() {
-        return scenario();
-    }
-    let home = moe_tmp::TempPath::dir("rl");
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-    child
-        .args(["--exact", name, "--nocapture"])
-        .env(CHILD, "1")
-        .env("HOME", &*home);
-    for var in [
-        "XDG_DATA_HOME",
-        "XDG_STATE_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_CONFIG_HOME",
-    ] {
-        child.env_remove(var);
-    }
-    assert!(child.status().unwrap().success());
 }
 
 /// The TCP and UDP sockets of this process, in any state.
