@@ -66,7 +66,7 @@ impl Moe {
     /// The Autopilot dialog's switches and pickers: a settings command through the in-process client, as for any client.
     pub(crate) fn set_setting_via_client(&mut self, cmd: Command, cx: &mut Context<Self>) {
         let kind = cmd.kind();
-        if let Err(ProtoError { code, message }) = self.ui_command(cmd, cx) {
+        if let Err(ProtoError { code, message, .. }) = self.ui_command(cmd, cx) {
             tracing::warn!(kind, ?code, %message, "settings command refused");
         }
     }

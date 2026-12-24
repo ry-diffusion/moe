@@ -197,6 +197,8 @@ pub struct Moe {
     /// Expanded cards: (session id, item index).
     pub open: HashSet<(u64, usize)>,
     pub(crate) toasts: crate::toast::Toasts,
+    /// The notices the Host was last told are on screen (card #1124).
+    pub(crate) notices_told: Vec<(String, String, moe_core::notice::Notification)>,
     /// The one timer that lets leaving things go (card #633).
     pub(crate) exit_wake: exits::ExitWake,
     /// What leaves in the view: bands, the `/` list, popovers, the outgoing tab.
@@ -434,6 +436,7 @@ impl Moe {
             exit_wake: exits::ExitWake::default(),
             exits: exits::ViewExits::default(),
             toasts: crate::toast::Toasts::new(s.progress_in_header.unwrap_or(true)),
+            notices_told: vec![],
                     digest_cache: std::cell::RefCell::default(),
             digest_client: std::cell::RefCell::new(None),
                     rows_cache: std::cell::RefCell::default(),

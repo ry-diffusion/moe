@@ -1,0 +1,35 @@
+{
+  "data": {
+    "data": {
+      "notices": [
+        {
+          "at": 1780000000,
+          "id": "autopilot-restart",
+          "notice": {
+            "body": "In a minute.",
+            "buttons": [
+              {
+                "action": "autopilot-postpone",
+                "label": "Postpone"
+              }
+            ],
+            "color": "accent",
+            "progress": {
+              "fraction": 0.5
+            },
+            "sticky": true,
+            "title": "Restarting with 2 changes"
+          },
+          "open": true,
+          "owner": "Moe"
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "notices"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

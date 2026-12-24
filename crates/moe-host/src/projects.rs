@@ -58,6 +58,31 @@ pub fn local_branches(dir: &std::path::Path) -> Vec<(String, bool)> {
     v
 }
 
+/// Why [`switch_branch`] did not switch.
+#[derive(Debug, thiserror::Error)]
+pub enum SwitchError {
+    #[error("no such local branch")]
+    NoSuchBranch,
+    /// Git's own words.
+    #[error("{0}")]
+    Refused(String),
+    #[error("git could not run: {0}")]
+    NotRunnable(std::io::Error),
+}
+
+/// Checks out `branch` in the project's main checkout; git refuses when local changes would be lost. Slow on a big checkout (hooks, LFS):
+/// never on the UI or the actor's thread.
+pub fn switch_branch(project: &Path, branch: &str) -> Result<(), SwitchError> {
+    let out = std::process::Command::new("git").arg("-C").arg(project).args(["switch", branch]).output().map_err(SwitchError::NotRunnable)?;
+    if out.status.success() {
+        tracing::info!(project = %project.display(), %branch, "branch switched");
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    tracing::warn!(project = %project.display(), %branch, %err, "branch switch refused");
+    Err(SwitchError::Refused(err))
+}
+
 pub fn git_changes(dir: &std::path::Path) -> Option<(u64, u64, usize)> {
     let run = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(dir).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     let numstat = run(&["diff", "--numstat", "HEAD"]).or_else(|| run(&["diff", "--numstat"]))?;

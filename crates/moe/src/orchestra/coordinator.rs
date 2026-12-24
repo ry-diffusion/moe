@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use gpui::Context;
 use crate::app::Moe;
 use moe_host::edit::{Assign, SessionEdit};
-use moe_host::orchestra::{is_worker_worktree, role_pick, coordinator_prompt};
+use moe_host::orchestra::{coordinator::coordinator_role, coordinator_prompt, is_worker_worktree, role_pick};
 
 impl Moe {
     /// Switches the orchestrator on for a project (or opens its coordinator). A new one is created when the board is read, off the UI
@@ -44,7 +44,7 @@ impl Moe {
         let agent = agent.unwrap_or(self.agent);
         let id = self.create_session(agent, project.clone(), None, cx);
         let title = self.i18n.t("orchestrator");
-        self.post_edit(id, SessionEdit::Assign(Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), model, ..Default::default() }));
+        self.post_edit(id, SessionEdit::Assign(coordinator_role(title, model, None)));
         self.save(id);
         tracing::info!(id, project = %project.display(), "orchestrator started");
         let instructions = coordinator_prompt(&project, board_now);
@@ -73,35 +73,15 @@ impl Moe {
     /// Makes a chat session its project's orchestrator, keeping its conversation. A previous
     /// coordinator of the project is stopped and archived; the instructions ride on the next message.
     pub fn promote_to_orchestrator(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(project) = self.door_chat_cwd(id) else { return };
-        if is_worker_worktree(&project) {
-            tracing::warn!(project = %project.display(), "no orchestrator for a worker's worktree");
-            return;
-        }
-        if self.coordinator(&project).is_some() {
-            self.stop_orchestrator(&project, cx);
-        }
-        cx.spawn(async move |this, cx| {
-            let p = project.clone();
-            let cards = moe_host::store::call("coordinator cards", move |db| db.cards(Some(&moe_host::orchestra::project_key(&p)))).await.unwrap_or_default();
-            let Some(board) = this.update(cx, |this, _| this.door_cards_json(cards)).ok()?.await else { return Some(()) };
-            let assigned = this
-                .update(cx, |this, _| {
-                    let instructions = coordinator_prompt(&project, &board);
-                    let title = this.i18n.t("orchestrator");
-                    let promoted = Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), brief: Some(instructions), ..Default::default() };
-                    this.door_edit_async(id, SessionEdit::Assign(promoted))
-                })
-                .ok()?;
-            if assigned.await.is_none() {
-                return Some(());
+        // The rule is the Host's (card #1124), the one a client's `promote_orchestrator` ends in.
+        let promoted = self.hcall_async("promote_to_coordinator", move |host| host.promote_to_coordinator(id, true));
+        cx.spawn(async move |this, cx| match promoted.await {
+            Some(Ok(())) => this.update(cx, |this, cx| this.board_changed(cx)).ok(),
+            Some(Err(e)) => {
+                tracing::warn!(id, error = %e, "session not promoted to orchestrator");
+                None
             }
-            this.update(cx, |this, cx| {
-                this.save(id);
-                tracing::info!(id, project = %project.display(), "session promoted to orchestrator");
-                this.board_changed(cx);
-            })
-            .ok()
+            None => None,
         })
         .detach();
     }
@@ -109,11 +89,11 @@ impl Moe {
     /// Switches the orchestrator off: its session is stopped and archived; workers already
     /// running keep their cards until they finish.
     pub fn stop_orchestrator(&mut self, project: &Path, cx: &mut Context<Self>) {
-        let Some(cid) = self.coordinator(project) else { return };
-        self.post_edit(cid, SessionEdit::HaltAndArchive);
-        self.door_forget_coordinator(cid);
-        self.save(cid);
-        tracing::info!(project = %project.display(), cid, "orchestrator stopped");
+        if self.coordinator(project).is_none() {
+            return;
+        }
+        let project = project.to_path_buf();
+        self.hpost("stop_coordinator", move |host| host.stop_coordinator(&project));
         self.board_changed(cx);
     }
 
