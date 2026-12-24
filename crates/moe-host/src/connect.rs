@@ -163,7 +163,7 @@ impl Host {
     /// The MCP servers every agent of session `sid` is offered: the plugins', and Moe's own (the session's token).
     fn mcp_servers(&self, sid: u64, token: Option<String>) -> Vec<Value> {
         let mut v = self.plugins.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mcp_servers();
-        match std::env::current_exe() {
+        match moe_acp::app_exe::current() {
             Ok(exe) => {
                 let key = self.session(sid).map_or_default(|s| s.key.clone());
                 if let Some(token) = token {
@@ -179,7 +179,11 @@ impl Host {
                     tracing::warn!(sid, "no session token; sessions MCP not offered to this agent");
                 }
             }
-            Err(e) => tracing::warn!(error = %e, "no current exe; sessions MCP not offered"),
+            Err(e) => {
+                tracing::warn!(sid, error = %e, "sessions MCP not offered");
+                // An engine that does not run from Moe's binary (agy) connects anyway, without its Moe tools: say why.
+                self.park_ui_effect(crate::agent_event::UiEffect::NeedsYou { text: e.to_string() });
+            }
         }
         v
     }
