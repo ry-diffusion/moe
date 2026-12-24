@@ -17,7 +17,7 @@ pub struct ProjectGroup {
 }
 
 /// Where a project can sit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Slot {
     /// The "Pinned" group, always on top.
@@ -285,6 +285,29 @@ impl LayoutOp {
             }
         }
     }
+
+    /// [`Self::apply`] for who knows `all` the projects of the Host. The ones nobody ordered follow the ones somebody did, so a project put
+    /// among them would land before them all: the order they show in is written down first, as far as the place asked for (card #1101).
+    pub fn apply_among(&self, l: &mut SidebarLayout, all: &[String]) -> bool {
+        let Self::MoveProject { project, to: Slot::Ungrouped, before } = self else { return self.apply(l) };
+        if before.as_ref() == Some(project) {
+            return false;
+        }
+        let mut next = l.clone();
+        for s in l.sections(all).into_iter().filter(|s| s.slot == Slot::Ungrouped) {
+            for p in s.projects {
+                let last = before.as_ref() == Some(&p);
+                if !next.ungrouped.contains(&p) {
+                    next.ungrouped.push(p);
+                }
+                if last {
+                    break;
+                }
+            }
+        }
+        self.apply(&mut next);
+        std::mem::replace(l, next) != *l
+    }
 }
 
 /// Whether a project's own list (its agents and chats) is folded. The user's last word wins: folded by hand stays folded, opened by
@@ -359,6 +382,19 @@ mod tests {
         // an empty group takes a drop on its header (no `before`)
         assert!(l.move_project("proj-d", Slot::Group(1), None));
         assert_eq!(flat(&l, Slot::Group(1)), ["proj-d"]);
+    }
+
+    #[test]
+    fn a_project_put_among_ones_nobody_ordered_lands_where_it_was_put() {
+        let put = |l: &mut SidebarLayout, p: &str, before: Option<&str>| LayoutOp::MoveProject { project: p.into(), to: Slot::Ungrouped, before: before.map(Into::into) }.apply_among(l, &all());
+        let mut l = SidebarLayout::default();
+        assert!(put(&mut l, "proj-c", Some("proj-b")));
+        assert_eq!(flat(&l, Slot::Ungrouped), ["proj-a", "proj-c", "proj-b", "proj-d"]);
+        assert!(!l.ungrouped.contains(&"proj-d".to_string()), "what is after the place stays in the Host's order");
+        assert!(put(&mut l, "proj-a", None));
+        assert_eq!(flat(&l, Slot::Ungrouped), ["proj-c", "proj-b", "proj-d", "proj-a"]);
+        assert!(!put(&mut l, "proj-a", Some("proj-a")) && !put(&mut l, "proj-a", None), "it is there already");
+        assert!(!LayoutOp::ToggleFold(Slot::Group(3)).apply_among(&mut l, &all()));
     }
 
     #[test]

@@ -57,6 +57,7 @@ fn session() -> SessionInfo {
         last_message: Some(s("Working on it.")),
         turns: 3,
         tokens: 12_345,
+        place: None,
     }
 }
 
@@ -535,4 +536,20 @@ fn the_project_layout_is_additive_on_the_projects_reply() {
     };
     let reply = Reply::Projects(ProjectsReply { projects: vec![s("/work/demo"), s("/work/proj-a"), s("/work/proj-b")], layout: Some(layout), names: Default::default(), codes: Default::default() });
     golden("reply_projects_layout", &ev(Event::Reply { id: RequestId(1), reply }));
+}
+
+/// Card #1101: where a list puts a session is an optional field of it. One from before the field reads with none, and none is not written, so
+/// the fixtures above hold and an older client reads the same text.
+#[test]
+fn the_place_of_a_session_is_additive() {
+    use moe_proto::SessionPlace;
+    let plain = serde_json::to_value(session()).unwrap();
+    assert!(plain.get("place").is_none(), "none is not written");
+    assert_eq!(serde_json::from_value::<SessionInfo>(plain).unwrap(), session());
+    let place = SessionPlace { role: s("worker"), card: Some(7), project: Some(s("/work/demo")), archived: true, waiting: true, in_chats: false };
+    let placed = SessionInfo { place: Some(place), ..session() };
+    assert_eq!(serde_json::from_value::<SessionInfo>(serde_json::to_value(&placed).unwrap()).unwrap(), placed);
+    // A field this version does not know, and one it misses.
+    let newer: SessionPlace = serde_json::from_str(r#"{"role":"chat","later":1}"#).unwrap();
+    assert_eq!(newer, SessionPlace { role: s("chat"), ..SessionPlace::default() });
 }

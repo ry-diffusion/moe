@@ -357,7 +357,7 @@ fn the_whole_story_pair_connect_read_sessions() {
     WelcomeFrame::from_wire(&read(&mut ws)).unwrap();
     // 3. It reads the sessions: the host answers, the reply comes back under the page's own id.
     send(&mut ws, CommandFrame { v: PROTOCOL, id: RequestId(5), command: Command::ListSessions { all: Some(true), status: None, project: None, session_id: None } }.to_wire().unwrap());
-    let info = SessionInfo { session_id: "s1".into(), title: "Hello web".into(), agent: "claude".into(), cwd: "/work".into(), status: SessionStatus::Idle, parent: None, plan: vec![], last_message: None, turns: 1, tokens: 2 };
+    let info = SessionInfo { session_id: "s1".into(), title: "Hello web".into(), agent: "claude".into(), cwd: "/work".into(), status: SessionStatus::Idle, parent: None, plan: vec![], last_message: None, turns: 1, tokens: 2, place: None };
     loop {
         rig.woken.recv_timeout(Duration::from_secs(20)).expect("the command reached the host");
         if let Some((cid, id, _)) = rig.hub.take_commands().into_iter().next() {

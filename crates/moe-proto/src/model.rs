@@ -88,6 +88,25 @@ pub struct SessionInfo {
     pub last_message: Option<String>,
     pub turns: u32,
     pub tokens: u64,
+    /// Where a list puts it (card #1101). Additive in v1: an older daemon sends none, and the text the agents' tools answer leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<SessionPlace>,
+}
+
+/// What a list of sessions needs to know of one besides what it says of itself (card #1101).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionPlace {
+    /// `chat`, `coordinator`, `worker`, `reviewer`, or one of the hidden helpers of `moe_core::is_side`.
+    pub role: String,
+    /// The card it works on, and that card's project: a worker's own folder is a worktree somewhere else.
+    pub card: Option<i64>,
+    pub project: Option<String>,
+    pub archived: bool,
+    /// A permission or a question of its agent waits for an answer.
+    pub waiting: bool,
+    /// Its folder is the one of the chats, which is no project.
+    pub in_chats: bool,
 }
 
 /// The board's lanes (`board_move.lane`).

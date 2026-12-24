@@ -157,7 +157,7 @@ pub enum Command {
     ForkSession { session_id: String },
     /// Deletes sessions for good, with their attachments. All or nothing: an unknown key deletes none. Takes full keys only, no alias.
     DeleteSessions { session_ids: Vec<String> },
-    /// Puts a session right before another in the list.
+    /// Puts a session right before another in the list, or at its end when `before` is empty.
     MoveSession { session_id: String, before: String },
     /// Makes a chat its project's orchestrator. When there is one already this is a `conflict`, unless `replace` stops and archives it.
     PromoteOrchestrator {
