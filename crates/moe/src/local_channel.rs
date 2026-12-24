@@ -9,7 +9,7 @@ use moe_daemon::net::RootsFn;
 use moe_host::hub::Hub;
 use moe_host::ownership::{Owner, Ownership, acquire};
 
-/// The store's ownership, kept until the process ends. Empty while another process has it: right after a restart the old Moe may still be quitting.
+/// The store's ownership, kept until the process ends. Empty only when the lock failed at launch (an I/O error, ADR 0152); `serve` keeps trying.
 static OWNER: Mutex<Option<Ownership>> = Mutex::new(None);
 
 const RETRY: Duration = Duration::from_secs(1);
