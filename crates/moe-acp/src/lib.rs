@@ -51,7 +51,7 @@ pub enum AcpError {
     #[error("could not select model {model}: {reason}")]
     ModelChoice { model: String, reason: String },
     /// The binary holders, MCP servers and task runners start from cannot run (card #1164). In the user's words: it is shown as it is.
-    #[error("o app em dist está quebrado; rode bundle-remote ({}: {why})", exe.display())]
+    #[error("o app em dist está quebrado; rode a task bundle ({}: {why})", exe.display())]
     BrokenApp { exe: PathBuf, why: String },
     #[error("agent holder: {0}")]
     Hold(String),

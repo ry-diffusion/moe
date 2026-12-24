@@ -31,23 +31,23 @@ tidy() {
 }
 trap 'tidy; rm -rf "$LOCK"' EXIT
 tidy # what a killed run left
-# Debug while Moe is under development; PROFILE=release for an optimized build.
+# Debug while Moe is under development; PROFILE=release or the argument "release" for an optimized build.
 PROFILE="${PROFILE:-debug}"
 # Card #816: the snapshot renderer (Moe draws its own UI offscreen for the snapshot_ui tool), opt-in: it compiles gpui a second time with
-# test-support, which the app itself never gets. MOE_BUNDLE_SNAPSHOT=1 ./bundle.sh puts it next to Moe, where snapshot_ui looks.
+# test-support, which the app itself never gets. MOE_BUNDLE_SNAPSHOT=1 or the argument "snapshot" puts it next to Moe, where snapshot_ui looks.
 SNAPSHOT=
 [ "${MOE_BUNDLE_SNAPSHOT:-0}" != 1 ] || SNAPSHOT=snapshot
-# MOE_BUILD_HOST=<name in task-hosts.toml> compiles on that Linux machine and only assembles here (card #1086); unset, here.
-if [ -n "${MOE_BUILD_HOST:-}" ]; then
-  BIN=target/remote/$PROFILE
-  ./scripts/remote-mac-build.sh "$MOE_BUILD_HOST" "$PROFILE" $SNAPSHOT
-else
-  BIN=target/$PROFILE
-  FLAGS=
-  [ "$PROFILE" != release ] || FLAGS=--release
-  cargo build $FLAGS -p moe
-  [ -z "$SNAPSHOT" ] || cargo build $FLAGS -p moe-snapshot --features snapshot
-fi
+for arg in "$@"; do
+  case $arg in
+    release | debug) PROFILE=$arg ;;
+    snapshot) SNAPSHOT=snapshot ;;
+    *) echo "bundle.sh: unknown argument '$arg' (release, snapshot)" >&2; exit 2 ;;
+  esac
+done
+# The binaries. As the task "bundle", the task "mac-build" already made them, here or on the project's machine (MOE_PREBUILT, ADR 0150);
+# run by hand, they are compiled here.
+BIN=target/mac-build/$PROFILE
+[ -n "${MOE_PREBUILT:-}" ] || ./scripts/mac-build.sh "$PROFILE" $SNAPSHOT
 # Built-in plugins (TypeScript → wasm); it builds only those whose content changed.
 ./scripts/build-plugins.sh
 

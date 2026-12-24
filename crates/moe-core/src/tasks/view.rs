@@ -110,9 +110,10 @@ impl TasksView {
         SessionTasks { mine, others, queues: self.queues, heavy: self.heavy, remotes: self.remotes }
     }
 
-    /// The items of one session (its runs), then Moe's own tasks of its card, for the item; the rest of this machine is a count.
+    /// The items of one session (its runs), then Moe's own tasks of its card, for the item; the rest of this machine is a count. A run
+    /// nobody's session or card asked for (Autopilot's rebuild, ADR 0150) is in every item, so anyone can follow and cancel it.
     pub fn for_session(&self, key: Option<&str>, card: Option<i64>) -> (Vec<&TaskItem>, usize) {
-        let mine: Vec<&TaskItem> = self.items.iter().filter(|i| (key.is_some() && i.session.as_deref() == key) || (i.moe && card.is_some() && i.card == card)).collect();
+        let mine: Vec<&TaskItem> = self.items.iter().filter(|i| (key.is_some() && i.session.as_deref() == key) || (i.moe && card.is_some() && i.card == card) || (!i.moe && i.session.is_none() && i.card.is_none())).collect();
         let others = self.items.iter().filter(|i| !i.state.ended() && i.host.is_none() && !mine.iter().any(|m| m.id == i.id)).count();
         (mine, others)
     }

@@ -5,8 +5,8 @@
 //! lock on `<data dir>/moe.owner` for as long as it runs; the file says who holds it. The kernel drops the lock when the process
 //! dies, so a crash never leaves a stale owner behind.
 //!
-//! The rule for callers: the daemon refuses to start when anyone holds the lock; the desktop refuses only when a *daemon* holds
-//! it (a second desktop instance keeps today's behaviour). No other process is touched.
+//! The rule for callers: nobody runs a Host without the lock. The daemon refuses to start when anyone holds it, and the desktop when a
+//! daemon does; when another desktop does, it waits a little, brings that one to the front and exits (ADR 0152).
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Seek as _, Write as _};

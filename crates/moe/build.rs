@@ -85,7 +85,7 @@ fn embed_windows_icon() {
 }
 
 fn main() {
-    // The builder may name the commit: a cross build's copy of the tree has no history (scripts/remote-mac-build.sh).
+    // The builder may name the commit: a cross build's copy of the tree has no history (run_task's remote builds, ADR 0150).
     println!("cargo:rerun-if-env-changed=MOE_GIT");
     let given = std::env::var("MOE_GIT").ok();
     // HEAD is a symbolic ref and does not change on commit; logs/HEAD is appended by every commit, checkout and reset.
