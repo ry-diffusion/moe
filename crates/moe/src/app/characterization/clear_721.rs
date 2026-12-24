@@ -94,7 +94,7 @@ fn a_rewind_whose_files_fail_keeps_the_conversation_and_says_so(cx: &mut TestApp
     let id = add_session(&m, vcx, "p1150-rewind", "chat", "/nonexistent/p1150-rewind");
     m.update(vcx, |m, _| for i in 0..3 { say(m, id, &format!("m{i}")) });
     settle(&m, vcx);
-    let items = |m: &Moe| m.with_host(move |h| h.session(id).unwrap().t.items.len());
+    let items = |m: &mut Moe| m.with_host(move |h| h.session(id).unwrap().t.items.len());
     m.update_in(vcx, |m, w, cx| m.perform_rewind(id, 1, true, w, cx));
     // Git is asked off the actor: wait for the answer, whatever thread it comes from.
     for _ in 0..200 {
