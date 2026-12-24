@@ -13,7 +13,7 @@ use moe_kit::{
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, Kit};
 
-use super::talk::{Known, row_of, thinking};
+use super::talk::{Known, row_of};
 use super::{failure, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
@@ -153,7 +153,6 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
         return nothing(k, "conversation-empty", s.i18n.t("rune-empty"));
     }
     let (kit, known) = (k.clone(), Known::new(s, key));
-    let end = thinking(s, k, &known);
     let rows = col()
         .w_full()
         .max_w(TALK_W)
@@ -195,8 +194,6 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
         })
         .children(older(s, k, key, c.has_older()))
         .child(rows)
-        .children(end.map(|e| e.max_w(TALK_W)))
-        .child(el().h(SP_4))
 }
 
 /// Over the first row that is here: the ones before it are on their way, or did not come.

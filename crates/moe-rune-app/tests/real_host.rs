@@ -11,7 +11,7 @@ use moe_daemon::policy::Scope;
 use moe_host::actor::HostActor;
 use moe_host::host::Host;
 use moe_host::hub::Hub;
-use moe_host::ws_client::WsConfig;
+use moe_host::ws_client::{Secret, WsConfig};
 use moe_i18n::Lang;
 use moe_rune::app::{State, app};
 use moe_rune_app::{connection, pair_to_read};
@@ -111,14 +111,23 @@ fn scenario() {
     );
     let reader = PairingWindow::open(&auth, Scope::Read, 0).unwrap();
     let token = pair_to_read(&reader.addr().to_string(), reader.code()).unwrap();
+    // The local channel gives control with no pairing; here a device that has it stands for that.
+    let (code, _) = auth.issue_code(Scope::Control).unwrap();
+    let here = std::net::Ipv4Addr::LOCALHOST.into();
+    let controls = auth.pair(here, &code.expose(), "local").unwrap().token;
+    let controls = Secret::new(controls.expose());
     let server = net::start(hub, 0, Config::new(auth, Role::Main)).unwrap();
 
-    let cfg = WsConfig::new(server.addr().to_string(), token);
-    let state = State::new(Lang::PtBr, vec![connection(cfg)]);
-    let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
-    until(&mut rt, "Sessão de exemplo");
-    rt.click(&format!("session-{key}"));
-    until(&mut rt, "Olá, coração");
+    let opened = |token: Secret| {
+        let cfg = WsConfig::new(server.addr().to_string(), token);
+        let state = State::new(Lang::PtBr, vec![connection(cfg)]);
+        let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+        until(&mut rt, "Sessão de exemplo");
+        rt.click(&format!("session-{key}"));
+        until(&mut rt, "Olá, coração");
+        rt
+    };
+    let mut rt = opened(token);
 
     // Live: an answer grows and a step brings a change and a picture.
     let live = move |act: fn(&mut moe_core::Transcript)| {
@@ -153,21 +162,20 @@ fn scenario() {
             old: Some("antes".into()),
             new: "depois".into(),
         }];
-        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>"#;
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="red"/></svg>"#;
         edit.images = vec![moe_core::Img::new("image/svg+xml", svg.to_vec())];
         t.items.push(Item::Tool(edit));
     });
     until(&mut rt, "tool-403");
     rt.click("tool-403");
     until(&mut rt, "+ depois");
-    until(&mut rt, "Imagem 1");
-    let ready = |rt: &Runtime<State>| !shown(rt).contains("Carregando imagem");
-    let end = Instant::now() + Duration::from_secs(20);
-    while !ready(&rt) {
-        assert!(Instant::now() < end, "the picture never came");
-        std::thread::sleep(Duration::from_millis(10));
-        rt.frame(0.01);
-    }
+    // The bytes of a picture need control (ADR 0064): a device that only reads is told that there is none for it.
+    until(&mut rt, "Imagem indisponível");
+    // Not saved yet, and it comes: a live picture is asked for as soon as its step is on screen.
+    let mut local = opened(controls);
+    until(&mut local, "tool-403");
+    local.click("tool-403");
+    until(&mut local, "Imagem 1");
 
     // The part before the first page.
     let first = |rt: &Runtime<State>| shown(rt).contains("\"Linha 0\"");

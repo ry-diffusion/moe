@@ -99,7 +99,11 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
     };
     // Only the start of the whole conversation has more room above: a row that was the first one held must not move when older ones come.
     let above = if from == 0 { TALK_TOP } else { TALK_GAP };
-    let row = col().w_full().px(SP_4).pt(above).child(body);
+    let mut row = col().w_full().px(SP_4).pt(above).child(body);
+    if to == t.c.end() {
+        // In the last row, not under the list: rows that grow would pass over what is beside them.
+        row = row.pb(SP_4).children(thinking(t));
+    }
     if s.model.running() && from + 2 >= t.c.end() {
         talk::arrives(row)
     } else {
@@ -107,9 +111,12 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
     }
 }
 
-/// Under the last row: the agent works and nothing else says so.
-pub(super) fn thinking(s: &State, k: &Kit, known: &Known) -> Option<El> {
-    let t = Talk::new(s, k, known).filter(|t| t.s.model.works_in_silence())?;
+/// Under the last item: the agent works and nothing else says so.
+fn thinking(t: Talk<'_>) -> Option<El> {
+    if !t.s.model.works_in_silence() {
+        return None;
+    }
+    let k = t.k;
     let said = text_of_verb(t);
     let line = row()
         .key("thinking")
@@ -118,7 +125,7 @@ pub(super) fn thinking(s: &State, k: &Kit, known: &Known) -> Option<El> {
         .items_center()
         .child(talk::thinking_mark(k))
         .child(talk::shimmer(k, said, k.ty.ui, k.c.text_faint));
-    Some(col().w_full().px(SP_4).pt(SP_2).child(line))
+    Some(col().w_full().pt(SP_2).child(line))
 }
 
 fn text_of_verb(t: Talk<'_>) -> String {

@@ -331,7 +331,7 @@ pub(super) fn things() -> Vec<Item> {
         Item::Plan(vec![
             step("Ler", StepStatus::Done),
             step("Mudar", StepStatus::Running),
-            step("Testar", StepStatus::Pending),
+            step("Conferir tudo", StepStatus::Pending),
         ]),
         said(&format!(
             "Veja:\n\n```svg\n{DRAWING}\n```\n\n```chart\n{}\n```\n\n```mermaid\ngraph TD; a-->b\n```\n\nFim.",

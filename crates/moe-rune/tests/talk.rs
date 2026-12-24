@@ -154,14 +154,19 @@ fn everything_else_says_what_it_says_today() {
     says(&rt, &["Compactando sessão…"]);
     // A picture that did not come is a card like the other files.
     says(&rt, &["sumiu.png"]);
-    says_none(&rt, &["Com calma.", "E em outro.", "Testar"]);
+    says_none(&rt, &["Com calma.", "E em outro.", "Conferir tudo"]);
     for part in ["told-1", "more-2", "thought-3", "plan-4"] {
         rt.click(part);
         run(&mut rt, 0.5);
     }
     says(
         &rt,
-        &["Com calma.", "Mostrar menos", "E em outro.", "Testar"],
+        &[
+            "Com calma.",
+            "Mostrar menos",
+            "E em outro.",
+            "Conferir tudo",
+        ],
     );
 }
 
@@ -176,7 +181,10 @@ fn the_agent_at_work_says_so_and_with_reduce_motion_it_stands_still() {
         rt.click("session-s0");
         run(&mut rt, 1.0);
         says(&rt, &["\"thinking\""]);
-        assert_eq!(rt.animating(), !reduced);
+        // The word changes in both, but its wake is seconds away: what moves asks for the next frame.
+        let next = rt.wake_deadline().map(|at| at - rt.clock());
+        let moves = rt.animating() || next.is_some_and(|secs| secs < 0.1);
+        assert_eq!(moves, !reduced, "the next frame in {next:?}");
         let words = Item::Agent {
             text: "Já vou".into(),
             images: vec![],
@@ -282,7 +290,10 @@ fn older_messages_that_do_not_come_say_so_and_can_be_asked_for_again() {
     scroll(&mut rt, 1_000_000.0);
     says(&rt, &["older-failed", "falha de exemplo"]);
     host.set(Scenario::Ready);
-    rt.click("older-retry");
+    // Not `click`: it ends every movement first, and that takes the conversation back to its end.
+    let [x, y, w, h] = rect(&rt, "older-retry");
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
     run(&mut rt, 1.0);
     says_none(&rt, &["older-failed"]);
 }

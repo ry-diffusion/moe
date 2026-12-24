@@ -27,4 +27,6 @@ A change to what a step says is made once, in moe-core, and shows in both apps. 
 
 Not in this stage, each with its own card: fork, rewind, retry, edit, cancel a run or open it in the terminal, find in the conversation, the plan and chapters panel, opening an artifact, the large picture, downloading or opening a file, the level of detail, the pull request notice. Answering a permission or a question belongs to the composer.
 
+`GetBlob` answers for a picture of a conversation that was not saved yet, because a client asks for it as soon as its step is on screen. Its scope does not change (ADR 0064): the window reaches the Moe of this computer with control and shows pictures; paired with another machine it only reads, so there a picture says that it is not available, and the runs say only what the conversation tells.
+
 The protocol does not send when the turn started, the title and kind of an artifact, why a session failed, or the size of a picture before it comes: the screen does without them instead of guessing. An area chart is drawn as a line and a pie as bars.
