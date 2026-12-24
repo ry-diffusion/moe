@@ -3,63 +3,32 @@
 //! council: `Moe::council_overturn`.)
 //!
 //! They are what the Autopilot dialog changes. Each ends in the function the dialog and the old toolbar pills called
-//! (`set_autopilot`, `set_gate_enabled`, `toggle_fsd`, `set_project_pick`), so the keys and value formats in SQLite are
+//! (`moe_host::settings::write_setting`, the daemon's too), so the keys and value formats in SQLite are
 //! the ones older builds read. The sessions MCP exposes none of these settings, so there is no tool to share code with.
 //! A change is also recorded on the hub as a `SettingsChanged` event for the clients that follow the board.
 
 use std::path::Path;
 
 use gpui::Context;
-use moe_proto::{Command, CouncilPick, ErrorCode, ProtoError, Reply, SettingsValues};
+use moe_proto::{Command, ProtoError, Reply};
 
 use super::*;
 
 type Failure = ProtoError;
 
-fn bad(e: impl Into<String>) -> Failure {
-    ProtoError::new(ErrorCode::BadRequest, e)
-}
-
-fn project_of(project: &str) -> Result<&Path, Failure> {
-    moe_host::settings::check_project(project).map_err(bad)
-}
-
 impl Moe {
     /// Serves one settings write command for the user's own UI or a remote client.
     pub fn settings_command(&mut self, cmd: &Command, cx: &mut Context<Self>) -> Result<Reply, Failure> {
-        let mut values = SettingsValues::default();
-        let project = match cmd {
-            Command::SetAutopilot { project, on } => {
-                moe_host::orchestra::set_autopilot(project_of(project)?, *on);
+        let (project, values) = moe_host::settings::write_setting(cmd)?;
+        match cmd {
+            Command::SetFsd { project, on } => self.fsd_toggled(Path::new(project), *on, cx),
+            Command::SetCouncilPick { .. } => self.board_changed(cx),
+            _ => {
                 self.autopilot_soon(cx);
                 cx.notify();
-                values.autopilot = Some(*on);
-                Some(project)
             }
-            Command::SetGate { on } => {
-                moe_host::orchestra::set_gate_enabled(*on);
-                self.autopilot_soon(cx);
-                cx.notify();
-                values.gate = Some(*on);
-                None
-            }
-            Command::SetFsd { project, on } => {
-                self.toggle_fsd(project_of(project)?, *on, cx);
-                values.fsd = Some(*on);
-                Some(project)
-            }
-            Command::SetCouncilPick { project, role, agent, model } => {
-                let path = project_of(project)?;
-                moe_host::settings::check_council_pick(role, agent.as_deref(), model.as_deref()).map_err(bad)?;
-                moe_host::orchestra::set_project_pick(path, &format!("council_{role}_agent"), agent.as_deref());
-                moe_host::orchestra::set_project_pick(path, &format!("council_{role}_model"), model.as_deref());
-                self.board_changed(cx);
-                values.council.insert(role.clone(), CouncilPick { agent: agent.clone(), model: model.clone() });
-                Some(project)
-            }
-            other => return Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a settings write command", other.kind()))),
-        };
-        self.hub.settings_changed(project.cloned(), values.clone());
+        }
+        self.hub.settings_changed(project, values.clone());
         Ok(Reply::Settings(values))
     }
 

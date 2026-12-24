@@ -55,6 +55,15 @@ pub fn need(c: &Command) -> Need {
         | Command::ListBranches { .. }
         | Command::ListNotices
         | Command::ListDevices
+        // Card #1125.
+        | Command::GetCardLog { .. }
+        | Command::ListDesignFrames { .. }
+        | Command::ListWatchers { .. }
+        | Command::GetBoardSettings { .. }
+        | Command::ListCouncilDecisions { .. }
+        | Command::GetProjectRules { .. }
+        | Command::ListAdrs { .. }
+        | Command::GetAdr { .. }
         | Command::Ping => Need::Read,
         Command::NewSession { .. }
         | Command::Send { .. }
@@ -81,6 +90,18 @@ pub fn need(c: &Command) -> Need {
         | Command::DecideCard { .. }
         | Command::AcknowledgeConsequences { .. }
         | Command::CouncilOverturn { .. }
+        // Card #1125: work on the board of the projects the user already listed.
+        | Command::EditCard { .. }
+        | Command::CreateBundle { .. }
+        | Command::EditBundle { .. }
+        | Command::LinkDesign { .. }
+        | Command::MarkDesignSeen { .. }
+        | Command::WatchPr { .. }
+        | Command::PauseWatcher { .. }
+        | Command::RemoveWatcher { .. }
+        | Command::StartCard { .. }
+        | Command::QueueCard { .. }
+        | Command::StopCard { .. }
         | Command::TermOpen { .. }
         | Command::TermInput { .. }
         | Command::TermResize { .. }
@@ -110,8 +131,14 @@ pub fn need(c: &Command) -> Need {
         | Command::SendSuggestion { .. }
         | Command::WakeSession { .. }
         | Command::MigrateSession { .. } => Need::Control,
-        // Settings writes (ADR 0049 section 7.12). `restart_app`, `integrate` and plugin management are not in the protocol at all.
+        // Settings writes (ADR 0049 section 7.12). `restart_app` and plugin management are not in the protocol at all.
         Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => Need::LocalOnly,
+        // Card #1125: the same, for the queue, the limits and the team.
+        Command::SetStartQueue { .. } | Command::SetWorkerLimit { .. } | Command::SetGlobalWorkerLimit { .. } | Command::SetTeamPick { .. } => Need::LocalOnly,
+        // Card #1125: what lands on the base branch, and the commands its gates run, are decided at the host itself.
+        Command::IntegrateCard { .. } | Command::SetProjectRules { .. } | Command::SetBaseBranch { .. } => Need::LocalOnly,
+        // Card #1125: it changes the engine new workers get, as `SetTeamPick` does.
+        Command::MigrateSessions { .. } => Need::LocalOnly,
         // Card #1124: the project list, its names, icons, groups and order are settings; a new project is a folder outside the ones listed.
         Command::AddProject { .. } | Command::NewProject { .. } | Command::EditProject { .. } | Command::RemoveProject { .. } | Command::EditSidebar { .. } | Command::MoveSession { .. } => Need::LocalOnly,
         // Card #1124: deleting is for good, and a folder opens on the host's own screen.
@@ -186,9 +213,36 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::SwitchBranch { project, .. }
         | Command::ListPlaces { project }
         | Command::SetTaskPlace { project, .. }
-        | Command::ListBranches { project } => Some(format!("project:{project}")),
+        | Command::ListBranches { project }
+        | Command::CreateBundle { project, .. }
+        | Command::ListDesignFrames { project }
+        | Command::ListWatchers { project }
+        | Command::WatchPr { project, .. }
+        | Command::GetBoardSettings { project }
+        | Command::SetStartQueue { project, .. }
+        | Command::SetWorkerLimit { project, .. }
+        | Command::SetTeamPick { project, .. }
+        | Command::ListCouncilDecisions { project }
+        | Command::GetProjectRules { project }
+        | Command::SetProjectRules { project, .. }
+        | Command::ListAdrs { project }
+        | Command::GetAdr { project, .. }
+        | Command::SetBaseBranch { project, .. }
+        | Command::MigrateSessions { project, .. } => Some(format!("project:{project}")),
         Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
-        Command::GetCard { card, .. } | Command::MoveCard { card, .. } | Command::DecideCard { card, .. } | Command::AcknowledgeConsequences { card, .. } => Some(format!("card:{card}")),
+        Command::GetCard { card, .. }
+        | Command::MoveCard { card, .. }
+        | Command::DecideCard { card, .. }
+        | Command::AcknowledgeConsequences { card, .. }
+        | Command::GetCardLog { card }
+        | Command::EditCard { card, .. }
+        | Command::EditBundle { bundle: card, .. }
+        | Command::LinkDesign { card, .. }
+        | Command::MarkDesignSeen { card }
+        | Command::StartCard { card }
+        | Command::QueueCard { card, .. }
+        | Command::StopCard { card, .. }
+        | Command::IntegrateCard { card } => Some(format!("card:{card}")),
         Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
         Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
         Command::CloseStream { stream } | Command::StreamCredit { stream, .. } => Some(format!("stream:{stream}")),
@@ -197,6 +251,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::NewSession { cwd, .. } => Some(format!("cwd:{cwd}")),
         Command::TermOpen { cwd, .. } => cwd.as_ref().map(|c| format!("cwd:{c}")),
         Command::CouncilOverturn { decision } => Some(format!("decision:{decision}")),
+        Command::PauseWatcher { id, .. } | Command::RemoveWatcher { id } => Some(format!("watcher:{id}")),
         Command::UploadChunk { upload_id, .. } | Command::UploadFinish { upload_id, .. } => Some(format!("upload:{upload_id}")),
         _ => None,
     }
@@ -219,6 +274,51 @@ mod tests {
         }
         for t in [Command::TermOpen { cwd: None, title: None }, Command::ForwardPort { port: 3000 }, Command::OpenStream { port: 1, kind: None }] {
             assert!(refusal(Scope::Read, &t).is_some(), "terminals and ports need control: {t:?}");
+        }
+    }
+
+    /// Card #1125, one line per command: what each scope may do on the board, and what the audit log names.
+    #[test]
+    fn the_board_commands_are_read_control_or_only_for_the_host_itself() {
+        let project = || "/work/demo".to_string();
+        let read = [
+            (Command::GetCardLog { card: 7 }, "card:7"),
+            (Command::ListDesignFrames { project: project() }, "project:/work/demo"),
+            (Command::ListWatchers { project: project() }, "project:/work/demo"),
+            (Command::GetBoardSettings { project: project() }, "project:/work/demo"),
+            (Command::ListCouncilDecisions { project: project() }, "project:/work/demo"),
+            (Command::GetProjectRules { project: project() }, "project:/work/demo"),
+            (Command::ListAdrs { project: project() }, "project:/work/demo"),
+            (Command::GetAdr { project: project(), number: 7 }, "project:/work/demo"),
+        ];
+        let control = [
+            (Command::EditCard { card: 7, title: None, spec: Some("SECRET".into()), urgent: None, depends_on: None, model: None, agent: None }, "card:7"),
+            (Command::CreateBundle { project: project(), title: "t".into(), spec: String::new(), cards: vec![7] }, "project:/work/demo"),
+            (Command::EditBundle { bundle: 9, add: vec![7], remove: vec![], note: None }, "card:9"),
+            (Command::LinkDesign { card: 7, design: vec![] }, "card:7"),
+            (Command::MarkDesignSeen { card: 7 }, "card:7"),
+            (Command::WatchPr { project: project(), url: "owner/repo#7".into(), triggers: vec![] }, "project:/work/demo"),
+            (Command::PauseWatcher { id: "w".into(), paused: true }, "watcher:w"),
+            (Command::RemoveWatcher { id: "w".into() }, "watcher:w"),
+            (Command::StartCard { card: 7 }, "card:7"),
+            (Command::QueueCard { card: 7, position: None }, "card:7"),
+            (Command::StopCard { card: 7, reason: Some("SECRET".into()) }, "card:7"),
+        ];
+        let host = [
+            (Command::SetStartQueue { project: project(), on: true }, "project:/work/demo"),
+            (Command::SetWorkerLimit { project: project(), limit: 3 }, "project:/work/demo"),
+            (Command::SetTeamPick { project: project(), role: "worker".into(), agent: None, model: None }, "project:/work/demo"),
+            (Command::IntegrateCard { card: 7 }, "card:7"),
+            (Command::SetProjectRules { project: project(), text: "SECRET".into() }, "project:/work/demo"),
+            (Command::SetBaseBranch { project: project(), branch: "SECRET".into() }, "project:/work/demo"),
+            (Command::MigrateSessions { project: project(), scope: moe_proto::MigrateScope::All, agent: "claude".into(), model: None }, "project:/work/demo"),
+        ];
+        assert_eq!(need(&Command::SetGlobalWorkerLimit { limit: 4 }), Need::LocalOnly);
+        for (needs, list) in [(Need::Read, &read[..]), (Need::Control, &control[..]), (Need::LocalOnly, &host[..])] {
+            for (c, target) in list {
+                assert_eq!((need(c), target_of(c).as_deref()), (needs, Some(*target)), "{c:?}");
+                assert_eq!((refusal(Scope::Read, c).is_none(), refusal(Scope::Control, c).is_none()), (needs == Need::Read, needs != Need::LocalOnly), "{c:?}");
+            }
         }
     }
 

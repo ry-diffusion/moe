@@ -151,7 +151,6 @@ fn a_command_the_daemon_does_not_serve_yet_answers_not_available_and_never_goes_
     let asks = [
         client.send(Command::TermOpen { cwd: None, title: None }),
         client.send(Command::NewSession { title: None, prompt: None, agent: None, cwd: "/tmp".into(), model: None, effort: None, perm_mode: None }),
-        client.send(Command::SetGate { on: true }),
         client.send(Command::ListDevices),
     ];
     barrier(&h);

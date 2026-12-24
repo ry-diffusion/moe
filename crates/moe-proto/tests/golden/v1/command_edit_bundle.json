@@ -1,0 +1,15 @@
+{
+  "data": {
+    "add": [
+      10
+    ],
+    "bundle": 9,
+    "note": "On its own.",
+    "remove": [
+      7
+    ]
+  },
+  "id": "c-1",
+  "type": "edit_bundle",
+  "v": 1
+}

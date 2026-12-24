@@ -1,13 +1,13 @@
 //! Agent migration across models and engines, the host's half (card #450; ADR 0017, 0031). What a migration reads from
 //! a session, what it does to it (a model switch in place, or the engine swap with its handoff) and the pure helpers
 //! (labels, role instructions, the reset that retires the old connection). The shell keeps the labels' profile names,
-//! the `git status` job, the toasts and the batch selection.
+//! the `git status` job and the toasts.
 
 use std::path::Path;
 
 use moe_acp::AgentKind;
 use moe_core::Item;
-use moe_core::migrate::{CardContext, ContinuationContext, build_handoff, should_continue_after_migration};
+use moe_core::migrate::{BatchScope, CardContext, ContinuationContext, SessionCandidate, build_handoff, select_batch, should_continue_after_migration};
 
 use crate::host::Host;
 use crate::session::{PendingMessage, Session};
@@ -136,6 +136,34 @@ impl Host {
     fn profile_label(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<String> {
         let pid = profile_id?;
         self.agent_profiles.iter().find(|p| p.id == pid && p.agent_kind() == Some(agent)).map(|p| p.label.clone())
+    }
+
+    /// Migrates every session of `scope` to `(agent, model)` on the default profile, and makes new workers follow when the workers move. The
+    /// window's menus and the protocol (card #1125) both ask here. Returns the sessions it picked.
+    pub fn migrate_batch(&mut self, scope: &BatchScope, agent: AgentKind, model: Option<&str>) -> Vec<u64> {
+        let candidates: Vec<SessionCandidate> = self.sessions.iter().map(|s| self.migration_candidate(s)).collect();
+        let ids = select_batch(&candidates, scope, agent.code(), model);
+        tracing::info!(count = ids.len(), ?scope, target = agent.code(), "batch migrating sessions");
+        // New workers (Autopilot) must follow the migration instead of the old engine.
+        if let BatchScope::ActiveWorkers { project } | BatchScope::ProjectSessions { project } = scope {
+            crate::orchestra::set_project_pick(Path::new(project), "worker_agent", Some(agent.code()));
+            crate::orchestra::set_project_pick(Path::new(project), "worker_model", model);
+        }
+        for id in &ids {
+            self.migrate_session(*id, agent, None, model.map(str::to_string));
+        }
+        ids
+    }
+
+    fn migration_candidate(&self, s: &Session) -> SessionCandidate {
+        let card = s.card_id.and_then(|id| self.cached_card(id));
+        let coordinator = s.parent.and_then(|id| self.session(id)).filter(|p| p.role == "coordinator");
+        let project = card.as_ref().map(|c| c.project.clone()).unwrap_or_else(|| coordinator.map_or(&s.cwd, |p| &p.cwd).display().to_string());
+        let card_lane = card.as_ref().map(|c| c.lane.as_str());
+        let ctx = ContinuationContext { role: &s.role, has_parent: coordinator.is_some(), card_lane, was_running: s.turn_active(), sleep_cut: s.sleep_cut, last_failed: s.failed, buffered: false };
+        // A worker whose card is still open (validating, needs_you, ready…) can be handed back to building.
+        let active_work = should_continue_after_migration(&s.t, &ctx) || moe_core::migrate::worker_card_open(&s.role, card_lane);
+        SessionCandidate { id: s.id, project, role: s.role.clone(), agent: s.agent.code().to_string(), model: s.model.clone(), archived: s.archived, running: s.turn_active(), is_worker_child: coordinator.is_some(), active_work }
     }
 
     /// Migrates one session to `(target_agent, target_profile, target_model)` in place (card #514), whole on the actor: the decision,

@@ -92,9 +92,14 @@ impl Moe {
 
     /// The change is handled: re-links the card's frames at today's revision, which clears "design changed".
     pub fn design_seen(&mut self, card: i64, cx: &mut Context<Self>) {
-        let frames = store::read("card frames", |db| db.card_frames(card)).unwrap_or_default();
         self.design_changed.remove(&card);
-        self.link_designs(card, frames.into_iter().map(|f| moe_host::design_link::DesignRef { doc: f.doc, frame: f.frame }).collect(), cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = cx.background_executor().spawn(async move { moe_host::design_link::mark_design_seen(card) }).await {
+                tracing::warn!(card, error = %e, "design link failed");
+            }
+            this.update(cx, super::super::app::Moe::board_changed).ok();
+        })
+        .detach();
     }
 
     /// The one handler of a board move that carries an identity: the sessions MCP's `board_move` and the protocol's

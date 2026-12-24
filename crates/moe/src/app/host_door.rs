@@ -273,6 +273,12 @@ impl Moe {
         self.hpost("door_migrate", move |host| host.migrate_session(sid, target_agent, target_profile, target_model));
     }
 
+    pub(crate) fn door_migrate_batch(&self, scope: moe_core::migrate::BatchScope, target_agent: moe_acp::AgentKind, target_model: Option<String>) {
+        self.hpost("door_migrate_batch", move |host| {
+            host.migrate_batch(&scope, target_agent, target_model.as_deref());
+        });
+    }
+
     /// Posted (card #508): the Host marks the session, attaches and decides; the shell hears by `Done`.
     pub(crate) fn door_reattach(&self, sid: u64) {
         self.hpost("door_reattach", move |host| host.reattach(sid));

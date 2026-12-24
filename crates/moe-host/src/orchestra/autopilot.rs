@@ -303,6 +303,11 @@ impl ProbeExt for ProjectProbe {
     }
 }
 
+/// What an integrate of `project` needs to know of its checkout and disk, read now. Blocking (git).
+pub fn probe_for_integrate(project: &Path) -> ProjectProbe {
+    ProjectProbe::gather(&ProbeRequest { project: project.to_path_buf(), base: base_branch(project), has_ready: true })
+}
+
 pub struct Snapshot {
     pub probes: std::collections::HashMap<PathBuf, ProjectProbe>,
     pub data_free: Option<u64>,
@@ -586,20 +591,25 @@ impl Host {
         (self.autopilot.probes.keys().cloned().collect(), data_free)
     }
 
-    /// Step a: integrate one ready card at a time, only into a clean checkout on the base branch (a refused integrate would
-    /// otherwise send the ready card back to building). The gates run in the project checkout: its volume counts, not
-    /// Moe's data volume. Returns the card to integrate; the reason a project waits is logged.
-    pub fn autopilot_integrate_step(&mut self, project: &Path, probe: &ProjectProbe, cards: &[Card], reads: &TickReads) -> Option<i64> {
+    /// Why no card of the probed project may be integrated now, whichever it is: the checkout or the disk. Autopilot and the screen's button
+    /// (card #1125) both stop here, before an integrate that would only send the ready card back to building.
+    pub fn integrate_hold(&mut self, probe: &ProjectProbe) -> Option<super::Refusal> {
         let low_disk = integrate_waits(probe.free, probe.integrate_min_free, self.autopilot.nospace_free);
         if !low_disk {
             self.autopilot.nospace_free = None;
         }
+        let checkout = probe.blocker().map(|why| super::Refusal::new(moe_proto::Reason::CheckoutNotReady, why));
+        // The gates would run out of space halfway: wait for room instead.
+        checkout.or_else(|| low_disk.then(|| super::Refusal::new(moe_proto::Reason::DiskLow, "low disk: integrate waits")))
+    }
+
+    /// Step a: integrate one ready card at a time, only into a clean checkout on the base branch (a refused integrate would
+    /// otherwise send the ready card back to building). The gates run in the project checkout: its volume counts, not
+    /// Moe's data volume. Returns the card to integrate; the reason a project waits is logged.
+    pub fn autopilot_integrate_step(&mut self, project: &Path, probe: &ProjectProbe, cards: &[Card], reads: &TickReads) -> Option<i64> {
         let ready = cards.iter().any(|c| c.lane == "ready");
-        if let Some(why) = probe.blocker().filter(|_| ready) {
-            self.autopilot_skip(project, why);
-        } else if low_disk && ready {
-            // The gates would run out of space halfway: wait for room instead.
-            self.autopilot_skip(project, "low disk: integrate waits");
+        if let Some(why) = self.integrate_hold(probe).filter(|_| ready) {
+            self.autopilot_skip(project, &why);
         } else if self.integrating.is_none() {
             let open: Vec<&Card> = cards.iter().filter(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision_in(c, &self.consequences, &reads.revs).is_some() && reads.blockers.get(&c.id).is_none_or(Vec::is_empty)).collect();
             // A card that left ready is forgotten only once its reminder would be due anyway: one that flickers out of ready for a tick

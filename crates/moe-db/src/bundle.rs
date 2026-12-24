@@ -152,7 +152,7 @@ pub fn compose_spec(own: &str, members: &[Card]) -> String {
     out
 }
 
-fn refresh_spec(conn: &Connection, pack: i64) -> Result<()> {
+pub(crate) fn refresh_spec(conn: &Connection, pack: i64) -> Result<()> {
     let spec = compose_spec(&get(conn, pack)?.spec, &members_of(conn, pack)?);
     conn.execute("UPDATE cards SET spec = ?2, updated_at = ?3 WHERE id = ?1", params![pack, spec, now()])?;
     Ok(())

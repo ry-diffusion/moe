@@ -87,7 +87,7 @@ fn no_task() -> ProtoError {
 }
 
 fn agent(code: &str) -> Result<AgentKind, ProtoError> {
-    AgentKind::from_code(code).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::AgentNotFound, "no such agent"))
+    AgentKind::from_code(code).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::EngineUnknown, "no such agent"))
 }
 
 fn offered<'a>(models: &'a [ModelOpt], id: &str) -> Result<&'a ModelOpt, ProtoError> {
@@ -235,7 +235,7 @@ impl Host {
             Command::CancelWatch { session_id, watch } => {
                 let sid = self.sid(session_id)?;
                 let key = self.session(sid).map_or_default(|s| s.key.clone());
-                self.watcher_remove_of(&Owner::Session { key }, watch).map_err(|e| refuse(ErrorCode::NotFound, Reason::WatchNotFound, e))?;
+                self.watcher_remove_of(&Owner::Session { key }, watch).map_err(|e| refuse(ErrorCode::NotFound, Reason::WatcherNotFound, e))?;
                 Ok(Reply::Ack)
             }
             Command::SetSessionModel { session_id, agent, model, effort } => self.set_session_model(session_id, agent.as_deref(), model.as_ref(), effort.as_ref()),

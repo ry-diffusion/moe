@@ -1,0 +1,18 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: SetTeamPick {
+        project: "/work/demo",
+        role: "worker",
+        agent: Some(
+            "claude",
+        ),
+        model: Some(
+            "some-model",
+        ),
+    },
+}

@@ -238,7 +238,7 @@ fn engine_model_effort_and_mode_of_one_session() {
     assert_eq!(now(&mut r), (s("claude"), Some(s("haiku")), None), "an effort the model does not take goes");
     r.refused(set(None, Some("nope"), None), ErrorCode::NotFound, Reason::ModelNotFound);
     r.refused(set(None, None, Some("high")), ErrorCode::BadRequest, Reason::EffortNotFound);
-    r.refused(set(Some("nope"), None, None), ErrorCode::NotFound, Reason::AgentNotFound);
+    r.refused(set(Some("nope"), None, None), ErrorCode::BadRequest, Reason::EngineUnknown);
     r.refused(Command::SetSessionModel { session_id: s("nobody"), agent: None, model: None, effort: None }, NOBODY.0, NOBODY.1);
     r.ok(set(Some("codex"), None, None));
     assert_eq!(now(&mut r), (s("codex"), None, None));
@@ -260,7 +260,7 @@ fn a_session_migrates_only_to_what_exists() {
     r.ok(to("claude", None, Some("sonnet")));
     assert_eq!(composer(&mut r, "1150-mig-1").model.as_deref(), Some("sonnet"));
     r.refused(to("claude", None, Some("sonnet")), ErrorCode::Conflict, Reason::NothingToChange);
-    r.refused(to("nope", None, None), ErrorCode::NotFound, Reason::AgentNotFound);
+    r.refused(to("nope", None, None), ErrorCode::BadRequest, Reason::EngineUnknown);
     r.refused(to("codex", Some("nope"), None), ErrorCode::NotFound, Reason::AccountNotFound);
     r.refused(to("codex", None, Some("opus")), ErrorCode::NotFound, Reason::ModelNotFound);
     r.refused(Command::MigrateSession { session_id: s("nobody"), agent: s("codex"), account: None, model: None }, NOBODY.0, NOBODY.1);
@@ -425,7 +425,7 @@ fn an_artifact_opens_and_a_wait_is_cancelled() {
     let w = composer(&mut r, "1150-art-1").watches;
     assert_eq!(w.iter().map(|w| w.target.as_str()).collect::<Vec<_>>(), ["o/r#7"]);
     let cancel = |key: &str| Command::CancelWatch { session_id: s(key), watch: w[0].id.clone() };
-    r.refused(cancel("1150-art-2"), ErrorCode::NotFound, Reason::WatchNotFound);
+    r.refused(cancel("1150-art-2"), ErrorCode::NotFound, Reason::WatcherNotFound);
     r.refused(cancel("nobody"), NOBODY.0, NOBODY.1);
     r.ok(cancel("1150-art-1"));
     assert!(composer(&mut r, "1150-art-1").watches.is_empty());

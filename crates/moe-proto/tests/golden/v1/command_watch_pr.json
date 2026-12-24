@@ -1,0 +1,12 @@
+{
+  "data": {
+    "project": "/work/demo",
+    "triggers": [
+      "checks_finished"
+    ],
+    "url": "owner/repo#7"
+  },
+  "id": "c-1",
+  "type": "watch_pr",
+  "v": 1
+}

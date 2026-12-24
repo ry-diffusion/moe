@@ -1,0 +1,19 @@
+{
+  "data": {
+    "data": {
+      "adrs": [
+        {
+          "number": 7,
+          "status": "accepted",
+          "title": "Use a flag"
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "adrs"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

@@ -74,11 +74,13 @@ impl Host {
             return;
         };
         // The start queue (card #737): with it on and the slots full, the answer is a place in line, not a refusal.
-        let full = queue_enabled(&project) && self.wip_full(&project);
-        if let Err(e) = self.spawn_refusal_with(&project, &card, free, !full) {
-            let _ = tx.send(Err(e));
-            return;
-        }
+        let full = match self.spawn_check(&project, &card, free) {
+            Ok(full) => full,
+            Err(e) => {
+                let _ = tx.send(Err(e.text));
+                return;
+            }
+        };
         let mut paused = None;
         if full {
             store::log_card("brief", id, "brief", &brief);
@@ -115,6 +117,12 @@ impl Host {
             }
             Ok(None) => self.spawn_worker_go(&project, &card, brief, (agent_arg, model_arg), from, paused, tx),
         }
+    }
+
+    /// Whether card `card` may start now: the refusal, or whether the slots are full and the project's queue answers with a place in line.
+    pub(crate) fn spawn_check(&self, project: &Path, card: &moe_db::Card, free: Option<u64>) -> Result<bool, super::Refusal> {
+        let full = queue_enabled(project) && self.wip_full(project);
+        self.spawn_refusal_with(project, card, free, !full).map(|()| full)
     }
 
     /// Whether the project's worker slots are full (the number `wip_refusal` compares), or the machine-wide cap is (card #822).
@@ -192,6 +200,8 @@ impl Host {
         // Until the lease lands the cache already shows the holder (and the building lane): a second spawn sees the slot taken and the card as held.
         let mut held = card.clone();
         held.session_key = Some(skey.clone());
+        // With no lease clock the card would read as the orchestrator's own (`orchestrator_holds`), which takes no slot.
+        held.lease_until = Some(moe_db::now() + LEASE.as_secs() as i64);
         if held.lane == "inbox" {
             held.lane = "building".into();
         }

@@ -219,7 +219,8 @@ use std::path::PathBuf;
 use moe_db::Card;
 
 use crate::host::Host;
-use super::resume;
+use super::{Refusal, resume};
+use moe_proto::Reason;
 
 /// The merge a ready card asks for, once the host agreed to it. It runs on a gate slot thread, never on the UI.
 #[derive(Debug, Clone)]
@@ -307,8 +308,8 @@ pub fn integrate_gate_config(project: &Path, card: i64, rev: &str) -> GateConfig
 /// Why an integrate did not start.
 #[derive(Debug, PartialEq)]
 pub enum IntegrateRefusal {
-    /// The answer for the caller.
-    Said(String),
+    /// The answer for the caller, and the rule behind it.
+    Said(Refusal),
     /// The pre-integrate consequences report is missing: the shell asks for it, and the caller retries when it appears.
     NeedsReport(Box<Card>, String),
 }
@@ -337,25 +338,24 @@ pub struct Sweep {
 }
 
 impl Host {
-    /// Decides whether card `id` may be integrated now and, if so, marks the host as merging (merges are serial).
-    /// The pre-merge marker is written first: a crash mid-integrate is found from it and the checkout.
-    /// `project` is the path the caller named (the merge, the notices and the sweep use it as given).
-    pub fn request_integrate(&mut self, id: i64, project: &Path) -> Result<IntegrateJob, IntegrateRefusal> {
-        use IntegrateRefusal::Said;
-        let card = self.cached_card(id).ok_or_else(|| Said("no such card".into()))?;
+    /// Why card `id` may not be integrated now, or what its integrate merges. Changes nothing: [`Self::request_integrate`] and the screen's
+    /// button (card #1125) ask the same question.
+    pub fn integrate_check(&self, id: i64) -> Result<(Card, String, DiffRevision), IntegrateRefusal> {
+        let said = |reason, text: String| IntegrateRefusal::Said(Refusal::new(reason, text));
+        let card = self.cached_card(id).ok_or_else(|| said(Reason::CardNotFound, "no such card".into()))?;
         if let Some(pack) = card.pack_id.filter(|p| self.cached_card(*p).is_some_and(|k| k.lane != "done")) {
-            return Err(Said(format!("card {id_code} is a member of bundle {pack_code}: members are not integrated alone. Integrate the bundle ({pack_code}); its completed members go to done with it", id_code = crate::store::code_of(id), pack_code = crate::store::code_of(pack))));
+            return Err(said(Reason::CardInBundle, format!("card {id_code} is a member of bundle {pack_code}: members are not integrated alone. Integrate the bundle ({pack_code}); its completed members go to done with it", id_code = crate::store::code_of(id), pack_code = crate::store::code_of(pack))));
         }
         if card.lane != "ready" {
-            return Err(Said(format!("card {id_code} is in {}, not ready: only ready cards are integrated", card.lane, id_code = crate::store::code_of(id))));
+            return Err(said(Reason::CardWrongLane, format!("card {id_code} is in {}, not ready: only ready cards are integrated", card.lane, id_code = crate::store::code_of(id))));
         }
         if let Some(list) = super::blockers_list(id) {
-            return Err(Said(format!("card {id_code} cannot be integrated while blocked by {list}", id_code = crate::store::code_of(id))));
+            return Err(said(Reason::CardBlocked, format!("card {id_code} cannot be integrated while blocked by {list}", id_code = crate::store::code_of(id))));
         }
         if self.integrating.is_some() {
-            return Err(Said("another card is being integrated; merges are serial. Try again when it is done.".into()));
+            return Err(said(Reason::IntegrateBusy, "another card is being integrated; merges are serial. Try again when it is done.".into()));
         }
-        let branch = card.branch.clone().ok_or_else(|| Said("this card has no branch to merge".into()))?;
+        let branch = card.branch.clone().ok_or_else(|| said(Reason::NoBranch, "this card has no branch to merge".into()))?;
         let Some(revision) = super::consequences::ready_diff_revision(&card, &self.consequences) else {
             let msg = format!("card {id_code} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card.", id_code = crate::store::code_of(id));
             return Err(IntegrateRefusal::NeedsReport(Box::new(card), msg));
@@ -363,8 +363,16 @@ impl Host {
         let why = self.read_hold(&card);
         if !why.is_empty() {
             let record = moe_core::consequences::read_record(&crate::store::code_of(id), "<your decision>");
-            return Err(Said(format!("card {id_code} is held until the orchestrator reads its diff ({}). Read it, then board_decide card={id_code} text \"{record}\"; integrate works after that.", why.join("; "), id_code = crate::store::code_of(id))));
+            return Err(said(Reason::NeedsRead, format!("card {id_code} is held until the orchestrator reads its diff ({}). Read it, then board_decide card={id_code} text \"{record}\"; integrate works after that.", why.join("; "), id_code = crate::store::code_of(id))));
         }
+        Ok((card, branch, revision))
+    }
+
+    /// Decides whether card `id` may be integrated now and, if so, marks the host as merging (merges are serial).
+    /// The pre-merge marker is written first: a crash mid-integrate is found from it and the checkout.
+    /// `project` is the path the caller named (the merge, the notices and the sweep use it as given).
+    pub fn request_integrate(&mut self, id: i64, project: &Path) -> Result<IntegrateJob, IntegrateRefusal> {
+        let (card, branch, revision) = self.integrate_check(id)?;
         let gated = crate::store::read("events", |db| db.events(id)).and_then(|ev| gated_tree(id, &ev));
         self.integrating = Some(id);
         crate::store::log_card("gate log", id, "gate", &format!("{}base={} head={}", resume::INTEGRATE_STARTED, revision.base, revision.head));
@@ -477,24 +485,24 @@ impl Host {
     /// the merge and the gates on its runtime and answers at once. The end lands back as a mailbox message ([`Self::integrate_end`]); the shell
     /// hears it through [`crate::work::Done`] and a toast, and the UI never waits for it.
     /// `Err` is what the caller is told; a missing pre-integrate report is requested here and the caller retries when it appears.
-    pub fn integrate_start(&mut self, id: i64, project: &Path) -> Result<String, String> {
+    pub fn integrate_start(&mut self, id: i64, project: &Path) -> Result<String, Refusal> {
         self.integrate_start_with(id, project, Box::new(|job| Box::pin(job.run())))
     }
 
     /// [`Self::integrate_start`] with the runner given (a test passes a slow or a gated one).
-    pub fn integrate_start_with(&mut self, id: i64, project: &Path, runner: IntegrateRunner) -> Result<String, String> {
+    pub fn integrate_start_with(&mut self, id: i64, project: &Path, runner: IntegrateRunner) -> Result<String, Refusal> {
         let job = match self.request_integrate(id, project) {
             Ok(job) => job,
             Err(IntegrateRefusal::Said(e)) => return Err(e),
             Err(IntegrateRefusal::NeedsReport(card, msg)) => {
                 self.consequences_before_integrate(&card, true);
-                return Err(msg);
+                return Err(Refusal::new(Reason::ReportPending, msg));
             }
         };
         let Some(me) = self.mailbox.clone() else {
             // Nobody to land the end on: the lock is released at once, as the end would have.
             self.integrating = None;
-            return Err("the host has no mailbox".into());
+            return Err(Refusal::new(Reason::Refused, "the host has no mailbox"));
         };
         let (branch, project) = (job.branch.clone(), job.project.clone());
         let branch_for_note = branch.clone();
@@ -935,7 +943,7 @@ mod tests {
     fn the_host_serialises_merges_and_maps_every_end_to_an_outcome() {
         let mut h = Host::new();
         let project = Path::new("/tmp/integrate-host");
-        assert_eq!(h.request_integrate(404, project).unwrap_err(), IntegrateRefusal::Said("no such card".into()));
+        assert_eq!(h.request_integrate(404, project).unwrap_err(), IntegrateRefusal::Said(Refusal::new(Reason::CardNotFound, "no such card")));
         let mut card = Card { id: 31, project: "/tmp/integrate-host".into(), lane: "building".into(), branch: Some("moe/card-31".into()), ..Default::default() };
         h.put_card_in_cache(&card);
         let IntegrateRefusal::Said(e) = h.request_integrate(31, project).unwrap_err() else { panic!("a lane refusal says so") };

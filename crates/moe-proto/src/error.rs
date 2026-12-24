@@ -66,6 +66,66 @@ pub enum Reason {
     SystemFailed,
     /// Only a running window can do it, and there is none.
     NeedsWindow,
+    CardNotFound,
+    /// The card's column does not allow it.
+    CardWrongLane,
+    /// The card is a member of a bundle: the bundle is what moves, starts and lands.
+    CardInBundle,
+    /// The dependencies name a card that does not exist, the card itself or a circle.
+    DependencyInvalid,
+    /// A rule of the bundles refused it; its words are in `message`.
+    BundleRefused,
+    /// The consequences report is not ready yet; Moe is computing it.
+    ReportPending,
+    /// Only the orchestrator may record it.
+    OrchestratorOnly,
+    /// No such engine.
+    EngineUnknown,
+    /// The command changes nothing: it named no field, card or frame, or the session is there already.
+    NothingToChange,
+    /// The card has no linked frames.
+    NoDesign,
+    /// The design tool is not open, or did not answer.
+    DesignUnavailable,
+    /// The text is not a pull request.
+    PullRequestInvalid,
+    /// No such event to watch a pull request for.
+    TriggerUnknown,
+    WatcherNotFound,
+    /// There are too many of them already.
+    TooMany,
+    /// Another rule of the board; its words are in `message`.
+    Refused,
+    /// An open card has to finish first.
+    CardBlocked,
+    /// The card has a worker already.
+    CardHasWorker,
+    CardNoWorker,
+    /// Every worker slot is taken, in the project or in the machine.
+    LimitReached,
+    /// The number is out of the range the setting takes.
+    LimitInvalid,
+    DiskLow,
+    /// The project has no base branch yet.
+    NoBaseBranch,
+    /// The project does not use the start queue.
+    QueueOff,
+    RoleUnknown,
+    /// A model is of an engine: it needs one.
+    ModelNeedsEngine,
+    /// Another card is being integrated; they go one at a time.
+    IntegrateBusy,
+    /// The card has no branch to merge.
+    NoBranch,
+    /// A sensitive card waits for the orchestrator to read its diff.
+    NeedsRead,
+    /// The project's checkout is on another branch or has changes that are not committed.
+    CheckoutNotReady,
+    DecisionNotFound,
+    AlreadyOverturned,
+    /// The rules file does not parse; what is wrong is in `message`.
+    RulesInvalid,
+    AdrNotFound,
     /// The item is not a message of the user, or is gone.
     MessageNotFound,
     /// The agent is working: wait for the turn to end.
@@ -80,20 +140,16 @@ pub enum Reason {
     TaskNotFound,
     /// The task ended already, or is one of Moe's own checks.
     TaskNotCancellable,
-    WatchNotFound,
     /// The message left the queue, or another action on it is still under way.
     QueuedGone,
     /// The agent kept the queued message.
     AgentRefused,
     /// The agent ran already: another engine is a migration.
     AlreadyStarted,
-    AgentNotFound,
     AccountNotFound,
     ModelNotFound,
     EffortNotFound,
     ModeNotFound,
-    /// The session is on that engine, account and model already.
-    NothingToChange,
     EmptyRule,
     /// The memory has this rule already.
     RuleExists,

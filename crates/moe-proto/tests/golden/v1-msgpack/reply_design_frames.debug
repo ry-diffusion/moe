@@ -1,0 +1,24 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: DesignFrames(
+            DesignFrames {
+                frames: [
+                    DesignFrame {
+                        doc: "doc-1",
+                        page: "Page 1",
+                        frame: 12,
+                        name: "Home",
+                    },
+                ],
+            },
+        ),
+    },
+}

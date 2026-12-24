@@ -1,0 +1,9 @@
+{
+  "data": {
+    "limit": 3,
+    "project": "/work/demo"
+  },
+  "id": "c-1",
+  "type": "set_worker_limit",
+  "v": 1
+}

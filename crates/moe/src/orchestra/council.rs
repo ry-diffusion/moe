@@ -4,13 +4,12 @@ use moe_proto::{ErrorCode, Overturned, ProtoError, Reply, RequestId, SettingsVal
 use crate::app::Moe;
 use moe_host::store;
 use moe_host::orchestra::autopilot_enabled;
-use moe_host::orchestra::council::{set_fsd, OverturnRefusal, ts};
+use moe_host::orchestra::council::{OverturnRefusal, ts};
 
 impl Moe {
     /// Turns FSD on or off and says right away what changes, since it applies to running workers too.
-    pub fn toggle_fsd(&mut self, project: &Path, on: bool, cx: &mut Context<Self>) {
+    pub fn fsd_toggled(&mut self, project: &Path, on: bool, cx: &mut Context<Self>) {
         use moe_core::notice::{Color, Notification, Progress};
-        set_fsd(project, on);
         let title = self.i18n.t(if on { "fsd-toast-on" } else { "fsd-toast-off" });
         let mut body = if on { self.i18n.t("fsd-toast-on-body") } else { self.i18n.t("fsd-toast-off-body") };
         if on && !autopilot_enabled(project, self.coordinator(project).is_some()) {
@@ -32,17 +31,16 @@ impl Moe {
     /// The flag flips atomically on moe-io and everything after it depends on whether it did, so the flip is an awaited
     /// `store::call`, never a `send`, and the reply of command `rid` (client `cid`) goes out only after it landed.
     pub fn council_overturn(&mut self, cid: u64, rid: RequestId, id: i64, cx: &mut Context<Self>) {
-        let refuse = move |this: &Moe, code: ErrorCode, message: &str| {
-            this.hub.reply(cid, rid, Err(ProtoError::new(code, message)), ts());
+        let refuse = move |this: &Moe, e: ProtoError| {
+            this.hub.reply(cid, rid, Err(e), ts());
             this.hub.flush(ts());
         };
         let checked = self.door_overturn_check(id);
         cx.spawn(async move |this, cx| {
             let (d, project) = match checked.await {
                 Some(Ok(found)) => found,
-                Some(Err(OverturnRefusal::NoSuchDecision)) => return drop(this.update(cx, |this, _| refuse(this, ErrorCode::NotFound, "there is no such council decision"))),
-                Some(Err(OverturnRefusal::AlreadyOverturned)) => return drop(this.update(cx, |this, _| refuse(this, ErrorCode::Conflict, "the decision was overturned already"))),
-                None => return drop(this.update(cx, |this, _| refuse(this, ErrorCode::Internal, "the host is not answering"))),
+                Some(Err(e)) => return drop(this.update(cx, |this, _| refuse(this, e.into()))),
+                None => return drop(this.update(cx, |this, _| refuse(this, ProtoError::new(ErrorCode::Internal, "the host is not answering")))),
             };
             let flipped = store::call("overturn", move |db| db.overturn_council_decision(id)).await;
             let plan = if flipped == Some(true) { this.update(cx, |this, _| this.door_overturned(d, id)).ok() } else { None };
@@ -58,7 +56,7 @@ impl Moe {
                         Ok(Reply::from(Overturned { decision: id, overturned: true }))
                     }
                     // Somebody else flipped it between the check and the write: the flip is the one atomic step.
-                    Some(false) => Err(ProtoError::new(ErrorCode::Conflict, "the decision was overturned already")),
+                    Some(false) => Err(OverturnRefusal::AlreadyOverturned.into()),
                     None => Err(ProtoError::new(ErrorCode::Internal, "the overturn could not be saved")),
                 };
                 this.hub.reply(cid, rid, reply, ts());
