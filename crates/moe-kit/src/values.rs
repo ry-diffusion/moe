@@ -118,6 +118,11 @@ pub const TOAST_BOTTOM: f32 = z(110.0);
 /// Where a notice's second line starts: under the title, after the mark.
 pub const TOAST_INDENT: f32 = SP_2 + z(13.0);
 
+/// Nothing to press is smaller than this, and a measure is allowed to be this far off before `check.rs` calls it wrong: Rune puts boxes on whole
+/// pixels and a line of text is a fraction taller or shorter than its box.
+pub const HIT_MIN: f32 = GLYPH_MD;
+pub const ROUNDING: f32 = 1.0;
+
 /// The line that shows where a row that is dragged will go.
 pub const DROP_LINE: f32 = z(2.0);
 /// The branch of the project under the pointer is cut at this width, so that the project's name keeps the larger part.

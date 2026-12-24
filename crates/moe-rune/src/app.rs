@@ -1,6 +1,7 @@
 //! The window: its state, the turn that moves messages between the Host and the [`model`](crate::model), and the Rune app around them.
 
 use moe_i18n::{I18n, Lang};
+use moe_kit::check::watch;
 use moe_kit::floating::Glass;
 use moe_kit::lens::LensCompositor;
 use moe_kit::motion::Feel;
@@ -13,6 +14,7 @@ use rune::{App, AppSpec, TextEdit, Tx, WakeKey, Waker};
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
+use crate::parts::part;
 use crate::project::{self, Asked};
 use crate::view::{github::Form, view};
 
@@ -469,6 +471,7 @@ pub fn app(state: State) -> App<State> {
     // Only when it is used: with a compositor installed Rune needs a graphics card even to draw one image without a window.
     let lens = Glass::pick(false, state.lens, cfg!(target_os = "macos")) == Glass::Lens;
     let app = spec.with_state(state).chrome(CHROME);
+    let app = app.on_frame_drawn(watch(part));
     if lens {
         app.effect_compositor(LensCompositor::default())
     } else {

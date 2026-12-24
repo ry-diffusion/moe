@@ -4,6 +4,7 @@ use rune::{El, Vec2, col, el, icon, row, runtime_slot, text};
 use rune_kit::{Dialog, Kit, State, Toast, ToastRegion};
 
 use crate::button::{forget_press, last_press, pressable};
+use crate::check::LINE_OF_LIST;
 use crate::controls::{Tone, ink};
 use crate::icons;
 use crate::motion::{fade, grow, moves};
@@ -129,7 +130,8 @@ pub fn notice_body(k: &Kit, n: Notice, ends: impl IntoIterator<Item = El>) -> El
         let words = text(d).font(k.ty.small).color(k.c.text_muted);
         row().w_full().pl(TOAST_INDENT).child(words.wrap().w_full())
     });
-    col().w_full().child(line).children(detail)
+    let line = col().w_full().trace_name(LINE_OF_LIST).child(line);
+    line.children(detail)
 }
 
 fn small_button(k: &Kit, key: &str, name: String, content: El) -> El {
