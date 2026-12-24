@@ -191,6 +191,8 @@ pub struct Model {
     pub rows_rev: u64,
     /// How many sessions wait for the person, in the list of chats and in the one of projects.
     pub waiting: [usize; 2],
+    /// How many sessions of the list shown are at work.
+    pub at_work: usize,
     /// What the person opened or closed in this window, by the key of the row.
     folds: HashMap<String, bool>,
     /// The sessions that stopped working and were not opened since.
@@ -235,6 +237,7 @@ impl Default for Model {
             rows: Arc::default(),
             rows_rev: 0,
             waiting: [0; 2],
+            at_work: 0,
             folds: HashMap::new(),
             finished: HashSet::new(),
             digests: HashMap::new(),
@@ -402,7 +405,8 @@ impl Model {
         let look = self.look();
         let rows = tree::build(&look);
         let waiting = [Tab::Chats, Tab::Code].map(|tab| tree::waiting(&look, tab));
-        self.waiting = waiting;
+        let at_work = tree::at_work(&look);
+        (self.waiting, self.at_work) = (waiting, at_work);
         if *self.rows != rows {
             self.rows = Arc::new(rows);
             self.rows_rev += 1;

@@ -16,6 +16,22 @@ pub struct Artifact {
 
 pub const KINDS: [&str; 7] = ["markdown", "chart", "svg", "diff", "code", "html", "mermaid"];
 
+impl Artifact {
+    /// Whether it opens in a browser.
+    pub fn opens_in_browser(&self) -> bool {
+        matches!(self.kind.as_str(), "html" | "svg")
+    }
+}
+
+/// Writes an HTML or SVG artifact to the temp file a browser opens (the browser sandboxes it); the same content is the same file.
+pub fn browser_file(content: &str, kind: &str) -> std::io::Result<std::path::PathBuf> {
+    let dir = std::env::temp_dir().join("moe-artifacts");
+    let path = dir.join(format!("{:x}.{}", content.len() ^ content.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)), if kind == "svg" { "svg" } else { "html" }));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(&path, content)?;
+    Ok(path)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChartKind {
     Bar,

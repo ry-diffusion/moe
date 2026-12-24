@@ -227,14 +227,6 @@ impl Moe {
 
 impl Moe {
     // ---- migrate (ADR 0017/0018) ----
-    /// The coordinator's prompt for a migration: the board of `cwd` with the sessions on it.
-    pub(crate) fn door_coordinator_prompt(&self, cwd: std::path::PathBuf, cards: Vec<moe_db::Card>) -> impl std::future::Future<Output = Option<String>> + Send + 'static + use<> {
-        self.hcall_async("door_coordinator_prompt", move |host| {
-            let board = moe_host::orchestra::cards_json(&cards, &host.sessions);
-            moe_host::orchestra::coordinator_prompt(&cwd, &board)
-        })
-    }
-
     pub(crate) fn door_limit_mode(&self) -> moe_core::sleep::LimitMode {
         self.snap.limit_mode
     }
@@ -365,13 +357,6 @@ impl Moe {
         self.hpost("door_plant_fork", move |host| host.plant_fork(id, seed));
     }
 
-    /// Posted (card #536): the composer is filled from the snapshot's copy of the message, the Host cuts the conversation and saves.
-    pub(crate) fn door_rewind_session(&self, sid: u64, idx: usize) {
-        self.hpost("door_rewind_session", move |host| {
-            host.rewind_session(sid, idx);
-        });
-    }
-
     /// Posted: the Host stops the agent and saves, in the mailbox's order (card #536).
     pub(crate) fn door_halt_session(&self, sid: u64) {
         self.hpost("door_halt_session", move |host| host.halt_session(sid));
@@ -452,14 +437,6 @@ impl Moe {
         if let Some(s) = host.session(sid) {
             host.plugins.emit(moe_plugins::wit::Event::Focus(moe_host::plugin_glue::wit_session(s)));
         }
-        });
-    }
-
-    /// The notices held for coordinator `id` go with its /clear.
-    pub(crate) fn door_forget_coord_notices(&self, id: u64) {
-        self.hpost("door_forget_coord_notices", move |host| {
-        host.coord_queue.remove(&id);
-        host.coord_later.remove(&id);
         });
     }
 }

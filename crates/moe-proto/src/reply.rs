@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, Migrating, ProjectRules, Watchers};
-use crate::{CardView, Item, Lane, ProtoError, SessionInfo, SettingsValues};
+use crate::{CardView, Composer, Draft, FoundItems, Item, Lane, Places, ProtoError, SessionInfo, SettingsValues, TaskOutput, TasksReply};
 
 /// What a command answers with. `kind` is the answer's shape, not the command's name: `send` and `steer`
 /// both answer [`Reply::Delivered`].
@@ -52,6 +52,12 @@ pub enum Reply {
     Ack,
     /// The answer to `Ping`.
     Pong,
+    Composer(Composer),
+    FoundItems(FoundItems),
+    SessionTasks(TasksReply),
+    TaskOutput(TaskOutput),
+    Places(Places),
+    Draft(Draft),
     /// An answer shape from a newer daemon, or a `result` from before replies were typed.
     #[serde(other)]
     Unknown,
@@ -62,7 +68,8 @@ impl Reply {
     pub const KINDS: &'static [&'static str] = &[
         "projects", "sessions", "session", "transcript_page", "session_digest", "search_hits", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
         "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices",
-        "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "ack", "pong", "unknown",
+        "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "ack", "pong",
+        "composer", "found_items", "session_tasks", "task_output", "places", "draft", "unknown",
     ];
 
     /// The wire `kind`. No wildcard: a new variant fails to compile until it is named here and in [`Self::KINDS`].
@@ -105,6 +112,12 @@ impl Reply {
             Reply::Migrating(_) => "migrating",
             Reply::Ack => "ack",
             Reply::Pong => "pong",
+            Reply::Composer(_) => "composer",
+            Reply::FoundItems(_) => "found_items",
+            Reply::SessionTasks(_) => "session_tasks",
+            Reply::TaskOutput(_) => "task_output",
+            Reply::Places(_) => "places",
+            Reply::Draft(_) => "draft",
             Reply::Unknown => "unknown",
         }
     }
@@ -177,6 +190,12 @@ responses! {
     ProjectRules(ProjectRules) = "project_rules",
     Adrs(Adrs) = "adrs",
     Migrating(Migrating) = "migrating",
+    Composer(Composer) = "composer",
+    FoundItems(FoundItems) = "found_items",
+    SessionTasks(TasksReply) = "session_tasks",
+    TaskOutput(TaskOutput) = "task_output",
+    Places(Places) = "places",
+    Draft(Draft) = "draft",
 }
 
 impl Response for CardView {

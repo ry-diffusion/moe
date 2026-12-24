@@ -77,11 +77,106 @@ fn a_rewind_shows_the_conversation_up_to_the_message_and_then_the_new_one(cx: &m
     m.update(vcx, |m, _| for i in 0..6 { say(m, id, &format!("m{i}")) });
     sync_mirror_of(&m, vcx, &[key]);
     m.update(vcx, |m, _| assert_eq!(on_screen(m, key).len(), 6));
-    m.update(vcx, |m, _| m.door_rewind_session(id, 2));
+    m.update(vcx, |m, _| m.hpost("rewind", move |h| drop(h.rewind_session(id, 2))));
     settle(&m, vcx);
     sync_mirror_of(&m, vcx, &[key]);
     m.update(vcx, |m, _| assert_eq!(on_screen(m, key), ["m0", "m1"], "the rows after the message are gone"));
     m.update(vcx, |m, _| say(m, id, "again"));
     sync_mirror_of(&m, vcx, &[key]);
     m.update(vcx, |m, _| assert_eq!(on_screen(m, key), ["m0", "m1", "again"]));
+}
+
+/// Card #1150: when the files cannot go back, the conversation stays and the window says so; without files it goes back and the message
+/// returns to the composer.
+#[gpui::test]
+fn a_rewind_whose_files_fail_keeps_the_conversation_and_says_so(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "p1150-rewind", "chat", "/nonexistent/p1150-rewind");
+    m.update(vcx, |m, cx| {
+        for i in 0..3 { say(m, id, &format!("m{i}")) }
+        m.select(id, cx);
+    });
+    settle(&m, vcx);
+    let items = |m: &mut Moe| m.with_host(move |h| h.session(id).unwrap().t.items.len());
+    m.update_in(vcx, |m, w, cx| m.perform_rewind(id, 1, true, w, cx));
+    // Git is asked off the actor: wait for the answer, whatever thread it comes from.
+    for _ in 0..200 {
+        settle(&m, vcx);
+        if m.update(vcx, |m, _| !m.toasts.shown().is_empty()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    m.update(vcx, |m, cx| {
+        assert!(!m.toasts.shown().is_empty(), "the user is told");
+        assert_eq!(items(m), 3);
+        assert_eq!(m.composer.read(cx).value().to_string(), "");
+    });
+    m.update_in(vcx, |m, w, cx| m.perform_rewind(id, 1, false, w, cx));
+    settle(&m, vcx);
+    m.update(vcx, |m, cx| {
+        assert_eq!(items(m), 1);
+        assert_eq!(m.composer.read(cx).value().to_string(), "m1");
+    });
+}
+
+/// Card #1150: the answer of a rewind comes late. What was typed meanwhile stays, after the message that comes back.
+#[gpui::test]
+fn a_draft_typed_before_the_rewind_answers_is_kept(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "p1150-draft", "chat", "/tmp/p1150-draft");
+    m.update(vcx, |m, cx| {
+        for i in 0..3 { say(m, id, &format!("m{i}")) }
+        m.select(id, cx);
+    });
+    settle(&m, vcx);
+    m.update_in(vcx, |m, w, cx| {
+        m.perform_rewind(id, 1, false, w, cx);
+        m.composer.update(cx, |s, cx| s.set_value("typed since", w, cx));
+        m.files = vec![moe_core::FileRef { path: "/tmp/p1150-draft/a.txt".into(), ..Default::default() }];
+    });
+    settle(&m, vcx);
+    m.update(vcx, |m, cx| {
+        assert_eq!(m.composer.read(cx).value().to_string(), "m1\n\ntyped since");
+        assert_eq!(m.files.len(), 1, "what was attached stays too");
+    });
+}
+
+/// Card #1150: the composer is one for every session. A message that comes back while another session is open waits for its own.
+#[gpui::test]
+fn a_message_that_comes_back_waits_for_its_own_session(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "p1150-mine", "chat", "/tmp/p1150-mine");
+    let other = add_session(&m, vcx, "p1150-other", "chat", "/tmp/p1150-other");
+    m.update(vcx, |m, cx| {
+        for i in 0..3 { say(m, id, &format!("m{i}")) }
+        m.select(id, cx);
+    });
+    settle(&m, vcx);
+    m.update_in(vcx, |m, w, cx| {
+        m.perform_rewind(id, 1, false, w, cx);
+        m.select(other, cx);
+        m.composer.update(cx, |s, cx| s.set_value("for the other", w, cx));
+    });
+    let draw = |vcx: &mut gpui::VisualTestContext| {
+        settle(&m, vcx);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    };
+    draw(vcx);
+    m.update(vcx, |m, cx| {
+        assert_eq!(m.current_id(), Some(other));
+        assert_eq!(m.with_host(move |h| h.session(id).unwrap().t.items.len()), 1, "the rewind was done");
+        assert_eq!(m.composer.read(cx).value().to_string(), "for the other");
+        assert_eq!(m.rewound.len(), 1, "it is kept");
+    });
+    m.update_in(vcx, |m, w, cx| {
+        m.composer.update(cx, |s, cx| s.set_value("", w, cx));
+        m.select(id, cx);
+    });
+    draw(vcx);
+    m.update(vcx, |m, cx| {
+        assert_eq!(m.composer.read(cx).value().to_string(), "m1");
+        assert!(m.rewound.is_empty());
+    });
 }

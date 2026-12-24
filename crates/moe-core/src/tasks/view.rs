@@ -85,7 +85,31 @@ pub struct TasksView {
     pub remotes: Vec<RemoteSum>,
 }
 
+/// The tasks as one session sees them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SessionTasks {
+    /// The session's runs and its card's gates: the running ones first, then the waiting, then the ended ones, newest first.
+    pub mine: Vec<TaskItem>,
+    /// Live tasks of other sessions and projects on this machine.
+    pub others: usize,
+    pub queues: Vec<QueueSum>,
+    pub heavy: (usize, usize, usize),
+    pub remotes: Vec<RemoteSum>,
+}
+
 impl TasksView {
+    /// [`Self::for_session`] in the order it is shown, with the machine's queues.
+    pub fn of_session(self, key: &str, card: Option<i64>) -> SessionTasks {
+        let (mine, others) = self.for_session(Some(key), card);
+        let mut mine: Vec<TaskItem> = mine.into_iter().cloned().collect();
+        mine.sort_by_key(|t| (match t.state {
+            State::Running => 0,
+            State::Queued => 1,
+            _ => 2,
+        }, t.ended_ago.unwrap_or(0)));
+        SessionTasks { mine, others, queues: self.queues, heavy: self.heavy, remotes: self.remotes }
+    }
+
     /// The items of one session (its runs), then Moe's own tasks of its card, for the item; the rest of this machine is a count.
     pub fn for_session(&self, key: Option<&str>, card: Option<i64>) -> (Vec<&TaskItem>, usize) {
         let mine: Vec<&TaskItem> = self.items.iter().filter(|i| (key.is_some() && i.session.as_deref() == key) || (i.moe && card.is_some() && i.card == card)).collect();

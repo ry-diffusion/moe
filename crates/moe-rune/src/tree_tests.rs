@@ -91,17 +91,8 @@ fn the_tree_has_the_sections_the_projects_and_their_sessions_in_the_hosts_order(
             "project-proj-d",
         ]
     );
-    // Neither the archived one nor the chat; the board's workers are one row.
-    assert_eq!(ids(&rows)[..4], ["s0", "s1", "s2", "s5"]);
-    let workers = find(&rows, "workers-/exemplo/proj-a");
-    assert!(matches!(
-        workers,
-        Row::Workers {
-            count: 1,
-            folded: true,
-            ..
-        }
-    ));
+    // The board's worker is right under the project; neither the archived one nor the chat is there.
+    assert_eq!(ids(&rows)[..5], ["s6", "s0", "s1", "s2", "s5"]);
     // Nothing goes on in the last one, so it is closed.
     assert_eq!(find(&rows, D).folded(), Some(true));
     let Row::Project { name, .. } = find(&rows, C) else {
@@ -111,9 +102,43 @@ fn the_tree_has_the_sections_the_projects_and_their_sessions_in_the_hosts_order(
 }
 
 #[test]
+fn of_many_workers_the_ones_at_work_come_first_and_the_others_wait_behind_a_row() {
+    let mut s = seen();
+    // Six of them: 0 and 5 are at work, and 7 waits for the person.
+    for i in (0..8).filter(|i| *i != 3 && *i != 4) {
+        s.sessions[i].place.as_mut().unwrap().role = "worker".into();
+        s.sessions[i].place.as_mut().unwrap().project = Some("/exemplo/proj-a".into());
+    }
+    for i in [1, 2] {
+        s.sessions[i].place.as_mut().unwrap().waiting = false;
+    }
+    s.sessions[7].place.as_mut().unwrap().waiting = true;
+    let more = "workers-/exemplo/proj-a";
+    let rows = s.all();
+    assert_eq!(ids(&rows)[..5], ["s0", "s5", "s1", "s2", "s6"]);
+    let left_out = |rows: &[Row]| match find(rows, more) {
+        Row::Workers {
+            count,
+            folded,
+            mark,
+            ..
+        } => (*count, *folded, *mark),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(left_out(&rows), (1, true, Mark::Waiting));
+    s.folds.insert(more.into(), false);
+    let rows = s.all();
+    assert_eq!(ids(&rows)[..6], ["s0", "s5", "s1", "s2", "s6", "s7"]);
+    assert!(!left_out(&rows).1);
+    // What a filter found is all there.
+    s.folds.clear();
+    let rows = s.rows(Filter::Idle, Tab::Code);
+    assert!(rows.iter().all(|r| !matches!(r, Row::Workers { .. })));
+}
+
+#[test]
 fn a_worker_has_its_cards_code_and_a_session_of_no_project_is_elsewhere() {
     let mut s = seen();
-    s.folds.insert("workers-/exemplo/proj-b".into(), false);
     s.sessions[8].cwd = "/outra/pasta".into();
     let rows = s.all();
     let Row::Session { card, worker, .. } = find(&rows, "session-s7") else {
@@ -184,7 +209,7 @@ fn what_is_dropped_on_a_row_goes_where_the_line_shows() {
         // A session stays in its project, and a worker with its card.
         ("session-s0", "session-s8", true),
         ("session-s0", A, true),
-        ("workers-/exemplo/proj-a", D, true),
+        ("session-s6", D, true),
     ] {
         assert_eq!(drop(from, onto, after), None, "{from} on {onto}");
     }
@@ -197,7 +222,7 @@ fn a_session_moves_inside_its_project_and_can_be_put_back() {
     let cmd = drop_on(&s.all(), &s.sessions, "session-s0", "session-s2", true).unwrap();
     let back = crate::writes::undo(&cmd, &s.projects, &s.sessions).unwrap();
     s.after(&cmd);
-    assert_eq!(ids(&s.all())[..4], ["s1", "s2", "s0", "s5"]);
+    assert_eq!(ids(&s.all())[1..5], ["s1", "s2", "s0", "s5"]);
     s.after(&back);
     assert_eq!(ids(&s.all()).join(" "), before);
     let still = drop_on(&s.all(), &s.sessions, "session-s0", "session-s1", false);
@@ -220,7 +245,7 @@ fn the_keyboard_takes_a_project_through_every_section_and_back() {
     }
     let up = step_to(&s.all(), &s.sessions, "session-s1", false).unwrap();
     s.after(&up);
-    assert_eq!(ids(&s.all())[..2], ["s1", "s0"]);
+    assert_eq!(ids(&s.all())[1..3], ["s1", "s0"]);
     assert_eq!(step_to(&s.all(), &s.sessions, "session-s1", false), None);
 }
 

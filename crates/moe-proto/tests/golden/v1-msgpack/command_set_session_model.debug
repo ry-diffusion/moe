@@ -1,0 +1,20 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: SetSessionModel {
+        session_id: "a1b2c3",
+        agent: Some(
+            "codex",
+        ),
+        model: Some(
+            "some-model",
+        ),
+        effort: Some(
+            "high",
+        ),
+    },
+}

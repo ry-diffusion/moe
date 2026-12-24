@@ -415,8 +415,6 @@ fn a_session_can_be_found_and_opened_with_the_mouse_alone_in_every_list() {
     assert_eq!(rt.state.model.tab, Tab::Chats);
     assert_eq!(rows(&rt), ["session-s4"]);
     command(&mut rt, 'e');
-    rt.click("workers-/exemplo/proj-a");
-    run(&mut rt, 0.3);
     rt.click("session-s6");
     run(&mut rt, 0.2);
     assert_eq!(rt.state.model.open.as_deref(), Some("s6"));

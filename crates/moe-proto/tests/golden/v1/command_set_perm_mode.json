@@ -1,0 +1,9 @@
+{
+  "data": {
+    "mode": "plan",
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "set_perm_mode",
+  "v": 1
+}

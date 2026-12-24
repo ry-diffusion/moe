@@ -1,0 +1,12 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: ReadTaskOutput {
+        session_id: "a1b2c3",
+        task: "t-9",
+    },
+}

@@ -24,6 +24,7 @@ pub mod repomap;
 pub mod resources;
 pub mod search;
 pub mod sidebar_layout;
+pub mod slash;
 pub mod sleep;
 pub mod starter;
 pub mod tasks;
