@@ -128,7 +128,10 @@ fn replace_files(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<usize
             removed += 1;
         }
     }
-    git_out(dir, &["checkout", target_ref, "--", "."], &[])?;
+    // Git refuses to check out a folder that had no file then: there is nothing to put back.
+    if !git_out(dir, &["ls-tree", "-r", "--name-only", target_ref, "--", "."], &[])?.is_empty() {
+        git_out(dir, &["checkout", target_ref, "--", "."], &[])?;
+    }
     Ok(removed)
 }
 
@@ -178,6 +181,29 @@ mod tests {
         assert!(!dir.join("extra.txt").exists(), "post-checkpoint file removed");
         assert_eq!(std::fs::read_to_string(dir.join("ignored.log")).unwrap(), "keep-me\n", "ignored file kept");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Card #1150: a message sent while the folder had no file goes back to that, in a new repository and in a folder of one with files.
+    #[test]
+    fn a_folder_that_had_no_file_goes_back_to_none() {
+        let dir = moe_tmp::TempPath::dir("moe-ckpt-empty");
+        git(&dir, &["init", "-q"]);
+        for (k, v) in [("user.email", "test@example.com"), ("user.name", "Test"), ("commit.gpgsign", "false")] {
+            git(&dir, &["config", k, v]);
+        }
+        capture(&dir, "refs/moe/t1").unwrap();
+        std::fs::write(dir.join("a.txt"), "x\n").unwrap();
+        assert_eq!(restore(&dir, "refs/moe/t1", "refs/moe/b1").unwrap().removed_files, 1);
+        assert!(!dir.join("a.txt").exists());
+
+        std::fs::write(dir.join("a.txt"), "x\n").unwrap();
+        let sub = dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        capture(&sub, "refs/moe/t2").unwrap();
+        std::fs::write(sub.join("b.txt"), "y\n").unwrap();
+        assert_eq!(restore(&sub, "refs/moe/t2", "refs/moe/b2").unwrap().removed_files, 1);
+        assert!(!sub.join("b.txt").exists());
+        assert!(dir.join("a.txt").exists(), "outside the folder nothing changes");
     }
 
     /// Card #1150: a file renamed only in its case comes back. The hook sees the folder as the checkout leaves it, so the order is checked
