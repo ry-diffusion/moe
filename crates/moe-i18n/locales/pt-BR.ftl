@@ -369,9 +369,10 @@ board-wip = { $n }/{ $max } trabalhando{ $waiting ->
 board-machine = máquina { $n }/{ $max }{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } na fila
-    }{ $workers ->
+    }
+board-machine-workers = { $machine } { $n }/{ $max } workers{ $waiting ->
         [0] {""}
-       *[other] {" · "}{ $workers } esperando o limite global
+       *[other] {" · "}{ $waiting } esperando vaga
     }
 card-heavy-place = máquina { $n }
 card-holds-slot = Prende uma vaga
@@ -1449,6 +1450,10 @@ set-machines-test = Testar conexão
 set-machines-testing = Testando a conexão…
 set-machines-running = Rodando agora: { $task }
 set-machines-queued = Esperando para rodar: { $task }
+set-machines-slots = Tarefas ao mesmo tempo: { $project }
+set-machines-this-mac = Este Mac
+set-machines-workers = Workers ao mesmo tempo · { $n } rodando agora
+set-machines-no-limit = sem limite
 set-machines-ok = Funciona: conectou sem senha.
 set-machines-tools = git e cargo estão instalados.
 set-machines-no-git = Falta o git lá: o Moe precisa dele para enviar o código.

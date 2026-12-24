@@ -256,8 +256,11 @@ mod tests {
         assert_eq!(wip(0, 0), "3/3 trabalhando");
         assert_eq!(wip(1, 0), "3/3 trabalhando · 1 esperando você");
         assert_eq!(wip(0, 2), "3/3 trabalhando · gates 2/2");
-        let machine = |w: usize, k: usize| I18n::new(Lang::PtBr).ta("board-machine", &[("n", 5.into()), ("max", 5.into()), ("waiting", w.into()), ("workers", k.into())]);
-        assert_eq!(machine(0, 0), "máquina 5/5");
-        assert_eq!(machine(2, 1), "máquina 5/5 · 2 na fila · 1 esperando o limite global");
+        let machine = |w: usize| I18n::new(Lang::PtBr).ta("board-machine", &[("n", 5.into()), ("max", 5.into()), ("waiting", w.into())]);
+        assert_eq!(machine(0), "máquina 5/5");
+        assert_eq!(machine(2), "máquina 5/5 · 2 na fila");
+        let workers = |w: usize| I18n::new(Lang::PtBr).ta("board-machine-workers", &[("machine", "devbox".into()), ("n", 6.into()), ("max", 6.into()), ("waiting", w.into())]);
+        assert_eq!(workers(0), "devbox 6/6 workers");
+        assert_eq!(workers(1), "devbox 6/6 workers · 1 esperando vaga");
     }
 }

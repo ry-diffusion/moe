@@ -105,6 +105,8 @@ pub enum Reason {
     LimitReached,
     /// The number is out of the range the setting takes.
     LimitInvalid,
+    /// No machine with this name in the user's list.
+    MachineNotFound,
     DiskLow,
     /// The project has no base branch yet.
     NoBaseBranch,

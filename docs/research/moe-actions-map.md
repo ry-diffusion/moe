@@ -147,7 +147,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | F3 | Parar o worker e devolver o card | 3, em dois lugares | não | `stop_card`, `stop`, `mcp:stop_session` | `host/mcp_serve.rs` | card ▸ "Parar e devolver", 2 | 5 |
 | F4 | Ligar a fila de início | 2 a 3, só com "detalhes" aberto | mudo | `set_start_queue`; ler: `get_board_settings`; **só neste computador** | `ui/board_view.rs` | cabeçalho ▸ "Fila", 2 | 5 |
 | F5 | Limite de workers do projeto | 3 | mudo | `set_worker_limit`; ler: `get_board_settings`; **só neste computador** | `app/view/sidebar_menus.rs` | cabeçalho ▸ "Fila", 2 | 5 |
-| F6 | Limite de workers no computador todo | **sem tela** (`global_wip`) | não | `set_global_worker_limit`; ler: `get_board_settings`; **só neste computador** | `host/orchestra/global_wip.rs` | cabeçalho ▸ "Fila" ▸ mesma folha, 2 | 5 |
+| F6 | Limite de workers de cada máquina (MOE-1175; antes, um só no computador todo) | 2, em Ajustes ▸ Máquinas | não | `set_machine_worker_limit`; ler: `list_machine_workers`; **só neste computador** | `host/orchestra/machine_wip.rs`, `app/settings_machines.rs` | Ajustes ▸ Máquinas, 2 | 5 |
 | F7 | Quantas tarefas pesadas, verificações e núcleos ao mesmo tempo | **sem tela** (`heavy_slots`, `gate_slots`, `jobserver_tokens`) | não | falta; **só neste computador** | `host/orchestra/heavy.rs`, `host/orchestra/gates.rs`, `host/jobserver.rs` | Ajustes ▸ Máquinas ▸ controle, 2 | 7 |
 | F8 | Rodar uma tarefa do projeto | só agente | não | falta; `mcp:run_task` | `host/run_task/` | painel Tarefas ▸ tarefa, 2 | 6 |
 | F9 | Ver e mudar as tarefas do projeto | editando `.moe/tasks.toml` | não | falta; **só neste computador** | `host/run_task/` | painel Tarefas ▸ "Editar", 2 | 6 |
@@ -261,7 +261,7 @@ A etapa entre parênteses é a que resolve. As da etapa 5 já têm comando ([ADR
 | Parar o worker e devolver o card num gesto só | F3 | 5 |
 | Integrar agora | I1 | 5 |
 | Mudar as verificações do projeto; ler e registrar ADRs | I8, I9 | 5 |
-| Limite de workers no computador todo | F6 | 5 |
+| Limite de workers de cada máquina | F6 | 5 |
 | Rodar, ver e mudar as tarefas do projeto | F8, F9 | 6 |
 | Abrir e fechar abas do terminal | N3 | 6 |
 | Responder comentário de design | Q12 | 6 |

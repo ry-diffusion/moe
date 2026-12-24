@@ -10,7 +10,7 @@ use std::time::Duration;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{Disableable as _, Sizable as _, h_flex, v_flex};
-use gpui::{AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div, px};
+use gpui::{AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, WeakEntity, Window, div, px};
 use moe_core::tasks::record::State;
 use moe_core::tasks::view::TasksView;
 use moe_host::run_task::remote::{self, Hosts, Probe, ProbeError};
@@ -42,6 +42,15 @@ enum Tested {
     Said(Result<Probe, ProbeError>),
 }
 
+/// A machine by the name the user reads: the one in their list, or this computer.
+pub(crate) fn machine_name(i: &I18n, machine: &str) -> String {
+    match machine {
+        remote::LOCAL if cfg!(target_os = "macos") => i.t("set-machines-this-mac"),
+        remote::LOCAL => i.t("this-computer"),
+        _ => machine.to_string(),
+    }
+}
+
 /// The open form: a new machine, or the one being changed.
 struct Form {
     from: Option<Machine>,
@@ -52,6 +61,10 @@ pub struct MachinesSection {
     pub(crate) source: Source,
     /// How each card is written (`Ui::card_codes`), given by [`item`].
     codes: HashMap<i64, String>,
+    /// The workers building now, by machine, given by [`item`].
+    workers: HashMap<String, i64>,
+    /// The window, given by [`item`]: a new limit is a change of the board, and Autopilot looks at it.
+    app: Option<WeakEntity<crate::app::Moe>>,
     /// The file as last read; None before the first read.
     list: Option<Result<Hosts, String>>,
     form: Option<Form>,
@@ -78,7 +91,7 @@ impl MachinesSection {
             })
             .detach();
         }
-        Self { i18n, source, codes: HashMap::new(), list: None, form: None, name, address, removing: None, error: None, saving: false, tested: HashMap::new(), refresh: None }
+        Self { i18n, source, codes: HashMap::new(), workers: HashMap::new(), app: None, list: None, form: None, name, address, removing: None, error: None, saving: false, tested: HashMap::new(), refresh: None }
     }
 
     /// Reads the file off the UI thread, then waits; the next draw starts it again, so it stops with the page.
@@ -136,6 +149,7 @@ impl MachinesSection {
         }
         self.saving = true;
         let path = self.source.path.clone();
+        let renamed = if let Change::Edit { from, to } = &change { Some((from.name.clone(), to.name.clone())) } else { None };
         cx.spawn(async move |this, cx| {
             let done = cx.background_executor().spawn(async move { machines_file::save(&path, &change) }).await;
             let _ = this.update(cx, |s, cx| {
@@ -144,6 +158,9 @@ impl MachinesSection {
                 s.refresh = None;
                 match done {
                     Ok(list) => {
+                        if let Some((from, to)) = renamed {
+                            moe_host::orchestra::machine_wip::rename_machine_limit(&from, &to);
+                        }
                         s.list = Some(Ok(list));
                         s.close(cx);
                     }
@@ -250,6 +267,39 @@ impl MachinesSection {
         lines
     }
 
+    /// How many workers build on `machine` at once, over every project there, and how many do now; 0 is no limit.
+    fn worker_limit(&self, machine: &str, p: Pal, cx: &mut Context<Self>) -> gpui::Div {
+        use moe_host::orchestra::machine_wip::{MACHINE_WIP_MAX, machine_limit, set_machine_limit};
+        let n = machine_limit(machine).unwrap_or(0);
+        let id = |what: &str| format!("machine-workers-{what}-{machine}");
+        let to = |n: i64| {
+            let machine = machine.to_string();
+            (0..=MACHINE_WIP_MAX).contains(&n).then_some(move |s: &mut Self, cx: &mut Context<Self>| {
+                set_machine_limit(&machine, n);
+                if let Some(app) = &s.app {
+                    let _ = app.update(cx, |m, cx| m.board_changed(cx));
+                }
+            })
+        };
+        let running = self.workers.get(machine).copied().unwrap_or(0);
+        let label = self.i18n.ta("set-machines-workers", &[("n", running.into())]);
+        let value = if n == 0 { self.i18n.t("set-machines-no-limit") } else { n.to_string() };
+        stepper(label, value, (id("less"), to(n - 1)), (id("more"), to(n + 1)), p, cx)
+    }
+
+    /// This computer: it is in no list and has nothing to edit or test, only its worker limit.
+    fn here(&self, p: Pal, cx: &mut Context<Self>) -> gpui::Div {
+        v_flex()
+            .debug_selector(|| "machine-row-local".into())
+            .w_full()
+            .gap(px(6.))
+            .pb(px(12.))
+            .border_b_1()
+            .border_color(p.border)
+            .child(div().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(machine_name(&self.i18n, remote::LOCAL)))
+            .child(self.worker_limit(remote::LOCAL, p, cx))
+    }
+
     fn row(&self, m: Machine, view: &TasksView, p: Pal, cx: &mut Context<Self>) -> gpui::Div {
         let i = &self.i18n;
         let sel = |what: &str| {
@@ -284,6 +334,7 @@ impl MachinesSection {
                     },
                 )))),
         );
+        col = col.child(self.worker_limit(&m.name, p, cx));
         for line in self.tasks_on(&m.name, view) {
             col = col.child(small(line, p.amber).debug_selector(sel("task")));
         }
@@ -338,6 +389,24 @@ impl MachinesSection {
     }
 }
 
+/// A number with a button on each side of it. A side with no action is off: the number stops there.
+fn stepper<F: Fn(&mut MachinesSection, &mut Context<MachinesSection>) + 'static>(label: String, value: String, less: (String, Option<F>), more: (String, Option<F>), p: Pal, cx: &mut Context<MachinesSection>) -> gpui::Div {
+    let button = |(id, act): (String, Option<F>), label: &'static str| {
+        let sel = id.clone();
+        let b = Button::new(gpui::SharedString::from(id)).xsmall().label(label).disabled(act.is_none());
+        let b = match act {
+            Some(act) => b.on_click(cx.listener(move |s, _, _, cx| {
+                act(s, cx);
+                cx.notify();
+            })),
+            None => b,
+        };
+        div().flex_none().debug_selector(move || sel).child(b)
+    };
+    let (less, more) = (button(less, "−"), button(more, "+"));
+    h_flex().gap(px(8.)).items_center().child(small(label, p.muted).flex_1().min_w_0().truncate()).child(less).child(small(value, p.text)).child(more)
+}
+
 fn small(text: String, color: gpui::Hsla) -> gpui::Div {
     div().text_size(px(12.)).text_color(color).child(text)
 }
@@ -351,7 +420,7 @@ impl Render for MachinesSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.keep_fresh(cx);
         let p = Pal::of(cx);
-        let mut col = v_flex().debug_selector(|| "machines-card".into()).w_full().gap(px(12.)).p(px(16.)).rounded(px(10.)).border_1().border_color(p.border).bg(p.card);
+        let mut col = v_flex().debug_selector(|| "machines-card".into()).w_full().gap(px(12.)).p(px(16.)).rounded(px(10.)).border_1().border_color(p.border).bg(p.card).child(self.here(p, cx));
         match &self.list {
             None => return col,
             // Nothing to change until the file reads again: a write would lose what is in it.
@@ -397,5 +466,10 @@ pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, window: &mut Window, cx: &mu
         w.settings_shell.machines_ui = Some(v.clone());
         v
     };
+    let app = cx.entity().downgrade();
+    view.update(cx, |s, _| {
+        (s.i18n, s.codes) = (i.clone(), w.ui.card_codes.clone());
+        (s.workers, s.app) = (moe_host::orchestra::machine_wip::workers_by_machine(&w.door_cards_sorted()), Some(app));
+    });
     SettingItem::new(i.t("set-machines"), SettingField::render(move |_, _, _| div().w_full().child(view.clone()).into_any_element())).description(i.t("set-machines-hint")).layout(gpui::Axis::Vertical)
 }

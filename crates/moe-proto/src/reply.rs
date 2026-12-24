@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, Migrating, ProjectRules, Watchers};
+use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, MachineWorkersList, Migrating, ProjectRules, Watchers};
 use crate::{CardView, Composer, Draft, FoundItems, Item, Lane, Places, ProtoError, SessionInfo, SettingsValues, TaskOutput, TasksReply};
 
 /// What a command answers with. `kind` is the answer's shape, not the command's name: `send` and `steer`
@@ -48,6 +48,7 @@ pub enum Reply {
     ProjectRules(ProjectRules),
     Adrs(Adrs),
     Migrating(Migrating),
+    MachineWorkers(MachineWorkersList),
     /// The command had nothing to report (it was done).
     Ack,
     /// The answer to `Ping`.
@@ -110,6 +111,7 @@ impl Reply {
             Reply::ProjectRules(_) => "project_rules",
             Reply::Adrs(_) => "adrs",
             Reply::Migrating(_) => "migrating",
+            Reply::MachineWorkers(_) => "machine_workers",
             Reply::Ack => "ack",
             Reply::Pong => "pong",
             Reply::Composer(_) => "composer",
@@ -190,6 +192,7 @@ responses! {
     ProjectRules(ProjectRules) = "project_rules",
     Adrs(Adrs) = "adrs",
     Migrating(Migrating) = "migrating",
+    MachineWorkers(MachineWorkersList) = "machine_workers",
     Composer(Composer) = "composer",
     FoundItems(FoundItems) = "found_items",
     SessionTasks(TasksReply) = "session_tasks",
