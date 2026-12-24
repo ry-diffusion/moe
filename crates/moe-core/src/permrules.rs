@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The permission modes a session may be in, in the order they are offered.
+pub const MODES: [&str; 5] = ["auto", "default", "acceptEdits", "plan", "bypassPermissions"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Verdict {

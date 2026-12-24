@@ -29,6 +29,8 @@ pub struct Session {
     pub transcript_loaded: bool,
     /// A load for this session is in flight.
     pub transcript_loading: bool,
+    /// The folder's files are going back (card #1150): what is sent waits, and no agent starts to write over them.
+    pub rewinding: bool,
     /// Coordinates the live ACP connection. Never persisted.
     pub connection: AgentConnection,
     pub client: Option<Arc<Client>>,
@@ -220,6 +222,11 @@ pub fn is_placeholder_models(models: &[ModelOpt]) -> bool {
     models.is_empty() || (models.len() == 1 && models[0].id == "default")
 }
 
+/// The models a session may pick: the list its own agent gave, or what is known of the engine while there is only the placeholder.
+pub fn models_or(own: &[ModelOpt], of_agent: impl FnOnce() -> Vec<ModelOpt>) -> Vec<ModelOpt> {
+    if is_placeholder_models(own) { of_agent() } else { own.to_vec() }
+}
+
 /// "Orchestrator's choice" for a worker's model is only valid when the worker runs the same agent as the orchestrator.
 pub fn allow_orch_choice_for_worker_model(orch_agent: AgentKind, worker_agent: Option<AgentKind>) -> bool {
     worker_agent == Some(orch_agent)
@@ -352,6 +359,7 @@ impl Session {
             transcript_unreadable: false,
             transcript_loaded: true,
             transcript_loading: false,
+            rewinding: false,
             connection: AgentConnection::default(),
             client: None,
             acp_id: None,
@@ -412,6 +420,7 @@ impl Session {
             transcript_unreadable: self.transcript_unreadable,
             transcript_loaded: self.transcript_loaded,
             transcript_loading: self.transcript_loading,
+            rewinding: self.rewinding,
             connection: AgentConnection::default(),
             client: self.client.clone(),
             acp_id: self.acp_id.clone(),
@@ -499,6 +508,11 @@ impl Session {
     pub fn pause(&mut self) {
         self.halt_agent();
         self.archived = false;
+    }
+
+    /// The agent never ran: the engine may still change without a migration.
+    pub fn unstarted(&self) -> bool {
+        self.client.is_none() && self.acp_id.is_none() && !self.running && self.t.usage.turns == 0
     }
 
     /// Drops the agent link after a stop, rewind, migration or exit: nothing is in flight any more,
@@ -1043,7 +1057,7 @@ mod send_slot_tests {
 impl Session {
     /// Whether a message may go to the agent now.
     pub fn can_send(&self) -> bool {
-        self.transcript_loaded
+        self.transcript_loaded && !self.rewinding
     }
 
     /// Puts a loaded transcript in. A transcript that could not be parsed is backed up, and the

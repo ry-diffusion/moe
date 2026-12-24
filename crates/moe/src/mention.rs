@@ -1,58 +1,16 @@
-//! The "@" popup of the composer, shell side: listing the project's files (git, a capped walk: I/O) and the refresh that runs it in the
-//! background. The ranking, the bots and the cache live in `moe_ui::mention`.
+//! The "@" popup of the composer, shell side: the refresh that lists the project's files in the background (`moe_host::files`). The ranking, the bots and the cache live in `moe_ui::mention`.
 
 use std::path::Path;
-use std::process::Command;
 
 use gpui::Context;
 use moe_ui::mention::with_dirs;
 
 use crate::app::Moe;
 
-const WALK_CAP: usize = 20_000;
-
 /// Every file of `dir` plus the directories above them (those end in "/"), relative paths.
 /// Git repos: tracked + untracked-not-ignored; anything else: a capped walk.
 pub fn list(dir: &Path) -> Vec<String> {
-    let files = git_files(dir).unwrap_or_else(|| walk(dir));
-    with_dirs(files)
-}
-
-fn git_files(dir: &Path) -> Option<Vec<String>> {
-    let out = Command::new("git").arg("-C").arg(dir).args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect())
-}
-
-/// shortcut: stops at `WALK_CAP` entries (breadth is by directory order), upgrade when a big non-git folder matters.
-fn walk(dir: &Path) -> Vec<String> {
-    let mut out = vec![];
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
-            if out.len() >= WALK_CAP {
-                return out;
-            }
-            let name = e.file_name().to_string_lossy().into_owned();
-            let Ok(ty) = e.file_type() else { continue };
-            if ty.is_dir() {
-                if !matches!(name.as_str(), ".git" | "node_modules" | "target") {
-                    stack.push(e.path());
-                }
-            } else if let Ok(rel) = e.path().strip_prefix(dir) {
-                let s = rel.to_string_lossy();
-                #[cfg(windows)]
-                let s = s.replace('\\', "/");
-                #[cfg(not(windows))]
-                let s = s.into_owned();
-                out.push(s);
-            }
-        }
-    }
-    out
+    with_dirs(moe_host::files::list(dir))
 }
 
 impl Moe {

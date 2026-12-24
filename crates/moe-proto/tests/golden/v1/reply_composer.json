@@ -1,0 +1,70 @@
+{
+  "data": {
+    "data": {
+      "account": "claude-2",
+      "agent": "claude",
+      "asleep_until": 1780000000,
+      "commands": [
+        {
+          "description": "Start over",
+          "hint": "",
+          "name": "clear"
+        }
+      ],
+      "effort": "high",
+      "engines": [
+        {
+          "accounts": [
+            {
+              "id": "claude-2",
+              "label": "Work"
+            }
+          ],
+          "agent": "claude",
+          "models": [
+            {
+              "efforts": [
+                "low",
+                "high"
+              ],
+              "id": "some-model",
+              "name": "Some model"
+            }
+          ],
+          "name": "Claude Code"
+        }
+      ],
+      "model": "some-model",
+      "perm_mode": "default",
+      "perm_modes": [
+        "auto",
+        "default"
+      ],
+      "queued": [
+        {
+          "changing": false,
+          "files": 0,
+          "id": 1780000000000001,
+          "images": 1,
+          "steering": false,
+          "text": "Then the lints"
+        }
+      ],
+      "suggestion": "Run the tests",
+      "unstarted": false,
+      "watches": [
+        {
+          "id": "w-1",
+          "state": "watching",
+          "target": "demo/app#12"
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "composer"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

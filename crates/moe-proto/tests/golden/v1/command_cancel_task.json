@@ -1,0 +1,9 @@
+{
+  "data": {
+    "session_id": "a1b2c3",
+    "task": "t-9"
+  },
+  "id": "c-1",
+  "type": "cancel_task",
+  "v": 1
+}

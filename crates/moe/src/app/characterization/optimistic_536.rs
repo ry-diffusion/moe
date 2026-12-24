@@ -152,7 +152,7 @@ fn a_fork_and_a_rewind_show_in_the_sidebar_and_the_chat_through_the_snapshot(cx:
         assert_eq!(m.current_id(), Some(new), "and it is on screen");
         assert_eq!(m.sessions().get(a).unwrap().transcript().items.len(), 2, "the original is untouched");
     });
-    m.update(vcx, |m, _| m.door_rewind_session(a, 1));
+    m.update(vcx, |m, _| m.hpost("rewind", move |h| drop(h.rewind_session(a, 1))));
     settle(&m, vcx);
     m.update(vcx, |m, _| {
         let s = m.sessions().get(a).unwrap();

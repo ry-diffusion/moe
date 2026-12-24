@@ -105,10 +105,6 @@ pub enum SessionEdit {
     BeginSteer { mid: u64, blocks_of: fn(&PendingMessage) -> Vec<Value> },
     /// The agent answered a steer (card #503: the continuation of the shell's spawn, typed). `Edited::SteerDone`.
     SteerReply { generation: u64, mid: u64, reply: Result<Value, moe_acp::AcpError> },
-    /// What the user's action on queued message `mid` needs next. `Edited::Plan`.
-    PlanQueueAction { mid: u64, action: crate::queue::QueueAction },
-    /// The agent answered a change of steer. `Edited::ChangeDone`.
-    ChangeReply { generation: u64, mid: u64, action: crate::queue::QueueAction, reply: Result<Value, moe_acp::AcpError> },
     /// A message that cannot go out yet waits in the queue. `Edited::Done`.
     HoldMessage { text: String, images: Vec<moe_core::Img>, files: Vec<moe_core::FileRef>, system: Option<String> },
     /// Builds the prompt of a user or system message and writes it in the transcript. `Edited::Built`.
@@ -138,8 +134,6 @@ pub enum Edited {
     Next(Option<crate::queue::Next>),
     Steer(Option<crate::queue::SteerRequest>),
     SteerDone(crate::queue::SteerDone),
-    Plan(crate::queue::QueuePlan),
-    ChangeDone(crate::queue::ChangeDone),
     Built(Option<crate::send::BuiltPrompt>),
     Route(Result<Option<Vec<Value>>, crate::send::Hold>),
     Delivery(crate::send::Delivery),
@@ -190,8 +184,6 @@ impl Host {
             SessionEdit::NextQueued { asleep } => return self.session(sid).is_some().then(|| Edited::Next(self.next_queued(sid, asleep))),
             SessionEdit::BeginSteer { mid, blocks_of } => return self.session(sid).is_some().then(|| Edited::Steer(self.begin_steer(sid, mid, blocks_of))),
             SessionEdit::SteerReply { generation, mid, reply } => return self.session(sid).is_some().then(|| Edited::SteerDone(self.finish_steer(sid, generation, mid, reply))),
-            SessionEdit::PlanQueueAction { mid, action } => return self.session(sid).is_some().then(|| Edited::Plan(self.plan_queue_action(sid, mid, action))),
-            SessionEdit::ChangeReply { generation, mid, action, reply } => return self.session(sid).is_some().then(|| Edited::ChangeDone(self.finish_change(sid, generation, mid, action, reply))),
             SessionEdit::HoldMessage { text, images, files, system } => {
                 self.hold_message(sid, text, images, files, system.as_deref());
                 return Some(Edited::Done);
@@ -413,7 +405,7 @@ impl Host {
                 Edited::Done
             }
             // Taken above, before the session is borrowed.
-            SessionEdit::NextQueued { .. } | SessionEdit::BeginSteer { .. } | SessionEdit::SteerReply { .. } | SessionEdit::PlanQueueAction { .. } | SessionEdit::ChangeReply { .. } | SessionEdit::HoldMessage { .. } | SessionEdit::BuildPrompt { .. } | SessionEdit::RouteBlocks { .. } | SessionEdit::BeginDelivery { .. } | SessionEdit::ModelConfigReply { .. } | SessionEdit::BeginCancel | SessionEdit::TurnStuck { .. } => unreachable!("handled before the borrow"),
+            SessionEdit::NextQueued { .. } | SessionEdit::BeginSteer { .. } | SessionEdit::SteerReply { .. } | SessionEdit::HoldMessage { .. } | SessionEdit::BuildPrompt { .. } | SessionEdit::RouteBlocks { .. } | SessionEdit::BeginDelivery { .. } | SessionEdit::ModelConfigReply { .. } | SessionEdit::BeginCancel | SessionEdit::TurnStuck { .. } => unreachable!("handled before the borrow"),
         })
     }
 

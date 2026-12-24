@@ -1,0 +1,10 @@
+{
+  "data": {
+    "action": "send_now",
+    "message": 1780000000000001,
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "act_on_queued",
+  "v": 1
+}

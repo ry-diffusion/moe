@@ -1,0 +1,9 @@
+{
+  "data": {
+    "effort": "high",
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "set_session_model",
+  "v": 1
+}
