@@ -374,6 +374,7 @@ board-machine = machine { $n }/{ $max }{ $waiting ->
        *[other] {" · "}{ $workers } waiting for the global limit
     }
 card-heavy-place = machine { $n }
+card-holds-slot = Holds a worker slot
 orch-start = Start orchestrator
 orch-open = Open orchestrator
 orch-session = Orchestrator · { $name }

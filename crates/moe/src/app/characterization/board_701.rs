@@ -120,6 +120,24 @@ fn the_paused_lane_folds_and_still_takes_a_card(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("lane-list-paused").is_some() && vcx.debug_bounds(format!("card-{id}").leak()).is_some());
 }
 
+/// A card in `needs_you` that still has its worker says it holds a slot; one without a worker does not (card #1156).
+#[gpui::test]
+fn a_card_waiting_on_the_user_shows_that_it_holds_a_slot(cx: &mut TestAppContext) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, true));
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/1156-slot";
+    let (held, free) = (new_card(project, "with a worker"), new_card(project, "no worker"));
+    moe_host::store::with("test: lease", |db| db.lease(held, "c1156-worker", None, None, std::time::Duration::from_secs(600))).unwrap();
+    for id in [held, free] {
+        moe_host::store::with("test: needs_you", |db| db.move_card(id, "needs_you", None, None)).unwrap();
+        super::adopt_card(&m, vcx, id);
+    }
+    show(&m, vcx, project, &[]);
+    assert!(vcx.debug_bounds(format!("card-{free}").leak()).is_some(), "both cards draw");
+    assert!(vcx.debug_bounds(format!("holds-slot-{held}").leak()).is_some());
+    assert!(vcx.debug_bounds(format!("holds-slot-{free}").leak()).is_none());
+}
+
 /// A card dragged onto another lane is moved there (the write goes to the Host, the board shows the lane at once).
 #[gpui::test]
 fn dragging_a_card_onto_a_lane_moves_it(cx: &mut TestAppContext) {
