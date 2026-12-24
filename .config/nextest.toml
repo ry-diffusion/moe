@@ -1,7 +1,6 @@
 # cargo-nextest profiles (card #736, ADR 0105). Tags are test-module names; see docs/testing.md.
 #
-#   card : what the card gate runs. scripts/gate-card.sh adds `-E 'rdeps(<touched crate>) | ...'`, so only the
-#          crates the diff can break run. The profile itself is the same as `full`; the filter is the difference.
+#   card : what the card gate runs, through the memory of the passed tests (ADR 0154, 0155). The same as `full` but for the name.
 #   full : the whole suite. The integrate gate and CI run it (never filtered).
 
 [profile.default]

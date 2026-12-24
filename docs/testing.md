@@ -16,7 +16,7 @@ Doctests: the workspace has none, and nextest does not run them. If you add one,
 
 | profile | used by | runs |
 | --- | --- | --- |
-| `card` | the card gate | the crates the diff touches **and every crate that depends on them** (`-E 'rdeps(a) \| rdeps(b)'`, built by `scripts/gate-card.sh`) |
+| `card` | the card gate | the whole workspace, less the tests the memory (`scripts/test-cache.py`, ADR 0154) proved for the same sources; an up-to-date card then enters without a second gate (ADR 0155) |
 | `full` | the integrate gate, CI, and the card gate when it is unsure | the whole workspace |
 | `default` | `cargo nextest run` by hand | the whole workspace |
 

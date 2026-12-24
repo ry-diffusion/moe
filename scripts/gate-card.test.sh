@@ -21,8 +21,9 @@ out_for() { # step -> output with AFFECTED_CMD printing $1
 SUB='mode=subset\nreason=\ntouched=moe-ui\naffected=moe-ui moe\nwasm=1\nlinux=0\n'
 
 o=$(out_for "$SUB" test card)
-check "card test is filtered" "--profile card" "$o"
-check "card test uses rdeps" "rdeps(moe-ui) | rdeps(moe)" "$o"
+check "card test uses the card profile" "--workspace --profile card" "$o"
+check "card test goes through the memory" "test-cache.py --" "$o"
+check "card gate is not partial for Moe" "mode=changed" "$o"
 check "card test leaves the daemon to its own step" "not package(moe-daemon)" "$o"
 o=$(out_for "$SUB" clippy card)
 check "card clippy is per crate" "cargo clippy -p moe-ui -p moe --all-targets" "$o"
@@ -72,6 +73,7 @@ o=$(out_for 'garbage' clippy card)
 check "garbage means the whole suite" "cargo clippy --workspace" "$o"
 o=$(out_for 'mode=none\nreason=only documentation changed\n' test card)
 check "docs only runs nothing" "nothing to run" "$o"
+check "docs only is partial for Moe" "mode=none" "$o"
 refute "docs only runs no cargo" "+ cargo" "$o"
 
 [ "$fail" = 0 ] && echo "gate-card tests: ok"
