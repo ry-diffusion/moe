@@ -38,7 +38,7 @@ pub type Hosts = BTreeMap<String, String>;
 
 /// Where the list is.
 pub fn hosts_path() -> PathBuf {
-    moe_db::data_dir().join(HOSTS_FILE)
+    crate::settings::data_dir().join(HOSTS_FILE)
 }
 
 /// The listed machines; none when the file does not exist.

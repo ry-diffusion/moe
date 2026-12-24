@@ -1,0 +1,9 @@
+{
+  "data": {
+    "limit": 6,
+    "machine": "devbox"
+  },
+  "id": "c-1",
+  "type": "set_machine_worker_limit",
+  "v": 1
+}

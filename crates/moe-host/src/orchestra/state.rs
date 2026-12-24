@@ -23,10 +23,10 @@ pub struct Autopilot {
     /// Last reason a project was skipped, so the log says it once.
     pub last_skip: std::collections::HashMap<String, String>,
     pub disk_low: bool,
-    /// Workers this tick has started so far, over every project: the tick's cards do not show them yet, and the machine-wide cap counts them (card #822).
-    pub spawned_in_tick: i64,
-    /// Projects this tick held back because the machine-wide worker cap was full (card #822).
-    pub global_held_in_tick: usize,
+    /// Workers this tick has started so far, by machine: the tick's cards do not show them yet, and the machine's limit counts them (card MOE-1175).
+    pub spawned_in_tick: HashMap<String, i64>,
+    /// Projects this tick held back because their machine was full, by machine (card MOE-1175).
+    pub held_in_tick: HashMap<String, usize>,
     /// Free bytes at the last integrate that hit ENOSPC: it is retried only once free space has grown.
     pub nospace_free: Option<u64>,
     pub briefless_told: HashSet<i64>,
