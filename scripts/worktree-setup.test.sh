@@ -34,15 +34,22 @@ gitdep shared-dep
 gitdep other-dep
 dep() { printf '%s = { git = "file://%s/%s" }\\n' "$1" "$T" "$1"; }
 
+# Every build runs from inside its project: cargo reads the config files above the current folder, and a different
+# rustflags there would compile the shared dependency again.
+build() { # build <dir under $T> <args...>, into the shared build-dir unless BUILD_DIR says otherwise
+    dir="$1"; shift
+    (cd "$T/$dir" && CARGO_HOME="$T/home" CARGO_BUILD_BUILD_DIR="${BUILD_DIR:-$T/shared}" "$CARGO" build "$@")
+}
+
 crate "$T/mine" mine "$(dep shared-dep)"
 crate "$T/theirs" theirs "$(dep shared-dep)$(dep other-dep)"
 for p in mine theirs; do
     printf '[workspace]\n' >> "$T/$p/Cargo.toml"
     mkdir -p "$T/$p/examples"
     echo 'fn main() {}' > "$T/$p/examples/${p}_example.rs"
-    CARGO_HOME="$T/home" CARGO_BUILD_BUILD_DIR="$T/shared" "$CARGO" build -q --all-targets --manifest-path "$T/$p/Cargo.toml"
+    build "$p" -q --all-targets
 done
-CARGO_HOME="$T/home" CARGO_BUILD_BUILD_DIR="$T/shared" "$CARGO" build -q --release --manifest-path "$T/theirs/Cargo.toml"
+build theirs -q --release
 mkdir -p "$T/shared/tmp/theirs-scratch" "$T/shared/debug/incremental/theirs-abc"
 
 worktree() { # worktree <name> [VAR=value...]: a fresh checkout of "mine", warmed by the script
@@ -65,7 +72,7 @@ for pattern in 'theirs*' 'other-dep*' 'other_dep*' incremental examples release 
     check "filtered: no $pattern" absent "$F" "$pattern"
 done
 check "filtered: keeps the shared dependency" present "$F" 'shared?dep*'
-out="$(cd "$T/filtered" && CARGO_HOME="$T/home" CARGO_BUILD_BUILD_DIR="$F" "$CARGO" build --offline --message-format=json 2>/dev/null)"
+out="$(BUILD_DIR="$F" build filtered --offline --message-format=json 2>/dev/null)"
 check "filtered: the shared dependency is not compiled again" \
     sh -c 'printf "%s\n" "$1" | grep compiler-artifact | grep "/shared-dep" | grep -q "\"fresh\":true"' sh "$out"
 
