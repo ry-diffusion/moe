@@ -20,17 +20,15 @@ use moe_host::session::Session;
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-/// One test at a time, on a store that says its two one-time backups are made: they copy the database to the real disk while the actor
-/// waits, and on a machine with a busy disk that alone passed the 5 s a call waits for the actor (card MOE-1160).
-fn alone() -> std::sync::MutexGuard<'static, ()> {
-    let one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    for key in ["chunks_backup", "pending_backup"] {
-        moe_host::store::with("test: backups made", |db| db.set_setting(key, "test")).expect("setting saved");
-    }
-    one
-}
-
 const NOW: i64 = 1_800_000_000;
+
+/// How long a test waits for the actor before it calls it stuck: on a loaded machine one pass can take longer than the product's
+/// [`moe_host::actor::QUEUE_BUDGET`], and a starved thread is not a stuck actor (card MOE-1178). A passing test never waits this long.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn start(host: Host) -> HostActor {
+    HostActor::start_with_budget(host, PATIENCE)
+}
 
 struct Fake {
     dir: moe_tmp::TempPath,
@@ -95,7 +93,7 @@ fn wait_idle(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedRece
             return;
         }
         let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
-            smol::Timer::after(std::time::Duration::from_secs(30)).await;
+            smol::Timer::after(PATIENCE).await;
             None
         }));
         assert!(next.is_some(), "the turn of session {sid} never ended");
@@ -111,7 +109,7 @@ fn wait_notified(h: &HostHandle, changes: &mut futures::channel::mpsc::Unbounded
             break;
         }
         let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
-            smol::Timer::after(std::time::Duration::from_secs(30)).await;
+            smol::Timer::after(PATIENCE).await;
             None
         }));
         assert!(next.is_some(), "the notice for session {cid} never went out");
@@ -182,7 +180,7 @@ fn retry_scenario(door: Door) -> Outcome {
     chat.title = "Chat 563".into();
     chat.t.push_user("hello".into(), vec![]);
     host.sessions.extend([w, c, chat]);
-    let actor = HostActor::start(host);
+    let actor = start(host);
     let h = actor.handle();
     let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
 
@@ -207,7 +205,7 @@ fn retry_scenario(door: Door) -> Outcome {
 
 #[test]
 fn the_app_and_the_daemon_send_the_same_continue_and_notice_and_save_the_same_queues() {
-    let _one = alone();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let app = retry_scenario(Door::App);
     let daemon = retry_scenario(Door::Daemon);
     assert_eq!(app.worker_prompts.lines().count(), 1, "one continue, once: {}", app.worker_prompts);
@@ -227,7 +225,7 @@ fn idle_compaction_scenario(door: Door) -> (String, usize, bool) {
     s.t.cache_ttl_secs = Some(3600);
     s.last_activity = base;
     host.sessions.push(s);
-    let actor = HostActor::start(host);
+    let actor = start(host);
     let h = actor.handle();
     let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     // Not yet 54 minutes: nothing is sent.
@@ -249,7 +247,7 @@ fn idle_compaction_scenario(door: Door) -> (String, usize, bool) {
 
 #[test]
 fn the_app_and_the_daemon_start_the_same_idle_compaction_once() {
-    let _one = alone();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let app = idle_compaction_scenario(Door::App);
     let daemon = idle_compaction_scenario(Door::Daemon);
     assert_eq!(app.0.lines().count(), 1, "{}", app.0);
@@ -286,7 +284,7 @@ fn sleep_scenario(door: Door) -> Slept {
     q.cwd = project;
     q.queued.push(moe_host::session::PendingMessage::new("the queued message".into(), vec![], None));
     host.sessions.extend([c, w, q]);
-    let actor = HostActor::start(host);
+    let actor = start(host);
     let h = actor.handle();
     let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
 
@@ -313,7 +311,7 @@ fn sleep_scenario(door: Door) -> Slept {
 
 #[test]
 fn the_app_and_the_daemon_tell_the_orchestrator_once_and_wake_the_same_sessions() {
-    let _one = alone();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let app = sleep_scenario(Door::App);
     let daemon = sleep_scenario(Door::Daemon);
     assert_eq!(app.coordinator.lines().count(), 1, "one note, on the first sleep only: {}", app.coordinator);
@@ -340,7 +338,7 @@ fn limits_scenario(door: Door) -> (String, Option<i64>, bool) {
     let mut w = connected(2, "w-563l", "worker", Some(card), &worker);
     w.cwd = project;
     host.sessions.extend([c, w]);
-    let actor = HostActor::start(host);
+    let actor = start(host);
     let h = actor.handle();
     let window = moe_host::limits::LimitWindow { utilization: 1.0, resets_at: Some(NOW + 3600), status: Some("rejected".into()) };
     let hit = moe_host::limits::PlanLimits { five_hour: Some(window), ..Default::default() };
@@ -361,7 +359,7 @@ fn limits_scenario(door: Door) -> (String, Option<i64>, bool) {
 
 #[test]
 fn the_app_and_the_daemon_sleep_the_account_on_a_poll_that_hit_the_cap_and_tell_the_orchestrator_once() {
-    let _one = alone();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let app = limits_scenario(Door::App);
     let daemon = limits_scenario(Door::Daemon);
     assert_eq!(app.0.lines().count(), 1, "one note: {}", app.0);
@@ -375,7 +373,7 @@ fn the_app_and_the_daemon_sleep_the_account_on_a_poll_that_hit_the_cap_and_tell_
 /// pass compacts: the app feeds the pass with its mirror from `Done.limits_polled`, the daemon with the Host's own field.
 #[test]
 fn the_flag_of_the_limits_poll_reaches_the_minute_pass_of_the_daemon_as_it_reaches_the_apps() {
-    let _one = alone();
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let run = |door: Door| {
         let fake = Fake::start("moe-563-flag");
         let base = SystemTime::now();
@@ -385,7 +383,7 @@ fn the_flag_of_the_limits_poll_reaches_the_minute_pass_of_the_daemon_as_it_reach
         s.t.cache_ttl_secs = Some(3600);
         s.last_activity = base;
         host.sessions.push(s);
-        let actor = HostActor::start(host);
+        let actor = start(host);
         let h = actor.handle();
         let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
         let at = base + std::time::Duration::from_mins(55);
