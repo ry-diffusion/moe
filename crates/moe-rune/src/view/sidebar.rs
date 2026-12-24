@@ -4,12 +4,14 @@ use std::borrow::Cow;
 
 use moe_core::code;
 use moe_kit::button::quiet;
-use moe_kit::containers::empty;
-use moe_kit::controls::{Tone, tabs};
+use moe_kit::controls::{Tone, icon_tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::motion::still;
-use moe_kit::tree::{Drop, Sign, TreeRow, tree_note, tree_row};
-use moe_kit::{GLYPH, RAIL_W, ROW_TREE, SIDEBAR_W, SP_1, SP_2, SP_4, code_pill, icons};
+use moe_kit::tree::{Drop, Of, Sign, TreeRow, caret, dot, tree_note, tree_row};
+use moe_kit::{
+    BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GLYPH_LG, GLYPH_MD, IC_MD, LEAD_MD, LINE, ROW_GAP,
+    ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, code_pill, icons,
+};
 use rune::{
     El, GrowthSpec, Key, KeyEvent, KeyPlatform, PayloadHover, ScrollSpec, Tx, col, el, icon, memo,
     row, text,
@@ -19,82 +21,69 @@ use rune_kit::{Button, Kit};
 use super::{failure, mark_name, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
-use crate::commands::{action_button, action_menu, menu_button};
+use crate::commands::{account, action_button, action_menu};
 use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
-use crate::tree::{Filter, Mark, Row, Tab, drop_on};
+use crate::tree::{Filter, Mark, Row, Tab, drop_on, folder};
 
 const FILTER: &str = "filter";
 const TREE: &str = "sessions";
 
+/// From the top: the window's bar, the search, the name of the list, the list and the person. The order, the parts and the measures are the
+/// ones of `moe-ui` (`chrome.rs`, `sidebar.rs`, `sidebar_footer.rs`).
 pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let head = col()
+    let bar = controls(s, k)
         .w_full()
-        .px(SP_2)
-        .py(SP_2)
-        .gap(SP_2)
-        .child(top(s, k, layer))
-        .child(row().w_full().justify_center().child(lists(s, k)))
-        .children(find(s, k));
+        .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted);
+    let content = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .pt(SP_2)
+        .gap(SP_1)
+        .child(row().w_full().px(SP_2).children(find(s, k)))
+        .children(crate::connection::bar(s, k))
+        .child(name(s, k, layer))
+        .child(list(s, k));
     let foot = row()
         .w_full()
-        .px(SP_2)
-        .py(SP_1)
+        .h(BAR_H)
+        .px(SP_1)
         .gap(SP_1)
-        .children(help(s, k))
-        .child(el().grow(1.0))
-        .children(menu_button(s, k, layer, Surface::More, "more", "act-more"));
+        .items_center()
+        .border_sides([LINE, 0.0, 0.0, 0.0], k.c.border_muted)
+        .child(row().grow(1.0).min_w(0.0).child(account(s, k, layer)))
+        .children(help(s, k));
     col()
         .key("sidebar")
         .w(SIDEBAR_W)
         .h_full()
         .fill(k.c.bg_deep)
-        .child(head)
-        .children(crate::connection::bar(s, k))
-        .child(list(s, k))
-        .child(foot)
+        .border_sides([0.0, LINE, 0.0, 0.0], k.c.border_muted)
+        .child(bar)
+        .child(content)
+        .child(row().w_full().px(SP_2).child(foot))
 }
 
-/// What stays when the sidebar is hidden: the way back to it, the search and the help.
-pub(super) fn rail(s: &State, k: &Kit) -> El {
-    col()
-        .key("rail")
-        .w(RAIL_W)
-        .h_full()
-        .py(SP_2)
-        .gap(SP_1)
-        .items_center()
-        .fill(k.c.bg_deep)
-        .children(action_button(s, k, "sidebar", &icons::SIDEBAR_SIMPLE))
-        .children(action_button(s, k, "search", &icons::MAGNIFYING_GLASS))
-        .children(action_button(s, k, "nav-back", &icons::CARET_LEFT))
-        .children(action_button(s, k, "nav-forward", &icons::CARET_RIGHT))
-        .child(el().grow(1.0))
-        .children(help(s, k))
-}
-
-fn top(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    // Shorter than the names in its menu: it shares the line with three buttons.
-    let picked = match s.model.filter {
-        Filter::All => "rune-only-all",
-        Filter::Waiting => "rune-only-waiting",
-        Filter::Running => "rune-only-running",
-        Filter::Idle => "rune-only-idle",
-        Filter::Archived => "rune-only-archived",
-    };
-    let look = Button::new(s.i18n.t(picked))
-        .trailing_with(|ink| icon(&icons::CARET_DOWN, GLYPH).color(ink))
-        .on_press(|s: &mut State| s.toggle(Surface::Filter));
-    let trigger = quiet(k, FILTER, look).help(s.i18n.t("rune-filter"));
+/// The start of the window's bar: over the sidebar, or before the title when that is hidden. Then the search, which is in the sidebar, has a
+/// button here.
+pub(super) fn controls(s: &State, k: &Kit) -> El {
+    let hidden = s.sidebar_hidden;
+    let search = hidden.then(|| action_button(s, k, "search", &icons::MAGNIFYING_GLASS));
+    let space = (!hidden).then(|| el().grow(1.0));
     row()
-        .w_full()
-        .gap(SP_1)
+        .h(BAR_H)
+        .pl(BAR_LEFT)
+        .pr(SP_2)
+        .gap(BAR_GAP)
         .items_center()
+        .window_drag()
         .children(action_button(s, k, "sidebar", &icons::SIDEBAR_SIMPLE))
+        .children(search.flatten())
         .children(action_button(s, k, "nav-back", &icons::CARET_LEFT))
         .children(action_button(s, k, "nav-forward", &icons::CARET_RIGHT))
-        .child(el().grow(1.0))
-        .child(action_menu(s, k, layer, Surface::Filter, FILTER, trigger))
+        .children(space)
+        .child(lists(s, k))
 }
 
 /// The two lists. Each says how many of its sessions wait for the person, so the one that is not open is not forgotten.
@@ -108,44 +97,93 @@ fn lists(s: &State, k: &Kit) -> El {
         s.i18n.ta("rune-tab-waiting", &said)
     };
     let [chats, code] = s.model.waiting;
-    let labels = [named("rune-tab-chats", chats), named("rune-tab-code", code)];
+    let all = [
+        (named("tab-chat", chats), &icons::CHAT_CIRCLE, chats > 0),
+        (named("tab-code", code), &icons::CODE, code > 0),
+    ];
     let on = usize::from(s.model.tab == Tab::Code);
-    tabs(k, "tabs", &labels, on, |s: &mut State, i, tx: &mut Tx| {
+    icon_tabs(k, "tabs", &all, on, |s: &mut State, i, tx: &mut Tx| {
         let to = if i == 0 { Tab::Chats } else { Tab::Code };
         s.send(tx.clock(), Event::Tab(to));
     })
 }
 
-/// The search, in words, so that nobody has to know that it exists.
+/// The search, where the current interface has its field.
 fn find(s: &State, k: &Kit) -> Option<El> {
     let a = actions::find("search")?;
     let name = a.name(&s.i18n);
     let keys = a.keycaps(KeyPlatform::current()).concat();
-    let label = name.clone();
+    let (label, small, faint) = (name.clone(), k.ty.small, k.c.text_faint);
     let look = Button::new(name)
         .label_with(move |font, ink| {
+            let glass = icon(&icons::MAGNIFYING_GLASS, IC_MD).color(ink);
+            let words = text(label).font(font).color(faint).truncate();
             row()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(SP_2)
                 .items_center()
-                .child(icon(&icons::MAGNIFYING_GLASS, GLYPH).color(ink))
-                .child(
-                    text(label)
-                        .font(font)
-                        .color(ink)
-                        .truncate()
-                        .grow(1.0)
-                        .shrink(),
-                )
-                .child(text(keys).font(font).color(ink))
+                .child(row().size(GLYPH_MD, GLYPH_MD).center().child(glass))
+                .child(words.grow(1.0).shrink())
+                .child(text(keys).font(small).color(faint))
         })
         .on_press(|s: &mut State, tx: &mut Tx| {
             s.from_keys = false;
             a.press(s, tx);
         });
-    let line = quiet(k, a.path.last()?, look).w_full();
-    Some(row().w_full().child(line.fill(k.c.layer_03)))
+    let line = quiet(k, a.path.last()?, look);
+    Some(line.w_full().h(ROW_MAIN).px(SP_2))
+}
+
+/// The name of the list, which opens the choice of what it shows, and how many are at work.
+fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let i = &s.i18n;
+    let mut words = i.t(match s.model.tab {
+        Tab::Chats => "chats",
+        Tab::Code => "projects",
+    });
+    let only = match s.model.filter {
+        Filter::All => None,
+        Filter::Waiting => Some("rune-only-waiting"),
+        Filter::Running => Some("rune-only-running"),
+        Filter::Idle => Some("rune-only-idle"),
+        Filter::Archived => Some("rune-only-archived"),
+    };
+    if let Some(only) = only {
+        words = format!("{words} · {}", i.t(only));
+    }
+    let (font, kit) = (k.ty.text_small, k.clone());
+    let look = Button::new(words.clone())
+        .label_with(move |_, ink| {
+            row()
+                .gap(SP_1)
+                .items_center()
+                .child(text(words).font(font).color(ink).nowrap())
+                .child(caret(&kit, false))
+        })
+        .on_press(|s: &mut State| s.toggle(Surface::Filter));
+    let trigger = quiet(k, FILTER, look).h(LEAD_MD).px(SP_1);
+    let trigger = trigger.help(i.t("rune-filter"));
+    let at_work = (s.model.at_work > 0).then(|| {
+        let words = i.ta("sb-running", &[("n", s.model.at_work.into())]);
+        let words = text(words).font(k.ty.small).color(k.c.text_faint).nowrap();
+        row()
+            .gap(SP_1)
+            .items_center()
+            .child(dot(k, Tone::Accent))
+            .child(words)
+    });
+    // The button has a space of its own around the words, so they start where the rows do.
+    row()
+        .w_full()
+        .pl(SP_2 + SP_1)
+        .pr(SP_2 + SP_2)
+        .pt(SP_2)
+        .pb(SP_1)
+        .items_center()
+        .child(action_menu(s, k, layer, Surface::Filter, FILTER, trigger))
+        .child(el().grow(1.0))
+        .children(at_work)
 }
 
 fn help(s: &State, k: &Kit) -> Option<El> {
@@ -157,7 +195,8 @@ fn help(s: &State, k: &Kit) -> Option<El> {
             s.from_keys = false;
             a.press(s, tx);
         });
-    let button = quiet(k, a.path.last()?, look).help(name);
+    let button = quiet(k, a.path.last()?, look).px(0.0);
+    let button = button.size(GLYPH_LG, FOOTER_ROW_H).help(name);
     Some(button.help_keys(a.keycaps(KeyPlatform::current())))
 }
 
@@ -232,7 +271,10 @@ fn rows(s: &State, k: &Kit) -> El {
             (Filter::Waiting, _) => "rune-waiting-none",
             _ => "rune-filter-none",
         };
-        return empty(k, "sessions-empty", &icons::CHAT_CIRCLE, s.i18n.t(id), None);
+        let words = text(s.i18n.t(id)).font(k.ty.text_small);
+        let words = words.color(k.c.text_faint).wrap().w_full();
+        let place = row().key("sessions-empty").w_full();
+        return place.px(SP_2 + SP_3).py(SP_2).child(words);
     }
     let open = s.model.open.as_deref().map(crate::tree::session_key);
     let kit = k.clone();
@@ -240,10 +282,11 @@ fn rows(s: &State, k: &Kit) -> El {
     let keys = rows.clone();
     let list = col()
         .w_full()
+        .gap(ROW_GAP)
         .growth(GrowthSpec::default())
         .virtual_rows(
             count,
-            ROW_TREE,
+            ROW_LIST,
             move |_: &State, i| Cow::Owned(keys[i].key()),
             move |s: &State, i| tree_line(s, &kit, &rows[i]),
         )
@@ -257,7 +300,8 @@ fn rows(s: &State, k: &Kit) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .px(SP_1)
+        .px(SP_2)
+        .pb(SP_3)
         .scroll(ScrollSpec::default())
         .child(list)
 }
@@ -280,7 +324,11 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
     let theme = (k.dark, s.feel, s.reduce_motion, s.i18n.lang.code());
     memo(format!("memo-{key}"), (look, theme), || {
         built();
-        draw(s, k, line, look.1, saving, drop)
+        let drawn = draw(s, k, line, look.1, saving, drop);
+        match line {
+            Row::Section { .. } => col().w_full().pt(SP_2).child(drawn),
+            _ => drawn,
+        }
     })
 }
 
@@ -296,48 +344,47 @@ fn sign_of(mark: Mark) -> Option<Sign> {
 fn draw(s: &State, k: &Kit, line: &Row, selected: bool, saving: bool, drop: Option<Drop>) -> El {
     let i = &s.i18n;
     let key = line.key();
-    let mut look = TreeRow {
-        folded: line.folded(),
-        selected,
-        saving,
-        drop,
-        ..TreeRow::default()
-    };
     // An open row leaves its sign to the ones under it.
     let shut = |folded: &bool, mark: &Mark| sign_of(*mark).filter(|_| *folded);
     let in_words = |mark: Mark| (mark != Mark::Quiet).then(|| mark_name(s, mark));
     let mut end = None;
     let mut said = Vec::new();
-    match line {
+    let mut look = match line {
         Row::Section {
             slot,
             name,
+            count,
             folded,
             mark,
         } => {
-            look.heading = true;
-            look.title = name.clone().unwrap_or_else(|| {
+            let title = name.clone().unwrap_or_else(|| {
                 i.t(match slot {
                     Some(moe_proto::Slot::Pinned) => "rune-pinned",
                     Some(_) => "rune-ungrouped",
                     None => "rune-elsewhere",
                 })
             });
-            look.sign = shut(folded, mark);
             said.extend(in_words(*mark));
+            TreeRow {
+                sign: shut(folded, mark),
+                note: (*folded && *count > 0).then(|| count.to_string()),
+                ..TreeRow::new(Of::Section, title)
+            }
         }
         Row::Project {
+            path,
             name,
             code,
             folded,
             mark,
             ..
         } => {
-            look.title.clone_from(name);
-            look.note.clone_from(code);
-            look.sign = shut(folded, mark);
             said.extend(in_words(*mark));
             said.extend(code.clone());
+            TreeRow {
+                sign: shut(folded, mark),
+                ..TreeRow::new(Of::Project(folder(path).into()), name.clone())
+            }
         }
         Row::Workers {
             count,
@@ -345,37 +392,54 @@ fn draw(s: &State, k: &Kit, line: &Row, selected: bool, saving: bool, drop: Opti
             mark,
             ..
         } => {
-            look.depth = 1;
-            look.title = i.ta("rune-workers", &[("n", (*count).into())]);
-            look.sign = shut(folded, mark);
-            said.extend(in_words(*mark));
+            said.extend(in_words(*mark).filter(|_| *folded));
+            let words = if *folded {
+                i.ta("agents-more", &[("n", (*count).into())])
+            } else {
+                i.t("agents-less")
+            };
+            TreeRow {
+                sign: shut(folded, mark),
+                ..TreeRow::new(Of::More, words)
+            }
         }
         Row::Session {
             title,
             project,
             card,
             worker,
+            agent,
+            fresh,
             mark,
             archived,
             ..
         } => {
-            look.depth = u8::from(project.is_some()) + u8::from(*worker);
-            look.title.clone_from(title);
-            look.sign = sign_of(*mark);
-            if *mark == Mark::Waiting {
-                look.calls = in_words(*mark);
-            }
-            said.push(mark_name(s, *mark));
+            let words = mark_name(s, *mark);
             if let Some((code, of)) = card {
                 let ink = code::colour_of(of, moe_kit::PROJECT_INKS);
                 let pill = text(code.clone())
                     .font(k.ty.small)
                     .pill(0..code.len(), code_pill(k.dark, ink));
                 end = Some(pill);
-                said.push(code.clone());
             }
+            said.push(words.clone());
+            said.extend(card.as_ref().map(|c| c.0.clone()));
             if *archived {
                 said.push(i.t("rune-archived"));
+            }
+            let of = match (project, worker) {
+                (None, _) => Of::Chat,
+                (_, false) => Of::Session(agent.clone()),
+                (_, true) => Of::Agent(agent.clone()),
+            };
+            let waits = *mark == Mark::Waiting;
+            // One that is still says whether it has done anything, as in the current interface.
+            let still = if *fresh { Tone::Neutral } else { Tone::Success };
+            TreeRow {
+                sign: sign_of(*mark).or(Some(Sign::Dot(still))),
+                note: (*worker && !waits).then(|| words.clone()),
+                calls: waits.then_some(words),
+                ..TreeRow::new(of, title.clone())
             }
         }
         Row::Nothing { of } => {
@@ -385,14 +449,21 @@ fn draw(s: &State, k: &Kit, line: &Row, selected: bool, saving: bool, drop: Opti
             } else {
                 "set-connect-sessions-none"
             };
-            return tree_note(k, 1, i.t(words)).key(key);
+            return tree_note(k, i.t(words)).key(key);
         }
-    }
+    };
     if saving {
         said.push(i.t("rune-saving"));
     }
     said.insert(0, look.title.clone());
-    look.said = said.join(", ");
+    look = TreeRow {
+        folded: line.folded(),
+        selected,
+        saving,
+        drop,
+        said: said.join(", "),
+        ..look
+    };
     wired(tree_row(k, TREE, &key, &look, end), line, key)
 }
 
@@ -483,8 +554,6 @@ fn arrows(s: &mut State, key: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         (Key::Left, _) => {
             let up = rows[..at].iter().rev().find(|r| match (r, &rows[at]) {
-                (Row::Workers { .. }, Row::Session { worker, .. }) => *worker,
-                (Row::Workers { .. }, _) => false,
                 (Row::Project { .. }, line) => !matches!(line, Row::Project { .. }),
                 (Row::Section { .. }, _) => true,
                 _ => false,

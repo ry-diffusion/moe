@@ -1,11 +1,16 @@
 //! `rune-kit`'s dialog, growing from what was clicked and going back there.
 
-use rune::{El, Vec2, runtime_slot};
-use rune_kit::{Dialog, Kit, Toast, ToastRegion};
+use rune::{El, Vec2, col, el, icon, row, runtime_slot, text};
+use rune_kit::{Dialog, Kit, State, Toast, ToastRegion};
 
-use crate::button::{forget_press, last_press};
+use crate::button::{forget_press, last_press, pressable};
+use crate::controls::{Tone, ink};
+use crate::icons;
 use crate::motion::{fade, grow, moves};
-use crate::values::{DIALOG_W, GLYPH, LEAD_TITLE, ROW_LIST, SP_2, SP_4};
+use crate::values::{
+    DIALOG_W, GLYPH_LG, IC_MD, LEAD_MD, LEAD_TITLE, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4,
+    TOAST_BOTTOM, TOAST_INDENT, TOAST_W,
+};
 
 /// Never smaller than this: from there it reads as growing without the words being squeezed.
 const FROM: f32 = 0.9;
@@ -68,8 +73,8 @@ fn align_close(panel: &mut El) {
         && let Some(close) = header.children.pop()
     {
         let close = close
-            .mr((GLYPH - ROW_LIST) / 2.0)
-            .my((LEAD_TITLE - ROW_LIST) / 2.0);
+            .mr((IC_MD - GLYPH_LG) / 2.0)
+            .my((LEAD_TITLE - GLYPH_LG) / 2.0);
         header.children.push(close);
     }
 }
@@ -84,10 +89,75 @@ pub fn notices(k: &Kit, layer: &mut Vec<El>, shown: Vec<Toast>) {
         .fold(ToastRegion::new(), |region, t| region.toast(notice(k, t)));
     layer.push(
         region
-            .pin(None, None, Some(SP_4), Some(SP_4))
+            .pin(None, None, Some(SP_4), Some(TOAST_BOTTOM))
             .gap(SP_2)
             .build(k),
     );
+}
+
+/// What a notice says: a dot and the title, with what can be done on the same line, and one quiet text under it. As `toast.rs`, but a long text
+/// wraps instead of being cut: it is the reason of something that did not work.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub title: String,
+    pub detail: Option<String>,
+    pub tone: Tone,
+}
+
+/// The notice's body, for `Toast::custom`. `ends` are [`notice_action`] and [`notice_close`].
+pub fn notice_body(k: &Kit, n: Notice, ends: impl IntoIterator<Item = El>) -> El {
+    let dot = el()
+        .size(SP_2, SP_2)
+        .radius(SP_2 / 2.0)
+        .fill(ink(k, n.tone))
+        .a11y_hidden();
+    let title = text(n.title)
+        .font(k.ty.text_small_medium)
+        .color(k.c.text_base)
+        .truncate()
+        .grow(1.0)
+        .shrink();
+    let line = row()
+        .w_full()
+        .h(LEAD_MD)
+        .gap(SP_2)
+        .items_center()
+        .child(dot)
+        .child(title)
+        .children(ends);
+    let detail = n.detail.map(|d| {
+        let words = text(d).font(k.ty.small).color(k.c.text_muted);
+        row().w_full().pl(TOAST_INDENT).child(words.wrap().w_full())
+    });
+    col().w_full().child(line).children(detail)
+}
+
+fn small_button(k: &Kit, key: &str, name: String, content: El) -> El {
+    let e = row()
+        .radius(RAD_SM)
+        .items_center()
+        .role("button")
+        .label(name)
+        .focusable(true)
+        .press_on_return()
+        .child(content);
+    let e = k.focus_ring_state(e, 2.0, 0.0, false);
+    pressable(key, k.overlay_state(e, State::Rest, false, true))
+}
+
+/// What can be done about it, in the notice's colour. Add `on_press`.
+pub fn notice_action(k: &Kit, key: &str, name: String, tone: Tone) -> El {
+    let words = text(name.clone())
+        .font(k.ty.text_small_medium)
+        .color(ink(k, tone))
+        .nowrap();
+    small_button(k, key, name, words).h_full().px(SP_2)
+}
+
+/// The X. Add `on_press`.
+pub fn notice_close(k: &Kit, key: &str, name: String) -> El {
+    let x = icon(&icons::X, SP_3).color(k.c.text_faint);
+    small_button(k, key, name, x).padding(SP_1)
 }
 
 /// A short message that comes up from the bottom; put it in a `rune_kit::ToastRegion`.
@@ -96,5 +166,11 @@ pub fn notice(k: &Kit, t: Toast) -> El {
     let rise = rune::Transition::move_edge(rune::Edge::Bottom)
         .combined(fade())
         .springs(rune::SpringPair::new(base, base));
-    t.build(k).transition(rise).motion(base)
+    t.width(TOAST_W)
+        .build(k)
+        .padding(SP_2)
+        .px(SP_3)
+        .radius(RAD_MD)
+        .transition(rise)
+        .motion(base)
 }

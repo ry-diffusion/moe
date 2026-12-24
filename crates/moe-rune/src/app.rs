@@ -5,7 +5,7 @@ use moe_kit::floating::Glass;
 use moe_kit::lens::LensCompositor;
 use moe_kit::motion::Feel;
 use moe_kit::tree::Drop as DropAt;
-use moe_kit::{WINDOW, WINDOW_MIN, icons};
+use moe_kit::{CHROME, WINDOW, WINDOW_MIN, icons};
 use moe_proto::client::Client;
 use rune::machine::Effects;
 use rune::{App, AppSpec, TextEdit, Tx, WakeKey, Waker};
@@ -299,7 +299,7 @@ pub fn app(state: State) -> App<State> {
     };
     // Only when it is used: with a compositor installed Rune needs a graphics card even to draw one image without a window.
     let lens = Glass::pick(false, state.lens, cfg!(target_os = "macos")) == Glass::Lens;
-    let app = spec.with_state(state);
+    let app = spec.with_state(state).chrome(CHROME);
     if lens {
         app.effect_compositor(LensCompositor::default())
     } else {

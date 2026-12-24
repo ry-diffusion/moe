@@ -87,9 +87,10 @@ pub(crate) fn pressable(key: &str, e: El) -> El {
         })
 }
 
-fn springy(k: &Kit, key: &str, e: El) -> El {
+/// Its corners are `rest`, and `held` while it is pressed.
+fn springy(k: &Kit, key: &str, e: El, rest: f32, held: f32) -> El {
     let fast = moves(k).fast();
-    let radius = if is_down(key) { RAD_SM } else { RAD_LG };
+    let radius = if is_down(key) { held } else { rest };
     pressable(key, e)
         .radius(radius)
         .motion(fast)
@@ -123,12 +124,19 @@ fn ripple(k: &Kit, key: &str, radius: f32) -> Option<El> {
 }
 
 pub fn button(k: &Kit, key: &str, b: Button) -> El {
-    springy(k, key, b.control_size(ControlSize::Regular).build(k))
+    let look = b.control_size(ControlSize::Regular).build(k);
+    springy(k, key, look, RAD_LG, RAD_SM)
+}
+
+/// Its corners are the ones of the current interface's quiet buttons (`kit.rs`, `cds_icon_btn`).
+fn quiet_corners(k: &Kit, key: &str, e: El) -> El {
+    springy(k, key, e, RAD_SM, RAD_SM / 2.0)
 }
 
 /// A button that is only its words until the pointer or the keyboard is on it.
 pub fn quiet(k: &Kit, key: &str, b: Button) -> El {
-    button(k, key, b.variant(ButtonVariant::GhostMuted))
+    let b = b.variant(ButtonVariant::GhostMuted);
+    quiet_corners(k, key, b.control_size(ControlSize::Regular).build(k))
 }
 
 /// The same for an icon.
@@ -138,5 +146,5 @@ pub fn quiet_icon(k: &Kit, key: &str, b: IconButton) -> El {
 
 /// Give it a `label`: it is the only name a screen reader has for it.
 pub fn icon_button(k: &Kit, key: &str, b: IconButton) -> El {
-    springy(k, key, b.control_size(ControlSize::Regular).build(k))
+    quiet_corners(k, key, b.control_size(ControlSize::Regular).build(k))
 }

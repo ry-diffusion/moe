@@ -1,19 +1,24 @@
-//! The row of a tree that is one line high, and the summary that shows beside it.
+//! The rows of the sidebar, with the measures and the colours of the current one (`crates/moe-ui/src/sidebar.rs`), and the summary that shows
+//! beside a row.
 
-use rune::{Color, El, col, el, icon, row, text};
+use rune::{Color, El, TextStyle, col, el, icon, row, text};
 use rune_kit::{HoverCard, Kit, Placement, State};
 
 use crate::button::pressable;
+use crate::controls::{Tone, ink};
 use crate::icons;
 use crate::motion::{grow_last, moves};
 use crate::values::{
-    DOT, DROP_LINE, GLYPH, INDENT, RAD_ROW, REST, REST_AWAY, ROW_TREE, SP_1, SP_2, SP_3, SUMMARY_W,
+    AVATAR, AVATAR_RADIUS, AVATAR_TEXT, CHAT_ICON, DOT_ROW, DROP_LINE, GLYPH, GLYPH_MD, IC_CARET,
+    IC_XS, MARK_LEFT, MARK_W, PAD_AGENT, PAD_MORE, PAD_SESSION, PROJECT_ICON, RAD_ROW, RAD_SM,
+    REST, REST_AWAY, ROW_AGENT, ROW_LIST, SECTION_H, SP_1, SP_2, SP_3, SP_5, SUMMARY_W,
+    initial_fill,
 };
 
 /// What a row says at a glance. It is never moving: a still window asks for no frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sign {
-    Dot(crate::controls::Tone),
+    Dot(Tone),
     Check,
 }
 
@@ -25,20 +30,34 @@ pub enum Drop {
     Into,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+/// What the row is of: how high it is, where it starts and what is before its name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Of {
+    /// The name of a part of the list, not of a thing in it.
+    Section,
+    /// The project in the folder with this name.
+    Project(String),
+    /// A conversation about no project.
+    Chat,
+    /// A session under its project, on the engine with this code.
+    Session(String),
+    /// The same, for the agent of a card: it has a second line.
+    Agent(String),
+    /// What shows the agents that are left out.
+    More,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TreeRow {
+    pub of: Of,
     pub title: String,
-    /// How many rows it is under.
-    pub depth: u8,
     /// For a row that opens: whether it is closed.
     pub folded: Option<bool>,
     pub sign: Option<Sign>,
     /// A few words at the end, in the colour of what waits for the person.
     pub calls: Option<String>,
-    /// Quiet words at the end.
+    /// Quiet words at the end; an agent's are on its second line.
     pub note: Option<String>,
-    /// The name of a part of the list, not of a thing in it.
-    pub heading: bool,
     pub selected: bool,
     /// It changed here and the Host was not heard yet.
     pub saving: bool,
@@ -47,29 +66,111 @@ pub struct TreeRow {
     pub said: String,
 }
 
-fn colour(k: &Kit, tone: crate::controls::Tone) -> Color {
-    use crate::controls::Tone;
-    match tone {
-        Tone::Neutral => k.c.icon_muted,
-        Tone::Accent => k.c.text_accent,
-        Tone::Success => k.c.success.fg,
-        Tone::Warning => k.c.warning.fg,
-        Tone::Danger => k.c.danger.fg,
+impl TreeRow {
+    pub fn new(of: Of, title: String) -> Self {
+        Self {
+            said: title.clone(),
+            of,
+            title,
+            folded: None,
+            sign: None,
+            calls: None,
+            note: None,
+            selected: false,
+            saving: false,
+            drop: None,
+        }
     }
 }
 
+/// The small dot that says how something is going.
+pub fn dot(k: &Kit, tone: Tone) -> El {
+    el().size(DOT_ROW, DOT_ROW)
+        .radius(DOT_ROW / 2.0)
+        .fill(ink(k, tone))
+        .a11y_hidden()
+}
+
 fn sign(k: &Kit, s: Sign) -> El {
-    let drawn = match s {
-        Sign::Dot(tone) => el().size(DOT, DOT).radius(DOT / 2.0).fill(colour(k, tone)),
-        Sign::Check => icon(&icons::CHECK, GLYPH).color(k.c.success.fg),
+    match s {
+        Sign::Dot(tone) => dot(k, tone),
+        Sign::Check => icon(&icons::CHECK, IC_XS)
+            .color(k.c.success.fg)
+            .a11y_hidden(),
+    }
+    .key("sign")
+}
+
+/// A square with letters on it.
+fn letters(size: f32, radius: f32, words: String, font: TextStyle, on: Color, fill: Color) -> El {
+    row()
+        .size(size, size)
+        .center()
+        .radius(radius)
+        .fill(fill)
+        .child(text(words).font(font).color(on).nowrap())
+        .a11y_hidden()
+}
+
+/// `sidebar_list.rs`, `project_icon_sized`: the folder's initial. shortcut: the logo of a project is not in what the Host says yet.
+fn initial(k: &Kit, folder: &str) -> El {
+    let first = folder.chars().next().map(|c| c.to_uppercase().to_string());
+    let font = TextStyle::new(PROJECT_ICON * 0.6, 700.0).lh(PROJECT_ICON);
+    letters(
+        PROJECT_ICON,
+        PROJECT_ICON * 0.28,
+        first.unwrap_or_default(),
+        font,
+        Color::WHITE,
+        initial_fill(k.dark, folder),
+    )
+}
+
+/// The person's plain avatar: the first letters of the name (`sidebar_footer.rs`, `initials`).
+pub fn avatar(k: &Kit, name: &str) -> El {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let letters_of: String = match words.as_slice() {
+        [one] => one.chars().take(2).collect(),
+        all => all
+            .iter()
+            .take(2)
+            .filter_map(|w| w.chars().next())
+            .collect(),
     };
-    drawn.key("sign").a11y_hidden()
+    letters(
+        AVATAR,
+        AVATAR_RADIUS,
+        letters_of.to_uppercase(),
+        TextStyle::new(AVATAR_TEXT, 600.0).lh(AVATAR),
+        k.c.text_base,
+        k.c.layer_03,
+    )
+}
+
+/// The caret after a name that opens a menu, or before one that opens a list.
+pub fn caret(k: &Kit, folded: bool) -> El {
+    let turn = if folded {
+        0.0
+    } else {
+        std::f32::consts::FRAC_PI_2
+    };
+    icon(&icons::CARET_RIGHT, IC_CARET)
+        .color(k.c.text_faint)
+        .rotate(turn)
+        .motion(moves(k).fast())
+        .a11y_hidden()
 }
 
 /// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one. Add `on_press` to what
 /// this returns.
 pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) -> El {
+    let section = r.of == Of::Section;
     let mark = r.selected.then(|| {
+        let bar = el()
+            .pin(Some(MARK_LEFT), Some(SP_2), None, Some(SP_2))
+            .w(MARK_W)
+            .radius(MARK_W / 2.0)
+            .fill(k.c.text_accent);
         el().key("mark")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(RAD_ROW)
@@ -77,35 +178,89 @@ pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) ->
             .matched(format!("{list}-mark"))
             .matched_in_place()
             .matched_motion(moves(k).fast())
+            .child(bar)
             .a11y_hidden()
     });
-    let (font, ink) = if r.heading {
-        (k.ty.small_medium, k.c.text_muted)
-    } else if r.folded.is_some() {
-        (k.ty.ui_medium, k.c.text_base)
-    } else {
-        (k.ty.ui, k.c.text_base)
+    // How it is at rest, and with the pointer on the row.
+    let (font, rest, lit) = match r.of {
+        Of::Section => (k.ty.small, k.c.text_faint, k.c.text_muted),
+        Of::Project(_) => (k.ty.ui, k.c.text_base, k.c.text_base),
+        Of::More => (k.ty.ui, k.c.text_faint, k.c.text_base),
+        _ if r.selected => (k.ty.ui_medium, k.c.text_base, k.c.text_base),
+        _ => (k.ty.ui, k.c.text_muted, k.c.text_base),
     };
-    // The first place is as wide in every row, so no title moves when a sign comes or goes.
-    let first = row().w(GLYPH).h(GLYPH).justify_center().items_center();
-    let (first, last) = match r.folded {
-        Some(folded) => {
-            let turn = if folded {
-                0.0
-            } else {
-                std::f32::consts::FRAC_PI_2
-            };
-            let caret = icon(&icons::CARET_RIGHT, GLYPH - SP_1)
-                .color(k.c.icon_muted)
-                .rotate(turn)
-                .motion(moves(k).fast())
-                .a11y_hidden();
-            (first.child(caret), r.sign.map(|s| sign(k, s)))
+    let slot = |e: El| row().size(GLYPH_MD, GLYPH_MD).center().child(e);
+    let (height, start, before) = match &r.of {
+        Of::Section => (SECTION_H, SP_2, None),
+        Of::Project(folder) => (ROW_LIST, SP_2, Some(initial(k, folder))),
+        Of::Chat => {
+            let faint = if r.selected { lit } else { k.c.text_faint };
+            let drawn = icon(&icons::CHAT_CIRCLE, CHAT_ICON).color(faint);
+            (ROW_LIST, SP_2, Some(drawn.a11y_hidden()))
         }
-        None => (first.children(r.sign.map(|s| sign(k, s))), None),
+        Of::Session(engine) | Of::Agent(engine) => {
+            let drawn = icons::engine(engine).unwrap_or(&icons::CHAT_CIRCLE);
+            let drawn = icon(drawn, GLYPH).color(k.c.icon_muted).a11y_hidden();
+            let (height, start) = match r.of {
+                Of::Agent(_) => (ROW_AGENT, PAD_AGENT),
+                _ => (ROW_LIST, PAD_SESSION),
+            };
+            (height, start, Some(slot(drawn)))
+        }
+        Of::More => (ROW_LIST, PAD_MORE, None),
     };
-    let words = |s: &String, color| text(s.clone()).font(k.ty.small).color(color).nowrap();
-    let line = r.drop.map(|d| {
+    let small = |s: &String, color| text(s.clone()).font(k.ty.small).color(color).nowrap();
+    let title = text(r.title.clone())
+        .font(font)
+        .color(rest)
+        .group_color(lit)
+        .truncate()
+        .shrink();
+    let calls = r.calls.as_ref().map(|s| small(s, k.c.warning.fg));
+    let note = r.note.as_ref().map(|s| small(s, k.c.text_faint));
+    let sign = r.sign.map(|s| sign(k, s));
+    let line = || row().w_full().min_w(0.0).gap(SP_2).items_center();
+    let inside = match r.of {
+        Of::Section => line()
+            .gap(SP_1)
+            .child(title)
+            .children(r.folded.map(|f| caret(k, f)))
+            .child(el().grow(1.0))
+            .children(note)
+            .children(sign),
+        Of::Project(_) => {
+            let place = row().w(SP_3).justify_center();
+            line()
+                .child(place.children(r.folded.map(|f| caret(k, f))))
+                .children(before)
+                .child(title.grow(1.0))
+                .children(note)
+                .children(sign)
+        }
+        Of::Agent(_) => {
+            let under = line()
+                .children(end)
+                .child(el().grow(1.0))
+                .children(calls)
+                .children(note);
+            let words = col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(SP_1 / 2.0)
+                .child(line().child(title.grow(1.0)).children(sign))
+                .child(under);
+            line().children(before).child(words)
+        }
+        _ => line()
+            .children(before)
+            .child(title.grow(1.0))
+            .children(calls)
+            .children(note)
+            .children(end)
+            .children(sign),
+    };
+    let over = r.drop.map(|d| {
         let line = el().key("drop").a11y_hidden();
         match d {
             Drop::Before => line
@@ -122,67 +277,52 @@ pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) ->
                 .border(DROP_LINE, k.c.text_accent),
         }
     });
+    let level = match r.of {
+        Of::Section | Of::Project(_) | Of::Chat => 1,
+        _ => 2,
+    };
     let base = row()
         .w_full()
-        .h(ROW_TREE)
+        .h(height)
         .px(SP_2)
-        .pl(SP_1 + INDENT * f32::from(r.depth))
-        .gap(SP_1)
+        .pl(start)
         .items_center()
-        .radius(RAD_ROW)
+        .radius(if section { RAD_SM } else { RAD_ROW })
         .role("treeitem")
-        .level(u32::from(r.depth) + 1)
+        .level(level)
         .label(r.said.clone())
         .a11y_selected(r.selected)
         .busy(r.saving)
         .focusable(true)
-        .press_on_return();
+        .press_on_return()
+        .hover_group();
     let base = match r.folded {
         Some(folded) => base.expanded(!folded),
         None => base,
     };
     let base = k.focus_ring_state(base, 2.0, -2.0, false);
-    let base = k.overlay_state(base, State::Rest, false, true);
-    let inside = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(SP_1)
-        .items_center()
-        .child(first)
-        .child(
-            text(r.title.clone())
-                .font(font)
-                .color(ink)
-                .truncate()
-                .grow(1.0)
-                .shrink(),
-        )
-        .children(r.calls.as_ref().map(|s| words(s, k.c.warning.fg)))
-        .children(r.note.as_ref().map(|s| words(s, k.c.text_muted)))
-        .children(end)
-        .children(last);
-    let inside = k.disabled_dim(inside, r.saving);
+    // A section only gets a darker name under the pointer.
+    let base = if section {
+        base
+    } else {
+        k.overlay_state(base, State::Rest, false, true)
+    };
     let base = base
         .children(mark)
-        .child(inside)
-        .children(line)
+        .child(k.disabled_dim(inside, r.saving))
+        .children(over)
         .hover_delays(REST, REST_AWAY);
     pressable(key, base)
 }
 
-/// A line under an open row with nothing in it.
-pub fn tree_note(k: &Kit, depth: u8, words: String) -> El {
+/// A line under an open row, or in the whole list, with nothing in it.
+pub fn tree_note(k: &Kit, words: String) -> El {
     let words = text(words)
         .font(k.ty.small)
-        .color(k.c.text_muted)
-        .truncate();
-    row()
-        .w_full()
-        .h(ROW_TREE)
-        .px(SP_2)
-        .pl(SP_1 + INDENT * f32::from(depth) + GLYPH + SP_1)
-        .items_center()
-        .child(words)
+        .color(k.c.text_faint)
+        .wrap()
+        .w_full();
+    row().w_full().min_h(SECTION_H).pl(SP_5).child(words)
 }
 
 /// The summary of the part keyed `anchor`, beside it: a name and lines about it.
