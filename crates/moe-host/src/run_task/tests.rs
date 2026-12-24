@@ -389,7 +389,7 @@ fn a_gate_on_another_machine_judges_the_code_only_when_it_ran_to_its_end() {
     let (repo, home, ssh) = fake_host("gate");
     std::fs::write(repo.join("a"), "from here").unwrap();
     let gate = |cmd: &str, target: Result<String, String>| {
-        let host = Some(GateHost { name: "box".into(), target, ssh: ssh.clone() });
+        let host = Some(GateHost { name: "box".into(), target, ssh: ssh.clone(), base: None });
         run_integrate_gates(&repo, &GateConfig { cmd: Some(cmd.into()), timeout: Duration::from_secs(60), plan: None, phase: GatePhase::Integrate, extra_env: vec![], host })
     };
     let there = || Ok("user@example.com".to_string());
@@ -409,6 +409,96 @@ fn a_gate_on_another_machine_judges_the_code_only_when_it_ran_to_its_end() {
     }
     let (_, down) = gate("true", Err("not listed".into()));
     assert_eq!((judge_gate_result(-1085, false, &down), judge_gate_result(-1085, false, &down)), (GateVerdict::Requeue, GateVerdict::HostDown));
+}
+
+/// ADR 0134's amendment: a card gate there runs what the card can break, with the real scripts/gate-card.sh, affected.py and cargo; any
+/// doubt about the base runs everything.
+#[cfg(unix)]
+#[test]
+fn a_card_gate_on_another_machine_runs_only_what_the_card_changed() {
+    use crate::orchestra::{GateConfig, GateHost, GatePhase, run_integrate_gates};
+    let (repo, home, ssh) = fake_host("card-gate");
+    // The host's login shell finds the toolchain's cargo.
+    let cargo = Path::new(env!("CARGO")).parent().unwrap();
+    std::fs::write(home.join(".bash_profile"), format!("export PATH='{}':\"$PATH\"\n", cargo.display())).unwrap();
+    let write = |f: &str, text: &str| {
+        std::fs::create_dir_all(repo.join(f).parent().unwrap()).unwrap();
+        std::fs::write(repo.join(f), text).unwrap();
+    };
+    write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/*\"]\n");
+    for (name, deps) in [("low", ""), ("high", "low = { path = \"../low\" }\n"), ("other", "")] {
+        write(&format!("crates/{name}/Cargo.toml"), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\n{deps}"));
+        write(&format!("crates/{name}/src/lib.rs"), "");
+        write(&format!("crates/{name}/src/extra.rs"), "// a file with enough text for git to see a move\n");
+    }
+    write("docs/a.md", "a");
+    let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts");
+    std::fs::create_dir_all(repo.join("scripts")).unwrap();
+    for f in ["affected.py", "gate-card.sh"] {
+        std::fs::copy(scripts.join(f), repo.join("scripts").join(f)).unwrap();
+    }
+    git(&repo, "add -A");
+    git(&repo, "commit -qm base");
+    git(&repo, "branch card");
+    // The base moved on after the card started: that is not the card's change.
+    write("crates/other/src/lib.rs", "// newer\n");
+    git(&repo, "commit -qam newer");
+    git(&repo, "checkout -q card");
+    git(&repo, "branch start");
+    let refs = git(&repo, "for-each-ref");
+    let gate = |phase, base: Option<&str>| {
+        let host = Some(GateHost { name: "box".into(), target: Ok("user@example.com".into()), ssh: ssh.clone(), base: base.map(Into::into) });
+        let cmd = Some("GATE_DRY_RUN=1 sh scripts/gate-card.sh test".into());
+        let (ok, out) = run_integrate_gates(&repo, &GateConfig { cmd, timeout: Duration::from_secs(60), plan: None, phase, extra_env: vec![], host });
+        assert!(ok, "{out}");
+        out
+    };
+    let card = || gate(GatePhase::Card, Some("main"));
+    let reset = || {
+        git(&repo, "reset -q --hard start");
+        git(&repo, "clean -fdq");
+    };
+    let everything = |out: &str, why: &str| assert!(out.contains("mode=full") && out.contains("+ cargo nextest run --workspace --profile full") && !out.contains("[moe-gate-partial]"), "{why}: {out}");
+    let only = |out: &str, crates: &str, filter: &str| assert!(out.contains(&format!("affected: {crates}\n")) && out.contains(&format!("-E ({filter}) & not")) && out.contains("[moe-gate-partial]"), "{out}");
+
+    everything(&card(), "no change at all is a doubt");
+
+    write("docs/a.md", "b");
+    git(&repo, "commit -qam doc");
+    write("docs/new.md", "not committed");
+    let out = card();
+    assert!(out.contains("mode=none") && out.contains("nothing to run") && !out.contains("+ cargo") && out.contains("[moe-gate-partial]"), "{out}");
+    // The same card with no base, a base that is not there, one with no common history, and in the integrate phase.
+    everything(&gate(GatePhase::Card, None), "no base");
+    everything(&gate(GatePhase::Card, Some("nope")), "a base that does not exist");
+    git(&repo, "checkout -q --orphan alien");
+    git(&repo, "commit -qm alien");
+    git(&repo, "checkout -q card");
+    everything(&gate(GatePhase::Card, Some("alien")), "no common history");
+    git(&repo, "branch -qD alien");
+    everything(&gate(GatePhase::Integrate, Some("main")), "an integrate");
+
+    reset();
+    write("crates/low/src/lib.rs", "// changed, not committed\n");
+    only(&card(), "high low", "rdeps(high) | rdeps(low)");
+    reset();
+    write("crates/high/src/new.rs", "");
+    only(&card(), "high", "rdeps(high)");
+    reset();
+    std::fs::remove_file(repo.join("crates/other/src/extra.rs")).unwrap();
+    only(&card(), "other", "rdeps(other)");
+    // A move counts on both sides, even when the new side is documentation.
+    reset();
+    std::fs::rename(repo.join("crates/other/src/extra.rs"), repo.join("docs/extra.md")).unwrap();
+    only(&card(), "other", "rdeps(other)");
+    reset();
+    std::fs::rename(repo.join("crates/other/src/extra.rs"), repo.join("crates/high/src/moved.rs")).unwrap();
+    git(&repo, "add -A");
+    git(&repo, "commit -qm move");
+    only(&card(), "high other", "rdeps(high) | rdeps(other)");
+
+    reset();
+    assert_eq!(git(&repo, "for-each-ref"), refs, "the commits made for the runs are in no ref here");
 }
 
 /// ADR 0134: a gate for another machine waits in that machine's queue and takes no gate slot or heavy slot of this one.
@@ -453,7 +543,7 @@ fn git(repo: &Path, args: &str) -> String {
 #[cfg(unix)]
 fn on_box(repo: &Path, ssh: &str, sub: &str, cmd: &str) -> std::process::Child {
     use std::process::Stdio;
-    std::process::Command::new("/bin/sh").arg("-c").arg(format!("exec 2>&1\n{}", remote::script(ssh, "user@example.com", repo, Path::new(sub), cmd))).current_dir(repo).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap()
+    std::process::Command::new("/bin/sh").arg("-c").arg(format!("exec 2>&1\n{}", remote::script(ssh, "user@example.com", repo, Path::new(sub), cmd, None))).current_dir(repo).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap()
 }
 
 /// Runs `cmd` to its end with stdin held open, as the runner does.

@@ -183,7 +183,8 @@ impl Term {
             &Size { rows, cols },
             listener.clone(),
         )));
-        let event_loop = EventLoop::new(term.clone(), listener.clone(), pty, false, false)?;
+        // drain_on_exit: on Linux the exit can be seen before the last output is read, which would be lost.
+        let event_loop = EventLoop::new(term.clone(), listener.clone(), pty, true, false)?;
         let notifier = Notifier(event_loop.channel());
         event_loop.spawn();
         Ok(Term { term, notifier, listener, pid })

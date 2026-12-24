@@ -72,9 +72,9 @@ fn newest(p: &Path) -> u64 {
     }
 }
 
-/// Every hash the `recent` ones reach through the dependencies in cargo's fingerprint files, themselves included. Removing one of
+/// Every hash the `seeds` reach through the dependencies in cargo's fingerprint files, themselves included. Removing one of
 /// these makes cargo rebuild everything above it.
-fn in_use(units: &HashMap<String, (String, Vec<PathBuf>, u64)>, recent: impl Fn(u64) -> bool) -> HashSet<String> {
+fn in_use<'a>(units: &'a Units, seeds: impl Iterator<Item = &'a str>) -> HashSet<String> {
     let mut by_print: HashMap<u64, Vec<&str>> = HashMap::new();
     let mut deps: HashMap<&str, Vec<u64>> = HashMap::new();
     for (hash, (_, paths, _)) in units {
@@ -93,7 +93,7 @@ fn in_use(units: &HashMap<String, (String, Vec<PathBuf>, u64)>, recent: impl Fn(
             deps.entry(hash).or_default().extend(of);
         }
     }
-    let mut todo: Vec<&str> = units.iter().filter(|(_, u)| recent(u.2)).map(|(h, _)| h.as_str()).collect();
+    let mut todo: Vec<&str> = seeds.collect();
     let mut seen: HashSet<String> = HashSet::new();
     while let Some(h) = todo.pop() {
         if seen.insert(h.to_string()) {
@@ -108,38 +108,9 @@ fn in_use(units: &HashMap<String, (String, Vec<PathBuf>, u64)>, recent: impl Fn(
 pub fn prune_candidates(target: &Path, now: u64, age: u64) -> Vec<Candidate> {
     let mut out = vec![];
     for profile in profile_dirs(target) {
-        // hash -> (package, paths, newest mtime)
-        let mut units: HashMap<String, (String, Vec<PathBuf>, u64)> = HashMap::new();
-        for (sub, in_deps) in [("deps", true), ("build", false), (".fingerprint", false)] {
-            let Ok(rd) = std::fs::read_dir(profile.join(sub)) else { continue };
-            for e in rd.flatten() {
-                let Some((pkg, hash)) = parse_unit(&e.file_name().to_string_lossy()) else {
-                    // Cargo's per-unit layout (1.9x): `build/<package>/<hash>/{fingerprint,out}`; the unit is the hash dir.
-                    if sub == "build" && e.file_type().is_ok_and(|t| t.is_dir()) {
-                        let pkg = e.file_name().to_string_lossy().into_owned();
-                        for h in std::fs::read_dir(e.path()).into_iter().flatten().flatten() {
-                            let hn = h.file_name().to_string_lossy().into_owned();
-                            if hn.len() == 16 && hn.bytes().all(|b| b.is_ascii_hexdigit()) {
-                                let u = units.entry(hn.to_ascii_lowercase()).or_insert_with(|| (String::new(), vec![], 0));
-                                u.0.clone_from(&pkg);
-                                u.1.push(h.path());
-                                u.2 = u.2.max(newest(&h.path()));
-                            }
-                        }
-                    }
-                    continue;
-                };
-                let m = newest(&e.path());
-                let u = units.entry(hash).or_insert_with(|| (String::new(), vec![], 0));
-                // The package name comes from build/ or .fingerprint/ when there is one: deps files carry a `lib` prefix.
-                if u.0.is_empty() || !in_deps {
-                    u.0 = if in_deps { pkg.strip_prefix("lib").unwrap_or(&pkg).to_string() } else { pkg };
-                }
-                u.1.push(e.path());
-                u.2 = u.2.max(m);
-            }
-        }
-        let used = in_use(&units, |m| m > now || now - m < age.max(IN_USE_SECS));
+        let units = units_of(&profile);
+        let recent = |m: u64| m > now || now - m < age.max(IN_USE_SECS);
+        let used = in_use(&units, units.iter().filter(|(_, u)| recent(u.2)).map(|(h, _)| h.as_str()));
         let mut by_pkg: HashMap<String, Vec<(String, Vec<PathBuf>, u64)>> = HashMap::new();
         for (hash, (pkg, paths, m)) in units {
             by_pkg.entry(pkg).or_default().push((hash, paths, m));
@@ -150,13 +121,124 @@ pub fn prune_candidates(target: &Path, now: u64, age: u64) -> Vec<Candidate> {
                 if m > now || now - m < age || used.contains(&hash) {
                     continue;
                 }
-                let bytes = paths.iter().map(|p| if p.is_dir() { dir_size(p) } else { p.metadata().map_or(0, |m| m.len()) }).sum();
-                out.push(Candidate { package: pkg.clone(), hash, paths, bytes, idle_days: (now - m) / 86400 });
+                out.push(candidate(pkg.clone(), hash, paths, now - m));
             }
         }
     }
+    biggest_first(out)
+}
+
+fn candidate(package: String, hash: String, paths: Vec<PathBuf>, idle: u64) -> Candidate {
+    let bytes = paths.iter().map(|p| if p.is_dir() { dir_size(p) } else { p.metadata().map_or(0, |m| m.len()) }).sum();
+    Candidate { package, hash, paths, bytes, idle_days: idle / 86400 }
+}
+
+fn biggest_first(mut out: Vec<Candidate>) -> Vec<Candidate> {
     out.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.hash.cmp(&b.hash)));
     out
+}
+
+/// A unit of the project's own crates younger than this stays, whatever newer ones exist (card #1087).
+const OWN_KEEP_SECS: u64 = 3600;
+/// A target with a unit this young is left alone: a test run may be starting it, after cargo released its locks.
+const OWN_QUIET_SECS: u64 = 600;
+
+/// What a unit builds: the names of its fingerprint files (`lib-foo`, `test-lib-foo`, `bin-foo`, `run-build-script-...`).
+fn unit_kind(paths: &[PathBuf]) -> Vec<String> {
+    let mut kinds: Vec<String> = paths
+        .iter()
+        .flat_map(|p| [p.join("fingerprint"), p.clone()])
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|f| f.extension().is_some_and(|x| x == "json"))
+        .filter_map(|f| f.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .collect();
+    kinds.sort();
+    kinds
+}
+
+/// Old builds of the project's own crates (`members`, from `cargo metadata`): for each crate and kind of unit, everything but the
+/// newest and what is under an hour old, except what one of those depends on. Dependencies are never listed. Empty when
+/// anything in the target was compiled in the last ten minutes.
+pub fn own_unit_candidates(target: &Path, members: &HashSet<String>, now: u64) -> Vec<Candidate> {
+    let norm = |s: &str| s.replace('-', "_");
+    let members: HashSet<String> = members.iter().map(|m| norm(m)).collect();
+    let profiles: Vec<_> = profile_dirs(target).iter().map(|p| units_of(p)).collect();
+    if profiles.iter().flat_map(HashMap::values).any(|u| u.2 + OWN_QUIET_SECS > now) {
+        return vec![];
+    }
+    let mut out = vec![];
+    for units in profiles {
+        let mut newest: HashMap<(String, Vec<String>), (&str, u64)> = HashMap::new();
+        let mut keep: Vec<&str> = vec![];
+        for (hash, (pkg, paths, m)) in &units {
+            if !members.contains(&norm(pkg)) || m + OWN_KEEP_SECS > now {
+                keep.push(hash);
+            }
+            let best = newest.entry((norm(pkg), unit_kind(paths))).or_insert((hash, *m));
+            if (*m, hash.as_str()) > (best.1, best.0) {
+                *best = (hash, *m);
+            }
+        }
+        keep.extend(newest.values().map(|v| v.0));
+        // Only the project's own units seed the closure: an old dependency kept for itself must not protect anything.
+        keep.retain(|h| members.contains(&norm(&units[*h].0)));
+        let used = in_use(&units, keep.into_iter());
+        for (hash, (pkg, paths, m)) in &units {
+            if members.contains(&norm(pkg)) && !used.contains(hash) {
+                out.push(candidate(pkg.clone(), hash.clone(), paths.clone(), now.saturating_sub(*m)));
+            }
+        }
+    }
+    biggest_first(out)
+}
+
+/// The workspace crates of `project`, from `cargo metadata`; None when it cannot say (then nothing is pruned).
+pub fn workspace_members(project: &Path) -> Option<HashSet<String>> {
+    let out = std::process::Command::new("cargo").args(["metadata", "--no-deps", "--offline", "--format-version", "1"]).current_dir(project).output().ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let names: HashSet<String> = v["packages"].as_array()?.iter().filter_map(|p| p["name"].as_str().map(String::from)).collect();
+    (!names.is_empty()).then_some(names)
+}
+
+type Units = HashMap<String, (String, Vec<PathBuf>, u64)>;
+
+/// The units of one profile directory: hash -> (package, paths, newest mtime).
+fn units_of(profile: &Path) -> Units {
+    // hash -> (package, paths, newest mtime)
+    let mut units: HashMap<String, (String, Vec<PathBuf>, u64)> = HashMap::new();
+    for (sub, in_deps) in [("deps", true), ("build", false), (".fingerprint", false)] {
+        let Ok(rd) = std::fs::read_dir(profile.join(sub)) else { continue };
+        for e in rd.flatten() {
+            let Some((pkg, hash)) = parse_unit(&e.file_name().to_string_lossy()) else {
+                // Cargo's per-unit layout (1.9x): `build/<package>/<hash>/{fingerprint,out}`; the unit is the hash dir.
+                if sub == "build" && e.file_type().is_ok_and(|t| t.is_dir()) {
+                    let pkg = e.file_name().to_string_lossy().into_owned();
+                    for h in std::fs::read_dir(e.path()).into_iter().flatten().flatten() {
+                        let hn = h.file_name().to_string_lossy().into_owned();
+                        if hn.len() == 16 && hn.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            let u = units.entry(hn.to_ascii_lowercase()).or_insert_with(|| (String::new(), vec![], 0));
+                            u.0.clone_from(&pkg);
+                            u.1.push(h.path());
+                            u.2 = u.2.max(newest(&h.path()));
+                        }
+                    }
+                }
+                continue;
+            };
+            let m = newest(&e.path());
+            let u = units.entry(hash).or_insert_with(|| (String::new(), vec![], 0));
+            // The package name comes from build/ or .fingerprint/ when there is one: deps files carry a `lib` prefix.
+            if u.0.is_empty() || !in_deps {
+                u.0 = if in_deps { pkg.strip_prefix("lib").unwrap_or(&pkg).to_string() } else { pkg };
+            }
+            u.1.push(e.path());
+            u.2 = u.2.max(m);
+        }
+    }
+    units
 }
 
 /// Deletes the candidates; returns the bytes freed. The caller has checked that no build is alive in `target`.
@@ -343,5 +425,40 @@ mod tests {
         file(&c.join("debug/deps/new"), 300, 0);
         assert_eq!(unshared_bytes(&c, Some(&o)), 1000);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Card #1087: old test binaries and libs of the project's own crates go, dependencies and what a kept unit needs stay.
+    #[test]
+    fn old_builds_of_own_crates_go_and_dependencies_stay() {
+        let t = tmp("own").join("target");
+        let put = |pkg: &str, kind: &str, n: u64, hours: u64, deps: &[u64]| {
+            let dir = t.join(format!("debug/build/{pkg}/{n:016x}/fingerprint"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let deps: Vec<_> = deps.iter().map(|d| serde_json::json!([0, "x", false, d])).collect();
+            for (name, text) in [(kind.to_string(), format!("{:016x}", n.swap_bytes())), (format!("{kind}.json"), serde_json::json!({ "deps": deps }).to_string())] {
+                std::fs::write(dir.join(&name), text).unwrap();
+                let f = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
+                f.set_modified(SystemTime::now() - Duration::from_secs(hours * 3600)).unwrap();
+            }
+        };
+        for (i, hours) in [2, 5, 9].into_iter().enumerate() {
+            put("my-app", "test-lib-my_app", 0x10 + i as u64, hours, &[0x20 + i as u64]);
+        }
+        put("my-core", "lib-my_core", 0x20, 30, &[]); // needed by the newest test build
+        put("my-core", "lib-my_core", 0x21, 20, &[]); // newest lib: stays even with nothing above it
+        put("my-core", "lib-my_core", 0x22, 40, &[]);
+        for n in 0x31..=0x36 {
+            put("serde", "lib-serde", n, 100 + n, &[]);
+        }
+        let members: HashSet<String> = ["my-app".to_string(), "my-core".to_string()].into();
+        let c = own_unit_candidates(&t, &members, now_secs());
+        let mut hashes: Vec<u64> = c.iter().map(|c| u64::from_str_radix(&c.hash, 16).unwrap()).collect();
+        hashes.sort_unstable();
+        assert_eq!(hashes, [0x11, 0x12, 0x22]);
+        prune(&c);
+        assert!(t.join("debug/build/serde/0000000000000036").exists());
+        put("serde", "lib-serde", 0x40, 0, &[]);
+        assert_eq!(own_unit_candidates(&t, &members, now_secs()), vec![], "a target just compiled in is left alone");
+        let _ = std::fs::remove_dir_all(t.parent().unwrap());
     }
 }

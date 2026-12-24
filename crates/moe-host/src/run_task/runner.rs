@@ -175,11 +175,14 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
         let hcap = || hq.cap().unwrap_or_else(|| task_queue::default_heavy_slots(cores));
         match hq.enqueue(Priority::Worker, &label, r.card) {
             Ok(w) => {
+                // Only runs of this machine get here (`r.remote()` is None), so the disk reserved is this one's (card #1087).
+                let cwd = std::path::PathBuf::from(&r.cwd);
+                let reserve = crate::orchestra::gate_disk::task_reservation(&cwd);
                 let rr = std::cell::RefCell::new(r.clone());
                 let slot = w.wait(
                     task_queue::POLL.min(Duration::from_millis(500)),
                     hcap,
-                    |held| task_queue::admit_load(&task_queue::machine(), held),
+                    |held| task_queue::admit_load(&task_queue::machine(), held).and_then(|()| crate::orchestra::gate_disk::admit_task(reserve, held, || crate::orchestra::autopilot::free_bytes(&cwd))),
                     |hold| {
                         let mut x = rr.borrow_mut();
                         x.why = Some(why_of("heavy", hold));
@@ -210,7 +213,7 @@ fn run(r: &mut Record, _path: &Path) -> i32 {
     match (&r.host, &r.target, super::remote::checkout(&dir)) {
         (Some(host), Some(target), Some((top, sub))) => {
             let _ = writeln!(log, "# on {host}: sending the working tree by git, then running there");
-            line = super::remote::script("ssh", target, &top, &sub, &r.cmd);
+            line = super::remote::script("ssh", target, &top, &sub, &r.cmd, None);
             dir = top;
             // Held open by `child` until the run ends: closing it is what stops the command on the host.
             stdin = std::process::Stdio::piped();

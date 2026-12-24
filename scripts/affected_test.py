@@ -144,6 +144,17 @@ class Cli(unittest.TestCase):
         out = self.cli("--metadata", self.meta)
         self.assertEqual((out["mode"], out["touched"], out["affected"]), ("subset", "moe-ui", "moe-ui"))
 
+    def test_a_file_moved_or_deleted_out_of_a_crate_counts_for_the_crate(self):
+        import json
+
+        m = {"workspace_root": self.dir, "workspace_members": ["u"], "packages": [{"id": "u", "name": "moe-ui", "manifest_path": os.path.join(self.dir, "crates/moe-ui/Cargo.toml"), "dependencies": []}]}
+        self.meta_file(json.dumps(m))
+        os.makedirs(os.path.join(self.dir, "docs"))
+        self.git("mv", "crates/moe-ui/a.rs", "docs/a.md")
+        self.assertEqual(self.cli("--metadata", self.meta)["touched"], "moe-ui")
+        self.git("rm", "-q", "-f", "docs/a.md")
+        self.assertEqual(self.cli("--metadata", self.meta)["touched"], "moe-ui")
+
     def test_broken_metadata_runs_everything(self):
         self.meta_file("not json")
         self.write("crates/moe-ui/a.rs", "2")

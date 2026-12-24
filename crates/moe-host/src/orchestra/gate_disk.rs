@@ -63,6 +63,24 @@ pub fn admission(free: Option<u64>, estimate: u64, min_free: u64, running: usize
     }
 }
 
+/// Disk reservation of a worker's heavy task (card #1087): (bytes per task, floor) from the `.moe/worktree.toml` found at or
+/// above `dir`. None (the default) reserves nothing.
+pub fn task_reservation(dir: &Path) -> Option<(u64, u64)> {
+    let s = dir.ancestors().find_map(worktree_scripts)?;
+    Some((s.task_disk_gb?.saturating_mul(1 << 30), s.min_free_gb.unwrap_or(2).saturating_mul(1 << 30)))
+}
+
+/// Whether a task may take a slot while `held` others run: the floor plus one reservation for each of them and for itself must
+/// be free. No reservation or an unreadable disk never blocks. `free` is only asked when there is a reservation.
+pub fn admit_task(reservation: Option<(u64, u64)>, held: usize, free: impl FnOnce() -> Option<u64>) -> Result<(), crate::task_queue::Refusal> {
+    let Some((per_task, floor)) = reservation else { return Ok(()) };
+    let need = per_task.saturating_mul(held as u64 + 1).saturating_add(floor);
+    match free() {
+        Some(free) if free < need => Err(crate::task_queue::Refusal::Disk { free, need }),
+        _ => Ok(()),
+    }
+}
+
 /// What a gate thread needs to wait for disk. `free` is the probe (a fake in tests).
 pub struct DiskCheck {
     pub free: Box<dyn Fn() -> Option<u64> + Send>,
@@ -234,6 +252,21 @@ mod tests {
         assert_eq!(admission(Some(9 * GB), 8 * GB, 2 * GB, 0), Admission::WaitDisk { free: 9 * GB, need: 10 * GB });
         assert_eq!(admission(Some(10 * GB), 8 * GB, 2 * GB, 0), Admission::Go);
         assert_eq!(admission(None, 8 * GB, 2 * GB, 0), Admission::Go, "an unreadable disk never blocks");
+    }
+
+    #[test]
+    fn a_worker_task_reserves_disk_only_when_the_project_sets_it() {
+        let d = moe_tmp::TempPath::dir("moe-task-reserve");
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        std::fs::create_dir_all(d.join("crates/a")).unwrap();
+        std::fs::write(d.join(".moe/worktree.toml"), "min_free_gb = 3\n").unwrap();
+        assert_eq!(task_reservation(&d.join("crates/a")), None, "off by default");
+        std::fs::write(d.join(".moe/worktree.toml"), "min_free_gb = 3\ntask_disk_gb = 4\n").unwrap();
+        let r = task_reservation(&d.join("crates/a"));
+        assert_eq!(r, Some((4 * GB, 3 * GB)));
+        assert!(admit_task(r, 0, || Some(7 * GB)).is_ok());
+        assert_eq!(admit_task(r, 1, || Some(10 * GB)), Err(crate::task_queue::Refusal::Disk { free: 10 * GB, need: 11 * GB }));
+        assert!(admit_task(r, 3, || None).is_ok() && admit_task(None, 3, || Some(0)).is_ok());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! A task on another machine (card #455, ADR 0124): the hosts the user listed, and the script the runner runs instead of the command.
 //!
 //! The script is one local `/bin/sh` process group, so the runner's log, progress and cancel work on it unchanged. It writes the working
-//! tree as a commit with no parent through a temporary index (the user's index, branches and hooks are not touched), pushes it over the
+//! tree as a commit without history through a temporary index (the user's index, branches and hooks are not touched), pushes it over the
 //! system `ssh`, checks it out on the host and runs the command there. The runner holds the last ssh's stdin open: when it closes (a
 //! cancel, a dead runner, a lost link) the host kills the command's process group.
 
@@ -109,10 +109,22 @@ exit $code"#,
 
 /// The whole run as one local shell script, for `/bin/sh -c` with its folder at `top` and stdin held open. `ssh` is the program (tests
 /// give a script).
+///
+/// With `base` (a card gate, ADR 0134's amendment) the pushed commit gets one parent: a commit of the merge-base's tree, without its
+/// history, so `HEAD^1` there is what the card started from. Without it, or when git finds no merge-base, there is no parent and
+/// `HEAD^1` does not resolve. Both commits are made up for the run: in this repository no ref points at them, on the host only
+/// `refs/moe/run` does (the next run replaces it), and nothing is ever pushed back from there.
 // shortcut: submodules, Git LFS files and ignored files are not sent, and the host's login shell must read POSIX quotes; when a project
 // needs them, a setup command per host.
-pub fn script(ssh: &str, target: &str, top: &Path, sub: &Path, cmd: &str) -> String {
+pub fn script(ssh: &str, target: &str, top: &Path, sub: &Path, cmd: &str, base: Option<&str>) -> String {
     let dir = remote_dir(top);
+    let parent = base.map_or_else(String::new, |base| {
+        format!(
+            r#"if base=$(git merge-base {} HEAD </dev/null) && base=$(git commit-tree "$base^{{tree}}" -m "moe base" </dev/null); then parent="-p $base"; fi
+"#,
+            quote(base)
+        )
+    });
     let ssh = format!("{} {SSH_OPTIONS}", quote(ssh));
     format!(
         r#"set -e
@@ -123,7 +135,8 @@ cp "$(git rev-parse --git-path index)" "$tmp/index" 2>/dev/null || :
 export GIT_AUTHOR_NAME=moe GIT_AUTHOR_EMAIL=moe@localhost GIT_COMMITTER_NAME=moe GIT_COMMITTER_EMAIL=moe@localhost
 GIT_INDEX_FILE="$tmp/index" git add -A </dev/null
 tree=$(GIT_INDEX_FILE="$tmp/index" git write-tree)
-commit=$(git commit-tree "$tree" -m "moe run_task" </dev/null)
+parent=
+{parent}commit=$(git commit-tree "$tree" $parent -m "moe run_task" </dev/null)
 {ssh} {target} {init} </dev/null
 GIT_SSH_COMMAND={ssh_q} git push -q --no-verify --force {url} "${{commit}}:refs/moe/run" </dev/null
 {ssh} {target} {run}"#,

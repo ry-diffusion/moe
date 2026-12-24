@@ -39,7 +39,7 @@ fn window_mode_draws_the_published_state_only_when_the_user_asked() {
 
     let bin = wt.join("target/debug/moe-snapshot");
     let log = wt.join("args.txt");
-    std::fs::write(&bin, format!("#!/bin/sh\necho \"$@\" > '{}'\nfor a; do last=$a; done\nprintf '\\211PNG' > \"$last\"\n", log.display())).unwrap();
+    std::fs::write(&bin, format!("#!/bin/sh\necho \"$@\" > '{}'\nfor a; do last=$a; done\nmkdir -p \"$(dirname \"$last\")\"\nprintf '\\211PNG' > \"$last\"\n", log.display())).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     // Without the user's ask nothing is read or run.

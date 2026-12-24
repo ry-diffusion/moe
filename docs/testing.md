@@ -34,7 +34,11 @@ All profiles share the same rules:
 - an empty diff (a branch already merged, a wrong base) → the whole suite;
 - only documentation (`docs/`, `design/` with the FigCraft files, top-level `*.md`, `LICENSE`, `VERSION`) → nothing runs;
 - **anything else outside a crate** (`Cargo.toml`, `Cargo.lock`, `rust-toolchain*`, `.moe/`, `.config/`, `.github/`, `scripts/`, `wit/`, `assets/`, `plugins/`) → the whole suite;
+- a moved file counts at both its old and its new path;
 - a failed `git diff`, a failed `cargo metadata`, no base branch, an empty answer → the whole suite.
+
+On another machine (ADR 0134) the card gate gets the merge-base's tree as the parent of the commit it tests, and Moe exports
+`MOE_GATE_BASE=HEAD^1`, so the selection is the same as here. Without a base there, and in every integrate there, the whole suite runs.
 
 The same list drives the other steps: clippy runs `-p <affected>` with `--all-targets`; the wasm check runs only when a **touched** crate is in the tree of `moe-core`, `moe-proto`, `moe-i18n`, `moe-ui` or `moe-web-app`; the Linux check only when a touched crate is in the tree of `moe-host` or `moe-daemon`. `cargo test -p moe-daemon` is the daemon's own step (its process tests need a build without `moe-host/test-support`, ADR 0093 item 5); the main test step leaves the daemon out, so no test runs twice.
 

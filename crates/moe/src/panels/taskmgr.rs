@@ -13,8 +13,9 @@ use super::Panels;
 use sysinfo::System;
 
 use crate::app::Moe;
+use moe_host::orchestra::real_disk;
 use moe_host::resources::{self, Owner, Targets};
-use moe_ui::taskmgr::{ResData, ResSession, ResWt};
+use moe_ui::taskmgr::{Builds, ResData, ResSession, ResWt};
 use crate::tiles::Pane;
 
 const SAMPLE_EVERY: Duration = Duration::from_secs(2);
@@ -25,6 +26,8 @@ pub(crate) struct State {
     sys: Arc<Mutex<System>>,
     ticking: bool,
     pub(crate) data: ResData,
+    /// Extents already read, so measuring again only reads the folders that changed (card #1095).
+    builds: Arc<Mutex<real_disk::Cache>>,
 }
 
 impl Moe {
@@ -65,6 +68,9 @@ impl Moe {
             }
         }
         let r = &mut self.panels.res;
+        if matches!(r.data.builds, Builds::Absent) {
+            r.data.builds = Builds::Idle;
+        }
         (r.data.sessions, r.data.terms, r.data.wts) = (sessions, terms, wts);
         Some((r.sys.clone(), t))
     }
@@ -113,6 +119,35 @@ impl Moe {
             })
             .detach();
         }
+        cx.notify();
+    }
+
+    /// Finds every build folder of the projects and measures their real disk use in the background (card #1095).
+    pub(crate) fn local_res_measure_builds(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.panels.res.data.builds, Builds::Loading) {
+            return;
+        }
+        self.panels.res.data.builds = Builds::Loading;
+        let projects = self.code_projects();
+        let cache = self.panels.res.builds.clone();
+        cx.spawn(async move |this, cx| {
+            let (rows, total) = cx
+                .background_executor()
+                .spawn(async move {
+                    let start = std::time::Instant::now();
+                    let folders = moe_host::orchestra::build_folders(&projects);
+                    let dirs: Vec<PathBuf> = folders.iter().map(|f| f.dir.clone()).collect();
+                    let (uses, total) = real_disk::measure(&dirs, &mut cache.lock().unwrap_or_else(PoisonError::into_inner));
+                    tracing::info!(folders = dirs.len(), total_bytes = total, ms = start.elapsed().as_millis(), "build folders measured");
+                    (folders.into_iter().zip(uses).collect::<Vec<_>>(), total)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.panels.res.data.builds = Builds::Ready { rows, total };
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 

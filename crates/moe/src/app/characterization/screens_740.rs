@@ -345,3 +345,40 @@ fn the_orchestrators_welcome_has_no_avatar_and_opens_the_board(cx: &mut gpui::Te
     frames(vcx, 3);
     assert!(m.read_with(vcx, |m, _| matches!(m.current_screen(), moe_ui::nav::Screen::Board(_))), "the main action opens the board");
 }
+
+/// Card #1095: "Measure" of the build folders shows loading at once and lands off the frame; each folder then has its row.
+#[gpui::test]
+fn the_build_folders_load_in_the_background_and_show_a_row_each(cx: &mut gpui::TestAppContext) {
+    use moe_core::resources::{BuildFolder, BuildKind, DiskUse};
+    use moe_ui::taskmgr::Builds;
+    let (m, vcx) = moe(cx);
+    let cwd = "/tmp/c1095-res";
+    let sid = add_session(&m, vcx, "c1095-a", "worker", cwd);
+    m.update(vcx, |m, _| {
+        m.with_host(move |h| {
+            h.projects = vec![cwd.into()];
+            h.current = Some(sid);
+        });
+    });
+    m.update_in(vcx, |m, window, cx| {
+        m.panels.set_res_for_test(vec![], vec![]);
+        m.panels.res.data.builds = Builds::Idle;
+        m.toggle_pane(Pane::Resources, window, cx);
+        cx.notify();
+    });
+    frames(vcx, 3);
+    assert!(drawn(vcx, "res-builds-measure") && !drawn(vcx, "res-builds-loading"));
+    m.update(vcx, |m, cx| {
+        m.local_res_measure_builds(cx);
+        assert!(matches!(m.panels.res.data.builds, Builds::Loading), "loading before anything is read");
+    });
+    vcx.run_until_parked();
+    m.update(vcx, |m, cx| {
+        assert!(matches!(&m.panels.res.data.builds, Builds::Ready { rows, total: 0 } if rows.is_empty()), "a project with nothing built");
+        let row = |card, freed| (BuildFolder { dir: format!("{cwd}/{card}").into(), project: cwd.into(), kind: BuildKind::Worktree(card) }, DiskUse { occupied: 23 << 30, freed });
+        m.panels.res.data.builds = Builds::Ready { rows: vec![row(1, 1 << 30), row(2, 5 << 30)], total: 29 << 30 };
+        cx.notify();
+    });
+    frames(vcx, 3);
+    assert!(drawn(vcx, "res-build-0") && drawn(vcx, "res-build-1"));
+}

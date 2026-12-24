@@ -113,6 +113,11 @@ pub trait ShellActions: Sized + 'static {
     fn res_start(&mut self, cx: &mut Context<Self>);
     /// "Measure": works out the apparent size of every listed worktree in the background.
     fn res_measure(&mut self, cx: &mut Context<Self>);
+    /// "Measure" of the build folders (card #1095): finds them and works out their real disk use in the background. A shell with no
+    /// disk of its own (the browser) ignores it.
+    fn res_measure_builds(&mut self, cx: &mut Context<Self>) {
+        let _ = cx;
+    }
     /// A confirmed kill of `procs` (`(pid, name)`, a process and what runs below it) owned by `owner` (a label for the log).
     fn res_kill(&mut self, owner: &str, procs: Vec<(u32, String)>, cx: &mut Context<Self>);
     /// A confirmed stop of the agent of session `sid`.

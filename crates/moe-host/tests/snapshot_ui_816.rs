@@ -49,7 +49,7 @@ fn snapshot_ui_answers_with_the_png_path_from_the_worktree_renderer() {
     // A stand-in renderer: records its arguments and writes a PNG signature to the path after --out.
     let bin = wt.join("target/debug/moe-snapshot");
     let log = wt.join("args.txt");
-    std::fs::write(&bin, format!("#!/bin/sh\necho \"$@\" > '{}'\nfor a; do last=$a; done\nprintf '\\211PNG' > \"$last\"\n", log.display())).unwrap();
+    std::fs::write(&bin, format!("#!/bin/sh\necho \"$@\" > '{}'\nfor a; do last=$a; done\nmkdir -p \"$(dirname \"$last\")\"\nprintf '\\211PNG' > \"$last\"\n", log.display())).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let said = snapshot(&h, json!({"screen": "settings/engines", "theme": "dark", "size": "1280x800"})).unwrap();

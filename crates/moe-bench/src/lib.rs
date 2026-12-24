@@ -118,7 +118,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 fn sh(dir: &Path, cmd: &str, timeout: Duration) -> (bool, String) {
     #[cfg(unix)]
     let mut command = {
-        let mut c = std::process::Command::new("/bin/zsh");
+        let mut c = std::process::Command::new(if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" });
         c.arg("-lc").arg(format!("{cmd} 2>&1"));
         // Own process group, so a timeout can kill the whole tree (shortcut: the group logic is moe-acp's).
         moe_acp::configure_child(&mut c, true);

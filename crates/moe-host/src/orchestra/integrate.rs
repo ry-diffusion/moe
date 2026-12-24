@@ -285,7 +285,7 @@ impl IntegrateJob {
 /// The integrate gate: the whole suite, or with the fast lane on and a small, low-risk diff (ADR 0119) the card plan, limited to what the
 /// diff can break, with the merge's first parent as its base (`MOE_GATE_BASE=HEAD^1`). Runs git on the gate slot thread, before the merge.
 pub fn integrate_gate_config(project: &Path, card: i64, rev: &str) -> GateConfig {
-    // The fast lane compares with the base commit, which another machine does not get.
+    // Another machine gets no base for a merge (only a card gate's, ADR 0134's amendment): its integrate runs the whole suite.
     if super::environment(project).is_none()
         && super::fast_lane::enabled(project)
         && let Some(base) = base_branch(project)
