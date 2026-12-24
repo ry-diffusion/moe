@@ -67,6 +67,16 @@ fn every_state_is_drawn() {
         ("selection", "3", "2 selecionados"),
         ("renaming", "3", "rename"),
         ("archived", "3", "Arquivada"),
+        ("project-menu", "3", "project-stop"),
+        ("project-menu-remote", "3", "Só dá para fazer no computador"),
+        ("group-menu", "3", "group-rename"),
+        ("project-move", "3", "move-group-0"),
+        ("project-branch", "3", "switch-ajuste/lista"),
+        ("project-edit", "3", "project-icon-pick"),
+        ("project-code-taken", "3", "PRB já é o código de proj-b"),
+        ("project-remove", "3", "A pasta e as sessões continuam"),
+        ("group-name", "3", "group-save"),
+        ("notices", "3", "O limite de uso está perto"),
     ];
     for (scene, at, expected) in states {
         let images = ["light", "dark"].map(|theme| {

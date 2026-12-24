@@ -120,6 +120,8 @@ pub const TOAST_INDENT: f32 = SP_2 + z(13.0);
 
 /// The line that shows where a row that is dragged will go.
 pub const DROP_LINE: f32 = z(2.0);
+/// The branch of the project under the pointer is cut at this width, so that the project's name keeps the larger part.
+pub const BRANCH_W: f32 = z(56.0);
 /// The summary of a row, beside it.
 pub const SUMMARY_W: f32 = z(280.0);
 /// The pointer rests this long on a row before its summary shows, and is this long away before it goes.
@@ -133,6 +135,8 @@ pub const MESSAGE_H: f32 = z(60.0);
 /// The strip kept free under a conversation, where the floating surface shows up without covering a word.
 pub const FLOAT_STRIP: f32 = ROW_LIST + 2.0 * SP_1 + 2.0 * SP_2;
 pub const DIALOG_W: f32 = z(400.0);
+/// The dialog of a project (`dialogs.rs`).
+pub const DIALOG_PROJECT_W: f32 = z(460.0);
 /// The search of commands and the help: a row fits its explanation. The search keeps its height while the list changes.
 pub const PALETTE_W: f32 = z(520.0);
 /// Part of one more row shows at its end, so it is seen that the list goes on.
@@ -599,6 +603,12 @@ mod tests {
             "sidebar_footer.rs",
             "AVATAR_TEXT: f32 = ",
             AVATAR_TEXT,
+        ),
+        (
+            "project dialog",
+            "dialogs.rs",
+            ".title(t_title.clone())\n            .w(z(",
+            DIALOG_PROJECT_W,
         ),
         ("session menu", "chrome.rs", "menu.min_w(z(", MENU_SESSION_W),
         ("new menu", "sidebar_top.rs", "menu.min_w(z(", MENU_NEW_W),

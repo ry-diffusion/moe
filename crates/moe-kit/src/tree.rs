@@ -64,6 +64,8 @@ pub struct TreeRow {
     /// It changed here and the Host was not heard yet.
     pub saving: bool,
     pub drop: Option<Drop>,
+    /// Its menu is open, so what is at its end shows with the pointer elsewhere.
+    pub held: bool,
     /// All of it in words, for who does not see it.
     pub said: String,
 }
@@ -82,6 +84,7 @@ impl TreeRow {
             picked: false,
             saving: false,
             drop: None,
+            held: false,
         }
     }
 }
@@ -164,6 +167,20 @@ pub fn caret(k: &Kit, folded: bool) -> El {
         .a11y_hidden()
 }
 
+/// The caret as a button of its own, for a row that opens something else. Give it to [`tree_row`] and add `on_press`. The keyboard has the arrows
+/// on the row.
+pub fn caret_button(k: &Kit, key: &str, folded: bool, name: String) -> El {
+    let e = row()
+        .w(SP_3)
+        .h(GLYPH_MD)
+        .center()
+        .radius(RAD_SM)
+        .role("button")
+        .label(name)
+        .child(caret(k, folded));
+    pressable(key, k.overlay_state(e, State::Rest, false, true))
+}
+
 /// The square of a selected session, in the place of its engine.
 fn check(k: &Kit) -> El {
     let drawn = icon(&icons::CHECK, PICK_CHECK).color(k.c.text_contrast);
@@ -198,10 +215,17 @@ pub fn selection_bar(k: &Kit, words: String, ends: impl IntoIterator<Item = El>)
         .children(ends)
 }
 
-/// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one; on a project it shows
-/// only while the pointer or the keyboard is there. Add `on_press` to what
-/// this returns.
-pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) -> El {
+/// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one; on a project or a
+/// section it shows only while the pointer or the keyboard is there. `fold` is a project's [`caret_button`]. Add `on_press` to what this returns.
+pub fn tree_row(
+    k: &Kit,
+    list: &str,
+    key: &str,
+    r: &TreeRow,
+    fold: Option<El>,
+    end: Option<El>,
+) -> El {
+    let on_hover = |e: El| e.group_opacity(if r.held { 1.0 } else { 0.0 }, 1.0);
     let section = r.of == Of::Section;
     let mark = (r.selected && !r.picked).then(|| {
         let bar = el()
@@ -270,16 +294,17 @@ pub fn tree_row(k: &Kit, list: &str, key: &str, r: &TreeRow, end: Option<El>) ->
             .children(r.folded.map(|f| caret(k, f)))
             .child(el().grow(1.0))
             .children(note)
-            .children(sign),
+            .children(sign)
+            .children(end.map(on_hover)),
         Of::Project(_) => {
             let place = row().w(SP_3).justify_center();
             line()
-                .child(place.children(r.folded.map(|f| caret(k, f))))
+                .child(place.children(fold.or(r.folded.map(|f| caret(k, f)))))
                 .children(before)
                 .child(title.grow(1.0))
                 .children(note)
                 .children(sign)
-                .children(end.map(|e| e.group_opacity(0.0, 1.0)))
+                .children(end.map(on_hover))
         }
         Of::Agent(_) => {
             let under = line()

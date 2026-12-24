@@ -20,6 +20,7 @@ use crate::tree::{Mark, card_of, folder, mark, project_name, project_of};
 use crate::writes::End;
 
 mod conversation;
+mod project;
 mod session;
 mod sidebar;
 
@@ -54,6 +55,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
     session::questions(s, &k, &mut layer, cx.window_size());
+    project::over(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
     root(base, layer)
 }
@@ -184,6 +186,13 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::NotAChat) => s.i18n.t("why-not-a-chat"),
         Some(Reason::OrchestratorExists) => s.i18n.t("why-orchestrator"),
         Some(Reason::WorkerWorktree) => s.i18n.t("why-worktree"),
+        Some(Reason::BranchNotFound) => s.i18n.t("why-branch-gone"),
+        Some(Reason::NoticeGone) => s.i18n.t("why-notice-gone"),
+        Some(Reason::NameTaken) => s.i18n.t("why-name-taken"),
+        Some(Reason::CodeInvalid) => s.i18n.t("why-code-invalid"),
+        Some(Reason::CodeTaken) => s.i18n.t("why-code-taken"),
+        Some(Reason::IconMissing) => s.i18n.t("why-icon-gone"),
+        Some(Reason::NeedsWindow) => s.i18n.t("why-needs-window"),
         _ => said.to_string(),
     }
 }
@@ -259,6 +268,6 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Projects => "projects-retry",
         Read::Conversation(_) => "conversation-retry",
         Read::Cards => "cards-retry",
-        Read::Digest(_) | Read::Search(_) => "read-retry",
+        Read::Digest(_) | Read::Search(_) | Read::Branches(_) | Read::Notices => "read-retry",
     }
 }

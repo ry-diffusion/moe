@@ -134,13 +134,13 @@ pub(super) fn selection(s: &State, k: &Kit) -> Option<El> {
 }
 
 /// What a question has besides its words.
-struct Ask {
-    surface: Surface,
-    key: &'static str,
-    title: String,
-    lost: String,
-    yes: String,
-    act: fn(&mut State, &mut Tx),
+pub(super) struct Ask {
+    pub surface: Surface,
+    pub key: &'static str,
+    pub title: String,
+    pub lost: String,
+    pub yes: String,
+    pub act: fn(&mut State, &mut Tx),
 }
 
 pub(super) fn questions(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
@@ -178,24 +178,38 @@ pub(super) fn questions(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f
         },
     ];
     for ask in all {
-        let open = s.surface == Some(ask.surface) && !these.is_empty();
-        let shut = |s: &mut State| s.surface = None;
-        dialog(k, layer, window, ask.key, &ask.title, open, |d| {
-            let no = Button::new(i.t("ask-cancel")).on_press(shut);
-            let yes = Button::new(ask.yes)
-                .variant(ButtonVariant::Danger)
-                .on_press(ask.act);
-            let ends = row()
-                .gap(SP_2)
-                .child(button(k, &format!("{}-no", ask.key), no).press_on_return())
-                .child(button(k, &format!("{}-yes", ask.key), yes).press_on_return());
-            let back = s.at_row.clone().unwrap_or("talk-more".into());
-            d.role("alertdialog")
-                .description(ask.lost)
-                .footer(ends)
-                .focus_return(back)
-                .close_label(i.t("act-close"))
-                .on_close(shut)
-        });
+        let back = s.at_row.clone().unwrap_or("talk-more".into());
+        question(s, k, layer, window, ask, !these.is_empty(), back);
     }
+}
+
+/// One of them, open while its surface is and there is what it is about. `back` has the focus again when it closes.
+pub(super) fn question(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    window: (f32, f32),
+    ask: Ask,
+    about: bool,
+    back: String,
+) {
+    let i = &s.i18n;
+    let open = s.surface == Some(ask.surface) && about;
+    let shut = |s: &mut State| s.surface = None;
+    dialog(k, layer, window, ask.key, &ask.title, open, |d| {
+        let no = Button::new(i.t("ask-cancel")).on_press(shut);
+        let yes = Button::new(ask.yes)
+            .variant(ButtonVariant::Danger)
+            .on_press(ask.act);
+        let ends = row()
+            .gap(SP_2)
+            .child(button(k, &format!("{}-no", ask.key), no).press_on_return())
+            .child(button(k, &format!("{}-yes", ask.key), yes).press_on_return());
+        d.role("alertdialog")
+            .description(ask.lost)
+            .footer(ends)
+            .focus_return(back)
+            .close_label(i.t("act-close"))
+            .on_close(shut)
+    });
 }

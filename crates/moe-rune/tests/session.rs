@@ -377,7 +377,7 @@ fn the_plus_of_a_project_starts_there_and_a_second_one_waits() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open(&host);
     // Closed, so the next one is on screen.
-    click(&mut rt, "project-/exemplo/proj-a");
+    click(&mut rt, "fold-/exemplo/proj-a");
     // The rows under it are still on their way up.
     run(&mut rt, 1.5);
     host.set(Scenario::HoldsWrites);

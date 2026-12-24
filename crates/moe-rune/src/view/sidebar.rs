@@ -7,7 +7,7 @@ use moe_kit::button::quiet;
 use moe_kit::controls::{Tone, icon_tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::motion::still;
-use moe_kit::tree::{Drop, Of, Sign, TreeRow, caret, dot, tree_note, tree_row};
+use moe_kit::tree::{Drop, Of, Sign, TreeRow, caret, caret_button, dot, tree_note, tree_row};
 use moe_kit::{
     BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GLYPH_LG, GLYPH_MD, IC_MD, LEAD_MD, LINE, ROW_GAP,
     ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, code_pill, icons,
@@ -18,6 +18,7 @@ use rune::{
 };
 use rune_kit::{Button, Kit};
 
+use super::project::{branch_button, branch_of, more_button, more_of};
 use super::session::{new_button, new_in, selection};
 use super::{failure, mark_name, waiting};
 use crate::actions;
@@ -25,6 +26,7 @@ use crate::app::{State, Surface};
 use crate::commands::{account, action_button, action_menu};
 use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
+use crate::project;
 use crate::session;
 use crate::tree::{Filter, Mark, Row, Tab, drop_on, folder};
 
@@ -328,20 +330,32 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
             .is_some_and(|p| p.patience != Patience::Quiet),
         s.drop.as_ref().filter(|d| d.0 == key).map(|d| d.1),
     );
+    // The row of a project is its orchestrator, so it is the open one with it.
+    let shows = match line {
+        Row::Session { id, .. } => Some(id),
+        Row::Project { orchestrator, .. } => orchestrator.as_ref(),
+        _ => None,
+    };
+    let branch = match line {
+        Row::Project { path, .. } => branch_of(s, path),
+        _ => None,
+    };
     let look = (
         line,
-        matches!(line, Row::Session { id, .. } if s.model.open.as_ref() == Some(id)),
+        shows.is_some() && s.model.open.as_ref() == shows,
         saving,
         drop,
         matches!(line, Row::Session { id, .. } if s.picked.contains(id)),
         // The "+" of a project is off while a conversation starts.
         matches!(line, Row::Project { .. })
             && actions::find("session-new").is_some_and(|a| a.blocked(s).is_some()),
+        more_of(s, line).is_some_and(|m| m.2),
+        branch,
     );
     let theme = (k.dark, s.feel, s.reduce_motion, s.i18n.lang.code());
     memo(format!("memo-{key}"), (look, theme), || {
         built();
-        let drawn = draw(s, k, line, (look.1, look.4), saving, drop);
+        let drawn = draw(s, k, line, (look.1, look.4, look.6), saving, drop);
         match line {
             Row::Section { .. } => col().w_full().pt(SP_2).child(drawn),
             _ => drawn,
@@ -362,7 +376,7 @@ fn draw(
     s: &State,
     k: &Kit,
     line: &Row,
-    (selected, picked): (bool, bool),
+    (selected, picked, held): (bool, bool, bool),
     saving: bool,
     drop: Option<Drop>,
 ) -> El {
@@ -371,7 +385,7 @@ fn draw(
     // An open row leaves its sign to the ones under it.
     let shut = |folded: &bool, mark: &Mark| sign_of(*mark).filter(|_| *folded);
     let in_words = |mark: Mark| (mark != Mark::Quiet).then(|| mark_name(s, mark));
-    let mut end = None;
+    let (mut end, mut fold) = (None, None);
     let mut said = Vec::new();
     let mut look = match line {
         Row::Section {
@@ -389,6 +403,7 @@ fn draw(
                 })
             });
             said.extend(in_words(*mark));
+            end = more_button(s, k, line);
             TreeRow {
                 sign: shut(folded, mark),
                 note: (*folded && *count > 0).then(|| count.to_string()),
@@ -401,13 +416,33 @@ fn draw(
             code,
             folded,
             mark,
+            own,
             ..
         } => {
             said.extend(in_words(*mark));
             said.extend(code.clone());
-            end = new_in(s, k, path);
+            let branch = branch_of(s, path);
+            said.extend(branch.map(String::from));
+            let parts = [
+                branch.map(|b| branch_button(s, k, path, b)),
+                more_button(s, k, line),
+                new_in(s, k, path),
+            ];
+            let parts = parts.into_iter().flatten();
+            end = Some(row().items_center().children(parts));
+            let of = key.clone();
+            let folds = i.t(if *folded {
+                "proj-expand"
+            } else {
+                "proj-collapse"
+            });
+            let caret = caret_button(k, &format!("fold-{path}"), *folded, folds);
+            let caret = caret.focus_group_item(false);
+            fold = Some(caret.on_press(move |s: &mut State, tx: &mut Tx| {
+                s.send(tx.clock(), Event::Fold(of.clone()));
+            }));
             TreeRow {
-                sign: shut(folded, mark),
+                sign: shut(folded, mark).or(sign_of(*own)),
                 ..TreeRow::new(Of::Project(folder(path).into()), name.clone())
             }
         }
@@ -487,10 +522,11 @@ fn draw(
         picked,
         saving,
         drop,
+        held,
         said: said.join(", "),
         ..look
     };
-    wired(tree_row(k, TREE, &key, &look, end), line, key)
+    wired(tree_row(k, TREE, &key, &look, fold, end), line, key)
 }
 
 /// What is carried while a row is dragged: its key.
@@ -500,9 +536,12 @@ struct Dragged(String);
 fn wired(e: El, line: &Row, key: String) -> El {
     let (at, keyed, hovered, dropped) = (key.clone(), key.clone(), key.clone(), key.clone());
     let e = e
-        .on_focus_change(move |s: &mut State, there, _: &mut Tx| {
+        .on_focus_change(move |s: &mut State, there, tx: &mut Tx| {
             if there {
                 s.at_row = Some(at.clone());
+                if let Some(path) = at.strip_prefix(crate::tree::PROJECT) {
+                    look_at_branch(s, tx.clock(), path);
+                }
             }
         })
         .on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &keyed, ev, tx))
@@ -537,6 +576,35 @@ fn wired(e: El, line: &Row, key: String) -> El {
     } else {
         e
     };
+    let e = match line {
+        Row::Session { .. } => e,
+        _ => {
+            let of = key.clone();
+            e.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+                project::ask(s, &of, Some((at.x, at.y)));
+            })
+        }
+    };
+    if let Row::Project { path, .. } = line {
+        let (path, rested) = (path.clone(), path.clone());
+        return e
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                // A folder that is in no list has no orchestrator to open.
+                if project::listed(s, &path) {
+                    s.picked.clear();
+                    project::open(s, tx.clock(), &path);
+                } else {
+                    s.send(tx.clock(), Event::Fold(key.clone()));
+                }
+            })
+            .on_hover_change(move |s: &mut State, over, tx: &mut Tx| {
+                if over {
+                    look_at_branch(s, tx.clock(), &rested);
+                } else if s.over.as_ref() == Some(&rested) {
+                    s.over = None;
+                }
+            });
+    }
     let Row::Session { id, .. } = line else {
         return e.on_press(move |s: &mut State, tx: &mut Tx| {
             s.send(tx.clock(), Event::Fold(key.clone()));
@@ -569,6 +637,14 @@ fn wired(e: El, line: &Row, key: String) -> El {
     })
 }
 
+/// The branch shows on the row the pointer or the keyboard is on; the Host is asked for it the first time.
+fn look_at_branch(s: &mut State, now: f64, path: &str) {
+    if project::listed(s, path) {
+        s.over = Some(path.into());
+        s.send(now, Event::Look(path.into()));
+    }
+}
+
 fn place(s: &State, from: &str, onto: &str, after: bool) -> Option<Drop> {
     drop_on(&s.model.rows, s.model.listed(), from, onto, after)?;
     Some(match (onto.starts_with("section-"), after) {
@@ -586,6 +662,11 @@ fn arrows(s: &mut State, key: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if a.blocked(s).is_none() {
             session::start(s, tx, Some(project.to_string()));
         }
+        return true;
+    }
+    // The key of a menu, on the systems and the keyboards that have none for it.
+    if ev.key == Key::Function(10) && ev.mods.shift {
+        project::ask(s, key, None);
         return true;
     }
     if ev.mods.cmd || ev.mods.alt || ev.mods.shift || ev.mods.ctrl {

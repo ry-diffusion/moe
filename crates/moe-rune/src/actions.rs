@@ -10,6 +10,7 @@ use rune_kit::search::Fold;
 
 use crate::app::{State, Surface};
 use crate::model::{Event, Read};
+use crate::project;
 use crate::session;
 use crate::tree::{Filter, Row, Tab, archived, running, step_to};
 use crate::view::talk_key;
@@ -20,15 +21,18 @@ pub enum Group {
     Sessions,
     /// What is done to a session: the menu of a row and the one of the open conversation have the same.
     Session,
+    /// What is done to a project or a group: the ⋯ of its row and a right click on it have the same.
+    Project,
     Conversation,
     Connection,
     Window,
 }
 
 impl Group {
-    pub const ALL: [Group; 5] = [
+    pub const ALL: [Group; 6] = [
         Group::Sessions,
         Group::Session,
+        Group::Project,
         Group::Conversation,
         Group::Connection,
         Group::Window,
@@ -38,6 +42,7 @@ impl Group {
         i.t(match self {
             Group::Sessions => "rune-sessions",
             Group::Session => "act-group-session",
+            Group::Project => "act-group-project",
             Group::Conversation => "act-group-conversation",
             Group::Connection => "act-group-connection",
             Group::Window => "act-group-window",
@@ -180,6 +185,32 @@ const THIS_COMPUTER: Need = Need {
     shown: true,
 };
 
+const PROJECT: Need = Need {
+    met: |s| project::project(s).is_some(),
+    why: "act-no-project",
+    shown: false,
+};
+const GROUP: Need = Need {
+    met: |s| project::group(s).is_some(),
+    why: "act-no-group",
+    shown: false,
+};
+const GROUP_UP: Need = Need {
+    met: |s| project::can_go(s, false),
+    why: "act-first-group",
+    shown: false,
+};
+const GROUP_DOWN: Need = Need {
+    met: |s| project::can_go(s, true),
+    why: "act-last-group",
+    shown: false,
+};
+const ORCHESTRATED: Need = Need {
+    met: |s| project::project(s).is_some_and(|p| project::orchestrator(s, &p).is_some()),
+    why: "act-no-orchestrator",
+    shown: false,
+};
+
 /// The row the keyboard was on last, while it is in the list.
 fn row(s: &State) -> Option<&Row> {
     let key = s.at_row.as_ref()?;
@@ -199,6 +230,9 @@ fn last_done(s: &State) -> Option<u64> {
 /// The row goes, and stays in sight and under the keyboard.
 fn go(s: &mut State, tx: &mut Tx, down: bool) {
     if let Some(cmd) = moved(s, down) {
+        if let Command::EditSidebar { edit } = &cmd {
+            project::follow(s, edit);
+        }
         s.send(tx.clock(), Event::Write(cmd));
     }
     if let Some(key) = &s.at_row {
@@ -221,6 +255,7 @@ pub struct Action {
     /// As [`Keybind::new`] reads it: `mod` is Cmd on a Mac and Ctrl elsewhere. Empty: no shortcut.
     pub keys: &'static str,
     /// The keys of what is clicked to get there, at most two. With two, the first opens a menu, and the action is in it because it says so here.
+    /// Of a menu that each row has, this is the start of the key: `project-more-<folder>`, `group-more-<place>`.
     pub path: &'static [&'static str],
     pub needs: &'static [Need],
     /// For a choice: whether it is the one in use.
@@ -500,6 +535,119 @@ pub static ACTIONS: &[Action] = &[
         },
     ),
     act(
+        "project-new",
+        Group::Project,
+        "mod+shift+n",
+        &["new", "new-project"],
+        &[THIS_COMPUTER],
+        |s, tx| project::pick_folder(s, tx, true),
+    ),
+    act(
+        "project-add",
+        Group::Project,
+        "",
+        &["new", "new-folder"],
+        &[THIS_COMPUTER],
+        |s, tx| project::pick_folder(s, tx, false),
+    ),
+    act(
+        "group-new",
+        Group::Project,
+        "",
+        &["new", "new-group"],
+        &[THIS_COMPUTER],
+        |s, _| project::name_group(s, true),
+    )
+    .part(1),
+    act(
+        "project-move",
+        Group::Project,
+        "",
+        &["project-more", "project-move"],
+        &[PROJECT, THIS_COMPUTER],
+        |s, tx| project::show(s, tx.clock(), Surface::Move),
+    ),
+    act(
+        "project-edit",
+        Group::Project,
+        "",
+        &["project-more", "project-edit"],
+        &[PROJECT, THIS_COMPUTER],
+        |s, tx| project::show(s, tx.clock(), Surface::EditProject),
+    ),
+    act(
+        "project-branch",
+        Group::Project,
+        "",
+        &["project-more", "project-branch"],
+        &[PROJECT],
+        |s, tx| project::show(s, tx.clock(), Surface::Branch),
+    ),
+    act(
+        "project-orchestrator",
+        Group::Project,
+        "",
+        &["project-more", "project-open"],
+        &[PROJECT],
+        |s, tx| {
+            if let Some(path) = project::project(s) {
+                project::open(s, tx.clock(), &path);
+            }
+        },
+    )
+    .part(1),
+    act(
+        "project-stop",
+        Group::Project,
+        "",
+        &["project-more", "project-stop"],
+        &[PROJECT, ORCHESTRATED],
+        |s, tx| project::stop(s, tx.clock()),
+    )
+    .part(1),
+    act(
+        "project-remove",
+        Group::Project,
+        "",
+        &["project-more", "project-remove"],
+        &[PROJECT, THIS_COMPUTER],
+        |s, tx| project::show(s, tx.clock(), Surface::RemoveProject),
+    )
+    .part(2),
+    act(
+        "group-rename",
+        Group::Project,
+        "",
+        &["group-more", "group-rename"],
+        &[GROUP, THIS_COMPUTER],
+        |s, _| project::name_group(s, false),
+    ),
+    act(
+        "group-up",
+        Group::Project,
+        "",
+        &["group-more", "group-up"],
+        &[GROUP, GROUP_UP, THIS_COMPUTER],
+        |s, tx| project::move_group(s, tx.clock(), false),
+    ),
+    act(
+        "group-down",
+        Group::Project,
+        "",
+        &["group-more", "group-down"],
+        &[GROUP, GROUP_DOWN, THIS_COMPUTER],
+        |s, tx| project::move_group(s, tx.clock(), true),
+    ),
+    act(
+        "group-delete",
+        Group::Project,
+        "",
+        &["group-more", "group-delete"],
+        &[GROUP, THIS_COMPUTER],
+        |s, tx| project::delete_group(s, tx.clock()),
+    )
+    .part(1),
+    act(
         "conversation-latest",
         Group::Conversation,
         "mod+down",
@@ -697,6 +845,14 @@ pub static ACTIONS: &[Action] = &[
                 s.send(tx.clock(), Event::Undo(id));
             }
         },
+    ),
+    act(
+        "notices",
+        Group::Window,
+        "",
+        &["more", "more-notices"],
+        &[],
+        |s, tx| project::show(s, tx.clock(), Surface::Notices),
     ),
     act("help", Group::Window, "mod+/", &["help"], &[], |s, _| {
         s.surface = Some(Surface::Help)
