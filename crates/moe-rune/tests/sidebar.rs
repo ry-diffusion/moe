@@ -219,6 +219,19 @@ fn a_project_is_dragged_to_another_place_and_the_notice_leaves_by_itself() {
 }
 
 #[test]
+fn a_click_on_the_name_of_a_group_closes_it() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(&host);
+    // Closed, the project above leaves the group on screen.
+    rt.click(FOLD_A);
+    run(&mut rt, 0.3);
+    rt.click("section-0");
+    run(&mut rt, 0.3);
+    let edit = LayoutOp::ToggleFold(Slot::Group(0));
+    assert_eq!(host.wrote()[1..], [Command::EditSidebar { edit }]);
+}
+
+#[test]
 fn a_session_can_be_found_and_opened_with_the_mouse_alone_in_every_list() {
     let mut rt = open(&TestHost::new(Scenario::Ready));
     rt.click("filter");

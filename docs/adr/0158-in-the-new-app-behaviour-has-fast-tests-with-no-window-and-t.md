@@ -17,6 +17,8 @@ Most tests of the new app (moe-kit, moe-rune, moe-rune-app) opened a headless wi
 5. Every action of the registry is done once over the real Host, in memory (`moe-rune-app/tests/actions.rs`). The made-up Host stays for what the real one does not do on request: delay, failure, a lost connection. An action nobody added there fails the test by its name.
 6. A test of the screen stays where the focus, the pointer, the motion or a measure is what is tested. One is deleted only after a deliberate defect was caught by what takes its place.
 
+How to write each kind of test is in [docs/testing.md](../testing.md).
+
 ## Options considered
 
 A test per button and per screen: what there was; slow, and it grows with every action. Images compared with a reference: they break with every change of look and do not say what is wrong. `debug_assert!` inside each component: a component does not know the window it is in, nor what else is open, and in the person's window it would say nothing. Only the made-up Host: it accepts what we believe, which is how MOE-1151 passed.

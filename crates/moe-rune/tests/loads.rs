@@ -170,9 +170,27 @@ fn a_refused_connection_says_so_and_connects_again_when_asked() {
     rt.click("connection-retry");
     run(&mut rt, 0.1);
     assert_eq!(host.connected(), 2);
+    // The menu has it too.
+    rt.click("more");
+    run(&mut rt, 0.5);
+    rt.click("more-connection-retry");
+    run(&mut rt, 0.5);
+    assert_eq!(host.connected(), 3);
     host.link(up());
     run(&mut rt, 0.1);
     see(&rt, &["session-s0"], &["connection-trouble"]);
+}
+
+#[test]
+fn a_click_on_another_connection_goes_to_it() {
+    let (a, b) = (
+        TestHost::new(Scenario::Ready),
+        TestHost::new(Scenario::Ready),
+    );
+    let mut rt = open(window(vec![a.named("Um"), b.named("Dois")]));
+    rt.click("connection-1");
+    run(&mut rt, 0.0);
+    assert_eq!((rt.state.model.connection, b.connected()), (1, 1));
 }
 
 #[test]

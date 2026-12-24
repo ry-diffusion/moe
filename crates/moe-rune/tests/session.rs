@@ -675,27 +675,57 @@ fn what_cannot_be_undone_does_not_take_the_undo_of_what_can() {
 
 #[test]
 fn the_actions_that_ask_are_done_with_the_keyboard_alone() {
-    for id in ["session-rename", "session-delete"] {
+    for (id, yes) in [
+        ("session-rename", None),
+        ("session-delete", Some("delete-yes")),
+        ("session-orchestrator", Some("replace-yes")),
+    ] {
         let host = TestHost::new(Scenario::Ready);
         let mut rt = open_for(&host, id);
+        if id == "session-orchestrator" {
+            let mut old = session(1);
+            old.place.get_or_insert_default().role = "coordinator".into();
+            host.emit(Event::SessionUpserted { session: old });
+            run(&mut rt, 0.2);
+        }
         command(&mut rt, 'k');
         let name = moe_rune::actions::find(id).unwrap().name(&rt.state.i18n);
         typed(&mut rt, &name);
         press(&mut rt, Key::Enter);
         run(&mut rt, 0.5);
-        if id == "session-delete" {
+        if let Some(yes) = yes {
+            assert!(host.wrote().is_empty(), "{id} asks first");
             for _ in 0..5 {
-                if focused(&rt).as_deref() == Some("delete-yes") {
+                if focused(&rt).as_deref() == Some(yes) {
                     break;
                 }
                 press(&mut rt, Key::Tab);
             }
+            assert_eq!(focused(&rt).as_deref(), Some(yes));
             press(&mut rt, Key::Enter);
         } else {
             finish(&mut rt, id);
             assert_eq!(title(&rt, "s0"), "Outro nome");
             assert_eq!(focused(&rt).as_deref(), Some("talk-more"));
         }
-        assert_eq!(host.wrote().len(), 1, "{id}");
+        let wrote = host.wrote();
+        assert_eq!(wrote.len(), 1, "{id}");
+        let sent = match id {
+            "session-rename" => matches!(wrote[0], Command::RenameSession { .. }),
+            "session-delete" => matches!(wrote[0], Command::DeleteSessions { .. }),
+            _ => matches!(wrote[0], Command::PromoteOrchestrator { replace: true, .. }),
+        };
+        assert!(sent, "{id}: {wrote:?}");
     }
+}
+
+#[test]
+fn the_button_of_the_folder_opens_it_where_it_was_opened_last() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(&host);
+    act(&mut rt, "folder-terminal");
+    click(&mut rt, "folder");
+    let wrote = host.wrote();
+    assert!(matches!(&wrote[0], Command::OpenFolder { app: Some(app), .. } if app == "Terminal"));
+    assert_eq!(wrote[1..], [wrote[0].clone()]);
 }
