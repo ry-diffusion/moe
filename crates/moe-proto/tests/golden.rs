@@ -211,6 +211,12 @@ fn commands() -> Vec<Command> {
         Command::SetWorkerLimit { project: s("/work/demo"), limit: 3 },
         Command::SetGlobalWorkerLimit { limit: 0 },
         Command::SetTeamPick { project: s("/work/demo"), role: s("worker"), agent: Some(s("claude")), model: Some(s("some-model")) },
+        Command::IntegrateCard { card: 7 },
+        Command::ListCouncilDecisions { project: s("/work/demo") },
+        Command::GetProjectRules { project: s("/work/demo") },
+        Command::SetProjectRules { project: s("/work/demo"), text: s("gates = \"make check\"\n") },
+        Command::ListAdrs { project: s("/work/demo") },
+        Command::GetAdr { project: s("/work/demo"), number: 7 },
     ]
 }
 
@@ -253,6 +259,9 @@ fn replies() -> Vec<Reply> {
         Reply::Watchers(Watchers { watchers: vec![WatcherView { id: s("w-1"), target: s("owner/repo#7"), triggers: vec![s("checks_finished")], state: s("watching"), owner: s("board"), last_event: 1_780_000_000 }] }),
         Reply::BoardSettings(BoardSettings { base: Some(s("main")), queue: true, worker_limit: 3, global_worker_limit: 4, autopilot: true, gate: true, fsd: false, team: [(s("worker"), TeamPick { agent: Some(s("claude")), model: None })].into(), council: [(s("risk"), TeamPick::default())].into() }),
         Reply::CardStart(CardStart { card: 7, state: StartState::Queued, session_id: None, position: Some(2), message: s("queued") }),
+        Reply::CouncilDecisions(CouncilDecisions { decisions: vec![CouncilDecisionView { id: 12, card: Some(7), at: 1_780_000_000, question: s("Which?"), choice: s("A flag"), record: s("risk: A flag"), overturned: false }] }),
+        Reply::ProjectRules(ProjectRules { text: s("gates = \"make check\"\n") }),
+        Reply::Adrs(Adrs { adrs: vec![AdrInfo { number: 7, title: s("Use a flag"), status: s("accepted") }] }),
         Reply::Ack,
         Reply::Pong,
         Reply::Unknown,

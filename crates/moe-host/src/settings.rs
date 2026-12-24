@@ -9,8 +9,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::keep_awake::KeepAwakeMode;
-use crate::orchestra::Refusal;
-use moe_proto::Reason;
+use crate::orchestra::{self, Refusal};
+use moe_proto::{Command, ErrorCode, ProtoError, Reason, SettingsValues};
 use moe_core::sidebar_layout::SidebarLayout;
 
 /// The saved settings. The field ORDER is the on-disk key order (frozen by `format_tests`), and
@@ -272,6 +272,35 @@ pub fn check_council_pick(role: &str, agent: Option<&str>, model: Option<&str>) 
         return Err(Refusal::new(Reason::EngineUnknown, format!("no engine {a:?} (claude or codex)")));
     }
     model_needs_agent(agent, model)
+}
+
+/// The settings commands of the Autopilot dialog (card #351), checked and written: whose they are (`None`: every project's) and what they are
+/// now. The window and the daemon both end here (card #1125); each tells its own screen after it.
+pub fn write_setting(cmd: &Command) -> Result<(Option<String>, SettingsValues), ProtoError> {
+    let bad = |r: Refusal| ProtoError::because(ErrorCode::BadRequest, r.reason, r.text);
+    let project_of = |p: &str| check_project(p).map(std::path::Path::to_path_buf).map_err(|e| bad(Refusal::new(Reason::ProjectNotFound, e)));
+    Ok(match cmd {
+        Command::SetAutopilot { project, on } => {
+            orchestra::set_autopilot(&project_of(project)?, *on);
+            (Some(project.clone()), SettingsValues::autopilot(*on))
+        }
+        Command::SetGate { on } => {
+            orchestra::set_gate_enabled(*on);
+            (None, SettingsValues::gate(*on))
+        }
+        Command::SetFsd { project, on } => {
+            orchestra::council::set_fsd(&project_of(project)?, *on);
+            (Some(project.clone()), SettingsValues::fsd(*on))
+        }
+        Command::SetCouncilPick { project, role, agent, model } => {
+            let path = project_of(project)?;
+            check_council_pick(role, agent.as_deref(), model.as_deref()).map_err(bad)?;
+            orchestra::set_project_pick(&path, &format!("council_{role}_agent"), agent.as_deref());
+            orchestra::set_project_pick(&path, &format!("council_{role}_model"), model.as_deref());
+            (Some(project.clone()), SettingsValues::council_pick(role, agent.as_deref(), model.as_deref()))
+        }
+        other => return Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a settings write command", other.kind()))),
+    })
 }
 
 fn model_needs_agent(agent: Option<&str>, model: Option<&str>) -> Result<(), Refusal> {

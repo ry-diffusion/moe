@@ -6,7 +6,7 @@ use std::path::Path;
 
 use moe_db::{Card, NewCard};
 use moe_host::store;
-use moe_proto::{BoardSettings, CardLog, CardNote, CardStart, CardView, Command, DesignRef, ErrorCode, Lane, Reason, Reply, StartState, TeamPick, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardNote, CardStart, CardView, Command, CouncilDecisions, CouncilPick, DesignRef, ErrorCode, Lane, Markdown, ProjectRules, Reason, Reply, StartState, TeamPick, Watchers};
 
 use super::stage2_1124::{Rig, rig, s};
 
@@ -240,6 +240,10 @@ fn git(dir: &str, args: &[&str]) -> String {
 /// `p` as a git repository on `main`, its base branch.
 fn repo(p: &str) {
     git(p, &["init", "-q", "-b", "main"]);
+    // The Host commits here itself, on machines with no identity of their own.
+    for (k, v) in [("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+        git(p, &["config", k, v]);
+    }
     std::fs::write(format!("{p}/a"), "a").unwrap();
     git(p, &["add", "."]);
     git(p, &["commit", "-qm", "a"]);
@@ -362,5 +366,162 @@ fn f5_f6_f10_the_limits_and_the_team_are_set_and_checked() {
         r.refused(pick("worker", Some("nope"), None), ErrorCode::BadRequest, Reason::EngineUnknown);
         r.refused(pick("worker", None, Some("some-model")), ErrorCode::BadRequest, Reason::ModelNeedsEngine);
         r.refused(Command::GetBoardSettings { project: s("/nonexistent/1125") }, ErrorCode::NotFound, Reason::ProjectNotFound);
+    });
+}
+
+/// A ready card on branch `feat` with its report on file.
+fn ready(r: &Rig, p: &str, report: &moe_core::consequences::Report) -> i64 {
+    use moe_host::orchestra::state::DiffRevision;
+    let id = add(p, "ready");
+    to_lane(id, "ready");
+    let rev = DiffRevision::for_branches(Path::new(p), "main", "feat").unwrap();
+    let (key, json) = (rev.key(), serde_json::to_string(report).unwrap());
+    store::with("test: diff report", move |db| db.set_consequences(id, "diff", &key, &json)).unwrap();
+    let card = Card { branch: Some(s("feat")), ..db_card(id) };
+    r.host(move |h| {
+        h.put_card_in_cache(&card);
+        h.consequences.resolved.insert(id, rev);
+    });
+    id
+}
+
+/// I1: the button is behind every check Autopilot makes, and merges with the gates.
+#[test]
+fn i1_a_ready_card_is_integrated_behind_the_locks_of_autopilot() {
+    both("integrate", |r, p| {
+        let go = |card| Command::IntegrateCard { card };
+        repo(p);
+        std::fs::create_dir_all(format!("{p}/.moe")).unwrap();
+        std::fs::write(format!("{p}/.moe/worktree.toml"), "gates = \"true\"\nmin_free_gb = 0\n").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-qm", "rules"]);
+        git(p, &["checkout", "-qb", "feat"]);
+        std::fs::write(format!("{p}/b"), "b").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-qm", "b"]);
+        git(p, &["checkout", "-q", "main"]);
+
+        r.refused(go(GONE), ErrorCode::NotFound, Reason::CardNotFound);
+        let inbox = add(p, "inbox");
+        load(r, p);
+        r.refused(go(inbox), ErrorCode::Conflict, Reason::CardWrongLane);
+        // A report with no flag counts as sensitive.
+        let sensitive = ready(r, p, &moe_core::consequences::Report::default());
+        r.refused(go(sensitive), ErrorCode::Conflict, Reason::NeedsRead);
+
+        let id = ready(r, p, &moe_core::consequences::Report { sensitive: Some(false), ..Default::default() });
+        r.host(|h| h.integrating = Some(GONE));
+        r.refused(go(id), ErrorCode::Conflict, Reason::IntegrateBusy);
+        r.host(|h| h.integrating = None);
+        std::fs::write(format!("{p}/a"), "someone is working here").unwrap();
+        r.refused(go(id), ErrorCode::Conflict, Reason::CheckoutNotReady);
+        assert_eq!(r.host(move |h| h.cached_card(id).map(|c| c.lane)).as_deref(), Some("ready"), "a refusal does not send the card back");
+        git(p, &["checkout", "-q", "--", "a"]);
+
+        assert_eq!(note(r, go(id)).card, id);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while r.host(|h| h.integrating.is_some()) {
+            assert!(std::time::Instant::now() < end, "the integrate did not end");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(Path::new(p).join("b").is_file(), "the branch is on the base");
+    });
+}
+
+/// I2, I3, I4, I5: what the Autopilot dialog writes, on both hosts.
+#[test]
+fn i2_to_i5_the_switches_and_the_council_are_set_on_the_daemon_too() {
+    // The window's Host leaves these to the window (`settings_write.rs` tests them there), which ends in the same `write_setting`.
+    let mut r = rig("1125-switches-d", false);
+    let p = r.path("proj-a");
+    let mut set = |cmd| match r.ask(cmd) {
+        Ok(Reply::Settings(v)) => v,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(set(Command::SetAutopilot { project: p.clone(), on: true }).autopilot, Some(true));
+    assert_eq!(set(Command::SetFsd { project: p.clone(), on: true }).fsd, Some(true));
+    assert_eq!(set(Command::SetGate { on: false }).gate, Some(false));
+    assert_eq!(set(Command::SetGate { on: true }).gate, Some(true));
+    let pick = |role: &str, agent: Option<&str>, model: Option<&str>| Command::SetCouncilPick { project: p.clone(), role: s(role), agent: agent.map(s), model: model.map(s) };
+    assert_eq!(set(pick("risk", Some("codex"), None)).council["risk"], CouncilPick { agent: Some(s("codex")), model: None });
+    let b = settings(&mut r, &p);
+    assert!(b.fsd);
+    r.refused(pick("boss", None, None), ErrorCode::BadRequest, Reason::RoleUnknown);
+    r.refused(pick("risk", Some("nope"), None), ErrorCode::BadRequest, Reason::EngineUnknown);
+    r.refused(pick("risk", None, Some("some-model")), ErrorCode::BadRequest, Reason::ModelNeedsEngine);
+    r.refused(Command::SetAutopilot { project: s(""), on: true }, ErrorCode::BadRequest, Reason::ProjectNotFound);
+}
+
+/// I6: the decisions are read, and one is overturned once.
+#[test]
+fn i6_the_council_is_read_and_overturned() {
+    both("council", |r, p| {
+        let (card, key) = (add(p, "a"), s(p));
+        let id = store::with("test: decision", move |db| db.add_council_decision(card, &key, "Which?", "A flag", "risk: A flag")).unwrap();
+        let list = |r: &mut Rig| match r.ask(Command::ListCouncilDecisions { project: s(p) }) {
+            Ok(Reply::CouncilDecisions(CouncilDecisions { decisions })) => decisions,
+            other => panic!("{other:?}"),
+        };
+        let d = list(r);
+        assert_eq!((d.len(), d[0].id, d[0].card, d[0].choice.as_str(), d[0].overturned), (1, id, Some(card), "A flag", false));
+        r.refused(Command::ListCouncilDecisions { project: s("/nonexistent/1125") }, ErrorCode::NotFound, Reason::ProjectNotFound);
+        store::with("test: overturn", move |db| db.overturn_council_decision(id)).unwrap();
+        assert!(list(r)[0].overturned);
+    });
+    // Overturning is the window's own path there; the daemon answers it itself.
+    let mut r = rig("1125-overturn-d", false);
+    let p = r.path("proj-a");
+    let card = add(&p, "a");
+    let id = store::with("test: decision", move |db| db.add_council_decision(card, &p, "Which?", "A flag", "risk: A flag")).unwrap();
+    assert!(matches!(r.ask(Command::CouncilOverturn { decision: id }), Ok(Reply::Overturned(o)) if o.overturned));
+    r.refused(Command::CouncilOverturn { decision: id }, ErrorCode::Conflict, Reason::AlreadyOverturned);
+    r.refused(Command::CouncilOverturn { decision: GONE }, ErrorCode::NotFound, Reason::DecisionNotFound);
+}
+
+/// I8: the rules are checked before they are written, and committed so they do not hold the next integrate.
+#[test]
+fn i8_the_rules_are_read_checked_and_committed() {
+    both("rules", |r, p| {
+        let set = |text: &str| Command::SetProjectRules { project: s(p), text: s(text) };
+        let get = |r: &mut Rig| match r.ask(Command::GetProjectRules { project: s(p) }) {
+            Ok(Reply::ProjectRules(ProjectRules { text })) => text,
+            other => panic!("{other:?}"),
+        };
+        repo(p);
+        assert_eq!(get(r), "", "no file");
+        r.ok(set("gates = \"true\"\n"));
+        r.ok(set("gates = \"true\"\n"));
+        assert_eq!(get(r), "gates = \"true\"\n");
+        assert!(!moe_host::orchestra::checkout_dirty(Path::new(p)));
+        let commits = std::process::Command::new("git").args(["-C", p, "rev-list", "--count", "HEAD"]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&commits.stdout).trim(), "2", "one commit, and none for the same text");
+
+        r.refused(set("gates = ["), ErrorCode::BadRequest, Reason::RulesInvalid);
+        r.refused(set("gate_steps = [[\"no colon\"]]"), ErrorCode::BadRequest, Reason::RulesInvalid);
+        r.host(|h| h.integrating = Some(GONE));
+        r.refused(set("gates = \"false\""), ErrorCode::Conflict, Reason::IntegrateBusy);
+        r.host(|h| h.integrating = None);
+        std::fs::write(format!("{p}/a"), "someone is working here").unwrap();
+        r.refused(set("gates = \"false\""), ErrorCode::Conflict, Reason::CheckoutNotReady);
+        git(p, &["checkout", "-q", "--", "a"]);
+        git(p, &["checkout", "-qb", "other"]);
+        r.refused(set("gates = \"false\""), ErrorCode::Conflict, Reason::CheckoutNotReady);
+        assert_eq!(get(r), "gates = \"true\"\n", "a refusal writes nothing");
+        r.refused(Command::GetProjectRules { project: s("/nonexistent/1125") }, ErrorCode::NotFound, Reason::ProjectNotFound);
+    });
+}
+
+/// I9: the project's decisions are listed and read.
+#[test]
+fn i9_the_adrs_are_listed_and_read() {
+    both("adrs", |r, p| {
+        std::fs::create_dir_all(format!("{p}/docs/adr")).unwrap();
+        let text = "# 7. Use a flag\n\nStatus: accepted\n";
+        std::fs::write(format!("{p}/docs/adr/0007-use-a-flag.md"), text).unwrap();
+        let Ok(Reply::Adrs(Adrs { adrs })) = r.ask(Command::ListAdrs { project: s(p) }) else { panic!("no list") };
+        assert!(matches!(adrs.as_slice(), [AdrInfo { number: 7, .. }]), "{adrs:?}");
+        assert_eq!(r.ask(Command::GetAdr { project: s(p), number: 7 }), Ok(Reply::Markdown(Markdown { markdown: s(text) })));
+        r.refused(Command::GetAdr { project: s(p), number: 8 }, ErrorCode::NotFound, Reason::AdrNotFound);
+        r.refused(Command::ListAdrs { project: s("/nonexistent/1125") }, ErrorCode::NotFound, Reason::ProjectNotFound);
     });
 }

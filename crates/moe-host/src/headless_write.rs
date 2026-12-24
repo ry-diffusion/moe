@@ -1,5 +1,6 @@
 //! The writes the daemon serves without a window (card #634): `Send` and `Steer` into a running turn, `Cancel`, `Stop`, `Archive`,
-//! `AnswerPermission`, `UploadBlob`, `MoveCard`, `DecideCard`, `AcknowledgeConsequences` and `CouncilOverturn`.
+//! `AnswerPermission`, `UploadBlob`, `MoveCard`, `DecideCard`, `AcknowledgeConsequences`, `CouncilOverturn` and the
+//! settings of the Autopilot dialog (card #1125).
 //!
 //! Nothing here is a second rule. Each command ends in the function the desktop and the sessions MCP end in: `plan_write` and
 //! `deliver_planned` (ADR 0012's steer), `stop_planned`, `archive_sessions`, `answer_permission`, `move_write` + `card_landed` or
@@ -38,6 +39,12 @@ impl Host {
             Command::DecideCard { card, text, project: _ } => self.decide_card(*card, text).map(|message| CardNote { card: *card, message }.into()),
             Command::AcknowledgeConsequences { card, project: _ } => self.acknowledge_card(*card).map_err(board_failure).map(|message| CardNote { card: *card, message }.into()),
             Command::CouncilOverturn { decision } => self.headless_overturn(hub, *decision),
+            Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => crate::settings::write_setting(cmd).map(|(project, values)| {
+                self.board_dirty();
+                self.autopilot_soon();
+                hub.settings_changed(project, values.clone());
+                Reply::Settings(values)
+            }),
             _ => return None,
         })
     }
@@ -99,13 +106,10 @@ impl Host {
 
     /// `CouncilOverturn`: the atomic flip, then what it owes the card and the worker, as the desktop does.
     fn headless_overturn(&mut self, hub: &Hub, id: i64) -> Result<Reply, ProtoError> {
-        let (d, project) = self.overturn_check(id).map_err(|e| match e {
-            OverturnRefusal::NoSuchDecision => ProtoError::new(ErrorCode::NotFound, "there is no such council decision"),
-            OverturnRefusal::AlreadyOverturned => ProtoError::new(ErrorCode::Conflict, "the decision was overturned already"),
-        })?;
+        let (d, project) = self.overturn_check(id)?;
         match store::with("overturn", |db| db.overturn_council_decision(id)) {
             Some(true) => {}
-            Some(false) => return Err(ProtoError::new(ErrorCode::Conflict, "the decision was overturned already")),
+            Some(false) => return Err(OverturnRefusal::AlreadyOverturned.into()),
             None => return Err(ProtoError::new(ErrorCode::Internal, "the overturn could not be saved")),
         }
         let plan = self.overturned(&d, id);

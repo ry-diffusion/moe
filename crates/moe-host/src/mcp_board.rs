@@ -111,7 +111,7 @@ pub async fn serve_board(h: HostHandle, tool: &str, a: Value, from: Option<u64>,
         "integrate" => plain(match card_arg(&a) {
             Err(e) => Err(e),
             // The Host decides and starts it (card #511): the reply is the refusal or "integrating ...", the end comes by `Done`.
-            Ok(id) => h.call_async("integrate", move |host| host.integrate_start(id, &project)).await.unwrap_or_else(|| Err(CLOSING.into())),
+            Ok(id) => h.call_async("integrate", move |host| host.integrate_start(id, &project).map_err(String::from)).await.unwrap_or_else(|| Err(CLOSING.into())),
         }),
         other => plain(Err(format!("unknown board tool {other}"))),
     }

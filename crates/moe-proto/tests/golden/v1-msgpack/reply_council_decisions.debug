@@ -1,0 +1,29 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: CouncilDecisions(
+            CouncilDecisions {
+                decisions: [
+                    CouncilDecisionView {
+                        id: 12,
+                        card: Some(
+                            7,
+                        ),
+                        at: 1780000000,
+                        question: "Which?",
+                        choice: "A flag",
+                        record: "risk: A flag",
+                        overturned: false,
+                    },
+                ],
+            },
+        ),
+    },
+}

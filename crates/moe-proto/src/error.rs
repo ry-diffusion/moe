@@ -113,6 +113,19 @@ pub enum Reason {
     RoleUnknown,
     /// A model is of an engine: it needs one.
     ModelNeedsEngine,
+    /// Another card is being integrated; they go one at a time.
+    IntegrateBusy,
+    /// The card has no branch to merge.
+    NoBranch,
+    /// A sensitive card waits for the orchestrator to read its diff.
+    NeedsRead,
+    /// The project's checkout is on another branch or has changes that are not committed.
+    CheckoutNotReady,
+    DecisionNotFound,
+    AlreadyOverturned,
+    /// The rules file does not parse; what is wrong is in `message`.
+    RulesInvalid,
+    AdrNotFound,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

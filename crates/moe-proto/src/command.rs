@@ -415,6 +415,20 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+
+    // Integration and the project's rules (card #1125).
+    /// Merges a ready card into the base branch, behind every check Autopilot makes. The answer says it started; the card's lane says how it ended.
+    IntegrateCard { card: i64 },
+    /// What the council decided in the project, newest first.
+    ListCouncilDecisions { project: String },
+    /// The project's `.moe/worktree.toml`: its gates and the rules of its integrations.
+    GetProjectRules { project: String },
+    /// Writes that file and commits it on the base branch. Refused when it does not parse, or when the checkout is not free for a commit.
+    SetProjectRules { project: String, text: String },
+    /// The architecture decisions written in the project's `docs/adr`.
+    ListAdrs { project: String },
+    /// One of them. Answered with `Markdown`.
+    GetAdr { project: String, number: u32 },
 }
 
 impl Command {
@@ -433,6 +447,7 @@ impl Command {
         "list_devices", "revoke_device", "grant_scope", "ping",
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
+        "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -518,6 +533,12 @@ impl Command {
             Command::SetWorkerLimit { .. } => "set_worker_limit",
             Command::SetGlobalWorkerLimit { .. } => "set_global_worker_limit",
             Command::SetTeamPick { .. } => "set_team_pick",
+            Command::IntegrateCard { .. } => "integrate_card",
+            Command::ListCouncilDecisions { .. } => "list_council_decisions",
+            Command::GetProjectRules { .. } => "get_project_rules",
+            Command::SetProjectRules { .. } => "set_project_rules",
+            Command::ListAdrs { .. } => "list_adrs",
+            Command::GetAdr { .. } => "get_adr",
         }
     }
 }

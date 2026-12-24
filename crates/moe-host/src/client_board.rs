@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use moe_acp::AgentKind;
 use moe_db::{Card, CardEdit};
-use moe_proto::{BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, DesignFrame, DesignFrames, DesignRef, ErrorCode, Lane, Moved, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, ErrorCode, Lane, Markdown, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
 
 use crate::actor::HostHandle;
 use crate::client_write::{Answer, refuse};
@@ -18,11 +18,15 @@ use crate::host::Host;
 use crate::hub::Hub;
 use crate::orchestra::bundle::{BundleEdit, apply_edit};
 use crate::orchestra::cards::CardMoved;
+use crate::orchestra::adr::{adr_on_base, checkout_dirty, commit_adr_retrying, list_adrs};
+use crate::orchestra::autopilot::probe_for_integrate;
 use crate::orchestra::council::fsd_enabled;
 use crate::orchestra::global_wip::{GLOBAL_WIP_MAX, global_wip_limit, set_global_wip_limit};
 use crate::orchestra::queue::{QueueMode, keep_brief, queue_enabled, set_queue_enabled, start_brief};
 use crate::orchestra::spawn::SpawnRequest;
-use crate::orchestra::{Refusal, Shown, base_branch, gate_enabled, project_key, project_pick, set_project_pick, set_wip_limit, wip_limit};
+use crate::orchestra::integrate::IntegrateRefusal;
+use crate::orchestra::worktree::{git, parse_worktree_scripts};
+use crate::orchestra::{AdrCommit, Refusal, Shown, base_branch, gate_enabled, gate_plan, project_key, project_pick, set_project_pick, set_wip_limit, wip_limit};
 use crate::settings::{TEAM, check_team_pick};
 use crate::store;
 use crate::watchers::{Target, Trigger};
@@ -50,6 +54,12 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::SetWorkerLimit { .. }
             | Command::SetGlobalWorkerLimit { .. }
             | Command::SetTeamPick { .. }
+            | Command::IntegrateCard { .. }
+            | Command::ListCouncilDecisions { .. }
+            | Command::GetProjectRules { .. }
+            | Command::SetProjectRules { .. }
+            | Command::ListAdrs { .. }
+            | Command::GetAdr { .. }
     )
 }
 
@@ -208,6 +218,47 @@ async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             })
             .await
         }
+        Command::IntegrateCard { card } => integrate_card(h, card).await,
+        Command::ListCouncilDecisions { project } => {
+            let key = on(h, move |h| h.listed(&project).map(|p| project_key(&p))).await?;
+            let found = store::read_async("council decisions", move |db| db.council_decisions(&key)).await.ok_or_else(closing)?;
+            let row = |d: moe_db::CouncilDecision| CouncilDecisionView { id: d.id, card: Some(d.card_id).filter(|c| *c != 0), at: d.at, question: d.question, choice: d.choice, record: d.record, overturned: d.overturned };
+            Ok(CouncilDecisions { decisions: found.into_iter().map(row).collect() }.into())
+        }
+        Command::GetProjectRules { project } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let read = smol::unblock(move || std::fs::read_to_string(dir.join(RULES))).await;
+            match read {
+                Ok(text) => Ok(ProjectRules { text }.into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ProjectRules { text: String::new() }.into()),
+                Err(e) => Err(not_saved(e.to_string())),
+            }
+        }
+        Command::SetProjectRules { project, text } => {
+            let dir = on(h, move |h| {
+                let dir = h.listed(&project)?;
+                if h.integrating.is_some() {
+                    return Err(refuse(ErrorCode::Conflict, Reason::IntegrateBusy, "a card is being integrated in this checkout; try again when it is done"));
+                }
+                Ok(dir)
+            })
+            .await?;
+            smol::unblock(move || write_rules(&dir, &text)).await?;
+            h.post(|h| {
+                h.settings_edited();
+            });
+            Ok(Reply::Ack)
+        }
+        Command::ListAdrs { project } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let adrs = smol::unblock(move || list_adrs(&dir)).await;
+            Ok(Adrs { adrs: adrs.into_iter().map(|(number, title, status, _)| AdrInfo { number, title, status }).collect() }.into())
+        }
+        Command::GetAdr { project, number } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let text = smol::unblock(move || list_adrs(&dir).into_iter().find(|(n, ..)| *n == number).and_then(|(_, _, _, file)| std::fs::read_to_string(file).ok())).await;
+            text.map(|markdown| Markdown { markdown }.into()).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::AdrNotFound, format!("the project has no ADR {number:04}")))
+        }
         other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a board command", other.kind()))),
     }
 }
@@ -312,6 +363,70 @@ impl Host {
         self.park_card_moved(moved);
         Ok(Moved { card: id, lane: Lane::Inbox, message }.into())
     }
+}
+
+/// `IntegrateCard`: what holds the card, then what holds any integrate of its project (both as Autopilot asks them), then the same start.
+async fn integrate_card(h: &HostHandle, id: i64) -> Answer {
+    let project = on(h, move |h| {
+        // A missing report is asked for by the start below, which says so.
+        if let Err(IntegrateRefusal::Said(r)) = h.integrate_check(id) {
+            return Err(said(if r.reason == Reason::CardNotFound { ErrorCode::NotFound } else { ErrorCode::Conflict }, r));
+        }
+        h.card(id).map(|c| PathBuf::from(c.project))
+    })
+    .await?;
+    if base_branch(&project).is_none() {
+        return Err(refuse(ErrorCode::Conflict, Reason::NoBaseBranch, "the project has no base branch yet: choose the branch the work merges into"));
+    }
+    let p = project.clone();
+    let probe = smol::unblock(move || probe_for_integrate(&p)).await;
+    on(h, move |h| {
+        if let Some(r) = h.integrate_hold(&probe) {
+            return Err(said(ErrorCode::Conflict, r));
+        }
+        h.integrate_start(id, &project).map(|message| CardNote { card: id, message }.into()).map_err(|r| said(ErrorCode::Conflict, r))
+    })
+    .await
+}
+
+/// Where a project keeps its gates and the rules of its integrations.
+const RULES: &str = ".moe/worktree.toml";
+
+/// Checks and writes the rules, and commits them: a change left in the checkout would hold every integrate. Blocking (git).
+// shortcut: an integrate that starts between the check and the commit finds a dirty checkout and says so, as with an ADR; a lock on the checkout if it ever happens.
+fn write_rules(dir: &Path, text: &str) -> Result<(), ProtoError> {
+    let invalid = |e: String| refuse(ErrorCode::BadRequest, Reason::RulesInvalid, e);
+    let rules = parse_worktree_scripts(text).map_err(|e| invalid(e.to_string()))?;
+    for steps in [&rules.gate_steps, &rules.integrate_gate_steps].into_iter().flatten() {
+        gate_plan::parse(steps).map_err(invalid)?;
+    }
+    let file = dir.join(RULES);
+    let old = std::fs::read(&file).ok();
+    if old.as_deref() == Some(text.as_bytes()) {
+        return Ok(());
+    }
+    let save = || {
+        std::fs::create_dir_all(dir.join(".moe"))?;
+        std::fs::write(&file, text)
+    };
+    // A file git ignores never dirties the checkout, so there is nothing to commit.
+    if git(dir, &["check-ignore", "-q", RULES]).is_ok() {
+        return save().map_err(|e| not_saved(e.to_string()));
+    }
+    if !adr_on_base(dir, base_branch(dir).as_deref()) || checkout_dirty(dir) {
+        return Err(refuse(ErrorCode::Conflict, Reason::CheckoutNotReady, "the checkout is not on the base branch, or has changes that are not committed"));
+    }
+    save().map_err(|e| not_saved(e.to_string()))?;
+    let commit = AdrCommit { touched: vec![file.clone()], msg: "chore: change the project's integration rules".into() };
+    commit_adr_retrying(dir, &commit).map_err(|e| {
+        // As it was: no half change stays behind.
+        let _ = git(dir, &["reset", "-q", "--", RULES]);
+        let _ = match old {
+            Some(bytes) => std::fs::write(&file, bytes),
+            None => std::fs::remove_file(&file),
+        };
+        refuse(ErrorCode::Conflict, Reason::GitRefused, e)
+    })
 }
 
 fn no_watcher(e: String) -> ProtoError {

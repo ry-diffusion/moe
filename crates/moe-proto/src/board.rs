@@ -121,3 +121,46 @@ pub struct CardStart {
     pub position: Option<u32>,
     pub message: String,
 }
+
+/// One decision of the council.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CouncilDecisionView {
+    /// What `CouncilOverturn` takes.
+    pub id: i64,
+    /// The card it was about; `None` for a question of the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<i64>,
+    /// Unix seconds.
+    pub at: i64,
+    pub question: String,
+    pub choice: String,
+    /// What each member said.
+    pub record: String,
+    pub overturned: bool,
+}
+
+/// `ListCouncilDecisions`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CouncilDecisions {
+    pub decisions: Vec<CouncilDecisionView>,
+}
+
+/// `GetProjectRules`: the file as it is; empty when the project has none and Moe guesses.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRules {
+    pub text: String,
+}
+
+/// One architecture decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdrInfo {
+    pub number: u32,
+    pub title: String,
+    pub status: String,
+}
+
+/// `ListAdrs`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Adrs {
+    pub adrs: Vec<AdrInfo>,
+}

@@ -61,6 +61,10 @@ pub fn need(c: &Command) -> Need {
         | Command::ListDesignFrames { .. }
         | Command::ListWatchers { .. }
         | Command::GetBoardSettings { .. }
+        | Command::ListCouncilDecisions { .. }
+        | Command::GetProjectRules { .. }
+        | Command::ListAdrs { .. }
+        | Command::GetAdr { .. }
         | Command::Ping => Need::Read,
         Command::NewSession { .. }
         | Command::Send { .. }
@@ -107,10 +111,12 @@ pub fn need(c: &Command) -> Need {
         | Command::UnforwardPort { .. }
         | Command::RevokeDevice { .. }
         | Command::GrantScope { .. } => Need::Control,
-        // Settings writes (ADR 0049 section 7.12). `restart_app`, `integrate` and plugin management are not in the protocol at all.
+        // Settings writes (ADR 0049 section 7.12). `restart_app` and plugin management are not in the protocol at all.
         Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => Need::LocalOnly,
         // Card #1125: the same, for the queue, the limits and the team.
         Command::SetStartQueue { .. } | Command::SetWorkerLimit { .. } | Command::SetGlobalWorkerLimit { .. } | Command::SetTeamPick { .. } => Need::LocalOnly,
+        // Card #1125: what lands on the base branch, and the commands its gates run, are decided at the host itself.
+        Command::IntegrateCard { .. } | Command::SetProjectRules { .. } => Need::LocalOnly,
         // Card #1124: the project list, its names, icons, groups and order are settings; a new project is a folder outside the ones listed.
         Command::AddProject { .. } | Command::NewProject { .. } | Command::EditProject { .. } | Command::RemoveProject { .. } | Command::EditSidebar { .. } | Command::MoveSession { .. } => Need::LocalOnly,
         // Card #1124: deleting is for good, and a folder opens on the host's own screen.
@@ -169,7 +175,12 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::GetBoardSettings { project }
         | Command::SetStartQueue { project, .. }
         | Command::SetWorkerLimit { project, .. }
-        | Command::SetTeamPick { project, .. } => Some(format!("project:{project}")),
+        | Command::SetTeamPick { project, .. }
+        | Command::ListCouncilDecisions { project }
+        | Command::GetProjectRules { project }
+        | Command::SetProjectRules { project, .. }
+        | Command::ListAdrs { project }
+        | Command::GetAdr { project, .. } => Some(format!("project:{project}")),
         Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
         Command::GetCard { card, .. }
         | Command::MoveCard { card, .. }
@@ -182,7 +193,8 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::MarkDesignSeen { card }
         | Command::StartCard { card }
         | Command::QueueCard { card, .. }
-        | Command::StopCard { card, .. } => Some(format!("card:{card}")),
+        | Command::StopCard { card, .. }
+        | Command::IntegrateCard { card } => Some(format!("card:{card}")),
         Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
         Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
         Command::CloseStream { stream } | Command::StreamCredit { stream, .. } => Some(format!("stream:{stream}")),
@@ -226,6 +238,10 @@ mod tests {
             (Command::ListDesignFrames { project: project() }, "project:/work/demo"),
             (Command::ListWatchers { project: project() }, "project:/work/demo"),
             (Command::GetBoardSettings { project: project() }, "project:/work/demo"),
+            (Command::ListCouncilDecisions { project: project() }, "project:/work/demo"),
+            (Command::GetProjectRules { project: project() }, "project:/work/demo"),
+            (Command::ListAdrs { project: project() }, "project:/work/demo"),
+            (Command::GetAdr { project: project(), number: 7 }, "project:/work/demo"),
         ];
         let control = [
             (Command::EditCard { card: 7, title: None, spec: Some("SECRET".into()), urgent: None, depends_on: None, model: None, agent: None }, "card:7"),
@@ -244,6 +260,8 @@ mod tests {
             (Command::SetStartQueue { project: project(), on: true }, "project:/work/demo"),
             (Command::SetWorkerLimit { project: project(), limit: 3 }, "project:/work/demo"),
             (Command::SetTeamPick { project: project(), role: "worker".into(), agent: None, model: None }, "project:/work/demo"),
+            (Command::IntegrateCard { card: 7 }, "card:7"),
+            (Command::SetProjectRules { project: project(), text: "SECRET".into() }, "project:/work/demo"),
         ];
         assert_eq!(need(&Command::SetGlobalWorkerLimit { limit: 4 }), Need::LocalOnly);
         for (needs, list) in [(Need::Read, &read[..]), (Need::Control, &control[..]), (Need::LocalOnly, &host[..])] {
