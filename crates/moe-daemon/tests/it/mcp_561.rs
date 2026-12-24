@@ -107,6 +107,10 @@ impl Side {
         if let Some(name) = self.dir.file_name() {
             t = t.replace(&*name.to_string_lossy(), "<P>");
         }
+        // The project's code, which comes from this side's folder.
+        if let Some(code) = self.cards().first().and_then(|c| c.project_code.clone()) {
+            t = t.replace(&format!("{code}-"), "<C>-");
+        }
         // Card numbers: every run of digits that is one of this side's ids (they all start above 100, so no other number collides).
         let ids = self.ids();
         // The worktree folder carries the project's name and a hash of its path.
