@@ -52,6 +52,18 @@ pub fn preempt_victim(cards: &[Card]) -> Option<i64> {
     cards.iter().filter(|c| c.lane == "building" && c.session_key.is_some() && !c.urgent && c.in_wip()).max_by_key(|c| (c.created_at, c.id)).map(|c| c.id)
 }
 
+/// What a start from the board tells the worker: the card's stored brief, or its title and spec.
+pub(crate) fn start_brief(card: &Card) -> String {
+    super::autopilot::last_brief(card.id).unwrap_or_else(|| format!("{}\n\n{}", card.title, card.spec))
+}
+
+/// Autopilot starts only cards with a brief: one that joins the queue gets one.
+pub(crate) fn keep_brief(card: &Card) {
+    if super::autopilot::last_brief(card.id).is_none() {
+        store::log_card("brief", card.id, "brief", &start_brief(card));
+    }
+}
+
 /// The text a resumed worker reads: the same session, the new lease epoch, no brief again.
 pub fn resume_text(epoch: i64, base: &str) -> String {
     format!("Moe paused you so a more urgent card could use your slot; now it is your turn again. Continue from where you stopped: your worktree, branch and this conversation are intact. Your lease epoch is now {epoch} (the old one no longer works; use {epoch} in board_move). The base branch is {base}.")
@@ -126,18 +138,14 @@ impl Host {
     /// place the card, and Autopilot starts it when a slot opens. A refusal is written in the card's log, where the orchestrator and the user read it.
     pub fn queue_start(&mut self, project: std::path::PathBuf, id: i64, mode: QueueMode) {
         let Some(card) = self.cached_card(id) else { return };
-        let stored = super::autopilot::last_brief(id);
-        let brief = stored.clone().unwrap_or_else(|| format!("{}\n\n{}", card.title, card.spec));
         if mode != QueueMode::Now {
-            if stored.is_none() {
-                store::log_card("brief", id, "brief", &brief);
-            }
+            keep_brief(&card);
             if let Err(e) = self.queue_card(&project, id, mode.place()) {
                 store::log_card("queue refused", id, "note", &format!("queue refused: {e}"));
             }
             return;
         }
-        let reply = self.spawn_worker(super::spawn::SpawnRequest { project, card: id, brief, acknowledged: false, agent: None, model: None, from: None, free: None, queue: Some(mode) });
+        let reply = self.spawn_worker(super::spawn::SpawnRequest { project, card: id, brief: start_brief(&card), acknowledged: false, agent: None, model: None, from: None, free: None, queue: Some(mode) });
         self.runtime
             .spawn(async move {
                 if let Ok(Err(e)) = reply.await {

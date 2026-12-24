@@ -2,9 +2,11 @@
 //! once refused with its reason, on the Host inside the app and on the daemon's. Named by the rows of `docs/research/moe-actions-map.md`.
 //! Who may send which command is the daemon's policy (`moe-daemon/tests/it/board_1125.rs`).
 
+use std::path::Path;
+
 use moe_db::{Card, NewCard};
 use moe_host::store;
-use moe_proto::{CardLog, CardNote, CardView, Command, DesignRef, ErrorCode, Lane, Reason, Reply, Watchers};
+use moe_proto::{BoardSettings, CardLog, CardNote, CardStart, CardView, Command, DesignRef, ErrorCode, Lane, Reason, Reply, StartState, TeamPick, Watchers};
 
 use super::stage2_1124::{Rig, rig, s};
 
@@ -101,9 +103,7 @@ fn q4_q7_q9_the_board_writes_that_existed_give_a_reason() {
     r.refused(Command::DecideCard { card: a, text: s("leu o diff #1: ok"), project: None }, ErrorCode::Forbidden, Reason::OrchestratorOnly);
     let ack = |card| Command::AcknowledgeConsequences { card, project: None };
     r.refused(ack(a), ErrorCode::NotFound, Reason::ReportPending);
-    let c = db_card(a);
-    let (rev, json) = (moe_host::orchestra::consequences::spec_key(&c), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
-    store::with("test: report", move |db| db.set_consequences(a, "spec", &rev, &json)).unwrap();
+    reported(a);
     note(&mut r, ack(a));
 }
 
@@ -226,5 +226,141 @@ fn q1_q8_the_board_and_a_card_without_a_report() {
         let Ok(Reply::BoardSnapshot(b)) = r.ask(Command::BoardSnapshot { project: Some(s(p)), card: None, lanes: vec![], all: None }) else { panic!("no board") };
         assert_eq!(b.cards.iter().map(|c: &CardView| (c.id, c.consequences.is_none())).collect::<Vec<_>>(), [(a, true)]);
         assert_eq!(r.ask(Command::GetCard { card: GONE, project: None }).unwrap_err().code, ErrorCode::NotFound);
+    });
+}
+
+// ---- the queue and the team ----
+
+fn git(dir: &str, args: &[&str]) -> String {
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// `p` as a git repository on `main`, its base branch.
+fn repo(p: &str) {
+    git(p, &["init", "-q", "-b", "main"]);
+    std::fs::write(format!("{p}/a"), "a").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-qm", "a"]);
+    moe_host::orchestra::set_base_branch(Path::new(p), "main");
+}
+
+/// The card's report is on file, so the consequences gate has nothing to compute.
+fn reported(id: i64) -> i64 {
+    let c = db_card(id);
+    let (rev, json) = (moe_host::orchestra::consequences::spec_key(&c), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
+    store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).unwrap();
+    id
+}
+
+fn settings(r: &mut Rig, p: &str) -> BoardSettings {
+    match r.ask(Command::GetBoardSettings { project: s(p) }) {
+        Ok(Reply::BoardSettings(b)) => b,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn start(r: &mut Rig, cmd: Command) -> CardStart {
+    match r.ask(cmd) {
+        Ok(Reply::CardStart(c)) => c,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// F1 and F3: a card starts from its button, says why it cannot, and stopping it gives it back.
+#[test]
+fn f1_f3_a_card_starts_and_is_stopped_and_given_back() {
+    both("start", |r, p| {
+        let a = reported(add(p, "a"));
+        load(r, p);
+        let go = |card| Command::StartCard { card };
+        r.refused(go(a), ErrorCode::Conflict, Reason::NoBaseBranch);
+        repo(p);
+        let on = start(r, go(a));
+        assert_eq!((on.card, on.state, on.position), (a, StartState::Started, None), "{on:?}");
+        assert!(on.session_id.is_some());
+        r.refused(go(a), ErrorCode::Conflict, Reason::CardHasWorker);
+
+        // The slots are full and the project has no queue: the limit is the reason.
+        r.ok(Command::SetWorkerLimit { project: s(p), limit: 1 });
+        let b = reported(add(p, "b"));
+        r.refused(go(b), ErrorCode::Conflict, Reason::LimitReached);
+        r.refused(go(GONE), ErrorCode::NotFound, Reason::CardNotFound);
+        r.ok(Command::SetWorkerLimit { project: s(p), limit: 3 });
+        let waits = reported(add(p, "waits"));
+        store::with("test: deps", move |db| db.set_card_deps(waits, &[b])).unwrap();
+        r.refused(go(waits), ErrorCode::Conflict, Reason::CardBlocked);
+        let done = add(p, "done");
+        to_lane(done, "done");
+        r.refused(go(done), ErrorCode::Conflict, Reason::CardWrongLane);
+
+        let stop = |card| Command::StopCard { card, reason: Some(s("not now")) };
+        let Ok(Reply::Moved(m)) = r.ask(stop(a)) else { panic!("not stopped") };
+        assert_eq!((m.card, m.lane), (a, Lane::Inbox));
+        let c = db_card(a);
+        assert_eq!((c.lane.as_str(), c.session_key), ("inbox", None));
+        assert!(store::with("test: stopped", |db| db.stopped_cards(&[a])).unwrap().contains(&a), "Autopilot leaves it alone");
+        r.refused(stop(a), ErrorCode::Conflict, Reason::CardNoWorker);
+        r.refused(stop(done), ErrorCode::Conflict, Reason::CardWrongLane);
+        r.refused(stop(GONE), ErrorCode::NotFound, Reason::CardNotFound);
+    });
+}
+
+#[test]
+fn f2_f4_the_queue_is_switched_on_and_cards_take_places() {
+    both("queue", |r, p| {
+        let (a, b, c) = (add(p, "a"), add(p, "b"), add(p, "c"));
+        load(r, p);
+        let put = |card, position| Command::QueueCard { card, position };
+        r.refused(put(c, Some(1)), ErrorCode::Conflict, Reason::QueueOff);
+        r.ok(Command::SetStartQueue { project: s(p), on: true });
+        assert!(settings(r, p).queue);
+        r.refused(Command::SetStartQueue { project: s("/nonexistent/1125"), on: true }, ErrorCode::NotFound, Reason::ProjectNotFound);
+
+        let first = start(r, put(c, Some(1)));
+        assert_eq!((first.state, first.position), (StartState::Queued, Some(1)));
+        assert_eq!(start(r, put(c, None)).position, Some(3), "the end of the line");
+        start(r, put(b, Some(1)));
+        let key = s(p);
+        assert_eq!(r.host(move |h| h.queue_ready(Path::new(&key))), [b, a, c]);
+        store::flush();
+        assert_eq!(moe_host::orchestra::autopilot::last_brief(c).as_deref(), Some("c\n\nspec of c"), "Autopilot can start it");
+
+        to_lane(a, "building");
+        load(r, p);
+        r.refused(put(a, None), ErrorCode::Conflict, Reason::CardWrongLane);
+        r.refused(put(GONE, None), ErrorCode::NotFound, Reason::CardNotFound);
+    });
+}
+
+#[test]
+fn f5_f6_f10_the_limits_and_the_team_are_set_and_checked() {
+    both("team", |r, p| {
+        let limit = |limit| Command::SetWorkerLimit { project: s(p), limit };
+        r.ok(limit(5));
+        r.ok(Command::SetGlobalWorkerLimit { limit: 7 });
+        let b = settings(r, p);
+        assert_eq!((b.worker_limit, b.global_worker_limit, b.base), (5, 7, None));
+        r.ok(Command::SetGlobalWorkerLimit { limit: 0 });
+        assert_eq!(settings(r, p).global_worker_limit, 0, "no limit");
+        for bad in [0, 11] {
+            r.refused(limit(bad), ErrorCode::BadRequest, Reason::LimitInvalid);
+        }
+        r.refused(Command::SetGlobalWorkerLimit { limit: 65 }, ErrorCode::BadRequest, Reason::LimitInvalid);
+        r.refused(Command::SetWorkerLimit { project: s("/nonexistent/1125"), limit: 3 }, ErrorCode::NotFound, Reason::ProjectNotFound);
+
+        let pick = |role: &str, agent: Option<&str>, model: Option<&str>| Command::SetTeamPick { project: s(p), role: s(role), agent: agent.map(s), model: model.map(s) };
+        for (role, key) in [("orchestrator", "orch"), ("worker", "worker"), ("reviewer", "reviewer")] {
+            r.ok(pick(role, Some("codex"), Some("some-model")));
+            assert_eq!(settings(r, p).team[role], TeamPick { agent: Some(s("codex")), model: Some(s("some-model")) });
+            assert_eq!(moe_host::orchestra::project_pick(Path::new(p), &format!("{key}_agent")).as_deref(), Some("codex"), "the key the app writes");
+            r.ok(pick(role, None, None));
+            assert_eq!(settings(r, p).team[role], TeamPick::default());
+        }
+        r.refused(pick("boss", None, None), ErrorCode::BadRequest, Reason::RoleUnknown);
+        r.refused(pick("worker", Some("nope"), None), ErrorCode::BadRequest, Reason::EngineUnknown);
+        r.refused(pick("worker", None, Some("some-model")), ErrorCode::BadRequest, Reason::ModelNeedsEngine);
+        r.refused(Command::GetBoardSettings { project: s("/nonexistent/1125") }, ErrorCode::NotFound, Reason::ProjectNotFound);
     });
 }

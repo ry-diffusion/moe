@@ -382,6 +382,39 @@ pub enum Command {
     },
     PauseWatcher { id: String, paused: bool },
     RemoveWatcher { id: String },
+
+    // The start queue and the team (card #1125).
+    /// How the project's board runs: base branch, limits, switches and who works on it.
+    GetBoardSettings { project: String },
+    /// Starts a worker on the card now. With the project's queue on and the slots full it may take a place in line instead; the answer says which.
+    StartCard { card: i64 },
+    /// Puts an inbox card in the project's start queue: at `position` (1 starts first), or at the end.
+    QueueCard {
+        card: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<u32>,
+    },
+    /// Ends the card's worker and gives the card back to the inbox; Autopilot does not start it again by itself.
+    StopCard {
+        card: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// The project's start queue on or off (setting `queue:<project>`).
+    SetStartQueue { project: String, on: bool },
+    /// Workers at once in the project, 1 to 10 (setting `wip:<project>`).
+    SetWorkerLimit { project: String, limit: u32 },
+    /// Workers at once over every project, up to 64; 0 for no limit (setting `global_wip`).
+    SetGlobalWorkerLimit { limit: u32 },
+    /// The engine and model of `orchestrator`, `worker` or `reviewer` in the project, both set exactly as given, as [`Self::SetCouncilPick`].
+    SetTeamPick {
+        project: String,
+        role: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
 }
 
 impl Command {
@@ -399,6 +432,7 @@ impl Command {
         "open_stream", "close_stream", "stream_credit", "forward_port", "unforward_port",
         "list_devices", "revoke_device", "grant_scope", "ping",
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
+        "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -476,6 +510,14 @@ impl Command {
             Command::WatchPr { .. } => "watch_pr",
             Command::PauseWatcher { .. } => "pause_watcher",
             Command::RemoveWatcher { .. } => "remove_watcher",
+            Command::GetBoardSettings { .. } => "get_board_settings",
+            Command::StartCard { .. } => "start_card",
+            Command::QueueCard { .. } => "queue_card",
+            Command::StopCard { .. } => "stop_card",
+            Command::SetStartQueue { .. } => "set_start_queue",
+            Command::SetWorkerLimit { .. } => "set_worker_limit",
+            Command::SetGlobalWorkerLimit { .. } => "set_global_worker_limit",
+            Command::SetTeamPick { .. } => "set_team_pick",
         }
     }
 }

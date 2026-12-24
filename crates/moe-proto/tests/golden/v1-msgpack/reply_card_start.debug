@@ -1,0 +1,23 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: CardStart(
+            CardStart {
+                card: 7,
+                state: Queued,
+                session_id: None,
+                position: Some(
+                    2,
+                ),
+                message: "queued",
+            },
+        ),
+    },
+}

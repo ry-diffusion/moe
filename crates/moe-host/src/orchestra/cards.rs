@@ -628,7 +628,7 @@ mod multi_repo_tests {
 
 use crate::host::Host;
 use crate::orchestra::notices::{Wake, move_wake};
-use crate::orchestra::{global_wip_limit, global_wip_refusal, global_wip_running, personas as pe, project_key, wip_limit, blockers_list, gate_slots, gates_running, short};
+use crate::orchestra::{Refusal, global_wip_limit, global_wip_refusal, global_wip_running, personas as pe, project_key, wip_limit, blockers_list, gate_slots, gates_running, short};
 
 /// What the personas owe a move (ADR 0046); the shell runs it, the learning reads git off the UI thread.
 #[derive(Debug, PartialEq)]
@@ -835,45 +835,46 @@ impl Host {
 
     /// Whether `spawn_worker` may start card `card` now, in the order the refusals always came: lane, disk, WIP,
     /// blockers, a live worker session. `free` is the free bytes of Moe's data volume, when it was read.
-    pub fn spawn_refusal(&self, project: &Path, card: &Card, free: Option<u64>) -> Result<(), String> {
+    pub fn spawn_refusal(&self, project: &Path, card: &Card, free: Option<u64>) -> Result<(), Refusal> {
         self.spawn_refusal_with(project, card, free, true)
     }
 
     /// [`Self::spawn_refusal`], optionally without the WIP check (the start queue answers a full house itself, card #737).
-    pub fn spawn_refusal_with(&self, project: &Path, card: &Card, free: Option<u64>, check_wip: bool) -> Result<(), String> {
+    pub fn spawn_refusal_with(&self, project: &Path, card: &Card, free: Option<u64>, check_wip: bool) -> Result<(), Refusal> {
+        use moe_proto::Reason;
         let id = card.id;
         if let Some(pack) = card.pack_id.filter(|p| self.cached_card(*p).is_some_and(|k| k.lane != "done")) {
             let (id_code, pack_code) = (card.code(), crate::store::code_of(pack));
             let e = format!("card {id_code} is a member of bundle {pack_code}: members do not run alone. Spawn the bundle ({pack_code}), or take the card out of it with board_bundle first");
             crate::store::log_card("spawn refused", id, "note", &format!("spawn_worker refused: {e}"));
-            return Err(e);
+            return Err(Refusal::new(Reason::CardInBundle, e));
         }
         if let Some(e) = spawn_lane_refusal(id, &card.lane) {
             crate::store::log_card("spawn refused", id, "note", &format!("spawn_worker refused: {e}"));
-            return Err(e);
+            return Err(Refusal::new(Reason::CardWrongLane, e));
         }
         let min = crate::orchestra::autopilot::min_free_bytes(project);
         if let Some(free) = free.filter(|f| !crate::orchestra::autopilot::disk_ok(*f, min)) {
             tracing::warn!(free, card = id, "spawn_worker refused: low disk");
-            return Err(format!("low disk: {} GB free, workers need at least {} GB. Free some space first; Autopilot resumes by itself.", free >> 30, min >> 30));
+            return Err(Refusal::new(Reason::DiskLow, format!("low disk: {} GB free, workers need at least {} GB. Free some space first; Autopilot resumes by itself.", free >> 30, min >> 30)));
         }
         let key = project_key(project);
         let wip = self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64;
         if let Some(e) = wip_refusal(wip, wip_limit(project), gates_running(), gate_slots()).filter(|_| check_wip) {
-            return Err(e);
+            return Err(Refusal::new(Reason::LimitReached, e));
         }
         // Card #822: the machine-wide cap over every project (the queue answers it when on, like the project's own).
         if check_wip
             && let Some(limit) = global_wip_limit()
             && let Some(e) = global_wip_refusal(global_wip_running(&self.cards_sorted), limit)
         {
-            return Err(e);
+            return Err(Refusal::new(Reason::LimitReached, e));
         }
         if let Some(list) = blockers_list(id) {
-            return Err(format!("card {} is blocked by {list}; finish dependencies first", card.code()));
+            return Err(Refusal::new(Reason::CardBlocked, format!("card {} is blocked by {list}; finish dependencies first", card.code())));
         }
         if holds_session(card.session_key.as_deref(), self.sessions.iter().filter(|s| s.role != "coordinator").map(|s| (s.key.as_str(), s.archived))) {
-            return Err(format!("card {} already has a worker session; call stop_session(end) on it first, then spawn again", card.code()));
+            return Err(Refusal::new(Reason::CardHasWorker, format!("card {} already has a worker session; call stop_session(end) on it first, then spawn again", card.code())));
         }
         Ok(())
     }

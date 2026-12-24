@@ -60,6 +60,7 @@ pub fn need(c: &Command) -> Need {
         | Command::GetCardLog { .. }
         | Command::ListDesignFrames { .. }
         | Command::ListWatchers { .. }
+        | Command::GetBoardSettings { .. }
         | Command::Ping => Need::Read,
         Command::NewSession { .. }
         | Command::Send { .. }
@@ -95,6 +96,9 @@ pub fn need(c: &Command) -> Need {
         | Command::WatchPr { .. }
         | Command::PauseWatcher { .. }
         | Command::RemoveWatcher { .. }
+        | Command::StartCard { .. }
+        | Command::QueueCard { .. }
+        | Command::StopCard { .. }
         | Command::TermOpen { .. }
         | Command::TermInput { .. }
         | Command::TermResize { .. }
@@ -105,6 +109,8 @@ pub fn need(c: &Command) -> Need {
         | Command::GrantScope { .. } => Need::Control,
         // Settings writes (ADR 0049 section 7.12). `restart_app`, `integrate` and plugin management are not in the protocol at all.
         Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => Need::LocalOnly,
+        // Card #1125: the same, for the queue, the limits and the team.
+        Command::SetStartQueue { .. } | Command::SetWorkerLimit { .. } | Command::SetGlobalWorkerLimit { .. } | Command::SetTeamPick { .. } => Need::LocalOnly,
         // Card #1124: the project list, its names, icons, groups and order are settings; a new project is a folder outside the ones listed.
         Command::AddProject { .. } | Command::NewProject { .. } | Command::EditProject { .. } | Command::RemoveProject { .. } | Command::EditSidebar { .. } | Command::MoveSession { .. } => Need::LocalOnly,
         // Card #1124: deleting is for good, and a folder opens on the host's own screen.
@@ -159,7 +165,11 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::CreateBundle { project, .. }
         | Command::ListDesignFrames { project }
         | Command::ListWatchers { project }
-        | Command::WatchPr { project, .. } => Some(format!("project:{project}")),
+        | Command::WatchPr { project, .. }
+        | Command::GetBoardSettings { project }
+        | Command::SetStartQueue { project, .. }
+        | Command::SetWorkerLimit { project, .. }
+        | Command::SetTeamPick { project, .. } => Some(format!("project:{project}")),
         Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
         Command::GetCard { card, .. }
         | Command::MoveCard { card, .. }
@@ -169,7 +179,10 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::EditCard { card, .. }
         | Command::EditBundle { bundle: card, .. }
         | Command::LinkDesign { card, .. }
-        | Command::MarkDesignSeen { card } => Some(format!("card:{card}")),
+        | Command::MarkDesignSeen { card }
+        | Command::StartCard { card }
+        | Command::QueueCard { card, .. }
+        | Command::StopCard { card, .. } => Some(format!("card:{card}")),
         Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
         Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
         Command::CloseStream { stream } | Command::StreamCredit { stream, .. } => Some(format!("stream:{stream}")),
@@ -212,6 +225,7 @@ mod tests {
             (Command::GetCardLog { card: 7 }, "card:7"),
             (Command::ListDesignFrames { project: project() }, "project:/work/demo"),
             (Command::ListWatchers { project: project() }, "project:/work/demo"),
+            (Command::GetBoardSettings { project: project() }, "project:/work/demo"),
         ];
         let control = [
             (Command::EditCard { card: 7, title: None, spec: Some("SECRET".into()), urgent: None, depends_on: None, model: None, agent: None }, "card:7"),
@@ -222,11 +236,20 @@ mod tests {
             (Command::WatchPr { project: project(), url: "owner/repo#7".into(), triggers: vec![] }, "project:/work/demo"),
             (Command::PauseWatcher { id: "w".into(), paused: true }, "watcher:w"),
             (Command::RemoveWatcher { id: "w".into() }, "watcher:w"),
+            (Command::StartCard { card: 7 }, "card:7"),
+            (Command::QueueCard { card: 7, position: None }, "card:7"),
+            (Command::StopCard { card: 7, reason: Some("SECRET".into()) }, "card:7"),
         ];
-        for (needs, list) in [(Need::Read, &read[..]), (Need::Control, &control[..])] {
+        let host = [
+            (Command::SetStartQueue { project: project(), on: true }, "project:/work/demo"),
+            (Command::SetWorkerLimit { project: project(), limit: 3 }, "project:/work/demo"),
+            (Command::SetTeamPick { project: project(), role: "worker".into(), agent: None, model: None }, "project:/work/demo"),
+        ];
+        assert_eq!(need(&Command::SetGlobalWorkerLimit { limit: 4 }), Need::LocalOnly);
+        for (needs, list) in [(Need::Read, &read[..]), (Need::Control, &control[..]), (Need::LocalOnly, &host[..])] {
             for (c, target) in list {
                 assert_eq!((need(c), target_of(c).as_deref()), (needs, Some(*target)), "{c:?}");
-                assert_eq!((refusal(Scope::Read, c).is_none(), refusal(Scope::Control, c).is_none()), (needs == Need::Read, true), "{c:?}");
+                assert_eq!((refusal(Scope::Read, c).is_none(), refusal(Scope::Control, c).is_none()), (needs == Need::Read, needs != Need::LocalOnly), "{c:?}");
             }
         }
     }

@@ -96,6 +96,23 @@ pub enum Reason {
     TooMany,
     /// Another rule of the board; its words are in `message`.
     Refused,
+    /// An open card has to finish first.
+    CardBlocked,
+    /// The card has a worker already.
+    CardHasWorker,
+    CardNoWorker,
+    /// Every worker slot is taken, in the project or in the machine.
+    LimitReached,
+    /// The number is out of the range the setting takes.
+    LimitInvalid,
+    DiskLow,
+    /// The project has no base branch yet.
+    NoBaseBranch,
+    /// The project does not use the start queue.
+    QueueOff,
+    RoleUnknown,
+    /// A model is of an engine: it needs one.
+    ModelNeedsEngine,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

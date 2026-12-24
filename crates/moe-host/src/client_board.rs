@@ -6,9 +6,11 @@
 //! with a [`Reason`]. Git, the disk, the database and the design tool are read off the actor. Who may send which command is the daemon's
 //! `policy` (ADR 0064).
 
+use std::path::{Path, PathBuf};
+
 use moe_acp::AgentKind;
 use moe_db::{Card, CardEdit};
-use moe_proto::{CardLog, CardLogEntry, CardNote, Command, DesignFrame, DesignFrames, DesignRef, ErrorCode, ProtoError, Reason, Reply, RequestId, WatcherView, Watchers};
+use moe_proto::{BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, DesignFrame, DesignFrames, DesignRef, ErrorCode, Lane, Moved, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
 
 use crate::actor::HostHandle;
 use crate::client_write::{Answer, refuse};
@@ -16,7 +18,12 @@ use crate::host::Host;
 use crate::hub::Hub;
 use crate::orchestra::bundle::{BundleEdit, apply_edit};
 use crate::orchestra::cards::CardMoved;
-use crate::orchestra::{Shown, project_key};
+use crate::orchestra::council::fsd_enabled;
+use crate::orchestra::global_wip::{GLOBAL_WIP_MAX, global_wip_limit, set_global_wip_limit};
+use crate::orchestra::queue::{QueueMode, keep_brief, queue_enabled, set_queue_enabled, start_brief};
+use crate::orchestra::spawn::SpawnRequest;
+use crate::orchestra::{Refusal, Shown, base_branch, gate_enabled, project_key, project_pick, set_project_pick, set_wip_limit, wip_limit};
+use crate::settings::{TEAM, check_team_pick};
 use crate::store;
 use crate::watchers::{Target, Trigger};
 
@@ -35,6 +42,14 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::WatchPr { .. }
             | Command::PauseWatcher { .. }
             | Command::RemoveWatcher { .. }
+            | Command::GetBoardSettings { .. }
+            | Command::StartCard { .. }
+            | Command::QueueCard { .. }
+            | Command::StopCard { .. }
+            | Command::SetStartQueue { .. }
+            | Command::SetWorkerLimit { .. }
+            | Command::SetGlobalWorkerLimit { .. }
+            | Command::SetTeamPick { .. }
     )
 }
 
@@ -155,7 +170,147 @@ async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
         }
         Command::PauseWatcher { id, paused } => on(h, move |h| h.watcher_set_paused(&id, paused).map(|()| Reply::Ack).map_err(no_watcher)).await,
         Command::RemoveWatcher { id } => on(h, move |h| h.watcher_remove(&id).map(|()| Reply::Ack).map_err(no_watcher)).await,
+        Command::GetBoardSettings { project } => on(h, move |h| h.listed(&project).map(|p| h.board_settings(&p).into())).await,
+        Command::StartCard { card } => start_card(h, card).await,
+        Command::QueueCard { card, position } => on(h, move |h| h.queue_from_board(card, position)).await,
+        Command::StopCard { card, reason } => on(h, move |h| h.stop_from_board(card, reason.as_deref().unwrap_or("stopped by the user"))).await,
+        Command::SetStartQueue { project, on: want } => {
+            on(h, move |h| {
+                set_queue_enabled(&h.listed(&project)?, want);
+                Ok(h.settings_edited())
+            })
+            .await
+        }
+        Command::SetWorkerLimit { project, limit } => {
+            on(h, move |h| {
+                let p = h.listed(&project)?;
+                in_range(limit, 1, 10)?;
+                set_wip_limit(&p, limit.into());
+                Ok(h.settings_edited())
+            })
+            .await
+        }
+        Command::SetGlobalWorkerLimit { limit } => {
+            in_range(limit, 0, GLOBAL_WIP_MAX)?;
+            on(h, move |h| {
+                set_global_wip_limit(limit.into());
+                Ok(h.settings_edited())
+            })
+            .await
+        }
+        Command::SetTeamPick { project, role, agent, model } => {
+            on(h, move |h| {
+                let p = h.listed(&project)?;
+                let key = check_team_pick(&role, agent.as_deref(), model.as_deref()).map_err(|e| said(ErrorCode::BadRequest, e))?;
+                set_project_pick(&p, &format!("{key}_agent"), agent.as_deref());
+                set_project_pick(&p, &format!("{key}_model"), model.as_deref());
+                Ok(h.settings_edited())
+            })
+            .await
+        }
         other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a board command", other.kind()))),
+    }
+}
+
+/// A rule's refusal, with its reason.
+fn said(code: ErrorCode, r: Refusal) -> ProtoError {
+    refuse(code, r.reason, r.text)
+}
+
+fn in_range(n: u32, min: i64, max: i64) -> Result<(), ProtoError> {
+    if (min..=max).contains(&i64::from(n)) { Ok(()) } else { Err(refuse(ErrorCode::BadRequest, Reason::LimitInvalid, format!("the limit goes from {min} to {max}"))) }
+}
+
+/// `StartCard`: `spawn_worker` with its rules, asked by the user. What it answers in words comes back as a state.
+async fn start_card(h: &HostHandle, id: i64) -> Answer {
+    let free = crate::mcp_board::data_free(h).await;
+    let reply = on(h, move |h| {
+        let c = h.card(id)?;
+        let project = PathBuf::from(&c.project);
+        // The same check `spawn_worker` makes a line below, in the same actor message: here it still has its reason.
+        let full = h.spawn_check(&project, &c, free).map_err(|e| said(ErrorCode::Conflict, e))?;
+        if !full && base_branch(&project).is_none() {
+            return Err(refuse(ErrorCode::Conflict, Reason::NoBaseBranch, "the project has no base branch yet: choose the branch the work starts from and merges into"));
+        }
+        Ok(h.spawn_worker(SpawnRequest { project, card: id, brief: start_brief(&c), acknowledged: false, agent: None, model: None, from: None, free, queue: Some(QueueMode::Now) }))
+    })
+    .await?;
+    let text = reply.await.map_err(|_| closing())?.map_err(|e| refuse(ErrorCode::Conflict, Reason::Refused, e))?;
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let session_id = v["session_id"].as_str().map(str::to_string);
+    let position = v["position"].as_u64().and_then(|n| u32::try_from(n).ok());
+    // A hold of the consequences gate is plain text.
+    let state = if session_id.is_some() { StartState::Started } else if v["queued"] == true { StartState::Queued } else { StartState::Held };
+    let message = match state {
+        StartState::Started => format!("card {} has a worker", store::code_of(id)),
+        StartState::Queued => v["message"].as_str().unwrap_or_default().to_string(),
+        _ => text,
+    };
+    Ok(CardStart { card: id, state, session_id, position, message }.into())
+}
+
+impl Host {
+    /// A setting of the board changed: the board is drawn again and Autopilot looks at it, as after a choice in the window.
+    fn settings_edited(&mut self) -> Reply {
+        self.board_dirty();
+        self.autopilot_soon();
+        Reply::Ack
+    }
+
+    fn board_settings(&self, p: &Path) -> BoardSettings {
+        let pick = |key: &str| TeamPick { agent: project_pick(p, &format!("{key}_agent")), model: project_pick(p, &format!("{key}_model")) };
+        BoardSettings {
+            base: base_branch(p),
+            queue: queue_enabled(p),
+            worker_limit: u32::try_from(wip_limit(p)).unwrap_or(0),
+            global_worker_limit: global_wip_limit().and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+            autopilot: self.autopilot_on(p),
+            gate: gate_enabled(),
+            fsd: fsd_enabled(p, !self.headless && self.coordinator(p).is_some()),
+            team: TEAM.iter().map(|(role, key)| ((*role).to_string(), pick(key))).collect(),
+            council: moe_core::council::ROLES.iter().map(|role| ((*role).to_string(), pick(&format!("council_{role}")))).collect(),
+        }
+    }
+
+    /// `QueueCard`: a place in the start queue, for a card that could start from it.
+    fn queue_from_board(&mut self, id: i64, position: Option<u32>) -> Answer {
+        let c = self.card(id)?;
+        let project = PathBuf::from(&c.project);
+        let conflict = |reason, text: String| refuse(ErrorCode::Conflict, reason, text);
+        if !queue_enabled(&project) {
+            return Err(conflict(Reason::QueueOff, "the project does not use the start queue".into()));
+        }
+        if c.lane != "inbox" {
+            return Err(conflict(Reason::CardWrongLane, format!("card {} is in {}: only inbox cards have a place in line", c.code(), c.lane)));
+        }
+        if let Some(pack) = c.pack_id.filter(|p| self.cached_card(*p).is_some_and(|k| k.lane != "done")) {
+            return Err(conflict(Reason::CardInBundle, format!("card {} is a member of bundle {}: queue the bundle", c.code(), store::code_of(pack))));
+        }
+        keep_brief(&c);
+        match position {
+            Some(n) => self.queue_move_to(id, n.into()).map(|_| ()),
+            None => self.queue_card(&project, id, moe_db::QueuePlace::End).map(|_| ()),
+        }
+        .map_err(|e| conflict(Reason::Refused, e))?;
+        self.autopilot_soon();
+        let position = self.queue_place_of(&project, id).and_then(|n| u32::try_from(n).ok());
+        let message = position.map_or_else(|| format!("card {} waits for another card before it takes its place in line", c.code()), |n| format!("card {} is number {n} in line", c.code()));
+        Ok(CardStart { card: id, state: StartState::Queued, session_id: None, position, message }.into())
+    }
+
+    /// `StopCard`: what `stop_session` with `end` does to the card's worker.
+    fn stop_from_board(&mut self, id: i64, reason: &str) -> Answer {
+        let c = self.card(id)?;
+        if matches!(c.lane.as_str(), "ready" | "done") {
+            return Err(refuse(ErrorCode::Conflict, Reason::CardWrongLane, format!("card {} is in {}: its work is done", c.code(), c.lane)));
+        }
+        let worker = c.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| s.key == *k && s.role == "worker")).map(|s| s.id);
+        let sid = worker.ok_or_else(|| refuse(ErrorCode::Conflict, Reason::CardNoWorker, format!("card {} has no worker", c.code())))?;
+        let target = self.stop_target(None, sid).map_err(|e| refuse(ErrorCode::Conflict, Reason::CardNoWorker, e))?;
+        let (message, moved) = self.stop_planned(sid, &target, true, reason, None);
+        let moved = moved.ok_or_else(|| refuse(ErrorCode::Conflict, Reason::Refused, message.clone()))?;
+        self.park_card_moved(moved);
+        Ok(Moved { card: id, lane: Lane::Inbox, message }.into())
     }
 }
 

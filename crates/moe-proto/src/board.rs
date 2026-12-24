@@ -1,5 +1,7 @@
 //! What the board commands of stage 5 of the Rune app carry (card #1125).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// A frame of a design document, as MCP `board_link_design` names it.
@@ -60,4 +62,62 @@ pub struct WatcherView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Watchers {
     pub watchers: Vec<WatcherView>,
+}
+
+/// The engine and model of a role; `None` follows the default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamPick {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// `GetBoardSettings`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardSettings {
+    /// The branch the work starts from and merges into; `None` until someone chooses it.
+    pub base: Option<String>,
+    /// The start queue is on.
+    pub queue: bool,
+    pub worker_limit: u32,
+    /// Over every project; 0 is no limit.
+    pub global_worker_limit: u32,
+    pub autopilot: bool,
+    /// The consequences gate, for every project.
+    pub gate: bool,
+    pub fsd: bool,
+    /// What the project chose, by role: `orchestrator`, `worker`, `reviewer`. A role that follows the default has an empty pick.
+    pub team: BTreeMap<String, TeamPick>,
+    /// The same, by council role.
+    pub council: BTreeMap<String, TeamPick>,
+}
+
+/// Where a card is after `StartCard` or `QueueCard`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartState {
+    /// It has a worker.
+    Started,
+    /// It has a place in line.
+    Queued,
+    /// The consequences gate holds it until someone accepts them.
+    Held,
+    /// A state from a newer daemon.
+    #[serde(other)]
+    Unknown,
+}
+
+/// `StartCard` and `QueueCard`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardStart {
+    pub card: i64,
+    pub state: StartState,
+    /// The worker's session, when it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// 1 starts first. A card that waits for another one has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
+    pub message: String,
 }

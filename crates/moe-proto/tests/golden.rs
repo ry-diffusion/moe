@@ -203,6 +203,14 @@ fn commands() -> Vec<Command> {
         Command::WatchPr { project: s("/work/demo"), url: s("owner/repo#7"), triggers: vec![s("checks_finished")] },
         Command::PauseWatcher { id: s("w-1"), paused: true },
         Command::RemoveWatcher { id: s("w-1") },
+        Command::GetBoardSettings { project: s("/work/demo") },
+        Command::StartCard { card: 7 },
+        Command::QueueCard { card: 7, position: Some(1) },
+        Command::StopCard { card: 7, reason: Some(s("Not now.")) },
+        Command::SetStartQueue { project: s("/work/demo"), on: true },
+        Command::SetWorkerLimit { project: s("/work/demo"), limit: 3 },
+        Command::SetGlobalWorkerLimit { limit: 0 },
+        Command::SetTeamPick { project: s("/work/demo"), role: s("worker"), agent: Some(s("claude")), model: Some(s("some-model")) },
     ]
 }
 
@@ -243,6 +251,8 @@ fn replies() -> Vec<Reply> {
         Reply::CardLog(CardLog { card: 7, entries: vec![CardLogEntry { at: 1_780_000_000, kind: s("decision"), text: s("Use a flag.") }] }),
         Reply::DesignFrames(DesignFrames { frames: vec![DesignFrame { doc: s("doc-1"), page: s("Page 1"), frame: 12, name: s("Home") }] }),
         Reply::Watchers(Watchers { watchers: vec![WatcherView { id: s("w-1"), target: s("owner/repo#7"), triggers: vec![s("checks_finished")], state: s("watching"), owner: s("board"), last_event: 1_780_000_000 }] }),
+        Reply::BoardSettings(BoardSettings { base: Some(s("main")), queue: true, worker_limit: 3, global_worker_limit: 4, autopilot: true, gate: true, fsd: false, team: [(s("worker"), TeamPick { agent: Some(s("claude")), model: None })].into(), council: [(s("risk"), TeamPick::default())].into() }),
+        Reply::CardStart(CardStart { card: 7, state: StartState::Queued, session_id: None, position: Some(2), message: s("queued") }),
         Reply::Ack,
         Reply::Pong,
         Reply::Unknown,

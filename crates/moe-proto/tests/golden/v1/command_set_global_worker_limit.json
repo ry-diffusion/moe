@@ -1,0 +1,8 @@
+{
+  "data": {
+    "limit": 0
+  },
+  "id": "c-1",
+  "type": "set_global_worker_limit",
+  "v": 1
+}
