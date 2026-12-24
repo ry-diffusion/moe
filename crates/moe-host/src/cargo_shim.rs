@@ -146,7 +146,10 @@ pub fn main(args: &[String]) -> i32 {
         let label = format!("cargo {} ({here})", subcommand(args).unwrap_or_default());
         match q.enqueue(Priority::Worker, &label, card) {
             Ok(w) => {
-                let slot = w.wait(task_queue::POLL, cap, |h| task_queue::admit_load(&task_queue::machine(), h), |hold| eprintln!("{}", hold_line(hold)), || false);
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let reserve = crate::orchestra::gate_disk::task_reservation(&cwd);
+                let admit = |h| task_queue::admit_load(&task_queue::machine(), h).and_then(|()| crate::orchestra::gate_disk::admit_task(reserve, h, || crate::orchestra::autopilot::free_bytes(&cwd)));
+                let slot = w.wait(task_queue::POLL, cap, admit, |hold| eprintln!("{}", hold_line(hold)), || false);
                 if let Some(slot) = slot {
                     #[cfg(unix)]
                     slot.inherit_on_exec();
