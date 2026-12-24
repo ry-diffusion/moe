@@ -369,9 +369,10 @@ board-wip = { $n }/{ $max } working{ $waiting ->
 board-machine = machine { $n }/{ $max }{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } queued
-    }{ $workers ->
+    }
+board-machine-workers = { $machine } { $n }/{ $max } workers{ $waiting ->
         [0] {""}
-       *[other] {" · "}{ $workers } waiting for the global limit
+       *[other] {" · "}{ $waiting } waiting for a slot
     }
 card-heavy-place = machine { $n }
 card-holds-slot = Holds a worker slot
@@ -1450,6 +1451,9 @@ set-machines-test = Test connection
 set-machines-testing = Testing the connection…
 set-machines-running = Running now: { $task }
 set-machines-queued = Waiting to run: { $task }
+set-machines-this-mac = This Mac
+set-machines-workers = Workers at once · { $n } running now
+set-machines-no-limit = no limit
 set-machines-slots = Tasks at once: { $project }
 set-machines-ok = It works: connected without a password.
 set-machines-tools = git and cargo are installed.

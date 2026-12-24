@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use moe_acp::AgentKind;
 use moe_core::migrate::BatchScope;
 use moe_db::{Card, CardEdit};
-use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, ErrorCode, Lane, Markdown, MigrateScope, Migrating, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, ErrorCode, Lane, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
 
 use crate::actor::HostHandle;
 use crate::client_write::{Answer, refuse};
@@ -23,7 +23,7 @@ use crate::orchestra::cards::CardMoved;
 use crate::orchestra::adr::{adr_on_base, checkout_dirty, commit_adr_retrying, list_adrs};
 use crate::orchestra::autopilot::probe_for_integrate;
 use crate::orchestra::council::fsd_enabled;
-use crate::orchestra::global_wip::{GLOBAL_WIP_MAX, global_wip_limit, set_global_wip_limit};
+use crate::orchestra::machine_wip::{LOCAL, MACHINE_WIP_MAX, machine_limit, machine_of, set_every_machine_limit, set_machine_limit, workers_by_machine};
 use crate::orchestra::queue::{QueueMode, keep_brief, queue_enabled, set_queue_enabled, start_brief};
 use crate::orchestra::spawn::SpawnRequest;
 use crate::orchestra::integrate::IntegrateRefusal;
@@ -69,6 +69,8 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::SetGithubBoard { .. }
             | Command::PreviewGithubBoard { .. }
             | Command::SetCardPublic { .. }
+            | Command::ListMachineWorkers
+            | Command::SetMachineWorkerLimit { .. }
     )
 }
 
@@ -211,10 +213,31 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             .await
         }
         Command::SetGlobalWorkerLimit { limit } => {
-            in_range(limit, 0, GLOBAL_WIP_MAX)?;
+            in_range(limit, 0, MACHINE_WIP_MAX)?;
+            let listed = listed_machines().await?;
             on(h, move |h| {
-                set_global_wip_limit(limit.into());
+                set_every_machine_limit(listed.iter().map(String::as_str), limit.into());
                 Ok(h.settings_edited())
+            })
+            .await
+        }
+        Command::SetMachineWorkerLimit { machine, limit } => {
+            in_range(limit, 0, MACHINE_WIP_MAX)?;
+            if machine != LOCAL && !listed_machines().await?.contains(&machine) {
+                return Err(refuse(ErrorCode::NotFound, Reason::MachineNotFound, "no such machine in the list"));
+            }
+            on(h, move |h| {
+                set_machine_limit(&machine, limit.into());
+                Ok(h.settings_edited())
+            })
+            .await
+        }
+        Command::ListMachineWorkers => {
+            let listed = listed_machines().await?;
+            on(h, move |h| {
+                let running = workers_by_machine(&h.cards_sorted);
+                let row = |machine: String| MachineWorkers { limit: limit_shown(&machine), running: running.get(&machine).and_then(|n| u32::try_from(*n).ok()).unwrap_or(0), machine };
+                Ok(MachineWorkersList { machines: std::iter::once(LOCAL.to_string()).chain(listed).map(row).collect() }.into())
             })
             .await
         }
@@ -327,6 +350,17 @@ fn said(code: ErrorCode, r: Refusal) -> ProtoError {
     refuse(code, r.reason, r.text)
 }
 
+/// A machine's worker limit as the protocol says it: 0 is no limit.
+fn limit_shown(machine: &str) -> u32 {
+    machine_limit(machine).and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
+}
+
+/// The names in the user's list of machines, read off the actor.
+async fn listed_machines() -> Result<Vec<String>, ProtoError> {
+    let hosts = smol::unblock(crate::run_task::remote::hosts).await.map_err(|e| refuse(ErrorCode::Internal, Reason::SystemFailed, e))?;
+    Ok(hosts.into_keys().collect())
+}
+
 fn in_range(n: u32, min: i64, max: i64) -> Result<(), ProtoError> {
     if (min..=max).contains(&i64::from(n)) { Ok(()) } else { Err(refuse(ErrorCode::BadRequest, Reason::LimitInvalid, format!("the limit goes from {min} to {max}"))) }
 }
@@ -373,7 +407,7 @@ impl Host {
             base: base_branch(p),
             queue: queue_enabled(p),
             worker_limit: u32::try_from(wip_limit(p)).unwrap_or(0),
-            global_worker_limit: global_wip_limit().and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+            global_worker_limit: limit_shown(&machine_of(p)),
             autopilot: self.autopilot_on(p),
             gate: gate_enabled(),
             fsd: fsd_enabled(p, !self.headless && self.coordinator(p).is_some()),

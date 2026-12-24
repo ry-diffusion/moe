@@ -309,7 +309,12 @@ impl Moe {
             machine: {
                 // Memory only: a background thread reads the queue's directory (card #822).
                 let snap = moe_host::orchestra::heavy::snapshot();
-                moe_ui::board_view::MachineHead { held: snap.status.held, cap: snap.status.cap, waiting: snap.status.waiting, workers_waiting: moe_host::orchestra::global_wip_waiting() }
+                moe_ui::board_view::MachineHead { held: snap.status.held, cap: snap.status.cap, waiting: snap.status.waiting }
+            },
+            machine_workers: {
+                let load = moe_host::orchestra::MachineLoad::of(&self.door_cards_sorted(), project);
+                let waiting = moe_host::orchestra::machine_waiting(&load.machine);
+                load.limit.filter(|_| load.running > 0 || waiting > 0).map(|limit| moe_ui::board_view::MachineWorkersHead { name: crate::settings_machines::machine_name(i, &load.machine), running: load.running, limit, waiting })
             },
             orchestrator: PickerView { icon: Some(r.orch_agent.code().to_string()), label: orch_engine_label },
             workers: PickerView { icon: r.worker_agent.map(|a| a.code().to_string()), label: worker_engine_label },

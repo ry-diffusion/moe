@@ -197,6 +197,39 @@ fn the_slots_of_a_project_are_set_under_its_machine(cx: &mut gpui::TestAppContex
     assert_eq!(slots(), 1);
 }
 
+/// Card MOE-1175: this computer and each machine have a worker limit of their own; under one there is no limit, and a renamed machine keeps its own.
+#[gpui::test]
+fn each_machine_has_its_worker_limit(cx: &mut gpui::TestAppContext) {
+    use moe_host::orchestra::{machine_limit, set_machine_limit};
+    let dir = moe_tmp::TempPath::dir("machines-1175");
+    let file = dir.path().join("task-hosts.toml");
+    std::fs::write(&file, "limit-1 = \"user@example.com\"\n").unwrap();
+    set_machine_limit("limit-1", 2);
+    set_machine_limit("local", 4);
+    let (_m, vcx, _) = machines(cx, &dir, OK);
+    refresh(vcx);
+    click(vcx, "machine-workers-more-local");
+    assert_eq!((machine_limit("local"), machine_limit("limit-1")), (Some(5), Some(2)), "one machine at a time");
+    click(vcx, "machine-workers-less-limit-1");
+    assert_eq!(machine_limit("limit-1"), Some(1));
+    click(vcx, "machine-workers-less-limit-1");
+    assert_eq!(machine_limit("limit-1"), None, "zero is no limit");
+    click(vcx, "machine-workers-less-limit-1");
+    assert_eq!(machine_limit("limit-1"), None, "never under zero");
+    click(vcx, "machine-workers-more-limit-1");
+    click(vcx, "machine-edit-limit-1");
+    vcx.simulate_keystrokes("end");
+    vcx.simulate_input("0");
+    click(vcx, "machines-save");
+    assert!(std::fs::read_to_string(&file).unwrap().starts_with("limit-10 "));
+    assert_eq!(machine_limit("limit-10"), Some(1));
+    // With a list that cannot be read, this computer's limit can still be set.
+    std::fs::write(&file, "limit-10 = 5\n").unwrap();
+    refresh(vcx);
+    assert!(at(vcx, "machines-broken").is_some() && at(vcx, "machine-workers-more-local").is_some());
+    set_machine_limit("local", 4);
+}
+
 /// In both languages, with the form and the question open, nothing leaves the page.
 #[gpui::test]
 fn the_controls_fit_in_the_page(cx: &mut gpui::TestAppContext) {
@@ -217,9 +250,9 @@ fn the_controls_fit_in_the_page(cx: &mut gpui::TestAppContext) {
                 assert!(c.left() >= page.left() && c.right() <= page.right(), "{sel} fits in {page:?}: {c:?} ({})", lang.code());
             }
         };
-        let mut sels = vec!["machines-card".to_string(), "machines-add".into()];
+        let mut sels = vec!["machines-card".to_string(), "machines-add".into(), "machine-row-local".into(), "machine-workers-more-local".into()];
         for name in ["devbox-1", long] {
-            sels.extend(["row", "test", "edit", "remove"].map(|w| format!("machine-{w}-{name}")));
+            sels.extend(["row", "test", "edit", "remove", "workers-less", "workers-more"].map(|w| format!("machine-{w}-{name}")));
         }
         fits(vcx, &sels);
         let (page, card) = (b(vcx, "settings-page"), b(vcx, "machines-card"));

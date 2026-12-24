@@ -15,6 +15,7 @@ mod effects_563;
 mod file_blob_727;
 mod github_1160;
 mod headless_writes_634;
+mod machine_wip_1175;
 mod move_exec_559;
 mod no_gpui;
 mod orchestra_511;

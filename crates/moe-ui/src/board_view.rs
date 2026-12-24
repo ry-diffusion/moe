@@ -52,8 +52,16 @@ pub struct MachineHead {
     pub cap: usize,
     /// Heavy tasks waiting in the line.
     pub waiting: usize,
-    /// Projects whose next worker waits for the global worker limit.
-    pub workers_waiting: usize,
+}
+
+/// The workers of the machine the project runs on, over every project there, against its limit (card MOE-1175).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MachineWorkersHead {
+    pub name: String,
+    pub running: i64,
+    pub limit: i64,
+    /// Projects whose next worker waits for a slot there.
+    pub waiting: usize,
 }
 
 /// What the board's header says, worked out by the shell from the Host's settings and the coordinator's session.
@@ -68,6 +76,8 @@ pub struct BoardHead {
     pub gates_max: usize,
     /// The machine-wide heavy queue over every project (card #822); all zero hides it.
     pub machine: MachineHead,
+    /// None: the machine has no limit, or nothing runs or waits there.
+    pub machine_workers: Option<MachineWorkersHead>,
     pub orchestrator: PickerView,
     pub workers: PickerView,
     pub reviewers: PickerView,
@@ -430,10 +440,14 @@ impl Ui {
             });
         let wip_label = i.ta("board-wip", &[("n", wip.into()), ("max", head.wip_max.into()), ("waiting", waiting.into()), ("gates", head.gates.into()), ("gates_max", head.gates_max.into())]);
         let m = head.machine;
-        let wip_label = if m.cap > 0 && (m.held > 0 || m.waiting > 0 || m.workers_waiting > 0) {
-            format!("{wip_label} · {}", i.ta("board-machine", &[("n", m.held.into()), ("max", m.cap.into()), ("waiting", m.waiting.into()), ("workers", m.workers_waiting.into())]))
+        let wip_label = if m.cap > 0 && (m.held > 0 || m.waiting > 0) {
+            format!("{wip_label} · {}", i.ta("board-machine", &[("n", m.held.into()), ("max", m.cap.into()), ("waiting", m.waiting.into())]))
         } else {
             wip_label
+        };
+        let wip_label = match &head.machine_workers {
+            Some(w) => format!("{wip_label} · {}", i.ta("board-machine-workers", &[("machine", w.name.clone().into()), ("n", w.running.into()), ("max", w.limit.into()), ("waiting", w.waiting.into())])),
+            None => wip_label,
         };
         // The run_task queues apart, one per kind (card #824): `Build 2/3 · Test 1 na fila · Deploy livre`.
         let queues: Vec<String> = shell.tasks_chip().map_or_else(Vec::new, |c| c.queues.iter().map(|q| crate::tasks_chip::queue_line(i, q)).collect());

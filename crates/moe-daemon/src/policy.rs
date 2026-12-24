@@ -65,6 +65,8 @@ pub fn need(c: &Command) -> Need {
         | Command::ListAdrs { .. }
         | Command::GetAdr { .. }
         | Command::GetGithubBoard { .. }
+        // Card MOE-1175.
+        | Command::ListMachineWorkers
         | Command::Ping => Need::Read,
         Command::NewSession { .. }
         | Command::Send { .. }
@@ -135,7 +137,7 @@ pub fn need(c: &Command) -> Need {
         // Settings writes (ADR 0049 section 7.12). `restart_app` and plugin management are not in the protocol at all.
         Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => Need::LocalOnly,
         // Card #1125: the same, for the queue, the limits and the team.
-        Command::SetStartQueue { .. } | Command::SetWorkerLimit { .. } | Command::SetGlobalWorkerLimit { .. } | Command::SetTeamPick { .. } => Need::LocalOnly,
+        Command::SetStartQueue { .. } | Command::SetWorkerLimit { .. } | Command::SetGlobalWorkerLimit { .. } | Command::SetMachineWorkerLimit { .. } | Command::SetTeamPick { .. } => Need::LocalOnly,
         // Card #1125: what lands on the base branch, and the commands its gates run, are decided at the host itself.
         Command::IntegrateCard { .. } | Command::SetProjectRules { .. } | Command::SetBaseBranch { .. } => Need::LocalOnly,
         // Card #1125: it changes the engine new workers get, as `SetTeamPick` does.
@@ -235,6 +237,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::GetGithubBoard { project }
         | Command::SetGithubBoard { project, .. }
         | Command::PreviewGithubBoard { project } => Some(format!("project:{project}")),
+        Command::SetMachineWorkerLimit { machine, .. } => Some(format!("machine:{machine}")),
         Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
         Command::GetCard { card, .. }
         | Command::MoveCard { card, .. }
@@ -316,6 +319,7 @@ mod tests {
             (Command::SetStartQueue { project: project(), on: true }, "project:/work/demo"),
             (Command::SetWorkerLimit { project: project(), limit: 3 }, "project:/work/demo"),
             (Command::SetTeamPick { project: project(), role: "worker".into(), agent: None, model: None }, "project:/work/demo"),
+            (Command::SetMachineWorkerLimit { machine: "devbox".into(), limit: 6 }, "machine:devbox"),
             (Command::IntegrateCard { card: 7 }, "card:7"),
             (Command::SetProjectRules { project: project(), text: "SECRET".into() }, "project:/work/demo"),
             (Command::SetBaseBranch { project: project(), branch: "SECRET".into() }, "project:/work/demo"),
@@ -325,6 +329,7 @@ mod tests {
             (Command::SetCardPublic { card: 7, public: true }, "card:7"),
         ];
         assert_eq!(need(&Command::SetGlobalWorkerLimit { limit: 4 }), Need::LocalOnly);
+        assert_eq!(need(&Command::ListMachineWorkers), Need::Read);
         for (needs, list) in [(Need::Read, &read[..]), (Need::Control, &control[..]), (Need::LocalOnly, &host[..])] {
             for (c, target) in list {
                 assert_eq!((need(c), target_of(c).as_deref()), (needs, Some(*target)), "{c:?}");

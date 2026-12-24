@@ -81,7 +81,7 @@ pub struct BoardSettings {
     /// The start queue is on.
     pub queue: bool,
     pub worker_limit: u32,
-    /// Over every project; 0 is no limit.
+    /// The limit of the machine the project runs on (it was one number over every project before MOE-1175); 0 is no limit.
     pub global_worker_limit: u32,
     pub autopilot: bool,
     /// The consequences gate, for every project.
@@ -216,4 +216,21 @@ pub struct GithubPreview {
     pub back: Vec<String>,
     /// What stays where it is, and why: private data, a person who is not on the list, a card with a worker.
     pub held: Vec<String>,
+}
+
+/// The workers of one machine, over every project that runs on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineWorkers {
+    /// Its name in the user's list; `local` is the host's own computer.
+    pub machine: String,
+    /// Workers at once; 0 is no limit.
+    pub limit: u32,
+    /// Workers building now.
+    pub running: u32,
+}
+
+/// `ListMachineWorkers`: the host's own computer first, then the listed machines by name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineWorkersList {
+    pub machines: Vec<MachineWorkers>,
 }
