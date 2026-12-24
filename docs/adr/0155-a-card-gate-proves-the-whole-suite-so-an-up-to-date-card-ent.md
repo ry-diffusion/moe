@@ -21,3 +21,5 @@ The suite itself fills the machine: tests that must run alone go first, long one
 ## Consequences
 
 An up-to-date card enters with a merge and no gate. A card behind the base still gets its gate, on what the merge changed. The base is trusted: something wrong that got into it is found by the next card whose sources it changes, not by every integrate.
+
+The exception is wasm, linux and daemon: an up-to-date card enters without the ones its own gate skipped. They run again for a card whose diff touches a crate they cover (`scripts/affected.py`; for daemon, `moe-daemon` among the affected), for any diff the script is unsure of (`mode=full`), and in the integrate gate of a card behind the base when its merge is not documentation only.
