@@ -35,6 +35,7 @@ pub mod prompts;
 pub mod queue;
 pub mod resume;
 pub mod sccache;
+pub mod real_disk;
 pub mod spawn;
 pub mod state;
 pub mod target_sweep;

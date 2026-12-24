@@ -140,6 +140,8 @@ impl Ui {
                         // Double-click renames, like Claude.
                         .on_click(cx.listener(|this, ev: &gpui::ClickEvent, window, cx| {
                             if ev.click_count() >= 2 {
+                                // The bar around it maximizes the window on a double click.
+                                cx.stop_propagation();
                                 this.start_rename(window, cx);
                             }
                         })),

@@ -305,11 +305,17 @@ pub struct WorktreeScripts {
     pub fast_lane: Option<bool>,
     /// Up to this many ready cards integrate as one batch with one gate (ADR 0126, card #971), at most 5. Default 1: one at a time.
     pub integrate_batch: Option<u32>,
+    /// `true` lets the target sweep remove old builds of the project's own crates where the unit prune already may (card #1087).
+    /// Default false.
+    pub prune_own_units: Option<bool>,
+    /// GB of disk each worker's heavy cargo task reserves before it takes a machine slot, on top of `min_free_gb` (card #1087).
+    /// Default: no reservation.
+    pub task_disk_gb: Option<u64>,
 }
 
 /// Every key `WorktreeScripts` reads. Keep in step with the struct (a test checks it).
 const SCRIPT_KEYS: &[&str] = &[
-    "setup", "run", "archive", "gates", "timeout", "gates_timeout", "gate_slot_wait_factor", "max_heal_attempts", "min_free_gb", "gate_disk_queue", "sccache", "gate_steps", "gate_steps_on", "integrate_gate_steps", "gate_test_cache", "fast_lane", "integrate_batch",
+    "setup", "run", "archive", "gates", "timeout", "gates_timeout", "gate_slot_wait_factor", "max_heal_attempts", "min_free_gb", "gate_disk_queue", "sccache", "gate_steps", "gate_steps_on", "integrate_gate_steps", "gate_test_cache", "fast_lane", "integrate_batch", "prune_own_units", "task_disk_gb",
 ];
 
 /// Parses a `.moe/worktree.toml`. A key this build does not know (a file written for a newer Moe) is dropped with a warning
@@ -338,10 +344,27 @@ pub fn worktree_scripts(dir: &Path) -> Option<WorktreeScripts> {
     }
 }
 
-/// Where a new worktree copies compiled dependencies from (card #978): the integrate's own target, the only one every integrate keeps
-/// fresh and built with the environment the gates use; the checkout's `target/` until there is one.
+/// The project's cargo build-dir, when it is set apart from its target/ and one of the project's own crates was built in it
+/// (card #1087): with a shared `build.build-dir` the checkout's target/ has only the finished programs, and the shared folder
+/// may hold only other projects' units.
+fn shared_build_dir(project: &Path) -> Option<PathBuf> {
+    if !project.join("Cargo.toml").is_file() {
+        return None;
+    }
+    // The integrate gate exports these to point cargo elsewhere; here the question is what the project itself configures.
+    let out = std::process::Command::new("cargo").args(["metadata", "--no-deps", "--offline", "--format-version", "1"]).current_dir(project).env_remove("CARGO_BUILD_BUILD_DIR").env_remove("CARGO_TARGET_DIR").output().ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let build = PathBuf::from(v["build_directory"].as_str()?);
+    let built = v["packages"].as_array()?.iter().filter_map(|p| p["name"].as_str()).any(|n| build.join("debug/build").join(n).is_dir());
+    (built && Some(build.as_path()) != v["target_directory"].as_str().map(Path::new)).then_some(build)
+}
+
+/// Where a new worktree copies compiled dependencies from: the integrate's own target (card #978), the only one every integrate
+/// keeps fresh, built with the environment and the targets (wasm32, Linux) the gates use; while it holds no build, the configured
+/// [`shared_build_dir`] (card #1087); else the checkout's `target/`. A target with only finished programs in it holds no build.
 pub(super) fn warm_target(project: &Path) -> PathBuf {
-    Some(integrate_target_dir(project)).filter(|d| d.join("debug").is_dir()).unwrap_or_else(|| project.join("target"))
+    let built = |d: &PathBuf| d.join("debug/build").is_dir() || d.join("debug/deps").is_dir();
+    Some(integrate_target_dir(project)).filter(built).or_else(|| shared_build_dir(project)).unwrap_or_else(|| project.join("target"))
 }
 
 /// Shell command in the worktree, with the `MOE_*` variables.
@@ -538,15 +561,15 @@ mod tests {
         // deny_unknown_fields makes the strict parse reject any key the struct lacks, so every listed key must pass it.
         for k in SCRIPT_KEYS {
             let v = match *k {
-                "timeout" | "gates_timeout" | "max_heal_attempts" | "min_free_gb" | "integrate_batch" => "1",
+                "timeout" | "gates_timeout" | "max_heal_attempts" | "min_free_gb" | "integrate_batch" | "task_disk_gb" => "1",
                 "gate_slot_wait_factor" => "1.5",
-                "gate_disk_queue" | "sccache" | "gate_steps_on" | "gate_test_cache" | "fast_lane" => "true",
+                "gate_disk_queue" | "sccache" | "gate_steps_on" | "gate_test_cache" | "fast_lane" | "prune_own_units" => "true",
                 "gate_steps" | "integrate_gate_steps" => "[['a: b']]",
                 _ => "'x'",
             };
             toml::from_str::<WorktreeScripts>(&format!("{k} = {v}")).unwrap_or_else(|e| panic!("{k}: {e}"));
         }
-        assert_eq!(SCRIPT_KEYS.len(), 17, "a new field needs a SCRIPT_KEYS entry");
+        assert_eq!(SCRIPT_KEYS.len(), 19, "a new field needs a SCRIPT_KEYS entry");
     }
 
     #[test]
@@ -636,6 +659,8 @@ mod tests {
         assert_eq!(warm_target(&d), d.join("target"));
         let integrate = integrate_target_dir(&d);
         std::fs::create_dir_all(integrate.join("debug")).unwrap();
+        assert_eq!(warm_target(&d), d.join("target"), "finished programs alone are no warm start");
+        std::fs::create_dir_all(integrate.join("debug/deps")).unwrap();
         assert_eq!(warm_target(&d), integrate);
         let _ = std::fs::remove_dir_all(integrate);
     }
@@ -822,5 +847,23 @@ mod tests {
         assert_eq!(std::fs::canonicalize(wt.parent().unwrap().join("lib.core")).unwrap(), std::fs::canonicalize(&sib1).unwrap());
         assert_eq!(std::fs::canonicalize(wt.parent().unwrap().join("shared-ui")).unwrap(), std::fs::canonicalize(&sib2).unwrap());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_configured_build_dir_with_a_build_is_the_warm_source() {
+        let d = moe_tmp::TempPath::dir("moe-warm-build-dir");
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::create_dir_all(d.join(".cargo")).unwrap();
+        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"warm\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n").unwrap();
+        std::fs::write(d.join("src/lib.rs"), "").unwrap();
+        std::fs::write(d.join(".cargo/config.toml"), "[build]\nbuild-dir = \"{workspace-root}/shared\"\n").unwrap();
+        std::fs::create_dir_all(d.join("shared/debug/build/someone-else")).unwrap();
+        assert_eq!(warm_target(&d), d.join("target"), "a build-dir holding only other projects is not used");
+        std::fs::create_dir_all(d.join("shared/debug/build/warm")).unwrap();
+        assert_eq!(warm_target(&d).canonicalize().unwrap(), d.join("shared").canonicalize().unwrap());
+        let integrate = integrate_target_dir(&d);
+        std::fs::create_dir_all(integrate.join("debug/build")).unwrap();
+        assert_eq!(warm_target(&d), integrate, "the integrate's own target goes before the build-dir");
+        let _ = std::fs::remove_dir_all(integrate);
     }
 }

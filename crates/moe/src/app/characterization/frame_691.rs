@@ -1,6 +1,7 @@
 //! Card #691: the frame (`impl Render for Moe`) becomes `moe_ui::Ui::frame`. This test was written against the shell's own frame and stays
 //! green after it moves: for each state (a chat, a board, Settings open) in the light and the dark theme, the same selectors are drawn
 //! at the same bounds. The bounds are the golden file next to this one (`frame_691.golden`); `MOE_BLESS_FRAME_691=1` rewrites it.
+//! Fonts and the window buttons differ between systems, so Linux has its own (`frame_691.linux.golden`).
 
 use std::fmt::Write as _;
 
@@ -92,7 +93,7 @@ fn each_state_of_the_frame_lays_out_the_same_in_light_and_dark(cx: &mut TestAppC
         record(&mut out, "settings", mode, vcx);
     }
 
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/characterization/frame_691.golden");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(if cfg!(target_os = "macos") { "src/app/characterization/frame_691.golden" } else { "src/app/characterization/frame_691.linux.golden" });
     if std::env::var_os("MOE_BLESS_FRAME_691").is_some() {
         std::fs::write(&path, &out).expect("write the golden");
         return;

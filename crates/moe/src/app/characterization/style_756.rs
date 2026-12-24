@@ -2,7 +2,7 @@
 //! message of yours, a group of tools (folded and open), an answer, a question pinned over the composer and the composer itself, in the
 //! light and the dark theme, are the golden file next to this one (`style_756.golden`, written before the card changed any row;
 //! `MOE_BLESS_STYLE_756=1` rewrites it). The "antigravity" style draws the same rows rounder and roomier, in both themes, and leaving
-//! it is the golden again, with no restart. The style is picked in Settings › General and read leniently. Data is made up (proj-a, the
+//! it is the golden again, with no restart. Text widths differ between systems, so Linux has its own golden (`style_756.linux.golden`). The style is picked in Settings › General and read leniently. Data is made up (proj-a, the
 //! Loja).
 
 use std::fmt::Write as _;
@@ -76,7 +76,7 @@ fn layout(m: &Entity<Moe>, vcx: &mut VisualTestContext, open: bool) -> String {
 }
 
 fn golden(out: &str) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/characterization/style_756.golden");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(if cfg!(target_os = "macos") { "src/app/characterization/style_756.golden" } else { "src/app/characterization/style_756.linux.golden" });
     if std::env::var_os("MOE_BLESS_STYLE_756").is_some() {
         std::fs::write(&path, out).expect("write the golden");
         return;
