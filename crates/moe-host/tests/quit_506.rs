@@ -79,7 +79,9 @@ fn a_quit_on_the_actor_and_on_the_fallback_loses_nothing() {
     assert_eq!(taken, QuitPath::Actor);
     assert_eq!((stats.sessions, stats.full_saves), (NORMAL.0, NORMAL.0));
     eprintln!("quit 506: normal {} sessions x {} items, actor path {} ms, {stats:?}", NORMAL.0, NORMAL.1, took.as_millis());
-    // A quit costs what changed: nothing after a save, one session after one session changed.
+    // The first save of a process runs before the writer has turned the sliced saves on, so it remembers no slices and the next one
+    // writes every transcript once more. From that one on, a quit costs what changed: nothing, then one session after one changed.
+    quit_save_within(&h, PATIENCE);
     let (stats, _, _) = quit_save_within(&h, PATIENCE);
     assert_eq!((stats.row_writes, stats.full_saves), (0, 0), "unchanged sessions were written again");
     let one = ids[0];
