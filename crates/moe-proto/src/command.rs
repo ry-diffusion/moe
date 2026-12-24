@@ -404,7 +404,7 @@ pub enum Command {
     SetStartQueue { project: String, on: bool },
     /// Workers at once in the project, 1 to 10 (setting `wip:<project>`).
     SetWorkerLimit { project: String, limit: u32 },
-    /// Workers at once over every project, up to 64; 0 for no limit (setting `global_wip`).
+    /// The same worker limit for every machine, up to 64; 0 for no limit. For clients from before [`Self::SetMachineWorkerLimit`].
     SetGlobalWorkerLimit { limit: u32 },
     /// The engine and model of `orchestrator`, `worker` or `reviewer` in the project, both set exactly as given, as [`Self::SetCouncilPick`].
     SetTeamPick {
@@ -443,6 +443,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     },
+
+    // The machines that run the projects (card MOE-1175).
+    /// Each machine with its worker limit and how many workers build on it now.
+    ListMachineWorkers,
+    /// Workers at once on one machine, over every project that runs there, up to 64; 0 for no limit (setting `machine_wip:<machine>`).
+    /// `machine` is its name in the user's list, or `local` for the host's own computer.
+    SetMachineWorkerLimit { machine: String, limit: u32 },
 
     // The conversation and the composer (card #1150).
     /// Everything the composer of a session shows: engine, model, mode, commands, suggestion, queue and waits.
@@ -531,6 +538,7 @@ impl Command {
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
         "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "set_base_branch", "migrate_sessions",
+        "list_machine_workers", "set_machine_worker_limit",
         "get_composer", "find_in_session", "list_tasks", "read_task_output", "list_places", "symbol_map", "fork_session_at", "rewind_session", "retry_message", "edit_message", "open_artifact",
         "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "clear_session", "remember_rule", "set_task_place", "send_suggestion", "wake_session", "migrate_session",
     ];
@@ -626,6 +634,8 @@ impl Command {
             Command::GetAdr { .. } => "get_adr",
             Command::SetBaseBranch { .. } => "set_base_branch",
             Command::MigrateSessions { .. } => "migrate_sessions",
+            Command::ListMachineWorkers => "list_machine_workers",
+            Command::SetMachineWorkerLimit { .. } => "set_machine_worker_limit",
             Command::GetComposer { .. } => "get_composer",
             Command::FindInSession { .. } => "find_in_session",
             Command::ListTasks { .. } => "list_tasks",

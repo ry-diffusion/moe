@@ -1,0 +1,28 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: MachineWorkers(
+            MachineWorkersList {
+                machines: [
+                    MachineWorkers {
+                        machine: "local",
+                        limit: 0,
+                        running: 1,
+                    },
+                    MachineWorkers {
+                        machine: "devbox",
+                        limit: 6,
+                        running: 4,
+                    },
+                ],
+            },
+        ),
+    },
+}
