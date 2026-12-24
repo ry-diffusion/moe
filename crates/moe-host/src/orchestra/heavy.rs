@@ -58,10 +58,12 @@ impl HeavyTask {
     /// Goes to the machine the user chose for `project`, if any.
     #[must_use]
     pub fn for_project(mut self, project: &std::path::Path) -> Self {
-        self.host = super::environment(project).map(|h| (h.clone(), crate::run_task::remote::queue_name(&h, project)));
+        self.host = super::environment(project).map(|h| {
+            crate::run_task::remote::publish_slots(project, &h);
+            (h.clone(), crate::run_task::remote::queue_name(&h, project))
+        });
         self
     }
-
 
     #[must_use]
     pub fn cancelled_when(mut self, f: impl Fn() -> bool + Send + 'static) -> Self {
@@ -104,6 +106,9 @@ pub struct TaskState {
     pub label: String,
     /// The machine it runs on, when not this computer.
     pub host: Option<String>,
+    /// Its queue there, and the slot it holds in it, from 1.
+    pub queue: Option<String>,
+    pub slot: Option<usize>,
     pub phase: Phase,
     /// Seconds since the epoch when the task asked for a slot, and when its phase last changed.
     pub queued_at: i64,
@@ -136,7 +141,7 @@ pub fn task_of(card: i64) -> Option<TaskState> {
 pub fn register(priority: Priority, card: Option<i64>, label: &str, phase: Phase) -> TaskGuard {
     let id = NEXT_TASK.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let now = moe_db::now();
-    tasks_lock().push(TaskState { id, priority, card, label: label.to_string(), host: None, phase, queued_at: now, phase_at: now });
+    tasks_lock().push(TaskState { id, priority, card, label: label.to_string(), host: None, queue: None, slot: None, phase, queued_at: now, phase_at: now });
     TaskGuard { id }
 }
 
@@ -155,11 +160,17 @@ pub fn set_phase(id: u64, phase: Phase) {
     }
 }
 
-/// Says task `id` runs on another machine.
-pub fn set_host(id: u64, host: Option<String>) {
+/// Says task `id` runs on another machine, and its queue there.
+fn set_host(id: u64, (host, queue): (String, String)) {
     if let Some(t) = tasks_lock().iter_mut().find(|t| t.id == id) {
-        t.host = host;
+        (t.host, t.queue) = (Some(host), Some(queue));
     }
+}
+
+/// The slot the current thread's task holds on another machine, from 1 (1 when it holds none).
+pub fn current_slot() -> usize {
+    let id = current();
+    tasks_lock().iter().find(|t| t.id == id).and_then(|t| t.slot).unwrap_or(1)
 }
 
 /// Sets the phase of the current thread's task.
@@ -215,10 +226,11 @@ pub fn hold_note(hold: &Hold) -> String {
     }
 }
 
-/// The card log line for a wait on another machine (its runs go one at a time: they share one folder there).
+/// The card log line for a wait on another machine.
 fn remote_hold_note(host: &str, hold: &Hold) -> String {
     match hold {
         Hold::Behind { ahead, .. } => format!("na fila de {host}: {ahead} tarefa(s) deste projeto na frente"),
+        Hold::Full { held, cap } if *cap > 1 => format!("na fila de {host}: as {held} vagas de {cap} deste projeto estão ocupadas; começa quando uma abrir"),
         _ => format!("{host} está rodando outra tarefa deste projeto; começa quando ela acabar"),
     }
 }
@@ -229,44 +241,72 @@ fn remote_hold_note(host: &str, hold: &Hold) -> String {
 pub fn acquire(task: HeavyTask) -> Option<HeavySlot> {
     let own = (current() == 0).then(|| register(task.priority, task.card, &task.label, Phase::Waiting(Wait::Machine(Hold::Full { held: 0, cap: 0 }))));
     let id = own.as_ref().map_or_else(current, TaskGuard::id);
-    let host = task.host.map(|(name, queue)| (name, Queue::named(&queue)));
+    let host = task.host.map(|(name, queue)| {
+        set_host(id, (name.clone(), queue.clone()));
+        (name, Queue::named(&queue))
+    });
     let remote = host.is_some();
-    if remote {
-        set_host(id, host.as_ref().map(|(name, _)| name.clone()));
-    } else {
+    if !remote {
         publish_cap(heavy_slots());
     }
     let q = host.as_ref().map_or_else(queue, |(_, q)| q.clone());
+    let card = task.card;
+    let cancelled = task.cancelled;
+    let remote_cap = || q.cap().unwrap_or(1);
+    let mut last_kind: Option<std::mem::Discriminant<Hold>> = None;
+    let mut on_hold = |hold: &Hold| {
+        set_phase(id, Phase::Waiting(Wait::Machine(hold.clone())));
+        if last_kind != Some(std::mem::discriminant(hold)) {
+            last_kind = Some(std::mem::discriminant(hold));
+            tracing::info!(?card, ?hold, "heavy task waiting for the machine");
+            if let Some(c) = card {
+                crate::store::log_card("gate log", c, "gate", &host.as_ref().map_or_else(|| hold_note(hold), |(name, _)| remote_hold_note(name, hold)));
+            }
+        }
+    };
+    // With more than one slot there, a gate and a run_task of the same card could overlap: one at a time, waiting outside the line as the
+    // runner does (card #837). With one slot the queue already sees to it, and a gate still goes before the card's own waiting run.
+    let mut card_lock = None;
+    if let Some(c) = card.filter(|_| remote) {
+        while remote_cap() > 1 {
+            match q.try_card(c) {
+                Ok(Some(l)) => {
+                    card_lock = Some(l);
+                    break;
+                }
+                Ok(None) => on_hold(&Hold::Behind { ahead: 1, head: None }),
+                Err(e) => {
+                    tracing::warn!(error = %e, card = c, "the card lock is unavailable; the gate goes on without it");
+                    break;
+                }
+            }
+            if cancelled.as_ref().is_some_and(|c| c()) {
+                return None;
+            }
+            std::thread::sleep(task_queue::POLL);
+        }
+    }
     let waiter = match q.enqueue(task.priority, &task.label, task.card) {
         Ok(w) => w,
         Err(e) => {
             tracing::warn!(error = %e, label = %task.label, "heavy queue unavailable; the task runs without a slot");
             set_phase(id, Phase::Running { step: None });
-            return Some(HeavySlot { slot: None, _own: own });
+            return Some(HeavySlot { slot: None, _card: card_lock, _own: own });
         }
     };
-    let card = task.card;
-    let mut last_kind: Option<std::mem::Discriminant<Hold>> = None;
-    let cancelled = task.cancelled;
     let slot = waiter.wait(
         task_queue::POLL,
-        || if remote { 1 } else { heavy_slots() },
+        || if remote { remote_cap() } else { heavy_slots() },
         |held| if remote { Ok(()) } else { task_queue::admit_load(&task_queue::machine(), held) },
-        |hold| {
-            set_phase(id, Phase::Waiting(Wait::Machine(hold.clone())));
-            if last_kind != Some(std::mem::discriminant(hold)) {
-                last_kind = Some(std::mem::discriminant(hold));
-                tracing::info!(?card, ?hold, "heavy task waiting for the machine");
-                if let Some(c) = card {
-                    crate::store::log_card("gate log", c, "gate", &host.as_ref().map_or_else(|| hold_note(hold), |(name, _)| remote_hold_note(name, hold)));
-                }
-            }
-        },
+        &mut on_hold,
         || cancelled.as_ref().is_some_and(|c| c()),
     );
     let slot = slot?;
+    if remote && let Some(t) = tasks_lock().iter_mut().find(|t| t.id == id) {
+        t.slot = Some(slot.index() + 1);
+    }
     set_phase(id, Phase::Running { step: None });
-    Some(HeavySlot { slot: Some(slot), _own: own })
+    Some(HeavySlot { slot: Some(slot), _card: card_lock, _own: own })
 }
 
 /// The jobserver as the UI shows it: tokens and the fifo; None when it is off.
@@ -286,6 +326,8 @@ pub fn jobserver_status() -> Option<JobserverStatus> {
 /// A held heavy slot (released on drop). `slot` is None when the queue was unavailable.
 pub struct HeavySlot {
     slot: Option<Slot>,
+    /// The card's turn on another machine with more than one slot.
+    _card: Option<task_queue::CardLock>,
     /// The task registered by [`acquire`] itself (a caller with no task of its own); it ends with the slot.
     _own: Option<TaskGuard>,
 }
