@@ -67,6 +67,16 @@ fn every_state_is_drawn() {
         ("selection", "3", "2 selecionados"),
         ("renaming", "3", "rename"),
         ("archived", "3", "Arquivada"),
+        // Each kind of item, closed and open (their parts are in the tree only when they are on screen).
+        ("steps", "3", "tool-13"),
+        ("steps-open", "3", "output-11"),
+        ("cards", "3", "2º"),
+        ("cards-open", "3", "run-8"),
+        ("things", "3", "item-18"),
+        ("things-open", "3", "Compactando"),
+        ("thinking", "3", "thinking"),
+        ("older", "3", "conversation-older"),
+        ("older-failed", "3", "older-failed"),
     ];
     // One program per scene and theme, four scenes at a time (`threads-required` in .config/nextest.toml).
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -89,7 +99,9 @@ fn every_state_is_drawn() {
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| {
-                while let Some(state) = states.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                while let Some(state) =
+                    states.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
                     draw(*state);
                 }
             });

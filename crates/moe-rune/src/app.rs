@@ -1,5 +1,7 @@
 //! The window: its state, the turn that moves messages between the Host and the [`model`](crate::model), and the Rune app around them.
 
+use std::collections::HashMap;
+
 use moe_i18n::{I18n, Lang};
 use moe_kit::floating::Glass;
 use moe_kit::lens::LensCompositor;
@@ -8,11 +10,12 @@ use moe_kit::tree::Drop as DropAt;
 use moe_kit::{CHROME, WINDOW, WINDOW_MIN, icons};
 use moe_proto::client::Client;
 use rune::machine::Effects;
-use rune::{App, AppSpec, TextEdit, Tx, WakeKey, Waker};
+use rune::{App, AppSpec, Image, ImageCache, TextEdit, Tx, WakeKey, Waker};
 
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
+use crate::talk::Picture;
 use crate::view::{github::Form, view};
 
 /// Makes a client. It is called on the interface's thread, so it must return at once: a connector starts its own thread and calls the waker when
@@ -110,6 +113,9 @@ pub struct State {
     pub(crate) open_first: Option<String>,
     /// What a scene does as soon as the lists are there.
     pub(crate) once_listed: Option<fn(&mut State, f64)>,
+    /// The pictures of the open conversation, ready to be drawn or on their way there: they are decoded away from the interface's thread.
+    pub(crate) images: HashMap<Picture, Image>,
+    decoder: Option<ImageCache>,
     client: InUse,
     waker: Option<Waker>,
     started: bool,
@@ -144,6 +150,8 @@ impl State {
             connections,
             open_first: None,
             once_listed: None,
+            images: HashMap::new(),
+            decoder: None,
             client: InUse(None),
             waker: None,
             started: false,
@@ -178,7 +186,11 @@ impl State {
         {
             self.github.fill(&st.board);
         }
-        self.run(now, effects)
+        let redraw = self.run(now, effects);
+        // Another conversation, or another Host: its pictures go with it.
+        let held = &self.model.pictures;
+        self.images.retain(|picture, _| held.contains_key(picture));
+        redraw
     }
 
     fn run(&mut self, now: f64, effects: Effects<Effect>) -> bool {
@@ -204,6 +216,11 @@ impl State {
                         self.client = InUse(Some((to.connect)(waker.clone())));
                     } else {
                         tracing::error!(to, "there is no such connection");
+                    }
+                }
+                Effect::Decode(picture, img) => {
+                    if let Some(decoder) = &self.decoder {
+                        self.images.insert(picture, decoder.load(img.bytes.clone()));
                     }
                 }
                 Effect::Copy(words) => self.copying = Some(words),
@@ -269,6 +286,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn setup(s: &mut State, waker: Waker) {
+    s.decoder = Some(ImageCache::new(waker.clone()));
     s.waker = Some(waker);
 }
 
@@ -387,6 +405,33 @@ pub fn app(state: State) -> App<State> {
                         s.send(now, Event::Write(archive));
                     }
                 });
+            }),
+            ("steps", |s| {
+                fixture::talk(s, Scenario::Steps, |_, _| ());
+            }),
+            ("steps-open", |s| {
+                fixture::talk(s, Scenario::Steps, fixture::open_all);
+            }),
+            ("cards", |s| {
+                fixture::talk(s, Scenario::Cards, |_, _| ());
+            }),
+            ("cards-open", |s| {
+                fixture::talk(s, Scenario::Cards, fixture::open_all);
+            }),
+            ("things", |s| {
+                fixture::talk(s, Scenario::Things, |_, _| ());
+            }),
+            ("things-open", |s| {
+                fixture::talk(s, Scenario::Things, fixture::open_all);
+            }),
+            ("thinking", |s| {
+                fixture::talk(s, Scenario::Thinking, |_, _| ());
+            }),
+            ("older", |s| {
+                fixture::from_the_middle(s, Scenario::OlderNoAnswer);
+            }),
+            ("older-failed", |s| {
+                fixture::from_the_middle(s, Scenario::OlderFails);
             }),
             ("reduced", |s| {
                 fixture::scene(s, Scenario::Ready, true);

@@ -23,6 +23,7 @@ mod conversation;
 pub mod github;
 mod session;
 mod sidebar;
+mod talk;
 
 pub(crate) use conversation::talk_key;
 
@@ -269,8 +270,9 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Sessions => "sessions-retry",
         Read::Projects => "projects-retry",
         Read::Conversation(_) => "conversation-retry",
+        Read::Older(..) => "older-retry",
         Read::Cards => "cards-retry",
-        Read::Digest(_) | Read::Search(_) => "read-retry",
+        Read::Digest(_) | Read::Search(_) | Read::Picture(_) | Read::Tasks(_) => "read-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
     }

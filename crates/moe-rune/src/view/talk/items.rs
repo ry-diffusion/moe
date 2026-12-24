@@ -1,0 +1,294 @@
+//! What is neither words nor a step: the plan, what went wrong, what Moe says to the agent, breaks and delivered files.
+
+use moe_core::moe_cards::moved_cards;
+use moe_core::tasks::card::{StateIcon, note_line};
+use moe_core::tasks::record::notes;
+use moe_core::{
+    Decision, FileRef, Next, Permission, Step, StepStatus, one_line, ph, present, say,
+    text as words_of,
+};
+use moe_kit::talk::{self as look, Going, Word};
+use moe_kit::{LINE, RULE, SP_1, SP_2, icons};
+use moe_proto::Item;
+use rune::{El, col, el, row, text};
+
+use super::words::{Sent, copy, file_of, markdown, pictures, sent};
+use super::{Talk, going_of, plain, steps, thought, turn};
+use crate::talk::{Mark, Picture};
+
+pub(super) fn item(t: Talk<'_>, at: usize, item: &Item) -> El {
+    let (k, i) = (t.k, t.i());
+    match item {
+        Item::User {
+            text,
+            system: Some(kind),
+            ..
+        } => told(t, at, kind, text),
+        Item::User {
+            text,
+            images,
+            files,
+            at: when,
+            system: None,
+        } => sent(
+            t,
+            at,
+            Sent {
+                text,
+                images,
+                files,
+                at: *when,
+            },
+        ),
+        Item::BotReply { name, text, .. } => {
+            let words = markdown(t, k, format!("answer-{at}"), text, false);
+            col().w_full().gap(SP_1).child(plain(k, name)).child(words)
+        }
+        Item::Thought { text, ms, .. } => thought(t, at, item, text, *ms),
+        Item::Plan(steps) => plan(t, at, steps),
+        Item::Permission(p) => permission(t, p),
+        Item::Orchestrator { decision, .. } => decided(t, decision),
+        // Its title and its kind are not in the protocol yet.
+        Item::Artifact { id, version } => {
+            look::file(k, &icons::FILE_TEXT, id.clone(), format!("v{version}"))
+        }
+        Item::Files { caption, files } => delivered(t, at, caption, files),
+        Item::Error { text } => trouble(t, at, text),
+        Item::Compact {
+            done: false, idle, ..
+        } => {
+            let said = i.t(if *idle {
+                "compacting-idle"
+            } else {
+                "compacting"
+            });
+            row()
+                .role("status")
+                .gap(SP_2)
+                .items_center()
+                .child(look::thinking_mark(k))
+                .child(look::shimmer(k, said, k.ty.ui, k.c.text_faint))
+        }
+        Item::Compact { from, to, idle, .. } => {
+            look::divider(k, None, say::compacted(i, *from, *to, *idle), false)
+        }
+        Item::Migrated { from, to } => {
+            let args = [("from", from.clone().into()), ("to", to.clone().into())];
+            let said = i.ta("migrated-divider", &args);
+            look::divider(k, Some(&icons::ARROWS_LEFT_RIGHT), said, false)
+        }
+        Item::Chapter { title } => look::divider(k, None, title.clone(), true),
+        // These have rows of their own kind, or none.
+        Item::Tool(_) | Item::Agent { .. } | Item::TurnEnd { .. } => {
+            debug_assert!(false, "{item:?} is not drawn here");
+            el()
+        }
+        Item::Unknown => el(),
+    }
+}
+
+/// What Moe told the agent: the end of a run and a card that moved have lines of their own; the rest is one line that opens.
+fn told(t: Talk<'_>, at: usize, kind: &str, said: &str) -> El {
+    let (k, i, mark) = (t.k, t.i(), Mark::Item(at));
+    let is_note = kind == "note";
+    if is_note && let Some(notes) = notes(said) {
+        let lines = notes.iter().map(|n| {
+            let (icon, words) = note_line(i, n);
+            debug_assert_eq!(
+                icon == StateIcon::Spinner,
+                going_of(n.state) == Going::Running
+            );
+            look::remark(
+                k,
+                Some(look::run_mark(k, going_of(n.state))),
+                words,
+                k.c.text_faint,
+            )
+        });
+        return col().w_full().gap(SP_1).children(lines);
+    }
+    let code = |n| steps::card_code(t, n);
+    if is_note && let Some(cards) = moved_cards(said, &code) {
+        let open = t.is_open(mark, None);
+        let cards = cards.into_iter().enumerate();
+        let cards = cards.map(|(n, c)| steps::moe_card(t, format!("{at}-{n}"), mark, open, c));
+        return col().w_full().gap(SP_2).children(cards);
+    }
+    let first = |said: &str| said.lines().next().unwrap_or_default().to_string();
+    let (icon, label) = match kind {
+        "orchestrator" => (&icons::TREE_STRUCTURE, i.t("sys-orchestrator")),
+        "worker" => (&icons::TREE_STRUCTURE, i.t("sys-worker")),
+        "note" => (&icons::LIGHTNING, first(said.trim_start_matches("[moe] "))),
+        _ => match kind.strip_prefix("plugin:") {
+            Some(plugin) => {
+                let line = said.lines().find(|l| !l.trim().is_empty());
+                let line = line.unwrap_or_default().trim_start_matches(['>', ' ']);
+                (&icons::CHAT_CIRCLE, format!("{plugin} · {line}"))
+            }
+            None => (&icons::TREE_STRUCTURE, first(said)),
+        },
+    };
+    let folds = !is_note || said.lines().count() > 1;
+    let open = folds && t.is_open(mark, None);
+    let icon = look::small_icon(k, icon);
+    let line = look::line(
+        k,
+        format!("told-{at}"),
+        folds.then_some(open),
+        Some(icon),
+        [Word::Long(label)],
+        None,
+    );
+    let line = if folds {
+        line.on_press(turn(mark))
+    } else {
+        line
+    };
+    let body = open.then(|| {
+        let quiet = look::quieter(k);
+        let words = markdown(t, &quiet, format!("told-md-{at}"), said, false);
+        look::under(k, RULE, words)
+    });
+    col().w_full().child(line).children(body)
+}
+
+fn plan(t: Talk<'_>, at: usize, steps: &[Step]) -> El {
+    let (k, i, mark) = (t.k, t.i(), Mark::Item(at));
+    let done = steps
+        .iter()
+        .filter(|s| s.status == StepStatus::Done)
+        .count();
+    let now = say::plan_current(steps).and_then(|n| steps.get(n));
+    let now = now.map(|s| s.content.clone()).filter(|s| !s.is_empty());
+    let count = i.ta(
+        "steps",
+        &[("done", done.into()), ("total", steps.len().into())],
+    );
+    let open = t.is_open(mark, None);
+    let line = look::plan_line(
+        k,
+        format!("plan-{at}"),
+        open,
+        now.unwrap_or_else(|| i.t("plan")),
+        count,
+        (done, steps.len()),
+    );
+    let list = open.then(|| {
+        let steps = steps.iter().map(|s| {
+            let is = match s.status {
+                StepStatus::Done => Going::Done,
+                StepStatus::Running => Going::Running,
+                StepStatus::Pending => Going::Pending,
+            };
+            look::plan_step(k, is, s.content.clone())
+        });
+        look::under(k, LINE, col().w_full().gap(SP_1).children(steps))
+    });
+    col()
+        .w_full()
+        .child(line.on_press(turn(mark)))
+        .children(list)
+}
+
+/// Where the agent asked something. It is answered in the composer; here stays that it waits, or what was answered.
+fn permission(t: Talk<'_>, p: &Permission) -> El {
+    let (k, i) = (t.k, t.i());
+    let quiet = k.c.text_faint;
+    match (&p.answer, p.questions.is_empty()) {
+        (None, true) => el(),
+        (None, false) => row()
+            .gap(SP_2)
+            .items_center()
+            .child(text(i.t("ask-waiting")).font(k.ty.ui).color(quiet))
+            .child(look::small_icon(k, &icons::CARET_RIGHT)),
+        (Some(answer), false) => {
+            let icon = look::small_icon(k, &icons::CHAT_CIRCLE);
+            let line = look::remark(k, Some(icon), answer.clone(), quiet);
+            // What the council said when it was the one to answer.
+            let note = p.council.as_ref().map(|n| {
+                let note = text(n.clone()).font(k.ty.small).color(quiet);
+                note.wrap().w_full()
+            });
+            col().w_full().gap(SP_1).child(line).children(note)
+        }
+        (Some(answer), true) => {
+            let title = words_of::display_command(&p.title).replace(&t.folder(), "");
+            let icon = look::small_icon(k, &icons::SHIELD);
+            let said = format!("{answer} · {}", one_line(&title));
+            look::remark(k, Some(icon), said, quiet)
+        }
+    }
+}
+
+fn decided(t: Talk<'_>, decision: &Decision) -> El {
+    let k = t.k;
+    let ink = match decision {
+        Decision::Done => return el(),
+        Decision::Continue(Next::FixNow { .. }) => k.c.danger.fg,
+        Decision::Continue(Next::Verify) => k.c.warning.fg,
+        Decision::Continue(_) => k.c.text_accent,
+        Decision::Stop { .. } => k.c.text_faint,
+    };
+    let icon = look::ink_icon(&icons::TREE_STRUCTURE, ink);
+    look::remark(k, Some(icon), say::decision_text(t.i(), decision), ink)
+}
+
+pub(super) fn trouble(t: Talk<'_>, at: usize, said: &str) -> El {
+    let (k, i) = (t.k, t.i());
+    let what = say::Trouble::of(said);
+    let icon = if what == say::Trouble::Limit {
+        ph!("clock")
+    } else {
+        ph!("warning-circle")
+    };
+    let (main, notes) = say::error_parts(said);
+    look::trouble(
+        k,
+        icons::at(icon),
+        what.passes(),
+        i.t(what.key()),
+        main.to_string(),
+        notes.into_iter().map(String::from).collect(),
+        copy(t, &format!("copy-{at}"), "u-copy", said.trim().into()),
+    )
+}
+
+/// The files the agent gave: the pictures first, then the others as cards. A picture that did not come is a card like the rest.
+fn delivered(t: Talk<'_>, at: usize, caption: &str, files: &[FileRef]) -> El {
+    let k = t.k;
+    let (mut shown, mut cards) = (Vec::new(), Vec::new());
+    for f in files {
+        let of = Picture::file(t.key, &f.path);
+        let refused =
+            t.s.model
+                .pictures
+                .get(&of)
+                .is_some_and(|p| p.error().is_some());
+        let broken = t.s.images.get(&of).is_some_and(|i| i.error().is_some());
+        if present::is_image(&f.name) && !refused && !broken {
+            shown.push((of, f.name.clone()));
+        } else {
+            cards.push(file_of(t, f));
+        }
+    }
+    let caption = (!caption.is_empty()).then(|| {
+        text(caption.to_string())
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .wrap()
+            .w_full()
+    });
+    // Under the pictures when there is nothing else, over the cards when there is.
+    let (over, under) = if cards.is_empty() {
+        (None, caption)
+    } else {
+        (caption, None)
+    };
+    col()
+        .w_full()
+        .gap(SP_2)
+        .children(pictures(t, format!("pictures-{at}"), &shown))
+        .children(over)
+        .children(cards)
+        .children(under)
+}

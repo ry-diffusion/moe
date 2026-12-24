@@ -1,0 +1,365 @@
+//! What the agent did: a tool, several in a row, one of Moe's own tools, a run of `run_task`.
+
+use moe_core::ansi::strip_ansi;
+use moe_core::moe_cards::{Lookup, MoeCard, Target, card_of};
+use moe_core::steps as said;
+use moe_core::tasks::card::{Body, Slots, Square, TaskCard, card_for, run_of};
+use moe_core::{Diff, Img, Tool, ToolStatus, code, say};
+use moe_kit::talk::{self as look, Going, Place, Word};
+use moe_kit::{LINE, OUTPUT_H, SP_1, SP_2, SP_3, STEPS_H, icons};
+use moe_proto::Item;
+use rune::{El, Tx, col, row, text};
+
+use super::words::{named, pictures};
+use super::{Talk, turn};
+use crate::app::{State, Surface};
+use crate::model::Event;
+use crate::talk::{Mark, Picture};
+
+/// How many of the pictures of closed steps show at the end of their line.
+const THUMBS: usize = 4;
+
+fn thumbs(t: Talk<'_>, images: &[&Img]) -> Option<El> {
+    let cells = images.iter().take(THUMBS);
+    let cells = cells.map(|i| look::thumb(t.k, t.s.images.get(&Picture::of(i))));
+    let more = images.len().saturating_sub(THUMBS);
+    (!images.is_empty()).then(|| look::thumbs(t.k, cells.collect(), more))
+}
+
+fn label(t: Talk<'_>, tool: &Tool) -> Word {
+    let is = said::step_label(t.i(), tool, &t.folder());
+    let live = tool.status.is_live();
+    match is.verb {
+        Some(verb) => {
+            let verb = if live {
+                Word::Live(verb)
+            } else {
+                Word::Quiet(verb)
+            };
+            Word::Step(Box::new(verb), Box::new(Word::Strong(is.what)))
+        }
+        None if live => Word::Live(is.what),
+        None => Word::Long(is.what),
+    }
+}
+
+/// Several tools in a row: what they did together, or the one that runs; open, each has its line.
+pub(super) fn group(t: Talk<'_>, from: usize, to: usize) -> El {
+    let (k, all) = (t.k, t.c.window());
+    let tools: Vec<(usize, &Tool)> = (from..to)
+        .filter_map(|at| match all.get(at) {
+            Some(Item::Tool(tool)) => Some((at, tool)),
+            _ => None,
+        })
+        .collect();
+    debug_assert_eq!(tools.len(), to - from, "a group has only tools");
+    let only: Vec<&Tool> = tools.iter().map(|(_, t)| *t).collect();
+    let mut after = all.range(to..t.c.end());
+    let ended = after
+        .by_ref()
+        .take_while(|i| !matches!(i, Item::User { .. }))
+        .find_map(|i| match i {
+            Item::TurnEnd { secs, .. } => Some(*secs),
+            _ => None,
+        });
+    let words = match only.last() {
+        Some(last) if t.is_live(to) && ended.is_none() => label(t, last),
+        _ => {
+            let parts = said::steps_summary_parts(t.i(), &only);
+            let last = parts.len().saturating_sub(1);
+            let mut words = Vec::new();
+            for (n, part) in parts.into_iter().enumerate() {
+                match part.name {
+                    Some(name) => {
+                        words.push((format!("{} ", part.text), false));
+                        words.push((name, true));
+                    }
+                    None => words.push((part.text, false)),
+                }
+                if n < last {
+                    words.push((", ".into(), false));
+                }
+            }
+            if let Some(secs) = ended.filter(|s| *s >= 60) {
+                words.push((format!(" · {}", say::secs_text(secs)), false));
+            }
+            Word::Mixed(words)
+        }
+    };
+    let mark = Mark::Group(from);
+    let open = t.is_open(mark, None);
+    let thumbs = (!open)
+        .then(|| thumbs(t, &said::group_images(&only)))
+        .flatten();
+    let line = look::line(
+        k,
+        format!("steps-{from}"),
+        Some(open),
+        None,
+        [words],
+        thumbs,
+    );
+    let list = open.then(|| {
+        let steps = tools.iter().map(|(at, tool)| step(t, *at, tool));
+        look::under(k, LINE, col().w_full().gap(SP_1).children(steps))
+    });
+    col()
+        .w_full()
+        .child(line.on_press(turn(mark)))
+        .children(list)
+}
+
+/// One tool: its line or its card and, open, what went in and what came out.
+pub(super) fn step(t: Talk<'_>, at: usize, tool: &Tool) -> El {
+    let mark = Mark::Item(at);
+    let open = t.is_open(mark, None);
+    let run = run_of(tool).and_then(|run| {
+        let tasks = t.s.model.tasks.shown();
+        card_for(t.i(), &run, tasks, || t.c.end_of(at, &run))
+    });
+    let head = if let Some(run) = run {
+        run_card(t, at, open, run)
+    } else if let Some(card) = card_in(t, tool) {
+        moe_card(t, at.to_string(), mark, open, card)
+    } else {
+        tool_line(t, at, open, tool)
+    };
+    let body = open.then(|| inside(t, at, tool));
+    col().w_full().child(head).children(body)
+}
+
+fn tool_line(t: Talk<'_>, at: usize, open: bool, tool: &Tool) -> El {
+    let mut words = vec![label(t, tool)];
+    if tool.status == ToolStatus::Failed {
+        words.push(Word::Failed(t.i().t("status-failed")));
+    }
+    words.extend(said::step_activity(t.i(), tool).map(Word::Quiet));
+    let stats = tool.diffs.iter().map(Diff::stats);
+    let (gone, come) = stats.fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    if gone + come > 0 {
+        words.extend([Word::Added(come), Word::Removed(gone)]);
+    }
+    let images: Vec<&Img> = tool.images.iter().collect();
+    let thumbs = (!open).then(|| thumbs(t, &images)).flatten();
+    look::line(t.k, format!("tool-{at}"), Some(open), None, words, thumbs)
+        .on_press(turn(Mark::Item(at)))
+}
+
+/// Under an open step.
+fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
+    let (k, i, base) = (t.k, t.i(), t.folder());
+    let mut parts = Vec::new();
+    if !tool.subagent_steps.is_empty() {
+        let count = tool.subagent_steps.len();
+        parts.push(look::part_name(
+            k,
+            i.ta("subagent-steps", &[("n", count.into())]),
+        ));
+        let steps = tool.subagent_steps.iter().map(|s| {
+            let is = match (s.done, s.failed) {
+                (false, _) => Going::Running,
+                (true, true) => Going::Failed,
+                (true, false) => Going::Done,
+            };
+            let detail = s.detail.as_ref().map(|d| d.replace(&base, ""));
+            look::sub_step(k, is, s.name.clone(), detail)
+        });
+        let steps = col().w_full().gap(SP_1).children(steps);
+        parts.push(look::scroll_box(
+            k,
+            format!("sub-steps-{at}"),
+            STEPS_H,
+            steps,
+        ));
+    }
+    if let Some(input) = said::input_text(tool) {
+        let (shown, _) = said::compact(&input, said::INPUT_LINES);
+        let shown = match (&tool.command, t.info) {
+            (Some(_), Some(s)) => format!("~/…/{} $ {shown}", crate::tree::folder(&s.cwd)),
+            _ => shown,
+        };
+        parts.push(look::part_name(k, i.t("tool-input")));
+        let is = said::lang_for(tool, &input, true);
+        parts.push(look::input_box(k, &said::fence(&shown, &is)));
+    }
+    parts.push(look::part_name(k, i.t("tool-output")));
+    let output = strip_ansi(&said::output_tail(tool));
+    let nothing = output.is_empty() && tool.diffs.is_empty() && tool.images.is_empty();
+    if nothing {
+        let live = tool.status.is_live();
+        let why = i.t(if live {
+            "tool-waiting"
+        } else {
+            "tool-no-output"
+        });
+        parts.push(text(why).font(k.ty.text_small).color(k.c.text_faint));
+    }
+    if !output.is_empty() && tool.diffs.is_empty() {
+        let code = look::code(
+            k,
+            &said::fence(&output, &said::lang_for(tool, &output, false)),
+        );
+        parts.push(look::scroll_box(k, format!("output-{at}"), OUTPUT_H, code));
+    }
+    // What changed and the pictures share a box.
+    let mut brought: Vec<El> = tool
+        .diffs
+        .iter()
+        .map(|d| {
+            let (gone, come) = said::changed_lines(d);
+            look::diff(k, d.path.replace(&base, ""), &gone, &come)
+        })
+        .collect();
+    let pictures = pictures(t, format!("pictures-{at}"), &named(t, &tool.images));
+    brought.extend(pictures.map(|p| col().w_full().padding(SP_3).child(p)));
+    if !brought.is_empty() {
+        parts.push(look::brought(k, brought));
+    }
+    look::opened(col().w_full().min_w(0.0).pt(SP_2).gap(SP_2).children(parts))
+}
+
+pub(super) fn card_code(t: Talk<'_>, n: i64) -> String {
+    let card = t.known.cards.get(&n);
+    card.map_or_else(|| code::write(None, n), |c| c.code.clone())
+}
+
+fn card_in(t: Talk<'_>, tool: &Tool) -> Option<MoeCard> {
+    let sessions = t.s.model.listed();
+    let look = Lookup {
+        card_title: &|n| t.known.cards.get(&n).map(|c| c.title.clone()),
+        card_code: &|n| card_code(t, n),
+        // A session's number is its place in the list: only the press reads it, from the same list.
+        session: &|v| {
+            let at = sessions
+                .iter()
+                .position(|s| v.as_str() == Some(&s.session_id))?;
+            let s = &sessions[at];
+            let card = s.place.as_ref().and_then(|p| p.card);
+            Some((u64::try_from(at).ok()?, card, s.title.clone()))
+        },
+    };
+    card_of(tool, &look)
+}
+
+/// Something done to a card or a session. `mark` is what its arrow opens.
+pub(super) fn moe_card(t: Talk<'_>, key: String, mark: Mark, open: bool, c: MoeCard) -> El {
+    let (k, i) = (t.k, t.i());
+    let lane = |lane: &String| {
+        let ink = match lane.as_str() {
+            "building" | "validating" => k.c.text_accent,
+            "needs_you" => k.c.warning.fg,
+            "ready" | "done" => k.c.success.fg,
+            _ => k.c.text_faint,
+        };
+        look::chip(k, i.t(&format!("lane-{lane}")), ink)
+    };
+    let lanes = c.lane.iter().flat_map(|(from, to)| [from, to]);
+    let chips = lanes.filter(|l| !l.is_empty()).map(lane).collect();
+    let goes = match c.target {
+        Some(Target::Card(n)) => t.known.cards.contains_key(&n).then_some(Goes::Card(n)),
+        Some(Target::Session(at)) => {
+            let at = usize::try_from(at).ok();
+            let s = at.and_then(|at| t.s.model.listed().get(at));
+            s.map(|s| Goes::Session(s.session_id.clone()))
+        }
+        None => None,
+    };
+    let ink = if c.failed {
+        k.c.danger.fg
+    } else {
+        k.c.text_muted
+    };
+    let line = look::done_line(
+        k,
+        format!("card-{key}"),
+        look::Done {
+            icon: look::ink_icon(icons::at(c.icon), ink),
+            headline: c.headline(i),
+            live: c.live,
+            failed: c.failed,
+            title: c.title,
+            chips,
+            leads: goes.is_some(),
+        },
+    );
+    let line = match goes {
+        Some(goes) => line.on_press(move |s: &mut State, tx: &mut Tx| goes.go(s, tx)),
+        None => line,
+    };
+    let fold = look::fold(k, format!("fold-{key}"), open, i.t("tool-expand"));
+    let head = row()
+        .w_full()
+        .gap(SP_2)
+        .items_center()
+        .child(line)
+        .child(fold.on_press(turn(mark)));
+    let detail = c
+        .detail
+        .map(|d| look::card_note(k, d, (!open).then_some(2)));
+    look::card_box(k).child(head).children(detail)
+}
+
+enum Goes {
+    Card(i64),
+    Session(String),
+}
+
+impl Goes {
+    fn go(&self, s: &mut State, tx: &Tx) {
+        match self {
+            Goes::Card(n) => s.surface = Some(Surface::Card(*n)),
+            Goes::Session(id) => {
+                s.send(tx.clock(), Event::Open(id.clone()));
+            }
+        }
+    }
+}
+
+/// A run of `run_task`: how it goes, why it waits or how it ended.
+fn run_card(t: Talk<'_>, at: usize, open: bool, run: TaskCard) -> El {
+    let (k, i) = (t.k, t.i());
+    let is = match &run.body {
+        Body::Running { .. } => Going::Running,
+        Body::Queued { .. } => Going::Queued,
+        Body::Done { .. } => Going::Done,
+        Body::Failed { .. } => Going::Failed,
+        Body::Cancelled => Going::Stopped,
+    };
+    let fold = look::fold(k, format!("fold-{at}"), open, i.t("tool-expand"));
+    let head = look::run_head(k, is, run.name, run.args, run.time)
+        .child(fold.on_press(turn(Mark::Item(at))));
+    let queue = |s: Option<Slots>| {
+        let s = s?;
+        let all = s.squares()?.into_iter().map(|one| match one {
+            Square::Mine => Place::Mine,
+            Square::Others => Place::Others,
+            Square::Free => Place::Free,
+        });
+        Some(look::places(k, &all.collect::<Vec<_>>(), s.waiting))
+    };
+    let body = match run.body {
+        Body::Running {
+            phase,
+            count,
+            fraction,
+        } => Some(look::run_progress(k, phase, count, fraction)),
+        Body::Queued {
+            why,
+            queue: own,
+            machine,
+        } => {
+            let queues = [queue(own), queue(machine)].into_iter().flatten();
+            Some(look::run_waits(k, why, queues.collect()))
+        }
+        Body::Done { result } => result.map(|r| look::card_note(k, r, Some(1))),
+        Body::Failed { errors, more } => (!errors.is_empty()).then(|| {
+            let more = (more > 0).then(|| i.ta("task-card-more", &[("n", more.into())]));
+            look::run_errors(k, errors, more)
+        }),
+        Body::Cancelled => Some(look::card_note(k, i.t("tasks-cancelled"), Some(1))),
+    };
+    look::card_box(k)
+        .key(format!("run-{at}"))
+        .child(head)
+        .children(body)
+}

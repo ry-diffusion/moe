@@ -43,19 +43,28 @@ fn a_session_and_its_conversation_come_from_a_real_host() {
     assert!(child.status().unwrap().success());
 }
 
+fn shown(rt: &Runtime<State>) -> String {
+    let one = |e: &rune::ElementInfo| format!("{:?} {:?} {:?}\n", e.key, e.label, e.text);
+    rt.elements().iter().map(one).collect()
+}
+
 /// Frames until `what` is on screen.
 fn until(rt: &mut Runtime<State>, what: &str) {
     let end = Instant::now() + Duration::from_secs(20);
-    let words = |rt: &Runtime<State>| {
-        rt.elements()
-            .iter()
-            .map(|e| format!("{:?} {:?} {:?}\n", e.key, e.label, e.text))
-            .collect::<String>()
-    };
-    while !words(rt).contains(what) {
-        assert!(Instant::now() < end, "{what} never came:\n{}", words(rt));
+    while !shown(rt).contains(what) {
+        assert!(Instant::now() < end, "{what} never came:\n{}", shown(rt));
         std::thread::sleep(Duration::from_millis(10));
         rt.frame(0.01);
+    }
+}
+
+fn words(text: &str) -> Item {
+    Item::User {
+        text: text.into(),
+        images: vec![],
+        files: vec![],
+        at: 0,
+        system: None,
     }
 }
 
@@ -73,10 +82,13 @@ fn scenario() {
     );
     let s = host.session_mut(id).unwrap();
     s.title = "Sessão de exemplo".into();
-    s.t.items.push(Item::Agent {
-        text: "Olá, coração".into(),
-        images: vec![],
+    // More than a page, so the first part comes only when it is scrolled to.
+    s.t.items = (0..400).map(|n| words(&format!("Linha {n}"))).collect();
+    // The words of an answer are one row; a chapter keeps the rest apart.
+    s.t.items.push(Item::Chapter {
+        title: "Fim da parte".into(),
     });
+    s.t.items.push(words("Olá, coração"));
     s.transcript_loaded = true;
     let key = s.key.clone();
     let actor = HostActor::start(host);
@@ -107,4 +119,67 @@ fn scenario() {
     until(&mut rt, "Sessão de exemplo");
     rt.click(&format!("session-{key}"));
     until(&mut rt, "Olá, coração");
+
+    // Live: an answer grows and a step brings a change and a picture.
+    let live = move |act: fn(&mut moe_core::Transcript)| {
+        let done = h.test_call("live", move |host| {
+            act(&mut host.session_mut(id).unwrap().t)
+        });
+        done.unwrap();
+        h.wake();
+    };
+    live(|t| {
+        t.items.push(Item::Agent {
+            text: "Vou".into(),
+            images: vec![],
+        });
+    });
+    until(&mut rt, "Some(\"Vou\")");
+    live(|t| {
+        if let Some(Item::Agent { text, .. }) = t.items.last_mut() {
+            text.push_str(" mudar a loja");
+        }
+    });
+    until(&mut rt, "Vou mudar a loja");
+    live(|t| {
+        let mut edit = moe_rune::fixture::tool(
+            "e1",
+            "edit",
+            "Edit /exemplo/loja.rs",
+            moe_core::ToolStatus::Done,
+        );
+        edit.diffs = vec![moe_core::Diff {
+            path: "/exemplo/loja.rs".into(),
+            old: Some("antes".into()),
+            new: "depois".into(),
+        }];
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>"#;
+        edit.images = vec![moe_core::Img::new("image/svg+xml", svg.to_vec())];
+        t.items.push(Item::Tool(edit));
+    });
+    until(&mut rt, "tool-403");
+    rt.click("tool-403");
+    until(&mut rt, "+ depois");
+    until(&mut rt, "Imagem 1");
+    let ready = |rt: &Runtime<State>| !shown(rt).contains("Carregando imagem");
+    let end = Instant::now() + Duration::from_secs(20);
+    while !ready(&rt) {
+        assert!(Instant::now() < end, "the picture never came");
+        std::thread::sleep(Duration::from_millis(10));
+        rt.frame(0.01);
+    }
+
+    // The part before the first page.
+    let first = |rt: &Runtime<State>| shown(rt).contains("\"Linha 0\"");
+    let end = Instant::now() + Duration::from_secs(20);
+    while !first(&rt) {
+        assert!(
+            Instant::now() < end,
+            "the start never came:\n{}",
+            shown(&rt)
+        );
+        rt.wheel(800.0, 400.0, 3_000.0);
+        std::thread::sleep(Duration::from_millis(5));
+        rt.frame(0.01);
+    }
 }

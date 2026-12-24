@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use moe_core::{Tool, ToolStatus};
+use moe_core::ToolStatus;
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
@@ -16,6 +16,10 @@ use moe_proto::{
 use rune::Waker;
 
 use crate::app::{Connection, State};
+use crate::talk::Mark;
+
+mod kinds;
+pub use kinds::{run, run_ended, tool};
 
 /// The length of the made-up conversation, and what the scrolling is measured on.
 pub const ITEMS: usize = 5_000;
@@ -42,6 +46,26 @@ pub enum Scenario {
     SearchFails,
     /// 500 sessions in 20 projects.
     Many,
+    /// A short conversation with each kind of step, of card, and of everything else; and one where the agent has just been asked.
+    Steps,
+    Cards,
+    Things,
+    Thinking,
+    /// The page above the first one never comes, or is refused.
+    OlderNoAnswer,
+    OlderFails,
+}
+
+/// The conversation of a scenario.
+pub fn transcript(scenario: Scenario) -> Vec<Item> {
+    match scenario {
+        Scenario::ConversationEmpty => Vec::new(),
+        Scenario::Steps => kinds::steps(),
+        Scenario::Cards => kinds::cards(),
+        Scenario::Things => kinds::things(),
+        Scenario::Thinking => kinds::thinking(),
+        _ => (0..ITEMS).map(item).collect(),
+    }
 }
 
 const PROJECTS: [&str; 4] = [
@@ -107,6 +131,27 @@ pub fn session_key(i: usize) -> String {
 
 pub(crate) fn scene(s: &mut State, scenario: Scenario, open: bool) {
     scene_on(s, &TestHost::new(scenario), open);
+}
+
+/// A short conversation with these parts open.
+pub(crate) fn talk(s: &mut State, scenario: Scenario, then: fn(&mut State, f64)) {
+    scene(s, scenario, true);
+    s.once_listed = Some(then);
+}
+
+/// Opens every step and card of the conversation.
+pub(crate) fn open_all(s: &mut State, now: f64) {
+    for at in 0..64 {
+        for mark in [Mark::Item(at), Mark::Group(at)] {
+            s.send(now, crate::model::Event::Mark(mark));
+        }
+    }
+}
+
+/// A conversation whose first page is small, with the reader at its start.
+pub(crate) fn from_the_middle(s: &mut State, scenario: Scenario) {
+    scene(s, scenario, true);
+    s.model.page = 3;
 }
 
 /// Nothing was read yet and there is no connection.
@@ -486,6 +531,13 @@ impl Client for TestClient {
                         Scenario::ConversationNoAnswer
                     )
                     | (Command::SearchSessions { .. }, Scenario::SearchNoAnswer)
+                    | (
+                        Command::GetTranscriptPage {
+                            before: Some(_),
+                            ..
+                        },
+                        Scenario::OlderNoAnswer
+                    )
             ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd));
             if h.down() {
                 h.lose(id);
@@ -538,27 +590,34 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             hits: [3, 9, 30].map(|i| hit(i, query)).into(),
         }
         .into()),
-        (Command::GetTranscriptPage { limit, .. }, _) => {
-            let total = if scenario == Scenario::ConversationEmpty {
-                0
-            } else {
-                ITEMS
-            };
-            let items = (total.saturating_sub(*limit)..total)
-                .map(|index| IndexedItem {
-                    index,
-                    item: item(index),
-                })
-                .collect::<Vec<_>>();
-            let has_more = items.len() < total;
+        (
+            Command::GetTranscriptPage {
+                before: Some(_), ..
+            },
+            Scenario::OlderFails,
+        ) => Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo")),
+        (Command::GetTranscriptPage { before, limit, .. }, _) => {
+            let all = transcript(scenario);
+            let total = all.len();
+            let end = before.unwrap_or(total).min(total);
+            let start = end.saturating_sub(*limit);
+            let items = (start..).zip(all.into_iter().skip(start).take(end - start));
             Ok(TranscriptPage {
-                items,
+                items: items
+                    .map(|(index, item)| IndexedItem { index, item })
+                    .collect(),
                 total,
-                has_more,
+                has_more: start > 0,
                 loaded: true,
             }
             .into())
         }
+        // The files the agent gave; one of them is gone.
+        (Command::GetBlob { path: Some(p), .. }, _) if p.contains("sumiu") => {
+            Err(ProtoError::new(ErrorCode::NotFound, "gone"))
+        }
+        (Command::GetBlob { .. }, _) => Ok(kinds::blob().into()),
+        (Command::ListTasks { .. }, _) => Ok(kinds::runs().into()),
         (Command::BoardSnapshot { .. }, _) => Ok(BoardSnapshotReply {
             version: 1,
             cards: cards(),
@@ -707,6 +766,12 @@ pub fn item(i: usize) -> Item {
             images: vec![],
         };
     }
+    // The words before are another answer: this one has a row of its own.
+    if i == ITEMS - 2 {
+        return Item::Chapter {
+            title: "Cards citados".into(),
+        };
+    }
     match i % 5 {
         0 => Item::User {
             text: format!(
@@ -727,21 +792,12 @@ pub fn item(i: usize) -> Item {
             at: 0,
             ms: 0,
         },
-        2 => Item::Tool(Tool {
-            id: format!("t{i}"),
-            title: format!("Ler exemplo-{i}.rs"),
-            kind: "read".into(),
-            status: ToolStatus::Done,
-            command: None,
-            output: String::new(),
-            diffs: vec![],
-            images: vec![],
-            server: None,
-            name: None,
-            input: None,
-            activity: None,
-            subagent_steps: vec![],
-        }),
+        2 => Item::Tool(tool(
+            &format!("t{i}"),
+            "read",
+            &format!("Read exemplo-{i}.rs"),
+            ToolStatus::Done,
+        )),
         3 => Item::Agent {
             text: format!(
                 "Resposta **{i}** com uma lista:\n\n- primeiro ponto, com texto suficiente para passar de uma linha em janelas estreitas\n- segundo ponto\n\n```rust\nfn passo_{i}() -> usize {{\n    {i}\n}}\n```"
