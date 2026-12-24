@@ -106,9 +106,9 @@ pub fn restore(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<RewindR
     })
 }
 
-/// Makes the files of `dir` those of `target_ref` (without moving HEAD), then removes the ones that only `backup_ref` has; how many it removed.
+/// Removes the files of `dir` that only `backup_ref` has, then makes the others those of `target_ref` (without moving HEAD); how many it
+/// removed. In this order: where names ignore case, `foo.txt` renamed from `Foo.txt` is an added file and the one the checkout writes.
 fn replace_files(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<usize, String> {
-    git_out(dir, &["checkout", target_ref, "--", "."], &[])?;
     // `-z`: names come as they are, not quoted. `--relative`: `dir` may be a folder inside the repository.
     let added = git_out(dir, &["diff", "-z", "--name-only", "--no-renames", "--relative", "--diff-filter=A", target_ref, backup_ref], &[])?;
     let mut removed = 0;
@@ -119,6 +119,7 @@ fn replace_files(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<usize
             removed += 1;
         }
     }
+    git_out(dir, &["checkout", target_ref, "--", "."], &[])?;
     Ok(removed)
 }
 
@@ -168,6 +169,30 @@ mod tests {
         assert!(!dir.join("extra.txt").exists(), "post-checkpoint file removed");
         assert_eq!(std::fs::read_to_string(dir.join("ignored.log")).unwrap(), "keep-me\n", "ignored file kept");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Card #1150: a file renamed only in its case comes back. The hook sees the folder as the checkout leaves it, so the order is checked
+    /// also where names do not ignore case.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_renamed_only_in_its_case_comes_back() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = moe_tmp::TempPath::dir("moe-ckpt-case");
+        git(&dir, &["init", "-q"]);
+        for (k, v) in [("user.email", "test@example.com"), ("user.name", "Test"), ("commit.gpgsign", "false")] {
+            git(&dir, &["config", k, v]);
+        }
+        let hook = dir.join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "#!/bin/sh\nls > .git/at-checkout\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("Foo.txt"), "old\n").unwrap();
+        capture(&dir, "refs/moe/t").unwrap();
+        std::fs::rename(dir.join("Foo.txt"), dir.join("foo.txt")).unwrap();
+        std::fs::write(dir.join("foo.txt"), "new\n").unwrap();
+        restore(&dir, "refs/moe/t", "refs/moe/b").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("Foo.txt")).unwrap(), "old\n");
+        assert_eq!(std::fs::read_to_string(dir.join(".git/at-checkout")).unwrap(), "Foo.txt\n", "the renamed file went before the checkout");
     }
 
     /// Card #1150: a restore that cannot remove one file is an error, and the files it had changed are what they were. Odd names count too.

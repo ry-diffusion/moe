@@ -29,6 +29,8 @@ pub struct Session {
     pub transcript_loaded: bool,
     /// A load for this session is in flight.
     pub transcript_loading: bool,
+    /// The folder's files are going back (card #1150): what is sent waits, and no agent starts to write over them.
+    pub rewinding: bool,
     /// Coordinates the live ACP connection. Never persisted.
     pub connection: AgentConnection,
     pub client: Option<Arc<Client>>,
@@ -352,6 +354,7 @@ impl Session {
             transcript_unreadable: false,
             transcript_loaded: true,
             transcript_loading: false,
+            rewinding: false,
             connection: AgentConnection::default(),
             client: None,
             acp_id: None,
@@ -412,6 +415,7 @@ impl Session {
             transcript_unreadable: self.transcript_unreadable,
             transcript_loaded: self.transcript_loaded,
             transcript_loading: self.transcript_loading,
+            rewinding: self.rewinding,
             connection: AgentConnection::default(),
             client: self.client.clone(),
             acp_id: self.acp_id.clone(),
@@ -1048,7 +1052,7 @@ mod send_slot_tests {
 impl Session {
     /// Whether a message may go to the agent now.
     pub fn can_send(&self) -> bool {
-        self.transcript_loaded
+        self.transcript_loaded && !self.rewinding
     }
 
     /// Puts a loaded transcript in. A transcript that could not be parsed is backed up, and the

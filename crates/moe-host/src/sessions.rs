@@ -272,28 +272,46 @@ impl Host {
     }
 
     /// Goes back to before the user's message `idx`, with the folder's files when `files`. The files go first, off the actor and with the
-    /// agent stopped (it would write over them); the conversation is cut only when every one of them went back. `done` runs on the actor.
+    /// agent stopped (it would write over them); the conversation is cut only when every one of them went back. What is sent meanwhile waits in
+    /// the queue and goes after it, whatever came of it. `done` runs on the actor.
     pub fn rewind(&mut self, sid: u64, idx: usize, files: bool, done: impl FnOnce(&mut Host, Result<UserMessage, RewindRefusal>) + Send + 'static) {
         let Some((cwd, key, message)) = self.session(sid).and_then(|s| Some((s.cwd.clone(), s.key.clone(), user_message(&s.t, idx)?))) else {
             return done(self, Err(RewindRefusal::NotAMessage));
         };
+        if self.session(sid).is_some_and(|s| s.rewinding) {
+            return done(self, Err(RewindRefusal::Files("the files are going back already".into())));
+        }
         if !files {
             let r = self.rewind_session(sid, idx).ok_or(RewindRefusal::NotAMessage);
             return done(self, r);
         }
         let Some(me) = self.mailbox.clone() else { return done(self, Err(RewindRefusal::Files("the host is closing".into()))) };
         let (target, backup) = (checkpoint::ref_name(&key, idx), checkpoint::backup_ref_name(&key, moe_db::now().unsigned_abs()));
+        let Some(s) = self.session_mut(sid) else { return };
+        s.rewinding = true;
+        // The queue from before stays as it was; only what comes from now on is sent at the end.
+        let (before, blocks) = (s.queued.iter().map(|m| m.id).collect::<Vec<_>>(), s.queue.len());
+        let finish = move |h: &mut Host, r| {
+            done(h, r);
+            if h.session(sid).is_some_and(|s| s.queue.len() > blocks || s.queued.iter().any(|m| !before.contains(&m.id))) {
+                h.send_queued(sid);
+            }
+        };
         self.runtime
             .spawn(async move {
                 let (dir, name) = (cwd.clone(), target.clone());
                 if !smol::unblock(move || checkpoint::exists(&dir, &name)).await {
-                    return me.post_named("rewind", move |h| done(h, Err(RewindRefusal::NoCheckpoint)));
+                    return me.post_named("rewind", move |h| {
+                        h.end_rewinding(sid);
+                        finish(h, Err(RewindRefusal::NoCheckpoint));
+                    });
                 }
                 if me.call_async("rewind_halt", move |h| h.halt_session(sid)).await.is_none() {
                     return;
                 }
                 let restored = smol::unblock(move || checkpoint::restore(&cwd, &target, &backup)).await;
                 me.post_named("rewind", move |h| {
+                    h.end_rewinding(sid);
                     let r = match restored {
                         Err(e) => {
                             tracing::warn!(sid, idx, error = %e, "files not restored; the conversation stays");
@@ -306,10 +324,16 @@ impl Host {
                             h.rewind_session(sid, idx).ok_or(RewindRefusal::NotAMessage)
                         }
                     };
-                    done(h, r);
+                    finish(h, r);
                 });
             })
             .detach();
+    }
+
+    fn end_rewinding(&mut self, sid: u64) {
+        if let Some(s) = self.session_mut(sid) {
+            s.rewinding = false;
+        }
     }
 
     /// Sends the user's message `idx` again as a new turn.

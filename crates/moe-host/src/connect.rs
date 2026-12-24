@@ -106,6 +106,9 @@ impl Host {
     /// Whether a session about to connect may spawn a holder: not when it is connected or a reattach is in flight.
     pub fn connect_allowed(&self, sid: u64) -> bool {
         let Some(s) = self.session(sid) else { return true };
+        if s.rewinding {
+            return false;
+        }
         let verdict = decide(moe_acp::hold::alive(&s.key), s.reattaching, s.client.is_some());
         if verdict != Ensure::Spawn {
             if s.reattaching {

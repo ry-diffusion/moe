@@ -124,6 +124,85 @@ fn a_rewind_cuts_the_conversation_only_when_the_files_went_back() {
     assert_eq!(talked(&r), 0);
 }
 
+/// What is sent while the files go back waits: it starts no agent to write over them, it is not cut with the conversation, and it goes
+/// after. Git's checkout is held by its hook until the test lets it go.
+#[cfg(unix)]
+#[test]
+fn a_message_sent_while_the_files_go_back_waits_and_is_not_lost() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut r = rig("1150-hold", false);
+    let dir = r.dir.join("proj-a");
+    let log = r.dir.join("prompts.txt");
+    let agent = r.dir.join("agent.sh");
+    let script = r#"read l; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read l; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+while read l; do echo "$l" >> "LOG"; done"#;
+    std::fs::write(&agent, script.replace("LOG", &log.display().to_string())).unwrap();
+    let command = moe_host::host::AgentCommand { bin: "/bin/sh".into(), args: vec![agent.display().to_string()] };
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["config", "user.name", "t"]);
+    git(&dir, &["config", "user.email", "t@example.com"]);
+    let hook = dir.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\n: > .git/held\nwhile [ ! -e .git/go ]; do sleep 0.02; done\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join("a.txt"), "before").unwrap();
+    moe_host::checkpoint::capture(&dir, &moe_host::checkpoint::ref_name("1150-hold-1", 2)).unwrap();
+    std::fs::write(dir.join("a.txt"), "after").unwrap();
+    first(&r, |s| s.t.push_user("change it".into(), vec![]));
+    let wait = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !ok() {
+            assert!(std::time::Instant::now() < end, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    r.host(move |h| {
+        h.agent_command = Some(command);
+        let sid = one(h).id;
+        h.rewind(sid, 2, true, move |_, done| tx.send(done.map(|m| m.0)).unwrap());
+    });
+    wait("the checkout never started", &|| dir.join(".git/held").exists());
+    r.host(|h| {
+        let sid = one(h).id;
+        h.send_prompt(sid, "and now this".into(), vec![], vec![], None);
+    });
+    assert_eq!(r.host(|h| (one(h).connecting, one(h).t.items.len(), one(h).queued.len())), (false, 3, 1), "it waits and no agent starts");
+    r.refused(Command::RewindSession { session_id: s("1150-hold-1"), index: 0, files: false }, ErrorCode::Conflict, Reason::FilesNotRestored);
+
+    std::fs::write(dir.join(".git/go"), "").unwrap();
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap(), Ok(s("change it")));
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "before");
+    wait("the message never reached the agent", &|| std::fs::read_to_string(&log).is_ok_and(|l| l.contains("and now this")));
+    let text = r.host(|h| (one(h).t.items.len(), moe_host::sessions::user_message(&one(h).t, 2).map(|m| m.0), one(h).queued.len()));
+    assert_eq!(text, (3, Some(s("and now this")), 0), "in the place of the message that went back");
+    r.host(|h| {
+        let sid = one(h).id;
+        h.halt_session(sid);
+    });
+}
+
+/// A stored conversation that is not in memory has no turns to see: it is read before its engine may change.
+#[test]
+fn the_engine_of_a_stored_conversation_does_not_change() {
+    let mut r = rig("1150-stored", false);
+    r.host(|h| {
+        one(h).t.usage.turns = 1;
+        let sid = one(h).id;
+        h.save(sid);
+    });
+    moe_host::store::flush();
+    first(&r, |s| {
+        s.t = Default::default();
+        s.transcript_loaded = false;
+    });
+    let set = Command::SetSessionModel { session_id: s("1150-stored-1"), agent: Some(s("codex")), model: None, effort: None };
+    r.refused(set, ErrorCode::Conflict, Reason::AlreadyStarted);
+    assert_eq!((composer(&mut r, "1150-stored-1").agent, talked(&r)), (s("claude"), 2));
+}
+
 #[test]
 fn the_queue_is_read_and_changed() {
     let mut r = rig("1150-que", false);

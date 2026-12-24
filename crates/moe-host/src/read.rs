@@ -184,6 +184,8 @@ impl Host {
             | Command::OpenArtifact { session_id, .. }
             | Command::SendSuggestion { session_id, .. }
             | Command::ClearSession { session_id }
+            // Whether the agent ran already is in the conversation.
+            | Command::SetSessionModel { session_id, .. }
             | Command::MigrateSession { session_id, .. } => session_id,
             _ => return None,
         };
