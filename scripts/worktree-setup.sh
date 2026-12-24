@@ -82,54 +82,90 @@ if ! snapshot "$WARM" "./target" && ! "$CP" $CP_ARGS "$WARM" "./target"; then
 fi
 
 # Drop <pkg>-<16hex> in target/<profile>/.fingerprint and target/<triple>/<profile>/.fingerprint.
-python3 - "$PWD/target" "$NAMES" <<'PY'
-import os, shutil, sys
+# With MOE_WARM_FILTER=1 (card MOE-1165, off by default) the clone also loses everything that is not this project's: the source can be a
+# build-dir shared by every project, and a clone keeps those blocks on disk after the source deletes them.
+python3 - "$PWD/target" "$NAMES" "${MOE_WARM_FILTER:-}" "$PWD/Cargo.lock" <<'PY'
+import os, re, shutil, sys
 
 target, names = sys.argv[1], set(sys.argv[2].splitlines())
+UNIT = re.compile(r"(.+)-([0-9a-fA-F]{16})$")
+HASH = re.compile(r"[0-9a-fA-F]{16}$")
 
-def is_unit(entry):
-    if "-" not in entry:
-        return False
-    name, h = entry.rsplit("-", 1)
-    return len(h) == 16 and all(c in "0123456789abcdefABCDEF" for c in h) and name in names
+# The packages of Cargo.lock; None (filter off, or no lock to trust) keeps every dependency of the source.
+locked = None
+if sys.argv[3] == "1":
+    try:
+        with open(sys.argv[4], encoding="utf-8") as f:
+            locked = set(re.findall(r'^name = "([^"]+)"', f.read(), re.M)) or None
+    except OSError:
+        pass
+
+def foreign(name):
+    return locked is not None and name not in locked
+
+def subdirs(path):
+    return [e for e in os.scandir(path) if e.is_dir(follow_symlinks=False)]
+
+# A debug-only worktree needs no release units and no other project's test scratch.
+if locked is not None:
+    shutil.rmtree(os.path.join(target, "tmp"), ignore_errors=True)
+    for d in [target] + [e.path for e in subdirs(target)]:
+        shutil.rmtree(os.path.join(d, "release"), ignore_errors=True)
 
 fp_dirs = []
-for e in os.scandir(target):
-    if not e.is_dir(follow_symlinks=False):
-        continue
-    p1 = os.path.join(e.path, ".fingerprint")
-    if os.path.isdir(p1):
-        fp_dirs.append(p1)
-    for sub in os.scandir(e.path):
-        if sub.is_dir(follow_symlinks=False):
-            p2 = os.path.join(sub.path, ".fingerprint")
-            if os.path.isdir(p2):
-                fp_dirs.append(p2)
+for e in subdirs(target):
+    for d in [e.path] + [sub.path for sub in subdirs(e.path)]:
+        p = os.path.join(d, ".fingerprint")
+        if os.path.isdir(p):
+            fp_dirs.append(p)
+
+# Old layout: the files in deps/ carry the hash of their unit, not the package's name.
+gone = {}
 
 # Newer Cargo has no .fingerprint/: it keeps target/<profile>/build/<pkg>/<hash>/fingerprint.
 for root, dirs, _ in os.walk(target):
     if os.path.basename(root) == "build":
         for d in dirs:
+            path, unit = os.path.join(root, d), UNIT.match(d)
             if d in names:
-                shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+                shutil.rmtree(path, ignore_errors=True)
+            elif unit and foreign(unit.group(1)):
+                gone.setdefault(os.path.dirname(root), set()).add(unit.group(2))
+                shutil.rmtree(path, ignore_errors=True)
+            # Only a folder of hash folders is a package's: anything else is left alone.
+            elif not unit and foreign(d) and all(HASH.match(h) for h in os.listdir(path)):
+                shutil.rmtree(path, ignore_errors=True)
         dirs.clear()
 
 for fp in fp_dirs:
     for entry in os.scandir(fp):
-        if is_unit(entry.name):
+        unit = UNIT.match(entry.name)
+        if unit and (unit.group(1) in names or foreign(unit.group(1))):
+            if foreign(unit.group(1)):
+                gone.setdefault(os.path.dirname(fp), set()).add(unit.group(2))
             shutil.rmtree(entry.path, ignore_errors=True)
 
-# Drop cloned incremental caches: disposable worktrees build with CARGO_INCREMENTAL=0
-# and otherwise rewrite GBs of incremental artifacts.
-for e in os.scandir(target):
-    if not e.is_dir(follow_symlinks=False):
+for profile, hashes in gone.items():
+    deps = os.path.join(profile, "deps")
+    if not os.path.isdir(deps):
         continue
-    inc1 = os.path.join(e.path, "incremental")
-    if os.path.isdir(inc1):
-        shutil.rmtree(inc1, ignore_errors=True)
-    for sub in os.scandir(e.path):
-        if sub.is_dir(follow_symlinks=False):
-            inc2 = os.path.join(sub.path, "incremental")
-            if os.path.isdir(inc2):
-                shutil.rmtree(inc2, ignore_errors=True)
+    for entry in os.scandir(deps):
+        m = re.search(r"-([0-9a-fA-F]{16})(\.|$)", entry.name)
+        if m and m.group(1) in hashes:
+            if entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path, ignore_errors=True)
+            else:
+                os.remove(entry.path)
+
+# Drop cloned incremental caches: disposable worktrees build with CARGO_INCREMENTAL=0
+# and otherwise rewrite GBs of incremental artifacts. Examples are only ever the source's own projects', and this
+# project's are rebuilt anyway, so the filter drops them all.
+caches = ["incremental"] + (["examples"] if locked is not None else [])
+for root, dirs, _ in os.walk(target):
+    for d in caches:
+        if d in dirs:
+            shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+            dirs.remove(d)
+    if "build" in dirs:
+        dirs.remove("build")
 PY
