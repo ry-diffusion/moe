@@ -14,7 +14,7 @@ Moe wrote every card as `#1099`. A number alone does not say which project it be
 
 2. What is accepted. `MOE-1099`, `moe-1099`, `#1099` and `1099` are the same card wherever a person or an agent names one. A code that is not the card's own is refused with the reason, never answered with the card of that number. In running text a bare number is not a card and the letters must be capitals (`utf-8` is a word).
 
-3. Storage. Table `project_codes(project PRIMARY KEY, code UNIQUE)`, migration 13, additive. Existing projects get a code from their folder's name, the oldest first; a new one gets it with its first card or when the projects are listed. A suggestion that is taken is replaced by another; a code a person typed that is taken or invalid is refused (`code_taken`, `code_invalid`). Renaming a project does not change its code. After an edit the old letters stop finding cards; the number still does.
+3. Storage. Table `project_codes(project PRIMARY KEY, code UNIQUE)`, migration 13, additive. Existing projects get a code from their folder's name, the one with the most cards first and the oldest on a tie, so that a leftover entry of a few cards does not take the obvious code; a new one gets it with its first card or when the projects are listed. A suggestion that is taken is replaced by another; a code a person typed that is taken or invalid is refused (`code_taken`, `code_invalid`). Renaming a project does not change its code. After an edit the old letters stop finding cards; the number still does.
 
 4. Colour. It comes from the project's folder, one of the eight in `moe-kit` (`code_pill`), each at 4.5:1 or more on its chip in both themes, which a test checks.
 

@@ -512,10 +512,11 @@ const MIGRATIONS: &[Migration] = &[
         add_column(conn, "cards", "queue_pos", "INTEGER")?;
         add_column(conn, "cards", "paused_session", "TEXT")
     },
-    // 12 -> 13: `project_codes`, the letters of `MOE-1099` (card #1123). Additive: every project with a card gets one, the oldest first.
+    // 12 -> 13: `project_codes`, the letters of `MOE-1099` (card #1123). Additive: every project with a card gets one. The one with the
+    // most cards chooses first, the oldest on a tie: a leftover entry of a few cards must not take the code of the project people work on.
     |conn| {
         conn.execute_batch(CODES_SCHEMA)?;
-        let projects = conn.prepare("SELECT project FROM cards GROUP BY project ORDER BY MIN(id)")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        let projects = conn.prepare("SELECT project FROM cards GROUP BY project ORDER BY COUNT(*) DESC, MIN(id)")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
         projects.iter().try_for_each(|p| ensure_code(conn, p).map(|_| ()))
     },
 ];
@@ -2661,16 +2662,20 @@ mod tests {
     fn an_older_database_gets_a_code_for_every_project_with_cards() {
         let dir = temp_dir("v12codes");
         let path = dir.join("moe.db");
-        let id = {
+        let (leftover, tied, real) = {
             let old = Db::open(&path).unwrap();
-            let id = card_in(&old, "/p/lanterna");
-            card_in(&old, "/q/lanterna");
+            // The leftover is older and names no folder; the real project has more cards.
+            let ids = (card_in(&old, "lanterna"), card_in(&old, "/q/lanterna"), card_in(&old, "/p/lanterna"));
+            card_in(&old, "/p/lanterna");
             rewind_to(&old.conn, 12);
-            id
+            ids
         };
         let db = Db::open(&path).unwrap();
-        assert_eq!(db.card(id).unwrap().code(), format!("LAN-{id}"), "the oldest project gets the first suggestion");
-        assert_eq!(db.project_codes().unwrap().len(), 2);
+        assert_eq!(db.card(real).unwrap().code(), format!("LAN-{real}"), "the project with the most cards gets the first suggestion");
+        let second = moe_core::code::suggest("lanterna", |c| c == "LAN");
+        assert_eq!(db.card(leftover).unwrap().code(), format!("{second}-{leftover}"), "on a tie the oldest chooses first");
+        assert_ne!(db.card(tied).unwrap().project_code, Some(second));
+        assert_eq!(db.project_codes().unwrap().len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
