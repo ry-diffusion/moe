@@ -69,7 +69,7 @@ impl Reply {
     pub const KINDS: &'static [&'static str] = &[
         "projects", "sessions", "session", "transcript_page", "session_digest", "search_hits", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
         "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices",
-        "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "ack", "pong",
+        "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "machine_workers", "ack", "pong",
         "composer", "found_items", "session_tasks", "task_output", "places", "draft", "unknown",
     ];
 
