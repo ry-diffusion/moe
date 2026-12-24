@@ -1231,7 +1231,9 @@ mod tests {
     }
 
     /// Peak overlap of `n` gates started together, with the disk check on (`Some(free GB)`) or off (`None`).
-    fn peak_of(n: usize, disk_free_gb: Option<u64>) -> usize {
+    /// Each gate holds its slot until `overlap` of them have been inside at once (bounded, so a broken queue fails instead of hanging):
+    /// on a loaded machine the threads can start further apart than any short sleep (card MOE-1178).
+    fn peak_of(n: usize, disk_free_gb: Option<u64>, overlap: usize) -> usize {
         use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
         use std::sync::Arc;
         const GB: u64 = 1 << 30;
@@ -1244,6 +1246,10 @@ mod tests {
                 run_in_gate_slot_disk(None, disk, || {}, move || {
                     let c = now.fetch_add(1, SeqCst) + 1;
                     peak.fetch_max(c, SeqCst);
+                    let until = std::time::Instant::now() + Duration::from_secs(20);
+                    while peak.load(SeqCst) < overlap && std::time::Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
                     std::thread::sleep(Duration::from_millis(80));
                     now.fetch_sub(1, SeqCst);
                 })
@@ -1265,12 +1271,12 @@ mod tests {
         }
         set_gate_slots(1);
         assert_eq!(gate_slots(), 1);
-        assert_eq!(peak_of(3, None), 1, "limit 1, disk queue off");
-        assert_eq!(peak_of(3, Some(100)), 1, "limit 1, disk queue on with room for many");
+        assert_eq!(peak_of(3, None, 1), 1, "limit 1, disk queue off");
+        assert_eq!(peak_of(3, Some(100), 1), 1, "limit 1, disk queue on with room for many");
         set_gate_slots(2);
-        assert_eq!(peak_of(3, None), 2, "limit 2, disk queue off");
-        assert_eq!(peak_of(3, Some(100)), 2, "limit 2, disk queue on, roomy disk: the limit is the cap");
-        assert_eq!(peak_of(3, Some(12)), 1, "limit 2, disk queue on, tight disk (under 2x the estimate): ADR 0088 serialises");
+        assert_eq!(peak_of(3, None, 2), 2, "limit 2, disk queue off");
+        assert_eq!(peak_of(3, Some(100), 2), 2, "limit 2, disk queue on, roomy disk: the limit is the cap");
+        assert_eq!(peak_of(3, Some(12), 1), 1, "limit 2, disk queue on, tight disk (under 2x the estimate): ADR 0088 serialises");
         set_gate_slots(2);
         assert_eq!(DEFAULT_GATE_SLOTS, 1, "production default stays 1 until the disk is measured");
     }

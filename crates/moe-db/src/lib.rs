@@ -727,6 +727,9 @@ pub struct CouncilDecision {
     pub overturned: bool,
 }
 
+/// How long `Db::open` keeps trying while the database is busy.
+const OPEN_PATIENCE: Duration = Duration::from_secs(30);
+
 pub struct Db {
     conn: Connection,
     /// Image files (`<data dir>/objects`); None for an in-memory store, whose images stay in `blobs`.
@@ -765,6 +768,25 @@ impl Db {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        // One busy wait is not always enough (card MOE-1178): on a loaded machine the last connection to close checkpoints the WAL
+        // under an exclusive lock for longer than that, and SQLite refuses some lock upgrades at once, without calling the busy
+        // handler. Opening is idempotent, so it starts over. `backup` outlives the tries: a pending migration copies the data once.
+        let mut backup = None;
+        let give_up = std::time::Instant::now() + OPEN_PATIENCE;
+        let mut pause = Duration::from_millis(10);
+        loop {
+            match Self::try_open(path, &mut backup) {
+                Err(DbError::Sqlite(e)) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) && std::time::Instant::now() < give_up => {
+                    tracing::warn!(path = %path.display(), error = %e, ?pause, "database busy while opening; trying again");
+                    std::thread::sleep(pause);
+                    pause = (pause * 2).min(Duration::from_millis(500));
+                }
+                r => return r,
+            }
+        }
+    }
+
+    fn try_open(path: &Path, backup: &mut Option<PathBuf>) -> Result<Self> {
         let conn = Connection::open(path)?;
         // The write path keeps the busy wait: one writer at a time, the others queue up to 5 s.
         conn.busy_timeout(Duration::from_secs(5))?;
@@ -775,13 +797,13 @@ impl Db {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // The WAL file shrinks back to ~16 MB after a checkpoint that follows a big save.
         conn.pragma_update(None, "journal_size_limit", 16 * 1024 * 1024)?;
-        let backup = Self::migrate(&conn, path)?;
+        Self::migrate(&conn, path, backup)?;
         tracing::debug!(path = %path.display(), "db open");
         let db = Db { conn, objects: objects_beside(path), blob_cursor: String::new() };
         db.migrate_frame_fingerprints()?;
         // Only now, with the migration committed and the open complete (card #317).
         if let Some(file) = backup {
-            prune_backups(&file, KEEP_BACKUPS, std::env::var_os("MOE_BACKUP_PRUNE_DRY_RUN").is_some());
+            prune_backups(file, KEEP_BACKUPS, std::env::var_os("MOE_BACKUP_PRUNE_DRY_RUN").is_some());
         }
         Ok(db)
     }
@@ -804,14 +826,16 @@ impl Db {
     /// Runs the pending `MIGRATIONS` once per database: `user_version` records it, so the
     /// next opens (one per plugin host, per writer thread) skip it. A database that already holds
     /// data is copied to `backups/` before its first gated open.
-    /// Returns the backup this run wrote, if any.
-    fn migrate(conn: &Connection, path: &Path) -> Result<Option<PathBuf>> {
+    /// Leaves in `backup` the copy this open wrote, if any; one already there (an earlier try) is kept.
+    fn migrate(conn: &Connection, path: &Path, backup: &mut Option<PathBuf>) -> Result<()> {
         let version = |c: &Connection| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
         if version(conn)? >= SCHEMA_VERSION {
-            return Ok(None);
+            return Ok(());
         }
         let has_data = conn.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'sessions'", [], |r| r.get::<_, i64>(0))? > 0;
-        let backup = if has_data { backup_before_gating(conn, path) } else { None };
+        if has_data && backup.is_none() {
+            *backup = backup_before_gating(conn, path);
+        }
         // Another process may open at the same moment: whoever gets the lock first migrates.
         conn.execute_batch("BEGIN IMMEDIATE")?;
         let r = (|| -> Result<()> {
@@ -821,7 +845,7 @@ impl Db {
             let from = version(conn)?;
             run_steps(conn, MIGRATIONS, from)?;
             // The background zstd migration deletes rows only once this copy exists (card #300).
-            if let (Some(file), true) = (&backup, from < ZSTD_VERSION) {
+            if let (Some(file), true) = (backup.as_ref(), from < ZSTD_VERSION) {
                 conn.execute("INSERT OR REPLACE INTO settings(k, v) VALUES('zstd_backup', ?1)", [file.display().to_string()])?;
             }
             tracing::info!(version = SCHEMA_VERSION, "database schema applied");
@@ -834,7 +858,7 @@ impl Db {
                 return Err(e);
             }
         }
-        Ok(backup)
+        Ok(())
     }
 
     /// Once: links made before per-frame fingerprints hold the document hash in `revision`. Zero
@@ -2555,6 +2579,49 @@ mod tests {
         writer.conn.execute_batch("COMMIT").unwrap();
         assert_eq!(reader.card(id).unwrap().title, "uncommitted");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Card MOE-1178: many connections opening one new file at once (the WAL switch and the first
+    /// migration), then writing and closing while others still open.
+    #[test]
+    fn parallel_opens_of_the_same_database_never_fail_busy() {
+        for round in 0..20 {
+            let dir = temp_dir("parallel-open");
+            let path = dir.join("moe.db");
+            let start = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    let (path, start) = (path.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        start.wait();
+                        Db::open(&path).map(|db| db.add_to_setting("k", 1).unwrap())
+                    })
+                })
+                .collect();
+            for t in threads {
+                let r = t.join().unwrap();
+                assert!(r.is_ok(), "round {round}: {:?}", r.err());
+            }
+            assert_eq!(Db::open(&path).unwrap().setting("k").unwrap().as_deref(), Some("8"));
+        }
+    }
+
+    /// Card MOE-1178: another connection holds the file for longer than one busy wait (a slow
+    /// checkpoint on close, on a loaded disk). The open waits for it instead of failing.
+    #[test]
+    fn open_outlasts_a_lock_held_longer_than_the_busy_timeout() {
+        let dir = temp_dir("held-open");
+        let path = dir.join("moe.db");
+        drop(Db::open(&path).unwrap());
+        let holder = Connection::open(&path).unwrap();
+        holder.execute_batch("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT").unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(7));
+            drop(holder);
+        });
+        let r = Db::open(&path);
+        release.join().unwrap();
+        assert!(r.is_ok(), "{:?}", r.err());
     }
 
     #[test]

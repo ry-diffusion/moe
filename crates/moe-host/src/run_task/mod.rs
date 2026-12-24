@@ -165,7 +165,20 @@ fn place(ask: &Ask, def: &tasks::TaskDef, env: Option<&String>, hosts: impl FnOn
     Ok((Some(name.clone()), target))
 }
 
-fn prepare_with(ask: &Ask, rules: &[moe_core::permrules::PermRule], env: Option<String>, hosts: impl FnOnce() -> Result<remote::Hosts, String>) -> Result<Record, StartError> {
+fn prepare_with(ask: &Ask, rules: &[moe_core::permrules::PermRule], env: Option<String>, hosts: impl Fn() -> Result<remote::Hosts, String>) -> Result<Record, StartError> {
+    let mut r = prepare_one(ask, rules, env.clone(), &hosts)?;
+    let tasks = project_tasks(&ask.cwd).tasks;
+    let Some(name) = tasks.iter().find(|t| t.name == r.name).and_then(|t| t.needs.clone()) else { return Ok(r) };
+    if tasks.iter().any(|t| t.name == name && t.needs.is_some()) {
+        return Err(StartError::Refused(format!("`{}` needs `{name}`, which needs another task: only one step", r.name)));
+    }
+    // It goes where its own task goes: the call's `on` is about the task that was asked for. No session: only that one reports.
+    let needed = prepare_one(&Ask { name, on: None, session: None, ..ask.clone() }, rules, env, &hosts)?;
+    r.needed = Some(Box::new(needed));
+    Ok(r)
+}
+
+fn prepare_one(ask: &Ask, rules: &[moe_core::permrules::PermRule], env: Option<String>, hosts: impl FnOnce() -> Result<remote::Hosts, String>) -> Result<Record, StartError> {
     if ask.args.contains('\n') {
         return Err(StartError::Multiline);
     }
@@ -244,6 +257,8 @@ fn prepare_with(ask: &Ask, rules: &[moe_core::permrules::PermRule], env: Option<
         host,
         target,
         slot: None,
+        outputs: def.outputs.clone(),
+        needed: None,
     })
 }
 
@@ -296,12 +311,19 @@ pub fn start(ask: &Ask, rules: &[moe_core::permrules::PermRule]) -> Result<Recor
         return Err(StartError::Off);
     }
     let r = prepare(ask, rules)?;
-    if let (Some(host), Some((top, _))) = (r.remote(), remote::checkout(&ask.cwd)) {
-        remote::publish_slots(&main_repo(&top), host);
+    if let Some((top, _)) = remote::checkout(&ask.cwd) {
+        for host in std::iter::once(&r).chain(r.needed.as_deref()).filter_map(Record::remote) {
+            remote::publish_slots(&main_repo(&top), host);
+        }
     }
     // Before the record: a run whose runner cannot start must not stay "queued" (card #1164).
     #[cfg(not(test))]
     let exe = moe_acp::app_exe::current().map_err(|e| StartError::Io(e.to_string()))?;
+    // The needed run's record goes first: the runner finds it there.
+    if let Some(needed) = &r.needed {
+        write_record(needed).map_err(|e| StartError::Io(e.to_string()))?;
+        track(record_path(needed), (**needed).clone(), false);
+    }
     write_record(&r).map_err(|e| StartError::Io(e.to_string()))?;
     // Tests run the runner on a thread of their own binary (which has no `task-run`); the detaching itself has its own test.
     #[cfg(test)]
