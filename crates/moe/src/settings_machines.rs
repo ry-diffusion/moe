@@ -453,7 +453,6 @@ impl Render for MachinesSection {
 pub fn item(w: &mut crate::app::Moe, i: &Arc<I18n>, window: &mut Window, cx: &mut Context<crate::app::Moe>) -> gpui::component::setting::SettingItem {
     use gpui::component::setting::{SettingField, SettingItem};
     let view = if let Some(v) = w.settings_shell.machines_ui.clone() {
-        v.update(cx, |s, _| (s.i18n, s.codes) = (i.clone(), w.ui.card_codes.clone()));
         v
     } else {
         let mut source = Source::system();

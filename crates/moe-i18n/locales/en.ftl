@@ -1450,7 +1450,6 @@ set-machines-test = Test connection
 set-machines-testing = Testing the connection…
 set-machines-running = Running now: { $task }
 set-machines-queued = Waiting to run: { $task }
-set-machines-slots = Tasks at once: { $project }
 set-machines-this-mac = This Mac
 set-machines-workers = Workers at once · { $n } running now
 set-machines-no-limit = no limit
