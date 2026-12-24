@@ -163,7 +163,13 @@ fn a_skeleton_asks_for_frames_only_while_it_is_there_and_none_with_reduce_motion
             }
             run(&mut rt, 3.0);
             assert!(has(&rt, "-skeleton"), "{}", dump(&rt));
-            assert_eq!(rt.animating(), !reduced, "{scenario:?} reduced {reduced}");
+            // The wait has a wake of its own, seconds away: what moves asks for the next frame.
+            let next = rt.wake_deadline().map(|at| at - rt.clock());
+            assert_eq!(
+                rt.animating() || next.is_some_and(|secs| secs < 0.1),
+                !reduced,
+                "{scenario:?}: the next frame in {next:?}"
+            );
             // After 10 s the skeleton gives way to words, and nothing is left moving.
             run(&mut rt, 9.0);
             assert!(!has(&rt, "-skeleton"), "{}", dump(&rt));

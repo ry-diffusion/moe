@@ -5,7 +5,7 @@ use std::process::Command;
 
 use moe_kit::gallery::{Gallery, Overlay, Page, STATES, app};
 use moe_kit::motion::{Feel, Moves};
-use moe_kit::values::{GLYPH, RAD_LG};
+use moe_kit::values::{GLYPH, RAD_LG, RAD_SM};
 use rune::{ElementInfo, Env, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -264,17 +264,18 @@ fn the_dialog_goes_back_to_the_point_it_came_from_and_its_x_ends_with_the_footer
         let e = rt
             .elements()
             .iter()
-            .find(|e| e.key.as_deref() == Some("light-dialog"))?;
-        (e.scale < 0.99).then(|| [0, 1].map(|i| (e.rect[i] - e.scale * rest[i]) / (1.0 - e.scale)))
+            .find(|e| e.key.as_deref() == Some("light-dialog-dialog"))
+            .cloned()?;
+        (e.scale < 0.95).then(|| [0, 1].map(|i| (e.rect[i] - e.scale * rest[i]) / (1.0 - e.scale)))
     };
     let from = press(&mut rt, "light-dialog-open");
     run(&mut rt, 2.0);
-    let rest = get(&rt, "light-dialog").rect;
+    let rest = get(&rt, "light-dialog-dialog").rect;
     let end = |e: ElementInfo| e.rect[0] + e.rect[2];
     let inside = |key: &str| {
         rt.elements()
             .iter()
-            .filter(|e| e.path.to_string().contains("light-dialog/"))
+            .filter(|e| e.path.to_string().contains("light-dialog-dialog/"))
             .find(|e| e.key.as_deref() == Some(key))
             .cloned()
             .unwrap_or_else(|| panic!("no {key} in the dialog"))
@@ -283,22 +284,20 @@ fn the_dialog_goes_back_to_the_point_it_came_from_and_its_x_ends_with_the_footer
     let glyph = end(close.clone()) - (close.rect[2] - GLYPH) / 2.0;
     assert!((glyph - end(get(&rt, "light-dialog-done"))).abs() < 0.6);
 
-    let done = press(&mut rt, "light-dialog-done");
+    press(&mut rt, "light-dialog-done");
     let mut seen = Vec::new();
     for _ in 0..60 {
         rt.frame(FRAME);
         seen.extend(origin(&rt, rest));
     }
-    println!("{from:?} {done:?} {rest:?} {seen:?}");
     assert!(!seen.is_empty(), "it left without moving");
     for [x, y] in seen {
-        // The height is a guess in `dialog`, so up and down only the side is right.
         assert!(
-            (x - from[0]).abs() < 8.0 && y < rest[1],
+            (x - from[0]).abs() < 3.0 && (y - from[1]).abs() < 3.0,
             "to {x} {y}, not {from:?}"
         );
     }
-    assert!(find(&rt, "light-dialog").is_none(), "it stayed");
+    assert!(find(&rt, "light-dialog-dialog").is_none(), "it stayed");
 }
 
 /// The left edge and the width of the mark under the picked tab, frame by frame, after picking the last one.
@@ -395,6 +394,36 @@ fn a_press_leaves_a_ripple_where_it_was_and_none_with_reduce_motion() {
         assert!(!rt.animating(), "the ripple never ends");
         assert!((get(&rt, "light-button-rest").radius - RAD_LG).abs() < 0.1);
     }
+}
+
+#[test]
+fn the_wave_is_cut_by_the_round_corners_of_its_track() {
+    let mut rt = window(Gallery {
+        page: Page::Moving,
+        ..Gallery::default()
+    });
+    run(&mut rt, 1.0);
+    let [x, y, w, h] = rt
+        .elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some("window"))
+        .unwrap()
+        .rect;
+    // What is painted inside the bar, with the radius of the clip that cuts it (`Instance::fade`, the last word).
+    let radii: Vec<f32> = rt
+        .instances
+        .iter()
+        .filter(|i| {
+            let [x0, y0, x1, y1] = i.clip;
+            (x0 - x).abs() < 1.0
+                && (y0 - y).abs() < 1.0
+                && (x1 - x - w).abs() < 1.0
+                && (y1 - y - h).abs() < 1.0
+        })
+        .map(|i| f32::from_bits(i.fade[3]).abs())
+        .collect();
+    assert!(!radii.is_empty(), "no wave");
+    assert!(radii.iter().all(|r| (r - RAD_SM).abs() < 0.5), "{radii:?}");
 }
 
 #[test]
