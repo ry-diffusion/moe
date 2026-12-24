@@ -5,7 +5,7 @@ use std::process::Command;
 
 use moe_kit::gallery::{Gallery, Overlay, Page, STATES, app};
 use moe_kit::motion::{Feel, Moves};
-use moe_kit::values::{GLYPH, RAD_LG, RAD_SM};
+use moe_kit::values::{IC_MD, LINE, RAD_LG, RAD_SM};
 use rune::{ElementInfo, Env, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -76,7 +76,8 @@ fn every_part_is_there_in_every_state_in_both_themes() {
             "empty",
             "failure",
             "tree",
-            "tree-4",
+            "tree-7",
+            "icon-tabs",
             "progress-done",
         ] {
             get(&rt, &format!("{theme}-{part}"));
@@ -296,7 +297,7 @@ fn the_dialog_goes_back_to_the_point_it_came_from_and_its_x_ends_with_the_footer
             .unwrap_or_else(|| panic!("no {key} in the dialog"))
     };
     let close = inside("close");
-    let glyph = end(close.clone()) - (close.rect[2] - GLYPH) / 2.0;
+    let glyph = end(close.clone()) - (close.rect[2] - IC_MD) / 2.0;
     assert!((glyph - end(get(&rt, "light-dialog-done"))).abs() < 0.6);
 
     press(&mut rt, "light-dialog-done");
@@ -467,4 +468,84 @@ fn an_error_shakes_once_and_a_finished_bar_is_straight() {
     assert!(rt.state.wrong && rt.animating(), "no shake");
     run(&mut rt, 2.0);
     assert!(!rt.animating(), "it never stops shaking");
+}
+
+/// A filled button as it is drawn, frame by frame: (width, corner radius) in points. It is held for half a second and let go.
+/// `ElementInfo::scale` leaves the press out, so this reads the shapes sent to the painter; and it does so at 8 pixels a point, because at 1 the
+/// bounce is smaller than the rounding to whole pixels.
+fn pressing(reduced: bool) -> Vec<(f32, f32)> {
+    const PIXELS: f32 = 8.0;
+    let g = Gallery {
+        moves: Moves {
+            reduced,
+            ..Moves::default()
+        },
+        ..Gallery::default()
+    };
+    let mut rt = app(g).headless_runtime(WHOLE, Env::new(false, PIXELS));
+    run(&mut rt, 1.0);
+    let [x, y, w, h] = rt
+        .elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some("light-primary-rest"))
+        .unwrap()
+        .rect;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let drawn = |rt: &Runtime<Gallery>| {
+        let here = |r: [f32; 4]| {
+            (r[0] + r[2] / 2.0 - cx).abs() < 1.5
+                && (r[1] + r[3] / 2.0 - cy).abs() < 1.5
+                && (r[2] / w - 1.0).abs() < 0.1
+        };
+        let shape = rt
+            .instances
+            .iter()
+            .find(|i| here(i.rect.map(|v| v / PIXELS)))
+            .expect("the button is not drawn");
+        (shape.rect[2] / PIXELS, shape.radii[0] / PIXELS)
+    };
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    let mut seen = Vec::new();
+    for i in 0..90 {
+        if i == 45 {
+            rt.pointer_up(cx, cy);
+        }
+        rt.frame(FRAME);
+        seen.push(drawn(&rt));
+    }
+    seen
+}
+
+#[test]
+fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() {
+    let seen = pressing(false);
+    let (held, released) = seen.split_at(45);
+    let (small, rest) = (held[44], released[44]);
+    assert!(
+        (small.0 / rest.0 - 0.96).abs() < 0.005
+            && (small.1 - RAD_SM).abs() < 0.5
+            && (rest.1 - RAD_LG).abs() < 0.5,
+        "it did not follow the press: {seen:?}"
+    );
+    // Past the value and back, on the way in and on the way out.
+    assert!(
+        held.iter().any(|s| s.0 < small.0 * 0.999) && released.iter().any(|s| s.0 > rest.0 * 1.001),
+        "the size has no spring: {seen:?}"
+    );
+    assert!(
+        held.iter().any(|s| s.1 < small.1 - 0.3) && released.iter().any(|s| s.1 > rest.1 + 0.3),
+        "the corners have no spring: {seen:?}"
+    );
+    let seen = pressing(true);
+    assert!(
+        seen.iter().all(|s| (s.0 / seen[0].0 - 1.0).abs() < 0.001),
+        "it changed size: {seen:?}"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|s| s.1 > RAD_SM + 2.0 * LINE && s.1 < RAD_LG),
+        "the corners travelled: {seen:?}"
+    );
 }

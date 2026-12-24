@@ -33,6 +33,7 @@ pub mod pair;
 mod read_model;
 mod reply;
 mod settings;
+mod talk;
 mod version;
 pub mod wire;
 
@@ -42,6 +43,7 @@ pub use envelope::{CommandFrame, Envelope};
 pub use error::{ErrorCode, ProtoError, Reason, RequestId};
 pub use event::{Event, NoticeLevel};
 pub use reply::*;
+pub use talk::*;
 pub use settings::{CouncilPick, SettingsValues};
 pub use read_model::{IdleCompactState, ModelOpt, QueuedRead, SessionRead, SessionsRead};
 pub use model::{Answers, Choice, Blocker, CardView, FrameRef, PersonaRef, Delivery, ImageRef, Lane, PlanStatus, PlanStep, Remember, SessionInfo, SessionPlace, SessionStatus};

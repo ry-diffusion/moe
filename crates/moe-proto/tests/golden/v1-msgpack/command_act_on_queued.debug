@@ -1,0 +1,13 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: ActOnQueued {
+        session_id: "a1b2c3",
+        message: 1780000000000001,
+        action: SendNow,
+    },
+}

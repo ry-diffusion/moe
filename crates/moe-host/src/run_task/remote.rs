@@ -41,7 +41,7 @@ pub fn known() -> Vec<String> {
     KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
 
-pub(crate) fn set_known(names: Vec<String>) {
+pub fn set_known(names: Vec<String>) {
     *KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = names;
 }
 

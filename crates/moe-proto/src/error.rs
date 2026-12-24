@@ -81,7 +81,7 @@ pub enum Reason {
     OrchestratorOnly,
     /// No such engine.
     EngineUnknown,
-    /// The command changes nothing: it named no field, card or frame.
+    /// The command changes nothing: it named no field, card or frame, or the session is there already.
     NothingToChange,
     /// The card has no linked frames.
     NoDesign,
@@ -126,6 +126,40 @@ pub enum Reason {
     /// The rules file does not parse; what is wrong is in `message`.
     RulesInvalid,
     AdrNotFound,
+    /// The item is not a message of the user, or is gone.
+    MessageNotFound,
+    /// The agent is working: wait for the turn to end.
+    TurnRunning,
+    /// The message has no saved copy of the files.
+    CheckpointMissing,
+    /// The files could not all go back; the conversation was not touched. Git's words are in `message`.
+    FilesNotRestored,
+    ArtifactNotFound,
+    /// Only an HTML or SVG artifact opens in a browser.
+    ArtifactNotOpenable,
+    TaskNotFound,
+    /// The task ended already, or is one of Moe's own checks.
+    TaskNotCancellable,
+    /// The message left the queue, or another action on it is still under way.
+    QueuedGone,
+    /// The agent kept the queued message.
+    AgentRefused,
+    /// The agent ran already: another engine is a migration.
+    AlreadyStarted,
+    AccountNotFound,
+    ModelNotFound,
+    EffortNotFound,
+    ModeNotFound,
+    EmptyRule,
+    /// The memory has this rule already.
+    RuleExists,
+    /// The path is not inside the folder of a session, or a link leads out of it.
+    OutsideSession,
+    MachineNotFound,
+    NotAsleep,
+    /// There is no suggestion there, or it was sent already.
+    SuggestionGone,
+
     /// The repository is not written `owner/repo`.
     RepositoryInvalid,
     /// Not a GitHub login.

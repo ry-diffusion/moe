@@ -706,6 +706,21 @@ impl Ui {
                     .child(i.ta("card-queue-place", &[("n", n.into())])),
             );
         }
+        // A card waiting on the user keeps its worker's slot (`in_wip`): say so, or a full project looks stuck for no reason (card #1156).
+        if c.lane == Lane::NeedsYou && c.in_wip() {
+            top_meta = top_meta.child(
+                div()
+                    .debug_selector(move || format!("holds-slot-{id}"))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
+                    .rounded_full()
+                    .bg(p.tint(p.amber))
+                    .text_size(z(TXT_SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.amber)
+                    .child(i.t("card-holds-slot")),
+            );
+        }
         let blockers = &c.blockers;
         if !blockers.is_empty() && c.lane != Lane::Done {
             let refs = blockers.iter().map(|b| shell.card_code(b.id)).collect::<Vec<_>>().join(", ");

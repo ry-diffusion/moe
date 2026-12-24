@@ -1,0 +1,128 @@
+//! What the conversation and the composer of a client read and write (card #1150): the shapes of the commands that stages 3 and 4 of the
+//! Rune app needed. Additive in v1.
+
+use moe_core::tasks::view::SessionTasks;
+use moe_core::{Cmd, FileRef};
+use serde::{Deserialize, Serialize};
+
+use crate::{ImageRef, ModelOpt};
+
+/// What `ActOnQueued` does to a message that waits in the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueuedAction {
+    /// Now: into the running turn when the agent takes it, else first in line.
+    SendNow,
+    /// Out of the queue and back to the composer: the answer is a [`Draft`].
+    Edit,
+    Remove,
+}
+
+/// `EditMessage`, `RewindSession` and `ActOnQueued` with `edit`: what goes back in the composer. The images are kept by the Host, so a
+/// `Send` can name them as they are here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileRef>,
+}
+
+/// `FindInSession`: the indexes of the items that match, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundItems {
+    pub indexes: Vec<usize>,
+}
+
+/// `ReadTaskOutput`: the end of the task's log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskOutput {
+    pub text: String,
+    /// The log is longer: this is only its end.
+    pub truncated: bool,
+}
+
+/// `ListPlaces`: where a session of this Host runs, and where its project's tasks may.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Places {
+    /// The system of the Host's own computer (`macos`, `linux`, `windows`): its sessions always run there.
+    pub system: String,
+    /// The user's other machines, by the names the user gave them: a project's tasks may run on one.
+    pub machines: Vec<String>,
+    /// The machine this project's tasks run on; `None`: the Host's own computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_machine: Option<String>,
+}
+
+/// An account of an engine, besides its default one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    pub label: String,
+}
+
+/// An engine a session may run on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Engine {
+    pub agent: String,
+    pub name: String,
+    pub models: Vec<ModelOpt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<Account>,
+}
+
+/// A message that waits for its turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedMessage {
+    pub id: u64,
+    pub text: String,
+    pub images: usize,
+    pub files: usize,
+    /// The kind of a message Moe itself wrote; `None` for the user's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    /// The agent has it already and reads it inside this turn.
+    pub steering: bool,
+    /// An action on it waits for the agent.
+    pub changing: bool,
+}
+
+/// Something the session waits for outside (a pull request).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Watch {
+    pub id: String,
+    pub target: String,
+    pub state: String,
+}
+
+/// `GetComposer`: everything the composer of one session shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Composer {
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// `None`: the engine's own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub perm_mode: String,
+    pub perm_modes: Vec<String>,
+    /// The agent never ran: `SetSessionModel` may still change the engine. Later that is `MigrateSession`.
+    pub unstarted: bool,
+    pub engines: Vec<Engine>,
+    /// The "/" commands: Moe's own first, then the agent's.
+    pub commands: Vec<Cmd>,
+    /// The agent's guess at the next message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<String>,
+    /// Unix seconds of when the agent's account wakes, while it sleeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asleep_until: Option<i64>,
+    pub queued: Vec<QueuedMessage>,
+    pub watches: Vec<Watch>,
+}
+
+/// `ListTasks`, on the wire as `moe-core` builds it for the current app too.
+pub type TasksReply = SessionTasks;

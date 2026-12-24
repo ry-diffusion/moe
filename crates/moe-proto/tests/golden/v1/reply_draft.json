@@ -1,0 +1,19 @@
+{
+  "data": {
+    "data": {
+      "images": [
+        {
+          "mime": "image/png",
+          "sha256": "0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100"
+        }
+      ],
+      "text": "Fix the parser"
+    },
+    "id": "c-1",
+    "kind": "draft"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

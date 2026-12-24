@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, MigrateScope, Remember, SessionStatus};
+use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, MigrateScope, QueuedAction, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
@@ -444,6 +444,75 @@ pub enum Command {
         model: Option<String>,
     },
 
+    // The conversation and the composer (card #1150).
+    /// Everything the composer of a session shows: engine, model, mode, commands, suggestion, queue and waits.
+    GetComposer { session_id: String },
+    /// The search inside one conversation, over every item the host holds.
+    FindInSession { session_id: String, query: String },
+    /// The session's `run_task` runs and its card's checks, with the machine's queues.
+    ListTasks { session_id: String },
+    /// The end of the log of one of the session's tasks.
+    ReadTaskOutput { session_id: String, task: String },
+    /// Where the sessions of this host run and where the project's tasks may.
+    ListPlaces { project: String },
+    /// `/map`: the symbols of the session's folder. Answers `Markdown`.
+    SymbolMap { session_id: String },
+    /// A new session with the conversation up to and including item `index`.
+    ForkSessionAt { session_id: String, index: usize },
+    /// Back to before the user's message `index`, which returns for the composer. With `files`, the folder goes back first, and the
+    /// conversation stays as it is unless every file did.
+    RewindSession { session_id: String, index: usize, files: bool },
+    /// Sends the user's message `index` again, as a new turn.
+    RetryMessage { session_id: String, index: usize },
+    /// The user's message `index` for the composer. Changes nothing in the conversation.
+    EditMessage { session_id: String, index: usize },
+    /// Opens an HTML or SVG artifact in the browser of the host's own screen; `version: None` is the newest.
+    OpenArtifact {
+        session_id: String,
+        artifact: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<u32>,
+    },
+    CancelTask { session_id: String, task: String },
+    /// Ends the session's wait for a pull request.
+    CancelWatch { session_id: String, watch: String },
+    ActOnQueued { session_id: String, message: u64, action: QueuedAction },
+    /// Only what is given changes. `agent` only while the agent never ran (else `MigrateSession`).
+    SetSessionModel {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+    },
+    /// The permission mode of this session only; what already waits is answered by it.
+    SetPermMode { session_id: String, mode: String },
+    /// `/clear`: empties the conversation and stops the agent.
+    ClearSession { session_id: String },
+    /// `/remember`: a rule in the memory of the session's folder.
+    RememberRule { session_id: String, rule: String },
+    /// The machine the project's tasks run on; `None`: the host's own computer.
+    SetTaskPlace {
+        project: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+    },
+    /// Sends the next step the orchestrator suggested in item `index`.
+    SendSuggestion { session_id: String, index: usize },
+    /// Wakes the session's agent before its limit resets.
+    WakeSession { session_id: String },
+    /// The same conversation on another engine, account or model; `account: None` is the engine's default one.
+    MigrateSession {
+        session_id: String,
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+
     // The board on GitHub (card MOE-1160, ADR 0146).
     /// What the project publishes and how the last round went.
     GetGithubBoard { project: String },
@@ -472,6 +541,8 @@ impl Command {
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
         "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "set_base_branch", "migrate_sessions",
+        "get_composer", "find_in_session", "list_tasks", "read_task_output", "list_places", "symbol_map", "fork_session_at", "rewind_session", "retry_message", "edit_message", "open_artifact",
+        "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "clear_session", "remember_rule", "set_task_place", "send_suggestion", "wake_session", "migrate_session",
         "get_github_board",
         "set_github_board",
         "preview_github_board",
@@ -569,6 +640,28 @@ impl Command {
             Command::GetAdr { .. } => "get_adr",
             Command::SetBaseBranch { .. } => "set_base_branch",
             Command::MigrateSessions { .. } => "migrate_sessions",
+            Command::GetComposer { .. } => "get_composer",
+            Command::FindInSession { .. } => "find_in_session",
+            Command::ListTasks { .. } => "list_tasks",
+            Command::ReadTaskOutput { .. } => "read_task_output",
+            Command::ListPlaces { .. } => "list_places",
+            Command::SymbolMap { .. } => "symbol_map",
+            Command::ForkSessionAt { .. } => "fork_session_at",
+            Command::RewindSession { .. } => "rewind_session",
+            Command::RetryMessage { .. } => "retry_message",
+            Command::EditMessage { .. } => "edit_message",
+            Command::OpenArtifact { .. } => "open_artifact",
+            Command::CancelTask { .. } => "cancel_task",
+            Command::CancelWatch { .. } => "cancel_watch",
+            Command::ActOnQueued { .. } => "act_on_queued",
+            Command::SetSessionModel { .. } => "set_session_model",
+            Command::SetPermMode { .. } => "set_perm_mode",
+            Command::ClearSession { .. } => "clear_session",
+            Command::RememberRule { .. } => "remember_rule",
+            Command::SetTaskPlace { .. } => "set_task_place",
+            Command::SendSuggestion { .. } => "send_suggestion",
+            Command::WakeSession { .. } => "wake_session",
+            Command::MigrateSession { .. } => "migrate_session",
             Command::GetGithubBoard { .. } => "get_github_board",
             Command::SetGithubBoard { .. } => "set_github_board",
             Command::PreviewGithubBoard { .. } => "preview_github_board",

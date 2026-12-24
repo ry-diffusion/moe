@@ -51,7 +51,6 @@ pub fn need(c: &Command) -> Need {
         | Command::SearchSessions { .. }
         | Command::BoardSnapshot { .. }
         | Command::GetCard { .. }
-        | Command::ListDir { .. }
         | Command::ExportSession { .. }
         | Command::ListBranches { .. }
         | Command::ListNotices
@@ -111,7 +110,28 @@ pub fn need(c: &Command) -> Need {
         | Command::ForwardPort { .. }
         | Command::UnforwardPort { .. }
         | Command::RevokeDevice { .. }
-        | Command::GrantScope { .. } => Need::Control,
+        | Command::GrantScope { .. }
+        // Card #1150: the conversation and the composer, reads too: they show folders, logs, accounts and machines a `--read` device never saw.
+        | Command::ListDir { .. }
+        | Command::GetComposer { .. }
+        | Command::FindInSession { .. }
+        | Command::ListTasks { .. }
+        | Command::ReadTaskOutput { .. }
+        | Command::ListPlaces { .. }
+        | Command::SymbolMap { .. }
+        | Command::ForkSessionAt { .. }
+        | Command::RewindSession { .. }
+        | Command::RetryMessage { .. }
+        | Command::EditMessage { .. }
+        | Command::CancelTask { .. }
+        | Command::CancelWatch { .. }
+        | Command::ActOnQueued { .. }
+        | Command::SetSessionModel { .. }
+        | Command::SetPermMode { .. }
+        | Command::ClearSession { .. }
+        | Command::SendSuggestion { .. }
+        | Command::WakeSession { .. }
+        | Command::MigrateSession { .. } => Need::Control,
         // Settings writes (ADR 0049 section 7.12). `restart_app` and plugin management are not in the protocol at all.
         Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => Need::LocalOnly,
         // Card #1125: the same, for the queue, the limits and the team.
@@ -126,6 +146,8 @@ pub fn need(c: &Command) -> Need {
         Command::AddProject { .. } | Command::NewProject { .. } | Command::EditProject { .. } | Command::RemoveProject { .. } | Command::EditSidebar { .. } | Command::MoveSession { .. } => Need::LocalOnly,
         // Card #1124: deleting is for good, and a folder opens on the host's own screen.
         Command::DeleteSessions { .. } | Command::OpenFolder { .. } => Need::LocalOnly,
+        // Card #1150: where a project's tasks run and its memory are settings; an artifact opens on the host's own screen.
+        Command::SetTaskPlace { .. } | Command::RememberRule { .. } | Command::OpenArtifact { .. } => Need::LocalOnly,
     }
 }
 
@@ -164,7 +186,27 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::ForkSession { session_id }
         | Command::MoveSession { session_id, .. }
         | Command::PromoteOrchestrator { session_id, .. }
-        | Command::OpenFolder { session_id, .. } => Some(format!("session:{session_id}")),
+        | Command::OpenFolder { session_id, .. }
+        | Command::GetComposer { session_id }
+        | Command::FindInSession { session_id, .. }
+        | Command::ListTasks { session_id }
+        | Command::SymbolMap { session_id }
+        | Command::ForkSessionAt { session_id, .. }
+        | Command::RewindSession { session_id, .. }
+        | Command::RetryMessage { session_id, .. }
+        | Command::EditMessage { session_id, .. }
+        | Command::OpenArtifact { session_id, .. }
+        | Command::CancelWatch { session_id, .. }
+        | Command::ActOnQueued { session_id, .. }
+        | Command::SetSessionModel { session_id, .. }
+        | Command::SetPermMode { session_id, .. }
+        | Command::ClearSession { session_id }
+        | Command::RememberRule { session_id, .. }
+        | Command::SendSuggestion { session_id, .. }
+        | Command::WakeSession { session_id }
+        | Command::MigrateSession { session_id, .. } => Some(format!("session:{session_id}")),
+        Command::CancelTask { task, .. } | Command::ReadTaskOutput { task, .. } => Some(format!("task:{task}")),
+        Command::ListDir { path } => Some(format!("cwd:{path}")),
         Command::DeleteSessions { session_ids } => Some(format!("session:{}", session_ids.join(","))),
         Command::AddProject { path: project }
         | Command::NewProject { path: project }
@@ -172,6 +214,8 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::EditProject { project, .. }
         | Command::RemoveProject { project }
         | Command::SwitchBranch { project, .. }
+        | Command::ListPlaces { project }
+        | Command::SetTaskPlace { project, .. }
         | Command::ListBranches { project }
         | Command::CreateBundle { project, .. }
         | Command::ListDesignFrames { project }

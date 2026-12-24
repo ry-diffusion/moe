@@ -70,6 +70,11 @@ impl Rig {
                     _ => {}
                 }
             }
+            // A stored conversation that was read is put in, as the window and the daemon do.
+            let loaded = std::mem::take(&mut self.done.lock().unwrap().loaded);
+            for l in loaded {
+                self.host(move |h| drop(h.apply_loaded(l.transcripts)));
+            }
             assert!(Instant::now() < end, "no answer for {id}");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -84,7 +89,7 @@ impl Rig {
         assert_eq!((e.code, e.reason), (code, Some(reason)), "{}: {e}", cmd.kind());
     }
 
-    fn started(&mut self, cmd: Command) -> String {
+    pub(crate) fn started(&mut self, cmd: Command) -> String {
         match self.ask(cmd) {
             Ok(Reply::SessionStarted(s)) => s.session_id,
             other => panic!("{other:?}"),

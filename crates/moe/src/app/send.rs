@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
 use moe_core::{Img, Item};
-use serde_json::{Value, json};
 
 use crate::slash::MoeCmd;
 use super::*;
@@ -209,8 +208,7 @@ impl Moe {
             let map = cx
                 .background_executor()
                 .spawn(async move {
-                    let files = crate::mention::list(&dir);
-                    moe_core::repomap::build_map(&dir, &files, 8_000)
+                    moe_host::files::symbol_map(&dir)
                 })
                 .await;
             if map.is_empty() {
@@ -255,11 +253,6 @@ impl Moe {
         self.send_user_inner(sid, text, images, vec![], None, cx);
     }
 
-    /// [`Self::send_user`] with files and folders attached by path.
-    pub fn send_user_files(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, cx: &mut Context<Self>) {
-        self.send_user_inner(sid, text, images, files, None, cx);
-    }
-
     fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, system: Option<&str>, _cx: &mut Context<Self>) {
         let _g = crate::slow::guard("send_user");
         // The Host does it all (card #512): holds it while loading or asleep, unarchives, builds the prompt, encodes the images and hands it to
@@ -272,10 +265,6 @@ impl Moe {
     /// user message, shown as a compact row of kind `kind`.
     pub fn send_system(&mut self, sid: u64, text: String, kind: &str, cx: &mut Context<Self>) {
         self.send_user_inner(sid, text, vec![], vec![], Some(kind), cx);
-    }
-
-    pub(super) fn send_blocks(&mut self, sid: u64, blocks: Vec<Value>, _cx: &mut Context<Self>) {
-        self.hpost("send_blocks", move |host| host.send_blocks(sid, blocks));
     }
 
     pub fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -291,13 +280,6 @@ impl Moe {
             }
             _ => {}
         }
-    }
-
-    /// Cancels session `sid`'s turn (■ and `stop_session`). The Host asks the agent and, if it has not ended the turn within 5 s, closes
-    /// it locally so the session never stays "running" for good (card #512).
-    pub fn cancel_turn(&mut self, sid: u64, cx: &mut Context<Self>) {
-        self.hpost("cancel_turn", move |host| host.cancel_turn(sid));
-        cx.notify();
     }
 
     /// The current session's open `AskUserQuestion` item.
@@ -365,14 +347,10 @@ impl Moe {
     }
 
     /// Sends the orchestrator's pending suggestion (Lite mode, or after the round limit).
-    pub fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
-        // The Host marks the suggestion sent and answers with its prompt; the send continues when the answer lands (card #554).
-        let taken = self.door_edit_async(sid, SessionEdit::TakeSuggestion { idx });
-        cx.spawn(async move |this, cx| {
-            let Some(Edited::Prompt(Some(prompt))) = taken.await else { return };
-            this.update(cx, |this, cx| this.send_blocks(sid, vec![json!({"type": "text", "text": prompt})], cx)).ok();
-        })
-        .detach();
+    pub fn send_suggestion(&mut self, sid: u64, idx: usize, _cx: &mut Context<Self>) {
+        self.hpost("send_suggestion", move |host| {
+            host.send_suggestion(sid, idx);
+        });
     }
 }
 

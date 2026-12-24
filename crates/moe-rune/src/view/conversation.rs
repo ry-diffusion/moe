@@ -4,12 +4,13 @@ use std::borrow::Cow;
 
 use moe_core::code;
 use moe_kit::button::button;
-use moe_kit::containers::{empty, header};
+use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
 use moe_kit::floating::{Glass, floating};
 use moe_kit::motion::still;
 use moe_kit::{
-    BUBBLE_W, FLOAT_STRIP, LINE, MESSAGE_H, RAD_LG, SP_2, SP_4, TALK_W, code_pill, icons,
+    BAR_H, BAR_PROJECT_W, BUBBLE_W, FLOAT_STRIP, LINE, MESSAGE_H, RAD_LG, SP_2, SP_3, SP_4, TALK_W,
+    code_pill, icons,
 };
 use moe_proto::Item;
 use rune::{El, GrowthSpec, Link, PillStyle, ScrollSpec, Tx, col, el, row, text};
@@ -22,40 +23,60 @@ use crate::cards::{self, Card, Cards};
 use crate::commands::menu_button;
 use crate::load::{Load, LoadError};
 use crate::model::{Patience, Read};
+use crate::tree::{in_chats, project_name, project_of};
 
 const LATEST: &str = "latest";
 
-/// `over` goes above everything, for when there is no sidebar to say it.
-pub(super) fn conversation(
-    s: &State,
-    k: &Kit,
-    layer: &mut Vec<El>,
-    glass: Glass,
-    over: Option<El>,
-) -> El {
+/// The window's bar over the conversation, as in `moe-ui` (`chrome.rs`): the project, the title and the menu beside it. It starts with what the
+/// sidebar's part of the bar has when that is hidden.
+fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let info = s.model.open.as_deref().and_then(|id| s.model.session(id));
+    let words = |s: String, ink| text(s).font(k.ty.ui).color(ink).truncate();
+    let of = s.model.grouped();
+    let project = info.filter(|i| !in_chats(i)).map(|i| {
+        let name = project_name(&project_of(i, of), of);
+        [
+            words(name, k.c.text_muted).max_w(BAR_PROJECT_W),
+            words("/".into(), k.c.text_faint),
+        ]
+    });
+    let title = info.map(|i| words(i.title.clone(), k.c.text_base).shrink());
+    let said = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .px(SP_3)
+        .gap(SP_2)
+        .items_center()
+        .children(project.into_iter().flatten())
+        .children(title)
+        .children(talk_menu(s, k, layer));
+    row()
+        .key("bar")
+        .w_full()
+        .h(BAR_H)
+        .items_center()
+        .window_drag()
+        .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted)
+        .children(s.sidebar_hidden.then(|| super::sidebar::controls(s, k)))
+        .child(said)
+}
+
+pub(super) fn conversation(s: &State, k: &Kit, layer: &mut Vec<El>, glass: Glass) -> El {
+    // With no sidebar to say it, the trouble with the connection is said here.
+    let trouble = s.sidebar_hidden.then(|| crate::connection::bar(s, k));
+    let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     let area = col()
         .key("conversation")
         .grow(1.0)
         .shrink()
         .h_full()
         .min_h(0.0)
-        .children(over);
+        .child(bar(s, k, layer))
+        .children(trouble);
     let Some((key, fetch)) = s.model.conversation() else {
         return area.child(nothing(k, "conversation-none", s.i18n.t("rune-pick")));
     };
     let read = Read::Conversation(key.to_string());
-    let title = s
-        .model
-        .session(key)
-        .map(|i| i.title.clone())
-        .unwrap_or_default();
-    let area =
-        area.child(col().w_full().px(SP_4).py(SP_2).child(header(
-            k,
-            &title,
-            talk_menu(s, k, layer),
-        )))
-        .child(el().w_full().h(LINE).fill(k.c.border_base));
     // Over the words, or where they will be.
     let column = |said: El| row().w_full().justify_center().child(said.max_w(TALK_W));
     let wait = |area: El| {

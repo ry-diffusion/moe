@@ -177,6 +177,19 @@ impl Host {
             Command::GetTranscriptPage { session_id, .. } => session_id,
             Command::GetSession { session_id, since_item: Some(_) } => session_id,
             Command::GetSessionDigest { session_id } | Command::ExportSession { session_id } | Command::ForkSession { session_id } => session_id,
+            // Card #1150: what names an item, or reads or replaces the whole conversation.
+            Command::GetComposer { session_id }
+            | Command::FindInSession { session_id, .. }
+            | Command::ForkSessionAt { session_id, .. }
+            | Command::RewindSession { session_id, .. }
+            | Command::RetryMessage { session_id, .. }
+            | Command::EditMessage { session_id, .. }
+            | Command::OpenArtifact { session_id, .. }
+            | Command::SendSuggestion { session_id, .. }
+            | Command::ClearSession { session_id }
+            // Whether the agent ran already is in the conversation.
+            | Command::SetSessionModel { session_id, .. }
+            | Command::MigrateSession { session_id, .. } => session_id,
             _ => return None,
         };
         let id = self.resolve_session(key, None).ok()?;

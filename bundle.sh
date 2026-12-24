@@ -19,7 +19,18 @@ until mkdir "$LOCK" 2>/dev/null; do
   sleep 1; waited=$((waited + 1))
 done
 echo $$ > "$LOCK/pid"
-trap 'rm -rf "$LOCK"' EXIT
+# The app is put together in $NEW and takes the place of $APP only when it is complete (card #1164): a run that fails anywhere leaves the
+# app that was there as it was. Every new holder, MCP server and task runner starts from that binary.
+APP="dist/Moe.app"
+NEW="dist/.Moe.app.new"
+OLD="dist/.Moe.app.old"
+tidy() {
+  # Stopped between the two renames of the swap: the previous app goes back first, and is never deleted while it is the only one.
+  if [ ! -e "$APP" ] && [ -e "$OLD" ]; then mv "$OLD" "$APP" || return 0; fi
+  rm -rf "$NEW" "$OLD"
+}
+trap 'tidy; rm -rf "$LOCK"' EXIT
+tidy # what a killed run left
 # Debug while Moe is under development; PROFILE=release for an optimized build.
 PROFILE="${PROFILE:-debug}"
 # Card #816: the snapshot renderer (Moe draws its own UI offscreen for the snapshot_ui tool), opt-in: it compiles gpui a second time with
@@ -40,25 +51,23 @@ fi
 # Built-in plugins (TypeScript → wasm); it builds only those whose content changed.
 ./scripts/build-plugins.sh
 
-APP="dist/Moe.app"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN/moe" "$APP/Contents/MacOS/Moe"
-[ -z "$SNAPSHOT" ] || cp "$BIN/moe-snapshot" "$APP/Contents/MacOS/moe-snapshot"
-cp assets/icons/phosphor/LICENSE "$APP/Contents/Resources/Phosphor-LICENSE.txt"
-mkdir -p "$APP/Contents/Resources/plugins"
-cp assets/plugins/*.wasm assets/plugins/*.json "$APP/Contents/Resources/plugins/"
-for d in assets/plugins/*.locales; do [ -d "$d" ] && cp -R "$d" "$APP/Contents/Resources/plugins/"; done
+mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources"
+cp "$BIN/moe" "$NEW/Contents/MacOS/Moe"
+[ -z "$SNAPSHOT" ] || cp "$BIN/moe-snapshot" "$NEW/Contents/MacOS/moe-snapshot"
+cp assets/icons/phosphor/LICENSE "$NEW/Contents/Resources/Phosphor-LICENSE.txt"
+mkdir -p "$NEW/Contents/Resources/plugins"
+cp assets/plugins/*.wasm assets/plugins/*.json "$NEW/Contents/Resources/plugins/"
+for d in assets/plugins/*.locales; do [ -d "$d" ] && cp -R "$d" "$NEW/Contents/Resources/plugins/"; done
 # Compile the plugins into the wasm cache now (~5 s cold in a debug build): the first launch then loads them in ms.
-"$APP/Contents/MacOS/Moe" warm-plugins || echo "bundle.sh: plugin cache warm-up failed (the app compiles on first launch)" >&2
+"$NEW/Contents/MacOS/Moe" warm-plugins || echo "bundle.sh: plugin cache warm-up failed (the app compiles on first launch)" >&2
 # actool turns the .icon into Assets.car (light, dark, tinted, clear) plus a legacy Moe.icns.
 # Absolute paths: actool's daemon may resolve relative ones against another cwd and fail silently.
-xcrun actool --compile "$PWD/$APP/Contents/Resources" --platform macosx --minimum-deployment-target 13.0 \
+xcrun actool --compile "$PWD/$NEW/Contents/Resources" --platform macosx --minimum-deployment-target 13.0 \
   --app-icon Moe --output-partial-info-plist "$PWD/target/moe-icon.plist" "$PWD/assets/Moe.icon" >/dev/null
 
 VERSION=$(tr -d '[:space:]' < VERSION)   # YYYY.MM.PATCH.MINOR (ADR 0016)
 SHORT_VERSION=${VERSION%.*}
-cat > "$APP/Contents/Info.plist" <<EOF
+cat > "$NEW/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -82,9 +91,15 @@ EOF
 SIGN_ID="${MOE_SIGN_ID:-675445212DA2B4E3C4A1AD973619C8DDB64476E3}"
 if security find-identity -v -p codesigning | grep -q "$SIGN_ID"; then SIGN="$SIGN_ID"; else SIGN=-; fi
 # A nested executable is signed before the bundle that holds it.
-if [ -f "$APP/Contents/MacOS/moe-snapshot" ]; then codesign --force --sign "$SIGN" --timestamp=none "$APP/Contents/MacOS/moe-snapshot"; fi
-codesign --force --sign "$SIGN" --timestamp=none "$APP"
+if [ -f "$NEW/Contents/MacOS/moe-snapshot" ]; then codesign --force --sign "$SIGN" --timestamp=none "$NEW/Contents/MacOS/moe-snapshot"; fi
+codesign --force --sign "$SIGN" --timestamp=none "$NEW"
+# Whatever failed without saying so stops here, before the swap.
+[ -s "$NEW/Contents/Resources/Assets.car" ] || { echo "bundle.sh: actool wrote no Assets.car" >&2; exit 1; }
+codesign --verify "$NEW"
+# The swap: two renames in the same folder. If the second fails, tidy puts the previous app back.
+if [ -e "$APP" ]; then mv "$APP" "$OLD"; fi
+mv "$NEW" "$APP"
 # Make Finder and the Dock pick up the icon of a rebuilt bundle at the same path.
 touch "$APP"
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" || true
+"${MOE_LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}" -f "$APP" || true
 echo "Built $(pwd)/$APP ($PROFILE)"

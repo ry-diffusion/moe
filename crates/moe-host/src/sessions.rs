@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use moe_acp::AgentKind;
 use moe_core::{Item, Level};
 
+use crate::checkpoint;
+use crate::edit::{Edited, SessionEdit};
 use crate::host::Host;
 use crate::session::Session;
 
@@ -64,6 +66,34 @@ pub fn fork_seed_of(s: &Session, upto: Option<usize>) -> ForkSeed {
         None => s.t.items.to_vec(),
     };
     ForkSeed { agent: s.agent, cwd: s.cwd.clone(), title: s.display_title().to_string(), items }
+}
+
+/// A message of the user: its text, images and files.
+pub type UserMessage = (String, Vec<moe_core::Img>, Vec<moe_core::FileRef>);
+
+/// The user's message at item `idx`.
+pub fn user_message(t: &moe_core::Transcript, idx: usize) -> Option<UserMessage> {
+    match t.items.get(idx)? {
+        Item::User { text, images, files, .. } => Some((text.clone(), images.clone(), files.clone())),
+        _ => None,
+    }
+}
+
+/// Why a rewind did not happen; the conversation is as it was.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RewindRefusal {
+    NotAMessage,
+    /// No copy of the files was saved for this message.
+    NoCheckpoint,
+    /// The files did not all go back.
+    Files(String),
+}
+
+/// Why a message was not sent again.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetryRefusal {
+    NotAMessage,
+    Running,
 }
 
 /// What a fork starts from: where, with which agent and the conversation so far.
@@ -210,9 +240,9 @@ impl Host {
         self.session(sid).map(|s| fork_seed_of(s, upto))
     }
 
-    /// A new session in the same place with the whole conversation of `sid` as its context. `branch` is the folder's now, read off the actor.
-    pub fn fork_session(&mut self, sid: u64, branch: Option<String>) -> Option<u64> {
-        let seed = self.fork_seed(sid, None)?;
+    /// A new session in the same place with the conversation of `sid` as its context, up to and including item `upto` (all of it when `None`). `branch` is the folder's now, read off the actor.
+    pub fn fork_session(&mut self, sid: u64, upto: Option<usize>, branch: Option<String>) -> Option<u64> {
+        let seed = self.fork_seed(sid, upto)?;
         let id = self.create_background_session(seed.agent, seed.cwd.clone(), None, branch);
         self.plant_fork(id, seed);
         self.save(id);
@@ -230,15 +260,115 @@ impl Host {
 
     /// Rewinds the conversation to user message `idx` (ADR 0020): the agent stops, its resume token goes, the later
     /// items go. Returns the message's text and images for the composer.
-    pub fn rewind_session(&mut self, sid: u64, idx: usize) -> Option<(String, Vec<moe_core::Img>, Vec<moe_core::FileRef>)> {
+    pub fn rewind_session(&mut self, sid: u64, idx: usize) -> Option<UserMessage> {
         let s = self.session_mut(sid)?;
-        let Item::User { text, images, files, .. } = s.t.items.get(idx)?.clone() else { return None };
+        let message = user_message(&s.t, idx)?;
         s.halt_agent();
         s.t.resume = None;
         s.t.items.truncate(idx);
         s.fork_context = !s.t.items.is_empty();
         self.save(sid);
-        Some((text, images, files))
+        Some(message)
+    }
+
+    /// Goes back to before the user's message `idx`, with the folder's files when `files`. The files go first, off the actor and with the
+    /// agent stopped (it would write over them); the conversation is cut only when every one of them went back. What is sent meanwhile waits in
+    /// the queue and goes after it, whatever came of it. `done` runs on the actor.
+    pub fn rewind(&mut self, sid: u64, idx: usize, files: bool, done: impl FnOnce(&mut Host, Result<UserMessage, RewindRefusal>) + Send + 'static) {
+        let Some((cwd, key, message)) = self.session(sid).and_then(|s| Some((s.cwd.clone(), s.key.clone(), user_message(&s.t, idx)?))) else {
+            return done(self, Err(RewindRefusal::NotAMessage));
+        };
+        if self.session(sid).is_some_and(|s| s.rewinding) {
+            return done(self, Err(RewindRefusal::Files("the files are going back already".into())));
+        }
+        if !files {
+            let r = self.rewind_session(sid, idx).ok_or(RewindRefusal::NotAMessage);
+            return done(self, r);
+        }
+        let Some(me) = self.mailbox.clone() else { return done(self, Err(RewindRefusal::Files("the host is closing".into()))) };
+        let (target, backup) = (checkpoint::ref_name(&key, idx), checkpoint::backup_ref_name(&key, moe_db::now().unsigned_abs()));
+        let Some(s) = self.session_mut(sid) else { return };
+        s.rewinding = true;
+        // The queue from before stays as it was; only what comes from now on is sent at the end.
+        let (before, blocks) = (s.queued.iter().map(|m| m.id).collect::<Vec<_>>(), s.queue.len());
+        let finish = move |h: &mut Host, r| {
+            done(h, r);
+            if h.session(sid).is_some_and(|s| s.queue.len() > blocks || s.queued.iter().any(|m| !before.contains(&m.id))) {
+                h.send_queued(sid);
+            }
+        };
+        self.runtime
+            .spawn(async move {
+                let (dir, name) = (cwd.clone(), target.clone());
+                if !smol::unblock(move || checkpoint::exists(&dir, &name)).await {
+                    return me.post_named("rewind", move |h| {
+                        h.end_rewinding(sid);
+                        finish(h, Err(RewindRefusal::NoCheckpoint));
+                    });
+                }
+                if me.call_async("rewind_halt", move |h| h.halt_session(sid)).await.is_none() {
+                    return;
+                }
+                let restored = smol::unblock(move || checkpoint::restore(&cwd, &target, &backup)).await;
+                me.post_named("rewind", move |h| {
+                    h.end_rewinding(sid);
+                    let r = match restored {
+                        Err(e) => {
+                            tracing::warn!(sid, idx, error = %e, "files not restored; the conversation stays");
+                            Err(RewindRefusal::Files(e))
+                        }
+                        // The conversation may have been cleared meanwhile.
+                        Ok(_) if h.session(sid).and_then(|s| user_message(&s.t, idx)).is_none_or(|m| m.0 != message.0) => Err(RewindRefusal::NotAMessage),
+                        Ok(rep) => {
+                            tracing::info!(sid, idx, backup = %rep.backup_ref, removed = rep.removed_files, "worktree rewound to checkpoint");
+                            h.rewind_session(sid, idx).ok_or(RewindRefusal::NotAMessage)
+                        }
+                    };
+                    finish(h, r);
+                });
+            })
+            .detach();
+    }
+
+    fn end_rewinding(&mut self, sid: u64) {
+        if let Some(s) = self.session_mut(sid) {
+            s.rewinding = false;
+        }
+    }
+
+    /// Sends the user's message `idx` again as a new turn.
+    pub fn retry_message(&mut self, sid: u64, idx: usize) -> Result<(), RetryRefusal> {
+        let s = self.session(sid).ok_or(RetryRefusal::NotAMessage)?;
+        let (text, images, files) = user_message(&s.t, idx).ok_or(RetryRefusal::NotAMessage)?;
+        if s.running {
+            return Err(RetryRefusal::Running);
+        }
+        self.send_prompt(sid, text, images, files, None);
+        Ok(())
+    }
+
+    /// Sends the next step the orchestrator suggested in item `idx`; false when there is none, or it went out already.
+    pub fn send_suggestion(&mut self, sid: u64, idx: usize) -> bool {
+        let Some(Edited::Prompt(Some(prompt))) = self.edit(sid, SessionEdit::TakeSuggestion { idx }) else { return false };
+        self.send_blocks(sid, vec![serde_json::json!({"type": "text", "text": prompt})]);
+        true
+    }
+
+    /// `/clear`: empties the conversation and stops the agent. An orchestrator starts over with fresh instructions and the board as it is
+    /// now, sent with the next message, and the notices held for it go too. False when there is no such session.
+    pub fn clear_session(&mut self, sid: u64) -> bool {
+        let Some(s) = self.session(sid) else { return false };
+        let instructions = (s.role == "coordinator").then(|| s.cwd.clone()).map(|cwd| {
+            let board = crate::orchestra::cards_json(&crate::orchestra::board_cards(&cwd), &self.sessions);
+            crate::orchestra::coordinator_prompt(&cwd, &board)
+        });
+        tracing::info!(sid, coordinator = instructions.is_some(), "session cleared");
+        self.edit(sid, SessionEdit::Clear { instructions });
+        self.coord_queue.remove(&sid);
+        self.coord_later.remove(&sid);
+        self.persist_pending();
+        self.save(sid);
+        true
     }
 
     /// Stops a session's agent without archiving it: the next message resumes it.

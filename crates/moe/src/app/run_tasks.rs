@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Window};
-use moe_core::tasks::record::State;
+use moe_core::tasks::view::SessionTasks;
 use moe_ui::tasks_chip::TasksChip;
 
 use crate::app::Moe;
@@ -25,16 +25,8 @@ impl Moe {
         }
         let sid = self.current_id()?;
         let s = self.sessions().get(sid)?;
-        let view = moe_host::run_task::status::view();
-        let (mine, others) = view.for_session(Some(s.key()), s.card_id());
-        let mut mine: Vec<_> = mine.into_iter().cloned().collect();
-        // Live first (running, then waiting), then the ended ones, newest first.
-        mine.sort_by_key(|t| (match t.state {
-            State::Running => 0,
-            State::Queued => 1,
-            _ => 2,
-        }, t.ended_ago.unwrap_or(0)));
-        let chip = TasksChip { mine, queues: view.queues, others, heavy: view.heavy, remotes: view.remotes };
+        let SessionTasks { mine, others, queues, heavy, remotes } = moe_host::run_task::status::view().of_session(s.key(), s.card_id());
+        let chip = TasksChip { mine, queues, others, heavy, remotes };
         (!chip.is_empty()).then_some(chip)
     }
 

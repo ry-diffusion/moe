@@ -1,0 +1,61 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: SessionTasks(
+            SessionTasks {
+                mine: [
+                    TaskItem {
+                        id: "t-9",
+                        label: "test",
+                        args: "-p demo",
+                        kind: Test,
+                        state: Running,
+                        why: None,
+                        progress: None,
+                        secs: 12,
+                        ended_ago: None,
+                        session: Some(
+                            "a1b2c3",
+                        ),
+                        card: Some(
+                            7,
+                        ),
+                        host: None,
+                        moe: false,
+                        log: None,
+                        result: None,
+                        errors: [],
+                    },
+                ],
+                others: 1,
+                queues: [
+                    QueueSum {
+                        kind: Test,
+                        running: 1,
+                        cap: 2,
+                        waiting: 0,
+                        last: Some(
+                            (
+                                Done,
+                                60,
+                            ),
+                        ),
+                    },
+                ],
+                heavy: (
+                    1,
+                    2,
+                    0,
+                ),
+                remotes: [],
+            },
+        ),
+    },
+}
