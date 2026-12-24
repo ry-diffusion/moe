@@ -665,11 +665,6 @@ fn arrows(s: &mut State, key: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    // The key of a menu, on the systems and the keyboards that have none for it.
-    if ev.key == Key::Function(10) && ev.mods.shift {
-        project::ask(s, key, None);
-        return true;
-    }
     if ev.mods.cmd || ev.mods.alt || ev.mods.shift || ev.mods.ctrl {
         return false;
     }
