@@ -8,7 +8,9 @@ exclude = ["plugins"]
 default-members = ["crates/moe"]
 
 [workspace.package]
-version = "2026.12.151"
+# Fixed on purpose: the app version lives only in VERSION (ADR 0016). A version here is part of every crate's
+# identity, so changing it leaves a dead copy of all of them in the build directory.
+version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-only"

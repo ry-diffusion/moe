@@ -180,7 +180,7 @@ pub fn serve(kind: &str) -> Result<()> {
             ("initialize", Some(id)) => acp.reply(&id, Ok(json!({
                 "protocolVersion": 1,
                 "agentCapabilities": {"loadSession": false, "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true}},
-                "agentInfo": {"name": format!("moe-{kind}"), "version": env!("CARGO_PKG_VERSION")},
+                "agentInfo": {"name": format!("moe-{kind}"), "version": moe_core::version::short()},
                 "authMethods": []
             }))),
             ("session/new", Some(id)) => {
