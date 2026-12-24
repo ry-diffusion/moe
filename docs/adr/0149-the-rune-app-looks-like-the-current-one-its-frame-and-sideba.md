@@ -124,6 +124,7 @@ The places, measured in the drawn window by `the_frame_and_the_sidebar_have_the_
 
 - The dots do not pulse: a still window asks for no frame.
 - No time, usage limit or project logo in a row: the protocol does not send them. No model either: what the app keeps of a card does not have it yet. An agent's second line has the card's code and its state.
+- A session that failed has no red dot: the protocol does not say that a session failed.
 - A session that finished and was not opened has a small check instead of the dot (from ADR 0145).
 - The reason in a notice wraps instead of being cut.
 - The sidebar is solid; the current one is slightly see-through on a Mac.
