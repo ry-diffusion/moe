@@ -22,9 +22,9 @@ Doctests: the workspace has none, and nextest does not run them. If you add one,
 
 All profiles share the same rules:
 
-- **test group `headless-ui`**: tests whose name contains `characterization::` open a headless GPUI window each; at most 2 run at once.
+- **test group `headless-ui`**: tests whose name contains `characterization::` open a headless GPUI window each; at most 2 run at once on the Mac and 6 on Linux (the build host).
 - **no retries.** A flaky test fails the gate; the flaky report (`final-status-level = "flaky"`) stays on so a future flake is visible. Do not add a retry: fix the cause.
-- **tests with a wall-clock budget run alone** (`threads-required = "num-test-threads"`): quit_506, mailbox_506, open_long, last_view_625 and the like. Add a test that asserts a time limit to the filter in the config, and give any wait on a real process (a shell) a generous deadline (30 s), because the gate also runs clippy and wasm beside the tests.
+- **tests with a wall-clock budget run alone** (`threads-required = "num-test-threads"`): quit_506, mailbox_506, open_long, last_view_625 and the like. They run before everything else (`priority`), so they never wait for a long test to end; a test that takes over 10 s goes in the filter with `priority = 50`. Add a test that asserts a time limit to the filter in the config, and give any wait on a real process (a shell) a generous deadline (30 s), because the gate also runs clippy and wasm beside the tests.
 
 ## Which crates does the card gate run? (`scripts/affected.py`)
 
@@ -58,7 +58,7 @@ Nextest filters match the test path, so a **module name is a tag**. Do not renam
 
 | tag (substring of the test path) | meaning | effect |
 | --- | --- | --- |
-| `characterization::` | slow headless-UI test (GPUI window) | test group `headless-ui` (2 at a time) |
+| `characterization::` | slow headless-UI test (GPUI window) | test group `headless-ui` (2 at a time, 6 on Linux) |
 | `wire_`, `golden` | protocol: wire encoding and golden files | nothing yet; select with `cargo nextest run -E 'test(wire_) \| test(golden)'` |
 
 To mark a new test: put it in a module named with the tag (`mod characterization { ... }` or `mod wire_upload { ... }`). To add a tag, add a `[[profile.default.overrides]]` with `filter = 'test(<tag>)'` in `.config/nextest.toml`, and a row here.
