@@ -112,6 +112,33 @@ pub fn type_label(name: &str) -> String {
     if e.is_empty() { "FILE".to_string() } else { e.to_ascii_uppercase() }
 }
 
+const DATA: &[&str] = &[
+    "csv", "tsv", "json", "jsonl", "sqlite", "db", "parquet", "xlsx", "xls", "sql",
+];
+const CODE: &[&str] = &[
+    "rs", "ts", "tsx", "js", "jsx", "py", "go", "java", "kt", "swift", "c", "h", "cpp", "hpp",
+    "cs", "rb", "php", "sh", "zsh", "fish", "lua", "toml", "yaml", "yml", "html", "css", "scss",
+    "vue", "svelte", "wit", "ftl", "md",
+];
+
+/// The icon for `f`, by kind and extension (only the icons the app already ships).
+pub fn file_icon(f: &FileRef) -> &'static str {
+    if f.kind == FileKind::Dir {
+        return crate::ph!("folder-simple");
+    }
+    let ext = Path::new(&f.name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map_or_else(String::new, str::to_ascii_lowercase);
+    if DATA.contains(&ext.as_str()) {
+        crate::ph!("database")
+    } else if CODE.contains(&ext.as_str()) {
+        crate::ph!("terminal-window")
+    } else {
+        crate::ph!("file-text")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

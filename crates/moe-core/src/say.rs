@@ -1,9 +1,11 @@
 //! Small rules of the conversation's rows that both interfaces follow (moved from `moe-ui` by MOE-1102): when a long message of yours is
 //! cut, the date under it, a thought's caption, what an error is about.
 
+use jiff::{Timestamp, ZonedDateTime};
 use moe_i18n::I18n;
 
-use crate::{Step, StepStatus};
+use crate::orchestrator::StopWhy;
+use crate::{Decision, Next, Step, StepStatus};
 
 /// Detects legacy saved duplicate error strings (`"{msg}\n\n**Error:** {msg}"` or `"**Error:** {msg}"`).
 pub fn legacy_error_text(text: &str) -> Option<&str> {
@@ -139,4 +141,55 @@ pub fn compacted(i: &I18n, from: u64, to: Option<u64>, idle: bool) -> String {
         (false, None, f) if f > 0 => tokens("compacted-from", f),
         (false, None, _) => i.t("compacted"),
     }
+}
+
+/// What the orchestrator decided, in words.
+pub fn decision_text(i: &I18n, d: &Decision) -> String {
+    let v = |s: &String| -> moe_i18n::Value<'static> { s.clone().into() };
+    match d {
+        Decision::Done => i.t("orch-done"),
+        Decision::Continue(Next::FixNow { what }) => i.ta("orch-fix", &[("what", v(what))]),
+        Decision::Continue(Next::Verify) => i.t("orch-verify"),
+        Decision::Continue(Next::NextStep { step, done, total }) => i.ta(
+            "orch-next",
+            &[
+                ("step", v(step)),
+                ("done", (*done).into()),
+                ("total", (*total).into()),
+            ],
+        ),
+        Decision::Continue(Next::Resume) => i.t("orch-resume"),
+        Decision::Stop {
+            reason: StopWhy::Loop { what, times },
+        } => i.ta("orch-loop", &[("what", v(what)), ("n", (*times).into())]),
+        Decision::Stop {
+            reason: StopWhy::RoundLimit,
+        } => i.t("orch-limit"),
+        Decision::Stop {
+            reason: StopWhy::Cancelled,
+        } => i.t("orch-cancelled"),
+        Decision::Stop {
+            reason: StopWhy::Refused,
+        } => i.t("orch-refused"),
+    }
+}
+
+/// The date under a message of yours sent at `at` (seconds): the hour today, else the day and the month ("5 dez").
+pub fn sent_at(i: &I18n, at: u64, now: &ZonedDateTime) -> String {
+    let Ok(ts) = Timestamp::from_second(i64::try_from(at).unwrap_or(i64::MAX)) else {
+        return String::new();
+    };
+    let t = ts.to_zoned_datetime(now.time_zone().clone());
+    let months = i.t("months-short");
+    let months: Vec<&str> = months.split_whitespace().collect();
+    message_date(
+        (t.year(), t.month(), t.day(), t.hour(), t.minute()),
+        (now.year(), now.month(), now.day()),
+        &months,
+    )
+}
+
+/// [`sent_at`] on this computer's clock. `None` for a message that has no time.
+pub fn sent_now(i: &I18n, at: u64) -> Option<String> {
+    (at > 0).then(|| sent_at(i, at, &ZonedDateTime::now()))
 }

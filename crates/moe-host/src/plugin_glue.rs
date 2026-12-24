@@ -7,8 +7,6 @@ use moe_core::Next;
 use moe_core::orchestrator::{Decision, StopWhy};
 use moe_plugins::wit;
 
-use moe_i18n::I18n;
-
 use crate::host::Host;
 use crate::session::Session;
 
@@ -58,21 +56,7 @@ pub fn plugin_changes(seen: (u64, u64), now: (u64, u64)) -> (bool, bool) {
     (now.0 != seen.0, now.1 != seen.1)
 }
 
-/// Labels for an orchestrator decision.
-pub fn decision_text(i: &I18n, d: &Decision) -> String {
-    let v = |s: &String| -> moe_i18n::Value<'static> { s.clone().into() };
-    match d {
-        Decision::Done => i.t("orch-done"),
-        Decision::Continue(Next::FixNow { what }) => i.ta("orch-fix", &[("what", v(what))]),
-        Decision::Continue(Next::Verify) => i.t("orch-verify"),
-        Decision::Continue(Next::NextStep { step, done, total }) => i.ta("orch-next", &[("step", v(step)), ("done", (*done).into()), ("total", (*total).into())]),
-        Decision::Continue(Next::Resume) => i.t("orch-resume"),
-        Decision::Stop { reason: StopWhy::Loop { what, times } } => i.ta("orch-loop", &[("what", v(what)), ("n", (*times).into())]),
-        Decision::Stop { reason: StopWhy::RoundLimit } => i.t("orch-limit"),
-        Decision::Stop { reason: StopWhy::Cancelled } => i.t("orch-cancelled"),
-        Decision::Stop { reason: StopWhy::Refused } => i.t("orch-refused"),
-    }
-}
+pub use moe_core::say::decision_text;
 
 /// What one plugin pump asks of the shell: the commands plugins issued that a window runs (clipboard, open, a view; a `send` ran on the Host),
 /// whether to repaint, and whether to reload the cards cache.

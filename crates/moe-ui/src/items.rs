@@ -60,30 +60,10 @@ impl Ui {
                 let more = kind != "note" || text.lines().count() > 1;
                 // "[moe] card #N … moved A → B: note" reads as a card; queued notes (joined with
                 // "\n[moe] ") get one card each. Any other line keeps the compact row.
-                let moves: Vec<Option<moe_core::moe_cards::Moved>> = if kind == "note" {
-                    text.split("\n[moe] ").enumerate().map(|(n, seg)| moe_core::moe_cards::moved(&if n == 0 { seg.to_string() } else { format!("[moe] {seg}") })).collect()
-                } else {
-                    vec![]
-                };
-                let mcards: Vec<moe_core::moe_cards::MoeCard> = if !moves.is_empty() && moves.iter().all(Option::is_some) {
-                    moves
-                        .into_iter()
-                        .flatten()
-                        .map(|m| moe_core::moe_cards::MoeCard {
-                            icon: ph!("columns"),
-                            key: "mc-moved".into(),
-                            args: vec![("n", shell.card_code(m.id))],
-                            title: Some(m.title),
-                            lane: Some((m.from, m.to)),
-                            detail: m.note,
-                            failed: false,
-                            live: false,
-                            target: Some(moe_core::moe_cards::Target::Card(m.id)),
-                        })
-                        .collect()
-                } else {
-                    vec![]
-                };
+                let mcards = (kind == "note")
+                    .then(|| moe_core::moe_cards::moved_cards(text, &|n| shell.card_code(n)))
+                    .flatten()
+                    .unwrap_or_default();
                 if !mcards.is_empty() {
                     let cards: Vec<AnyElement> = mcards.iter().enumerate().map(|(n, c)| self.moe_card_header(i, c, k.wrapping_add(n as u64 * 1_000_003), open, sid, idx, &p, cx)).collect();
                     return v_flex().w_full().gap(z(SP_2)).children(cards).into_any_element();
@@ -111,7 +91,7 @@ impl Ui {
                     .into_any_element()
             }
             Item::User { text, images, files, at, .. } => {
-                let ago_text = (*at > 0).then(|| if self.chat_look { Self::message_date(i, shell, *at) } else { i.ta("ago", &[("t", shell.ago(std::time::UNIX_EPOCH + Duration::from_secs(*at)).into())]) });
+                let ago_text = (*at > 0).then(|| if self.chat_look { moe_core::say::sent_at(i, *at, &shell.now_zoned()) } else { i.ta("ago", &[("t", shell.ago(std::time::UNIX_EPOCH + Duration::from_secs(*at)).into())]) });
                 let copy_text = text.clone();
                 let act = |id: &'static str, ic: &'static str, tip: String| {
                     div()
@@ -717,16 +697,6 @@ impl Ui {
             }));
         }
         v_flex().w_full().child(header).child(reveal(eid("planc", k), open, list)).into_any_element()
-    }
-
-    /// The date under a message of yours: the hour today, else the day and the month ("5 dez").
-    fn message_date(i: &I18n, shell: &impl ShellReads, at: u64) -> String {
-        let now = shell.now_zoned();
-        let Ok(ts) = jiff::Timestamp::from_second(i64::try_from(at).unwrap_or(i64::MAX)) else { return String::new() };
-        let t = ts.to_zoned_datetime(now.time_zone().clone());
-        let months = i.t("months-short");
-        let months: Vec<&str> = months.split_whitespace().collect();
-        crate::chat_look::message_date((t.year(), t.month(), t.day(), t.hour(), t.minute()), (now.year(), now.month(), now.day()), &months)
     }
 
     /// A message of yours: its pictures and files, then the text in a bubble at the right. `cut` is `(session, item, open)` for a message

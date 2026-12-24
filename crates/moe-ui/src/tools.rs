@@ -43,21 +43,13 @@ pub fn tool_label(i: &I18n, t: &Tool, base: &str, p: &Pal, id: &ElementId) -> An
 impl Ui {
     /// The card for a call to one of Moe's own tools (None: draw the generic row).
     fn moe_card_for(&self, reads: &impl ShellReads, t: &Tool) -> Option<moe_core::moe_cards::MoeCard> {
-        use moe_core::moe_cards::{Lookup, State};
-        if t.server.as_deref() != Some("moe") {
-            return None;
-        }
-        let state = match t.status {
-            ToolStatus::Pending | ToolStatus::Running => State::Live,
-            ToolStatus::Done => State::Done,
-            ToolStatus::Failed => State::Failed,
-        };
+        use moe_core::moe_cards::{Lookup, card_of};
         let (card_title, card_code) = (|n: i64| reads.card_title(n), |n: i64| reads.card_code(n));
         let session = |v: &serde_json::Value| {
             let (key, num) = (v.as_str(), v.as_u64().or_else(|| v.as_str().and_then(|k| k.parse().ok())));
             reads.sessions().all().find(|s| key.is_some_and(|k| s.key() == k) || num == Some(s.id())).map(|s| (s.id(), s.card_id(), s.display_title().to_string()))
         };
-        moe_core::moe_cards::card(t.name.as_deref()?, t.input.as_ref().map_or(&serde_json::Value::Null, moe_core::ToolInput::value), &t.output, state, &Lookup { card_title: &card_title, card_code: &card_code, session: &session })
+        card_of(t, &Lookup { card_title: &card_title, card_code: &card_code, session: &session })
     }
 
     /// A Moe card row: icon, headline, card title, lane chip(s); a note under it (2 lines, all of
@@ -65,8 +57,7 @@ impl Ui {
     pub fn moe_card_header<V: ShellActions>(&self, i: &I18n, c: &moe_core::moe_cards::MoeCard, k: u64, open: bool, sid: u64, idx: usize, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         use moe_core::moe_cards::Target;
         let p = *p;
-        let args: Vec<(&str, moe_i18n::Value)> = c.args.iter().map(|(n, v)| (*n, if *n == "what" && v.starts_with("mc-") { i.t(v).into() } else { v.clone().into() })).collect();
-        let headline = i.ta(&c.key, &args).trim_end().to_string();
+        let headline = c.headline(i);
         let tint = if c.failed { crate::status::Status::Failed.color(&p) } else { p.muted };
         let glyph = if c.failed { crate::status::Status::Failed.icon().unwrap_or(c.icon) } else { c.icon };
         let chip = |lane: &str| {

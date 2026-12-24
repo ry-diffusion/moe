@@ -250,6 +250,76 @@ pub fn moved(text: &str) -> Option<Moved> {
     (lane(from) && lane(to)).then(|| Moved { id, title: title.to_string(), from: from.to_string(), to: to.to_string(), note })
 }
 
+/// The card of a call to one of Moe's own tools (None: it is drawn as any other tool).
+pub fn card_of(t: &crate::Tool, look: &Lookup) -> Option<MoeCard> {
+    use crate::ToolStatus as S;
+    if t.server.as_deref() != Some("moe") {
+        return None;
+    }
+    let state = match t.status {
+        S::Pending | S::Running => State::Live,
+        S::Done => State::Done,
+        S::Failed => State::Failed,
+    };
+    card(
+        t.name.as_deref()?,
+        t.input
+            .as_ref()
+            .map_or(&Value::Null, crate::ToolInput::value),
+        &t.output,
+        state,
+        look,
+    )
+}
+
+/// The cards of a note that only tells moves (the notes that waited together are one text); None for any other note.
+pub fn moved_cards(text: &str, card_code: &dyn Fn(i64) -> String) -> Option<Vec<MoeCard>> {
+    let piece = |(n, seg): (usize, &str)| {
+        if n == 0 {
+            moved(seg)
+        } else {
+            moved(&format!("[moe] {seg}"))
+        }
+    };
+    let card = |m: Moved| MoeCard {
+        icon: ph("columns"),
+        key: "mc-moved".into(),
+        args: vec![("n", card_code(m.id))],
+        title: Some(m.title),
+        lane: Some((m.from, m.to)),
+        detail: m.note,
+        failed: false,
+        live: false,
+        target: Some(Target::Card(m.id)),
+    };
+    text.split("\n[moe] ")
+        .enumerate()
+        .map(piece)
+        .map(|m| m.map(card))
+        .collect()
+}
+
+impl MoeCard {
+    /// What was done, in words.
+    pub fn headline(&self, i: &moe_i18n::I18n) -> String {
+        let args: Vec<(&str, moe_i18n::Value)> = self
+            .args
+            .iter()
+            .map(|(n, v)| {
+                (
+                    *n,
+                    if *n == "what" && v.starts_with("mc-") {
+                        i.t(v).into()
+                    } else {
+                        v.clone().into()
+                    },
+                )
+            })
+            .collect();
+        i.ta(&self.key, &args).trim_end().to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
