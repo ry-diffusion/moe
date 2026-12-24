@@ -342,7 +342,7 @@ impl Ui {
 
         let pick = self.design_pick_view(shell, &p, cx);
         let watcher_panel = self.watcher_panel_view(shell, project, &p, cx);
-        let pack_detail = self.pack_detail_view(shell.i18n(), &p, cx);
+        let pack_detail = self.pack_detail_view(shell, &p, cx);
         v_flex()
             .size_full()
             .relative()
@@ -1078,8 +1078,8 @@ impl Ui {
     }
 
     /// The details of a bundle (card #697), over the board: its own spec and log, then each member's. None when closed.
-    fn pack_detail_view<V: ShellReads + ShellActions>(&self, i: &moe_i18n::I18n, p: &Pal, cx: &mut Context<V>) -> Option<AnyElement> {
-        let p = *p;
+    fn pack_detail_view<V: ShellReads + ShellActions>(&self, shell: &V, p: &Pal, cx: &mut Context<V>) -> Option<AnyElement> {
+        let (i, p) = (shell.i18n(), *p);
         let mono = cx.theme().mono_font_family.clone();
         let d = self.board.pack_detail.as_ref()?;
         let pack = d.pack;

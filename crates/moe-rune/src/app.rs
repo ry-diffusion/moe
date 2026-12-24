@@ -151,6 +151,10 @@ pub fn app(state: State) -> App<State> {
         scenes: &[
             ("ready", |s| fixture::scene(s, Scenario::Ready, false)),
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
+            ("card", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.card_open = Some(12);
+            }),
             ("no-answer", |s| {
                 fixture::scene(s, Scenario::NoAnswer, false)
             }),
