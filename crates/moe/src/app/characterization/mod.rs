@@ -160,6 +160,19 @@ pub(crate) fn settle_layout(vcx: &mut VisualTestContext, sels: &[&'static str]) 
     panic!("the layout never settled: {sels:?}");
 }
 
+/// The quickest of up to 3 measures, stopping at the first one under `limit`: work really done on the thread shows in all of them, a
+/// hiccup of a loaded machine does not (card #1124). `measure` times only its own work, with its setup outside the clock.
+pub(crate) fn quickest(limit: std::time::Duration, mut measure: impl FnMut() -> std::time::Duration) -> std::time::Duration {
+    let mut best = measure();
+    for _ in 1..3 {
+        if best < limit {
+            break;
+        }
+        best = best.min(measure());
+    }
+    best
+}
+
 /// The answer of a task the shell started (card #540: a board command, a spawned coordinator): the Host and the shell run what was
 /// queued, then the task is polled to its end. No sleeps.
 pub(crate) fn finish<T: 'static>(m: &Entity<Moe>, vcx: &mut VisualTestContext, task: gpui::Task<T>) -> T {
