@@ -15,6 +15,7 @@ use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, C
 
 use crate::actor::HostHandle;
 use crate::client_write::{Answer, refuse};
+use crate::github_sync;
 use crate::host::Host;
 use crate::hub::Hub;
 use crate::orchestra::bundle::{BundleEdit, apply_edit};
@@ -64,6 +65,10 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::GetAdr { .. }
             | Command::SetBaseBranch { .. }
             | Command::MigrateSessions { .. }
+            | Command::GetGithubBoard { .. }
+            | Command::SetGithubBoard { .. }
+            | Command::PreviewGithubBoard { .. }
+            | Command::SetCardPublic { .. }
     )
 }
 
@@ -102,7 +107,7 @@ impl Host {
     }
 
     /// A card that changed without a move: the cache now, the clients, then the board as after any change.
-    fn card_edited(&mut self, card: Card) {
+    pub(crate) fn card_edited(&mut self, card: Card) {
         self.put_card_in_cache(&card);
         let view = self.card_view(&card, &Shown::Lean);
         self.park_card_moved(CardMoved { card, view });
@@ -116,7 +121,8 @@ async fn on<R: Send + 'static>(h: &HostHandle, f: impl FnOnce(&mut Host) -> Resu
     h.call_async("board_command", f).await.unwrap_or_else(|| Err(closing()))
 }
 
-async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
+/// One of the commands of [`is_board_command`], for a client or for the interface in the same process.
+pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
     match cmd.clone() {
         Command::GetCardLog { card } => {
             on(h, move |h| h.card(card)).await?;
@@ -293,6 +299,24 @@ async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
                 Ok(Migrating { sessions }.into())
             })
             .await
+        }
+        Command::GetGithubBoard { project } => {
+            let key = on(h, move |h| h.listed(&project).map(|p| project_key(&p))).await?;
+            Ok(github_sync::status(&key).await?.into())
+        }
+        Command::SetGithubBoard { project, board } => {
+            let key = on(h, move |h| h.listed(&project).map(|p| project_key(&p))).await?;
+            github_sync::set_board(h, &key, board).await.map(|()| Reply::Ack)
+        }
+        Command::PreviewGithubBoard { project } => {
+            let key = on(h, move |h| h.listed(&project).map(|p| project_key(&p))).await?;
+            Ok(github_sync::preview(h, &key).await?.into())
+        }
+        Command::SetCardPublic { card, public } => {
+            on(h, move |h| h.card(card)).await?;
+            let saved = store::call("card public", move |db| db.set_card_public(card, public)).await.ok_or_else(closing)?;
+            h.post(move |h| h.card_edited(saved));
+            Ok(Reply::Ack)
         }
         other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a board command", other.kind()))),
     }

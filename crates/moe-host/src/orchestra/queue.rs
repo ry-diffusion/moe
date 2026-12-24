@@ -73,7 +73,7 @@ impl Host {
     /// The ready queue of `project` from the cards cache: inbox cards with no open blocker, in start order.
     pub fn queue_ready(&self, project: &Path) -> Vec<i64> {
         let key = project_key(project);
-        let mine: Vec<Card> = self.cards_sorted.iter().filter(|c| c.project == key).cloned().collect();
+        let mine: Vec<Card> = self.cards_sorted.iter().filter(|c| c.project == key && c.person.is_none()).cloned().collect();
         moe_db::queue_order(&mine).into_iter().filter(|id| self.card_meta.get(id).is_none_or(|m| m.blockers.is_empty())).collect()
     }
 

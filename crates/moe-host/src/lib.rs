@@ -33,6 +33,8 @@ pub mod connect;
 pub mod deliver;
 pub mod design_link;
 pub mod edit;
+pub mod github;
+pub mod github_sync;
 pub mod host;
 pub mod headless_write;
 pub mod hub;
