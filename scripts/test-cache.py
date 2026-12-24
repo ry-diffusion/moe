@@ -1,174 +1,184 @@
 #!/usr/bin/env python3
-"""Per-binary test result cache for the integrate gate (card #838, ADR 0117, amends ADR 0105).
+"""Memory of the tests that already passed, for the card and the integrate gates (ADR 0117, amended by ADR 0154).
 
     python3 -I scripts/test-cache.py -- cargo nextest run --workspace --profile full -E 'not package(moe-daemon)'
 
-A test binary (what nextest runs) that passed whole, with no flaky retry, and whose key is unchanged is left out of the next run with
-`not binary_id(=...)`. The key is the sha256 of: the binary, every file of its crate (fixtures, goldens), the data dirs tests read across
-crates (wit, plugins, assets, scripts, bench, .config, .moe, bundle.sh, root manifests and lock), the nextest profile name and .config/nextest.toml,
-the toolchain (`cargo -vV`) and this script's version. Never skipped: a binary holding a test of the run-alone group of
-.config/nextest.toml (clock, network, environment), a binary whose sources reach outside its crate or into target/, and any binary when
-anything here is in doubt: every failure of the cache logic runs the plain command. MOE_GATE_NO_CACHE=1 turns it off for a run.
-MOE_GATE_CACHE_DIR is the cache directory (Moe exports one per project); entries rotate by age and count.
+A test that passed at the first try is left out of the next runs while the key of its binary is the same. The key is made of what the binary
+is built from and reads, never of where it was built, so every checkout of the machine (both slots of a build host) shares the results: the
+sources of its crate and of the workspace crates it depends on, the data dirs in SHARED, the root manifests and lock, .config/nextest.toml,
+the toolchain, cargo's configuration and the build arguments. A binary whose sources reach a file outside that is keyed by the whole tree.
+VERSION is not in the key of a crate that only gets it through a dependency: a bump after every landing would forget everything.
+Always run: a test that needed a retry, a binary that reads target/ of the workspace, and everything when anything here is in doubt (the
+plain command runs). There is no periodic full run, by the user's choice (ADR 0154): MOE_GATE_NO_CACHE=1 runs every test, by hand.
+MOE_GATE_CACHE_DIR is the directory; entries rotate by age and count.
 """
 import hashlib
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
 
-VERSION = "1"
+FORMAT = "2"
 MAX_ENTRIES = 3000
+# A command line argument on Linux is at most 128 KB; past this a binary runs whole instead of test by test.
+MAX_FILTER = 90_000
 MAX_AGE_DAYS = 30
 # Data dirs (relative to the workspace root) that tests read across crates. They go into every key.
 SHARED = ("wit", "plugins", "assets", "scripts", "bench", ".config", ".moe")
 SHARED_FILES = ("bundle.sh", "Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")
-SKIP_DIRS = {"target", ".git", "node_modules", "__pycache__"}
 
 
 def log(msg):
     print(f"[test-cache] {msg}", flush=True)
 
 
-def sha_file(path, h):
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
+def read_tree(ws_root):
+    """{path relative to the root: sha256} of every file git knows or would add, as it is on the disk now."""
+    names = out(["git", "-C", ws_root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]).split("\0")
+    tree = {}
+    for n in filter(None, names):
+        p = os.path.join(ws_root, n)
+        if os.path.islink(p):
+            tree[n] = "link " + os.readlink(p)
+        elif os.path.isfile(p):
+            with open(p, "rb") as f:
+                tree[n] = hashlib.sha256(f.read()).hexdigest()
+    return tree
 
 
-def hash_tree(root, rel_base=None):
-    """sha256 over (relative path, content) of every file under `root`, sorted; target/ and .git/ left out."""
+def digest(tree, wanted):
     h = hashlib.sha256()
-    base = rel_base or root
-    for d, dirs, files in os.walk(root):
-        dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS)
-        for name in sorted(files):
-            p = os.path.join(d, name)
-            h.update(os.path.relpath(p, base).encode() + b"\0")
-            try:
-                sha_file(p, h)
-            except OSError:
-                h.update(b"unreadable")
+    for n in sorted(tree):
+        if wanted(n):
+            h.update(n.encode() + b"\0" + tree[n].encode() + b"\0")
     return h.hexdigest()
 
 
-def shared_hash(ws_root):
-    h = hashlib.sha256()
-    for name in SHARED:
-        p = os.path.join(ws_root, name)
-        if os.path.isdir(p):
-            h.update(name.encode() + hash_tree(p, ws_root).encode())
-    for name in SHARED_FILES:
-        p = os.path.join(ws_root, name)
-        if os.path.isfile(p):
-            h.update(name.encode())
-            sha_file(p, h)
-    return h.hexdigest()
+def is_shared(path):
+    return path in SHARED_FILES or path.split("/")[0] in SHARED
 
 
-def make_key(binary_sha, crate_sha, shared_sha, profile, profile_file_sha, toolchain, binary_id):
-    h = hashlib.sha256()
-    for part in (VERSION, binary_id, binary_sha, crate_sha, shared_sha, profile, profile_file_sha, toolchain):
-        h.update(part.encode() + b"\0")
-    return h.hexdigest()
+def closure(packages, name):
+    """The workspace crates `name` is built from, itself left out: its own dependencies of every kind, then theirs without the dev ones."""
+    seen, todo = set(), [(name, True)]
+    while todo:
+        n, dev = todo.pop()
+        for d in packages[n]["deps"]:
+            if d["name"] in packages and (dev or d["kind"] != "dev") and d["name"] not in seen and d["name"] != name:
+                seen.add(d["name"])
+                todo.append((d["name"], False))
+    return seen
 
 
-def read_sources(crate_dir, kind, name):
-    """The .rs text a binary was built from: src/ for a lib or bin, tests/<name>.rs (or tests/<name>/) for an integration test."""
-    paths = []
-    if kind == "test":
-        f = os.path.join(crate_dir, "tests", name + ".rs")
-        if os.path.isfile(f):
-            paths.append(f)
-        d = os.path.join(crate_dir, "tests", name)
-        if os.path.isdir(d):
-            paths += [os.path.join(a, b) for a, _, fs in os.walk(d) for b in fs if b.endswith(".rs")]
-    else:
-        src = os.path.join(crate_dir, "src")
-        paths = [os.path.join(a, b) for a, _, fs in os.walk(src) for b in fs if b.endswith(".rs")]
-    out = []
-    for p in paths:
-        try:
-            with open(p, encoding="utf-8", errors="replace") as f:
-                out.append(f.read())
-        except OSError:
-            return None
-    return "\n".join(out) if out else None
+def built_from(path, crate_dir, own=None):
+    """Whether `path` (relative to the root) can change the binary. Of a dependency (no `own`), not its tests. Of its own crate, `own` says
+    which .rs of tests/ and the like count; what else is there (fixtures, goldens) counts for every binary: a unit test may read it."""
+    if not path.startswith(crate_dir + "/"):
+        return False
+    rest = path[len(crate_dir) + 1 :]
+    if not rest.startswith(("tests/", "benches/", "examples/")):
+        return True
+    return own is not None and (not rest.endswith(".rs") or own(rest))
 
 
-def reads_outside(text):
-    """Why a binary's sources reach outside its crate (so its crate hash does not cover what it reads), or None.
-
-    A `CARGO_MANIFEST_DIR/../<dir>` path into SHARED is covered by the key; anything else (another crate, the workspace root,
-    `ancestors()`, `target/`) is not. Unknown source (None) counts as outside."""
-    if text is None:
-        return "sources not found"
-    if re.search(r"target/(debug|release)", text):
-        return "reads target/"
-    for m in re.finditer(r"CARGO_MANIFEST_DIR", text):
-        snippet = text[m.start() : m.start() + 240].split(";")[0]
-        if re.search(r"ancestors\(|\.parent\(", snippet):
-            return "walks up from the manifest dir"
-        if ".." in snippet:
-            comp = re.search(r"(?:\.\./)+([A-Za-z0-9_.-]+)", snippet)
-            if not comp or comp.group(1) not in SHARED:
-                return "reads outside the crate (" + (comp.group(1) if comp else "..") + ")"
-    return None
+def test_sources(ws_root, crate_dir, tree, kind, name, others):
+    """`own` of [`built_from`]: a lib or a bin has no .rs there; an integration test has all but the other tests of the crate it does not name."""
+    if kind != "test":
+        return lambda rest: False
+    text = ""
+    for n in tree:
+        if n == f"{crate_dir}/tests/{name}.rs" or n.startswith(f"{crate_dir}/tests/{name}/") and n.endswith(".rs"):
+            with open(os.path.join(ws_root, n), encoding="utf-8", errors="replace") as f:
+                text += f.read()
+    left_out = {o for o in others if o != name and not re.search(rf"\bmod {re.escape(o)}\b|{re.escape(o)}(?:\.rs|/)", text)}
+    return lambda rest: rest.split("/")[1].removesuffix(".rs") not in left_out
 
 
-def run_alone_filter(toml_text):
-    """The `filter` of the nextest override that has `threads-required = "num-test-threads"` (the run-alone group), or None."""
-    for block in re.split(r"(?m)^\[\[", toml_text):
-        if re.search(r"(?m)^threads-required\s*=\s*\"num-test-threads\"", block):
-            m = re.search(r"(?m)^filter\s*=\s*'([^']*)'", block)
-            if m:
-                return m.group(1)
-    return None
+INCLUDE = re.compile(r'(?:include(?:_str|_bytes)?!\s*\(\s*|#\[path\s*=\s*)"([^"]*\.\.[^"]*)"')
 
 
-def junit_verdicts(xml_text):
-    """{binary id: True} for each testsuite that passed whole: no failure, no error, no flaky rerun, at least one test."""
-    out = {}
-    root = ET.fromstring(xml_text)
-    for suite in root.iter("testsuite"):
-        name = suite.get("name")
-        clean = int(suite.get("tests", "0")) > 0 and int(suite.get("failures", "0")) == 0 and int(suite.get("errors", "0")) == 0
+# A test module written in place, as rustfmt leaves it: to the brace that closes it in the first column.
+TEST_MOD = re.compile(r"(?ms)^#\[cfg\(test\)\]\s*(?:pub(?:\([a-z]+\))? )?mod \w+ \{.*?^\}")
+
+
+def reaches(ws_root, files, crate_dir, own):
+    """What these sources (relative paths, all of `crate_dir`) name outside their folder: {path from the root: the file that names it}.
+    "." is anything a path walks up to. An ignored test does not count, it does not run; nor do the tests of a dependency (not `own`)."""
+    found = {}
+    for name in files:
+        with open(os.path.join(ws_root, name), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if not own:
+            text = TEST_MOD.sub("", text)
+        for m in INCLUDE.finditer(text):
+            found.setdefault(posixpath.normpath(posixpath.join(posixpath.dirname(name), m.group(1))), name)
+        for m in re.finditer(r"CARGO_MANIFEST_DIR", text):
+            snippet = text[m.start() : m.start() + 240].split(";")[0]
+            up = re.search(r"((?:\.\./)+[A-Za-z0-9_./-]+)", snippet)
+            if "#[ignore" in text[max(0, m.start() - 400) : m.start()]:
+                continue
+            if re.search(r"ancestors\(|\.parent\(", snippet) or (".." in snippet and not up):
+                found.setdefault(".", name)
+            elif up:
+                found.setdefault(posixpath.normpath(posixpath.join(crate_dir, up.group(1))), name)
+    return found
+
+
+def junit_passes(xml_text):
+    """{binary id: {test: seconds}} of the tests that passed at the first try."""
+    bad = ("flakyFailure", "flakyError", "rerunFailure", "rerunError", "failure", "error", "skipped")
+    passed = {}
+    for suite in ET.fromstring(xml_text).iter("testsuite"):
         for case in suite.iter("testcase"):
-            for tag in ("flakyFailure", "flakyError", "rerunFailure", "rerunError", "failure", "error"):
-                if case.find(tag) is not None:
-                    clean = False
-        out[name] = clean
-    return out
+            if all(case.find(tag) is None for tag in bad):
+                passed.setdefault(suite.get("name"), {})[case.get("name")] = float(case.get("time") or 0)
+    return passed
 
 
-def skip_filter(orig, ids):
-    """The nextest filterset that keeps `orig` and leaves out the binaries `ids`."""
-    if not ids:
+def esc(name):
+    return name.replace("\\", "\\\\").replace(")", "\\)")
+
+
+def run_filter(orig, skip, partial):
+    """The nextest filterset that keeps `orig`, leaves out the binaries `skip` and of each in `partial` runs only the tests given."""
+    if not skip and not partial:
         return orig
-    skip = " | ".join("binary_id(=" + i.replace(")", "\\)") + ")" for i in sorted(ids))
-    return f"({orig}) & not ({skip})" if orig else f"not ({skip})"
+    ids = " | ".join(f"binary_id(={esc(i)})" for i in sorted(set(skip) | set(partial)))
+    keep = [f"not ({ids})"]
+    for bid in sorted(partial):
+        keep.append(f"(binary_id(={esc(bid)}) & ({' | '.join(f'test(={esc(t)})' for t in sorted(partial[bid]))}))")
+    mine = " | ".join(keep)
+    return f"({orig}) & ({mine})" if orig else mine
 
 
 class Cache:
     def __init__(self, directory):
         self.dir = directory
 
-    def has(self, key):
-        p = os.path.join(self.dir, key + ".json")
-        if os.path.isfile(p):
-            os.utime(p, None)  # a hit keeps the entry young for the rotation
-            return True
-        return False
+    def path(self, key):
+        return os.path.join(self.dir, key + ".json")
 
-    def put(self, key, meta):
+    def passed(self, key):
+        """The tests that passed under `key`; a hit keeps the entry young for the rotation."""
+        try:
+            with open(self.path(key), encoding="utf-8") as f:
+                tests = set(json.load(f)["passed"])
+            os.utime(self.path(key), None)
+            return tests
+        except (OSError, ValueError, KeyError, TypeError):
+            return set()
+
+    def add(self, key, binary_id, tests):
+        """Two runs may write one entry at once: the last wins, and what the other had runs again."""
         os.makedirs(self.dir, exist_ok=True)
-        tmp = os.path.join(self.dir, key + ".tmp")
-        with open(tmp, "w") as f:
-            json.dump(meta, f)
-        os.replace(tmp, os.path.join(self.dir, key + ".json"))
+        tmp = f"{self.path(key)[:-5]}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"binary_id": binary_id, "passed": sorted(self.passed(key) | set(tests))}, f)
+        os.replace(tmp, self.path(key))
 
     def rotate(self, max_entries=MAX_ENTRIES, max_age_days=MAX_AGE_DAYS, now=None):
         """Drops entries older than `max_age_days`, then the oldest beyond `max_entries`. Returns how many went."""
@@ -195,13 +205,13 @@ class Cache:
         return gone
 
 
-def cache_dir(ws_root):
+def cache_dir():
     env = os.environ.get("MOE_GATE_CACHE_DIR")
     if env:
         return env
     home = os.path.expanduser("~")
     base = os.path.join(home, "Library/Application Support/Moe") if sys.platform == "darwin" else os.path.join(os.environ.get("XDG_DATA_HOME", os.path.join(home, ".local/share")), "moe")
-    return os.path.join(base, "gate-cache", hashlib.sha1(ws_root.encode()).hexdigest()[:12])
+    return os.path.join(base, "gate-cache", "shared")  # the key does not depend on the checkout, so all of them share it
 
 
 def out(args):
@@ -251,59 +261,87 @@ def profile_of(run_args):
     return "default"
 
 
+def build_env():
+    """What changes a build besides the sources: cargo's own configuration and the flags in the environment."""
+    h = hashlib.sha256()
+    home = os.environ.get("CARGO_HOME", os.path.join(os.path.expanduser("~"), ".cargo"))
+    for n in ("config.toml", "config"):
+        try:
+            with open(os.path.join(home, n), "rb") as f:
+                h.update(f.read())
+        except OSError:
+            pass
+    for k in sorted(os.environ):
+        if k in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER") or k.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_RUSTFLAGS")) and k != "CARGO_TARGET_DIR":
+            h.update(f"{k}={os.environ[k]}\0".encode())
+    return h.hexdigest()
+
+
+def binary_keys(ws_root, tree, metadata, binaries, common):
+    """{binary id: key} and {binary id: why it has none, or why the whole tree is its key}."""
+    packages = {}
+    for p in metadata["packages"]:
+        d = os.path.relpath(os.path.dirname(p["manifest_path"]), ws_root).replace(os.sep, "/")
+        packages[p["name"]] = {"dir": d, "id": p["id"], "tests": [t["name"] for t in p["targets"] if "test" in t["kind"]], "deps": [{"name": x["name"], "kind": x.get("kind")} for x in p["dependencies"] if x.get("path")]}
+    names = {p["id"]: n for n, p in packages.items()}
+    shared, whole = digest(tree, is_shared), digest(tree, lambda n: True)
+    keys, notes, reached = {}, {}, {}
+    for bid, b in binaries.items():
+        name = names.get(b.get("package-id"))
+        if name is None:
+            notes[bid] = "always runs: unknown package"
+            continue
+        home, target = packages[name]["dir"], b.get("binary-name", "")
+        own = test_sources(ws_root, home, tree, b.get("kind", ""), target, packages[name]["tests"])
+        deps = [packages[d]["dir"] for d in closure(packages, name)]
+
+        def mine(n):
+            return built_from(n, home, own) or any(built_from(n, d) for d in deps)
+
+        outside = {}
+        for d in [home] + deps:
+            which = (d, bid if d == home else "")
+            if which not in reached:
+                sources = [n for n in tree if n.endswith(".rs") and (built_from(n, home, own) if d == home else built_from(n, d))]
+                reached[which] = reaches(ws_root, sources, d, d == home)
+            outside.update({p: f for p, f in reached[which].items() if not (is_shared(p) or mine(p) or p == "VERSION" and d != home)})
+        if any(p.split("/")[0] == "target" for p in outside):
+            notes[bid] = "always runs: it reads target/"
+            continue
+        if outside:
+            p = min(outside)
+            notes[bid] = f"keyed by the whole tree: {outside[p]} reads {'files up from its crate' if p == '.' else p}"
+        h = hashlib.sha256()
+        for part in (FORMAT, bid, whole if outside else digest(tree, mine), shared, common):
+            h.update(part.encode() + b"\0")
+        keys[bid] = h.hexdigest()
+    return keys, notes
+
+
 def plan(run_args, ws_root, cache):
-    """Which binaries to skip. Returns (binaries, skip ids, keys by id, counters) or raises (the caller runs everything)."""
+    """What to leave out: ({binary: its tests}, binaries to skip, {binary: tests still to run}, keys, notes, report), or raises (all of it runs)."""
     la = list_args(run_args)
     if la is None:
         raise RuntimeError("a nextest argument the cache does not know")
-    meta = json.loads(out(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
-    crates = {p["id"]: os.path.dirname(p["manifest_path"]) for p in meta["packages"]}
-    listing = json.loads(out(["cargo", "nextest", "list", "--list-type", "binaries-only", "--message-format", "json"] + la))
-    binaries = listing["rust-binaries"]
-    toml_path = os.path.join(ws_root, ".config/nextest.toml")
-    with open(toml_path, encoding="utf-8") as f:
-        toml_text = f.read()
-    alone_filter = run_alone_filter(toml_text)
-    if not alone_filter:
-        raise RuntimeError("no run-alone group found in .config/nextest.toml")
-    suites = json.loads(out(["cargo", "nextest", "list", "--list-type", "full", "--message-format", "json"] + la + ["-E", alone_filter]))["rust-suites"]
-    total_cases = sum(len(s.get("testcases", {})) for s in suites.values())
-    if total_cases == 0:
+    metadata = json.loads(out(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
+    suites = json.loads(out(["cargo", "nextest", "list", "--list-type", "full", "--message-format", "json"] + la))["rust-suites"]
+    tests = {bid: {n for n, c in s.get("testcases", {}).items() if not c.get("ignored")} for bid, s in suites.items()}
+    if not any(tests.values()):
         raise RuntimeError("the full listing has no tests")
-    alone = set()
-    for bid, s in suites.items():
-        for c in s.get("testcases", {}).values():
-            fm = c.get("filter-match")
-            if fm is None or fm.get("status") == "matches":  # no verdict means unknown: alone
-                alone.add(bid)
-                break
-    profile = profile_of(run_args)
-    h = hashlib.sha256(toml_text.encode()).hexdigest()
-    toolchain = out(["cargo", "-vV"])
-    shared = shared_hash(ws_root)
-    skip, keys, notes = set(), {}, {"alone": 0, "outside": 0, "nokey": 0}
-    crate_hashes = {}
-    for bid, b in binaries.items():
-        if bid in alone:
-            notes["alone"] += 1
-            continue
-        cdir = crates.get(b.get("package-id"))
-        if not cdir or not os.path.isfile(b.get("binary-path", "")):
-            notes["nokey"] += 1
-            continue
-        why = reads_outside(read_sources(cdir, b.get("kind", ""), b.get("binary-name", "")))
-        if why:
-            notes["outside"] += 1
-            continue
-        if cdir not in crate_hashes:
-            crate_hashes[cdir] = hash_tree(cdir)
-        bh = hashlib.sha256()
-        sha_file(b["binary-path"], bh)
-        key = make_key(bh.hexdigest(), crate_hashes[cdir], shared, profile, h, toolchain, bid)
-        keys[bid] = key
-        if cache.has(key):
+    # The profiles of the gates are the same but for the name (.config/nextest.toml is in SHARED); the other arguments change the features.
+    build = [a for i, a in enumerate(la) if a != "--profile" and (i == 0 or la[i - 1] != "--profile")]
+    common = "\0".join([out(["cargo", "-vV"]), build_env(), *build])
+    keys, notes = binary_keys(ws_root, read_tree(ws_root), metadata, suites, common)
+    skip, partial = set(), {}
+    for bid, key in keys.items():
+        left = tests[bid] - cache.passed(key)
+        if not left:
             skip.add(bid)
-    return binaries, skip, keys, notes
+        elif left != tests[bid]:
+            partial[bid] = left
+    while partial and len(run_filter("", skip, partial)) > MAX_FILTER:
+        del partial[max(partial, key=lambda b: len(partial[b]))]
+    return tests, skip, partial, keys, notes, os.path.join(metadata["target_directory"], "nextest", profile_of(run_args), "junit.xml")
 
 
 def main(argv):
@@ -316,49 +354,40 @@ def main(argv):
         return subprocess.call(cmd)
     run_args = cmd[3:]
     if os.environ.get("MOE_GATE_NO_CACHE") == "1":
-        log("off (MOE_GATE_NO_CACHE=1): every test binary runs")
+        log("off (MOE_GATE_NO_CACHE=1): every test runs")
         return subprocess.call(cmd)
-    ws_root = os.getcwd()
-    cache = Cache(cache_dir(ws_root))
+    cache = Cache(cache_dir())
     try:
-        binaries, skip, keys, notes = plan(run_args, ws_root, cache)
+        tests, skip, partial, keys, notes, junit = plan(run_args, os.getcwd(), cache)
+        if os.path.exists(junit):
+            os.remove(junit)
     except Exception as e:  # any doubt: the plain command
-        log(f"cache not used ({e}): every test binary runs")
+        log(f"not used ({e}): every test runs")
         return subprocess.call(cmd)
     rest, orig = split_filter(run_args)
     # With every binary skipped nextest would fail on "no tests to run": the run passes on none.
     extra = [] if any(a.startswith("--no-tests") for a in rest) else ["--no-tests=pass"]
-    final = ["cargo", "nextest", "run"] + rest + extra + ["-E", skip_filter(orig, skip)] if skip else cmd
-    profile = profile_of(run_args)
-    junit = None
-    try:
-        target = json.loads(out(["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
-        junit = os.path.join(target, "nextest", profile, "junit.xml")
-        if os.path.exists(junit):
-            os.remove(junit)
-    except Exception:
-        junit = None
-    log(f"{len(binaries)} test binaries: {len(skip)} skipped by cache, {len(binaries) - len(skip)} run")
-    if skip:
-        log("skipped: " + ", ".join(sorted(skip)))
+    final = ["cargo", "nextest", "run"] + rest + extra + ["-E", run_filter(orig, skip, partial)] if skip or partial else cmd
+    left_out = sum(len(tests[b]) for b in skip) + sum(len(tests[b]) - len(t) for b, t in partial.items())
+    log(f"{len(tests)} test binaries: {len(skip)} left out whole and {len(partial)} in part, {left_out} of {sum(map(len, tests.values()))} tests already passed as they are")
+    for bid in sorted(notes):
+        log(f"  {bid}: {notes[bid]}")
     rc = subprocess.call(final)
     written = 0
-    # Only a green run writes: a binary that passed whole, with no flaky retry, in a run that passed.
-    if rc == 0 and junit and os.path.isfile(junit):
-        try:
-            with open(junit, encoding="utf-8") as f:
-                verdicts = junit_verdicts(f.read())
-            for bid, key in keys.items():
-                if bid not in skip and verdicts.get(bid) is True:
-                    cache.put(key, {"binary_id": bid, "profile": profile, "at": int(time.time())})
-                    written += 1
-        except Exception as e:
-            log(f"results not recorded ({e})")
-    gone = cache.rotate()
-    log(
-        f"summary: {len(binaries)} binaries, {len(binaries) - len(skip)} ran, {len(skip)} skipped by cache, "
-        f"{notes['alone']} run-alone and {notes['outside'] + notes['nokey']} not cacheable always run, {written} recorded, {gone} rotated out"
-    )
+    try:
+        with open(junit, encoding="utf-8") as f:
+            passes = junit_passes(f.read())
+        # A failed run counts too: nextest runs each test in a process of its own, so one that failed says nothing about the others.
+        for bid, ts in passes.items():
+            if bid in keys:
+                cache.add(keys[bid], bid, ts)
+                written += len(ts)
+        log("slowest:")
+        for s, b, t in sorted(((s, b, t) for b, ts in passes.items() for t, s in ts.items()), reverse=True)[:15]:
+            log(f"  {s:6.1f} s  {b} {t}")
+    except Exception as e:
+        log(f"results not recorded ({e})")
+    log(f"summary: {left_out} tests left out, {written} recorded, {cache.rotate()} entries rotated out")
     return rc
 
 
