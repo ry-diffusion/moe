@@ -11,9 +11,31 @@ use crate::kit::lens::LensCompositor;
 use crate::model::{Effect, Event, Model, step};
 use crate::view::view;
 
-/// Makes the connection. Called once, while the window is being made, so it must return at once: a connector starts its own thread and calls the
-/// waker when something arrived.
-pub type Connect = Box<dyn FnOnce(Waker) -> Box<dyn Client>>;
+/// Makes a client. It is called on the interface's thread, so it must return at once: a connector starts its own thread and calls the waker when
+/// something arrived or the link changed. It is called again each time the person comes back to the connection.
+pub type Connect = Box<dyn Fn(Waker) -> Box<dyn Client + Send>>;
+
+/// A Host this window can show. How to reach it (address, pairing, token) is known only to `connect` (ADR 0138 item 4).
+pub struct Connection {
+    pub name: String,
+    pub connect: Connect,
+}
+
+/// The client in use. Closing one may wait for its thread, 10 s in the middle of a connect, so it is closed on a thread of its own.
+struct InUse(Option<Box<dyn Client + Send>>);
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        if let Some(client) = self.0.take() {
+            let closing = std::thread::Builder::new()
+                .name("moe-rune-close".into())
+                .spawn(move || drop(client));
+            if let Err(error) = closing {
+                tracing::warn!(%error, "no thread to close the connection on; closed here");
+            }
+        }
+    }
+}
 
 pub struct State {
     pub model: Model,
@@ -25,14 +47,16 @@ pub struct State {
     pub reduce_motion: bool,
     /// Draws the floating surface as glass. Off: it is solid until the user decides about glass, and the lens is here only to be measured.
     pub lens: bool,
-    pub(crate) connect: Option<Connect>,
+    pub(crate) connections: Vec<Connection>,
     pub(crate) open_first: Option<String>,
-    client: Option<Box<dyn Client>>,
+    client: InUse,
+    waker: Option<Waker>,
     started: bool,
 }
 
 impl State {
-    pub fn new(lang: Lang, connect: Connect) -> Self {
+    /// The window starts on the first connection.
+    pub fn new(lang: Lang, connections: Vec<Connection>) -> Self {
         Self {
             model: Model::default(),
             i18n: I18n::new(lang),
@@ -40,9 +64,10 @@ impl State {
             pressed: None,
             reduce_motion: false,
             lens: false,
-            connect: Some(connect),
+            connections,
             open_first: None,
-            client: None,
+            client: InUse(None),
+            waker: None,
             started: false,
         }
     }
@@ -58,8 +83,16 @@ impl State {
         for effect in effects {
             match effect {
                 Effect::Redraw => redraw = true,
+                Effect::Connect(to) => {
+                    self.client = InUse(None);
+                    if let (Some(to), Some(waker)) = (self.connections.get(to), &self.waker) {
+                        self.client = InUse(Some((to.connect)(waker.clone())));
+                    } else {
+                        tracing::error!(to, "there is no such connection");
+                    }
+                }
                 Effect::Ask { read, attempt } => {
-                    let Some(client) = self.client.as_mut() else {
+                    let Some(client) = self.client.0.as_mut() else {
                         continue;
                     };
                     let id = client.send(read.command(self.model.page));
@@ -75,16 +108,21 @@ const PATIENCE: WakeKey = WakeKey::new(1);
 
 /// Before each frame: what arrived goes in, then the clock, then the next time the clock matters is asked for. It never waits.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let arrived = s.client.as_mut().map(|c| c.poll()).unwrap_or_default();
+    // The link is read before the envelopes and told after them: what it says is never newer than the failures already taken in.
+    let link = s.client.0.as_ref().and_then(|c| c.link());
+    let arrived = s.client.0.as_mut().map(|c| c.poll()).unwrap_or_default();
     let mut changed = false;
     for env in arrived {
         changed |= s.send(now, Event::Arrived(env));
     }
     if !std::mem::replace(&mut s.started, true) {
-        changed |= s.send(now, Event::Start);
+        changed |= s.send(now, Event::Connect(0));
         if let Some(key) = s.open_first.take() {
             changed |= s.send(now, Event::Open(key));
         }
+    }
+    if let Some(link) = link {
+        changed |= s.send(now, Event::Link(link));
     }
     changed |= s.send(now, Event::Tick);
     // Keyed, so an answer also cancels the wake its wait had asked for: "never" is infinity.
@@ -93,9 +131,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn setup(s: &mut State, waker: Waker) {
-    if let Some(connect) = s.connect.take() {
-        s.client = Some(connect(waker));
-    }
+    s.waker = Some(waker);
 }
 
 /// The app around `state`. The scenes replace it with made-up data, for the headless flags (`--scene`).

@@ -131,3 +131,123 @@ fn a_new_item_goes_to_the_end_and_a_gap_asks_for_the_page_again() {
         }
     )));
 }
+
+fn sessions(id: u64, count: usize) -> Event {
+    arrived(Wire::Reply {
+        id: RequestId(id),
+        reply: SessionsReply {
+            note: None,
+            sessions: (0..count).map(fixture::session).collect(),
+        }
+        .into(),
+    })
+}
+
+/// What a client answers by itself when the link cannot carry a request.
+fn lost(id: u64) -> Event {
+    Event::Arrived(Envelope {
+        v: PROTOCOL,
+        seq: 0,
+        ts: 0,
+        event: Wire::Error {
+            id: Some(RequestId(id)),
+            error: ProtoError::new(ErrorCode::NotAvailable, "not connected"),
+        },
+    })
+}
+
+fn up() -> Event {
+    Event::Link(Link::Connected { head_seq: 1 })
+}
+
+fn asked(effects: Effects<Effect>) -> Vec<Read> {
+    effects
+        .into_iter()
+        .filter_map(|e| match e {
+            Effect::Ask { read, .. } => Some(read),
+            Effect::Connect(_) | Effect::Redraw => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_gap_seen_while_the_page_is_on_its_way_does_not_ask_again() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Open("s1".into()), 1);
+    run(&mut m, 0.0, page(1, "seven"), 0);
+    let append = |index| {
+        arrived(Wire::ItemAppended {
+            session_id: "s1".into(),
+            index,
+            item: fixture::item(0),
+        })
+    };
+    run(&mut m, 1.0, append(12), 2);
+    assert_eq!(asked(step(&mut m, 1.0, append(13))), []);
+    run(&mut m, 2.0, page(2, "the page that was asked"), 0);
+    assert!(
+        matches!(m.conversation().unwrap().1.load, Load::Ready(_)),
+        "its answer is taken"
+    );
+}
+
+#[test]
+fn what_failed_with_the_link_is_asked_again_when_it_is_up_and_only_then() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Connect(0), 1);
+    run(&mut m, 0.0, Event::Open("s1".into()), 2);
+    run(&mut m, 1.0, lost(1), 0);
+    run(&mut m, 1.0, lost(2), 0);
+    let down = Link::Reconnecting {
+        attempt: 1,
+        reason: "gone".into(),
+    };
+    assert_eq!(asked(step(&mut m, 1.0, Event::Link(down))), []);
+    assert_eq!(
+        asked(step(&mut m, 2.0, up())),
+        [Read::Sessions, Read::Conversation("s1".into())]
+    );
+    assert_eq!(
+        asked(step(&mut m, 2.0, up())),
+        [],
+        "once: they are on their way"
+    );
+}
+
+#[test]
+fn what_the_host_refused_is_not_asked_again_by_itself() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Connect(0), 1);
+    let no = arrived(Wire::Error {
+        id: Some(RequestId(1)),
+        error: ProtoError::new(ErrorCode::NotAvailable, "not here"),
+    });
+    run(&mut m, 1.0, no, 0);
+    assert_eq!(asked(step(&mut m, 2.0, up())), []);
+}
+
+#[test]
+fn another_connection_starts_empty_and_an_answer_to_the_old_one_does_not_fit() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Connect(0), 1);
+    run(&mut m, 0.0, sessions(1, 3), 0);
+    run(&mut m, 0.0, Event::Open("s1".into()), 2);
+    run(&mut m, 1.0, Event::Connect(1), 1);
+    assert!(m.open.is_none() && m.conversations.is_empty() && m.sessions.load.shown().is_none());
+    // The id of the old conversation's request, which the new connection has not used.
+    run(&mut m, 1.0, page(2, "from the old one"), 0);
+    assert!(m.conversations.is_empty());
+    run(&mut m, 1.0, sessions(1, 2), 0);
+    assert_eq!(m.sessions.load.shown().map(Vec::len), Some(2));
+}
+
+#[test]
+fn picking_the_connection_in_use_does_nothing_unless_it_was_refused() {
+    let mut m = Model::default();
+    run(&mut m, 0.0, Event::Connect(0), 1);
+    assert!(step(&mut m, 1.0, Event::Connect(0)).is_empty());
+    let refused = Link::Refused(moe_proto::client::Refusal::Token);
+    run(&mut m, 1.0, Event::Link(refused), 0);
+    let effects: Vec<_> = step(&mut m, 2.0, Event::Connect(0)).into_iter().collect();
+    assert!(effects.contains(&Effect::Connect(0)), "{effects:?}");
+}

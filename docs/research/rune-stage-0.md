@@ -131,3 +131,14 @@ Conversa real, pelo listener do próprio app. **Nunca suba um segundo `moe-daemo
 5. No fim, desligue e revogue "moe-rune (stage 0)".
 
 O token fica só na memória do programa: não vai para disco, tela ou registro. Um código de Controle é recusado.
+
+## Depois da etapa 0
+
+Card #1121 (etapa 1b, ADR 0138). O que mudou no que está escrito acima:
+
+- O programa `moe-rune` aceita mais de um Moe: repita os três valores (listener, pareamento, código) para cada um. A lista aparece na barra lateral.
+- Uma conexão que cai mantém o que já estava na tela, avisa e volta sozinha; o que falhou por falta de conexão é pedido de novo. Um aparelho
+  recusado só tenta de novo quando a pessoa pede.
+- O Host de teste (`fixture::TestHost`) responde, falha, segura a resposta e perde a conexão. `moe-rune-app/tests/slow_server.rs` faz o mesmo por um
+  socket de verdade e mede que nenhum quadro, clique ou fechamento da janela espera por ele.
+- Continua valendo que nada foi conferido num Mac nem numa janela de verdade.

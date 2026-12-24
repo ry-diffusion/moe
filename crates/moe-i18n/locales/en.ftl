@@ -1481,3 +1481,4 @@ rune-wait-conversation = Still waiting for this conversation.
 rune-failed-sessions = The sessions did not load.
 rune-failed-conversation = The conversation did not load.
 rune-older = { $n } older messages are not shown here yet.
+rune-unreadable = The answer has a shape this version cannot read: { $why }

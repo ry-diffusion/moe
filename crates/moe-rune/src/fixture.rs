@@ -1,15 +1,18 @@
-//! A Host of made-up data that answers, fails or never answers. Every test and image uses it; no real conversation comes near them.
+//! A Host of made-up data that answers, answers late, fails, never answers or loses the link. Every test and image uses it; no real
+//! conversation comes near them.
+
+use std::sync::{Arc, Mutex, PoisonError};
 
 use moe_core::{Tool, ToolStatus};
 use moe_i18n::Lang;
-use moe_proto::client::Client;
+use moe_proto::client::{Client, Link};
 use moe_proto::{
-    Command, Envelope, ErrorCode, Event, IndexedItem, Item, PROTOCOL, ProtoError, RequestId,
+    Command, Envelope, ErrorCode, Event, IndexedItem, Item, PROTOCOL, ProtoError, Reply, RequestId,
     SessionInfo, SessionStatus, SessionsReply, TranscriptPage,
 };
 use rune::Waker;
 
-use crate::app::State;
+use crate::app::{Connection, State};
 
 /// The length of the made-up conversation, and what the scrolling is measured on.
 pub const ITEMS: usize = 5_000;
@@ -36,92 +39,229 @@ pub(crate) fn scene(s: &mut State, scenario: Scenario, open: bool) {
 }
 
 pub fn state(scenario: Scenario) -> State {
-    let mut s = State::new(
-        Lang::PtBr,
-        Box::new(move |waker| Box::new(FixtureHost::new(scenario, waker))),
-    );
+    window(vec![TestHost::new(scenario).named("Exemplo")])
+}
+
+/// A window over these test Hosts, on the first one.
+pub fn window(connections: Vec<Connection>) -> State {
+    let mut s = State::new(Lang::PtBr, connections);
     // The Host's page is smaller; here the whole conversation comes at once, to scroll all of it.
     s.model.page = ITEMS;
     s
 }
 
-struct FixtureHost {
+/// The Host a test drives while the window is open: it answers, fails, holds the answers back until [`TestHost::release`] (late, or never),
+/// sends live events and loses the link. Clones are the same Host.
+#[derive(Clone)]
+pub struct TestHost(Arc<Mutex<Inner>>);
+
+struct Inner {
     scenario: Scenario,
-    waker: Waker,
-    next: u64,
+    waker: Option<Waker>,
+    link: Option<Link>,
+    /// Requests that wait for [`TestHost::release`].
+    held: Vec<(RequestId, Command)>,
     out: Vec<Envelope>,
+    /// How many times a window connected.
+    connected: usize,
 }
 
-impl FixtureHost {
-    fn new(scenario: Scenario, waker: Waker) -> Self {
-        Self {
+impl TestHost {
+    pub fn new(scenario: Scenario) -> Self {
+        Self(Arc::new(Mutex::new(Inner {
             scenario,
-            waker,
-            next: 1,
+            waker: None,
+            link: None,
+            held: Vec::new(),
             out: Vec::new(),
+            connected: 0,
+        })))
+    }
+
+    pub fn named(&self, name: &str) -> Connection {
+        let host = self.clone();
+        Connection {
+            name: name.into(),
+            connect: Box::new(move |waker| {
+                host.with(|h| {
+                    h.waker = Some(waker);
+                    h.connected += 1;
+                    // What an older client was still owed is not for this one.
+                    h.held.clear();
+                    h.out.clear();
+                });
+                Box::new(TestClient {
+                    host: host.clone(),
+                    next: 1,
+                })
+            }),
         }
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let done = f(&mut inner);
+        if let Some(wake) = inner.waker.clone().filter(|_| !inner.out.is_empty()) {
+            wake();
+        }
+        done
+    }
+
+    /// How it treats the requests from now on.
+    pub fn set(&self, scenario: Scenario) {
+        self.with(|h| h.scenario = scenario);
+    }
+
+    /// Answers the requests it holds, the last one first when `newest_first`.
+    pub fn release(&self, newest_first: bool) {
+        self.with(|h| {
+            let mut held = std::mem::take(&mut h.held);
+            if newest_first {
+                held.reverse();
+            }
+            for (id, cmd) in held {
+                h.answer(id, answer(&cmd, Scenario::Ready));
+            }
+        });
+    }
+
+    /// A live event.
+    pub fn emit(&self, event: Event) {
+        self.with(|h| h.push(1, event));
+    }
+
+    pub fn connected(&self) -> usize {
+        self.with(|h| h.connected)
+    }
+
+    /// The link changes. When it is not up, what was in flight fails the way `WsClient` fails it: `not_available`, outside the sequence.
+    pub fn link(&self, link: Link) {
+        self.with(|h| {
+            h.link = Some(link);
+            if h.down() {
+                for (id, _) in std::mem::take(&mut h.held) {
+                    h.lose(id);
+                }
+            }
+            if let Some(wake) = &h.waker {
+                wake();
+            }
+        });
     }
 }
 
-impl Client for FixtureHost {
+impl Inner {
+    fn down(&self) -> bool {
+        matches!(
+            self.link,
+            Some(Link::Reconnecting { .. } | Link::Refused(_))
+        )
+    }
+
+    fn push(&mut self, seq: u64, event: Event) {
+        self.out.push(Envelope {
+            v: PROTOCOL,
+            seq,
+            ts: 0,
+            event,
+        });
+    }
+
+    fn lose(&mut self, id: RequestId) {
+        let error = ProtoError::new(ErrorCode::NotAvailable, "not connected");
+        self.push(
+            0,
+            Event::Error {
+                id: Some(id),
+                error,
+            },
+        );
+    }
+
+    fn answer(&mut self, id: RequestId, answer: Result<Reply, ProtoError>) {
+        let event = match answer {
+            Ok(reply) => Event::Reply { id, reply },
+            Err(error) => Event::Error {
+                id: Some(id),
+                error,
+            },
+        };
+        self.push(1, event);
+    }
+}
+
+struct TestClient {
+    host: TestHost,
+    next: u64,
+}
+
+impl Client for TestClient {
     fn send(&mut self, cmd: Command) -> RequestId {
         let id = RequestId(self.next);
         self.next += 1;
-        let refused = || Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"));
-        let answer = match (&cmd, self.scenario) {
-            (Command::ListSessions { .. }, Scenario::NoAnswer)
-            | (Command::GetTranscriptPage { .. }, Scenario::ConversationNoAnswer) => None,
-            (Command::ListSessions { .. }, Scenario::Fails)
-            | (Command::GetTranscriptPage { .. }, Scenario::ConversationFails) => Some(refused()),
-            (Command::ListSessions { .. }, _) => Some(Ok(SessionsReply {
-                note: None,
-                sessions: (0..SESSIONS).map(session).collect(),
+        self.host.with(|h| {
+            let holds = matches!(
+                (&cmd, h.scenario),
+                (Command::ListSessions { .. }, Scenario::NoAnswer)
+                    | (
+                        Command::GetTranscriptPage { .. },
+                        Scenario::ConversationNoAnswer
+                    )
+            );
+            if h.down() {
+                h.lose(id);
+            } else if holds {
+                h.held.push((id, cmd));
+            } else {
+                h.answer(id, answer(&cmd, h.scenario));
             }
-            .into())),
-            (Command::GetTranscriptPage { limit, .. }, _) => {
-                let items = (ITEMS.saturating_sub(*limit)..ITEMS)
-                    .map(|index| IndexedItem {
-                        index,
-                        item: item(index),
-                    })
-                    .collect::<Vec<_>>();
-                let has_more = items.len() < ITEMS;
-                Some(Ok(TranscriptPage {
-                    items,
-                    total: ITEMS,
-                    has_more,
-                    loaded: true,
-                }
-                .into()))
-            }
-            // Anything else would be a write, or a read this interface does not make.
-            _ => Some(Err(ProtoError::new(ErrorCode::Forbidden, "read only"))),
-        };
-        if let Some(answer) = answer {
-            let event = match answer {
-                Ok(reply) => Event::Reply { id, reply },
-                Err(error) => Event::Error {
-                    id: Some(id),
-                    error,
-                },
-            };
-            self.out.push(Envelope {
-                v: PROTOCOL,
-                seq: id.0,
-                ts: 0,
-                event,
-            });
-            (self.waker)();
-        }
+        });
         id
     }
 
     fn poll(&mut self) -> Vec<Envelope> {
-        std::mem::take(&mut self.out)
+        self.host.with(|h| std::mem::take(&mut h.out))
+    }
+
+    fn link(&self) -> Option<Link> {
+        self.host.with(|h| h.link.clone())
     }
 }
 
-fn session(i: usize) -> SessionInfo {
+/// What the made-up Host says to a command.
+pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
+    match (cmd, scenario) {
+        (Command::ListSessions { .. }, Scenario::Fails)
+        | (Command::GetTranscriptPage { .. }, Scenario::ConversationFails) => {
+            Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
+        }
+        (Command::ListSessions { .. }, _) => Ok(SessionsReply {
+            note: None,
+            sessions: (0..SESSIONS).map(session).collect(),
+        }
+        .into()),
+        (Command::GetTranscriptPage { limit, .. }, _) => {
+            let items = (ITEMS.saturating_sub(*limit)..ITEMS)
+                .map(|index| IndexedItem {
+                    index,
+                    item: item(index),
+                })
+                .collect::<Vec<_>>();
+            let has_more = items.len() < ITEMS;
+            Ok(TranscriptPage {
+                items,
+                total: ITEMS,
+                has_more,
+                loaded: true,
+            }
+            .into())
+        }
+        // Anything else would be a write, or a read this interface does not make.
+        _ => Err(ProtoError::new(ErrorCode::Forbidden, "read only")),
+    }
+}
+
+pub fn session(i: usize) -> SessionInfo {
     const TITLES: [&str; 6] = [
         "Revisar a navegação",
         "Corrigir a ação de salvar",

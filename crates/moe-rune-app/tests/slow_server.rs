@@ -1,0 +1,197 @@
+//! The interface over the real transport and a server that is late, refuses, never answers or hangs up: no frame ever waits for it.
+
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+
+use moe_host::ws_client::{Secret, WsConfig};
+use moe_i18n::Lang;
+use moe_proto::{
+    CommandFrame, Envelope, Event, HelloFrame, PROTOCOL, ProtoVersion, Welcome, WelcomeFrame,
+};
+use moe_rune::app::{State, app};
+use moe_rune::fixture::{Scenario, answer};
+use moe_rune_app::connection;
+use rune::{Env, Runtime};
+use tungstenite::{Message, WebSocket};
+
+/// How late the late server is.
+const LATE: Duration = Duration::from_secs(3);
+/// Far above a frame on a busy machine without a graphics card, and far under every wait there is here ([`LATE`], the 10 s of a handshake).
+const LIMIT: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy)]
+enum Server {
+    /// Answers each command after this long.
+    Answers(Duration),
+    Refuses,
+    /// Says welcome and then nothing.
+    NeverAnswers,
+    /// Takes the connection and never even finishes the handshake.
+    NeverWelcomes,
+    /// Hangs up on the first command of the first connection; answers from the second on.
+    HangsUpOnce,
+}
+
+fn serve(how: Server) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for (round, tcp) in listener.incoming().flatten().enumerate() {
+            std::thread::spawn(move || talk(how, round, tcp));
+        }
+    });
+    addr
+}
+
+/// Ends when the client leaves.
+fn talk(how: Server, round: usize, tcp: TcpStream) -> Option<()> {
+    if matches!(how, Server::NeverWelcomes) {
+        std::thread::sleep(Duration::from_secs(60));
+        return None;
+    }
+    let mut ws = tungstenite::accept(tcp).ok()?;
+    HelloFrame::from_wire(&binary(&mut ws)?).ok()?;
+    let welcome = Welcome {
+        protocol_min: ProtoVersion(1),
+        protocol_max: ProtoVersion(1),
+        head_seq: 0,
+        scope: Some("read".into()),
+    };
+    let welcome = WelcomeFrame { welcome }.to_wire().ok()?;
+    ws.send(Message::Binary(welcome.into())).ok()?;
+    let mut seq = 0;
+    loop {
+        let CommandFrame { id, command, .. } = CommandFrame::from_wire(&binary(&mut ws)?).ok()?;
+        let scenario = match how {
+            Server::HangsUpOnce if round == 0 => return None,
+            Server::NeverAnswers => continue,
+            Server::Refuses => Scenario::Fails,
+            Server::Answers(late) => {
+                std::thread::sleep(late);
+                Scenario::Ready
+            }
+            Server::HangsUpOnce | Server::NeverWelcomes => Scenario::Ready,
+        };
+        seq += 1;
+        let event = match answer(&command, scenario) {
+            Ok(reply) => Event::Reply { id, reply },
+            Err(error) => Event::Error {
+                id: Some(id),
+                error,
+            },
+        };
+        let env = Envelope {
+            v: PROTOCOL,
+            seq,
+            ts: 0,
+            event,
+        };
+        ws.send(Message::Binary(env.to_wire().ok()?.into())).ok()?;
+    }
+}
+
+fn binary(ws: &mut WebSocket<TcpStream>) -> Option<Vec<u8>> {
+    loop {
+        if let Message::Binary(b) = ws.read().ok()? {
+            return Some(b.to_vec());
+        }
+    }
+}
+
+/// A window whose every frame is timed.
+struct Timed(Runtime<State>);
+
+impl Timed {
+    fn over(servers: &[Server]) -> Self {
+        let connections = servers
+            .iter()
+            .map(|s| connection(WsConfig::new(serve(*s).to_string(), Secret::new("made-up"))))
+            .collect();
+        let start = Instant::now();
+        let app = app(State::new(Lang::PtBr, connections));
+        let mut timed = Self(app.headless_runtime((1200.0, 800.0), Env::new(false, 1.0)));
+        assert!(start.elapsed() < LIMIT, "the window waited to open");
+        timed.frame(0.0);
+        timed
+    }
+
+    fn frame(&mut self, dt: f64) {
+        let start = Instant::now();
+        self.0.frame(dt);
+        let took = start.elapsed();
+        assert!(took < LIMIT, "a frame waited {took:?}");
+    }
+
+    fn click(&mut self, key: &str) {
+        let start = Instant::now();
+        self.0.click(key);
+        assert!(start.elapsed() < LIMIT, "a click waited");
+        self.frame(0.0);
+    }
+
+    fn sees(&self, what: &str) -> bool {
+        self.0.elements().iter().any(|e| {
+            !e.exiting
+                && (e.key.as_deref().is_some_and(|k| k.contains(what))
+                    || e.text.as_deref().is_some_and(|t| t.contains(what)))
+        })
+    }
+
+    /// Frames in real time until `what` is on screen; how long that took.
+    fn until(&mut self, what: &str) -> Duration {
+        let start = Instant::now();
+        while !self.sees(what) {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "{what} never came"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+            self.frame(0.01);
+        }
+        start.elapsed()
+    }
+}
+
+#[test]
+fn a_late_answer_holds_no_frame() {
+    let mut w = Timed::over(&[Server::Answers(LATE)]);
+    assert!(w.sees("sessions-skeleton"));
+    let took = w.until("session-s0");
+    assert!(took > LATE / 2, "the server was not late: {took:?}");
+    w.click("session-s0");
+    w.until("conversation-skeleton");
+    w.until("item-");
+}
+
+#[test]
+fn a_refusal_is_said_in_its_place() {
+    let mut w = Timed::over(&[Server::Refuses]);
+    w.until("falha de exemplo");
+    assert!(w.sees("sessions-failed") && w.sees("sessions-retry"));
+}
+
+#[test]
+fn a_server_that_never_answers_holds_no_frame_nor_the_change_to_another() {
+    for silent in [Server::NeverAnswers, Server::NeverWelcomes] {
+        let mut w = Timed::over(&[silent, Server::Answers(Duration::ZERO)]);
+        // Long enough for the connection's thread to be in the middle of its wait.
+        std::thread::sleep(Duration::from_millis(300));
+        w.frame(0.3);
+        assert!(w.sees("sessions-skeleton"));
+        w.frame(10.0);
+        assert!(w.sees("sessions-waiting") && w.sees("sessions-retry"));
+        w.click("connection-1");
+        w.until("session-s0");
+        let start = Instant::now();
+        drop(w);
+        assert!(start.elapsed() < LIMIT, "closing the window waited");
+    }
+}
+
+#[test]
+fn a_connection_that_breaks_comes_back_by_itself_with_what_was_asked() {
+    let mut w = Timed::over(&[Server::HangsUpOnce]);
+    w.until("connection-trouble");
+    w.until("session-s0");
+    assert!(!w.sees("connection-trouble") && !w.sees("sessions-failed"));
+}
