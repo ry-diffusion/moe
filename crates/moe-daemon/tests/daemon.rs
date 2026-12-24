@@ -13,14 +13,19 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-const BIN: &str = env!("CARGO_BIN_EXE_moe-daemon");
+/// Names a daemon built apart from the tests (its absolute path, or one relative to this crate).
+const REAL: &str = "MOE_TEST_DAEMON_BIN";
 
-/// Under `cargo test --workspace` Cargo unifies `moe-host/test-support` (the shell's dev-dependency) into the daemon binary too, and the
-/// daemon then refuses to run: its store would be in memory. These tests need the real binary, so they say so and stop; the gates run them
-/// for real with `cargo test -p moe-daemon` (see `.moe/worktree.toml`).
+fn bin() -> std::ffi::OsString {
+    std::env::var_os(REAL).unwrap_or_else(|| env!("CARGO_BIN_EXE_moe-daemon").into())
+}
+
+/// A test build of the daemon has `moe-host/test-support` in it (from the shell's dev-dependency, and from this crate's own), and the daemon
+/// then refuses to run: its store would be in memory. These tests need the real binary, so without [`REAL`] they say so and stop. For real:
+/// build the `moe-daemon` package with `--target-dir target/real`, then run them with `MOE_TEST_DAEMON_BIN=../../target/real/debug/moe-daemon`.
 fn real_binary() -> bool {
-    if moe_host::IN_MEMORY_STORE {
-        eprintln!("SKIPPED: moe-daemon is built with moe-host/test-support in this run; run `cargo test -p moe-daemon` for the process tests");
+    if std::env::var_os(REAL).is_none() && moe_host::IN_MEMORY_STORE {
+        eprintln!("SKIPPED: moe-daemon is built with moe-host/test-support in this run; set {REAL} to a real build for the process tests");
         return false;
     }
     true
@@ -52,7 +57,7 @@ impl Home {
     }
 
     fn command(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = Command::new(bin());
         c.args(["run", "--expect-data-dir-under"]).arg(&*self.root).env("HOME", &*self.root).env("MOE_SOCK", self.sock());
         for var in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "RUST_LOG"] {
             c.env_remove(var);
@@ -338,7 +343,7 @@ fn a_data_dir_outside_the_expected_one_opens_nothing() {
 impl Home {
     /// A `moe-daemon` subcommand (`pair`, `devices`, `revoke`, ...) on this HOME.
     fn cli(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = Command::new(bin());
         c.args(args).env("HOME", &*self.root).env("MOE_SOCK", self.sock());
         for var in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"] {
             c.env_remove(var);
