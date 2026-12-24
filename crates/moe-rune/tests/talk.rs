@@ -331,3 +331,21 @@ fn a_message_fits_in_the_smallest_window() {
     let [x, _, w, _] = one.rect;
     assert!(x >= left && x + w <= left + wide, "{:?}", one.rect);
 }
+
+#[test]
+fn a_picture_shows_when_it_is_decoded_with_nothing_else_changing() {
+    let host = TestHost::new(Scenario::Thinking);
+    let mut rt = opened(&host, ITEMS, 800.0);
+    host.emit(Event::ItemAppended {
+        session_id: "s0".into(),
+        index: 4,
+        item: said("```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1200\" height=\"900\"><circle cx=\"600\" cy=\"450\" r=\"400\" fill=\"red\"/></svg>\n```".into()),
+    });
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !dump(&rt).contains("Imagem 1") {
+        assert!(std::time::Instant::now() < end, "{}", dump(&rt));
+        // It is decoded on a thread of its own, in real time.
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.frame(FRAME);
+    }
+}

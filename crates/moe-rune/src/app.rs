@@ -134,6 +134,8 @@ pub struct State {
     /// The pictures of the open conversation, ready to be drawn or on their way there: they are decoded away from the interface's thread.
     pub(crate) images: HashMap<Picture, Image>,
     decoder: Option<ImageCache>,
+    /// The ones still being decoded: the end of it changes the screen, and no event of the Host tells it.
+    decoding: Vec<Picture>,
     client: InUse,
     waker: Option<Waker>,
     started: bool,
@@ -172,6 +174,7 @@ impl State {
             once_listed: None,
             images: HashMap::new(),
             decoder: None,
+            decoding: Vec::new(),
             client: InUse(None),
             waker: None,
             started: false,
@@ -213,6 +216,16 @@ impl State {
         redraw
     }
 
+    /// True when a picture was decoded, or turned out not to be one, since the last call.
+    fn decoded(&mut self) -> bool {
+        let (images, before) = (&self.images, self.decoding.len());
+        self.decoding.retain(|picture| {
+            let image = images.get(picture);
+            image.is_some_and(|i| !i.is_ready() && i.error().is_none())
+        });
+        self.decoding.len() != before
+    }
+
     fn run(&mut self, now: f64, effects: Effects<Effect>) -> bool {
         let mut redraw = false;
         for effect in effects {
@@ -243,7 +256,9 @@ impl State {
                 }
                 Effect::Decode(picture, img) => {
                     if let Some(decoder) = &self.decoder {
-                        self.images.insert(picture, decoder.load(img.bytes.clone()));
+                        let image = decoder.load(img.bytes.clone());
+                        self.images.insert(picture.clone(), image);
+                        self.decoding.push(picture);
                     }
                 }
                 Effect::Copy(words) => self.copying = Some(words),
@@ -280,7 +295,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // The link is read before the envelopes and told after them: what it says is never newer than the failures already taken in.
     let link = s.client.0.as_ref().and_then(|c| c.link());
     let arrived = s.client.0.as_mut().map(|c| c.poll()).unwrap_or_default();
-    let mut changed = false;
+    let mut changed = s.decoded();
     for env in arrived {
         changed |= s.send(now, Event::Arrived(env));
     }
