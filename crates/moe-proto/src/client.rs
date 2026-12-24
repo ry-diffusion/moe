@@ -43,6 +43,8 @@ pub enum Link {
     Connected { head_seq: u64 },
     /// The link broke (or the first try failed) and the client is trying again: attempt number and the last reason.
     Reconnecting { attempt: u32, reason: String },
+    /// No Moe runs on this computer to connect to (ADR 0139). The client goes on trying, so it connects by itself when one starts.
+    Absent,
     Refused(Refusal),
     /// The client was dropped.
     Stopped,

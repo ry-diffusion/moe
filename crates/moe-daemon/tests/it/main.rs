@@ -5,6 +5,8 @@ mod browser_543;
 mod devbox_605;
 mod headless_564;
 mod linux_service;
+#[cfg(unix)]
+mod local_1133;
 mod mcp_561;
 mod no_gpui;
 mod pair_listener;

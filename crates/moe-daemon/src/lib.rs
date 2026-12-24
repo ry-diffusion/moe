@@ -2,7 +2,8 @@
 //!
 //! [`run`] starts what a desktop launch starts, minus the UI: the store, the plugin host, the [`moe_host::actor::HostActor`] with the
 //! Host's own timers, a pump for what the Host parks in `Done`, and the sessions MCP socket. The network server ([`net`], cards #488 and
-//! #489) opens only with `--listen`, on loopback, with a paired device, and every route needs a device token. It stops on
+//! #489) opens only with `--listen`, on loopback, with a paired device, and every route needs a device token. The user's own apps on the same
+//! computer come in by the local channel ([`local`], ADR 0139), which is no network socket. It stops on
 //! SIGTERM or SIGINT with the quit routine of the app (`lifecycle::quit_save`); holders keep running (ADR 0003).
 
 mod ask;
@@ -13,6 +14,8 @@ pub mod browser;
 pub mod cli;
 pub mod devbox;
 pub mod limits;
+#[cfg(unix)]
+pub mod local;
 pub mod mcp;
 pub mod net;
 pub mod platform;
@@ -112,7 +115,7 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     // 2. SIGTERM, SIGINT and SIGHUP are caught from here on and read by this thread at the end; the default action (dying unsaved) is gone.
     let mut signals = stop::StopSignals::install().map_err(DaemonError::Signals)?;
     // 3. One owner of the store; and nobody else on the sessions socket.
-    let _owner = ownership::acquire(&data_dir, Owner::Daemon).map_err(DaemonError::Ownership)?;
+    let owner = ownership::acquire(&data_dir, Owner::Daemon).map_err(DaemonError::Ownership)?;
     let sock = moe_mcp::socket_path();
     if moe_mcp::socket_answers(&sock) {
         return Err(DaemonError::SocketInUse(sock));
@@ -154,17 +157,29 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
 
     // 5. The sessions MCP socket.
     mcp::listen(&sock, handle.clone(), hub.clone())?;
+    // 5a. The local channel for the user's own apps on this computer (ADR 0139). Without it the daemon still does its work, so a failure is only told.
+    let auth = moe_db::Db::open_default()
+        .map(|db| auth::Auth::new(db, auth::system_clock(), auth::AuthConfig::default(), Some(cli::audit_file(&data_dir))))
+        .map_err(|e| format!("the device store did not open: {e}"));
+    #[cfg(unix)]
+    let local = auth.clone().and_then(|auth| local::open(&owner, &hub, remote::roots_of(&handle), &auth).map_err(|e| e.to_string())).inspect_err(|why| tracing::warn!(%why, "the local channel is not open")).ok();
+    #[cfg(unix)]
+    let local_socket = local.as_ref().map(|l| l.path().to_path_buf());
+    #[cfg(not(unix))]
+    let local_socket = None::<PathBuf>;
     // 5b. The network server: only when asked for with `--listen`, only on loopback, and only when a device is paired (ADR 0049 section 7.1).
     let (server, refused) = match opts.listen {
         None => (None, None),
-        Some(port) => start_server(&hub, &handle, port, &data_dir, opts.forward_ports, opts.web_bundle.as_deref()),
+        Some(port) => start_server(&hub, &handle, port, auth, opts.forward_ports, opts.web_bundle.as_deref()),
     };
-    println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "remote_enabled": server.is_some(), "remote_addr": server_addr(server.as_ref()), "remote_refused": refused}));
+    println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "local_socket": local_socket, "remote_enabled": server.is_some(), "remote_addr": server_addr(server.as_ref()), "remote_refused": refused}));
 
     // 6. Until a signal.
     let signal = signals.wait();
     tracing::info!(?signal, "stop requested; saving");
     drop(server);
+    #[cfg(unix)]
+    drop(local);
     pump.stop();
     let (stats, took) = moe_host::lifecycle::quit_save(&handle);
     tracing::info!(ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX), ?stats, "quit save done");
@@ -172,20 +187,20 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     let _ = std::fs::remove_file(&sock);
     // The Host's thread and the plugin host stop with the actor; holders are not touched.
     drop(actor);
+    drop(owner);
     Ok(())
 }
 
 /// Opens the server, or says why not (the rules live in [`remote::open_listener`], shared with the desktop's Settings action).
-fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, port: u16, data_dir: &std::path::Path, forward_ports: bool, web_bundle: Option<&std::path::Path>) -> (Option<net::Server>, Option<String>) {
+fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, port: u16, auth: Result<std::sync::Arc<auth::Auth>, String>, forward_ports: bool, web_bundle: Option<&std::path::Path>) -> (Option<net::Server>, Option<String>) {
     let refuse = |why: String| {
         tracing::warn!("--listen given, but no listener is opened: {why}");
         (None, Some(why))
     };
-    let db = match moe_db::Db::open_default() {
-        Ok(db) => db,
-        Err(e) => return refuse(format!("the device store did not open: {e}")),
+    let auth = match auth {
+        Ok(auth) => auth,
+        Err(e) => return refuse(e),
     };
-    let auth = auth::Auth::new(db, auth::system_clock(), auth::AuthConfig::default(), Some(cli::audit_file(data_dir)));
     let mut streams = streams::StreamsConfig::default();
     if forward_ports {
         tracing::warn!("--forward-ports: ports of the processes Moe started can be forwarded to a device that was allowed them (debug build, security review pending)");

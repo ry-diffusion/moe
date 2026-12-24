@@ -33,6 +33,7 @@ pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
             "set-connect-state-retry",
             &[("n", i64::from(*attempt).into())],
         )),
+        Some(Link::Absent) => Some(i.t("rune-absent")),
         Some(Link::Refused(Refusal::Token)) => Some(i.t("set-connect-refused-token")),
         Some(Link::Refused(Refusal::Protocol(w))) => Some(why("set-connect-refused-protocol", w)),
         Some(Link::Refused(Refusal::Other(w))) => Some(why("set-connect-refused-other", w)),
@@ -64,6 +65,20 @@ pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
             s.send(tx.clock(), Event::Connect(at));
         });
         bar = bar.child(row().child(button(k, "connection-retry", again)));
+    }
+    if s.model.link == Some(Link::Absent) && s.connections[s.model.connection].open_host.is_some() {
+        let opening = s.model.opening.is_some();
+        let label = i.t(if opening {
+            "rune-opening-moe"
+        } else {
+            "rune-open-moe"
+        });
+        let open = Button::new(label)
+            .disabled(opening)
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.send(tx.clock(), Event::OpenHost);
+            });
+        bar = bar.child(row().child(button(k, "connection-open", open)));
     }
     Some(bar)
 }

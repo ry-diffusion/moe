@@ -87,6 +87,8 @@ struct Inner {
     out: Vec<Envelope>,
     /// How many times a window connected.
     connected: usize,
+    /// How many times a window asked for it to be opened.
+    opened: usize,
 }
 
 impl TestHost {
@@ -98,11 +100,12 @@ impl TestHost {
             held: Vec::new(),
             out: Vec::new(),
             connected: 0,
+            opened: 0,
         })))
     }
 
     pub fn named(&self, name: &str) -> Connection {
-        let host = self.clone();
+        let (host, closed) = (self.clone(), self.clone());
         Connection {
             name: name.into(),
             connect: Box::new(move |waker| {
@@ -118,6 +121,7 @@ impl TestHost {
                     next: 1,
                 })
             }),
+            open_host: Some(Box::new(move || closed.with(|h| h.opened += 1))),
         }
     }
 
@@ -157,6 +161,10 @@ impl TestHost {
         self.with(|h| h.connected)
     }
 
+    pub fn opened(&self) -> usize {
+        self.with(|h| h.opened)
+    }
+
     /// The link changes. When it is not up, what was in flight fails the way `WsClient` fails it: `not_available`, outside the sequence.
     pub fn link(&self, link: Link) {
         self.with(|h| {
@@ -177,7 +185,7 @@ impl Inner {
     fn down(&self) -> bool {
         matches!(
             self.link,
-            Some(Link::Reconnecting { .. } | Link::Refused(_))
+            Some(Link::Reconnecting { .. } | Link::Absent | Link::Refused(_))
         )
     }
 
