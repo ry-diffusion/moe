@@ -1,0 +1,340 @@
+//! Card #1124: every stage 2 command of the Rune app (sessions, projects, notices) through a real client of the hub, once done and once
+//! refused with its reason. `window` is the Host inside the app, the other the daemon's: both answer through the same path. Who may send
+//! which command is the daemon's policy (`moe-daemon/tests/it/writes_634.rs`).
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use moe_acp::AgentKind;
+use moe_core::notice::{APP, Button, Color, Notification, Progress};
+use moe_core::{Item, Level};
+use moe_host::actor::HostActor;
+use moe_host::agent_event::UiEffect;
+use moe_host::host::Host;
+use moe_host::hub::{Client as _, Hub, InProcess};
+use moe_host::session::Session;
+use moe_proto::{BranchesReply, Command, ErrorCode, Event, LayoutOp, NoticesReply, ProjectsReply, ProtoError, Reason, Reply, Slot};
+
+struct Rig {
+    actor: HostActor,
+    client: InProcess,
+    done: Arc<Mutex<moe_host::work::Done>>,
+    dir: moe_tmp::TempPath,
+}
+
+fn chat(id: u64, key: &str, cwd: &Path) -> Session {
+    let mut s = Session::new(id, AgentKind::Claude, cwd.to_path_buf(), Level::Off);
+    s.key = key.into();
+    s.title = format!("Title {key}");
+    s.role = "chat".into();
+    s.transcript_loaded = true;
+    s.t.items.push(Item::User { text: "hello".into(), images: vec![], files: vec![], at: 1, system: None });
+    s.t.items.push(Item::Agent { text: "hi there".into(), images: vec![] });
+    s
+}
+
+fn next(host: &Host) -> u64 {
+    host.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Two chats in the listed project `<dir>/proj-a`.
+fn rig(name: &str, window: bool) -> Rig {
+    let dir = moe_tmp::TempPath::new(name, "");
+    let _ = std::fs::remove_dir_all(&dir);
+    let a = dir.join("proj-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let mut host = Host::new();
+    host.headless = !window;
+    host.sessions = vec![chat(next(&host), &format!("{name}-1"), &a), chat(next(&host), &format!("{name}-2"), &a)];
+    host.projects = vec![a];
+    let done = host.done.clone();
+    let actor = HostActor::start(host);
+    let (hub, shell) = (Hub::default(), Arc::new(Mutex::new(Vec::new())));
+    let (hub2, h) = (hub.clone(), actor.handle());
+    h.set_hook(move |host| if window { host.serve_hub(&hub2, &shell) } else { host.serve_hub_headless(&hub2, &shell) });
+    hub.set_waker(move || h.wake());
+    let client = hub.connect_in_process();
+    Rig { actor, client, done, dir }
+}
+
+impl Rig {
+    fn ask(&mut self, cmd: Command) -> Result<Reply, ProtoError> {
+        let id = self.client.send(cmd);
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            for e in self.client.poll() {
+                match e.event {
+                    Event::Reply { id: i, reply } if i == id => return Ok(reply),
+                    Event::Error { id: Some(i), error } if i == id => return Err(error),
+                    _ => {}
+                }
+            }
+            assert!(Instant::now() < end, "no answer for {id}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn ok(&mut self, cmd: Command) {
+        assert_eq!(self.ask(cmd), Ok(Reply::Ack));
+    }
+
+    fn refused(&mut self, cmd: Command, code: ErrorCode, reason: Reason) {
+        let e = self.ask(cmd.clone()).expect_err(cmd.kind());
+        assert_eq!((e.code, e.reason), (code, Some(reason)), "{}: {e}", cmd.kind());
+    }
+
+    fn started(&mut self, cmd: Command) -> String {
+        match self.ask(cmd) {
+            Ok(Reply::SessionStarted(s)) => s.session_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn host<R: Send + 'static>(&self, f: impl FnOnce(&mut Host) -> R + Send + 'static) -> R {
+        self.actor.handle().test_call("test", f).unwrap()
+    }
+
+    fn projects(&mut self) -> ProjectsReply {
+        match self.ask(Command::ListProjects) {
+            Ok(Reply::Projects(p)) => p,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.dir.join(name).display().to_string()
+    }
+
+    fn effects(&self) -> Vec<UiEffect> {
+        std::mem::take(&mut self.done.lock().unwrap().ui_effects)
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn s(x: &str) -> String {
+    x.to_string()
+}
+
+#[test]
+fn rename_export_and_fork_a_session() {
+    for window in [true, false] {
+        let name = if window { "1124-ren-w" } else { "1124-ren-d" };
+        let mut r = rig(name, window);
+        let key = format!("{name}-1");
+        r.ok(Command::RenameSession { session_id: key.clone(), title: s("  Parser fix ") });
+        let k = key.clone();
+        assert_eq!(r.host(move |h| h.sessions.iter().find(|s| s.key == k).map(|s| (s.title.clone(), s.title_locked))), Some((s("Parser fix"), true)));
+        r.refused(Command::RenameSession { session_id: key.clone(), title: s("  ") }, ErrorCode::BadRequest, Reason::EmptyName);
+        r.refused(Command::RenameSession { session_id: s("nobody"), title: s("x") }, ErrorCode::NotFound, Reason::SessionNotFound);
+
+        let Ok(Reply::Markdown(m)) = r.ask(Command::ExportSession { session_id: key.clone() }) else { panic!("export") };
+        assert_eq!(m.markdown, "# Parser fix\n\n**You:** hello\n\nhi there\n\n");
+        r.refused(Command::ExportSession { session_id: s("nobody") }, ErrorCode::NotFound, Reason::SessionNotFound);
+
+        let fork = r.started(Command::ForkSession { session_id: key.clone() });
+        assert_ne!(fork, key);
+        assert_eq!(r.host(move |h| h.sessions.iter().find(|s| s.key == fork).map(|s| (s.title.clone(), s.t.items.len(), s.fork_context))), Some((s("Parser fix (fork)"), 2, true)));
+        r.refused(Command::ForkSession { session_id: s("nobody") }, ErrorCode::NotFound, Reason::SessionNotFound);
+    }
+}
+
+#[test]
+fn delete_is_all_or_nothing_and_takes_full_keys_only() {
+    let mut r = rig("1124-del", false);
+    let keys = |r: &Rig| r.host(|h| h.sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>());
+    r.refused(Command::DeleteSessions { session_ids: vec![] }, ErrorCode::BadRequest, Reason::NothingSelected);
+    r.refused(Command::DeleteSessions { session_ids: vec![s("1124-del-1"), s("nobody")] }, ErrorCode::NotFound, Reason::SessionNotFound);
+    r.refused(Command::DeleteSessions { session_ids: vec![s("Title 1124-del-1")] }, ErrorCode::NotFound, Reason::SessionNotFound);
+    assert_eq!(keys(&r), ["1124-del-1", "1124-del-2"]);
+    r.ok(Command::DeleteSessions { session_ids: vec![s("1124-del-1"), s("1124-del-2")] });
+    assert_eq!(keys(&r), Vec::<String>::new());
+}
+
+#[test]
+fn a_session_moves_before_another_and_its_folder_opens() {
+    let mut r = rig("1124-mov", false);
+    r.ok(Command::MoveSession { session_id: s("1124-mov-2"), before: s("1124-mov-1") });
+    assert_eq!(r.host(|h| h.sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>()), ["1124-mov-2", "1124-mov-1"]);
+    r.refused(Command::MoveSession { session_id: s("1124-mov-2"), before: s("nobody") }, ErrorCode::NotFound, Reason::SessionNotFound);
+
+    // Test builds check everything and open nothing.
+    r.ok(Command::OpenFolder { session_id: s("1124-mov-1"), app: None });
+    r.ok(Command::OpenFolder { session_id: s("1124-mov-1"), app: Some(s("Terminal")) });
+    r.refused(Command::OpenFolder { session_id: s("1124-mov-1"), app: Some(s("/bin/sh")) }, ErrorCode::NotFound, Reason::AppMissing);
+    r.refused(Command::OpenFolder { session_id: s("nobody"), app: None }, ErrorCode::NotFound, Reason::SessionNotFound);
+    std::fs::remove_dir_all(r.dir.join("proj-a")).unwrap();
+    r.refused(Command::OpenFolder { session_id: s("1124-mov-1"), app: None }, ErrorCode::NotFound, Reason::FolderMissing);
+}
+
+#[test]
+fn a_chat_becomes_the_orchestrator_and_replaces_one_only_when_told() {
+    let mut r = rig("1124-pro", false);
+    let promote = |k: &str, replace| Command::PromoteOrchestrator { session_id: s(k), replace };
+    let state = |r: &Rig| r.host(|h| h.sessions.iter().map(|s| (s.key.clone(), s.role.clone(), s.archived)).collect::<Vec<_>>());
+    r.ok(promote("1124-pro-1", false));
+    r.refused(promote("1124-pro-1", false), ErrorCode::Conflict, Reason::NotAChat);
+    r.refused(promote("1124-pro-2", false), ErrorCode::Conflict, Reason::OrchestratorExists);
+    assert_eq!(state(&r)[1], (s("1124-pro-2"), s("chat"), false), "a refusal changes nothing");
+    r.ok(promote("1124-pro-2", true));
+    assert_eq!(state(&r), [(s("1124-pro-1"), s("coordinator"), true), (s("1124-pro-2"), s("coordinator"), false)]);
+    let worktree = moe_host::settings::data_dir().join("worktrees/demo/card-1");
+    r.host(move |h| h.sessions.push(chat(next(h), "1124-pro-wt", &worktree)));
+    r.refused(promote("1124-pro-wt", false), ErrorCode::Conflict, Reason::WorkerWorktree);
+}
+
+#[test]
+fn a_project_is_added_edited_and_removed_and_the_settings_keep_it() {
+    let mut r = rig("1124-prj", true);
+    let (a, b) = (r.path("proj-a"), r.path("proj-b"));
+    std::fs::create_dir_all(&b).unwrap();
+    r.ok(Command::AddProject { path: b.clone() });
+    assert!(matches!(r.effects().as_slice(), [UiEffect::ProjectAdded(p)] if *p == Path::new(&b)), "the window looks for its icon and worktrees");
+    r.ok(Command::AddProject { path: b.clone() });
+    assert_eq!(r.projects().projects, [a.clone(), b.clone()], "a known project is done, not listed twice");
+    r.refused(Command::AddProject { path: r.path("missing") }, ErrorCode::NotFound, Reason::FolderMissing);
+    r.refused(Command::AddProject { path: s(".") }, ErrorCode::NotFound, Reason::FolderMissing);
+    let worktree = moe_host::settings::data_dir().join("worktrees/1124-prj");
+    std::fs::create_dir_all(&worktree).unwrap();
+    r.refused(Command::AddProject { path: worktree.display().to_string() }, ErrorCode::Conflict, Reason::WorkerWorktree);
+    r.refused(Command::NewProject { path: worktree.display().to_string() }, ErrorCode::Conflict, Reason::WorkerWorktree);
+
+    let icon = r.path("icon.png");
+    std::fs::write(&icon, "png").unwrap();
+    let edit = |project: &str, name: Option<&str>, icon: Option<&str>| Command::EditProject { project: s(project), name: name.map(s), icon: icon.map(s) };
+    r.ok(edit(&b, Some("Demo"), Some(&icon)));
+    r.refused(edit(&b, Some("Other"), Some("/nonexistent/1124.png")), ErrorCode::NotFound, Reason::IconMissing);
+    r.refused(edit("/nonexistent/1124", Some("x"), None), ErrorCode::NotFound, Reason::ProjectNotFound);
+    assert_eq!(r.projects().names.get(&b).map(String::as_str), Some("Demo"), "a refused edit changed nothing");
+    let b2 = b.clone();
+    assert_eq!(r.host(move |h| h.custom_icons.get(&b2).cloned()), Some(icon));
+    moe_host::store::flush();
+    // The setting is one row for the whole test process, so only what this test put there is read.
+    let saved = moe_host::store::read("test: app", |db| db.setting("app")).flatten().unwrap();
+    assert!(serde_json::from_str::<serde_json::Value>(&saved).unwrap()["projects"].is_array());
+    r.ok(edit(&b, Some(""), Some("")));
+    assert!(r.projects().names.is_empty());
+
+    r.ok(Command::RemoveProject { project: b.clone() });
+    assert_eq!(r.projects().projects, [a]);
+    r.refused(Command::RemoveProject { project: b }, ErrorCode::NotFound, Reason::ProjectNotFound);
+}
+
+#[test]
+fn a_project_opens_with_its_one_orchestrator() {
+    let mut r = rig("1124-orc", false);
+    let (a, b) = (r.path("proj-a"), r.path("proj-b"));
+    std::fs::create_dir_all(&b).unwrap();
+    let boss = r.started(Command::StartOrchestrator { project: a.clone() });
+    assert_eq!(r.started(Command::StartOrchestrator { project: a }), boss, "the one it has");
+    r.refused(Command::StartOrchestrator { project: b.clone() }, ErrorCode::NotFound, Reason::ProjectNotFound);
+    let new = r.started(Command::NewProject { path: b.clone() });
+    assert_eq!(r.started(Command::NewProject { path: b.clone() }), new);
+    assert!(r.projects().projects.contains(&b));
+    assert_eq!(r.host(move |h| h.sessions.iter().find(|s| s.key == new).map(|s| (s.role.clone(), s.title.clone()))).map(|x| x.0), Some(s("coordinator")));
+    r.refused(Command::NewProject { path: r.path("missing") }, ErrorCode::NotFound, Reason::FolderMissing);
+}
+
+#[test]
+fn branches_are_listed_and_switched_and_git_may_refuse() {
+    let mut r = rig("1124-git", false);
+    let a = r.path("proj-a");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").arg("-C").arg(&a).args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let file = Path::new(&a).join("f");
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(&file, "one").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "one"]);
+    git(&["switch", "-qc", "fix/parser"]);
+    std::fs::write(&file, "two").unwrap();
+    git(&["commit", "-qam", "two"]);
+
+    let list = |r: &mut Rig| match r.ask(Command::ListBranches { project: r.path("proj-a") }) {
+        Ok(Reply::Branches(BranchesReply { current, mut branches })) => {
+            branches.sort();
+            (current, branches)
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(list(&mut r), (Some(s("fix/parser")), vec![s("fix/parser"), s("main")]));
+    let switch = |project: &str, branch: &str| Command::SwitchBranch { project: s(project), branch: s(branch) };
+    r.ok(switch(&a, "main"));
+    assert_eq!(list(&mut r).0, Some(s("main")));
+    r.refused(switch(&a, "nope"), ErrorCode::NotFound, Reason::BranchNotFound);
+    r.refused(switch(&a, "--detach"), ErrorCode::NotFound, Reason::BranchNotFound);
+    std::fs::write(&file, "mine, not committed").unwrap();
+    r.refused(switch(&a, "fix/parser"), ErrorCode::Conflict, Reason::GitRefused);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine, not committed");
+    r.refused(switch("/nonexistent/1124", "main"), ErrorCode::NotFound, Reason::ProjectNotFound);
+    r.refused(Command::ListBranches { project: s("/nonexistent/1124") }, ErrorCode::NotFound, Reason::ProjectNotFound);
+}
+
+#[test]
+fn the_sidebar_groups_are_edited_with_a_reason_for_each_refusal() {
+    let mut r = rig("1124-lay", false);
+    let a = r.path("proj-a");
+    let edit = |edit| Command::EditSidebar { edit };
+    r.ok(edit(LayoutOp::CreateGroup(s("Team"))));
+    r.ok(edit(LayoutOp::CreateGroup(s("Home"))));
+    r.ok(edit(LayoutOp::MoveProject { project: a.clone(), to: Slot::Group(0), before: None }));
+    r.ok(edit(LayoutOp::RenameGroup(0, s("Work"))));
+    r.ok(edit(LayoutOp::RenameGroup(0, s("Work"))));
+    r.ok(edit(LayoutOp::MoveGroup(0, 1)));
+    r.ok(edit(LayoutOp::ToggleFold(Slot::Group(1))));
+    let layout = r.projects().layout.unwrap();
+    assert_eq!(layout.groups.iter().map(|g| (g.name.as_str(), g.projects.len(), g.folded)).collect::<Vec<_>>(), [("Home", 0, false), ("Work", 1, true)]);
+
+    r.refused(edit(LayoutOp::CreateGroup(s(" "))), ErrorCode::BadRequest, Reason::EmptyName);
+    r.refused(edit(LayoutOp::CreateGroup(s("work"))), ErrorCode::Conflict, Reason::NameTaken);
+    r.refused(edit(LayoutOp::RenameGroup(0, s("WORK"))), ErrorCode::Conflict, Reason::NameTaken);
+    r.refused(edit(LayoutOp::DeleteGroup(9)), ErrorCode::NotFound, Reason::GroupNotFound);
+    r.refused(edit(LayoutOp::MoveProject { project: a, to: Slot::Group(9), before: None }), ErrorCode::NotFound, Reason::GroupNotFound);
+    r.refused(edit(LayoutOp::SetOpened(s("/nonexistent/1124"), true)), ErrorCode::NotFound, Reason::ProjectNotFound);
+    assert_eq!(r.projects().layout, Some(layout), "refusals changed nothing");
+    r.ok(edit(LayoutOp::DeleteGroup(1)));
+}
+
+fn note(title: &str, action: Option<&str>) -> Notification {
+    Notification { title: s(title), body: None, color: Color::Accent, progress: Progress::None, sticky: true, buttons: action.map(|a| Button { label: s("Go"), action: s(a) }).into_iter().collect() }
+}
+
+#[test]
+fn notices_are_listed_dismissed_and_acted_on_once() {
+    let mut r = rig("1124-not", true);
+    let show = |r: &Rig, v: Vec<(String, String, Notification)>| r.host(move |h| h.notices_shown(v));
+    let list = |r: &mut Rig| match r.ask(Command::ListNotices) {
+        Ok(Reply::Notices(NoticesReply { notices })) => notices.into_iter().map(|n| (n.id, n.open)).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    let (a, b) = ((s(APP), s("a"), note("A", Some("autopilot-postpone"))), (s(APP), s("b"), note("B", None)));
+    show(&r, vec![a.clone(), b.clone()]);
+    assert_eq!(list(&mut r), [(s("b"), true), (s("a"), true)]);
+
+    let (dismiss, act) = (|id: &str| Command::DismissNotice { owner: s(APP), id: s(id) }, |id: &str, action: &str| Command::ActNotice { owner: s(APP), id: s(id), action: s(action) });
+    r.ok(dismiss("b"));
+    r.refused(dismiss("b"), ErrorCode::NotFound, Reason::NoticeGone);
+    r.refused(act("a", "migrate:claude:codex"), ErrorCode::NotFound, Reason::NoticeGone);
+    r.ok(act("a", "autopilot-postpone"));
+    r.refused(act("a", "autopilot-postpone"), ErrorCode::NotFound, Reason::NoticeGone);
+    assert!(matches!(r.effects().as_slice(), [UiEffect::DismissNotice { id: d, .. }, UiEffect::ActNotice { id, action }] if d == "b" && id == "a" && action == "autopilot-postpone"));
+    assert_eq!(list(&mut r), [(s("b"), false), (s("a"), false)], "what passed is still listed");
+
+    // The same notice raised again is a new one; a hundred that came and went leave the last fifty.
+    show(&r, vec![a]);
+    assert_eq!(list(&mut r)[0], (s("a"), true));
+    r.host(|h| (0..100).for_each(|i| h.notices_shown(vec![(s("scm"), format!("n{i}"), note("n", None))])));
+    assert_eq!(list(&mut r).len(), 50);
+
+    // With no window nobody can do what the app's button does.
+    let mut d = rig("1124-not-d", false);
+    show(&d, vec![(s(APP), s("a"), note("A", Some("autopilot-postpone")))]);
+    d.refused(act("a", "autopilot-postpone"), ErrorCode::NotAvailable, Reason::NeedsWindow);
+}

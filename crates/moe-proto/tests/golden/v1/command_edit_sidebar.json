@@ -1,0 +1,16 @@
+{
+  "data": {
+    "edit": {
+      "move_project": {
+        "before": "/work/proj-a",
+        "project": "/work/demo",
+        "to": {
+          "group": 0
+        }
+      }
+    }
+  },
+  "id": "c-1",
+  "type": "edit_sidebar",
+  "v": 1
+}

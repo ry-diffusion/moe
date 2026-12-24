@@ -1,0 +1,10 @@
+{
+  "data": {
+    "icon": "/work/demo/icon.png",
+    "name": "Demo",
+    "project": "/work/demo"
+  },
+  "id": "c-1",
+  "type": "edit_project",
+  "v": 1
+}

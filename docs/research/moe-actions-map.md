@@ -7,10 +7,11 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 
 ## Resumo
 
-- O Moe tem **42 comandos** no protocolo, **32 ferramentas** para agentes e **189 ações** que a interface pode disparar. Os anexos A, B e C ligam cada
+- O Moe tem **60 comandos** no protocolo, **32 ferramentas** para agentes e **189 ações** que a interface pode disparar. Os anexos A, B e C ligam cada
   um a uma linha do mapa.
 - **O maior buraco é o protocolo.** O app novo só pode falar `moe-proto`, e a maior parte das ações de hoje não tem comando: o app atual chama o
-  Host direto. Renomear, bifurcar, projetos, fila, painéis e quase todos os Ajustes precisam de comando novo na etapa que entrega a tela.
+  Host direto. Os da etapa 2 (sessões, projetos e avisos) já existem; fila, painéis e quase todos os Ajustes precisam de comando novo na etapa que
+  entrega a tela.
 - **Coisas importantes só um agente faz hoje:** ler um card inteiro, marcar urgente, registrar decisão, aceitar consequências, integrar agora, rodar
   uma tarefa do projeto, abrir outra aba de terminal.
 - **Nem todo comando novo é para todos.** Gravar ajustes, integrar, reiniciar, cuidar de plugins e usar pasta fora dos projetos só valem no próprio
@@ -43,30 +44,30 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | S4 | Nova conversa | 2, "+" e item (ou ⌘N) | mudo | `new_session`, `mcp:start_session` | `app/app/queue.rs` | botão "Nova conversa", 1 | 2 |
 | S5 | Nova sessão num projeto ou branch | 1, "+" da linha | mudo | `new_session` | `ui/sidebar.rs` | "+" da linha, 1 | 2 |
 | S6 | Criar sessão filha com pedido pronto | só agente | não | `mcp:start_session` | `host/mcp.rs` | menu da mensagem ▸ "Pedir em outra sessão", 2 | 3 |
-| S7 | Renomear | 2, ou dois cliques no título | mudo | falta | `ui/chrome.rs` | menu ⋯, 2 | 2 |
-| S8 | Bifurcar (cópia para outro caminho) | 2 | mudo | falta | `app/view/sidebar_menus.rs` | menu ⋯, 2 | 2 |
-| S9 | Copiar a conversa em Markdown | 2, sem aviso de que copiou | mudo | falta | `app/app/sessions.rs` (`share`) | menu ⋯, 2, com aviso | 2 |
+| S7 | Renomear | 2, ou dois cliques no título | mudo | `rename_session` | `ui/chrome.rs` | menu ⋯, 2 | 2 |
+| S8 | Bifurcar (cópia para outro caminho) | 2 | mudo | `fork_session` | `app/view/sidebar_menus.rs` | menu ⋯, 2 | 2 |
+| S9 | Copiar a conversa em Markdown | 2, sem aviso de que copiou | mudo | `export_session` | `app/app/sessions.rs` (`share`) | menu ⋯, 2, com aviso | 2 |
 | S10 | Arquivar | 2 | mudo | `archive` | `app/app/write.rs` | botão na linha, 1, com "Desfazer" | 2 |
-| S11 | Apagar | 2, **sem confirmação** | mudo | falta | `app/app/sessions.rs` (`delete_sessions`), `host/sessions.rs` | menu ⋯, 2, com confirmação | 2 |
-| S12 | Selecionar várias, arquivar ou apagar juntas | ⌘/⇧ clique e 1 | mudo | `archive`; apagar falta | `ui/sidebar.rs` | caixa de seleção na linha e barra, 2 | 2 |
+| S11 | Apagar | 2, **sem confirmação** | mudo | `delete_sessions`; **só neste computador** | `app/app/sessions.rs` (`delete_sessions`), `host/sessions.rs` | menu ⋯, 2, com confirmação | 2 |
+| S12 | Selecionar várias, arquivar ou apagar juntas | ⌘/⇧ clique e 1 | mudo | `archive`, `delete_sessions`; apagar: **só neste computador** | `ui/sidebar.rs` | caixa de seleção na linha e barra, 2 | 2 |
 | S13 | Buscar em todas as conversas | 1 e digitar | mudo | `search_sessions` | `ui/sidebar_top.rs`, `host/search.rs` | busca, 1 | 2 |
 | S14 | Ver e abrir arquivadas | 3, conta ▸ Arquivadas ▸ sessão | mudo | `list_sessions`, `search_sessions` | `ui/sidebar_footer.rs` | filtro "Arquivadas" no topo da lista, 2 | 2 |
 | S15 | Migrar para outro agente, conta ou modelo | 3 | mudo | falta | `app/app/migrate.rs` | seletor de modelo ▸ destino, 2 | 4 |
-| S16 | Tornar a conversa orquestradora | 2; a recusa só vai ao log | mudo | falta | `host/orchestra/coordinator.rs` | menu ⋯, 2; confirma se já existe outra | 2 |
+| S16 | Tornar a conversa orquestradora | 2; a recusa só vai ao log | mudo | `promote_orchestrator` | `host/orchestra/coordinator.rs` | menu ⋯, 2; confirma se já existe outra | 2 |
 | S17 | Parar o agente da sessão | 2, no gerenciador de tarefas | mudo | `stop`, `mcp:stop_session` | `app/app/sessions.rs` (`stop_session_agent`) | menu ⋯, 2 | 2 |
-| S18 | Abrir a pasta no Finder, terminal ou editor | 3 | não | falta | `ui/chrome.rs` | botão dividido no cabeçalho (repete o último), 1 ou 2 | 2 |
-| S19 | Adicionar pasta existente | 2 | mudo | falta; **só neste computador** | `ui/sidebar_top.rs`, `app/app/projects.rs` | "+" ▸ pasta, 2 | 2 |
-| S20 | Novo projeto (pasta com orquestrador) | 2; pasta recusada não avisa | mudo | falta; **só neste computador** | `app/app/projects.rs` | "+" ▸ projeto, 2, com o motivo da recusa | 2 |
-| S21 | Abrir o orquestrador do projeto | 1 | mudo | falta (iniciar) | `ui/sidebar.rs` | linha do projeto, 1 | 2 |
+| S18 | Abrir a pasta no Finder, terminal ou editor | 3 | não | `open_folder`; **só neste computador** | `ui/chrome.rs` | botão dividido no cabeçalho (repete o último), 1 ou 2 | 2 |
+| S19 | Adicionar pasta existente | 2 | mudo | `add_project`; **só neste computador** | `ui/sidebar_top.rs`, `app/app/projects.rs` | "+" ▸ pasta, 2 | 2 |
+| S20 | Novo projeto (pasta com orquestrador) | 2; pasta recusada não avisa | mudo | `new_project`; **só neste computador** | `app/app/projects.rs` | "+" ▸ projeto, 2, com o motivo da recusa | 2 |
+| S21 | Abrir o orquestrador do projeto | 1 | mudo | `start_orchestrator` | `ui/sidebar.rs` | linha do projeto, 1 | 2 |
 | S22 | Parar o orquestrador | 2 | mudo | `stop`, `mcp:stop_session` | `app/view/sidebar_menus.rs` | menu do projeto, 2 | 2 |
-| S23 | Editar nome e ícone do projeto | 2, só clique direito | mudo | falta; **só neste computador** | `app/view/sidebar_menus.rs` | menu do projeto, 2 | 2 |
-| S24 | Tirar projeto da lista | 2, **sem confirmação** | mudo | falta; **só neste computador** | `app/app/projects.rs` (`remove_project`) | menu do projeto, 2, com confirmação | 2 |
-| S25 | Trocar a branch da pasta | 3 | mudo | falta | `app/view/sidebar_menus.rs` | nome da branch na linha ▸ branch, 2 | 2 |
+| S23 | Editar nome e ícone do projeto | 2, só clique direito | mudo | `edit_project`; **só neste computador** | `app/view/sidebar_menus.rs` | menu do projeto, 2 | 2 |
+| S24 | Tirar projeto da lista | 2, **sem confirmação** | mudo | `remove_project`; **só neste computador** | `app/app/projects.rs` (`remove_project`) | menu do projeto, 2, com confirmação | 2 |
+| S25 | Trocar a branch da pasta | 3 | mudo | `list_branches`, `switch_branch` | `app/view/sidebar_menus.rs` | nome da branch na linha ▸ branch, 2 | 2 |
 | S26 | Escolher a branch base | 3 | mudo | falta; `mcp:set_base_branch`; **só neste computador** | `app/view/sidebar_menus.rs` | cabeçalho do quadro ▸ base, 2 | 5 |
 | S27 | Migrar todas as sessões de um projeto | 4 | mudo | falta | `app/view/sidebar_menus.rs` (`orch_menu`) | menu do projeto ▸ "Migrar…" abre uma folha com tudo, 2 | 5 |
-| S28 | Criar grupo de projetos | 2, só clique direito no título | mudo | falta; **só neste computador** | `ui/group_column.rs` | "+" ▸ grupo, 2 | 2 |
-| S29 | Renomear, mover ou apagar grupo; pôr projeto num grupo | 2; pôr no grupo 3, ou arrastar | mudo | falta; **só neste computador** | `ui/group_column.rs` | menu do grupo, 2; arrastar, ou menu do projeto ▸ folha "Mover", 2 | 2 |
-| S30 | Reordenar e recolher a barra lateral, mostrar mais agentes | 1 ou arrastar | mudo | falta (guardar a ordem); guardar a ordem: **só neste computador** | `ui/sidebar.rs` | igual, 1 | 2 |
+| S28 | Criar grupo de projetos | 2, só clique direito no título | mudo | `edit_sidebar`; **só neste computador** | `ui/group_column.rs` | "+" ▸ grupo, 2 | 2 |
+| S29 | Renomear, mover ou apagar grupo; pôr projeto num grupo | 2; pôr no grupo 3, ou arrastar | mudo | `edit_sidebar`; **só neste computador** | `ui/group_column.rs` | menu do grupo, 2; arrastar, ou menu do projeto ▸ folha "Mover", 2 | 2 |
+| S30 | Reordenar e recolher a barra lateral, mostrar mais agentes | 1 ou arrastar | mudo | `edit_sidebar`, `move_session`; guardar a ordem: **só neste computador** | `ui/sidebar.rs` | igual, 1 | 2 |
 | S31 | Voltar, avançar, esconder a barra | 1 | mudo | não precisa (só tela) | `ui/chrome.rs` | igual, 1 | 2 |
 | S32 | Trocar entre as abas de conversa e de código | 1 | mudo | não precisa | `ui/sidebar_tabs.rs` | igual, 1 | 2 |
 
@@ -237,7 +238,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 |---|---|---|---|---|---|---|---|
 | M1 | Bandeja: sessões, cards esperando, abrir, sair | 1 a 2; não há no Linux | não | leitura já existe | `app/tray.rs` | 2 | 8 |
 | M2 | Notificações do sistema | 0; não há no Linux | não | eventos já existem | `app/notify.rs` | 0; clicar abre o lugar certo, 1 | 8 |
-| M3 | Avisos dentro do app: dispensar, agir, adiar o Autopilot | 1 | mudo | falta | `app/toast.rs`, `app/app/migrate.rs` | 1, e uma lista do que passou, 2 | 2 |
+| M3 | Avisos dentro do app: dispensar, agir, adiar o Autopilot | 1 | mudo | `list_notices`, `dismiss_notice`, `act_notice` | `app/toast.rs`, `app/app/migrate.rs` | 1, e uma lista do que passou, 2 | 2 |
 | M4 | Reiniciar o app | 2; se falha, só o log diz | não | falta; `mcp:restart_app`; **só neste computador** | `app/main.rs`, `app/app/mcp.rs` | menu, 2, com o motivo da falha | 8 |
 | M5 | Abrir logs e pasta de plugins | 2; erro ignorado | não | falta | `app/main.rs` | menu Ajuda, 2, com erro | 8 |
 | M6 | Ver ajuda e lista de atalhos | **não há** | não | não precisa | `app/main.rs` (`menus`) | "?" no rodapé, 1 | 2 |
@@ -294,7 +295,7 @@ O app novo não pode chamar o Host direto, então cada *falta* das tabelas é tr
 #### O que só vale neste computador
 
 O [ADR 0049](../adr/0049-remote-first-moe-a-daemon-core-one-gpui-client-native-and-wasm-and-a-versioned-protocol.md) (seção 7, item 12), mantido pelo
-[ADR 0064](../adr/0064-a-paired-device-has-control-by-default-and-pairing-and-the-l.md) (item 2), proíbe cinco coisas a qualquer aparelho pareado e ao
+[ADR 0064](../adr/0064-a-paired-device-has-control-by-default-and-pairing-and-the-l.md) (item 2), proíbe cinco coisas (e o ADR 0141, mais uma) a qualquer aparelho pareado e ao
 web, **mesmo com permissão de controle**, que é a padrão ao parear:
 
 | Proibido de longe | Linhas |
@@ -303,6 +304,7 @@ web, **mesmo com permissão de controle**, que é a padrão ao parear:
 | Integrar | I1 |
 | Reiniciar o app | M4 |
 | Cuidar de plugins (ligar, abrir a pasta, criar) | G2, G3 |
+| Apagar sessão para sempre ([ADR 0141](../adr/0141-stage-2-commands-of-the-rune-app-one-host-path-a-reason-on-e.md)) | S11, S12 |
 | Usar pasta fora dos projetos | S19, S20, R5, P13 (de longe, só pastas dentro de um projeto) |
 
 Como cada etapa cumpre:
@@ -484,7 +486,7 @@ print(len(linhas), "linhas; anexos citam linha que não existe:", sorted(set(re.
 PY
 ```
 
-Resultado em 2026-12-23: `Command::KINDS` igual aos nomes de `kind()`; **42** comandos, **32** ferramentas, **189** ações e **152** linhas no mapa;
+Resultado em 2026-12-24: `Command::KINDS` igual aos nomes de `kind()`; **60** comandos, **32** ferramentas, **189** ações e **152** linhas no mapa;
 nada faltando. A lista de ferramentas é a de `tools()`; o Host ainda aceita `spawn_task`, um nome antigo de `start_session` que não aparece nela.
 
 Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das telas e das funções vazias de `web/actions.rs`, sem abrir o app. Os
@@ -504,6 +506,9 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `get_card` | C14, Q2, Q8, I7 |
 | `get_blob` | C12, C13 |
 | `list_dir` | P12 |
+| `export_session` | S9 |
+| `list_branches` | S25 |
+| `list_notices` | M3 |
 | `new_session` | S4, S5, P13 |
 | `send` | P1, Q3, Q15, N5, R1 |
 | `steer` | P2 |
@@ -511,6 +516,21 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `answer_permission` | P8, P9, P10 |
 | `stop` | S17, S22, F3 |
 | `archive` | S10, S12 |
+| `rename_session` | S7 |
+| `fork_session` | S8 |
+| `delete_sessions` | S11, S12 |
+| `move_session` | S30 |
+| `promote_orchestrator` | S16 |
+| `open_folder` | S18 |
+| `add_project` | S19 |
+| `new_project` | S20 |
+| `start_orchestrator` | S21 |
+| `edit_project` | S23 |
+| `remove_project` | S24 |
+| `switch_branch` | S25 |
+| `edit_sidebar` | S28, S29, S30 |
+| `dismiss_notice` | M3 |
+| `act_notice` | M3 |
 | `upload_blob` | P4 |
 | `upload_file` | P4 |
 | `upload_chunk` | P4 |

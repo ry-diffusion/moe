@@ -29,17 +29,62 @@ pub enum ErrorCode {
     Unknown,
 }
 
+/// Why a write was refused, as a code a screen turns into its own words (card #1124). [`ErrorCode`] says what kind of refusal it is; this
+/// says which rule. Optional and additive in v1: an older daemon sends none, an older client ignores it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    SessionNotFound,
+    ProjectNotFound,
+    GroupNotFound,
+    BranchNotFound,
+    /// The notice is gone, or has no such button.
+    NoticeGone,
+    /// The command named no session.
+    NothingSelected,
+    EmptyName,
+    NameTaken,
+    /// The folder does not exist, is not a folder or is not an absolute path.
+    FolderMissing,
+    /// The icon is not a file on this computer.
+    IconMissing,
+    /// No such app on this computer to open a folder with.
+    AppMissing,
+    /// The folder is a worker's worktree, which is never a project of its own.
+    WorkerWorktree,
+    /// Only a chat becomes the orchestrator.
+    NotAChat,
+    /// The project already has an orchestrator; the command can say to replace it.
+    OrchestratorExists,
+    /// Git refused; its words are in `message`.
+    GitRefused,
+    /// The operating system could not do it; its words are in `message`.
+    SystemFailed,
+    /// Only a running window can do it, and there is none.
+    NeedsWindow,
+    /// A reason from a newer daemon.
+    #[serde(other)]
+    Unknown,
+}
+
 /// Why a command was refused: the typed error every call returns (ADR 0058). The client branches on
 /// `code` and shows `message`; it never parses the text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProtoError {
     pub code: ErrorCode,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
 }
 
 impl ProtoError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self { code, message: message.into(), reason: None }
+    }
+
+    /// A refusal the screen can put in its own words.
+    pub fn because(code: ErrorCode, reason: Reason, message: impl Into<String>) -> Self {
+        Self { code, message: message.into(), reason: Some(reason) }
     }
 }
 
@@ -53,7 +98,7 @@ impl std::error::Error for ProtoError {}
 
 impl From<(ErrorCode, String)> for ProtoError {
     fn from((code, message): (ErrorCode, String)) -> Self {
-        Self { code, message }
+        Self { code, message, reason: None }
     }
 }
 

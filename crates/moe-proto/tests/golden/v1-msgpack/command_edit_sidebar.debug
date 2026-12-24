@@ -1,0 +1,19 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: EditSidebar {
+        edit: MoveProject {
+            project: "/work/demo",
+            to: Group(
+                0,
+            ),
+            before: Some(
+                "/work/proj-a",
+            ),
+        },
+    },
+}

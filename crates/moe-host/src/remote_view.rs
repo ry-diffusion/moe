@@ -85,7 +85,7 @@ impl RemoteView {
                 }
                 Event::Error { id: Some(id), error } => {
                     if let Some(action) = self.asked.remove(id) {
-                        let ProtoError { code, message } = error.clone();
+                        let ProtoError { code, message, .. } = error.clone();
                         outcomes.push(Outcome::Failed { action, code, detail: message });
                     }
                 }

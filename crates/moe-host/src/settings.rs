@@ -196,9 +196,40 @@ impl Settings {
         crate::store::send("save settings", move |db| db.set_setting("app", &text));
     }
 
+    /// The stored text with only the Host's project keys replaced: every other key, and one this build does not know, stays as it is.
+    fn text_with_projects(stored: Option<&str>, h: &ProjectKeys) -> String {
+        let mut v: serde_json::Value = stored.and_then(|t| serde_json::from_str(t).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!(Settings::default()));
+        (v["projects"], v["names"], v["icons"]) = (serde_json::json!(h.projects), serde_json::json!(h.names), serde_json::json!(h.icons));
+        if h.layout.is_default() {
+            v.as_object_mut().map(|o| o.remove("sidebar_layout"));
+        } else {
+            v["sidebar_layout"] = serde_json::json!(h.layout);
+        }
+        v.to_string()
+    }
+
     /// The exact text stored under the `app` setting.
     fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
+    }
+}
+
+struct ProjectKeys {
+    projects: Vec<PathBuf>,
+    names: BTreeMap<String, String>,
+    icons: BTreeMap<String, String>,
+    layout: moe_core::sidebar_layout::SidebarLayout,
+}
+
+impl crate::host::Host {
+    /// Saves the project list, names, icons and sidebar layout (card #1124), with or without a window. Read and written on the writer
+    /// thread, after every save queued before it, so neither side's keys are lost.
+    pub fn save_projects(&self) {
+        let keys = ProjectKeys { projects: self.projects.clone(), names: self.project_names.clone(), icons: self.custom_icons.clone(), layout: self.sidebar_layout.clone() };
+        crate::store::send("save projects", move |db| {
+            let stored = db.setting("app")?.or_else(|| std::fs::read_to_string(data_dir().join("settings.json")).ok());
+            db.set_setting("app", &Settings::text_with_projects(stored.as_deref(), &keys))
+        });
     }
 }
 
@@ -484,6 +515,17 @@ mod format_tests {
     }
 
     const DEFAULT_JSON: &str = "{\"lang\":null,\"agent\":null,\"cwd\":null,\"level\":null,\"projects\":[],\"plugins\":{},\"plugin_approved\":{},\"thinking\":null,\"thinking_display\":null,\"perm_mode\":null,\"inspector\":null,\"sidebar\":null,\"notifications\":null,\"names\":{},\"icons\":{},\"feat_blast_radius\":null,\"start_figcraft\":null,\"design_thumb_h\":null,\"limit_mode\":null,\"appearance\":null,\"auto_archive\":null,\"io_warning\":null,\"auto_continue\":null,\"push_url\":null,\"collapsed\":[],\"keep_awake\":null,\"progress_in_header\":null}";
+
+    /// Card #1124: a client's project edit touches the Host's four keys and nothing else, even a key from a newer build.
+    #[test]
+    fn saving_the_projects_keeps_every_other_key() {
+        let mut keys = ProjectKeys { projects: vec!["/work/demo".into()], names: BTreeMap::from([("/work/demo".into(), "Demo".into())]), icons: BTreeMap::new(), layout: Default::default() };
+        let read = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
+        let v = read(&Settings::text_with_projects(Some(r#"{"lang":"en","from_the_future":7,"projects":["/old"],"sidebar_layout":{"pinned":["/old"]}}"#), &keys));
+        assert_eq!(v, serde_json::json!({"lang": "en", "from_the_future": 7, "projects": ["/work/demo"], "names": {"/work/demo": "Demo"}, "icons": {}}));
+        keys.layout.create_group("Team");
+        assert_eq!(read(&Settings::text_with_projects(None, &keys))["sidebar_layout"]["groups"][0]["name"], "Team");
+    }
 
     #[test]
     fn an_old_file_loads_to_the_same_struct() {

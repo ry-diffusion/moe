@@ -52,6 +52,17 @@ impl Moe {
             self.io_slow = slow;
             changed = true;
         }
-        self.toasts.expire_leaving(now, clock, reduce) || changed
+        let changed = self.toasts.expire_leaving(now, clock, reduce) || changed;
+        self.tell_notices();
+        changed
+    }
+
+    /// Tells the Host what is on screen when it changed, so its clients list the same notices (card #1124).
+    fn tell_notices(&mut self) {
+        let shown = self.toasts.shown();
+        if shown != self.notices_told {
+            self.notices_told.clone_from(&shown);
+            self.hpost("notices_shown", move |host| host.notices_shown(shown));
+        }
     }
 }

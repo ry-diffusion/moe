@@ -39,6 +39,10 @@ pub enum UiEffect {
     RefreshGit(std::path::PathBuf),
     /// Something needs the user and no card carries it (card #534): a toast with `text`.
     NeedsYou { text: String },
+    /// A client dismissed a notice (card #1124): its toast leaves.
+    DismissNotice { owner: String, id: String },
+    /// A client pressed a button of one of the app's own notices (card #1124): the window does what the toast's button does.
+    ActNotice { id: String, action: String },
     /// Relaunch the app now (card #533). The window saves and relaunches; the Host already decided.
     Restart,
 }

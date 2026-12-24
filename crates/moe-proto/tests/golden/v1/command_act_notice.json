@@ -1,0 +1,10 @@
+{
+  "data": {
+    "action": "autopilot-postpone",
+    "id": "autopilot-restart",
+    "owner": "Moe"
+  },
+  "id": "c-1",
+  "type": "act_notice",
+  "v": 1
+}

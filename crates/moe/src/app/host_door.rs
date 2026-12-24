@@ -566,21 +566,10 @@ impl Moe {
         self.hcall_async("door_cards_json", move |host| moe_host::orchestra::cards_json(&cards, &host.sessions))
     }
 
-    /// The folder of the chat session `id`, when it is a chat (the one a promotion makes the orchestrator).
-    pub(crate) fn door_chat_cwd(&self, id: u64) -> Option<std::path::PathBuf> {
-        self.snap.sessions.iter().find(|s| s.id == id && s.role == "chat").map(|s| s.cwd.clone())
-    }
-
     /// The Host's board reload (card #602), the call the daemon makes too; awaited in a spawn, the UI thread never waits.
     pub(crate) fn door_reload_board(&self) -> impl std::future::Future<Output = ()> + Send + 'static + use<> {
         let (host, hub) = (self.host.clone(), self.hub.clone());
         async move { moe_host::board::reload_board(&host, &hub).await }
-    }
-
-    pub(crate) fn door_forget_coordinator(&self, cid: u64) {
-        self.hpost("door_forget_coordinator", move |host| {
-        host.forget_coordinator(cid);
-        });
     }
 
 

@@ -77,6 +77,12 @@ pub enum Command {
     },
     /// A directory under a project root.
     ListDir { path: String },
+    /// The whole conversation as Markdown (card #1124).
+    ExportSession { session_id: String },
+    /// The local branches of a listed project.
+    ListBranches { project: String },
+    /// The app's own notices and the plugins', newest first: the open ones and the last ones that left.
+    ListNotices,
 
     // Session writes.
     NewSession {
@@ -146,6 +152,54 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         session_ids: Vec<String>,
     },
+    RenameSession { session_id: String, title: String },
+    /// A new session with the conversation so far as its context. Answered with `SessionStarted`.
+    ForkSession { session_id: String },
+    /// Deletes sessions for good, with their attachments. All or nothing: an unknown key deletes none. Takes full keys only, no alias.
+    DeleteSessions { session_ids: Vec<String> },
+    /// Puts a session right before another in the list.
+    MoveSession { session_id: String, before: String },
+    /// Makes a chat its project's orchestrator. When there is one already this is a `conflict`, unless `replace` stops and archives it.
+    PromoteOrchestrator {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replace: bool,
+    },
+    /// Opens the session's folder on the host's own screen: in the file manager, or in `app` ("Terminal" or an installed editor).
+    OpenFolder {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
+
+    // Projects and the sidebar (card #1124). A project is its folder, as `ListProjects` gives it.
+    /// Lists an existing folder as a project. Done when it already is one.
+    AddProject { path: String },
+    /// Lists the folder when it is new and opens its orchestrator. Answered with `SessionStarted`.
+    NewProject { path: String },
+    /// The project's orchestrator: the one it has, or a new one. Answered with `SessionStarted`.
+    StartOrchestrator { project: String },
+    /// Sets what is given; an empty text goes back to the folder's name or the icon found in it.
+    EditProject {
+        project: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// A picture on the host, by absolute path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+    },
+    /// Takes the project off the list; its folder and sessions stay.
+    RemoveProject { project: String },
+    /// Checks out a local branch in the project's main checkout. Git refuses when local changes would be lost.
+    SwitchBranch { project: String, branch: String },
+    /// One edit of the project groups and their order.
+    EditSidebar { edit: moe_core::sidebar_layout::LayoutOp },
+
+    // Notices (card #1124), named by `owner` and `id` as `ListNotices` gives them.
+    DismissNotice { owner: String, id: String },
+    /// Presses the button of an open notice that has this `action`.
+    ActNotice { owner: String, id: String, action: String },
+
     UploadBlob {
         mime: String,
         /// Standard base64.
@@ -271,8 +325,12 @@ pub enum Command {
 impl Command {
     /// Every `type` string, in declaration order. Golden fixtures must cover each one.
     pub const KINDS: &'static [&'static str] = &[
-        "list_projects", "list_sessions", "get_session", "get_transcript_page", "get_session_digest", "search_sessions", "board_snapshot", "get_card", "get_blob", "list_dir",
-        "new_session", "send", "steer", "cancel", "answer_permission", "stop", "archive", "upload_blob", "upload_file", "upload_chunk", "upload_finish",
+        "list_projects", "list_sessions", "get_session", "get_transcript_page", "get_session_digest", "search_sessions", "board_snapshot", "get_card", "get_blob", "list_dir", "export_session", "list_branches", "list_notices",
+        "new_session", "send", "steer", "cancel", "answer_permission", "stop", "archive",
+        "rename_session", "fork_session", "delete_sessions", "move_session", "promote_orchestrator", "open_folder",
+        "add_project", "new_project", "start_orchestrator", "edit_project", "remove_project", "switch_branch", "edit_sidebar",
+        "dismiss_notice", "act_notice",
+        "upload_blob", "upload_file", "upload_chunk", "upload_finish",
         "move_card", "decide_card", "acknowledge_consequences",
         "set_autopilot", "set_gate", "set_fsd", "set_council_pick", "council_overturn",
         "term_open", "term_input", "term_resize", "term_close",
@@ -294,6 +352,9 @@ impl Command {
             Command::GetCard { .. } => "get_card",
             Command::GetBlob { .. } => "get_blob",
             Command::ListDir { .. } => "list_dir",
+            Command::ExportSession { .. } => "export_session",
+            Command::ListBranches { .. } => "list_branches",
+            Command::ListNotices => "list_notices",
             Command::NewSession { .. } => "new_session",
             Command::Send { .. } => "send",
             Command::Steer { .. } => "steer",
@@ -301,6 +362,21 @@ impl Command {
             Command::AnswerPermission { .. } => "answer_permission",
             Command::Stop { .. } => "stop",
             Command::Archive { .. } => "archive",
+            Command::RenameSession { .. } => "rename_session",
+            Command::ForkSession { .. } => "fork_session",
+            Command::DeleteSessions { .. } => "delete_sessions",
+            Command::MoveSession { .. } => "move_session",
+            Command::PromoteOrchestrator { .. } => "promote_orchestrator",
+            Command::OpenFolder { .. } => "open_folder",
+            Command::AddProject { .. } => "add_project",
+            Command::NewProject { .. } => "new_project",
+            Command::StartOrchestrator { .. } => "start_orchestrator",
+            Command::EditProject { .. } => "edit_project",
+            Command::RemoveProject { .. } => "remove_project",
+            Command::SwitchBranch { .. } => "switch_branch",
+            Command::EditSidebar { .. } => "edit_sidebar",
+            Command::DismissNotice { .. } => "dismiss_notice",
+            Command::ActNotice { .. } => "act_notice",
             Command::UploadBlob { .. } => "upload_blob",
             Command::UploadFile { .. } => "upload_file",
             Command::UploadChunk { .. } => "upload_chunk",
