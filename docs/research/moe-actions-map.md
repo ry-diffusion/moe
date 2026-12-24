@@ -13,6 +13,8 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
   Host direto. Renomear, bifurcar, projetos, fila, painéis e quase todos os Ajustes precisam de comando novo na etapa que entrega a tela.
 - **Coisas importantes só um agente faz hoje:** ler um card inteiro, marcar urgente, registrar decisão, aceitar consequências, integrar agora, rodar
   uma tarefa do projeto, abrir outra aba de terminal.
+- **Nem todo comando novo é para todos.** Gravar ajustes, integrar, reiniciar, cuidar de plugins e usar pasta fora dos projetos só valem no próprio
+  computador, por regra já aceita (seção 2.2). Num aparelho ou no web, o controle aparece desligado, com o motivo.
 - **O cliente web mostra botões que não fazem nada.** Ele lê, conversa, envia anexos e move cards. O resto está desenhado, mas mudo.
 - **Muita recusa só vai para o log:** card que volta de coluna, "Iniciar agora" recusado, sessão que não virou orquestradora, reinício que falhou.
 - **Apagar sessão e tirar projeto da lista não pedem confirmação.** Apagar sessão leva a conversa e os anexos.
@@ -23,8 +25,9 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
   confirmar não contam. Nos Ajustes, conta-se com os Ajustes já abertos; vindo de outra tela, some 1.
 - **Web**: *sim*; *mudo* (o botão aparece e não faz nada); *não* (não há botão ou tela).
 - **Protocolo / agente**: o comando de `moe-proto` (`assim`) e a ferramenta de agente (`mcp:assim`). *falta* = precisa de comando novo.
+  **só neste computador** = nunca vem de outro aparelho nem do web, com nenhuma permissão (regra na seção 2.2).
 - **App novo**: o lugar proposto e os cliques. Atalho e busca de comandos valem para todas as linhas e não são contados.
-- **Etapa**: a do plano. *sem etapa* = o dono do projeto precisa rever.
+- **Etapa**: a do plano.
 - **Código**: `ui/` = `crates/moe-ui/src/`, `app/` = `crates/moe/src/`, `host/` = `crates/moe-host/src/`, `web/` = `crates/moe-web-app/src/`,
   `daemon/` = `crates/moe-daemon/src/`.
 
@@ -52,18 +55,18 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | S16 | Tornar a conversa orquestradora | 2; a recusa só vai ao log | mudo | falta | `host/orchestra/coordinator.rs` | menu ⋯, 2; confirma se já existe outra | 2 |
 | S17 | Parar o agente da sessão | 2, no gerenciador de tarefas | mudo | `stop`, `mcp:stop_session` | `app/app/sessions.rs` (`stop_session_agent`) | menu ⋯, 2 | 2 |
 | S18 | Abrir a pasta no Finder, terminal ou editor | 3 | não | falta | `ui/chrome.rs` | botão dividido no cabeçalho (repete o último), 1 ou 2 | 2 |
-| S19 | Adicionar pasta existente | 2 | mudo | falta | `ui/sidebar_top.rs`, `app/app/projects.rs` | "+" ▸ pasta, 2 | 2 |
-| S20 | Novo projeto (pasta com orquestrador) | 2; pasta recusada não avisa | mudo | falta | `app/app/projects.rs` | "+" ▸ projeto, 2, com o motivo da recusa | 2 |
+| S19 | Adicionar pasta existente | 2 | mudo | falta; **só neste computador** | `ui/sidebar_top.rs`, `app/app/projects.rs` | "+" ▸ pasta, 2 | 2 |
+| S20 | Novo projeto (pasta com orquestrador) | 2; pasta recusada não avisa | mudo | falta; **só neste computador** | `app/app/projects.rs` | "+" ▸ projeto, 2, com o motivo da recusa | 2 |
 | S21 | Abrir o orquestrador do projeto | 1 | mudo | falta (iniciar) | `ui/sidebar.rs` | linha do projeto, 1 | 2 |
 | S22 | Parar o orquestrador | 2 | mudo | `stop`, `mcp:stop_session` | `app/view/sidebar_menus.rs` | menu do projeto, 2 | 2 |
-| S23 | Editar nome e ícone do projeto | 2, só clique direito | mudo | falta | `app/view/sidebar_menus.rs` | menu do projeto, 2 | 2 |
-| S24 | Tirar projeto da lista | 2, **sem confirmação** | mudo | falta | `app/app/projects.rs` (`remove_project`) | menu do projeto, 2, com confirmação | 2 |
+| S23 | Editar nome e ícone do projeto | 2, só clique direito | mudo | falta; **só neste computador** | `app/view/sidebar_menus.rs` | menu do projeto, 2 | 2 |
+| S24 | Tirar projeto da lista | 2, **sem confirmação** | mudo | falta; **só neste computador** | `app/app/projects.rs` (`remove_project`) | menu do projeto, 2, com confirmação | 2 |
 | S25 | Trocar a branch da pasta | 3 | mudo | falta | `app/view/sidebar_menus.rs` | nome da branch na linha ▸ branch, 2 | 2 |
-| S26 | Escolher a branch base | 3 | mudo | falta; `mcp:set_base_branch` | `app/view/sidebar_menus.rs` | cabeçalho do quadro ▸ base, 2 | 5 |
+| S26 | Escolher a branch base | 3 | mudo | falta; `mcp:set_base_branch`; **só neste computador** | `app/view/sidebar_menus.rs` | cabeçalho do quadro ▸ base, 2 | 5 |
 | S27 | Migrar todas as sessões de um projeto | 4 | mudo | falta | `app/view/sidebar_menus.rs` (`orch_menu`) | menu do projeto ▸ "Migrar…" abre uma folha com tudo, 2 | 5 |
-| S28 | Criar grupo de projetos | 2, só clique direito no título | mudo | falta | `ui/group_column.rs` | "+" ▸ grupo, 2 | 2 |
-| S29 | Renomear, mover ou apagar grupo; pôr projeto num grupo | 2; pôr no grupo 3, ou arrastar | mudo | falta | `ui/group_column.rs` | menu do grupo, 2; arrastar, ou menu do projeto ▸ folha "Mover", 2 | 2 |
-| S30 | Reordenar e recolher a barra lateral, mostrar mais agentes | 1 ou arrastar | mudo | falta (guardar a ordem) | `ui/sidebar.rs` | igual, 1 | 2 |
+| S28 | Criar grupo de projetos | 2, só clique direito no título | mudo | falta; **só neste computador** | `ui/group_column.rs` | "+" ▸ grupo, 2 | 2 |
+| S29 | Renomear, mover ou apagar grupo; pôr projeto num grupo | 2; pôr no grupo 3, ou arrastar | mudo | falta; **só neste computador** | `ui/group_column.rs` | menu do grupo, 2; arrastar, ou menu do projeto ▸ folha "Mover", 2 | 2 |
+| S30 | Reordenar e recolher a barra lateral, mostrar mais agentes | 1 ou arrastar | mudo | falta (guardar a ordem); guardar a ordem: **só neste computador** | `ui/sidebar.rs` | igual, 1 | 2 |
 | S31 | Voltar, avançar, esconder a barra | 1 | mudo | não precisa (só tela) | `ui/chrome.rs` | igual, 1 | 2 |
 | S32 | Trocar entre as abas de conversa e de código | 1 | mudo | não precisa | `ui/sidebar_tabs.rs` | igual, 1 | 2 |
 
@@ -107,9 +110,9 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | P10 | Responder diferente do conselho, na conversa | 1 | mudo | `council_overturn`, `answer_permission` | `ui/ask.rs` | 1 | 4 |
 | P11 | Comandos `/clear`, `/remember`, `/map` e os do agente | só digitando "/" | mudo | falta | `ui/slash.rs`, `app/app/send.rs` | botão "/" lista tudo com descrição, 2 | 4 |
 | P12 | Mencionar arquivo ou bot | digitando "@" | mudo | `list_dir` existe, mas **ninguém responde**; `mcp:chat_reply` | `ui/slash.rs`, `host/bot_reply.rs` | botão "@" abre a lista, 2 | 4 |
-| P13 | Escolher a pasta da conversa nova | 1 e diálogo | mudo | `new_session` | `app/view/composer.rs` | 1 | 4 |
+| P13 | Escolher a pasta da conversa nova | 1 e diálogo | mudo | `new_session`; fora dos projetos: **só neste computador** | `app/view/composer.rs` | 1 | 4 |
 | P14 | Escolher onde a sessão roda | 2, só em versão de desenvolvimento | não | falta | `app/view/composer.rs` | 2 | 4 |
-| P15 | Escolher onde as tarefas do projeto rodam | 2 | não | falta | `app/view/composer.rs` | 2 | 4 |
+| P15 | Escolher onde as tarefas do projeto rodam | 2 | não | falta; **só neste computador** | `app/view/composer.rs` | 2 | 4 |
 | P16 | Ver o uso do contexto | 1 | mudo | vem em `get_session` | `ui/composer.rs` | 1, com "Compactar" e "Limpar", 2 | 4 |
 | P17 | Aceitar a sugestão, acordar agente dormindo | 1 | mudo | falta | `app/view/composer.rs` | 1 | 4 |
 | P18 | Ver as tarefas na fila, cancelar, abrir no terminal | 2 | mudo | falta | `ui/tasks_chip.rs` | 2 | 4 |
@@ -141,27 +144,27 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | F1 | Começar um card já | 2, só com a fila ligada; a recusa fica no registro do card, que não se lê | mudo | falta; `mcp:spawn_worker` | `host/orchestra/queue.rs` (`queue_start`), `app/board_shell.rs` | botão "Começar" no card, 1; com a fila ligada ou não | 5 |
 | F2 | Pôr em próximo ou no fim da fila | 2, ou arrastar | mudo | falta; `mcp:board_move` | `app/board_shell.rs` | menu do card, 2 | 5 |
 | F3 | Parar o worker e devolver o card | 3, em dois lugares | não | `stop`, `mcp:stop_session` | `host/mcp_serve.rs` | card ▸ "Parar e devolver", 2 | 5 |
-| F4 | Ligar a fila de início | 2 a 3, só com "detalhes" aberto | mudo | falta | `ui/board_view.rs` | cabeçalho ▸ "Fila", 2 | 5 |
-| F5 | Limite de workers do projeto | 3 | mudo | falta | `app/view/sidebar_menus.rs` | cabeçalho ▸ "Fila", 2 | 5 |
-| F6 | Limite de workers no computador todo | **sem tela** (`global_wip`) | não | falta | `host/orchestra/global_wip.rs` | cabeçalho ▸ "Fila" ▸ mesma folha, 2 | 5 |
-| F7 | Quantas tarefas pesadas, verificações e núcleos ao mesmo tempo | **sem tela** (`heavy_slots`, `gate_slots`, `jobserver_tokens`) | não | falta | `host/orchestra/heavy.rs`, `host/orchestra/gates.rs`, `host/jobserver.rs` | Ajustes ▸ Máquinas ▸ controle, 2 | 7 |
+| F4 | Ligar a fila de início | 2 a 3, só com "detalhes" aberto | mudo | falta; **só neste computador** | `ui/board_view.rs` | cabeçalho ▸ "Fila", 2 | 5 |
+| F5 | Limite de workers do projeto | 3 | mudo | falta; **só neste computador** | `app/view/sidebar_menus.rs` | cabeçalho ▸ "Fila", 2 | 5 |
+| F6 | Limite de workers no computador todo | **sem tela** (`global_wip`) | não | falta; **só neste computador** | `host/orchestra/global_wip.rs` | cabeçalho ▸ "Fila" ▸ mesma folha, 2 | 5 |
+| F7 | Quantas tarefas pesadas, verificações e núcleos ao mesmo tempo | **sem tela** (`heavy_slots`, `gate_slots`, `jobserver_tokens`) | não | falta; **só neste computador** | `host/orchestra/heavy.rs`, `host/orchestra/gates.rs`, `host/jobserver.rs` | Ajustes ▸ Máquinas ▸ controle, 2 | 7 |
 | F8 | Rodar uma tarefa do projeto | só agente | não | falta; `mcp:run_task` | `host/run_task/` | painel Tarefas ▸ tarefa, 2 | 6 |
-| F9 | Ver e mudar as tarefas do projeto | editando `.moe/tasks.toml` | não | falta | `host/run_task/` | painel Tarefas ▸ "Editar", 2 | 6 |
-| F10 | Agente e modelo do orquestrador, dos workers e dos revisores | 2 a 3 | mudo | falta | `ui/board_view.rs`, `app/view/sidebar_menus.rs` | cabeçalho ▸ "Equipe", 2 | 5 |
-| F11 | Adicionar, editar, testar e tirar máquina | 2 | não | falta | `app/settings_machines.rs` | Ajustes ▸ Máquinas, 2 | 7 |
+| F9 | Ver e mudar as tarefas do projeto | editando `.moe/tasks.toml` | não | falta; **só neste computador** | `host/run_task/` | painel Tarefas ▸ "Editar", 2 | 6 |
+| F10 | Agente e modelo do orquestrador, dos workers e dos revisores | 2 a 3 | mudo | falta; **só neste computador** | `ui/board_view.rs`, `app/view/sidebar_menus.rs` | cabeçalho ▸ "Equipe", 2 | 5 |
+| F11 | Adicionar, editar, testar e tirar máquina | 2 | não | falta; **só neste computador** | `app/settings_machines.rs` | Ajustes ▸ Máquinas, 2 | 7 |
 
 ### Integração (I)
 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
-| I1 | Integrar um card pronto | só Autopilot ou agente | não | falta; `mcp:integrate` | `host/orchestra/integrate.rs` | botão "Integrar" no card pronto, 1, com confirmação; respeita as mesmas travas | 5 |
-| I2 | Ligar o Autopilot | 2 | mudo | `set_autopilot` (só local) | `ui/autopilot_dialog.rs` | cabeçalho, 2 | 5 |
-| I3 | Ligar a trava de consequências | 2 | mudo | `set_gate` (só local) | `ui/autopilot_dialog.rs` | 2 | 5 |
-| I4 | Deixar o conselho decidir | 2 | mudo | `set_fsd` (só local) | `ui/autopilot_dialog.rs` | 2 | 5 |
-| I5 | Escolher o agente de cada membro do conselho | 3 ou mais | mudo | `set_council_pick` (só local) | `app/board_shell.rs` | folha "Equipe", junto de F10, 2 | 5 |
+| I1 | Integrar um card pronto | só Autopilot ou agente | não | falta; `mcp:integrate`; **só neste computador** | `host/orchestra/integrate.rs` | botão "Integrar" no card pronto, 1, com confirmação; respeita as mesmas travas | 5 |
+| I2 | Ligar o Autopilot | 2 | mudo | `set_autopilot`; **só neste computador** | `ui/autopilot_dialog.rs` | cabeçalho, 2 | 5 |
+| I3 | Ligar a trava de consequências | 2 | mudo | `set_gate`; **só neste computador** | `ui/autopilot_dialog.rs` | 2 | 5 |
+| I4 | Deixar o conselho decidir | 2 | mudo | `set_fsd`; **só neste computador** | `ui/autopilot_dialog.rs` | 2 | 5 |
+| I5 | Escolher o agente de cada membro do conselho | 3 ou mais | mudo | `set_council_pick`; **só neste computador** | `app/board_shell.rs` | folha "Equipe", junto de F10, 2 | 5 |
 | I6 | Ver e reverter decisões do conselho | 2, só as 8 últimas | mudo | `council_overturn` | `ui/autopilot_dialog.rs` | aba "Decisões" do quadro com a lista inteira, 2 | 5 |
 | I7 | Ver por que a verificação falhou | aviso e registro; sem tela própria | não | `get_card` | `host/orchestra/gates.rs` | card aberto ▸ "Verificação", 2, com "Tentar de novo" | 5 |
-| I8 | Mudar as verificações e regras de integração | editando `.moe/worktree.toml` | não | falta | `host/orchestra/gate_plan.rs`, `host/orchestra/batch.rs`, `host/orchestra/worktree.rs` | cabeçalho do quadro ▸ "Regras", 2 | 5 |
+| I8 | Mudar as verificações e regras de integração | editando `.moe/worktree.toml` | não | falta; **só neste computador** | `host/orchestra/gate_plan.rs`, `host/orchestra/batch.rs`, `host/orchestra/worktree.rs` | cabeçalho do quadro ▸ "Regras", 2 | 5 |
 | I9 | Ler e registrar decisões de arquitetura (ADRs) | só agente ou arquivo | não | falta; `mcp:adr` | `host/orchestra/adr.rs` | aba "Decisões" do quadro, 2; registrar passa pelo orquestrador | 5 |
 
 ### Painéis (N)
@@ -173,7 +176,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | N3 | Terminal: abrir, fechar e trocar de aba | só trocar; **abrir e fechar só agente** | não | `term_open`, `term_input`, `term_close` existem, mas **ninguém responde**; `mcp:open_terminal_tab`, `mcp:list_terminal_tabs`, `mcp:stop_terminal_tab` | `app/panels/terminal.rs` | "+" e "x" nas abas, 1 | 6 |
 | N4 | Mudanças: ver, preparar, commit, enviar, abrir PR | 1 a 2 | mudo | falta | `ui/changes.rs` | 1 a 2 | 6 |
 | N5 | Comentar linhas e mandar a revisão | 2 | mudo | falta (as linhas); `send` | `ui/changes.rs` | 2 | 6 |
-| N6 | Ver o alcance da mudança (Blast Radius) | 1, e só se ligado nos Ajustes | mudo | falta | `ui/changes.rs` | 1; desligado, o botão oferece ligar | 6 |
+| N6 | Ver o alcance da mudança (Blast Radius) | 1, e só se ligado nos Ajustes | mudo | falta; ligar: **só neste computador** | `ui/changes.rs` | 1; desligado, o botão oferece ligar | 6 |
 | N7 | Painel de atividade | 1 | mudo | vem em `get_session` | `ui/inspector.rs` | 1 | 6 |
 | N8 | Conversa ao lado | 2 | mudo | falta | `ui/side.rs` | 1 | 6 |
 | N9 | Navegador: abrir, navegar, escolher elemento | 2 | mudo | falta | `ui/browser.rs` | 1 a 2 | 6 |
@@ -187,23 +190,23 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
 | G1 | Usar os botões, ações e telas de um plugin | 1 a 2; se falha, nada aparece | mudo | falta | `ui/plugin.rs`, `host/plugin_glue.rs` | igual, 1 a 2, com resultado | 6 |
-| G2 | Ligar ou desligar um plugin | 2 | mudo | falta | `ui/settings/plugins.rs` | 2 | 7 |
-| G3 | Abrir a pasta, criar um plugin | 2; criar só copia um comando | mudo | falta | `ui/settings/plugins.rs` | 2, criando direto | 7 |
+| G2 | Ligar ou desligar um plugin | 2 | mudo | falta; **só neste computador** | `ui/settings/plugins.rs` | 2 | 7 |
+| G3 | Abrir a pasta, criar um plugin | 2; criar só copia um comando | mudo | falta; **só neste computador** | `ui/settings/plugins.rs` | 2, criando direto | 7 |
 
 ### Ajustes (J)
 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
-| J1 | Abrir os Ajustes | 1 a 2 | sim | falta (ler e gravar ajustes) | `ui/settings/view.rs` | 1 | 7 |
-| J2 | Tema, estilo do chat, idioma, coluna de grupos | 1 a 2 | mudo | falta | `ui/settings/general.rs` | 2 | 7 |
-| J3 | Manter o computador acordado | 1 a 2; pela sessão, 3 | mudo | falta | `host/keep_awake.rs` | 2 | 7 |
-| J4 | Trabalho: raciocínio, linha de tarefas, orquestrador, arquivar sozinho | 2 | mudo | falta | `ui/settings/general.rs` | 2 | 7 |
-| J5 | Agentes padrão, assinatura, contas, limites | 2 a 3 | mudo | falta | `ui/settings/engines.rs`, `host/accounts.rs` | 2 | 7 |
-| J6 | Criar, editar e apagar bots | 2 | mudo | falta | `ui/settings/bots.rs` | 2 | 7 |
-| J7 | Editar as regras e a memória do projeto | 2 | mudo | falta | `ui/settings/rules.rs`, `app/settings_rules.rs` | 2 | 7 |
-| J8 | Permitir ou negar ferramentas | 2 | mudo | falta | `ui/settings/permissions.rs` | 2 | 7 |
-| J9 | Avançado: `run_task`, continuar sozinho, avisos, Blast Radius | 2 | mudo | falta | `ui/settings/advanced.rs` | 2 | 7 |
-| J10 | De quanto em quanto tempo o orquestrador recebe avisos | juntar avisos tem chave; o **intervalo não tem tela** (`role:notice_minutes`) | não | falta | `host/orchestra/notices.rs` | Ajustes ▸ Trabalho, 2 | 7 |
+| J1 | Abrir os Ajustes | 1 a 2 | sim | falta (ler e gravar ajustes); gravar: **só neste computador** | `ui/settings/view.rs` | 1 | 7 |
+| J2 | Tema, estilo do chat, idioma, coluna de grupos | 1 a 2 | mudo | falta; **só neste computador** | `ui/settings/general.rs` | 2 | 7 |
+| J3 | Manter o computador acordado | 1 a 2; pela sessão, 3 | mudo | falta; **só neste computador** | `host/keep_awake.rs` | 2 | 7 |
+| J4 | Trabalho: raciocínio, linha de tarefas, orquestrador, arquivar sozinho | 2 | mudo | falta; **só neste computador** | `ui/settings/general.rs` | 2 | 7 |
+| J5 | Agentes padrão, assinatura, contas, limites | 2 a 3 | mudo | falta; **só neste computador** | `ui/settings/engines.rs`, `host/accounts.rs` | 2 | 7 |
+| J6 | Criar, editar e apagar bots | 2 | mudo | falta; **só neste computador** | `ui/settings/bots.rs` | 2 | 7 |
+| J7 | Editar as regras e a memória do projeto | 2 | mudo | falta; **só neste computador** | `ui/settings/rules.rs`, `app/settings_rules.rs` | 2 | 7 |
+| J8 | Permitir ou negar ferramentas | 2 | mudo | falta; **só neste computador** | `ui/settings/permissions.rs` | 2 | 7 |
+| J9 | Avançado: `run_task`, continuar sozinho, avisos, Blast Radius | 2 | mudo | falta; **só neste computador** | `ui/settings/advanced.rs` | 2 | 7 |
+| J10 | De quanto em quanto tempo o orquestrador recebe avisos | juntar avisos tem chave; o **intervalo não tem tela** (`role:notice_minutes`) | não | falta; **só neste computador** | `host/orchestra/notices.rs` | Ajustes ▸ Trabalho, 2 | 7 |
 
 ### Grupo e app novo (R)
 
@@ -213,20 +216,20 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | R2 | Responder a uma mensagem do grupo, copiar | 1 | mudo | falta (a referência) | `ui/group_view.rs` | 1 | 7 |
 | R3 | Ver os membros, abrir a sessão de um | 1 | mudo | `get_session` | `ui/group_view.rs` | 1 a 2 | 7 |
 | R4 | Falar com um bot em conversa nova | 2 | mudo | falta | `ui/sidebar_top.rs` | 2 | 7 |
-| R5 | Criar um app a partir de uma ideia | 2 e as etapas do plano | mudo | falta (ver ADR 0086) | `ui/create.rs`, `host/starter.rs` | "+" ▸ ideia, 2 | 7 |
+| R5 | Criar um app a partir de uma ideia | 2 e as etapas do plano | mudo | falta (ver ADR 0086); **só neste computador** | `ui/create.rs`, `host/starter.rs` | "+" ▸ ideia, 2 | 7 |
 
 ### Conexões (X)
 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
-| X1 | Ligar o acesso remoto e parear um aparelho | 2 (página e botão); o ícone de aparelhos só abre os Ajustes | não | falta (parear) | `app/settings_remote.rs`, `daemon/main.rs` | ícone de aparelhos abre a página ▸ "Parear", 2 | 7 |
+| X1 | Ligar o acesso remoto e parear um aparelho | 2 (página e botão); o ícone de aparelhos só abre os Ajustes | não | falta (parear); **só neste computador** | `app/settings_remote.rs`, `daemon/main.rs` | ícone de aparelhos abre a página ▸ "Parear", 2 | 7 |
 | X2 | Ver aparelhos, tirar, mudar para só leitura | 2 | não | `list_devices`, `revoke_device`, `grant_scope` | `app/settings_remote.rs`, `daemon/net.rs` | 2 | 7 |
 | X3 | Tirar todos os aparelhos | só terminal | não | falta | `daemon/main.rs` | mesma página, 2, com confirmação | 7 |
 | X4 | Ver o que os aparelhos fizeram | só terminal (`audit`) | não | falta | `daemon/main.rs` | mesma página ▸ "Histórico", 2 | 7 |
-| X5 | Escolher os endereços que podem abrir o cliente web | variável de ambiente; a página só mostra | não | falta | `app/settings_remote.rs` | mesma página, 2 | 7 |
-| X6 | Avisos no celular | 2 | não | falta | `app/settings_push.rs` | 2 | 7 |
-| X7 | Conectar a outro Moe | 2, só em versão de desenvolvimento | não | `ping` | `app/settings_connect.rs` | Ajustes ▸ Conexões, 2 | 7 |
-| X8 | Instalar o serviço do Moe numa máquina sem tela; preparar máquina de tarefas | só terminal | não | falta | `daemon/main.rs` | Ajustes ▸ Máquinas ▸ "Preparar", 2 | 7 |
+| X5 | Escolher os endereços que podem abrir o cliente web | variável de ambiente; a página só mostra | não | falta; **só neste computador** | `app/settings_remote.rs` | mesma página, 2 | 7 |
+| X6 | Avisos no celular | 2 | não | falta; **só neste computador** | `app/settings_push.rs` | 2 | 7 |
+| X7 | Conectar a outro Moe | 2, só em versão de desenvolvimento | não | `ping`; gravar a conexão: **só neste computador** | `app/settings_connect.rs` | Ajustes ▸ Conexões, 2 | 7 |
+| X8 | Instalar o serviço do Moe numa máquina sem tela; preparar máquina de tarefas | só terminal | não | falta; **só neste computador** | `daemon/main.rs` | Ajustes ▸ Máquinas ▸ "Preparar", 2 | 7 |
 
 ### Sistema (M)
 
@@ -235,7 +238,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | M1 | Bandeja: sessões, cards esperando, abrir, sair | 1 a 2; não há no Linux | não | leitura já existe | `app/tray.rs` | 2 | 8 |
 | M2 | Notificações do sistema | 0; não há no Linux | não | eventos já existem | `app/notify.rs` | 0; clicar abre o lugar certo, 1 | 8 |
 | M3 | Avisos dentro do app: dispensar, agir, adiar o Autopilot | 1 | mudo | falta | `app/toast.rs`, `app/app/migrate.rs` | 1, e uma lista do que passou, 2 | 2 |
-| M4 | Reiniciar o app | 2; se falha, só o log diz | não | falta; `mcp:restart_app` | `app/main.rs`, `app/app/mcp.rs` | menu, 2, com o motivo da falha | 8 |
+| M4 | Reiniciar o app | 2; se falha, só o log diz | não | falta; `mcp:restart_app`; **só neste computador** | `app/main.rs`, `app/app/mcp.rs` | menu, 2, com o motivo da falha | 8 |
 | M5 | Abrir logs e pasta de plugins | 2; erro ignorado | não | falta | `app/main.rs` | menu Ajuda, 2, com erro | 8 |
 | M6 | Ver ajuda e lista de atalhos | **não há** | não | não precisa | `app/main.rs` (`menus`) | "?" no rodapé, 1 | 2 |
 | M7 | Buscar um comando pelo nome | **não há** | não | não precisa | `ui/actions.rs` | "Comandos" no topo da barra lateral, 1 | 2 |
@@ -270,12 +273,12 @@ A etapa entre parênteses é a que resolve.
 | Preparar uma máquina sem tela | X8 | 7 |
 | Conectar a outro Moe na versão normal, e escolher onde a sessão roda | X7, P14 | 7 e 4 |
 | Ajuda, lista de atalhos e busca de comandos | M6, M7 | 2 |
-| Criar card direto no quadro, sem passar pelo orquestrador | Q3 | **sem etapa** |
-| Comandos internos do programa (`--version`, `bench`, `hold`, `proto dump`) e variáveis de log | nenhuma | **sem etapa** |
+| Pedir um card a partir do quadro | Q3 | 5 |
+| Comandos internos do programa (`--version`, `bench`, `hold`, `proto dump`) e variáveis de log | nenhuma | nenhuma: ficam no terminal |
 
-As duas *sem etapa* são para revisão do dono. A primeira contraria o [ADR 0007](../adr/0007-only-the-orchestrator-creates-cards.md): a proposta Q3
-("Pedir trabalho" escreve ao orquestrador) respeita a regra, e só um ADR novo permitiria o atalho. A segunda é de quem desenvolve o Moe, e a sugestão
-é deixar no terminal.
+As duas últimas linhas já foram decididas pelo orquestrador no card #1122. Q3 é o botão "Pedir trabalho", que escreve ao orquestrador: só ele cria
+cards, como manda o [ADR 0007](../adr/0007-only-the-orchestrator-creates-cards.md). Os comandos internos são de quem desenvolve o Moe e não ganham
+tela. Nenhuma lacuna ficou sem destino.
 
 ### 2.2 O protocolo não alcança
 
@@ -286,8 +289,41 @@ O app novo não pode chamar o Host direto, então cada *falta* das tabelas é tr
 | `list_dir` está no protocolo e ninguém o atende: responde "não disponível" | 4 |
 | `term_open`, `term_input` e `term_close` idem; o terminal remoto usa `open_stream` ([ADR 0081](../adr/0081-the-remote-terminal-is-the-term-stream-kind-raw-pty-bytes-re.md)). Escolher um caminho só e tirar o outro | 6 |
 | `new_session` só funciona com o app aberto; numa máquina sem tela responde "não disponível" | 4 |
-| `set_autopilot`, `set_gate`, `set_fsd` e `set_council_pick` são recusados de propósito para outros aparelhos. O app novo local pode usar; num aparelho, a tela mostra o controle desligado com o motivo | 5 |
 | `forward_port` só funciona se o serviço foi iniciado com essa opção | 6 |
+
+#### O que só vale neste computador
+
+O [ADR 0049](../adr/0049-remote-first-moe-a-daemon-core-one-gpui-client-native-and-wasm-and-a-versioned-protocol.md) (seção 7, item 12), mantido pelo
+[ADR 0064](../adr/0064-a-paired-device-has-control-by-default-and-pairing-and-the-l.md) (item 2), proíbe cinco coisas a qualquer aparelho pareado e ao
+web, **mesmo com permissão de controle**, que é a padrão ao parear:
+
+| Proibido de longe | Linhas |
+|---|---|
+| Gravar ajustes, inclusive os do projeto, das máquinas e das regras | S23, S24, S26, S28 a S30, P15, F4 a F7, F9 a F11, I2 a I5, I8, J1 a J10, N6 (ligar), X1, X5 a X8 |
+| Integrar | I1 |
+| Reiniciar o app | M4 |
+| Cuidar de plugins (ligar, abrir a pasta, criar) | G2, G3 |
+| Usar pasta fora dos projetos | S19, S20, R5, P13 (de longe, só pastas dentro de um projeto) |
+
+Como cada etapa cumpre:
+
+1. O comando novo dessas linhas entra em `need()` (`daemon/policy.rs`) como `LocalOnly`. O `match` não tem caso genérico, então o comando não compila
+   sem essa escolha. O app novo local usa; o serviço recusa todo o resto.
+2. A tela num aparelho ou no web mostra o controle **desligado, com o motivo**: "Só no computador onde o Moe roda". Ler o valor continua permitido.
+3. Um teste por comando confere a recusa com as duas permissões, como já existe para `set_gate`.
+4. S30: recolher e mostrar mais valem em qualquer lugar, só naquela tela; guardar a ordem, não.
+5. **Mudar esta regra, mesmo para uma linha só, exige ADR novo.** Nenhuma etapa pode abrir exceção por conta própria.
+
+O ADR 0064 também registra que `integrate`, `restart_app` e plugins nem existem no protocolo. Como o app novo só fala o protocolo (ADR 0135), eles
+precisam entrar como `LocalOnly`: a proibição continua igual, mas a etapa que os criar deve registrar em ADR que essa frase mudou.
+
+Outros limites do ADR 0049 (seção 2): abrir no editor ou no Finder (S18, M5) é só local, e de longe oferece "copiar caminho"; o navegador (N9) não existe
+no web, onde a porta abre numa aba; o Design (N12) fica desligado de longe, salvo se o FigCraft estiver na mesma máquina do Moe; telas de plugin (G1)
+não aparecem de longe na primeira fase.
+
+Dois pontos para a etapa resolver com ADR, porque hoje a regra e o código não se encaixam bem: "sempre neste projeto" e "nunca" (P8) gravam uma
+regra de permissão, e `answer_permission` é aceito de longe; `/remember` (P11) grava a memória do projeto. Até lá, os comandos novos seguem o lado
+seguro: de longe, só responder desta vez, e `/remember` só neste computador.
 
 ### 2.3 Existe no app e não no web
 
@@ -295,16 +331,19 @@ O web faz de verdade: abrir sessão, ler, abrir ferramentas, enviar, mandar no m
 mover card. Tudo marcado *mudo* aparece e não faz nada, sem explicar (`web/actions.rs`, funções vazias). O plano troca o web pelo mesmo código do
 app novo na etapa 9, mas a causa se resolve antes: o comando entra no protocolo na etapa da tela.
 
-| Grupo | Linhas | Etapa que cria o comando |
-|---|---|---|
-| Criar, renomear, apagar, buscar, menus de sessão e projeto | S3 a S32 | 2 (S15: 4; S26 e S27: 5; S6: 3) |
-| Voltar, editar, tentar de novo, procurar, artefatos, tarefas | C4 a C9, C11, C14, C15, C17 | 3 |
-| Parar, fila, modelo, modo, permissões, perguntas, `/` e `@` | P3, P5 a P18 | 4 |
-| Quadro além de mover, Autopilot, conselho | Q2, Q5 a Q15, F1 a F6, F10, I1 a I9 | 5 (Q12: 6) |
-| Painéis e plugins | F8, F9, N1 a N13, G1 | 6 |
-| Ajustes, grupo, conexões | F7, F11, G2, G3, J2 a J10, R2 a R5, X1 a X8 | 7 |
-| Avisos e sistema | M3, M6, M7 | 2 |
-| Bandeja, notificações, reinício e sistema | M1, M2, M4, M5, M8, M9 | 8 |
+**Ter comando não quer dizer valer no web.** As linhas da última coluna são só deste computador (seção 2.2): o comando nasce `LocalOnly`, e no web e em
+outro aparelho o botão fica desligado, com o motivo. As demais passam a funcionar também de longe, conforme a permissão do aparelho.
+
+| Grupo | Linhas | Etapa que cria o comando | Só neste computador |
+|---|---|---|---|
+| Criar, renomear, apagar, buscar, menus de sessão e projeto | S3 a S32 | 2 (S15: 4; S26 e S27: 5; S6: 3) | S18, S19, S20, S23, S24, S26, S28, S29, S30 (guardar a ordem) |
+| Voltar, editar, tentar de novo, procurar, artefatos, tarefas | C4 a C9, C11, C14, C15, C17 | 3 | nenhuma |
+| Parar, fila, modelo, modo, permissões, perguntas, `/` e `@` | P3, P5 a P18 | 4 | P13 (fora dos projetos), P15; P8 e P11 em parte |
+| Quadro além de mover, Autopilot, conselho | Q2, Q5 a Q15, F1 a F6, F10, I1 a I9 | 5 (Q12: 6) | F4, F5, F6, F10, I1 a I5, I8 |
+| Painéis e plugins | F8, F9, N1 a N13, G1 | 6 | F9, N6 (ligar); N9, N12 e G1 com os limites da seção 2.2 |
+| Ajustes, grupo, conexões | F7, F11, G2, G3, J1 a J10, R2 a R5, X1 a X8 | 7 | F7, F11, G2, G3, J1 a J10 (ler pode), R5, X1, X5 a X8 |
+| Avisos e sistema | M3, M6, M7 | 2 | nenhuma |
+| Bandeja, notificações, reinício e sistema | M1, M2, M4, M5, M8, M9 | 8 | M4, M5; bandeja e janela são de cada computador |
 
 O mais grave no web de hoje é P8 e P9: a pessoa vê o agente esperando uma permissão e não consegue responder, embora `answer_permission` exista e o Host
 já o atenda sem janela.
@@ -356,7 +395,7 @@ O lugar e a etapa de cada operação estão nas duas últimas colunas do mapa. O
 2. **O card abre.** Clicar num card sempre mostra o card. As ações dele ficam ali: Começar, Integrar, Decidir, Aceitar, Parar e devolver.
 3. **Todo clique direito tem um botão ⋯ visível** com os mesmos itens.
 4. **Todo ajuste aparece também onde ele age.** Um link leva direto à linha certa dos Ajustes.
-5. **Controle indisponível fica visível, desligado e com o motivo** ("Este aparelho só pode ler").
+5. **Controle indisponível fica visível, desligado e com o motivo** ("Este aparelho só pode ler", "Só no computador onde o Moe roda").
 6. **Perigo pede confirmação, e o reversível oferece "Desfazer".** Confirmam: S11, S24, C5, Q9, I1, N11 (apagar worktree, encerrar), X3 e S16 quando
    já existe outro orquestrador.
 
@@ -374,14 +413,14 @@ O lugar e a etapa de cada operação estão nas duas últimas colunas do mapa. O
 
 | Fluxo | Hoje, e onde a pessoa se perde | No app novo |
 |---|---|---|
-| **Abrir projeto** | "+" tem cinco itens parecidos (conversa, projeto, ideia, pasta, bot). Pasta recusada não diz nada. Remover e editar só no clique direito | "+" com três perguntas claras: conversar, abrir pasta, criar algo novo. Abriu, o orquestrador já espera o pedido |
+| **Abrir projeto** | "+" tem cinco itens parecidos (conversa, projeto, ideia, pasta, bot). Pasta recusada não diz nada. Remover e editar só no clique direito | "+" com três perguntas claras: conversar, abrir pasta, criar algo novo. Abriu, o orquestrador já espera o pedido. De longe, só os projetos que já estão na lista |
 | **Pedir trabalho** | No quadro não há como pedir; é preciso saber que se fala com o orquestrador, em outra tela | "Pedir trabalho" no quadro abre o texto ali mesmo e manda ao orquestrador. O card nasce à vista |
 | **Acompanhar** | Clicar no card abre a conversa do worker, ou nada. Para saber o porquê, é preciso ler a conversa toda | O card abre com pedido, último passo, tarefa rodando e registro. A sessão fica a mais um clique |
 | **Responder** | A pergunta mora na conversa do worker; quem está no quadro vê "precisa de você" sem a pergunta. No web não dá para responder | A pergunta aparece no card e na conversa, com os mesmos botões, em qualquer aparelho com permissão |
 | **Revisar** | Mudanças, consequências e design ficam em três lugares. Aceitar as consequências não tem botão | O card pronto mostra os três juntos, com "Aceitar" e "Pedir ajuste" |
-| **Integrar** | Só ligando o Autopilot ou pedindo a um agente | "Integrar" no card pronto. Se há trava, o botão diz qual é |
+| **Integrar** | Só ligando o Autopilot ou pedindo a um agente | "Integrar" no card pronto, no computador onde o Moe roda. Se há trava, o botão diz qual é; de longe, ele fica desligado e diz por quê |
 | **Resolver falha** | O card volta para "em andamento" e o motivo está no registro, que não se lê. Várias recusas só vão ao log | O card mostra a verificação que falhou, o trecho que importa, "Tentar de novo" e "Mandar ao agente" |
-| **Trocar de máquina** | Três ideias parecidas: onde a sessão roda, onde as tarefas rodam e outro Moe; uma parte só existe em versão de desenvolvimento | Uma folha "Onde roda" com duas linhas, sessão e tarefas, cada máquina com o estado, e "Adicionar máquina" |
+| **Trocar de máquina** | Três ideias parecidas: onde a sessão roda, onde as tarefas rodam e outro Moe; uma parte só existe em versão de desenvolvimento | Uma folha "Onde roda" com duas linhas, sessão e tarefas, cada máquina com o estado, e "Adicionar máquina". De longe, só leitura para as tarefas e as máquinas |
 
 ## 5. Registro único de ações
 
@@ -395,6 +434,7 @@ pub struct Acao {
     pub atalho: Atalhos,              // mac e outros; pode ser vazio
     pub risco: Risco,                 // Nenhum, Desfaz, Confirma
     pub comando: Option<&'static str>, // tipo do moe-proto; None = só mexe na tela
+    pub alcance: Alcance,             // QualquerAparelho ou SoNesteComputador (seção 2.2)
     pub disponivel: fn(&Contexto) -> Result<(), Motivo>, // desligado sempre tem motivo
     pub executar: fn(&Contexto) -> Efeito,
 }
@@ -410,7 +450,8 @@ O teste falha quando:
 2. falta nome ou ajuda em algum idioma;
 3. dois atalhos iguais valem no mesmo lugar, ou um atalho existe num sistema e falta no outro sem justificativa;
 4. um item de `Command::KINDS` não é usado por nenhuma ação nem está numa lista curta de exceções com motivo (`ping`, leitura, pedaços de envio);
-5. uma ação que apaga tem risco `Nenhum`.
+5. uma ação que apaga tem risco `Nenhum`;
+6. o `alcance` não bate com `need()` do serviço: `LocalOnly` lá é `SoNesteComputador` aqui, e vice-versa.
 
 O número de cliques é declarado, então o teste sozinho acreditaria em quem declarou. A prova é a tela headless do plano: para cada lugar, ela segue o
 caminho e confere que o item existe na árvore de elementos.
