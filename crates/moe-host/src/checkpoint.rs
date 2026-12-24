@@ -53,15 +53,21 @@ pub fn exists(dir: &Path, ref_name: &str) -> bool {
     git_out(dir, &["rev-parse", "--verify", "--quiet", ref_name], &[]).is_ok()
 }
 
+/// A path for an index of our own, with nothing there yet.
+fn temp_index() -> std::path::PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("moe-ckpt-idx-{}-{seq}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
 /// Captures the current working tree (tracked + untracked non-ignored files) into `ref_name`
 /// without touching `HEAD`, the active branch, or `.git/index`.
 pub fn capture(dir: &Path, ref_name: &str) -> Result<String, String> {
     if !is_git_worktree(dir) {
         return Err("not a git worktree".into());
     }
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_idx = std::env::temp_dir().join(format!("moe-ckpt-idx-{}-{seq}", std::process::id()));
-    let _ = std::fs::remove_file(&tmp_idx);
+    let tmp_idx = temp_index();
     let idx_str = tmp_idx.display().to_string();
     let env = [("GIT_INDEX_FILE", idx_str.as_str())];
 
@@ -100,9 +106,12 @@ pub fn restore(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<RewindR
     // shortcut: the way back is a plain checkout of the backup, so a file only the checkpoint had stays in the folder; nothing is lost
     // (the backup ref has everything), upgrade when a half-restored folder is seen in practice.
     replace_files(dir, target_ref, backup_ref).map(|removed_files| RewindReport { backup_ref: backup_ref.to_string(), removed_files }).inspect_err(|_| {
-        if let Err(e) = git_out(dir, &["checkout", backup_ref, "--", "."], &[]) {
+        // In an index of its own: a lock on the folder's is one way the restore fails, and it must not stop the way back too.
+        let tmp_idx = temp_index();
+        if let Err(e) = git_out(dir, &["checkout", backup_ref, "--", "."], &[("GIT_INDEX_FILE", &tmp_idx.display().to_string())]) {
             tracing::warn!(backup_ref, error = %e, "files not all returned after a failed restore");
         }
+        let _ = std::fs::remove_file(&tmp_idx);
     })
 }
 
