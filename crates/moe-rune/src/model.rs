@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use moe_proto::client::Link;
 use moe_proto::{
-    BoardSnapshotReply, Command, Envelope, ErrorCode, Event as Wire, Item, LayoutOp, ProjectsReply,
-    ProtoError, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
-    SessionStatus, SessionsReply, TranscriptPage,
+    BoardSnapshotReply, Command, Envelope, ErrorCode, Event as Wire, Item, LayoutOp, Markdown,
+    ProjectsReply, ProtoError, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest,
+    SessionInfo, SessionStarted, SessionStatus, SessionsReply, TranscriptPage,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -205,6 +205,10 @@ pub struct Model {
     /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
     pub cards_rev: u64,
     pub open: Option<String>,
+    /// The session that was started from here and is not in the list yet: it is shown there when it comes.
+    started: Option<String>,
+    /// What a folder was opened in last: `None` is the file manager. shortcut: only until the window closes; the settings screen keeps it.
+    pub folder_app: Option<String>,
     /// The conversations open before this one, the last one last, and the ones gone back from.
     pub back: Vec<String>,
     pub forward: Vec<String>,
@@ -246,6 +250,8 @@ impl Default for Model {
             cards: Load::default(),
             cards_rev: 0,
             open: None,
+            started: None,
+            folder_app: None,
             back: Vec::new(),
             forward: Vec::new(),
             filter: Filter::All,
@@ -323,6 +329,8 @@ pub enum Effect {
         write: u64,
         command: Command,
     },
+    /// Puts this in the clipboard.
+    Copy(String),
     /// What is on screen changed.
     Redraw,
 }
@@ -370,7 +378,7 @@ impl Model {
 
     /// The write on its way for the row with this key.
     pub fn saving(&self, row: &str) -> Option<&Pending> {
-        let about = |p: &&Pending| writes::row(&p.command).as_deref() == Some(row);
+        let about = |p: &&Pending| writes::is_about(&p.command, row);
         self.pending.iter().rfind(about)
     }
 
@@ -398,7 +406,7 @@ impl Model {
                 .unwrap_or_else(|| NOTHING.clone());
             let mut sessions = self.sessions.load.shown().cloned().unwrap_or_default();
             for p in &self.pending {
-                writes::apply(&p.command, &mut projects, &mut sessions);
+                writes::apply(&p.command, p.what, &mut projects, &mut sessions);
             }
             self.ahead = Some((projects, sessions));
         }
@@ -473,6 +481,7 @@ impl Model {
         self.link = None;
         self.opening = None;
         self.open = None;
+        self.started = None;
         self.back.clear();
         self.forward.clear();
         self.folds.clear();
@@ -483,7 +492,7 @@ impl Model {
         // What was done there cannot be undone from here, and what was not answered never will be.
         self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
         for p in std::mem::take(&mut self.pending) {
-            self.tell(None, writes::what(&p.command), End::Unknown);
+            self.tell(None, p.what, End::Unknown);
         }
         self.projects = Fetch::default();
         self.sessions = Fetch::default();
@@ -542,7 +551,7 @@ impl Model {
     ) -> Effects<Effect> {
         let (read, attempt) = match self.asked.remove(&id) {
             Some(Asked::Read(read, attempt)) => (read, attempt),
-            Some(Asked::Write(write)) => return self.written(now, write, seq, answer.err()),
+            Some(Asked::Write(write)) => return self.written(now, write, seq, answer),
             None => return Effects::none(),
         };
         let answer = answer.map_err(|e| refused(seq, e));
@@ -619,7 +628,7 @@ impl Model {
 
     /// `back`: whether it can be undone.
     fn write(&mut self, now: f64, command: Command, back: bool) -> Effects<Effect> {
-        let what = writes::what(&command);
+        let what = writes::what(&command, self.listed());
         if self.cut_off() {
             self.refuse(&command);
             self.tell(None, what, End::NotSent);
@@ -633,6 +642,7 @@ impl Model {
         self.pending.push(Pending {
             id: write,
             command: command.clone(),
+            what,
             undo,
             since: now,
             patience: Patience::Quiet,
@@ -656,35 +666,102 @@ impl Model {
         now: f64,
         write: u64,
         seq: u64,
-        error: Option<ProtoError>,
+        answer: Result<Reply, ProtoError>,
     ) -> Effects<Effect> {
         let Some(at) = self.pending.iter().position(|p| p.id == write) else {
             return Effects::none();
         };
-        let Pending { command, undo, .. } = self.pending.remove(at);
-        let what = writes::what(&command);
-        let Some(error) = error else {
-            // The Host says nothing of a new order to who asked for it, so it is done here with the function it uses itself.
-            let mut nobody = Vec::new();
-            let sessions = self.sessions.load.shown_mut().unwrap_or(&mut nobody);
-            let mut nothing = NOTHING.clone();
-            let projects = self.projects.load.shown_mut().unwrap_or(&mut nothing);
-            writes::apply(&command, projects, sessions);
-            if let Some(undo) = undo {
-                self.tell(Some(now + UNDO_AFTER), what, End::Done { undo });
-            }
-            return Effects::one(Effect::Redraw);
+        let pending = self.pending.remove(at);
+        let Pending {
+            command,
+            what,
+            undo,
+            ..
+        } = pending;
+        let error = match answer {
+            Ok(reply) => return self.done(now, command, what, undo, reply),
+            Err(error) => error,
         };
         tracing::info!(write, ?error, "a write was not done");
         self.refuse(&command);
-        if is_offline(seq, &error) {
+        if !is_offline(seq, &error) {
+            self.tell(None, what, End::Refused(error));
+        } else if writes::leaves_no_trace(&command) {
+            self.tell(None, what, End::NotSent);
+        } else {
             // It may have arrived before the connection fell: only the lists can tell, and nothing sends it twice.
             self.unsure = true;
             self.tell(None, what, End::Unknown);
-        } else {
-            self.tell(None, what, End::Refused(error));
         }
         Effects::one(Effect::Redraw)
+    }
+
+    fn done(
+        &mut self,
+        now: f64,
+        command: Command,
+        what: &'static str,
+        undo: Option<Command>,
+        reply: Reply,
+    ) -> Effects<Effect> {
+        self.ahead = None;
+        // The Host says nothing of a new order to who asked for it, so it is done here with the function it uses itself.
+        let mut nobody = Vec::new();
+        let sessions = self.sessions.load.shown_mut().unwrap_or(&mut nobody);
+        let mut nothing = NOTHING.clone();
+        let projects = self.projects.load.shown_mut().unwrap_or(&mut nothing);
+        writes::apply(&command, what, projects, sessions);
+        let mut effects = Effects::one(Effect::Redraw);
+        match command {
+            Command::NewSession { .. } | Command::ForkSession { .. } => {
+                match decode::<SessionStarted>(reply) {
+                    Ok(new) => effects.extend(self.enter(now, new.session_id)),
+                    Err(error) => tracing::warn!(?error, "a session started without its name"),
+                }
+                return effects;
+            }
+            Command::ExportSession { .. } => match decode::<Markdown>(reply) {
+                Ok(copy) => effects.push(Effect::Copy(copy.markdown)),
+                Err(error) => {
+                    tracing::warn!(?error, "a conversation came back unreadable");
+                    let error = ProtoError::new(ErrorCode::Internal, "unreadable answer");
+                    self.tell(None, what, End::Refused(error));
+                    return effects;
+                }
+            },
+            Command::DeleteSessions { ref session_ids } => self.forget(session_ids),
+            Command::OpenFolder { ref app, .. } => self.folder_app.clone_from(app),
+            _ => {}
+        }
+        if undo.is_some() || writes::is_told(&command) {
+            self.tell(Some(now + UNDO_AFTER), what, End::Done { undo });
+        }
+        effects
+    }
+
+    /// Opens a session that was just started from here, and shows it in the list as soon as it is there.
+    fn enter(&mut self, now: f64, id: String) -> Effects<Effect> {
+        let mut effects = Effects::none();
+        if self.session(&id).is_some() {
+            effects.extend(turn(self, now, Event::Reveal(id.clone())));
+        } else {
+            self.started = Some(id.clone());
+        }
+        effects.extend(turn(self, now, Event::Open(id)));
+        effects
+    }
+
+    /// Nothing leads to these sessions any more.
+    fn forget(&mut self, ids: &[String]) {
+        let stays = |id: &String| !ids.contains(id);
+        self.open.take_if(|id| !stays(id));
+        self.back.retain(stays);
+        self.forward.retain(stays);
+        for id in ids {
+            self.conversations.remove(id);
+            self.digests.remove(id);
+            self.finished.remove(id);
+        }
     }
 
     fn fold(&mut self, now: f64, key: String) -> Effects<Effect> {
@@ -804,7 +881,13 @@ impl Model {
         let known = tree::in_chats(&session)
             || tree::hidden(&session)
             || listed.is_none_or(|p| p.projects.contains(&project));
+        let new = session.session_id.clone();
         list.push(session);
+        if self.started.take_if(|id| *id == new).is_some() {
+            // It is not in what is ahead of the Host's list, which is made again after this.
+            self.ahead = None;
+            turn(self, now, Event::Reveal(new));
+        }
         if known || self.projects.load.waiting_for().is_some() {
             return Effects::one(Effect::Redraw);
         }
@@ -1009,8 +1092,8 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 return Effects::none();
             };
             match m.notices.remove(at).end {
-                End::Done { undo } => m.write(now, undo, false),
-                End::Refused(_) | End::NotSent | End::Unknown => Effects::one(Effect::Redraw),
+                End::Done { undo: Some(undo) } => m.write(now, undo, false),
+                _ => Effects::one(Effect::Redraw),
             }
         }
         Event::Dismiss(id) => {

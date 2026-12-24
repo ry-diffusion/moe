@@ -85,12 +85,16 @@ pub enum Row {
     Nothing { of: String },
 }
 
+pub const SESSION: &str = "session-";
+
 pub fn session_key(id: &str) -> String {
-    format!("session-{id}")
+    format!("{SESSION}{id}")
 }
 
+pub const PROJECT: &str = "project-";
+
 pub fn project_key(path: &str) -> String {
-    format!("project-{path}")
+    format!("{PROJECT}{path}")
 }
 
 fn workers_key(project: &str) -> String {
@@ -145,7 +149,7 @@ pub struct Look<'a> {
     pub finished: &'a HashSet<String>,
 }
 
-fn running(s: &SessionInfo) -> bool {
+pub fn running(s: &SessionInfo) -> bool {
     matches!(s.status, SessionStatus::Running | SessionStatus::Connecting)
 }
 

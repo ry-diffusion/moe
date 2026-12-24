@@ -13,17 +13,19 @@ use moe_kit::{
     ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, code_pill, icons,
 };
 use rune::{
-    El, GrowthSpec, Key, KeyEvent, KeyPlatform, PayloadHover, ScrollSpec, Tx, col, el, icon, memo,
-    row, text,
+    El, GrowthSpec, Key, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, icon,
+    memo, row, text,
 };
 use rune_kit::{Button, Kit};
 
+use super::session::{new_button, new_in, selection};
 use super::{failure, mark_name, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::commands::{account, action_button, action_menu};
 use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
+use crate::session;
 use crate::tree::{Filter, Mark, Row, Tab, drop_on, folder};
 
 const FILTER: &str = "filter";
@@ -32,7 +34,7 @@ const TREE: &str = "sessions";
 /// From the top: the window's bar, the search, the name of the list, the list and the person. The order, the parts and the measures are the
 /// ones of `moe-ui` (`chrome.rs`, `sidebar.rs`, `sidebar_footer.rs`).
 pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let bar = controls(s, k)
+    let bar = controls(s, k, layer)
         .w_full()
         .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted);
     let content = col()
@@ -41,10 +43,19 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .min_h(0.0)
         .pt(SP_2)
         .gap(SP_1)
-        .child(row().w_full().px(SP_2).children(find(s, k)))
+        .child(
+            row()
+                .w_full()
+                .px(SP_2)
+                .gap(SP_1)
+                .items_center()
+                .children(find(s, k))
+                .children(new_button(s, k, layer)),
+        )
         .children(crate::connection::bar(s, k))
         .child(name(s, k, layer))
-        .child(list(s, k));
+        .child(list(s, k))
+        .children(selection(s, k).map(|bar| row().w_full().px(SP_2).pb(SP_2).child(bar)));
     let foot = row()
         .w_full()
         .h(BAR_H)
@@ -67,9 +78,10 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 
 /// The start of the window's bar: over the sidebar, or before the title when that is hidden. Then the search, which is in the sidebar, has a
 /// button here.
-pub(super) fn controls(s: &State, k: &Kit) -> El {
+pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let hidden = s.sidebar_hidden;
     let search = hidden.then(|| action_button(s, k, "search", &icons::MAGNIFYING_GLASS));
+    let new = hidden.then(|| new_button(s, k, layer)).flatten();
     let space = (!hidden).then(|| el().grow(1.0));
     row()
         .h(BAR_H)
@@ -79,6 +91,7 @@ pub(super) fn controls(s: &State, k: &Kit) -> El {
         .items_center()
         .window_drag()
         .children(action_button(s, k, "sidebar", &icons::SIDEBAR_SIMPLE))
+        .children(new)
         .children(search.flatten())
         .children(action_button(s, k, "nav-back", &icons::CARET_LEFT))
         .children(action_button(s, k, "nav-forward", &icons::CARET_RIGHT))
@@ -132,7 +145,7 @@ fn find(s: &State, k: &Kit) -> Option<El> {
             a.press(s, tx);
         });
     let line = quiet(k, a.path.last()?, look);
-    Some(line.w_full().h(ROW_MAIN).px(SP_2))
+    Some(line.grow(1.0).shrink().min_w(0.0).h(ROW_MAIN).px(SP_2))
 }
 
 /// The name of the list, which opens the choice of what it shows, and how many are at work.
@@ -320,11 +333,15 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
         matches!(line, Row::Session { id, .. } if s.model.open.as_ref() == Some(id)),
         saving,
         drop,
+        matches!(line, Row::Session { id, .. } if s.picked.contains(id)),
+        // The "+" of a project is off while a conversation starts.
+        matches!(line, Row::Project { .. })
+            && actions::find("session-new").is_some_and(|a| a.blocked(s).is_some()),
     );
     let theme = (k.dark, s.feel, s.reduce_motion, s.i18n.lang.code());
     memo(format!("memo-{key}"), (look, theme), || {
         built();
-        let drawn = draw(s, k, line, look.1, saving, drop);
+        let drawn = draw(s, k, line, (look.1, look.4), saving, drop);
         match line {
             Row::Section { .. } => col().w_full().pt(SP_2).child(drawn),
             _ => drawn,
@@ -341,7 +358,14 @@ fn sign_of(mark: Mark) -> Option<Sign> {
     }
 }
 
-fn draw(s: &State, k: &Kit, line: &Row, selected: bool, saving: bool, drop: Option<Drop>) -> El {
+fn draw(
+    s: &State,
+    k: &Kit,
+    line: &Row,
+    (selected, picked): (bool, bool),
+    saving: bool,
+    drop: Option<Drop>,
+) -> El {
     let i = &s.i18n;
     let key = line.key();
     // An open row leaves its sign to the ones under it.
@@ -381,6 +405,7 @@ fn draw(s: &State, k: &Kit, line: &Row, selected: bool, saving: bool, drop: Opti
         } => {
             said.extend(in_words(*mark));
             said.extend(code.clone());
+            end = new_in(s, k, path);
             TreeRow {
                 sign: shut(folded, mark),
                 ..TreeRow::new(Of::Project(folder(path).into()), name.clone())
@@ -459,6 +484,7 @@ fn draw(s: &State, k: &Kit, line: &Row, selected: bool, saving: bool, drop: Opti
     look = TreeRow {
         folded: line.folded(),
         selected,
+        picked,
         saving,
         drop,
         said: said.join(", "),
@@ -517,8 +543,21 @@ fn wired(e: El, line: &Row, key: String) -> El {
         });
     };
     let (id, rested) = (id.clone(), id.clone());
-    e.on_press(move |s: &mut State, tx: &mut Tx| {
+    let (one, upto, asked, asked_key) = (id.clone(), id.clone(), id.clone(), key.clone());
+    e.on_press_with(Mods::CMD, move |s: &mut State| {
+        session::pick(s, &one);
+    })
+    .on_press_with(Mods::SHIFT, move |s: &mut State| {
+        session::pick_to(s, &upto);
+    })
+    .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+        s.at_row = Some(asked_key.clone());
+        session::ask(s, &asked, (at.x, at.y));
+    })
+    .on_press(move |s: &mut State, tx: &mut Tx| {
         s.peek = None;
+        s.picked.clear();
+        s.anchor = Some(id.clone());
         s.send(tx.clock(), Event::Open(id.clone()));
     })
     .on_hover_change(move |s: &mut State, over, tx: &mut Tx| {
@@ -541,6 +580,14 @@ fn place(s: &State, from: &str, onto: &str, after: bool) -> Option<Drop> {
 
 /// Left closes a row, or goes to the one it is under; right opens it. Up and down are the list's own.
 fn arrows(s: &mut State, key: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // On a project's row a new conversation is one in that project.
+    let new = actions::find("session-new").filter(|a| a.keybind().matches_tx(ev, tx));
+    if let (Some(a), Some(project)) = (new, key.strip_prefix(crate::tree::PROJECT)) {
+        if a.blocked(s).is_none() {
+            session::start(s, tx, Some(project.to_string()));
+        }
+        return true;
+    }
     if ev.mods.cmd || ev.mods.alt || ev.mods.shift || ev.mods.ctrl {
         return false;
     }

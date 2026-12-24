@@ -51,6 +51,15 @@ pub enum Surface {
     More,
     /// The menu of the open conversation.
     Talk,
+    /// The menu of what can be started.
+    New,
+    /// The menu of the row that was right-clicked, or of the selected ones.
+    Row,
+    /// Where the folder of the open conversation can be opened.
+    OpenIn,
+    /// The question before sessions are deleted, and before an orchestrator takes the place of another.
+    Delete,
+    Replace,
     Search,
     Help,
     /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
@@ -70,6 +79,16 @@ pub struct State {
     pub sidebar_hidden: bool,
     /// The row of the sidebar the keyboard was on last, by its key: what the menu moves and closes.
     pub at_row: Option<String>,
+    /// The sessions that were selected, and the one the next Shift+click goes from.
+    pub picked: Vec<String>,
+    pub(crate) anchor: Option<String>,
+    /// The sessions the menu of a row or the question that is open is about, and where the menu is.
+    pub(crate) about: Vec<String>,
+    pub(crate) menu_at: (f32, f32),
+    /// The session whose title is being changed, and the new one so far.
+    pub(crate) renaming: Option<(String, TextEdit)>,
+    /// What goes to the clipboard on the next turn.
+    copying: Option<String>,
     /// The session whose summary is shown, and the part it is beside.
     pub(crate) peek: Option<(String, String)>,
     /// The row under what is dragged, and where it would go.
@@ -105,6 +124,12 @@ impl State {
             pointed: None,
             sidebar_hidden: false,
             at_row: None,
+            picked: Vec::new(),
+            anchor: None,
+            about: Vec::new(),
+            menu_at: (0.0, 0.0),
+            renaming: None,
+            copying: None,
             peek: None,
             drop: None,
             from_keys: false,
@@ -146,6 +171,13 @@ impl State {
                     self.client = InUse(None);
                     self.at_row = None;
                     self.peek = None;
+                    self.picked.clear();
+                    self.anchor = None;
+                    self.renaming = None;
+                    // A question about the sessions of the other one is not for this one.
+                    self.surface.take_if(|open| {
+                        matches!(open, Surface::Row | Surface::Delete | Surface::Replace)
+                    });
                     // Only a connection to this computer can open its Host.
                     let here = self.connections.get(to);
                     self.model.local = here.is_some_and(|c| c.open_host.is_some());
@@ -155,6 +187,7 @@ impl State {
                         tracing::error!(to, "there is no such connection");
                     }
                 }
+                Effect::Copy(words) => self.copying = Some(words),
                 Effect::OpenHost => {
                     let host = self.connections.get(self.model.connection);
                     if let Some(open) = host.and_then(|c| c.open_host.as_ref()) {
@@ -208,6 +241,9 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
     changed |= s.send(now, Event::Tick);
+    if let Some(words) = s.copying.take() {
+        tx.copy(words);
+    }
     // Keyed, so an answer also cancels the wake its wait had asked for: "never" is infinity.
     tx.wake_at_key(PATIENCE, s.model.due().unwrap_or(f64::INFINITY));
     changed
@@ -286,6 +322,46 @@ pub fn app(state: State) -> App<State> {
             ("more", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.surface = Some(Surface::More);
+            }),
+            ("new-menu", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.surface = Some(Surface::New);
+            }),
+            ("session-menu", |s| {
+                fixture::act(s, true, |s, _| s.surface = Some(Surface::Talk));
+            }),
+            ("session-menu-remote", |s| {
+                fixture::act(s, false, |s, _| s.surface = Some(Surface::Talk));
+            }),
+            ("row-menu", |s| {
+                fixture::act(s, true, |s, _| fixture::asks(s, Surface::Row, &[2]));
+            }),
+            ("open-in", |s| {
+                fixture::act(s, true, |s, _| s.surface = Some(Surface::OpenIn));
+            }),
+            ("delete", |s| {
+                fixture::act(s, true, |s, _| fixture::asks(s, Surface::Delete, &[2]));
+            }),
+            ("delete-many", |s| {
+                fixture::act(s, true, |s, _| fixture::asks(s, Surface::Delete, &[2, 5]));
+            }),
+            ("replace", |s| {
+                fixture::act(s, true, |s, _| fixture::asks(s, Surface::Replace, &[2]));
+            }),
+            ("selection", |s| {
+                fixture::act(s, true, |s, _| {
+                    s.picked = ["s1", "s2"].map(String::from).into()
+                });
+            }),
+            ("renaming", |s| {
+                fixture::act(s, true, |s, _| {
+                    s.renaming = Some(("s0".into(), TextEdit::new("Revisar a navegação 1")));
+                });
+            }),
+            ("archived", |s| {
+                fixture::act(s, true, |s, now| {
+                    s.send(now, Event::Write(crate::writes::archive(vec!["s2".into()])));
+                });
             }),
             ("reduced", |s| {
                 fixture::scene(s, Scenario::Ready, true);

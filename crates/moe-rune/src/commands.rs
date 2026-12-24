@@ -3,9 +3,9 @@
 use moe_kit::button::{quiet, quiet_icon};
 use moe_kit::commands::{Command, Line, command_list, described, section};
 use moe_kit::dialog::{dialog, from_the_middle};
-use moe_kit::menu::{Choice, pick_one};
+use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::tree::{avatar, caret};
-use moe_kit::{FOOTER_ROW_H, PALETTE_H, PALETTE_W, SP_1, SP_2, SP_3, icons};
+use moe_kit::{FOOTER_ROW_H, MENU_NEW_W, MENU_SESSION_W, PALETTE_H, PALETTE_W, SP_1, SP_2, SP_3};
 use moe_proto::SessionInfo;
 use rune::{El, Icon, Key, KeyEvent, KeyPlatform, Tx, col, row, text};
 use rune_kit::{Button, IconButton, Kit, TextInput};
@@ -14,6 +14,7 @@ use crate::actions::{self, ACTIONS, Action, Group};
 use crate::app::{State, Surface};
 use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
+use crate::session;
 use crate::tree::{
     Mark, archived, hidden, in_chats, mark, project_key, project_name, project_of, session_key,
 };
@@ -34,8 +35,8 @@ pub(crate) fn action_button(s: &State, k: &Kit, id: &str, i: &'static Icon) -> O
     Some(button.help_keys(a.keycaps(KeyPlatform::current())))
 }
 
-/// The menu of the actions that say `trigger` in their path, opened by `button`. It has only what can be done now; the search and the help have
-/// the others, and why not.
+/// The menu of the actions that say `trigger` in their path, opened by `button`. What does not fit what is on screen is left out: the search and
+/// the help have it, and why not. What fits and cannot be done now is dimmed, with the reason.
 pub(crate) fn action_menu(
     s: &State,
     k: &Kit,
@@ -44,23 +45,70 @@ pub(crate) fn action_menu(
     trigger: &str,
     button: El,
 ) -> El {
-    let mut entries = actions::menu(trigger);
-    entries.retain(|a| a.blocked(s).is_none());
+    let wide = match surface {
+        Surface::Talk => MENU_SESSION_W,
+        Surface::New => MENU_NEW_W,
+        _ => 0.0,
+    };
+    let key = format!("{trigger}-menu");
+    let from = Anchor::Trigger(button);
+    menu_of(
+        s,
+        k,
+        layer,
+        surface,
+        &key,
+        from,
+        wide,
+        actions::menu(trigger),
+    )
+}
+
+/// The menu of the row that was right-clicked: what the menu of the open conversation does to a session.
+pub(crate) fn row_menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(id) = s.about.first() else { return };
+    let mut entries = actions::menu("talk-more");
+    entries.retain(|a| a.group == Group::Session);
+    let from = Anchor::Point(s.menu_at, s.at_row.clone().unwrap_or(session_key(id)));
+    let _ = menu_of(s, k, layer, Surface::Row, "row-menu", from, 0.0, entries);
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one private function behind the two above"
+)]
+fn menu_of(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    surface: Surface,
+    key: &str,
+    from: Anchor,
+    wide: f32,
+    mut entries: Vec<&'static Action>,
+) -> El {
+    entries.retain(|a| a.is_listed(s));
+    let many = session::ids(s).len();
     let choices = entries
         .iter()
         .map(|a| Choice {
             key: a.path[1],
-            label: a.name(&s.i18n),
+            label: match a.name(&s.i18n) {
+                name if many > 1 && a.group == Group::Session => format!("{name} ({many})"),
+                name => name,
+            },
             on: a.on.map(|on| on(s)),
             keys: a.keycaps(KeyPlatform::current()),
-            off: None,
+            off: a.blocked(s),
+            part: a.part,
         })
         .collect();
     pick_one(
         k,
         layer,
-        &format!("{trigger}-menu"),
-        button,
+        key,
+        from,
+        wide,
         s.surface == Some(surface),
         choices,
         move |s: &mut State, i, tx: &mut Tx| {
@@ -74,7 +122,11 @@ pub(crate) fn action_menu(
     )
 }
 
-/// The button of the menu keyed `trigger`: what has no button of its own. `None` while there is nothing in it.
+/// The button of the menu keyed `trigger`, called `name`: what has no button of its own. `None` while there is nothing in it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what a button is, and the menu it opens"
+)]
 pub(crate) fn menu_button(
     s: &State,
     k: &Kit,
@@ -82,11 +134,10 @@ pub(crate) fn menu_button(
     surface: Surface,
     trigger: &str,
     name: &str,
+    i: &'static Icon,
 ) -> Option<El> {
-    let any = actions::menu(trigger)
-        .iter()
-        .any(|a| a.blocked(s).is_none());
-    let look = IconButton::new(&icons::DOTS_THREE)
+    let any = actions::menu(trigger).iter().any(|a| a.is_listed(s));
+    let look = IconButton::new(i)
         .label(s.i18n.t(name))
         .on_press(move |s: &mut State| s.toggle(surface));
     let button = quiet_icon(k, trigger, look).help(s.i18n.t(name));
