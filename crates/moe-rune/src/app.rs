@@ -397,7 +397,11 @@ pub fn app(state: State) -> App<State> {
                 });
             }),
             ("group-menu", |s| {
-                fixture::act(s, true, |s, _| fixture::menu_of(s, "section-0"));
+                fixture::act(s, true, |s, now| {
+                    // Closed, so the group is on screen.
+                    s.send(now, Event::Fold("project-/exemplo/proj-a".into()));
+                    fixture::menu_of(s, "section-0");
+                });
             }),
             ("project-move", |s| {
                 fixture::act(s, true, |s, now| fixture::shows(s, now, Surface::Move));

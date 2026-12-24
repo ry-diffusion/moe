@@ -76,7 +76,7 @@ fn every_state_is_drawn() {
         ("project-code-taken", "3", "PRB já é o código de proj-b"),
         ("project-remove", "3", "A pasta e as sessões continuam"),
         ("group-name", "3", "group-save"),
-        ("notices", "3", "O limite de uso está perto"),
+        ("notices", "3", "há 10 min · Falta pouco"),
     ];
     for (scene, at, expected) in states {
         let images = ["light", "dark"].map(|theme| {

@@ -172,7 +172,10 @@ fn sheet(
         _ => "notices-sheet",
     };
     let open = s.surface == Some(surface);
-    dialog(k, layer, window, key, &s.i18n.t(title), open, |d| {
+    // In a menu the name says with three dots that more is asked; here it is asked.
+    let title = s.i18n.t(title);
+    let title = title.trim_end_matches('…');
+    dialog(k, layer, window, key, title, open, |d| {
         let d = match &s.asked.project {
             Some(p) if surface != Surface::Notices => d.description(project::name(s, p)),
             _ => d,

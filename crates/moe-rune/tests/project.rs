@@ -35,6 +35,11 @@ fn open(host: &TestHost) -> Runtime<State> {
 }
 
 fn prepare(host: &TestHost) {
+    // Closed, so what is after it is on screen.
+    host.write(&layout(LayoutOp::SetOpened(
+        "/exemplo/proj-b".into(),
+        false,
+    )));
     host.write(&Command::EditSidebar {
         edit: LayoutOp::CreateGroup("Casa".into()),
     });

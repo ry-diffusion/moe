@@ -64,8 +64,6 @@ pub struct TreeRow {
     /// It changed here and the Host was not heard yet.
     pub saving: bool,
     pub drop: Option<Drop>,
-    /// Its menu is open, so what is at its end shows with the pointer elsewhere.
-    pub held: bool,
     /// All of it in words, for who does not see it.
     pub said: String,
 }
@@ -84,7 +82,6 @@ impl TreeRow {
             picked: false,
             saving: false,
             drop: None,
-            held: false,
         }
     }
 }
@@ -215,8 +212,13 @@ pub fn selection_bar(k: &Kit, words: String, ends: impl IntoIterator<Item = El>)
         .children(ends)
 }
 
-/// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one; on a project or a
-/// section it shows only while the pointer or the keyboard is there. `fold` is a project's [`caret_button`]. Add `on_press` to what this returns.
+/// A part of a row that shows only while the pointer or the keyboard is on the row.
+pub fn on_hover(e: El) -> El {
+    e.group_opacity(0.0, 1.0)
+}
+
+/// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one. `fold` is a project's
+/// [`caret_button`]. Add `on_press` to what this returns.
 pub fn tree_row(
     k: &Kit,
     list: &str,
@@ -225,7 +227,6 @@ pub fn tree_row(
     fold: Option<El>,
     end: Option<El>,
 ) -> El {
-    let on_hover = |e: El| e.group_opacity(if r.held { 1.0 } else { 0.0 }, 1.0);
     let section = r.of == Of::Section;
     let mark = (r.selected && !r.picked).then(|| {
         let bar = el()
@@ -295,7 +296,7 @@ pub fn tree_row(
             .child(el().grow(1.0))
             .children(note)
             .children(sign)
-            .children(end.map(on_hover)),
+            .children(end),
         Of::Project(_) => {
             let place = row().w(SP_3).justify_center();
             line()
@@ -304,7 +305,7 @@ pub fn tree_row(
                 .child(title.grow(1.0))
                 .children(note)
                 .children(sign)
-                .children(end.map(on_hover))
+                .children(end)
         }
         Of::Agent(_) => {
             let under = line()

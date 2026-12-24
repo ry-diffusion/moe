@@ -55,7 +55,12 @@ const BRANCHES: [&str; 3] = ["main", "ajuste/lista", "teste-de-rolagem"];
 
 /// Two notices: one can still be answered, and one is over.
 fn notices() -> Vec<Notice> {
-    use moe_core::notice::{Button, Color, Notification, Progress};
+    use moe_core::notice::{Button, Color as Ink, Notification, Progress};
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_secs();
+    let now = i64::try_from(now).unwrap_or_default();
     let one = |id: &str, title: &str, body: &str, color, open| Notice {
         owner: "Moe".into(),
         id: id.into(),
@@ -70,8 +75,7 @@ fn notices() -> Vec<Notice> {
                 action: "go".into(),
             }],
         },
-        // Old enough for its age to be the same words for years.
-        at: i64::from(open),
+        at: now - if open { 600 } else { 9_000 },
         open,
     };
     vec![
@@ -79,14 +83,14 @@ fn notices() -> Vec<Notice> {
             "over",
             "A tradução terminou",
             "Dois arquivos mudaram.",
-            Color::Green,
+            Ink::Green,
             false,
         ),
         one(
             "asks",
             "O limite de uso está perto",
             "Falta pouco para a pausa.",
-            Color::Amber,
+            Ink::Amber,
             true,
         ),
     ]

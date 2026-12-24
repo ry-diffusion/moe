@@ -165,6 +165,9 @@ fn ready_for(id: &str) -> Runtime<State> {
                 let edit = moe_proto::LayoutOp::CreateGroup(name.into());
                 host.write(&moe_proto::Command::EditSidebar { edit });
             }
+            // Closed, so the next group is on screen.
+            let edit = moe_proto::LayoutOp::SetOpened("/exemplo/proj-b".into(), false);
+            host.write(&moe_proto::Command::EditSidebar { edit });
             rt.click("more");
             run(&mut rt, 0.5);
             rt.click("more-reload");
@@ -225,7 +228,9 @@ fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
             let of_row = row_menu(&rt, key);
             let key = of_row.as_deref().unwrap_or(key);
             // With the pointer: `Runtime::click` lands every motion first, and that alone takes a conversation back to its end.
-            let [x, y, w, h] = get(&rt, key).unwrap().rect;
+            let [x, y, w, h] = get(&rt, key)
+                .unwrap_or_else(|| panic!("{}: no {key}", a.id))
+                .rect;
             let (x, y) = (x + w / 2.0, y + h / 2.0);
             rt.pointer_move(x, y);
             rt.pointer_down(x, y);

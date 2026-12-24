@@ -7,7 +7,9 @@ use moe_kit::button::quiet;
 use moe_kit::controls::{Tone, icon_tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::motion::still;
-use moe_kit::tree::{Drop, Of, Sign, TreeRow, caret, caret_button, dot, tree_note, tree_row};
+use moe_kit::tree::{
+    Drop, Of, Sign, TreeRow, caret, caret_button, dot, on_hover, tree_note, tree_row,
+};
 use moe_kit::{
     BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GLYPH_LG, GLYPH_MD, IC_MD, LEAD_MD, LINE, ROW_GAP,
     ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, code_pill, icons,
@@ -355,7 +357,7 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
     let theme = (k.dark, s.feel, s.reduce_motion, s.i18n.lang.code());
     memo(format!("memo-{key}"), (look, theme), || {
         built();
-        let drawn = draw(s, k, line, (look.1, look.4, look.6), saving, drop);
+        let drawn = draw(s, k, line, (look.1, look.4), saving, drop);
         match line {
             Row::Section { .. } => col().w_full().pt(SP_2).child(drawn),
             _ => drawn,
@@ -376,7 +378,7 @@ fn draw(
     s: &State,
     k: &Kit,
     line: &Row,
-    (selected, picked, held): (bool, bool, bool),
+    (selected, picked): (bool, bool),
     saving: bool,
     drop: Option<Drop>,
 ) -> El {
@@ -424,9 +426,9 @@ fn draw(
             let branch = branch_of(s, path);
             said.extend(branch.map(String::from));
             let parts = [
-                branch.map(|b| branch_button(s, k, path, b)),
+                branch.map(|b| on_hover(branch_button(s, k, path, b))),
+                new_in(s, k, path).map(on_hover),
                 more_button(s, k, line),
-                new_in(s, k, path),
             ];
             let parts = parts.into_iter().flatten();
             end = Some(row().items_center().children(parts));
@@ -522,7 +524,6 @@ fn draw(
         picked,
         saving,
         drop,
-        held,
         said: said.join(", "),
         ..look
     };
