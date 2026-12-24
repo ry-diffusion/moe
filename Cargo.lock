@@ -5874,7 +5874,7 @@ dependencies = [
 
 [[package]]
 name = "moe-rune"
-version = "2026.12.146"
+version = "2026.12.148"
 dependencies = [
  "moe-core",
  "moe-i18n",
@@ -5888,7 +5888,7 @@ dependencies = [
 
 [[package]]
 name = "moe-rune-app"
-version = "2026.12.146"
+version = "2026.12.148"
 dependencies = [
  "color-eyre",
  "moe-acp",
