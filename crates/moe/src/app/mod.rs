@@ -371,7 +371,7 @@ impl Moe {
             let (serve_hub, serve_shell) = (hub.clone(), hub_shell.clone());
             host_actor.handle().set_hook(move |host| host.serve_hub(&serve_hub, &serve_shell));
         }
-        let local_channel = crate::local_channel::LocalChannel::start(hub.clone(), host_actor.handle());
+        let local_channel = crate::local_channel::LocalChannel::start(hub.clone(), moe_daemon::remote::roots_of(&host_actor.handle()));
         let mut me = Moe {
             i18n,
             host: host_actor.handle(),
