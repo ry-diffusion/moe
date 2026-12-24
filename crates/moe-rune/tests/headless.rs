@@ -57,7 +57,9 @@ fn every_state_is_drawn() {
         ("help", "3", "help-search"),
         ("more", "3", "more-reload"),
     ];
-    for (scene, at, expected) in states {
+    // One program per scene and theme, four scenes at a time (`threads-required` in .config/nextest.toml).
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let draw = |(scene, at, expected): (&str, &str, &str)| {
         let images = ["light", "dark"].map(|theme| {
             let name = format!("{scene}-{at}-{theme}");
             let (png, tree) = (out(&format!("{name}.png")), out(&format!("{name}.json")));
@@ -72,7 +74,16 @@ fn every_state_is_drawn() {
             png
         });
         assert_ne!(images[0], images[1], "{scene} is the same in both themes");
-    }
+    };
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some(state) = states.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    draw(*state);
+                }
+            });
+        }
+    });
 }
 
 #[test]

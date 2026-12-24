@@ -655,6 +655,9 @@ pub fn run_in_process_group_with_input(command: Command, label: &str, timeout: D
     run_in_process_group_observed(command, label, timeout, input, &|_| {})
 }
 
+/// How long the output of a finished command is waited for while a grandchild keeps the pipe open.
+const OPEN_PIPE_GRACE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+
 /// As `run_in_process_group_with_input`; `on_timeout` gets the group leader's pid right before the group is killed
 /// (the last chance to see what the tree was doing: Moe names the stuck command in its notice).
 pub fn run_in_process_group_observed(mut command: Command, label: &str, timeout: Duration, input: Option<String>, on_timeout: &dyn Fn(u32)) -> Result<(ExitStatus, String, String), String> {
@@ -684,7 +687,7 @@ pub fn run_in_process_group_observed(mut command: Command, label: &str, timeout:
     };
     // A grandchild that left the process group (e.g. an MCP server the CLI started) can keep the
     // pipes open forever; after a timeout, take what was read so far instead of waiting for EOF.
-    let grace = if status.is_err() { Duration::from_secs(2) } else { Duration::from_secs(30) };
+    let grace = if status.is_err() { Duration::from_secs(2) } else { OPEN_PIPE_GRACE };
     let (out, err) = (out.finish(grace, label), err.finish(grace, label));
     status.map(|s| (s, out, err))
 }
@@ -748,6 +751,6 @@ mod group_tests {
         let (status, out, _) = run_in_process_group(command, "leaky", Duration::from_secs(60)).unwrap();
         assert_eq!(status.code(), Some(3));
         assert_eq!(out, "hi\n");
-        assert!(started.elapsed() < Duration::from_secs(45), "must return after the grace, not wait for the grandchild");
+        assert!(started.elapsed() < Duration::from_secs(20), "must return after the grace, not wait for the grandchild");
     }
 }

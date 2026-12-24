@@ -439,7 +439,7 @@ mod tests {
     fn the_first_snapshot_opens_the_jobserver_with_no_task() {
         super::snapshot();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while !crate::jobserver::is_open() && std::time::Instant::now() < until {
+        while crate::jobserver::make_knows_fifo() && !crate::jobserver::is_open() && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         // Read before ensure(), which would open it itself. With an old make or `jobserver_tokens = 0` neither opens.
