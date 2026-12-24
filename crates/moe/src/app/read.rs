@@ -843,6 +843,13 @@ mod tests {
         });
     }
 
+    /// A session as an agent reads it: without where a list puts it, which only an interface is told (card #1101).
+    fn as_an_agent(session: &Value) -> Value {
+        let mut s = session.clone();
+        assert!(s.as_object_mut().unwrap().remove("place").is_some(), "an interface is told the place");
+        s
+    }
+
     #[gpui::test]
     fn get_session_is_the_same_through_both_doors(cx: &mut TestAppContext) {
         let (m, vcx) = moe(cx);
@@ -851,7 +858,7 @@ mod tests {
         give_history(&m, vcx, kid, boss);
         let mcp: Value = serde_json::from_str(&mcp_call(&m, vcx, "get_session", json!({"session_id": "par-kid"}), "par-boss").unwrap()).unwrap();
         let ours = ask(&m, vcx, Command::GetSession { session_id: "par-kid".into(), since_item: None }, Some(boss));
-        assert_eq!(ours["session"], mcp);
+        assert_eq!(as_an_agent(&ours["session"]), mcp);
         assert_eq!(mcp["last_message"].as_str().map(str::len), Some(450), "whole, never cut");
         // The item pages are the same transcript, newest page first.
         let page = ask(&m, vcx, Command::GetTranscriptPage { session_id: "par-kid".into(), before: None, limit: 1 }, Some(boss));
@@ -884,7 +891,8 @@ mod tests {
             };
             let mcp_list: Value = serde_json::from_str(body).unwrap();
             let ours = ask(&m, vcx, cmd, Some(boss));
-            assert_eq!(ours["sessions"], mcp_list, "{args}");
+            let ours_list: Vec<Value> = ours["sessions"].as_array().unwrap().iter().map(as_an_agent).collect();
+            assert_eq!(Value::from(ours_list), mcp_list, "{args}");
             assert_eq!(ours["note"].as_str().map(str::to_string), note, "{args}");
         }
     }
