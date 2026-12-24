@@ -436,3 +436,72 @@ fn a_control_device_runs_the_stage_2_writes_and_hears_the_reason_of_a_refusal() 
         assert_eq!(rig.audit_of("boss", kind).last().map(|l| l.0.clone()), Some("ok".to_string()), "{kind}");
     }
 }
+
+/// Card #1150: the conversation and composer commands a control device may send, on a session, project or folder that does not exist.
+fn talk_control(session: &str) -> Vec<Command> {
+    let id = || session.to_string();
+    vec![
+        Command::ListDir { path: "/nonexistent/1150".into() },
+        Command::GetComposer { session_id: id() },
+        Command::FindInSession { session_id: id(), query: "x".into() },
+        Command::ListTasks { session_id: id() },
+        Command::ReadTaskOutput { session_id: id(), task: "none".into() },
+        Command::ListPlaces { project: "/nonexistent/1150".into() },
+        Command::SymbolMap { session_id: id() },
+        Command::ForkSessionAt { session_id: id(), index: 0 },
+        Command::RewindSession { session_id: id(), index: 0, files: true },
+        Command::RetryMessage { session_id: id(), index: 0 },
+        Command::EditMessage { session_id: id(), index: 0 },
+        Command::CancelTask { session_id: id(), task: "none".into() },
+        Command::CancelWatch { session_id: id(), watch: "none".into() },
+        Command::ActOnQueued { session_id: id(), message: 1, action: moe_proto::QueuedAction::Remove },
+        Command::SetSessionModel { session_id: id(), agent: None, model: Some("opus".into()), effort: None },
+        Command::SetPermMode { session_id: id(), mode: "plan".into() },
+        Command::ClearSession { session_id: id() },
+        Command::SendSuggestion { session_id: id(), index: 0 },
+        Command::WakeSession { session_id: id() },
+        Command::MigrateSession { session_id: id(), agent: "codex".into(), account: None, model: None },
+    ]
+}
+
+/// Card #1150, ADR 0064: a project's machine and memory are settings, and an artifact opens on the host's own screen.
+fn talk_local(project: &str) -> Vec<Command> {
+    vec![
+        Command::SetTaskPlace { project: project.into(), machine: None },
+        Command::RememberRule { session_id: "chat-634".into(), rule: "SECRET TEXT".into() },
+        Command::OpenArtifact { session_id: "chat-634".into(), artifact: "a".into(), version: None },
+    ]
+}
+
+#[test]
+fn the_conversation_commands_need_control_and_the_local_ones_the_host_itself() {
+    let rig = Rig::new("moe-1150-ws");
+    let (mut watcher, mut boss) = (rig.pair(Scope::Read, "watcher"), rig.pair(Scope::Control, "boss"));
+    let dir = rig.fake.dir.display().to_string();
+    let outcomes = |device: &str, kind: &str| rig.audit_of(device, kind).iter().map(|l| l.0.clone()).collect::<Vec<_>>();
+    for cmd in talk_control("chat-634").into_iter().chain(talk_local(&dir)) {
+        let kind = cmd.kind();
+        assert_eq!(code(watcher.ask(cmd)), ErrorCode::Forbidden, "{kind}");
+        assert_eq!(outcomes("watcher", kind), ["denied"], "{kind}");
+    }
+    for cmd in talk_local(&dir) {
+        let kind = cmd.kind();
+        assert!(!moe_daemon::policy::target_of(&cmd).unwrap().contains("SECRET"), "{kind}");
+        let e = boss.ask(cmd).expect_err(kind);
+        assert!(e.code == ErrorCode::Forbidden && e.message.contains("only on the host itself"), "{kind}: {e}");
+        assert_eq!(outcomes("boss", kind), ["denied"], "{kind}");
+    }
+    assert!(!rig.fake.dir.join(".moe/memory.md").exists(), "nothing ran");
+    // Control goes through the policy: the refusal is the Host's, with its reason.
+    for cmd in talk_control("nobody") {
+        let kind = cmd.kind();
+        let e = boss.ask(cmd).expect_err(kind);
+        assert!(e.reason.is_some(), "{kind}: {e:?}");
+        assert_eq!(outcomes("boss", kind), ["error"], "{kind}");
+    }
+    for cmd in [Command::ListDir { path: dir }, Command::GetComposer { session_id: "chat-634".into() }, Command::SetPermMode { session_id: "chat-634".into(), mode: "plan".into() }, Command::ClearSession { session_id: "chat-634".into() }] {
+        let kind = cmd.kind();
+        assert!(boss.ask(cmd).is_ok(), "{kind}");
+        assert_eq!(outcomes("boss", kind).last().map(String::as_str), Some("ok"), "{kind}");
+    }
+}

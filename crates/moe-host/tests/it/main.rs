@@ -31,6 +31,7 @@ mod stage2_1124;
 mod starter_624;
 mod stop_lane_615;
 mod stop_signal_671;
+mod talk_1150;
 mod test_db;
 mod turn_534;
 mod turn_wait_650;

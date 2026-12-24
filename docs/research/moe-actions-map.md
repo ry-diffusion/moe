@@ -7,10 +7,10 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 
 ## Resumo
 
-- O Moe tem **60 comandos** no protocolo, **32 ferramentas** para agentes e **189 ações** que a interface pode disparar. Os anexos A, B e C ligam cada
+- O Moe tem **82 comandos** no protocolo, **32 ferramentas** para agentes e **190 ações** que a interface pode disparar. Os anexos A, B e C ligam cada
   um a uma linha do mapa.
 - **O maior buraco é o protocolo.** O app novo só pode falar `moe-proto`, e a maior parte das ações de hoje não tem comando: o app atual chama o
-  Host direto. Os da etapa 2 (sessões, projetos e avisos) já existem; fila, painéis e quase todos os Ajustes precisam de comando novo na etapa que
+  Host direto. Os das etapas 2 a 4 (sessões, projetos, avisos, conversa e compositor) já existem; quadro, painéis e quase todos os Ajustes precisam de comando novo na etapa que
   entrega a tela.
 - **Coisas importantes só um agente faz hoje:** ler um card inteiro, marcar urgente, registrar decisão, aceitar consequências, integrar agora, rodar
   uma tarefa do projeto, abrir outra aba de terminal.
@@ -52,7 +52,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | S12 | Selecionar várias, arquivar ou apagar juntas | ⌘/⇧ clique e 1 | mudo | `archive`, `delete_sessions`; apagar: **só neste computador** | `ui/sidebar.rs` | caixa de seleção na linha e barra, 2 | 2 |
 | S13 | Buscar em todas as conversas | 1 e digitar | mudo | `search_sessions` | `ui/sidebar_top.rs`, `host/search.rs` | busca, 1 | 2 |
 | S14 | Ver e abrir arquivadas | 3, conta ▸ Arquivadas ▸ sessão | mudo | `list_sessions`, `search_sessions` | `ui/sidebar_footer.rs` | filtro "Arquivadas" no topo da lista, 2 | 2 |
-| S15 | Migrar para outro agente, conta ou modelo | 3 | mudo | falta | `app/app/migrate.rs` | seletor de modelo ▸ destino, 2 | 4 |
+| S15 | Migrar para outro agente, conta ou modelo | 3 | mudo | `migrate_session` | `app/app/migrate.rs` | seletor de modelo ▸ destino, 2 | 4 |
 | S16 | Tornar a conversa orquestradora | 2; a recusa só vai ao log | mudo | `promote_orchestrator` | `host/orchestra/coordinator.rs` | menu ⋯, 2; confirma se já existe outra | 2 |
 | S17 | Parar o agente da sessão | 2, no gerenciador de tarefas | mudo | `stop`, `mcp:stop_session` | `app/app/sessions.rs` (`stop_session_agent`) | menu ⋯, 2 | 2 |
 | S18 | Abrir a pasta no Finder, terminal ou editor | 3 | não | `open_folder`; **só neste computador** | `ui/chrome.rs` | botão dividido no cabeçalho (repete o último), 1 ou 2 | 2 |
@@ -78,22 +78,22 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | C1 | Ler a conversa e carregar o começo | 0 | sim | `get_transcript_page` | `ui/chat.rs` | 0 | 3 |
 | C2 | Abrir o detalhe de uma ferramenta, copiar | 1 a 2 | sim (abrir) | vem na conversa | `ui/tools.rs` | igual, 1 a 2 | 3 |
 | C3 | Copiar mensagem ou a última resposta | 1 (só ao passar o mouse) | sim (mensagem) | não precisa | `ui/items.rs` | botão sempre visível na última; 1 | 3 |
-| C4 | Bifurcar daqui | 1 | mudo | falta | `ui/items.rs` | 1 | 3 |
-| C5 | Voltar a conversa e os arquivos até aqui | 1 e diálogo; se os arquivos falham, só o log diz | mudo | falta | `app/app/sessions.rs`, `host/checkpoint.rs` | 1 e diálogo; não mexe na conversa se os arquivos falharem | 3 |
-| C6 | Tentar de novo | 1 | mudo | falta | `ui/items.rs` | 1 | 3 |
-| C7 | Editar mensagem enviada | 1 | mudo | falta | `ui/items.rs` | 1 | 3 |
-| C8 | Procurar na conversa | só atalho; **sem botão** e sem atalho no Linux e Windows | não | falta (só há busca global) | `ui/frame.rs`, `app/main.rs` | lupa no cabeçalho, 1 | 3 |
+| C4 | Bifurcar daqui | 1 | mudo | `fork_session_at` | `ui/items.rs` | 1 | 3 |
+| C5 | Voltar a conversa e os arquivos até aqui | 1 e diálogo; se os arquivos falham, avisa e a conversa fica | mudo | `rewind_session` | `app/app/sessions.rs`, `host/checkpoint.rs` | 1 e diálogo; não mexe na conversa se os arquivos falharem | 3 |
+| C6 | Tentar de novo | 1 | mudo | `retry_message` | `ui/items.rs` | 1 | 3 |
+| C7 | Editar mensagem enviada | 1 | mudo | `edit_message` | `ui/items.rs` | 1 | 3 |
+| C8 | Procurar na conversa | só atalho; **sem botão** e sem atalho no Linux e Windows | não | `find_in_session` | `ui/frame.rs`, `app/main.rs` | lupa no cabeçalho, 1 | 3 |
 | C9 | Ir para o fim | 1 | mudo | não precisa | `ui/chat.rs` | 1 | 3 |
 | C10 | Ver o plano e os capítulos | 0 a 1 | sim | `mcp:update_plan`, `mcp:mark_chapter` | `ui/inspector.rs` | 1 | 3 |
-| C11 | Ver artefato, trocar versão, abrir no navegador, copiar | 1 a 2 | mudo | falta (abrir fora); `mcp:artifact` | `ui/artifacts.rs` | igual, 2 | 3 |
+| C11 | Ver artefato, trocar versão, abrir no navegador, copiar | 1 a 2 | mudo | `open_artifact` (abrir fora; **só neste computador**); `mcp:artifact` | `ui/artifacts.rs` | igual, 2 | 3 |
 | C12 | Ver imagem grande, copiar, baixar | 1 a 2 | sim (ver) | `get_blob`, `mcp:snapshot_ui` | `ui/lightbox.rs` | igual, 2 | 3 |
 | C13 | Abrir ou baixar arquivo entregue | 1 | sim | `get_blob`, `mcp:present_files` | `ui/present.rs` | 1 | 3 |
 | C14 | Clicar na referência de um card | 1; abre a sessão do worker ou o quadro, nunca o card | mudo | `get_card` | `ui/link_chip.rs`, `ui/items.rs` | abre o card (código `MOE-123`), 1 | 3 |
-| C15 | Acompanhar ou cancelar uma tarefa rodando | 1 | mudo | falta (cancelar, ler a saída); `mcp:run_task` | `ui/task_card.rs` | cartão da tarefa, 1 | 3 |
+| C15 | Acompanhar ou cancelar uma tarefa rodando | 1 | mudo | `cancel_task`, `read_task_output`; `mcp:run_task` | `ui/task_card.rs` | cartão da tarefa, 1 | 3 |
 | C16 | Ver sugestão de trabalho e o resumo final do turno | 0 | sim | `mcp:wrap_up`, `mcp:dismiss_task` | `ui/items.rs` | igual, 0; dispensar, 1 | 3 |
 | C17 | Mudar o nível de detalhe | 3 | mudo | não precisa | `ui/chrome.rs` | botão "Detalhe" no cabeçalho, 2 | 3 |
 | C18 | Ver subagentes | 1 | sim | vem na conversa | `ui/items.rs` | 1 | 3 |
-| C19 | Aviso de espera por um PR | 0 | sim | `mcp:watch_pr` | `host/check_watches.rs` | etiqueta "esperando PR" com cancelar, 2 | 3 |
+| C19 | Aviso de espera por um PR | 0 | sim | `get_composer` (ver), `cancel_watch`; `mcp:watch_pr` | `host/check_watches.rs` | etiqueta "esperando PR" com cancelar, 2 | 3 |
 
 ### Compositor (P)
 
@@ -103,20 +103,20 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | P2 | Mandar no meio do turno | 1 | sim | `steer` | `app/app/send.rs` | botão dividido "agora / depois", 1 a 2 | 4 |
 | P3 | Parar o turno | 1 | mudo | `cancel` | `ui/composer.rs` | enviar vira parar, 1 | 4 |
 | P4 | Anexar imagem ou arquivo | 1; colar; arrastar | sim (sem arrastar) | `upload_blob`, `upload_file`, `upload_chunk`, `upload_finish` | `ui/composer.rs`, `web/compose.rs` | 1 | 4 |
-| P5 | Fila: mandar já, editar, tirar | 1 | mudo | falta | `app/app/queue.rs` | 1 | 4 |
-| P6 | Trocar agente, modelo e esforço | 2 a 3 | mudo | falta (só ao criar) | `app/view/composer.rs` | uma folha com os três, 2 | 4 |
-| P7 | Trocar o modo de permissão | 2 | mudo | falta (só ao criar) | `app/view/composer.rs` | 2 | 4 |
+| P5 | Fila: mandar já, editar, tirar | 1 | mudo | `get_composer` (ver), `act_on_queued` | `app/app/queue.rs` | 1 | 4 |
+| P6 | Trocar agente, modelo e esforço | 2 a 3 | mudo | `get_composer` (ver), `set_session_model` | `app/view/composer.rs` | uma folha com os três, 2 | 4 |
+| P7 | Trocar o modo de permissão | 2 | mudo | `set_perm_mode` | `app/view/composer.rs` | 2 | 4 |
 | P8 | Responder permissão, "sempre neste projeto", "nunca" | 1 | mudo | `answer_permission` | `ui/ask.rs` | 1 | 4 |
 | P9 | Responder perguntas | 1 por resposta | mudo | `answer_permission` | `ui/ask.rs` | 1 por resposta | 4 |
 | P10 | Responder diferente do conselho, na conversa | 1 | mudo | `council_overturn`, `answer_permission` | `ui/ask.rs` | 1 | 4 |
-| P11 | Comandos `/clear`, `/remember`, `/map` e os do agente | só digitando "/" | mudo | falta | `ui/slash.rs`, `app/app/send.rs` | botão "/" lista tudo com descrição, 2 | 4 |
-| P12 | Mencionar arquivo ou bot | digitando "@" | mudo | `list_dir` existe, mas **ninguém responde**; `mcp:chat_reply` | `ui/slash.rs`, `host/bot_reply.rs` | botão "@" abre a lista, 2 | 4 |
+| P11 | Comandos `/clear`, `/remember`, `/map` e os do agente | só digitando "/" | mudo | `get_composer` (lista), `clear_session`, `symbol_map`, `remember_rule` (**só neste computador**) | `ui/slash.rs`, `app/app/send.rs` | botão "/" lista tudo com descrição, 2 | 4 |
+| P12 | Mencionar arquivo ou bot | digitando "@" | mudo | `list_dir`; `mcp:chat_reply` | `ui/slash.rs`, `host/bot_reply.rs` | botão "@" abre a lista, 2 | 4 |
 | P13 | Escolher a pasta da conversa nova | 1 e diálogo | mudo | `new_session`; fora dos projetos: **só neste computador** | `app/view/composer.rs` | 1 | 4 |
-| P14 | Escolher onde a sessão roda | 2, só em versão de desenvolvimento | não | falta | `app/view/composer.rs` | 2 | 4 |
-| P15 | Escolher onde as tarefas do projeto rodam | 2 | não | falta; **só neste computador** | `app/view/composer.rs` | 2 | 4 |
+| P14 | Escolher onde a sessão roda | 2, só em versão de desenvolvimento | não | `list_places` | `app/view/composer.rs` | 2 | 4 |
+| P15 | Escolher onde as tarefas do projeto rodam | 2 | não | `set_task_place`; **só neste computador** | `app/view/composer.rs` | 2 | 4 |
 | P16 | Ver o uso do contexto | 1 | mudo | vem em `get_session` | `ui/composer.rs` | 1, com "Compactar" e "Limpar", 2 | 4 |
-| P17 | Aceitar a sugestão, acordar agente dormindo | 1 | mudo | falta | `app/view/composer.rs` | 1 | 4 |
-| P18 | Ver as tarefas na fila, cancelar, abrir no terminal | 2 | mudo | falta | `ui/tasks_chip.rs` | 2 | 4 |
+| P17 | Aceitar a sugestão, acordar agente dormindo | 1 | mudo | `send_suggestion`, `wake_session` | `app/view/composer.rs` | 1 | 4 |
+| P18 | Ver as tarefas na fila, cancelar, abrir no terminal | 2 | mudo | `list_tasks`, `cancel_task`; falta abrir no terminal (etapa 6) | `ui/tasks_chip.rs` | 2 | 4 |
 
 ### Quadro (Q)
 
@@ -287,7 +287,6 @@ O app novo não pode chamar o Host direto, então cada *falta* das tabelas é tr
 
 | Lacuna | Etapa |
 |---|---|
-| `list_dir` está no protocolo e ninguém o atende: responde "não disponível" | 4 |
 | `term_open`, `term_input` e `term_close` idem; o terminal remoto usa `open_stream` ([ADR 0081](../adr/0081-the-remote-terminal-is-the-term-stream-kind-raw-pty-bytes-re.md)). Escolher um caminho só e tirar o outro | 6 |
 | `new_session` só funciona com o app aberto; numa máquina sem tela responde "não disponível" | 4 |
 | `forward_port` só funciona se o serviço foi iniciado com essa opção | 6 |
@@ -300,7 +299,7 @@ web, **mesmo com permissão de controle**, que é a padrão ao parear:
 
 | Proibido de longe | Linhas |
 |---|---|
-| Gravar ajustes, inclusive os do projeto, das máquinas e das regras | S23, S24, S26, S28 a S30, P15, F4 a F7, F9 a F11, I2 a I5, I8, J1 a J10, N6 (ligar), X1, X5 a X8 |
+| Gravar ajustes, inclusive os do projeto, das máquinas e das regras | S23, S24, S26, S28 a S30, P11 (`/remember`), P15, F4 a F7, F9 a F11, I2 a I5, I8, J1 a J10, N6 (ligar), X1, X5 a X8 |
 | Integrar | I1 |
 | Reiniciar o app | M4 |
 | Cuidar de plugins (ligar, abrir a pasta, criar) | G2, G3 |
@@ -319,13 +318,13 @@ Como cada etapa cumpre:
 O ADR 0064 também registra que `integrate`, `restart_app` e plugins nem existem no protocolo. Como o app novo só fala o protocolo (ADR 0135), eles
 precisam entrar como `LocalOnly`: a proibição continua igual, mas a etapa que os criar deve registrar em ADR que essa frase mudou.
 
-Outros limites do ADR 0049 (seção 2): abrir no editor ou no Finder (S18, M5) é só local, e de longe oferece "copiar caminho"; o navegador (N9) não existe
+Outros limites do ADR 0049 (seção 2): abrir no editor ou no Finder (S18, M5) e abrir artefato no navegador (C11) são só locais, e de longe oferece "copiar caminho"; o navegador (N9) não existe
 no web, onde a porta abre numa aba; o Design (N12) fica desligado de longe, salvo se o FigCraft estiver na mesma máquina do Moe; telas de plugin (G1)
 não aparecem de longe na primeira fase.
 
-Dois pontos para a etapa resolver com ADR, porque hoje a regra e o código não se encaixam bem: "sempre neste projeto" e "nunca" (P8) gravam uma
-regra de permissão, e `answer_permission` é aceito de longe; `/remember` (P11) grava a memória do projeto. Até lá, os comandos novos seguem o lado
-seguro: de longe, só responder desta vez, e `/remember` só neste computador.
+Um ponto para a etapa resolver com ADR, porque hoje a regra e o código não se encaixam bem: "sempre neste projeto" e "nunca" (P8) gravam uma regra de
+permissão, e `answer_permission` é aceito de longe. Até lá, de longe, só responder desta vez. O `/remember` (P11) já nasceu só deste computador
+([ADR 0143](../adr/0143-conversation-and-composer-commands-control-for-reads-too-fil.md)), e os comandos das etapas 3 e 4, leituras inclusive, pedem a permissão de controle.
 
 ### 2.3 Existe no app e não no web
 
@@ -339,7 +338,7 @@ outro aparelho o botão fica desligado, com o motivo. As demais passam a funcion
 | Grupo | Linhas | Etapa que cria o comando | Só neste computador |
 |---|---|---|---|
 | Criar, renomear, apagar, buscar, menus de sessão e projeto | S3 a S32 | 2 (S15: 4; S26 e S27: 5; S6: 3) | S18, S19, S20, S23, S24, S26, S28, S29, S30 (guardar a ordem) |
-| Voltar, editar, tentar de novo, procurar, artefatos, tarefas | C4 a C9, C11, C14, C15, C17 | 3 | nenhuma |
+| Voltar, editar, tentar de novo, procurar, artefatos, tarefas | C4 a C9, C11, C14, C15, C17 | 3 | C11 (abrir no navegador) |
 | Parar, fila, modelo, modo, permissões, perguntas, `/` e `@` | P3, P5 a P18 | 4 | P13 (fora dos projetos), P15; P8 e P11 em parte |
 | Quadro além de mover, Autopilot, conselho | Q2, Q5 a Q15, F1 a F6, F10, I1 a I9 | 5 (Q12: 6) | F4, F5, F6, F10, I1 a I5, I8 |
 | Painéis e plugins | F8, F9, N1 a N13, G1 | 6 | F9, N6 (ligar); N9, N12 e G1 com os limites da seção 2.2 |
@@ -381,7 +380,6 @@ Também contam como escondidas, mesmo com dois cliques: o que só existe no cliq
 | Pasta recusada ao criar projeto | S20 | `app/app/projects.rs` | 2 |
 | Apagar sessão e tirar projeto sem confirmação | S11, S24 | `app/app/sessions.rs`, `app/app/projects.rs` | 2 |
 | Copiar conversa não confirma | S9 | `app/app/sessions.rs` | 2 |
-| Voltar conversa: se os arquivos falham, a conversa volta assim mesmo | C5 | `app/app/sessions.rs` | 3 |
 | Encerrar processo não mostra o resultado | N11 | `ui/taskmgr.rs` | 6 |
 | Ação de plugin não devolve resposta | G1 | `ui/plugin.rs` | 6 |
 | Reinício que falhou; pasta que não abriu | M4, M5 | `app/main.rs` | 8 |
@@ -486,7 +484,7 @@ print(len(linhas), "linhas; anexos citam linha que não existe:", sorted(set(re.
 PY
 ```
 
-Resultado em 2026-12-24: `Command::KINDS` igual aos nomes de `kind()`; **60** comandos, **32** ferramentas, **189** ações e **152** linhas no mapa;
+Resultado em 2026-12-24: `Command::KINDS` igual aos nomes de `kind()`; **82** comandos, **32** ferramentas, **190** ações e **152** linhas no mapa;
 nada faltando. A lista de ferramentas é a de `tools()`; o Host ainda aceita `spawn_task`, um nome antigo de `start_session` que não aparece nela.
 
 Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das telas e das funções vazias de `web/actions.rs`, sem abrir o app. Os
@@ -556,6 +554,28 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `revoke_device` | X2 |
 | `grant_scope` | X2 |
 | `ping` | X7 |
+| `get_composer` | C19, P5, P6, P7, P11, P17 |
+| `find_in_session` | C8 |
+| `list_tasks` | C15, P18 |
+| `read_task_output` | C15 |
+| `list_places` | P14, P15 |
+| `symbol_map` | P11 |
+| `fork_session_at` | C4 |
+| `rewind_session` | C5 |
+| `retry_message` | C6 |
+| `edit_message` | C7 |
+| `open_artifact` | C11 |
+| `cancel_task` | C15, P18 |
+| `cancel_watch` | C19 |
+| `act_on_queued` | P5 |
+| `set_session_model` | P6 |
+| `set_perm_mode` | P7 |
+| `clear_session` | P11 |
+| `remember_rule` | P11 |
+| `set_task_place` | P15 |
+| `send_suggestion` | P17 |
+| `wake_session` | P17 |
+| `migrate_session` | S15 |
 
 ## Anexo B: ferramentas do Host para agentes
 
@@ -668,7 +688,7 @@ Cada uma aparece na linha principal; ajustes genéricos (`set_setting…`) serve
 | N6 | `open_blast_radius` |
 | N7 | `toggle_inspector` |
 | N9 | `browser_prepare`, `browser_nav`, `browser_pick`, `browser_place`, `hide_browser` |
-| N11 | `res_start`, `res_measure`, `res_kill`, `res_stop_session`, `res_remove_worktree`, `reveal_item` |
+| N11 | `res_start`, `res_measure`, `res_measure_builds`, `res_kill`, `res_stop_session`, `res_remove_worktree`, `reveal_item` |
 | N12 | `design_open_ref`, `design_compare`, `design_refresh`, `design_drop_source`, `design_render`, `design_layers`, `design_pick`, `design_comment`, `design_preview`, `design_set_thumb_h`, `design_to_composer` |
 | G1 | `show_plugin_view`, `toggle_plugin_view`, `plugin_action`, `agent_ui_press` |
 | G2 | `settings_plugin_enabled` |

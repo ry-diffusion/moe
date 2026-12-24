@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
 use moe_core::{Img, Item};
-use serde_json::{Value, json};
 
 use crate::slash::MoeCmd;
 use super::*;

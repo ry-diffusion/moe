@@ -351,4 +351,15 @@ mod tests {
         assert!(matches!(h.finish_change(1, g, mid, QueueAction::TakeBack, Ok(json!({"applied": true}))), ChangeDone::Applied { restore: Some(_), flush: true }));
         assert!(h.sessions[0].queued.is_empty());
     }
+
+    /// Card #1150: what the screen that asked hears when the agent had the message already.
+    #[test]
+    fn the_agents_answer_to_a_change_reaches_who_asked() {
+        let mut h = host_with(&[("a", None)]);
+        let mid = h.sessions[0].queued[0].id;
+        let g = h.sessions[0].connection.generation();
+        assert!(matches!(h.steer_changed(1, g + 1, mid, QueueAction::Edit, Ok(json!({"applied": true}))), QueueDone::Gone), "an older connection");
+        assert!(matches!(h.steer_changed(1, g, mid, QueueAction::Edit, Err(AcpError::Exited)), QueueDone::Refused { take_back: false }));
+        assert!(matches!(h.steer_changed(1, g, mid, QueueAction::Edit, Ok(json!({"applied": true}))), QueueDone::Done(Some(m)) if m.text == "a"));
+    }
 }

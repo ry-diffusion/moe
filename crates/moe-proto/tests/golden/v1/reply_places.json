@@ -1,0 +1,17 @@
+{
+  "data": {
+    "data": {
+      "machines": [
+        "builder"
+      ],
+      "system": "linux",
+      "task_machine": "builder"
+    },
+    "id": "c-1",
+    "kind": "places"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

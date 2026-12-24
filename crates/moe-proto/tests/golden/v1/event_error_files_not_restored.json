@@ -1,0 +1,12 @@
+{
+  "data": {
+    "code": "conflict",
+    "id": "c-1",
+    "message": "src/a.rs: permission denied",
+    "reason": "files_not_restored"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "error",
+  "v": 1
+}

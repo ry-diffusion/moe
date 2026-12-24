@@ -169,4 +169,34 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("ignored.log")).unwrap(), "keep-me\n", "ignored file kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Card #1150: a restore that cannot remove one file is an error, and the files it had changed are what they were. Odd names count too.
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_that_fails_puts_the_files_back() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = moe_tmp::TempPath::dir("moe-ckpt-fail");
+        git(&dir, &["init", "-q"]);
+        for (k, v) in [("user.email", "test@example.com"), ("user.name", "Test"), ("commit.gpgsign", "false")] {
+            git(&dir, &["config", k, v]);
+        }
+        std::fs::create_dir(dir.join("ro")).unwrap();
+        std::fs::write(dir.join("a.txt"), "old\n").unwrap();
+        std::fs::write(dir.join("ro/keep.txt"), "k\n").unwrap();
+        capture(&dir, "refs/moe/t").unwrap();
+        std::fs::write(dir.join("a.txt"), "new\n").unwrap();
+        std::fs::write(dir.join("ro/é \"x\".txt"), "extra\n").unwrap();
+        std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root writes anywhere: nothing to see there.
+        let root = std::fs::write(dir.join("ro/probe"), "").is_ok();
+        let r = restore(&dir, "refs/moe/t", "refs/moe/b1");
+        std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !root {
+            assert!(r.is_err(), "{r:?}");
+            assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "new\n");
+            restore(&dir, "refs/moe/t", "refs/moe/b2").unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "old\n");
+        assert!(!dir.join("ro/é \"x\".txt").exists());
+    }
 }

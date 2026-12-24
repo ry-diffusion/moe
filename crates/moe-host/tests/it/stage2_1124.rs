@@ -16,11 +16,11 @@ use moe_host::hub::{Client as _, Hub, InProcess};
 use moe_host::session::Session;
 use moe_proto::{BranchesReply, Command, ErrorCode, Event, LayoutOp, NoticesReply, ProjectsReply, ProtoError, Reason, Reply, Slot};
 
-struct Rig {
+pub(crate) struct Rig {
     actor: HostActor,
     client: InProcess,
     done: Arc<Mutex<moe_host::work::Done>>,
-    dir: moe_tmp::TempPath,
+    pub(crate) dir: moe_tmp::TempPath,
 }
 
 fn chat(id: u64, key: &str, cwd: &Path) -> Session {
@@ -39,7 +39,7 @@ fn next(host: &Host) -> u64 {
 }
 
 /// Two chats in the listed project `<dir>/proj-a`.
-fn rig(name: &str, window: bool) -> Rig {
+pub(crate) fn rig(name: &str, window: bool) -> Rig {
     let dir = moe_tmp::TempPath::new(name, "");
     let _ = std::fs::remove_dir_all(&dir);
     let a = dir.join("proj-a");
@@ -59,7 +59,7 @@ fn rig(name: &str, window: bool) -> Rig {
 }
 
 impl Rig {
-    fn ask(&mut self, cmd: Command) -> Result<Reply, ProtoError> {
+    pub(crate) fn ask(&mut self, cmd: Command) -> Result<Reply, ProtoError> {
         let id = self.client.send(cmd);
         let end = Instant::now() + Duration::from_secs(30);
         loop {
@@ -75,23 +75,23 @@ impl Rig {
         }
     }
 
-    fn ok(&mut self, cmd: Command) {
+    pub(crate) fn ok(&mut self, cmd: Command) {
         assert_eq!(self.ask(cmd), Ok(Reply::Ack));
     }
 
-    fn refused(&mut self, cmd: Command, code: ErrorCode, reason: Reason) {
+    pub(crate) fn refused(&mut self, cmd: Command, code: ErrorCode, reason: Reason) {
         let e = self.ask(cmd.clone()).expect_err(cmd.kind());
         assert_eq!((e.code, e.reason), (code, Some(reason)), "{}: {e}", cmd.kind());
     }
 
-    fn started(&mut self, cmd: Command) -> String {
+    pub(crate) fn started(&mut self, cmd: Command) -> String {
         match self.ask(cmd) {
             Ok(Reply::SessionStarted(s)) => s.session_id,
             other => panic!("{other:?}"),
         }
     }
 
-    fn host<R: Send + 'static>(&self, f: impl FnOnce(&mut Host) -> R + Send + 'static) -> R {
+    pub(crate) fn host<R: Send + 'static>(&self, f: impl FnOnce(&mut Host) -> R + Send + 'static) -> R {
         self.actor.handle().test_call("test", f).unwrap()
     }
 
@@ -102,7 +102,7 @@ impl Rig {
         }
     }
 
-    fn path(&self, name: &str) -> String {
+    pub(crate) fn path(&self, name: &str) -> String {
         self.dir.join(name).display().to_string()
     }
 
@@ -117,7 +117,7 @@ impl Drop for Rig {
     }
 }
 
-fn s(x: &str) -> String {
+pub(crate) fn s(x: &str) -> String {
     x.to_string()
 }
 

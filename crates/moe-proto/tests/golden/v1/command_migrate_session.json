@@ -1,0 +1,11 @@
+{
+  "data": {
+    "account": "codex-2",
+    "agent": "codex",
+    "model": "some-model",
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "migrate_session",
+  "v": 1
+}

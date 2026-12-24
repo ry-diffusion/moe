@@ -1,0 +1,15 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: OpenArtifact {
+        session_id: "a1b2c3",
+        artifact: "report",
+        version: Some(
+            2,
+        ),
+    },
+}
