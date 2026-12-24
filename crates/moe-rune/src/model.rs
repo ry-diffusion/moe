@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use moe_proto::client::Link;
 use moe_proto::{
-    BoardSnapshotReply, Command, Envelope, ErrorCode, Event as Wire, Item, LayoutOp, ProjectsReply,
-    ProtoError, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
-    SessionStatus, SessionsReply, TranscriptPage,
+    BoardSnapshotReply, Command, Envelope, ErrorCode, Event as Wire, GithubBoard, GithubPreview,
+    GithubStatus, Item, LayoutOp, ProjectsReply, ProtoError, Reply, RequestId, Response, SearchHit,
+    SearchHits, SessionDigest, SessionInfo, SessionStatus, SessionsReply, TranscriptPage,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -48,6 +48,10 @@ pub enum Read {
     Search(String),
     /// Every card, for the codes in the words. Without them the words stay plain: no wait and no failure of theirs is shown.
     Cards,
+    /// How the board of this project goes to GitHub.
+    Github(String),
+    /// What would go there and come back, with the choices as they are saved.
+    DryRun(String),
 }
 
 impl Read {
@@ -78,6 +82,12 @@ impl Read {
                 card: None,
                 lanes: vec![],
                 all: Some(true),
+            },
+            Read::Github(project) => Command::GetGithubBoard {
+                project: project.clone(),
+            },
+            Read::DryRun(project) => Command::PreviewGithubBoard {
+                project: project.clone(),
             },
         }
     }
@@ -202,6 +212,11 @@ pub struct Model {
     pub cards: Load<Cards>,
     /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
     pub cards_rev: u64,
+    /// Of the project asked for last ([`Event::Github`]).
+    pub github: Fetch<GithubStatus>,
+    pub dry_run: Fetch<GithubPreview>,
+    /// The choices the dry run was made of.
+    pub dry_of: Option<GithubBoard>,
     pub open: Option<String>,
     /// The conversations open before this one, the last one last, and the ones gone back from.
     pub back: Vec<String>,
@@ -242,6 +257,9 @@ impl Default for Model {
             conversations: HashMap::new(),
             cards: Load::default(),
             cards_rev: 0,
+            github: Fetch::default(),
+            dry_run: Fetch::default(),
+            dry_of: None,
             open: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -282,6 +300,8 @@ pub enum Event {
     Find(String),
     /// The summary of this session is about to be read.
     Peek(String),
+    /// The board of this project on GitHub is about to be read.
+    Github(String),
     /// Sends a command that changes something. The only way one leaves.
     Write(Command),
     /// Takes back what this notice says was done.
@@ -420,6 +440,8 @@ impl Model {
             open,
             opening,
             search,
+            self.github.due(),
+            self.dry_run.due(),
         ];
         let writes = self.pending.iter().map(|p| due_at(p.patience, p.since));
         let notices = self.notices.iter().map(|n| n.until.filter(|_| !self.held));
@@ -450,6 +472,8 @@ impl Model {
                 Patience::Quiet,
             ),
             Read::Cards => self.cards.begin(attempt),
+            Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
+            Read::DryRun(_) => self.dry_run.begin(attempt, now, Patience::Waiting),
         }
         Effects::two(Effect::Ask { read, attempt }, Effect::Redraw)
     }
@@ -485,11 +509,16 @@ impl Model {
         self.sessions = Fetch::default();
         self.conversations.clear();
         self.cards = Load::default();
+        self.forget_github();
         self.cards_rev += 1;
         self.asked.clear();
         let mut effects = Effects::one(Effect::Connect(to));
         effects.extend(self.ask_lists(now));
         effects
+    }
+
+    fn forget_github(&mut self) {
+        (self.github, self.dry_run, self.dry_of) = (Fetch::default(), Fetch::default(), None);
     }
 
     fn linked(&mut self, now: f64, link: Link) -> Effects<Effect> {
@@ -572,6 +601,14 @@ impl Model {
                 self.conversations
                     .get_mut(key)
                     .is_some_and(|f| f.load.finish(attempt, page))
+            }
+            Read::Github(_) => {
+                let status = answer.and_then(decode::<GithubStatus>);
+                self.github.load.finish(attempt, status)
+            }
+            Read::DryRun(_) => {
+                let run = answer.and_then(decode::<GithubPreview>);
+                self.dry_run.load.finish(attempt, run)
             }
             Read::Cards => {
                 let cards = answer
@@ -669,7 +706,17 @@ impl Model {
             if let Some(undo) = undo {
                 self.tell(Some(now + UNDO_AFTER), what, End::Done { undo });
             }
-            return Effects::one(Effect::Redraw);
+            let mut effects = Effects::one(Effect::Redraw);
+            // What was saved is what the next answers are about.
+            if let Command::SetGithubBoard { project, board } = command {
+                effects.extend(self.ask(now, Read::Github(project.clone())));
+                self.dry_run = Fetch::default();
+                self.dry_of = (!board.on).then_some(board);
+                if self.dry_of.is_some() {
+                    effects.extend(self.ask(now, Read::DryRun(project)));
+                }
+            }
+            return effects;
         };
         tracing::info!(write, ?error, "a write was not done");
         self.refuse(&command);
@@ -999,6 +1046,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             }
             m.ask(now, Read::Digest(id))
         }
+        Event::Github(project) => {
+            m.forget_github();
+            m.ask(now, Read::Github(project))
+        }
         Event::Write(command) => m.write(now, command, true),
         Event::Undo(id) => {
             let Some(at) = m.notices.iter().position(|n| n.id == id) else {
@@ -1048,6 +1099,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 m.opening = None;
             }
             let mut changed = m.sessions.tick(now) | m.projects.tick(now) | open | gave_up;
+            changed |= m.github.tick(now) | m.dry_run.tick(now);
             for p in &mut m.pending {
                 changed |= grow(&mut p.patience, now - p.since);
             }

@@ -9,7 +9,7 @@ use rune_kit::search::Fold;
 
 use crate::app::{State, Surface};
 use crate::model::{Event, Read};
-use crate::tree::{Filter, Row, Tab, step_to};
+use crate::tree::{Filter, Row, Tab, project_of, step_to};
 use crate::view::talk_key;
 use crate::writes::End;
 
@@ -52,6 +52,14 @@ const LISTED: Need = Need {
 const CONVERSATION: Need = Need {
     met: |s| s.model.open.is_some(),
     why: "act-no-conversation",
+};
+const PROJECT: Need = Need {
+    met: |s| project(s).is_some(),
+    why: "act-no-project",
+};
+const GITHUB_HERE: Need = Need {
+    met: |s| s.model.local,
+    why: "act-github-not-here",
 };
 const BEFORE: Need = Need {
     met: |s| !s.model.back.is_empty(),
@@ -104,6 +112,13 @@ const CLOSED_HOST: Need = Need {
     },
     why: "act-not-closed",
 };
+
+/// The project of the open conversation, when it is one of the Host's.
+fn project(s: &State) -> Option<String> {
+    let all = s.model.grouped()?;
+    let path = project_of(s.model.session(s.model.open.as_deref()?)?, Some(all));
+    all.projects.contains(&path).then_some(path)
+}
 
 /// The row the keyboard was on last, while it is in the list.
 fn row(s: &State) -> Option<&Row> {
@@ -368,6 +383,18 @@ pub static ACTIONS: &[Action] = &[
         |s, tx| {
             if let Some(key) = s.model.open.clone() {
                 s.look_at(tx.clock(), &key, "talk-more".into());
+            }
+        },
+    ),
+    act(
+        "conversation-github",
+        Group::Conversation,
+        "",
+        &["talk-more", "talk-github"],
+        &[CONVERSATION, PROJECT, GITHUB_HERE],
+        |s, tx| {
+            if let Some(project) = project(s) {
+                s.open_github(tx.clock(), project);
             }
         },
     ),
