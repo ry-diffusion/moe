@@ -121,7 +121,8 @@ pub fn kit(dark: bool, moves: Moves) -> Kit {
 
     let c = &mut k.c;
     (c.page, c.bg_base, c.bg_deep) = (p.content, p.content, p.chrome);
-    (c.layer_01, c.layer_02, c.layer_03) = (p.card, p.bubble, raised);
+    // The third is see-through: a skeleton stands out on the sidebar as it does on the conversation.
+    (c.layer_01, c.layer_02, c.layer_03) = (p.card, p.bubble, fill);
     c.layer_04 = over(p.ink.alpha(a(0.28, 0.30)), p.content);
     (c.bg_inverse, c.bg_contrast, c.bg_icon_button_contrast) = (p.text, p.acc, p.acc);
     (c.bg_button_neutral, c.bg_accent) = (raised, p.acc);
@@ -382,6 +383,8 @@ mod tests {
                 let edge = over(k.elevation.button_neutral[0].color, surface);
                 assert!(contrast(edge, surface) >= 3.0, "dark {dark}: the edge");
                 assert!(contrast(k.c.icon_muted, surface) >= 3.0, "the idle dot");
+                let bar = over(k.c.layer_03, surface);
+                assert!(contrast(bar, surface) >= 1.1, "dark {dark}: the skeleton");
             }
             assert!(contrast(k.c.text_base, k.c.bg_button_neutral) >= 4.5);
             assert!(contrast(k.c.submit_fg, k.c.bg_accent) >= 4.5);

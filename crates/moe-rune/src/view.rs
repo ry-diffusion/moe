@@ -103,7 +103,9 @@ fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     );
     let head = col()
         .w_full()
-        .padding(SP_4)
+        .px(SP_4)
+        // The same as over the conversation, so the two titles are on one line.
+        .py(SP_2)
         .gap(SP_2)
         .child(header(k, &t("rune-sessions"), []))
         .child(row().w_full().gap(SP_2).child(filter).child(reload));
@@ -231,7 +233,7 @@ fn conversation(s: &State, k: &Kit, glass: Glass) -> El {
         .h_full()
         .min_h(0.0);
     let Some((key, fetch)) = s.model.conversation() else {
-        return area.child(note(k, "conversation-none", s.i18n.t("rune-pick")));
+        return area.child(nothing(k, "conversation-none", s.i18n.t("rune-pick")));
     };
     let read = Read::Conversation(key.to_string());
     let title = s
@@ -251,14 +253,16 @@ fn conversation(s: &State, k: &Kit, glass: Glass) -> El {
                 .child(header(k, &title, [])),
         )
         .child(el().w_full().h(LINE).fill(k.c.border_base));
+    // Over the words, or where they will be.
+    let column = |said: El| row().w_full().justify_center().child(said.max_w(TALK_W));
     let wait = |area: El| {
-        area.child(waiting(
+        area.child(column(waiting(
             s,
             k,
             "conversation-waiting",
             "rune-wait-conversation",
             read.clone(),
-        ))
+        )))
     };
     let talk = |area: El| {
         area.child(transcript(s, k, key))
@@ -274,14 +278,14 @@ fn conversation(s: &State, k: &Kit, glass: Glass) -> El {
         }
         (Load::Refreshing { .. }, Patience::Slow) => talk(wait(area)),
         (Load::Failed { error, shown }, _) => {
-            let area = area.child(failure(
+            let area = area.child(column(failure(
                 s,
                 k,
                 "conversation-failed",
                 "rune-failed-conversation",
                 error,
                 read.clone(),
-            ));
+            )));
             if shown.is_some() { talk(area) } else { area }
         }
     }
@@ -296,7 +300,7 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
         return el();
     };
     if c.items.is_empty() {
-        return note(k, "conversation-empty", s.i18n.t("rune-empty"));
+        return nothing(k, "conversation-empty", s.i18n.t("rune-empty"));
     }
     let (base, kit) = (c.base, k.clone());
     let rows = col()
@@ -409,6 +413,15 @@ fn to_latest(s: &State, k: &Kit, glass: Glass, key: &str) -> El {
         .justify_center()
         .items_center()
         .children(go)
+}
+
+/// The conversation's area with nothing in it: why, in the middle.
+fn nothing(k: &Kit, key: &str, words: String) -> El {
+    col()
+        .w_full()
+        .grow(1.0)
+        .justify_center()
+        .child(empty(k, key, &icons::CHAT_CIRCLE, words, None))
 }
 
 fn note(k: &Kit, key: &'static str, words: String) -> El {

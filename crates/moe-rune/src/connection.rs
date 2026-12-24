@@ -40,7 +40,12 @@ pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
     if trouble.is_none() && s.connections.len() < 2 {
         return None;
     }
-    let mut bar = col().key("connections").w_full().px(SP_4).gap(SP_2);
+    let mut bar = col()
+        .key("connections")
+        .w_full()
+        .px(SP_4)
+        .pb(SP_2)
+        .gap(SP_2);
     if s.connections.len() > 1 {
         bar = bar.children((0..s.connections.len()).map(|at| pick(s, k, at)));
     }

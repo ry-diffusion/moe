@@ -235,21 +235,20 @@ impl Side<'_> {
             ("danger", ButtonVariant::Danger),
             ("ghost", ButtonVariant::Ghost),
         ];
-        let mut out: Vec<El> = variants
-            .into_iter()
-            .map(|(name, v)| {
-                self.title(
-                    name,
-                    STATES.map(|(state, st)| {
-                        let b = Button::new(state)
-                            .variant(v)
-                            .state(st)
-                            .on_press(|_: &mut Gallery| {});
-                        button(k, &self.key(&format!("{name}-{state}")), b)
-                    }),
-                )
-            })
-            .collect();
+        // First, so that what opens has room in a window of the usual size.
+        let mut out = vec![self.title("overlays", self.overlays(layer, window))];
+        out.extend(variants.into_iter().map(|(name, v)| {
+            self.title(
+                name,
+                STATES.map(|(state, st)| {
+                    let b = Button::new(state)
+                        .variant(v)
+                        .state(st)
+                        .on_press(|_: &mut Gallery| {});
+                    button(k, &self.key(&format!("{name}-{state}")), b)
+                }),
+            )
+        }));
         out.push(self.title(
             "icon button",
             STATES.map(|(state, st)| {
@@ -298,7 +297,6 @@ impl Side<'_> {
         );
         out.push(self.rows());
         out.push(self.title("icons", [self.icons()]));
-        out.push(self.title("overlays", self.overlays(layer, window)));
         out.push(
             row().child(
                 floating(
