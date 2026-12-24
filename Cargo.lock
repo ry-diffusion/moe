@@ -5901,6 +5901,7 @@ dependencies = [
  "moe-rune",
  "moe-tmp",
  "rune",
+ "tracing",
  "tracing-subscriber",
  "tungstenite",
 ]

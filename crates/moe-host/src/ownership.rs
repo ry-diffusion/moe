@@ -46,7 +46,15 @@ impl OwnershipError {
 /// The lock. Dropping it (or the process ending) releases the store.
 #[derive(Debug)]
 pub struct Ownership {
+    dir: PathBuf,
     _file: File,
+}
+
+impl Ownership {
+    /// The data directory whose store this process owns.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> OwnershipError + '_ {
@@ -65,7 +73,7 @@ pub fn acquire(dir: &Path, me: Owner) -> Result<Ownership, OwnershipError> {
             file.write_all(format!("{} {}\n", me.code(), std::process::id()).as_bytes()).map_err(io(&path))?;
             file.flush().map_err(io(&path))?;
             tracing::info!(owner = me.code(), path = %path.display(), "store ownership taken");
-            Ok(Ownership { _file: file })
+            Ok(Ownership { dir: dir.to_path_buf(), _file: file })
         }
         Err(std::fs::TryLockError::WouldBlock) => {
             let mut text = String::new();

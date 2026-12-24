@@ -29,6 +29,7 @@ mod search;
 mod slash;
 mod suggest;
 mod local_auth;
+mod local_channel;
 mod settings_push;
 mod settings_remote;
 mod settings_machines;
@@ -311,7 +312,7 @@ fn main() -> Result<()> {
     tracing::info!(version = moe_core::version::full(), commit = env!("MOE_GIT"), "moe starting");
     // One owner of the store (ADR 0062): a running `moe-daemon` keeps the desktop out. A desktop with no daemon behaves as before: another
     // desktop instance holding the lock is not a reason to refuse here.
-    let _store_owner = match moe_host::ownership::acquire(&moe_db::data_dir(), moe_host::ownership::Owner::Desktop) {
+    let store_owner = match moe_host::ownership::acquire(&moe_db::data_dir(), moe_host::ownership::Owner::Desktop) {
         Ok(owner) => Some(owner),
         Err(e) if e.held_by_daemon() => {
             tracing::error!(error = %e, "not starting: the daemon owns the store");
@@ -322,6 +323,7 @@ fn main() -> Result<()> {
             None
         }
     };
+    local_channel::keep(store_owner);
     // The boot read of the settings runs on its own thread while gpui starts (card #822): the UI thread only waits for what is left.
     moe_host::store::start_settings_prefill();
 
