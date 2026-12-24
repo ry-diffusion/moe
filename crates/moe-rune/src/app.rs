@@ -7,8 +7,9 @@ use moe_kit::motion::Feel;
 use moe_kit::{WINDOW, WINDOW_MIN, icons};
 use moe_proto::client::Client;
 use rune::machine::Effects;
-use rune::{App, AppSpec, Tx, WakeKey, Waker};
+use rune::{App, AppSpec, TextEdit, Tx, WakeKey, Waker};
 
+use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
 use crate::view::view;
@@ -41,12 +42,28 @@ impl Drop for InUse {
     }
 }
 
+/// What is open over the window. One at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Filter,
+    /// The menu of the actions that have no button.
+    More,
+    Search,
+    Help,
+    /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
+    Card(i64),
+}
+
 pub struct State {
     pub model: Model,
     pub i18n: I18n,
-    pub filter_open: bool,
-    /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
-    pub card_open: Option<i64>,
+    pub surface: Option<Surface>,
+    /// What is typed in the search of commands.
+    pub query: TextEdit,
+    /// The action the keyboard or the pointer is on there.
+    pub(crate) pointed: Option<&'static str>,
+    /// What is open was asked for by a shortcut or the search, not by a button.
+    pub(crate) from_keys: bool,
     /// The open conversation shows its end, so there is nowhere to jump to.
     pub at_end: bool,
     /// The Appearance setting "Animado" or "Discreto". The settings screen (a later stage) saves it.
@@ -68,8 +85,10 @@ impl State {
         Self {
             model: Model::default(),
             i18n: I18n::new(lang),
-            filter_open: false,
-            card_open: None,
+            surface: None,
+            query: TextEdit::default(),
+            pointed: None,
+            from_keys: false,
             at_end: true,
             feel: Feel::default(),
             reduce_motion: false,
@@ -80,6 +99,10 @@ impl State {
             waker: None,
             started: false,
         }
+    }
+
+    pub(crate) fn toggle(&mut self, surface: Surface) {
+        self.surface = (self.surface != Some(surface)).then_some(surface);
     }
 
     /// Steps the model and carries out what it asks for. True when the screen changed.
@@ -161,7 +184,7 @@ pub fn app(state: State) -> App<State> {
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
             ("card", |s| {
                 fixture::scene(s, Scenario::Ready, true);
-                s.card_open = Some(12);
+                s.surface = Some(Surface::Card(12));
             }),
             ("no-answer", |s| {
                 fixture::scene(s, Scenario::NoAnswer, false)
@@ -181,6 +204,23 @@ pub fn app(state: State) -> App<State> {
             ("lost-link", |s| {
                 fixture::scene(s, Scenario::LosesLink, true)
             }),
+            ("search", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.surface = Some(Surface::Search);
+            }),
+            ("search-none", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.surface = Some(Surface::Search);
+                s.query = TextEdit::new("xyz");
+            }),
+            ("help", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.surface = Some(Surface::Help);
+            }),
+            ("more", |s| {
+                fixture::scene(s, Scenario::Ready, true);
+                s.surface = Some(Surface::More);
+            }),
             ("reduced", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.reduce_motion = true;
@@ -188,6 +228,7 @@ pub fn app(state: State) -> App<State> {
         ],
         setup: Some(setup),
         poll: Some(poll),
+        on_key: Some(on_key),
         ..AppSpec::without_init("Moe", WINDOW, view)
     };
     // Only when it is used: with a compositor installed Rune needs a graphics card even to draw one image without a window.

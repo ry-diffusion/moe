@@ -84,7 +84,7 @@ impl Host {
             store::log_card("brief", id, "brief", &brief);
             let mode = queue.unwrap_or_default();
             if mode != QueueMode::Now {
-                let _ = tx.send(self.queued_reply(&project, id, mode, None));
+                let _ = tx.send(self.queued_reply(&project, &card, mode, acknowledged, None));
                 return;
             }
             // `now`: the lowest-priority building worker pauses; nobody to pause means the card takes the top of the line.
@@ -94,11 +94,11 @@ impl Host {
                 Some((v, Ok(()))) => paused = Some(v),
                 Some((v, Err(e))) => {
                     tracing::warn!(card = v, error = %e, "preemption refused");
-                    let _ = tx.send(self.queued_reply(&project, id, mode, Some("no worker could be paused")));
+                    let _ = tx.send(self.queued_reply(&project, &card, mode, acknowledged, Some("no worker could be paused")));
                     return;
                 }
                 None => {
-                    let _ = tx.send(self.queued_reply(&project, id, mode, Some("no worker could be paused (only gates, urgent or blocked cards are running)")));
+                    let _ = tx.send(self.queued_reply(&project, &card, mode, acknowledged, Some("no worker could be paused (only gates, urgent or blocked cards are running)")));
                     return;
                 }
             }
@@ -124,12 +124,17 @@ impl Host {
     }
 
     /// The answer of a spawn that joined the queue: never an error, the place in line (and why, when the card could not start at once).
-    fn queued_reply(&mut self, project: &Path, id: i64, mode: QueueMode, why: Option<&str>) -> SpawnReply {
+    /// `acknowledged` is written on the card now: whoever starts it later (Autopilot) does not carry it. Without a report there is nothing to
+    /// acknowledge yet, and the answer says so.
+    fn queued_reply(&mut self, project: &Path, card: &moe_db::Card, mode: QueueMode, acknowledged: bool, why: Option<&str>) -> SpawnReply {
+        let id = card.id;
         let pos = self.queue_card(project, id, mode.place())?;
+        let unrecorded = if acknowledged { super::acknowledge_consequences(card).err().filter(|_| super::gate_enabled()) } else { None };
+        let ack_note = unrecorded.map_or_default(|e| format!(". The acknowledgement was not recorded: {e}"));
         let autopilot = self.autopilot_on(project);
         let text = format!("queued: card {id_code} is number {pos} in line{}{}", why.map_or_default(|w| format!(" ({w})")), if autopilot { "; Autopilot starts it when a slot opens" } else { "; Autopilot is off for this project, so call spawn_worker again when a slot opens" }, id_code = store::code_of(id));
         tracing::info!(card = id, pos, "spawn_worker queued");
-        Ok(json!({"queued": true, "card": id, "position": pos, "message": text}).to_string())
+        Ok(json!({"queued": true, "card": id, "position": pos, "message": text + &ack_note}).to_string())
     }
 
     /// Past the gate: the base branch, the session, the card's cache entry and the lease (an awaited write on moe-io, never on the actor).

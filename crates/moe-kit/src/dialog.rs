@@ -3,7 +3,7 @@
 use rune::{El, Vec2, runtime_slot};
 use rune_kit::{Dialog, Kit, Toast};
 
-use crate::button::last_press;
+use crate::button::{forget_press, last_press};
 use crate::motion::{fade, grow, moves};
 use crate::values::{DIALOG_W, GLYPH, LEAD_TITLE, ROW_LIST};
 
@@ -13,6 +13,11 @@ const FROM: f32 = 0.9;
 /// The dialog open now, and the point it came from as a fraction of the window: a click inside it must not change where it goes back to.
 #[derive(Default)]
 struct Opened(Option<(String, Vec2)>);
+
+/// The next dialog was not opened by the last press (a shortcut did it), so it grows from the middle of the window. Call it before [`dialog`].
+pub fn from_the_middle() {
+    forget_press();
+}
 
 /// `window` is `Cx::window_size`. `dress` adds the description, the body, the footer and the closing.
 pub fn dialog(

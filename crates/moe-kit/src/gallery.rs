@@ -447,15 +447,18 @@ impl Side<'_> {
                 Choice {
                     key: "first",
                     label: "First".into(),
-                    on: self.s.picked == 0,
+                    on: Some(self.s.picked == 0),
+                    ..Choice::default()
                 },
                 Choice {
                     key: "second",
                     label: "Second".into(),
-                    on: self.s.picked == 1,
+                    on: Some(self.s.picked == 1),
+                    keys: vec!["Ctrl".into(), "K".into()],
+                    ..Choice::default()
                 },
             ],
-            |s: &mut Gallery, i| {
+            |s: &mut Gallery, i, _: &mut Tx| {
                 s.picked = i;
                 s.open = None;
             },

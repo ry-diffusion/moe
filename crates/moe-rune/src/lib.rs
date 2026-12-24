@@ -3,8 +3,10 @@
 //! The Host is on the other side of [`moe_proto::client::Client`]: commands out, envelopes in, never a wait. `tests/boundary.rs` refuses the Host,
 //! the database, the disk, child processes and blocking calls here. The binary that connects the two is `crates/moe-rune-app`.
 
+pub mod actions;
 pub mod app;
 pub mod cards;
+mod commands;
 mod connection;
 pub mod fixture;
 pub mod load;

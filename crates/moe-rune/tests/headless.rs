@@ -45,6 +45,10 @@ fn every_state_is_drawn() {
         ("conversation-empty", "3", "conversation-empty"),
         ("offline", "3", "connection-trouble"),
         ("lost-link", "3", "connection-trouble"),
+        ("search", "3", "commands-option-search"),
+        ("search-none", "3", "Nenhuma ação"),
+        ("help", "3", "help-search"),
+        ("more", "3", "more-help"),
     ];
     for (scene, at, expected) in states {
         let images = ["light", "dark"].map(|theme| {

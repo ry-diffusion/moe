@@ -124,8 +124,6 @@ pub enum Filter {
 }
 
 impl Filter {
-    pub const ALL: [Filter; 3] = [Filter::All, Filter::Running, Filter::Idle];
-
     pub fn keeps(self, s: &SessionInfo) -> bool {
         match self {
             Filter::All => true,
