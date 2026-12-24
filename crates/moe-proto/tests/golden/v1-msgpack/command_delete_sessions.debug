@@ -1,0 +1,14 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: DeleteSessions {
+        session_ids: [
+            "a1b2c3",
+            "d4e5f6",
+        ],
+    },
+}

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use gpui::{Context, Window};
-use moe_host::projects::{NewProjectAction, git_changes, list_worktrees, resolve_icon};
+use moe_host::projects::{NewProjectAction, SwitchError, git_changes, list_worktrees, resolve_icon};
 
 use super::*;
 
@@ -110,20 +110,17 @@ impl Moe {
         use gpui::component::WindowExt as _;
         // git switch can take long on a big checkout (hooks, LFS): off the UI thread.
         let (p, br) = (project.clone(), branch.clone());
-        let task = cx.background_executor().spawn(async move { std::process::Command::new("git").arg("-C").arg(&p).args(["switch", &br]).output() });
+        let task = cx.background_executor().spawn(async move { moe_host::projects::switch_branch(&p, &br) });
         cx.spawn_in(window, async move |this, cx| {
             let out = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match out {
-                    Ok(o) if o.status.success() => {
-                        tracing::info!(project = %project.display(), %branch, "branch switched");
+                    Ok(()) => {
                         window.push_notification(this.i18n.ta("branch-switched", &[("branch", branch.into())]), cx);
                         this.refresh_git(project.clone(), cx);
                         this.discover_worktrees(project, cx);
                     }
-                    Ok(o) => {
-                        let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                        tracing::warn!(project = %project.display(), %branch, %err, "branch switch refused");
+                    Err(SwitchError::Refused(err)) => {
                         window.push_notification(gpui::component::notification::Notification::error(err), cx);
                     }
                     Err(e) => tracing::error!(error = %e, "git not runnable"),

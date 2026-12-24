@@ -139,7 +139,7 @@ fn a_big_send_does_not_hold_the_ui_thread(cx: &mut TestAppContext) {
     let text = "lorem ipsum ".repeat(350_000);
     let images = |n: usize| (0..n).map(|i| moe_core::Img::new("image/png", vec![i as u8; 3 << 20])).collect::<Vec<_>>();
     // The stall detector's 100 ms is for release. A debug build runs the base64 of 18 MB of images about 10x slower,
-    // so the debug limit is 1.5 s: it still fails if a send ever does the encoding, the disk or a wait on this thread.
+    // so the debug limit is 1.5 s: it catches a long wait on this thread; the held send below is the one that catches the encoding.
     let limit = std::time::Duration::from_millis(if cfg!(debug_assertions) { 1500 } else { 100 });
 
     let (imgs, t) = (images(6), text.clone());
@@ -152,14 +152,17 @@ fn a_big_send_does_not_hold_the_ui_thread(cx: &mut TestAppContext) {
 
     m.update(vcx, |m, _| m.with_host(move |h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2)));
     // The held send only stages the queue on this thread; base64, JSON and the write run on moe-io (card #504), so
-    // the same big payload has a much tighter limit, in debug too.
+    // this one has a much tighter limit, in debug too. 48 images because the encoding must cost well over the limit to be seen: 6 take only
+    // about 16 ms (base64 is a dependency, optimized even in debug), 48 take over 100 ms (card #1124).
     let held_limit = std::time::Duration::from_millis(50);
-    let (imgs, t) = (images(6), text);
-    let took = m.update(vcx, |m, cx| {
-        let t0 = std::time::Instant::now();
-        m.send_user(id, t, imgs, cx);
-        m.persist_pending();
-        t0.elapsed()
+    let took = super::quickest(held_limit, || {
+        let (imgs, t) = (images(48), text.clone());
+        m.update(vcx, |m, cx| {
+            let t0 = std::time::Instant::now();
+            m.send_user(id, t, imgs, cx);
+            m.persist_pending();
+            t0.elapsed()
+        })
     });
     assert!(took < held_limit, "a held send held the UI thread for {took:?}");
 }

@@ -37,7 +37,7 @@ pub mod wire;
 
 pub use command::Command;
 pub use envelope::{CommandFrame, Envelope};
-pub use error::{ErrorCode, ProtoError, RequestId};
+pub use error::{ErrorCode, ProtoError, Reason, RequestId};
 pub use event::{Event, NoticeLevel};
 pub use reply::*;
 pub use settings::{CouncilPick, SettingsValues};
@@ -48,3 +48,4 @@ pub use version::{ClientKind, Hello, HelloFrame, PROTOCOL, ProtoVersion, Welcome
 // The moe-core types the protocol carries, so a client depends on one crate for the contract.
 pub use moe_core::consequences::Report as Consequences;
 pub use moe_core::{Item, Permission, Usage};
+pub use moe_core::sidebar_layout::{LayoutOp, SidebarLayout, Slot};

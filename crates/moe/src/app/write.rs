@@ -135,7 +135,7 @@ impl Moe {
                     },
                     plan => this.update(cx, |this, cx| plan.and_then(|plan| this.apply_write(&job.cmd, plan, cx))).unwrap_or_else(|_| Err(ProtoError::new(ErrorCode::Internal, "moe is closing"))),
                 };
-                if let Err(ProtoError { code, message }) = &r {
+                if let Err(ProtoError { code, message, .. }) = &r {
                     tracing::warn!(?code, %message, "in-process command refused");
                 }
                 let _ = job.reply.send(r);
@@ -201,7 +201,7 @@ impl Moe {
     /// command goes straight to the code that answers it. The UI uses it where it used to call `Moe` directly.
     pub(crate) fn ui_command(&mut self, cmd: Command, cx: &mut Context<Self>) -> Result<Reply, Failure> {
         let out = self.shell_command(0, moe_proto::RequestId(0), &cmd, cx).unwrap_or_else(|| Err(ProtoError::new(ErrorCode::Internal, "the command answers later")));
-        if let Err(ProtoError { code, message }) = &out {
+        if let Err(ProtoError { code, message, .. }) = &out {
             tracing::warn!(?code, %message, "in-process command refused");
         }
         out
@@ -335,7 +335,7 @@ mod tests {
         let stranger = add_session(&m, vcx, "wq-worker", "worker", "/tmp/w347");
         // The role gate: a worker may only stop itself.
         let e = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka}), "wq-worker").unwrap_err();
-        let moe_proto::ProtoError { code, message: msg } = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: None, reason: None, lane: None }, Some(stranger)).unwrap_err();
+        let moe_proto::ProtoError { code, message: msg, .. } = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: None, reason: None, lane: None }, Some(stranger)).unwrap_err();
         assert_eq!((code, norm(&msg, b)), (ErrorCode::Forbidden, norm(&e, a)));
         // Cancel, then end.
         let mcp = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka}), "wq-boss").unwrap();

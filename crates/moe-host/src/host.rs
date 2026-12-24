@@ -262,6 +262,8 @@ pub struct Host {
     pub custom_icons: BTreeMap<String, String>,
     /// Project folders, like Claude Desktop's projects; sessions group under them by cwd (card #453).
     pub projects: Vec<PathBuf>,
+    /// The app's and the plugins' notices, newest first, as the clients read them (card #1124, `client_write.rs`).
+    pub notices: Vec<moe_proto::Notice>,
     /// Uploaded images kept until a `Send` picks them up (card #453).
     pub blob_stash: Vec<moe_core::Img>,
     /// Uploaded files kept until a `Send` names them (card #728).
@@ -431,6 +433,7 @@ impl Host {
             done: Arc::default(),
             auto_archive: true,
             headless: false,
+            notices: vec![],
             expiry_told: std::collections::HashMap::new(),
             resumed_at_launch: false,
             launch_resumed_workers: Vec::new(),

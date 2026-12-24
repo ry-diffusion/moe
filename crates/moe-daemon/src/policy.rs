@@ -52,6 +52,9 @@ pub fn need(c: &Command) -> Need {
         | Command::BoardSnapshot { .. }
         | Command::GetCard { .. }
         | Command::ListDir { .. }
+        | Command::ExportSession { .. }
+        | Command::ListBranches { .. }
+        | Command::ListNotices
         | Command::ListDevices
         | Command::Ping => Need::Read,
         Command::NewSession { .. }
@@ -61,6 +64,14 @@ pub fn need(c: &Command) -> Need {
         | Command::AnswerPermission { .. }
         | Command::Stop { .. }
         | Command::Archive { .. }
+        // Card #1124: work on the sessions and projects the user already listed.
+        | Command::RenameSession { .. }
+        | Command::ForkSession { .. }
+        | Command::PromoteOrchestrator { .. }
+        | Command::StartOrchestrator { .. }
+        | Command::SwitchBranch { .. }
+        | Command::DismissNotice { .. }
+        | Command::ActNotice { .. }
         // Blobs are bytes that came from a session or a device: both directions are control (card #724, ADR 0064 amendment).
         | Command::UploadBlob { .. }
         | Command::UploadFile { .. }
@@ -81,6 +92,10 @@ pub fn need(c: &Command) -> Need {
         | Command::GrantScope { .. } => Need::Control,
         // Settings writes (ADR 0049 section 7.12). `restart_app`, `integrate` and plugin management are not in the protocol at all.
         Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => Need::LocalOnly,
+        // Card #1124: the project list, its names, icons, groups and order are settings; a new project is a folder outside the ones listed.
+        Command::AddProject { .. } | Command::NewProject { .. } | Command::EditProject { .. } | Command::RemoveProject { .. } | Command::EditSidebar { .. } | Command::MoveSession { .. } => Need::LocalOnly,
+        // Card #1124: deleting is for good, and a folder opens on the host's own screen.
+        Command::DeleteSessions { .. } | Command::OpenFolder { .. } => Need::LocalOnly,
     }
 }
 
@@ -113,7 +128,22 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::Cancel { session_id }
         | Command::AnswerPermission { session_id, .. }
         | Command::Stop { session_id, .. }
-        | Command::Archive { session_id, .. } => Some(format!("session:{session_id}")),
+        | Command::Archive { session_id, .. }
+        | Command::ExportSession { session_id }
+        | Command::RenameSession { session_id, .. }
+        | Command::ForkSession { session_id }
+        | Command::MoveSession { session_id, .. }
+        | Command::PromoteOrchestrator { session_id, .. }
+        | Command::OpenFolder { session_id, .. } => Some(format!("session:{session_id}")),
+        Command::DeleteSessions { session_ids } => Some(format!("session:{}", session_ids.join(","))),
+        Command::AddProject { path: project }
+        | Command::NewProject { path: project }
+        | Command::StartOrchestrator { project }
+        | Command::EditProject { project, .. }
+        | Command::RemoveProject { project }
+        | Command::SwitchBranch { project, .. }
+        | Command::ListBranches { project } => Some(format!("project:{project}")),
+        Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
         Command::GetCard { card, .. } | Command::MoveCard { card, .. } | Command::DecideCard { card, .. } | Command::AcknowledgeConsequences { card, .. } => Some(format!("card:{card}")),
         Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
         Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),

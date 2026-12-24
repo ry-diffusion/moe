@@ -163,10 +163,16 @@ impl Queue {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let name = format!("{}-{nanos:020}-{}-{}", priority.code(), std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst));
         let path = wait.join(&name);
-        let mut file = OpenOptions::new().create(true).truncate(true).read(true).write(true).open(&path)?;
-        lock(&file, true)?;
+        // Locked and written under a dot name, which `live_names` skips, then renamed into the line (the lock follows the file). Under its
+        // final name from the start, another waiter could probe it before the lock: this enqueue failed, or lost its entry as a dead one.
+        let hidden = wait.join(format!(".{name}"));
+        let mut file = OpenOptions::new().create(true).truncate(true).read(true).write(true).open(&hidden)?;
         let card = card.map_or_else(String::new, |c| c.to_string());
-        writeln!(file, "{}\n{card}", label.replace('\n', " "))?;
+        let ready = lock(&file, true).and_then(|()| writeln!(file, "{}\n{card}", label.replace('\n', " "))).and_then(|()| std::fs::rename(&hidden, &path));
+        if let Err(e) = ready {
+            let _ = std::fs::remove_file(&hidden);
+            return Err(e);
+        }
         tracing::debug!(queue = %self.dir.display(), %name, label, "task queued");
         Ok(Waiter { queue: self.clone(), name, path, file: Some(file) })
     }
@@ -567,6 +573,42 @@ mod tests {
         assert_eq!(q.held(), 2);
         drop((si, sg));
         assert_eq!(q.held(), 0, "a dropped slot is free again");
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    /// Card #1124: an entry is in the line only once it is locked. Others looking at the line all the time neither make an enqueue fail
+    /// nor take a new entry for a dead one.
+    #[test]
+    fn looking_at_the_line_never_disturbs_an_enqueue() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let r = root("looked-at");
+        let q = Queue::at(&r, HEAVY);
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    while !stop.load(SeqCst) {
+                        q.line();
+                    }
+                });
+            }
+            let tasks: Vec<_> = (0..4)
+                .map(|_| {
+                    s.spawn(|| {
+                        (0..500)
+                            .filter(|n| match q.enqueue(Priority::Worker, "task", Some(*n)) {
+                                Ok(w) => !w.path.exists(),
+                                Err(_) => true,
+                            })
+                            .count()
+                    })
+                })
+                .collect();
+            let lost: Vec<_> = tasks.into_iter().map(std::thread::ScopedJoinHandle::join).collect();
+            stop.store(true, SeqCst);
+            assert_eq!(lost.into_iter().map(Result::unwrap).sum::<usize>(), 0, "of 2000 entries, refused or dropped from the line");
+        });
+        assert!(q.line().is_empty());
         let _ = std::fs::remove_dir_all(r);
     }
 

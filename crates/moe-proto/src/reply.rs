@@ -35,6 +35,9 @@ pub enum Reply {
     TermOpened(TermOpened),
     StreamOpened(StreamOpened),
     Devices(DevicesReply),
+    Markdown(Markdown),
+    Branches(BranchesReply),
+    Notices(NoticesReply),
     /// The command had nothing to report (it was done).
     Ack,
     /// The answer to `Ping`.
@@ -48,7 +51,8 @@ impl Reply {
     /// Every `kind` string, in declaration order. Golden fixtures cover each one.
     pub const KINDS: &'static [&'static str] = &[
         "projects", "sessions", "session", "transcript_page", "session_digest", "search_hits", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
-        "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices", "ack", "pong", "unknown",
+        "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices",
+        "markdown", "branches", "notices", "ack", "pong", "unknown",
     ];
 
     /// The wire `kind`. No wildcard: a new variant fails to compile until it is named here and in [`Self::KINDS`].
@@ -77,6 +81,9 @@ impl Reply {
             Reply::TermOpened(_) => "term_opened",
             Reply::StreamOpened(_) => "stream_opened",
             Reply::Devices(_) => "devices",
+            Reply::Markdown(_) => "markdown",
+            Reply::Branches(_) => "branches",
+            Reply::Notices(_) => "notices",
             Reply::Ack => "ack",
             Reply::Pong => "pong",
             Reply::Unknown => "unknown",
@@ -139,6 +146,9 @@ responses! {
     TermOpened(TermOpened) = "term_opened",
     StreamOpened(StreamOpened) = "stream_opened",
     Devices(DevicesReply) = "devices",
+    Markdown(Markdown) = "markdown",
+    Branches(BranchesReply) = "branches",
+    Notices(NoticesReply) = "notices",
 }
 
 impl Response for CardView {
@@ -186,6 +196,9 @@ pub struct ProjectsReply {
     /// How the sidebar groups and orders them (card #735). Left out when nobody organised the list, so older clients read the same text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<moe_core::sidebar_layout::SidebarLayout>,
+    /// The names the user gave, by project (card #1124); a project without one shows its folder's name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub names: std::collections::BTreeMap<String, String>,
 }
 
 /// `ListSessions`.
@@ -381,4 +394,36 @@ pub struct DeviceInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DevicesReply {
     pub devices: Vec<DeviceInfo>,
+}
+
+/// `ExportSession`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Markdown {
+    pub markdown: String,
+}
+
+/// `ListBranches`: the current one first, then by last commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchesReply {
+    /// `None` when no branch is checked out.
+    pub current: Option<String>,
+    pub branches: Vec<String>,
+}
+
+/// One notice of the app (`owner` is [`moe_core::notice::APP`]) or of a plugin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Notice {
+    pub owner: String,
+    pub id: String,
+    pub notice: moe_core::notice::Notification,
+    /// Unix seconds of when it was shown or last changed.
+    pub at: i64,
+    /// Still on screen; false once it was dismissed or its time was up.
+    pub open: bool,
+}
+
+/// `ListNotices`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NoticesReply {
+    pub notices: Vec<Notice>,
 }
