@@ -282,13 +282,6 @@ impl Moe {
         }
     }
 
-    /// Cancels session `sid`'s turn (■ and `stop_session`). The Host asks the agent and, if it has not ended the turn within 5 s, closes
-    /// it locally so the session never stays "running" for good (card #512).
-    pub fn cancel_turn(&mut self, sid: u64, cx: &mut Context<Self>) {
-        self.hpost("cancel_turn", move |host| host.cancel_turn(sid));
-        cx.notify();
-    }
-
     /// The current session's open `AskUserQuestion` item.
     pub fn pending_ask(&self) -> Option<(u64, usize)> {
         self.cur().and_then(|s| s.t.items.iter().rposition(|it| matches!(it, Item::Permission(p) if p.answer.is_none() && !p.questions.is_empty())).map(|i| (s.id, i)))
