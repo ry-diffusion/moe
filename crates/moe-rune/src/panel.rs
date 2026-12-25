@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use moe_core::tiles::{Frame, Layout, Node, Pane, Placement};
 use moe_kit::panel::{Place, fits};
-use moe_kit::{BAR_H, PANE_SHARE, SIDEBAR_W, icons};
+use moe_kit::{BAR_H, GCOL_W, PANE_SHARE, SIDEBAR_W, icons};
 use moe_proto::Command;
 use rune::{Icon, Tx};
 
@@ -134,10 +134,19 @@ pub(crate) fn is_at(s: &State, to: Placement) -> bool {
     at == Some(to)
 }
 
+/// What the sidebar takes of the window, the group column included.
+pub(crate) fn side_width(s: &State) -> f32 {
+    let column = s.model.own().is_some_and(|p| p.group_column);
+    match (s.sidebar_hidden, column) {
+        (true, _) => 0.0,
+        (false, false) => SIDEBAR_W,
+        (false, true) => SIDEBAR_W + GCOL_W,
+    }
+}
+
 /// The room for the conversation and its panes in a window of this size.
 pub(crate) fn area(s: &State, (w, h): (f32, f32)) -> (f32, f32) {
-    let side = if s.sidebar_hidden { 0.0 } else { SIDEBAR_W };
-    (w - side, h - BAR_H)
+    (w - side_width(s), h - BAR_H)
 }
 
 /// The columns that have room, by their place in the tree: all of them, the conversation with the pane in use, or that pane alone.

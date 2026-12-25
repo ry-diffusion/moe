@@ -34,6 +34,7 @@ impl Seen {
             tab,
             folds: &self.folds,
             finished: &self.finished,
+            group: Default::default(),
         })
     }
 
@@ -179,6 +180,7 @@ fn without_the_projects_the_sessions_are_under_their_folders() {
         tab: Tab::Code,
         folds: &s.folds,
         finished: &s.finished,
+        group: Default::default(),
     });
     let folders = ["project-proj-a", "project-proj-b", "project-proj-c"];
     assert_eq!(order(&rows), folders);

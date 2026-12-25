@@ -118,7 +118,7 @@ pub fn choice(k: &Kit, key: String, n: usize, of: Choice) -> El {
     });
     let badge = row()
         .size(GLYPH_MD, GLYPH_MD)
-        .radius(RAD_SM)
+        .radius(chat_look(k).ask_key_radius)
         .center()
         .fill(fill)
         .children(number);
@@ -145,7 +145,7 @@ pub fn choice(k: &Kit, key: String, n: usize, of: Choice) -> El {
         .gap(SP_3)
         .px(SP_2)
         .items_center()
-        .radius(RAD_MD)
+        .radius(chat_look(k).ask_option_radius)
         .hover_fill(c.hover)
         .role("option")
         .a11y_selected(of.on)
@@ -210,13 +210,16 @@ pub fn form(
             .child(asked)
             .child(corner),
     };
-    let rows = col().w_full().gap(TAB_GAP).children(rows);
+    let rows = col()
+        .w_full()
+        .gap(chat_look(k).ask_option_gap)
+        .children(rows);
     let hint = text(hint).font(k.ty.small).color(c.text_faint).truncate();
     let foot = row()
         .w_full()
         .gap(SP_2)
         .items_center()
-        .px(SP_4)
+        .px(chat_look(k).ask_pad)
         .pt(SP_2)
         .pb(SP_3)
         .child(
@@ -233,15 +236,15 @@ pub fn form(
         .role("group")
         .label(question)
         .w_full()
-        .radius(RAD_LG)
+        .radius(chat_look(k).ask_radius)
         .border(LINE, c.border_base)
         .fill(c.layer_01)
-        .child(head.px(SP_4).pt(SP_3).pb(SP_2))
+        .child(head.px(chat_look(k).ask_pad).pt(SP_3).pb(SP_2))
         .child(
             col()
                 .key("ask-rows")
                 .w_full()
-                .px(SP_4 - SP_2)
+                .px(chat_look(k).ask_pad - SP_2)
                 .max_h(ASK_ROWS_H)
                 .scroll(ScrollSpec::default())
                 .child(rows),

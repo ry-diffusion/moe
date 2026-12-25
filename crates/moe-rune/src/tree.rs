@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use moe_core::sidebar_layout::project_folded;
+use moe_core::sidebar_layout::{GroupFilter, project_folded};
 use moe_proto::{Command, Lane, LayoutOp, ProjectsReply, SessionInfo, SessionStatus, Slot};
 
 use crate::cards::{Card, Cards, inside};
@@ -181,6 +181,8 @@ pub struct Look<'a> {
     pub folds: &'a HashMap<String, bool>,
     /// The sessions that stopped working and were not opened since.
     pub finished: &'a HashSet<String>,
+    /// What the group column narrows the list to; `All` with the column off.
+    pub group: GroupFilter,
 }
 
 pub fn running(s: &SessionInfo) -> bool {
@@ -337,6 +339,7 @@ pub fn build(look: &Look) -> Vec<Row> {
         let named = look.projects.is_some_and(|p| !p.projects.is_empty());
         sections.push((None, None, false, named, elsewhere));
     }
+    sections.retain(|s| look.group.keeps(s.0.unwrap_or(Slot::Ungrouped)));
     for (slot, name, folded, header, mut projects) in sections {
         // A filter shows what it found, and only that.
         if !everything {

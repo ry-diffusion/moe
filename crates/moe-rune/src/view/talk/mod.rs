@@ -6,7 +6,7 @@ use moe_core::say;
 use moe_core::tasks::record::State as RunState;
 use moe_i18n::I18n;
 use moe_kit::talk::{self, Going, Word};
-use moe_kit::{SP_2, SP_4, TALK_GAP, TALK_TOP};
+use moe_kit::{SP_2, SP_4, TALK_TOP, chat_look};
 use moe_proto::rows::{joined_in, thinking_seed};
 use moe_proto::{Item, SessionInfo};
 use rune::{El, Tx, col, el, row, text};
@@ -141,7 +141,7 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
     let above = match from {
         0 => TALK_TOP,
         _ if group && group::goes_on(t, from) => 0.0,
-        _ => TALK_GAP,
+        _ => chat_look(k).row_gap,
     };
     let mut row = col().w_full().pt(above).child(body);
     if !group {

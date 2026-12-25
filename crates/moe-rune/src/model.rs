@@ -6,7 +6,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use moe_core::Img;
+use moe_core::notice::Progress;
 use moe_core::say::TranscriptView;
+use moe_core::sidebar_layout::GroupFilter;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
     BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardView,
@@ -61,6 +63,9 @@ pub const CHANGES_AFTER: f64 = 5.0;
 pub const CHIP_AFTER: f64 = 15.0;
 /// The same for the messages that wait for its agent.
 pub const QUEUE_AFTER: f64 = 2.0;
+/// The notices are read again this long after the last answer while a progress is shown in the title bar, and after other news of the
+/// Host: no event tells of one. A window with neither does not wake for them.
+pub const NOTICES_AFTER: f64 = 3.0;
 /// The pace of the current interface for the manager and what plugins draw, and for a design.
 pub const USE_AFTER: f64 = 2.0;
 pub const DESIGN_AFTER: f64 = 5.0;
@@ -87,6 +92,8 @@ const NOTICES: usize = 3;
 /// What this interface asks for. A read is asked again by itself when the connection comes back; a write ([`crate::writes`]) never is.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Read {
+    /// The notices again, for the progress of the title bar. Apart from the list of them, which shows its own wait.
+    Progress,
     Sessions,
     Projects,
     Conversation(String),
@@ -190,7 +197,7 @@ impl Read {
             Read::Map(key) => Command::SymbolMap {
                 session_id: key.clone(),
             },
-            Read::Notices => Command::ListNotices,
+            Read::Notices | Read::Progress => Command::ListNotices,
             Read::Digest(key) => Command::GetSessionDigest {
                 session_id: key.clone(),
             },
@@ -446,6 +453,10 @@ pub struct Model {
     pub places: HashMap<String, Fetch<Places>>,
     /// The notices of the Host, the last one first. Read each time the list of them opens: no event tells of one.
     pub told: Fetch<Vec<HostNotice>>,
+    /// The notices as last read for the title bar, when they may be read again, and whether the Host said anything since.
+    progress: Fetch<Vec<HostNotice>>,
+    progress_at: Option<f64>,
+    progress_news: bool,
     /// Every conversation opened since the window appeared: going back to one shows it at once and refreshes over it.
     pub conversations: HashMap<String, Fetch<Conversation>>,
     /// The page above each of them, while it is on its way or when it did not come.
@@ -530,6 +541,8 @@ pub struct Model {
     pub forward: Vec<String>,
     pub filter: Filter,
     pub tab: Tab,
+    /// The group the column narrows the list to. Of this window: it is not saved.
+    pub group: GroupFilter,
     /// The Host is on this computer, the only place where the order of the sidebar can be changed.
     pub local: bool,
     pub page: usize,
@@ -567,6 +580,9 @@ impl Default for Model {
             branches: HashMap::new(),
             places: HashMap::new(),
             told: Fetch::default(),
+            progress: Fetch::default(),
+            progress_at: None,
+            progress_news: true,
             conversations: HashMap::new(),
             older: HashMap::new(),
             marks: HashMap::new(),
@@ -616,6 +632,7 @@ impl Default for Model {
             forward: Vec::new(),
             filter: Filter::All,
             tab: Tab::default(),
+            group: GroupFilter::All,
             local: false,
             page: PAGE,
             connection: 0,
@@ -643,6 +660,8 @@ pub enum Event {
     Forward,
     Filter(Filter),
     Tab(Tab),
+    /// An icon of the group column was pressed.
+    Group(GroupFilter),
     /// Opens or closes the row with this key.
     Fold(String),
     /// Opens what has to be open for this session to be in the list.
@@ -915,6 +934,26 @@ impl Model {
         self.pending.iter().rfind(about)
     }
 
+    /// The settings that rule this window: the ones of the Moe of its own computer.
+    pub fn own(&self) -> Option<std::borrow::Cow<'_, Preferences>> {
+        self.preferences().filter(|_| self.local)
+    }
+
+    /// The style of the chat the person picked; none is the default.
+    pub fn chat_style(&self) -> String {
+        self.own()
+            .map_or_else(String::new, |p| p.chat_style.clone())
+    }
+
+    /// The group the column is on; `All` while the column is off.
+    pub fn group_filter(&self) -> GroupFilter {
+        let on = self.own().is_some_and(|p| p.group_column);
+        match self.grouped().and_then(|p| p.layout.as_ref()) {
+            Some(layout) if on => self.group.resolve(layout),
+            _ => GroupFilter::All,
+        }
+    }
+
     fn look(&self) -> Look<'_> {
         Look {
             projects: self.grouped(),
@@ -924,6 +963,7 @@ impl Model {
             tab: self.tab,
             folds: &self.folds,
             finished: &self.finished,
+            group: self.group_filter(),
         }
     }
 
@@ -1000,6 +1040,7 @@ impl Model {
             opening,
             search,
             self.told.due(),
+            self.progress_due(),
             self.github.due(),
             self.dry_run.due(),
             self.cards.due().filter(|_| self.board.is_some()),
@@ -1117,6 +1158,12 @@ impl Model {
                 self.boxes.map = Some((key.clone(), of));
             }
             Read::Notices => self.told.begin(attempt, now, Patience::Quiet),
+            // Only what it brings changes the screen.
+            Read::Progress => {
+                self.progress_news = false;
+                self.progress.begin(attempt, now, Patience::Quiet);
+                return Effects::one(Effect::Ask { read, attempt });
+            }
             Read::Cards => self.cards.begin(attempt, now, Patience::Quiet),
             Read::Card(id) => match self.card.as_mut().filter(|c| c.id == *id) {
                 Some(c) => c.full.begin(attempt, now, Patience::Quiet),
@@ -1227,6 +1274,33 @@ impl Model {
         (self.output, self.output_at) = (None, None);
         self.about = None;
         (self.seen, self.near_top, self.at_end) = (0..0, false, true);
+    }
+
+    /// The notices that go to the title bar, the oldest first: progress with nothing to press (ADR 0059), while the setting is on.
+    pub fn in_progress(&self) -> Vec<&HostNotice> {
+        if !self.own().is_some_and(|p| p.progress_in_header) {
+            return Vec::new();
+        }
+        let all = self.progress.shown().into_iter().flatten().rev();
+        let runs = |n: &&HostNotice| {
+            n.open && n.notice.progress != Progress::None && n.notice.buttons.is_empty()
+        };
+        all.filter(runs).collect()
+    }
+
+    fn progress_due(&self) -> Option<f64> {
+        let asks = !self.cut_off()
+            && self.progress.load.waiting_for().is_none()
+            && self.own().is_some_and(|p| p.progress_in_header)
+            && (self.progress_news || !self.in_progress().is_empty());
+        asks.then(|| self.progress_at.unwrap_or(0.0))
+    }
+
+    fn ask_progress(&mut self, now: f64) -> Effects<Effect> {
+        match self.progress_due() {
+            Some(at) if now >= at => self.ask(now, Read::Progress),
+            _ => Effects::none(),
+        }
     }
 
     fn may_ask_tasks(&self) -> bool {
@@ -1795,6 +1869,14 @@ impl Model {
                 let told = answer.and_then(decode::<NoticesReply>).map(|r| r.notices);
                 self.told.load.finish(attempt, told)
             }
+            Read::Progress => {
+                let told = answer.and_then(decode::<NoticesReply>).map(|r| r.notices);
+                let was = self.progress.shown().cloned();
+                if self.progress.load.finish(attempt, told) {
+                    self.progress_at = Some(now + NOTICES_AFTER);
+                }
+                was.as_ref() != self.progress.shown()
+            }
             Read::Github(_) => {
                 let status = answer.and_then(decode::<GithubStatus>);
                 self.github.load.finish(attempt, status)
@@ -1961,6 +2043,11 @@ impl Model {
             })
             .or_else(|| self.undo_setting(&command))
             .filter(|_| back);
+        if let Command::EditSidebar { edit } = &command
+            && let Some(layout) = self.grouped().and_then(|p| p.layout.as_ref())
+        {
+            self.group = self.group.after(edit, layout);
+        }
         if let Command::EditSidebar {
             edit: LayoutOp::MoveGroup(..) | LayoutOp::DeleteGroup(_),
         } = &command
@@ -2258,6 +2345,7 @@ impl Model {
                 }
             }
             Command::DismissNotice { .. } | Command::ActNotice { .. } => {
+                (self.progress_news, self.progress_at) = (true, None);
                 effects.extend(self.ask(now, Read::Notices));
             }
             Command::TermOpen {
@@ -2569,6 +2657,9 @@ impl Model {
                 Effects::none()
             }
         };
+        if !matches!(env.event, Wire::Reply { .. } | Wire::Error { .. }) {
+            self.progress_news = true;
+        }
         match env.event {
             Wire::Reply { id, reply } => self.answered(now, id, env.seq, Ok(reply)),
             Wire::Error {
@@ -2762,6 +2853,16 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         }
         Event::Filter(filter) => {
             m.filter = filter;
+            Effects::one(Effect::Redraw)
+        }
+        Event::Group(filter) => {
+            // In the list of chats no icon is lit: a press picks the group and goes to the other list.
+            m.group = if m.tab == Tab::Code {
+                m.group_filter().clicked(filter)
+            } else {
+                filter
+            };
+            m.tab = Tab::Code;
             Effects::one(Effect::Redraw)
         }
         Event::Tab(tab) => {
@@ -3031,6 +3132,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             effects.extend(m.look_at_attached(now));
             effects.extend(m.ask_group(now));
             effects.extend(m.ask_setup(now));
+            effects.extend(m.ask_progress(now));
             if let Some(words) = words {
                 effects.extend(m.ask(now, Read::Search(words)));
             }

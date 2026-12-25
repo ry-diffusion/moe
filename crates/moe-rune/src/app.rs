@@ -142,6 +142,8 @@ pub enum Surface {
     Plan,
     /// How much of the open conversation is drawn open.
     Detail,
+    /// The list of what is in progress, under its chip in the title bar.
+    Progress,
     /// A picture over the whole window.
     Picture,
     /// The panes of the open conversation, and where one of them goes.
@@ -664,6 +666,11 @@ pub fn app(state: State) -> App<State> {
             ("refused", |s| fixture::moves(s, Scenario::Refuses)),
             ("moved", |s| fixture::moves(s, Scenario::Ready)),
             ("long-names", fixture::long_names),
+            ("group-column", fixture::group_column),
+            ("tasks-full", fixture::tasks_full),
+            ("progress", fixture::progress),
+            ("antigravity", fixture::antigravity),
+            ("antigravity-asks", fixture::antigravity_asks),
             ("more", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.surface = Some(Surface::More);
