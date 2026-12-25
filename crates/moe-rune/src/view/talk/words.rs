@@ -234,18 +234,25 @@ pub(super) fn sent(t: Talk<'_>, at: usize, m: Sent<'_>) -> El {
         let date = text(d).font(k.ty.text_small).color(k.c.text_faint);
         date.pr(SP_2)
     });
+    let words =
+        (!m.text.is_empty()).then(|| copy(t, &format!("copy-{at}"), "u-copy", m.text.into()));
     let actions = row()
         .h(SP_5)
         .gap(SP_1)
         .items_center()
         .children(date)
-        .child(copy(t, &format!("copy-{at}"), "u-copy", m.text.into()));
+        .children(words);
+    let mut parts = with_sent(t, at, &m);
+    parts.extend(bubble);
+    // Beside the last part, not under it: a line that only shows under the pointer would leave a hole.
+    let last = parts
+        .pop()
+        .map(|l| look::yours(l, Some(look::on_hover(actions))));
     col()
         .w_full()
         .items_end()
         .gap(SP_1)
         .hover_group()
-        .children(with_sent(t, at, &m))
-        .children(bubble)
-        .child(look::on_hover(actions))
+        .children(parts)
+        .children(last)
 }
