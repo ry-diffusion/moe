@@ -22,7 +22,6 @@ const GUTTER: f32 = SP_6;
 impl crate::Ui {
     /// The whole window. `shell` is the entity being drawn; the caller owns the platform's `Render` impl.
     pub fn frame<V: ShellActions + ShellReads>(shell: &mut V, window: &mut Window, cx: &mut Context<V>) -> impl IntoElement + use<V> {
-        shell.ui().avatar_frame();
         let p = Pal::of(cx);
         // The chat column (the transcript, the bands and the composer) draws with its style's colours over the theme's (card #756);
         // read at every frame, so a new style is on screen at once. The default style returns the palette untouched.
@@ -78,11 +77,10 @@ impl crate::Ui {
             .child(chat);
         if board.is_none() && !creating {
             let props = shell.composer_props(&chat_p, gutter, cx);
-            // The plugins' status band is out of the transcript column (card #734): `chat_look::status_place` says where it goes.
-            let place = crate::chat_look::status_place(shell.ui().chat_look);
+            // The plugins' status band is taken apart (card #732): only a notice is drawn here, under the composer's chin.
             let status = shell.ui().bands(&*shell, &chat_p, gutter, cx);
-            let (over, foot) = if place == crate::chat_look::StatusPlace::OverComposer { (Some(status), None) } else { (None, Some(div().debug_selector(|| "status-foot".into()).flex_none().w_full().when(shell.plugin_bands().iter().any(|b| place != crate::chat_look::StatusPlace::Chin || b.notice.is_some()), |d| d.pb(z(crate::scale::SP_2))).child(status))) };
-            chat_col = chat_col.children(over).child(shell.ui().agent_band(&*shell, &chat_p, gutter, cx)).child(shell.ui().composer(&*shell, props, &chat_p, cx)).children(foot);
+            let foot = div().debug_selector(|| "status-foot".into()).flex_none().w_full().when(shell.plugin_bands().iter().any(|b| b.notice.is_some()), |d| d.pb(z(crate::scale::SP_2))).child(status);
+            chat_col = chat_col.child(shell.ui().agent_band(&*shell, &chat_p, gutter, cx)).child(shell.ui().composer(&*shell, props, &chat_p, cx)).child(foot);
         }
         let chat_col = chat_col.into_any_element();
         // Orchestrator ⇄ Board: the incoming tab fades in (the id differs per tab, so it plays on a switch only, not on a session change).

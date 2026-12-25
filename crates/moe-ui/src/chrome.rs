@@ -217,7 +217,7 @@ impl Ui {
         };
         let (back, fwd, side_on, cur_sid) = (m.back, m.fwd, m.side_on, m.current);
         let (plugin_buttons, pending_busy) = (m.plugin_buttons.clone(), m.pending_busy);
-        let status_actions = if crate::chat_look::status_place(self.chat_look) == crate::chat_look::StatusPlace::Chin { crate::bands::status_parts(&shell.plugin_bands()).1 } else { Vec::new() };
+        let status_actions = crate::bands::status_parts(&shell.plugin_bands()).1;
         // Plugin progress notices (ADR 0059): memory only, between the title and the controls.
         let progress_chip = self.progress_chip(shell, &cx.entity(), viewport < z(crate::progress_chip::NARROW_PX), Some(shell.progress_pop()), &p);
         // Past the traffic lights (they end 81 points from the window's edge). The reference starts its first button at 101

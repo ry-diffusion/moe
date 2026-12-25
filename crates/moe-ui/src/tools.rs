@@ -154,7 +154,7 @@ impl Ui {
             .text_color(p.muted)
             .hover(move |st| st.text_color(p.text));
         // Plain on the line, or inside a pill when the style has one (card #756), like the line of a group.
-        let generic = match self.look().tool_pill.filter(|_| self.chat_look) {
+        let generic = match self.look().tool_pill {
             None => generic.children(words),
             Some(pill) => generic.child(
                 h_flex()
@@ -173,7 +173,7 @@ impl Ui {
         };
         let generic = generic
             // A picture the tool brought: small at the line's right edge while the row is folded (open, the picture is in the output).
-            .when_some(self.line_thumbs(i, &t.images.iter().collect::<Vec<_>>(), &p).filter(|_| self.chat_look && !open), |d, thumbs| d.w_full().child(div().flex_1()).child(thumbs))
+            .when_some(self.line_thumbs(i, &t.images.iter().collect::<Vec<_>>(), &p).filter(|_| !open), |d, thumbs| d.w_full().child(div().flex_1()).child(thumbs))
             .on_click(cx.listener(move |this: &mut V, _, _, cx| this.toggle_open(sid, idx, cx)));
         // A run of `run_task` is a live card (card #856); a run nobody knows keeps the generic row.
         let task = crate::task_card::run_of(t).and_then(|run| {
@@ -204,7 +204,7 @@ impl Ui {
         let folder = format!("~/…/{} $", s.folder());
         let out_tail = output_tail(t);
         let heading = |key: &str| div().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(i.t(key));
-        let card_radius = self.look().steps_card.filter(|_| self.chat_look).map_or(RAD_MD, |c| c.radius);
+        let card_radius = self.look().steps_card.map_or(RAD_MD, |c| c.radius);
         let card = || v_flex().w_full().min_w_0().rounded(z(card_radius)).border_1().border_color(p.border).overflow_hidden().font_family(mono.clone()).text_size(z(TXT_MD)).line_height(z(LEAD_MD));
         let has_output = !out_tail.is_empty() || !t.diffs.is_empty() || !t.images.is_empty();
         let input = iobox::input_text(t);

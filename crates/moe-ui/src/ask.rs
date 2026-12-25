@@ -15,7 +15,7 @@ use moe_core::permrules::Verdict;
 use moe_core::{ph, one_line, Permission};
 
 use crate::kit::{eid, icon, key};
-use crate::scale::{RAD_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_MD, TXT_SM};
+use crate::scale::{RAD_LG, RAD_MD, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_MD, TXT_SM};
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{Pal, z};
 use crate::ui::Ui;
@@ -65,7 +65,7 @@ impl Ui {
     pub fn permission_card<V: ShellActions + ShellReads>(&self, shell: &V, sid: u64, idx: usize, perm: &Permission, place: Place, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         if perm.answer.is_none() && place == Place::Flow {
             // A question waiting in the dock leaves a quiet line where it was asked (card #734); an approval leaves nothing.
-            if self.chat_look && !perm.questions.is_empty() {
+            if !perm.questions.is_empty() {
                 let p = *p;
                 return h_flex()
                     .debug_selector(|| "ask-waiting".into())
@@ -212,46 +212,7 @@ impl Ui {
                 .into_any_element();
         }
         let (total, page) = (perm.questions.len(), perm.page.min(perm.questions.len() - 1));
-        let x = &perm.questions[page];
-        let (last, multi, n, cursor) = (perm.is_last(), x.multi, x.options.len(), perm.cursor);
-        let ready = if last { perm.unanswered().is_none() } else { perm.answered(page) };
-        let reason = if perm.answered(page) { i.ta("ask-unanswered", &[("n", (perm.unanswered().unwrap_or(0) + 1).into())]) } else { i.t("ask-choose") };
-        let dismiss = perm.options.iter().position(|o| o.kind.starts_with("reject"));
-        let preview = perm.preview(page).map(str::to_string);
-        // Radio (single) or checkbox (multi), 16px, as Claude's `yR`.
-        let mark = move |on: bool| {
-            let d = div().flex_none().mt(z(SP_1)).size(z(SP_4)).border_1().flex().items_center().justify_center();
-            let d = if multi { d.rounded(z(RAD_SM)) } else { d.rounded_full() };
-            match (on, multi) {
-                (false, _) => d.border_color(p.subtle),
-                (true, true) => d.border_color(p.acc).bg(p.acc).child(icon(ph!("check"), 12., gpui::white())),
-                (true, false) => d.border_color(p.acc).child(div().size(z(SP_2)).rounded_full().bg(p.acc)),
-            }
-        };
-        let rows = x.options.iter().map(|(l, d)| (l.clone(), d.clone())).chain([(i.t("ask-other"), String::new())]).enumerate().map(|(o, (label, desc))| {
-            let on = perm.is_picked(page, o);
-            let row = h_flex()
-                .id(eid("askopt", k * 100 + o as u64))
-                .debug_selector(move || format!("ask-opt-{o}"))
-                .w_full()
-                .items_start()
-                .gap(z(SP_3))
-                .px(z(SP_4))
-                .py(z(SP_3))
-                .cursor_pointer()
-                .when(multi && cursor == o, |d| d.bg(p.hover))
-                .hover(move |st| st.bg(p.hover))
-                .child(mark(on))
-                .child(v_flex().flex_1().min_w_0().gap(z(SP_1)).text_size(z(TXT_BASE)).child(div().text_color(p.text).child(label)).when(!desc.is_empty(), |d| d.child(div().text_color(p.muted).child(desc))))
-                .when(o < 9, |d| d.child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child((o + 1).to_string())))
-                .on_click(cx.listener(move |this, _, window, cx| this.ask_pick(sid, idx, o, window, cx)));
-            v_flex()
-                .child(row)
-                .when(o == n && on, |d| d.child(div().pl(z(40.)).pr(z(SP_4)).pb(z(SP_3)).child(input::Input::new(shell.ask_other()).small())))
-                .when_some(preview.clone().filter(|_| on && o < n), |d, md| {
-                    d.child(div().id(eid("askpv", k)).px(z(SP_4)).pb(z(SP_3)).max_h(z(BODY_MAX)).overflow_y_scroll().text_size(z(TXT_BASE)).text_color(p.muted).child(TextView::markdown(eid("askprevmd", k), md).selectable(true)))
-                })
-        });
+        let last = perm.is_last();
         let pager = (total > 1).then(|| {
             let caret = |id, path, to: usize, inert: bool, tip: String| {
                 Button::new(eid(id, k)).ghost().xsmall().icon(Icon::empty().path(path)).tooltip(tip).disabled(inert).on_click(cx.listener(move |this, _, window, cx| {
@@ -267,68 +228,7 @@ impl Ui {
                 .child(i.ta("ask-of", &[("position", (page + 1).into()), ("count", total.into())]))
                 .child(caret("asknext", ph!("caret-right"), page + 1, last, i.t("ask-next-q")))
         });
-        if self.chat_look {
-            return self.questions_compact(shell, sid, idx, perm, pager.map(IntoElement::into_any_element), &p, cx);
-        }
-        v_flex()
-            .id(eid("askcard", k))
-            .debug_selector(|| "ask-card".into())
-            .key_context("AskCard")
-            .track_focus(shell.ask_focus())
-            .w_full()
-            .rounded(z(RAD_LG))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.card)
-            .overflow_hidden()
-            .on_action(cx.listener(move |this, a: &AskPick, window, cx| this.ask_pick(sid, idx, a.0, window, cx)))
-            .on_action(cx.listener(move |this, _: &AskUp, window, cx| this.ask_step(sid, idx, AskStep::Cursor { down: false }, false, window, cx)))
-            .on_action(cx.listener(move |this, _: &AskDown, window, cx| this.ask_step(sid, idx, AskStep::Cursor { down: true }, false, window, cx)))
-            // Enter: a multi-select toggles the highlighted option; a single-select goes on (⌘Enter always does).
-            .on_action(cx.listener(move |this, _: &AskEnter, window, cx| {
-                if multi {
-                    this.ask_pick(sid, idx, cursor, window, cx);
-                } else {
-                    this.ask_step(sid, idx, AskStep::Next, false, window, cx);
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &AskSubmit, window, cx| this.ask_step(sid, idx, AskStep::Next, false, window, cx)))
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap(z(SP_3))
-                    .px(z(SP_4))
-                    .py(z(SP_3))
-                    .bg(p.fill)
-                    .child(div().flex_1().min_w_0().text_size(z(TXT_BASE)).text_color(p.text).child(x.question.clone()))
-                    .children(pager)
-                    .when_some(dismiss, |d, o| {
-                        d.child(div().debug_selector(|| "ask-x".into()).child(Button::new(eid("askx", k)).ghost().xsmall().icon(Icon::empty().path(ph!("x"))).tooltip(i.t("ask-dismiss")).on_click(cx.listener(move |this, _, _, cx| this.ask_answer(sid, idx, o, cx)))))
-                    }),
-            )
-            // The rows scroll inside the card when the form is long, with the same ceiling as a permission's body.
-            .child(div().id(eid("askrows", k)).max_h(z(BODY_MAX + 120.)).overflow_y_scroll().children(rows))
-            .child(
-                h_flex()
-                    .justify_end()
-                    .gap(z(SP_2))
-                    .px(z(SP_4))
-                    .pt(z(SP_3))
-                    .pb(z(SP_4))
-                    .child(div().debug_selector(|| "ask-skip".into()).child(Button::new(eid("askskip", k)).small().outline().label(i.t("ask-skip")).on_click(cx.listener(move |this, _, window, cx| this.ask_step(sid, idx, AskStep::Skip, true, window, cx)))))
-                    .child(
-                        div().debug_selector(|| "ask-send".into()).child(
-                            Button::new(eid("asksend", k))
-                                .small()
-                                .primary()
-                                .label(i.t(if last { "ask-submit" } else { "ask-next" }))
-                                .disabled(!ready)
-                                .when(!ready, |b| b.tooltip(reason))
-                                .on_click(cx.listener(move |this, _, window, cx| this.ask_step(sid, idx, AskStep::Next, true, window, cx))),
-                        ),
-                    ),
-            )
-            .into_any_element()
+        self.questions_compact(shell, sid, idx, perm, pager.map(IntoElement::into_any_element), &p, cx)
     }
 }
 

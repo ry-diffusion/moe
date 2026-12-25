@@ -811,7 +811,7 @@ mod tests {
             PLAN_W,
         ),
         ("design", "design_chip.rs", ".size(z(", DESIGN_ICON),
-        ("quote face", "group_view.rs", "false, &who, ", QUOTE_FACE),
+        ("quote face", "group_view.rs", "QUOTE_FACE: f32 = ", QUOTE_FACE),
         (
             "whole step",
             "iobox.rs",
