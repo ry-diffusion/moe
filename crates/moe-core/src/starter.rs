@@ -14,6 +14,17 @@ pub enum Kind {
     Other,
 }
 
+impl Kind {
+    pub fn code(self) -> &'static str {
+        match self {
+            Kind::Roblox => "roblox",
+            Kind::Site => "site",
+            Kind::App => "app",
+            Kind::Other => "other",
+        }
+    }
+}
+
 /// One card the plan opens: Fluent keys of its title and spec (the spec gets `idea`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CardSeed {

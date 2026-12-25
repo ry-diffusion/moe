@@ -23,6 +23,8 @@ mod panels_1105;
 mod participants_647;
 mod permission_537;
 mod persist_536;
+#[cfg(unix)]
+mod group_1224;
 mod plugins_1224;
 mod pre_card500_db;
 mod present_files_699;

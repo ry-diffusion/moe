@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "start_chat",
+  "data": {
+    "project": "/work/demo",
+    "message": "@Moe what is on the board?"
+  }
+}

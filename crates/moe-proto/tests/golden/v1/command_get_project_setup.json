@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "get_project_setup",
+  "data": {
+    "project": "/work/my-bakery"
+  }
+}

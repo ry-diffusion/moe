@@ -1,0 +1,21 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: ProjectCreated(
+            ProjectCreated {
+                project: "/work/my-bakery",
+                cards: [
+                    "Choose the look",
+                ],
+                session_id: "a1b2c3",
+            },
+        ),
+    },
+}

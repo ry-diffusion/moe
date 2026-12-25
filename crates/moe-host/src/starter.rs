@@ -83,7 +83,7 @@ pub fn free_name(parent: &Path, name: &str) -> String {
 
 /// Where new projects go unless the user changes it: `~/Moe`, or the folder saved in the settings.
 pub fn default_parent() -> PathBuf {
-    crate::store::setting(SETTING_PARENT).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| moe_db::home_dir().join("Moe"))
+    crate::store::setting(SETTING_PARENT).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| crate::settings::home_dir().join("Moe"))
 }
 
 /// Remembers the folder the user picked for new projects.
@@ -218,29 +218,27 @@ fn init_repo(dir: &Path) -> Result<(), CreateError> {
     commit(&[]).or_else(|_| commit(&["-c", "user.name=Moe", "-c", "user.email=moe@localhost"]))
 }
 
-impl crate::host::Host {
-    /// The user said yes to `plan`: writes the folder and the repo, makes it a project on `main`, and opens the first cards. The
-    /// orchestrator is started by the shell with [`brief`]. A folder that exists is refused (nothing is touched).
-    pub fn create_project(&mut self, plan: &Plan, lang: Lang) -> Result<Created, CreateError> {
-        let folder = write_project(plan, lang)?;
-        self.add_project(folder.clone());
-        crate::orchestra::set_base_branch(&folder, "main");
-        set_default_parent(&plan.parent);
-        let i = I18n::new(lang);
-        let key = crate::orchestra::project_key(&folder);
-        let mut cards = vec![];
-        for c in &plan.cards {
-            let (title, spec) = (plan.text(&i, c.title), plan.text(&i, c.spec));
-            let card = moe_db::NewCard { project: key.clone(), title: title.clone(), spec, ..Default::default() };
-            if let Some(id) = crate::store::with("starter card", |db| db.add_card(&card)) {
-                tracing::info!(id, %title, "starter card opened");
-                cards.push(title);
-            } else {
-                tracing::warn!(%title, "starter card not saved");
-            }
+/// The user said yes to `plan`: writes the folder and the repo, sets `main` as its base branch and opens the first cards. A folder that exists
+/// is refused (nothing is touched). It uses the disk and git: never call it on the actor's thread. The caller lists the project
+/// (`Host::add_project`) and starts its orchestrator with [`brief`].
+pub fn create_project(plan: &Plan, lang: Lang) -> Result<Created, CreateError> {
+    let folder = write_project(plan, lang)?;
+    crate::orchestra::set_base_branch(&folder, "main");
+    set_default_parent(&plan.parent);
+    let i = I18n::new(lang);
+    let key = crate::orchestra::project_key(&folder);
+    let mut cards = vec![];
+    for c in &plan.cards {
+        let (title, spec) = (plan.text(&i, c.title), plan.text(&i, c.spec));
+        let card = moe_db::NewCard { project: key.clone(), title: title.clone(), spec, ..Default::default() };
+        if let Some(id) = crate::store::with("starter card", |db| db.add_card(&card)) {
+            tracing::info!(id, %title, "starter card opened");
+            cards.push(title);
+        } else {
+            tracing::warn!(%title, "starter card not saved");
         }
-        Ok(Created { folder, plan: plan.clone(), cards })
     }
+    Ok(Created { folder, plan: plan.clone(), cards })
 }
 
 /// The first message the orchestrator gets: the idea, what Moe already did, the cards that are open, and what to do next.

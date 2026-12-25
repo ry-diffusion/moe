@@ -258,6 +258,11 @@ pub enum Reason {
     /// The machine answered, but has no bash.
     ShellMissing,
     PluginNotFound,
+    /// The session is not a group chat.
+    NotAGroup,
+    EmptyIdea,
+    /// There is something at the folder already: nothing is written over it.
+    FolderExists,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

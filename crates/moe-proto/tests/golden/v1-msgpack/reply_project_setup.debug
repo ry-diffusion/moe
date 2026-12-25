@@ -1,0 +1,30 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: ProjectSetup(
+            ProjectSetup {
+                steps: [
+                    ProjectStep {
+                        step: "rojo",
+                        title: "Install Rojo",
+                        body: "It joins the two",
+                        state: "todo",
+                        page: Some(
+                            "https://example.com/rojo",
+                        ),
+                        command: Some(
+                            "rojo serve",
+                        ),
+                    },
+                ],
+            },
+        ),
+    },
+}

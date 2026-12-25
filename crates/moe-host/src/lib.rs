@@ -34,6 +34,7 @@ pub mod client_panels;
 pub mod client_settings;
 mod client_plugins;
 mod client_plugin_admin;
+pub mod client_group;
 pub mod client_talk;
 pub mod client_write;
 pub mod connect;

@@ -721,6 +721,30 @@ pub enum Command {
     OpenPluginsFolder,
     /// The source of a new plugin, in that folder. It loads after it is built.
     CreatePlugin { name: String },
+
+    // The group chat, and an app made from an idea (card MOE-1224).
+    /// Who is in a group chat, and who is at work there.
+    GetGroup { session_id: String },
+    /// A message that answers item `index` of a group chat: it goes with a quote of it, and to the project that wrote it when it calls nobody.
+    ReplyInGroup { session_id: String, index: usize, message: String },
+    /// A new conversation that starts by calling someone, answered with `SessionStarted`: a bot, in a project's folder ("@Moe ..."), or,
+    /// without a project, a group chat, whose message goes to who it calls.
+    StartChat {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        message: String,
+    },
+    /// What Moe would make of an idea. Nothing is written. Without `parent`, the folder of the last one.
+    PlanProject {
+        idea: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    /// The person said yes to a plan: makes the folder `parent`/`name` with its repository and its cards, and starts its orchestrator. A
+    /// folder that is there is refused.
+    CreateProject { idea: String, parent: String, name: String },
+    /// What is left for the person to do outside Moe, looked at now.
+    GetProjectSetup { project: String },
 }
 
 impl Command {
@@ -754,6 +778,7 @@ impl Command {
         "get_preferences", "set_preference", "list_accounts", "edit_accounts", "edit_bots", "edit_permissions", "list_rule_files", "get_rule_file", "set_rule_file",
         "get_remote_access", "set_remote_access", "pair_device", "stop_pairing", "revoke_all_devices", "list_device_history", "set_web_access", "list_connections", "edit_connections", "test_connection",
         "list_machines", "edit_machines", "set_machine_slots", "test_machine", "get_machine_setup", "list_plugins", "set_plugin_enabled", "open_plugins_folder", "create_plugin",
+        "get_group", "reply_in_group", "start_chat", "plan_project", "create_project", "get_project_setup",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -937,6 +962,12 @@ impl Command {
             Command::SetPluginEnabled { .. } => "set_plugin_enabled",
             Command::OpenPluginsFolder => "open_plugins_folder",
             Command::CreatePlugin { .. } => "create_plugin",
+            Command::GetGroup { .. } => "get_group",
+            Command::ReplyInGroup { .. } => "reply_in_group",
+            Command::StartChat { .. } => "start_chat",
+            Command::PlanProject { .. } => "plan_project",
+            Command::CreateProject { .. } => "create_project",
+            Command::GetProjectSetup { .. } => "get_project_setup",
         }
     }
 }

@@ -118,6 +118,10 @@ pub fn need(c: &Command) -> Need {
         | Command::GetComposer { .. }
         | Command::FindInSession { .. }
         | Command::FindMentions { .. }
+        // Card MOE-1224: the same, in a group chat; a new conversation is in a listed project or in the chats.
+        | Command::GetGroup { .. }
+        | Command::ReplyInGroup { .. }
+        | Command::StartChat { .. }
         | Command::ListTasks { .. }
         | Command::ReadTaskOutput { .. }
         | Command::ListPlaces { .. }
@@ -180,6 +184,8 @@ pub fn need(c: &Command) -> Need {
         // Card MOE-1224: a machine of the list gets the user's code, and a plugin runs with what it was given (ADR 0049 section 7.12).
         Command::EditMachines { .. } | Command::SetMachineSlots { .. } | Command::TestMachine { .. } | Command::GetMachineSetup { .. } => Need::LocalOnly,
         Command::SetPluginEnabled { .. } | Command::OpenPluginsFolder | Command::CreatePlugin { .. } => Need::LocalOnly,
+        // Card MOE-1224: it writes a folder the caller names, and looks for programs on this computer.
+        Command::PlanProject { .. } | Command::CreateProject { .. } | Command::GetProjectSetup { .. } => Need::LocalOnly,
         // Card MOE-1105: the prototype opens on the host's own screen, and what plugins draw is not for other devices yet (ADR 0049 section 2).
         Command::PreviewDesign { .. } | Command::GetPluginUi { .. } | Command::GetPluginView { .. } | Command::RunPluginAction { .. } | Command::PressAgentBand { .. } => Need::LocalOnly,
         // Card MOE-1105: the commands a project runs are its settings.
@@ -242,6 +248,8 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::GetComposer { session_id }
         | Command::FindInSession { session_id, .. }
         | Command::FindMentions { session_id, .. }
+        | Command::GetGroup { session_id }
+        | Command::ReplyInGroup { session_id, .. }
         | Command::ListTasks { session_id }
         | Command::SymbolMap { session_id }
         | Command::ForkSessionAt { session_id, .. }
@@ -339,6 +347,8 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::CouncilOverturn { decision } => Some(format!("decision:{decision}")),
         Command::GetPluginView { plugin, .. } | Command::RunPluginAction { plugin, .. } => Some(format!("plugin:{plugin}")),
         Command::GetRuleFile { path } | Command::SetRuleFile { path, .. } => Some(format!("file:{path}")),
+        Command::StartChat { project: Some(project), .. } | Command::GetProjectSetup { project } => Some(format!("project:{project}")),
+        Command::CreateProject { parent, name, .. } => Some(format!("project:{parent}/{name}")),
         Command::PairDevice { scope } => Some(format!("scope:{scope}")),
         Command::SetRemoteAccess { on } => Some(format!("on:{on}")),
         Command::EditConnections { edit: ConnectionEdit::Save { address, .. } | ConnectionEdit::Remove { address } } | Command::TestConnection { address } => Some(format!("connection:{address}")),

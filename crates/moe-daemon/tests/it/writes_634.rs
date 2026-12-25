@@ -661,6 +661,21 @@ fn machines_local() -> Vec<Command> {
     ]
 }
 
+/// Card MOE-1224: a new app writes a folder on this computer.
+#[test]
+fn a_device_makes_no_app_on_the_host() {
+    let rig = Rig::new("moe-1224-app");
+    let parent = rig.fake.dir.join("new").display().to_string();
+    let local = vec![
+        Command::PlanProject { idea: "SECRET".into(), parent: Some(parent.clone()) },
+        Command::CreateProject { idea: "SECRET".into(), parent: parent.clone(), name: "evil".into() },
+        Command::GetProjectSetup { project: "/work/demo".into() },
+    ];
+    let group = vec![Command::GetGroup { session_id: "s".into() }, Command::ReplyInGroup { session_id: "s".into(), index: 0, message: "SECRET".into() }, Command::StartChat { project: Some("/nowhere".into()), message: "SECRET".into() }];
+    only_here(&rig, group, local);
+    assert!(!std::path::Path::new(&parent).exists(), "nothing was written");
+}
+
 #[test]
 fn a_device_reads_the_machines_and_the_plugins_with_control_and_changes_none() {
     let rig = Rig::new("moe-1224-machines");
