@@ -21,6 +21,8 @@ ADR 0138 made moe-rune only ever a client while two apps coexist, and its item 7
 9. A conversation asked for in a folder that is gone is refused, with the reason. The current app takes the default folder without a word, and an agent would work where nobody asked.
 10. What the system is asked for (the menu bar item, notifications, the number on the icon, the push to the phone) and the notices Moe raises itself are decided in moe-app by the same code for both apps: the current one asks AppKit itself, the new one asks Rune. The owner keeps the list of open notices, which before was the window's, and tells it to its window and to the clients of the Host.
 11. On macOS and Windows closing the window does not end Moe; the menu bar item brings it back. There is one main window, as in the current app.
+12. A restart asked for by an agent waits for the same moment as Autopilot's, for at most 10 minutes; then it is given up and the agent is told. What a person wrote and did not send is only in the window, in both apps, and is not lost for a restart. Keeping the drafts in the store was left out: it is a new table for something that waiting solves.
+13. The bundle can be made with the new interface (the argument rune): Moe is then the new interface as the owner, without an option, and the current app is beside it as Moe-classic, with the same identifier and signature, opened by --classic. Each one restarts as itself, and Autopilot builds the same kind of bundle again. The default of the script is the current app alone.
 
 ## Options considered
 

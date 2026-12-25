@@ -153,7 +153,9 @@ pub fn restart(cx: &mut App) {
     if let Some(moe) = cx.try_global::<tray::CurrentMoe>().and_then(|g| g.0.upgrade()) {
         moe.read(cx).door_keep_awake_bridge();
     }
-    match moe_host::platform::relaunch(&exe, &[]) {
+    // Beside the new interface this is not what the bundle opens (ADR 0177): it is asked for again.
+    let args: &[&str] = if moe_host::orchestra::autopilot::in_rune_bundle(&exe) { &["--classic"] } else { &[] };
+    match moe_host::platform::relaunch(&exe, args) {
         Ok(()) => {
             platform::shutdown_tray();
             cx.quit();

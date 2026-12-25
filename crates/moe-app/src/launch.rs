@@ -88,9 +88,9 @@ fn exe_of(pid: u32) -> Option<std::path::PathBuf> {
     sys.process(pid)?.exe().map(Path::to_path_buf)
 }
 
-/// `Moe` in the bundle, `moe` or `moe-rune` (or their `.exe`) outside it.
+/// `Moe` in the bundle (and `Moe-classic` beside it, ADR 0177), `moe` or `moe-rune` (or their `.exe`) outside it.
 fn is_moe(exe: &Path) -> bool {
-    exe.file_stem().is_some_and(|n| ["moe", "moe-rune"].iter().any(|moe| n.eq_ignore_ascii_case(moe)))
+    exe.file_stem().is_some_and(|n| ["moe", "moe-rune", "moe-classic"].iter().any(|moe| n.eq_ignore_ascii_case(moe)))
 }
 
 #[cfg(target_os = "macos")]
@@ -212,6 +212,7 @@ mod tests {
     #[test]
     fn only_a_running_moe_is_brought_forward() {
         assert!(is_moe(Path::new("/Applications/Moe.app/Contents/MacOS/Moe")));
+        assert!(is_moe(Path::new("/Applications/Moe.app/Contents/MacOS/Moe-classic")));
         assert!(is_moe(Path::new("/x/target/debug/moe")));
         assert!(is_moe(Path::new("/x/target/debug/moe-rune")));
         assert!(!is_moe(Path::new("/x/moe-daemon")));
