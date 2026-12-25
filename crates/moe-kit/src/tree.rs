@@ -1,9 +1,7 @@
 //! The rows of the sidebar, with the measures and the colours of the current one (`crates/moe-ui/src/sidebar.rs`), and the summary that shows
 //! beside a row.
 
-use rune::{
-    Color, Cycle, El, Image, LoopSpec, SurfaceFit, TextStyle, col, el, icon, row, text,
-};
+use rune::{Color, Cycle, El, Image, LoopSpec, SurfaceFit, TextStyle, col, el, icon, row, text};
 use rune_kit::{HoverCard, Kit, Placement, State};
 
 use crate::button::pressable;
@@ -255,6 +253,11 @@ pub fn selection_bar(k: &Kit, words: String, ends: impl IntoIterator<Item = El>)
 /// A part of a row that shows only while the pointer or the keyboard is on the row.
 pub fn on_hover(e: El) -> El {
     e.group_opacity(0.0, 1.0)
+}
+
+/// The part that gives its place to them: it leaves while the pointer is on the row.
+pub fn off_hover(e: El) -> El {
+    e.group_opacity(1.0, 0.0)
 }
 
 /// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one. `fold` is a project's

@@ -8,7 +8,8 @@ use moe_kit::controls::{Tone, icon_tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::motion::still;
 use moe_kit::tree::{
-    Drop, Of, Sign, TreeRow, caret, caret_button, on_hover, tree_note, tree_row, working_dot,
+    Drop, Of, Sign, TreeRow, caret, caret_button, off_hover, on_hover, tree_note, tree_row,
+    working_dot,
 };
 use moe_kit::{
     BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GLYPH_LG, GLYPH_MD, IC_MD, LEAD_MD, LINE, ROW_GAP,
@@ -485,7 +486,7 @@ fn draw(
                 if s.over.as_ref() == Some(path) {
                     ago
                 } else {
-                    ago.group_opacity(1.0, 0.0)
+                    off_hover(ago)
                 }
             });
             let actions = row().items_center().children(parts);

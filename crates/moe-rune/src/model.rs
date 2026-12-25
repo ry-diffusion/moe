@@ -43,8 +43,7 @@ pub const VERB_AFTER: f64 = moe_i18n::THINKING_VERB_MS as f64 / 1000.0;
 pub const PAGE: usize = 200;
 /// The most conversations a search brings. With more than this the words are too few to choose by.
 pub const HITS: usize = 30;
-/// The time a row says is looked at again this often.
-pub const CLOCK_EVERY: f64 = 30.0;
+pub use moe_kit::motion::CLOCK_EVERY;
 /// One letter is in every conversation.
 const LETTERS: usize = 2;
 /// How many notices are shown; the oldest leaves first.

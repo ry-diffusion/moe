@@ -809,7 +809,10 @@ mod tests {
             let t = (at * std::f32::consts::TAU).sin();
             let breath = (t * t * t + t) / 2.0;
             let theirs = 0.4 + 0.6 * (breath + 1.0) / 2.0;
-            assert!((theirs - value).abs() < 0.001, "{at}: {theirs}, not {value}");
+            assert!(
+                (theirs - value).abs() < 0.001,
+                "{at}: {theirs}, not {value}"
+            );
         }
     }
 

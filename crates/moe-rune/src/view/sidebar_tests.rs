@@ -79,7 +79,8 @@ fn the_rows_say_the_time_the_limit_the_model_the_failure_and_the_name() {
     let rt = tall(false);
     let said = |words: &str| {
         rt.elements().iter().any(|e| {
-            e.text.as_deref() == Some(words) || e.label.as_deref().is_some_and(|l| l.contains(words))
+            e.text.as_deref() == Some(words)
+                || e.label.as_deref().is_some_and(|l| l.contains(words))
         })
     };
     let limit = rt.state.model.listed()[5]
@@ -87,7 +88,13 @@ fn the_rows_say_the_time_the_limit_the_model_the_failure_and_the_name() {
         .as_ref()
         .and_then(|p| p.asleep_until)
         .expect("made-up data");
-    for words in ["2m", "18m", "Sonnet 5", "Eu", &moe_core::sleep::clock(limit, None)] {
+    for words in [
+        "2m",
+        "18m",
+        "Sonnet 5",
+        "Eu",
+        &moe_core::sleep::clock(limit, None),
+    ] {
         assert!(said(words), "{words} is not on the screen");
     }
     let failed = rt.state.i18n.t("rune-failed-mark");

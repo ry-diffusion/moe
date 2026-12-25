@@ -467,7 +467,7 @@ impl Side<'_> {
                 ..named(Of::Project("closed".into()), "Closed")
             },
             TreeRow {
-                sign: Some(Sign::Working),
+                sign: Some(Sign::Dot(Tone::Accent)),
                 note: Some("at work".into()),
                 ..named(Of::Agent(on()), "Works on a card")
             },

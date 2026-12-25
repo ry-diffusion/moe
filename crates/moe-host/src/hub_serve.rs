@@ -360,7 +360,12 @@ mod cost_tests {
         assert!(!evs.iter().any(|e| matches!(e, moe_proto::Event::ItemAppended { .. })), "no flood of appends: followers fetch the page");
         user(&mut h, "new");
         let evs = diff_sessions(&h, &mut seen);
-        assert!(matches!(evs.as_slice(), [moe_proto::Event::ItemAppended { index: 1, .. }]), "{evs:?}");
+        // With its first message the session has a time for a list to say (MOE-1179).
+        assert!(
+            matches!(evs.as_slice(), [moe_proto::Event::SessionUpserted { session }, moe_proto::Event::ItemAppended { index: 1, .. }]
+                if session.place.as_ref().is_some_and(|p| p.last_activity.is_some())),
+            "{evs:?}"
+        );
         let evs = diff_sessions(&h, &mut seen);
         assert!(evs.is_empty(), "{evs:?}");
     }

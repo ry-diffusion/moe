@@ -459,6 +459,9 @@ mod tests {
 
         let git = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(&dir).status().unwrap().success());
         git(&["init", "-q"]);
+        // A machine with no identity of its own cannot write the copy.
+        git(&["config", "user.name", "t"]);
+        git(&["config", "user.email", "t@example.com"]);
         crate::checkpoint::capture(&dir, &crate::checkpoint::ref_name("k1", 0)).unwrap();
         assert_eq!(page(&h).checkpoints, [0]);
     }

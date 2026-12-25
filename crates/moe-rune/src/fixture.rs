@@ -151,7 +151,11 @@ pub fn projects() -> ProjectsReply {
             .map(|(p, c)| (p.to_string(), c.to_string()))
             .into(),
         person: Some("Eu".into()),
-        icons: [(PROJECTS[0].to_string(), crate::talk::drawing(LOGO).sha256().to_string())].into(),
+        icons: [(
+            PROJECTS[0].to_string(),
+            crate::talk::drawing(LOGO).sha256().to_string(),
+        )]
+        .into(),
     }
 }
 
@@ -409,6 +413,17 @@ impl TestHost {
             connected: 0,
             opened: 0,
         })))
+    }
+
+    /// The same Host with nothing at work, so that no dot breathes.
+    pub fn at_rest(self) -> Self {
+        self.with(|h| {
+            for s in &mut h.sessions {
+                s.status = SessionStatus::Idle;
+                s.plan.clear();
+            }
+        });
+        self
     }
 
     pub fn named(&self, name: &str) -> Connection {
