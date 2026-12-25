@@ -4,7 +4,7 @@
 use color_eyre::eyre::{Result, eyre};
 use moe_host::ws_client::WsConfig;
 use moe_i18n::{I18n, Lang};
-use moe_rune::app::{State, app};
+use moe_rune::app::{State, app, limit_pictures};
 use moe_rune_app::{connection, disk, open, pages, pair_to_read, this_computer};
 
 const USAGE: &str = "usage: moe-rune [<listener address> <pairing address> <pairing code>]...
@@ -30,6 +30,6 @@ fn main() -> Result<()> {
     let mut state = State::new(lang, connections);
     state.disk = disk(open);
     state.browser.opens = pages();
-    app(state).run();
+    limit_pictures(app(state)).run();
     Ok(())
 }

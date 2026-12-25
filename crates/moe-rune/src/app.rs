@@ -18,7 +18,8 @@ use moe_proto::client::Client;
 use moe_proto::{Command, Lane};
 use rune::machine::Effects;
 use rune::{
-    App, AppSpec, Image, ImageCache, ImageLimits, SurfaceFit, TextEdit, Tx, WakeKey, Waker,
+    App, AppSpec, GpuBudget, Image, ImageCache, ImageLimits, SurfaceFit, TextEdit, Tx, WakeKey,
+    Waker,
 };
 use rune_kit::ImageZoom;
 
@@ -1681,4 +1682,16 @@ pub fn app(state: State) -> App<State> {
     } else {
         app
     }
+}
+
+/// Limits what the pictures take on the graphics card, for the person's window. Rune then never takes away one that is on screen, and one that
+/// comes back after others took its place is drawn small until it is whole, not as an empty frame.
+pub fn limit_pictures(app: App<State>) -> App<State> {
+    // Together they are what Rune keeps when nobody sets a limit.
+    let limit = GpuBudget {
+        resident: 64 * 1024 * 1024,
+        volatile: 32 * 1024 * 1024,
+    };
+    // With a limit and no graphics card no picture is ever ready, and only a Mac is sure to have one.
+    app.image_gpu_budget(cfg!(target_os = "macos").then_some(limit))
 }
