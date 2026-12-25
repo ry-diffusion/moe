@@ -11,7 +11,6 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui::{AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, WeakEntity, Window, div, px};
-use moe_core::tasks::record::State;
 use moe_core::tasks::view::{OnMachine, TasksView};
 use moe_host::run_task::remote::{self, Hosts, Probe, ProbeError};
 use moe_i18n::I18n;
