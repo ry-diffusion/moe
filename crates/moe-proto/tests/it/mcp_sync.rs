@@ -106,7 +106,7 @@ fn statuses_are_the_mcp_statuses() {
 /// `SessionInfo` by name, and `session_json` must serialize it rather than build its own object.
 #[test]
 fn session_info_is_session_json() {
-    let src = include_str!("../../moe-host/src/mcp.rs");
+    let src = include_str!("../../../moe-host/src/mcp.rs");
     let info_at = src.find("fn session_info").expect("session_info moved: update this test");
     let info_body = &src[info_at..src[info_at..].find("\n    }\n").map_or(src.len(), |e| info_at + e)];
     let info = serde_json::to_value(SessionInfo {

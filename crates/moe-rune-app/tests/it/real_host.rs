@@ -18,7 +18,7 @@ use moe_rune_app::{connection, pair_to_read};
 use rune::{Env, Runtime};
 
 const CHILD: &str = "MOE_TEST_RUNE_CHILD";
-const NAME: &str = "a_session_and_its_conversation_come_from_a_real_host";
+const NAME: &str = "real_host::a_session_and_its_conversation_come_from_a_real_host";
 
 #[test]
 fn a_session_and_its_conversation_come_from_a_real_host() {

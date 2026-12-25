@@ -3,7 +3,7 @@
 //! The fixture is the contract. If a change to a type alters its JSON, this test fails and the
 //! diff of the fixture is what a reviewer reads: an additive change is a new optional field or
 //! a new kind; anything else is breaking and needs a new major (`golden/v2`).
-//! After an intended change, regenerate with `MOE_PROTO_BLESS=1 cargo test -p moe-proto --test golden`.
+//! After an intended change, regenerate with `MOE_PROTO_BLESS=1 cargo test -p moe-proto --test it golden::`.
 //! Fixtures are public: no hostnames, company names or real paths.
 
 use std::collections::BTreeSet;
