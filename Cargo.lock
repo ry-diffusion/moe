@@ -5864,6 +5864,7 @@ dependencies = [
 name = "moe-kit"
 version = "0.0.0"
 dependencies = [
+ "qrcode",
  "rune",
  "rune-fx",
  "rune-kit",

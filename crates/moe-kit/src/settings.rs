@@ -1,0 +1,212 @@
+//! The parts of the settings: the page, a group of lines, a line with its control, and what a pairing shows. The measures are the ones of the
+//! current interface (`moe-ui`: `settings/view.rs`).
+
+use rune::{Align, Color, El, ScrollSpec, col, el, icon, row, text};
+use rune_kit::{Button, Kit};
+
+use crate::button::button;
+use crate::containers::{ListRow, list_row};
+use crate::icons;
+use crate::values::{
+    IC_CARET, LINE, QR_MODULE, QR_QUIET, RAD_LG, RAD_SM, ROW_MAIN, SET_NAV_W, SET_PAGE_W,
+    SET_WORDS_MIN, SP_1, SP_2, SP_3, SP_4, SP_5,
+};
+
+/// The menu of the pages: `head` stays, and the rest scrolls when the window is low.
+pub fn nav(k: &Kit, label: String, head: El, body: Vec<El>) -> El {
+    let list = col()
+        .key("set-nav-list")
+        .role("navigation")
+        .label(label)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(SP_2)
+        .pb(SP_3)
+        .gap(SP_1)
+        .scroll(ScrollSpec::default())
+        .children(body);
+    col()
+        .key("set-nav")
+        .w(SET_NAV_W)
+        .h_full()
+        .fill(k.c.bg_deep)
+        .border_sides([0.0, LINE, 0.0, 0.0], k.c.border_muted)
+        .child(head)
+        .child(list)
+}
+
+/// The name of a part of the menu.
+pub fn nav_head(k: &Kit, words: String) -> El {
+    let words = text(words).font(k.ty.small).color(k.c.text_muted);
+    row().w_full().px(SP_2).pt(SP_3).child(words.truncate())
+}
+
+pub fn nav_row(k: &Kit, key: &str, drawn: &'static rune::Icon, name: String, on: bool) -> El {
+    let look = ListRow {
+        title: name,
+        icon: Some(drawn),
+        selected: on,
+        ..ListRow::default()
+    };
+    // A page that loads is beside it, and it is not one of the lines that load.
+    list_row(k, "set-nav", key, look).trace_name("nav")
+}
+
+/// A page: its title, and what is on it, in one column that scrolls. Another page starts from its top.
+pub fn page(k: &Kit, key: &str, title: String, body: Vec<El>) -> El {
+    let column = col()
+        .w_full()
+        .max_w(SET_PAGE_W)
+        .gap(SP_5)
+        .child(crate::board::title(k, title))
+        .children(body);
+    col()
+        .key(format!("{key}-body"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(SP_5)
+        .py(SP_4)
+        .items_center()
+        .scroll(ScrollSpec::default())
+        .child(column)
+}
+
+/// Lines under one title, in a box, with a line between two of them.
+pub fn group(k: &Kit, key: &str, title: String, hint: Option<String>, lines: Vec<El>) -> El {
+    let head = text(title).font(k.ty.ui_medium).color(k.c.text_base);
+    let head = head.wrap().wrap_anywhere().w_full();
+    let hint = hint.map(|h| said(k, h, k.c.text_muted));
+    let lines = lines.into_iter().enumerate().map(|(n, line)| {
+        let top = if n == 0 { 0.0 } else { LINE };
+        row()
+            .w_full()
+            .px(SP_4)
+            .py(SP_3)
+            .border_sides([top, 0.0, 0.0, 0.0], k.c.border_muted)
+            .child(line.w_full())
+    });
+    let of = col()
+        .w_full()
+        .radius(RAD_LG)
+        .fill(k.c.layer_01)
+        .border(LINE, k.c.border_muted)
+        .children(lines);
+    col()
+        .key(key.to_string())
+        .w_full()
+        .gap(SP_2)
+        .child(head)
+        .children(hint)
+        .child(of)
+}
+
+/// Words that say more about something, in a smaller type.
+pub fn said(k: &Kit, words: String, ink: Color) -> El {
+    // A path or an address has no place to break.
+    let words = text(words).font(k.ty.small).color(ink);
+    words.wrap().wrap_anywhere().w_full()
+}
+
+/// What a line is, under it what it does, and at its end what changes it, which goes under both when the words would have no room.
+pub fn line(k: &Kit, title: String, hint: Option<String>, control: Option<El>) -> El {
+    let title = text(title).font(k.ty.ui).color(k.c.text_base);
+    let words = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(SET_WORDS_MIN)
+        .gap(SP_1)
+        .child(title.wrap().wrap_anywhere().w_full())
+        .children(hint.map(|h| said(k, h, k.c.text_muted)));
+    row()
+        .w_full()
+        .flex_wrap()
+        .gap(SP_4)
+        .items_center()
+        .child(words)
+        .children(control)
+}
+
+/// Buttons one beside the other, that go to another line when there is no room.
+pub fn ends(all: impl IntoIterator<Item = El>) -> El {
+    row()
+        .min_w(0.0)
+        .flex_wrap()
+        .gap(SP_2)
+        .items_center()
+        .children(all)
+}
+
+/// What opens the menu of a field: the choice in use and a caret. `name` says which field it is as well.
+pub fn picker(
+    k: &Kit,
+    key: &str,
+    name: String,
+    now: String,
+    b: impl FnOnce(Button) -> Button,
+) -> El {
+    let ink = k.c.icon_muted;
+    let look = Button::new(name).label_with(move |font, color| {
+        row()
+            .min_w(0.0)
+            .gap(SP_2)
+            .items_center()
+            .child(text(now.clone()).font(font).color(color).truncate())
+            .child(icon(&icons::CARET_DOWN, IC_CARET).color(ink))
+    });
+    button(k, key, b(look))
+}
+
+/// `text` as a QR, dark on white in both themes: a camera reads no other. `None` when it does not fit one.
+pub fn qr(label: String, words: &str) -> Option<El> {
+    let code = qrcode::QrCode::new(words.as_bytes()).ok()?;
+    let wide = code.width();
+    let dark = code.to_colors();
+    let rows = dark.chunks(wide).map(|line| {
+        // A run of squares of one colour is one part.
+        let mut runs: Vec<(bool, u16)> = Vec::new();
+        for is in line.iter().map(|c| *c == qrcode::Color::Dark) {
+            match runs.last_mut() {
+                Some((was, n)) if *was == is => *n += 1,
+                _ => runs.push((is, 1)),
+            }
+        }
+        row().children(runs.into_iter().map(|(is, n)| {
+            let ink = if is { Color::BLACK } else { Color::WHITE };
+            el().size(f32::from(n) * QR_MODULE, QR_MODULE).fill(ink)
+        }))
+    });
+    let whole = col()
+        .role("img")
+        .label(label)
+        .padding(QR_QUIET * QR_MODULE)
+        .radius(RAD_SM)
+        .fill(Color::WHITE);
+    Some(whole.child(col().a11y_hidden().children(rows)))
+}
+
+/// The code to be typed, in groups that are read one at a time.
+pub fn code(k: &Kit, code: &str) -> El {
+    text(code.to_string())
+        .font(k.ty.mono)
+        .color(k.c.text_base)
+        .align(Align::Center)
+        .wrap()
+}
+
+/// A command the person copies to run somewhere else.
+pub fn command(k: &Kit, words: String) -> El {
+    let words = text(words).font(k.ty.mono).color(k.c.text_base);
+    row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .min_h(ROW_MAIN)
+        .px(SP_2)
+        .py(SP_1)
+        .items_center()
+        .radius(RAD_SM)
+        .fill(k.c.layer_03)
+        .child(words.wrap().wrap_anywhere().w_full())
+}

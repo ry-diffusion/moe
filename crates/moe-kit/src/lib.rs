@@ -20,6 +20,7 @@ pub mod icons;
 pub mod lens;
 pub mod menu;
 pub mod motion;
+pub mod settings;
 pub mod talk;
 pub mod tree;
 pub mod values;
