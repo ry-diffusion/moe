@@ -1068,7 +1068,7 @@ mod server {
                 None => Err(ProtoError::new(ErrorCode::NotAvailable, "this Moe does not answer for its devices here")),
             };
             // The person's own look at the page is no news in the history the page shows.
-            let quiet = matches!(by, crate::auth::Actor::Local) && matches!(frame.command, Command::GetRemoteAccess | Command::ListDeviceHistory { .. } | Command::ListConnections);
+            let quiet = matches!(by, crate::auth::Actor::Local) && matches!(frame.command, Command::GetRemoteAccess | Command::ListDeviceHistory { .. } | Command::ListConnections | Command::ListMachines);
             if !quiet {
                 auth.audit_by(&by, kind, if answer.is_ok() { AuditResult::Ok } else { AuditResult::Error }, target, Some(digest));
             }

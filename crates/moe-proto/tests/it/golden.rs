@@ -306,11 +306,24 @@ fn commands() -> Vec<Command> {
         Command::ListConnections,
         Command::EditConnections { edit: ConnectionEdit::Save { address: s("moe.example.com:443"), token: SecretText(s("a-made-up-token")) } },
         Command::TestConnection { address: s("moe.example.com:443") },
+        Command::ListMachines,
+        Command::EditMachines { edit: MachineEdit::Add { machine: machine("box") } },
+        Command::SetMachineSlots { project: s("/work/demo"), machine: s("box"), slots: 2 },
+        Command::TestMachine { machine: s("box") },
+        Command::GetMachineSetup { machine: s("box") },
+        Command::ListPlugins,
+        Command::SetPluginEnabled { name: s("hello"), on: true },
+        Command::OpenPluginsFolder,
+        Command::CreatePlugin { name: s("hello") },
     ]
 }
 
 fn bot() -> BotView {
     BotView { id: s("ana"), name: s("Ana"), avatar: s("A"), agent: Some(s("claude")), account: Some(s("claude-2")), instructions: s("Be brief."), board: true, builtin: false }
+}
+
+fn machine(name: &str) -> MachineAddress {
+    MachineAddress { name: s(name), address: s("ana@example.com") }
 }
 
 fn web_access() -> WebAccess {
@@ -369,6 +382,11 @@ fn the_short_forms_of_the_settings_commands_match_their_fixtures() {
     set("command_set_preference_batch", Preference::BatchNotices { project: s("/work/demo"), on: false });
     set("command_set_preference_push_off", Preference::PushAddress(None));
     golden("command_edit_connections_remove", &cmd(Command::EditConnections { edit: ConnectionEdit::Remove { address: s("moe.example.com:443") } }));
+    set("command_set_preference_heavy_slots", Preference::HeavySlots(4));
+    set("command_set_preference_gate_slots", Preference::GateSlots(2));
+    set("command_set_preference_build_cores", Preference::BuildCores(0));
+    golden("command_edit_machines_edit", &cmd(Command::EditMachines { edit: MachineEdit::Edit { from: machine("box"), to: machine("bigger-box") } }));
+    golden("command_edit_machines_remove", &cmd(Command::EditMachines { edit: MachineEdit::Remove { machine: machine("box") } }));
     golden("command_edit_bots_delete", &cmd(Command::EditBots { edit: BotEdit::Delete { id: s("ana") } }));
     golden("command_edit_accounts_sign_in", &cmd(Command::EditAccounts { edit: AccountEdit::SignIn { id: s("claude-2") } }));
 }
@@ -506,6 +524,19 @@ fn replies() -> Vec<Reply> {
         Reply::PairingCode(PairingCode { code: s("AAAAA-BBBBB"), uri: s("moe-pair://127.0.0.1:50000/#AAAAA-BBBBB"), address: s("127.0.0.1:50000"), scope: s("read"), expires_at: 1_780_000_120 }),
         Reply::DeviceHistory(DeviceHistory { actions: vec![DeviceAction { at: 1_780_000_000, action: s("send"), result: s("ok"), device_id: Some(s("d-1")), device: Some(s("Phone")), target: Some(s("session:a1b2c3")) }] }),
         Reply::Connections(Connections { connections: vec![ConnectionInfo { address: s("moe.example.com:443"), token: true }] }),
+        Reply::Machines(Machines {
+            machines: vec![MachineInfo { name: s("box"), address: s("ana@example.com"), slots: [(s("/work/demo"), 2)].into() }],
+            problem: Some(s("line 3 cannot be read")),
+            max_slots: 8,
+            this_computer: ThisComputer { cores: 10, heavy_slots: 4, max_heavy_slots: 64, gate_slots: 1, max_gate_slots: 4, build_cores: 8 },
+        }),
+        Reply::MachineTest(MachineTest { git: true, cargo: false, free: Some(2_147_483_648) }),
+        Reply::MachineSetup(MachineSetup { system: s("Linux x86_64"), steps: vec![SetupStep { step: s("install"), done: true, command: s("moe-daemon devbox add ana@example.com") }] }),
+        Reply::Plugins(Plugins {
+            plugins: vec![PluginInfo { name: s("hello"), version: s("0.1.0"), description: s("Says hello"), builtin: true, enabled: false, error: Some(s("no plugin.wasm")), permissions: vec![s("read:/work")], icon: Some(s("hand-waving")) }],
+            folder: s("/data/plugins"),
+        }),
+        Reply::PluginCreated(PluginCreated { path: s("/data/plugins/hello") }),
         Reply::Unknown,
     ]
 }
@@ -750,7 +781,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
         "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code",
         "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
         "command_term_open_session", "command_run_task_plain", "reply_term_screen_same", "event_error_task_needs_approval",
-        "command_set_preference_flag", "command_set_preference_role_cleared", "command_set_preference_signature_follow", "command_set_preference_batch", "command_set_preference_push_off", "command_edit_connections_remove", "reply_devices_full", "command_edit_bots_delete", "command_edit_accounts_sign_in",
+        "command_set_preference_flag", "command_set_preference_role_cleared", "command_set_preference_signature_follow", "command_set_preference_batch", "command_set_preference_push_off", "command_edit_connections_remove", "command_set_preference_heavy_slots", "command_set_preference_gate_slots", "command_set_preference_build_cores", "command_edit_machines_edit", "command_edit_machines_remove", "reply_devices_full", "command_edit_bots_delete", "command_edit_accounts_sign_in",
         "reply_session_last_activity", "reply_session_asleep_until", "reply_session_model", "reply_session_failed", "reply_session_failure", "reply_session_turn_started", "reply_projects_person", "reply_projects_icons", "reply_transcript_page_artifacts", "reply_transcript_page_image_sizes", "reply_transcript_page_checkpoints"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));

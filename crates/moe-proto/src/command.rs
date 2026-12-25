@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use moe_core::permrules::PermRule;
 
 use crate::devices::{ConnectionEdit, WebAccess};
+use crate::machines::MachineEdit;
 use crate::prefs::{AccountEdit, BotEdit, Preference};
 use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, LineComment, MigrateScope, QueuedAction, Remember, SessionStatus};
 
@@ -702,6 +703,24 @@ pub enum Command {
     EditConnections { edit: ConnectionEdit },
     /// Connects to one of them and hangs up; a token it refuses is forgotten.
     TestConnection { address: String },
+
+    // The machines that run tasks, and the plugins (card MOE-1224). The daemon answers for the machines, the Host for the plugins.
+    /// The user's list, how many tasks a project may have on each, and what this computer runs at once.
+    ListMachines,
+    EditMachines { edit: MachineEdit },
+    /// How many tasks and checks of a project run at once on a machine, from 1 to `Machines.max_slots`.
+    SetMachineSlots { project: String, machine: String, slots: u32 },
+    /// Connects once to a machine of the list, asking for no password, and says what it has.
+    TestMachine { machine: String },
+    /// What is missing to have a Moe running there, with the commands. Nothing is installed.
+    GetMachineSetup { machine: String },
+    ListPlugins,
+    /// Turning one on approves the permissions `ListPlugins` shows for it.
+    SetPluginEnabled { name: String, on: bool },
+    /// Opens the folder of the user's plugins on the host's screen.
+    OpenPluginsFolder,
+    /// The source of a new plugin, in that folder. It loads after it is built.
+    CreatePlugin { name: String },
 }
 
 impl Command {
@@ -734,6 +753,7 @@ impl Command {
         "get_design", "render_design", "get_design_layers", "pick_design_layer", "add_design_comment", "reply_design_comment", "resolve_design_comment", "preview_design", "get_plugin_ui", "get_plugin_view", "run_plugin_action", "press_agent_band", "get_side_chat", "send_side_chat",
         "get_preferences", "set_preference", "list_accounts", "edit_accounts", "edit_bots", "edit_permissions", "list_rule_files", "get_rule_file", "set_rule_file",
         "get_remote_access", "set_remote_access", "pair_device", "stop_pairing", "revoke_all_devices", "list_device_history", "set_web_access", "list_connections", "edit_connections", "test_connection",
+        "list_machines", "edit_machines", "set_machine_slots", "test_machine", "get_machine_setup", "list_plugins", "set_plugin_enabled", "open_plugins_folder", "create_plugin",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -908,6 +928,15 @@ impl Command {
             Command::ListConnections => "list_connections",
             Command::EditConnections { .. } => "edit_connections",
             Command::TestConnection { .. } => "test_connection",
+            Command::ListMachines => "list_machines",
+            Command::EditMachines { .. } => "edit_machines",
+            Command::SetMachineSlots { .. } => "set_machine_slots",
+            Command::TestMachine { .. } => "test_machine",
+            Command::GetMachineSetup { .. } => "get_machine_setup",
+            Command::ListPlugins => "list_plugins",
+            Command::SetPluginEnabled { .. } => "set_plugin_enabled",
+            Command::OpenPluginsFolder => "open_plugins_folder",
+            Command::CreatePlugin { .. } => "create_plugin",
         }
     }
 }

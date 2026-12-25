@@ -386,7 +386,7 @@ impl Moe {
                 self.ss_probe(cx);
                 return self.board_changed(cx);
             }
-            P::KeepAwake(_) | P::ThinkingDisplay(_) | P::LimitMode(_) | P::AutoContinue(_) | P::Signature { .. } | P::SignatureCommit(_) | P::SignaturePr(_) | P::RunTask(_) | P::BatchNotices { .. } | P::NoticeMinutes(_) => {
+            P::KeepAwake(_) | P::ThinkingDisplay(_) | P::LimitMode(_) | P::AutoContinue(_) | P::Signature { .. } | P::SignatureCommit(_) | P::SignaturePr(_) | P::RunTask(_) | P::BatchNotices { .. } | P::NoticeMinutes(_) | P::HeavySlots(_) | P::GateSlots(_) | P::BuildCores(_) => {
                 return cx.notify();
             }
         };

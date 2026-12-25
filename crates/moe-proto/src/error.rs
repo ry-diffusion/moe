@@ -247,6 +247,17 @@ pub enum Reason {
     TokenRefused,
     /// Nobody answered at the address.
     Unreachable,
+    /// The file has something Moe cannot read: it is left as it is.
+    FileUnreadable,
+    /// The machine does not take this computer's key.
+    LoginRefused,
+    /// The machine's key was never accepted on this computer.
+    HostKeyNew,
+    /// The machine's key is not the one this computer knows.
+    HostKeyChanged,
+    /// The machine answered, but has no bash.
+    ShellMissing,
+    PluginNotFound,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

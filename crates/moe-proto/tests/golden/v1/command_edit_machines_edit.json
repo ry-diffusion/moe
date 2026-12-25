@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "edit_machines",
+  "data": {
+    "edit": {
+      "op": "edit",
+      "from": {
+        "name": "box",
+        "address": "ana@example.com"
+      },
+      "to": {
+        "name": "bigger-box",
+        "address": "ana@example.com"
+      }
+    }
+  }
+}

@@ -45,6 +45,8 @@ pub enum UiEffect {
     ActNotice { id: String, action: String },
     /// A client changed a setting the window keeps in memory (card MOE-1224): it takes the new value, and saves it with its own.
     Preference(moe_proto::Preference),
+    /// A client turned a plugin on or off (card MOE-1224).
+    PluginsChanged,
     /// Relaunch the app now (card #533). The window saves and relaunches; the Host already decided.
     Restart,
 }

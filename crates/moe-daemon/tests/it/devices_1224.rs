@@ -22,18 +22,18 @@ impl LocalAuth for Prompt {
     }
 }
 
-struct Rig {
+pub(crate) struct Rig {
     app: WsClient,
     auth: Arc<Auth>,
-    remote: Arc<Remote>,
+    pub(crate) remote: Arc<Remote>,
     prompt: Arc<Prompt>,
     // Before the owner, and the folder last.
     _server: LocalServer,
     _owner: Ownership,
-    _dir: moe_tmp::TempPath,
+    dir: moe_tmp::TempPath,
 }
 
-fn rig(name: &str, headless: bool) -> Rig {
+pub(crate) fn rig(name: &str, headless: bool) -> Rig {
     let dir = moe_tmp::TempPath::dir(name);
     let end = Instant::now() + Duration::from_secs(5);
     let owner = loop {
@@ -45,7 +45,7 @@ fn rig(name: &str, headless: bool) -> Rig {
     };
     let auth = Auth::new(moe_db::Db::memory().unwrap(), system_clock(), AuthConfig::default(), None);
     let prompt = Arc::new(Prompt(Mutex::new(LocalAuthResult::Approved)));
-    let roots: moe_daemon::net::RootsFn = Arc::new(Vec::new);
+    let roots: moe_daemon::net::RootsFn = Arc::new(|| vec!["/work/demo".into()]);
     let remote = if headless { Remote::headless(auth.clone(), Hub::default(), roots) } else { Remote::new(auth.clone(), Hub::default(), roots, 0, prompt.clone(), true) };
     let server = open_with(&owner, &remote).unwrap();
     let app = WsClient::connect(WsConfig::local(socket_path(&dir)), None);
@@ -54,11 +54,15 @@ fn rig(name: &str, headless: bool) -> Rig {
         assert!(Instant::now() < end, "never connected");
         std::thread::sleep(Duration::from_millis(5));
     }
-    Rig { app, auth, remote, prompt, _server: server, _owner: owner, _dir: dir }
+    Rig { app, auth, remote, prompt, _server: server, _owner: owner, dir }
 }
 
 impl Rig {
-    fn ask(&mut self, cmd: Command) -> Result<Reply, ProtoError> {
+    pub(crate) fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+
+    pub(crate) fn ask(&mut self, cmd: Command) -> Result<Reply, ProtoError> {
         let id = self.app.send(cmd);
         let end = Instant::now() + Duration::from_secs(30);
         loop {
@@ -74,11 +78,11 @@ impl Rig {
         }
     }
 
-    fn ok(&mut self, cmd: Command) {
+    pub(crate) fn ok(&mut self, cmd: Command) {
         assert_eq!(self.ask(cmd), Ok(Reply::Ack));
     }
 
-    fn refused(&mut self, cmd: Command, code: ErrorCode, reason: Reason) {
+    pub(crate) fn refused(&mut self, cmd: Command, code: ErrorCode, reason: Reason) {
         let e = self.ask(cmd.clone()).expect_err(cmd.kind());
         assert_eq!((e.code, e.reason), (code, Some(reason)), "{}: {e}", cmd.kind());
     }

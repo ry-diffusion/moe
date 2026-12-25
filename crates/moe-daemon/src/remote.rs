@@ -103,6 +103,8 @@ pub struct Remote {
     /// The pairing a client opened (`PairDevice`), with the devices there were before it. The screen of the current app holds its own.
     pairing: Mutex<Option<(PairingWindow, Vec<String>)>>,
     data_dir: PathBuf,
+    /// The program that reaches the machines that run tasks.
+    ssh: Mutex<String>,
 }
 
 impl Remote {
@@ -110,7 +112,9 @@ impl Remote {
     /// Keychain (#542) and the browser path is closed by default (#543). `port` 0 picks a free one.
     pub fn new(auth: Arc<Auth>, hub: Hub, roots: RootsFn, port: u16, local: Arc<dyn LocalAuth>, available: bool) -> Arc<Self> {
         let data_dir = moe_host::settings::data_dir();
-        Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None), pairing: Mutex::new(None), data_dir })
+        // A test reaches no machine: it gives a script of its own.
+        let ssh = if moe_host::IN_MEMORY_STORE { "/nonexistent/ssh" } else { "ssh" };
+        Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None), pairing: Mutex::new(None), data_dir, ssh: Mutex::new(ssh.into()) })
     }
 
     /// The one of a Moe with no window: the prompt is of the desktop, so only [`Remote::listen`] opens the listener (ADR 0049 section 7.1).
@@ -152,6 +156,16 @@ impl Remote {
 
     pub(crate) fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    pub(crate) fn ssh(&self) -> String {
+        self.ssh.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    /// For tests: a script in place of `ssh`.
+    #[doc(hidden)]
+    pub fn set_ssh(&self, program: &str) {
+        *self.ssh.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = program.into();
     }
 
     /// Where the tokens of the other Moes are kept; the tests' store is a file of their own, never the user's keychain.

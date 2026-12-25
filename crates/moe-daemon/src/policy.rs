@@ -2,7 +2,7 @@
 //!
 //! The match on [`Command`] has no wildcard: a new command does not compile until someone decides what it needs.
 
-use moe_proto::{Command, ConnectionEdit};
+use moe_proto::{Command, ConnectionEdit, MachineEdit};
 
 /// A device's scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,11 +170,16 @@ pub fn need(c: &Command) -> Need {
         // Card MOE-1224: they name the devices, the addresses and the other computers.
         | Command::GetRemoteAccess
         | Command::ListDeviceHistory { .. }
-        | Command::ListConnections => Need::Control,
+        | Command::ListConnections
+        | Command::ListMachines
+        | Command::ListPlugins => Need::Control,
         // Card MOE-1224: writing them (ADR 0049 section 7.12).
         Command::SetPreference { .. } | Command::EditAccounts { .. } | Command::EditBots { .. } | Command::EditPermissions { .. } | Command::SetRuleFile { .. } => Need::LocalOnly,
         // Card MOE-1224: opening the door, and who may come in. A device still takes another off, or itself, with `RevokeDevice` (ADR 0064).
         Command::SetRemoteAccess { .. } | Command::PairDevice { .. } | Command::StopPairing | Command::RevokeAllDevices | Command::SetWebAccess { .. } | Command::EditConnections { .. } | Command::TestConnection { .. } => Need::LocalOnly,
+        // Card MOE-1224: a machine of the list gets the user's code, and a plugin runs with what it was given (ADR 0049 section 7.12).
+        Command::EditMachines { .. } | Command::SetMachineSlots { .. } | Command::TestMachine { .. } | Command::GetMachineSetup { .. } => Need::LocalOnly,
+        Command::SetPluginEnabled { .. } | Command::OpenPluginsFolder | Command::CreatePlugin { .. } => Need::LocalOnly,
         // Card MOE-1105: the prototype opens on the host's own screen, and what plugins draw is not for other devices yet (ADR 0049 section 2).
         Command::PreviewDesign { .. } | Command::GetPluginUi { .. } | Command::GetPluginView { .. } | Command::RunPluginAction { .. } | Command::PressAgentBand { .. } => Need::LocalOnly,
         // Card MOE-1105: the commands a project runs are its settings.
@@ -337,6 +342,9 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::PairDevice { scope } => Some(format!("scope:{scope}")),
         Command::SetRemoteAccess { on } => Some(format!("on:{on}")),
         Command::EditConnections { edit: ConnectionEdit::Save { address, .. } | ConnectionEdit::Remove { address } } | Command::TestConnection { address } => Some(format!("connection:{address}")),
+        Command::EditMachines { edit: MachineEdit::Add { machine } | MachineEdit::Edit { to: machine, .. } | MachineEdit::Remove { machine } } => Some(format!("machine:{}", machine.name)),
+        Command::SetMachineSlots { machine, .. } | Command::TestMachine { machine } | Command::GetMachineSetup { machine } => Some(format!("machine:{machine}")),
+        Command::SetPluginEnabled { name, .. } | Command::CreatePlugin { name } => Some(format!("plugin:{name}")),
         Command::EndProcess { pid, .. } => Some(format!("process:{pid}")),
         Command::PauseWatcher { id, .. } | Command::RemoveWatcher { id } => Some(format!("watcher:{id}")),
         Command::UploadChunk { upload_id, .. } | Command::UploadFinish { upload_id, .. } => Some(format!("upload:{upload_id}")),

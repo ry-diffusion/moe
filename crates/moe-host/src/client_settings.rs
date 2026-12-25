@@ -27,7 +27,8 @@ use crate::host::Host;
 use crate::hub::Hub;
 use crate::keep_awake::KeepAwakeMode;
 use crate::limits::PlanLimits;
-use crate::orchestra::{self, notices, picks};
+use crate::jobserver;
+use crate::orchestra::{self, gates, heavy, notices, picks};
 use crate::rule_files::{self, Saved};
 use crate::run_task;
 use crate::settings::{self, APPEARANCES, CHAT_STYLES, Settings, THINKING_DISPLAYS};
@@ -368,8 +369,15 @@ fn in_the_file(p: &Preference) -> Result<Option<(&'static str, Value, Apply)>, P
         | Preference::SignaturePr(_)
         | Preference::RunTask(_)
         | Preference::BatchNotices { .. }
-        | Preference::NoticeMinutes(_) => return Ok(None),
+        | Preference::NoticeMinutes(_)
+        | Preference::HeavySlots(_)
+        | Preference::GateSlots(_)
+        | Preference::BuildCores(_) => return Ok(None),
     }))
+}
+
+fn in_range(n: u32, min: usize, max: usize) -> Result<usize, ProtoError> {
+    usize::try_from(n).ok().filter(|n| (min..=max).contains(n)).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::LimitInvalid, format!("from {min} to {max}")))
 }
 
 async fn set_preference(h: &HostHandle, p: Preference) -> Result<(), ProtoError> {
@@ -440,6 +448,22 @@ async fn set_preference(h: &HostHandle, p: Preference) -> Result<(), ProtoError>
                 return Err(refuse(ErrorCode::BadRequest, Reason::LimitInvalid, format!("from 1 to {} minutes", notices::MAX_BATCH_MINUTES)));
             }
             notices::set_batch_minutes(n);
+            Ok(())
+        }
+        Preference::HeavySlots(n) => {
+            let n = in_range(n, 1, heavy::MAX_HEAVY_SLOTS)?;
+            smol::unblock(move || heavy::set_heavy_slots(n)).await;
+            Ok(())
+        }
+        Preference::GateSlots(n) => {
+            let n = in_range(n, 1, gates::MAX_GATE_SLOTS)?;
+            crate::store::set_setting("gate slots", "gate_slots", &n.to_string());
+            smol::unblock(move || gates::set_gate_slots(n)).await;
+            Ok(())
+        }
+        Preference::BuildCores(n) => {
+            let n = in_range(n, 0, jobserver::MAX_TOKENS)?;
+            crate::store::set_setting("build cores", jobserver::TOKENS_KEY, &n.to_string());
             Ok(())
         }
         // Answered above: they are in the settings file.

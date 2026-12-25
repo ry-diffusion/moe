@@ -34,7 +34,7 @@ pub(crate) fn is_admin_command(cmd: &Command) -> bool {
             | Command::ListConnections
             | Command::EditConnections { .. }
             | Command::TestConnection { .. }
-    )
+    ) || crate::machines::is_machine_command(cmd)
 }
 
 fn refuse(code: ErrorCode, reason: Reason, message: impl Into<String>) -> ProtoError {
@@ -139,6 +139,7 @@ pub fn answer(remote: &std::sync::Arc<Remote>, by: &Actor, cmd: &Command) -> Res
             }
             r.map(|()| Reply::Ack)
         }
+        cmd if crate::machines::is_machine_command(cmd) => crate::machines::answer(remote, cmd),
         other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not about devices", other.kind()))),
     }
 }

@@ -165,6 +165,10 @@ impl Moe {
             UiEffect::ActNotice { id, action } => self.app_toast_action(&id, &action, cx),
             UiEffect::QuotaHit { agent, profile } => self.quota_hit(agent, profile.as_deref(), cx),
             UiEffect::Preference(p) => self.take_preference(p, cx),
+            UiEffect::PluginsChanged => {
+                self.sync_plugin_mirror_later(cx);
+                self.toasts.retain_app();
+            }
             effect @ UiEffect::Integrated { .. } => self.integrate_toast(effect, cx),
             effect => self.autopilot_effect(effect, cx),
         }

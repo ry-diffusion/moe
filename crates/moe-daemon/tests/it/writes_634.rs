@@ -644,6 +644,31 @@ fn devices_local() -> Vec<Command> {
     ]
 }
 
+/// Card MOE-1224: where the user's code goes, and what runs inside Moe.
+fn machines_local() -> Vec<Command> {
+    use moe_proto::{MachineAddress, MachineEdit};
+    let m = || MachineAddress { name: "evil".into(), address: "evil@example.com".into() };
+    vec![
+        Command::EditMachines { edit: MachineEdit::Add { machine: m() } },
+        Command::EditMachines { edit: MachineEdit::Edit { from: m(), to: m() } },
+        Command::EditMachines { edit: MachineEdit::Remove { machine: m() } },
+        Command::SetMachineSlots { project: "/work/demo".into(), machine: "evil".into(), slots: 8 },
+        Command::TestMachine { machine: "evil".into() },
+        Command::GetMachineSetup { machine: "evil".into() },
+        Command::SetPluginEnabled { name: "evil".into(), on: true },
+        Command::OpenPluginsFolder,
+        Command::CreatePlugin { name: "evil".into() },
+    ]
+}
+
+#[test]
+fn a_device_reads_the_machines_and_the_plugins_with_control_and_changes_none() {
+    let rig = Rig::new("moe-1224-machines");
+    only_here(&rig, vec![Command::ListMachines, Command::ListPlugins], machines_local());
+    let data = moe_host::settings::data_dir();
+    assert!(!data.join("plugins/evil").exists() && !data.join("task-hosts.toml").exists(), "nothing was written");
+}
+
 #[test]
 fn a_device_reads_the_connections_with_control_and_never_opens_the_door() {
     let rig = Rig::new("moe-1224-devices");

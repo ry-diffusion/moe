@@ -65,6 +65,9 @@ fn changes(project: &str) -> Vec<Preference> {
         Preference::BatchNotices { project: s(project), on: false },
         Preference::NoticeMinutes(7),
         Preference::PushAddress(Some(SecretText(s("https://ntfy.example.com/a-topic")))),
+        Preference::HeavySlots(3),
+        Preference::GateSlots(2),
+        Preference::BuildCores(5),
     ]
 }
 
@@ -84,6 +87,8 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
         let worker = &p.roles["worker"];
         assert_eq!((worker.agent.as_deref(), worker.model.as_deref()), (Some("claude"), Some("some-model")));
         assert_eq!((p.project_signatures[&project].as_str(), &p.unbatched_projects, p.notice_minutes), ("none", &vec![project.clone()], 7));
+        use moe_host::{jobserver, orchestra, store};
+        assert_eq!((orchestra::heavy::heavy_slots(), orchestra::gates::gate_slots(), store::setting(jobserver::TOKENS_KEY).as_deref()), (3, 2, Some("5")));
         // The window hears of what it keeps in memory.
         let told = std::mem::take(&mut r.done.lock().unwrap().ui_effects).into_iter().filter(|e| matches!(e, UiEffect::Preference(_))).count();
         assert!(!window || told >= 14, "{told}");
@@ -123,8 +128,9 @@ fn a_value_a_setting_does_not_take_is_refused_and_nothing_is_written() {
     r.refused(set(role("worker", "nobody")), BAD, Reason::EngineUnknown);
     r.refused(set(role("reviewer", "claude")), BAD, Reason::RoleUnknown);
     r.refused(set(Preference::RoleModel { role: s("worker"), model: Some(s("m")) }), BAD, Reason::ModelNeedsEngine);
-    for n in [0, 1441] {
-        r.refused(set(Preference::NoticeMinutes(n)), BAD, Reason::LimitInvalid);
+    let limits = [Preference::NoticeMinutes(0), Preference::NoticeMinutes(1441), Preference::HeavySlots(0), Preference::HeavySlots(65), Preference::GateSlots(0), Preference::GateSlots(5), Preference::BuildCores(1025)];
+    for p in limits {
+        r.refused(set(p), BAD, Reason::LimitInvalid);
     }
     r.refused(set(Preference::Signature { project: Some(s("/nowhere")), mode: Some(s("none")) }), ErrorCode::NotFound, Reason::ProjectNotFound);
     r.refused(set(Preference::BatchNotices { project: s("/nowhere"), on: false }), ErrorCode::NotFound, Reason::ProjectNotFound);

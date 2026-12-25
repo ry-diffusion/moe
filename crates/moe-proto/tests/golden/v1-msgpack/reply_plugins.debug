@@ -1,0 +1,35 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Plugins(
+            Plugins {
+                plugins: [
+                    PluginInfo {
+                        name: "hello",
+                        version: "0.1.0",
+                        description: "Says hello",
+                        builtin: true,
+                        enabled: false,
+                        error: Some(
+                            "no plugin.wasm",
+                        ),
+                        permissions: [
+                            "read:/work",
+                        ],
+                        icon: Some(
+                            "hand-waving",
+                        ),
+                    },
+                ],
+                folder: "/data/plugins",
+            },
+        ),
+    },
+}

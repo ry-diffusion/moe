@@ -70,6 +70,12 @@ pub enum Preference {
     /// Where the notices for the phone go: the address of a topic (ntfy), or none to turn them off. Whoever has it reads them, so it is
     /// never read back.
     PushAddress(Option<SecretText>),
+    /// How many heavy tasks this computer runs at once. This one and the two below are read in `ListMachines`.
+    HeavySlots(u32),
+    /// How many cards it checks at once.
+    GateSlots(u32),
+    /// The cores the builds share, from the next start of Moe; 0 lets each build take what it wants.
+    BuildCores(u32),
 }
 
 /// `GetPreferences`: every setting as it is in force. The choices are the codes of [`Preference`].

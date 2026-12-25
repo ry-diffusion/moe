@@ -268,7 +268,7 @@ fn staged_plan(root: &Path, phase: GatePhase) -> Option<super::gate_plan::GatePl
 /// One until the disk cost of two gates is measured (ADR 0092); the `gate_slots` setting (1..=4) raises it. Gates no longer
 /// hold a worker's WIP slot, so this is the only limit they have. Unit tests start at 2 (the cap their overlap checks need).
 pub const DEFAULT_GATE_SLOTS: usize = 1;
-const MAX_GATE_SLOTS: usize = 4;
+pub const MAX_GATE_SLOTS: usize = 4;
 
 /// Admission to a fixed number of gate slots, by priority then arrival (card #822: an integrate goes before card gates). Pure
 /// bookkeeping (no I/O), so it is tested alone.

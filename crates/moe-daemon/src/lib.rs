@@ -15,6 +15,8 @@ pub mod browser;
 pub mod cli;
 pub mod devbox;
 pub mod limits;
+mod machines;
+pub mod machines_file;
 #[cfg(unix)]
 pub mod local;
 pub mod mcp;
