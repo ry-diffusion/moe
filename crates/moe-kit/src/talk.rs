@@ -149,12 +149,82 @@ pub fn thinking_mark(k: &Kit) -> El {
     }))
 }
 
-/// `spinner.rs`, after iSpinner (MIT, `assets/ispinner`): eight blades, each a little fainter than the next.
-static SPINNER: Icon = Icon {
-    name: "moe-spinner",
-    view: 20.0,
-    body: r#"<rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.85"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.7" transform="rotate(-45 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.55" transform="rotate(-90 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.4" transform="rotate(-135 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.25" transform="rotate(-180 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.25" transform="rotate(-225 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.25" transform="rotate(-270 10 10)"/><rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" fill-opacity="0.25" transform="rotate(-315 10 10)"/>"#,
-};
+/// `spinner.rs`, after iSpinner (MIT, `assets/ispinner`): eight blades that stay where they are, and a light that goes round them.
+macro_rules! blade {
+    ($turn:literal) => {
+        Icon {
+            name: concat!("moe-blade-", $turn),
+            view: 20.0,
+            body: concat!(
+                r#"<rect x="8.75" y="0.25" width="2.5" height="6.5" rx="1.25" fill="currentColor" transform="rotate("#,
+                $turn,
+                r#" 10 10)"/>"#
+            ),
+        }
+    };
+}
+const STEPS: usize = 8;
+static BLADES: [Icon; STEPS] = [
+    blade!("0"),
+    blade!("45"),
+    blade!("90"),
+    blade!("135"),
+    blade!("180"),
+    blade!("225"),
+    blade!("270"),
+    blade!("315"),
+];
+static LIGHTS: [[Beat; STEPS + 1]; STEPS] = [
+    light(0),
+    light(1),
+    light(2),
+    light(3),
+    light(4),
+    light(5),
+    light(6),
+    light(7),
+];
+
+/// How lit a blade is when the light is at `step`: it fades for half a turn, then rests.
+const fn lit(blade: usize, step: usize) -> f32 {
+    match (step + STEPS - blade) % STEPS {
+        0 => 0.85,
+        1 => 0.7,
+        2 => 0.55,
+        3 => 0.4,
+        _ => 0.25,
+    }
+}
+
+const fn light(blade: usize) -> [Beat; STEPS + 1] {
+    let mut beats = [Beat::new(0.0); STEPS + 1];
+    let mut at = 0;
+    while at <= STEPS {
+        beats[at] = Beat::new(at as f64 / STEPS as f64).opacity(lit(blade, at));
+        at += 1;
+    }
+    beats
+}
+
+fn spinner(k: &Kit, size: f32) -> El {
+    let still = moves(k).reduced;
+    let blades = BLADES
+        .iter()
+        .zip(&LIGHTS)
+        .enumerate()
+        .map(|(n, (i, beats))| {
+            let ink = k.c.text_muted;
+            let blade = icon(i, size).color(ink).absolute(0.0, 0.0);
+            if still {
+                blade.color(ink.alpha(ink.a * lit(n, 0)))
+            } else {
+                // One blade at a time.
+                blade
+                    .looping(LoopSpec::sequence(Sequence::new(beats).repeating()).fps(STEPS as f32))
+            }
+        });
+    el().size(size, size).a11y_hidden().children(blades)
+}
 
 /// How a thing in flight is going, as in `status.rs`: the same mark and colour everywhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,15 +243,7 @@ pub fn going(k: &Kit, is: Going, size: f32) -> El {
     let c = &k.c;
     let drawn = |i, ink| icon(i, size).color(ink).a11y_hidden();
     match is {
-        Going::Running => {
-            let mark = drawn(&SPINNER, c.text_muted);
-            if moves(k).reduced {
-                mark
-            } else {
-                // One blade at a time.
-                mark.looping(LoopSpec::rotation(1.0).fps(8.0))
-            }
-        }
+        Going::Running => spinner(k, size),
         Going::Queued => drawn(&icons::CLOCK, c.text_faint),
         Going::Done => drawn(&icons::CHECK_CIRCLE, c.success.fg),
         Going::Failed => drawn(&icons::WARNING_CIRCLE, c.danger.fg),
@@ -1432,6 +1494,16 @@ pub fn arrives(e: El) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_light_of_the_spinner_goes_from_blade_to_blade_clockwise_and_leaves_a_tail() {
+        for step in 0..=STEPS {
+            let now: Vec<f32> = (0..STEPS).map(|blade| lit(blade, step)).collect();
+            assert_eq!(now.iter().filter(|o| **o == 0.85).count(), 1);
+            assert_eq!(now[step % STEPS], 0.85);
+            assert_eq!(now[(step + STEPS - 1) % STEPS], 0.7, "the tail is behind");
+        }
+    }
 
     /// The room kept for a picture and the picture itself are both made by [`fit`], from the same numbers.
     #[test]
