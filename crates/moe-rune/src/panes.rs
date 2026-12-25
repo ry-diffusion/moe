@@ -385,11 +385,13 @@ impl Panes {
                 let changed = take(&mut self.changes, attempt, read(answer));
                 if self.changes.load.error().is_none() {
                     self.changes_at.get_or_insert(now + CHANGES_AFTER);
+                    // A line may be another with the same counts, which are all this tells.
+                    self.diff_old = true;
                 }
                 if changed && let Some(c) = self.changes.shown() {
                     let there = |f: &String| c.files.iter().any(|c| c.path == *f);
                     self.file.take_if(|f| !there(f));
-                    (self.diff_old, self.blast_old) = (true, true);
+                    self.blast_old = true;
                 }
                 changed
             }

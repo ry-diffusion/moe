@@ -28,6 +28,8 @@ pub(super) struct Side {
     branch: String,
     blast: bool,
     tasks: String,
+    /// What the added lines of each file call.
+    calls: String,
     /// A shell that is opened ends at once.
     empty: bool,
 }
@@ -69,8 +71,13 @@ impl Side {
             branch: "vitrine".into(),
             blast: scenario != Scenario::PanelsEmpty,
             empty,
+            calls: "vitrine.item".into(),
             tasks: "[[task]]\nname = \"loja\"\ncmd = \"cargo run -p loja ${args}\"\n".into(),
         }
+    }
+
+    pub(super) fn calls(&mut self, name: &str) {
+        self.calls = name.into();
     }
 
     pub(super) fn on_base(&mut self) {
@@ -158,7 +165,7 @@ impl Side {
                 let long = scenario == Scenario::PanelsLong;
                 FileDiff {
                     path: path.clone(),
-                    text: diff(path, if long { 5_000 } else { 4 }),
+                    text: diff(path, if long { 5_000 } else { 4 }, &self.calls),
                     truncated: long,
                 }
                 .into()
@@ -362,12 +369,12 @@ fn screen(t: &Tab) -> TermScreen {
     }
 }
 
-fn diff(path: &str, lines: usize) -> String {
+fn diff(path: &str, lines: usize, calls: &str) -> String {
     use std::fmt::Write as _;
     let mut all = format!("--- a/{path}\n+++ b/{path}\n@@ -1,3 +1,{} @@\n", lines + 2);
     all.push_str(" use crate::pedido::Pedido;\n-let cor = \"cinza\";\n");
     for n in 0..lines {
-        let _ = writeln!(all, "+let item_{n} = vitrine.item({n});");
+        let _ = writeln!(all, "+let item_{n} = {calls}({n});");
     }
     all.push_str(" vitrine.abre();\n");
     all

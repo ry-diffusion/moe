@@ -903,6 +903,11 @@ impl TestHost {
         });
     }
 
+    /// The agent rewrites the lines it had added, as many as they were.
+    pub fn rewrites(&self, calls: &str) {
+        self.with(|h| h.side.calls(calls));
+    }
+
     /// Somebody else writes the file of the tasks.
     pub fn writes_tasks(&self, text: &str) {
         let project = PROJECTS[0].into();

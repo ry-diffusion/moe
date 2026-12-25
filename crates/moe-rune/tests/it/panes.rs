@@ -217,6 +217,20 @@ fn the_comments_go_to_the_agent_and_stay_when_the_host_refuses() {
 }
 
 #[test]
+fn an_open_file_shows_what_the_agent_rewrote_though_the_counts_are_the_same() {
+    let (mut b, host) = on(Scenario::Ready, "panel-changes");
+    b.open_change(FILE);
+    let has = |b: &Bare, words: &str| format!("{:?}", b.model.panes.lines).contains(words);
+    assert!(has(&b, "vitrine.item(0)"));
+    let files = |b: &Bare| b.model.panes.changes.shown().unwrap().files.clone();
+    let before = files(&b);
+    host.rewrites("vitrine.novo");
+    b.wait(6.0);
+    assert_eq!(files(&b), before);
+    assert!(has(&b, "vitrine.novo(0)") && !has(&b, "vitrine.item"));
+}
+
+#[test]
 fn what_else_the_changes_touch_goes_to_the_box_as_a_question() {
     let (mut b, _) = on(Scenario::Ready, "panel-changes");
     b.act("changes-blast");
