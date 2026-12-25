@@ -12,7 +12,7 @@ use moe_kit::feedback::skeleton;
 use moe_kit::group as look;
 use moe_kit::motion::still;
 use moe_kit::talk::group::{Author, Voice};
-use moe_kit::{MEMBERS_LEAVE, MEMBERS_W, SIDEBAR_W, SP_2};
+use moe_kit::{MEMBERS_LEAVE, MEMBERS_W, SIDEBAR_W, SP_1, SP_2};
 use moe_proto::GroupMember;
 use rune::{El, Tx, col, row};
 use rune_kit::{Button, Kit, TextInput};
@@ -238,6 +238,8 @@ pub(super) fn ask(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
         let body = col()
             .w_full()
             .gap(SP_2)
+            // The chips' edge is not cut by the scrolling body.
+            .pt(SP_1)
             .child(bots(s, k))
             .child(message)
             .child(words::said(k, place))
