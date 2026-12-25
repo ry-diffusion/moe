@@ -8,8 +8,8 @@ use moe_i18n::{I18n, Lang};
 use moe_kit::IC_SM;
 use moe_proto::client::Link;
 use moe_proto::{
-    AccountEdit, BotEdit, BotView, Command, ConnectionEdit, MachineAddress, MachineEdit,
-    Preference, SecretText, WebAccess,
+    AccountEdit, BotEdit, BotView, Command, ConnectionEdit, LayoutOp, MachineAddress, MachineEdit,
+    Preference, SecretText, Slot, WebAccess,
 };
 use moe_rune::app::{Connection, State, Surface, app};
 use moe_rune::bare::Bare;
@@ -1015,6 +1015,19 @@ fn the_group_column_comes_and_goes_with_its_setting() {
     assert!(get(&rt, "gcol-all").is_some());
     click(&mut rt, "gcol-pinned");
     assert_eq!(rt.state.model.group_filter(), GroupFilter::Pinned);
+    let why = I18n::new(Lang::PtBr).t("gcol-no-pinned");
+    assert!(!says(&rt, &why), "a project is pinned");
+    // Nothing pinned, the common case: the sessions are there, so the list says why it shows none.
+    rt.update(|s, tx| {
+        let edit = LayoutOp::MoveProject {
+            project: PROJECT.into(),
+            to: Slot::Ungrouped,
+            before: None,
+        };
+        form::write(s, tx.clock(), Command::EditSidebar { edit });
+    });
+    run(&mut rt, 0.5);
+    assert!(says(&rt, &why));
     written(&mut rt, Preference::GroupColumn(false));
     assert!(get(&rt, "gcol-all").is_none());
     assert_eq!(rt.state.model.group_filter(), GroupFilter::All);

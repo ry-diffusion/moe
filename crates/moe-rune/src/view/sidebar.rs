@@ -388,7 +388,13 @@ fn list(s: &State, k: &Kit) -> El {
 fn rows(s: &State, k: &Kit) -> El {
     let rows = s.model.rows.clone();
     if rows.is_empty() {
+        // With nothing pinned there is no Pinned section at all, so the filter says why the list is empty.
+        let layout = s.model.grouped().and_then(|p| p.layout.as_ref());
+        let unpinned = s.model.tab == Tab::Code
+            && s.model.group_filter() == GroupFilter::Pinned
+            && layout.is_some_and(|l| l.pinned.is_empty());
         let id = match (s.model.filter, s.model.tab) {
+            _ if unpinned => "gcol-no-pinned",
             (Filter::All, Tab::Chats) => "rune-chats-none",
             (Filter::All, Tab::Code) => "set-connect-sessions-none",
             (Filter::Waiting, _) => "rune-waiting-none",
