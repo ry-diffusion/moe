@@ -13,7 +13,7 @@ The conversation ended in a straight line above the message box, with a strip al
 1. The blur (`Glass::Frosted`) is on, on every system. One value turns it off: `State::glass` in `moe-rune/src/app.rs`; `Glass::Solid` there brings the solid surface back everywhere. "Reduce transparency" always gives the solid one. The lens stays only to be measured (`MOE_RUNE_GLASS=lens` in the program of made-up data).
 2. The conversation takes the whole height. The box, the notices over it (now one surface), the button to the end, and the menus and lists that open from the box use the surface of `floating.rs`. The box floats in one part (`over-talk`) whose height the layout gives in the same commit, and the end of the conversation has that much room after it. The button takes no room.
 3. The row under the box has no surface: a piece of the conversation's own colour behind it, which starts behind the lower corners of the box, hides the cut.
-4. The words on the surface are held to 4.5:1 with the worst that can be under it (white in the dark theme, black in the light one, also under a lit part), by calculation: `on_glass` moves only the inks that fall short. A test in `floating.rs` checks it.
+4. The words on the surface are held to 4.5:1 with the worst that can be under it (white in the dark theme, black in the light one, also under a lit part), by calculation: `on_glass` moves only the inks that fall short. A test in `floating.rs` checks it in each style of the chat. A style that gives the box its own colour keeps it: the box blurs under that colour instead of the conversation's.
 5. "Plugins" is in the first row under the box and goes to a second line only when it does not fit.
 
 ## Options considered
@@ -42,5 +42,7 @@ The lowest ratio over black, middle grey and white under the surface, by calcula
 
 | | Main text | Every other ink |
 | --- | --- | --- |
-| Light | 9.85 | 4.55 |
-| Dark | 6.91 | 4.55 |
+| Default style, light | 9.85 | 4.55 |
+| Default style, dark | 6.91 | 4.55 |
+| Antigravity style, light | 9.98 | 4.55 |
+| Antigravity style, dark | 6.61 | 4.55 |
