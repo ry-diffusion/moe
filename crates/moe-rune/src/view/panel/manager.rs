@@ -261,7 +261,9 @@ impl<'a> Table<'a> {
                 .disabled(!w.done)
                 .on_press(move |s: &mut State| manager::remove(s, &of));
             let remove = quiet_icon(k, &format!("use-remove-{}", w.card), remove).help(why);
-            let bytes = self.size_of(w.card).map_or_else(String::new, |b| self.bytes(b));
+            let bytes = self
+                .size_of(w.card)
+                .map_or_else(String::new, |b| self.bytes(b));
             let line = UseRow {
                 name: name(w),
                 cells: vec![cell(Column::Disk, bytes, None)],

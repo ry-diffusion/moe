@@ -194,11 +194,15 @@ fn a_step_moe_runs_is_typed_in_a_shell_of_the_orchestrator() {
     let chat = w.model.create.done.as_ref().unwrap().session_id.clone();
     w.run_step("serve", "rojo serve");
     w.wait(0.1);
-    let tab = w.model.create.run.as_ref().and_then(|r| r.tab.clone()).unwrap();
+    let tab = w
+        .model
+        .create
+        .run
+        .as_ref()
+        .and_then(|r| r.tab.clone())
+        .unwrap();
     let wrote = host.wrote();
-    let opened = |c: &Command| {
-        matches!(c, Command::TermOpen { session_id: Some(s), title: Some(t), .. } if *s == chat && t == "rojo serve")
-    };
+    let opened = |c: &Command| matches!(c, Command::TermOpen { session_id: Some(s), title: Some(t), .. } if *s == chat && t == "rojo serve");
     assert!(wrote.iter().any(opened), "{wrote:?}");
     // "rojo serve" and Return, in base64.
     let typed = Command::TermInput {

@@ -160,7 +160,8 @@ pub(crate) fn stop(s: &mut State, tx: &mut Tx) {
 /// Its tab was asked for and did not come yet.
 pub(crate) fn starting(s: &State) -> bool {
     let opens = |p: &crate::writes::Pending| matches!(p.command, Command::TermOpen { .. });
-    s.model.create.run.as_ref().is_some_and(|r| r.tab.is_none()) && s.model.pending.iter().any(opens)
+    s.model.create.run.as_ref().is_some_and(|r| r.tab.is_none())
+        && s.model.pending.iter().any(opens)
 }
 
 fn typed(tab: String, bytes: &[u8]) -> Command {

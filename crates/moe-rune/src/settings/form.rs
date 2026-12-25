@@ -179,7 +179,12 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
         .partition(|sent: &Sent| ended(sent.write, s));
     s.settings.sent = sent;
     let over: Vec<Sent> = over;
-    for Sent { write: id, start, had } in over {
+    for Sent {
+        write: id,
+        start,
+        had,
+    } in over
+    {
         changed = true;
         let mut told = s.model.notices.iter().filter(|n| n.write == id);
         let failed = told.find(|n| !matches!(n.end, End::Done { .. }));
