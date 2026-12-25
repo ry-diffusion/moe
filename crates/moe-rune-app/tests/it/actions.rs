@@ -527,6 +527,11 @@ fn talking(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
     p.does("message-fork");
     let fork = p.w.model.open.clone().unwrap();
     assert!(fork != one && moe.sessions().len() == before + 1);
+    // The list has it a moment after the answer does.
+    let listed = fork.clone();
+    p.until("the fork in the list", move |w| {
+        w.model.session(&listed).is_some()
+    });
     p.does("session-archive");
     let gone = move |h: &mut Host| h.sessions.retain(|s| s.key != fork);
     moe.actor.handle().test_call("gone", gone).unwrap();
