@@ -26,6 +26,7 @@ mod project;
 mod session;
 mod sidebar;
 mod talk;
+pub(crate) use talk::ask::meet;
 
 pub(crate) use conversation::talk_key;
 pub(crate) use sidebar::arrows;

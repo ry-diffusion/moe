@@ -8,6 +8,7 @@ use moe_proto::{Command, Delivery, ImageRef, QueuedAction, QueuedMessage};
 use rune::TextEdit;
 use rune::machine::Effects;
 
+use crate::ask::Form;
 use crate::model::{Effect, Model};
 
 /// What is in the box of one conversation.
@@ -29,6 +30,8 @@ impl Draft {
 #[derive(Debug, Default)]
 pub struct Boxes {
     drafts: HashMap<(usize, String), Draft>,
+    /// The forms that are being filled, by connection, session and place in the conversation.
+    pub(crate) forms: HashMap<(usize, String, usize), Form>,
     /// The last message of the queue that the agent did not give back: the next stop interrupts the turn instead of asking for it again.
     pub(crate) kept: Option<u64>,
 }
@@ -36,6 +39,8 @@ pub struct Boxes {
 impl Boxes {
     pub(crate) fn forget(&mut self, connection: usize, session: &str) {
         self.drafts.remove(&(connection, session.to_string()));
+        self.forms
+            .retain(|(on, of, _), _| *on != connection || of != session);
     }
 }
 

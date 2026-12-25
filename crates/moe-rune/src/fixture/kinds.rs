@@ -316,6 +316,57 @@ fn permission(questions: Vec<moe_core::Question>, answer: Option<&str>) -> Item 
     })
 }
 
+/// The agent asks to run a command.
+pub fn wants_to_run() -> Item {
+    let Item::Permission(asked) = permission(vec![], None) else {
+        unreachable!()
+    };
+    let option = |id: &str, name: &str, kind: &str| moe_core::PermOption {
+        id: id.into(),
+        name: name.into(),
+        kind: kind.into(),
+    };
+    Item::Permission(Permission {
+        tool: Some("Bash".into()),
+        target: Some("cargo test".into()),
+        options: vec![
+            option("sim", "Permitir uma vez", "allow_once"),
+            option("nao", "Recusar", "reject_once"),
+        ],
+        ..asked
+    })
+}
+
+/// The agent asks one question of one answer and another of several.
+pub fn asks_a_form() -> Item {
+    let one = |words: &str, multi, options: [(&str, &str); 2]| moe_core::Question {
+        header: String::new(),
+        question: words.into(),
+        multi,
+        options: options.map(|(l, a)| (l.into(), a.into())).into(),
+        previews: vec![],
+    };
+    let Item::Permission(mut asked) = permission(
+        vec![
+            one(
+                "Qual cor a loja usa?",
+                false,
+                [("Azul", "A de hoje"), ("Verde", "A da marca nova")],
+            ),
+            one("Onde ela aparece?", true, [("Topo", ""), ("Rodapé", "")]),
+        ],
+        None,
+    ) else {
+        unreachable!()
+    };
+    asked.options = vec![moe_core::PermOption {
+        id: "nao".into(),
+        name: "Recusar".into(),
+        kind: "reject_once".into(),
+    }];
+    Item::Permission(asked)
+}
+
 /// Everything that is neither a step nor a card.
 pub(super) fn things() -> Vec<Item> {
     let step = |content: &str, status| Step {

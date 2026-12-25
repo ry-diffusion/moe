@@ -134,6 +134,11 @@ pub fn frame(
     }
 }
 
+/// What is pinned over the box.
+pub fn above(e: El) -> El {
+    col().w_full().pb(SP_2).child(e)
+}
+
 /// The whole of it, under the conversation: as wide as the column of the words, or as the window for a `wide` chat.
 pub fn place(wide: bool, parts: Vec<El>) -> El {
     let inner = col().w_full().children(parts);

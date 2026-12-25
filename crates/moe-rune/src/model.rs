@@ -16,6 +16,7 @@ use moe_proto::{
 };
 use rune::machine::{Attempt, Effects, Seq};
 
+use crate::ask;
 use crate::cards::Cards;
 use crate::composer::Boxes;
 use crate::load::{Load, LoadError};
@@ -405,6 +406,8 @@ pub enum Event {
     Github(String),
     /// Sends what is in the box of the open conversation, to wait for the end of the turn when `true`.
     Submit(bool),
+    /// Answers what the agent of the open conversation asks, or fills its form.
+    Reply(ask::Reply),
     /// Takes back the last message that waits, or interrupts the turn.
     Halt,
     /// Sends a command that changes something. The only way one leaves.
@@ -1733,6 +1736,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         }
         Event::Submit(later) => m.submit(now, later),
         Event::Halt => m.halt(now),
+        Event::Reply(with) => m.reply(now, with),
         Event::Write(command) => m.write(now, command, true),
         Event::Undo(id) => {
             let Some(at) = m.notices.iter().position(|n| n.id == id) else {

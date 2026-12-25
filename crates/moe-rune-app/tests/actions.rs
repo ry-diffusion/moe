@@ -25,6 +25,8 @@ use moe_rune::writes::End;
 use rune::{Key, Mods};
 
 mod common;
+#[path = "common/composer.rs"]
+mod composer;
 
 /// The Host's own client, with a link that can be down, and what was sent.
 struct Wire {

@@ -201,6 +201,14 @@ pub const BUBBLE_W: f32 = z(512.0);
 pub const OFF_FILL: f32 = 0.5;
 pub const OFF_INK: f32 = 0.55;
 pub const SOLID_HOVER: f32 = 0.12;
+/// A permission shows this much of the command, a form this many rows, before they scroll (`ask.rs`, `chat_look.rs`).
+pub const ASK_BODY_H: f32 = z(240.0);
+pub const ASK_FADE: f32 = z(28.0);
+pub const ASK_ROWS_H: f32 = 6.5 * ROW_LIST;
+/// The name of an option has at most this share of its row.
+pub const ASK_NAME: f32 = 0.6;
+pub const ASK_RING: f32 = 0.60;
+pub const ASK_BUTTON_H: f32 = z(24.0);
 /// The accent over the box while files are dragged over it.
 pub const OVER_FILL: f32 = 0.06;
 
