@@ -6,7 +6,7 @@ use moe_app::launch::{HELP, opens_app};
 use moe_host::orchestra::autopilot::in_rune_bundle;
 use moe_host::ws_client::WsConfig;
 use moe_i18n::{I18n, Lang};
-use moe_rune::app::{State, app};
+use moe_rune::app::{State, app, limit_pictures};
 use moe_rune_app::owner::{OWNER, run};
 use moe_rune_app::{connection, disk, open, pages, pair_to_read, this_computer};
 
@@ -71,6 +71,6 @@ fn main() -> Result<()> {
     let mut state = State::new(lang, connections);
     state.disk = disk(open);
     state.browser.opens = pages();
-    app(state).run();
+    limit_pictures(app(state)).run();
     Ok(())
 }

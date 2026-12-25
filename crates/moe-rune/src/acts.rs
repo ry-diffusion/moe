@@ -548,11 +548,15 @@ fn name_of(s: &State, picture: &Picture, img: &Img) -> String {
     })
 }
 
-pub(crate) fn copy_picture(s: &mut State, tx: &mut Tx) {
-    let Some(image) = picture(s).and_then(|p| s.images.get(&p).cloned()) else {
-        return;
-    };
-    tx.copy_image_then(&image, |s: &mut State, done, tx| {
+/// The original goes to the clipboard, once it is decoded.
+pub(crate) fn copy_picture(s: &mut State, _: &mut Tx) {
+    if let Some(image) = picture(s).and_then(|p| s.original(&p)) {
+        s.copying_picture = Some(image);
+    }
+}
+
+pub(crate) fn copy_decoded(tx: &mut Tx, image: &rune::Image) {
+    tx.copy_image_then(image, |s: &mut State, done, tx| {
         let event = match done {
             Ok(()) => Event::Did(COPY_PICTURE),
             Err(error) => Event::Failed(COPY_PICTURE, error.to_string()),

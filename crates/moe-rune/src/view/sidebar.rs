@@ -539,7 +539,7 @@ fn draw(
     // An open row leaves its sign to the ones under it.
     let shut = |folded: &bool, mark: &Mark| sign_of(*mark).filter(|_| *folded);
     let in_words = |mark: Mark| (mark != Mark::Quiet).then(|| mark_name(s, mark));
-    let (mut end, mut fold) = (None, None);
+    let (mut end, mut fold) = (Vec::new(), None);
     let mut said = Vec::new();
     let mut look = match line {
         Row::Section {
@@ -557,7 +557,7 @@ fn draw(
                 })
             });
             said.extend(in_words(*mark));
-            end = more_button(s, k, line);
+            end.extend(more_button(s, k, line));
             TreeRow {
                 sign: shut(folded, mark),
                 note: (*folded && *count > 0).then(|| count.to_string()),
@@ -578,8 +578,9 @@ fn draw(
             said.extend(code.clone());
             let branch = branch_of(s, path);
             said.extend(branch.map(String::from));
+            // Close to the buttons.
+            let branch = branch.map(|b| on_hover(branch_button(s, k, path, b)).mr(-SP_2));
             let parts = [
-                branch.map(|b| on_hover(branch_button(s, k, path, b))),
                 board_in(s, k, path).map(on_hover),
                 new_in(s, k, path).map(on_hover),
                 more_button(s, k, line),
@@ -597,15 +598,12 @@ fn draw(
                 }
             });
             let actions = row().items_center().children(parts);
-            end = Some(if s.over.as_ref() == Some(path) {
-                row().gap(SP_2).items_center().children(ago).child(actions)
+            if s.over.as_ref() == Some(path) {
+                end.extend(ago.into_iter().chain(branch).chain([actions]));
             } else {
-                row()
-                    .items_center()
-                    .justify_end()
-                    .children(ago)
-                    .child(actions.pin(None, Some(0.0), Some(0.0), Some(0.0)))
-            });
+                let rest = row().items_center().justify_end().children(ago);
+                end.push(rest.child(actions.pin(None, Some(0.0), Some(0.0), Some(0.0))));
+            }
             let of = key.clone();
             let folds = i.t(if *folded {
                 "proj-expand"
@@ -660,7 +658,7 @@ fn draw(
                 let pill = text(code.clone())
                     .font(k.ty.small)
                     .pill(0..code.len(), code_pill(k.dark, ink));
-                end = Some(pill);
+                end.push(pill);
             }
             said.push(words.clone());
             said.extend(card.as_ref().map(|c| c.0.clone()));
@@ -735,13 +733,23 @@ struct Dragged(String);
 /// What a row does.
 fn wired(e: El, line: &Row, key: String) -> El {
     let (at, keyed, hovered, dropped) = (key.clone(), key.clone(), key.clone(), key.clone());
+    let left = key.clone();
     let e = e
         .on_focus_change(move |s: &mut State, there, tx: &mut Tx| {
             if there {
                 s.at_row = Some(at.clone());
-                if let Some(path) = at.strip_prefix(crate::tree::PROJECT) {
+                // A press, or a menu that closed, gives the focus too: nothing shows for it, so nothing may take room for it.
+                let path = at.strip_prefix(crate::tree::PROJECT);
+                if let Some(path) = path.filter(|_| tx.focus_visible()) {
+                    s.over_by_keys = s.over.as_deref() != Some(path);
                     look_at_branch(s, tx.clock(), path);
                 }
+            }
+        })
+        .on_focus_within_change(move |s: &mut State, there, _: &mut Tx| {
+            let path = left.strip_prefix(crate::tree::PROJECT);
+            if !there && s.over_by_keys && s.over.as_deref() == path {
+                s.over = None;
             }
         })
         .on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &keyed, ev, tx))
@@ -799,6 +807,7 @@ fn wired(e: El, line: &Row, key: String) -> El {
             })
             .on_hover_change(move |s: &mut State, over, tx: &mut Tx| {
                 if over {
+                    s.over_by_keys = false;
                     look_at_branch(s, tx.clock(), &rested);
                 } else if s.over.as_ref() == Some(&rested) {
                     s.over = None;

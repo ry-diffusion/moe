@@ -1027,6 +1027,15 @@ fn fit([w, h]: [f32; 2], high: f32) -> (f32, f32) {
     (w * (high / h).min(TALK_W / w).min(1.0), w / h)
 }
 
+/// It has more pixels than a conversation ever draws of a picture.
+pub fn outgrows(size: [u32; 2]) -> bool {
+    let most = PICTURE_MOST.map(|side| (side * PICTURE_SHARP).ceil());
+    points(size)
+        .iter()
+        .zip(most)
+        .any(|(side, most)| *side > most)
+}
+
 /// A picture, whole and never larger than it is, or the room kept for it with why it is not there. `room` is its size when that is known
 /// before it comes: the room is then exactly what the picture takes, so nothing moves when it lands.
 pub fn picture(

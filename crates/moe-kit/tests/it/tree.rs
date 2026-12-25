@@ -35,7 +35,7 @@ fn view(case: &usize, _: &mut Cx<usize>) -> El {
     // The root takes the whole window: the sidebar is a column in it.
     let side = col()
         .w(SIDEBAR_W)
-        .child(tree_row(k, "l", "a", &agent, None, None, Some(end)));
+        .child(tree_row(k, "l", "a", &agent, None, None, vec![end]));
     col().child(side).children(alone)
 }
 

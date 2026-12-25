@@ -159,6 +159,10 @@ pub const ROUNDING: f32 = 1.0;
 pub const DROP_LINE: f32 = z(2.0);
 /// The branch of the project under the pointer is cut at this width, so that the project's name keeps the larger part.
 pub const BRANCH_W: f32 = z(56.0);
+/// It gives way to the name down to this.
+pub const BRANCH_LEAST: f32 = GLYPH_MD;
+/// How much sooner than the words beside it something loses its width.
+pub const GIVES_WAY: f32 = 1000.0;
 /// The summary of a row, beside it.
 pub const SUMMARY_W: f32 = z(280.0);
 /// The pointer rests this long on a row before its summary shows, and is this long away before it goes.
@@ -181,6 +185,10 @@ pub const THOUGHT_H: f32 = z(260.0);
 /// The tallest picture, alone and in a strip, and the room of one that is not here yet.
 pub const IMAGE_H: f32 = z(448.0);
 pub const STRIP_H: f32 = z(240.0);
+/// No picture of a conversation is drawn larger than this, so none is kept larger. The large one is another copy.
+pub const PICTURE_MOST: [f32; 2] = [TALK_W, IMAGE_H];
+/// Device pixels per point of what is decoded: a window that goes to a sharper screen needs nothing decoded again.
+pub const PICTURE_SHARP: f32 = 2.0;
 pub const PICTURE_W: f32 = z(240.0);
 pub const PICTURE_H: f32 = z(160.0);
 /// A drawing the agent wrote.

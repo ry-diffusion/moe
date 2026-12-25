@@ -11,7 +11,9 @@ use moe_kit::dialog::{Notice, dialog, notice_action, notice_body, notice_close};
 use moe_kit::feedback::skeleton;
 use moe_kit::menu::Anchor;
 use moe_kit::tree::tree_note;
-use moe_kit::{BRANCH_W, DIALOG_PROJECT_W, GLYPH_MD, LINE, SP_1, SP_2, SP_3, icons};
+use moe_kit::{
+    BRANCH_LEAST, BRANCH_W, DIALOG_PROJECT_W, GIVES_WAY, GLYPH_MD, LINE, SP_1, SP_2, SP_3, icons,
+};
 use moe_proto::{Command, Slot};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
@@ -86,6 +88,9 @@ pub(super) fn branch_button(s: &State, k: &Kit, path: &str, branch: &str) -> El 
         .h(GLYPH_MD)
         .px(SP_1)
         .max_w(BRANCH_W)
+        .min_w(BRANCH_LEAST)
+        // Before the name of the project loses a letter.
+        .shrink_by(GIVES_WAY)
         .focus_group_item(false)
         .help(s.i18n.t("act-project-branch"))
 }
