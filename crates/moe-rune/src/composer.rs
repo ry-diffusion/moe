@@ -1,0 +1,171 @@
+//! What is written in each conversation and what becomes of it. The words leave the box when they are sent and come back to it when they were not:
+//! refused, lost with the connection, or taken back from the queue. Nothing here draws; the box is [`crate::view`]'s `composer.rs`.
+
+use std::collections::HashMap;
+
+use moe_core::FileRef;
+use moe_proto::{Command, Delivery, ImageRef, QueuedAction, QueuedMessage};
+use rune::TextEdit;
+use rune::machine::Effects;
+
+use crate::model::{Effect, Model};
+
+/// What is in the box of one conversation.
+#[derive(Clone, Debug, Default)]
+pub struct Draft {
+    pub text: TextEdit,
+    /// The Host has them; a `Send` names them.
+    pub images: Vec<ImageRef>,
+    pub files: Vec<FileRef>,
+}
+
+impl Draft {
+    pub fn is_empty(&self) -> bool {
+        self.text.text.trim().is_empty() && self.images.is_empty() && self.files.is_empty()
+    }
+}
+
+/// The drafts of this window. They are kept by connection too: two Hosts may have a session with the same key.
+#[derive(Debug, Default)]
+pub struct Boxes {
+    drafts: HashMap<(usize, String), Draft>,
+    /// The last message of the queue that the agent did not give back: the next stop interrupts the turn instead of asking for it again.
+    pub(crate) kept: Option<u64>,
+}
+
+impl Boxes {
+    pub(crate) fn forget(&mut self, connection: usize, session: &str) {
+        self.drafts.remove(&(connection, session.to_string()));
+    }
+}
+
+impl Model {
+    /// The box of the open conversation.
+    pub fn draft(&self) -> Option<&Draft> {
+        let key = (self.connection, self.open.clone()?);
+        self.boxes.drafts.get(&key)
+    }
+
+    pub fn draft_mut(&mut self) -> Option<&mut Draft> {
+        let key = (self.connection, self.open.clone()?);
+        Some(self.boxes.drafts.entry(key).or_default())
+    }
+
+    /// Puts this in the box of a conversation, before what is being written there, with the caret at the end. The one way in for whatever gives
+    /// words back or proposes them: a message being changed, one taken from the queue, one that was not sent.
+    pub fn fill(&mut self, session: &str, with: moe_proto::Draft) {
+        let key = (self.connection, session.to_string());
+        let draft = self.boxes.drafts.entry(key).or_default();
+        let both = [with.text.as_str(), draft.text.text.as_str()];
+        let both: Vec<&str> = both.into_iter().filter(|t| !t.is_empty()).collect();
+        let text = both.join("\n\n");
+        let end = text.len();
+        draft.text.replace_text(text);
+        draft.text.set_caret(end);
+        draft.images.splice(0..0, with.images);
+        draft.files.splice(0..0, with.files);
+    }
+
+    /// Whether something is written in this conversation, or attached, that would be lost if the box were given to something else.
+    pub fn has_draft(&self, session: &str) -> bool {
+        let key = (self.connection, session.to_string());
+        self.boxes.drafts.get(&key).is_some_and(|d| !d.is_empty())
+    }
+
+    /// Whether what is in the box can leave now. A conversation that is still being read waits: what it is about is not on screen.
+    pub fn may_send(&self) -> bool {
+        let read = self
+            .conversation()
+            .is_some_and(|(_, f)| f.load.shown().is_some());
+        read && self.draft().is_some_and(|d| !d.is_empty())
+    }
+
+    /// Sends what is in the box. While the agent works it joins the turn, or waits for its end when `later`.
+    pub(crate) fn submit(&mut self, now: f64, later: bool) -> Effects<Effect> {
+        let Some(session_id) = self.open.clone().filter(|_| self.may_send()) else {
+            return Effects::none();
+        };
+        let priority = self.running().then_some(if later {
+            Delivery::Later
+        } else {
+            Delivery::Next
+        });
+        let draft = self.draft_mut().map(std::mem::take).unwrap_or_default();
+        let command = Command::Send {
+            session_id,
+            message: draft.text.text.trim().to_string(),
+            priority,
+            images: draft.images,
+            files: draft.files,
+            uploads: vec![],
+        };
+        self.write(now, command, false)
+    }
+
+    /// The person's message that would be taken back first.
+    fn last_queued(&self) -> Option<&QueuedMessage> {
+        self.queue.shown()?.last()
+    }
+
+    /// Stops: the last message that waits comes back to the box; with none, the turn is interrupted.
+    pub(crate) fn halt(&mut self, now: f64) -> Effects<Effect> {
+        let Some(session_id) = self.open.clone() else {
+            return Effects::none();
+        };
+        let waits = self.last_queued().map(|m| (m.id, m.changing));
+        let command = match waits {
+            Some((id, changing)) if changing || self.acting_on(id) => return Effects::none(),
+            Some((message, _)) if self.boxes.kept != Some(message) => Command::ActOnQueued {
+                session_id,
+                message,
+                action: QueuedAction::Edit,
+            },
+            _ if self.running() && !self.stopping() => Command::Cancel { session_id },
+            _ => return Effects::none(),
+        };
+        self.write(now, command, false)
+    }
+
+    /// The agent of the open conversation was told to stop, and did not say yet that it did.
+    pub fn stopping(&self) -> bool {
+        let open = self.open.as_deref();
+        let mut all = self.pending.iter();
+        all.any(|p| matches!(&p.command, Command::Cancel { session_id } if Some(session_id.as_str()) == open))
+    }
+
+    /// The messages that left the box of this conversation and the Host did not answer yet.
+    pub fn leaving(&self, session: &str) -> impl Iterator<Item = (u64, &str)> {
+        self.pending.iter().filter_map(move |p| match &p.command {
+            Command::Send {
+                session_id,
+                message,
+                ..
+            } if session_id == session => Some((p.id, message.as_str())),
+            _ => None,
+        })
+    }
+
+    /// A message was not sent, or nobody knows: it comes back to the box it left.
+    pub(crate) fn give_back(&mut self, command: &Command) {
+        let Command::Send {
+            session_id,
+            message,
+            images,
+            files,
+            ..
+        } = command
+        else {
+            return;
+        };
+        let draft = moe_proto::Draft {
+            text: message.clone(),
+            images: images.clone(),
+            files: files.clone(),
+        };
+        self.fill(session_id, draft);
+    }
+}
+
+#[cfg(test)]
+#[path = "composer_tests.rs"]
+mod tests;

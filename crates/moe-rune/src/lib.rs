@@ -8,6 +8,7 @@ pub mod app;
 pub mod bare;
 pub mod cards;
 mod commands;
+pub mod composer;
 mod connection;
 pub mod fixture;
 pub mod load;

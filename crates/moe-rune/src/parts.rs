@@ -44,6 +44,9 @@ const OTHERS: &[Part] = &[
     Part::new("bulk-archive"),
     Part::new("bulk-delete"),
     Part::new("latest"),
+    // The box where a message is written.
+    Part::new("composer-send"),
+    Part::new("composer-stop"),
 ];
 
 /// The same, one for each of many: how the key starts.
@@ -76,6 +79,7 @@ const MANY: &[Part] = &[
     Part::theirs("run-"),
     Part::new("more-"),
     Part::new("whole-"),
+    Part::new("queue-edit-"),
     Part::new("queue-now-"),
     Part::new("queue-remove-"),
     Part::new("orch-send-"),

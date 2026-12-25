@@ -88,7 +88,7 @@ pub(crate) fn pressable(key: &str, e: El) -> El {
 }
 
 /// Its corners are `rest`, and `held` while it is pressed.
-fn springy(k: &Kit, key: &str, e: El, rest: f32, held: f32) -> El {
+pub(crate) fn springy(k: &Kit, key: &str, e: El, rest: f32, held: f32) -> El {
     let fast = moves(k).fast();
     let radius = if is_down(key) { held } else { rest };
     pressable(key, e)

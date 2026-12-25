@@ -142,6 +142,14 @@ impl Bare {
         self.turn();
     }
 
+    /// Writes this in the box of the open conversation, in place of what is there.
+    #[track_caller]
+    pub fn write(&mut self, words: &str) {
+        let draft = self.0.state.model.draft_mut();
+        let draft = draft.expect("no conversation is open");
+        draft.text.replace_text(words);
+    }
+
     /// Types the name of the project or of the group in its dialog.
     pub fn name(&mut self, words: &str) {
         self.0.state.asked.name.replace_text(words);

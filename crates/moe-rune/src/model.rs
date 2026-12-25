@@ -8,15 +8,16 @@ use std::sync::Arc;
 use moe_core::Img;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
-    BlobData, BoardSnapshotReply, BranchesReply, Command, Composer, Envelope, ErrorCode,
+    BlobData, BoardSnapshotReply, BranchesReply, Command, Composer, Draft, Envelope, ErrorCode,
     Event as Wire, GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown,
-    Notice as HostNotice, NoticesReply, ProjectsReply, ProtoError, QueuedMessage, Reply, RequestId,
-    Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus,
-    SessionsReply, TasksReply, TranscriptPage,
+    Notice as HostNotice, NoticesReply, ProjectsReply, ProtoError, QueuedAction, QueuedMessage,
+    Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted,
+    SessionStatus, SessionsReply, TasksReply, TranscriptPage,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
 use crate::cards::Cards;
+use crate::composer::Boxes;
 use crate::load::{Load, LoadError};
 pub use crate::talk::Conversation;
 use crate::talk::{self, Mark, Picture, Put};
@@ -270,6 +271,10 @@ pub struct Model {
     /// changes and, while there are some, every [`QUEUE_AFTER`].
     pub queue: Load<Vec<QueuedMessage>>,
     queue_at: Option<f64>,
+    /// What the box of the open conversation offers (engines, modes, commands), read together with the queue.
+    pub about: Option<Composer>,
+    /// What is written in each conversation.
+    pub boxes: Boxes,
     /// How many words for "thinking" were shown, and when the next one is due while nothing else says that the agent works.
     pub verb: u64,
     verb_at: Option<f64>,
@@ -338,6 +343,8 @@ impl Default for Model {
             tasks_at: None,
             queue: Load::default(),
             queue_at: None,
+            about: None,
+            boxes: Boxes::default(),
             verb: 0,
             verb_at: None,
             seen: 0..0,
@@ -396,6 +403,10 @@ pub enum Event {
     Failed(&'static str, String),
     /// The board of this project on GitHub is about to be read.
     Github(String),
+    /// Sends what is in the box of the open conversation, to wait for the end of the turn when `true`.
+    Submit(bool),
+    /// Takes back the last message that waits, or interrupts the turn.
+    Halt,
     /// Sends a command that changes something. The only way one leaves.
     Write(Command),
     /// Takes back what this notice says was done.
@@ -668,6 +679,11 @@ impl Model {
     /// Another connection, or the same one from the start. Nothing read from the old one stays: it may be another Host, and the ids of its
     /// requests start again from 1. The attempts go on counting, so no answer to an old one can fit.
     fn connect(&mut self, now: f64, to: usize) -> Effects<Effect> {
+        // Before anything else changes: these are for the boxes of the connection that is left.
+        let lost = std::mem::take(&mut self.pending);
+        for p in &lost {
+            self.give_back(&p.command);
+        }
         self.connection = to;
         self.link = None;
         self.opening = None;
@@ -684,7 +700,7 @@ impl Model {
         self.unsure = false;
         // What was done there cannot be undone from here, and what was not answered never will be.
         self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
-        for p in std::mem::take(&mut self.pending) {
+        for p in lost {
             self.tell(None, p.what, End::Unknown);
         }
         self.projects = Fetch::default();
@@ -709,6 +725,7 @@ impl Model {
         self.tasks_at = None;
         self.queue = Load::default();
         self.queue_at = None;
+        self.about = None;
         (self.seen, self.near_top, self.at_end) = (0..0, false, true);
     }
 
@@ -1018,11 +1035,18 @@ impl Model {
                 taken
             }
             Read::Queue(_) => {
-                let queue = answer.and_then(decode::<Composer>).map(|c| {
-                    let mine = c.queued.into_iter().filter(|m| m.system.is_none());
-                    mine.collect()
+                let mut about = answer.and_then(decode::<Composer>);
+                let queue = about.as_mut().map_err(|e| e.clone()).map(|c| {
+                    let all = std::mem::take(&mut c.queued);
+                    all.into_iter().filter(|m| m.system.is_none()).collect()
                 });
-                return if self.queue_came(now, attempt, queue) {
+                let waits = self.queue.waiting_for() == Some(attempt);
+                let about = about.ok().filter(|_| waits);
+                let other = about.is_some() && self.about != about;
+                if other {
+                    self.about = about;
+                }
+                return if self.queue_came(now, attempt, queue) || other {
                     Effects::one(Effect::Redraw)
                 } else {
                     Effects::none()
@@ -1092,7 +1116,7 @@ impl Model {
     }
 
     /// `back`: whether it can be undone.
-    fn write(&mut self, now: f64, command: Command, back: bool) -> Effects<Effect> {
+    pub(crate) fn write(&mut self, now: f64, command: Command, back: bool) -> Effects<Effect> {
         let what = writes::what(&command, self.listed());
         if self.cut_off() {
             self.refuse(&command);
@@ -1132,6 +1156,7 @@ impl Model {
 
     /// What only this window remembers of a write that was not done.
     fn refuse(&mut self, command: &Command) {
+        self.give_back(command);
         if let Command::EditSidebar {
             edit: LayoutOp::SetOpened(path, _),
         } = command
@@ -1158,7 +1183,10 @@ impl Model {
             undo,
             ..
         } = pending;
-        if matches!(command, Command::ActOnQueued { .. }) {
+        if matches!(
+            command,
+            Command::ActOnQueued { .. } | Command::Send { .. } | Command::Cancel { .. }
+        ) {
             self.look_at_queue(now);
         }
         let error = match answer {
@@ -1168,6 +1196,14 @@ impl Model {
         tracing::info!(write, ?error, "a write was not done");
         self.refuse(&command);
         if !is_offline(seq, &error) {
+            if let Command::ActOnQueued {
+                message,
+                action: QueuedAction::Edit,
+                ..
+            } = &command
+            {
+                self.boxes.kept = Some(*message);
+            }
             self.tell(None, what, End::Refused(error));
         } else if writes::leaves_no_trace(&command) {
             self.tell(None, what, End::NotSent);
@@ -1234,6 +1270,15 @@ impl Model {
                     effects.extend(self.ask(now, Read::DryRun(project.clone())));
                 }
             }
+            // Nobody waits any more for what the agent gave back.
+            Command::ActOnQueued {
+                ref session_id,
+                action: QueuedAction::Edit,
+                ..
+            } => match decode::<Draft>(reply) {
+                Ok(draft) => self.fill(session_id, draft),
+                Err(error) => tracing::warn!(?error, "a message came back unreadable"),
+            },
             Command::OpenFolder { ref app, .. } => self.folder_app.clone_from(app),
             // The Host may write the folder in its own way, and gives it a code.
             Command::AddProject { ref path } => {
@@ -1291,6 +1336,7 @@ impl Model {
             self.marks.remove(id);
             self.digests.remove(id);
             self.finished.remove(id);
+            self.boxes.forget(self.connection, id);
         }
     }
 
@@ -1349,6 +1395,8 @@ impl Model {
         self.finished.remove(&id);
         self.leave_talk();
         self.open = Some(id.clone());
+        // Its box is there from now on, empty or as it was left.
+        self.draft_mut();
         self.ask(now, Read::Conversation(id))
     }
 
@@ -1683,6 +1731,8 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.forget_github();
             m.ask(now, Read::Github(project))
         }
+        Event::Submit(later) => m.submit(now, later),
+        Event::Halt => m.halt(now),
         Event::Write(command) => m.write(now, command, true),
         Event::Undo(id) => {
             let Some(at) = m.notices.iter().position(|n| n.id == id) else {

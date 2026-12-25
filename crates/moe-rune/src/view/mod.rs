@@ -19,6 +19,7 @@ use crate::model::{Event, Patience, Read};
 use crate::tree::{Mark, card_of, folder, mark, project_name, project_of};
 use crate::writes::End;
 
+pub(crate) mod composer;
 mod conversation;
 pub mod github;
 mod project;

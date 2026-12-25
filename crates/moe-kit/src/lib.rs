@@ -7,6 +7,7 @@
 pub mod button;
 pub mod check;
 pub mod commands;
+pub mod composer;
 pub mod containers;
 pub mod controls;
 pub mod dialog;
