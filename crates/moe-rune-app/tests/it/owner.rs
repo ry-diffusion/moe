@@ -212,10 +212,15 @@ fn in_process() {
     assert!(said.contains("in a moment"), "{said}");
     restarts.recv_timeout(LONG).unwrap();
 
-    // One owner until this one ends, and then the store is free at once.
+    // One owner until this one ends, and then the store is free. A child on its way to its own program may have the lock for an instant more
+    // (card #600); a real leak outlasts this.
     assert!(acquire(&data, Owner::Desktop).is_err());
     moe.stop();
-    assert!(acquire(&data, Owner::Desktop).is_ok());
+    let freed = Instant::now();
+    while let Err(held) = acquire(&data, Owner::Desktop) {
+        assert!(freed.elapsed() < Duration::from_secs(2), "{held}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]

@@ -1567,9 +1567,9 @@ mod host_tests {
         let moe = temp_project("bundle-task");
         std::fs::create_dir_all(moe.join(".git")).unwrap();
         std::fs::create_dir_all(moe.join(".moe")).unwrap();
-        std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle\"\nqueue = \"other\"\non = \"local\"\ncmd = \"touch built${args}\"\n").unwrap();
+        std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle\"\nqueue = \"other\"\non = \"local\"\ncmd = \"touch built ${args}\"\n").unwrap();
         run_bundle(&moe, "rune").unwrap();
-        assert!(moe.join("builtrune").is_file(), "the same kind of app");
+        assert!(moe.join("built").is_file() && moe.join("rune").is_file(), "with its argument");
         let listed = crate::run_task::tracked().into_iter().find(|r| r.name == "bundle" && r.project == moe.display().to_string()).expect("the status knows the run");
         assert_eq!((listed.session, listed.card), (None, None));
 
