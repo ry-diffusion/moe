@@ -11,11 +11,11 @@ use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
     BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardView,
     Command, Composer, DesignFrames, Draft, Envelope, ErrorCode, Event as Wire, FoundItems,
-    GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown, Mentions,
-    Notice as HostNotice, NoticesReply, Places, ProjectsReply, ProtoError, QueuedAction,
-    QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
-    SessionStarted, SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply,
-    TranscriptPage, Watch,
+    GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp, Markdown, Mentions,
+    Notice as HostNotice, NoticesReply, Places, Preferences, ProjectCreated, ProjectPlan,
+    ProjectSetup, ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reply, RequestId,
+    Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus,
+    SessionsReply, StartState, TaskOutput, TasksReply, TranscriptPage, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -30,6 +30,7 @@ pub use crate::talk::Conversation;
 use crate::talk::{self, Mark, Picture, Put};
 use crate::tree::{self, Filter, Look, Row, Tab};
 use crate::writes::{self, End, Notice, Pending};
+use crate::{create, group};
 
 /// A skeleton shows only when the answer takes longer than this, so a fast one does not flash (plan: a first value, to tune in use).
 pub const SKELETON_AFTER: f64 = 0.12;
@@ -37,6 +38,8 @@ pub const SKELETON_AFTER: f64 = 0.12;
 pub const SLOW_AFTER: f64 = 10.0;
 /// How long a Host that was asked to open is waited for before the button can be pressed again.
 pub const OPEN_AGAIN_AFTER: f64 = 20.0;
+/// How often the steps a person does outside Moe are looked at again.
+pub const SETUP_AFTER: f64 = 2.0;
 /// What is typed is looked for in the conversations once the typing stops for this long.
 pub const SEARCH_AFTER: f64 = 0.2;
 /// How long what was done offers to be undone.
@@ -126,6 +129,14 @@ pub enum Read {
     Github(String),
     /// What would go there and come back, with the choices as they are saved.
     DryRun(String),
+    /// Who is in this group chat, and who is at work there.
+    Group(String),
+    /// The bots that "@" calls.
+    Bots,
+    /// What Moe would make of this idea, in this folder or else where the last one went.
+    Plan(String, Option<String>),
+    /// What is left to the person for this new project.
+    Setup(String),
 }
 
 impl Read {
@@ -230,6 +241,17 @@ impl Read {
                 project: project.clone(),
             },
             Read::DryRun(project) => Command::PreviewGithubBoard {
+                project: project.clone(),
+            },
+            Read::Group(key) => Command::GetGroup {
+                session_id: key.clone(),
+            },
+            Read::Bots => Command::GetPreferences,
+            Read::Plan(idea, parent) => Command::PlanProject {
+                idea: idea.clone(),
+                parent: parent.clone(),
+            },
+            Read::Setup(project) => Command::GetProjectSetup {
                 project: project.clone(),
             },
         }
@@ -449,6 +471,10 @@ pub struct Model {
     pub lanes_rev: u64,
     /// As the Host confirmed them; [`Model::board_settings`] has what is on its way too.
     pub settings: Fetch<BoardSettings>,
+    /// Who is in the open group chat, and the bots.
+    pub chat: group::Chat,
+    /// An app being made from an idea.
+    pub create: create::Create,
     pub sheets: Sheets,
     /// The frames a card can be linked to, of the project they were asked for.
     pub frames: Option<(String, Fetch<DesignFrames>)>,
@@ -537,6 +563,8 @@ impl Default for Model {
             lanes: Arc::default(),
             lanes_rev: 0,
             settings: Fetch::default(),
+            chat: group::Chat::default(),
+            create: create::Create::default(),
             sheets: Sheets::default(),
             frames: None,
             card: None,
@@ -631,6 +659,12 @@ pub enum Event {
     Hold(bool),
     /// Opens or closes a part of the open conversation.
     Mark(Mark),
+    /// Shows the screen of a new app, in the place of what is there.
+    Create,
+    /// The new app goes in this folder.
+    CreateIn(String),
+    /// Back from the plan to the idea.
+    EditIdea,
     /// Ask again: the retry button, or the reload button.
     Again(Read),
     /// The request for `attempt` left with this id.
@@ -919,6 +953,8 @@ impl Model {
         let opening = self.opening.map(|since| since + OPEN_AGAIN_AFTER);
         let search = self.search.as_ref().and_then(|s| s.at.or(s.hits.due()));
         let one = [
+            self.group_due(),
+            self.create_due(),
             self.sessions.due(),
             self.projects.due(),
             open,
@@ -960,6 +996,10 @@ impl Model {
         match &read {
             // The list is the window's own structure: its skeleton is there from the first frame.
             Read::Sessions => self.sessions.begin(attempt, now, Patience::Waiting),
+            Read::Group(key) => self.begin_group(key, attempt, now),
+            Read::Bots => self.chat.bots.begin(attempt, now, Patience::Quiet),
+            Read::Plan(idea, _) => self.begin_plan(idea, attempt, now),
+            Read::Setup(_) => self.begin_setup(attempt, now),
             Read::Projects => self.projects.begin(attempt, now, Patience::Waiting),
             Read::Digest(key) => self.digests.entry(key.clone()).or_default().begin(attempt),
             Read::Search(words) => match &mut self.search {
@@ -1072,6 +1112,8 @@ impl Model {
         self.opening = None;
         self.open = None;
         self.started = None;
+        self.chat = group::Chat::default();
+        self.create = create::Create::default();
         self.back.clear();
         self.forward.clear();
         self.folds.clear();
@@ -1419,6 +1461,7 @@ impl Model {
         if let Some(f) = self.found.as_mut().filter(|f| f.hits.load.is_offline()) {
             f.at = Some(now);
         }
+        effects.extend(self.relink_group_and_create(now));
         if self
             .output
             .as_ref()
@@ -1448,6 +1491,21 @@ impl Model {
         };
         let answer = answer.map_err(|e| refused(seq, e));
         let taken = match &read {
+            Read::Group(key) => {
+                self.group_came(now, key, attempt, answer.and_then(decode::<Group>))
+            }
+            Read::Bots => {
+                let bots = answer.and_then(decode::<Preferences>).map(|p| p.bots);
+                self.chat.bots.load.finish(attempt, bots)
+            }
+            Read::Plan(..) => {
+                let plan = answer.and_then(decode::<ProjectPlan>);
+                self.create.plan.load.finish(attempt, plan)
+            }
+            Read::Setup(_) => {
+                let setup = answer.and_then(decode::<ProjectSetup>);
+                self.setup_came(now, attempt, setup)
+            }
             Read::Sessions => {
                 let list = answer.and_then(decode::<SessionsReply>).map(|r| r.sessions);
                 self.sessions.load.finish(attempt, list)
@@ -1978,7 +2036,15 @@ impl Model {
             effects.extend(self.ask(now, read));
         }
         match command {
+            Command::CreateProject { .. } => {
+                match decode::<ProjectCreated>(reply) {
+                    Ok(made) => effects.extend(self.created(now, made)),
+                    Err(error) => tracing::warn!(?error, "a project was made without its name"),
+                }
+                return effects;
+            }
             Command::NewSession { .. }
+            | Command::StartChat { .. }
             | Command::ForkSession { .. }
             | Command::ForkSessionAt { .. }
             | Command::NewProject { .. }
@@ -2167,14 +2233,21 @@ impl Model {
 
     /// Shows the board of this project in the place of the conversation, which is then the one to go back to.
     fn show_board(&mut self, now: f64, project: String) -> Effects<Effect> {
+        self.put_away();
+        self.leave_create();
+        self.board = Some(project.clone());
+        self.settings = Fetch::default();
+        self.ask(now, Read::Board(project))
+    }
+
+    /// Leaves the conversation or the board, for a screen that takes their place.
+    pub(crate) fn put_away(&mut self) {
         if let Some(left) = self.open.take() {
             self.back.push(left);
             self.forward.clear();
             self.leave_talk();
         }
-        self.board = Some(project.clone());
-        self.settings = Fetch::default();
-        self.ask(now, Read::Board(project))
+        self.board = None;
     }
 
     /// Shows this conversation, without a word about how it was reached.
@@ -2182,6 +2255,7 @@ impl Model {
         self.finished.remove(&id);
         self.leave_talk();
         self.board = None;
+        self.leave_create();
         self.open = Some(id.clone());
         // Its box is there from now on, empty or as it was left.
         self.draft_mut();
@@ -2317,8 +2391,12 @@ impl Model {
                 id: Some(id),
                 error,
             } => self.answered(now, id, env.seq, Err(error)),
-            Wire::SessionUpserted { session } => self.upserted(now, session),
+            Wire::SessionUpserted { session } => {
+                self.group_changed(now);
+                self.upserted(now, session)
+            }
             Wire::StatusChanged { session_id, status } => {
+                self.group_changed(now);
                 if status != SessionStatus::Running {
                     self.settle(&session_id);
                 }
@@ -2337,7 +2415,12 @@ impl Model {
                 session_id,
                 index,
                 item,
-            } => self.item(now, session_id, index, item, true),
+            } => {
+                if self.open.as_ref() == Some(&session_id) {
+                    self.group_changed(now);
+                }
+                self.item(now, session_id, index, item, true)
+            }
             Wire::ItemUpdated {
                 session_id,
                 index,
@@ -2625,6 +2708,12 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.ask_card(now, id)
         }
         Event::Submit(later) => m.submit(now, later),
+        Event::Create => m.show_create(),
+        Event::CreateIn(parent) => m.create_in(now, parent),
+        Event::EditIdea => {
+            m.create.plan = Fetch::default();
+            Effects::one(Effect::Redraw)
+        }
         Event::Halt => m.halt(now),
         Event::Reply(with) => m.reply(now, with),
         Event::Places => m.look_at_places(now, true),
@@ -2703,6 +2792,8 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.github.tick(now) | m.dry_run.tick(now);
             changed |= m.cards.tick(now) && m.board.is_some();
             changed |= m.settings.tick(now) | m.sheets.tick(now);
+            changed |= m.chat.bots.tick(now) | m.create.plan.tick(now) | m.create.setup.tick(now);
+            changed |= m.chat.members.as_mut().is_some_and(|g| g.1.tick(now));
             changed |= m.frames.as_mut().is_some_and(|f| f.1.tick(now));
             if let Some(c) = &mut m.card {
                 changed |= c.full.tick(now) | c.log.tick(now);
@@ -2730,6 +2821,8 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             effects.extend(m.look_at_places(now, false));
             effects.extend(m.look_for_names(now));
             effects.extend(m.look_at_attached(now));
+            effects.extend(m.ask_group(now));
+            effects.extend(m.ask_setup(now));
             if let Some(words) = words {
                 effects.extend(m.ask(now, Read::Search(words)));
             }
