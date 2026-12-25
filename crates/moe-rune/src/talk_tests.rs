@@ -490,3 +490,181 @@ fn what_is_done_to_a_message_that_waits_is_seen_and_then_read_again() {
     run(&mut m, 1.3, reply(80, queue(&[8])), 0);
     assert_eq!(waits(&m), [8]);
 }
+
+/// The agent of a session with messages, in a turn that started this long ago. `None` is a Host that does not tell.
+fn in_turn(m: &mut Model, ago: Option<i64>) {
+    let mut s = fixture::session(0);
+    let place = s.place.get_or_insert_default();
+    place.turn_started = ago.map(|secs| crate::tree::unix_now() - secs);
+    place.last_activity = ago.and(place.last_activity);
+    run(m, 0.0, arrived(Wire::SessionUpserted { session: s }), 0);
+}
+
+#[test]
+fn the_time_of_a_turn_is_right_for_who_comes_in_the_middle_and_moves_by_itself() {
+    let steps = || vec![ask("a"), tool("t1"), tool("t2")];
+    let mut m = open(0, steps());
+    in_turn(&mut m, Some(3_600));
+    let secs = m.turn_secs().unwrap();
+    assert!((3_600..3_610).contains(&secs), "{secs}");
+    run(&mut m, 1.0, Event::Tick, 0);
+    assert_eq!(m.turn_at, Some(2.0), "it says seconds");
+    assert!(m.due().is_some_and(|at| at <= 2.0));
+
+    let next = |m: &mut Model, now| step(m, now, Event::Tick).into_iter().collect::<Vec<_>>();
+    assert_eq!(next(&mut m, 2.0), [Effect::Redraw]);
+
+    // Nothing is said in the first minute, and nothing is drawn again for it.
+    let mut m = open(0, steps());
+    in_turn(&mut m, Some(5));
+    assert!(m.turn_secs().unwrap() < TURN_SAID);
+    run(&mut m, 1.0, Event::Tick, 0);
+    assert_eq!(next(&mut m, 2.0), []);
+
+    // The clock of the Host is ahead.
+    in_turn(&mut m, Some(-90));
+    assert_eq!(m.turn_secs(), Some(0));
+
+    // One step has no such line, a turn that ended has no time, and an older Host tells none.
+    let mut one = open(0, vec![ask("a"), tool("t1")]);
+    in_turn(&mut one, Some(3_600));
+    assert_eq!(one.turn_secs(), None);
+    in_turn(&mut m, None);
+    assert_eq!(m.turn_secs(), None);
+    in_turn(&mut m, Some(3_600));
+    run(&mut m, 2.0, status(SessionStatus::Idle), 0);
+    run(&mut m, 2.0, Event::Tick, 0);
+    assert_eq!((m.turn_secs(), m.turn_at), (None, None));
+}
+
+fn made() -> moe_core::Artifact {
+    moe_core::Artifact {
+        id: "plano".into(),
+        kind: "markdown".into(),
+        title: "Plano".into(),
+        content: "# Plano".into(),
+        version: 1,
+    }
+}
+
+fn shown(a: &moe_core::Artifact) -> Item {
+    Item::Artifact {
+        id: a.id.clone(),
+        version: a.version,
+    }
+}
+
+fn details_asked(effects: Effects<Effect>) -> Vec<(usize, rune::machine::Attempt)> {
+    let all = effects.into_iter();
+    all.filter_map(|e| match e {
+        Effect::Ask {
+            read: Read::Details(key, at),
+            attempt,
+        } => {
+            assert_eq!(key, KEY);
+            Some((at, attempt))
+        }
+        _ => None,
+    })
+    .collect()
+}
+
+fn answered(m: &mut Model, at: usize, attempt: rune::machine::Attempt, page: TranscriptPage) {
+    let read = Read::Details(KEY.into(), at);
+    let id = RequestId(7_000);
+    run(m, 1.0, Event::Sent { id, read, attempt }, 0);
+    run(m, 1.0, reply(7_000, page), 0);
+}
+
+#[test]
+fn what_no_event_brings_is_asked_for_once_when_its_item_comes() {
+    let mut m = open(0, vec![ask("a")]);
+    let asked = details_asked(step(&mut m, 1.0, new(1, shown(&made()))));
+    let [(1, attempt)] = asked[..] else {
+        panic!("{asked:?}")
+    };
+    assert_eq!(talk(&m).artifact("plano", 1), None);
+    let page = TranscriptPage {
+        items: vec![moe_proto::IndexedItem {
+            index: 1,
+            item: shown(&made()),
+        }],
+        total: 2,
+        has_more: true,
+        loaded: true,
+        artifacts: vec![made()],
+        ..TranscriptPage::default()
+    };
+    let before = talk(&m).items.clone();
+    answered(&mut m, 1, attempt, page);
+    assert_eq!(talk(&m).artifact("plano", 1), Some(&made()));
+    assert_eq!(talk(&m).items, before, "only what is said of it is taken");
+    let again = step(&mut m, 2.0, grown(1, shown(&made())));
+    assert!(details_asked(again).is_empty());
+
+    // A picture: once, also when the Host does not know its size.
+    let seen = |text: &str| Item::Agent {
+        text: text.into(),
+        images: vec![Img::new("image/png", b"new".to_vec())],
+    };
+    assert_eq!(details_asked(step(&mut m, 3.0, new(2, seen("a")))).len(), 1);
+    assert!(details_asked(step(&mut m, 3.0, grown(2, seen("ab")))).is_empty());
+    assert!(details_asked(step(&mut m, 3.0, new(3, say("so")))).is_empty());
+}
+
+#[test]
+fn what_is_said_of_an_item_stays_when_other_pages_come() {
+    let of = |base: usize, items: Vec<Item>, artifacts: Vec<_>, checkpoints: Vec<usize>| {
+        let sizes = [(format!("p{base}"), (30, 20))];
+        Conversation::of_page(TranscriptPage {
+            items: (base..)
+                .zip(items)
+                .map(|(index, item)| moe_proto::IndexedItem { index, item })
+                .collect(),
+            artifacts,
+            checkpoints,
+            image_sizes: sizes.into(),
+            ..TranscriptPage::default()
+        })
+    };
+    let newest = || of(2, vec![ask("b"), shown(&made())], vec![made()], vec![]);
+    let mut c = newest();
+    assert!(c.put_older(of(0, vec![ask("a"), say("so")], vec![], vec![0])));
+    let c = c.renewed(newest());
+    assert_eq!(c.artifact("plano", 1), Some(&made()));
+    assert_eq!(c.artifact("plano", 2), None);
+    let copies = [0, 1, 2].map(|at| c.copy_at(at));
+    assert_eq!(copies, [Some(true), None, Some(false)]);
+    for sha in ["p0", "p2"] {
+        assert_eq!(c.size_of(&Picture::Content(sha.into())), Some([30, 20]));
+    }
+    assert_eq!(c.size_of(&Picture::Content("other".into())), None);
+}
+
+#[test]
+fn whether_the_files_can_go_back_is_what_the_host_says_last() {
+    let mut m = open(0, vec![ask("a")]);
+    in_turn(&mut m, Some(5));
+    assert_eq!(m.copy_at(0), FilesCopy::Missing);
+    let asked = details_asked(step(&mut m, 1.0, Event::Copy(0)));
+    let [(0, attempt)] = asked[..] else {
+        panic!("{asked:?}")
+    };
+    let page = TranscriptPage {
+        items: vec![moe_proto::IndexedItem {
+            index: 0,
+            item: ask("a"),
+        }],
+        total: 1,
+        loaded: true,
+        checkpoints: vec![0],
+        ..TranscriptPage::default()
+    };
+    answered(&mut m, 0, attempt, page);
+    assert_eq!(m.copy_at(0), FilesCopy::Kept);
+    // One that has just come was not told of yet.
+    run(&mut m, 2.0, new(1, ask("b")), 0);
+    assert_eq!(m.copy_at(1), FilesCopy::Asked);
+    in_turn(&mut m, None);
+    assert_eq!(m.copy_at(0), FilesCopy::Untold);
+}

@@ -104,6 +104,12 @@ pub struct Times {
     pub failed: bool,
 }
 
+/// Now, in the seconds a Host tells its times in.
+pub(crate) fn unix_now() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
 pub fn times_of(s: &SessionInfo) -> Times {
     let place = s.place.as_ref();
     Times {

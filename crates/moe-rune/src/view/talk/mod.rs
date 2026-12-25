@@ -17,6 +17,7 @@ use crate::model::Event;
 use crate::talk::{Conversation, Mark, agent_name};
 
 pub(super) mod acts;
+mod artifact;
 pub(super) mod ask;
 pub(super) mod group;
 mod items;
@@ -143,19 +144,31 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
     }
 }
 
-/// Under everything else: that the agent works, what it waits for, and what waits for it.
+/// Why the agent failed, where the current interface says it: among the items, whose last error is the reason. This is for when that error is
+/// not in the part of the conversation that is here.
+fn failure(t: Talk<'_>) -> Option<El> {
+    let place = t.info?.place.as_ref().filter(|p| p.failed)?;
+    let why = place.failure.as_deref()?;
+    let works = t.s.model.running() || t.s.model.starts();
+    let told = t.c.items.iter().any(|i| matches!(i, Item::Error { .. }));
+    (!works && !told).then(|| items::trouble(t, t.c.end(), why))
+}
+
+/// Under everything else: why the agent failed, that it works, what it waits for, and what waits for it.
 fn after(t: Talk<'_>) -> Option<El> {
     let queue = queue::waiting(t);
     let thinking = thinking(t);
     let awaited = t.s.model.watches().iter().map(|w| acts::awaited(t, w));
     let awaited: Vec<El> = awaited.collect();
-    if thinking.is_none() && queue.is_empty() && awaited.is_empty() {
+    let failure = failure(t);
+    if failure.is_none() && thinking.is_none() && queue.is_empty() && awaited.is_empty() {
         return None;
     }
     // A message of a group reaches the edge; this does not.
     let room = if t.is_group() { SP_4 } else { 0.0 };
     let all = col().w_full().px(room).pt(SP_2).gap(SP_2);
-    Some(all.children(thinking).children(awaited).children(queue))
+    let all = all.children(failure).children(thinking);
+    Some(all.children(awaited).children(queue))
 }
 
 /// A conversation nothing was said in yet may have messages that wait.

@@ -15,7 +15,7 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::ButtonVariant;
 
 use super::words::{Sent, copy, file_of, markdown, pictures, sent};
-use super::{Talk, acts, going_of, plain, steps, thought, turn};
+use super::{Talk, acts, artifact, going_of, plain, steps, thought, turn};
 use crate::app::State;
 use crate::model::Event;
 use crate::talk::{Mark, Picture};
@@ -52,17 +52,7 @@ pub(super) fn item(t: Talk<'_>, at: usize, item: &Item) -> El {
         Item::Plan(steps) => plan(t, at, steps),
         Item::Permission(p) => permission(t, p),
         Item::Orchestrator { decision, sent } => decided(t, at, decision, *sent),
-        // Its title and its kind are not in the protocol yet.
-        Item::Artifact { id, version } => {
-            let open = acts::of_artifact(t, at).into_iter().collect();
-            look::file(
-                k,
-                &icons::FILE_TEXT,
-                id.clone(),
-                format!("v{version}"),
-                open,
-            )
-        }
+        Item::Artifact { id, version } => artifact::card(t, at, id, *version),
         Item::Files { caption, files } => delivered(t, at, caption, files),
         Item::Error { text } => trouble(t, at, text),
         Item::Compact {

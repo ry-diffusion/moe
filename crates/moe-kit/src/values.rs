@@ -174,6 +174,9 @@ pub const CHART_H: f32 = z(240.0);
 pub const THUMB_H: f32 = LEAD_BASE;
 pub const THUMB_W: f32 = z(40.0);
 pub const FILE_W: f32 = z(440.0);
+/// The card of an artifact, and the tallest a drawing is in what it opens (`artifacts.rs`).
+pub const ARTIFACT_W: f32 = z(332.0);
+pub const ARTIFACT_DRAWING_H: f32 = z(520.0);
 pub const FILE_ICON: f32 = z(36.0);
 pub const PLAN_W: f32 = z(56.0);
 /// The light over the bar of a plan that is worked on: how strong it is, and the seconds it takes to cross.
@@ -803,6 +806,13 @@ mod tests {
         ("chart", "artifacts.rs", "div().w_full().h(z(", CHART_H),
         ("thumb", "chat_look.rs", "THUMB_MAX_W: f32 = ", THUMB_W),
         ("file", "present.rs", ".max_w(z(", FILE_W),
+        ("artifact", "artifacts.rs", ".w(z(", ARTIFACT_W),
+        (
+            "artifact drawing",
+            "artifacts.rs",
+            "svg_view(&a.content, ",
+            ARTIFACT_DRAWING_H,
+        ),
         ("file icon", "present.rs", ".size(z(", FILE_ICON),
         (
             "plan bar",

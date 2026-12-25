@@ -970,28 +970,52 @@ pub fn plan_step(k: &Kit, is: Going, said: String) -> El {
         .child(words)
 }
 
-/// A picture, whole and never larger than it is, or the room kept for it with why it is not there.
-pub fn picture(k: &Kit, name: &str, image: Option<&Image>, high: f32, why: String) -> El {
+/// How wide a picture of this size is drawn, whole, never larger than it is nor taller than `high`, and its proportions.
+fn fit([w, h]: [f32; 2], high: f32) -> (f32, f32) {
+    let (w, h) = (w * ZOOM, h * ZOOM);
+    (w * (high / h).min(TALK_W / w).min(1.0), w / h)
+}
+
+/// A picture, whole and never larger than it is, or the room kept for it with why it is not there. `room` is its size when that is known
+/// before it comes: the room is then exactly what the picture takes, so nothing moves when it lands.
+pub fn picture(
+    k: &Kit,
+    name: &str,
+    image: Option<&Image>,
+    room: Option<[u32; 2]>,
+    high: f32,
+    why: String,
+) -> El {
     let frame = |e: El| e.radius(RAD_SM).border(LINE, k.c.border_muted);
+    let there = |[w, h]: &[f32; 2]| *w > 0.0 && *h > 0.0;
+    let of = |(wide, ratio): (f32, f32)| frame(row()).w(wide).max_w_full().aspect_ratio(ratio);
     let ready = image.filter(|i| i.is_ready());
     let size = ready.and_then(|i| Some((i, i.intrinsic_size().or(i.size().map(points))?)));
-    let Some((image, [w, h])) = size.filter(|(_, [w, h])| *w > 0.0 && *h > 0.0) else {
-        return frame(row())
-            .size(PICTURE_W, PICTURE_H.min(high))
-            .fill(k.c.layer_03)
-            .items_center()
-            .justify_center()
-            .child(text(why).font(k.ty.small).color(k.c.text_muted).px(SP_2));
+    if let Some((image, size)) = size.filter(|(_, size)| there(size)) {
+        return of(fit(size, high))
+            .role("img")
+            .label(name.to_string())
+            .pixels_fit(image.pixels(), SurfaceFit::Fit);
+    }
+    let said = text(why.clone())
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .px(SP_2);
+    let known = room.map(points).filter(there).map(|size| fit(size, high));
+    let (room, fits) = match known {
+        // In the room of a small picture the words would be cut: only a screen reader says them there.
+        Some((wide, ratio)) => (
+            of((wide, ratio)),
+            wide >= PICTURE_W && wide / ratio >= LEAD_SM,
+        ),
+        None => (frame(row()).size(PICTURE_W, PICTURE_H.min(high)), true),
     };
-    let (w, h) = (w * ZOOM, h * ZOOM);
-    let shown = (high / h).min(TALK_W / w).min(1.0);
-    frame(el())
-        .role("img")
-        .label(name.to_string())
-        .w(w * shown)
-        .max_w_full()
-        .aspect_ratio(w / h)
-        .pixels_fit(image.pixels(), SurfaceFit::Fit)
+    room.role("img")
+        .label(why)
+        .fill(k.c.layer_03)
+        .items_center()
+        .justify_center()
+        .children(fits.then_some(said))
 }
 
 fn points([w, h]: [u32; 2]) -> [f32; 2] {
@@ -1130,6 +1154,89 @@ pub fn file(k: &Kit, i: &'static Icon, name: String, about: String, acts: Vec<El
         .children(acts)
 }
 
+/// An artifact the agent made: its kind as an icon, its title and what it is. A press shows what is in it; the caller adds `on_press`. `open`
+/// while that is on screen.
+pub fn artifact(
+    k: &Kit,
+    key: String,
+    i: &'static Icon,
+    title: String,
+    about: String,
+    open: bool,
+) -> El {
+    let slot = row()
+        .size(ROW_LIST, ROW_LIST)
+        .radius(RAD_SM)
+        .fill(k.c.pressed)
+        .items_center()
+        .justify_center()
+        .child(icon(i, GLYPH).color(k.c.text_accent).a11y_hidden());
+    let name = format!("{title}, {about}");
+    let line = if open {
+        k.c.border_active
+    } else {
+        k.c.border_base
+    };
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .shrink()
+        // What it opens has the title whole.
+        .trace_name(CUT)
+        .child(
+            text(title)
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .truncate(),
+        )
+        .child(
+            text(about)
+                .font(k.ty.text_small)
+                .color(k.c.text_faint)
+                .truncate(),
+        );
+    let card = row()
+        .key(key)
+        .w(ARTIFACT_W)
+        .max_w_full()
+        .padding(SP_3)
+        .gap(SP_3)
+        .items_center()
+        .radius(RAD_MD)
+        .border(LINE, line)
+        .fill(k.c.layer_01)
+        .hover_fill(k.c.layer_02)
+        .child(slot)
+        .child(words);
+    pressed(k, card, name)
+}
+
+/// The lines of a patch as it was written: the ones that came and the ones that left in their colours.
+pub fn patch(k: &Kit, said: &str) -> El {
+    let line = |l: &str| {
+        let ink = if l.starts_with('+') && !l.starts_with("+++") {
+            Some(k.c.success.fg)
+        } else if l.starts_with('-') && !l.starts_with("---") {
+            Some(k.c.danger.fg)
+        } else {
+            None
+        };
+        // An empty line is as high as the others.
+        let words = if l.is_empty() { " " } else { l };
+        let words = text(words.to_string())
+            .font(k.ty.mono)
+            .wrap()
+            .w_full()
+            .px(SP_2)
+            .selectable(true);
+        match ink {
+            Some(ink) => words.color(ink).fill(ink.alpha(0.08)),
+            None => words.color(k.c.text_base),
+        }
+    };
+    col().w_full().children(said.lines().map(line))
+}
+
 /// A piece of a design: its picture, its name, where it is in the document, and what there is to say of it.
 pub fn design(
     k: &Kit,
@@ -1255,4 +1362,24 @@ pub fn cornered(block: El, corner: El) -> El {
 /// Moves are only for what came while the conversation was on screen.
 pub fn arrives(e: El) -> El {
     e.transition(fade())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The room kept for a picture and the picture itself are both made by [`fit`], from the same numbers.
+    #[test]
+    fn a_picture_is_whole_never_larger_than_it_is_and_never_taller_than_its_place() {
+        let near = |(w, r): (f32, f32), (wide, ratio): (f32, f32)| {
+            assert!(
+                (w - wide).abs() < 0.01 && (r - ratio).abs() < 0.01,
+                "{w} {r}"
+            );
+        };
+        near(fit([100.0, 50.0], IMAGE_H), (100.0 * ZOOM, 2.0));
+        near(fit([4000.0, 1000.0], IMAGE_H), (TALK_W, 4.0));
+        near(fit([1000.0, 4000.0], IMAGE_H), (IMAGE_H / 4.0, 0.25));
+        near(fit([1000.0, 4000.0], STRIP_H), (STRIP_H / 4.0, 0.25));
+    }
 }

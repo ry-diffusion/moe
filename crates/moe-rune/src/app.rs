@@ -101,6 +101,8 @@ pub enum Surface {
     Map,
     /// The question before the open conversation goes back to this message.
     Rewind(usize),
+    /// What is in the artifact whose card is at this place of the open conversation.
+    Artifact(usize),
     /// The end of the log of a run.
     Output,
     /// The plan and the chapters of the open conversation.
@@ -118,6 +120,7 @@ impl Surface {
             self,
             Surface::Step(_)
                 | Surface::Rewind(_)
+                | Surface::Artifact(_)
                 | Surface::Output
                 | Surface::Plan
                 | Surface::Picture
@@ -630,6 +633,61 @@ pub fn app(state: State) -> App<State> {
             ("rewind", |s| {
                 fixture::talk(s, Scenario::Queue, |s, _| {
                     s.surface = Some(Surface::Rewind(3));
+                });
+            }),
+            ("rewind-chat", |s| {
+                fixture::talk(s, Scenario::Queue, |s, _| {
+                    s.surface = Some(Surface::Rewind(0));
+                });
+            }),
+            ("rewind-old-host", |s| {
+                fixture::talk(s, Scenario::OldQueue, |s, _| {
+                    s.surface = Some(Surface::Rewind(0));
+                });
+            }),
+            ("things-old-host", |s| {
+                fixture::talk(s, Scenario::OldThings, |_, _| ());
+            }),
+            ("working", |s| {
+                fixture::talk(s, Scenario::Working, |_, _| ());
+            }),
+            ("broken", |s| {
+                fixture::talk(s, Scenario::Broken, |_, _| ());
+            }),
+            ("pictures-wait", |s| {
+                fixture::talk(s, Scenario::PicturesNoAnswer, |_, _| ());
+            }),
+            ("artifacts", |s| {
+                fixture::talk(s, Scenario::Artifacts, |_, _| ());
+            }),
+            ("artifact-page", |s| {
+                fixture::talk(s, Scenario::Artifacts, |s, _| {
+                    s.surface = Some(Surface::Artifact(1));
+                });
+            }),
+            ("artifact-text", |s| {
+                fixture::talk(s, Scenario::Artifacts, |s, _| {
+                    s.surface = Some(Surface::Artifact(2));
+                });
+            }),
+            ("artifact-drawing", |s| {
+                fixture::talk(s, Scenario::Artifacts, |s, _| {
+                    s.surface = Some(Surface::Artifact(3));
+                });
+            }),
+            ("artifact-chart", |s| {
+                fixture::talk(s, Scenario::Artifacts, |s, _| {
+                    s.surface = Some(Surface::Artifact(4));
+                });
+            }),
+            ("artifact-bad-chart", |s| {
+                fixture::talk(s, Scenario::Artifacts, |s, _| {
+                    s.surface = Some(Surface::Artifact(5));
+                });
+            }),
+            ("artifact-diff", |s| {
+                fixture::talk(s, Scenario::Artifacts, |s, _| {
+                    s.surface = Some(Surface::Artifact(6));
                 });
             }),
             ("run-output", |s| {
