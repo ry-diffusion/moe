@@ -1870,7 +1870,9 @@ impl Model {
             }
             _ => {}
         }
-        if undo.is_some() || writes::is_told(&command) {
+        // Sent from the board: no conversation on the screen shows it.
+        let unseen = matches!(command, Command::Send { .. }) && self.board.is_some();
+        if undo.is_some() || unseen || writes::is_told(&command) {
             self.tell(Some(now + UNDO_AFTER), what, End::Done { undo });
         }
         effects

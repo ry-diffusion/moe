@@ -172,7 +172,7 @@ pub fn lane(k: &Kit, key: &str, l: &Lane, head: El, body: Option<El>) -> El {
     if l.folded == Some(true) {
         base.w(PAUSED_W).min_w(PAUSED_W)
     } else {
-        base.min_w(LANE_W).grow(1.0)
+        base.w(LANE_W).min_w(LANE_W).grow(1.0)
     }
 }
 

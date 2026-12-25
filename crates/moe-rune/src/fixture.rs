@@ -519,6 +519,19 @@ fn is_write(cmd: &Command) -> bool {
             | Command::UploadFile { .. }
             | Command::UploadChunk { .. }
             | Command::UploadFinish { .. }
+            | Command::MoveCard { .. }
+            | Command::StartCard { .. }
+            | Command::QueueCard { .. }
+            | Command::StopCard { .. }
+            | Command::EditCard { .. }
+            | Command::DecideCard { .. }
+            | Command::AcknowledgeConsequences { .. }
+            | Command::IntegrateCard { .. }
+            | Command::SetCardPublic { .. }
+            | Command::LinkDesign { .. }
+            | Command::MarkDesignSeen { .. }
+            | Command::CreateBundle { .. }
+            | Command::EditBundle { .. }
     )
 }
 
@@ -784,6 +797,13 @@ impl Inner {
         }
         let what = crate::writes::what(cmd, &self.sessions);
         crate::writes::apply(cmd, what, &mut self.projects, &mut self.sessions);
+        if crate::writes::card_of(cmd).is_some() || matches!(cmd, Command::CreateBundle { .. }) {
+            let (reply, changed) = board::write(cmd, &mut self.cards)?;
+            for card in changed {
+                self.push(1, Event::CardChanged { card });
+            }
+            return Ok(reply);
+        }
         let of = self
             .sessions
             .iter()
@@ -1056,6 +1076,12 @@ fn refusal(cmd: &Command) -> ProtoError {
         Command::OpenArtifact { .. } => (ErrorCode::BadRequest, Reason::ArtifactNotOpenable),
         Command::CancelTask { .. } => (ErrorCode::Conflict, Reason::TaskNotCancellable),
         Command::CancelWatch { .. } => (ErrorCode::NotFound, Reason::WatcherNotFound),
+        Command::MoveCard { .. } | Command::EditCard { .. } => {
+            (ErrorCode::Conflict, Reason::CardWrongLane)
+        }
+        Command::StartCard { .. } => (ErrorCode::Conflict, Reason::LimitReached),
+        Command::IntegrateCard { .. } => (ErrorCode::Conflict, Reason::CheckoutNotReady),
+        _ if crate::writes::card_of(cmd).is_some() => (ErrorCode::NotFound, Reason::CardNotFound),
         _ => (ErrorCode::NotFound, Reason::SessionNotFound),
     };
     ProtoError::because(code, reason, "refused by the made-up Host")

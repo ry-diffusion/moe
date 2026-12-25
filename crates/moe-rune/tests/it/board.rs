@@ -2,7 +2,7 @@
 
 use moe_proto::client::Link;
 use moe_proto::lanes::DONE_LANE_MAX;
-use moe_proto::{CardView, Event as Wire, Lane};
+use moe_proto::{CardView, Command, Event as Wire, Lane};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::bare::Bare;
 use moe_rune::fixture::{Scenario, TestHost, board, window};
@@ -137,4 +137,238 @@ fn of_hundreds_of_cards_only_the_ones_in_sight_are_drawn() {
     let is = |k: &str| k.starts_with("card-at-1");
     let drawn = all.iter().filter(|e| e.key.as_deref().is_some_and(is));
     assert!((1..30).contains(&drawn.count()));
+}
+
+const HOUR: f64 = 3_600.0;
+
+fn at(w: &mut Bare, id: i64, action: &str) {
+    w.board.at = Some(id);
+    w.act(action);
+}
+
+fn wrote(host: &TestHost) -> Command {
+    host.wrote().pop().expect("nothing was sent")
+}
+
+#[test]
+fn a_card_starts_waits_in_line_or_is_held_and_each_end_is_told() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 41, "card-start");
+    assert_eq!(wrote(&host), Command::StartCard { card: 41 });
+    assert_eq!(lane(&w, Lane::Building), [12, 41, 50]);
+    w.wait(HOUR);
+    // This one's consequences are high, so it waits for the person.
+    at(&mut w, 14, "card-start");
+    assert_eq!(w.told("espera você aceitar"), 1);
+    at(&mut w, 42, "card-last");
+    assert_eq!(
+        wrote(&host),
+        Command::QueueCard {
+            card: 42,
+            position: None
+        }
+    );
+    assert_eq!(lane(&w, Lane::Inbox), [40, 42]);
+    at(&mut w, 42, "card-next");
+    assert_eq!(lane(&w, Lane::Inbox), [42, 40]);
+    w.act("undo");
+    assert_eq!(lane(&w, Lane::Inbox), [40, 42], "where it was in line");
+}
+
+#[test]
+fn accepting_stopping_and_integrating_ask_first_and_go_back_to_the_open_card() {
+    let cases = [
+        (14, "card-accept", Surface::CardAccept, Lane::Inbox),
+        (12, "card-stop", Surface::CardStop, Lane::Inbox),
+        (
+            16,
+            "card-integrate",
+            Surface::CardIntegrate,
+            Lane::Validating,
+        ),
+    ];
+    for (id, action, question, ends) in cases {
+        let (host, mut w) = on_board(Scenario::Board);
+        w.surface = Some(Surface::Card(id));
+        w.turn();
+        w.act(action);
+        assert_eq!(w.surface, Some(question), "{action}");
+        assert!(host.wrote().is_empty(), "{action} was done with no answer");
+        w.yes();
+        assert_eq!(w.surface, Some(Surface::Card(id)), "{action}");
+        assert_eq!(host.wrote().len(), 1);
+        assert_eq!(w.model.card_of(id).unwrap().lane, ends, "{action}");
+    }
+}
+
+#[test]
+fn a_move_is_seen_at_once_undone_and_asks_only_when_a_worker_stops() {
+    let (host, mut w) = on_board(Scenario::Board);
+    w.surface = Some(Surface::Card(41));
+    w.turn();
+    w.go(Lane::Paused);
+    assert_eq!(lane(&w, Lane::Paused), [15, 41]);
+    w.act("undo");
+    assert_eq!(lane(&w, Lane::Paused), [15]);
+    let before = host.wrote().len();
+    w.surface = Some(Surface::Card(12));
+    w.turn();
+    w.go(Lane::Paused);
+    assert_eq!(w.surface, Some(Surface::CardStop));
+    assert_eq!(host.wrote().len(), before);
+    w.yes();
+    let c = w.model.card_of(12).unwrap();
+    assert_eq!((c.lane, c.worker.as_deref()), (Lane::Paused, None));
+}
+
+#[test]
+fn what_the_host_refuses_goes_back_and_says_why_in_our_words() {
+    let cases = [
+        (41, "card-start", "Todas as vagas de worker estão ocupadas."),
+        (41, "card-urgent", "A coluna em que o card está"),
+        (
+            16,
+            "card-integrate",
+            "A pasta do projeto está em outro branch",
+        ),
+        (13, "card-stop", ""),
+    ];
+    for (id, action, why) in cases {
+        let (host, mut w) = on_board(Scenario::Board);
+        if why.is_empty() {
+            w.board.at = Some(id);
+            let stop = moe_rune::actions::find(action).unwrap();
+            assert!(stop.blocked(&w).is_some(), "it has no worker");
+            continue;
+        }
+        let was = w.model.lanes.clone();
+        host.set(Scenario::Refuses);
+        at(&mut w, id, action);
+        if w.surface.is_some() {
+            w.yes();
+        }
+        assert_eq!(w.told(why), 1, "{action}: {:?}", w.model.notices);
+        assert_eq!(w.model.lanes, was, "{action}");
+        assert!(!w.model.card_of(id).unwrap().urgent);
+    }
+}
+
+#[test]
+fn an_answer_lost_with_the_connection_is_said_and_never_sent_again() {
+    let (host, mut w) = on_board(Scenario::Board);
+    host.set(Scenario::HoldsWrites);
+    at(&mut w, 41, "card-start");
+    host.link(Link::Absent);
+    w.turn();
+    assert_eq!(w.model.notices.len(), 1);
+    host.set(Scenario::Board);
+    host.link(Link::Connected { head_seq: 1 });
+    w.turn();
+    assert!(host.wrote().is_empty());
+}
+
+#[test]
+fn the_form_sends_only_what_changed_and_keeps_what_was_refused() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 41, "card-edit");
+    assert!(w.board.edit.spec.text.starts_with("Guardar o carrinho"));
+    w.board.edit.title.replace_text("Guardar o carrinho");
+    w.board.edit.on.replace_text("EXA-40 #42");
+    host.set(Scenario::Refuses);
+    w.yes();
+    assert_eq!(w.surface, None);
+    let Command::EditCard {
+        title,
+        spec,
+        depends_on,
+        model,
+        ..
+    } = wrote(&host)
+    else {
+        panic!("{:?}", host.wrote());
+    };
+    assert_eq!(title.as_deref(), Some("Guardar o carrinho"));
+    assert_eq!((spec, depends_on, model), (None, Some(vec![40, 42]), None));
+    host.set(Scenario::Board);
+    at(&mut w, 41, "card-edit");
+    assert_eq!(w.board.edit.title.text, "Guardar o carrinho");
+    w.yes();
+    assert_eq!(w.model.card_of(41).unwrap().title, "Guardar o carrinho");
+    // Itself, a card that does not exist and one of another project.
+    for bad in ["EXA-41", "EXA-99", "PRB-31", "qualquer"] {
+        at(&mut w, 41, "card-edit");
+        w.board.edit.on.replace_text(bad);
+        let before = host.wrote().len();
+        w.yes();
+        assert_eq!(w.surface, Some(Surface::CardEdit), "{bad}");
+        assert_eq!(host.wrote().len(), before, "{bad}");
+        w.surface = None;
+        w.turn();
+    }
+}
+
+#[test]
+fn a_worker_reads_the_same_request_while_it_works() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 12, "card-edit");
+    w.board.edit.title.replace_text("Outro");
+    w.board.edit.on.replace_text("EXA-40");
+    w.yes();
+    let sent = wrote(&host);
+    assert!(
+        matches!(&sent, Command::EditCard { title: None, depends_on: Some(on), .. } if on == &[40]),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_decision_is_written_in_the_open_card_and_stays_there_when_refused() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 14, "card-decide");
+    assert_eq!(w.surface, Some(Surface::Card(14)));
+    assert!(host.wrote().is_empty(), "there is nothing written yet");
+    w.board.decision.replace_text("Pode ir para o alto.");
+    host.set(Scenario::Refuses);
+    w.decide();
+    assert_eq!(w.board.decision.text, "Pode ir para o alto.");
+    host.set(Scenario::Board);
+    let refused = w.model.notices[0].id;
+    w.send(moe_rune::model::Event::Dismiss(refused));
+    w.decide();
+    assert_eq!(w.board.decision.text, "");
+    assert_eq!(w.told("Decisão registrada"), 1);
+}
+
+#[test]
+fn work_is_asked_for_from_the_board() {
+    let (host, mut w) = on_board(Scenario::Board);
+    let ask = moe_rune::actions::find("board-ask").unwrap();
+    assert!(ask.blocked(&w).is_some(), "no orchestrator is on");
+    w.act("board-orchestrator");
+    w.at_row = Some(A.into());
+    w.act("board-open");
+    w.board.ask.replace_text(" Um filtro por preço ");
+    w.act("board-ask");
+    let sent = wrote(&host);
+    assert!(
+        matches!(&sent, Command::Send { message, .. } if message == "Um filtro por preço"),
+        "{sent:?}"
+    );
+    assert_eq!(w.board.ask.text, "");
+    assert_eq!(w.told("Mensagem enviada"), 1);
+}
+
+#[test]
+fn from_another_computer_integrating_is_there_and_says_why_it_is_off() {
+    let host = TestHost::new(Scenario::Board);
+    let mut there = host.named("a");
+    there.open_host = None;
+    let mut w = Bare::new(window(vec![there]));
+    w.at_row = Some(A.into());
+    w.act("board-open");
+    w.board.at = Some(16);
+    let a = moe_rune::actions::find("card-integrate").unwrap();
+    assert!(a.is_listed(&w));
+    let why = a.blocked(&w).unwrap();
+    assert!(why.contains("computador"), "{why}");
 }

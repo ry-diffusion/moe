@@ -598,6 +598,18 @@ pub fn undo_card(
     }
 }
 
+pub fn urgent(card: i64, urgent: bool) -> Command {
+    Command::EditCard {
+        card,
+        title: None,
+        spec: None,
+        urgent: Some(urgent),
+        depends_on: None,
+        model: None,
+        agent: None,
+    }
+}
+
 pub fn move_card(card: i64, lane: Lane) -> Command {
     Command::MoveCard {
         card,

@@ -5,7 +5,7 @@
 use moe_core::say::TranscriptView;
 use moe_i18n::I18n;
 use moe_proto::client::Link;
-use moe_proto::{Command, SessionInfo};
+use moe_proto::{Command, Lane, SessionInfo};
 use rune::{KeyPlatform, Keybind, Tx};
 use rune_kit::search::Fold;
 
@@ -13,12 +13,13 @@ use crate::acts;
 use crate::app::{State, Surface};
 use crate::attach;
 use crate::board;
+use crate::cards::Card;
 use crate::model::{Event, Read};
 use crate::project;
 use crate::session;
 use crate::tree::{Filter, Row, Tab, archived, project_of, running, step_to};
 use crate::view::talk_key;
-use crate::writes::End;
+use crate::writes::{self, End};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -243,6 +244,51 @@ const CARD_SESSION: Need = Need {
     met: |s| board::session(s).is_some(),
     why: "act-card-no-session",
     shown: false,
+};
+
+/// Of a card: whether it can be done to the one the action is about.
+macro_rules! card_need {
+    ($name:ident, $why:literal, $met:expr) => {
+        const $name: Need = Need {
+            met: |s| {
+                let met: fn(&State, &Card) -> bool = $met;
+                board::card(s).is_some_and(|c| met(s, c))
+            },
+            why: $why,
+            shown: false,
+        };
+    };
+}
+card_need!(CARD_STARTS, "act-card-no-start", board::starts);
+card_need!(CARD_READY, "act-card-not-ready", board::integrates);
+card_need!(CARD_RETRIES, "act-card-no-retry", board::retries);
+card_need!(CARD_STOPS, "why-card-no-worker", |_, c| board::stops(c));
+card_need!(CARD_WAITS, "act-card-accepted", |_, c| board::waits_accept(
+    c
+));
+card_need!(CARD_OPEN, "act-card-done", |_, c| c.lane != Lane::Done);
+card_need!(CARD_ALONE, "why-card-bundled", |s, c| !board::is_inside(
+    s, c
+));
+card_need!(CARD_IN_LINE, "act-card-not-in-line", |_, c| c
+    .queue_place
+    .is_some_and(|n| n > 1));
+card_need!(CARD_INBOX, "act-card-not-inbox", |_, c| c.lane
+    == Lane::Inbox
+    && c.person.is_none());
+card_need!(CARD_ISSUE, "act-card-no-issue", |_, c| c.issue.is_some());
+const QUEUE_ON: Need = Need {
+    met: |s| s.model.settings.shown().is_none_or(|b| b.queue),
+    why: "why-queue-off",
+    shown: true,
+};
+const BOARD_ORCHESTRATED: Need = Need {
+    met: |s| {
+        let board = s.model.board.as_deref();
+        board.is_some_and(|p| project::orchestrator(s, p).is_some())
+    },
+    why: "act-no-orchestrator",
+    shown: true,
 };
 
 const MESSAGE: Need = Need {
@@ -798,6 +844,149 @@ pub static ACTIONS: &[Action] = &[
             }
         },
     ),
+    act(
+        "board-orchestrator",
+        Group::Board,
+        "",
+        &["board-orchestrator"],
+        &[BOARD],
+        |s, tx| {
+            if let Some(project) = s.model.board.clone() {
+                project::open(s, tx.clock(), &project);
+            }
+        },
+    ),
+    act(
+        "board-ask",
+        Group::Board,
+        "",
+        &["board-ask"],
+        &[BOARD, BOARD_ORCHESTRATED],
+        board::ask_orchestrator,
+    ),
+    act(
+        "card-start",
+        Group::Board,
+        "",
+        &["card-start"],
+        &[CARD, CARD_STARTS],
+        |s, tx| board::write_one(s, tx.clock(), |c| Command::StartCard { card: c.id }),
+    ),
+    act(
+        "card-integrate",
+        Group::Board,
+        "",
+        &["card-integrate"],
+        &[CARD, CARD_READY, THIS_COMPUTER],
+        |s, _| board::show(s, Surface::CardIntegrate),
+    ),
+    act(
+        "card-next",
+        Group::Board,
+        "",
+        &["card-more", "card-next"],
+        &[CARD, CARD_IN_LINE, CARD_ALONE, QUEUE_ON],
+        |s, tx| {
+            board::write_one(s, tx.clock(), |c| Command::QueueCard {
+                card: c.id,
+                position: Some(1),
+            })
+        },
+    )
+    .part(1),
+    act(
+        "card-last",
+        Group::Board,
+        "",
+        &["card-more", "card-last"],
+        &[CARD, CARD_INBOX, CARD_ALONE, QUEUE_ON],
+        |s, tx| {
+            board::write_one(s, tx.clock(), |c| Command::QueueCard {
+                card: c.id,
+                position: None,
+            })
+        },
+    )
+    .part(1),
+    act(
+        "card-urgent",
+        Group::Board,
+        "",
+        &["card-more", "card-urgent"],
+        &[CARD, CARD_OPEN],
+        |s, tx| board::write_one(s, tx.clock(), |c| writes::urgent(c.id, !c.urgent)),
+    )
+    .on(|s| board::card(s).is_some_and(|c| c.urgent))
+    .part(1),
+    act(
+        "card-edit",
+        Group::Board,
+        "",
+        &["card-more", "card-edit"],
+        &[CARD, CARD_OPEN],
+        |s, _| board::show(s, Surface::CardEdit),
+    )
+    .part(1),
+    act(
+        "card-decide",
+        Group::Board,
+        "",
+        &["card-more", "card-decide"],
+        &[CARD],
+        board::decide,
+    )
+    .part(1),
+    act(
+        "card-move",
+        Group::Board,
+        "",
+        &["card-more", "card-move"],
+        &[CARD, CARD_ALONE],
+        |s, _| s.surface = board::card(s).map(|c| Surface::Card(c.id)),
+    )
+    .part(1),
+    act(
+        "card-public",
+        Group::Board,
+        "",
+        &["card-more", "card-public"],
+        &[CARD, CARD_ISSUE],
+        |s, tx| {
+            board::write_one(s, tx.clock(), |c| Command::SetCardPublic {
+                card: c.id,
+                public: !c.public_spec,
+            })
+        },
+    )
+    .on(|s| board::card(s).is_some_and(|c| c.public_spec))
+    .part(1),
+    act(
+        "card-accept",
+        Group::Board,
+        "",
+        &["card-more", "card-accept"],
+        &[CARD, CARD_WAITS],
+        |s, _| board::show(s, Surface::CardAccept),
+    )
+    .part(2),
+    act(
+        "card-retry",
+        Group::Board,
+        "",
+        &["card-more", "card-again"],
+        &[CARD, CARD_RETRIES],
+        |s, tx| board::write_one(s, tx.clock(), |c| writes::move_card(c.id, Lane::Validating)),
+    )
+    .part(2),
+    act(
+        "card-stop",
+        Group::Board,
+        "",
+        &["card-more", "card-stop"],
+        &[CARD, CARD_STOPS],
+        |s, tx| board::go(s, tx.clock(), Lane::Inbox),
+    )
+    .part(2),
     act(
         "attach",
         Group::Conversation,

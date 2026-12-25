@@ -192,12 +192,22 @@ fn ready_for(id: &str) -> Runtime<State> {
         "project-new" | "project-add" | "group-new" => {}
         "board-open" => rt.state.at_row = Some("project-/exemplo/proj-a".into()),
         _ if id.starts_with("board-") || id.starts_with("card-") => {
+            if id == "board-ask" {
+                leads(&host, &mut rt);
+            }
             rt.click("board-in-/exemplo/proj-a");
             run(&mut rt, 1.0);
-            rt.state.board.at = Some(12);
-            // All the lanes do not fit beside the sidebar.
-            if id == "board-paused" {
-                rt.click("sidebar-toggle");
+            rt.state.board.at = Some(match id {
+                "card-start" | "card-next" | "card-last" | "card-public" => 41,
+                "card-accept" => 14,
+                "card-integrate" => 16,
+                _ => 12,
+            });
+            // All the lanes do not fit.
+            match id {
+                "board-paused" => rt.click("sidebar-toggle"),
+                "card-integrate" | "card-accept" => rt.wheel_xy(700.0, 600.0, -2000.0, 0.0),
+                _ => {}
             }
             run(&mut rt, 0.5);
         }
@@ -217,11 +227,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         }
         _ if id.starts_with("group-") => rt.state.at_row = Some("section-0".into()),
         _ if id.starts_with("project-") => {
-            // This one has its orchestrator.
-            let mut session = moe_rune::fixture::session(1);
-            session.place.as_mut().unwrap().role = "coordinator".into();
-            host.emit(moe_proto::Event::SessionUpserted { session });
-            run(&mut rt, 0.2);
+            leads(&host, &mut rt);
             rt.state.at_row = Some("project-/exemplo/proj-a".into());
         }
         "session-unarchive" => {
@@ -248,6 +254,14 @@ fn ready_for(id: &str) -> Runtime<State> {
     rt
 }
 
+/// The first project has its orchestrator.
+fn leads(host: &TestHost, rt: &mut Runtime<State>) {
+    let mut session = moe_rune::fixture::session(1);
+    session.place.as_mut().unwrap().role = "coordinator".into();
+    host.emit(moe_proto::Event::SessionUpserted { session });
+    run(rt, 0.2);
+}
+
 /// The key of a menu that each row has, on the row the action is about.
 fn row_menu(rt: &Runtime<State>, menu: &str) -> Option<String> {
     if menu == "card-more" {
@@ -272,6 +286,8 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
         "picture-open",
         "board-in",
         "card-at",
+        "card-start",
+        "card-integrate",
     ];
     if !of_items.iter().any(|p| key.starts_with(p)) {
         return Some(key.into());

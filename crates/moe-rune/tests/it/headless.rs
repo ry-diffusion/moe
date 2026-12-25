@@ -185,7 +185,22 @@ fn every_state_is_drawn() {
             "3",
             "Quem é afetado + o carrinho muda de lugar + 4/5",
         ),
-        ("board-menu", "3", "card-session"),
+        ("board-menu", "3", "card-session + Parar e devolver"),
+        (
+            "board-edit",
+            "3",
+            "Espera por + agent-codex + card-edit-save",
+        ),
+        (
+            "board-accept",
+            "3",
+            "Aceitar as consequências do EXA-14? + card-accept-yes",
+        ),
+        (
+            "board-refused",
+            "3",
+            "O card não foi movido + A coluna em que o card está",
+        ),
     ];
     for (scene, _) in app(state(Scenario::Ready)).spec.scenes {
         assert!(states.iter().any(|s| s.0 == *scene), "{scene} is not here");

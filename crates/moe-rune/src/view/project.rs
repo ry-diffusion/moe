@@ -144,6 +144,7 @@ pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         lost: s.i18n.t("ask-remove-project-lost"),
         yes: s.i18n.t("act-project-remove"),
         act: |s, tx| project::remove(s, tx.clock()),
+        danger: true,
     };
     question(
         s,
@@ -348,11 +349,11 @@ pub(super) fn ago(s: &State, at: i64) -> String {
 }
 
 fn shut(s: &mut State) {
-    s.surface = None;
+    crate::board::shut(s);
 }
 
 /// Cancel and the button that saves, which is off while there is a reason not to.
-fn ends(s: &State, k: &Kit, of: &str, off: bool, save: fn(&mut State, &mut Tx)) -> El {
+pub(super) fn ends(s: &State, k: &Kit, of: &str, off: bool, save: fn(&mut State, &mut Tx)) -> El {
     let no = Button::new(s.i18n.t("proj-cancel"))
         .variant(ButtonVariant::Ghost)
         .on_press(shut);

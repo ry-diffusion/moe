@@ -6,7 +6,7 @@ use moe_core::bundle::{MemberState, done_count, member_state};
 use moe_core::consequences::Badge;
 use moe_core::text::{clean_status_line, model_label};
 use moe_kit::board::{self as look, Lane as LaneLook};
-use moe_kit::button::{quiet, quiet_icon};
+use moe_kit::button::{button, quiet, quiet_icon};
 use moe_kit::containers::empty;
 use moe_kit::controls::Tone;
 use moe_kit::feedback::skeleton;
@@ -16,7 +16,7 @@ use moe_kit::{CARD_H, GLYPH_MD, LANES_H, SP_1, SP_2, SP_3, SP_4, SP_5, icons};
 use moe_proto::lanes::{lane_older, summary};
 use moe_proto::{Lane, PlanStatus, SessionInfo};
 use rune::{El, GrowthSpec, KeyPlatform, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, IconButton, Kit};
+use rune_kit::{Button, IconButton, Kit, TextInput};
 
 use super::conversation::bar_of;
 use super::sidebar::unix_now;
@@ -173,6 +173,7 @@ fn body(s: &State, k: &Kit) -> Vec<El> {
     } else {
         out.push(plain(s, k, &all));
     }
+    out.push(orchestrator(s, k));
     out.push(lanes(s, k));
     out
 }
@@ -216,6 +217,33 @@ fn plain(s: &State, k: &Kit, all: &[Card]) -> El {
             let said = i.ta("plain-done", &[("n", sum.done.into())]);
             small(said)
         }))
+}
+
+/// Where work is asked for: a line for the orchestrator of the project, and its conversation.
+fn orchestrator(s: &State, k: &Kit) -> El {
+    let ask = actions::find("board-ask").map(|a| a.name(&s.i18n));
+    let ask = ask.unwrap_or_default();
+    let field = TextInput::new(&s.board.ask)
+        .label(ask.clone())
+        .placeholder(s.i18n.t("board-ask-hint"))
+        .width(None)
+        .on_edit(|s: &mut State| &mut s.board.ask)
+        .on_submit(|s: &mut State, tx: &mut Tx| {
+            if let Some(a) = actions::find("board-ask") {
+                a.press(s, tx);
+            }
+        });
+    let field = field.build(k).key(board::ASK).grow(1.0).min_w(0.0);
+    let name = |id| actions::find(id).map(|a| a.name(&s.i18n));
+    let open = name("board-orchestrator").unwrap_or_default();
+    row()
+        .key("board-orchestrator-line")
+        .w_full()
+        .gap(SP_2)
+        .items_center()
+        .child(field)
+        .children(worded(s, k, "board-ask", ask))
+        .children(worded(s, k, "board-orchestrator", open))
 }
 
 fn tone(lane: Lane) -> Tone {
@@ -495,10 +523,37 @@ fn card(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
         urgent: c.urgent,
         saving,
         said: format!("{} {}, {}", c.code, c.title, lane_name(s, lane)),
+        acts: acts(s, k, c),
         more: more(s, k, c.id),
         ..look::Card::default()
     };
     wired(look::card(k, &key(c.id), tone(lane), look), c.id)
+}
+
+/// What a card can do at once.
+fn acts(s: &State, k: &Kit, c: &Card) -> Vec<El> {
+    let one = |id: &str, there: bool, off: bool| {
+        let a = actions::find(id).filter(|_| there)?;
+        let id = c.id;
+        let look = Button::new(a.name(&s.i18n)).disabled(off).on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                s.board.at = Some(id);
+                s.from_keys = false;
+                a.press(s, tx);
+            },
+        );
+        let help = if off {
+            s.i18n.t("act-only-here")
+        } else {
+            a.help(&s.i18n)
+        };
+        let key = format!("{}-{id}", a.path.last()?);
+        Some(button(k, &key, look).focus_group_item(false).help(help))
+    };
+    let start = one("card-start", board::starts(s, c), false);
+    let local = s.model.local;
+    let integrate = one("card-integrate", board::integrates(s, c), !local);
+    start.into_iter().chain(integrate).collect()
 }
 
 /// The ⋯ of a card. The keyboard has Shift+F10 on the card, and the search.

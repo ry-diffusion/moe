@@ -2,8 +2,8 @@
 
 use moe_core::consequences::{Affected, Axis, Report};
 use moe_proto::{
-    Blocker, BoardSettings, CardLog, CardLogEntry, CardView, Command, ErrorCode, FrameRef, Lane,
-    PersonaRef, ProtoError, Reason, Reply,
+    Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command, ErrorCode,
+    FrameRef, Lane, PersonaRef, ProtoError, Reason, Reply, StartState,
 };
 
 use super::{PROJECTS, ago, cards};
@@ -172,7 +172,72 @@ pub(super) fn answer(cmd: &Command, all: &[CardView]) -> Result<Reply, ProtoErro
     }
 }
 
+/// Does it as the real one: a worker starts, or waits for the consequences to be accepted. What changed is told.
+pub(super) fn write(
+    cmd: &Command,
+    all: &mut Vec<CardView>,
+) -> Result<(Reply, Vec<CardView>), ProtoError> {
+    let old = all.clone();
+    if let Some(id) = crate::writes::card_of(cmd)
+        && !old.iter().any(|c| c.id == id)
+    {
+        return Err(super::refusal(&Command::StopCard {
+            card: id,
+            reason: None,
+        }));
+    }
+    let mut cards = all.drain(..).map(|c| (c.id, c)).collect();
+    crate::writes::apply_card(cmd, &mut cards);
+    let mut reply = Reply::Ack;
+    match cmd {
+        Command::StartCard { card } | Command::QueueCard { card, .. } => {
+            let c = cards.get_mut(card).ok_or_else(|| super::refusal(cmd))?;
+            let state = if matches!(cmd, Command::QueueCard { .. }) {
+                StartState::Queued
+            } else if crate::board::waits_accept(c) {
+                c.lane = Lane::NeedsYou;
+                StartState::Held
+            } else {
+                (c.lane, c.queue_place) = (Lane::Building, None);
+                c.worker = Some(super::session_key(8));
+                StartState::Started
+            };
+            reply = CardStart {
+                card: *card,
+                state,
+                session_id: c.worker.clone(),
+                position: c.queue_place,
+                message: String::new(),
+            }
+            .into();
+        }
+        Command::AcknowledgeConsequences { card, .. } => {
+            if let Some(c) = cards.get_mut(card) {
+                c.lane = Lane::Inbox;
+            }
+        }
+        Command::IntegrateCard { card } => {
+            if let Some(c) = cards.get_mut(card) {
+                c.lane = Lane::Validating;
+            }
+        }
+        _ => {}
+    }
+    *all = cards.into_values().collect();
+    all.sort_unstable_by_key(|c| c.id);
+    let changed = all.iter().filter(|c| !old.contains(c)).cloned();
+    Ok((reply, changed.collect()))
+}
+
 /// The board of the first project is on the screen.
 pub(crate) fn opens(s: &mut crate::app::State, now: f64) {
     crate::board::open(s, now, PROJECTS[0].into());
+}
+
+/// A question or the form of a card is open over it.
+pub(crate) fn asks(s: &mut crate::app::State, now: f64, card: i64, open: crate::app::Surface) {
+    opens(s, now);
+    s.board.at = Some(card);
+    // The cards may not be here yet, and the question waits for them.
+    s.surface = Some(open);
 }

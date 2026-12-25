@@ -11,6 +11,7 @@ use moe_kit::motion::Feel;
 use moe_kit::tree::Drop as DropAt;
 use moe_kit::{CHROME, WINDOW, WINDOW_MIN, icons};
 use moe_proto::Event as Wire;
+use moe_proto::Lane;
 use moe_proto::client::Client;
 use rune::machine::Effects;
 use rune::{App, AppSpec, Image, ImageCache, TextEdit, Tx, WakeKey, Waker};
@@ -26,7 +27,7 @@ use crate::parts::part;
 use crate::project::{self, Asked};
 use crate::talk::Picture;
 use crate::view::{github::Form, meet, talk_key, view};
-use crate::writes::OPEN_FILE;
+use crate::writes::{self, OPEN_FILE};
 
 /// Makes a client. It is called on the interface's thread, so it must return at once: a connector starts its own thread and calls the waker when
 /// something arrived or the link changed. It is called again each time the person comes back to the connection.
@@ -94,8 +95,12 @@ pub enum Surface {
     Help,
     /// A card with all it has: one of the board, or the one whose code was clicked in the words.
     Card(i64),
-    /// The menu of a card.
+    /// The menu of a card, its form, and the questions before its consequences are accepted, its worker stops and it is integrated.
     CardMenu,
+    CardEdit,
+    CardAccept,
+    CardStop,
+    CardIntegrate,
     /// The step at this place of the open conversation, with all that went in and came out.
     Step(usize),
     /// The board of the project of the open conversation on GitHub.
@@ -799,6 +804,22 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     fixture::board::opens(s, now);
                     s.surface = Some(Surface::Card(14));
+                });
+            }),
+            ("board-edit", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::asks(s, now, 41, Surface::CardEdit);
+                });
+            }),
+            ("board-accept", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::asks(s, now, 14, Surface::CardAccept);
+                });
+            }),
+            ("board-refused", |s| {
+                fixture::talk(s, Scenario::Refuses, |s, now| {
+                    fixture::board::opens(s, now);
+                    s.send(now, Event::Write(writes::move_card(12, Lane::Ready)));
                 });
             }),
             ("board-menu", |s| {
