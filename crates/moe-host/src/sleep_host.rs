@@ -135,6 +135,10 @@ impl Host {
         if first {
             let note = format!("{} is out of quota until {}; {sessions} sessions sleeping, they resume on their own.", agent.name(), sleep::clock(until, None));
             for p in projects {
+                // One asleep on this same account would only wake at the reset to read that it slept (card MOE-1229).
+                if self.coordinator(&p).and_then(|c| self.session(c)).is_some_and(|c| self.sleep_until_of(c).is_some()) {
+                    continue;
+                }
                 self.notify_coordinator(&p, note.clone(), false);
             }
         }
@@ -172,11 +176,16 @@ impl Host {
         self.save_cuts();
         // The sessions are awake and saved; now each sends what its wake says, in wake order (card #563: on the actor).
         for (sid, wake) in sends {
-            match wake {
-                Wake::Queued => self.send_queued(sid),
-                Wake::Continue => self.send_prompt(sid, "continue".into(), vec![], vec![], None),
-                Wake::Idle => {}
+            // Through the queue, so a big conversation compacts before its message (card MOE-1229).
+            if wake == Wake::Continue {
+                self.hold_message(sid, "continue".into(), vec![], vec![], None);
+                self.persist_pending();
             }
+            self.edit(sid, SessionEdit::SetCompactOnWake(true));
+            if self.must_wait_for_load(sid) {
+                self.begin_load(sid);
+            }
+            self.send_queued(sid);
         }
     }
 

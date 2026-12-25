@@ -103,6 +103,8 @@ pub struct Session {
     pub idle_compacting: bool,
     /// The turn was cut by a plan limit (card #151): it gets "continue" when its agent wakes.
     pub sleep_cut: bool,
+    /// Woken from a plan limit with something to send: a big conversation compacts before it (card MOE-1229).
+    pub compact_on_wake: bool,
     /// The user (■ or `stop_session`) cancelled the running turn: its end never earns an automatic continue (card #458).
     pub user_stopped: bool,
     /// Optional agent account profile id (ADR 0018); `None` = default CLI directory.
@@ -402,6 +404,7 @@ impl Session {
             idle_compact_failures: 0,
             idle_compacting: false,
             sleep_cut: false,
+            compact_on_wake: false,
             user_stopped: false,
             queued: vec![],
             send_slots: std::collections::VecDeque::new(),
@@ -467,6 +470,7 @@ impl Session {
             idle_compact_failures: self.idle_compact_failures,
             idle_compacting: self.idle_compacting,
             sleep_cut: self.sleep_cut,
+            compact_on_wake: self.compact_on_wake,
             user_stopped: self.user_stopped,
             profile_id: self.profile_id.clone(),
             title_locked: self.title_locked,
@@ -535,6 +539,17 @@ impl Session {
         !self.can_send() || self.turn_active() || self.queued.iter().any(|m| m.steering)
     }
 
+    /// The context the agent carries, as last reported.
+    fn context_tokens(&self) -> u64 {
+        self.t.context.as_ref().map(|c| c.total).filter(|&t| t > 0).unwrap_or(self.t.usage.ctx_used)
+    }
+
+    /// Whether waking from a plan limit is worth a `/compact` first: the prompt cache is cold by then, so every later call of a big
+    /// conversation is cheaper after it. Without an agent session there is no history to compact.
+    pub fn wake_compact_due(&self) -> bool {
+        self.agent == AgentKind::Claude && self.acp_id.is_some() && self.context_tokens() >= IDLE_COMPACT_FLOOR_TOKENS
+    }
+
     pub fn buffer_prompt(&mut self, blocks: Vec<Value>, first: bool) {
         if first {
             self.queue.push_front(blocks);
@@ -558,7 +573,7 @@ impl Session {
         if !enabled {
             return IdleCompactState::Disabled;
         }
-        let used = self.t.context.as_ref().map(|c| c.total).filter(|&t| t > 0).unwrap_or(self.t.usage.ctx_used);
+        let used = self.context_tokens();
         if idle_compact_done(self.idle_compacted_at, self.last_activity, self.idle_compact_failed_at, self.idle_compact_failures, now) {
             return IdleCompactState::Done;
         }
