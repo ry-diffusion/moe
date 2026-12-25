@@ -2,6 +2,7 @@
 //! file: that is what lets scripts/test-cache.py run again only the modules that changed.
 mod actions;
 mod ask;
+mod beside;
 mod board;
 mod boundary;
 mod composer;
@@ -9,6 +10,7 @@ mod create;
 mod group;
 mod headless;
 mod loads;
+mod panel;
 mod project;
 mod session;
 mod settings;

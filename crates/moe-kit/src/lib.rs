@@ -5,6 +5,7 @@
 //! and that motion lives inside the part.
 
 pub mod ask;
+pub mod beside;
 pub mod board;
 pub mod button;
 pub mod check;
@@ -22,6 +23,7 @@ pub mod icons;
 pub mod lens;
 pub mod menu;
 pub mod motion;
+pub mod panel;
 pub mod settings;
 pub mod talk;
 pub mod tree;

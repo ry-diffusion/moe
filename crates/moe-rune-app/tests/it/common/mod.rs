@@ -12,7 +12,9 @@ pub fn alone(name: &str, scenario: fn()) {
     child
         .args(["--exact", name, "--nocapture"])
         .env(CHILD, "1")
-        .env("HOME", &*home);
+        .env("HOME", &*home)
+        // Its terminals run nobody's own shell.
+        .env("SHELL", "/bin/sh");
     for var in [
         "XDG_DATA_HOME",
         "XDG_STATE_HOME",

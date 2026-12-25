@@ -39,8 +39,10 @@ pub mod steps;
 pub mod suggest;
 pub mod tasks;
 pub mod text;
+pub mod tiles;
 pub mod transcript;
 pub mod version;
+pub mod web;
 
 pub use artifact::{Artifact, ChartKind, ChartSpec, Segment, parse_chart, segments};
 pub use icon::{ProjectIcon, discover as discover_icon};

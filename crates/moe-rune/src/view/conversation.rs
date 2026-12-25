@@ -102,6 +102,15 @@ fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         Button::new(s.i18n.t("detail-menu")).on_press(|s: &mut State| s.toggle(Surface::Detail));
     let look = quiet(k, "detail", look);
     let detail = action_menu(s, k, layer, Surface::Detail, "detail", look);
+    let panels = menu_button(
+        s,
+        k,
+        layer,
+        Surface::Panels,
+        "panels",
+        "panels-open",
+        &icons::COLUMNS,
+    );
     let members = s.model.members().map(|m| {
         let n = m.shown().map_or(0, |g| g.members.len() as u64);
         let words = match n {
@@ -110,15 +119,17 @@ fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         };
         super::board::worded(s, k, "group-members", words)
     });
-    let members = members.flatten();
-    find.into_iter()
-        .chain(plan)
-        .chain(members)
-        .chain([detail])
-        .collect()
+    let all = find.into_iter().chain(plan).chain(members.flatten());
+    all.chain([detail]).chain(panels).collect()
 }
 
-pub(super) fn conversation(s: &State, k: &Kit, layer: &mut Vec<El>, glass: Glass) -> El {
+pub(super) fn conversation(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    glass: Glass,
+    window: (f32, f32),
+) -> El {
     // With no sidebar to say it, the trouble with the connection is said here.
     let trouble = s.sidebar_hidden.then(|| crate::connection::bar(s, k));
     let trouble = trouble.flatten().map(|t| t.pt(SP_2));
@@ -136,9 +147,18 @@ pub(super) fn conversation(s: &State, k: &Kit, layer: &mut Vec<El>, glass: Glass
     // The box is there however the words come: what was being written must be in sight.
     let words = col().w_full().grow(1.0).shrink().min_h(0.0);
     let words = words_of(s, k, glass, key, fetch, words).children(find_bar(s, k));
-    area.child(words)
+    let talk = col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(words)
         .children(super::composer::composer(s, k, layer, key))
-        .children(super::group::typing(s, k))
+        .children(super::group::typing(s, k));
+    let (wide, high) = crate::panel::area(s, window);
+    let room = (wide - super::group::column_w(s, window), high);
+    let beside = super::panel::beside(s, k, layer, key, room, talk);
+    area.child(row().w_full().grow(1.0).shrink().min_h(0.0).child(beside))
+        .children(super::panel::floating(s, k, layer, key, room))
 }
 
 /// The words of the conversation, or what there is in their place.

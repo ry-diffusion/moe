@@ -417,7 +417,9 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         |b| b.on_press(press),
     );
     let of = (Surface::Machine, "machine", MENU_MACHINE_W);
-    menu(k, layer, s, of, (button, false), all)
+    // In a narrow conversation it gives way to what is on the other side.
+    let menu = menu(k, layer, s, of, (button, false), all);
+    menu.min_w(0.0).shrink()
 }
 
 /// Over the box while the agent's account sleeps.

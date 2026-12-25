@@ -1,0 +1,212 @@
+//! The panes beside a conversation: which are open, where each one is and which the next action is about. The shape is `moe_core::tiles`, the one of
+//! the current interface; each conversation has its own while the window is open.
+
+use std::collections::HashMap;
+
+use moe_core::tiles::{Frame, Layout, Node, Pane, Placement};
+use moe_kit::panel::{Place, fits};
+use moe_kit::{BAR_H, PANE_SHARE, SIDEBAR_W, icons};
+use rune::{Icon, Tx};
+
+use crate::actions::{self, Action};
+use crate::app::{State, Surface};
+
+/// The panes a person can open, by the action that opens each.
+pub const MENU: &[(Pane, &str, &Icon)] = &[
+    (Pane::Terminal, "panel-terminal", &icons::TERMINAL_WINDOW),
+    (Pane::Changes, "panel-changes", &icons::GIT_BRANCH),
+    (Pane::Tasks, "panel-tasks", &icons::LIST_CHECKS),
+    (Pane::Activity, "panel-activity", &icons::CLOCK),
+    (Pane::Side, "panel-side", &icons::CHAT_CIRCLE),
+    (Pane::Artifact, "panel-artifact", &icons::FILE_TEXT),
+    (Pane::Browser, "panel-browser", &icons::GLOBE_SIMPLE),
+    (Pane::Design, "panel-design", &icons::BOOKMARK_SIMPLE),
+    (Pane::Plugin, "panel-plugin", &icons::LIGHTNING),
+    (Pane::Resources, "panel-manager", &icons::TREE_STRUCTURE),
+];
+
+#[derive(Default)]
+pub struct Panels {
+    /// By session.
+    of: HashMap<String, Layout>,
+    /// The pane touched last.
+    at: Option<Pane>,
+    /// It was just shown: its tab comes into sight.
+    fresh: Option<Pane>,
+}
+
+fn entry(pane: Pane) -> Option<&'static (Pane, &'static str, &'static Icon)> {
+    MENU.iter().find(|m| m.0 == pane)
+}
+
+/// The action that opens it, which has its name, and its icon.
+pub(crate) fn about_pane(pane: Pane) -> Option<(&'static Action, &'static Icon)> {
+    let (_, id, icon) = entry(pane)?;
+    Some((actions::find(id)?, icon))
+}
+
+/// What the keys of its parts end with.
+pub(crate) fn slug(pane: Pane) -> &'static str {
+    entry(pane).map_or("", |m| m.1.trim_start_matches("panel-"))
+}
+
+/// The board or the settings are in the place of the conversation and its panes.
+pub(crate) fn covered(s: &State) -> bool {
+    s.model.board.is_some() || s.settings.page.is_some()
+}
+
+/// The panes of the conversation on screen, when it is there.
+pub fn layout(s: &State) -> Option<&Layout> {
+    let open = s.model.open.as_ref().filter(|_| !covered(s))?;
+    s.panels.of.get(open)
+}
+
+pub fn layout_mut(s: &mut State) -> Option<&mut Layout> {
+    let open = s.model.open.clone().filter(|_| !covered(s))?;
+    Some(s.panels.of.entry(open).or_default())
+}
+
+pub fn is_visible(s: &State, pane: Pane) -> bool {
+    layout(s).is_some_and(|l| l.visible(pane))
+}
+
+/// Opens it, or brings it in sight where it is.
+pub fn show(s: &mut State, pane: Pane) {
+    let Some(l) = layout_mut(s) else { return };
+    if l.is_popup(pane) {
+        l.raise_popup(pane);
+    } else if !l.visible(pane) {
+        l.toggle(pane, PANE_SHARE);
+    }
+    touch(s, pane);
+    s.panels.fresh = Some(pane);
+}
+
+/// Opens it, brings it in sight, or closes the one that is in sight.
+pub fn toggle(s: &mut State, pane: Pane) {
+    if is_visible(s, pane) {
+        close(s, pane);
+    } else {
+        show(s, pane);
+    }
+}
+
+pub fn close(s: &mut State, pane: Pane) {
+    if let Some(l) = layout_mut(s) {
+        l.close_pane(pane);
+    }
+}
+
+pub fn place(s: &mut State, pane: Pane, to: Placement) {
+    let Some(l) = layout_mut(s) else { return };
+    match to {
+        Placement::Dock => l.send_to_dock(pane, PANE_SHARE),
+        Placement::Tile => l.make_tile(pane, PANE_SHARE),
+        Placement::Popup => l.pop_out(pane),
+        Placement::Closed => l.close_pane(pane),
+    }
+    touch(s, pane);
+}
+
+/// The next action is about this one.
+pub(crate) fn touch(s: &mut State, pane: Pane) {
+    s.panels.at = Some(pane);
+}
+
+/// The pane an action is about: the one whose menu is open, the one touched last, or the one in sight.
+pub(crate) fn subject(s: &State) -> Option<Pane> {
+    if let Some(Surface::PanelPlace(pane)) = s.surface {
+        return Some(pane);
+    }
+    let l = layout(s)?;
+    let at = s.panels.at.filter(|p| l.visible(*p));
+    let side = || l.active_side_pane().filter(|p| l.visible(*p));
+    at.or_else(side).or_else(|| l.popups.last().map(|p| p.pane))
+}
+
+pub(crate) fn is_at(s: &State, to: Placement) -> bool {
+    let at = subject(s).and_then(|p| Some(layout(s)?.placement(p)));
+    at == Some(to)
+}
+
+/// The room for the conversation and its panes in a window of this size.
+pub(crate) fn area(s: &State, (w, h): (f32, f32)) -> (f32, f32) {
+    let side = if s.sidebar_hidden { 0.0 } else { SIDEBAR_W };
+    (w - side, h - BAR_H)
+}
+
+/// The columns that have room, by their place in the tree: all of them, the conversation with the pane in use, or that pane alone.
+pub fn columns(l: &Layout, at: Option<Pane>, wide: f32) -> Vec<usize> {
+    let Node::Stack { children, .. } = &l.root else {
+        return Vec::new();
+    };
+    let has = |n: &Node, pane| match n {
+        Node::Tile { pane: p, .. } => *p == pane,
+        Node::Stack { children, .. } => children
+            .iter()
+            .any(|c| matches!(c, Node::Tile { pane: p, .. } if *p == pane)),
+    };
+    let of = |pane| children.iter().position(|c| has(c, pane));
+    let chat = of(Pane::Chat).unwrap_or_default();
+    if !l.side_open() {
+        return vec![chat];
+    }
+    if fits(wide, children.len()) {
+        return (0..children.len()).collect();
+    }
+    let used = at.and_then(of).filter(|n| *n != chat);
+    let used = used
+        .or_else(|| l.active_side_pane().and_then(of))
+        .or_else(|| (0..children.len()).rev().find(|n| *n != chat));
+    match used {
+        Some(used) if fits(wide, 2) => vec![chat, used],
+        Some(used) => vec![used],
+        None => vec![chat],
+    }
+}
+
+pub(crate) fn at(s: &State) -> Option<Pane> {
+    s.panels.at
+}
+
+/// A floating pane was taken by its head or its corner and went this far.
+pub(crate) fn dragged(
+    s: &mut State,
+    pane: Pane,
+    corner: bool,
+    [x, y, w, h]: Place,
+    [dx, dy]: [f32; 2],
+    room: (f32, f32),
+) {
+    let to = if corner {
+        Frame {
+            pos: Some((x, y)),
+            // Only as far as there is room from where it is: it grows, it does not go anywhere.
+            size: ((w + dx).min(room.0 - x), (h + dy).min(room.1 - y)),
+        }
+    } else {
+        Frame {
+            pos: Some((x + dx, y + dy)),
+            size: (w, h),
+        }
+    };
+    let (x, y, w, h) = to.clamped(room);
+    touch(s, pane);
+    if let Some(l) = layout_mut(s) {
+        l.raise_popup(pane);
+        let frame = Frame {
+            pos: Some((x, y)),
+            size: (w, h),
+        };
+        l.set_popup_frame(pane, frame);
+    }
+}
+
+/// Before each frame: what the panes on screen need, and what the ones that closed leave behind.
+pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    if let Some(pane) = s.panels.fresh.take() {
+        tx.scroll_into_view(format!("panel-tab-{}", slug(pane)));
+    }
+    let changed = crate::inside::follow(s, now, tx);
+    changed
+}

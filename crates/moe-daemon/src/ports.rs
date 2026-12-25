@@ -11,6 +11,9 @@
 //!
 //! Off unless the daemon was started with `--forward-ports` (debug builds only until the security review of card #607 passes): a
 //! [`Ports::off`] sees no process, offers nothing, and so allows nothing.
+//!
+//! The local channel has a third kind, [`Ports::announced`] (card MOE-1221): the user's own app is told what listens, because it opens
+//! `localhost` by itself, and still nothing can be allowed or forwarded.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{ErrorKind, Read as _, Write as _};
@@ -21,12 +24,15 @@ use std::time::{Duration, Instant};
 
 use moe_proto::{ErrorCode, ProtoError};
 
+use crate::ask::Ask as _;
 use crate::streams::{Backend, Read};
 
 /// How long a connection to the forwarded port may take; it is on this machine, so a slow answer is a dead one.
 const CONNECT_WITHIN: Duration = Duration::from_secs(2);
 /// How often the process table is read again, at most, however many connections ask.
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(1);
+/// The same for the local channel, which is open all day.
+const ANNOUNCED_INTERVAL: Duration = Duration::from_secs(3);
 /// Bytes a forward holds for the local server that it could not write yet (the client's credit already bounds it; this is the backstop).
 const MAX_PENDING: usize = 256 * 1024;
 
@@ -65,6 +71,25 @@ pub fn moe_started() -> Roots {
     Arc::new(move |table| h(table).into_iter().chain(s(table)).collect())
 }
 
+/// What the Moe with this Host started: the holders of its own sessions, its terminal tabs, and [`shells`]. It waits for the Host's thread.
+pub fn of_host(handle: &moe_host::actor::HostHandle) -> Roots {
+    let (h, holders, streams) = (handle.clone(), holders(), shells());
+    Arc::new(move |table| {
+        let known = h.read("port_roots", |host| {
+            let sessions: HashMap<u64, String> = host.sessions.iter().map(|s| (s.id, s.key.clone())).collect();
+            (sessions, host.terminals.lock().shells())
+        });
+        let Some((sessions, tabs)) = known else { return Vec::new() };
+        // Another Moe on this computer has holders too.
+        let ours = holders(table).into_iter().filter(|r| sessions.values().any(|key| r.session.as_ref() == Some(key)));
+        let tabs = tabs.into_iter().map(|(owner, pid, _)| {
+            let session = if let moe_host::resources::Owner::Term(sid, _) = owner { sessions.get(&sid).cloned() } else { None };
+            Root { pid, session }
+        });
+        ours.chain(tabs).chain(streams(table)).collect()
+    })
+}
+
 /// A listening port of a process in a root's tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
@@ -95,11 +120,17 @@ struct State {
     offers: BTreeMap<u16, Offer>,
     allows: HashMap<(String, u16), Allow>,
     sys: Option<sysinfo::System>,
+    /// A thread is reading the table ([`Ports::announced`]).
+    reading: bool,
+    /// What its last reading found.
+    found: Vec<Offer>,
 }
 
 /// What a daemon knows about forwarded ports; one per server, shared by its connections.
 pub struct Ports {
     roots: Option<Roots>,
+    /// Whether a device may be allowed one.
+    forwards: bool,
     interval: Duration,
     state: Mutex<State>,
 }
@@ -109,6 +140,7 @@ impl Ports {
     pub fn off() -> Arc<Self> {
         Arc::new(Self {
             roots: None,
+            forwards: false,
             interval: DEFAULT_INTERVAL,
             state: Mutex::default(),
         })
@@ -117,13 +149,25 @@ impl Ports {
     pub fn new(roots: Roots, interval: Duration) -> Arc<Self> {
         Arc::new(Self {
             roots: Some(roots),
+            forwards: true,
             interval,
             state: Mutex::default(),
         })
     }
 
+    /// What listens is told, and nothing can be allowed.
+    pub fn announced(roots: Roots) -> Arc<Self> {
+        Arc::new(Self {
+            roots: Some(roots),
+            forwards: false,
+            interval: ANNOUNCED_INTERVAL,
+            state: Mutex::default(),
+        })
+    }
+
+    /// Whether ports can be forwarded.
     pub fn is_on(&self) -> bool {
-        self.roots.is_some()
+        self.forwards
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -132,7 +176,7 @@ impl Ports {
 
     /// The offers as they are now (read again when the last reading is older than the interval, or `force`), and the allows that this
     /// reading ended because their process is gone.
-    pub fn refresh(&self, force: bool) -> (Vec<Offer>, Vec<Dropped>) {
+    pub fn refresh(self: &Arc<Self>, force: bool) -> (Vec<Offer>, Vec<Dropped>) {
         let Some(roots) = &self.roots else {
             return (Vec::new(), Vec::new());
         };
@@ -140,26 +184,20 @@ impl Ports {
         if !force && st.scanned.is_some_and(|t| t.elapsed() < self.interval) {
             return (st.offers.values().cloned().collect(), Vec::new());
         }
-        let sys = st.sys.get_or_insert_with(sysinfo::System::new);
-        sys.refresh_processes_specifics(
-            sysinfo::ProcessesToUpdate::All,
-            sysinfo::ProcessRefreshKind::new().with_cmd(sysinfo::UpdateKind::OnlyIfNotSet),
-        );
-        let table: Vec<Proc> = sys
-            .processes()
-            .values()
-            .map(|p| Proc {
-                pid: p.pid().as_u32(),
-                ppid: p.parent().map_or(0, sysinfo::Pid::as_u32),
-                name: p.name().to_string_lossy().into_owned(),
-                argv: p
-                    .cmd()
-                    .iter()
-                    .map(|a| a.to_string_lossy().into_owned())
-                    .collect(),
-            })
-            .collect();
-        let offers = offers_of(&table, &roots(&table), crate::platform::listeners);
+        if !self.forwards {
+            // The connection that asks also carries the person's commands: it does not wait for the process table.
+            if !st.reading {
+                st.reading = true;
+                let me = self.clone();
+                let started = std::thread::Builder::new().name("moe-ports".into()).spawn(move || me.read_aside());
+                if let Err(e) = started {
+                    tracing::warn!("no thread to look for listening ports on: {e}");
+                    (st.reading, st.scanned) = (false, Some(Instant::now()));
+                }
+            }
+            return (st.offers.values().cloned().collect(), Vec::new());
+        }
+        let offers = look(st.sys.get_or_insert_with(sysinfo::System::new), roots);
         st.scanned = Some(Instant::now());
         st.offers = offers.into_iter().map(|o| (o.port, o)).collect();
         let State { offers, allows, .. } = &mut *st;
@@ -180,11 +218,23 @@ impl Ports {
         (offers.values().cloned().collect(), dropped)
     }
 
+    /// The table read again, with nothing held meanwhile. What listens in two readings in a row is a server: the listener of a test that an
+    /// agent runs is gone by then, and nobody wants to be told of it.
+    fn read_aside(&self) {
+        let mut sys = self.state().sys.take().unwrap_or_default();
+        let offers = self.roots.as_ref().map_or_else(Vec::new, |roots| look(&mut sys, roots));
+        let mut st = self.state();
+        st.offers = offers.iter().filter(|o| st.found.contains(o)).map(|o| (o.port, o.clone())).collect();
+        st.found = offers;
+        (st.sys, st.scanned, st.reading) = (Some(sys), Some(Instant::now()), false);
+    }
+
     /// Allows `device` to forward `port`, which must be offered right now (it is looked at again for this).
-    pub fn allow(&self, device: &str, port: u16) -> Result<Offer, ProtoError> {
+    pub fn allow(self: &Arc<Self>, device: &str, port: u16) -> Result<Offer, ProtoError> {
         let _ = self.refresh(true);
         let mut st = self.state();
-        let Some(offer) = st.offers.get(&port).cloned() else {
+        let offer = st.offers.get(&port).filter(|_| self.forwards).cloned();
+        let Some(offer) = offer else {
             return Err(ProtoError::new(
                 ErrorCode::NotFound,
                 format!("nothing a session or terminal started is listening on port {port}"),
@@ -286,6 +336,29 @@ impl Ports {
             eof: false,
         }))
     }
+}
+
+/// The process table as it is now, and what listens in the trees of `roots`.
+fn look(sys: &mut sysinfo::System, roots: &Roots) -> Vec<Offer> {
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        sysinfo::ProcessRefreshKind::new().with_cmd(sysinfo::UpdateKind::OnlyIfNotSet),
+    );
+    let table: Vec<Proc> = sys
+        .processes()
+        .values()
+        .map(|p| Proc {
+            pid: p.pid().as_u32(),
+            ppid: p.parent().map_or(0, sysinfo::Pid::as_u32),
+            name: p.name().to_string_lossy().into_owned(),
+            argv: p
+                .cmd()
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect(),
+        })
+        .collect();
+    offers_of(&table, &roots(&table), crate::platform::listeners)
 }
 
 /// The offers: listening ports of the processes in the trees of `roots`. `listeners` is asked about those processes' pids only.
@@ -522,5 +595,22 @@ mod tests {
             ports.open("d", 80).err().map(|e| e.code),
             Some(ErrorCode::Forbidden)
         );
+    }
+
+    #[test]
+    fn what_is_only_announced_cannot_be_allowed() {
+        let l = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let me = std::process::id();
+        let ports = Ports::announced(Arc::new(move |_| vec![Root { pid: me, session: None }]));
+        assert!(ports.refresh(false).0.is_empty(), "it is read aside, so the first answer does not wait");
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ports.refresh(false).0.iter().any(|o| o.port == port) {
+            assert!(Instant::now() < end, "never seen");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!ports.is_on(), "nothing is forwarded");
+        assert_eq!(ports.allow("d", port).unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(ports.open("d", port).err().map(|e| e.code), Some(ErrorCode::Forbidden));
     }
 }

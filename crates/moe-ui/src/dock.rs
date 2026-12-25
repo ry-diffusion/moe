@@ -96,7 +96,7 @@ pub fn pane_icon(p: Pane) -> &'static str {
         Pane::Resources => ph!("tree-structure"),
         Pane::Artifact => ph!("file-text"),
         Pane::Plugin => ph!("lightning"),
-        Pane::Chat | Pane::Picker => ph!("columns"),
+        Pane::Chat | Pane::Picker | Pane::Activity => ph!("columns"),
     }
 }
 
@@ -111,7 +111,7 @@ pub fn pane_key(p: Pane) -> &'static str {
         Pane::Resources => "panel-resources",
         Pane::Artifact => "panel-artifact",
         Pane::Plugin => "panel-plugin",
-        Pane::Chat | Pane::Picker => "panel-pick",
+        Pane::Chat | Pane::Picker | Pane::Activity => "panel-pick",
     }
 }
 
@@ -327,7 +327,7 @@ impl Ui {
             Pane::Resources => Ui::taskmgr_panel(shell, p, cx),
             Pane::Artifact => shell.ui().artifact_panel(shell.i18n(), &*shell, sid, p, cx).unwrap_or_else(|| div().into_any_element()),
             Pane::Plugin => Ui::plugin_view_panel(&*shell, sid, plugin_views, p, cx),
-            Pane::Chat => div().into_any_element(),
+            Pane::Chat | Pane::Activity => div().into_any_element(),
         }
     }
 

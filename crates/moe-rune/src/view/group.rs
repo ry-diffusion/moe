@@ -142,8 +142,20 @@ fn list(s: &State, k: &Kit) -> El {
 
 /// The column at the right of a group chat, while there is room for it and it was not turned away.
 pub(super) fn column(s: &State, k: &Kit, window: (f32, f32)) -> Option<El> {
-    let shows = is_open_group(s) && wide(s, window) && !s.bot.turned;
-    shows.then(|| list(s, k))
+    has_column(s, window).then(|| list(s, k))
+}
+
+fn has_column(s: &State, window: (f32, f32)) -> bool {
+    is_open_group(s) && wide(s, window) && !s.bot.turned
+}
+
+/// What the column takes from the conversation and the panes beside it.
+pub(super) fn column_w(s: &State, window: (f32, f32)) -> f32 {
+    if has_column(s, window) {
+        MEMBERS_W
+    } else {
+        0.0
+    }
 }
 
 /// In a narrow window the same list is asked for, and comes over the conversation.

@@ -5943,6 +5943,7 @@ dependencies = [
  "moe-proto",
  "moe-rune",
  "moe-tmp",
+ "moe-web",
  "rune",
  "serde_json",
  "tracing",
@@ -6009,6 +6010,7 @@ dependencies = [
 name = "moe-web"
 version = "0.0.0"
 dependencies = [
+ "moe-core",
  "raw-window-handle",
  "thiserror 2.0.21",
  "tracing",

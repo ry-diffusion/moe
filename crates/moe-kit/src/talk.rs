@@ -7,6 +7,7 @@ use rune::{
 };
 use rune_kit::{Kit, Markdown, MarkdownStyle};
 
+use crate::button::pressable;
 use crate::check::CUT;
 use crate::icons;
 use crate::motion::{fade, moves};
@@ -1238,9 +1239,10 @@ pub fn patch(k: &Kit, said: &str) -> El {
 }
 
 /// A piece of a design: its picture, its name, where it is in the document, and what there is to say of it.
+/// Add `on_press` to what this returns.
 pub fn design(
     k: &Kit,
-    key: String,
+    key: &str,
     image: Option<&Image>,
     name: String,
     path: String,
@@ -1257,8 +1259,11 @@ pub fn design(
         None => preview,
     };
     let line = |said: String, font, ink| text(said).font(font).color(ink).truncate();
-    row()
-        .key(key)
+    let look = row()
+        .role("button")
+        .label(format!("{name}, {path}"))
+        .focusable(true)
+        .press_on_return()
         .max_w(DESIGN_W)
         .min_w(0.0)
         .shrink()
@@ -1277,7 +1282,8 @@ pub fn design(
                 .child(line(name, k.ty.text_small, k.c.text_base))
                 .child(line(path, k.ty.small, k.c.text_muted))
                 .children(note.map(|n| line(n, k.ty.small, k.c.text_faint))),
-        )
+        );
+    pressable(key, k.focus_ring_state(look, 2.0, 2.0, false))
 }
 
 /// What Moe thinks the agent should do next, with the button that tells it so.

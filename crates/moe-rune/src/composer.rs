@@ -114,6 +114,23 @@ impl Model {
         draft.files.splice(0..0, with.files);
     }
 
+    /// Puts this after what is being written in the open conversation. False when none is open.
+    pub(crate) fn add_words(&mut self, words: &str) -> bool {
+        let Some(draft) = self.draft_mut() else {
+            return false;
+        };
+        let before = draft.text.text.trim_end();
+        let all = if before.is_empty() {
+            words.to_string()
+        } else {
+            format!("{before}\n\n{words}")
+        };
+        let end = all.len();
+        draft.text.replace_text(all);
+        draft.text.set_caret(end);
+        true
+    }
+
     /// Whether something is written in this conversation, or attached, that would be lost if the box were given to something else.
     pub fn has_draft(&self, session: &str) -> bool {
         let key = (self.connection, session.to_string());

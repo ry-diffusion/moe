@@ -168,7 +168,7 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
         .map_err(|e| format!("the device store did not open: {e}"));
     let remote = auth.map(|auth| remote::Remote::headless(auth, hub.clone(), remote::roots_of(&handle)));
     #[cfg(unix)]
-    let local = remote.clone().and_then(|remote| local::open_with(&owner, &remote).map_err(|e| e.to_string())).inspect_err(|why| tracing::warn!(%why, "the local channel is not open")).ok();
+    let local = remote.clone().and_then(|remote| local::open_with(&owner, &remote, ports::Ports::announced(ports::of_host(&handle))).map_err(|e| e.to_string())).inspect_err(|why| tracing::warn!(%why, "the local channel is not open")).ok();
     #[cfg(unix)]
     let local_socket = local.as_ref().map(|l| l.path().to_path_buf());
     #[cfg(not(unix))]

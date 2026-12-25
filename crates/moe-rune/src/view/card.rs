@@ -2,7 +2,7 @@
 
 use moe_core::consequences::{AXES, Report};
 use moe_kit::board as look;
-use moe_kit::button::{button, quiet};
+use moe_kit::button::{button, quiet, small};
 use moe_kit::containers::{ListRow, list_row};
 use moe_kit::controls::{Tone, field};
 use moe_kit::dialog::dialog;
@@ -434,11 +434,17 @@ fn body(s: &State, k: &Kit, lean: &Card) -> Vec<El> {
         let all = members(s, k, lean);
         out.push(look::part(k, "card-members", i.t("bundle-label"), all));
     }
-    let design = ["card-design", "card-design-seen"];
+    let design = ["card-compare", "card-design", "card-design-seen"];
     let design: Vec<El> = design.iter().filter_map(|id| act(s, k, id)).collect();
     if !design.is_empty() {
-        let names = lean.frames.iter();
-        let names = names.map(|f| quiet(format!("{} · {}", f.page, f.name)));
+        let names = lean.frames.iter().enumerate();
+        let names = names.map(|(n, f)| {
+            let name = format!("{} · {}", f.page, f.name);
+            let open = small(k, &format!("design-of-{n}"), name, |b| {
+                b.on_press(move |s: &mut State| crate::board::compare(s, n))
+            });
+            row().child(open)
+        });
         let body = names.chain([row().w_full().flex_wrap().gap(SP_2).children(design)]);
         out.push(look::part(k, "card-frames", i.t("panel-design"), body));
     }

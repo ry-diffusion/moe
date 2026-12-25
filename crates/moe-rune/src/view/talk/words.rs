@@ -239,7 +239,9 @@ pub(super) fn with_sent(t: Talk<'_>, at: usize, m: &Sent<'_>) -> Vec<El> {
         let note = bare.then(|| t.i().t("design-chip-unavailable"));
         let image = t.s.images.get(&Picture::of(i));
         let key = format!("design-{at}-{n}");
-        Some(look::design(t.k, key, image, d.name().into(), path, note))
+        let card = look::design(t.k, &key, image, d.name().into(), path, note);
+        let of = d.clone();
+        Some(card.on_press(move |s: &mut State| crate::design::open_here(s, &of)))
     });
     let pictures = pictures(t, format!("pictures-{at}"), &named(t, &images));
     pictures

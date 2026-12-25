@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use moe_core::tiles::{Pane, Placement};
 use moe_i18n::{I18n, Lang};
 use moe_kit::check::watch;
 use moe_kit::floating::Glass;
@@ -20,10 +21,15 @@ use rune_kit::ImageZoom;
 use crate::acts::{self, Disk, Job, Thing, To};
 use crate::attach::{self, Brought};
 use crate::board;
+use crate::browser::Browser;
 use crate::commands::on_key;
+use crate::design;
 use crate::fixture::{self, Scenario};
+use crate::inside::Inside;
 use crate::model::{Effect, Event, Model, Read, step};
+use crate::panel;
 use crate::parts::part;
+use crate::plugins;
 use crate::project::{self, Asked};
 use crate::settings::{self, Page};
 use crate::sheets;
@@ -126,8 +132,9 @@ pub enum Surface {
     Map,
     /// The question before the open conversation goes back to this message.
     Rewind(usize),
-    /// What is in the artifact whose card is at this place of the open conversation.
-    Artifact(usize),
+    /// The menus of the pane of the artifacts: the others, and the versions of the one it shows.
+    ArtifactSwitch,
+    ArtifactVersion,
     /// The end of the log of a run.
     Output,
     /// The plan and the chapters of the open conversation.
@@ -136,6 +143,15 @@ pub enum Surface {
     Detail,
     /// A picture over the whole window.
     Picture,
+    /// The panes of the open conversation, and where one of them goes.
+    Panels,
+    PanelPlace(Pane),
+    /// The question before a process, a session or a worktree of the manager ends.
+    Doubt,
+    /// What the plugins can be asked for.
+    Plugins,
+    /// A frame of a design, large.
+    Frame,
     /// The menu of a field of the settings, and the question before one of them is sent.
     Choose,
     Sure,
@@ -148,7 +164,8 @@ impl Surface {
             self,
             Surface::Step(_)
                 | Surface::Rewind(_)
-                | Surface::Artifact(_)
+                | Surface::ArtifactSwitch
+                | Surface::ArtifactVersion
                 | Surface::Output
                 | Surface::Plan
                 | Surface::Picture
@@ -157,6 +174,11 @@ impl Surface {
                 | Surface::Model
                 | Surface::Mode
                 | Surface::Map
+                | Surface::Panels
+                | Surface::PanelPlace(_)
+                | Surface::Doubt
+                | Surface::Frame
+                | Surface::Plugins
         )
     }
 }
@@ -185,6 +207,10 @@ pub struct State {
     /// The project or the group that what is open is about, and what was typed there.
     pub(crate) asked: Asked,
     pub board: board::Form,
+    /// The panes beside each conversation.
+    pub panels: panel::Panels,
+    /// What the person has in hand inside them.
+    pub inside: Inside,
     pub bot: group::Form,
     pub create: create::Form,
     pub sheets: sheets::Form,
@@ -195,7 +221,7 @@ pub struct State {
     /// The form that was given the keyboard: its session and its place there.
     pub(crate) form_seen: Option<(String, usize)>,
     /// What goes to the clipboard on the next turn.
-    copying: Option<String>,
+    pub(crate) copying: Option<String>,
     /// Files are being dragged over the box.
     pub(crate) over_box: bool,
     /// What was read from the disk to be attached.
@@ -219,6 +245,7 @@ pub struct State {
     pub(crate) zoom: ImageZoom,
     /// What this computer can do with files. Without one it refuses.
     pub disk: Disk,
+    pub browser: Browser,
     /// What the disk did, from its thread.
     told: (Sender<Told>, Receiver<Told>),
     /// The files on their way from another computer, and where they go.
@@ -268,6 +295,8 @@ impl State {
             menu_at: (0.0, 0.0),
             asked: Asked::default(),
             board: board::Form::default(),
+            panels: panel::Panels::default(),
+            inside: Inside::default(),
             bot: group::Form::default(),
             create: create::Form::default(),
             sheets: sheets::Form::default(),
@@ -287,6 +316,7 @@ impl State {
             viewing: None,
             zoom: ImageZoom::new(),
             disk: Disk::default(),
+            browser: Browser::default(),
             told: channel(),
             saving: Vec::new(),
             at_end: true,
@@ -352,9 +382,10 @@ impl State {
         let redraw = self.run(now, effects);
         // Another conversation, or another Host: its pictures go with it.
         let (held, logos) = (&self.model.pictures, &self.model.logos);
+        let beside = &self.model.beside;
         self.images.retain(|picture, _| {
             let logo = matches!(picture, Picture::Content(sha) if logos.contains_key(sha));
-            logo || held.contains_key(picture)
+            logo || held.contains_key(picture) || beside.has_picture(picture)
         });
         redraw
     }
@@ -404,6 +435,8 @@ impl State {
                     // A question about the sessions of the other one is not for this one.
                     self.over = None;
                     self.board = board::Form::default();
+                    self.panels = panel::Panels::default();
+                    self.inside = Inside::default();
                     // What was typed is for the other Host; the page stays, and is read again.
                     let page = self.settings.page;
                     self.settings = settings::form::Form::default();
@@ -436,6 +469,7 @@ impl State {
                     }
                 }
                 Effect::Copy(words) => self.copying = Some(words),
+                Effect::Plugin(effect) => plugins::does(self, now, effect),
                 Effect::Reach(row) => self.reach = Some(row),
                 Effect::Keep(file, bytes) => acts::came(self, now, &file, bytes),
                 Effect::OpenHost => {
@@ -513,6 +547,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= s.send(now, Event::Output(None));
     }
     changed |= board::follow(s, now);
+    changed |= panel::follow(s, now, tx);
     changed |= settings::form::follow(s, now);
     changed |= sheets::follow(s);
     changed |= s.send(now, Event::Tick);
@@ -726,32 +761,32 @@ pub fn app(state: State) -> App<State> {
             }),
             ("artifact-page", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(1));
+                    fixture::artifact(s, 1);
                 });
             }),
             ("artifact-text", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(2));
+                    fixture::artifact(s, 2);
                 });
             }),
             ("artifact-drawing", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(3));
+                    fixture::artifact(s, 3);
                 });
             }),
             ("artifact-chart", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(4));
+                    fixture::artifact(s, 4);
                 });
             }),
             ("artifact-bad-chart", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(5));
+                    fixture::artifact(s, 5);
                 });
             }),
             ("artifact-diff", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(6));
+                    fixture::artifact(s, 6);
                 });
             }),
             ("run-output", |s| {
@@ -1018,6 +1053,101 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     fixture::board::opens(s, now);
                     board::ask(s, 12, None);
+                });
+            }),
+            ("panels", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| {
+                    panel::show(s, Pane::Terminal);
+                    panel::show(s, Pane::Changes);
+                });
+            }),
+            ("panels-apart", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| {
+                    panel::show(s, Pane::Terminal);
+                    panel::show(s, Pane::Changes);
+                    panel::place(s, Pane::Activity, Placement::Popup);
+                    if let Some(l) = panel::layout_mut(s) {
+                        l.toggle_side_split();
+                    }
+                });
+            }),
+            ("panels-menu", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| {
+                    panel::show(s, Pane::Terminal);
+                    s.surface = Some(Surface::PanelPlace(Pane::Terminal));
+                });
+            }),
+            ("side", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Side);
+                });
+            }),
+            ("manager", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Resources);
+                });
+            }),
+            ("manager-asks", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Resources);
+                    fixture::beside::doubts(s);
+                });
+            }),
+            ("design", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Design);
+                });
+            }),
+            ("design-large", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Design);
+                    design::open(s, 11);
+                    design::turn_thread(s, 1);
+                });
+            }),
+            ("design-wide", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Design);
+                    design::open(s, 12);
+                });
+            }),
+            ("plugin", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Plugin);
+                });
+            }),
+            ("plugin-menu", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    s.inside.plugins.open = true;
+                    s.surface = Some(Surface::Plugins);
+                });
+            }),
+            ("browser", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Browser);
+                    s.model.ports = vec![(5173, "vite".into())];
+                });
+            }),
+            ("port-found", |s| {
+                fixture::talk(s, Scenario::Beside, |s, now| {
+                    let event = Wire::PortDetected {
+                        port: 5173,
+                        process: Some("vite".into()),
+                        session: None,
+                    };
+                    s.send(now, Event::Arrived(fixture::told(event)));
+                });
+            }),
+            ("browser-far", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Browser);
+                    s.model.local = false;
+                });
+            }),
+            ("artifact-switch", |s| {
+                fixture::talk(s, Scenario::Artifacts, |s, _| {
+                    fixture::artifact(s, 1);
+                    s.surface = Some(Surface::ArtifactSwitch);
                 });
             }),
             ("settings-general", |s| {

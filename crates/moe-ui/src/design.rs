@@ -16,7 +16,7 @@ use gpui::component::button::ButtonVariants as _;
 use gpui::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui::{AnyElement, Bounds, Context, FontWeight, IntoElement, MouseButton, ObjectFit, Pixels, Point, SharedString, Window, div, img, prelude::*};
 use moe_core::DesignMeta;
-use moe_core::design::{Comment, CommentOp, DesignFail, DesignRead, DocInfo, Layer, Outline, ZOOM_MAX_REAL, cache_key, clamp_pan, clamp_zoom, fractions, hit, to_page, to_view, zoom_at};
+use moe_core::design::{Comment, CommentOp, DesignFail, DesignRead, DocInfo, Layer, Outline, ZOOM_MAX_REAL, cache_key, clamp_pan, clamp_zoom, fractions, hit, large_scale, lb_scale, thumb_scale, to_page, to_view, zoom_at};
 use moe_core::ph;
 
 use crate::design_ref::DesignDrag;
@@ -133,42 +133,9 @@ impl DesignState {
 const THUMB_H: f32 = 96.;
 const THUMB_RANGE: (f32, f32) = (64., 320.);
 
-/// Thumbnails render in steps of this many logical px of height, so resizing re-renders once per
-/// step instead of on every wheel tick.
-const THUMB_STEP: f32 = 32.;
-
-/// Render scale of a thumbnail `thumb_h` tall (rounded up to a step): about 1.6 device px per logical px.
-fn thumb_scale(w: f64, h: f64, thumb_h: f32) -> f32 {
-    let side = w.max(h);
-    let th = (thumb_h / THUMB_STEP).ceil() * THUMB_STEP;
-    if side <= 0. { 0.2 } else { (f64::from(th) * 1.6 / side).clamp(0.02, 2.) as f32 }
-}
-
 /// The best cached render of a frame at any scale (the sharpest), to draw while the wanted one loads.
 fn any_scale<'a, V>(images: &'a HashMap<Key, V>, doc: &str, id: i64, rev: u64) -> Option<&'a V> {
     images.iter().filter(|(k, _)| k.0 == doc && k.1 == id && k.2 == rev).max_by_key(|(k, _)| k.3).map(|(_, v)| v)
-}
-
-/// The longest side of a render, in px: keeps a tall page under the GPU texture limit (16384) and
-/// a PNG of a few hundred MB at most.
-pub const MAX_RENDER_SIDE: f64 = 8192.;
-
-/// The most a frame of `w`×`h` is rendered at.
-pub fn render_cap(w: f64, h: f64) -> f32 {
-    let side = w.max(h);
-    if side <= 0. { 4. } else { (MAX_RENDER_SIDE / side).min(4.) as f32 }
-}
-
-/// The lightbox render: the fit scale times the zoom rounded up (so it re-renders in steps, not
-/// on every wheel tick), never past 4x or `MAX_RENDER_SIDE`.
-fn lb_scale(w: f64, h: f64, zoom: f32) -> f32 {
-    (large_scale(w, h) * zoom.ceil().max(1.)).min(render_cap(w, h))
-}
-
-/// Fit to width: about 1400 px wide, never magnified past 2x, and within `MAX_RENDER_SIDE`.
-fn large_scale(w: f64, h: f64) -> f32 {
-    let fit = if w <= 0. { 1. } else { (1400. / w).clamp(0.05, 2.) as f32 };
-    fit.min(render_cap(w, h))
 }
 
 /// What dragging a frame (or one of its layers) from the Design tab carries; None if stale.
@@ -1194,7 +1161,7 @@ fn reset_for_ref(d: &mut DesignState, m: &DesignMeta) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use moe_core::design::Frame;
+    use moe_core::design::{Frame, MAX_RENDER_SIDE};
 
     #[test]
     fn thumb_scale_moves_in_steps_not_per_pixel() {

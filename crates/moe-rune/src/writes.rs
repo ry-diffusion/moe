@@ -36,6 +36,8 @@ pub struct Notice {
     /// The write it is about, for its messages ([`what`]).
     pub what: &'static str,
     pub end: End,
+    /// Of how many it was done, and to how many it was asked for.
+    pub(crate) count: Option<(usize, usize)>,
     /// When it leaves by itself. `None`: only when it is closed.
     pub(crate) until: Option<f64>,
 }
@@ -51,9 +53,16 @@ pub enum End {
     NotSent,
     /// The connection fell before the answer: it may have been done or not. It is never sent again by itself.
     Unknown,
+    /// Nothing was asked: a server began to listen on this computer.
+    Listens {
+        port: u16,
+        program: String,
+    },
 }
 
 const UNARCHIVE: &str = "write-unarchive";
+/// A server that was found, which no command says either.
+pub(crate) const FOUND_PORT: &str = "port-found";
 pub(crate) const ADD_PROJECT: &str = "write-add-project";
 pub(crate) const NEW_PROJECT: &str = "write-new-project";
 /// These are done by this computer: no command says them.
@@ -157,6 +166,16 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::MarkDesignSeen { .. } => "write-card-design-seen",
         Command::CreateBundle { .. } => "write-bundle-new",
         Command::EditBundle { .. } => "write-bundle-edit",
+        Command::EndProcess { .. } => "write-process-end",
+        Command::RemoveWorktree { .. } => "write-worktree",
+        Command::SendSideChat { .. } => "write-side",
+        Command::AddDesignComment { .. } => "write-comment",
+        Command::ReplyDesignComment { .. } => "write-comment-reply",
+        Command::ResolveDesignComment { .. } => "write-comment-resolve",
+        Command::PreviewDesign { .. } => "write-prototype",
+        Command::RunPluginAction { .. } | Command::PressAgentBand { .. } => "write-plugin-act",
+        Command::ForwardPort { .. } => "write-port",
+        Command::UnforwardPort { .. } => "write-port-close",
         Command::SetStartQueue { .. } => "write-start-queue",
         Command::SetWorkerLimit { .. } | Command::SetMachineWorkerLimit { .. } => "write-limit",
         Command::SetTeamPick { .. } | Command::SetCouncilPick { .. } => "write-team",
@@ -243,6 +262,16 @@ pub const WHATS: &[&str] = &[
     "write-card-design-seen",
     "write-bundle-new",
     "write-bundle-edit",
+    "write-process-end",
+    "write-worktree",
+    "write-side",
+    "write-comment",
+    "write-comment-reply",
+    "write-comment-resolve",
+    "write-prototype",
+    "write-plugin-act",
+    "write-port",
+    "write-port-close",
     "write-start-queue",
     "write-limit",
     "write-team",
@@ -294,6 +323,8 @@ pub fn about(cmd: &Command) -> Vec<String> {
         | Command::WakeSession { session_id }
         | Command::ClearSession { session_id }
         | Command::RememberRule { session_id, .. }
+        | Command::SendSideChat { session_id, .. }
+        | Command::PressAgentBand { session_id, .. }
         | Command::OpenFolder { session_id, .. } => vec![session_id.clone()],
         _ => Vec::new(),
     }
@@ -328,6 +359,10 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::CouncilOverturn { .. }
             // It goes on for a while after the Host took it.
             | Command::MigrateSession { .. }
+            | Command::RemoveWorktree { .. }
+            | Command::PreviewDesign { .. }
+            // The current interface says nothing of it, even when it fails.
+            | Command::RunPluginAction { .. }
             | Command::MigrateSessions { .. }
             | Command::EditSidebar {
                 edit: LayoutOp::DeleteGroup(_)
@@ -345,6 +380,7 @@ pub fn leaves_no_trace(cmd: &Command) -> bool {
                 | Command::OpenFolder { .. }
                 | Command::OpenArtifact { .. }
                 | Command::EditMessage { .. }
+                | Command::PreviewDesign { .. }
         )
 }
 

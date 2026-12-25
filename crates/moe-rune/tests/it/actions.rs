@@ -1,5 +1,6 @@
 //! The registry of actions: nothing without words, no shortcut twice, nothing out of reach; and the search, the help and the menus drawn from it.
 
+use moe_core::tiles::Pane;
 use moe_i18n::{I18n, Lang};
 use moe_proto::client::{Link, Refusal};
 use moe_proto::{Command, GithubBoard};
@@ -7,6 +8,7 @@ use moe_rune::actions::{ACTIONS, Group, find, search};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::bare::Bare;
 use moe_rune::fixture::{Scenario, TestHost, state, window};
+use moe_rune::panel;
 use rune::{ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -132,6 +134,7 @@ fn ready_for(id: &str) -> Runtime<State> {
     let of_item = ["message-", "run-", "watch-", "artifact", "file", "picture-"];
     let of_item = of_item.iter().any(|p| id.starts_with(p));
     let host = TestHost::new(match id.split('-').next() {
+        Some("panel") if id == "panel-artifact" => Scenario::Artifacts,
         _ if id == "group-members" => Scenario::Group,
         Some("run" | "watch") => Scenario::Cards,
         Some("artifact" | "file" | "files" | "picture") => Scenario::Things,
@@ -157,6 +160,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         "session-",
         "folder-",
         "selection-",
+        "panel-",
     ];
     if of_open.iter().any(|p| id.starts_with(p)) && id != "session-open" {
         rt.click("session-s0");
@@ -175,6 +179,15 @@ fn ready_for(id: &str) -> Runtime<State> {
         // Closed, so the groups are on screen.
         rt.click("fold-/exemplo/proj-a");
         run(&mut rt, 1.0);
+    }
+    if ["hide", "close", "dock", "tile", "popup", "split"]
+        .iter()
+        .any(|w| id == format!("panel-{w}"))
+    {
+        for pane in [Pane::Terminal, Pane::Tasks] {
+            panel::show(&mut rt.state, pane);
+        }
+        run(&mut rt, 0.5);
     }
     match id {
         "conversation-latest" => {
@@ -309,6 +322,8 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
         "card-at",
         "card-start",
         "card-integrate",
+        "panel-place",
+        "panel-close",
     ];
     if !of_items.iter().any(|p| key.starts_with(p)) {
         return Some(key.into());
