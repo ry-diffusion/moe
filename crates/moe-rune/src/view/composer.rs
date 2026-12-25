@@ -18,7 +18,7 @@ use moe_proto::Draft as Words;
 use rune::{ClipboardContent, El, Key, KeyEvent, Mods, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea};
 
-use super::talk::{Known, ask, file_size, group, is_group};
+use super::talk::{Known, acts, ask, file_size, group, is_group};
 use super::{failure, talk_key, waiting};
 use crate::app::{State, Surface};
 use crate::attach::{self, Piece, Source};
@@ -132,7 +132,8 @@ fn pieces(s: &State, k: &Kit, draft: &Draft) -> Vec<El> {
             true,
             Piece::Image(image.sha256.clone()),
         );
-        look::picture(k, &key, name, s.images.get(&of), out)
+        let opens = |cell| acts::pressable(k, &format!("attached-{n}"), cell, &of);
+        look::picture(k, &key, name, s.images.get(&of), opens, out)
     });
     let pictures: Vec<El> = pictures.collect();
     let from = draft.images.len();

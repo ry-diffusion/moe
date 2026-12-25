@@ -195,8 +195,15 @@ fn comes(k: &Kit, e: El) -> El {
         .transition(grow(k, 0.9, Vec2::new(0.5, 1.0)))
 }
 
-/// A picture that is attached, whole; a square while it is not ready.
-pub fn picture(k: &Kit, key: &str, name: String, image: Option<&Image>, detach: El) -> El {
+/// A picture that is attached, whole; a square while it is not ready. `opens` makes it a button, to be seen large.
+pub fn picture(
+    k: &Kit,
+    key: &str,
+    name: String,
+    image: Option<&Image>,
+    opens: impl FnOnce(El) -> El,
+    detach: El,
+) -> El {
     let ready = image.filter(|i| i.is_ready());
     let size = ready.and_then(|i| {
         i.intrinsic_size()
@@ -218,7 +225,7 @@ pub fn picture(k: &Kit, key: &str, name: String, image: Option<&Image>, detach: 
         None => cell,
     };
     let corner = (w * fit).max(GLYPH_LG) - GLYPH_MD + SP_2;
-    let piece = el().key(key).child(cell);
+    let piece = el().key(key).child(opens(cell));
     comes(k, piece.child(detach.absolute(corner, -SP_2)))
 }
 
@@ -473,17 +480,6 @@ pub fn ring(k: &Kit, name: String, full: f32) -> El {
         .center()
         .child(ring)
         .help(name)
-}
-
-/// The dot of another machine: whether it is there (`None` while it is being called).
-pub fn place_dot(k: &Kit, there: Option<bool>) -> El {
-    let c = &k.c;
-    let dot = row().size(PLACE_DOT, PLACE_DOT).radius(PLACE_DOT);
-    match there {
-        Some(true) => dot.fill(c.success.fg),
-        None => dot.fill(c.warning.fg),
-        Some(false) => dot.border(LINE, c.text_faint),
-    }
 }
 
 /// Over the box while the agent's account sleeps: when it wakes, and the button that wakes it.

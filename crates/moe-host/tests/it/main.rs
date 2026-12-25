@@ -22,6 +22,7 @@ mod orchestra_511;
 mod participants_647;
 mod permission_537;
 mod persist_536;
+mod pre_card500_db;
 mod present_files_699;
 mod queue_737;
 mod reattach_565;

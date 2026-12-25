@@ -1,6 +1,6 @@
 //! The values and parts of the new interface (ADR 0135 item 4). It knows no Host, no app state and no words: the caller brings those.
 //!
-//! A colour, a measure, a spring or a duration is written here and nowhere else (`crates/moe-rune/tests/values.rs` refuses it outside). Most
+//! A colour, a measure, a spring or a duration is written here and nowhere else (`crates/moe-rune/tests/it/values.rs` refuses it outside). Most
 //! parts are `rune-kit`'s, dressed by the [`Kit`](rune_kit::Kit) that [`values::kit`] fills; only those with a motion of their own are wrapped,
 //! and that motion lives inside the part.
 
@@ -22,5 +22,6 @@ pub mod motion;
 pub mod talk;
 pub mod tree;
 pub mod values;
+pub mod viewer;
 
 pub use values::*;

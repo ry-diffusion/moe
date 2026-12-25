@@ -84,6 +84,50 @@ pub fn describe_all(root: &Path, paths: &[String]) -> Result<Vec<FileRef>, Prese
     Ok(out)
 }
 
+/// Copies the checked file at `path` to `dest`. Returns the bytes copied.
+pub fn copy_checked(root: &Path, path: &str, dest: &Path) -> Result<u64, String> {
+    let (real, _) = check(root, path).map_err(|e| e.to_string())?;
+    std::fs::copy(real, dest).map_err(|e| e.kind().to_string())
+}
+
+/// A name that does not exist yet in `dir`: `name`, else `name (1).ext`, `name (2).ext`...
+pub fn free_name(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.to_string(), String::new()),
+    };
+    (1..10_000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or(first)
+}
+
+/// Suggested filename for downloading an image (`moe-YYYYMMDD-HHMMSS.<ext>`).
+pub fn suggested_image_name(mime: &str, unix_secs: u64) -> String {
+    let ext = match mime {
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => "png",
+    };
+    let days = (unix_secs / 86_400) as i64;
+    let rem = unix_secs % 86_400;
+    let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    // Howard Hinnant's civil_from_days (UTC).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if mo <= 2 { y + 1 } else { y };
+    format!("moe-{y:04}{mo:02}{d:02}-{h:02}{m:02}{s:02}.{ext}")
+}
+
 /// Whether the chat draws the file as a picture (png, jpg, gif, webp, svg).
 pub fn is_image(name: &str) -> bool {
     matches!(extension(name).as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg")

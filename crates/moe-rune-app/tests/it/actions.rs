@@ -1,6 +1,5 @@
 //! Every action of the registry, once, over the real Host: in memory, with no window and no socket. The Host of `moe-rune`'s own tests is made up,
 //! so it says yes to what we think is right; this one is what says it. A new action that is not done here fails the test by its name.
-#![cfg(unix)]
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -8,15 +7,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use moe_acp::AgentKind;
-use moe_core::Level;
 use moe_core::notice::{APP, Color, Notification, Progress};
+use moe_core::tasks::record::Record;
+use moe_core::{Artifact, FileKind, FileRef, Img, Item, Level, ToolStatus};
 use moe_host::actor::HostActor;
 use moe_host::host::Host;
 use moe_host::hub::{Hub, Transport};
+use moe_host::session::Session;
+use moe_host::{checkpoint, run_task};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link, Refusal};
 use moe_proto::{Command, Envelope, Reason, RequestId, Slot};
 use moe_rune::actions::ACTIONS;
+use moe_rune::acts::{Disk, Job};
 use moe_rune::app::{Connection, State, Surface};
 use moe_rune::bare::Bare;
 use moe_rune::model::Event;
@@ -24,7 +27,6 @@ use moe_rune::tree::{Filter, Tab, project_key, running, session_key};
 use moe_rune::writes::End;
 use rune::{Key, Mods};
 
-mod common;
 #[path = "common/composer.rs"]
 mod composer;
 
@@ -203,8 +205,8 @@ impl Person {
 
 #[test]
 fn every_action_of_the_registry_is_taken_by_the_real_host() {
-    common::alone(
-        "every_action_of_the_registry_is_taken_by_the_real_host",
+    crate::common::alone(
+        "actions::every_action_of_the_registry_is_taken_by_the_real_host",
         scenario,
     );
 }
@@ -247,6 +249,7 @@ fn scenario() {
     };
     let (one, two) = (key("Um"), key("Dois"));
     looking(&mut p, &moe, &one, &two);
+    talking(&mut p, &moe, &a, &one);
     lists(&mut p, &moe, &path_a, &one);
     starting(&mut p, &moe, &path_a, &path_b);
     folders(&mut p, &moe, &one);
@@ -348,6 +351,282 @@ fn looking(p: &mut Person, moe: &Moe, one: &str, two: &str) {
     p.taken("a notice is dismissed");
     assert!(moe.host(|h| !h.notices[0].open));
     p.w.surface = None;
+}
+
+/// What is done to the messages of a conversation, and to what the agent left in it. It ends as empty as it was.
+fn talking(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
+    let change = |f: Box<dyn FnOnce(&mut Session) + Send>| {
+        let key = one.to_string();
+        let on = move |h: &mut Host| {
+            // The agent sleeps, so what is sent waits in the queue and no agent starts.
+            let asleep = moe_core::sleep::key("claude", None);
+            h.sleeps.put(&asleep, i64::MAX / 2);
+            f(h.sessions.iter_mut().find(|s| s.key == key).unwrap());
+        };
+        moe.actor.handle().test_call("change", on).unwrap();
+    };
+    let items = || {
+        let key = one.to_string();
+        moe.host(move |h| {
+            let s = h.sessions.iter().find(|s| s.key == key).unwrap();
+            (s.t.items.len(), s.queued.len())
+        })
+    };
+    let written = |w: &Bare| w.model.draft().unwrap().text.text.clone();
+    let git = |args: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        assert!(
+            git.arg("-C")
+                .arg(dir)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["config", "user.name", "t"]);
+    git(&["config", "user.email", "t@example.com"]);
+    let file = dir.join("a.txt");
+    std::fs::write(&file, "antes").unwrap();
+    let run = a_run(dir, one);
+    let picture = Img::new("image/svg+xml", DRAWING.to_vec());
+    let (path, id) = (file.display().to_string(), run.id.clone());
+    let fill = move |s: &mut Session| {
+        s.t.push_user("primeiro pedido".into(), vec![]);
+        s.t.artifacts.push(Artifact {
+            id: "painel".into(),
+            kind: "html".into(),
+            title: "Painel".into(),
+            content: "<p>oi</p>".into(),
+            version: 1,
+        });
+        let given = FileRef {
+            path,
+            name: "a.txt".into(),
+            size: 5,
+            kind: FileKind::File,
+            unreachable: false,
+        };
+        let mut tool = moe_rune::fixture::run(&id);
+        tool.status = ToolStatus::Done;
+        s.t.items.extend([
+            Item::Chapter {
+                title: "Começo".into(),
+            },
+            Item::Tool(tool),
+            Item::Artifact {
+                id: "painel".into(),
+                version: 1,
+            },
+            Item::Files {
+                caption: String::new(),
+                files: vec![given],
+            },
+        ]);
+        s.t.push_user("segundo pedido".into(), vec![picture]);
+    };
+    change(Box::new(fill));
+    let all = items().0;
+    let second = all - 1;
+    p.starts("conversation-reload");
+    let here = move |w: &Bare| {
+        let open = w.model.conversation().and_then(|(_, c)| c.load.shown());
+        open.is_some_and(|c| c.items.len() == all)
+    };
+    p.until("the messages", here);
+
+    p.starts("conversation-find");
+    p.w.find_here("PEDIDO");
+    p.until("what has the words", move |w| {
+        let found = w.model.found.as_ref();
+        found.is_some_and(|f| f.all().len() == 2 && f.all()[1] == second)
+    });
+    p.w.in_find(Key::Escape, Mods::default());
+    p.starts("conversation-plan");
+    assert_eq!(p.w.surface, Some(Surface::Plan));
+    p.w.surface = None;
+    for id in ["detail-thinking", "detail-verbose", "detail-normal"] {
+        p.starts(id);
+    }
+
+    a_run_ends(p, &run);
+    p.does("artifact-open");
+    files(p, dir, &file);
+
+    let watch = |h: &mut Host| {
+        let of = h.sessions.iter().find(|s| s.title == "Um").unwrap().id;
+        let pr = serde_json::json!({"repo": "o/r", "pr": 7});
+        h.watch_pr(of, &pr).unwrap();
+    };
+    moe.actor.handle().test_call("watch", watch).unwrap();
+    // It is read with the conversation.
+    p.w.send(Event::Open(one.into()));
+    p.starts("conversation-reload");
+    p.until("the wait", |w| w.model.watches().len() == 1);
+    p.does("watch-cancel");
+    p.until("no wait", |w| w.model.watches().is_empty());
+
+    p.does("message-edit");
+    assert_eq!(written(&p.w), "segundo pedido");
+    assert_eq!(items().0, all, "the conversation is as it was");
+    p.w.write("");
+    p.does("message-retry");
+    assert_eq!(items().1, 1, "it waits for the agent that sleeps");
+    change(Box::new(|s| s.queued.clear()));
+    let before = moe.sessions().len();
+    p.does("message-fork");
+    let fork = p.w.model.open.clone().unwrap();
+    assert!(fork != one && moe.sessions().len() == before + 1);
+    p.does("session-archive");
+    let gone = move |h: &mut Host| h.sessions.retain(|s| s.key != fork);
+    moe.actor.handle().test_call("gone", gone).unwrap();
+    p.w.send(Event::Open(one.into()));
+    p.until("the messages again", here);
+
+    // No copy of the files was kept: it is said, and nothing goes back.
+    p.starts("message-rewind");
+    p.w.rewind(true);
+    assert_eq!(p.refused("message-rewind"), Some(Reason::CheckpointMissing));
+    assert_eq!(items().0, all);
+    checkpoint::capture(dir, &checkpoint::ref_name(one, second)).unwrap();
+    std::fs::write(&file, "depois").unwrap();
+    p.starts("message-rewind");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "depois", "it asks");
+    p.w.rewind(true);
+    p.taken("message-rewind");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "antes");
+    assert_eq!(
+        (items().0, written(&p.w)),
+        (second, "segundo pedido".into())
+    );
+    p.w.write("");
+    let fewer = move |w: &Bare| {
+        let open = w.model.conversation().and_then(|(_, c)| c.load.shown());
+        open.is_some_and(|c| c.items.len() == second)
+    };
+    p.until("without the last message", fewer);
+    std::fs::write(&file, "fica").unwrap();
+    p.starts("message-rewind");
+    p.w.rewind(false);
+    p.taken("message-rewind, the conversation alone");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "fica");
+    assert_eq!((items().0, written(&p.w)), (0, "primeiro pedido".into()));
+    p.w.write("");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::remove_dir_all(dir.join(".moe")).unwrap();
+}
+
+const DRAWING: &[u8] =
+    br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>"#;
+
+/// A run of this session in the queue of the machine, which nothing runs.
+fn a_run(dir: &Path, session: &str) -> Record {
+    std::fs::create_dir_all(dir.join(".moe")).unwrap();
+    let tasks = "[[task]]\nname = \"greet\"\ncmd = \"echo hi\"\nqueue = \"test\"\n";
+    std::fs::write(dir.join(".moe/tasks.toml"), tasks).unwrap();
+    let ask = run_task::Ask {
+        name: "greet".into(),
+        args: String::new(),
+        cwd: dir.to_path_buf(),
+        session: Some(session.into()),
+        card: None,
+        perm_mode: "default".into(),
+        on: None,
+    };
+    let run = run_task::prepare(&ask, &[]).unwrap();
+    run_task::write_record(&run).unwrap();
+    run_task::adopt_from_disk(moe_db::now());
+    run_task::status::refresh(moe_db::now(), false);
+    std::fs::write(&run.log, "primeira\núltima linha\n").unwrap();
+    run
+}
+
+fn a_run_ends(p: &mut Person, run: &Record) {
+    let can = |id: &'static str| {
+        let a = moe_rune::actions::find(id).unwrap();
+        move |w: &Bare| a.blocked(w).is_none()
+    };
+    p.until("its run", can("run-output"));
+    p.starts("run-output");
+    p.until("the end of the log", |w| {
+        let log = w.model.output.as_ref().and_then(|(_, o)| o.load.shown());
+        log.is_some_and(|o| o.text.contains("última linha"))
+    });
+    p.w.surface = None;
+    assert!(!run_task::cancel_path(run).exists());
+    p.does("run-cancel");
+    assert!(run_task::cancel_path(run).exists(), "the runner is told");
+}
+
+/// The disk is the one of the program, and nothing is opened: what would be is written down.
+fn files(p: &mut Person, dir: &Path, file: &Path) {
+    static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let opened = || OPENED.lock().unwrap().clone();
+    let real = moe_rune_app::disk(|path| {
+        OPENED.lock().unwrap().push(path.to_path_buf());
+        Ok(())
+    });
+    let down = folder("baixados", false);
+    let to = down.clone();
+    let does = real.does.clone();
+    p.w.disk = Disk {
+        downloads: Some(down.clone()),
+        does: Arc::new(move |job| match job {
+            // The folder of downloads is the one of the person: here it is one of the test.
+            Job::Copy { root, files } => does(Job::Copy {
+                root,
+                files: files
+                    .into_iter()
+                    .map(|(path, at)| (path, moved(at, &to)))
+                    .collect(),
+            }),
+            other => does(other),
+        }),
+    };
+    p.starts("file-open");
+    p.until("the file opened", |_| opened() == [file]);
+    p.starts("file-save");
+    p.w.picked(down.join("outro.txt").to_str());
+    p.until("the file saved", |w| w.told("Arquivo salvo") == 1);
+    assert_eq!(std::fs::read(down.join("outro.txt")).unwrap(), b"antes");
+    p.starts("files-save");
+    p.until("all of them saved", |_| down.join("a.txt").exists());
+
+    p.starts("picture-open");
+    let read = moe_rune::actions::find("picture-save").unwrap();
+    p.until("the picture", |w| read.blocked(w).is_none());
+    let clipboard = rune::clipboard::memory();
+    p.w.runtime().use_clipboard(&clipboard);
+    let copy = moe_rune::actions::find("picture-copy").unwrap();
+    p.until("the picture decoded", |w| copy.blocked(w).is_none());
+    p.starts("picture-copy");
+    p.until("copied", |w| w.told("Imagem copiada") == 1);
+    p.starts("picture-save");
+    p.w.picked(down.join("imagem.svg").to_str());
+    p.until("saved", |_| {
+        std::fs::read(down.join("imagem.svg")).is_ok_and(|b| b == DRAWING)
+    });
+    p.starts("picture-app");
+    p.until("the picture outside", |_| opened().len() == 2);
+    p.w.surface = None;
+
+    // What is not in the folder of the session is not opened, whatever the conversation says.
+    let does = real.does;
+    let outside = Job::Open {
+        root: dir.to_path_buf(),
+        path: down.join("outro.txt").display().to_string(),
+    };
+    assert!(does(outside).is_err());
+    assert_eq!(opened().len(), 2);
+    std::fs::remove_dir_all(down).unwrap();
+}
+
+fn moved(at: moe_rune::acts::To, down: &Path) -> moe_rune::acts::To {
+    use moe_rune::acts::To;
+    match at {
+        To::Downloads(name) => To::At(down.join(name)),
+        at => at,
+    }
 }
 
 fn lists(p: &mut Person, moe: &Moe, project: &str, one: &str) {

@@ -3,7 +3,7 @@
 
 use moe_kit::{GLYPH_LG, SP_2, SP_3, SP_4, TALK_W};
 use moe_proto::{Command, Delivery};
-use moe_rune::app::{State, app};
+use moe_rune::app::{State, Surface, app};
 use moe_rune::fixture::{Scenario, TestHost, window};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
@@ -338,6 +338,15 @@ fn files_are_dropped_and_pasted_over_the_box_and_taken_out_again() {
         left.iter().map(|f| &*f.name).collect::<Vec<_>>(),
         ["dois.txt"]
     );
+    // A picture is seen large when it is pressed.
+    let png = dir.join("tres.png");
+    std::fs::write(&png, moe_core::Img::unavailable().bytes).unwrap();
+    rt.drop_files(vec![png], Some((x + w / 2.0, y + h / 2.0)));
+    until(&mut rt, 1);
+    assert_eq!(rt.state.model.draft().unwrap().images.len(), 1);
+    rt.click("picture-open-attached-0");
+    run(&mut rt, 0.5);
+    assert_eq!(rt.state.surface, Some(Surface::Picture));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

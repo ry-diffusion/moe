@@ -384,6 +384,13 @@ pub fn scroll_box(k: &Kit, key: String, high: f32, body: El) -> El {
     )
 }
 
+/// The same for words that go on coming: it stays at their end.
+pub fn log_box(k: &Kit, key: String, high: f32, body: El) -> El {
+    let words = col().key(key).w_full().max_h(high).px(SP_3).py(SP_2);
+    let words = words.scroll(ScrollSpec::stick_bottom()).child(body);
+    boxed(k).fill(k.c.hover).child(words)
+}
+
 /// Fixed-width words as they came. They come between the fences of Markdown, with the language that says how to colour them.
 pub fn code(k: &Kit, fenced: &str) -> El {
     let none = Color::TRANSPARENT;
@@ -472,6 +479,7 @@ pub fn sub_step(k: &Kit, is: Going, name: String, detail: Option<String>) -> El 
 }
 
 /// A person's words. The caller gives the words with their links; `more` is the way to the rest of a long message, and `cut` hides it.
+/// Give it to [`yours`], which puts it on its side.
 pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
     let said = said.font(k.ty.ui).color(k.c.text_base).wrap();
     let said = if cut {
@@ -485,18 +493,26 @@ pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
     } else {
         said
     };
-    let bubble = col()
+    col()
         .max_w(BUBBLE_W)
-        .min_w(0.0)
-        .shrink()
         .px(SP_4)
         .py(SP_3)
         .radius(RAD_LG)
         .fill(k.c.layer_02)
         .child(said)
-        .children(more.map(|m| m.pt(SP_3)));
+        .children(more.map(|m| m.pt(SP_3)))
+}
+
+/// Something of the person's, at the right. `beside` is at its left, so what only shows under the pointer keeps no line of its own.
+pub fn yours(it: El, beside: Option<El>) -> El {
     // Only a row shrinks it when the window is narrower than it.
-    row().w_full().justify_end().child(bubble)
+    row()
+        .w_full()
+        .gap(SP_2)
+        .justify_end()
+        .items_end()
+        .children(beside)
+        .child(it.min_w(0.0).shrink())
 }
 
 /// Seen while the pointer or the keyboard is on the group; the room is always there, so nothing moves.
@@ -994,6 +1010,54 @@ pub fn strip(key: String, pictures: Vec<El>) -> El {
         .children(pictures)
 }
 
+/// A picture that is pressed to be seen large. The caller adds `on_press`.
+pub fn opens(k: &Kit, key: String, picture: El) -> El {
+    let picture = picture.key(key).role("button").focusable(true);
+    k.focus_ring(picture.press_on_return(), LINE, 0.0)
+}
+
+/// A line that goes somewhere. The caller adds `on_press`.
+pub fn pressed(k: &Kit, line: El, name: String) -> El {
+    let line = line.hover_group().role("button").label(name);
+    k.focus_ring(line.focusable(true).press_on_return(), LINE, 0.0)
+}
+
+/// The search in a conversation (`chat.rs`), over the end of its first line: the words, how many there are, its buttons, and what went wrong.
+pub fn find_bar(k: &Kit, field: El, count: String, ends: Vec<El>, trouble: Option<El>) -> El {
+    let count = text(count).font(k.ty.small).color(k.c.text_faint).nowrap();
+    let line = row().w_full().gap(SP_1).items_center();
+    let line = line
+        .child(field.grow(1.0).min_w(0.0).shrink())
+        .child(count)
+        .children(ends);
+    let bar = col()
+        .key("find-bar")
+        .role("search")
+        .w(FIND_W)
+        .px(SP_2)
+        .py(SP_1)
+        .gap(SP_1)
+        .radius(RAD_MD)
+        .fill(k.c.layer_01)
+        .child(line)
+        .children(trouble);
+    k.elevate(bar, &k.elevation.floating)
+        .pin(None, Some(SP_3), Some(SP_4), None)
+        .transition(fade())
+}
+
+/// A row with the words that were searched for; `here` when the person is at it.
+pub fn found(k: &Kit, body: El, here: bool) -> El {
+    let which = usize::from(!here);
+    let ink = k.c.warning.fg;
+    col()
+        .w_full()
+        .radius(RAD_MD)
+        .fill(ink.alpha(FOUND_FILL[which]))
+        .border(LINE, ink.alpha(FOUND_LINE[which]))
+        .child(body)
+}
+
 /// A small picture at the end of a line.
 pub fn thumb(k: &Kit, image: Option<&Image>) -> El {
     let ready = image.filter(|i| i.is_ready());
@@ -1025,8 +1089,8 @@ pub fn thumbs(k: &Kit, cells: Vec<El>, more: usize) -> El {
         .children(more)
 }
 
-/// A file: attached by the person, or delivered by the agent.
-pub fn file(k: &Kit, i: &'static Icon, name: String, about: String) -> El {
+/// A file: attached by the person, or delivered by the agent, with what can be done to it.
+pub fn file(k: &Kit, i: &'static Icon, name: String, about: String, acts: Vec<El>) -> El {
     let slot = row()
         .size(FILE_ICON, FILE_ICON)
         .radius(RAD_SM)
@@ -1063,6 +1127,7 @@ pub fn file(k: &Kit, i: &'static Icon, name: String, about: String) -> El {
                         .truncate(),
                 ),
         )
+        .children(acts)
 }
 
 /// A piece of a design: its picture, its name, where it is in the document, and what there is to say of it.
@@ -1141,7 +1206,7 @@ pub fn queued(k: &Kit, key: String, bubble: El, acts: Vec<El>, label: String) ->
         .hover_group()
         .items_end()
         .gap(SP_1)
-        .child(bubble.opacity(QUEUED_INK))
+        .child(yours(bubble.opacity(QUEUED_INK), None))
         .child(line)
 }
 

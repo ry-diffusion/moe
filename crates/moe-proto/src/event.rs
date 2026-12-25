@@ -105,7 +105,7 @@ impl Event {
     }
 
     /// [`Self::decode`] for a body that was parsed already (the envelope's flattened event). The `Value` stays here, in
-    /// the implementation: no public type or signature carries one (ADR 0058, the ratchet in `tests/typed.rs`).
+    /// the implementation: no public type or signature carries one (ADR 0058, the ratchet in `tests/it/typed.rs`).
     pub(crate) fn decode_value(v: Value) -> Result<Event, serde_json::Error> {
         let known = v.get("type").and_then(Value::as_str).is_some_and(|t| Self::KINDS.contains(&t));
         if !known {

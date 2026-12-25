@@ -15,7 +15,7 @@ use rune::{El, Tx, col, row, text};
 use rune_kit::{IconButton, Kit};
 
 use super::words::{copy_words, named, pictures};
-use super::{Talk, turn};
+use super::{Talk, acts, turn};
 use crate::app::{State, Surface};
 use crate::model::Event;
 use crate::talk::{Mark, Picture};
@@ -207,6 +207,7 @@ pub(in crate::view) fn whole(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f
             })
         });
         d.width(WHOLE_W.min(window.0 - SP_6 - SP_6))
+            .body_padded(true)
             .body_scrollable(true)
             .child(col().w_full().gap(SP_3).children(parts))
             .close_label(s.i18n.t("act-close"))
@@ -398,7 +399,9 @@ fn run_card(t: Talk<'_>, at: usize, open: bool, run: TaskCard) -> El {
         Body::Cancelled => Going::Stopped,
     };
     let fold = look::fold(k, format!("fold-{at}"), open, i.t("tool-expand"));
+    let acts = acts::of_run(t, at, &run.id, run.cancel);
     let head = look::run_head(k, is, run.name, run.args, run.time)
+        .children(acts)
         .child(fold.on_press(turn(Mark::Item(at))));
     let queue = |s: Option<Slots>| {
         let s = s?;

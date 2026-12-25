@@ -1,6 +1,7 @@
 //! What a conversation shows, each kind of item in its states, and that what is being read stays where it is. The words are the ones the
 //! current interface shows for the same items (`moe-ui`: `items.rs`, `tools.rs`, `task_card.rs`), written here so that neither can drift.
 
+use moe_kit::SP_3;
 use moe_proto::{Command, Event, Item, QueuedAction, SessionStatus};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, window as state_of};
@@ -479,7 +480,49 @@ fn a_step_can_be_seen_whole_in_a_dialog() {
         &rt,
         &["whole-part-11-0", "whole-part-11-1", "whole-copy-11-1"],
     );
+    keeps_a_margin(&rt, "step-dialog", "whole-part-11-0");
     rt.key(rune::KeyEvent::from(rune::Key::Escape));
     run(&mut rt, 1.0);
     says_none(&rt, &["whole-part-11-0"]);
+}
+
+/// The words of a dialog do not touch its sides.
+#[track_caller]
+fn keeps_a_margin(rt: &Runtime<State>, dialog: &str, part: &str) {
+    let ([x, _, w, _], [from, _, wide, _]) = (rect(rt, dialog), rect(rt, part));
+    assert!(
+        from >= x + SP_3 && from + wide <= x + w - SP_3,
+        "{part} at {from}, {wide} wide, in {dialog} at {x}, {w} wide"
+    );
+}
+
+#[test]
+fn the_log_of_a_run_and_the_plan_keep_a_margin_in_their_dialogs() {
+    let mut rt = whole(Scenario::Cards);
+    rt.click("run-output-4");
+    run(&mut rt, 1.0);
+    keeps_a_margin(&rt, "output-dialog", "output-text");
+    let mut rt = whole(Scenario::Things);
+    rt.click("conversation-plan");
+    run(&mut rt, 1.0);
+    keeps_a_margin(&rt, "plan-dialog", "chapter-0");
+}
+
+#[test]
+fn what_shows_under_the_pointer_is_beside_your_message_and_leaves_no_line_under_it() {
+    let rt = whole(Scenario::Things);
+    let all = rt.elements();
+    let copies = all.iter().filter_map(|e| {
+        let at = e.key.as_deref()?.strip_prefix("copy-")?;
+        let row = format!("item-{at}");
+        let row = all.iter().find(|e| e.key.as_deref() == Some(&row))?;
+        Some((e.rect, row.rect))
+    });
+    // An error has its button at its top; only a message has one at its end.
+    let ends = copies.filter(|(copy, row)| copy[1] > row[1] + row[3] / 2.0);
+    let left: Vec<f32> = ends
+        .map(|(copy, row)| row[1] + row[3] - copy[1] - copy[3])
+        .collect();
+    assert!(!left.is_empty(), "{}", dump(&rt));
+    assert!(left.iter().all(|l| l.abs() < 1.0), "{left:?}");
 }

@@ -1,9 +1,10 @@
 //! Moe's new interface, in Rune (ADR 0135): the projects with their sessions and one conversation, over any of the window's connections.
 //!
-//! The Host is on the other side of [`moe_proto::client::Client`]: commands out, envelopes in, never a wait. `tests/boundary.rs` refuses the Host,
+//! The Host is on the other side of [`moe_proto::client::Client`]: commands out, envelopes in, never a wait. `tests/it/boundary.rs` refuses the Host,
 //! the database, the disk, child processes and blocking calls here. The binary that connects the two is `crates/moe-rune-app`.
 
 pub mod actions;
+pub mod acts;
 pub mod app;
 pub mod ask;
 mod attach;

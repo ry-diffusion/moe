@@ -11,12 +11,13 @@ use moe_rune::bare::Bare;
 use moe_rune::fixture::{asks_a_form, wants_to_run};
 use moe_rune::model::Event;
 
-use super::{HashSet, Moe, Person, common, folder};
+use super::{HashSet, Moe, Person, folder};
+use crate::common;
 
 #[test]
 fn what_is_written_and_answered_is_taken_by_the_real_host() {
     common::alone(
-        "composer::what_is_written_and_answered_is_taken_by_the_real_host",
+        "actions::composer::what_is_written_and_answered_is_taken_by_the_real_host",
         scenario,
     );
 }
@@ -233,7 +234,7 @@ fn scenario() {
 #[test]
 fn a_message_of_a_group_chat_goes_to_who_it_calls_or_answers() {
     common::alone(
-        "composer::a_message_of_a_group_chat_goes_to_who_it_calls_or_answers",
+        "actions::composer::a_message_of_a_group_chat_goes_to_who_it_calls_or_answers",
         group,
     );
 }

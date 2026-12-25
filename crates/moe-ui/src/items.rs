@@ -436,8 +436,7 @@ impl Ui {
         if trimmed.is_empty() && !streaming {
             return div().into_any_element();
         }
-        let expanded = shell.thinking_expanded() || shell.view_mode() != TranscriptView::Normal;
-        let open = !trimmed.is_empty() && ((streaming || expanded) ^ shell.is_open(sid, idx));
+        let open = !trimmed.is_empty() && shell.view_mode().thought_is_open(streaming || shell.thinking_expanded(), shell.is_open(sid, idx));
         let preview = |t: &str, last: bool| thought_line(t, last).map_or_else(|| i.t("thought"), str::to_string);
         let label: AnyElement = if streaming && trimmed.is_empty() {
             div().min_w_0().truncate().child(thinking_verb_label(eid("think-verbs", k), i.lang, crate::chat::thinking_seed(shell.items_of(s), s.id()), p.text)).into_any_element()
@@ -514,7 +513,7 @@ impl Ui {
         let group = crate::chat::group_key(from);
         // Scrolled far away in a long transcript, a group the person left open is drawn folded; their own flag stays, so it is open again on return.
         let folded = shell.view_mode() == TranscriptView::Normal && self.folded.contains(&(sid, group));
-        let open = (shell.is_open(sid, group) ^ (shell.view_mode() == TranscriptView::Verbose)) && !folded;
+        let open = shell.view_mode().steps_are_open(shell.is_open(sid, group)) && !folded;
         let base = format!("{}/", s.cwd().display());
         // Claude: live → the current step, shimmering; settled → a summary of what was done
         // ("Ran 4 commands, read 2 files, used backboard"). Time only past a minute.

@@ -128,15 +128,35 @@ fn no_id_and_no_shortcut_is_taken_twice_on_any_system() {
 
 /// A window in which this action can be done.
 fn ready_for(id: &str) -> Runtime<State> {
-    let host = TestHost::new(Scenario::Ready);
+    // The items each kind of button is on.
+    let of_item = [
+        "message-",
+        "run-",
+        "watch-",
+        "artifact-",
+        "file",
+        "picture-",
+    ];
+    let of_item = of_item.iter().any(|p| id.starts_with(p));
+    let host = TestHost::new(match id.split('-').next() {
+        Some("run" | "watch") => Scenario::Cards,
+        Some("artifact" | "file" | "files" | "picture") => Scenario::Things,
+        _ => Scenario::Ready,
+    });
     match id {
         "connection-retry" => host.link(Link::Refused(Refusal::Token)),
         "host-open" => host.link(Link::Absent),
         _ => {}
     }
     let mut rt = open(window(vec![host.named("a"), host.named("b")]));
+    if of_item {
+        // Its agent rests.
+        rt.click("session-s1");
+        run(&mut rt, 1.0);
+    }
     let of_open = [
         "attach",
+        "detail-",
         "conversation-",
         "nav-",
         "session-",
@@ -226,6 +246,35 @@ fn row_menu(rt: &Runtime<State>, menu: &str) -> Option<String> {
     }
 }
 
+/// The key itself, or the first one in sight of those each item has (`message-fork-<item>`), scrolling up to it.
+fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
+    let of_items = [
+        "message-",
+        "run-",
+        "watch-",
+        "artifact-",
+        "file",
+        "picture-open",
+    ];
+    if !of_items.iter().any(|p| key.starts_with(p)) {
+        return Some(key.into());
+    }
+    let start = format!("{key}-");
+    for _ in 0..30 {
+        let all = rt.elements();
+        let is = |e: &&ElementInfo| {
+            let [_, _, w, h] = e.visible;
+            e.key.as_deref().is_some_and(|k| k.starts_with(&start)) && w > 8.0 && h > 8.0
+        };
+        if let Some(e) = all.iter().find(is) {
+            return e.key.as_ref().map(ToString::to_string);
+        }
+        rt.wheel(700.0, 400.0, 200.0);
+        run(rt, 0.3);
+    }
+    None
+}
+
 #[test]
 fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
     for a in ACTIONS {
@@ -236,6 +285,8 @@ fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
         for key in before {
             let of_row = row_menu(&rt, key);
             let key = of_row.as_deref().unwrap_or(key);
+            let key = in_sight(&mut rt, key).unwrap_or_else(|| panic!("{}: no {key}", a.id));
+            let key = key.as_str();
             // With the pointer: `Runtime::click` lands every motion first, and that alone takes a conversation back to its end.
             let [x, y, w, h] = get(&rt, key)
                 .unwrap_or_else(|| panic!("{}: no {key}", a.id))
@@ -246,11 +297,15 @@ fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
             rt.pointer_up(x, y);
             run(&mut rt, 0.5);
         }
+        let last = in_sight(&mut rt, last).unwrap_or_else(|| panic!("{} is not on any item", a.id));
+        let last = last.as_str();
         let place = get(&rt, last).unwrap_or_else(|| panic!("{} is not at {:?}", a.id, a.path));
         let [_, _, w, h] = place.visible;
         assert!(w > 1.0 && h > 1.0, "{} is out of sight", a.id);
         // A list is the place of what is done to its rows, and has a name of its own.
-        if !["list", "tree", "tablist"].contains(&&*place.role) {
+        // So has a picture, which is its own button.
+        let named = ["list", "tree", "tablist"].contains(&&*place.role);
+        if !named && a.id != "picture-open" {
             let name = a.name(&rt.state.i18n);
             assert!(says(&rt, last, &name), "{last} does not say {name}");
         }

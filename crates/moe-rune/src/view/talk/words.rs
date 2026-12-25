@@ -11,7 +11,7 @@ use moe_kit::{DRAWING_H, IMAGE_H, SP_1, SP_2, SP_5, STRIP_H, code_pill, icons};
 use rune::{El, Link, PillStyle, Tx, col, row, text};
 use rune_kit::{IconButton, Kit, Markdown};
 
-use super::{Talk, turn};
+use super::{Talk, acts, turn};
 use crate::app::{State, Surface};
 use crate::cards::{self, Card, Cards};
 use crate::talk::{Mark, Picture, drawing};
@@ -127,13 +127,28 @@ fn picture(t: Talk<'_>, of: &Picture, name: &str, high: f32) -> El {
     look::picture(t.k, name, image, high, t.i().t(why))
 }
 
+/// The same, and a press shows it large.
+fn opens(t: Talk<'_>, which: String, of: &Picture, name: &str, high: f32) -> El {
+    let shown = picture(t, of, name, high);
+    let broken = t.s.images.get(of).is_some_and(|i| i.error().is_some());
+    let load = t.s.model.pictures.get(of);
+    if broken || load.is_some_and(|p| p.error().is_some()) {
+        return shown;
+    }
+    let says = t.i().t("act-picture-open");
+    acts::pressable(t.k, &which, shown.label(name.to_string()), of).help(says)
+}
+
 pub(super) fn pictures(t: Talk<'_>, key: String, all: &[(Picture, String)]) -> Option<El> {
     match all {
         [] => None,
-        [(one, name)] => Some(picture(t, one, name, IMAGE_H)),
+        [(one, name)] => Some(opens(t, key, one, name, IMAGE_H)),
         many => {
-            let cells = many.iter().map(|(p, name)| picture(t, p, name, STRIP_H));
-            Some(look::strip(key, cells.collect()))
+            let cells = many.iter().enumerate();
+            let cells =
+                cells.map(|(n, (p, name))| opens(t, format!("{key}-{n}"), p, name, STRIP_H));
+            let cells = cells.collect();
+            Some(look::strip(key, cells))
         }
     }
 }
@@ -188,9 +203,14 @@ pub(in crate::view) fn file_size(i: &I18n, f: &FileRef) -> String {
     }
 }
 
-pub(super) fn file_of(t: Talk<'_>, f: &FileRef) -> El {
-    let about = file_size(t.i(), f);
-    look::file(t.k, icons::at(present::file_icon(f)), f.name.clone(), about)
+pub(super) fn file_of(t: Talk<'_>, f: &FileRef, acts: Vec<El>) -> El {
+    look::file(
+        t.k,
+        icons::at(present::file_icon(f)),
+        f.name.clone(),
+        file_size(t.i(), f),
+        acts,
+    )
 }
 
 /// What a person sent.
@@ -221,7 +241,7 @@ pub(super) fn with_sent(t: Talk<'_>, at: usize, m: &Sent<'_>) -> Vec<El> {
     pictures
         .into_iter()
         .chain(designs)
-        .chain(m.files.iter().map(|f| file_of(t, f)))
+        .chain(m.files.iter().map(|f| file_of(t, f, Vec::new())))
         .collect()
 }
 
@@ -239,18 +259,26 @@ pub(super) fn sent(t: Talk<'_>, at: usize, m: Sent<'_>) -> El {
         let date = text(d).font(k.ty.text_small).color(k.c.text_faint);
         date.pr(SP_2)
     });
+    let words =
+        (!m.text.is_empty()).then(|| copy(t, &format!("copy-{at}"), "u-copy", m.text.into()));
     let actions = row()
         .h(SP_5)
         .gap(SP_1)
         .items_center()
         .children(date)
-        .child(copy(t, &format!("copy-{at}"), "u-copy", m.text.into()));
+        .children(acts::of_message(t, at))
+        .children(words);
+    let mut parts = with_sent(t, at, &m);
+    parts.extend(bubble);
+    // Beside the last part, not under it: a line that only shows under the pointer would leave a hole.
+    let last = parts
+        .pop()
+        .map(|l| look::yours(l, Some(look::on_hover(actions))));
     col()
         .w_full()
         .items_end()
         .gap(SP_1)
         .hover_group()
-        .children(with_sent(t, at, &m))
-        .children(bubble)
-        .child(look::on_hover(actions))
+        .children(parts)
+        .children(last)
 }
