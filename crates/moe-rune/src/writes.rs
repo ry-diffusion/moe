@@ -46,6 +46,9 @@ pub enum End {
 const UNARCHIVE: &str = "write-unarchive";
 pub(crate) const ADD_PROJECT: &str = "write-add-project";
 pub(crate) const NEW_PROJECT: &str = "write-new-project";
+/// These two are done by this computer: no command says them.
+pub(crate) const OPEN_FILE: &str = "write-file-open";
+pub(crate) const SAVE_FILE: &str = "write-file-save";
 pub(crate) const EDIT_PROJECT: &str = "write-edit-project";
 
 /// The name of its messages: `<name>-done`, `<name>-failed` and `<name>-doing`. `sessions` are the ones from before it: the same command
@@ -53,7 +56,13 @@ pub(crate) const EDIT_PROJECT: &str = "write-edit-project";
 pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
     match cmd {
         Command::NewSession { .. } => "write-new",
-        Command::ForkSession { .. } => "write-fork",
+        Command::ForkSession { .. } | Command::ForkSessionAt { .. } => "write-fork",
+        Command::RewindSession { .. } => "write-rewind",
+        Command::RetryMessage { .. } => "write-retry",
+        Command::EditMessage { .. } => "write-edit",
+        Command::OpenArtifact { .. } => "write-artifact",
+        Command::CancelTask { .. } => "write-task-cancel",
+        Command::CancelWatch { .. } => "write-watch-cancel",
         Command::ExportSession { .. } => "write-copy",
         Command::RenameSession { .. } => "write-rename",
         Command::Archive { .. } => {
@@ -112,6 +121,14 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
 pub const WHATS: &[&str] = &[
     "write-new",
     "write-fork",
+    "write-rewind",
+    "write-retry",
+    "write-edit",
+    "write-artifact",
+    "write-task-cancel",
+    "write-watch-cancel",
+    OPEN_FILE,
+    SAVE_FILE,
     "write-copy",
     "write-rename",
     "write-archive",
@@ -155,6 +172,13 @@ pub fn about(cmd: &Command) -> Vec<String> {
         Command::DeleteSessions { session_ids } => session_ids.clone(),
         Command::MoveSession { session_id, .. }
         | Command::ForkSession { session_id }
+        | Command::ForkSessionAt { session_id, .. }
+        | Command::RewindSession { session_id, .. }
+        | Command::RetryMessage { session_id, .. }
+        | Command::EditMessage { session_id, .. }
+        | Command::OpenArtifact { session_id, .. }
+        | Command::CancelTask { session_id, .. }
+        | Command::CancelWatch { session_id, .. }
         | Command::ExportSession { session_id }
         | Command::RenameSession { session_id, .. }
         | Command::PromoteOrchestrator { session_id, .. }
@@ -174,6 +198,7 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::DeleteSessions { .. }
             | Command::PromoteOrchestrator { .. }
             | Command::Stop { .. }
+            | Command::RewindSession { .. }
             | Command::AddProject { .. }
             | Command::RemoveProject { .. }
             | Command::SwitchBranch { .. }
@@ -187,7 +212,10 @@ pub fn is_told(cmd: &Command) -> bool {
 pub fn leaves_no_trace(cmd: &Command) -> bool {
     matches!(
         cmd,
-        Command::ExportSession { .. } | Command::OpenFolder { .. }
+        Command::ExportSession { .. }
+            | Command::OpenFolder { .. }
+            | Command::OpenArtifact { .. }
+            | Command::EditMessage { .. }
     )
 }
 

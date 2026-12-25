@@ -8,15 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use crate::time::Instant;
 
-/// How much of the work the chat shows (Claude's "transcript view").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TranscriptView {
-    Normal,
-    /// Thinking stays open.
-    Thinking,
-    /// Thinking and every step group stay open.
-    Verbose,
-}
+pub use moe_core::say::TranscriptView;
 
 pub struct Ui {
     /// The "/" or "@" popup of the composer is showing.

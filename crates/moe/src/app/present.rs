@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::Context;
 use moe_core::notice::{Color, Notification, Progress};
-use moe_core::{present, Img};
+use moe_core::{present, present::{copy_checked, free_name}, Img};
 use moe_ui::present::Presented;
 
 use super::Moe;
@@ -37,25 +37,6 @@ pub fn probe(root: &Path, paths: &[String]) -> Vec<(String, Presented)> {
             (path.clone(), found)
         })
         .collect()
-}
-
-/// A name that does not exist yet in `dir`: `name`, else `name (1).ext`, `name (2).ext`...
-pub fn free_name(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
-        _ => (name.to_string(), String::new()),
-    };
-    (1..10_000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or(first)
-}
-
-/// Copies the checked file at `path` to `dest`. Returns the bytes copied.
-pub fn copy_checked(root: &Path, path: &str, dest: &Path) -> Result<u64, String> {
-    let (real, _) = present::check(root, path).map_err(|e| e.to_string())?;
-    std::fs::copy(real, dest).map_err(|e| e.kind().to_string())
 }
 
 impl Moe {
