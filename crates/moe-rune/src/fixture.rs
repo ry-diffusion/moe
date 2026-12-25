@@ -1209,6 +1209,8 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             total: ITEMS,
             agent_tools: vec![],
             review_files: ["um.rs", "dois.rs", "tres.rs"].map(file).into(),
+            connectors: vec![],
+            artifacts: vec![],
         }
         .into()),
         // One of them has the words in its name too.

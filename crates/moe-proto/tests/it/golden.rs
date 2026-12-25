@@ -316,6 +316,8 @@ fn replies() -> Vec<Reply> {
             total: 120,
             agent_tools: vec![IndexedTool { index: 3, tool: moe_core::Tool { id: s("t1"), title: s("Agent: explore"), kind: s("other"), status: moe_core::ToolStatus::Done, command: None, output: s(""), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] } }],
             review_files: vec![ReviewFile { path: s("src/a.rs"), added: 4, removed: 1 }],
+            connectors: vec![moe_core::McpServer { name: s("linear"), status: s("needs-auth"), error: None }],
+            artifacts: vec![ArtifactAt { index: 7, title: s("Plan"), kind: s("markdown") }],
         }),
         Reply::SearchHits(SearchHits { hits: vec![SearchHit { session_id: s("a1b2c3"), title: s("Fix auth"), snippet: Some(s("…OAuth token…")), archived: false, match_count: 2 }] }),
         Reply::BoardSnapshot(BoardSnapshotReply { version: 88, cards: vec![card()] }),

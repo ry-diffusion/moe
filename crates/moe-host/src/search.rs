@@ -2,7 +2,7 @@
 //! holds only a page of a transcript asks for these instead of walking items it does not have.
 
 use moe_core::Item;
-use moe_proto::{IndexedTool, ReviewFile, SearchHit, SearchHits, SessionDigest};
+use moe_proto::{ArtifactAt, IndexedTool, ReviewFile, SearchHit, SearchHits, SessionDigest};
 
 use crate::session::Session;
 
@@ -100,6 +100,16 @@ pub fn review_files(t: &moe_core::Transcript, cwd: &std::path::Path) -> Vec<(Str
     files
 }
 
+/// The last version of each artifact of a transcript, the newest first.
+fn artifacts_of(t: &moe_core::Transcript) -> Vec<ArtifactAt> {
+    let mut seen = std::collections::HashSet::new();
+    let of = t.items.iter().enumerate().rev().filter_map(|(index, it)| match it {
+        Item::Artifact { id, version } if seen.insert(id) => t.artifact(id, Some(*version)).map(|a| ArtifactAt { index, title: a.title.clone(), kind: a.kind.clone() }),
+        _ => None,
+    });
+    of.collect()
+}
+
 /// What the inspector derives from a whole transcript: its subagent calls and the files its diffs touched.
 pub fn digest_of(s: &Session) -> SessionDigest {
     digest_of_transcript(&s.t, &s.cwd)
@@ -117,5 +127,5 @@ pub fn digest_of_transcript(t: &moe_core::Transcript, cwd: &std::path::Path) -> 
         })
         .collect();
     let review_files = review_files(t, cwd).into_iter().map(|(path, added, removed)| ReviewFile { path, added, removed }).collect();
-    SessionDigest { total: t.items.len(), agent_tools, review_files }
+    SessionDigest { total: t.items.len(), agent_tools, review_files, connectors: t.mcp.clone(), artifacts: artifacts_of(t) }
 }
