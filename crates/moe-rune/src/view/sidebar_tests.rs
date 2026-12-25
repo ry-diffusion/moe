@@ -73,6 +73,17 @@ fn the_dots_of_what_is_at_work_breathe_and_hold_still_with_reduce_motion() {
     assert_eq!(breathing(&tall(true)), 0);
 }
 
+/// The times the rows say grow old by themselves: with nothing happening the list is looked at again after half a minute.
+#[test]
+fn the_times_of_the_rows_are_said_again_every_half_minute() {
+    let mut rt = tall(true);
+    let before = rt.state.model.rows_rev;
+    run(&mut rt, 20 * 60);
+    assert_eq!(rt.state.model.rows_rev, before, "before its time");
+    run(&mut rt, 15 * 60);
+    assert_ne!(rt.state.model.rows_rev, before);
+}
+
 /// Card MOE-1179: what the Host says of a session, a project and the person is on the screen.
 #[test]
 fn the_rows_say_the_time_the_limit_the_model_the_failure_and_the_name() {
