@@ -1,6 +1,6 @@
 //! The chat screen as `impl Ui` (card #656, first cut by screen): the list bookkeeping (which rows the list holds, which just arrived, which
 //! were a queued bubble), the reveal's frame, and the chat's own chrome (find bar, "latest" button, queued message's buttons, older header).
-//! What needs the shell's data (sessions, textures, markdown, avatars) stays in the shell and hands this module what it reads; what the
+//! What needs the shell's data (sessions, textures, markdown) stays in the shell and hands this module what it reads; what the
 //! chat asks of the shell goes through [`ShellActions`].
 
 use crate::time::Instant;
@@ -340,7 +340,7 @@ impl Ui {
     /// The buttons and the label under a queued message (card #648): send now, edit, remove. They show on hover and when one has the keyboard focus.
     pub fn queued_controls<V: ShellActions>(&self, i: &I18n, sid: u64, mid: u64, changing: bool, steering: bool, group: String, p: &Pal, cx: &mut Context<V>) -> Div {
         // The controls are pills when the style's buttons are (card #756).
-        let pills = self.look().pill_buttons && self.chat_look;
+        let pills = self.look().pill_buttons;
         let act = |id: &'static str, label: &str, tip: &str, op: QueueOp, cx: &mut Context<V>| {
             let (label, tip) = (label.to_string(), tip.to_string());
             div().debug_selector(move || format!("{id}-{mid}")).child(
@@ -547,7 +547,6 @@ impl Ui {
         if !s.transcript_loaded() {
             return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(shell.i18n().t("loading-conversation"))).into_any_element();
         }
-        shell.ui().avatar_sync(&*shell, s, cx);
         let win = shell.items_of(s);
         let (n_items, skey) = (win.len(), s.key().to_string());
         if win.is_empty() && !s.connecting() {

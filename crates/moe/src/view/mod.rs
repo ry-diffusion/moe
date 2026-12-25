@@ -9,7 +9,6 @@ use crate::app::Moe;
 use crate::theme::Pal;
 use moe_proto::SessionRead;
 
-pub(crate) mod avatars;
 mod chat;
 pub(crate) use chat::rows_in;
 #[cfg(test)]

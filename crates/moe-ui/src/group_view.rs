@@ -1,8 +1,8 @@
 //! The group chat of the Chat tab as `impl Ui` (card #662), drawn like a Discord channel (card #647): every message on the left, yours too, no
-//! bubbles. A message has a round avatar and, on the first line, the author's name in bold in the author's colour and the hour in small grey;
+//! bubbles. A message has the author's initial (a project's icon) and, on the first line, the author's name in bold in the author's colour and the hour in small grey;
 //! the messages that follow from the same author under five minutes later repeat neither (their hour shows on hover). Hovering a message
 //! lightens it and shows a small bar to copy it, reply quoting it and, for a project, open its session in Code. A reply shows a thin line
-//! above it with the quoted message's avatar and beginning. Under the composer, "Name is typing…" while a participant is in a turn. The rules
+//! above it with the quoted author's initial and beginning. Under the composer, "Name is typing…" while a participant is in a turn. The rules
 //! (runs, quotes, hues) are [`crate::group_chat`]; the colours are the theme's, only tinted per participant. What the screen asks of the
 //! shell (reply, open a project's session, the user's name, a project's icon) goes through [`ShellActions`] and [`ShellReads`].
 
@@ -10,7 +10,6 @@ use gpui::component::{h_flex, v_flex};
 use gpui::{div, prelude::*, AnimationExt as _, AnyElement, Context, Hsla};
 use moe_core::{ph, Item};
 
-use crate::avatar::{still, Character, Mood};
 use crate::group_chat::{continues, hue_of, snippet, split_quote, Kind, Quote, ReplyTo, Who};
 use crate::kit::{eid, icon, key};
 use crate::shell::{ShellActions, ShellReads};
@@ -18,11 +17,11 @@ use crate::theme::{z, Pal};
 use crate::theme::{GLYPH_LG, GLYPH_MD, LEAD_BASE, RAD_MD, RAD_SM, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, TXT_BASE, TXT_MD, TXT_SM};
 use crate::ui::Ui;
 
-/// Avatar size of a message, in points.
+/// Size of the author's initial beside a message, in points.
 const FACE: f32 = ROW_MAIN;
 /// Width of the members list at the right of a chat.
 pub const MEMBERS_W: f32 = 200.;
-/// Width of the left gutter that holds the avatar (or the hour of a continued message).
+/// Width of the left gutter that holds the author's initial (or the hour of a continued message).
 const GUTTER_W: f32 = ROW_MAIN + SP_4;
 
 /// The colour of a participant's name: its hue, kept readable on the theme.
@@ -40,19 +39,29 @@ impl Ui {
         crate::group_chat::who_of(it, &shell.user_first_name())
     }
 
-    /// The round avatar of an author: the user's is the footer's, the Fujoshi's the chibi (animated only for the newest answer), a project's its icon.
-    fn face<V: ShellReads>(&self, shell: &V, sid: u64, live: bool, who: &Who, p: &Pal, cx: &mut Context<V>) -> AnyElement {
-        self.face_sized(shell, sid, live, who, FACE, p, cx)
-    }
-
-    pub fn face_sized<V: ShellReads>(&self, shell: &V, sid: u64, live: bool, who: &Who, size: f32, p: &Pal, cx: &mut Context<V>) -> AnyElement {
-        let round = |el: AnyElement| div().size(z(size)).flex_none().rounded_full().overflow_hidden().child(el).into_any_element();
-        match &who.kind {
-            Kind::You => round(still(Character::Moe, Mood::Idle, size).into_any_element()),
-            Kind::Fujoshi => self.voice_avatar(sid, live, Character::Fujoshi, size, cx),
-            Kind::Project(path) => div().size(z(size)).flex_none().child(shell.project_icon(path, p, size)).into_any_element(),
-            Kind::Other => div().size(z(size)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(size) * 0.4).child(who.name.chars().next().map_or_default(|c| c.to_uppercase().to_string())).into_any_element(),
+    /// Who wrote: a project's icon, or the initial of anyone else in a still circle, in the colour of their name.
+    fn face(&self, shell: &impl ShellReads, who: &Who, size: f32, p: &Pal) -> AnyElement {
+        if let Kind::Project(path) = &who.kind {
+            return div().debug_selector(|| "face-icon".into()).size(z(size)).flex_none().child(shell.project_icon(path, p, size)).into_any_element();
         }
+        let first = who.name.chars().next().map_or_default(|c| c.to_uppercase().to_string());
+        let sel = format!("face-{first}");
+        div()
+            .debug_selector(move || sel.clone())
+            .size(z(size))
+            .flex_none()
+            .rounded_full()
+            .bg(p.card)
+            .border_1()
+            .border_color(p.border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(z(size) * 0.4)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(name_color(who, p))
+            .child(first)
+            .into_any_element()
     }
 
     /// One message of a group chat. `prev` is the item before it, for the run it may continue. Returns the row and whether it is a continuation
@@ -63,7 +72,6 @@ impl Ui {
         let win = shell.items_of(s);
         let Some(it) = win.get(idx).cloned() else { return (div().into_any_element(), false) };
         let prev = idx.checked_sub(1).and_then(|i| win.get(i)).and_then(|i| self.who_of(shell, i));
-        let live = self.voice_is_live(shell, s, idx);
         let k = key(sid, idx);
         // A failure of a participant (or an unknown name) is a quiet line, not a message.
         if let Item::Error { text } = &it {
@@ -92,16 +100,16 @@ impl Ui {
         let gid = gpui::SharedString::from(format!("gm-{k}"));
         let color = name_color(&who, &p);
         let hour = shell.clock(at);
-        // The left gutter: the avatar on a run's first message, its hour on hover for the rest.
+        // The left gutter: the author on a run's first message, its hour on hover for the rest.
         let gutter = if cont {
             div().w(z(GUTTER_W - SP_4)).flex_none().pt(z(SP_1)).flex().justify_end().text_size(z(TXT_SM)).text_color(p.subtle).invisible().group_hover(gid.clone(), gpui::Styled::visible).child(hour.clone())
         } else {
-            div().w(z(FACE)).flex_none().debug_selector(move || format!("gm-face-{idx}")).child(self.face(shell, sid, live, &who, &p, cx))
+            div().w(z(FACE)).flex_none().debug_selector(move || format!("gm-face-{idx}")).child(self.face(shell, &who, FACE, &p))
         };
         let header = (!cont).then(|| {
             h_flex().gap(z(SP_2)).items_baseline().debug_selector(move || format!("gm-head-{idx}")).child(div().text_size(z(TXT_BASE)).font_weight(gpui::FontWeight::BOLD).text_color(color).child(who.name.clone())).child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(hour.clone()))
         });
-        let quote_line = quote.as_ref().map(|q| self.quote_line(shell, sid, q, &p, cx));
+        let quote_line = quote.as_ref().map(|q| self.quote_line(shell, sid, q, &p));
         // A reply that just arrived appears word by word, as an answer does (card #621); the rest is drawn whole.
         let shown = if matches!(it, Item::BotReply { .. }) { &text[..self.revealed_len(sid, idx, &text)] } else { text.as_str() };
         let body = div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(self.md_view(eid("gmd", k), shown, cx).stream_fade(self.reveal_on));
@@ -167,8 +175,8 @@ impl Ui {
         (row, cont)
     }
 
-    /// The thin line above a reply: the quoted author's small avatar, their name and the start of what they said.
-    fn quote_line<V: ShellReads>(&self, shell: &V, sid: u64, q: &Quote, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+    /// The thin line above a reply: the quoted author's small initial, their name and the start of what they said.
+    fn quote_line(&self, shell: &impl ShellReads, sid: u64, q: &Quote, p: &Pal) -> AnyElement {
         let who = self.participant_named(shell, sid, &q.name);
         let color = name_color(&who, p);
         h_flex()
@@ -177,7 +185,7 @@ impl Ui {
             .text_size(z(TXT_MD))
             .text_color(p.subtle)
             .child(div().w(z(SP_4)).h(z(SP_3)).flex_none().border_l_2().border_t_2().border_color(p.line).rounded_tl(z(RAD_SM)))
-            .child(self.face_sized(shell, sid, false, &who, 16., p, cx))
+            .child(self.face(shell, &who, 16., p))
             .child(div().flex_none().font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(who.name.clone()))
             .child(div().flex_1().min_w_0().truncate().child(q.snippet.clone()))
             .into_any_element()
@@ -243,7 +251,7 @@ impl Ui {
                     .items_center()
                     .rounded(z(RAD_SM))
                     .when(path.is_some(), |d| d.cursor_pointer().hover(move |st| st.bg(p.hover)))
-                    .child(div().relative().size(z(GLYPH_LG)).flex_none().child(self.face_sized(shell, sid, false, &who, 28., &p, cx)).child(
+                    .child(div().relative().size(z(GLYPH_LG)).flex_none().child(self.face(shell, &who, 28., &p)).child(
                         div().id(eid("member-dot", n as u64)).debug_selector(move || format!("member-dot-{n}")).absolute().right(z(-2.)).bottom(z(-2.)).size(z(SP_3)).rounded_full().bg(dot).border_2().border_color(p.card).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)),
                     ))
                     .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_BASE)).font_weight(gpui::FontWeight::MEDIUM).text_color(color).child(who.name.clone()))
@@ -257,11 +265,11 @@ impl Ui {
         col.into_any_element()
     }
 
-    /// The participants of a chat as small overlapping avatars (the sidebar's channel row).
-    pub fn channel_faces<V: ShellReads>(&self, shell: &V, sid: u64, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+    /// The participants of a chat as small overlapping initials and icons (the sidebar's channel row).
+    pub fn channel_faces(&self, shell: &impl ShellReads, sid: u64, p: &Pal) -> AnyElement {
         let mut row = h_flex().flex_none().items_center();
         for (n, (who, _)) in self.members_of(shell, sid).into_iter().skip(1).enumerate() {
-            row = row.child(div().when(n > 0, |d| d.ml(z(-SP_1))).rounded_full().border_1().border_color(p.chrome).child(self.face_sized(shell, sid, false, &who, 15., p, cx)));
+            row = row.child(div().when(n > 0, |d| d.ml(z(-SP_1))).rounded_full().border_1().border_color(p.chrome).child(self.face(shell, &who, 15., p)));
         }
         row.into_any_element()
     }

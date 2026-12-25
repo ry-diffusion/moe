@@ -642,6 +642,15 @@ mod chat_style_tests {
         assert_eq!((back.chat_style.as_deref(), back.lang.as_deref()), (Some("antigravity"), Some("en")));
         assert_eq!(Settings::from_json(r#"{"chat_style": "moe-classic"}"#).chat_style.as_deref(), Some("moe-classic"), "an unknown name is kept; the reader falls back");
     }
+
+    /// Card #755: a file that names what is gone (the look of before) loads: the key nobody reads is passed over and the rest
+    /// of the file is kept. The style it names falls back to the default in `moe_ui::chat_look::Style::from_setting`.
+    #[test]
+    fn a_file_that_names_the_removed_look_loads() {
+        let old = r#"{"lang": "en", "chat_look": false, "chat_style": "character"}"#;
+        let s = Settings::from_json(old);
+        assert_eq!((s.lang.as_deref(), s.chat_style.as_deref()), (Some("en"), Some("character")));
+    }
 }
 
 #[cfg(test)]

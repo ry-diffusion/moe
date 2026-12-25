@@ -262,12 +262,12 @@ impl Ui {
             .on_hover(cx.listener(move |this, h: &bool, _, cx| track_row_hover(this, ("branch", key_n), *h, cx)))
     }
 
-    /// One chat as a channel: its name and the small avatars of who is in it (the Fujoshi and the projects that joined).
+    /// One chat as a channel: its name and the small initials and icons of who is in it (the Fujoshi and the projects that joined).
     fn channel_row<S: ShellActions + ShellReads>(&self, reads: &S, s: &dyn SessionRead, visible: &Arc<Vec<u64>>, p: Pal, cx: &mut Context<S>) -> impl IntoElement + use<S> {
         let (id, on) = (s.id(), reads.current_id() == Some(s.id()));
         let title = if s.display_title().is_empty() { reads.i18n().t("group-new-chat") } else { s.display_title().to_string() };
         let vis = visible.clone();
-        let faces = self.channel_faces(reads, id, &p, cx);
+        let faces = self.channel_faces(reads, id, &p);
         let menu = reads.session_menu(id, None, cx);
         h_flex()
             .id(("channel", id as usize))

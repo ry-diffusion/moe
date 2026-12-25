@@ -16,7 +16,7 @@ use crate::menu::{MoeDropdown as _};
 use crate::artifacts::svg_for_theme;
 use crate::chat::COLUMN;
 use crate::kit::eid;
-use crate::scale::{LEAD_MD, LEAD_SM, RAD_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_6, TXT_BASE, TXT_MD, TXT_SM};
+use crate::scale::{LEAD_MD, LEAD_SM, RAD_SM, SP_1, SP_2, SP_3, TXT_MD, TXT_SM};
 use crate::shell::{ShellActions, ShellReads};
 use crate::status::Status;
 use crate::theme::{Pal, z};
@@ -301,47 +301,35 @@ impl Ui {
         let info = self.band_info(&tree);
         let mut n = 0;
         let Some(body) = self.ui_node(shell, &info, &tree, &mut n, p, cx) else { return div().into_any_element() };
-        if self.chat_look {
-            // A notice is one quiet line (card #734): an icon, its words in secondary text cut at the column's edge, and an arrow that
-            // opens the whole of it (its buttons too) under a thin rule. No box.
-            let p = *p;
-            let open = self.band_open.get();
-            let summary = moe_core::one_line(&summary_text(&tree));
-            let line = h_flex()
-                .id("agent-band-line")
-                .debug_selector(|| "agent-band-line".into())
-                .w_full()
-                .min_w_0()
-                .gap(z(SP_2))
-                .items_center()
-                .cursor_pointer()
-                .text_size(z(TXT_MD))
-                .line_height(z(LEAD_MD))
-                .text_color(p.subtle)
-                .hover(move |st| st.text_color(p.muted))
-                .child(crate::kit::icon(ph!("warning-circle"), 14., p.subtle))
-                .child(div().min_w_0().truncate().child(summary))
-                .child(crate::kit::icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 13., p.subtle))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let open = &this.ui_mut().band_open;
-                    open.set(!open.get());
-                    cx.notify();
-                }));
-            let whole = open.then(|| {
-                div().id("agent-band-body").debug_selector(|| "agent-band-body".into()).mt(z(SP_1)).ml(z(SP_2)).pl(z(SP_3)).border_l_2().border_color(p.line).max_h(z(LEAD_MD) * 11.).overflow_y_scroll().text_size(z(TXT_MD)).line_height(z(LEAD_MD)).text_color(p.muted).child(body)
-            });
-            let band = div().w_full().max_w(z(COLUMN) + gutter * 2.).mx_auto().px(gutter).pb(z(SP_1)).child(v_flex().debug_selector(|| "agent-band".into()).w_full().min_w_0().child(line).children(whole));
-            return crate::motion::leaving(band, "agent-band-in", crate::motion::Kind::Banner, !leaving, cx);
-        }
-        let band = div()
+        // A notice is one quiet line (card #734): an icon, its words in secondary text cut at the column's edge, and an arrow that
+        // opens the whole of it (its buttons too) under a thin rule. No box.
+        let p = *p;
+        let open = self.band_open.get();
+        let summary = moe_core::one_line(&summary_text(&tree));
+        let line = h_flex()
+            .id("agent-band-line")
+            .debug_selector(|| "agent-band-line".into())
             .w_full()
-            .max_w(z(COLUMN) + gutter * 2.)
-            .mx_auto()
-            .px(gutter)
-            .pb(z(SP_2))
-            // Desktop: body 0.875rem, at most 11 lines + 40px tall, scrolling past that.
-            .child(div().id("agent-band").debug_selector(|| "agent-band".into()).w_full().min_w_0().rounded(z(RAD_MD)).border_1().border_color(p.line).bg(p.fill).px(z(SP_3)).py(z(SP_2)).max_h(z(LEAD_MD) * 11. + z(SP_6)).overflow_y_scroll().text_size(z(TXT_BASE)).line_height(z(LEAD_MD)).text_color(p.text).child(body));
-        // A band that appears drops in (the id is the band's, so an update of its content does not replay it).
+            .min_w_0()
+            .gap(z(SP_2))
+            .items_center()
+            .cursor_pointer()
+            .text_size(z(TXT_MD))
+            .line_height(z(LEAD_MD))
+            .text_color(p.subtle)
+            .hover(move |st| st.text_color(p.muted))
+            .child(crate::kit::icon(ph!("warning-circle"), 14., p.subtle))
+            .child(div().min_w_0().truncate().child(summary))
+            .child(crate::kit::icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 13., p.subtle))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let open = &this.ui_mut().band_open;
+                open.set(!open.get());
+                cx.notify();
+            }));
+        let whole = open.then(|| {
+            div().id("agent-band-body").debug_selector(|| "agent-band-body".into()).mt(z(SP_1)).ml(z(SP_2)).pl(z(SP_3)).border_l_2().border_color(p.line).max_h(z(LEAD_MD) * 11.).overflow_y_scroll().text_size(z(TXT_MD)).line_height(z(LEAD_MD)).text_color(p.muted).child(body)
+        });
+        let band = div().w_full().max_w(z(COLUMN) + gutter * 2.).mx_auto().px(gutter).pb(z(SP_1)).child(v_flex().debug_selector(|| "agent-band".into()).w_full().min_w_0().child(line).children(whole));
         crate::motion::leaving(band, "agent-band-in", crate::motion::Kind::Banner, !leaving, cx)
     }
 
@@ -560,12 +548,10 @@ impl Ui {
         }
         let p = *p;
         // Taken apart (card #732): the chips, numbers and buttons are in the chin and the title bar; only a notice is drawn here.
-        let chin = crate::chat_look::status_place(self.chat_look) == crate::chat_look::StatusPlace::Chin;
-        let bands: Vec<PluginBand> = if chin { bands.into_iter().filter(|b| b.notice.is_some()).collect() } else { bands };
+        let bands: Vec<PluginBand> = bands.into_iter().filter(|b| b.notice.is_some()).collect();
         if bands.is_empty() {
             return div().into_any_element();
         }
-        let mono = cx.theme().mono_font_family.clone();
         let click = |plugin: String, action: String, id: String, cx: &mut Context<V>| {
             let sel = id.clone();
             div().id(SharedString::from(id)).debug_selector(move || sel.clone()).cursor_pointer().on_click(cx.listener(move |this, _, _, _| this.plugin_action(&plugin, action.clone())))
@@ -578,35 +564,14 @@ impl Ui {
             .gap(z(SP_2))
             .children(bands.into_iter().map(|b| {
                 let (plugin, id) = (b.plugin.clone(), b.id.clone());
-                let mut top = h_flex().flex_wrap().gap(z(SP_3)).font_family(mono.clone()).text_size(z(TXT_MD));
-                for (n, (label, on, action)) in b.chips.iter().enumerate() {
-                    let el = click(plugin.clone(), action.clone(), format!("{plugin}-{id}-chip-{n}"), cx);
-                    top = top.child(el.when(*on, |d| d.text_color(p.acc).font_weight(FontWeight::BOLD).child(format!("[ {label} ]"))).when(!*on, |d| d.text_color(p.subtle).child(label.clone())));
-                }
-                top = top.child(div().flex_1());
-                for (n, (label, action)) in b.buttons.iter().enumerate() {
-                    let el = click(plugin.clone(), action.clone(), format!("{plugin}-{id}-btn-{n}"), cx);
-                    top = top.child(el.text_color(p.muted).hover(move |st| st.text_color(p.text)).child(label.clone()));
-                }
-                let has_top = !chin && (!b.chips.is_empty() || !b.buttons.is_empty());
                 let band_sel = format!("band-{plugin}-{id}");
                 v_flex()
                     .debug_selector(move || band_sel.clone())
-                    .when(!chin, |d| d.px(z(SP_3)).py(z(SP_2)).rounded(z(RAD_LG)).bg(p.code_bg))
-                    .when(chin, |d| d.px(z(SP_1)).text_color(p.muted))
+                    .px(z(SP_1))
+                    .text_color(p.muted)
                     .gap(z(SP_2))
-                    .when(has_top, |d| d.child(top))
-                    .when(!chin && !b.metrics.is_empty(), |d| {
-                        d.child(h_flex().items_start().font_family(mono.clone()).text_size(z(TXT_SM)).children(b.metrics.iter().map(|(label, value, sub)| {
-                            v_flex()
-                                .flex_1()
-                                .child(div().text_color(p.subtle).child(label.clone()))
-                                .child(div().child(value.clone()))
-                                .when_some(sub.clone(), |d, s| d.child(div().text_color(p.subtle).child(s)))
-                        })))
-                    })
                     .when_some(b.notice.clone(), |d, (text, buttons)| {
-                        let mut row = h_flex().gap(z(SP_3)).text_size(z(TXT_MD)).child(div().text_color(p.acc).child("✦")).child(div().flex_1().min_w_0().when(chin, gpui::Styled::truncate).child(text));
+                        let mut row = h_flex().gap(z(SP_3)).text_size(z(TXT_MD)).child(div().text_color(p.acc).child("✦")).child(div().flex_1().min_w_0().truncate().child(text));
                         for (k, (label, action)) in buttons.iter().enumerate() {
                             let el = click(plugin.clone(), action.clone(), format!("{plugin}-{id}-n-{k}"), cx);
                             row = row.child(el.text_color(p.muted).hover(move |st| st.text_color(p.text)).child(label.clone()));
@@ -619,11 +584,8 @@ impl Ui {
     }
 
     /// The plugins' numbers in the composer's chin (card #732): each a quiet piece of its own, a mode pressable. Nothing when
-    /// the status is drawn as a band (the look of before) or no plugin has any.
+    /// no plugin has any.
     pub fn status_facts<V: ShellActions + ShellReads>(&self, shell: &V, p: &Pal, cx: &mut Context<V>) -> Option<AnyElement> {
-        if crate::chat_look::status_place(self.chat_look) != crate::chat_look::StatusPlace::Chin {
-            return None;
-        }
         let (facts, _) = status_parts(&shell.plugin_bands());
         if facts.is_empty() {
             return None;
@@ -695,13 +657,6 @@ mod status_tests {
         assert_eq!(actions.iter().map(|a| a.mode).collect::<Vec<_>>(), [Some(true), Some(false), None, None, None, None]);
         assert!(!actions.iter().any(|a| a.label == "ok"), "a notice's buttons stay with the notice");
         assert_eq!(status_parts(&[]), (vec![], vec![]));
-    }
-
-    #[test]
-    fn the_new_look_takes_the_status_apart() {
-        use crate::chat_look::{StatusPlace, status_place};
-        assert_eq!(status_place(true), StatusPlace::Chin);
-        assert_eq!(status_place(false), StatusPlace::OverComposer, "the rollback keeps the band over the composer");
     }
 }
 
