@@ -23,6 +23,8 @@ pub const WORKER_COST_GB: u64 = 4;
 pub const FREE_MARGIN_BYTES: u64 = 2 << 30;
 /// The window must have had no keystroke for this long before a restart.
 pub const IDLE_BEFORE_RESTART: Duration = Duration::from_secs(120);
+/// The same for a restart an agent asked for: the person is waiting for it, and somebody at work never leaves the window alone for minutes.
+pub const IDLE_BEFORE_ASKED: Duration = Duration::from_secs(10);
 /// A worker or reviewer younger than this blocks a restart.
 pub const AGENT_GRACE: Duration = Duration::from_secs(120);
 /// The restart is announced this long ahead.
@@ -117,7 +119,7 @@ impl NotYet {
     /// What the restart waits for, for the agent that asked for it.
     pub fn reason(self) -> &'static str {
         match self {
-            NotYet::Active => "the user is typing",
+            NotYet::Active => "the user is using the window",
             NotYet::TypedText => "the user has written something and not sent it",
             NotYet::Popup => "the user has something open over the window",
             NotYet::FreshAgent => "a worker or reviewer has just started",
@@ -939,9 +941,13 @@ impl Host {
         Quiet { typed_text: w.typed_text, popup_open: w.popup_open, ..self.quiet_base(fresh_board) }
     }
 
-    /// Whether an agent's `restart_app` may go now, by the rule of Autopilot's own restart (ADR 0177).
+    /// Whether an agent's `restart_app` may go now, by the rule of Autopilot's own restart (ADR 0177) but for a shorter pause.
     pub fn may_restart(&self) -> Result<(), NotYet> {
-        restart_guard(&self.quiet_now(true))
+        let mut quiet = self.quiet_now(true);
+        if quiet.idle >= IDLE_BEFORE_ASKED {
+            quiet.idle = IDLE_BEFORE_RESTART;
+        }
+        restart_guard(&quiet)
     }
 
     /// The end of a tick, whole on the actor (card #533): the batch toast, `bundle.sh` on the runtime and the guarded, announced restart.
@@ -1557,6 +1563,18 @@ mod host_tests {
 
     fn quiet(idle_s: u64) -> Quiet {
         Quiet { idle: Duration::from_secs(idle_s), typed_text: false, popup_open: false, youngest_agent: None, integrating: false, validating: false }
+    }
+
+    #[test]
+    fn a_restart_that_was_asked_for_waits_for_a_short_pause_and_never_over_words_not_sent() {
+        let mut host = Host::new();
+        let ago = |s| std::time::Instant::now().checked_sub(Duration::from_secs(s));
+        host.autopilot.last_input = ago(3);
+        assert_eq!(host.may_restart(), Err(NotYet::Active));
+        host.autopilot.last_input = ago(15);
+        assert_eq!(host.may_restart(), Ok(()));
+        host.set_window_quiet(crate::orchestra::state::WindowQuiet { typed_text: true, popup_open: false });
+        assert_eq!(host.may_restart(), Err(NotYet::TypedText));
     }
 
     /// Card MOE-1174: the rebuild is the project's `bundle` task, in the run_task queues.
