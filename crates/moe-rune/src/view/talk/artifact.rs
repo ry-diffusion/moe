@@ -15,7 +15,7 @@ use super::{Talk, acts};
 use crate::app::{State, Surface};
 use crate::talk::{Picture, drawing};
 
-fn icon_of(kind: &str) -> &'static Icon {
+pub(in crate::view) fn icon_of(kind: &str) -> &'static Icon {
     match kind {
         "chart" => &icons::DATABASE,
         "svg" | "mermaid" => &icons::TREE_STRUCTURE,

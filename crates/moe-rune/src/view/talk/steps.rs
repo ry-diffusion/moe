@@ -397,7 +397,30 @@ impl Goes {
 
 /// A run of `run_task`: how it goes, why it waits or how it ended.
 fn run_card(t: Talk<'_>, at: usize, open: bool, run: TaskCard) -> El {
-    let (k, i) = (t.k, t.i());
+    let fold = look::fold(t.k, format!("fold-{at}"), open, t.i().t("tool-expand"));
+    let mut ends = acts::of_run(t, at, &run.id, run.cancel);
+    ends.push(fold.on_press(turn(Mark::Item(at))));
+    run_body(t.k, t.i(), format!("run-{at}"), run, ends)
+}
+
+/// How a queue is taken, one square for each place.
+pub(in crate::view) fn slots_of(k: &Kit, s: &Slots) -> Option<El> {
+    let all = s.squares()?.into_iter().map(|one| match one {
+        Square::Mine => Place::Mine,
+        Square::Others => Place::Others,
+        Square::Free => Place::Free,
+    });
+    Some(look::places(k, &all.collect::<Vec<_>>(), s.waiting))
+}
+
+/// The card of a run, in the conversation and in the pane of the tasks. `ends` is what can be done to it.
+pub(in crate::view) fn run_body(
+    k: &Kit,
+    i: &I18n,
+    key: String,
+    run: TaskCard,
+    ends: Vec<El>,
+) -> El {
     let is = match &run.body {
         Body::Running { .. } => Going::Running,
         Body::Queued { .. } => Going::Queued,
@@ -405,20 +428,8 @@ fn run_card(t: Talk<'_>, at: usize, open: bool, run: TaskCard) -> El {
         Body::Failed { .. } => Going::Failed,
         Body::Cancelled => Going::Stopped,
     };
-    let fold = look::fold(k, format!("fold-{at}"), open, i.t("tool-expand"));
-    let acts = acts::of_run(t, at, &run.id, run.cancel);
-    let head = look::run_head(k, is, run.name, run.args, run.time)
-        .children(acts)
-        .child(fold.on_press(turn(Mark::Item(at))));
-    let queue = |s: Option<Slots>| {
-        let s = s?;
-        let all = s.squares()?.into_iter().map(|one| match one {
-            Square::Mine => Place::Mine,
-            Square::Others => Place::Others,
-            Square::Free => Place::Free,
-        });
-        Some(look::places(k, &all.collect::<Vec<_>>(), s.waiting))
-    };
+    let head = look::run_head(k, is, run.name, run.args, run.time).children(ends);
+    let queue = |s: Option<Slots>| slots_of(k, &s?);
     let body = match run.body {
         Body::Running {
             phase,
@@ -440,8 +451,5 @@ fn run_card(t: Talk<'_>, at: usize, open: bool, run: TaskCard) -> El {
         }),
         Body::Cancelled => Some(look::card_note(k, i.t("tasks-cancelled"), Some(1))),
     };
-    look::card_box(k)
-        .key(format!("run-{at}"))
-        .child(head)
-        .children(body)
+    look::card_box(k).key(key).child(head).children(body)
 }

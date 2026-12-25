@@ -9,7 +9,7 @@ use rune_kit::{
     ProgressCircle, TextArea, TextAreaMetrics,
 };
 
-use crate::button::{quiet, springy};
+use crate::button::{pressable, quiet, springy};
 use crate::check::CUT;
 use crate::icons;
 use crate::motion::{grow, grow_last, moves};
@@ -399,10 +399,20 @@ pub fn chin(left: Vec<El>, right: Vec<El>) -> El {
         .child(row().gap(SP_1).items_center().children(right))
 }
 
-/// A fact of that row. `faint` is the second one; its words are cut when there is no room.
-pub fn fact(k: &Kit, key: &str, drawn: &'static Icon, words: String, faint: bool) -> El {
+/// A fact of that row. `faint` is the second one; its words are cut when there is no room. `short`: only the icon, and the words are its help.
+pub fn fact(
+    k: &Kit,
+    key: &str,
+    drawn: &'static Icon,
+    words: String,
+    (faint, short): (bool, bool),
+) -> El {
     let c = &k.c;
     let ink = if faint { c.text_faint } else { c.text_muted };
+    if short {
+        let alone = icon(drawn, IC_SM).color(ink).label(words.clone());
+        return row().key(key).child(alone).help(words);
+    }
     let said = text(words.clone())
         .font(k.ty.text_small)
         .color(ink)
@@ -438,6 +448,7 @@ pub fn picker(
     let c = &k.c;
     let (ink, caret) = (if muted { c.text_muted } else { c.text_base }, c.text_faint);
     let font = k.ty.text_small;
+    let said = name.clone();
     let look = Button::new(name).label_with(move |_, _| {
         let caret = muted.then(|| icon(&icons::CARET_DOWN, IC_XS).color(caret));
         row()
@@ -447,15 +458,58 @@ pub fn picker(
                 let drawn = icon(drawn, size).a11y_hidden();
                 if muted { drawn.color(ink) } else { drawn }
             }))
-            .child(text(words.clone()).font(font).color(ink))
+            .child(if muted {
+                text(words.clone())
+                    .font(font)
+                    .color(ink)
+                    .truncate()
+                    .shrink()
+            } else {
+                text(words.clone()).font(font).color(ink)
+            })
             .children(caret)
+            .min_w(0.0)
+            .shrink()
     });
     let button = quiet(k, key, act(look)).h(ASK_BUTTON_H).px(SP_2);
+    // What says where it runs gives way to the model and the mode when a pane is beside the conversation; resting on it says it whole.
+    let button = if muted {
+        button.min_w(GLYPH_LG).shrink().help(said)
+    } else {
+        button
+    };
     if leaving {
         button.opacity(LEAVING)
     } else {
         button
     }
+}
+
+/// A button of that row with `lead` before its words, that opens no menu. Add `on_press` to what this returns.
+pub fn chip(k: &Kit, key: &str, name: String, lead: El, words: String) -> El {
+    let c = &k.c;
+    let words = text(words)
+        .font(k.ty.text_small)
+        .color(c.text_muted)
+        .truncate()
+        .shrink();
+    let look = row()
+        .h(ASK_BUTTON_H)
+        .min_w(GLYPH_LG)
+        .shrink()
+        .px(SP_2)
+        .gap(SP_1)
+        .items_center()
+        .radius(RAD_SM)
+        .hover_fill(c.hover)
+        .role("button")
+        .label(name.clone())
+        .focusable(true)
+        .press_on_return()
+        .child(lead)
+        .child(words)
+        .help(name);
+    pressable(key, k.focus_ring(look, LINE, 0.0))
 }
 
 /// The colour of a share that is used: the ring, its panel and the limits of the plan.
@@ -550,13 +604,8 @@ fn use_bar(k: &Kit, fills: impl IntoIterator<Item = (f32, Color)>) -> El {
         .a11y_hidden()
 }
 
-/// The panel over [`ring`]: what fills the model's window, the limits of the plan and the session so far.
-pub fn usage<S: 'static>(
-    k: &Kit,
-    layer: &mut Vec<El>,
-    of: Usage,
-    close: impl Fn(&mut S) + 'static,
-) {
+/// What fills the model's window, the limits of the plan and the session so far, from the top.
+pub fn use_parts(k: &Kit, of: Usage) -> Vec<El> {
     let c = &k.c;
     let (small, medium) = (k.ty.small, k.ty.small_medium);
     let strong = |style: TextStyle| TextStyle {
@@ -631,6 +680,18 @@ pub fn usage<S: 'static>(
         all.push(rule());
         all.push(said(of.stats, small, c.text_faint).wrap().w_full());
     }
+    all
+}
+
+/// The panel over [`ring`], with the same.
+pub fn usage<S: 'static>(
+    k: &Kit,
+    layer: &mut Vec<El>,
+    of: Usage,
+    close: impl Fn(&mut S) + 'static,
+) {
+    let title = of.title.clone();
+    let all = use_parts(k, of);
     let before = layer.len();
     // The surface has a padding of its own (`HoverCard`), a third of what the panel has.
     HoverCard::new("usage")
@@ -638,7 +699,7 @@ pub fn usage<S: 'static>(
         .placement(Placement::TopEnd)
         .width(USE_W)
         .open(true)
-        .label(of.title)
+        .label(title)
         .on_escape(move |s: &mut S, _| close(s))
         .child(col().w_full().padding(SP_2).gap(SP_2).children(all))
         .build_overlay(k, layer);

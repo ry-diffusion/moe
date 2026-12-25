@@ -6,10 +6,15 @@ use std::collections::HashMap;
 use moe_core::tiles::{Frame, Layout, Node, Pane, Placement};
 use moe_kit::panel::{Place, fits};
 use moe_kit::{BAR_H, PANE_SHARE, SIDEBAR_W, icons};
+use moe_proto::Command;
 use rune::{Icon, Tx};
 
 use crate::actions::{self, Action};
 use crate::app::{State, Surface};
+use crate::changes;
+use crate::model::Event;
+use crate::panes::Need;
+use crate::{tasks, term};
 
 /// The panes a person can open, by the action that opens each.
 pub const MENU: &[(Pane, &str, &Icon)] = &[
@@ -192,9 +197,61 @@ pub(crate) fn dragged(
 }
 
 /// Before each frame: what the panes on screen need, and what the ones that closed leave behind.
-pub(crate) fn follow(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
+pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(pane) = s.panels.fresh.take() {
         tx.scroll_into_view(format!("panel-tab-{}", slug(pane)));
+        if pane == Pane::Terminal {
+            tx.focus_when_shown(term::SCREEN, false);
+        }
     }
-    false
+    let there = |pane| is_visible(s, pane);
+    let (tasks, activity) = (there(Pane::Tasks), there(Pane::Activity));
+    let need = Need {
+        session: s.model.open.clone(),
+        terminal: there(Pane::Terminal),
+        changes: there(Pane::Changes) || activity,
+        runs: tasks,
+        tasks: s.model.project_here().filter(|_| tasks),
+        digest: activity.then(|| {
+            let c = s.model.conversation().and_then(|(_, f)| f.load.shown());
+            (c.map_or(0, |c| c.end()), s.model.running())
+        }),
+    };
+    let was = std::mem::replace(&mut s.model.panes.need, need);
+    let mut changed = false;
+    if was.session != s.model.open {
+        // What is being written about the lines of another folder does not go to this one.
+        (s.changes.editing, s.changes.missing) = (None, None);
+        (s.tasks.open, s.tasks.picked, s.tasks.file) = (None, None, None);
+        s.term.focused = false;
+    }
+    if activity && was.digest.is_none() {
+        changed |= s.send(now, Event::Context);
+    }
+    // Nobody reads the log any more.
+    if !(tasks && s.tasks.open.is_some()) && s.model.output.is_some() {
+        s.tasks.open = None;
+        changed |= s.send(now, Event::Output(None));
+    }
+    for done in std::mem::take(&mut s.model.panes.done) {
+        match done {
+            Command::CommitChanges {
+                session_id,
+                message,
+                ..
+            } => changes::committed(s, &session_id, &message),
+            Command::ReviewChanges {
+                session_id,
+                comments,
+            } => changes::reviewed(s, &session_id, &comments),
+            Command::SetProjectTasks { text, .. } => tasks::saved(s, &text),
+            _ => {}
+        }
+    }
+    if let Some(page) = s.model.panes.page.take()
+        && let Err(why) = tx.open_url(&page)
+    {
+        changed |= s.send(now, Event::Failed("write-pr", why.to_string()));
+    }
+    changed
 }

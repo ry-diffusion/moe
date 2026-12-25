@@ -1,15 +1,12 @@
 //! The actions of a conversation on screen: the buttons of its items, the search in it, and what opens over it. What they do is in
 //! [`crate::acts`].
 
-use moe_core::ansi::strip_ansi;
-use moe_core::steps::fence;
 use moe_kit::button::{button, quiet_icon, small};
 use moe_kit::containers::failure;
 use moe_kit::dialog::dialog;
-use moe_kit::feedback::skeleton;
 use moe_kit::talk::{self as look, Going};
 use moe_kit::viewer::{Large, viewer};
-use moe_kit::{SP_2, SP_3, SP_5, SP_6, WHOLE_H, WHOLE_W, icons};
+use moe_kit::{SP_2, SP_5, icons};
 use moe_proto::{PlanStatus, Watch};
 use rune::{El, Icon, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
@@ -73,7 +70,7 @@ pub(super) fn retry(t: Talk<'_>, at: usize) -> Option<El> {
         .flatten()
 }
 
-/// The end of the log of a run, and the way to stop it while it goes on.
+/// The run in a tab of the terminal, and the way to stop it while it goes on.
 pub(super) fn of_run(t: Talk<'_>, at: usize, run: &str, live: bool) -> Vec<El> {
     let which = at.to_string();
     let act = |id, i| act_on(t.s, t.k, id, &which, i, Thing::Item(at));
@@ -230,7 +227,6 @@ pub(in crate::view) fn over(
 ) {
     rewind(s, k, layer, window);
     artifact::over(s, k, layer, window);
-    output(s, k, layer, window);
     plan(s, k, layer, window);
     large(s, k, layer, window, reduced);
 }
@@ -278,53 +274,6 @@ fn rewind(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             .description(lost)
             .footer(ends)
             .focus_return(back.unwrap_or_default())
-            .close_label(i.t("act-close"))
-            .on_close(shut)
-    });
-}
-
-/// The end of the log of a run, read again while the run goes on.
-fn output(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
-    let i = &s.i18n;
-    let open = s.model.output.as_ref();
-    let open = open.filter(|_| s.surface == Some(Surface::Output));
-    let title = open.map_or_else(String::new, |(id, _)| {
-        let run = acts::run_called(s, id);
-        run.map_or_else(|| id.clone(), |r| format!("{} {}", r.name, r.args))
-    });
-    dialog(k, layer, window, "output", &title, open.is_some(), |d| {
-        let quiet = |said: String| text(said).font(k.ty.small).color(k.c.text_faint).wrap();
-        let body = open.map(|(id, fetch)| {
-            let error = fetch.load.error().filter(|e| **e != LoadError::Offline);
-            let session = s.model.open.clone().unwrap_or_default();
-            let read = Read::Output(session, id.clone());
-            let words = "output-failed";
-            let error = error.map(|e| super::super::failure(s, k, "output-failed", words, e, read));
-            let said = fetch.load.shown().map(|o| {
-                let said = strip_ansi(&o.text);
-                if said.trim().is_empty() {
-                    return quiet(i.t(if s.model.goes_on(id) {
-                        "tasks-no-output-yet"
-                    } else {
-                        "tasks-no-output"
-                    }));
-                }
-                let cut = o.truncated.then(|| quiet(i.t("output-cut")));
-                let code = look::code(k, &fence(&said, ""));
-                col().w_full().gap(SP_2).children(cut).child(look::log_box(
-                    k,
-                    "output-text".into(),
-                    WHOLE_H,
-                    code,
-                ))
-            });
-            let waits = (said.is_none() && error.is_none()).then(|| skeleton(k, 3));
-            let all = col().w_full().gap(SP_3).children(error);
-            all.children(said).children(waits)
-        });
-        d.width(WHOLE_W.min(window.0 - SP_6 - SP_6))
-            .body_padded(true)
-            .child(body.unwrap_or_else(col))
             .close_label(i.t("act-close"))
             .on_close(shut)
     });

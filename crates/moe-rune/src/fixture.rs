@@ -22,6 +22,7 @@ use crate::talk::Mark;
 
 pub mod board;
 mod kinds;
+mod panels;
 pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};
 
 /// The length of the made-up conversation, and what the scrolling is measured on.
@@ -88,6 +89,11 @@ pub enum Scenario {
     BoardEmpty,
     BoardNoAnswer,
     BoardFails,
+    /// What the panes beside a conversation read does not come, fails, is nothing, or is long.
+    PanelsNoAnswer,
+    PanelsFail,
+    PanelsEmpty,
+    PanelsLong,
 }
 
 /// The conversation of a scenario.
@@ -431,6 +437,31 @@ pub(crate) fn shows_picture(s: &mut State, now: f64) {
     }
 }
 
+/// These panes one over the other beside the conversation. What each reads is its own.
+pub(crate) fn shows_panes(s: &mut State, _: f64, panes: &[moe_core::tiles::Pane]) {
+    for pane in panes {
+        crate::panel::show(s, *pane);
+    }
+    let l = crate::panel::layout_mut(s).filter(|_| panes.len() > 1);
+    if let Some(l) = l {
+        l.toggle_side_split();
+    }
+}
+
+/// The lines of the first changed file, with a comment on one of them.
+pub(crate) fn reads_change(s: &mut State) {
+    const PATH: &str = "src/loja/vitrine.rs";
+    crate::changes::open_file(s, Some(PATH.into()));
+    let comment = moe_core::diff::Comment {
+        file: PATH.into(),
+        kind: moe_core::diff::Kind::Add,
+        no: 2,
+        line: "let item_0 = vitrine.item(0);".into(),
+        body: "Falta tratar a vitrine vazia.".into(),
+    };
+    crate::changes::draft_mut(s).comments.push(comment);
+}
+
 /// The menu of the project or the group on this row.
 pub(crate) fn menu_of(s: &mut State, row: &str) {
     crate::project::ask(s, row, None);
@@ -513,70 +544,72 @@ struct Inner {
     /// The last thing an agent asked, and where.
     asked: Option<(usize, Item)>,
     cards: Vec<CardView>,
+    side: panels::Side,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
 
 fn is_write(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::EditSidebar { .. }
-            | Command::MoveSession { .. }
-            | Command::NewSession { .. }
-            | Command::ForkSession { .. }
-            | Command::ExportSession { .. }
-            | Command::RenameSession { .. }
-            | Command::Archive { .. }
-            | Command::DeleteSessions { .. }
-            | Command::PromoteOrchestrator { .. }
-            | Command::Stop { .. }
-            | Command::OpenFolder { .. }
-            | Command::AddProject { .. }
-            | Command::NewProject { .. }
-            | Command::StartOrchestrator { .. }
-            | Command::EditProject { .. }
-            | Command::RemoveProject { .. }
-            | Command::SwitchBranch { .. }
-            | Command::DismissNotice { .. }
-            | Command::ActNotice { .. }
-            | Command::SetGithubBoard { .. }
-            | Command::SendSuggestion { .. }
-            | Command::ActOnQueued { .. }
-            | Command::ForkSessionAt { .. }
-            | Command::RewindSession { .. }
-            | Command::RetryMessage { .. }
-            | Command::EditMessage { .. }
-            | Command::OpenArtifact { .. }
-            | Command::CancelTask { .. }
-            | Command::CancelWatch { .. }
-            | Command::Send { .. }
-            | Command::AnswerPermission { .. }
-            | Command::Cancel { .. }
-            | Command::SetSessionModel { .. }
-            | Command::SetPermMode { .. }
-            | Command::MigrateSession { .. }
-            | Command::SetTaskPlace { .. }
-            | Command::WakeSession { .. }
-            | Command::ClearSession { .. }
-            | Command::RememberRule { .. }
-            | Command::UploadBlob { .. }
-            | Command::UploadFile { .. }
-            | Command::UploadChunk { .. }
-            | Command::UploadFinish { .. }
-            | Command::MoveCard { .. }
-            | Command::StartCard { .. }
-            | Command::QueueCard { .. }
-            | Command::StopCard { .. }
-            | Command::EditCard { .. }
-            | Command::DecideCard { .. }
-            | Command::AcknowledgeConsequences { .. }
-            | Command::IntegrateCard { .. }
-            | Command::SetCardPublic { .. }
-            | Command::LinkDesign { .. }
-            | Command::MarkDesignSeen { .. }
-            | Command::CreateBundle { .. }
-            | Command::EditBundle { .. }
-    )
+    panels::is_write(cmd)
+        || matches!(
+            cmd,
+            Command::EditSidebar { .. }
+                | Command::MoveSession { .. }
+                | Command::NewSession { .. }
+                | Command::ForkSession { .. }
+                | Command::ExportSession { .. }
+                | Command::RenameSession { .. }
+                | Command::Archive { .. }
+                | Command::DeleteSessions { .. }
+                | Command::PromoteOrchestrator { .. }
+                | Command::Stop { .. }
+                | Command::OpenFolder { .. }
+                | Command::AddProject { .. }
+                | Command::NewProject { .. }
+                | Command::StartOrchestrator { .. }
+                | Command::EditProject { .. }
+                | Command::RemoveProject { .. }
+                | Command::SwitchBranch { .. }
+                | Command::DismissNotice { .. }
+                | Command::ActNotice { .. }
+                | Command::SetGithubBoard { .. }
+                | Command::SendSuggestion { .. }
+                | Command::ActOnQueued { .. }
+                | Command::ForkSessionAt { .. }
+                | Command::RewindSession { .. }
+                | Command::RetryMessage { .. }
+                | Command::EditMessage { .. }
+                | Command::OpenArtifact { .. }
+                | Command::CancelTask { .. }
+                | Command::CancelWatch { .. }
+                | Command::Send { .. }
+                | Command::AnswerPermission { .. }
+                | Command::Cancel { .. }
+                | Command::SetSessionModel { .. }
+                | Command::SetPermMode { .. }
+                | Command::MigrateSession { .. }
+                | Command::SetTaskPlace { .. }
+                | Command::WakeSession { .. }
+                | Command::ClearSession { .. }
+                | Command::RememberRule { .. }
+                | Command::UploadBlob { .. }
+                | Command::UploadFile { .. }
+                | Command::UploadChunk { .. }
+                | Command::UploadFinish { .. }
+                | Command::MoveCard { .. }
+                | Command::StartCard { .. }
+                | Command::QueueCard { .. }
+                | Command::StopCard { .. }
+                | Command::EditCard { .. }
+                | Command::DecideCard { .. }
+                | Command::AcknowledgeConsequences { .. }
+                | Command::IntegrateCard { .. }
+                | Command::SetCardPublic { .. }
+                | Command::LinkDesign { .. }
+                | Command::MarkDesignSeen { .. }
+                | Command::CreateBundle { .. }
+                | Command::EditBundle { .. }
+        )
 }
 
 impl TestHost {
@@ -615,6 +648,7 @@ impl TestHost {
                 Scenario::BoardEmpty => Vec::new(),
                 _ => cards(),
             },
+            side: panels::Side::new(scenario),
             wrote: Vec::new(),
             scenario,
             waker: None,
@@ -691,6 +725,27 @@ impl TestHost {
         debug_assert!(done.is_ok(), "{cmd:?}");
     }
 
+    /// The shell of this tab says one more line, or ends.
+    pub fn says(&self, tab: &str, line: &str) {
+        self.with(|h| {
+            h.side.says(tab, line.into());
+            h.tell_screens();
+        });
+    }
+
+    pub fn ends(&self, tab: &str) {
+        self.with(|h| {
+            h.side.ends(tab);
+            h.tell_screens();
+        });
+    }
+
+    /// The folder of every session is on its base branch.
+    pub fn on_base(self) -> Self {
+        self.with(|h| h.side.on_base());
+        self
+    }
+
     /// The writes that arrived, in order.
     pub fn wrote(&self) -> Vec<Command> {
         self.with(|h| h.wrote.clone())
@@ -745,6 +800,17 @@ impl TestHost {
 }
 
 impl Inner {
+    /// Something may have changed on a screen somebody waits for.
+    fn tell_screens(&mut self) {
+        let screen = |c: &Command| matches!(c, Command::ReadTerm { .. });
+        let side = &self.side;
+        let ready = |(_, c): &mut (RequestId, Command)| screen(c) && !side.waits(c);
+        let ready: Vec<_> = self.held.extract_if(.., ready).collect();
+        for (id, cmd) in ready {
+            self.reply(id, &cmd);
+        }
+    }
+
     fn down(&self) -> bool {
         matches!(
             self.link,
@@ -828,7 +894,10 @@ impl Inner {
                 task_machine: self.machine.clone(),
             }
             .into()),
-            _ => answer(cmd, self.scenario),
+            _ => {
+                let of_panes = self.side.answer(cmd, self.scenario);
+                of_panes.unwrap_or_else(|| answer(cmd, self.scenario))
+            }
         };
         self.answer(id, done);
     }
@@ -848,6 +917,9 @@ impl Inner {
                 self.push(1, Event::CardChanged { card });
             }
             return Ok(reply);
+        }
+        if let Some(done) = self.side.write(cmd) {
+            return done;
         }
         let of = self
             .sessions
@@ -1127,6 +1199,7 @@ fn refusal(cmd: &Command) -> ProtoError {
         Command::StartCard { .. } => (ErrorCode::Conflict, Reason::LimitReached),
         Command::IntegrateCard { .. } => (ErrorCode::Conflict, Reason::CheckoutNotReady),
         _ if crate::writes::card_of(cmd).is_some() => (ErrorCode::NotFound, Reason::CardNotFound),
+        _ if let Some(reason) = panels::refusal(cmd) => (ErrorCode::Conflict, reason),
         _ => (ErrorCode::NotFound, Reason::SessionNotFound),
     };
     ProtoError::because(code, reason, "refused by the made-up Host")
@@ -1162,13 +1235,16 @@ impl Client for TestClient {
                         },
                         Scenario::OlderNoAnswer
                     )
-            ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd));
+            ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd))
+                || (h.scenario == Scenario::PanelsNoAnswer && panels::is_read(&cmd))
+                || h.side.waits(&cmd);
             if h.down() {
                 h.lose(id);
             } else if holds {
                 h.held.push((id, cmd));
             } else {
                 h.reply(id, &cmd);
+                h.tell_screens();
                 if h.scenario == Scenario::LosesLink
                     && matches!(cmd, Command::GetTranscriptPage { .. })
                 {
@@ -1286,7 +1362,8 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             truncated: true,
         }
         .into()),
-        (Command::ListTasks { .. }, _) => Ok(kinds::runs().into()),
+        (Command::ListTasks { .. }, Scenario::Cards) => Ok(kinds::runs().into()),
+        (Command::ListTasks { .. }, _) => Ok(moe_core::tasks::view::SessionTasks::default().into()),
         (Command::BoardSnapshot { .. }, _) => Ok(BoardSnapshotReply {
             version: 1,
             cards: cards(),

@@ -16,6 +16,8 @@ use crate::app::State;
 use crate::commands::{dialogs, row_menu};
 use crate::load::LoadError;
 use crate::model::{Event, Patience, Read};
+use crate::panes::Ask;
+use crate::term;
 use crate::tree::{Mark, card_of, mark, project_name, project_of};
 use crate::writes::End;
 
@@ -74,8 +76,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     talk::over(s, &k, &mut layer, cx.window_size(), moves.reduced);
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
+    panel::over(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
-    root(base, layer)
+    let all = root(base, layer);
+    // What is pasted over no text field comes to the root.
+    if s.term.focused {
+        all.on_paste(term::paste)
+    } else {
+        all
+    }
 }
 
 /// The state of a session, in words.
@@ -261,6 +270,22 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::NoBranch) => s.i18n.t("why-no-branch"),
         Some(Reason::NeedsRead) => s.i18n.t("why-needs-read"),
         Some(Reason::CheckoutNotReady) => s.i18n.t("why-checkout"),
+        Some(Reason::TabNotFound) => s.i18n.t("why-tab-gone"),
+        Some(Reason::TabEnded) => s.i18n.t("why-tab-ended"),
+        Some(Reason::TaskUnknown) => s.i18n.t("why-task-unknown"),
+        Some(Reason::TaskNeedsApproval) => s.i18n.t("why-task-approval"),
+        Some(Reason::TasksOff) => s.i18n.t("why-tasks-off"),
+        Some(Reason::NotARepository) => s.i18n.t("why-no-repository"),
+        Some(Reason::NothingStaged) => s.i18n.t("changes-stage-needed"),
+        Some(Reason::EmptyMessage) => s.i18n.t("changes-msg-needed"),
+        Some(Reason::ConfirmBase) => s.i18n.t("why-confirm-base"),
+        Some(Reason::FileUnchanged) => s.i18n.t("why-file-unchanged"),
+        Some(Reason::NotPushed) => s.i18n.t("why-not-pushed"),
+        Some(Reason::SiteUnknown) => s.i18n.t("why-site-unknown"),
+        Some(Reason::BlastOff) => s.i18n.t("br-off"),
+        // What git or the file says is only in the words of the Host.
+        Some(Reason::GitRefused) => format!("{}: {said}", s.i18n.t("why-git")),
+        Some(Reason::TasksInvalid) => format!("{}: {said}", s.i18n.t("why-tasks-file")),
         _ => said.to_string(),
     }
 }
@@ -325,15 +350,24 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Notices
         | Read::Picture(_)
         | Read::Logo(_)
-        | Read::Tasks(_)
         | Read::Found(..)
-        | Read::Output(..)
         | Read::File(_)
         | Read::Queue(_)
         | Read::Names(..)
         | Read::Board(_)
         | Read::Frames(_)
         | Read::Map(_) => "read-retry",
+        Read::Tasks(_) => "tasks-retry",
+        Read::Output(..) => "output-retry",
+        Read::Panel(of) => match of {
+            Ask::Tabs(_) => "tabs-retry",
+            Ask::Screen(..) => "screen-retry",
+            Ask::Changes(_) => "changes-retry",
+            Ask::Diff(..) => "diff-retry",
+            Ask::Blast(_) => "blast-retry",
+            Ask::Tasks(_) => "project-tasks-retry",
+            Ask::Digest(_) => "digest-retry",
+        },
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
     }

@@ -159,6 +159,9 @@ fn ready_for(id: &str) -> Runtime<State> {
         "folder-",
         "selection-",
         "panel-",
+        "term-",
+        "changes-",
+        "tasks-",
     ];
     if of_open.iter().any(|p| id.starts_with(p)) && id != "session-open" {
         rt.click("session-s0");
@@ -177,6 +180,29 @@ fn ready_for(id: &str) -> Runtime<State> {
             panel::show(&mut rt.state, pane);
         }
         run(&mut rt, 0.5);
+    }
+    let pane = match id.split('-').next() {
+        Some("term") => Some(Pane::Terminal),
+        Some("changes") => Some(Pane::Changes),
+        Some("tasks") => Some(Pane::Tasks),
+        _ => None,
+    };
+    if let Some(pane) = pane {
+        if id == "changes-blast-on" {
+            let off = Command::SetBlastRadius { on: false };
+            host.write(&off);
+        }
+        rt.update(|s, _| {
+            panel::show(s, pane);
+            if ["changes-blast-on", "changes-audit"].contains(&id) {
+                s.model.panes.blast_open = true;
+            }
+        });
+        run(&mut rt, 1.0);
+        if ["changes-select", "changes-copy"].contains(&id) {
+            rt.click("change-src/loja/pedido.rs");
+            run(&mut rt, 0.5);
+        }
     }
     match id {
         "conversation-latest" => {

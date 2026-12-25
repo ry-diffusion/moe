@@ -8,6 +8,7 @@ mod composer;
 mod headless;
 mod loads;
 mod panel;
+mod panes;
 mod project;
 mod session;
 mod sidebar;

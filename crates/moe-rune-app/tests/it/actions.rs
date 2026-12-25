@@ -35,6 +35,8 @@ use rune::{Key, Mods};
 
 #[path = "common/composer.rs"]
 mod composer;
+#[path = "common/panels.rs"]
+mod panels;
 
 /// The Host's own client, with a link that can be down, and what was sent.
 struct Wire {
@@ -269,6 +271,7 @@ fn scenario() {
     let (one, two) = (key("Um"), key("Dois"));
     looking(&mut p, &moe, &one, &two);
     talking(&mut p, &moe, &a, &one);
+    panels::panels(&mut p, &moe, &a, &one);
     lists(&mut p, &moe, &path_a, &one);
     starting(&mut p, &moe, &path_a, &path_b);
     folders(&mut p, &moe, &one);
@@ -568,11 +571,19 @@ fn a_run_ends(p: &mut Person, run: &Record) {
     };
     p.until("its run", can("run-output"));
     p.starts("run-output");
+    let id = run.id.clone();
+    p.until("the run in a tab of the terminal", move |w| {
+        let tab = w.model.panes.tab();
+        tab.is_some_and(|t| t.task.as_deref() == Some(id.as_str()))
+    });
+    p.starts("panel-close");
+    p.starts("panel-tasks");
+    p.w.log(&run.id);
     p.until("the end of the log", |w| {
         let log = w.model.output.as_ref().and_then(|(_, o)| o.load.shown());
         log.is_some_and(|o| o.text.contains("última linha"))
     });
-    p.w.surface = None;
+    p.starts("panel-close");
     assert!(!run_task::cancel_path(run).exists());
     p.does("run-cancel");
     assert!(run_task::cancel_path(run).exists(), "the runner is told");

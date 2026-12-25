@@ -143,7 +143,7 @@ fn every_state_is_drawn() {
         ("artifact-chart", "3", "Vendas do mês + \"artifact-chart\""),
         ("artifact-bad-chart", "3", "Não deu pra ler o JSON"),
         ("artifact-diff", "3", "+cor: verde; + -cor: azul;"),
-        ("run-output", "3", "test vitrine + aqui está só o fim"),
+        ("run-output", "3", "task-log-r1 + aqui está só o fim"),
         ("plan", "3", "Primeira parte + Medir de novo"),
         ("detail-menu", "3", "detail-verbose"),
         ("picture", "3", "picture-copy + tela.svg"),
@@ -240,6 +240,55 @@ fn every_state_is_drawn() {
             "panel-close-terminal + panel-close-changes + panel-close-activity",
         ),
         ("panels-menu", "3", "Em coluna própria + panel-popup"),
+        ("terminal", "3", "term-rows + term-new + term-close"),
+        (
+            "changes-open",
+            "3",
+            "comment-edit-5 + changes-review + diff-line-4 + changes-copy",
+        ),
+        ("changes-long", "3", "Este diff é mais longo + diff-line-4"),
+        (
+            "changes-blast",
+            "3",
+            "Risco médio + changes-audit + touched-src/loja/vitrine.rs",
+        ),
+        (
+            "changes-base",
+            "3",
+            "commit-base-yes + Esta é a branch base",
+        ),
+        (
+            "tasks",
+            "3",
+            "task-term-r1 + task-cancel-r1 + project-task-nextest + tasks-edit",
+        ),
+        ("tasks-ask", "3", "Rodar publicar? + run-task-yes"),
+        ("tasks-file", "3", "tasks-save + .moe/tasks.toml"),
+        (
+            "activity",
+            "3",
+            "sub-9 + made-7 + 1 para reconectar + activity-commit",
+        ),
+        (
+            "panes-wait",
+            "1",
+            "lacks-term-failed + lacks-changes-failed",
+        ),
+        (
+            "panes-wait",
+            "11",
+            "tabs-retry + changes-retry + digest-retry",
+        ),
+        (
+            "panes-failed",
+            "3",
+            "changes-retry + project-tasks-retry + digest-retry",
+        ),
+        (
+            "panes-empty",
+            "3",
+            "Nenhuma alteração + Este projeto não tem tarefas",
+        ),
     ];
     for (scene, _) in app(state(Scenario::Ready)).spec.scenes {
         assert!(states.iter().any(|s| s.0 == *scene), "{scene} is not here");

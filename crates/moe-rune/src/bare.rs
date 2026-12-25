@@ -10,7 +10,7 @@ use crate::app::{State, Surface, app};
 use crate::commands;
 use crate::model::{Event, SEARCH_AFTER};
 use crate::view::{arrows, said, typed};
-use crate::{board, project, session};
+use crate::{board, changes, project, session, tasks, term};
 use moe_proto::Slot;
 
 pub struct Bare(Runtime<State>);
@@ -142,6 +142,8 @@ impl Bare {
                 board::yes(s, tx.clock())
             }
             Some(Surface::CardEdit) => board::save(s, tx.clock()),
+            Some(Surface::CommitBase) => changes::commit_on_base(s, tx),
+            Some(Surface::RunTask) => tasks::run_approved(s, tx),
             other => panic!("{other:?} asks nothing"),
         });
         self.turn();
@@ -266,6 +268,107 @@ impl Bare {
             board::link(s, tx.clock(), moe_proto::DesignRef { doc, frame });
         });
         self.turn();
+    }
+
+    /// A key while the shell has the keyboard. True when it took it.
+    pub fn in_terminal(&mut self, key: Key, mods: Mods) -> bool {
+        let mut taken = false;
+        self.0.update(|s, tx| {
+            taken = term::typed(s, &KeyEvent { key, mods }, tx);
+        });
+        self.turn();
+        taken
+    }
+
+    pub fn paste_in_terminal(&mut self, words: &str) {
+        self.0.update(|s, tx| term::paste(s, words, tx));
+        self.turn();
+    }
+
+    /// Drags over the screen of the shell, from a column and row to others.
+    pub fn select_in_terminal(&mut self, from: (u16, u16), to: (u16, u16)) {
+        term::pick(&mut self.0.state, true, from);
+        term::pick(&mut self.0.state, false, to);
+        term::picked(&mut self.0.state);
+    }
+
+    /// The room its screen has, in columns and rows.
+    pub fn terminal_fits(&mut self, size: (u16, u16)) {
+        self.0.state.model.panes.fits(size);
+        self.turn();
+    }
+
+    /// Presses the box of a changed file.
+    pub fn stage(&mut self, path: &str, on: bool) {
+        self.0
+            .update(|s, tx| changes::stage(s, tx.clock(), vec![path.into()], on));
+        self.turn();
+    }
+
+    pub fn commit_message(&mut self, words: &str) {
+        changes::draft_mut(&mut self.0.state)
+            .message
+            .replace_text(words);
+    }
+
+    pub fn open_change(&mut self, path: &str) {
+        changes::open_file(&mut self.0.state, Some(path.into()));
+        self.turn();
+    }
+
+    /// Writes this about a line of the open diff and keeps it.
+    pub fn comment(&mut self, line: usize, words: &str) {
+        self.0.update(|s, tx| {
+            let file = s.model.panes.file.clone().expect("no file is open");
+            let l = s.model.panes.lines[line].clone();
+            changes::edit_comment(s, tx, file, l);
+            s.changes.words.replace_text(words);
+            changes::keep_comment(s);
+        });
+        self.turn();
+    }
+
+    /// What the last commit lacked.
+    pub fn changes_lack(&self) -> Option<&'static str> {
+        self.changes.missing
+    }
+
+    pub fn comments(&self) -> usize {
+        changes::draft(self).map_or(0, |d| d.comments.len())
+    }
+
+    /// The button that sends the comments.
+    pub fn review(&mut self) {
+        self.0.update(changes::review);
+        self.turn();
+    }
+
+    /// Picks a task of the project, writes what goes with it and runs it.
+    pub fn run_task(&mut self, name: &str, args: &str) {
+        self.0.update(|s, tx| {
+            tasks::pick(s, tx, name);
+            s.tasks.args.replace_text(args);
+            tasks::run(s, tx);
+        });
+        self.turn();
+    }
+
+    /// Opens or closes the end of the log of a run.
+    pub fn log(&mut self, run: &str) {
+        self.0
+            .update(|s, tx| tasks::toggle(s, tx.clock(), run.into()));
+        self.turn();
+    }
+
+    /// Writes the file of the tasks and saves it; false when it is wrong and stays.
+    pub fn save_tasks(&mut self, words: &str) -> bool {
+        self.0.update(|s, tx| {
+            let file = s.tasks.file.as_mut().expect("the file is closed");
+            file.replace_text(words);
+            tasks::save(s, tx);
+        });
+        self.turn();
+        self.0.state.tasks.file.is_none()
     }
 
     /// How many notices have these words, in the title or under it.

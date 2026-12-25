@@ -21,6 +21,7 @@ use rune_kit::ImageZoom;
 use crate::acts::{self, Disk, Job, Thing, To};
 use crate::attach::{self, Brought};
 use crate::board;
+use crate::changes;
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, Read, step};
@@ -28,6 +29,8 @@ use crate::panel;
 use crate::parts::part;
 use crate::project::{self, Asked};
 use crate::talk::Picture;
+use crate::tasks;
+use crate::term;
 use crate::view::{github::Form, meet, talk_key, view};
 use crate::writes::{self, OPEN_FILE};
 
@@ -115,8 +118,6 @@ pub enum Surface {
     Rewind(usize),
     /// What is in the artifact whose card is at this place of the open conversation.
     Artifact(usize),
-    /// The end of the log of a run.
-    Output,
     /// The plan and the chapters of the open conversation.
     Plan,
     /// How much of the open conversation is drawn open.
@@ -126,6 +127,9 @@ pub enum Surface {
     /// The panes of the open conversation, and where one of them goes.
     Panels,
     PanelPlace(Pane),
+    /// The questions before a commit goes to a base branch, and before a task that asks for a yes runs.
+    CommitBase,
+    RunTask,
 }
 
 impl Surface {
@@ -136,7 +140,8 @@ impl Surface {
             Surface::Step(_)
                 | Surface::Rewind(_)
                 | Surface::Artifact(_)
-                | Surface::Output
+                | Surface::CommitBase
+                | Surface::RunTask
                 | Surface::Plan
                 | Surface::Picture
                 | Surface::Machine
@@ -174,6 +179,9 @@ pub struct State {
     pub board: board::Form,
     /// The panes beside each conversation.
     pub panels: panel::Panels,
+    pub term: term::Term,
+    pub changes: changes::Form,
+    pub tasks: tasks::Form,
     /// The project under the pointer or the keyboard, which shows its branch.
     pub(crate) over: Option<String>,
     /// The session whose title is being changed, and the new one so far.
@@ -254,6 +262,9 @@ impl State {
             asked: Asked::default(),
             board: board::Form::default(),
             panels: panel::Panels::default(),
+            term: term::Term::default(),
+            changes: changes::Form::default(),
+            tasks: tasks::Form::default(),
             over: None,
             renaming: None,
             form_seen: None,
@@ -381,6 +392,8 @@ impl State {
                     self.over = None;
                     self.board = board::Form::default();
                     self.panels = panel::Panels::default();
+                    self.changes = changes::Form::default();
+                    self.tasks = tasks::Form::default();
                     self.surface.take_if(|open| {
                         let about =
                             matches!(open, Surface::Row | Surface::Delete | Surface::Replace);
@@ -477,10 +490,6 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 s.send(now, Event::Failed(what, why))
             }
         };
-    }
-    // However its window closed, nobody reads the log any more.
-    if s.surface != Some(Surface::Output) && s.model.output.is_some() {
-        changed |= s.send(now, Event::Output(None));
     }
     changed |= board::follow(s, now);
     changed |= panel::follow(s, now, tx);
@@ -725,8 +734,8 @@ pub fn app(state: State) -> App<State> {
             }),
             ("run-output", |s| {
                 fixture::talk(s, Scenario::Cards, |s, now| {
-                    s.surface = Some(Surface::Output);
-                    s.send(now, Event::Output(Some("r1".into())));
+                    panel::show(s, Pane::Tasks);
+                    crate::tasks::toggle(s, now, "r1".into());
                 });
             }),
             ("plan", |s| {
@@ -939,6 +948,73 @@ pub fn app(state: State) -> App<State> {
                     s.surface = Some(Surface::PanelPlace(Pane::Terminal));
                 });
             }),
+            ("terminal", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Terminal]);
+                });
+            }),
+            ("changes-open", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes]);
+                    fixture::reads_change(s);
+                });
+            }),
+            ("changes-long", |s| {
+                fixture::talk(s, Scenario::PanelsLong, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes]);
+                    fixture::reads_change(s);
+                });
+            }),
+            ("changes-blast", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes]);
+                    s.model.panes.blast_open = true;
+                });
+            }),
+            ("changes-base", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes]);
+                    s.surface = Some(Surface::CommitBase);
+                });
+            }),
+            ("tasks", |s| {
+                fixture::talk(s, Scenario::Cards, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Tasks]);
+                });
+            }),
+            ("tasks-ask", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Tasks]);
+                    s.tasks.picked = Some("publicar".into());
+                    s.surface = Some(Surface::RunTask);
+                });
+            }),
+            ("tasks-file", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Tasks]);
+                    s.tasks.file = Some(TextEdit::new("[[task]]\nname = \"loja\"\n"));
+                });
+            }),
+            ("activity", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Activity]);
+                });
+            }),
+            ("panes-wait", |s| {
+                fixture::talk(s, Scenario::PanelsNoAnswer, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Terminal, Pane::Changes, Pane::Activity]);
+                });
+            }),
+            ("panes-failed", |s| {
+                fixture::talk(s, Scenario::PanelsFail, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes, Pane::Tasks, Pane::Activity]);
+                });
+            }),
+            ("panes-empty", |s| {
+                fixture::talk(s, Scenario::PanelsEmpty, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes, Pane::Tasks]);
+                });
+            }),
             ("reduced", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.reduce_motion = true;
@@ -952,7 +1028,7 @@ pub fn app(state: State) -> App<State> {
     // Only when it is used: with a compositor installed Rune needs a graphics card even to draw one image without a window.
     let lens = Glass::pick(false, state.lens, cfg!(target_os = "macos")) == Glass::Lens;
     let app = spec.with_state(state).chrome(CHROME);
-    let app = app.on_frame_drawn(watch(part));
+    let app = app.on_ime(term::composed).on_frame_drawn(watch(part));
     if lens {
         app.effect_compositor(LensCompositor::default())
     } else {
