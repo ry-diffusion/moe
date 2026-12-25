@@ -151,25 +151,19 @@ fn head(s: &State, k: &Kit, name: String) -> El {
     } else {
         "plain-details"
     });
-    // With no room beside the name, they go to the next line together.
+    let line = || row().w_full().flex_wrap().items_center();
     let sheets = SHEETS.iter().filter_map(|id| {
         let words = actions::find(id)?.name(i);
         worded(s, k, id, words)
     });
-    let sheets = row()
-        .min_w(0.0)
-        .flex_wrap()
-        .items_center()
+    let sheets = line()
         .children(sheets)
         .children(worded(s, k, "board-details", details));
-    row()
+    let name = line().gap(SP_2).child(name).child(pages(s, k));
+    col()
         .w_full()
-        .flex_wrap()
-        .gap(SP_2)
-        .items_center()
-        .child(name)
-        .child(pages(s, k))
-        .children(limits)
+        .gap(SP_1)
+        .child(name.children(limits))
         .child(sheets)
 }
 
