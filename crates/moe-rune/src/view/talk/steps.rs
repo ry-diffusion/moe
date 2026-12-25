@@ -207,6 +207,7 @@ pub(in crate::view) fn whole(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f
             })
         });
         d.width(WHOLE_W.min(window.0 - SP_6 - SP_6))
+            .body_padded(true)
             .body_scrollable(true)
             .child(col().w_full().gap(SP_3).children(parts))
             .close_label(s.i18n.t("act-close"))

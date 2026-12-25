@@ -321,6 +321,7 @@ fn output(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             all.children(said).children(waits)
         });
         d.width(WHOLE_W.min(window.0 - SP_6 - SP_6))
+            .body_padded(true)
             .child(body.unwrap_or_else(col))
             .close_label(i.t("act-close"))
             .on_close(shut)
@@ -361,7 +362,8 @@ fn plan(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
             said.font(k.ty.small).color(k.c.text_faint).wrap().w_full()
         });
         let list = col().w_full().gap(SP_2).children(steps).children(head);
-        d.body_scrollable(true)
+        d.body_padded(true)
+            .body_scrollable(true)
             .child(list.children(chapters).children(rest))
             .focus_return("conversation-plan")
             .close_label(i.t("act-close"))
