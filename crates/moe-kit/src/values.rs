@@ -191,6 +191,15 @@ pub const DESIGN_ICON: f32 = z(56.0);
 pub const DESIGN_FILL: f32 = 0.4;
 /// A message that waits in the queue is this faint.
 pub const QUEUED_INK: f32 = 0.60;
+/// The column of members at the right of a group chat (`group_view.rs`).
+pub const MEMBERS_W: f32 = z(200.0);
+/// The least the conversation keeps beside that column; with less, the column comes over it when asked for.
+pub const MEMBERS_LEAVE: f32 = z(360.0);
+/// The column of "What do you want to create?" (`create.rs`), and the room over and under it.
+pub const CREATE_W: f32 = z(640.0);
+pub const CREATE_PY: f32 = z(40.0);
+/// The most lines the box of the idea grows to.
+pub const IDEA_LINES: usize = 12;
 /// The author's initial beside a quote (`group_view.rs`).
 pub const QUOTE_FACE: f32 = z(16.0);
 /// The dialog with all of what went in a step and came out (`iobox.rs`), and how much of each shows before it scrolls.
@@ -846,6 +855,8 @@ mod tests {
             PLAN_W,
         ),
         ("design", "design_chip.rs", ".size(z(", DESIGN_ICON),
+        ("members", "group_view.rs", "MEMBERS_W: f32 = ", MEMBERS_W),
+        ("create column", "create.rs", ".max_w(z(", CREATE_W),
         (
             "quote face",
             "group_view.rs",

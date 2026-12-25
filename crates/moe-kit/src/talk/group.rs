@@ -25,7 +25,7 @@ pub struct Author {
     pub hue: f32,
 }
 
-fn ink(k: &Kit, a: &Author) -> Color {
+pub(crate) fn ink(k: &Kit, a: &Author) -> Color {
     match a.voice {
         Voice::You => k.c.text_accent,
         Voice::Fujoshi => hsl(0.93, 0.62, if k.dark { 0.72 } else { 0.45 }),
@@ -34,7 +34,7 @@ fn ink(k: &Kit, a: &Author) -> Color {
 }
 
 /// The initial of the author: on a square for a project, as in the sidebar, and in a circle for a person.
-fn face(k: &Kit, a: &Author, size: f32) -> El {
+pub(crate) fn face(k: &Kit, a: &Author, size: f32) -> El {
     if let Voice::Project(folder) = &a.voice {
         return crate::tree::initial(k, folder, size);
     }

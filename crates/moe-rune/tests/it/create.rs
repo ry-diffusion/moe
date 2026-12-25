@@ -1,0 +1,127 @@
+//! An app made from an idea, with nothing drawn (ADR 0158): the plan, the yes, the steps left to the person, and what a remote connection
+//! cannot do.
+
+use moe_proto::Command;
+use moe_proto::client::Link;
+use moe_rune::app::Connection;
+use moe_rune::bare::Bare;
+use moe_rune::fixture::{Scenario, TestHost, window};
+use moe_rune::model::{Event as Do, Patience};
+
+const IDEA: &str = "um jogo no Roblox";
+const MADE: &str = "/exemplo/jogo-de-ia";
+
+fn open(host: &TestHost) -> Bare {
+    let mut w = Bare::new(window(vec![host.named("a")]));
+    w.send(Do::Open("s0".into()));
+    w.act("create-app");
+    w
+}
+
+#[test]
+fn from_another_computer_it_is_there_and_off_with_why() {
+    let host = TestHost::new(Scenario::Ready);
+    let remote = Connection {
+        open_host: None,
+        ..host.named("a")
+    };
+    let w = Bare::new(window(vec![remote]));
+    let action = moe_rune::actions::find("create-app").unwrap();
+    assert!(action.is_listed(&w));
+    let why = action.blocked(&w).unwrap();
+    assert_eq!(why, "Só dá para fazer no computador onde o Moe roda.");
+}
+
+#[test]
+fn an_idea_becomes_a_plan_a_project_and_its_steps() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = open(&host);
+    assert!(w.model.create.shown && w.model.open.is_none());
+    w.see_plan("   ");
+    assert!(w.model.create.plan.load.is_idle(), "there is no idea yet");
+    w.see_plan(IDEA);
+    let plan = w.model.create.plan.shown().unwrap().clone();
+    assert_eq!(plan.name, "jogo-de-ia");
+    assert!(host.wrote().is_empty(), "a plan writes nothing");
+
+    w.send(Do::CreateIn("/outra".into()));
+    let parent = w.model.create.plan.shown().unwrap().parent.clone();
+    assert_eq!(parent, "/outra", "the plan is made again for the folder");
+    w.send(Do::CreateIn("/exemplo".into()));
+
+    // What is left and comes back is as it was.
+    w.send(Do::Open("s0".into()));
+    assert!(!w.model.create.shown);
+    w.act("create-app");
+    assert!(w.model.create.plan.shown().is_some());
+
+    w.confirm_plan();
+    w.wait(0.1);
+    let create = Command::CreateProject {
+        idea: IDEA.into(),
+        parent: "/exemplo".into(),
+        name: "jogo-de-ia".into(),
+    };
+    assert_eq!(host.wrote().last(), Some(&create));
+    let done = w.model.create.done.as_ref().unwrap();
+    assert_eq!(done.project, MADE);
+    let setup = w.model.create.setup.shown().unwrap();
+    let left = setup
+        .steps
+        .iter()
+        .filter(|s| w.model.create.left(s))
+        .count();
+    assert_eq!((setup.steps.len(), left), (4, 3));
+
+    // Looked at again while something is left.
+    host.set(Scenario::SetupFails);
+    w.wait(2.5);
+    assert!(w.model.create.setup.load.error().is_some());
+    assert!(
+        w.model.create.setup.shown().is_some(),
+        "what was seen stays"
+    );
+
+    w.send(Do::Board(MADE.into()));
+    assert!(!w.model.create.shown);
+}
+
+#[test]
+fn a_refused_project_keeps_the_plan_and_says_why() {
+    let host = TestHost::new(Scenario::Refuses);
+    let mut w = open(&host);
+    w.see_plan(IDEA);
+    w.confirm_plan();
+    w.wait(0.1);
+    assert!(w.model.create.done.is_none());
+    assert!(w.model.create.plan.shown().is_some());
+    assert_eq!(w.model.notices.len(), 1);
+    w.send(Do::EditIdea);
+    assert!(w.model.create.plan.load.is_idle());
+    assert_eq!(w.create.idea.text, IDEA);
+}
+
+#[test]
+fn the_plan_waits_fails_and_comes_back_with_the_connection() {
+    let host = TestHost::new(Scenario::PlanNoAnswer);
+    let mut w = open(&host);
+    w.see_plan(IDEA);
+    w.wait(1.0);
+    assert_eq!(w.model.create.plan.patience, Patience::Waiting);
+    w.wait(10.0);
+    assert_eq!(w.model.create.plan.patience, Patience::Slow);
+
+    host.link(Link::Reconnecting {
+        attempt: 1,
+        reason: "gone".into(),
+    });
+    w.turn();
+    assert!(w.model.create.plan.load.is_offline());
+    host.set(Scenario::PlanFails);
+    host.link(Link::Connected { head_seq: 1 });
+    w.wait(0.1);
+    assert!(w.model.create.plan.load.error().is_some());
+    host.set(Scenario::Ready);
+    w.see_plan(IDEA);
+    assert!(w.model.create.plan.shown().is_some());
+}

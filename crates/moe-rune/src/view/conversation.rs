@@ -102,7 +102,20 @@ fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         Button::new(s.i18n.t("detail-menu")).on_press(|s: &mut State| s.toggle(Surface::Detail));
     let look = quiet(k, "detail", look);
     let detail = action_menu(s, k, layer, Surface::Detail, "detail", look);
-    find.into_iter().chain(plan).chain([detail]).collect()
+    let members = s.model.members().map(|m| {
+        let n = m.shown().map_or(0, |g| g.members.len() as u64);
+        let words = match n {
+            0 => s.i18n.t("act-group-members"),
+            n => s.i18n.ta("group-members", &[("n", n.into())]),
+        };
+        super::board::worded(s, k, "group-members", words)
+    });
+    let members = members.flatten();
+    find.into_iter()
+        .chain(plan)
+        .chain(members)
+        .chain([detail])
+        .collect()
 }
 
 pub(super) fn conversation(s: &State, k: &Kit, layer: &mut Vec<El>, glass: Glass) -> El {
@@ -125,6 +138,7 @@ pub(super) fn conversation(s: &State, k: &Kit, layer: &mut Vec<El>, glass: Glass
     let words = words_of(s, k, glass, key, fetch, words).children(find_bar(s, k));
     area.child(words)
         .children(super::composer::composer(s, k, layer, key))
+        .children(super::group::typing(s, k))
 }
 
 /// The words of the conversation, or what there is in their place.
