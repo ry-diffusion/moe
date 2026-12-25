@@ -376,6 +376,8 @@ fn the_tasks_of_each_machine_are_told_with_their_card() {
     both("tasks", |r, p| {
         let card = add(p, "a");
         load(r, p);
+        // A task goes to another machine by git.
+        assert!(std::process::Command::new("git").args(["init", "-q", p]).status().unwrap().success());
         std::fs::create_dir_all(Path::new(p).join(".moe")).unwrap();
         std::fs::write(Path::new(p).join(".moe/tasks.toml"), "[[task]]\nname = \"greet\"\ncmd = \"echo hi\"\nqueue = \"test\"\n").unwrap();
         for (state, card) in [(State::Queued, None), (State::Running, Some(card))] {
