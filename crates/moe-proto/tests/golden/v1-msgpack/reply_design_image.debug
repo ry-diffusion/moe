@@ -1,0 +1,18 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: DesignImage(
+            DesignImage {
+                data: "iVBORw0KGgo=",
+                scale: 0.5,
+            },
+        ),
+    },
+}

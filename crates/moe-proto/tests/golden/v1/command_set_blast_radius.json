@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "set_blast_radius",
+  "data": {
+    "on": true
+  }
+}

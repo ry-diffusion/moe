@@ -1,0 +1,11 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: ListProjectTasks {
+        project: "/work/demo",
+    },
+}

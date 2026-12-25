@@ -1,0 +1,35 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Changes(
+            Changes {
+                branch: "fix/parser",
+                on_base: false,
+                has_upstream: true,
+                ahead: 1,
+                behind: 0,
+                site: Some(
+                    "github",
+                ),
+                files: [
+                    ChangedFile {
+                        path: "src/a.rs",
+                        added: 4,
+                        removed: 1,
+                        staged: true,
+                        untracked: false,
+                    },
+                ],
+                truncated: false,
+                blast_radius: true,
+            },
+        ),
+    },
+}

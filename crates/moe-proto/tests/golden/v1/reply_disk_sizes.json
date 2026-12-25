@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "disk_sizes",
+    "data": {
+      "worktrees": [
+        {
+          "card": 7,
+          "bytes": 1048576
+        }
+      ],
+      "builds": [
+        {
+          "dir": "/work/demo/target",
+          "project": "/work/demo",
+          "kind": "project",
+          "occupied": 2097152,
+          "freed": 1048576
+        }
+      ],
+      "builds_total": 2097152
+    }
+  }
+}

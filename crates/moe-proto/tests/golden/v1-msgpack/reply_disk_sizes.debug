@@ -1,0 +1,33 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: DiskSizes(
+            DiskSizes {
+                worktrees: [
+                    WorktreeSize {
+                        card: 7,
+                        bytes: 1048576,
+                    },
+                ],
+                builds: [
+                    BuildSize {
+                        dir: "/work/demo/target",
+                        project: "/work/demo",
+                        card: None,
+                        kind: "project",
+                        occupied: 2097152,
+                        freed: 1048576,
+                    },
+                ],
+                builds_total: 2097152,
+            },
+        ),
+    },
+}

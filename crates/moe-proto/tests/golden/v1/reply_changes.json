@@ -1,0 +1,29 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "changes",
+    "data": {
+      "branch": "fix/parser",
+      "on_base": false,
+      "has_upstream": true,
+      "ahead": 1,
+      "behind": 0,
+      "site": "github",
+      "files": [
+        {
+          "path": "src/a.rs",
+          "added": 4,
+          "removed": 1,
+          "staged": true,
+          "untracked": false
+        }
+      ],
+      "truncated": false,
+      "blast_radius": true
+    }
+  }
+}

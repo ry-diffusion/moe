@@ -1,0 +1,41 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: DesignComments(
+            DesignComments {
+                comments: [
+                    DesignComment {
+                        id: 5,
+                        author: "Ana",
+                        text: "Bigger",
+                        created: 1700000000,
+                        resolved: false,
+                        frame: Some(
+                            12,
+                        ),
+                        at: Some(
+                            (
+                                40.5,
+                                8.0,
+                            ),
+                        ),
+                        replies: [
+                            DesignReply {
+                                author: "Moe",
+                                text: "Done",
+                                created: 1700000100,
+                            },
+                        ],
+                    },
+                ],
+            },
+        ),
+    },
+}

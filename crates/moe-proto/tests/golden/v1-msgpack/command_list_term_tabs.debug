@@ -1,0 +1,11 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: ListTermTabs {
+        session_id: "a1b2c3",
+    },
+}

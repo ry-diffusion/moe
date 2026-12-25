@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "render_design",
+  "data": {
+    "project": "/work/demo",
+    "doc": "3",
+    "frame": 12,
+    "scale": 0.5
+  }
+}

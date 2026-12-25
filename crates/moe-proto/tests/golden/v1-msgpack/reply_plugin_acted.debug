@@ -1,0 +1,28 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: PluginActed(
+            PluginActed {
+                effects: [
+                    Copy {
+                        text: "abc",
+                    },
+                    Open {
+                        target: "https://example.com",
+                    },
+                    ShowView {
+                        plugin: "deploys",
+                        id: "main",
+                    },
+                ],
+            },
+        ),
+    },
+}

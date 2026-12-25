@@ -1,0 +1,14 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: RenderDesign {
+        project: "/work/demo",
+        doc: "3",
+        frame: 12,
+        scale: 0.5,
+    },
+}

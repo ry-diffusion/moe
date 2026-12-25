@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "open_task_terminal",
+  "data": {
+    "session_id": "a1b2c3",
+    "task": "t-9"
+  }
+}

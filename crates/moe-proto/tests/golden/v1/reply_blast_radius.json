@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "blast_radius",
+    "data": {
+      "nodes": [
+        {
+          "path": "src/a.rs",
+          "added": 4,
+          "removed": 1,
+          "symbols": [
+            "parse"
+          ],
+          "callers": [
+            "src/b.rs"
+          ],
+          "risks": [
+            "tests_weakened"
+          ]
+        }
+      ],
+      "total_callers": 1,
+      "risk_level": "medium",
+      "summary_flags": [
+        "tests_weakened"
+      ]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "send_side_chat",
+  "data": {
+    "session_id": "a1b2c3",
+    "message": "What is this?"
+  }
+}

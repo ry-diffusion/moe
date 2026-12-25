@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "design_comments",
+    "data": {
+      "comments": [
+        {
+          "id": 5,
+          "author": "Ana",
+          "text": "Bigger",
+          "created": 1700000000,
+          "resolved": false,
+          "frame": 12,
+          "at": [
+            40.5,
+            8.0
+          ],
+          "replies": [
+            {
+              "author": "Moe",
+              "text": "Done",
+              "created": 1700000100
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
