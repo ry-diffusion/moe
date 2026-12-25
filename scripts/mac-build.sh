@@ -1,18 +1,20 @@
 #!/bin/bash
 # Compiles Moe for this Mac and leaves the binaries in target/mac-build/<profile> (ADR 0150): the task `mac-build`, and bundle.sh.
-# Usage: mac-build.sh [release] [snapshot]
+# Usage: mac-build.sh [release] [snapshot] [rune]
+# rune: the new interface as well, a program of its own until it takes the place of this one.
 # On a Mac it is a plain cargo build. On Linux (the task running on the project's machine) it cross-compiles (ADR 0132): the machine needs
 # rustup with the aarch64-apple-darwin target and llvm-tools, clang-19, rsync, and a macOS SDK in ~/.local/share/moe-macos-sdk.
 # Moe does not ship the SDK; check Apple's terms before you put it there.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-PROFILE=${PROFILE:-debug} SNAPSHOT=
+PROFILE=${PROFILE:-debug} SNAPSHOT= RUNE=
 [ "${MOE_BUNDLE_SNAPSHOT:-0}" != 1 ] || SNAPSHOT=snapshot
 for arg in "$@"; do
   case $arg in
     release | debug) PROFILE=$arg ;;
     snapshot) SNAPSHOT=snapshot ;;
-    *) echo "mac-build: unknown argument '$arg' (release, snapshot)" >&2; exit 2 ;;
+    rune) RUNE=rune ;;
+    *) echo "mac-build: unknown argument '$arg' (release, snapshot, rune)" >&2; exit 2 ;;
   esac
 done
 FLAGS=()
@@ -73,4 +75,8 @@ cp "$BUILT/moe" "$OUT/"
 if [ -n "$SNAPSHOT" ]; then
   "${CARGO[@]}" build ${FLAGS[@]+"${FLAGS[@]}"} -p moe-snapshot --features snapshot
   cp "$BUILT/moe-snapshot" "$OUT/"
+fi
+if [ -n "$RUNE" ]; then
+  "${CARGO[@]}" build ${FLAGS[@]+"${FLAGS[@]}"} -p moe-rune-app --bin moe-rune
+  cp "$BUILT/moe-rune" "$OUT/"
 fi
