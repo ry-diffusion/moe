@@ -63,6 +63,7 @@ fn keeps_the_rules(scene: &str, secs: f64) {
     ignore = "a release build has the headless flags only with the feature `rune/tooling`"
 )]
 fn every_state_is_drawn() {
+    // What has to be there, with " + " between the parts: the words that only this scene shows are looked at nowhere else.
     let states = [
         ("ready", "3", "session-s0"),
         ("conversation", "3", "item-4999"),
@@ -85,7 +86,19 @@ fn every_state_is_drawn() {
         ("projects-failed", "3", "projects-failed"),
         ("hidden", "3", "sidebar-toggle"),
         ("summary", "3", "3 arquivos mudados"),
-        ("refused", "3", "O projeto não foi movido"),
+        ("search-talks", "3", "arquivada · trecho com guarda-chuva"),
+        ("search-waits", "1", "Buscando nas conversas"),
+        (
+            "search-failed",
+            "3",
+            "A busca nas conversas falhou + falha de exemplo",
+        ),
+        ("slow", "11", "O Moe ainda não confirmou + Mover o projeto."),
+        (
+            "refused",
+            "3",
+            "O projeto não foi movido + Esse projeto saiu da lista.",
+        ),
         ("moved", "3", "Projeto movido"),
         ("help", "3", "help-search"),
         ("more", "3", "more-reload"),
@@ -96,7 +109,11 @@ fn every_state_is_drawn() {
         ("open-in", "3", "open-in-zed"),
         ("delete", "3", "Não dá para desfazer"),
         ("delete-many", "3", "Apagar 2 sessões?"),
-        ("replace", "3", "Trocar o orquestrador?"),
+        (
+            "replace",
+            "3",
+            "Trocar o orquestrador? + vai para as arquivadas",
+        ),
         ("selection", "3", "2 selecionados"),
         ("renaming", "3", "rename"),
         ("archived", "3", "Arquivada"),
@@ -126,7 +143,9 @@ fn every_state_is_drawn() {
                 "--scene", scene, "--theme", theme, "--at", at, "--snap", &png, "--tree", &tree,
             ]);
             let tree = std::fs::read_to_string(&tree).unwrap();
-            assert!(tree.contains(expected), "{name} has no {expected}");
+            for part in expected.split(" + ") {
+                assert!(tree.contains(part), "{name} has no {part}");
+            }
             // An image of one flat colour packs into a few KB.
             let png = std::fs::read(&png).unwrap();
             assert!(png.len() > 10_000, "{name}: {} bytes", png.len());

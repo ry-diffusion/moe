@@ -751,6 +751,12 @@ fn the_actions_that_ask_are_done_with_the_keyboard_alone() {
         search(&mut rt, id);
         finish(&mut rt, id, true);
         assert_eq!(host.wrote(), [sent(id)], "{id}");
+        // The row has the new name.
+        match id {
+            "group-new" => assert!(label(&rt, "section-2").starts_with("Estudo")),
+            "project-edit" => assert!(label(&rt, A).starts_with("Vitrine")),
+            _ => {}
+        }
     }
 }
 

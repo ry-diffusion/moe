@@ -79,6 +79,8 @@ For `moe-kit`, `moe-rune` and `moe-rune-app` only; the current app does not chan
 A button that is not in the registry goes in `moe-rune/src/parts.rs`; a text cut on purpose is under `trace_name(moe_kit::check::CUT)`.
 In the person's window a broken rule is one `ERROR` line per place, with words of the source only. Before a test of the screen is deleted,
 break the code on purpose and see what takes its place fail.
+`Bare` reads the words before they are drawn, so it does not see a part of the screen that is missing: the words of a state (why it failed, what is
+lost, what is slow) are looked at in its scene, in `every_state_is_drawn`. Break one part at a time; one break for many parts hides which has no test.
 
 ## The gate in `.moe/worktree.toml`
 

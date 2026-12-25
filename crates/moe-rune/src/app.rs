@@ -365,6 +365,14 @@ pub fn app(state: State) -> App<State> {
                 fixture::scene(s, Scenario::Ready, true);
                 s.once_listed = Some(|s, now| s.look_at(now, "s2", "session-s2".into()));
             }),
+            ("search-talks", |s| fixture::searches(s, Scenario::Ready)),
+            ("search-waits", |s| {
+                fixture::searches(s, Scenario::SearchNoAnswer)
+            }),
+            ("search-failed", |s| {
+                fixture::searches(s, Scenario::SearchFails)
+            }),
+            ("slow", |s| fixture::moves(s, Scenario::HoldsWrites)),
             ("refused", |s| fixture::moves(s, Scenario::Refuses)),
             ("moved", |s| fixture::moves(s, Scenario::Ready)),
             ("more", |s| {

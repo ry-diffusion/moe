@@ -716,6 +716,11 @@ fn the_actions_that_ask_are_done_with_the_keyboard_alone() {
             _ => matches!(wrote[0], Command::PromoteOrchestrator { replace: true, .. }),
         };
         assert!(sent, "{id}: {wrote:?}");
+        let undo = |e: &ElementInfo| e.key.as_deref().is_some_and(|k| k.starts_with("undo-"));
+        assert!(
+            id != "session-delete" || !rt.elements().iter().any(undo),
+            "what is deleted does not come back"
+        );
     }
 }
 
