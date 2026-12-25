@@ -176,6 +176,17 @@ pub(crate) fn moves(s: &mut State, scenario: Scenario) {
     });
 }
 
+/// Words that no name has and some conversations do.
+pub(crate) fn searches(s: &mut State, scenario: Scenario) {
+    const WORDS: &str = "guarda-chuva";
+    scene(s, scenario, true);
+    s.surface = Some(crate::app::Surface::Search);
+    s.query = rune::TextEdit::new(WORDS);
+    s.once_listed = Some(|s, now| {
+        s.send(now, crate::model::Event::Find(WORDS.into()));
+    });
+}
+
 /// Something was done to a session by the person, over an open conversation. On a remote Host when not `here`.
 pub(crate) fn act(s: &mut State, here: bool, then: fn(&mut State, f64)) {
     let host = TestHost::new(Scenario::Ready);

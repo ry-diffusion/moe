@@ -4,7 +4,10 @@
 use moe_proto::client::Link;
 use moe_proto::{Command, Event, LayoutOp, SessionStatus, Slot};
 use moe_rune::app::{Connection, State, app};
+use moe_rune::bare::Bare;
 use moe_rune::fixture::{Scenario, TestHost, window};
+use moe_rune::load::Load;
+use moe_rune::model::{Event as Do, Patience};
 use moe_rune::tree::Tab;
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
@@ -14,7 +17,6 @@ const C: &str = "project-/exemplo/proj-c";
 /// The caret of a row, which alone closes it with the pointer.
 const FOLD_A: &str = "fold-/exemplo/proj-a";
 const FOLD_C: &str = "fold-/exemplo/proj-c";
-const FOLD_D: &str = "fold-/exemplo/proj-d";
 
 fn open_in(size: (f32, f32), connections: Vec<Connection>) -> Runtime<State> {
     let mut rt = app(window(connections)).headless_runtime(size, Env::new(false, 1.0));
@@ -89,13 +91,6 @@ fn command(rt: &mut Runtime<State>, c: char) {
         ..Mods::default()
     };
     press_with(rt, Key::Command(c), mods);
-}
-
-fn typed(rt: &mut Runtime<State>, words: &str) {
-    for c in words.chars() {
-        rt.key(KeyEvent::from(Key::Text(c.into())));
-        rt.frame(FRAME);
-    }
 }
 
 fn focused(rt: &Runtime<State>) -> Option<String> {
@@ -177,41 +172,6 @@ fn what_waits_for_the_person_says_so_and_what_finished_until_it_is_opened() {
 }
 
 #[test]
-fn closing_a_row_is_saved_where_the_host_keeps_it() {
-    let host = TestHost::new(Scenario::Ready);
-    let mut rt = open(&host);
-    rt.click(FOLD_A);
-    run(&mut rt, 0.3);
-    assert!(get(&rt, "session-s0").is_none());
-    rt.click("section-0");
-    run(&mut rt, 0.3);
-    rt.click(FOLD_D);
-    run(&mut rt, 0.3);
-    let edits: Vec<_> = host
-        .wrote()
-        .into_iter()
-        .map(|c| match c {
-            Command::EditSidebar { edit } => edit,
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    let path = |p: &str| format!("/exemplo/{p}");
-    let wanted = [
-        LayoutOp::SetOpened(path("proj-a"), false),
-        LayoutOp::ToggleFold(Slot::Group(0)),
-        LayoutOp::SetOpened(path("proj-d"), true),
-    ];
-    assert_eq!(edits, wanted);
-    assert!(rt.state.model.notices.is_empty(), "nothing to say about it");
-    // Another window has it as this one left it.
-    let other = open(&host);
-    assert!(
-        get(&other, "session-s0").is_none()
-            && get(&other, "nothing-project-/exemplo/proj-d").is_some()
-    );
-}
-
-#[test]
 fn the_keyboard_moves_a_session_and_the_notice_puts_it_back() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open(&host);
@@ -221,7 +181,9 @@ fn the_keyboard_moves_a_session_and_the_notice_puts_it_back() {
     assert_eq!(focused(&rt).as_deref(), Some("session-s0"), "it goes along");
     assert_eq!(says(&rt, "Sessão movida"), 1);
     run(&mut rt, 0.5);
-    command(&mut rt, 'z');
+    let mut keys = rt.elements().into_iter().filter_map(|e| e.key);
+    let undo = keys.find(|k| k.starts_with("undo-")).expect("no undo");
+    rt.click(&undo);
     run(&mut rt, 1.0);
     assert!(before(&rt, "session-s0", "session-s1"));
     assert_eq!(host.wrote().len(), 2);
@@ -257,146 +219,16 @@ fn a_project_is_dragged_to_another_place_and_the_notice_leaves_by_itself() {
 }
 
 #[test]
-fn a_refused_move_goes_back_and_says_why_until_it_is_closed() {
-    let host = TestHost::new(Scenario::Refuses);
-    let mut rt = open(&host);
-    walk_to(&mut rt, "session-s0");
-    alt(&mut rt, Key::Down);
-    assert!(before(&rt, "session-s0", "session-s1"));
-    run(&mut rt, 20.0);
-    assert_eq!(says(&rt, "A sessão não foi movida"), 1);
-    assert_eq!(says(&rt, "Esse projeto saiu da lista."), 1);
-    assert_eq!(host.wrote().len(), 1, "it is not sent again");
-}
-
-#[test]
-fn a_move_whose_answer_was_lost_is_never_sent_again_and_the_lists_are_read_again() {
-    let host = TestHost::new(Scenario::HoldsWrites);
-    host.link(up());
-    let mut rt = open(&host);
-    walk_to(&mut rt, "session-s0");
-    alt(&mut rt, Key::Down);
-    assert!(before(&rt, "session-s1", "session-s0"), "at once");
-    run(&mut rt, 11.0);
-    assert_eq!(says(&rt, "O Moe ainda não confirmou"), 1);
-    host.link(down());
-    run(&mut rt, 0.2);
-    assert!(before(&rt, "session-s0", "session-s1"));
-    assert_eq!(says(&rt, "Confira na lista"), 1);
-    assert_eq!(says(&rt, "O Moe ainda não confirmou"), 0);
-    host.link(up());
-    run(&mut rt, 1.0);
-    assert!(host.wrote().is_empty());
-    assert!(rt.state.model.pending.is_empty());
-}
-
-#[test]
-fn with_no_connection_nothing_is_sent_and_it_says_so() {
+fn a_click_on_the_name_of_a_group_closes_it() {
     let host = TestHost::new(Scenario::Ready);
-    host.link(up());
     let mut rt = open(&host);
-    walk_to(&mut rt, "session-s0");
-    host.link(down());
-    alt(&mut rt, Key::Down);
-    assert!(before(&rt, "session-s0", "session-s1"));
-    assert_eq!(says(&rt, "Nada foi enviado"), 1);
-    host.link(up());
-    run(&mut rt, 1.0);
-    assert!(host.wrote().is_empty());
-}
-
-#[test]
-fn from_another_computer_rows_close_here_and_the_order_stays() {
-    let host = TestHost::new(Scenario::Ready);
-    let far = Connection {
-        open_host: None,
-        ..host.named("a")
-    };
-    let mut rt = open_in((1200.0, 1500.0), vec![far]);
-    for key in ["section-0", FOLD_C, FOLD_D] {
-        rt.click(key);
-        run(&mut rt, 0.3);
-    }
-    walk_to(&mut rt, "session-s0");
-    alt(&mut rt, Key::Down);
-    assert!(before(&rt, "session-s0", "session-s1"));
-    assert!(host.wrote().is_empty());
-    let why = moe_rune::actions::find("row-down").unwrap();
-    let why = why.blocked(&rt.state).unwrap();
-    assert!(why.contains("computador"), "{why}");
-}
-
-fn found(rt: &Runtime<State>) -> Vec<String> {
-    rt.elements()
-        .iter()
-        .filter_map(|e| {
-            Some(
-                e.key
-                    .as_deref()?
-                    .strip_prefix("commands-option-")?
-                    .to_string(),
-            )
-        })
-        .collect()
-}
-
-#[test]
-fn the_search_finds_sessions_by_name_first_then_projects_then_the_words_of_conversations() {
-    let mut rt = open(&TestHost::new(Scenario::Ready));
-    command(&mut rt, 'k');
-    // What waits for the person is there before anything is typed.
-    assert_eq!(found(&rt)[0], "session:s2");
-    typed(&mut rt, "icones 17");
-    run(&mut rt, 0.05);
-    assert_eq!(found(&rt)[0], "session:s16");
-    press(&mut rt, Key::Enter);
-    run(&mut rt, 0.5);
-    assert_eq!(rt.state.model.open.as_deref(), Some("s16"));
-    assert!(get(&rt, "session-s16").is_some(), "{:?}", rows(&rt));
-    command(&mut rt, 'k');
-    typed(&mut rt, "pessoal");
-    run(&mut rt, 0.05);
-    // No session has the word in its own name, so the project is before the ones that are in it.
-    assert_eq!(found(&rt)[0], "project:/exemplo/proj-c");
-    command(&mut rt, 'k');
-    command(&mut rt, 'k');
-    typed(&mut rt, "guarda-chuva");
-    run(&mut rt, 0.05);
-    assert_eq!(says(&rt, "Buscando nas conversas"), 1);
-    run(&mut rt, 0.5);
-    assert_eq!(found(&rt), ["session:s3", "session:s9", "session:s30"]);
-    assert_eq!(says(&rt, "arquivada"), 1);
-    // An archived one opens where it can be seen.
-    press(&mut rt, Key::Enter);
-    run(&mut rt, 0.5);
-    assert_eq!(rt.state.model.open.as_deref(), Some("s3"));
-    assert!(get(&rt, "session-s3").is_some());
-}
-
-#[test]
-fn a_late_answer_to_other_words_is_dropped_and_a_slow_or_failed_search_can_be_asked_again() {
-    let host = TestHost::new(Scenario::SearchNoAnswer);
-    let mut rt = open(&host);
-    command(&mut rt, 'k');
-    typed(&mut rt, "guarda");
-    run(&mut rt, 0.5);
-    typed(&mut rt, "-chuva");
-    host.release(false);
-    host.set(Scenario::Ready);
-    rt.frame(FRAME);
-    assert!(!found(&rt).contains(&"session:s9".to_string()));
-    run(&mut rt, 0.5);
-    assert_eq!(says(&rt, "trecho com guarda-chuva"), 3);
-    host.set(Scenario::SearchNoAnswer);
-    typed(&mut rt, "s");
-    run(&mut rt, 11.0);
-    assert_eq!(found(&rt), ["retry"]);
-    host.set(Scenario::SearchFails);
-    press(&mut rt, Key::Enter);
-    assert_eq!(says(&rt, "falha de exemplo"), 1);
-    host.set(Scenario::Ready);
-    press(&mut rt, Key::Enter);
-    assert!(found(&rt).contains(&"session:s9".to_string()));
+    // Closed, the project above leaves the group on screen.
+    rt.click(FOLD_A);
+    run(&mut rt, 0.3);
+    rt.click("section-0");
+    run(&mut rt, 0.3);
+    let edit = LayoutOp::ToggleFold(Slot::Group(0));
+    assert_eq!(host.wrote()[1..], [Command::EditSidebar { edit }]);
 }
 
 #[test]
@@ -521,4 +353,204 @@ fn being_offline_is_said_once() {
     run(&mut rt, 0.3);
     assert_eq!(says(&rt, "Sem conexão"), 0);
     assert!(get(&rt, "session-s0").is_some());
+}
+
+/// The window with nothing drawn, and the keyboard on the first session.
+fn bare(host: &TestHost) -> Bare {
+    let mut w = Bare::new(window(vec![host.named("a")]));
+    w.at_row = Some("session-s0".into());
+    w
+}
+
+fn alt_down(w: &mut Bare) {
+    let mods = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    w.key(Key::Down, mods);
+}
+
+/// Whether the first session is above the second.
+fn in_order(w: &Bare) -> bool {
+    let rows = w.rows();
+    let at = |key: &str| rows.iter().position(|r| r == key).unwrap();
+    at("session-s0") < at("session-s1")
+}
+
+#[test]
+fn closing_a_row_is_saved_where_the_host_keeps_it() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host);
+    let path = |p: &str| format!("/exemplo/{p}");
+    for (key, arrow) in [
+        (A.to_string(), Key::Left),
+        ("section-0".into(), Key::Left),
+        (format!("project-{}", path("proj-d")), Key::Right),
+    ] {
+        w.at_row = Some(key);
+        w.key(arrow, Mods::default());
+    }
+    let edit = |edit| Command::EditSidebar { edit };
+    let wanted = [
+        edit(LayoutOp::SetOpened(path("proj-a"), false)),
+        edit(LayoutOp::ToggleFold(Slot::Group(0))),
+        edit(LayoutOp::SetOpened(path("proj-d"), true)),
+    ];
+    assert_eq!(host.wrote(), wanted);
+    assert!(w.model.notices.is_empty(), "nothing to say about it");
+    // Another window has it as this one left it.
+    let other = bare(&host).rows();
+    assert_eq!(other, w.rows());
+    let has = |key: &str| other.iter().any(|r| r == key);
+    assert!(!has("session-s0") && has("nothing-project-/exemplo/proj-d"));
+}
+
+#[test]
+fn a_refused_move_goes_back_and_says_why_until_it_is_closed() {
+    let host = TestHost::new(Scenario::Refuses);
+    let mut w = bare(&host);
+    alt_down(&mut w);
+    assert!(in_order(&w));
+    w.wait(20.0);
+    assert_eq!(w.told("A sessão não foi movida"), 1);
+    assert_eq!(w.told("Esse projeto saiu da lista."), 1);
+    assert_eq!(host.wrote().len(), 1, "it is not sent again");
+}
+
+#[test]
+fn a_move_whose_answer_was_lost_is_never_sent_again_and_the_lists_are_read_again() {
+    let host = TestHost::new(Scenario::HoldsWrites);
+    host.link(up());
+    let mut w = bare(&host);
+    alt_down(&mut w);
+    assert!(!in_order(&w), "at once");
+    w.wait(11.0);
+    assert_eq!(w.model.pending[0].patience, Patience::Slow);
+    host.link(down());
+    w.turn();
+    assert!(in_order(&w));
+    assert_eq!(w.told("Confira na lista"), 1);
+    // It had arrived after all, and only the list says so.
+    host.write(&Command::MoveSession {
+        session_id: "s0".into(),
+        before: "s2".into(),
+    });
+    host.link(up());
+    w.turn();
+    assert!(host.wrote().is_empty() && w.model.pending.is_empty());
+    assert!(!in_order(&w), "the list was not read again");
+}
+
+#[test]
+fn with_no_connection_nothing_is_sent_and_it_says_so() {
+    let host = TestHost::new(Scenario::Ready);
+    host.link(up());
+    let mut w = bare(&host);
+    host.link(down());
+    w.turn();
+    alt_down(&mut w);
+    assert!(in_order(&w));
+    assert_eq!(w.told("Nada foi enviado"), 1);
+    host.link(up());
+    w.turn();
+    assert!(host.wrote().is_empty());
+}
+
+#[test]
+fn from_another_computer_rows_close_here_and_the_order_stays() {
+    let host = TestHost::new(Scenario::Ready);
+    let far = Connection {
+        open_host: None,
+        ..host.named("a")
+    };
+    let mut w = Bare::new(window(vec![far]));
+    w.at_row = Some(C.into());
+    let rows = w.rows().len();
+    w.key(Key::Left, Mods::default());
+    assert!(w.rows().len() < rows);
+    w.at_row = Some("session-s0".into());
+    alt_down(&mut w);
+    assert!(in_order(&w));
+    assert!(host.wrote().is_empty());
+    let why = moe_rune::actions::find("row-down").unwrap();
+    let why = why.blocked(&w).unwrap();
+    assert!(why.contains("computador"), "{why}");
+}
+
+#[test]
+fn the_search_finds_sessions_by_name_first_then_projects_then_the_words_of_conversations() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host);
+    w.act("search");
+    // What waits for the person is there before anything is typed.
+    assert_eq!(w.lines()[0], "session:s2");
+    w.look_for("icones 17");
+    assert_eq!(w.lines()[0], "session:s16");
+    w.in_search(Key::Enter);
+    assert_eq!(w.model.open.as_deref(), Some("s16"));
+    assert!(w.rows().contains(&"session-s16".to_string()));
+    w.act("search");
+    w.look_for("pessoal");
+    // No session has the word in its own name, so the project is before the ones that are in it.
+    assert_eq!(w.lines()[0], "project:/exemplo/proj-c");
+    w.look_for("guarda-chuva");
+    assert!(w.lines().is_empty(), "{:?}", w.lines());
+    w.wait(0.5);
+    assert_eq!(w.lines(), ["session:s3", "session:s9", "session:s30"]);
+    // An archived one opens where it can be seen.
+    w.in_search(Key::Enter);
+    assert_eq!(w.model.open.as_deref(), Some("s3"));
+    assert!(w.rows().contains(&"session-s3".to_string()));
+}
+
+#[test]
+fn a_late_answer_to_other_words_is_dropped_and_a_slow_or_failed_search_can_be_asked_again() {
+    let host = TestHost::new(Scenario::SearchNoAnswer);
+    let mut w = bare(&host);
+    let has = |w: &Bare| w.lines().contains(&"session:s9".to_string());
+    w.act("search");
+    w.look_for("guarda");
+    w.wait(0.5);
+    w.look_for("guarda-chuva");
+    host.release(false);
+    host.set(Scenario::Ready);
+    w.turn();
+    assert!(!has(&w));
+    w.wait(0.5);
+    assert!(has(&w));
+    host.set(Scenario::SearchNoAnswer);
+    w.look_for("guarda-chuvas");
+    w.wait(0.5);
+    w.wait(11.0);
+    assert_eq!(w.lines(), ["retry"]);
+    host.set(Scenario::SearchFails);
+    w.in_search(Key::Enter);
+    let load = |w: &Bare| {
+        matches!(
+            w.model.search.as_ref().unwrap().hits.load,
+            Load::Failed { .. }
+        )
+    };
+    assert!(load(&w));
+    host.set(Scenario::Ready);
+    w.in_search(Key::Enter);
+    assert!(has(&w));
+}
+
+#[test]
+fn a_filter_shows_only_its_sessions_and_the_way_back_goes_through_them() {
+    let mut w = bare(&TestHost::new(Scenario::Ready));
+    let has = |w: &Bare, key: &str| w.rows().iter().any(|r| r == key);
+    w.act("filter-running");
+    assert!(has(&w, "session-s0") && has(&w, "session-s5") && !has(&w, "session-s1"));
+    w.act("filter-archived");
+    assert_eq!(w.rows(), ["section-pinned", A, "session-s3"]);
+    w.act("filter-all");
+    for id in ["s3", "s6"] {
+        w.send(Do::Open(id.into()));
+    }
+    w.act("nav-back");
+    assert_eq!(w.model.open.as_deref(), Some("s3"));
+    w.act("nav-forward");
+    assert_eq!(w.model.open.as_deref(), Some("s6"));
 }

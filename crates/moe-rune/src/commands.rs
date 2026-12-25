@@ -428,11 +428,7 @@ fn palette(s: &State, k: &Kit, label: &str) -> El {
         .autofocus()
         .active_descendant(lit.map(|key| format!("commands-option-{key}")))
         .on_edit(|s: &mut State| &mut s.query)
-        .on_change(|s: &mut State, tx: &mut Tx| {
-            s.pointed = None;
-            let words = s.query.text.clone();
-            s.send(tx.clock(), Event::Find(words));
-        })
+        .on_change(changed)
         .on_key_preview(typed)
         .build(k)
         .w_full();
@@ -454,6 +450,20 @@ fn palette(s: &State, k: &Kit, label: &str) -> El {
         .gap(SP_2)
         .child(row().key("query").w_full().child(line))
         .child(list)
+}
+
+/// Other words were typed.
+pub(crate) fn changed(s: &mut State, tx: &mut Tx) {
+    s.pointed = None;
+    let words = s.query.text.clone();
+    s.send(tx.clock(), Event::Find(words));
+}
+
+/// The keys of what the search has, from the top, without what is off; and the one Return does.
+pub(crate) fn offered(s: &State) -> (Vec<String>, Option<String>) {
+    let (lines, at) = found(s);
+    let keys = lines.iter().filter_map(free).map(String::from).collect();
+    (keys, at.and_then(|at| free(&lines[at])).map(String::from))
 }
 
 fn choose(s: &mut State, key: &str, tx: &mut Tx) {
@@ -481,7 +491,7 @@ fn choose(s: &mut State, key: &str, tx: &mut Tx) {
 }
 
 /// The keys of the list, while the words stay in the line above it.
-fn typed(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+pub(crate) fn typed(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let up = match ev.key {
         Key::Up => true,
         Key::Down | Key::Enter => false,
