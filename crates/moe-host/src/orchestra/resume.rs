@@ -111,9 +111,10 @@ pub fn pending_batch(events: &[Ev]) -> Option<(String, Vec<(i64, String)>)> {
 
 /// Undoes what an unfinished batch step left in the checkout: an unfinished merge of a member, and the member merges on top of `base`.
 /// Anything else there (another commit, another merge, local changes) is never touched: Err says so.
-pub fn undo_batch(project: &Path, base: &str, heads: &[&str]) -> Result<String, String> {
+/// The base branch itself never had them (MOE-1180): the checkout goes back to `branch`, the project's base branch.
+pub fn undo_batch(project: &Path, branch: Option<&str>, base: &str, heads: &[&str]) -> Result<String, String> {
     let foreign = |why: &str| Err(format!("Moe restarted mid-integrate of a batch: {why}; check the project checkout by hand (it was at {base} before the batch)"));
-    let co = read_checkout(project)?;
+    let co = read_checkout(project, branch)?;
     if co.merge_head.as_deref().is_some_and(|m| !heads.contains(&m)) {
         return foreign("a merge of another commit is in progress");
     }
@@ -134,12 +135,16 @@ pub fn undo_batch(project: &Path, base: &str, heads: &[&str]) -> Result<String, 
         done = "an unfinished merge was aborted".into();
     }
     if co.head == base {
-        return Ok(done);
+        return reattach(project, branch).map(|()| done);
+    }
+    if co.landed() {
+        reattach(project, branch)?;
+        return foreign("the merges are already in the base branch, so their gate had passed; if the cards' work is right, move them to done");
     }
     if !git(project, &["status", "--porcelain"])?.is_empty() {
         return foreign("the merges are in the checkout but it has local changes, so they were not undone");
     }
-    git(project, &["reset", "--keep", base])?;
+    reattach(project, branch)?;
     Ok(format!("the merges left by the interrupted batch were undone (reset to {base})"))
 }
 
@@ -153,6 +158,24 @@ pub struct Checkout {
     pub parents: Vec<String>,
     /// `git status --porcelain` is empty.
     pub clean: bool,
+    /// Where the project's base branch is.
+    pub base_tip: Option<String>,
+}
+
+impl Checkout {
+    /// The base branch is at HEAD: it only gets there after a gate passed.
+    fn landed(&self) -> bool {
+        self.base_tip.as_ref() == Some(&self.head)
+    }
+}
+
+/// Puts a checkout an integrate left detached back on `branch`; one that is on a branch stays there.
+fn reattach(project: &Path, branch: Option<&str>) -> Result<(), String> {
+    if super::hold::attached(project).is_some() {
+        return Ok(());
+    }
+    let branch = branch.ok_or("Moe restarted mid-integrate and the project has no base branch set, so its checkout was left on a detached HEAD: switch it back by hand (git switch <branch>)")?;
+    super::hold::switch_back(project, branch).map_err(|e| format!("Moe restarted mid-integrate and could not put the checkout back on {branch}: {e}"))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -161,8 +184,10 @@ pub enum IntegrateAction {
     Nothing,
     /// `git merge --abort`: the merge was still in progress and is the card's.
     AbortMerge,
-    /// `git reset --keep <base>`: a merge commit of exactly this card on a clean checkout.
-    UndoMerge(String),
+    /// Back to the base branch, which never had it: a merge commit of exactly this card on a clean checkout.
+    UndoMerge,
+    /// The base branch has the merge, so its gate had passed, but the card did not move: a person moves it.
+    Landed,
     /// Anything else: never touched automatically.
     NeedsYou(String),
 }
@@ -178,30 +203,34 @@ pub fn plan_integrate(base: &str, head: &str, co: &Checkout) -> IntegrateAction 
         return IntegrateAction::Nothing;
     }
     let is_ours = co.parents.len() == 2 && co.parents[0] == base && co.parents[1] == head;
-    if is_ours && co.clean {
-        IntegrateAction::UndoMerge(base.to_string())
+    if is_ours && co.landed() {
+        IntegrateAction::Landed
+    } else if is_ours && co.clean {
+        IntegrateAction::UndoMerge
     } else if is_ours {
-        IntegrateAction::NeedsYou(format!("Moe restarted mid-integrate: the merge {} is in the project checkout but the checkout has local changes, so it was not undone. Undo it by hand (git reset --keep {base}) or verify it", co.head))
+        IntegrateAction::NeedsYou(format!("Moe restarted mid-integrate: the merge {} is in the project checkout but the checkout has local changes, so it was not undone. The base branch does not have it: keep the changes, then git switch back to it", co.head))
     } else {
         IntegrateAction::NeedsYou(format!("Moe restarted mid-integrate: the project checkout is at {} and is not the card's merge of {head} on {base}; check it by hand", co.head))
     }
 }
 
 /// Reads the checkout; Err when git cannot be asked.
-pub fn read_checkout(project: &Path) -> Result<Checkout, String> {
+pub fn read_checkout(project: &Path, branch: Option<&str>) -> Result<Checkout, String> {
     let head = git(project, &["rev-parse", "HEAD"])?;
     let merge_head = git(project, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok().filter(|s| !s.is_empty());
     let parents = git(project, &["rev-list", "--parents", "-n", "1", "HEAD"])?.split_whitespace().skip(1).map(str::to_string).collect();
     let clean = git(project, &["status", "--porcelain"])?.is_empty();
-    Ok(Checkout { head, merge_head, parents, clean })
+    let base_tip = branch.and_then(|b| git(project, &["rev-parse", "-q", "--verify", &format!("refs/heads/{b}^{{commit}}")]).ok());
+    Ok(Checkout { head, merge_head, parents, clean, base_tip })
 }
 
 /// Applies an integrate plan to the checkout; returns the line for the card's log.
-pub fn apply_integrate(project: &Path, plan: &IntegrateAction) -> Result<String, String> {
+pub fn apply_integrate(project: &Path, branch: Option<&str>, plan: &IntegrateAction) -> Result<String, String> {
     match plan {
-        IntegrateAction::Nothing => Ok("the merge never started; nothing to undo".into()),
-        IntegrateAction::AbortMerge => git(project, &["merge", "--abort"]).map(|_| "an unfinished merge was aborted".into()),
-        IntegrateAction::UndoMerge(base) => git(project, &["reset", "--keep", base]).map(|_| format!("the merge left by the interrupted integrate was undone (reset to {base})")),
+        IntegrateAction::Nothing => reattach(project, branch).map(|()| "the merge never started; nothing to undo".into()),
+        IntegrateAction::AbortMerge => git(project, &["merge", "--abort"]).and_then(|_| reattach(project, branch)).map(|()| "an unfinished merge was aborted".into()),
+        IntegrateAction::UndoMerge => reattach(project, branch).map(|()| "the merge left by the interrupted integrate was undone".into()),
+        IntegrateAction::Landed => reattach(project, branch).and_then(|()| Err("Moe restarted at the end of an integrate: the card's merge is already in the base branch, so its gate had passed; if the work is right, move the card to done".into())),
         IntegrateAction::NeedsYou(why) => Err(why.clone()),
     }
 }
@@ -313,7 +342,7 @@ mod tests {
     }
 
     fn co(head: &str, merge_head: Option<&str>, parents: &[&str], clean: bool) -> Checkout {
-        Checkout { head: head.into(), merge_head: merge_head.map(str::to_string), parents: parents.iter().map(ToString::to_string).collect(), clean }
+        Checkout { head: head.into(), merge_head: merge_head.map(str::to_string), parents: parents.iter().map(ToString::to_string).collect(), clean, base_tip: Some("b".into()) }
     }
 
     #[test]
@@ -324,9 +353,13 @@ mod tests {
         assert_eq!(plan_integrate("b", "h", &co("b", Some("h"), &["p"], false)), IntegrateAction::AbortMerge);
         // Somebody else's merge in progress: hands off.
         assert!(matches!(plan_integrate("b", "h", &co("b", Some("x"), &["p"], false)), IntegrateAction::NeedsYou(_)));
-        // The merge commit landed (gates unfinished): undo, only on a clean checkout.
-        assert_eq!(plan_integrate("b", "h", &co("m", None, &["b", "h"], true)), IntegrateAction::UndoMerge("b".into()));
+        // The merge commit was made (gates unfinished): undo, only on a clean checkout.
+        assert_eq!(plan_integrate("b", "h", &co("m", None, &["b", "h"], true)), IntegrateAction::UndoMerge);
         assert!(matches!(plan_integrate("b", "h", &co("m", None, &["b", "h"], false)), IntegrateAction::NeedsYou(_)));
+        // The base branch is at the merge, so its gate had passed: never undone.
+        for clean in [true, false] {
+            assert_eq!(plan_integrate("b", "h", &Checkout { base_tip: Some("m".into()), ..co("m", None, &["b", "h"], clean) }), IntegrateAction::Landed);
+        }
         // A merge commit of something else, or a plain commit on top: hands off.
         assert!(matches!(plan_integrate("b", "h", &co("m", None, &["b", "z"], true)), IntegrateAction::NeedsYou(_)));
         assert!(matches!(plan_integrate("b", "h", &co("c", None, &["m"], true)), IntegrateAction::NeedsYou(_)));
@@ -374,29 +407,49 @@ mod tests {
         let base = sh(&d, &["rev-parse", "HEAD"]);
         let head = sh(&d, &["rev-parse", "feat"]);
 
-        let co0 = read_checkout(&d).unwrap();
+        let read = || read_checkout(&d, Some("main")).unwrap();
+        let on_main = || super::super::hold::attached(&d).as_deref() == Some("main");
+        let co0 = read();
         assert_eq!(plan_integrate(&base, &head, &co0), IntegrateAction::Nothing);
 
+        // Killed right after HEAD was detached.
+        sh(&d, &["switch", "-q", "--detach"]);
+        apply_integrate(&d, Some("main"), &plan_integrate(&base, &head, &read())).unwrap();
+        assert!(read() == co0 && on_main());
+
         // Killed mid-merge.
+        sh(&d, &["switch", "-q", "--detach"]);
         sh(&d, &["merge", "--no-ff", "--no-commit", "feat"]);
-        let plan = plan_integrate(&base, &head, &read_checkout(&d).unwrap());
+        let plan = plan_integrate(&base, &head, &read());
         assert_eq!(plan, IntegrateAction::AbortMerge);
-        apply_integrate(&d, &plan).unwrap();
-        assert_eq!(read_checkout(&d).unwrap(), co0);
+        apply_integrate(&d, Some("main"), &plan).unwrap();
+        assert!(read() == co0 && on_main());
 
         // Killed after the merge commit, gates unfinished.
+        sh(&d, &["switch", "-q", "--detach"]);
         sh(&d, &["merge", "--no-ff", "--no-edit", "feat"]);
-        let plan = plan_integrate(&base, &head, &read_checkout(&d).unwrap());
-        assert_eq!(plan, IntegrateAction::UndoMerge(base.clone()));
-        apply_integrate(&d, &plan).unwrap();
-        assert_eq!(read_checkout(&d).unwrap(), co0);
+        let plan = plan_integrate(&base, &head, &read());
+        assert_eq!(plan, IntegrateAction::UndoMerge);
+        assert!(apply_integrate(&d, None, &plan).unwrap_err().contains("no base branch"), "nowhere to go back to: said, not guessed");
+        apply_integrate(&d, Some("main"), &plan).unwrap();
+        assert!(read() == co0 && on_main());
 
         // The merge commit plus a local edit: never undone.
+        sh(&d, &["switch", "-q", "--detach"]);
         sh(&d, &["merge", "--no-ff", "--no-edit", "feat"]);
         std::fs::write(d.join("a"), "edited").unwrap();
-        let plan = plan_integrate(&base, &head, &read_checkout(&d).unwrap());
+        let plan = plan_integrate(&base, &head, &read());
         assert!(matches!(plan, IntegrateAction::NeedsYou(_)));
-        assert!(apply_integrate(&d, &plan).is_err());
+        assert!(apply_integrate(&d, Some("main"), &plan).is_err());
+        sh(&d, &["checkout", "-q", "a"]);
+
+        // Killed after the branch moved to the tested merge, before HEAD was back on it: the merge stays, a person moves the card.
+        let merged = sh(&d, &["rev-parse", "HEAD"]);
+        sh(&d, &["update-ref", "refs/heads/main", &merged]);
+        let plan = plan_integrate(&base, &head, &read());
+        assert_eq!(plan, IntegrateAction::Landed);
+        assert!(apply_integrate(&d, Some("main"), &plan).unwrap_err().contains("already in the base branch"));
+        assert!(on_main() && read().head == merged && read().clean);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
