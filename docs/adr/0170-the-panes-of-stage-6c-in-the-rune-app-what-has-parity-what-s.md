@@ -10,7 +10,7 @@ Stage 6 of docs/research/rune-migration-plan.md (ADR 0135) is the panes beside a
 
 ## Decision
 
-1. Parity, pane by pane. "Tested" means: behaviour without a window over a made-up Host, the action over the real Host in memory, and the rules of a screen (ADR 0158) in the normal and the smallest window, with loading, empty, error and no connection. Nobody has compared the feel with the current app on the Mac yet, so no pane has its parity approved.
+1. Parity, pane by pane. "Tested" means: behaviour without a window over a made-up Host, the action over the real Host in memory, and the rules of a screen (ADR 0158) in the normal and the smallest window, with loading, empty, error and no connection. Without connection the browser and the artifact stay as they were: a page, the servers found and what the conversation brought do not need the Host. Nobody has compared the feel with the current app on the Mac yet, so no pane has its parity approved.
 
 | Pane of the current app | Operations | In the Rune app | Owner | State |
 |---|---|---|---|---|

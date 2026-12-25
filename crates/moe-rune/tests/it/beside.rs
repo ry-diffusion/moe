@@ -414,6 +414,103 @@ fn a_large_frame_is_drawn_with_what_was_said_of_it() {
     drawn(all, Scenario::BesideNoAnswer, 1.0, open, &["Carregando…"]);
 }
 
+/// Down to the first part whole in sight whose key starts and ends like this, pressed with the pointer: `Runtime::click` lands every motion first,
+/// and that alone takes a conversation back to its end.
+#[track_caller]
+fn press_down_at(rt: &mut Runtime<State>, middle: (f32, f32), start: &str, last: &str) {
+    for _ in 0..60 {
+        let all = rt.elements();
+        let found = all.iter().find(|e| {
+            let whole = e.visible[2] >= e.rect[2] - 0.5 && e.visible[3] >= e.rect[3] - 0.5;
+            let key = e.key.as_deref().unwrap_or_default();
+            key.starts_with(start) && key.ends_with(last) && whole
+        });
+        if let Some([x, y, wide, high]) = found.map(|e| e.visible) {
+            let broke = broken(rt, part);
+            assert!(broke.is_empty(), "{start} in sight: {broke:#?}");
+            let (x, y) = (x + wide / 2.0, y + high / 2.0);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            return run(rt, 1.0);
+        }
+        rt.wheel(middle.0, middle.1, -60.0);
+        run(rt, 0.3);
+    }
+    let all = rt.elements();
+    let keys = all
+        .iter()
+        .filter_map(|e| Some((e.key.as_deref()?, e.rect, e.visible)));
+    let keys: Vec<_> = keys
+        .filter(|k| k.0.starts_with(start) || k.0.starts_with("item-"))
+        .collect();
+    panic!("no {start}…{last} in sight from {middle:?}: {keys:?}");
+}
+
+#[test]
+fn a_design_in_the_conversation_opens_its_frame_and_its_layer() {
+    for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+        for (last, layer) in [("-0", Some(22)), ("-1", None)] {
+            let host = TestHost::new(Scenario::Artifacts).at_rest();
+            let mut rt =
+                app(window(vec![host.named("a")])).headless_runtime(size, Env::new(dark, 1.0));
+            run(&mut rt, 0.5);
+            rt.click("session-s0");
+            run(&mut rt, 0.5);
+            let all = rt.elements();
+            let talk = all.iter().find(|e| e.key.as_deref() == Some("talk-s0"));
+            let [x, y, w, h] = talk.expect("no conversation").visible;
+            let middle = (x + w / 2.0, y + h / 2.0);
+            // From the first message on.
+            rt.wheel(middle.0, middle.1, 1_000_000.0);
+            run(&mut rt, 1.5);
+            press_down_at(&mut rt, middle, "design-", last);
+            let s = &rt.state;
+            assert!(is_visible(s, Pane::Design), "{size:?}");
+            assert_eq!(s.surface, Some(Surface::Frame));
+            let large = s.inside.design.large.as_ref().expect("nothing is large");
+            assert_eq!((large.frame, large.picked), (11, layer), "{size:?}");
+            let all = rt.elements();
+            assert!(all.iter().any(|e| e.key.as_deref() == Some("frame-stage")));
+            let found = broken(&rt, part);
+            assert!(found.is_empty(), "{size:?}: {found:#?}");
+        }
+    }
+}
+
+#[test]
+fn a_card_of_the_board_is_compared_with_its_frame() {
+    // By the action, and by the name of the frame in the open card.
+    for by_name in [false, true] {
+        for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+            let host = TestHost::new(Scenario::Board);
+            let mut rt =
+                app(window(vec![host.named("a")])).headless_runtime(size, Env::new(dark, 1.0));
+            run(&mut rt, 1.0);
+            rt.click("board-in-/exemplo/proj-a");
+            run(&mut rt, 1.0);
+            rt.update(|s, tx| {
+                s.board.at = Some(12);
+                let id = if by_name { "card-open" } else { "card-compare" };
+                moe_rune::actions::find(id).unwrap().press(s, tx);
+            });
+            run(&mut rt, 1.0);
+            if by_name {
+                let middle = (size.0 / 2.0, size.1 / 2.0);
+                press_down_at(&mut rt, middle, "design-of-", "0");
+            }
+            let s = &rt.state;
+            assert_eq!(s.surface, Some(Surface::Frame));
+            let large = s.inside.design.large.as_ref().expect("nothing is large");
+            assert_eq!((large.frame, large.picked), (11, None));
+            let all = rt.elements();
+            assert!(all.iter().any(|e| e.key.as_deref() == Some("frame-stage")));
+            let found = broken(&rt, part);
+            assert!(found.is_empty(), "{size:?}: {found:#?}");
+        }
+    }
+}
+
 // ---- the plugins ----
 
 #[test]
@@ -478,6 +575,8 @@ fn the_plugins_are_drawn_in_every_state() {
         &["plugin-slow"],
     );
     drawn(all, Scenario::BesideFails, 1.5, nothing, &["plugin-failed"]);
+    let lost = ["plugin-failed", "beside-retry"];
+    looked(all, Scenario::Beside, Some(gone()), 1.5, nothing, &lost);
 }
 
 // ---- the browser ----
@@ -641,6 +740,17 @@ fn the_browser_is_drawn_in_every_state() {
         browser::go_to(s, 0.0, "example.com");
     };
     drawn(all, Scenario::Beside, 1.0, page, &["web-pick"]);
+    // The page and the servers of this computer do not need the Host.
+    let link = || Some(gone());
+    looked(
+        all,
+        Scenario::Beside,
+        link(),
+        1.0,
+        ports,
+        &["web-port-5173"],
+    );
+    looked(all, Scenario::Beside, link(), 1.0, page, &["web-pick"]);
 }
 
 // ---- the artifacts ----
@@ -687,4 +797,7 @@ fn the_artifact_is_drawn_in_every_state() {
         nothing,
         &["Ainda não há artefato"],
     );
+    // What the conversation already brought stays.
+    let has = ["artifact-switch", "copy-artifact"];
+    looked(all, Scenario::Artifacts, Some(gone()), 1.5, nothing, &has);
 }
