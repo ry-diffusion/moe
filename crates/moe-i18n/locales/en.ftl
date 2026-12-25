@@ -1485,7 +1485,9 @@ rune-wait-sessions = Still waiting for the list of sessions.
 rune-wait-conversation = Still waiting for this conversation.
 rune-failed-sessions = The sessions did not load.
 rune-failed-conversation = The conversation did not load.
-rune-older = { $n } older messages are not shown here yet.
+rune-older = Loading older messages…
+rune-older-failed = The older messages did not load
+rune-picture = Image { $n }
 rune-unreadable = The answer has a shape this version cannot read: { $why }
 rune-this-computer = This computer
 rune-absent = Moe is not open on this computer. This window connects by itself when it opens.
@@ -1787,6 +1789,22 @@ why-code-taken = Another project already uses this code.
 why-code-taken-by = { $code } is already the code of { $project }.
 why-icon-gone = The icon's file does not exist anymore.
 why-needs-window = This only works in the window of the current app.
+write-suggestion-done = Suggestion sent
+write-suggestion-failed = The suggestion was not sent
+write-suggestion-doing = Send the suggestion.
+write-queue-remove-done = Message deleted
+write-queue-remove-failed = The message was not deleted
+write-queue-remove-doing = Delete the queued message.
+write-queue-now-done = Message sent
+write-queue-now-failed = The message was not sent now
+write-queue-now-doing = Send the message into the current turn.
+why-queued-gone = It already left the queue.
+why-agent-refused = The agent already has it.
+why-suggestion-gone = This suggestion was sent already, or is gone.
+queue-files = { $n ->
+    [one] [File]
+   *[other] [{ $n } files]
+    }
 
 # The board on GitHub (MOE-1160)
 gh-changed = from GitHub, @{ $who }: { $what }

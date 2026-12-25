@@ -37,6 +37,13 @@ pub enum ToolStatus {
 }
 
 impl ToolStatus {
+    /// It has not ended: its line shimmers.
+    pub const fn is_live(self) -> bool {
+        matches!(self, Self::Pending | Self::Running)
+    }
+}
+
+impl ToolStatus {
     pub(super) fn parse(s: &str) -> Self {
         match s {
             "in_progress" => ToolStatus::Running,

@@ -1485,7 +1485,9 @@ rune-wait-sessions = Ainda esperando a lista de sessões.
 rune-wait-conversation = Ainda esperando esta conversa.
 rune-failed-sessions = As sessões não carregaram.
 rune-failed-conversation = A conversa não carregou.
-rune-older = { $n } mensagens mais antigas ainda não aparecem aqui.
+rune-older = Carregando mensagens mais antigas…
+rune-older-failed = As mensagens mais antigas não carregaram
+rune-picture = Imagem { $n }
 rune-unreadable = A resposta veio num formato que esta versão não lê: { $why }
 rune-this-computer = Este computador
 rune-absent = O Moe não está aberto neste computador. Esta janela conecta sozinha quando ele abrir.
@@ -1787,6 +1789,22 @@ why-code-taken = Outro projeto já usa esse código.
 why-code-taken-by = { $code } já é o código de { $project }.
 why-icon-gone = O arquivo do ícone não existe mais.
 why-needs-window = Isso só funciona na janela do app atual.
+write-suggestion-done = Sugestão enviada
+write-suggestion-failed = A sugestão não foi enviada
+write-suggestion-doing = Enviar a sugestão.
+write-queue-remove-done = Mensagem apagada
+write-queue-remove-failed = A mensagem não foi apagada
+write-queue-remove-doing = Apagar a mensagem da fila.
+write-queue-now-done = Mensagem enviada
+write-queue-now-failed = A mensagem não foi enviada agora
+write-queue-now-doing = Enviar a mensagem para o turno atual.
+why-queued-gone = Ela já saiu da fila.
+why-agent-refused = O agente já está com ela.
+why-suggestion-gone = Essa sugestão já foi enviada ou não existe mais.
+queue-files = { $n ->
+    [one] [Arquivo]
+   *[other] [{ $n } arquivos]
+    }
 
 # The board on GitHub (MOE-1160)
 gh-changed = do GitHub, @{ $who }: { $what }

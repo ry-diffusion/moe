@@ -16,8 +16,12 @@ macro_rules! phosphor {
 
 // Only the ones a part or a screen uses; the others in that folder come here with their first use.
 phosphor! {
+    ARCHIVE "archive",
     ARROW_CLOCKWISE "arrow-clockwise",
     ARROW_DOWN "arrow-down",
+    ARROW_SQUARE_OUT "arrow-square-out",
+    ARROWS_LEFT_RIGHT "arrows-left-right",
+    ARROWS_OUT "arrows-out",
     BOOKMARK_SIMPLE "bookmark-simple",
     CARET_DOWN "caret-down",
     CARET_LEFT "caret-left",
@@ -26,16 +30,47 @@ phosphor! {
     CHAT_CIRCLE "chat-circle",
     CHECK "check",
     CHECK_CIRCLE "check-circle",
+    CLOCK "clock",
     CODE "code",
+    COLUMNS "columns",
     COPY_SIMPLE "copy-simple",
+    DATABASE "database",
     DOTS_THREE "dots-three",
+    FILE_TEXT "file-text",
     FOLDER_SIMPLE "folder-simple",
     GEAR_SIX "gear-six",
+    GIT_BRANCH "git-branch",
+    GIT_MERGE "git-merge",
+    GLOBE_SIMPLE "globe-simple",
+    HOUSE "house",
+    LAPTOP "laptop",
+    LIGHTNING "lightning",
+    LIST_CHECKS "list-checks",
     MAGNIFYING_GLASS "magnifying-glass",
+    PACKAGE "package",
+    PAPER_PLANE_TILT "paper-plane-tilt",
+    PENCIL_SIMPLE "pencil-simple",
+    PLAY "play",
     PLUS "plus",
+    SHIELD "shield",
     SIDEBAR_SIMPLE "sidebar-simple",
+    SLASH_CIRCLE "slash-circle",
+    STOP "stop",
+    TERMINAL_WINDOW "terminal-window",
+    TREE_STRUCTURE "tree-structure",
     WARNING_CIRCLE "warning-circle",
+    WRENCH "wrench",
     X "x",
+}
+
+/// The icon at one of the paths of `moe_core::ph!`, which the shared rules name their icons with.
+pub fn at(path: &str) -> &'static Icon {
+    let file = path
+        .strip_prefix("phosphor/")
+        .and_then(|p| p.strip_suffix(".svg"));
+    let found = ALL.iter().find(|(name, _)| Some(*name) == file);
+    debug_assert!(found.is_some(), "{path} is not one of the icons here");
+    found.map_or(&FILE_TEXT, |(_, icon)| icon)
 }
 
 macro_rules! engine {

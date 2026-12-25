@@ -37,18 +37,7 @@ fn name_color(who: &Who, p: &Pal) -> Hsla {
 impl Ui {
     /// The author of a message, and when it was written.
     pub fn who_of(&self, shell: &impl ShellReads, it: &Item) -> Option<(Who, u64)> {
-        match it {
-            Item::User { system: None, at, .. } => Some((Who { id: "you".into(), name: shell.user_first_name(), kind: Kind::You }, *at)),
-            Item::BotReply { bot, name, at, .. } => {
-                let kind = match shell.project_of(bot) {
-                    Some(path) => Kind::Project(path),
-                    None if bot == shell.fujoshi_id() => Kind::Fujoshi,
-                    None => Kind::Other,
-                };
-                Some((Who { id: bot.clone(), name: name.clone(), kind }, *at))
-            }
-            _ => None,
-        }
+        crate::group_chat::who_of(it, &shell.user_first_name())
     }
 
     /// The round avatar of an author: the user's is the footer's, the Fujoshi's the chibi (animated only for the newest answer), a project's its icon.
@@ -196,20 +185,8 @@ impl Ui {
 
     /// The participant of chat `sid` called `name` (a quote keeps the name, not the id).
     pub fn participant_named(&self, shell: &impl ShellReads, sid: u64, name: &str) -> Who {
-        if name.eq_ignore_ascii_case(&shell.user_first_name()) {
-            return Who { id: "you".into(), name: name.into(), kind: Kind::You };
-        }
-        if name.eq_ignore_ascii_case(shell.fujoshi_name()) {
-            return Who { id: shell.fujoshi_id().into(), name: name.into(), kind: Kind::Fujoshi };
-        }
-        let path = shell.sessions().get(sid).map_or_default(|s| shell.items_of(s).iter().cloned().collect::<Vec<_>>()).iter().find_map(|it| match it {
-            Item::BotReply { bot, name: n, .. } if n == name => shell.project_of(bot),
-            _ => None,
-        });
-        match path {
-            Some(p) => Who { id: shell.participant_id(&p), name: name.into(), kind: Kind::Project(p) },
-            None => Who { id: name.to_lowercase(), name: name.into(), kind: Kind::Other },
-        }
+        let items = shell.sessions().get(sid).map_or_default(|s| shell.items_of(s).iter().cloned().collect::<Vec<_>>());
+        crate::group_chat::named(name, &shell.user_first_name(), items.iter())
     }
 
     /// Everyone in chat `sid`: you, the Fujoshi and each project that joined (a child session of the chat in the project's folder), with whether they are in a turn.

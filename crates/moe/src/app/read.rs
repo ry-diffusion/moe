@@ -451,14 +451,7 @@ impl moe_ui::shell::ShellReads for Moe {
     }
 
     fn clock(&self, at: u64) -> String {
-        let Ok(secs) = i64::try_from(at) else { return String::new() };
-        if secs == 0 {
-            return String::new();
-        }
-        jiff::Timestamp::from_second(secs).map_or_default(|t| {
-            let z = t.to_zoned_datetime(jiff::tz::TimeZone::system());
-            format!("{:02}:{:02}", z.hour(), z.minute())
-        })
+        moe_core::say::hour_now(at).unwrap_or_default()
     }
 
     fn project_icon(&self, project: &std::path::Path, p: &moe_ui::theme::Pal, size: f32) -> gpui::AnyElement {

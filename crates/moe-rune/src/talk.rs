@@ -1,0 +1,335 @@
+//! The conversation as this window holds it: the newest part of a transcript, cut in the rows it is drawn as (`moe_proto::rows`, the same as
+//! the current interface). A row's name is the place of its first item in the Host's transcript, and it never changes: not when text grows,
+//! not when something new arrives, not when older items come in above it. That is what lets the text being read stay where it is.
+
+use moe_core::moe_cards::{RUN_TASK, is_card};
+use moe_core::tasks::card::{Run, run_of};
+use moe_core::tasks::record::Note;
+use moe_core::{Decision, Img, Segment, present};
+use moe_proto::client::ItemWindow;
+use moe_proto::rows::{end_note, rows_in};
+use moe_proto::{Command, Item};
+
+/// What a person opens and closes in a conversation, by the place of its first item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mark {
+    Item(usize),
+    /// The tools of a row together; the first one opens on its own.
+    Group(usize),
+}
+
+/// A picture the Host has: one of the transcript by its content, or a file the agent delivered by its path.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Picture {
+    Content(String),
+    File { session: String, path: String },
+}
+
+impl Picture {
+    pub fn of(img: &Img) -> Self {
+        Picture::Content(img.sha256().to_string())
+    }
+
+    pub fn file(session: &str, path: &str) -> Self {
+        Picture::File {
+            session: session.into(),
+            path: path.into(),
+        }
+    }
+
+    pub fn command(&self) -> Command {
+        match self {
+            Picture::Content(sha256) => Command::GetBlob {
+                sha256: sha256.clone(),
+                session_id: None,
+                path: None,
+            },
+            Picture::File { session, path } => Command::GetBlob {
+                sha256: String::new(),
+                session_id: Some(session.clone()),
+                path: Some(path.clone()),
+            },
+        }
+    }
+}
+
+/// What happened to an item that arrived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Put {
+    Taken,
+    /// It is before what is held.
+    Old,
+    /// Items before it never came.
+    Gap,
+}
+
+/// What decides the row an item is in.
+fn kind(item: &Item) -> u8 {
+    match item {
+        Item::Tool(_) if own_card(item) => 0,
+        Item::Tool(_) => 1,
+        Item::Agent { .. } => 2,
+        Item::TurnEnd { .. } => 3,
+        Item::Orchestrator {
+            decision: Decision::Done,
+            ..
+        } => 4,
+        _ => 5,
+    }
+}
+
+/// One of Moe's own tools, which has a row to itself.
+pub fn own_card(item: &Item) -> bool {
+    matches!(item, Item::Tool(t) if is_card(t.server.as_deref(), t.name.as_deref()))
+}
+
+/// The newest part of a transcript.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Conversation {
+    /// The index of `items[0]` in the Host's transcript.
+    pub base: usize,
+    pub items: Vec<Item>,
+    /// How many of the first items are part of a row that starts before `base`: not drawn until its start is here, or the row would change
+    /// its name then.
+    cut: usize,
+    rows: Vec<(usize, usize)>,
+    /// Moves on when the rows change in any way but new ones at the end.
+    rev: u64,
+    /// The Host said that what is held is no longer the transcript.
+    stale: bool,
+}
+
+impl Conversation {
+    pub fn new(base: usize, items: Vec<Item>) -> Self {
+        let mut c = Self {
+            base,
+            items,
+            ..Self::default()
+        };
+        c.cut_start();
+        c
+    }
+
+    pub fn end(&self) -> usize {
+        self.base + self.items.len()
+    }
+
+    pub fn window(&self) -> ItemWindow<'_> {
+        ItemWindow::tail(self.base, &self.items)
+    }
+
+    /// The rows, each as the items it is made of (places in the Host's transcript).
+    pub fn rows(&self) -> &[(usize, usize)] {
+        &self.rows
+    }
+
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// There is something above what is drawn.
+    pub fn has_older(&self) -> bool {
+        self.base > 0
+    }
+
+    pub fn went_stale(&mut self) {
+        self.stale = true;
+    }
+
+    fn cut_start(&mut self) {
+        self.cut = 0;
+        let rows = rows_in(self.window(), own_card);
+        if let (true, [(from, to), _, ..]) = (self.base > 0, rows.as_slice())
+            && matches!(self.window().get(*from), Some(i) if matches!(kind(i), 1 | 2))
+        {
+            self.cut = to - self.base;
+        }
+        self.cut_rows();
+    }
+
+    fn cut_rows(&mut self) {
+        let from = self.base + self.cut;
+        let rows = rows_in(ItemWindow::tail(from, &self.items[self.cut..]), own_card);
+        let old = std::mem::replace(&mut self.rows, rows);
+        let same = old.len() <= self.rows.len()
+            && old.iter().zip(&self.rows).all(|(old, new)| old.0 == new.0);
+        self.rev += u64::from(!same);
+    }
+
+    /// Only the last row can change with a new item: it grows, or another starts.
+    fn cut_last_row(&mut self) {
+        let Some((from, _)) = self.rows.pop() else {
+            return self.cut_rows();
+        };
+        let tail = ItemWindow::tail(from, &self.items[from - self.base..]);
+        self.rows.extend(rows_in(tail, own_card));
+    }
+
+    /// Takes one item. A new one goes at the end; a changed one stays where it is.
+    pub fn put(&mut self, index: usize, item: Item, appended: bool) -> Put {
+        if index < self.base {
+            return Put::Old;
+        }
+        if let Some(old) = self.items.get_mut(index - self.base) {
+            let moved = kind(old) != kind(&item);
+            *old = item;
+            if moved {
+                self.cut_rows();
+            }
+            return Put::Taken;
+        }
+        if !appended || index > self.end() {
+            return if index > self.end() {
+                Put::Gap
+            } else {
+                Put::Old
+            };
+        }
+        self.items.push(item);
+        self.cut_last_row();
+        Put::Taken
+    }
+
+    /// The page before what is held. False, and nothing changes, when it does not end where this starts.
+    pub fn put_older(&mut self, page: Conversation) -> bool {
+        if page.items.is_empty() || page.end() != self.base {
+            return false;
+        }
+        let mut items = page.items;
+        items.append(&mut self.items);
+        (self.base, self.items) = (page.base, items);
+        self.cut_start();
+        true
+    }
+
+    /// `fresh`, just read, in the place of this one. The older items that were already here stay above it, so who was reading them (the
+    /// connection fell and came back) goes on reading them.
+    // shortcut: when more than a page arrived meanwhile the two do not touch and the older ones go; asking for the pages between would fix it.
+    pub fn renewed(self, fresh: Conversation) -> Conversation {
+        let at = fresh.base.checked_sub(self.base);
+        let touch = at.filter(|at| {
+            let (held, new) = (self.items.get(*at), fresh.items.first());
+            // The last one held may have grown since.
+            !self.stale
+                && *at <= self.items.len()
+                && (held.is_none() || held == new || at + 1 == self.items.len())
+        });
+        let Some(at) = touch else {
+            return Conversation {
+                rev: self.rev + 1,
+                ..fresh
+            };
+        };
+        let mut c = self;
+        c.items.truncate(at);
+        c.items.extend(fresh.items);
+        c.cut = c.cut.min(c.items.len());
+        c.cut_rows();
+        c
+    }
+
+    /// The pictures of the rows `seen`, and of a few around them so that they are here before the rows are.
+    pub fn pictures<'a>(
+        &'a self,
+        session: &'a str,
+        seen: &std::ops::Range<usize>,
+    ) -> impl Iterator<Item = (Picture, Option<Img>)> + 'a {
+        const AROUND: usize = 10;
+        let last = (seen.end + AROUND).min(self.rows.len());
+        let first = seen.start.saturating_sub(AROUND).min(last);
+        let items = self.rows[first..last]
+            .iter()
+            .flat_map(|(from, to)| self.window().range(*from..*to));
+        items.flat_map(move |item| {
+            let of = |img: &Img| {
+                let here = Some(img.clone()).filter(|i| !i.is_stub());
+                (Picture::of(img), here)
+            };
+            match item {
+                Item::User { images, .. } => images.iter().map(of).collect(),
+                Item::Agent { images, text } => {
+                    let drawings = drawings(text);
+                    images.iter().chain(&drawings).map(of).collect::<Vec<_>>()
+                }
+                Item::Tool(t) => t.images.iter().map(of).collect(),
+                Item::Files { files, .. } => files
+                    .iter()
+                    .filter(|f| present::is_image(&f.name))
+                    .map(|f| (Picture::file(session, &f.path), None))
+                    .collect(),
+                _ => Vec::new(),
+            }
+        })
+    }
+
+    /// The runs of `run_task` whose end the conversation does not tell.
+    pub fn runs(&self) -> Vec<Run> {
+        let all = self.window();
+        let calls = (self.base..).zip(&self.items).filter_map(|(i, item)| {
+            let Item::Tool(t) = item else { return None };
+            Some((i, run_of(t)?))
+        });
+        calls
+            .filter(|(i, run)| end_note(all, *i, &run.id).is_none())
+            .map(|(_, run)| run)
+            .collect()
+    }
+
+    pub fn end_of(&self, at: usize, run: &Run) -> Option<Note> {
+        end_note(self.window(), at, &run.id)
+    }
+}
+
+/// A drawing an agent wrote, as a picture.
+pub fn drawing(svg: &str) -> Img {
+    Img::new("image/svg+xml", svg.as_bytes().to_vec())
+}
+
+fn drawings(said: &str) -> Vec<Img> {
+    if !said.contains("```svg") {
+        return Vec::new();
+    }
+    let all = moe_core::segments(said).into_iter();
+    all.filter_map(|s| match s {
+        Segment::Svg(svg) => Some(drawing(&svg)),
+        _ => None,
+    })
+    .collect()
+}
+
+/// Nothing on screen says that the agent works, going by the last item: no words come, no step runs, nothing waits for the person.
+pub fn is_silent(last: &Item) -> bool {
+    match last {
+        Item::Tool(t) => !t.status.is_live(),
+        Item::Thought { text, .. } => text.trim().is_empty(),
+        Item::Agent { .. } => false,
+        Item::Permission(p) => p.answer.is_some(),
+        Item::Compact { done, .. } => *done,
+        _ => true,
+    }
+}
+
+/// The same while no turn goes on: the last thought and the last answer are over.
+pub fn is_past(last: &Item) -> bool {
+    matches!(last, Item::Thought { .. } | Item::Agent { .. }) || is_silent(last)
+}
+
+/// The name of an agent by its code, as `moe_acp::AgentKind` has it (a test of moe-rune-app compares them). One this version does not know is
+/// shown by its code.
+pub fn agent_name(code: &str) -> &str {
+    match code {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        "agy" => "Antigravity",
+        other => other,
+    }
+}
+
+/// It may start a run of `run_task`, or tell the end of one.
+pub fn is_about_a_run(item: &Item) -> bool {
+    match item {
+        Item::Tool(t) => t.name.as_deref() == Some(RUN_TASK),
+        Item::User { system, .. } => system.as_deref() == Some("note"),
+        _ => false,
+    }
+}

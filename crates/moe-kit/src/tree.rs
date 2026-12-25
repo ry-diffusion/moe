@@ -116,12 +116,12 @@ fn letters(size: f32, radius: f32, words: String, font: TextStyle, on: Color, fi
 }
 
 /// `sidebar_list.rs`, `project_icon_sized`: the folder's initial. shortcut: the logo of a project is not in what the Host says yet.
-fn initial(k: &Kit, folder: &str) -> El {
+pub(crate) fn initial(k: &Kit, folder: &str, size: f32) -> El {
     let first = folder.chars().next().map(|c| c.to_uppercase().to_string());
-    let font = TextStyle::new(PROJECT_ICON * 0.6, 700.0).lh(PROJECT_ICON);
+    let font = TextStyle::new(size * 0.6, 700.0).lh(size);
     letters(
-        PROJECT_ICON,
-        PROJECT_ICON * 0.28,
+        size,
+        size * 0.28,
         first.unwrap_or_default(),
         font,
         Color::WHITE,
@@ -255,7 +255,7 @@ pub fn tree_row(
     let slot = |e: El| row().size(GLYPH_MD, GLYPH_MD).center().child(e);
     let (height, start, before) = match &r.of {
         Of::Section => (SECTION_H, SP_2, None),
-        Of::Project(folder) => (ROW_LIST, SP_2, Some(initial(k, folder))),
+        Of::Project(folder) => (ROW_LIST, SP_2, Some(initial(k, folder, PROJECT_ICON))),
         Of::Chat => {
             let faint = if r.selected { lit } else { k.c.text_faint };
             let drawn = icon(&icons::CHAT_CIRCLE, CHAT_ICON).color(faint);

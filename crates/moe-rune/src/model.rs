@@ -2,19 +2,24 @@
 //! draws or sends; the effects are carried out by [`crate::app`].
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
-use moe_proto::client::Link;
+use moe_core::Img;
+use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
-    BoardSnapshotReply, BranchesReply, Command, Envelope, ErrorCode, Event as Wire, GithubBoard,
-    GithubPreview, GithubStatus, Item, LayoutOp, Markdown, Notice as HostNotice, NoticesReply,
-    ProjectsReply, ProtoError, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest,
-    SessionInfo, SessionStarted, SessionStatus, SessionsReply, TranscriptPage,
+    BlobData, BoardSnapshotReply, BranchesReply, Command, Composer, Envelope, ErrorCode,
+    Event as Wire, GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown,
+    Notice as HostNotice, NoticesReply, ProjectsReply, ProtoError, QueuedMessage, Reply, RequestId,
+    Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus,
+    SessionsReply, TasksReply, TranscriptPage,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
 use crate::cards::Cards;
 use crate::load::{Load, LoadError};
+pub use crate::talk::Conversation;
+use crate::talk::{self, Mark, Picture, Put};
 use crate::tree::{self, Filter, Look, Row, Tab};
 use crate::writes::{self, End, Notice, Pending};
 
@@ -28,6 +33,12 @@ pub const OPEN_AGAIN_AFTER: f64 = 20.0;
 pub const SEARCH_AFTER: f64 = 0.2;
 /// How long what was done offers to be undone.
 pub const UNDO_AFTER: f64 = 8.0;
+/// The runs of the open conversation are asked for again this long after the last answer, while one of them goes on. No event tells them.
+pub const TASKS_AFTER: f64 = 2.0;
+/// The same for the messages that wait for its agent.
+pub const QUEUE_AFTER: f64 = 2.0;
+/// How long one word for "thinking" stays.
+pub const VERB_AFTER: f64 = moe_i18n::THINKING_VERB_MS as f64 / 1000.0;
 /// The most a Host returns in one page.
 pub const PAGE: usize = 200;
 /// The most conversations a search brings. With more than this the words are too few to choose by.
@@ -43,6 +54,13 @@ pub enum Read {
     Sessions,
     Projects,
     Conversation(String),
+    /// The page of a conversation that ends before this item.
+    Older(String, usize),
+    Picture(Picture),
+    /// The runs of `run_task` of a session and the queues they are in.
+    Tasks(String),
+    /// The messages of a session that wait for its agent.
+    Queue(String),
     /// What a whole conversation did, for its summary.
     Digest(String),
     /// The conversations with these words.
@@ -85,6 +103,18 @@ impl Read {
                 session_id: key.clone(),
                 before: None,
                 limit: page,
+            },
+            Read::Older(key, before) => Command::GetTranscriptPage {
+                session_id: key.clone(),
+                before: Some(*before),
+                limit: OLDER_PAGE,
+            },
+            Read::Picture(picture) => picture.command(),
+            Read::Tasks(key) => Command::ListTasks {
+                session_id: key.clone(),
+            },
+            Read::Queue(key) => Command::GetComposer {
+                session_id: key.clone(),
             },
             Read::Cards => Command::BoardSnapshot {
                 project: None,
@@ -178,14 +208,6 @@ impl<T> Fetch<T> {
     }
 }
 
-/// The newest part of a transcript.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Conversation {
-    /// The index of `items[0]` in the Host's transcript.
-    pub base: usize,
-    pub items: Vec<Item>,
-}
-
 /// The conversations with the words that were typed.
 #[derive(Debug)]
 pub struct Search {
@@ -235,6 +257,27 @@ pub struct Model {
     pub told: Fetch<Vec<HostNotice>>,
     /// Every conversation opened since the window appeared: going back to one shows it at once and refreshes over it.
     pub conversations: HashMap<String, Fetch<Conversation>>,
+    /// The page above each of them, while it is on its way or when it did not come.
+    pub older: HashMap<String, Load<()>>,
+    /// What the person opened or closed in each of them.
+    marks: HashMap<String, HashSet<Mark>>,
+    /// The pictures of the open conversation.
+    pub pictures: HashMap<Picture, Load<Img>>,
+    pub tasks: Load<TasksReply>,
+    /// When to ask for the runs. `None` while no run of the open conversation goes on.
+    tasks_at: Option<f64>,
+    /// The person's messages that wait for the agent of the open conversation. No event tells of them, so they are read again when the session
+    /// changes and, while there are some, every [`QUEUE_AFTER`].
+    pub queue: Load<Vec<QueuedMessage>>,
+    queue_at: Option<f64>,
+    /// How many words for "thinking" were shown, and when the next one is due while nothing else says that the agent works.
+    pub verb: u64,
+    verb_at: Option<f64>,
+    /// The rows on screen, and whether the first one is about to be. The window tells; [`Event::Tick`] asks for what they need.
+    pub seen: Range<usize>,
+    pub near_top: bool,
+    /// The open conversation shows its end: what is new pushes the rest up, and nobody is reading further back.
+    pub at_end: bool,
     pub cards: Load<Cards>,
     /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
     pub cards_rev: u64,
@@ -288,6 +331,18 @@ impl Default for Model {
             branches: HashMap::new(),
             told: Fetch::default(),
             conversations: HashMap::new(),
+            older: HashMap::new(),
+            marks: HashMap::new(),
+            pictures: HashMap::new(),
+            tasks: Load::default(),
+            tasks_at: None,
+            queue: Load::default(),
+            queue_at: None,
+            verb: 0,
+            verb_at: None,
+            seen: 0..0,
+            near_top: false,
+            at_end: true,
             cards: Load::default(),
             cards_rev: 0,
             github: Fetch::default(),
@@ -348,6 +403,8 @@ pub enum Event {
     Dismiss(u64),
     /// The pointer or the keyboard came to the notices, or left them.
     Hold(bool),
+    /// Opens or closes a part of the open conversation.
+    Mark(Mark),
     /// Ask again: the retry button, or the reload button.
     Again(Read),
     /// The request for `attempt` left with this id.
@@ -379,6 +436,8 @@ pub enum Effect {
         write: u64,
         command: Command,
     },
+    /// This picture is here: make it ready to be drawn.
+    Decode(Picture, Img),
     /// Puts this in the clipboard.
     Copy(String),
     /// What is on screen changed.
@@ -389,6 +448,60 @@ impl Model {
     pub fn conversation(&self) -> Option<(&str, &Fetch<Conversation>)> {
         let key = self.open.as_deref()?;
         Some((key, self.conversations.get(key)?))
+    }
+
+    /// The agent of the open conversation is at work.
+    pub fn running(&self) -> bool {
+        self.open_is(SessionStatus::Running)
+    }
+
+    fn open_is(&self, status: SessionStatus) -> bool {
+        let open = self.open.as_deref().and_then(|id| self.session(id));
+        open.is_some_and(|s| s.status == status)
+    }
+
+    /// The thought at `at` is still being written.
+    pub fn is_thinking(&self, at: usize) -> bool {
+        let end = self.conversation().and_then(|(_, f)| f.load.shown());
+        self.running() && end.is_some_and(|c| c.end() == at + 1)
+    }
+
+    /// The agent works and nothing else on screen says so. A conversation with nothing in it says that instead.
+    pub fn works_in_silence(&self) -> bool {
+        let c = self.conversation().and_then(|(_, f)| f.load.shown());
+        self.running() && c.and_then(|c| c.items.last()).is_some_and(talk::is_silent)
+    }
+
+    /// The agent of the open conversation is starting, which only this says: nothing in the conversation is being written yet.
+    pub fn starts(&self) -> bool {
+        let c = self.conversation().and_then(|(_, f)| f.load.shown());
+        let last = c.map(|c| c.items.last());
+        self.open_is(SessionStatus::Connecting)
+            && last.is_some_and(|last| last.is_none_or(talk::is_past))
+    }
+
+    /// True when the word for "thinking" changed.
+    fn next_verb(&mut self, now: f64) -> bool {
+        let due = self.verb_at.is_some_and(|at| now >= at);
+        if !self.works_in_silence() {
+            (self.verb, self.verb_at) = (0, None);
+            return false;
+        }
+        if due || self.verb_at.is_none() {
+            self.verb += u64::from(due);
+            self.verb_at = Some(now + VERB_AFTER);
+        }
+        due
+    }
+
+    /// Whether this part of the open conversation is open. A thought is while it is written, unless the person closed it.
+    pub fn is_open(&self, mark: Mark, item: Option<&Item>) -> bool {
+        let marks = self.open.as_ref().and_then(|key| self.marks.get(key));
+        let turned = marks.is_some_and(|m| m.contains(&mark));
+        match (mark, item) {
+            (Mark::Item(at), Some(Item::Thought { .. })) => self.is_thinking(at) != turned,
+            _ => turned,
+        }
     }
 
     /// Every session, in the order it is shown in.
@@ -485,6 +598,9 @@ impl Model {
             self.told.due(),
             self.github.due(),
             self.dry_run.due(),
+            self.tasks_at.filter(|_| self.may_ask_tasks()),
+            self.queue_at.filter(|_| self.may_ask_queue()),
+            self.verb_at,
         ];
         let branches = self.branches.values().map(Fetch::due);
         let writes = self.pending.iter().map(|p| due_at(p.patience, p.since));
@@ -516,6 +632,18 @@ impl Model {
                 now,
                 Patience::Quiet,
             ),
+            Read::Older(key, _) => self.older.entry(key.clone()).or_default().begin(attempt),
+            Read::Picture(p) => self.pictures.entry(p.clone()).or_default().begin(attempt),
+            Read::Tasks(_) => {
+                self.tasks_at = None;
+                self.tasks.begin(attempt);
+            }
+            // Nobody waits for it: it is read again and again, and only what it brings changes the screen.
+            Read::Queue(_) => {
+                self.queue_at = None;
+                self.queue.begin(attempt);
+                return Effects::one(Effect::Ask { read, attempt });
+            }
             Read::Branches(project) => self.branches.entry(project.clone()).or_default().begin(
                 attempt,
                 now,
@@ -562,6 +690,9 @@ impl Model {
         self.projects = Fetch::default();
         self.sessions = Fetch::default();
         self.conversations.clear();
+        self.older.clear();
+        self.marks.clear();
+        self.leave_talk();
         self.cards = Load::default();
         self.forget_github();
         self.cards_rev += 1;
@@ -569,6 +700,167 @@ impl Model {
         let mut effects = Effects::one(Effect::Connect(to));
         effects.extend(self.ask_lists(now));
         effects
+    }
+
+    /// What is only of the conversation that was open.
+    fn leave_talk(&mut self) {
+        self.pictures.clear();
+        self.tasks = Load::default();
+        self.tasks_at = None;
+        self.queue = Load::default();
+        self.queue_at = None;
+        (self.seen, self.near_top, self.at_end) = (0..0, false, true);
+    }
+
+    fn may_ask_tasks(&self) -> bool {
+        !self.cut_off() && self.tasks.waiting_for().is_none()
+    }
+
+    /// A run started, or the conversation was read again: the runs are asked for when there is one whose end it does not tell.
+    fn look_at_tasks(&mut self, now: f64) {
+        let open = self.conversation().and_then(|(_, f)| f.load.shown());
+        let goes_on = open.is_some_and(|c| !c.runs().is_empty());
+        self.tasks_at = goes_on.then_some(now);
+    }
+
+    fn may_ask_queue(&self) -> bool {
+        !self.cut_off() && self.queue.waiting_for().is_none()
+    }
+
+    /// Something happened to the open session: its queue may be another. A Host that refused it is not asked again: this device only reads.
+    fn look_at_queue(&mut self, now: f64) {
+        let refused = self.queue.error().is_some() && !self.queue.is_offline();
+        if self.open.is_some() && !refused {
+            self.queue_at = Some(now);
+        }
+    }
+
+    /// The queue came: whether it is another one.
+    fn queue_came(
+        &mut self,
+        now: f64,
+        attempt: Attempt,
+        queue: Result<Vec<QueuedMessage>, LoadError>,
+    ) -> bool {
+        let before = self.queue.shown().cloned().unwrap_or_default();
+        if !self.queue.finish(attempt, queue) {
+            return false;
+        }
+        let some = self.queue.shown().is_some_and(|q| !q.is_empty());
+        // What asked for it while it was on its way still counts.
+        if self.queue.error().is_none() && some {
+            self.queue_at.get_or_insert(now + QUEUE_AFTER);
+        }
+        self.queue.shown().map_or(&[][..], Vec::as_slice) != before
+    }
+
+    /// The person asked for something to be done to this message of the queue, and it was not answered yet.
+    pub fn acting_on(&self, message: u64) -> bool {
+        let mut all = self.pending.iter();
+        all.any(|p| matches!(p.command, Command::ActOnQueued { message: m, .. } if m == message))
+    }
+
+    /// The suggestion at this place is on its way to the agent.
+    pub fn sending(&self, at: usize) -> bool {
+        let mut all = self.pending.iter();
+        all.any(|p| matches!(p.command, Command::SendSuggestion { index, .. } if index == at))
+    }
+
+    /// The runs came. They are asked for again only while one of this conversation goes on.
+    fn tasks_came(&mut self, now: f64) {
+        let open = self.conversation().and_then(|(_, f)| f.load.shown());
+        let (Some(c), Load::Ready(tasks)) = (open, &self.tasks) else {
+            self.tasks_at = None;
+            return;
+        };
+        let live = |run: &moe_core::tasks::card::Run| {
+            let mut mine = tasks.mine.iter();
+            mine.any(|t| t.id == run.id && !t.state.ended())
+        };
+        self.tasks_at = c.runs().iter().any(live).then_some(now + TASKS_AFTER);
+    }
+
+    /// Whether the rows on screen need something nobody asked for yet.
+    pub fn wants(&self) -> bool {
+        let missing = |key: &str, c: &Conversation| {
+            let mut all = c.pictures(key, &self.seen);
+            all.any(|(p, _)| self.pictures.get(&p).is_none_or(Load::is_idle))
+        };
+        let open = self.conversation();
+        let shown = open.and_then(|(key, f)| Some((key, f.load.shown()?)));
+        shown.is_some_and(|(key, c)| self.wants_older(key, c) || missing(key, c))
+    }
+
+    /// The first row is about to show and there is a page above it. One that did not come waits for the person to ask again.
+    fn wants_older(&self, key: &str, c: &Conversation) -> bool {
+        let idle = !matches!(
+            self.older.get(key),
+            Some(Load::Loading { .. } | Load::Refreshing { .. } | Load::Failed { .. })
+        );
+        self.near_top && c.has_older() && idle
+    }
+
+    /// What the rows on screen need and nobody asked for yet.
+    fn ask_for_seen(&mut self, now: f64) -> Effects<Effect> {
+        let mut effects = Effects::none();
+        if self.cut_off() {
+            return effects;
+        }
+        let Some(key) = self.open.clone() else {
+            return effects;
+        };
+        if self.tasks_at.is_some_and(|at| now >= at) && self.may_ask_tasks() {
+            effects.extend(self.ask(now, Read::Tasks(key.clone())));
+        }
+        if self.queue_at.is_some_and(|at| now >= at) && self.may_ask_queue() {
+            effects.extend(self.ask(now, Read::Queue(key.clone())));
+        }
+        let Some(c) = self.conversations.get(&key).and_then(|f| f.load.shown()) else {
+            return effects;
+        };
+        let idle = |p: &Picture| self.pictures.get(p).is_none_or(Load::is_idle);
+        let mut wanted: Vec<(Picture, Option<Img>)> = Vec::new();
+        for (picture, img) in c.pictures(&key, &self.seen) {
+            if idle(&picture) && !wanted.iter().any(|(p, _)| *p == picture) {
+                wanted.push((picture, img));
+            }
+        }
+        let before = self.wants_older(&key, c).then_some(c.base);
+        for (picture, img) in wanted {
+            match img {
+                // It came with its item.
+                Some(img) => {
+                    self.pictures
+                        .insert(picture.clone(), Load::Ready(img.clone()));
+                    effects.push(Effect::Decode(picture, img));
+                }
+                None => effects.extend(self.ask(now, Read::Picture(picture))),
+            }
+        }
+        if let Some(before) = before {
+            effects.extend(self.ask(now, Read::Older(key, before)));
+        }
+        effects
+    }
+
+    /// The thought at the end of this conversation is about to be finished. Who is reading further back goes on reading it: it only closes
+    /// by itself under someone who follows the end.
+    fn settle(&mut self, key: &str) {
+        let open = self.open.as_deref() == Some(key);
+        let shown = self.conversations.get(key).and_then(|f| f.load.shown());
+        let Some((c, Some(Item::Thought { .. }))) = shown.map(|c| (c, c.items.last())) else {
+            return;
+        };
+        let mark = Mark::Item(c.end() - 1);
+        if !open || !self.running() {
+            return;
+        }
+        let marks = self.marks.entry(key.to_string()).or_default();
+        // Being written, the mark says that the person closed it; finished, that it is open.
+        let was_open = !marks.remove(&mark);
+        if was_open && !self.at_end {
+            marks.insert(mark);
+        }
     }
 
     fn forget_github(&mut self) {
@@ -616,6 +908,16 @@ impl Model {
             let read = Read::Conversation(key.to_string());
             effects.extend(self.ask(now, read));
         }
+        // These are asked for by the next tick, when what needs them is still on screen.
+        self.older.retain(|_, o| !o.is_offline());
+        self.pictures.retain(|_, p| !p.is_offline());
+        if self.tasks.is_offline() {
+            self.tasks = Load::default();
+            self.look_at_tasks(now);
+        }
+        if self.queue.is_offline() {
+            self.look_at_queue(now);
+        }
         effects
     }
 
@@ -653,15 +955,78 @@ impl Model {
                 search.is_some_and(|s| s.hits.load.finish(attempt, hits))
             }
             Read::Conversation(key) => {
-                let page = answer
-                    .and_then(decode::<TranscriptPage>)
-                    .map(|p| Conversation {
-                        base: p.items.first().map_or(0, |i| i.index),
-                        items: p.items.into_iter().map(|i| i.item).collect(),
+                let page = answer.and_then(decode::<TranscriptPage>).map(held);
+                let taken = self.conversations.get_mut(key).is_some_and(|f| {
+                    let waits = f.load.waiting_for() == Some(attempt);
+                    let page = page.map(|new| match f.load.shown_mut().filter(|_| waits) {
+                        Some(old) => std::mem::take(old).renewed(new),
+                        None => new,
                     });
-                self.conversations
-                    .get_mut(key)
-                    .is_some_and(|f| f.load.finish(attempt, page))
+                    f.load.finish(attempt, page)
+                });
+                if taken && self.open.as_ref() == Some(key) {
+                    self.look_at_tasks(now);
+                    self.look_at_queue(now);
+                }
+                taken
+            }
+            Read::Older(key, _) => {
+                let page = answer.and_then(decode::<TranscriptPage>).map(held);
+                let older = self.older.entry(key.clone()).or_default();
+                if older.waiting_for() == Some(attempt)
+                    && let Ok(page) = &page
+                {
+                    let shown = self
+                        .conversations
+                        .get_mut(key)
+                        .and_then(|f| f.load.shown_mut());
+                    let fits = shown.is_some_and(|c| c.put_older(page.clone()));
+                    tracing::debug!(%key, fits, items = page.items.len(), "an older page came");
+                    // Nothing before it, whatever the numbers said: asking again would go on for ever.
+                    if page.items.is_empty() {
+                        let error = Err(LoadError::Unreadable("an empty page".into()));
+                        older.finish(attempt, error);
+                        return Effects::one(Effect::Redraw);
+                    }
+                }
+                older.finish(attempt, page.map(|_| ()))
+            }
+            Read::Picture(picture) => {
+                let img = answer.and_then(decode::<BlobData>).and_then(|b| {
+                    let img = Img::from_b64(&b.mime, &b.data);
+                    img.ok_or_else(|| LoadError::Unreadable("not a picture".into()))
+                });
+                if let Err(error) = &img {
+                    tracing::info!(?picture, ?error, "a picture did not come");
+                }
+                let came = img.clone().ok();
+                let load = self.pictures.get_mut(picture);
+                let taken = load.is_some_and(|p| p.finish(attempt, img));
+                if let (true, Some(img)) = (taken, came) {
+                    return Effects::two(Effect::Decode(picture.clone(), img), Effect::Redraw);
+                }
+                taken
+            }
+            Read::Tasks(_) => {
+                let taken = self
+                    .tasks
+                    .finish(attempt, answer.and_then(decode::<TasksReply>));
+                if taken {
+                    // Refused, their cards say only what the conversation does.
+                    self.tasks_came(now);
+                }
+                taken
+            }
+            Read::Queue(_) => {
+                let queue = answer.and_then(decode::<Composer>).map(|c| {
+                    let mine = c.queued.into_iter().filter(|m| m.system.is_none());
+                    mine.collect()
+                });
+                return if self.queue_came(now, attempt, queue) {
+                    Effects::one(Effect::Redraw)
+                } else {
+                    Effects::none()
+                };
             }
             Read::Branches(project) => {
                 let branches = answer.and_then(decode::<BranchesReply>);
@@ -793,6 +1158,9 @@ impl Model {
             undo,
             ..
         } = pending;
+        if matches!(command, Command::ActOnQueued { .. }) {
+            self.look_at_queue(now);
+        }
         let error = match answer {
             Ok(reply) => return self.done(now, command, what, undo, reply),
             Err(error) => error,
@@ -919,6 +1287,8 @@ impl Model {
         });
         for id in ids {
             self.conversations.remove(id);
+            self.older.remove(id);
+            self.marks.remove(id);
             self.digests.remove(id);
             self.finished.remove(id);
         }
@@ -977,6 +1347,7 @@ impl Model {
     /// Shows this conversation, without a word about how it was reached.
     fn show(&mut self, now: f64, id: String) -> Effects<Effect> {
         self.finished.remove(&id);
+        self.leave_talk();
         self.open = Some(id.clone());
         self.ask(now, Read::Conversation(id))
     }
@@ -999,6 +1370,10 @@ impl Model {
         item: Item,
         appended: bool,
     ) -> Effects<Effect> {
+        if appended {
+            self.settle(&key);
+        }
+        let open = self.open.as_deref() == Some(key.as_str());
         let Some(load) = self.conversations.get_mut(&key).map(|f| &mut f.load) else {
             return Effects::none();
         };
@@ -1006,17 +1381,32 @@ impl Model {
         let Some(c) = load.shown_mut() else {
             return Effects::none();
         };
-        let (base, end) = (c.base, c.base + c.items.len());
-        if (base..end).contains(&index) {
-            c.items[index - base] = item;
-        } else if appended && index == end {
-            c.items.push(item);
-        } else if index > end && !waiting {
+        let about_a_run = open && talk::is_about_a_run(&item);
+        match c.put(index, item, appended) {
+            Put::Taken => {}
             // While a page is on its way nothing is asked: it was cut after this item, and asking again would drop it, forever in a busy session.
-            tracing::info!(%key, index, end, "items were lost; asking for the page again");
-            return self.ask(now, Read::Conversation(key));
-        } else {
-            return Effects::none();
+            Put::Gap if !waiting => {
+                tracing::info!(%key, index, "items were lost; asking for the page again");
+                return self.ask(now, Read::Conversation(key));
+            }
+            Put::Gap | Put::Old => return Effects::none(),
+        }
+        // The one tool of a row was open and another joins it: the row stays open, with both.
+        if let Some((from, to)) = c.rows().last().copied()
+            && to - from == 2
+            && index + 1 == to
+            && let Some(marks) = self.marks.get_mut(&key)
+            && marks.contains(&Mark::Item(from))
+            && matches!(c.window().get(from), Some(Item::Tool(_)))
+        {
+            marks.insert(Mark::Group(from));
+        }
+        if about_a_run {
+            self.look_at_tasks(now);
+        }
+        // A message of the queue that was sent is an item now.
+        if open && appended {
+            self.look_at_queue(now);
         }
         Effects::one(Effect::Redraw)
     }
@@ -1031,8 +1421,22 @@ impl Model {
                 return Effects::none();
             }
             let (id, is) = (session.session_id.clone(), session.status);
+            if is != SessionStatus::Running {
+                self.settle(&id);
+            }
+            let Some(old) = self
+                .sessions
+                .load
+                .shown_mut()
+                .and_then(|l| l.iter_mut().find(|s| s.session_id == id))
+            else {
+                return Effects::none();
+            };
             let was = std::mem::replace(old, session).status;
             self.status(&id, was, is);
+            if self.open.as_ref() == Some(&id) {
+                self.look_at_queue(now);
+            }
             return Effects::one(Effect::Redraw);
         }
         // No event says that there is a new project. The first session of one does.
@@ -1070,11 +1474,17 @@ impl Model {
             } => self.answered(now, id, env.seq, Err(error)),
             Wire::SessionUpserted { session } => self.upserted(now, session),
             Wire::StatusChanged { session_id, status } => {
+                if status != SessionStatus::Running {
+                    self.settle(&session_id);
+                }
                 let list = self.sessions.load.shown_mut();
                 let s = list.and_then(|l| l.iter_mut().find(|s| s.session_id == session_id));
                 let was = s.map(|s| std::mem::replace(&mut s.status, status));
                 if let Some(was) = was {
                     self.status(&session_id, was, status);
+                    if self.open.as_ref() == Some(&session_id) {
+                        self.look_at_queue(now);
+                    }
                 }
                 redraw(was.is_some_and(|was| was != status))
             }
@@ -1091,6 +1501,13 @@ impl Model {
             Wire::TranscriptReset { session_id, .. }
                 if self.conversations.contains_key(&session_id) =>
             {
+                // The places of its items are others now.
+                self.marks.remove(&session_id);
+                self.older.remove(&session_id);
+                let held = self.conversations.get_mut(&session_id);
+                if let Some(c) = held.and_then(|f| f.load.shown_mut()) {
+                    c.went_stale();
+                }
                 self.ask(now, Read::Conversation(session_id))
             }
             Wire::CardChanged { card } => {
@@ -1133,6 +1550,11 @@ fn refused(seq: u64, error: ProtoError) -> LoadError {
     } else {
         LoadError::Refused(error.message)
     }
+}
+
+fn held(page: TranscriptPage) -> Conversation {
+    let base = page.items.first().map_or(0, |i| i.index);
+    Conversation::new(base, page.items.into_iter().map(|i| i.item).collect())
 }
 
 fn decode<T: Response>(reply: Reply) -> Result<T, LoadError> {
@@ -1286,6 +1708,15 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             }
             Effects::none()
         }
+        Event::Mark(mark) => {
+            if let Some(key) = m.open.clone() {
+                let marks = m.marks.entry(key).or_default();
+                if !marks.remove(&mark) {
+                    marks.insert(mark);
+                }
+            }
+            Effects::one(Effect::Redraw)
+        }
         Event::Again(Read::Sessions) => m.ask_lists(now),
         Event::Again(read) => m.ask(now, read),
         Event::Sent { id, read, attempt } => {
@@ -1328,14 +1759,15 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 changed |= s.hits.tick(now);
                 words = s.at.filter(|at| now >= *at).map(|_| s.words.clone());
             }
+            changed |= m.next_verb(now);
+            let mut effects = m.ask_for_seen(now);
             if let Some(words) = words {
-                return m.ask(now, Read::Search(words));
+                effects.extend(m.ask(now, Read::Search(words)));
             }
             if changed {
-                Effects::one(Effect::Redraw)
-            } else {
-                Effects::none()
+                effects.push(Effect::Redraw);
             }
+            effects
         }
     }
 }
@@ -1343,3 +1775,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
 #[cfg(test)]
 #[path = "model_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "talk_tests.rs"]
+mod talk_tests;

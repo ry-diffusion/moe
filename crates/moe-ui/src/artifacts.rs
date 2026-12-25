@@ -129,10 +129,9 @@ fn open_in_browser(content: &str, kind: &str, cx: &gpui::App) {
 }
 
 pub fn diff_view(df: &Diff, path: String, p: &Pal) -> impl IntoElement {
-    let old: Vec<&str> = df.old.as_deref().unwrap_or("").lines().collect();
-    let new: Vec<&str> = df.new.lines().collect();
-    let removed: Vec<String> = old.iter().filter(|l| !new.contains(l)).take(40).map(|l| format!("- {l}")).collect();
-    let added: Vec<String> = new.iter().filter(|l| !old.contains(l)).take(60).map(|l| format!("+ {l}")).collect();
+    let (gone, come) = moe_core::steps::changed_lines(df);
+    let removed: Vec<String> = gone.iter().map(|l| format!("- {l}")).collect();
+    let added: Vec<String> = come.iter().map(|l| format!("+ {l}")).collect();
     let p = *p;
     v_flex()
         .border_t_1()

@@ -2,7 +2,7 @@
 //! and what is said about it. The [`model`](crate::model) keeps what is on its way as a layer over what the Host confirmed, so a refusal takes
 //! the change back by dropping the layer. A new write is an arm in each function here and its two messages.
 
-use moe_proto::{Command, LayoutOp, ProjectsReply, ProtoError, SessionInfo, Slot};
+use moe_proto::{Command, LayoutOp, ProjectsReply, ProtoError, QueuedAction, SessionInfo, Slot};
 
 use crate::model::Patience;
 use crate::tree::archived;
@@ -98,6 +98,12 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::SwitchBranch { .. } => "write-branch",
         Command::DismissNotice { .. } | Command::ActNotice { .. } => "write-notice",
         Command::SetGithubBoard { .. } => "write-github",
+        Command::SendSuggestion { .. } => "write-suggestion",
+        Command::ActOnQueued {
+            action: QueuedAction::Remove,
+            ..
+        } => "write-queue-remove",
+        Command::ActOnQueued { .. } => "write-queue-now",
         _ => "write-other",
     }
 }
@@ -130,6 +136,9 @@ pub const WHATS: &[&str] = &[
     "write-branch",
     "write-notice",
     "write-github",
+    "write-suggestion",
+    "write-queue-remove",
+    "write-queue-now",
     "write-other",
 ];
 
@@ -150,6 +159,8 @@ pub fn about(cmd: &Command) -> Vec<String> {
         | Command::RenameSession { session_id, .. }
         | Command::PromoteOrchestrator { session_id, .. }
         | Command::Stop { session_id, .. }
+        | Command::SendSuggestion { session_id, .. }
+        | Command::ActOnQueued { session_id, .. }
         | Command::OpenFolder { session_id, .. } => vec![session_id.clone()],
         _ => Vec::new(),
     }

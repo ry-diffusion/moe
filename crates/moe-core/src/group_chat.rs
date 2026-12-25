@@ -1,7 +1,63 @@
 //! The look of the group chat (card #647), as pure rules: which messages run together under one avatar and name, how a reply that quotes
-//! another message is written into the text and read back, and a stable hue for a participant. No gpui: [`crate::group_view`] draws it.
+//! another message is written into the text and read back, and a stable hue for a participant. Both interfaces draw it from here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use crate::Item;
+
+/// The Fujoshi's bot id, and her name as the user types it.
+pub const FUJOSHI: &str = "fujoshi";
+pub const FUJOSHI_NAME: &str = "Fujoshi";
+
+/// The id a project has as a participant in a chat's transcript (`Item::BotReply::bot`).
+pub fn participant_id(path: &Path) -> String {
+    format!("project:{}", path.display())
+}
+
+/// The project a participant id names, if it is one.
+pub fn project_of(id: &str) -> Option<PathBuf> {
+    id.strip_prefix("project:").map(PathBuf::from)
+}
+
+/// Whether `it` is a message of a group chat, which has a row of its own there; anything else keeps the ordinary row.
+pub fn is_message(it: &Item) -> bool {
+    matches!(it, Item::User { system: None, .. } | Item::BotReply { .. } | Item::Error { .. })
+}
+
+/// The author of a message, and when it was written. `you` is the name of the person.
+pub fn who_of(it: &Item, you: &str) -> Option<(Who, u64)> {
+    match it {
+        Item::User { system: None, at, .. } => Some((Who { id: "you".into(), name: you.into(), kind: Kind::You }, *at)),
+        Item::BotReply { bot, name, at, .. } => {
+            let kind = match project_of(bot) {
+                Some(path) => Kind::Project(path),
+                None if bot == FUJOSHI => Kind::Fujoshi,
+                None => Kind::Other,
+            };
+            Some((Who { id: bot.clone(), name: name.clone(), kind }, *at))
+        }
+        _ => None,
+    }
+}
+
+/// The participant called `name` (a quote keeps the name, not the id), looked for among the authors of `items`.
+pub fn named<'a>(name: &str, you: &str, mut items: impl Iterator<Item = &'a Item>) -> Who {
+    let is = |id: String, kind| Who { id, name: name.into(), kind };
+    if name.eq_ignore_ascii_case(you) {
+        return is("you".into(), Kind::You);
+    }
+    if name.eq_ignore_ascii_case(FUJOSHI_NAME) {
+        return is(FUJOSHI.into(), Kind::Fujoshi);
+    }
+    let path = items.find_map(|it| match it {
+        Item::BotReply { bot, name: n, .. } if n == name => project_of(bot),
+        _ => None,
+    });
+    match path {
+        Some(p) => is(participant_id(&p), Kind::Project(p)),
+        None => is(name.to_lowercase(), Kind::Other),
+    }
+}
 
 /// What a reply is answering: set by the "reply" action on a message, shown above the composer until sent or dismissed.
 #[derive(Clone, Debug, PartialEq, Eq)]

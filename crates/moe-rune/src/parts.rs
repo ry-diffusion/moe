@@ -35,6 +35,7 @@ const OTHERS: &[Part] = &[
     Part::new("conversation-retry"),
     Part::new("cards-retry"),
     Part::new("read-retry"),
+    Part::new("older-retry"),
     Part::new("github-retry"),
     Part::new("dry-run-retry"),
     // An action of the registry in another place.
@@ -58,7 +59,28 @@ const MANY: &[Part] = &[
     Part::theirs("connection-"),
     Part::new("undo-"),
     Part::new("dismiss-"),
+    // The conversation. Copying: a message, a block of code, a part of a step.
+    Part::new("copy-"),
+    Part::new("answer-"),
+    Part::new("group-md-"),
+    Part::new("group-copy-"),
+    Part::new("told-md-"),
+    Part::new("thought-md-"),
+    Part::new("whole-copy-"),
+    // Its lines that open; their words are of who wrote or did it.
     Part::theirs("told-"),
+    Part::theirs("tool-"),
+    Part::theirs("steps-"),
+    Part::theirs("thought-"),
+    Part::theirs("plan-"),
+    Part::theirs("run-"),
+    Part::new("more-"),
+    Part::new("whole-"),
+    Part::new("queue-now-"),
+    Part::new("queue-remove-"),
+    Part::new("orch-send-"),
+    Part::new("group-tools-"),
+    Part::new("group-open-"),
 ];
 
 /// The part with this key. Its name is from the source, so it can be logged: the key has folders and branches in it.

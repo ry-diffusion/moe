@@ -2,24 +2,21 @@
 
 use std::borrow::Cow;
 
-use moe_core::code;
 use moe_kit::button::button;
 use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
 use moe_kit::floating::{Glass, floating};
 use moe_kit::motion::still;
 use moe_kit::{
-    BAR_H, BAR_PROJECT_W, BUBBLE_W, FLOAT_STRIP, LINE, MESSAGE_H, RAD_LG, SP_2, SP_3, SP_4, TALK_W,
-    code_pill, icons,
+    BAR_H, BAR_PROJECT_W, FLOAT_STRIP, LINE, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, icons,
 };
-use moe_proto::Item;
-use rune::{El, GrowthSpec, Link, PillStyle, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, Kit, Markdown};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::{Button, Kit};
 
+use super::talk::{Known, before_the_first, is_group, row_of};
 use super::{failure, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
-use crate::cards::{self, Card, Cards};
 use crate::commands::menu_button;
 use crate::load::{Load, LoadError};
 use crate::model::{Patience, Read};
@@ -152,36 +149,41 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
     let Some(c) = s.model.conversation().and_then(|(_, f)| f.load.shown()) else {
         return el();
     };
+    let (kit, known) = (k.clone(), Known::new(s, key));
     if c.items.is_empty() {
-        return nothing(k, "conversation-empty", s.i18n.t("rune-empty"));
+        let empty = || nothing(k, "conversation-empty", s.i18n.t("rune-empty"));
+        // An agent that starts says so in its place.
+        let empty = (!s.model.starts()).then(empty);
+        let waits = before_the_first(s, k, &known);
+        let waits = waits.map(|e| row().w_full().justify_center().child(e.max_w(TALK_W)));
+        return col().w_full().children(empty).children(waits);
     }
-    let (base, kit) = (c.base, k.clone());
-    let known = Known::new(s, key);
-    let rows = col()
-        .w_full()
-        .max_w(TALK_W)
+    let rows = col().w_full();
+    let rows = if s.model.session(key).is_some_and(is_group) {
+        rows
+    } else {
+        rows.max_w(TALK_W)
+    };
+    let rows = rows
         .growth(GrowthSpec::default())
         .virtual_rows(
-            c.items.len(),
+            c.rows().len(),
             MESSAGE_H,
-            move |_: &State, i| Cow::Owned(format!("item-{}", base + i)),
-            move |s: &State, i| {
-                s.model
-                    .conversation()
-                    .and_then(|(_, f)| f.load.shown()?.items.get(i))
-                    .map_or_else(el, |item| message(&kit, &known, item))
+            |s: &State, n| {
+                let c = s.model.conversation().and_then(|(_, f)| f.load.shown());
+                let row = c.and_then(|c| c.rows().get(n));
+                Cow::Owned(row.map_or_else(String::new, |(from, _)| format!("item-{from}")))
             },
+            move |s: &State, n| row_of(s, &kit, &known, n),
         )
-        // The keys are the Host's indices, so new items only ever go at the end; without this every commit asks for all the keys again.
-        .virtual_rows_version((key, base))
-        .virtual_rows_append_only();
-    let older = (base > 0).then(|| {
-        note(
-            k,
-            "conversation-older",
-            s.i18n.ta("rune-older", &[("n", base.into())]),
-        )
-    });
+        // The keys are the Host's indices and new rows only go at the end; the revision moves when anything else happened to them.
+        .virtual_rows_version((key, c.rev()))
+        .virtual_rows_append_only()
+        // What a row needs (its pictures) is asked for by the tick after this, so a frame is only wanted when there is something to ask.
+        .on_visible_rows(|s: &mut State, seen| {
+            s.model.seen = seen;
+            s.model.wants()
+        });
     // Keyed by session: another conversation is another viewport, and opens at its end.
     col()
         .key(talk_key(key))
@@ -191,134 +193,34 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
         .min_h(0.0)
         .items_center()
         .scroll(ScrollSpec::stick_bottom())
-        .on_at_bottom(|s: &mut State, at| s.at_end = at)
-        .children(older)
+        .on_at_bottom(|s: &mut State, at| {
+            s.at_end = at;
+            s.model.at_end = at;
+        })
+        .on_near_top_if(NEAR_TOP, |s: &mut State, near| {
+            s.model.near_top = near;
+            s.model.wants()
+        })
+        .children(older(s, k, key, c.has_older()))
         .child(rows)
 }
 
-/// The cards the words of a conversation may name.
-struct Known {
-    cards: Cards,
-    project: Option<String>,
-    rev: u64,
-}
-
-impl Known {
-    fn new(s: &State, key: &str) -> Self {
-        let cards = s.model.cards.shown().cloned().unwrap_or_default();
-        let info = s.model.session(key);
-        Self {
-            project: info.and_then(|i| {
-                let own = i.place.as_ref().and_then(|p| p.project.clone());
-                own.or_else(|| cards::project_of(&cards, i))
-            }),
-            cards,
-            rev: s.model.cards_rev,
-        }
+/// Over the first row that is here: the ones before it are on their way, or did not come.
+fn older(s: &State, k: &Kit, key: &str, there_are: bool) -> Option<El> {
+    if !there_are {
+        return None;
     }
-}
-
-pub(super) fn card_pill(k: &Kit, card: &Card) -> PillStyle {
-    code_pill(
-        k.dark,
-        code::colour_of(&card.project, moe_kit::PROJECT_INKS),
-    )
-}
-
-fn follow(s: &mut State, target: &str, tx: &mut Tx) {
-    if let Some(id) = cards::id_of(target) {
-        s.surface = Some(Surface::Card(id));
-    } else if let Err(error) = tx.open_url(target) {
-        tracing::warn!(%error, "a link did not open");
-    }
-}
-
-/// An agent's words. A card's code is a link drawn as a chip; Rune leaves code and written links alone.
-fn markdown(k: &Kit, known: &Known, said: &str) -> El {
-    let (cards, project) = (known.cards.clone(), known.project.clone());
-    let (named, painted, kit) = (known.cards.clone(), known.cards.clone(), k.clone());
-    Markdown::new(said)
-        .text_links((known.rev, project.clone()), move |run: &str| {
-            cards::text_links(&cards, project.as_deref(), run)
-        })
-        .link_pill(move |url| {
-            let card = painted.get(&cards::id_of(url)?)?;
-            Some((card_pill(&kit, card), None))
-        })
-        .link_pill_key((known.rev, k.dark))
-        .link_help(move |url| Some(named.get(&cards::id_of(url)?)?.title.clone()))
-        .link_help_key(known.rev)
-        .on_link_tx(follow)
-        .build(k)
-        .w_full()
-}
-
-/// A person's words, as they were typed, with the same chips.
-fn typed(k: &Kit, known: &Known, said: &str) -> El {
-    let named = cards::links(&known.cards, known.project.as_deref(), said);
-    let words = text(said.to_string());
-    let words = named.into_iter().fold(words, |words, (at, id)| {
-        let card = &known.cards[&id];
-        let link = Link::new(at.clone(), cards::target(id)).help(card.title.clone());
-        words.pill(at, card_pill(k, card)).link(link)
-    });
-    words.on_link(follow)
-}
-
-/// One item of the transcript. Stage 3 draws tools, diffs, images and forms; here they are one line each.
-fn message(k: &Kit, known: &Known, item: &Item) -> El {
-    let line = |s: &str, color| {
-        text(s.to_string())
-            .font(k.ty.small)
-            .color(color)
-            .w_full()
-            .truncate()
+    let load = s.model.older.get(key);
+    let failed = load
+        .and_then(Load::error)
+        .filter(|e| **e != LoadError::Offline);
+    let Some(error) = failed else {
+        return Some(note(k, "conversation-older", s.i18n.t("rune-older")));
     };
-    let quiet = |s: &str| line(s, k.c.text_muted);
-    let markdown = |s: &str| markdown(k, known, s);
-    let body = match item {
-        Item::User {
-            text: said,
-            system: None,
-            ..
-        } => {
-            let bubble = typed(k, known, said)
-                .font(k.ty.ui)
-                .color(k.c.text_base)
-                .wrap()
-                .max_w(BUBBLE_W)
-                .px(SP_4)
-                .py(SP_2)
-                .radius(RAD_LG)
-                .fill(k.c.layer_02);
-            row().w_full().justify_end().child(bubble)
-        }
-        Item::User {
-            text,
-            system: Some(_),
-            ..
-        }
-        | Item::Thought { text, .. } => quiet(text),
-        Item::Agent { text, .. } => markdown(text),
-        Item::BotReply { name, text, .. } => {
-            col().w_full().child(quiet(name)).child(markdown(text))
-        }
-        Item::Tool(tool) => quiet(&tool.title),
-        Item::Chapter { title } => text(title.clone())
-            .font(k.ty.ui_medium)
-            .color(k.c.text_base),
-        Item::Error { text } => line(text, k.c.danger.fg),
-        Item::Files { caption, .. } => quiet(caption),
-        Item::Migrated { from, to } => quiet(&format!("{from} → {to}")),
-        Item::Plan(_)
-        | Item::Permission(_)
-        | Item::Orchestrator { .. }
-        | Item::Artifact { .. }
-        | Item::Compact { .. }
-        | Item::TurnEnd { .. }
-        | Item::Unknown => return el(),
-    };
-    col().w_full().px(SP_4).py(SP_2).child(body)
+    let base = s.model.conversation()?.1.load.shown()?.base;
+    let read = Read::Older(key.to_string(), base);
+    let said = failure(s, k, "older-failed", "rune-older-failed", error, read);
+    Some(row().w_full().justify_center().child(said.max_w(TALK_W)))
 }
 
 /// The way back to the end, only while the end is out of sight. Its strip is always there, so it neither covers a word nor moves one.
@@ -361,13 +263,13 @@ fn nothing(k: &Kit, key: &str, words: String) -> El {
 }
 
 fn note(k: &Kit, key: &'static str, words: String) -> El {
-    row().key(key).w_full().padding(SP_4).child(
-        text(words)
-            .font(k.ty.ui)
-            .color(k.c.text_muted)
-            .wrap()
-            .w_full(),
-    )
+    let words = text(words).font(k.ty.text_small).color(k.c.text_faint);
+    row()
+        .key(key)
+        .w_full()
+        .padding(SP_4)
+        .justify_center()
+        .child(words)
 }
 
 fn skeleton_talk(k: &Kit) -> El {

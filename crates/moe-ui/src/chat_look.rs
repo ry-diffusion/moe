@@ -11,6 +11,9 @@
 
 use gpui::{BoxShadow, Hsla, point, px};
 
+pub use moe_core::say::{CHARS_PER_LINE, CUT_LINES, CUT_SLACK, estimated_lines, is_long, message_date};
+pub use moe_core::steps::file_name_of;
+
 use crate::scale::LEAD_BASE;
 use crate::theme::{Pal, c, z};
 
@@ -256,16 +259,10 @@ impl Look {
 
 /// Widest a message of yours grows, in design units: two thirds of the reading column ([`crate::chat::COLUMN`]).
 pub const USER_MAX_W: f32 = 512.;
-/// Lines of a message of yours that stay visible while it is cut.
-pub const CUT_LINES: f32 = 9.5;
 /// Height of the visible part of a cut message, in design units.
 pub const CUT_H: f32 = CUT_LINES * LEAD_BASE;
-/// A message is cut only when it is at least this many lines longer than [`CUT_LINES`]: "Show more" never hides a line or two.
-pub const CUT_SLACK: f32 = 2.5;
 /// Height of the fade over the last visible lines of a cut message.
 pub const CUT_FADE: f32 = 2. * LEAD_BASE;
-/// Characters that fit one line of a message of yours at [`USER_MAX_W`] (an average; the cut is decided without measuring).
-pub const CHARS_PER_LINE: usize = 64;
 
 /// Height of a picture's thumbnail at the right of a tool line (the line's own height), and its widest.
 pub const THUMB_H: f32 = LEAD_BASE;
@@ -299,37 +296,6 @@ pub const PLUGIN_STATUS: StatusPlace = StatusPlace::Chin;
 /// Where the plugins' status band goes: [`PLUGIN_STATUS`] in the new look, over the composer in the look of before.
 pub fn status_place(look: bool) -> StatusPlace {
     if look { PLUGIN_STATUS } else { StatusPlace::OverComposer }
-}
-
-/// How many lines `text` takes in a bubble [`USER_MAX_W`] wide, counted without measuring: each line of the text wraps every
-/// [`CHARS_PER_LINE`] characters, an empty line counts as one.
-pub fn estimated_lines(text: &str) -> usize {
-    text.lines().map(|l| l.chars().count().div_ceil(CHARS_PER_LINE).max(1)).sum()
-}
-
-/// Whether a message of yours is long enough to be cut with "Show more".
-pub fn is_long(text: &str) -> bool {
-    estimated_lines(text) as f32 > CUT_LINES + CUT_SLACK
-}
-
-/// The file name a tool title ends with ("Read docs/a/h.png" → "h.png"; "Read a.rs (1-40)" → "a.rs"), or `None` when the title has no subject.
-pub fn file_name_of(title: &str) -> Option<String> {
-    let subject = title.split_once(' ').map(|(_, r)| r.trim())?;
-    // A line range or a note after the path is not part of the name.
-    let path = subject.split(" (").next().unwrap_or(subject).trim();
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).trim();
-    (!name.is_empty()).then(|| name.to_string())
-}
-
-/// The date under a message: the hour when it was written today, else the day and the month's short name ("5 dez"), with the year
-/// when it is not this one. `months` is the twelve short names, in order. Times are civil (already in the reader's zone).
-pub fn message_date(at: (i16, i8, i8, i8, i8), today: (i16, i8, i8), months: &[&str]) -> String {
-    let (y, m, d, h, min) = at;
-    if (y, m, d) == today {
-        return format!("{h:02}:{min:02}");
-    }
-    let month = usize::try_from(m - 1).ok().and_then(|ix| months.get(ix)).copied().unwrap_or("");
-    if y == today.0 { format!("{d} {month}") } else { format!("{d} {month} {y}") }
 }
 
 #[cfg(test)]

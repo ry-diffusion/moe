@@ -5,7 +5,7 @@ use crate::fixture;
 
 /// Steps, and gives each request an id the way `app` does.
 /// The requests this makes are sent with `id`, `id + 500` and so on.
-fn run(m: &mut Model, now: f64, event: Event, mut id: u64) {
+pub(super) fn run(m: &mut Model, now: f64, event: Event, mut id: u64) {
     for effect in step(m, now, event) {
         if let Effect::Ask { read, attempt } = effect {
             step(
@@ -22,7 +22,7 @@ fn run(m: &mut Model, now: f64, event: Event, mut id: u64) {
     }
 }
 
-fn arrived(event: Wire) -> Event {
+pub(super) fn arrived(event: Wire) -> Event {
     Event::Arrived(Envelope {
         v: PROTOCOL,
         seq: 1,
@@ -146,7 +146,7 @@ fn sessions(id: u64, count: usize) -> Event {
 }
 
 /// What a client answers by itself when the link cannot carry a request.
-fn lost(id: u64) -> Event {
+pub(super) fn lost(id: u64) -> Event {
     Event::Arrived(Envelope {
         v: PROTOCOL,
         seq: 0,
@@ -158,11 +158,11 @@ fn lost(id: u64) -> Event {
     })
 }
 
-fn up() -> Event {
+pub(super) fn up() -> Event {
     Event::Link(Link::Connected { head_seq: 1 })
 }
 
-fn asked(effects: Effects<Effect>) -> Vec<Read> {
+pub(super) fn asked(effects: Effects<Effect>) -> Vec<Read> {
     effects
         .into_iter()
         .filter_map(|e| match e {

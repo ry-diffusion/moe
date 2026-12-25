@@ -31,8 +31,7 @@ pub enum Route {
     Unknown(String),
 }
 
-/// The Fujoshi's name as the user types it.
-pub const FUJOSHI_NAME: &str = "Fujoshi";
+pub use moe_core::group_chat::{FUJOSHI_NAME, participant_id, project_of};
 
 /// A mention of a project at `at` (an "@" at the start or after whitespace): the project's index and where the mention ends. The longest
 /// name wins ("Projeto A2" over "Projeto A"), and the name must be followed by whitespace, punctuation or the end.
@@ -104,16 +103,6 @@ pub fn route(text: &str, projects: &[Mentionable]) -> Route {
         }
     }
     Route::Projects(out)
-}
-
-/// The id a project has as a participant in a chat's transcript (`Item::BotReply::bot`).
-pub fn participant_id(path: &std::path::Path) -> String {
-    format!("project:{}", path.display())
-}
-
-/// The project a participant id names, if it is one.
-pub fn project_of(id: &str) -> Option<PathBuf> {
-    id.strip_prefix("project:").map(PathBuf::from)
 }
 
 #[cfg(test)]

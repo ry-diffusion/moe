@@ -1,0 +1,499 @@
+//! Made-up items of every kind a conversation has, for the tests and the images.
+
+use std::sync::Arc;
+
+use moe_core::tasks::Kind;
+use moe_core::tasks::record::{Progress, State, Why};
+use moe_core::tasks::view::{QueueSum, SessionTasks, TaskItem};
+use moe_core::{
+    Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId, Step, StepStatus,
+    SubagentStep, Tool, ToolInput, ToolStatus,
+};
+use moe_proto::{BlobData, Item, QueuedMessage};
+use serde_json::json;
+
+const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#d97757"/><circle cx="160" cy="90" r="54" fill="#faf9f5"/></svg>"##;
+
+pub fn tool(id: &str, kind: &str, title: &str, status: ToolStatus) -> Tool {
+    Tool {
+        id: id.into(),
+        title: title.into(),
+        kind: kind.into(),
+        status,
+        command: None,
+        output: String::new(),
+        diffs: vec![],
+        images: vec![],
+        server: None,
+        name: None,
+        input: None,
+        activity: None,
+        subagent_steps: vec![],
+    }
+}
+
+fn command(id: &str, line: &str, output: &str, status: ToolStatus) -> Item {
+    Item::Tool(Tool {
+        command: Some(line.into()),
+        output: output.into(),
+        ..tool(id, "execute", line, status)
+    })
+}
+
+/// A call to one of Moe's own tools.
+fn moe(name: &str, input: serde_json::Value, output: &str, status: ToolStatus) -> Tool {
+    Tool {
+        server: Some("moe".into()),
+        name: Some(name.into()),
+        input: Some(ToolInput::new(input)),
+        output: output.into(),
+        ..tool(name, "other", name, status)
+    }
+}
+
+/// The call that started the run `id`.
+pub fn run(id: &str) -> Tool {
+    let said = format!("run_task {id} `nextest` accepted: queued in test.");
+    let input = json!({"name": "nextest", "args": "-p proj-a"});
+    moe("run_task", input, &said, ToolStatus::Done)
+}
+
+/// What Moe says when it ends.
+pub fn run_ended(id: &str) -> Item {
+    note(&format!(
+        "[moe] task {id} `nextest` finished OK in 3m 31s (2212 passed, 20 skipped). summary: /q/{id}.summary.txt · log: /q/{id}.txt"
+    ))
+}
+
+fn note(said: &str) -> Item {
+    system("note", said)
+}
+
+fn system(kind: &str, said: &str) -> Item {
+    Item::User {
+        text: said.into(),
+        images: vec![],
+        files: vec![],
+        at: 0,
+        system: Some(kind.into()),
+    }
+}
+
+fn asked(said: &str) -> Item {
+    Item::User {
+        text: said.into(),
+        images: vec![],
+        files: vec![],
+        at: 1_700_000_000,
+        system: None,
+    }
+}
+
+fn said(text: &str) -> Item {
+    Item::Agent {
+        text: text.into(),
+        images: vec![],
+    }
+}
+
+/// A piece of a design, with its details or only its picture.
+fn design(layer: Option<&str>, facts: &str) -> Img {
+    let meta = DesignMeta {
+        doc: "loja".into(),
+        doc_name: "Loja".into(),
+        frame: 1,
+        frame_name: "Vitrine".into(),
+        layer: layer.map(|l| (2, l.into())),
+        facts: facts.into(),
+        context: String::new(),
+    };
+    let mut img = picture();
+    img.design = Some(Arc::new(meta));
+    img
+}
+
+fn picture() -> Img {
+    Img::new("image/svg+xml", DRAWING.as_bytes().to_vec())
+}
+
+pub(super) fn blob() -> BlobData {
+    BlobData {
+        mime: "image/svg+xml".into(),
+        data: picture().to_block()["data"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    }
+}
+
+fn changed(path: &str, old: Option<&str>, new: &str) -> Diff {
+    Diff {
+        path: format!("/exemplo/proj-a/{path}"),
+        old: old.map(Into::into),
+        new: new.into(),
+    }
+}
+
+/// Tools closed and open, alone and together, that ended, failed and run.
+pub(super) fn steps() -> Vec<Item> {
+    use ToolStatus::{Done, Failed, Running};
+    let edit = Tool {
+        diffs: vec![
+            changed("src/loja.rs", Some("a\nb\n"), "a\nc\nd\n"),
+            changed("src/novo.rs", None, "fn novo() {}\n"),
+        ],
+        ..tool("e1", "edit", "Edit /exemplo/proj-a/src/loja.rs", Done)
+    };
+    let look = Tool {
+        images: vec![picture()],
+        ..tool("r2", "read", "Read /exemplo/proj-a/tela.png", Done)
+    };
+    let sub = |name: &str, done, failed| SubagentStep {
+        id: name.into(),
+        name: name.into(),
+        detail: Some("/exemplo/proj-a/src".into()),
+        done,
+        failed,
+    };
+    let agent = Tool {
+        subagent_steps: vec![
+            sub("Read", true, false),
+            sub("Grep", true, true),
+            sub("Bash", false, false),
+        ],
+        output: "Achei dois lugares.".into(),
+        ..tool("a1", "other", "Agent: Procurar os usos", Done)
+    };
+    vec![
+        asked("Arrume a loja"),
+        command("c0", "ls", "Cargo.toml\nsrc", Done),
+        Item::Tool(tool("r0", "read", "Read /exemplo/proj-a/src/loja.rs", Done)),
+        said("Vou mudar a loja."),
+        Item::Tool(edit),
+        said("Agora a tela."),
+        Item::Tool(look),
+        said("E os usos."),
+        Item::Tool(agent),
+        Item::TurnEnd {
+            secs: 75,
+            stop: "end_turn".into(),
+        },
+        asked("Rode os testes"),
+        command("c1", "cargo test", "erro: não compila", Failed),
+        said("Falhou; de novo."),
+        command("c2", "cargo test --all", "", Running),
+    ]
+}
+
+fn on_the_board(status: ToolStatus) -> Item {
+    let input = json!({"card": 12, "lane": "validating", "note": "Pronto para conferir: a lista rola sem pular."});
+    Item::Tool(moe(
+        "board_move",
+        input,
+        "card is now in validating",
+        status,
+    ))
+}
+
+/// What was done on the board, and runs in each state.
+pub(super) fn cards() -> Vec<Item> {
+    let runs = ["r1", "r2", "r3", "r4", "r5"].map(|id| Item::Tool(run(id)));
+    let mut all = vec![
+        asked("Siga com o card"),
+        on_the_board(ToolStatus::Done),
+        on_the_board(ToolStatus::Failed),
+        note("[moe] card EXA-12 \"Medir a rolagem\" moved building → ready: conferido"),
+    ];
+    all.extend(runs);
+    all.push(run_ended("r9"));
+    all.push(on_the_board(ToolStatus::Running));
+    all
+}
+
+/// Five runs: one with a total, one with none, one that waits, one that ended and one that failed.
+pub(super) fn runs() -> SessionTasks {
+    let one = |id: &str, label: &str, kind, state: State| TaskItem {
+        id: id.into(),
+        label: label.into(),
+        args: "-p proj-a".into(),
+        kind,
+        state,
+        why: None,
+        progress: None,
+        secs: 72,
+        ended_ago: state.ended().then_some(40),
+        session: Some("s0".into()),
+        card: None,
+        host: None,
+        slot: None,
+        moe: false,
+        log: None,
+        result: None,
+        errors: vec![],
+    };
+    let going = |phase: &str, total| Progress {
+        phase: phase.into(),
+        item: None,
+        done: Some(1_116),
+        total,
+    };
+    let mine = vec![
+        TaskItem {
+            progress: Some(going("Testing", Some(2_232))),
+            ..one("r1", "nextest", Kind::Test, State::Running)
+        },
+        TaskItem {
+            progress: Some(going("Clippy", None)),
+            ..one("r2", "clippy", Kind::Lint, State::Running)
+        },
+        TaskItem {
+            why: Some(Why::Behind {
+                queue: "test".into(),
+                place: 2,
+                head: Some("PRB-31".into()),
+                head_card: Some(31),
+            }),
+            ..one("r3", "nextest", Kind::Test, State::Queued)
+        },
+        TaskItem {
+            result: Some("2212 passed, 20 skipped".into()),
+            ..one("r4", "nextest", Kind::Test, State::Done)
+        },
+        TaskItem {
+            errors: [
+                "error[E0308]: mismatched types",
+                " --> src/loja.rs:12:5",
+                "e3",
+                "e4",
+                "e5",
+            ]
+            .map(String::from)
+            .into(),
+            ..one("r5", "clippy", Kind::Lint, State::Failed)
+        },
+    ];
+    SessionTasks {
+        mine,
+        queues: vec![QueueSum {
+            kind: Kind::Test,
+            running: 1,
+            cap: 3,
+            waiting: 2,
+            last: None,
+        }],
+        heavy: (2, 5, 1),
+        ..SessionTasks::default()
+    }
+}
+
+fn file(name: &str, size: u64) -> FileRef {
+    FileRef {
+        path: format!("/exemplo/proj-a/{name}"),
+        name: name.into(),
+        size,
+        kind: FileKind::File,
+        unreachable: false,
+    }
+}
+
+fn permission(questions: Vec<moe_core::Question>, answer: Option<&str>) -> Item {
+    Item::Permission(Permission {
+        rpc_id: RpcId::Num(1),
+        title: "cargo test".into(),
+        command: Some("cargo test".into()),
+        tool: None,
+        target: None,
+        session_always: false,
+        options: vec![],
+        answer: answer.map(Into::into),
+        questions,
+        picked: vec![],
+        page: 0,
+        other: vec![],
+        skipped: vec![],
+        cursor: 0,
+        council: None,
+    })
+}
+
+/// Everything that is neither a step nor a card.
+pub(super) fn things() -> Vec<Item> {
+    let step = |content: &str, status| Step {
+        content: content.into(),
+        status,
+    };
+    let question = moe_core::Question {
+        header: "Cor".into(),
+        question: "Qual cor?".into(),
+        multi: false,
+        options: vec![("Azul".into(), String::new())],
+        previews: vec![],
+    };
+    vec![
+        Item::Chapter {
+            title: "Primeira parte".into(),
+        },
+        system("orchestrator", "Siga o plano do card.\n\nCom calma."),
+        Item::User {
+            text: "Uma linha do pedido.\n".repeat(20),
+            images: vec![
+                picture(),
+                design(Some("Botão"), "120 × 40"),
+                design(None, ""),
+            ],
+            files: vec![file("dados.csv", 2_048)],
+            at: 1_700_000_000,
+            system: None,
+        },
+        Item::Thought {
+            text: "Pensei no caminho.\nE em outro.".into(),
+            at: 0,
+            ms: 65_000,
+        },
+        Item::Plan(vec![
+            step("Ler", StepStatus::Done),
+            step("Mudar", StepStatus::Running),
+            step("Conferir tudo", StepStatus::Pending),
+        ]),
+        said(&format!(
+            "Veja:\n\n```svg\n{DRAWING}\n```\n\n```chart\n{}\n```\n\n```chart\n{}\n```\n\n```chart\n{}\n```\n\n```mermaid\ngraph TD; a-->b\n```\n\nFim.",
+            r#"{"type":"bar","title":"Vendas","data":[{"label":"a","value":3},{"label":"b","value":5}]}"#,
+            r#"{"type":"area","title":"Visitas","data":[{"label":"seg","value":3},{"label":"ter","value":9},{"label":"qua","value":5}]}"#,
+            r#"{"type":"pie","title":"Origem","data":[{"label":"busca","value":60},{"label":"rede","value":30},{"label":"outros","value":10}]}"#
+        )),
+        permission(vec![], Some("Permitir")),
+        permission(vec![question.clone()], Some("Azul")),
+        permission(vec![question], None),
+        Item::Orchestrator {
+            decision: Decision::Continue(Next::Verify),
+            sent: true,
+        },
+        Item::Orchestrator {
+            decision: Decision::Continue(Next::Resume),
+            sent: false,
+        },
+        Item::Artifact {
+            id: "painel".into(),
+            version: 2,
+        },
+        Item::Files {
+            caption: "As telas".into(),
+            files: vec![
+                file("tela.svg", 900),
+                file("sumiu.png", 900),
+                file("nota.pdf", 9_000),
+            ],
+        },
+        Item::BotReply {
+            bot: "b".into(),
+            name: "Revisor".into(),
+            avatar: None,
+            text: "Está **certo**.".into(),
+            at: 0,
+            tools: 0,
+        },
+        Item::Migrated {
+            from: "claude".into(),
+            to: "codex".into(),
+        },
+        Item::Compact {
+            done: true,
+            from: 150_000,
+            to: Some(20_000),
+            idle: false,
+        },
+        Item::Error {
+            text: "You've hit your limit · resets 9pm".into(),
+        },
+        Item::Error {
+            text: "the agent exited".into(),
+        },
+        Item::Unknown,
+        Item::Compact {
+            done: false,
+            from: 0,
+            to: None,
+            idle: false,
+        },
+    ]
+}
+
+/// The agent was just asked, and a thought before that is closed.
+pub(super) fn thinking() -> Vec<Item> {
+    vec![
+        asked("Oi"),
+        Item::Thought {
+            text: "Uma saudação.".into(),
+            at: 0,
+            ms: 4_000,
+        },
+        said("Olá!"),
+        asked("Arrume a loja"),
+    ]
+}
+
+/// Two messages wait for the agent: one it will read in this turn, and one with a picture and no hurry.
+pub(super) fn queue() -> Vec<QueuedMessage> {
+    let one = |id: u64, text: &str, steering| QueuedMessage {
+        id,
+        text: text.into(),
+        images: 0,
+        files: 0,
+        system: None,
+        steering,
+        changing: false,
+    };
+    vec![
+        one(7, "Use a cor nova.", true),
+        QueuedMessage {
+            images: 1,
+            files: 2,
+            ..one(8, "Depois confira a vitrine.", false)
+        },
+        // What Moe wrote itself is not shown.
+        QueuedMessage {
+            system: Some("note".into()),
+            ..one(9, "[moe] nota interna", false)
+        },
+    ]
+}
+
+/// A chat with the companion and a project: who goes on, who answers whom, and who failed.
+pub(super) fn group() -> Vec<Item> {
+    let asked = |text: &str, at| Item::User {
+        text: text.into(),
+        images: vec![],
+        files: vec![],
+        at,
+        system: None,
+    };
+    let replied = |bot: &str, name: &str, text: &str, at, tools| Item::BotReply {
+        bot: bot.into(),
+        name: name.into(),
+        avatar: None,
+        text: text.into(),
+        at,
+        tools,
+    };
+    let start = 1_700_000_000;
+    vec![
+        asked("Alguém mexeu na vitrine?", start),
+        asked("Ela abriu diferente hoje.", start + 60),
+        replied("fujoshi", "Fujoshi", "Eu **não** fui.", start + 90, 0),
+        replied(
+            "project:/exemplo/proj-a",
+            "proj-a",
+            "Fui eu: troquei a cor do botão.",
+            start + 120,
+            3,
+        ),
+        asked(
+            "> ↪ proj-a: Fui eu: troquei a cor do botão.\nPode manter.",
+            start + 900,
+        ),
+        Item::Error {
+            text: "Não há projeto chamado \"proj-z\" aqui.".into(),
+        },
+        replied("ana", "Ana", "Gostei também.", start + 960, 0),
+    ]
+}

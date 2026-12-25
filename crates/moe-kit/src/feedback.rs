@@ -4,10 +4,7 @@ use rune::{Beat, Easing, El, Icon, LoopSpec, Sequence, col, el, icon, row, text}
 use rune_kit::{Kit, Progress};
 
 use crate::motion::{fade, moves};
-use crate::values::{GLYPH_MD, LEAD_SM, RAD_SM, SP_2, SP_3, TALK_W};
-
-/// Enough for a soft movement, and half the work of a screen's 60.
-const RATE: f32 = 30.0;
+use crate::values::{GLYPH_MD, LEAD_SM, LOOP_RATE, RAD_SM, SP_2, SP_3, TALK_W};
 
 /// `lines` bars where words will be, the last one shorter. A shine passes over them.
 pub fn skeleton(k: &Kit, lines: usize) -> El {
@@ -38,7 +35,7 @@ fn shine(k: &Kit) -> Option<El> {
         .looping(
             LoopSpec::slide(1.4, [-1.0, 0.0], [1.0, 0.0])
                 .easing(Easing::LINEAR)
-                .fps(RATE),
+                .fps(LOOP_RATE),
         );
     let window = el()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -72,7 +69,7 @@ pub fn progress(k: &Kit, label: &str, value: Option<f32>) -> El {
             .looping(
                 LoopSpec::slide(1.6, [-1.0 / TILES as f32, 0.0], [0.0, 0.0])
                     .easing(Easing::LINEAR)
-                    .fps(RATE),
+                    .fps(LOOP_RATE),
             );
         let said = value.map(|v| format!("{}%", (v.clamp(0.0, 1.0) * 100.0).round()));
         let words = |s: String| text(s).font(k.ty.text_small).color(k.c.text_base);
@@ -180,9 +177,9 @@ pub fn loader(k: &Kit, label: &str) -> El {
         el().children(TURNS.map(|(i, beats)| {
             drawn(i)
                 .absolute(0.0, 0.0)
-                .looping(LoopSpec::sequence(Sequence::new(beats).repeating()).fps(RATE))
+                .looping(LoopSpec::sequence(Sequence::new(beats).repeating()).fps(LOOP_RATE))
         }))
-        .looping(LoopSpec::rotation(4.8).fps(RATE))
+        .looping(LoopSpec::rotation(4.8).fps(LOOP_RATE))
     };
     el().size(GLYPH_MD, GLYPH_MD)
         .role("progressbar")

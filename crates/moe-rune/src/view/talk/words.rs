@@ -1,0 +1,251 @@
+//! What a person and an agent say: text with its links, drawings, charts and pictures.
+
+use std::rc::Rc;
+
+use moe_core::steps::fence;
+use moe_core::{ChartKind, FileKind, FileRef, Img, Segment, code, present, say, segments};
+use moe_i18n::I18n;
+use moe_kit::button::quiet_icon;
+use moe_kit::talk::{self as look, Plot};
+use moe_kit::{DRAWING_H, IMAGE_H, SP_1, SP_2, SP_5, STRIP_H, code_pill, icons};
+use rune::{El, Link, PillStyle, Tx, col, row, text};
+use rune_kit::{IconButton, Kit, Markdown};
+
+use super::{Talk, turn};
+use crate::app::{State, Surface};
+use crate::cards::{self, Card, Cards};
+use crate::talk::{Mark, Picture, drawing};
+
+/// The cards the words of a conversation may name.
+pub(in crate::view) struct Known {
+    pub(super) cards: Cards,
+    project: Option<String>,
+    rev: u64,
+}
+
+impl Known {
+    pub(in crate::view) fn new(s: &State, key: &str) -> Self {
+        let cards = s.model.cards.shown().cloned().unwrap_or_default();
+        let info = s.model.session(key);
+        Self {
+            project: info.and_then(|i| {
+                let own = i.place.as_ref().and_then(|p| p.project.clone());
+                own.or_else(|| cards::project_of(&cards, i))
+            }),
+            cards,
+            rev: s.model.cards_rev,
+        }
+    }
+}
+
+fn card_pill(k: &Kit, card: &Card) -> PillStyle {
+    code_pill(
+        k.dark,
+        code::colour_of(&card.project, moe_kit::PROJECT_INKS),
+    )
+}
+
+fn follow(s: &mut State, target: &str, tx: &mut Tx) {
+    if let Some(id) = cards::id_of(target) {
+        s.surface = Some(Surface::Card(id));
+    } else if let Err(error) = tx.open_url(target) {
+        tracing::warn!(%error, "a link did not open");
+    }
+}
+
+/// A button that copies `said`.
+pub(super) fn copy(t: Talk<'_>, key: &str, name: &str, said: Rc<str>) -> El {
+    copy_words(t.i(), t.k, key, name, said)
+}
+
+pub(super) fn copy_words(i: &I18n, k: &Kit, key: &str, name: &str, said: Rc<str>) -> El {
+    let button = IconButton::new(&icons::COPY_SIMPLE)
+        .label(i.t(name))
+        .on_press(move |_: &mut State, tx: &mut Tx| tx.copy(said.to_string()));
+    quiet_icon(k, key, button).size(SP_5, SP_5)
+}
+
+/// An agent's words. A card's code is a link drawn as a chip; Rune leaves code and written links alone.
+pub(super) fn markdown(t: Talk<'_>, k: &Kit, key: String, said: &str, live: bool) -> El {
+    let known = t.known;
+    let (cards, project) = (known.cards.clone(), known.project.clone());
+    let (named, painted, kit) = (known.cards.clone(), known.cards.clone(), k.clone());
+    let copy_name = t.i().t("act-copy-content");
+    let (inside, frame_kit, frame_key) = (key.clone(), k.clone(), (k.dark, copy_name.clone()));
+    let words = Markdown::new(said)
+        .key(key)
+        .text_links((known.rev, project.clone()), move |run: &str| {
+            cards::text_links(&cards, project.as_deref(), run)
+        })
+        .link_pill(move |url| {
+            let card = painted.get(&cards::id_of(url)?)?;
+            Some((card_pill(&kit, card), None))
+        })
+        .link_pill_key((known.rev, k.dark))
+        .link_help(move |url| Some(named.get(&cards::id_of(url)?)?.title.clone()))
+        .link_help_key(known.rev)
+        .on_link_tx(follow)
+        .code_frame(move |block, code| {
+            let source: Rc<str> = code.source.into();
+            let button = IconButton::new(&icons::COPY_SIMPLE)
+                .label(copy_name.clone())
+                .on_press(move |_: &mut State, tx: &mut Tx| tx.copy(source.to_string()));
+            let key = format!("{inside}-copy-{}", code.index);
+            let button = quiet_icon(&frame_kit, &key, button).size(SP_5, SP_5);
+            look::cornered(block, button)
+        })
+        .code_frame_key(frame_key);
+    look::said(k, words, live)
+}
+
+/// A person's words, as they were typed, with the same chips.
+pub(super) fn typed(k: &Kit, known: &Known, said: &str) -> El {
+    let named = cards::links(&known.cards, known.project.as_deref(), said);
+    let words = text(said.to_string()).selectable(true);
+    let words = named.into_iter().fold(words, |words, (at, id)| {
+        let card = &known.cards[&id];
+        let link = Link::new(at.clone(), cards::target(id)).help(card.title.clone());
+        words.pill(at, card_pill(k, card)).link(link)
+    });
+    words.on_link(follow)
+}
+
+/// A picture of the conversation, or why it is not there yet.
+fn picture(t: Talk<'_>, of: &Picture, name: &str, high: f32) -> El {
+    let image = t.s.images.get(of);
+    let refused =
+        t.s.model
+            .pictures
+            .get(of)
+            .is_some_and(|p| p.error().is_some());
+    let broken = image.is_some_and(|i| i.error().is_some());
+    let why = if refused || broken {
+        "image-failed"
+    } else {
+        "image-loading"
+    };
+    look::picture(t.k, name, image, high, t.i().t(why))
+}
+
+pub(super) fn pictures(t: Talk<'_>, key: String, all: &[(Picture, String)]) -> Option<El> {
+    match all {
+        [] => None,
+        [(one, name)] => Some(picture(t, one, name, IMAGE_H)),
+        many => {
+            let cells = many.iter().map(|(p, name)| picture(t, p, name, STRIP_H));
+            Some(look::strip(key, cells.collect()))
+        }
+    }
+}
+
+pub(super) fn named(t: Talk<'_>, images: &[Img]) -> Vec<(Picture, String)> {
+    let name = |n: usize| t.i().ta("rune-picture", &[("n", (n + 1).into())]);
+    let all = images.iter().enumerate();
+    all.map(|(n, i)| (Picture::of(i), name(n))).collect()
+}
+
+pub(super) fn answer(t: Talk<'_>, from: usize, said: &str, images: &[Img], live: bool) -> El {
+    // Sessions of before kept an error of the service as an answer.
+    if images.is_empty()
+        && let Some(error) = say::legacy_error_text(said)
+    {
+        return super::items::trouble(t, from, error);
+    }
+    let parts = segments(said).into_iter().enumerate().map(|(n, part)| {
+        let key = format!("answer-{from}-{n}");
+        match part {
+            Segment::Text(said) => markdown(t, t.k, key, &said, live),
+            Segment::Svg(svg) => {
+                let name = t.i().ta("rune-picture", &[("n", (n + 1).into())]);
+                picture(t, &Picture::of(&drawing(&svg)), &name, DRAWING_H)
+            }
+            Segment::Mermaid(source) => look::source_box(t.k, "mermaid", &fence(&source, "")),
+            Segment::Chart(chart) => {
+                let plot = match chart.kind {
+                    ChartKind::Bar => Plot::Bars,
+                    ChartKind::Line => Plot::Line,
+                    ChartKind::Area => Plot::Area,
+                    ChartKind::Pie => Plot::Pie,
+                };
+                look::chart(t.k, key, chart.title, &chart.points, plot)
+            }
+        }
+    });
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(SP_2)
+        .children(parts)
+        .children(pictures(t, format!("pictures-{from}"), &named(t, images)))
+}
+
+pub(super) fn file_of(t: Talk<'_>, f: &FileRef) -> El {
+    let about = if f.kind == FileKind::Dir {
+        t.i().t("file-folder")
+    } else {
+        moe_core::text::fmt_bytes(f.size)
+    };
+    look::file(t.k, icons::at(present::file_icon(f)), f.name.clone(), about)
+}
+
+/// What a person sent.
+pub(super) struct Sent<'a> {
+    pub text: &'a str,
+    pub images: &'a [Img],
+    pub files: &'a [FileRef],
+    pub at: u64,
+}
+
+/// What came with it: its pictures, the pieces of a design and the files.
+pub(super) fn with_sent(t: Talk<'_>, at: usize, m: &Sent<'_>) -> Vec<El> {
+    let (designs, images): (Vec<_>, Vec<_>) =
+        (m.images.iter().cloned()).partition(|i| i.design.is_some());
+    let designs = designs.iter().enumerate().filter_map(|(n, i)| {
+        let d = i.design.as_ref()?;
+        let path = match &d.layer {
+            Some((_, layer)) => format!("{} › {layer}", d.frame_name),
+            None => d.frame_name.clone(),
+        };
+        let bare = d.facts.is_empty();
+        let note = bare.then(|| t.i().t("design-chip-unavailable"));
+        let image = t.s.images.get(&Picture::of(i));
+        let key = format!("design-{at}-{n}");
+        Some(look::design(t.k, key, image, d.name().into(), path, note))
+    });
+    let pictures = pictures(t, format!("pictures-{at}"), &named(t, &images));
+    pictures
+        .into_iter()
+        .chain(designs)
+        .chain(m.files.iter().map(|f| file_of(t, f)))
+        .collect()
+}
+
+pub(super) fn sent(t: Talk<'_>, at: usize, m: Sent<'_>) -> El {
+    let (k, i, mark) = (t.k, t.i(), Mark::Item(at));
+    let long = say::is_long(m.text);
+    let cut = long && !t.is_open(mark, None);
+    let more = long.then(|| {
+        let name = i.t(if cut { "show-more" } else { "show-less" });
+        look::quiet_link(k, format!("more-{at}"), name).on_press(turn(mark))
+    });
+    let bubble =
+        (!m.text.is_empty()).then(|| look::bubble(k, typed(k, t.known, m.text), cut, more));
+    let date = say::sent_now(i, m.at).map(|d| {
+        let date = text(d).font(k.ty.text_small).color(k.c.text_faint);
+        date.pr(SP_2)
+    });
+    let actions = row()
+        .h(SP_5)
+        .gap(SP_1)
+        .items_center()
+        .children(date)
+        .child(copy(t, &format!("copy-{at}"), "u-copy", m.text.into()));
+    col()
+        .w_full()
+        .items_end()
+        .gap(SP_1)
+        .hover_group()
+        .children(with_sent(t, at, &m))
+        .children(bubble)
+        .child(look::on_hover(actions))
+}

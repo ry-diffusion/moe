@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use moe_kit::check::{Broken, Rule, broken};
+use moe_kit::check::broken;
 use moe_kit::{WINDOW, WINDOW_MIN};
 use moe_rune::app::app;
 use moe_rune::fixture::{Scenario, state};
@@ -33,11 +33,6 @@ fn said(program: &mut Command) -> String {
 
 const FRAME: f64 = 1.0 / 30.0;
 
-/// MOE-1102: in the smallest window the bubble of the person's message goes past the left of the conversation. Its correction takes this away.
-fn known(size: (f32, f32), found: &Broken) -> bool {
-    size == WINDOW_MIN && found.rule == Rule::TextCut && format!("{found:?}").contains("\"Pedido ")
-}
-
 /// The rules of every screen (`moe_kit::check`), in both themes; the smallest window is where things are cut and pushed out.
 fn keeps_the_rules(scene: &str, secs: f64) {
     for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
@@ -48,8 +43,7 @@ fn keeps_the_rules(scene: &str, secs: f64) {
         for _ in 0..(secs / FRAME) as usize {
             rt.frame(FRAME);
         }
-        let mut found = broken(&rt, part);
-        found.retain(|b| !known(size, b));
+        let found = broken(&rt, part);
         assert!(
             found.is_empty(),
             "in {scene}, {size:?}, dark: {dark}: {found:#?}"
@@ -117,6 +111,20 @@ fn every_state_is_drawn() {
         ("selection", "3", "2 selecionados"),
         ("renaming", "3", "rename"),
         ("archived", "3", "Arquivada"),
+        // Each kind of item, closed and open (their parts are in the tree only when they are on screen).
+        ("steps", "3", "tool-13"),
+        ("steps-open", "3", "output-11"),
+        ("cards", "3", "2º"),
+        ("cards-open", "3", "run-8"),
+        ("things", "3", "item-18"),
+        ("things-open", "3", "Compactando"),
+        ("thinking", "3", "thinking"),
+        ("starting", "3", "Iniciando Claude Code…"),
+        ("queue", "3", "Entrando no turno"),
+        ("group", "3", "usou 3 ferramentas"),
+        ("step-whole", "3", "whole-part-11-1"),
+        ("older", "3", "conversation-older"),
+        ("older-failed", "3", "older-failed"),
         ("project-menu", "3", "project-stop"),
         ("project-menu-remote", "3", "Só dá para fazer no computador"),
         ("group-menu", "3", "group-rename"),

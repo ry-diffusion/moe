@@ -24,6 +24,7 @@ pub mod github;
 mod project;
 mod session;
 mod sidebar;
+mod talk;
 
 pub(crate) use conversation::talk_key;
 pub(crate) use sidebar::arrows;
@@ -57,6 +58,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     github::github(s, &k, &mut layer, cx.window_size());
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
+    talk::whole(s, &k, &mut layer, cx.window_size());
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
@@ -205,6 +207,9 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::RepositoryInvalid) => s.i18n.t("why-repository"),
         Some(Reason::PersonInvalid) => s.i18n.t("why-person"),
         Some(Reason::PrivateListMissing) => s.i18n.t("why-private-list"),
+        Some(Reason::QueuedGone) => s.i18n.t("why-queued-gone"),
+        Some(Reason::AgentRefused) => s.i18n.t("why-agent-refused"),
+        Some(Reason::SuggestionGone) => s.i18n.t("why-suggestion-gone"),
         Some(Reason::CardWithPerson) => s.i18n.t("why-card-with-person"),
         _ => said.to_string(),
     }
@@ -285,8 +290,15 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Sessions => "sessions-retry",
         Read::Projects => "projects-retry",
         Read::Conversation(_) => "conversation-retry",
+        Read::Older(..) => "older-retry",
         Read::Cards => "cards-retry",
-        Read::Digest(_) | Read::Search(_) | Read::Branches(_) | Read::Notices => "read-retry",
+        Read::Digest(_)
+        | Read::Search(_)
+        | Read::Branches(_)
+        | Read::Notices
+        | Read::Picture(_)
+        | Read::Tasks(_)
+        | Read::Queue(_) => "read-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
     }

@@ -132,7 +132,68 @@ pub const SUMMARY_W: f32 = z(280.0);
 /// The pointer rests this long on a row before its summary shows, and is this long away before it goes.
 pub const REST: std::time::Duration = std::time::Duration::from_millis(450);
 pub const REST_AWAY: std::time::Duration = std::time::Duration::from_millis(120);
-pub const TALK_W: f32 = z(600.0);
+
+// The conversation: `chat.rs`, `chat_look.rs`, `items.rs`, `tools.rs`, `iobox.rs`, `task_card.rs` and `present.rs`.
+/// The column of a conversation, and the space above each of its rows and above the first.
+pub const TALK_W: f32 = z(768.0);
+pub const TALK_GAP: f32 = LEAD_BASE / 2.0;
+pub const TALK_TOP: f32 = z(24.0);
+/// A long message of the person shows this much, and its last lines fade.
+pub const CUT_H: f32 = 9.5 * LEAD_BASE;
+pub const CUT_FADE: f32 = 2.0 * LEAD_BASE;
+/// What an open step shows of the command, of the output and of a subagent's calls, and what an open thought shows, before it scrolls.
+pub const INPUT_H: f32 = z(160.0);
+pub const OUTPUT_H: f32 = z(400.0);
+pub const STEPS_H: f32 = z(240.0);
+pub const THOUGHT_H: f32 = z(260.0);
+/// The tallest picture, alone and in a strip, and the room of one that is not here yet.
+pub const IMAGE_H: f32 = z(448.0);
+pub const STRIP_H: f32 = z(240.0);
+pub const PICTURE_W: f32 = z(240.0);
+pub const PICTURE_H: f32 = z(160.0);
+/// A drawing the agent wrote.
+pub const DRAWING_H: f32 = z(420.0);
+pub const CHART_H: f32 = z(240.0);
+pub const THUMB_H: f32 = LEAD_BASE;
+pub const THUMB_W: f32 = z(40.0);
+pub const FILE_W: f32 = z(440.0);
+pub const FILE_ICON: f32 = z(36.0);
+pub const PLAN_W: f32 = z(56.0);
+/// The light over the bar of a plan that is worked on: how strong it is, and the seconds it takes to cross.
+pub const BAND_INK: f32 = 0.75;
+pub const BAND: f64 = 1.6;
+/// A pie's names are this far from it, and at most this wide.
+pub const PIE_GAP: f32 = 15.0;
+pub const PIE_NAME_W: f32 = z(120.0);
+/// A piece of a design (`design_chip.rs`).
+pub const DESIGN_W: f32 = 380.0;
+pub const DESIGN_ICON: f32 = z(56.0);
+pub const DESIGN_FILL: f32 = 0.4;
+/// A message that waits in the queue is this faint.
+pub const QUEUED_INK: f32 = 0.60;
+/// The author's initial beside a quote (`group_view.rs`).
+pub const QUOTE_FACE: f32 = z(16.0);
+/// The dialog with all of what went in a step and came out (`iobox.rs`), and how much of each shows before it scrolls.
+pub const WHOLE_W: f32 = z(900.0);
+pub const WHOLE_H: f32 = z(360.0);
+/// The bar of a run, and the piece that crosses it when nobody knows how far it is.
+pub const BAR: f32 = z(2.0);
+pub const PIECE: f32 = 0.3;
+/// A place of a queue.
+pub const SQUARE: f32 = z(7.0);
+/// The rule beside an open thought.
+pub const RULE: f32 = 2.0;
+/// Under a paragraph: 0.75 of the size of the letters.
+pub const PARAGRAPH_GAP: f32 = 0.75 * TXT_BASE;
+pub const CODE_PAD: f32 = 14.0;
+/// A light goes over words that say something goes on in this many seconds.
+pub const SHIMMER: f64 = 3.0;
+/// A word that just came is all there after this many seconds.
+pub const WORD_FADE: f32 = 0.15;
+/// Enough for a soft movement, and half the work of a screen's 60.
+pub const LOOP_RATE: f32 = 30.0;
+/// The page above is asked for this long before the first row shows.
+pub const NEAR_TOP: f32 = z(600.0);
 /// Your message's bubble is at most this wide.
 pub const BUBBLE_W: f32 = z(512.0);
 /// A guess for a row not measured yet; Rune corrects it when the row is laid out.
@@ -203,7 +264,7 @@ pub(crate) fn initial_fill(dark: bool, folder: &str) -> Color {
 }
 
 /// Every part from 0 to 1, as GPUI's `hsla`.
-fn hsl(h: f32, s: f32, l: f32) -> Color {
+pub(crate) fn hsl(h: f32, s: f32, l: f32) -> Color {
     let a = s * l.min(1.0 - l);
     let part = |n: f32| {
         let k = (n + h * 12.0) % 12.0;
@@ -630,6 +691,64 @@ mod tests {
             ".pl(z(SP_2) + z(",
             TOAST_INDENT - SP_2,
         ),
+        ("talk column", "chat.rs", "COLUMN: f32 = ", TALK_W),
+        (
+            "talk top",
+            "chat.rs",
+            "-> f32 {\n    if first {\n        ",
+            TALK_TOP,
+        ),
+        ("bubble", "chat_look.rs", "USER_MAX_W: f32 = ", BUBBLE_W),
+        (
+            "command",
+            "tools.rs",
+            "div().w_full().min_w_0().max_h(z(",
+            INPUT_H,
+        ),
+        ("output", "tools.rs", "t.id), ", OUTPUT_H),
+        ("subagent", "tools.rs", ".max_h(z(", STEPS_H),
+        ("thought", "items.rs", ".max_h(z(", THOUGHT_H),
+        ("picture", "iobox.rs", "IMAGE_MAX_H: f32 = ", IMAGE_H),
+        ("strip", "iobox.rs", "STRIP_H: f32 = ", STRIP_H),
+        (
+            "no picture, wide",
+            "iobox.rs",
+            "PLACEHOLDER_W: f32 = ",
+            PICTURE_W,
+        ),
+        (
+            "no picture, high",
+            "iobox.rs",
+            "PLACEHOLDER_H: f32 = ",
+            PICTURE_H,
+        ),
+        ("drawing", "items.rs", "svg_view(svg, ", DRAWING_H),
+        ("chart", "artifacts.rs", "div().w_full().h(z(", CHART_H),
+        ("thumb", "chat_look.rs", "THUMB_MAX_W: f32 = ", THUMB_W),
+        ("file", "present.rs", ".max_w(z(", FILE_W),
+        ("file icon", "present.rs", ".size(z(", FILE_ICON),
+        (
+            "plan bar",
+            "items.rs",
+            "\"plan-track\".into()).relative().overflow_hidden().w(z(",
+            PLAN_W,
+        ),
+        ("design", "design_chip.rs", ".size(z(", DESIGN_ICON),
+        ("quote face", "group_view.rs", "false, &who, ", QUOTE_FACE),
+        (
+            "whole step",
+            "iobox.rs",
+            "open_dialog(window, cx, title, ",
+            WHOLE_W,
+        ),
+        (
+            "whole step, high",
+            "iobox.rs",
+            "format!(\"io-dlg-{k}-{n}\"), ",
+            WHOLE_H,
+        ),
+        ("queue place", "tasks_chip.rs", "SQ: f32 = ", SQUARE),
+        ("run icon", "task_card.rs", "const IC: f32 = ", GLYPH),
     ];
 
     #[test]

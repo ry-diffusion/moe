@@ -3,19 +3,24 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use moe_core::{Tool, ToolStatus};
+use moe_core::ToolStatus;
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
-    BoardSnapshotReply, BranchesReply, CardView, Command, Envelope, ErrorCode, Event, GithubBoard,
-    GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp, Markdown, Notice, NoticesReply,
-    PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, Reason, Reply, RequestId,
-    ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted,
-    SessionStatus, SessionsReply, SidebarLayout, TranscriptPage,
+    BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Envelope, ErrorCode, Event,
+    GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp, Markdown, Notice,
+    NoticesReply, PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, QueuedAction,
+    QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest,
+    SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply, SidebarLayout,
+    TranscriptPage,
 };
 use rune::Waker;
 
 use crate::app::{Connection, State};
+use crate::talk::Mark;
+
+mod kinds;
+pub use kinds::{run, run_ended, tool};
 
 /// The length of the made-up conversation, and what the scrolling is measured on.
 pub const ITEMS: usize = 5_000;
@@ -42,6 +47,33 @@ pub enum Scenario {
     SearchFails,
     /// 500 sessions in 20 projects.
     Many,
+    /// A short conversation with each kind of step, of card, and of everything else; and one where the agent has just been asked.
+    Steps,
+    Cards,
+    Things,
+    Thinking,
+    /// The agent of a conversation that ended with an answer is starting again.
+    Starting,
+    /// The one where it was asked, with messages that wait for the agent; and a chat with several participants.
+    Queue,
+    Group,
+    /// The page above the first one never comes, or is refused.
+    OlderNoAnswer,
+    OlderFails,
+}
+
+/// The conversation of a scenario.
+pub fn transcript(scenario: Scenario) -> Vec<Item> {
+    match scenario {
+        Scenario::ConversationEmpty => Vec::new(),
+        Scenario::Steps => kinds::steps(),
+        Scenario::Cards => kinds::cards(),
+        Scenario::Things => kinds::things(),
+        Scenario::Thinking | Scenario::Queue => kinds::thinking(),
+        Scenario::Starting => kinds::thinking().drain(..3).collect(),
+        Scenario::Group => kinds::group(),
+        _ => (0..ITEMS).map(item).collect(),
+    }
 }
 
 const PROJECTS: [&str; 4] = [
@@ -142,6 +174,26 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
             };
             (projects, (0..500).map(one).collect())
         }
+        Scenario::Starting => {
+            let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
+            sessions[0].status = SessionStatus::Connecting;
+            (projects(), sessions)
+        }
+        Scenario::Group => {
+            let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
+            sessions[0].place = Some(SessionPlace {
+                role: "chat".into(),
+                in_chats: true,
+                ..SessionPlace::default()
+            });
+            sessions[0].status = SessionStatus::Idle;
+            // The orchestrator of the project that takes part.
+            sessions[1].place = Some(SessionPlace {
+                role: "coordinator".into(),
+                ..SessionPlace::default()
+            });
+            (projects(), sessions)
+        }
         _ => (projects(), (0..SESSIONS).map(session).collect()),
     }
 }
@@ -152,6 +204,27 @@ pub fn session_key(i: usize) -> String {
 
 pub(crate) fn scene(s: &mut State, scenario: Scenario, open: bool) {
     scene_on(s, &TestHost::new(scenario), open);
+}
+
+/// A short conversation with these parts open.
+pub(crate) fn talk(s: &mut State, scenario: Scenario, then: fn(&mut State, f64)) {
+    scene(s, scenario, true);
+    s.once_listed = Some(then);
+}
+
+/// Opens every step and card of the conversation.
+pub(crate) fn open_all(s: &mut State, now: f64) {
+    for at in 0..64 {
+        for mark in [Mark::Item(at), Mark::Group(at)] {
+            s.send(now, crate::model::Event::Mark(mark));
+        }
+    }
+}
+
+/// A conversation whose first page is small, with the reader at its start.
+pub(crate) fn from_the_middle(s: &mut State, scenario: Scenario) {
+    scene(s, scenario, true);
+    s.model.page = 3;
 }
 
 /// Nothing was read yet and there is no connection.
@@ -274,6 +347,8 @@ struct Inner {
     /// The branch every folder is on.
     branch: String,
     notices: Vec<Notice>,
+    /// What waits for the agent of every session.
+    queue: Vec<QueuedMessage>,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
@@ -301,6 +376,8 @@ fn is_write(cmd: &Command) -> bool {
             | Command::DismissNotice { .. }
             | Command::ActNotice { .. }
             | Command::SetGithubBoard { .. }
+            | Command::SendSuggestion { .. }
+            | Command::ActOnQueued { .. }
     )
 }
 
@@ -312,6 +389,11 @@ impl TestHost {
             sessions,
             branch: BRANCHES[0].into(),
             notices: notices(),
+            queue: if scenario == Scenario::Queue {
+                kinds::queue()
+            } else {
+                Vec::new()
+            },
             wrote: Vec::new(),
             scenario,
             waker: None,
@@ -483,6 +565,22 @@ impl Inner {
                 notices: self.notices.clone(),
             }
             .into()),
+            Command::GetComposer { .. } => Ok(Composer {
+                agent: "claude".into(),
+                account: None,
+                model: None,
+                effort: None,
+                perm_mode: "default".into(),
+                perm_modes: vec![],
+                unstarted: false,
+                engines: vec![],
+                commands: vec![],
+                suggestion: None,
+                asleep_until: None,
+                queued: self.queue.clone(),
+                watches: vec![],
+            }
+            .into()),
             _ => answer(cmd, self.scenario),
         };
         self.answer(id, done);
@@ -548,6 +646,41 @@ impl Inner {
                 told.for_each(|n| n.open = false);
                 Ok(Reply::Ack)
             }
+            Command::ActOnQueued {
+                message, action, ..
+            } => {
+                match action {
+                    QueuedAction::SendNow => {
+                        let mut all = self.queue.iter_mut();
+                        if let Some(m) = all.find(|m| m.id == *message) {
+                            m.steering = true;
+                        }
+                    }
+                    QueuedAction::Edit | QueuedAction::Remove => {
+                        self.queue.retain(|m| m.id != *message);
+                    }
+                }
+                Ok(Reply::Ack)
+            }
+            Command::SendSuggestion { session_id, index } => {
+                if let Some(Item::Orchestrator { decision, .. }) =
+                    transcript(self.scenario).into_iter().nth(*index)
+                {
+                    let item = Item::Orchestrator {
+                        decision,
+                        sent: true,
+                    };
+                    self.push(
+                        1,
+                        Event::ItemUpdated {
+                            session_id: session_id.clone(),
+                            index: *index,
+                            item,
+                        },
+                    );
+                }
+                Ok(Reply::Ack)
+            }
             // The real one tells what it did to a session before it answers.
             Command::Stop { .. } | Command::Archive { .. } | Command::RenameSession { .. } => {
                 if let Some(at) = of {
@@ -598,6 +731,8 @@ fn refusal(cmd: &Command) -> ProtoError {
         Command::EditSidebar { .. }
         | Command::MoveSession { .. }
         | Command::SetGithubBoard { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
+        Command::ActOnQueued { .. } => (ErrorCode::Conflict, Reason::QueuedGone),
+        Command::SendSuggestion { .. } => (ErrorCode::NotFound, Reason::SuggestionGone),
         Command::NewSession { .. } => (ErrorCode::BadRequest, Reason::FolderMissing),
         Command::PromoteOrchestrator { .. } => (ErrorCode::Conflict, Reason::OrchestratorExists),
         Command::OpenFolder { .. } => (ErrorCode::NotFound, Reason::AppMissing),
@@ -627,6 +762,13 @@ impl Client for TestClient {
                     Command::GetTranscriptPage { .. },
                     Scenario::ConversationNoAnswer
                 ) | (Command::SearchSessions { .. }, Scenario::SearchNoAnswer)
+                    | (
+                        Command::GetTranscriptPage {
+                            before: Some(_),
+                            ..
+                        },
+                        Scenario::OlderNoAnswer
+                    )
             ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd));
             if h.down() {
                 h.lose(id);
@@ -679,27 +821,34 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             hits: [3, 9, 30].map(|i| hit(i, query)).into(),
         }
         .into()),
-        (Command::GetTranscriptPage { limit, .. }, _) => {
-            let total = if scenario == Scenario::ConversationEmpty {
-                0
-            } else {
-                ITEMS
-            };
-            let items = (total.saturating_sub(*limit)..total)
-                .map(|index| IndexedItem {
-                    index,
-                    item: item(index),
-                })
-                .collect::<Vec<_>>();
-            let has_more = items.len() < total;
+        (
+            Command::GetTranscriptPage {
+                before: Some(_), ..
+            },
+            Scenario::OlderFails,
+        ) => Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo")),
+        (Command::GetTranscriptPage { before, limit, .. }, _) => {
+            let all = transcript(scenario);
+            let total = all.len();
+            let end = before.unwrap_or(total).min(total);
+            let start = end.saturating_sub(*limit);
+            let items = (start..).zip(all.into_iter().skip(start).take(end - start));
             Ok(TranscriptPage {
-                items,
+                items: items
+                    .map(|(index, item)| IndexedItem { index, item })
+                    .collect(),
                 total,
-                has_more,
+                has_more: start > 0,
                 loaded: true,
             }
             .into())
         }
+        // The files the agent gave; one of them is gone.
+        (Command::GetBlob { path: Some(p), .. }, _) if p.contains("sumiu") => {
+            Err(ProtoError::new(ErrorCode::NotFound, "gone"))
+        }
+        (Command::GetBlob { .. }, _) => Ok(kinds::blob().into()),
+        (Command::ListTasks { .. }, _) => Ok(kinds::runs().into()),
         (Command::BoardSnapshot { .. }, _) => Ok(BoardSnapshotReply {
             version: 1,
             cards: cards(),
@@ -848,6 +997,12 @@ pub fn item(i: usize) -> Item {
             images: vec![],
         };
     }
+    // The words before are another answer: this one has a row of its own.
+    if i == ITEMS - 2 {
+        return Item::Chapter {
+            title: "Cards citados".into(),
+        };
+    }
     match i % 5 {
         0 => Item::User {
             text: format!(
@@ -868,21 +1023,12 @@ pub fn item(i: usize) -> Item {
             at: 0,
             ms: 0,
         },
-        2 => Item::Tool(Tool {
-            id: format!("t{i}"),
-            title: format!("Ler exemplo-{i}.rs"),
-            kind: "read".into(),
-            status: ToolStatus::Done,
-            command: None,
-            output: String::new(),
-            diffs: vec![],
-            images: vec![],
-            server: None,
-            name: None,
-            input: None,
-            activity: None,
-            subagent_steps: vec![],
-        }),
+        2 => Item::Tool(tool(
+            &format!("t{i}"),
+            "read",
+            &format!("Read exemplo-{i}.rs"),
+            ToolStatus::Done,
+        )),
         3 => Item::Agent {
             text: format!(
                 "Resposta **{i}** com uma lista:\n\n- primeiro ponto, com texto suficiente para passar de uma linha em janelas estreitas\n- segundo ponto\n\n```rust\nfn passo_{i}() -> usize {{\n    {i}\n}}\n```"

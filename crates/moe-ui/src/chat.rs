@@ -12,9 +12,11 @@ use gpui::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui::{
     div, prelude::*, AnimationExt as _, AnyElement, Context, ElementId, Entity, FollowMode, ListState, Stateful, Div,
 };
-use moe_core::{Decision, Img, Item, ToolStatus};
+use moe_core::{Img, Item, ToolStatus};
 use moe_i18n::I18n;
 use moe_proto::client::ItemWindow;
+pub use moe_core::say::legacy_error_text;
+pub use moe_proto::rows::{joined_in, rows_in, thinking_seed};
 use moe_proto::SessionRead;
 
 use crate::kit::{key, secs_text, step_in, thinking_glyph, thinking_verb_label};
@@ -34,70 +36,6 @@ fn icon(path: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
 
 fn eid(name: &'static str, n: u64) -> ElementId {
     ElementId::NamedInteger(name.into(), n)
-}
-
-/// Transcript rows as item ranges: a run of tool calls is one row ("Worked for …"), turn ends have none. `own_card` says whether a tool
-/// call is one of Moe's own cards (its own row, and it ends the group of other tools before it).
-pub fn rows_in(items: ItemWindow<'_>, own_card: impl Fn(&Item) -> bool) -> Vec<(usize, usize)> {
-    let mut rows = vec![];
-    let mut i = items.base();
-    while i < items.len() {
-        let start = i;
-        let plain = |it: &Item| matches!(it, Item::Tool(_)) && !own_card(it);
-        if matches!(items[i], Item::Tool(_)) {
-            if plain(&items[i]) {
-                while i < items.len() && plain(&items[i]) {
-                    i += 1;
-                }
-            } else {
-                i += 1;
-            }
-            rows.push((start, i));
-            continue;
-        }
-        if matches!(items[i], Item::Agent { .. }) {
-            i = agent_run_end(items, i);
-            rows.push((start, i));
-            continue;
-        }
-        if !matches!(items[i], Item::TurnEnd { .. }) {
-            rows.push((start, i + 1));
-        }
-        i += 1;
-    }
-    rows
-}
-
-/// Where the answer that starts at `from` (an `Item::Agent`) ends. One answer can be stored as two or more
-/// `Item::Agent`s (a late chunk after the turn's end opens a new one); only items that draw nothing sit
-/// between them, so the pieces are one markdown, not two (card #574). Old, already split transcripts qualify too.
-fn agent_run_end(items: ItemWindow<'_>, from: usize) -> usize {
-    let invisible = |it: &Item| matches!(it, Item::TurnEnd { .. } | Item::Orchestrator { decision: Decision::Done, .. });
-    let mut end = from + 1;
-    let mut j = end;
-    while j < items.len() && invisible(&items[j]) {
-        j += 1;
-    }
-    while j < items.len() && matches!(items[j], Item::Agent { .. }) {
-        end = j + 1;
-        j = end;
-        while j < items.len() && invisible(&items[j]) {
-            j += 1;
-        }
-    }
-    end
-}
-
-/// The text and images of the `Item::Agent`s of one row, as one item (a row of a single item is that item).
-pub fn joined_in(items: ItemWindow<'_>, start: usize, end: usize) -> Item {
-    let (mut text, mut images) = (String::new(), vec![]);
-    for it in items.range(start..end) {
-        if let Item::Agent { text: t, images: im } = it {
-            text.push_str(t);
-            images.extend(im.iter().cloned());
-        }
-    }
-    Item::Agent { text, images }
 }
 
 /// How to bring a list of `old` rows to `new`: `(at, old_end, new_count)` for `ListState::splice`
@@ -435,18 +373,6 @@ impl Ui {
     }
 }
 
-/// Detects legacy saved duplicate error strings (`"{msg}\n\n**Error:** {msg}"` or `"**Error:** {msg}"`).
-pub fn legacy_error_text(text: &str) -> Option<&str> {
-    let trimmed = text.trim();
-    if let Some(rest) = trimmed.strip_prefix("**Error:** ") {
-        let rest = rest.trim();
-        return (!rest.is_empty()).then_some(rest);
-    }
-    let (before, after) = trimmed.split_once("\n\n**Error:** ")?;
-    let (before, after) = (before.trim(), after.trim());
-    (before == after && !after.is_empty()).then_some(after)
-}
-
 /// What a row of the transcript still has to warm before it draws: images without a texture, answers without cut markdown.
 #[derive(Default)]
 pub struct RowWarmth {
@@ -505,12 +431,6 @@ impl Ui {
     }
 }
 
-/// The seed of the thinking verbs: the session and its latest user message (by absolute index, so paging does not change it).
-pub fn thinking_seed(items: ItemWindow<'_>, sid: u64) -> u64 {
-    let turn = items.iter().enumerate().filter(|(_, it)| matches!(it, Item::User { .. })).map(|(n, _)| n + items.base()).last().unwrap_or(0);
-    (sid << 32) ^ turn as u64
-}
-
 /// Something else on screen is already moving, so the footer's own "thinking" indicator stays quiet: a tool runs, thinking streams or the
 /// answer is being written.
 pub fn busy_elsewhere(s: &dyn SessionRead, last: Option<&Item>) -> bool {
@@ -524,11 +444,6 @@ pub fn busy_elsewhere(s: &dyn SessionRead, last: Option<&Item>) -> bool {
     }
 }
 
-/// Whether `it` is a message of a group chat (what the Discord rows draw); anything else keeps the ordinary row.
-pub fn is_group_message(it: &Item) -> bool {
-    matches!(it, Item::User { system: None, .. } | Item::BotReply { .. } | Item::Error { .. })
-}
-
 impl Ui {
     /// One transcript row (an item, or a run of tool calls). Its images and markdown were warmed by the shell first ([`Self::warm_row`]).
     pub fn chat_row<V: ShellActions + ShellReads>(&self, shell: &V, i: &I18n, sid: u64, start: usize, end: usize, first: bool, p: &Pal, cx: &mut Context<V>) -> AnyElement {
@@ -538,7 +453,7 @@ impl Ui {
         let total = items.len();
         let animate_from = if s.running() { total.saturating_sub(2) } else { total };
         let it = &items[start];
-        let group = is_group_message(it) && shell.is_group_chat(sid);
+        let group = moe_core::group_chat::is_message(it) && shell.is_group_chat(sid);
         let mut continued = false;
         let row = if group {
             let (row, cont) = shell.group_row(sid, start, p, cx);

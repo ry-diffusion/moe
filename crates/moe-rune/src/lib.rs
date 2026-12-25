@@ -15,6 +15,7 @@ pub mod model;
 pub mod parts;
 mod project;
 mod session;
+pub mod talk;
 pub mod tree;
 mod view;
 pub mod writes;

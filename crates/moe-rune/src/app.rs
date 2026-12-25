@@ -1,5 +1,7 @@
 //! The window: its state, the turn that moves messages between the Host and the [`model`](crate::model), and the Rune app around them.
 
+use std::collections::HashMap;
+
 use moe_i18n::{I18n, Lang};
 use moe_kit::check::watch;
 use moe_kit::floating::Glass;
@@ -9,13 +11,14 @@ use moe_kit::tree::Drop as DropAt;
 use moe_kit::{CHROME, WINDOW, WINDOW_MIN, icons};
 use moe_proto::client::Client;
 use rune::machine::Effects;
-use rune::{App, AppSpec, TextEdit, Tx, WakeKey, Waker};
+use rune::{App, AppSpec, Image, ImageCache, TextEdit, Tx, WakeKey, Waker};
 
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
 use crate::parts::part;
 use crate::project::{self, Asked};
+use crate::talk::Picture;
 use crate::view::{github::Form, view};
 
 /// Makes a client. It is called on the interface's thread, so it must return at once: a connector starts its own thread and calls the waker when
@@ -80,6 +83,8 @@ pub enum Surface {
     Help,
     /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
     Card(i64),
+    /// The step at this place of the open conversation, with all that went in and came out.
+    Step(usize),
     /// The board of the project of the open conversation on GitHub.
     Github,
 }
@@ -130,6 +135,11 @@ pub struct State {
     pub(crate) open_first: Option<String>,
     /// What a scene does as soon as the lists are there.
     pub(crate) once_listed: Option<fn(&mut State, f64)>,
+    /// The pictures of the open conversation, ready to be drawn or on their way there: they are decoded away from the interface's thread.
+    pub(crate) images: HashMap<Picture, Image>,
+    decoder: Option<ImageCache>,
+    /// The ones still being decoded: the end of it changes the screen, and no event of the Host tells it.
+    decoding: Vec<Picture>,
     client: InUse,
     waker: Option<Waker>,
     started: bool,
@@ -166,6 +176,9 @@ impl State {
             connections,
             open_first: None,
             once_listed: None,
+            images: HashMap::new(),
+            decoder: None,
+            decoding: Vec::new(),
             client: InUse(None),
             waker: None,
             started: false,
@@ -200,7 +213,21 @@ impl State {
         {
             self.github.fill(&st.board);
         }
-        self.run(now, effects)
+        let redraw = self.run(now, effects);
+        // Another conversation, or another Host: its pictures go with it.
+        let held = &self.model.pictures;
+        self.images.retain(|picture, _| held.contains_key(picture));
+        redraw
+    }
+
+    /// True when a picture was decoded, or turned out not to be one, since the last call.
+    fn decoded(&mut self) -> bool {
+        let (images, before) = (&self.images, self.decoding.len());
+        self.decoding.retain(|picture| {
+            let image = images.get(picture);
+            image.is_some_and(|i| !i.is_ready() && i.error().is_none())
+        });
+        self.decoding.len() != before
     }
 
     fn run(&mut self, now: f64, effects: Effects<Effect>) -> bool {
@@ -229,6 +256,13 @@ impl State {
                         self.client = InUse(Some((to.connect)(waker.clone())));
                     } else {
                         tracing::error!(to, "there is no such connection");
+                    }
+                }
+                Effect::Decode(picture, img) => {
+                    if let Some(decoder) = &self.decoder {
+                        let image = decoder.load(img.bytes.clone());
+                        self.images.insert(picture.clone(), image);
+                        self.decoding.push(picture);
                     }
                 }
                 Effect::Copy(words) => self.copying = Some(words),
@@ -265,7 +299,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // The link is read before the envelopes and told after them: what it says is never newer than the failures already taken in.
     let link = s.client.0.as_ref().and_then(|c| c.link());
     let arrived = s.client.0.as_mut().map(|c| c.poll()).unwrap_or_default();
-    let mut changed = false;
+    let mut changed = s.decoded();
     for env in arrived {
         changed |= s.send(now, Event::Arrived(env));
     }
@@ -294,6 +328,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn setup(s: &mut State, waker: Waker) {
+    s.decoder = Some(ImageCache::new(waker.clone()));
     s.waker = Some(waker);
 }
 
@@ -420,6 +455,47 @@ pub fn app(state: State) -> App<State> {
                         s.send(now, Event::Write(archive));
                     }
                 });
+            }),
+            ("steps", |s| {
+                fixture::talk(s, Scenario::Steps, |_, _| ());
+            }),
+            ("steps-open", |s| {
+                fixture::talk(s, Scenario::Steps, fixture::open_all);
+            }),
+            ("cards", |s| {
+                fixture::talk(s, Scenario::Cards, |_, _| ());
+            }),
+            ("cards-open", |s| {
+                fixture::talk(s, Scenario::Cards, fixture::open_all);
+            }),
+            ("things", |s| {
+                fixture::talk(s, Scenario::Things, |_, _| ());
+            }),
+            ("things-open", |s| {
+                fixture::talk(s, Scenario::Things, fixture::open_all);
+            }),
+            ("thinking", |s| {
+                fixture::talk(s, Scenario::Thinking, |_, _| ());
+            }),
+            ("starting", |s| {
+                fixture::talk(s, Scenario::Starting, |_, _| ());
+            }),
+            ("queue", |s| {
+                fixture::talk(s, Scenario::Queue, |_, _| ());
+            }),
+            ("group", |s| {
+                fixture::talk(s, Scenario::Group, |_, _| ());
+            }),
+            ("step-whole", |s| {
+                fixture::talk(s, Scenario::Steps, |s, _| {
+                    s.surface = Some(Surface::Step(11));
+                });
+            }),
+            ("older", |s| {
+                fixture::from_the_middle(s, Scenario::OlderNoAnswer);
+            }),
+            ("older-failed", |s| {
+                fixture::from_the_middle(s, Scenario::OlderFails);
             }),
             ("project-menu", |s| {
                 fixture::act(s, true, |s, _| {

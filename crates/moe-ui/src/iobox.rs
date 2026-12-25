@@ -9,7 +9,8 @@ use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::text::{TextView, TextViewStyle};
 use gpui::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui::{img, ObjectFit};
-use moe_core::{Img, Tool};
+use moe_core::Img;
+pub use moe_core::steps::{INPUT_LINES, compact, fence, input_text, lang_for};
 use moe_i18n::I18n;
 use std::sync::Arc;
 
@@ -18,66 +19,6 @@ use crate::theme::{Pal, z};
 use crate::theme::{SP_1, SP_2, SP_3, RAD_MD, RAD_SM, TXT_BASE, TXT_SM};
 use crate::kit::eid;
 use crate::ui::Ui;
-
-/// Lines of Input shown in the row before it is cut with "…".
-pub const INPUT_LINES: usize = 3;
-
-/// The extension of the file a Read/Edit/Write title names (its last word), if any.
-fn path_ext(title: &str) -> Option<&str> {
-    let (_, ext) = title.split_whitespace().last()?.rsplit_once('.')?;
-    (!ext.is_empty() && ext.len() <= 6 && ext.chars().all(|c| c.is_ascii_alphanumeric())).then_some(ext)
-}
-
-fn looks_like_diff(text: &str) -> bool {
-    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    text.lines().any(|l| l.starts_with("@@ ")) || (lines.clone().count() >= 2 && lines.any(|l| l.starts_with("+++ ") || l.starts_with("--- ")))
-}
-
-/// The fence language a tool's text is highlighted with ("" = plain). `input`: the Input box, not the Output.
-pub fn lang_for(t: &Tool, text: &str, input: bool) -> String {
-    let by_ext = || {
-        path_ext(&t.title).map(|e| match e.to_ascii_lowercase().as_str() {
-            "rs" => "rust".into(),
-            "ts" => "typescript".into(),
-            "py" => "python".into(),
-            "zsh" => "bash".into(),
-            "yml" => "yaml".into(),
-            e => e.to_string(),
-        })
-    };
-    if !input && looks_like_diff(text) {
-        return "diff".into();
-    }
-    if t.command.is_some() || t.kind == "execute" {
-        return if input { "bash".into() } else { String::new() };
-    }
-    if t.server.is_some() || t.input.is_some() {
-        let s = text.trim_start();
-        return if s.starts_with('{') || s.starts_with('[') { "json".into() } else { String::new() };
-    }
-    by_ext().unwrap_or_default()
-}
-
-/// The Input text of a tool: its shell command, or an MCP call's arguments as pretty JSON.
-pub fn input_text(t: &Tool) -> Option<String> {
-    t.command.as_deref().map(moe_core::text::display_command).or_else(|| t.server.as_ref().and(t.input.as_ref()).and_then(moe_core::ToolInput::pretty))
-}
-
-/// At most `max` lines; when cut, the shown lines plus a "…" line.
-pub fn compact(text: &str, max: usize) -> (String, bool) {
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.len() <= max {
-        return (text.to_string(), false);
-    }
-    (format!("{}\n…", lines[..max].join("\n")), true)
-}
-
-/// A fenced block whose fence outgrows any backtick run inside the text.
-pub fn fence(text: &str, lang: &str) -> String {
-    let run = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let f = "`".repeat((run + 1).max(3));
-    format!("{f}{lang}\n{text}\n{f}")
-}
 
 /// Highlighted, selectable mono text (the markdown renderer's fenced-code highlighting).
 pub fn code(id: ElementId, text: &str, lang: &str) -> TextView {
@@ -535,6 +476,7 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use moe_core::Tool;
     use gpui::{Context, Render, TestAppContext, px, size};
 
     /// A PNG header declaring `w`x`h` (enough for `imagesize`; the pixels never decode).
