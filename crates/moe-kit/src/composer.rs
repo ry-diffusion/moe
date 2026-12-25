@@ -570,7 +570,7 @@ pub fn usage<S: 'static>(
     let ink = use_ink(k, of.full);
 
     let head = said(of.title.clone(), strong(k.ty.text_small), c.text_base);
-    let head = line().justify_between().child(head);
+    let head = line().justify_between().flex_wrap().child(head);
     let mut all = match of.used {
         Ok((share, tokens)) => {
             let share = said(share, medium, ink);

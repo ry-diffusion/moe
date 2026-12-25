@@ -208,8 +208,15 @@ fn the_ring_tells_what_fills_the_window_while_the_pointer_is_on_it() {
         assert!(says(&rt, words), "{words}");
     }
     let all = rt.elements();
-    let title = |e: &&ElementInfo| e.text.as_deref() == Some("Janela de contexto");
-    let title = all.iter().find(title).expect("the title of the panel").rect;
+    let at = |words: &str| {
+        let said = all.iter().find(|e| e.text.as_deref() == Some(words));
+        said.unwrap_or_else(|| panic!("no {words}")).rect
+    };
+    let title = at("Janela de contexto");
+    // Both are at the end of their line: a long first line goes on in the next one instead of leaving the panel.
+    let (tokens, limit) = (at("50.0k / 200.0k"), at("42%"));
+    let end = limit[0] + limit[2] + 1.0;
+    assert!(tokens[0] + tokens[2] <= end, "{tokens:?} {limit:?}");
     assert!(title[1] + title[3] < ring[1], "{title:?} {ring:?}");
     rt.pointer_move(ring[0] - 400.0, ring[1] - 400.0);
     run(&mut rt, 0.5);
