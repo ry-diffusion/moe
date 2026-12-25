@@ -20,6 +20,7 @@ use rune::Waker;
 use crate::app::{Connection, State};
 use crate::talk::Mark;
 
+pub mod board;
 mod kinds;
 pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};
 
@@ -68,6 +69,12 @@ pub enum Scenario {
     /// The page above the first one never comes, or is refused.
     OlderNoAnswer,
     OlderFails,
+    /// A board with each kind of card, one with hundreds of them done, one with none, and one that never comes or fails.
+    Board,
+    BoardLong,
+    BoardEmpty,
+    BoardNoAnswer,
+    BoardFails,
 }
 
 /// The conversation of a scenario.
@@ -461,6 +468,7 @@ struct Inner {
     watches: Vec<Watch>,
     /// The last thing an agent asked, and where.
     asked: Option<(usize, Item)>,
+    cards: Vec<CardView>,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
@@ -542,6 +550,13 @@ impl TestHost {
                 let all = transcript(scenario).into_iter().enumerate();
                 all.filter(|(_, i)| matches!(i, Item::Permission(p) if p.answer.is_none()))
                     .last()
+            },
+            cards: match scenario {
+                Scenario::Board | Scenario::BoardLong => {
+                    board::all(scenario == Scenario::BoardLong)
+                }
+                Scenario::BoardEmpty => Vec::new(),
+                _ => cards(),
             },
             wrote: Vec::new(),
             scenario,
@@ -739,6 +754,16 @@ impl Inner {
                 ..self.composer.clone()
             }
             .into()),
+            Command::BoardSnapshot { .. } if self.scenario != Scenario::BoardFails => {
+                Ok(BoardSnapshotReply {
+                    version: 1,
+                    cards: self.cards.clone(),
+                }
+                .into())
+            }
+            Command::GetCard { .. }
+            | Command::GetCardLog { .. }
+            | Command::GetBoardSettings { .. } => board::answer(cmd, &self.cards),
             Command::ListPlaces { .. } => Ok(Places {
                 system: "linux".into(),
                 machines: vec!["oficina".into()],
@@ -1057,6 +1082,7 @@ impl Client for TestClient {
                     Command::GetTranscriptPage { .. },
                     Scenario::ConversationNoAnswer
                 ) | (Command::SearchSessions { .. }, Scenario::SearchNoAnswer)
+                    | (Command::BoardSnapshot { .. }, Scenario::BoardNoAnswer)
                     | (
                         Command::GetTranscriptPage {
                             before: Some(_),
@@ -1097,6 +1123,7 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
         | (Command::ListProjects, Scenario::ProjectsFail)
         | (Command::SearchSessions { .. }, Scenario::SearchFails)
         | (Command::FindMentions { .. }, Scenario::NamesFail)
+        | (Command::BoardSnapshot { .. }, Scenario::BoardFails)
         | (Command::GetTranscriptPage { .. }, Scenario::ConversationFails) => {
             Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
         }

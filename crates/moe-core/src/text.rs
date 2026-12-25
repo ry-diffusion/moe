@@ -48,9 +48,49 @@ pub fn fmt_bytes(b: u64) -> String {
     if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", U[i]) }
 }
 
+/// Strips raw inline markdown (`**`, `__`, `` ` ``, leading `# `) from a single-line status
+/// snippet and detects legacy `Error:` / `Erro:` prefixes so raw `**Error:**` never leaks.
+pub fn clean_status_line(raw: &str) -> (String, bool) {
+    let line = raw
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default()
+        .trim();
+    if line.is_empty() {
+        return (String::new(), false);
+    }
+    let cleaned = line
+        .trim_start_matches('#')
+        .trim_start()
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "");
+    let trimmed = cleaned.trim();
+    for prefix in ["Error:", "Erro:", "ERROR:", "ERRO:"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return (rest.trim().to_string(), true);
+        }
+    }
+    (trimmed.to_string(), false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_status_line_strips_markdown_and_detects_errors() {
+        assert_eq!(
+            clean_status_line("**Error:** You've hit your 5-hour limit"),
+            ("You've hit your 5-hour limit".into(), true)
+        );
+        assert_eq!(
+            clean_status_line("line 1\n\n### Working on `auth.rs` now"),
+            ("Working on auth.rs now".into(), false)
+        );
+        assert_eq!(clean_status_line("   \n  "), (String::new(), false));
+    }
 
     #[test]
     fn cut_chars_counts_chars_not_bytes() {

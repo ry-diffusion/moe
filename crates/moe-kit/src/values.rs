@@ -259,6 +259,31 @@ pub const PILL_W: f32 = z(300.0);
 pub const PILL_ICON: f32 = z(18.0);
 pub const PILL_FILL: f32 = 0.4;
 
+// The board: `board_view.rs` and `board.rs`.
+/// A lane is at least this wide, so that a title fits; the paused one folds to a strip.
+pub const LANE_W: f32 = z(224.0);
+pub const PAUSED_W: f32 = z(72.0);
+/// In a low window the board scrolls instead of leaving its lanes no room for a card.
+pub const LANES_H: f32 = z(320.0);
+pub const DRAG_W: f32 = z(248.0);
+/// How much of the sidebar's colour a lane has over the window's: dark, light.
+pub const LANE_FILL: [f32; 2] = [0.62, 0.72];
+pub const HEAD_FILL: f32 = 0.08;
+pub const EMPTY_LINE: f32 = 0.65;
+/// The edge of what is under the pointer or calls, and the one of an urgent card or a bundle.
+pub const TINT_LINE: f32 = 0.65;
+pub const URGENT_LINE: f32 = 0.45;
+pub const PICKED_FILL: f32 = 0.14;
+pub const BUNDLE_EDGE: f32 = 4.0;
+pub const CARD_NOTE_INK: f32 = 0.55;
+/// A guess for a card not measured yet.
+pub const CARD_H: f32 = z(120.0);
+/// The open card.
+pub const DIALOG_CARD_W: f32 = z(640.0);
+/// The box where what a card asks is written, and the one of a decision.
+pub const SPEC_LINES: usize = 10;
+pub const DECISION_LINES: usize = 3;
+
 /// A guess for a row not measured yet; Rune corrects it when the row is laid out.
 pub const MESSAGE_H: f32 = z(60.0);
 /// The strip kept free under a conversation, where the floating surface shows up without covering a word.
@@ -826,6 +851,19 @@ mod tests {
         ),
         ("queue place", "tasks_chip.rs", "SQ: f32 = ", SQUARE),
         ("run icon", "task_card.rs", "const IC: f32 = ", GLYPH),
+        ("lane", "board_view.rs", "d.flex_1().min_w(z(", LANE_W),
+        (
+            "paused",
+            "board_view.rs",
+            "PAUSED_STRIP_W: f32 = ",
+            PAUSED_W,
+        ),
+        (
+            "dragged card",
+            "board.rs",
+            "v_flex()\n            .w(z(",
+            DRAG_W,
+        ),
     ];
 
     #[test]

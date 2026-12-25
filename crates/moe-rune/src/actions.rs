@@ -12,6 +12,7 @@ use rune_kit::search::Fold;
 use crate::acts;
 use crate::app::{State, Surface};
 use crate::attach;
+use crate::board;
 use crate::model::{Event, Read};
 use crate::project;
 use crate::session;
@@ -26,16 +27,19 @@ pub enum Group {
     Session,
     /// What is done to a project or a group: the ⋯ of its row and a right click on it have the same.
     Project,
+    /// The board, and what is done to a card: its ⋯, a right click on it and the open card have the same.
+    Board,
     Conversation,
     Connection,
     Window,
 }
 
 impl Group {
-    pub const ALL: [Group; 6] = [
+    pub const ALL: [Group; 7] = [
         Group::Sessions,
         Group::Session,
         Group::Project,
+        Group::Board,
         Group::Conversation,
         Group::Connection,
         Group::Window,
@@ -46,6 +50,7 @@ impl Group {
             Group::Sessions => "rune-sessions",
             Group::Session => "act-group-session",
             Group::Project => "act-group-project",
+            Group::Board => "act-group-board",
             Group::Conversation => "act-group-conversation",
             Group::Connection => "act-group-connection",
             Group::Window => "act-group-window",
@@ -221,6 +226,22 @@ const GROUP_DOWN: Need = Need {
 const ORCHESTRATED: Need = Need {
     met: |s| project::project(s).is_some_and(|p| project::orchestrator(s, &p).is_some()),
     why: "act-no-orchestrator",
+    shown: false,
+};
+
+const BOARD: Need = Need {
+    met: |s| s.model.board.is_some(),
+    why: "act-no-board",
+    shown: false,
+};
+const CARD: Need = Need {
+    met: |s| board::card(s).is_some(),
+    why: "act-no-card",
+    shown: false,
+};
+const CARD_SESSION: Need = Need {
+    met: |s| board::session(s).is_some(),
+    why: "act-card-no-session",
     shown: false,
 };
 
@@ -728,6 +749,55 @@ pub static ACTIONS: &[Action] = &[
         |s, tx| project::delete_group(s, tx.clock()),
     )
     .part(1),
+    act(
+        "board-open",
+        Group::Board,
+        "mod+shift+b",
+        &["board-in"],
+        &[ON_PROJECT],
+        |s, tx| {
+            if let Some(project) = project::project(s) {
+                board::open(s, tx.clock(), project);
+            }
+        },
+    ),
+    act(
+        "board-details",
+        Group::Board,
+        "",
+        &["board-details"],
+        &[BOARD],
+        |s, _| s.board.details = !s.board.details,
+    ),
+    act(
+        "board-paused",
+        Group::Board,
+        "",
+        &["paused-lane"],
+        &[BOARD],
+        |s, _| s.board.paused_open = !s.board.paused_open,
+    ),
+    act(
+        "card-open",
+        Group::Board,
+        "",
+        &["card-at"],
+        &[CARD],
+        |s, _| s.surface = board::card(s).map(|c| Surface::Card(c.id)),
+    ),
+    act(
+        "card-session",
+        Group::Board,
+        "",
+        &["card-more", "card-session"],
+        &[CARD, CARD_SESSION],
+        |s, tx| {
+            if let Some(id) = board::session(s) {
+                s.surface = None;
+                s.send(tx.clock(), Event::Open(id));
+            }
+        },
+    ),
     act(
         "attach",
         Group::Conversation,

@@ -199,7 +199,9 @@ fn a_project_is_dragged_to_another_place_and_the_notice_leaves_by_itself() {
         rt.click(key);
         run(&mut rt, 0.3);
     }
-    let (x, y) = middle(&rt, C);
+    // By its name: under the pointer its buttons are over the other half.
+    let y = middle(&rt, C).1;
+    let x = get(&rt, C).unwrap().rect[0] + 60.0;
     let [_, top, _, h] = get(&rt, A).unwrap().rect;
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);

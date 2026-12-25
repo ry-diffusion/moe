@@ -34,6 +34,8 @@ const OTHERS: &[Part] = &[
     Part::new("projects-retry"),
     Part::new("conversation-retry"),
     Part::new("cards-retry"),
+    Part::new("card-retry"),
+    Part::new("card-log-retry"),
     Part::new("read-retry"),
     Part::new("older-retry"),
     Part::new("github-retry"),
@@ -88,6 +90,9 @@ const MANY: &[Part] = &[
     Part::new("project-more-"),
     Part::new("group-more-"),
     Part::new("new-in-"),
+    // A bundle's cards, and what the open card can do: the actions of its menu.
+    Part::theirs("member-"),
+    Part::new("open-"),
     Part::theirs("branch-"),
     Part::theirs("switch-"),
     Part::theirs("move-group-"),
@@ -144,7 +149,12 @@ pub fn part(key: &str) -> Option<Part> {
     let each = || {
         let mut places = ACTIONS.iter().flat_map(|a| a.path);
         let is = |p: &&&str| key.strip_prefix(**p).is_some_and(|r| r.starts_with('-'));
-        places.find(is).map(|p| Part::new(p))
+        // A card is its own button, and its words are a person's.
+        let of = |p: &'static str| match p {
+            "card-at" => Part::theirs(p),
+            _ => Part::new(p),
+        };
+        places.find(is).map(|p| of(p))
     };
     let many = || MANY.iter().find(|p| key.starts_with(p.name)).copied();
     action.or_else(one).or_else(each).or_else(many)

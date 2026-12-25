@@ -165,6 +165,27 @@ fn every_state_is_drawn() {
         ("group-name", "3", "group-save"),
         ("notices", "3", "há 10 min · Falta pouco"),
         ("github", "3", "github-form"),
+        (
+            "board",
+            "3",
+            "Entrada + card-at-40 + Espera EXA-40 + Pacote + member-51 + paused-lane",
+        ),
+        ("board-long", "3", "401 + card-at-1399"),
+        ("board-empty", "3", "Nada no quadro ainda"),
+        ("board-no-answer", "1", "board-skeleton"),
+        ("board-no-answer", "11", "cards-waiting"),
+        ("board-failed", "3", "cards-failed + falha de exemplo"),
+        (
+            "board-card",
+            "3",
+            "EXA-13 · Verificando · proj-a + 1 teste não passou",
+        ),
+        (
+            "board-consequences",
+            "3",
+            "Quem é afetado + o carrinho muda de lugar + 4/5",
+        ),
+        ("board-menu", "3", "card-session"),
     ];
     for (scene, _) in app(state(Scenario::Ready)).spec.scenes {
         assert!(states.iter().any(|s| s.0 == *scene), "{scene} is not here");

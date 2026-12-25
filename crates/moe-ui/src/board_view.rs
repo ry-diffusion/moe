@@ -14,9 +14,10 @@ use moe_core::ph;
 use moe_proto::{CardView as Card, Lane};
 
 use moe_core::bundle::{done_count, join_refusal, member_state, members_of, MemberState};
+use moe_proto::lanes::{drawn_bundles, drop_member_on_bundle, drop_on_bundle, drop_out_on_lane, lane_cards, lane_older, queue_drop, queue_sorted, DONE_LANE_MAX};
 
 use crate::menu::{MoeContextMenuExt as _, MoeDropdown as _};
-use crate::board::{queue_drop, queue_sorted, QueueWhere, consequences_section, drop_member_on_bundle, drop_on_bundle, drop_out_on_lane, drawn_bundles, fill_menu, join_menu, lane_cards, lane_older, member_menu, project_badge, BoardAct, DragCard, OrchStatus, DONE_LANE_MAX};
+use crate::board::{consequences_section, fill_menu, join_menu, member_menu, project_badge, BoardAct, DragCard, OrchStatus, QueueWhere};
 use crate::kit::icon;
 use crate::shell::{ShellActions, ShellReads};
 use crate::status::{lane_accent, Status};
@@ -179,7 +180,7 @@ impl Ui {
         let mono = cx.theme().mono_font_family.clone();
         let head = shell.board_head(project, cards);
         let details = shell.board_details();
-        let plain = crate::board_plain::summary(cards);
+        let plain = moe_proto::lanes::summary(cards);
         let running = head.status.running;
         let header = self.board_header(shell, project, &head, details, &p, cx);
         let plain_strip = self.plain_strip(shell, i, &plain, &p, cx);
@@ -333,7 +334,7 @@ impl Ui {
                         move |this, d: &DragCard, _, cx| {
                         // A member dragged out of its bundle: dropped on the inbox it leaves the bundle; a member never moves lane by itself.
                         if d.pack.is_some() {
-                            if let Some(op) = drop_out_on_lane(d, lane) {
+                            if let Some(op) = drop_out_on_lane(d.dragged(), lane) {
                                 this.board_act(&project, BoardAct::Bundle(op), cx);
                             } else {
                                 tracing::info!(card = d.id, lane, "a member of a bundle stays in it unless it is dropped on the inbox");
@@ -1071,10 +1072,10 @@ impl Ui {
             })
             .when(can_drop_in, |d| {
                 let pack_over = pack_card.clone();
-                d.drag_over::<DragCard>(move |st, drag, _, _| if drop_on_bundle(&pack_over, drag).is_some() { st.bg(p.sel).border_color(p.acc) } else { st })
+                d.drag_over::<DragCard>(move |st, drag, _, _| if drop_on_bundle(&pack_over, drag.dragged()).is_some() { st.bg(p.sel).border_color(p.acc) } else { st })
                     .on_drop(cx.listener(move |this, d: &DragCard, _, cx| {
                         // A free card joins; a member dropped on a bundle is refused with the rule's reason (a toast); any other card is moved to the inbox as the lane would.
-                        if let Some(op) = drop_on_bundle(&pack_card, d).or_else(|| drop_member_on_bundle(&pack_card, d)) {
+                        if let Some(op) = drop_on_bundle(&pack_card, d.dragged()).or_else(|| drop_member_on_bundle(&pack_card, d.dragged())) {
                             this.board_act(&project_drop, BoardAct::Bundle(op), cx);
                         } else if d.pack.is_none()
                             && let Err(e) = this.board_move_card(d.id, "inbox", cx)

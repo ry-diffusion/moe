@@ -282,8 +282,6 @@ fn the_cards_come_after_the_list_and_a_change_moves_their_revision_only_when_it_
     run(&mut m, 0.0, arrived(Wire::Reply { id, reply }), 0);
     let mut card = fixture::cards().remove(0);
     let rev = m.cards_rev;
-    // A note is nothing this interface shows.
-    card.note = "outra".into();
     let changed = |card: &moe_proto::CardView| arrived(Wire::CardChanged { card: card.clone() });
     run(&mut m, 0.0, changed(&card), 0);
     assert_eq!(m.cards_rev, rev);

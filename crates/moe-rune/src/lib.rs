@@ -9,6 +9,7 @@ pub mod app;
 pub mod ask;
 mod attach;
 pub mod bare;
+pub mod board;
 pub mod cards;
 mod chin;
 mod commands;

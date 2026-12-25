@@ -141,6 +141,7 @@ fn ready_for(id: &str) -> Runtime<State> {
     let host = TestHost::new(match id.split('-').next() {
         Some("run" | "watch") => Scenario::Cards,
         Some("artifact" | "file" | "files" | "picture") => Scenario::Things,
+        Some("board" | "card") => Scenario::Board,
         _ => Scenario::Ready,
     });
     match id {
@@ -189,6 +190,17 @@ fn ready_for(id: &str) -> Runtime<State> {
             rt.state.at_row = Some("project-/exemplo/proj-b".into());
         }
         "project-new" | "project-add" | "group-new" => {}
+        "board-open" => rt.state.at_row = Some("project-/exemplo/proj-a".into()),
+        _ if id.starts_with("board-") || id.starts_with("card-") => {
+            rt.click("board-in-/exemplo/proj-a");
+            run(&mut rt, 1.0);
+            rt.state.board.at = Some(12);
+            // All the lanes do not fit beside the sidebar.
+            if id == "board-paused" {
+                rt.click("sidebar-toggle");
+            }
+            run(&mut rt, 0.5);
+        }
         "group-up" | "group-down" => {
             for name in ["Um", "Dois"] {
                 let edit = moe_proto::LayoutOp::CreateGroup(name.into());
@@ -238,6 +250,9 @@ fn ready_for(id: &str) -> Runtime<State> {
 
 /// The key of a menu that each row has, on the row the action is about.
 fn row_menu(rt: &Runtime<State>, menu: &str) -> Option<String> {
+    if menu == "card-more" {
+        return Some(format!("{menu}-{}", rt.state.board.at?));
+    }
     let row = rt.state.at_row.as_deref()?;
     match menu {
         "project-more" => Some(format!("{menu}-{}", row.strip_prefix("project-")?)),
@@ -255,6 +270,8 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
         "artifact-",
         "file",
         "picture-open",
+        "board-in",
+        "card-at",
     ];
     if !of_items.iter().any(|p| key.starts_with(p)) {
         return Some(key.into());
@@ -303,9 +320,10 @@ fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
         let [_, _, w, h] = place.visible;
         assert!(w > 1.0 && h > 1.0, "{} is out of sight", a.id);
         // A list is the place of what is done to its rows, and has a name of its own.
-        // So has a picture, which is its own button.
+        // So have a picture, a card and the head of a lane, which are their own buttons.
         let named = ["list", "tree", "tablist"].contains(&&*place.role);
-        if !named && a.id != "picture-open" {
+        let own = ["picture-open", "card-open", "board-paused"].contains(&a.id);
+        if !named && !own {
             let name = a.name(&rt.state.i18n);
             assert!(says(&rt, last, &name), "{last} does not say {name}");
         }

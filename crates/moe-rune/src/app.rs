@@ -18,6 +18,7 @@ use rune_kit::ImageZoom;
 
 use crate::acts::{self, Disk, Job, Thing, To};
 use crate::attach::{self, Brought};
+use crate::board;
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
@@ -91,8 +92,10 @@ pub enum Surface {
     Notices,
     Search,
     Help,
-    /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
+    /// A card with all it has: one of the board, or the one whose code was clicked in the words.
     Card(i64),
+    /// The menu of a card.
+    CardMenu,
     /// The step at this place of the open conversation, with all that went in and came out.
     Step(usize),
     /// The board of the project of the open conversation on GitHub.
@@ -151,6 +154,7 @@ pub struct State {
     pub(crate) menu_at: (f32, f32),
     /// The project or the group that what is open is about, and what was typed there.
     pub(crate) asked: Asked,
+    pub board: board::Form,
     /// The project under the pointer or the keyboard, which shows its branch.
     pub(crate) over: Option<String>,
     /// The session whose title is being changed, and the new one so far.
@@ -229,6 +233,7 @@ impl State {
             about: Vec::new(),
             menu_at: (0.0, 0.0),
             asked: Asked::default(),
+            board: board::Form::default(),
             over: None,
             renaming: None,
             form_seen: None,
@@ -354,10 +359,14 @@ impl State {
                     self.saving.clear();
                     // A question about the sessions of the other one is not for this one.
                     self.over = None;
+                    self.board = board::Form::default();
                     self.surface.take_if(|open| {
                         let about =
                             matches!(open, Surface::Row | Surface::Delete | Surface::Replace);
-                        about || open.is_of_talk() || project::is_about(*open)
+                        about
+                            || open.is_of_talk()
+                            || project::is_about(*open)
+                            || board::is_about(*open)
                     });
                     // Only a connection to this computer can open its Host.
                     let here = self.connections.get(to);
@@ -452,6 +461,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if s.surface != Some(Surface::Output) && s.model.output.is_some() {
         changed |= s.send(now, Event::Output(None));
     }
+    changed |= board::follow(s, now);
     changed |= s.send(now, Event::Tick);
     if let (Some(row), Some(key)) = (s.reach.take(), &s.model.open) {
         tx.scroll_center_in(talk_key(key), format!("item-{row}"));
@@ -485,8 +495,9 @@ pub fn app(state: State) -> App<State> {
             ("ready", |s| fixture::scene(s, Scenario::Ready, false)),
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
             ("card", |s| {
-                fixture::scene(s, Scenario::Ready, true);
-                s.surface = Some(Surface::Card(12));
+                fixture::talk(s, Scenario::Ready, |s, _| {
+                    s.surface = Some(Surface::Card(12));
+                });
             }),
             ("github", |s| {
                 fixture::scene(s, Scenario::Ready, true);
@@ -762,6 +773,39 @@ pub fn app(state: State) -> App<State> {
             }),
             ("notices", |s| {
                 fixture::act(s, true, |s, now| fixture::shows(s, now, Surface::Notices));
+            }),
+            ("board", |s| {
+                fixture::talk(s, Scenario::Board, fixture::board::opens);
+            }),
+            ("board-long", |s| {
+                fixture::talk(s, Scenario::BoardLong, fixture::board::opens);
+            }),
+            ("board-empty", |s| {
+                fixture::talk(s, Scenario::BoardEmpty, fixture::board::opens);
+            }),
+            ("board-no-answer", |s| {
+                fixture::talk(s, Scenario::BoardNoAnswer, fixture::board::opens);
+            }),
+            ("board-failed", |s| {
+                fixture::talk(s, Scenario::BoardFails, fixture::board::opens);
+            }),
+            ("board-card", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::opens(s, now);
+                    s.surface = Some(Surface::Card(13));
+                });
+            }),
+            ("board-consequences", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::opens(s, now);
+                    s.surface = Some(Surface::Card(14));
+                });
+            }),
+            ("board-menu", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::opens(s, now);
+                    board::ask(s, 12, None);
+                });
             }),
             ("reduced", |s| {
                 fixture::scene(s, Scenario::Ready, true);

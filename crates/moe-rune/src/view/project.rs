@@ -216,7 +216,7 @@ fn places(s: &State, k: &Kit) -> El {
 }
 
 /// What a sheet has of `read`: what it shows, or why there is nothing yet. An older answer stays under any trouble with a newer one.
-fn of_read<T>(
+pub(super) fn of_read<T>(
     s: &State,
     k: &Kit,
     asked: Option<&Fetch<T>>,
@@ -333,7 +333,7 @@ const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
 /// How long ago this was, in the words of the current interface.
-fn ago(s: &State, at: i64) -> String {
+pub(super) fn ago(s: &State, at: i64) -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(at, |d| i64::try_from(d.as_secs()).unwrap_or(at));
     let past = (now - at).max(0);
