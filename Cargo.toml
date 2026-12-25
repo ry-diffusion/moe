@@ -43,6 +43,7 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # shell (crates/moe) adds back so its feature set is exactly what it was.
 gpui = { package = "gpui-kit", version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "syntect"] }
 moe-acp = { path = "crates/moe-acp" }
+moe-app = { path = "crates/moe-app" }
 moe-core = { path = "crates/moe-core" }
 moe-i18n = { path = "crates/moe-i18n" }
 moe-kit = { path = "crates/moe-kit" }

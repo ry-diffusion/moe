@@ -8,11 +8,16 @@ description = "The binary that connects moe-rune to a Moe daemon (ADR 0135 item 
 
 [dependencies]
 color-eyre.workspace = true
+moe-acp.workspace = true
+moe-app.workspace = true
 moe-core.workspace = true
+moe-daemon.workspace = true
+moe-db.workspace = true
 moe-host.workspace = true
 moe-i18n.workspace = true
 moe-proto.workspace = true
 moe-rune.workspace = true
+rune.workspace = true
 tungstenite.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -22,12 +27,10 @@ tracing-subscriber.workspace = true
 moe-web.workspace = true
 
 [dev-dependencies]
-moe-acp.workspace = true
-moe-daemon = { path = "../moe-daemon" }
-moe-db.workspace = true
 moe-host = { path = "../moe-host", features = ["test-support"] }
+moe-mcp.workspace = true
+moe-plugins.workspace = true
 moe-tmp = { path = "../moe-tmp" }
-rune.workspace = true
 serde_json.workspace = true
 
 [[bin]]

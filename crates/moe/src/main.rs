@@ -28,9 +28,7 @@ mod tray;
 mod search;
 mod slash;
 mod suggest;
-mod local_auth;
 mod local_channel;
-mod launch;
 mod settings_push;
 mod settings_remote;
 mod settings_machines;
@@ -43,24 +41,13 @@ mod view;
 
 use std::borrow::Cow;
 
-use color_eyre::eyre::{Result, WrapErr as _, eyre};
+use color_eyre::eyre::{Result, eyre};
 use gpui::{App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, OsAction, WindowBounds, WindowOptions, px, size};
 use gpui::component::{Root, TitleBar, input};
 use moe_i18n::I18n;
-use tracing_subscriber::prelude::*;
+use moe_app::{cli, launch};
 
 use app::{OpenSettings, RestartMoe, Hide, HideOthers, ShowAll, Quit, NewSession, NewProject, OpenFolder, AttachImage, Stop, CopyLast, GoBack, GoForward, OpenBoard, ToggleSidebar, ToggleInspector, ShowChanges, ShowDesign, ShowResources, ShowTerminal, ShowBrowser, ShowSide, FocusComposer, ToggleLang, Minimize, Zoom, OpenLogs, OpenPluginsDir, Moe, ClearSelection, AskPick, AskUp, AskDown, AskEnter, AskSubmit};
-
-fn init_tracing(to_stderr: bool) {
-    let filter = tracing_subscriber::EnvFilter::try_from_env("MOE_LOG").unwrap_or_else(|_| "info,gpui=warn,gpui_component=warn".into());
-    let dir = moe_db::logs_dir();
-    let file = std::fs::create_dir_all(&dir).and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(dir.join("moe.log"))).ok();
-    let reg = tracing_subscriber::registry().with(filter).with(tracing_error::ErrorLayer::default());
-    let file_layer = file.map(|f| tracing_subscriber::fmt::layer().with_ansi(false).with_writer(std::sync::Mutex::new(f)));
-    // Subcommands own stdout (JSON-RPC), so they log to the file and stderr only.
-    let stderr_layer = to_stderr.then(|| tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
-    reg.with(file_layer).with(stderr_layer).init();
-}
 
 pub fn menus(i: &I18n) -> Vec<Menu> {
     let m = |name: String, items: Vec<MenuItem>| Menu { name: name.into(), items, disabled: false };
@@ -168,7 +155,7 @@ pub fn restart(cx: &mut App) {
     if let Some(moe) = cx.try_global::<tray::CurrentMoe>().and_then(|g| g.0.upgrade()) {
         moe.read(cx).door_keep_awake_bridge();
     }
-    match moe_host::platform::relaunch(&exe) {
+    match moe_host::platform::relaunch(&exe, &[]) {
         Ok(()) => {
             platform::shutdown_tray();
             cx.quit();
@@ -237,80 +224,22 @@ fn open_main_window(cx: &mut App) {
     cx.activate(true);
 }
 
-/// Opened from the Dock, Moe gets a minimal PATH: every child (git and the gpg it signs with,
-/// cargo in gates, agents) needs the user's login-shell one. Resolving it runs that shell (up to 3 s),
-/// so only the paths that spawn such children call this; `mcp`, `acp` and `hold` do not (the agent
-/// spawns and `which` pass `moe_acp::search_path()` themselves), which keeps holders quick to start.
-fn use_login_path() {
-    // SAFETY: called from main before any thread exists, so nothing reads the env concurrently.
-    #[allow(unsafe_code)]
-    unsafe {
-        std::env::set_var("PATH", moe_acp::search_path());
-    }
-}
-
 fn main() -> Result<()> {
     color_eyre::install()?;
     let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(String::as_str) {
-        Some("--version" | "-V") => {
-            println!("Moe {} ({})", moe_core::version::full(), env!("MOE_GIT"));
-            return Ok(());
-        }
-        Some("--help" | "-h") => {
-            println!("{}", launch::HELP);
-            return Ok(());
-        }
-        // The `cargo` on a worker's PATH (card #822): waits for a heavy slot of the machine, then execs the real cargo. Nothing else starts.
-        Some("cargo-shim") => std::process::exit(moe_host::cargo_shim::main(&args[2..])),
-        // Card #824: the detached runner of a run_task, the Terminal tab that follows it, Claude's Bash hook and the npm/pnpm/yarn/bun shims.
-        Some("task-run") => std::process::exit(moe_host::run_task::runner::main(&args[2..])),
-        Some("task-attach") => std::process::exit(moe_host::run_task::runner::attach_main(&args[2..])),
-        Some("task-guard") => std::process::exit(moe_host::run_task::guard::hook_main()),
-        Some("tool-shim") => std::process::exit(moe_host::run_task::guard::shim_main(&args[2..])),
-        Some("mcp") => {
-            init_tracing(true);
-            moe_host::platform::raise_nofile();
-            return moe_mcp::serve_stdio().wrap_err("sessions MCP failed");
-        }
-        // Benchmark of agent setups on real tasks (bench/tasks); see crates/moe-bench.
-        Some("bench") => {
-            use_login_path();
-            init_tracing(false);
-            return moe_bench::run(&args[2..]).wrap_err("benchmark failed");
-        }
-        // bundle.sh: compile the bundled plugins into the wasm cache so the first launch of this build starts fast.
-        Some("warm-plugins") => {
-            init_tracing(false);
-            let n = moe_plugins::warm_compile_cache(&moe_host::plugin_glue::builtin_plugins_dir());
-            println!("warmed {n} plugin(s)");
-            return Ok(());
-        }
-        Some("acp") => {
-            init_tracing(true);
-            moe_host::platform::raise_nofile();
-            let kind = args.get(2).ok_or_else(|| eyre!("usage: moe acp <claude|codex>"))?;
-            return moe_adapters::serve(kind).wrap_err_with(|| format!("{kind} adapter failed"));
-        }
-        Some("hold") => {
-            init_tracing(true);
-            moe_host::platform::raise_nofile();
-            return moe_acp::hold::run_cli(&args[2..]).wrap_err("agent holder failed");
-        }
-        // Never open the app for something it does not know (card MOE-1181, ADR 0152).
-        other if !launch::opens_app(other) => return Err(eyre!("unknown argument {} (see moe --help)", other.unwrap_or_default())),
-        _ => {}
+    if let Some(done) = cli::subcommand(&args) {
+        return done;
     }
-    use_login_path();
-    init_tracing(true);
+    // Never open the app for something it does not know (card MOE-1181, ADR 0152).
+    let other = args.get(1).map(String::as_str);
+    if !launch::opens_app(other) {
+        return Err(eyre!("unknown argument {} (see moe --help)", other.unwrap_or_default()));
+    }
+    cli::use_login_path();
+    cli::init_tracing("info,gpui=warn,gpui_component=warn", true);
     moe_host::platform::raise_nofile();
-    // A panic in the UI (or across a native callback) must leave a trace in moe.log.
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        tracing::error!(panic = %info, backtrace = %std::backtrace::Backtrace::force_capture(), "panic");
-        previous(info);
-    }));
-    tracing::info!(version = moe_core::version::full(), commit = env!("MOE_GIT"), "moe starting");
+    cli::log_panics();
+    tracing::info!(version = moe_core::version::full(), commit = moe_app::COMMIT, "moe starting");
     // One owner of the store (ADR 0062, 0152), before the database, the Host or moe.sock: with another Moe on this data directory, a daemon
     // is an error and a desktop is brought to the front instead of opening a second one.
     let store_owner = match launch::claim(&moe_db::data_dir(), launch::HANDOVER, launch::bring_forward) {

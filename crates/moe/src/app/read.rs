@@ -488,7 +488,7 @@ impl moe_ui::shell::ShellReads for Moe {
     }
 
     fn settings_about(&self) -> String {
-        format!("Moe {} · {}", moe_core::version::full(), env!("MOE_GIT"))
+        format!("Moe {} · {}", moe_core::version::full(), moe_app::COMMIT)
     }
 
     fn settings_worker_model_shown(&self) -> bool {

@@ -517,16 +517,7 @@ impl Moe {
     /// A worker's tool-permission prompt goes to the council (card #537): posted. The Host decides on its own sessions whether the prompt is the
     /// council's to answer (see `Host::permission_question`), and starts the council; the shell waits for nothing.
     pub(crate) fn door_council_permission(&self, project: std::path::PathBuf, sid: u64, idx: usize) {
-        self.hpost("door_council_permission", move |host| {
-            use moe_host::orchestra::council::Subject;
-            if let Some((question, options)) = host.form_question(sid, idx) {
-                host.council_start(&project, None, Subject::Form { sid, idx, options }, question);
-                return;
-            }
-            let Some((question, card_id)) = host.permission_question(sid, idx) else { return };
-            let card = card_id.and_then(|id| host.cached_card(id));
-            host.council_start(&project, card, Subject::Permission { sid, idx }, question);
-        });
+        self.hpost("door_council_permission", move |host| host.council_on_prompt(&project, sid, idx));
     }
 
     // leases (#314: the check-and-set stays in moe-host's lease_tick_job)

@@ -71,6 +71,11 @@ impl Terminals {
     pub fn lock(&self) -> MutexGuard<'_, Tabs> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Text `read_terminal` would see, to tell when new output arrived.
+    pub fn probe(&self, sid: u64, tab: Option<&str>) -> Option<String> {
+        self.lock().find(sid, tab).map(|t| t.term.tail(50))
+    }
 }
 
 impl Tabs {
@@ -184,6 +189,77 @@ pub fn open(terminals: &Terminals, sid: u64, new: NewTab<'_>) -> Result<u32, Ope
         tabs.shown.insert(sid, id);
     }
     Ok(id)
+}
+
+/// What the Terminal tools answer a caller that is no session.
+pub const NO_SESSION: &str = "the Terminal tools work from inside a Moe session";
+
+/// The tools [`agent_tool`] answers.
+pub const AGENT_TOOLS: [&str; 5] = ["run_in_terminal", "read_terminal", "open_terminal_tab", "list_terminal_tabs", "stop_terminal_tab"];
+
+/// The agent's Terminal tools (Claude Desktop's `run_in_terminal`, `read_terminal`, `open_terminal_tab`, `list_terminal_tabs`,
+/// `stop_terminal_tab`) for session `sid`. A new tab opens in `cwd` and is called `title` when the call says nothing else. Blocking: it may
+/// start a shell.
+pub fn agent_tool(terminals: &Terminals, tool: &str, a: &serde_json::Value, sid: u64, cwd: &Path, title: String) -> Result<String, String> {
+    use serde_json::json;
+    let tab = a["tab_id"].as_str().map(str::to_string).or_else(|| a["tab_id"].as_u64().map(|n| n.to_string()));
+    match tool {
+        "list_terminal_tabs" => {
+            let tabs: Vec<serde_json::Value> = terminals.lock().of.get(&sid).map_or_default(|v| {
+                v.iter().map(|t| json!({"tab_id": t.id.to_string(), "title": t.name(), "cwd": t.cwd, "running": !t.term.exited(), "opened_by_you": t.by_agent})).collect()
+            });
+            Ok(if tabs.is_empty() { "No Terminal tabs in this session.".into() } else { serde_json::to_string_pretty(&tabs).unwrap_or_default() })
+        }
+        "read_terminal" => {
+            let lines = a["lines"].as_u64().unwrap_or(200).clamp(1, 1000) as usize;
+            let mut tabs = terminals.lock();
+            let t = tabs.find(sid, tab.as_deref()).ok_or("No such Terminal tab (list_terminal_tabs shows them; the user has not opened one yet if there is none).")?;
+            Ok(format!("[tab {} · {} · {}]\n{}", t.id, t.cwd.display(), if t.term.exited() { "shell ended" } else { "running" }, t.term.tail(lines)))
+        }
+        "run_in_terminal" | "open_terminal_tab" => {
+            let command = a["command"].as_str().map(str::trim).filter(|c| !c.is_empty());
+            if tool == "run_in_terminal" && command.is_none() {
+                return Err("command is required".into());
+            }
+            if command.is_some_and(|c| c.contains('\n')) {
+                return Err("command must be one line".into());
+            }
+            let existing = tab.as_deref().filter(|_| tool == "run_in_terminal").map(|t| {
+                terminals.lock().find(sid, Some(t)).filter(|x| !x.term.exited()).map(|x| x.id).ok_or_else(|| format!("No running tab \"{t}\"; omit tab_id to open a new one."))
+            });
+            let id = if let Some(r) = existing { r? } else {
+                let asked = a["cwd"].as_str().map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir());
+                let title = a["title"].as_str().map_or(title, str::to_string);
+                open(terminals, sid, NewTab { cwd: asked.as_deref().unwrap_or(cwd), title, by_agent: true, rows: 30, cols: 110 }).map_err(|e| e.to_string())?
+            };
+            let mut tabs = terminals.lock();
+            let t = tabs.find(sid, Some(&id.to_string())).ok_or("The tab was closed.")?;
+            if let Some(c) = command {
+                tracing::info!(sid, tab = id, command = c, "agent typed into a terminal tab");
+                t.type_in(format!("{c}\r").as_bytes());
+            }
+            let info = json!({"tab_id": id.to_string(), "cwd": t.cwd}).to_string();
+            Ok(format!("{info}\nRead its output with read_terminal {{\"tab_id\": \"{id}\", \"wait_for_output_ms\": 2000}}; stop it with stop_terminal_tab {{\"tab_id\": \"{id}\"}} (the user can too, with Ctrl-C in that tab)."))
+        }
+        "stop_terminal_tab" => {
+            let t = tab.ok_or("tab_id is required")?;
+            let mut all = terminals.lock();
+            let tabs = all.of.get_mut(&sid).ok_or("No Terminal tabs in this session.")?;
+            let i = tabs.iter().position(|x| x.id.to_string() == t).ok_or_else(|| format!("No tab \"{t}\"."))?;
+            if !tabs[i].by_agent {
+                return Err("That is the user's tab: you can only stop tabs you opened.".into());
+            }
+            if a["close"].as_bool() == Some(true) {
+                tabs.remove(i);
+                tracing::info!(sid, tab = %t, "agent closed a terminal tab");
+                Ok(format!("Closed tab {t}."))
+            } else {
+                tabs[i].term.write(b"\x03");
+                Ok(format!("Sent Ctrl-C to tab {t}."))
+            }
+        }
+        other => Err(format!("unknown tool {other}")),
+    }
 }
 
 /// A tab in session `sid` that follows run `r` (`moe task-attach`): the one it has, or a new one. It prints the log and waits without

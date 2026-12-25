@@ -1,0 +1,37 @@
+[package]
+name = "moe-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "What a Moe program for a person needs besides its interface: the subcommands Moe runs itself with, one program per store, the system's own prompts. Shared by both interfaces (ADR 0177)."
+
+[dependencies]
+color-eyre.workspace = true
+moe-acp.workspace = true
+moe-adapters.workspace = true
+moe-bench.workspace = true
+moe-core.workspace = true
+moe-daemon.workspace = true
+moe-db.workspace = true
+moe-host = { workspace = true, features = ["os-keyring"] }
+moe-mcp.workspace = true
+moe-plugins.workspace = true
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+tracing.workspace = true
+tracing-error.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+
+[dev-dependencies]
+moe-host = { workspace = true, features = ["test-support"] }
+moe-tmp = { path = "../moe-tmp" }
+
+[lints]
+workspace = true

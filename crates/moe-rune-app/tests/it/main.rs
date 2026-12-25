@@ -6,6 +6,8 @@ mod actions;
 mod common;
 #[cfg(unix)]
 mod local_channel;
+#[cfg(unix)]
+mod owner;
 mod real_host;
 #[cfg(unix)]
 mod settings;

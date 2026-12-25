@@ -348,6 +348,11 @@ impl State {
         }
     }
 
+    /// Puts this in the clipboard, on the next turn.
+    pub fn copy(&mut self, words: String) {
+        self.copying = Some(words);
+    }
+
     pub(crate) fn toggle(&mut self, surface: Surface) {
         self.surface = (self.surface != Some(surface)).then_some(surface);
     }

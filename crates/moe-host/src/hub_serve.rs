@@ -85,6 +85,10 @@ impl Host {
         let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
         for (cid, id, cmd) in queued {
             tracing::debug!(%id, kind = cmd.kind(), "daemon command");
+            if !self.headless && matches!(cmd, Command::NewSession { .. }) {
+                self.serve_new_session(hub, cid, id, cmd);
+                continue;
+            }
             let r = self.headless_command(hub, &cmd);
             if let Err(e) = &r {
                 tracing::info!(%id, kind = cmd.kind(), code = ?e.code, message = %e.message, "daemon command refused");
@@ -95,7 +99,7 @@ impl Host {
     }
 
     /// The commands the daemon serves without a window (card #634, see `headless_write`): the session writes and the board writes, through the
-    /// functions the desktop uses. What still needs a window (`NewSession`) answers `not_available`: never a panic, never silence.
+    /// functions the desktop uses. `NewSession` is for a person's app only, so the daemon answers it `not_available`: never a panic, never silence.
     fn headless_command(&mut self, hub: &Hub, cmd: &Command) -> Result<moe_proto::Reply, ProtoError> {
         self.headless_write(hub, cmd).unwrap_or_else(|| Err(ProtoError::new(ErrorCode::NotAvailable, format!("{}: {}", cmd.kind(), crate::read::NOT_AVAILABLE))))
     }

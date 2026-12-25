@@ -83,17 +83,24 @@ pub fn installed_editors() -> Vec<&'static str> {
         .collect()
 }
 
-pub fn relaunch(exe: &Path) -> io::Result<()> {
-    tracing::info!(exe = %exe.display(), "restarting Moe");
+/// Opens this program again with `args` (words with no spaces), about a second from now and whatever happens to this process.
+pub fn relaunch(exe: &Path, args: &[&str]) -> io::Result<()> {
+    tracing::info!(exe = %exe.display(), ?args, "restarting Moe");
+    let start = if args.is_empty() {
+        "Start-Sleep -Seconds 1; Start-Process -FilePath $env:MOE_RELAUNCH_EXE"
+    } else {
+        "Start-Sleep -Seconds 1; Start-Process -FilePath $env:MOE_RELAUNCH_EXE -ArgumentList $env:MOE_RELAUNCH_ARGS"
+    };
     Command::new("powershell.exe")
         .args([
             "-NoProfile",
             "-WindowStyle",
             "Hidden",
             "-Command",
-            "Start-Sleep -Seconds 1; Start-Process -FilePath $env:MOE_RELAUNCH_EXE",
+            start,
         ])
         .env("MOE_RELAUNCH_EXE", exe)
+        .env("MOE_RELAUNCH_ARGS", args.join(" "))
         .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

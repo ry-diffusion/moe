@@ -30,7 +30,7 @@ pub fn make_remote(hub: &Hub, roots: RootsFn) -> Result<Arc<Remote>, String> {
     let db = moe_db::Db::open_default().map_err(|e| format!("the device store did not open: {e}"))?;
     let auth = moe_daemon::auth::Auth::new(db, moe_daemon::auth::system_clock(), moe_daemon::auth::AuthConfig::default(), Some(moe_daemon::cli::audit_file(&moe_db::data_dir())));
     // Available in release too: the token lives in the Keychain (#542, ADR 0091) and the browser path is closed by default (#543, ADR 0101).
-    Ok(Remote::new(auth, hub.clone(), roots, moe_daemon::service::DEFAULT_LISTEN_PORT, Arc::new(crate::local_auth::NativeAuth), true))
+    Ok(Remote::new(auth, hub.clone(), roots, moe_daemon::service::DEFAULT_LISTEN_PORT, Arc::new(moe_app::local_auth::NativeAuth), true))
 }
 
 /// Serves until dropped. The drop only says so and does not wait: it runs on the interface's thread.
