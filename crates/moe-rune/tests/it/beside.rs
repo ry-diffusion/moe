@@ -81,6 +81,13 @@ fn looked(
         }
         let found = broken(&rt, part);
         assert!(found.is_empty(), "{at}: {found:#?}");
+        // A pane takes room from the row under the box, whose ends must not meet.
+        let all = rt.elements();
+        let place = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key));
+        if let Some((where_, with)) = place("composer-machine").zip(place("composer-model")) {
+            let ends = where_.rect[0] + where_.rect[2];
+            assert!(ends <= with.rect[0], "{at}: the row under the box");
+        }
     }
 }
 

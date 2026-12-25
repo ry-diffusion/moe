@@ -21,7 +21,7 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
     let none = !b.has_page();
     let words = TextInput::new(&b.address)
         .label(i.t("web-address"))
-        .placeholder(i.t("web-address-ph"))
+        .placeholder(i.t("web-address"))
         .on_edit(|s: &mut State| &mut s.browser.address)
         .on_submit(|s: &mut State, tx: &mut Tx| act::go(s, tx.clock()));
     let picks = if b.picking {

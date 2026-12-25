@@ -284,8 +284,6 @@ pub const NOTICE_H: f32 = z(160.0);
 pub const STAGE_ROOM: (f32, f32) = (0.86, 0.66);
 /// What a small window keeps for the title over that frame and two lines of buttons under it.
 pub const STAGE_REST: f32 = z(190.0);
-/// The most words of a menu button under the box take.
-pub const PICKER_W: f32 = z(240.0);
 pub const COMMENT_W: f32 = z(360.0);
 pub const STAT_W: f32 = z(90.0);
 

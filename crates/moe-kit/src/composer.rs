@@ -401,6 +401,7 @@ pub fn chin(left: Vec<El>, right: Vec<El>) -> El {
 
 /// A line of its own under that row, which has no room to spare in a small window.
 pub fn under_chin(button: El) -> El {
+    let button = button.min_w(0.0).shrink();
     row().w_full().mt(SP_1).px(SP_1).child(button)
 }
 
@@ -443,6 +444,7 @@ pub fn picker(
     let c = &k.c;
     let (ink, caret) = (if muted { c.text_muted } else { c.text_base }, c.text_faint);
     let font = k.ty.text_small;
+    let said = name.clone();
     let look = Button::new(name).label_with(move |_, _| {
         let caret = muted.then(|| icon(&icons::CARET_DOWN, IC_XS).color(caret));
         row()
@@ -452,15 +454,26 @@ pub fn picker(
                 let drawn = icon(drawn, size).a11y_hidden();
                 if muted { drawn.color(ink) } else { drawn }
             }))
-            .child(
-                row()
-                    .trace_name(CUT)
-                    .max_w(PICKER_W)
-                    .child(text(words.clone()).font(font).color(ink).truncate()),
-            )
+            .child(if muted {
+                text(words.clone())
+                    .font(font)
+                    .color(ink)
+                    .truncate()
+                    .shrink()
+            } else {
+                text(words.clone()).font(font).color(ink)
+            })
             .children(caret)
+            .min_w(0.0)
+            .shrink()
     });
     let button = quiet(k, key, act(look)).h(ASK_BUTTON_H).px(SP_2);
+    // What says where it runs gives way to the model and the mode when a pane is beside the conversation; resting on it says it whole.
+    let button = if muted {
+        button.min_w(GLYPH_LG).shrink().help(said)
+    } else {
+        button
+    };
     if leaving {
         button.opacity(LEAVING)
     } else {

@@ -171,7 +171,7 @@ fn block(k: &Kit, key: &str, of: &str, b: &PluginBlock) -> El {
                 let ink = x.color.map(|c| ink(k, c));
                 look::stat(k, x.label.clone(), x.value.clone(), x.sub.clone(), ink)
             };
-            look::buttons(all.iter().map(one).collect())
+            look::stats(all.iter().map(one).collect())
         }
         PluginBlock::Actions(all) => buttons(k, key, of, all),
         PluginBlock::Rows(all) => {

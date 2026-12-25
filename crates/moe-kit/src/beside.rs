@@ -473,7 +473,7 @@ pub fn stage_view(k: &Kit, (w, h): (f32, f32), stage: El, said: Option<(El, bool
 
 /// What can be done with it, in a line under it.
 pub fn under(all: Vec<El>) -> El {
-    buttons(all).pt(SP_3)
+    buttons(all).justify_end().pt(SP_3)
 }
 
 /// The words at the start of that line, which has room for one.
@@ -587,6 +587,11 @@ pub fn stat(k: &Kit, name: String, value: String, sub: Option<String>, ink: Opti
         .child(line(name, k.ty.small, k.c.text_faint))
         .child(line(value, k.ty.ui_medium, ink.unwrap_or(k.c.text_base)))
         .children(sub.map(|s| line(s, k.ty.small, k.c.text_muted)))
+}
+
+/// Those numbers beside each other, all as tall as the tallest.
+pub fn stats(all: Vec<El>) -> El {
+    row().w_full().flex_wrap().gap(SP_2).children(all)
 }
 
 /// Something the plugin wants seen, in the colour it gave.

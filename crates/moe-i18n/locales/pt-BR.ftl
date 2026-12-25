@@ -2298,7 +2298,6 @@ plugin-cut = O plugin tem mais do que aparece aqui.
 act-panel-browser = Navegador
 act-panel-browser-help = Abrir uma página ao lado da conversa
 web-address = Endereço
-web-address-ph = Endereço ou localhost:3000
 web-back = Voltar
 web-forward = Avançar
 web-reload = Recarregar
