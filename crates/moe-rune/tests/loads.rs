@@ -3,7 +3,10 @@
 use moe_proto::Event;
 use moe_proto::client::{Link, Refusal};
 use moe_rune::app::{State, app};
+use moe_rune::bare::Bare;
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, item, session, window};
+use moe_rune::load::Load;
+use moe_rune::model::Event as Do;
 use rune::{Env, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -123,37 +126,6 @@ fn a_conversation_is_loading_then_ready_then_refreshing_then_failed_and_never_bl
 }
 
 #[test]
-fn answers_in_the_wrong_order_leave_the_conversation_that_is_open() {
-    let host = TestHost::new(Scenario::ConversationNoAnswer);
-    let mut rt = open(window(vec![host.named("a")]));
-    for key in ["session-s0", "session-s1", "session-s0"] {
-        rt.click(key);
-        run(&mut rt, 0.0);
-    }
-    host.release(true);
-    run(&mut rt, 0.5);
-    see(&rt, &["talk-s0", &last()], &["talk-s1"]);
-}
-
-#[test]
-fn live_events_change_the_list_and_the_conversation() {
-    let host = TestHost::new(Scenario::Ready);
-    let mut rt = open(window(vec![host.named("a")]));
-    rt.click("session-s0");
-    run(&mut rt, 0.5);
-    let mut renamed = session(0);
-    renamed.title = "Outro nome".into();
-    host.emit(Event::SessionUpserted { session: renamed });
-    host.emit(Event::ItemAppended {
-        session_id: "s0".into(),
-        index: ITEMS,
-        item: item(0),
-    });
-    run(&mut rt, 0.5);
-    see(&rt, &["Outro nome", &format!("item-{ITEMS}")], &[]);
-}
-
-#[test]
 fn a_lost_link_keeps_what_is_shown_and_catches_up_when_it_is_back() {
     let host = TestHost::new(Scenario::Ready);
     host.link(up());
@@ -198,9 +170,27 @@ fn a_refused_connection_says_so_and_connects_again_when_asked() {
     rt.click("connection-retry");
     run(&mut rt, 0.1);
     assert_eq!(host.connected(), 2);
+    // The menu has it too.
+    rt.click("more");
+    run(&mut rt, 0.5);
+    rt.click("more-connection-retry");
+    run(&mut rt, 0.5);
+    assert_eq!(host.connected(), 3);
     host.link(up());
     run(&mut rt, 0.1);
     see(&rt, &["session-s0"], &["connection-trouble"]);
+}
+
+#[test]
+fn a_click_on_another_connection_goes_to_it() {
+    let (a, b) = (
+        TestHost::new(Scenario::Ready),
+        TestHost::new(Scenario::Ready),
+    );
+    let mut rt = open(window(vec![a.named("Um"), b.named("Dois")]));
+    rt.click("connection-1");
+    run(&mut rt, 0.0);
+    assert_eq!((rt.state.model.connection, b.connected()), (1, 1));
 }
 
 #[test]
@@ -229,28 +219,63 @@ fn a_moe_that_is_not_open_is_said_and_can_be_opened_and_connects_by_itself() {
     );
 }
 
+/// How many items the conversation that is open has, and whose it is.
+fn shown(w: &Bare) -> Option<(String, usize)> {
+    let (key, of) = w.model.conversation()?;
+    let of = of.load.shown()?;
+    Some((key.to_string(), of.base + of.items.len()))
+}
+
+#[test]
+fn answers_in_the_wrong_order_leave_the_conversation_that_is_open() {
+    let host = TestHost::new(Scenario::ConversationNoAnswer);
+    let mut w = Bare::new(window(vec![host.named("a")]));
+    for id in ["s0", "s1", "s0"] {
+        w.send(Do::Open(id.into()));
+    }
+    host.release(true);
+    w.turn();
+    assert_eq!(shown(&w), Some(("s0".into(), ITEMS)));
+}
+
+#[test]
+fn live_events_change_the_list_and_the_conversation() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = Bare::new(window(vec![host.named("a")]));
+    w.send(Do::Open("s0".into()));
+    let mut renamed = session(0);
+    renamed.title = "Outro nome".into();
+    host.emit(Event::SessionUpserted { session: renamed });
+    host.emit(Event::ItemAppended {
+        session_id: "s0".into(),
+        index: ITEMS,
+        item: item(0),
+    });
+    w.turn();
+    assert_eq!(w.model.session("s0").unwrap().title, "Outro nome");
+    assert_eq!(shown(&w), Some(("s0".into(), ITEMS + 1)));
+}
+
 #[test]
 fn another_connection_shows_its_own_sessions_and_nothing_of_the_old_one() {
     let (a, b) = (
         TestHost::new(Scenario::ConversationNoAnswer),
         TestHost::new(Scenario::NoAnswer),
     );
-    let mut rt = open(window(vec![a.named("Um"), b.named("Dois")]));
-    rt.click("session-s0");
-    run(&mut rt, 0.0);
+    let mut w = Bare::new(window(vec![a.named("Um"), b.named("Dois")]));
+    w.send(Do::Open("s0".into()));
     assert_eq!((a.connected(), b.connected()), (1, 0));
-    rt.click("connection-1");
-    run(&mut rt, 0.0);
-    see(
-        &rt,
-        &["sessions-skeleton", "conversation-none"],
-        &["session-s0"],
-    );
+    w.send(Do::Connect(1));
+    let empty = |w: &Bare| {
+        let waits = matches!(w.model.sessions.load, Load::Loading { .. });
+        waits && w.model.open.is_none() && w.model.listed().is_empty()
+    };
+    assert!(empty(&w));
     // The old Host answers late: nobody listens to it any more.
     a.release(false);
-    run(&mut rt, 0.1);
-    see(&rt, &["sessions-skeleton"], &["session-s0", "item-"]);
+    w.turn();
+    assert!(empty(&w));
     b.release(false);
-    run(&mut rt, 0.1);
-    see(&rt, &["session-s0"], &["sessions-skeleton"]);
+    w.turn();
+    assert!(w.rows().contains(&"session-s0".to_string()));
 }

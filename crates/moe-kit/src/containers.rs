@@ -74,6 +74,7 @@ pub fn list_row(k: &Kit, list: &str, key: &str, r: ListRow) -> El {
         .items_center()
         .radius(RAD_ROW)
         .role("button")
+        .trace_name(crate::check::LINE_OF_LIST)
         .label(r.title)
         .a11y_selected(r.selected)
         .focusable(enabled)

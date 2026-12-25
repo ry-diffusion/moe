@@ -5,12 +5,14 @@
 
 pub mod actions;
 pub mod app;
+pub mod bare;
 pub mod cards;
 mod commands;
 mod connection;
 pub mod fixture;
 pub mod load;
 pub mod model;
+pub mod parts;
 mod project;
 mod session;
 pub mod talk;

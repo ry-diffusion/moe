@@ -171,10 +171,7 @@ pub(super) fn questions(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f
                 &[("old", rival.into()), ("new", first.into())],
             ),
             yes: i.t("ask-replace-yes"),
-            act: |s, tx| {
-                session::promote(s, tx);
-                s.surface = None;
-            },
+            act: session::replace,
         },
     ];
     for ask in all {

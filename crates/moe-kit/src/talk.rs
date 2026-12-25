@@ -7,6 +7,7 @@ use rune::{
 };
 use rune_kit::{Kit, Markdown, MarkdownStyle};
 
+use crate::check::CUT;
 use crate::icons;
 use crate::motion::{fade, moves};
 use crate::values::*;
@@ -396,13 +397,14 @@ pub fn code(k: &Kit, fenced: &str) -> El {
         .w_full()
 }
 
-/// The command of a step, in its box.
+/// The command of a step, in its box. A long one is cut; the step in full has all of it.
 pub fn input_box(k: &Kit, fenced: &str) -> El {
     boxed(k).px(SP_3).py(SP_2).child(
         col()
             .w_full()
             .max_h(INPUT_H)
             .clip_rounded(0.0)
+            .trace_name(CUT)
             .child(code(k, fenced)),
     )
 }
@@ -476,6 +478,7 @@ pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
         // The last lines sink in the bubble: the words fade, and its colour is behind them.
         el().w_full()
             .h(CUT_H)
+            .trace_name(CUT)
             .clip_rounded(0.0)
             .mask_fade_y(0.0, CUT_FADE / CUT_H)
             .child(said.w_full())
@@ -624,6 +627,10 @@ pub fn chip(k: &Kit, said: String, ink: Color) -> El {
         .fill(ink.alpha(if k.dark { 0.16 } else { 0.12 }))
 }
 
+/// The title of a card gives all its room before the chips beside it take a second line. So large that what the chips lose is less than
+/// an `f32` can tell: a hair less than they need already breaks their line.
+const TITLE_FIRST: f32 = 1e12;
+
 /// Something done to a card or a session: what, its title, and the chips of where it went.
 pub struct Done {
     pub icon: El,
@@ -653,7 +660,16 @@ pub fn done_line(k: &Kit, key: String, d: Done) -> El {
         .into_iter()
         .enumerate()
         .flat_map(|(n, chip)| [arrow(n), Some(chip)])
-        .flatten();
+        .flatten()
+        .collect::<Vec<_>>();
+    let chips = (!chips.is_empty()).then(|| {
+        row()
+            .shrink()
+            .flex_wrap()
+            .gap(SP_2)
+            .items_center()
+            .children(chips)
+    });
     let line = row()
         .key(key)
         .grow(1.0)
@@ -669,8 +685,7 @@ pub fn done_line(k: &Kit, key: String, d: Done) -> El {
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
                 .truncate()
-                .min_w(0.0)
-                .shrink()
+                .shrink_by(TITLE_FIRST)
         }))
         .children(chips);
     if !d.leads {

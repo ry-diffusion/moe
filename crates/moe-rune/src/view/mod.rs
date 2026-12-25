@@ -27,6 +27,7 @@ mod sidebar;
 mod talk;
 
 pub(crate) use conversation::talk_key;
+pub(crate) use sidebar::arrows;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.reduce_motion {
@@ -114,6 +115,18 @@ fn peek(s: &State, k: &Kit, layer: &mut Vec<El>) {
     );
 }
 
+/// The words of a notice: what was done or not, and why not.
+pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<String>) {
+    let i = &s.i18n;
+    let (end, detail) = match &n.end {
+        End::Done { .. } => ("done", None),
+        End::Refused(e) => ("failed", Some(refusal(s, e.reason, &e.message))),
+        End::NotSent => ("failed", Some(i.t("write-not-sent"))),
+        End::Unknown => ("failed", Some(i.t("write-unknown"))),
+    };
+    (i.t(&format!("{}-{end}", n.what)), detail)
+}
+
 /// What became of the commands that were sent: in the corner, over everything.
 fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let i = &s.i18n;
@@ -135,17 +148,11 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .collect();
     for n in &s.model.notices {
         let id = n.id;
-        let done = matches!(n.end, End::Done { .. });
-        let title = i.t(&format!(
-            "{}-{}",
-            n.what,
-            if done { "done" } else { "failed" }
-        ));
-        let (tone, detail) = match &n.end {
-            End::Done { .. } => (Tone::Success, None),
-            End::Refused(e) => (Tone::Danger, Some(refusal(s, e.reason, &e.message))),
-            End::NotSent => (Tone::Warning, Some(i.t("write-not-sent"))),
-            End::Unknown => (Tone::Warning, Some(i.t("write-unknown"))),
+        let (title, detail) = said(s, n);
+        let tone = match &n.end {
+            End::Done { .. } => Tone::Success,
+            End::Refused(_) => Tone::Danger,
+            End::NotSent | End::Unknown => Tone::Warning,
         };
         let back = matches!(n.end, End::Done { undo: Some(_) });
         let undo = back.then(|| {

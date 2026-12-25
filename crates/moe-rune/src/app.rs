@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use moe_i18n::{I18n, Lang};
+use moe_kit::check::watch;
 use moe_kit::floating::Glass;
 use moe_kit::lens::LensCompositor;
 use moe_kit::motion::Feel;
@@ -15,6 +16,7 @@ use rune::{App, AppSpec, Image, ImageCache, TextEdit, Tx, WakeKey, Waker};
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
+use crate::parts::part;
 use crate::project::{self, Asked};
 use crate::talk::Picture;
 use crate::view::{github::Form, view};
@@ -398,6 +400,14 @@ pub fn app(state: State) -> App<State> {
                 fixture::scene(s, Scenario::Ready, true);
                 s.once_listed = Some(|s, now| s.look_at(now, "s2", "session-s2".into()));
             }),
+            ("search-talks", |s| fixture::searches(s, Scenario::Ready)),
+            ("search-waits", |s| {
+                fixture::searches(s, Scenario::SearchNoAnswer)
+            }),
+            ("search-failed", |s| {
+                fixture::searches(s, Scenario::SearchFails)
+            }),
+            ("slow", |s| fixture::moves(s, Scenario::HoldsWrites)),
             ("refused", |s| fixture::moves(s, Scenario::Refuses)),
             ("moved", |s| fixture::moves(s, Scenario::Ready)),
             ("more", |s| {
@@ -542,6 +552,7 @@ pub fn app(state: State) -> App<State> {
     // Only when it is used: with a compositor installed Rune needs a graphics card even to draw one image without a window.
     let lens = Glass::pick(false, state.lens, cfg!(target_os = "macos")) == Glass::Lens;
     let app = spec.with_state(state).chrome(CHROME);
+    let app = app.on_frame_drawn(watch(part));
     if lens {
         app.effect_compositor(LensCompositor::default())
     } else {
