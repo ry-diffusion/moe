@@ -17,6 +17,8 @@ pub const MENU: &[(Pane, &str, &Icon)] = &[
     (Pane::Changes, "panel-changes", &icons::GIT_BRANCH),
     (Pane::Tasks, "panel-tasks", &icons::LIST_CHECKS),
     (Pane::Activity, "panel-activity", &icons::CLOCK),
+    (Pane::Side, "panel-side", &icons::CHAT_CIRCLE),
+    (Pane::Resources, "panel-manager", &icons::TREE_STRUCTURE),
 ];
 
 #[derive(Default)]
@@ -192,9 +194,10 @@ pub(crate) fn dragged(
 }
 
 /// Before each frame: what the panes on screen need, and what the ones that closed leave behind.
-pub(crate) fn follow(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
+pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(pane) = s.panels.fresh.take() {
         tx.scroll_into_view(format!("panel-tab-{}", slug(pane)));
     }
-    false
+    let changed = crate::inside::follow(s, now);
+    changed
 }

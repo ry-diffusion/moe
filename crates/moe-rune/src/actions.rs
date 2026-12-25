@@ -1194,6 +1194,24 @@ pub static ACTIONS: &[Action] = &[
     )
     .on(|s| panel::is_visible(s, Pane::Activity)),
     act(
+        "panel-side",
+        Group::Panel,
+        "mod+;",
+        &["panels", "panel-side"],
+        &[TALK],
+        |s, _| panel::toggle(s, Pane::Side),
+    )
+    .on(|s| panel::is_visible(s, Pane::Side)),
+    act(
+        "panel-manager",
+        Group::Panel,
+        "",
+        &["panels", "panel-manager"],
+        &[TALK],
+        |s, _| panel::toggle(s, Pane::Resources),
+    )
+    .on(|s| panel::is_visible(s, Pane::Resources)),
+    act(
         "panel-hide",
         Group::Panel,
         "",

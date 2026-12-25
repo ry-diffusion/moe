@@ -49,6 +49,11 @@ const OTHERS: &[Part] = &[
     Part::new("older-retry"),
     Part::new("github-retry"),
     Part::new("beside-retry"),
+    Part::new("side-send"),
+    // The manager.
+    Part::new("doubt-no"),
+    Part::new("doubt-yes"),
+    Part::new("use-measure"),
     Part::new("dry-run-retry"),
     // An action of the registry in another place.
     Part::new("connection-retry"),
@@ -105,6 +110,12 @@ const MANY: &[Part] = &[
     Part::new("open-"),
     Part::new("lane-to-"),
     Part::new("panel-tab-"),
+    Part::new("use-by-"),
+    Part::new("use-stop-"),
+    Part::new("use-end-"),
+    Part::new("use-remove-"),
+    // A line of the manager has the name of what it is of.
+    Part::theirs("use-"),
     // The names of the frames are of the design.
     Part::theirs("frame-"),
     Part::new("agent-"),

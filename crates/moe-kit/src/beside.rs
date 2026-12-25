@@ -8,6 +8,7 @@ use rune_kit::{Kit, State};
 
 use crate::button::pressable;
 use crate::check::CUT;
+use crate::composer;
 use crate::talk::{ink_icon, opened};
 use crate::tree::{caret, off_hover, on_hover};
 use crate::values::{
@@ -25,6 +26,31 @@ pub fn scrolls(key: &str, inside: El) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .child(inside)
+}
+
+/// The lines of a list, off the edges of the pane.
+pub fn lines(all: Vec<El>) -> El {
+    col().w_full().padding(SP_2).children(all)
+}
+
+/// A short talk that stays at its end, and the box under it.
+pub fn talk(key: String, said: El, under: El) -> El {
+    let said = col()
+        .key(key)
+        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .pt(SP_3)
+        .scroll(ScrollSpec::stick_bottom())
+        .child(said);
+    let under = row().w_full().padding(SP_3).child(under);
+    col().w_full().h_full().min_h(0.0).child(said).child(under)
+}
+
+/// A box to write in, with its button.
+pub fn box_of(k: &Kit, key: &str, many: bool, field: El, send: El) -> El {
+    composer::frame(k, false, many, None, None, field, vec![send]).key(key.to_string())
 }
 
 /// A small line that explains.
@@ -221,6 +247,12 @@ pub fn heads(k: &Kit, all: Vec<El>) -> El {
         .items_center()
         .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted)
         .children(all)
+}
+
+/// Bytes, to be put in order or drawn as a share.
+#[expect(clippy::cast_precision_loss, reason = "only compared and drawn")]
+pub fn size(bytes: u64) -> f64 {
+    bytes as f64
 }
 
 /// A value as a share of the whole: at least a hairline when there is any.

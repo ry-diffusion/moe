@@ -50,13 +50,13 @@ fn nothing() -> MachineUse {
     }
 }
 
-fn process(pid: u32, depth: u32, name: &str, cpu: f32, mem: u64, can_end: bool) -> ProcessUse {
+fn process(pid: u32, depth: u32, name: &str, cpu: u16, mem: u64, can_end: bool) -> ProcessUse {
     ProcessUse {
         pid,
         depth,
         name: name.into(),
         label: format!("{name} --exemplo"),
-        cpu,
+        cpu: cpu.into(),
         mem,
         can_end,
     }
@@ -89,16 +89,16 @@ fn used() -> MachineUse {
                 OwnerKind::Moe,
                 "",
                 None,
-                vec![process(100, 0, "Moe", 3.5, 420 * MB, false)],
+                vec![process(100, 0, "Moe", 4, 420 * MB, false)],
             ),
             owner(
                 OwnerKind::Session,
                 "Revisar a navegação 1",
                 Some("s0"),
                 vec![
-                    process(200, 0, "claude", 12.0, 380 * MB, false),
-                    process(201, 1, "cargo", 96.0, 900 * MB, true),
-                    process(202, 2, "rustc", 88.0, GB, true),
+                    process(200, 0, "claude", 12, 380 * MB, false),
+                    process(201, 1, "cargo", 96, 900 * MB, true),
+                    process(202, 2, "rustc", 88, GB, true),
                 ],
             ),
             owner(
@@ -106,15 +106,15 @@ fn used() -> MachineUse {
                 "servidor",
                 Some("s0"),
                 vec![
-                    process(300, 0, "zsh", 0.0, 6 * MB, false),
-                    process(301, 1, "node", 1.5, 140 * MB, true),
+                    process(300, 0, "zsh", 0, 6 * MB, false),
+                    process(301, 1, "node", 2, 140 * MB, true),
                 ],
             ),
             owner(
                 OwnerKind::Stray,
                 "",
                 None,
-                vec![process(400, 0, "codex", 0.4, 90 * MB, true)],
+                vec![process(400, 0, "codex", 1, 90 * MB, true)],
             ),
         ],
         worktrees: vec![tree(12, "EXA-12", false), tree(13, "EXA-13", true)],
@@ -156,21 +156,21 @@ fn disk() -> DiskSizes {
 }
 
 fn comments() -> Vec<DesignComment> {
-    let one = |id, text: &str, frame, at, resolved| DesignComment {
+    let one = |id, text: &str, frame, at: Option<(u16, u16)>, resolved| DesignComment {
         id,
         author: "Pessoa A".into(),
         text: text.into(),
         created: ago(120),
         resolved,
         frame,
-        at,
+        at: at.map(|(x, y)| (x.into(), y.into())),
         replies: Vec::new(),
     };
     let mut answered = one(
         1,
         "O botão pode ficar mais perto do preço?",
         Some(11),
-        Some((180.0, 420.0)),
+        Some((180, 420)),
         false,
     );
     answered.replies.push(DesignReply {
@@ -180,22 +180,22 @@ fn comments() -> Vec<DesignComment> {
     });
     vec![
         answered,
-        one(2, "Título aprovado.", Some(11), Some((60.0, 60.0)), true),
+        one(2, "Título aprovado.", Some(11), Some((60, 60)), true),
         one(3, "Falta a tela de erro.", None, None, false),
     ]
 }
 
 /// Two pages; the first has a phone and a wide screen.
 fn design(held: &Held, doc: Option<&str>) -> Design {
-    let frame = |id, name: &str, width, height| DesignPageFrame {
+    let frame = |id, name: &str, width: u16, height: u16| DesignPageFrame {
         id,
         name: name.into(),
-        width,
-        height,
+        width: width.into(),
+        height: height.into(),
     };
     let frames = vec![
-        frame(11, "Carrinho", 360.0, 640.0),
-        frame(12, "Pagamento em uma tela larga", 1280.0, 720.0),
+        frame(11, "Carrinho", 360, 640),
+        frame(12, "Pagamento em uma tela larga", 1280, 720),
     ];
     Design {
         docs: [(DOC, "Loja"), ("site", "Site")]
@@ -238,30 +238,26 @@ fn shot(frame: i64) -> DesignImage {
     let block = drawing(&svg).to_block();
     DesignImage {
         data: block["data"].as_str().unwrap_or_default().into(),
-        scale: 1.0,
+        scale: 1_u8.into(),
     }
 }
 
 fn layers(frame: i64) -> DesignLayers {
-    let (w, h) = if frame == 12 {
-        (1280.0, 720.0)
-    } else {
-        (360.0, 640.0)
-    };
-    let one = |id, name: &str, x, y, w, h| DesignLayer {
+    let (w, h) = if frame == 12 { (1280, 720) } else { (360, 640) };
+    let one = |id, name: &str, x: u16, y: u16, w: u16, h: u16| DesignLayer {
         id,
         name: name.into(),
         kind: "RECT".into(),
-        x,
-        y,
-        w,
-        h,
+        x: x.into(),
+        y: y.into(),
+        w: w.into(),
+        h: h.into(),
     };
     DesignLayers {
         layers: vec![
-            one(frame, "Tela", 0.0, 0.0, w, h),
-            one(21, "Título", 24.0, 24.0, w - 48.0, 48.0),
-            one(22, "Botão de pagar", 24.0, h - 90.0, w - 48.0, 56.0),
+            one(frame, "Tela", 0, 0, w, h),
+            one(21, "Título", 24, 24, w - 48, 48),
+            one(22, "Botão de pagar", 24, h - 90, w - 48, 56),
         ],
         truncated: false,
     }

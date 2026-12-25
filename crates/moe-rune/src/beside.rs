@@ -13,6 +13,7 @@ use moe_proto::{
 use rune::machine::{Attempt, Effects};
 
 use crate::load::{Load, LoadError};
+use crate::manager::streaks;
 use crate::model::{DESIGN_AFTER, Effect, Fetch, Model, Patience, Read, USE_AFTER, decode};
 use crate::talk::Picture;
 
@@ -140,6 +141,8 @@ struct Slot {
 pub struct Beside {
     slots: HashMap<Ask, Slot>,
     shown: Vec<Ask>,
+    /// How long each owner of the manager has kept the processor busy, in samples.
+    streaks: HashMap<String, u32>,
 }
 
 impl Beside {
@@ -175,6 +178,10 @@ impl Beside {
 
     pub fn get(&self, ask: &Ask) -> Option<&Fetch<Answer>> {
         self.slots.get(ask).map(|s| &s.fetch)
+    }
+
+    pub fn streak(&self, owner: &str) -> u32 {
+        self.streaks.get(owner).copied().unwrap_or(0)
     }
 
     /// The last answer to `ask`, also while a newer one is on its way.
@@ -314,6 +321,9 @@ impl Beside {
             slot.at = slot.at.or(ask.every().map(|e| now + e));
         }
         let changed = slow || !came || slot.fetch.shown() != before.as_ref();
+        if let Some(Answer::Use(u)) = slot.fetch.shown().filter(|_| came) {
+            self.streaks = streaks(&self.streaks, u);
+        }
         let img = match slot.fetch.shown() {
             Some(Answer::Shot(img)) if came => Some(img.clone()),
             _ => None,
@@ -363,6 +373,25 @@ impl Beside {
         let next = shown.filter(|s| up && s.fetch.load.waiting_for().is_none());
         let next = next.filter_map(|s| s.at);
         waits.chain(next).min_by(f64::total_cmp)
+    }
+
+    /// There is no connection to ask through: what would have been asked for the first time says so. True when the screen changes.
+    fn unreachable(&mut self, now: f64) -> bool {
+        let mut changed = false;
+        for ask in &self.shown {
+            let Some(slot) = self.slots.get_mut(ask) else {
+                continue;
+            };
+            if slot.fetch.load.is_idle() && slot.at.is_some_and(|at| now >= at) {
+                slot.at = None;
+                slot.fetch.load = Load::Failed {
+                    error: LoadError::Offline,
+                    shown: None,
+                };
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// The connection is back: what was lost with it is asked again, when it is still on screen.
@@ -434,6 +463,9 @@ impl Model {
     pub(crate) fn look_beside(&mut self, now: f64) -> Effects<Effect> {
         let mut effects = Effects::none();
         if self.cut_off() {
+            if self.beside.unreachable(now) {
+                effects.push(Effect::Redraw);
+            }
             return effects;
         }
         for ask in self.beside.wanted(now) {

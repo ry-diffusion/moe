@@ -862,6 +862,9 @@ impl Inner {
             return Err(refusal(cmd));
         }
         if beside::is_write(cmd) {
+            if self.scenario == Scenario::BesideFails {
+                return Err(beside::refusal(cmd));
+            }
             return beside::answer(cmd, &mut self.beside);
         }
         let what = crate::writes::what(cmd, &self.sessions);

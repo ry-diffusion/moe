@@ -23,6 +23,7 @@ use crate::attach::{self, Brought};
 use crate::board;
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
+use crate::inside::Inside;
 use crate::model::{Effect, Event, Model, Read, step};
 use crate::panel;
 use crate::parts::part;
@@ -127,6 +128,8 @@ pub enum Surface {
     /// The panes of the open conversation, and where one of them goes.
     Panels,
     PanelPlace(Pane),
+    /// The question before a process, a session or a worktree of the manager ends.
+    Doubt,
 }
 
 impl Surface {
@@ -146,6 +149,7 @@ impl Surface {
                 | Surface::Map
                 | Surface::Panels
                 | Surface::PanelPlace(_)
+                | Surface::Doubt
         )
     }
 }
@@ -175,6 +179,8 @@ pub struct State {
     pub board: board::Form,
     /// The panes beside each conversation.
     pub panels: panel::Panels,
+    /// What the person has in hand inside them.
+    pub inside: Inside,
     /// The project under the pointer or the keyboard, which shows its branch.
     pub(crate) over: Option<String>,
     /// The session whose title is being changed, and the new one so far.
@@ -255,6 +261,7 @@ impl State {
             asked: Asked::default(),
             board: board::Form::default(),
             panels: panel::Panels::default(),
+            inside: Inside::default(),
             over: None,
             renaming: None,
             form_seen: None,
@@ -383,6 +390,7 @@ impl State {
                     self.over = None;
                     self.board = board::Form::default();
                     self.panels = panel::Panels::default();
+                    self.inside = Inside::default();
                     self.surface.take_if(|open| {
                         let about =
                             matches!(open, Surface::Row | Surface::Delete | Surface::Replace);

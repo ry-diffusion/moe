@@ -10,7 +10,7 @@ use crate::app::{State, Surface, app};
 use crate::commands;
 use crate::model::{Event, SEARCH_AFTER};
 use crate::view::{arrows, said, typed};
-use crate::{board, project, session};
+use crate::{board, manager, project, session, side};
 use moe_proto::Slot;
 
 pub struct Bare(Runtime<State>);
@@ -141,10 +141,48 @@ impl Bare {
             Some(Surface::CardAccept | Surface::CardStop | Surface::CardIntegrate) => {
                 board::yes(s, tx.clock())
             }
+            Some(Surface::Doubt) => crate::inside::yes(s, tx.clock()),
             Some(Surface::CardEdit) => board::save(s, tx.clock()),
             other => panic!("{other:?} asks nothing"),
         });
         self.turn();
+    }
+
+    /// The buttons of the lines of the manager.
+    pub fn end_process(&mut self, p: &moe_proto::ProcessUse, count: usize) {
+        manager::end(self, p, p.name.clone(), count);
+        self.turn();
+    }
+
+    pub fn stop_owner(&mut self, o: &moe_proto::OwnerUse) {
+        manager::stop(self, o);
+        self.turn();
+    }
+
+    pub fn remove_worktree(&mut self, w: &moe_proto::WorktreeInfo) {
+        manager::remove(self, w);
+        self.turn();
+    }
+
+    pub fn measure(&mut self) {
+        self.0.update(|s, tx| manager::measure(s, tx.clock()));
+        self.turn();
+    }
+
+    /// Writes this beside the open conversation and sends it.
+    pub fn say_beside(&mut self, words: &str) {
+        self.0.update(|s, tx| {
+            let edit = side::edit(s).expect("no conversation is open");
+            edit.replace_text(words);
+            side::send(s, tx.clock());
+        });
+        self.turn();
+    }
+
+    /// What is written there.
+    pub fn beside(&mut self) -> String {
+        let edit = side::edit(self);
+        edit.map_or_else(String::new, |e| e.text.clone())
     }
 
     /// Writes this in the box of the open conversation, in place of what is there.

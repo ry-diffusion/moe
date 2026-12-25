@@ -1,6 +1,9 @@
 //! The panes beside the conversation: the columns, the heads and the ones that float. What a pane shows is a file of its own, and one arm of
 //! [`body`].
 
+pub(super) mod manager;
+mod side;
+
 use moe_core::tiles::{Layout, Node, Pane};
 use moe_kit::button::quiet_icon;
 use moe_kit::{BAR_H, icons, panel as look};
@@ -13,8 +16,12 @@ use crate::commands::action_menu;
 use crate::panel::{self, slug};
 
 /// What the pane shows. `key` is the session's.
-fn body(_s: &State, _k: &Kit, _layer: &mut Vec<El>, _key: &str, _pane: Pane) -> El {
-    el()
+fn body(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
+    match pane {
+        Pane::Side => side::body(s, k, layer, key),
+        Pane::Resources => manager::body(s, k, layer, key),
+        _ => el(),
+    }
 }
 
 /// The conversation with the panes that have room beside it; or, in a window with no room for both, only the pane in use.

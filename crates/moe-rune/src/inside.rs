@@ -1,0 +1,117 @@
+//! What is on screen in the panels of card MOE-1221 and what the person has in hand there: which of them read, and the question before what does
+//! not come back.
+
+use moe_core::tiles::Pane;
+use moe_proto::Command;
+use rune::TextEdit;
+
+use crate::app::{State, Surface};
+use crate::beside::Ask;
+use crate::manager;
+use crate::model::{Event, Model};
+use crate::panel::is_visible;
+use crate::side;
+use crate::writes::End;
+
+#[derive(Default)]
+pub struct Inside {
+    pub manager: manager::Form,
+    pub side: side::Form,
+    pub(crate) doubt: Option<Doubt>,
+}
+
+/// Words on their way to the Host. They stay in the field until it takes them, so a refusal loses nothing.
+#[derive(Default)]
+pub struct Words {
+    pub edit: TextEdit,
+    sent: Option<u64>,
+}
+
+impl Words {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.edit.text.trim().is_empty()
+    }
+
+    pub(crate) fn is_going(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    pub(crate) fn went(&mut self, write: u64) {
+        self.sent = Some(write);
+    }
+
+    /// True when the Host answered since the last turn.
+    pub(crate) fn settle(&mut self, model: &Model) -> bool {
+        let goes = |id: &u64| model.pending.iter().any(|p| p.id == *id);
+        let Some(write) = self.sent.take_if(|id| !goes(id)) else {
+            return false;
+        };
+        let no = |n: &crate::writes::Notice| n.write == write && !matches!(n.end, End::Done { .. });
+        if !model.notices.iter().any(no) {
+            self.edit = TextEdit::default();
+        }
+        true
+    }
+}
+
+/// What is asked about before it is done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Doubt {
+    /// A process, and how many end with it.
+    End {
+        pid: u32,
+        name: String,
+        /// What it is on screen.
+        shown: String,
+        count: usize,
+    },
+    Stop {
+        session: String,
+        title: String,
+    },
+    Remove {
+        card: i64,
+        code: String,
+    },
+}
+
+impl Doubt {
+    fn command(self) -> Command {
+        match self {
+            Doubt::End { pid, name, .. } => Command::EndProcess { pid, name },
+            Doubt::Stop { session, .. } => Command::Stop {
+                session_id: session,
+                end: None,
+                reason: None,
+                lane: None,
+            },
+            Doubt::Remove { card, .. } => Command::RemoveWorktree { card },
+        }
+    }
+}
+
+pub(crate) fn ask(s: &mut State, doubt: Doubt) {
+    s.inside.doubt = Some(doubt);
+    s.surface = Some(Surface::Doubt);
+}
+
+/// The person said yes.
+pub(crate) fn yes(s: &mut State, now: f64) {
+    s.surface = None;
+    if let Some(doubt) = s.inside.doubt.take() {
+        s.send(now, Event::Write(doubt.command()));
+    }
+}
+
+/// Before each frame: what the panels on screen show is read, and only that.
+pub(crate) fn follow(s: &mut State, now: f64) -> bool {
+    let (mut asks, mut changed) = (Vec::new(), false);
+    if is_visible(s, Pane::Resources) {
+        asks.push(Ask::Use);
+    }
+    if is_visible(s, Pane::Side) {
+        changed |= side::follow(s, &mut asks);
+    }
+    s.model.beside.show(now, asks);
+    changed
+}
