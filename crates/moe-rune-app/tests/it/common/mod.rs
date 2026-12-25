@@ -7,7 +7,8 @@ pub fn alone(name: &str, scenario: fn()) {
     if std::env::var_os(CHILD).is_some() {
         return scenario();
     }
-    let home = moe_tmp::TempPath::dir("rl");
+    // One letter: on macOS the path of the socket in it is one byte under the most a socket takes.
+    let home = moe_tmp::TempPath::dir("r");
     let mut child = std::process::Command::new(std::env::current_exe().unwrap());
     child
         .args(["--exact", name, "--nocapture"])
