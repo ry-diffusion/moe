@@ -1,5 +1,6 @@
 //! What waits under the last item: the person's messages the agent did not get yet (`moe-ui`: `chat.rs`, `queued_bubble`).
 
+use moe_core::group_chat::split_quote;
 use moe_kit::button::small;
 use moe_kit::talk as look;
 use moe_proto::{Command, QueuedAction, QueuedMessage};
@@ -13,6 +14,11 @@ use crate::model::Event;
 pub(super) fn waiting(t: Talk<'_>) -> Vec<El> {
     let all = t.s.model.queue.shown().map_or(&[][..], Vec::as_slice);
     let leaving = t.s.model.leaving(t.key).map(|(id, said)| {
+        let said = if t.is_group() {
+            split_quote(said).1
+        } else {
+            said
+        };
         let bubble = look::bubble(t.k, words::typed(t.k, t.known, said), false, None);
         let label = t.i().t("queue-leaving");
         look::queued(t.k, format!("leaving-{id}"), bubble, vec![], label)

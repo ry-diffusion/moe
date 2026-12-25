@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
+use moe_core::attach::Attached;
 use moe_core::{Img, Item};
 
 use crate::slash::MoeCmd;
@@ -359,12 +360,12 @@ impl Moe {
 pub(crate) fn classify_paths(paths: &[PathBuf], mut read: impl FnMut(&std::path::Path) -> std::io::Result<Vec<u8>>) -> (Vec<Img>, Vec<moe_core::FileRef>) {
     let (mut images, mut files) = (vec![], vec![]);
     for p in paths {
-        match Img::mime_for(p).filter(|_| !p.is_dir()) {
-            Some(mime) => match read(p) {
-                Ok(b) => images.push(Img::new(mime, b)),
-                Err(e) => tracing::warn!(path = %p.display(), error = %e, "could not read image"),
-            },
-            None => files.push(moe_core::FileRef::describe(p)),
+        match moe_core::attach::look(p, &mut read) {
+            Ok(Attached::Image(img)) => images.push(img),
+            Ok(Attached::Path(file)) => files.push(file),
+            // Only for a Host on another computer, which this window never has.
+            Ok(Attached::File { .. }) => {}
+            Err(e) => tracing::warn!(path = %p.display(), error = %e, "could not read image"),
         }
     }
     (images, files)

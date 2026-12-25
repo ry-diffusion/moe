@@ -122,30 +122,10 @@ impl Moe {
     }
 
     pub(crate) fn idle_compact_text(&self, s: &dyn SessionRead) -> Option<(String, String, bool)> {
-        use moe_host::session::IdleCompactState;
-        let i = &self.i18n;
         let now = std::time::SystemTime::now();
-        let label = i.t("idle-compact-label");
-        match s.idle_compact_state(self.idle_compaction_enabled, self.limits_for(Self::agent_of(s), s.profile_id()).is_some_and(|l| l.near_limit()), now) {
-            IdleCompactState::Scheduled(at) => {
-                let rem = at.duration_since(now).unwrap_or_default().as_secs();
-                let val = if rem < 60 {
-                    i.t("idle-compact-soon")
-                } else {
-                    let mins = (rem + 30) / 60;
-                    i.ta("idle-compact-in", &[("t", format!("{mins}m").into())])
-                };
-                Some((label, val, true))
-            }
-            IdleCompactState::Running => Some((label, i.t("idle-compact-running"), true)),
-            IdleCompactState::BelowThreshold { min_tokens } => {
-                Some((label, i.ta("idle-compact-at", &[("tokens", tokens_text(min_tokens).into())]), false))
-            }
-            IdleCompactState::NearLimit => Some((label, i.t("idle-compact-near-limit"), false)),
-            IdleCompactState::Done => Some((label, i.t("idle-compact-done"), false)),
-            IdleCompactState::Disabled => Some((label, i.t("idle-compact-off"), false)),
-            IdleCompactState::Inactive => None,
-        }
+        let near = self.limits_for(Self::agent_of(s), s.profile_id()).is_some_and(|l| l.near_limit());
+        let (words, accent) = moe_core::say::idle_compact(&self.i18n, s.idle_compact_state(self.idle_compaction_enabled, near, now), now)?;
+        Some((self.i18n.t("idle-compact-label"), words, accent))
     }
 
     pub(crate) fn limit_rows_of_current(&self) -> Option<Vec<LimitRow>> {
@@ -153,58 +133,30 @@ impl Moe {
         let lim = self.limits_for(agent, profile_id)?;
         let i = &self.i18n;
         let now = moe_host::limits::now_secs();
-        let make = |label: String, w: &moe_host::limits::LimitWindow| LimitRow {
-            label,
+        let row = |(window, w): (&str, &moe_host::limits::LimitWindow)| LimitRow {
+            label: moe_core::say::limit_name(i, window),
             pct: w.utilization.clamp(0., 1.),
-            reset: w
-                .resets_at
-                .and_then(|ts| moe_host::limits::format_reset_in(ts, now))
-                .map(|t| i.ta("limits-resets-in", &[("t", t.into())])),
+            reset: moe_core::say::limit_resets(i, w.resets_at, now),
         };
-        let mut rows = vec![];
-        if let Some(w) = &lim.five_hour {
-            rows.push(make(i.t("limits-5h"), w));
-        }
-        if let Some(w) = &lim.seven_day {
-            rows.push(make(i.t("limits-7d"), w));
-        }
-        if let Some(w) = &lim.seven_day_opus
-            && w.utilization > 0.0
-        {
-            rows.push(make(i.t("limits-7d-opus"), w));
-        }
-        if let Some(w) = &lim.seven_day_sonnet
-            && w.utilization > 0.0
-        {
-            rows.push(make(i.t("limits-7d-sonnet"), w));
-        }
+        let rows: Vec<_> = lim.shown().map(row).collect();
         (!rows.is_empty()).then_some(rows)
     }
 
     /// What the context ring's popover shows: the percentage, the breakdown, the limits and the session's stats.
     fn context_popover(&self) -> ContextPopover {
         let i = &self.i18n;
-        let (pct, ctx_used, ctx_size, ctx_detail, cost, tokens, turns, elapsed_secs) = match self.current() {
+        let (pct, ctx_used, ctx_size, ctx_detail, stats) = match self.current() {
             Some(s) => {
                 let u = &s.transcript().usage;
                 let (used, size, pct) = session_context_usage(s);
-                let cost = u.cost.as_ref().map(|(a, c)| if c == "USD" { format!("{}{a:.2}", '$') } else { format!("{a:.2} {c}") });
                 let elapsed = u.agent_secs + s.turn_started().map_or(0, |t| t.elapsed().as_secs());
-                (pct, used, size, s.transcript().context.clone(), cost, u.tokens, u.turns, elapsed)
+                (pct, used, size, s.transcript().context.clone(), moe_core::say::session_stats(i, u.cost.as_ref(), u.tokens, u.turns, elapsed))
             }
-            None => (0., 0, 0, None, None, 0, 0, 0),
+            None => (0., 0, 0, None, String::new()),
         };
         let categories: Vec<(String, u64, String, String)> = ctx_detail
             .as_ref()
-            .map_or_default(|c| {
-                c.categories
-                    .iter()
-                    .map(|(name, tok, kind)| {
-                        let key = format!("ctx-{}", name.to_lowercase().replace([' ', '(', ')'], "-").trim_end_matches('-'));
-                        (name.clone(), *tok, kind.clone(), i.t_or(&key, name))
-                    })
-                    .collect()
-            });
+            .map_or_default(|c| c.categories.iter().map(|(name, tok, kind)| (name.clone(), *tok, kind.clone(), moe_core::say::context_part(i, name))).collect());
         let idle_compact = self.current().and_then(|s| self.idle_compact_text(s));
         ContextPopover {
             pct,
@@ -214,15 +166,10 @@ impl Moe {
             idle_compact,
             limits: self.limit_rows_of_current().unwrap_or_default(),
             limits_title: i.t("limits-title"),
-            cost,
-            tokens,
-            turns,
-            elapsed_secs,
+            stats,
             title: i.t("ctx-window"),
             send_hint: i.t("ctx-send-hint"),
             used_label: i.ta("ctx-used", &[("pct", format!("{:.0}", pct * 100.).into())]),
-            tokens_label: i.t("st-tokens"),
-            turns_label: i.ta("st-turns", &[("n", turns.into())]),
         }
     }
 }

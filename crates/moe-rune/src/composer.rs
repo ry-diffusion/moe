@@ -4,39 +4,73 @@
 use std::collections::HashMap;
 
 use moe_core::FileRef;
+use moe_core::group_chat::{Quote, split_quote, with_quote};
+use moe_core::slash::{MoeCmd, moe_command};
 use moe_proto::{Command, Delivery, ImageRef, QueuedAction, QueuedMessage};
 use rune::TextEdit;
 use rune::machine::Effects;
 
 use crate::ask::Form;
-use crate::model::{Effect, Model};
+use crate::attach::Held;
+use crate::complete::{Names, Pointed};
+use crate::model::{Effect, Fetch, Model, Read};
+use crate::view::is_group;
 
 /// What is in the box of one conversation.
 #[derive(Clone, Debug, Default)]
 pub struct Draft {
     pub text: TextEdit,
+    /// What it answers, in a chat with several participants. It goes at the top of the message.
+    pub quote: Option<Quote>,
     /// The Host has them; a `Send` names them.
     pub images: Vec<ImageRef>,
     pub files: Vec<FileRef>,
+    /// The files for a Host on another computer, by their hash: this window holds them.
+    pub uploads: Vec<String>,
+    /// What is still being read from the disk, and its name.
+    pub reading: Vec<(u64, String)>,
 }
 
 impl Draft {
     pub fn is_empty(&self) -> bool {
-        self.text.text.trim().is_empty() && self.images.is_empty() && self.files.is_empty()
+        self.text.text.trim().is_empty()
+            && self.images.is_empty()
+            && self.files.is_empty()
+            && self.uploads.is_empty()
+            && self.reading.is_empty()
     }
 }
 
 /// The drafts of this window. They are kept by connection too: two Hosts may have a session with the same key.
 #[derive(Debug, Default)]
 pub struct Boxes {
-    drafts: HashMap<(usize, String), Draft>,
+    pub(crate) drafts: HashMap<(usize, String), Draft>,
+    /// What is attached in them or on its way, by its hash.
+    pub(crate) held: HashMap<String, Held>,
+    /// How many things were read from the disk.
+    pub(crate) read: u64,
     /// The forms that are being filled, by connection, session and place in the conversation.
     pub(crate) forms: HashMap<(usize, String, usize), Form>,
     /// The last message of the queue that the agent did not give back: the next stop interrupts the turn instead of asking for it again.
     pub(crate) kept: Option<u64>,
+    /// The list that "/" or "@" opened in the open one.
+    pub(crate) pointed: Pointed,
+    pub(crate) names: Option<Names>,
+    /// The symbols of the folder of this session, which `/map` asks for.
+    pub(crate) map: Option<(String, Fetch<String>)>,
 }
 
 impl Boxes {
+    /// What `/map` found, or how far it is.
+    pub fn map(&self) -> Option<&Fetch<String>> {
+        Some(&self.map.as_ref()?.1)
+    }
+
+    /// Whether the bytes of this are here, to be sent again whatever becomes of the ones at the Host.
+    pub fn has(&self, sha256: &str) -> bool {
+        self.held.contains_key(sha256)
+    }
+
     pub(crate) fn forget(&mut self, connection: usize, session: &str) {
         self.drafts.remove(&(connection, session.to_string()));
         self.forms
@@ -59,9 +93,18 @@ impl Model {
     /// Puts this in the box of a conversation, before what is being written there, with the caret at the end. The one way in for whatever gives
     /// words back or proposes them: a message being changed, one taken from the queue, one that was not sent.
     pub fn fill(&mut self, session: &str, with: moe_proto::Draft) {
+        let group = self.session(session).is_some_and(is_group);
         let key = (self.connection, session.to_string());
         let draft = self.boxes.drafts.entry(key).or_default();
-        let both = [with.text.as_str(), draft.text.text.as_str()];
+        // A reply that comes back is a reply again; when another is being written, its quote stays in the words.
+        let words = match split_quote(&with.text) {
+            (Some(quote), said) if group && draft.quote.is_none() => {
+                draft.quote = Some(quote);
+                said
+            }
+            _ => with.text.as_str(),
+        };
+        let both = [words, draft.text.text.as_str()];
         let both: Vec<&str> = both.into_iter().filter(|t| !t.is_empty()).collect();
         let text = both.join("\n\n");
         let end = text.len();
@@ -77,12 +120,14 @@ impl Model {
         self.boxes.drafts.get(&key).is_some_and(|d| !d.is_empty())
     }
 
-    /// Whether what is in the box can leave now. A conversation that is still being read waits: what it is about is not on screen.
+    /// Whether what is in the box can leave now. A conversation that is still being read waits: what it is about is not on screen. So does a
+    /// message with something attached that is still being read.
     pub fn may_send(&self) -> bool {
         let read = self
             .conversation()
             .is_some_and(|(_, f)| f.load.shown().is_some());
-        read && self.draft().is_some_and(|d| !d.is_empty())
+        let ready = |d: &Draft| !d.is_empty() && d.reading.is_empty();
+        read && self.draft().is_some_and(ready)
     }
 
     /// Sends what is in the box. While the agent works it joins the turn, or waits for its end when `later`.
@@ -90,19 +135,36 @@ impl Model {
         let Some(session_id) = self.open.clone().filter(|_| self.may_send()) else {
             return Effects::none();
         };
+        let own = self.draft().and_then(|d| moe_command(d.text.text.trim()));
+        if let Some(own) = own {
+            // Its words are all of it: what is attached stays.
+            if let Some(draft) = self.draft_mut() {
+                draft.text.replace_text("");
+            }
+            return match own {
+                MoeCmd::Clear => self.write(now, Command::ClearSession { session_id }, false),
+                MoeCmd::Remember(rule) => {
+                    self.write(now, Command::RememberRule { session_id, rule }, false)
+                }
+                MoeCmd::Map => self.ask(now, Read::Map(session_id)),
+            };
+        }
         let priority = self.running().then_some(if later {
             Delivery::Later
         } else {
             Delivery::Next
         });
         let draft = self.draft_mut().map(std::mem::take).unwrap_or_default();
+        let said = draft.text.text.trim();
+        let message = draft.quote.as_ref();
+        let message = message.map_or_else(|| said.to_string(), |q| with_quote(q, said));
         let command = Command::Send {
             session_id,
-            message: draft.text.text.trim().to_string(),
+            message,
             priority,
             images: draft.images,
             files: draft.files,
-            uploads: vec![],
+            uploads: draft.uploads,
         };
         self.write(now, command, false)
     }
@@ -152,11 +214,20 @@ impl Model {
 
     /// A message was not sent, or nobody knows: it comes back to the box it left.
     pub(crate) fn give_back(&mut self, command: &Command) {
+        if let Command::RememberRule { session_id, rule } = command {
+            let draft = moe_proto::Draft {
+                text: format!("/remember {rule}"),
+                images: vec![],
+                files: vec![],
+            };
+            self.fill(session_id, draft);
+        }
         let Command::Send {
             session_id,
             message,
             images,
             files,
+            uploads,
             ..
         } = command
         else {
@@ -168,6 +239,10 @@ impl Model {
             files: files.clone(),
         };
         self.fill(session_id, draft);
+        let key = (self.connection, session_id.clone());
+        if let Some(draft) = self.boxes.drafts.get_mut(&key) {
+            draft.uploads.splice(0..0, uploads.iter().cloned());
+        }
     }
 }
 

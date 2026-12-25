@@ -230,8 +230,34 @@ pub const ASK_ROWS_H: f32 = 6.5 * ROW_LIST;
 pub const ASK_NAME: f32 = 0.6;
 pub const ASK_RING: f32 = 0.60;
 pub const ASK_BUTTON_H: f32 = z(24.0);
+/// The menus of the row under the box, the width its branch may take, and the ring that says how full the model's window is.
+pub const MENU_MODEL_W: f32 = z(220.0);
+pub const MENU_MODE_W: f32 = z(280.0);
+pub const MENU_MACHINE_W: f32 = z(260.0);
+pub const CHIN_BRANCH_W: f32 = z(140.0);
+/// `context_ring.rs` draws it 20 wide in a picture of 16: the line is 2.4 of those 20.
+pub const RING: f32 = SP_4;
+pub const RING_LINE: f32 = RING * 2.4 / 20.0;
+/// Over this the ring is red, and over the other amber.
+pub const USE_RED: f32 = 0.8;
+pub const USE_AMBER: f32 = 0.6;
+/// The panel over the ring, the square of a part of the window in it, and the part of the MCP tools.
+pub const USE_W: f32 = z(268.0);
+pub const USE_DOT: f32 = z(2.0);
+pub(crate) fn mcp_ink() -> Color {
+    hsl(0.06, 0.75, 0.55)
+}
+/// The clock of a sleeping account.
+pub const IC_CLOCK: f32 = z(13.0);
+/// What was picked and is on its way to the Host.
+pub const LEAVING: f32 = 0.55;
 /// The accent over the box while files are dragged over it.
 pub const OVER_FILL: f32 = 0.06;
+/// A picture attached to a message, and the widest a file is (`file_chip.rs`).
+pub const PIECE_H: f32 = z(72.0);
+pub const PILL_W: f32 = z(300.0);
+pub const PILL_ICON: f32 = z(18.0);
+pub const PILL_FILL: f32 = 0.4;
 
 /// A guess for a row not measured yet; Rune corrects it when the row is laid out.
 pub const MESSAGE_H: f32 = z(60.0);
@@ -244,6 +270,8 @@ pub const DIALOG_PROJECT_W: f32 = z(460.0);
 pub const PALETTE_W: f32 = z(520.0);
 /// Part of one more row shows at its end, so it is seen that the list goes on.
 pub const PALETTE_H: f32 = z(420.0);
+/// What "/" and "@" list: ten lines, all that "/" gives.
+pub const OFFERED_H: f32 = 10.0 * ROW_LIST;
 
 pub const WINDOW: (f32, f32) = (1200.0, 800.0);
 pub const WINDOW_MIN: (f32, f32) = (720.0, 480.0);

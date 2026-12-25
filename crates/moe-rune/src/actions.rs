@@ -11,6 +11,7 @@ use rune_kit::search::Fold;
 
 use crate::acts;
 use crate::app::{State, Surface};
+use crate::attach;
 use crate::model::{Event, Read};
 use crate::project;
 use crate::session;
@@ -727,6 +728,14 @@ pub static ACTIONS: &[Action] = &[
         |s, tx| project::delete_group(s, tx.clock()),
     )
     .part(1),
+    act(
+        "attach",
+        Group::Conversation,
+        "mod+shift+a",
+        &["composer-attach"],
+        &[CONVERSATION],
+        attach::pick,
+    ),
     act(
         "conversation-latest",
         Group::Conversation,

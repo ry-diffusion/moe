@@ -444,6 +444,7 @@ fn talk_control(session: &str) -> Vec<Command> {
         Command::ListDir { path: "/nonexistent/1150".into() },
         Command::GetComposer { session_id: id() },
         Command::FindInSession { session_id: id(), query: "x".into() },
+        Command::FindMentions { session_id: id(), query: "x".into() },
         Command::ListTasks { session_id: id() },
         Command::ReadTaskOutput { session_id: id(), task: "none".into() },
         Command::ListPlaces { project: "/nonexistent/1150".into() },

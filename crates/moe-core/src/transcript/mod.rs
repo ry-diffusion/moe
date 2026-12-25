@@ -83,6 +83,15 @@ pub struct ContextUsage {
 }
 
 impl Transcript {
+    /// Tokens in the context window and how many fit: the agent's own count by category when it gave one, or else its last usage report.
+    /// The size is 0 until it says anything.
+    pub fn context_use(&self) -> (u64, u64) {
+        match &self.context {
+            Some(c) if c.max > 0 => (c.total, c.max),
+            _ => (self.usage.ctx_used, self.usage.ctx_size),
+        }
+    }
+
     /// The saved fields without the items: what the store keeps in the session row (live-only
     /// fields are `serde(skip)`, so they are left at their defaults). Costs nothing per item.
     pub fn clone_without_items(&self) -> Self {

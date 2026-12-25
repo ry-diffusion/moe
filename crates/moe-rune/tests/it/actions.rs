@@ -155,6 +155,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         run(&mut rt, 1.0);
     }
     let of_open = [
+        "attach",
         "detail-",
         "conversation-",
         "nav-",

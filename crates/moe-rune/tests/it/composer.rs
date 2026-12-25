@@ -3,7 +3,7 @@
 
 use moe_kit::{GLYPH_LG, SP_2, SP_3, SP_4, TALK_W};
 use moe_proto::{Command, Delivery};
-use moe_rune::app::{State, app};
+use moe_rune::app::{State, Surface, app};
 use moe_rune::fixture::{Scenario, TestHost, window};
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
@@ -153,4 +153,292 @@ fn a_message_on_its_way_is_seen_under_the_words() {
     host.release(false);
     run(&mut rt, 0.5);
     assert!(!there(&rt, "Enviando") && there(&rt, "A mensagem não foi enviada"));
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    let all = rt.elements();
+    let said = |t: &Option<String>| t.as_deref().is_some_and(|t| t.contains(words));
+    all.iter().any(|e| said(&e.text) || said(&e.label))
+}
+
+#[test]
+fn the_row_under_the_box_says_where_and_with_what_the_conversation_runs() {
+    let host = TestHost::new(Scenario::Ready);
+    let rt = opened(&host, "s1");
+    let (frame, chin) = (rect(&rt, "composer"), rect(&rt, "composer-chin"));
+    assert!((chin[1] - (frame[1] + frame[3]) - SP_2).abs() < 1.0);
+    assert!((chin[3] - GLYPH_LG).abs() < 0.5);
+    // From left to right as in the current interface.
+    let row = [
+        "composer-folder",
+        "composer-branch",
+        "composer-machine",
+        "composer-model",
+        "composer-mode",
+        "composer-ring",
+    ];
+    let starts = row.map(|key| rect(&rt, key)[0]);
+    assert!(starts.is_sorted(), "{starts:?}");
+    let ring = rect(&rt, "composer-ring");
+    assert!((ring[0] + ring[2] - (chin[0] + chin[2])).abs() < SP_2);
+    for words in ["main", "Modelo grande  Alto", "Manual", "25% usado"] {
+        assert!(says(&rt, words), "{words}");
+    }
+}
+
+#[test]
+fn the_ring_tells_what_fills_the_window_while_the_pointer_is_on_it() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    assert!(!says(&rt, "Janela de contexto"));
+    let ring = rect(&rt, "composer-ring");
+    rt.pointer_move(ring[0] + ring[2] / 2.0, ring[1] + ring[3] / 2.0);
+    run(&mut rt, 0.5);
+    for words in [
+        "Janela de contexto",
+        "50.0k / 200.0k",
+        "Ferramentas MCP",
+        "4.5%",
+        "—",
+        "a partir de 100.0k",
+        "Sessão (5h)",
+        "42%",
+        "$1.25 · 320.0k tokens · 12 turnos",
+    ] {
+        assert!(says(&rt, words), "{words}");
+    }
+    let all = rt.elements();
+    let at = |words: &str| {
+        let said = all.iter().find(|e| e.text.as_deref() == Some(words));
+        said.unwrap_or_else(|| panic!("no {words}")).rect
+    };
+    let title = at("Janela de contexto");
+    // Both are at the end of their line: a long first line goes on in the next one instead of leaving the panel.
+    let (tokens, limit) = (at("50.0k / 200.0k"), at("42%"));
+    let end = limit[0] + limit[2] + 1.0;
+    assert!(tokens[0] + tokens[2] <= end, "{tokens:?} {limit:?}");
+    assert!(title[1] + title[3] < ring[1], "{title:?} {ring:?}");
+    rt.pointer_move(ring[0] - 400.0, ring[1] - 400.0);
+    run(&mut rt, 0.5);
+    assert!(!says(&rt, "Janela de contexto"));
+}
+
+#[test]
+fn a_menu_opens_over_the_row_and_what_is_picked_leaves() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    rt.click("composer-mode");
+    run(&mut rt, 0.5);
+    let (menu, row) = (rect(&rt, "mode-menu"), rect(&rt, "composer-mode"));
+    assert!(menu[1] + menu[3] <= row[1] + 1.0, "{menu:?} {row:?}");
+    assert!(says(&rt, "Criar um plano antes de fazer alterações"));
+    rt.click("mode-plan");
+    run(&mut rt, 0.5);
+    rt.click("composer-model");
+    run(&mut rt, 0.5);
+    // It began, so another engine is another conversation.
+    assert!(says(&rt, "Migrar para…") && says(&rt, "Codex"));
+    rt.click("model-leve");
+    run(&mut rt, 0.5);
+    let wrote = host.wrote();
+    let [
+        Command::SetPermMode { mode, .. },
+        Command::SetSessionModel {
+            agent,
+            model,
+            effort,
+            ..
+        },
+    ] = &wrote[..]
+    else {
+        panic!("{wrote:?}");
+    };
+    assert_eq!(mode, "plan");
+    // The new model takes no effort, so none is asked for.
+    let model = model.as_deref();
+    assert_eq!((agent, model, effort), (&None, Some("leve"), &None));
+    assert!(says(&rt, "Planejamento") && part(&rt, "model-menu").is_none());
+}
+
+#[test]
+fn where_the_tasks_run_is_picked_in_two_clicks() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    rt.click("composer-machine");
+    run(&mut rt, 0.5);
+    rt.click("tasks-1");
+    run(&mut rt, 0.5);
+    let wrote = host.wrote();
+    assert!(
+        matches!(&wrote[..], [Command::SetTaskPlace { machine: Some(m), .. }] if m == "oficina"),
+        "{wrote:?}"
+    );
+    assert!(says(&rt, "Tarefas em oficina"));
+}
+
+#[test]
+fn the_keys_go_to_the_list_over_the_box_while_it_is_open() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    write(&mut rt, "s1", "/");
+    run(&mut rt, 0.5);
+    let (list, frame) = (rect(&rt, "composer-offered"), rect(&rt, "composer"));
+    assert!((list[2] - frame[2]).abs() < 1.0, "{list:?} {frame:?}");
+    assert!((list[1] + list[3] + SP_2 - frame[1]).abs() < 1.5);
+    let written = |rt: &Runtime<State>| rt.state.model.draft().unwrap().text.text.clone();
+    rt.key(KeyEvent::from(Key::Down));
+    run(&mut rt, 0.2);
+    rt.key(KeyEvent::from(Key::Enter));
+    run(&mut rt, 0.5);
+    assert_eq!(written(&rt), "/remember ");
+    assert!(part(&rt, "composer-offered").is_none());
+    // The pointer picks too, and the box goes on having the keyboard.
+    write(&mut rt, "s1", "x @man");
+    run(&mut rt, 0.5);
+    rt.click("offered-option-0");
+    run(&mut rt, 0.5);
+    rt.key(KeyEvent::from(Key::Text("fim".into())));
+    run(&mut rt, 0.2);
+    assert_eq!(written(&rt), "/remember x @docs/manual.md fim");
+    // Escape closes it and does no more; so does a press elsewhere.
+    for shut in [true, false] {
+        write(&mut rt, "s1", " @man");
+        run(&mut rt, 0.5);
+        assert!(part(&rt, "composer-offered").is_some());
+        if shut {
+            rt.key(KeyEvent::from(Key::Escape));
+        } else {
+            rt.click("item-4999");
+        }
+        run(&mut rt, 0.5);
+        assert!(part(&rt, "composer-offered").is_none(), "{shut}");
+    }
+    assert_eq!(host.wrote(), []);
+}
+
+#[test]
+fn the_map_is_put_in_the_box() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    write(&mut rt, "s1", "/map");
+    // The first Return picks the command, the second does it.
+    for _ in 0..2 {
+        rt.key(KeyEvent::from(Key::Enter));
+        run(&mut rt, 1.0);
+    }
+    rt.click("map-insert");
+    run(&mut rt, 0.5);
+    let text = &rt.state.model.draft().unwrap().text.text;
+    assert!(text.starts_with("[Symbol Map]\nsrc/main.rs"), "{text}");
+    assert!(part(&rt, "map-insert").is_none());
+}
+
+#[test]
+fn files_are_dropped_and_pasted_over_the_box_and_taken_out_again() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    let dir = scratch();
+    let paths = ["um.txt", "dois.txt"].map(|n| dir.join(n));
+    for path in &paths {
+        std::fs::write(path, "olá").unwrap();
+    }
+    let add = rect(&rt, "composer-attach");
+    assert!((add[2] - GLYPH_LG).abs() < 0.5 && (add[3] - GLYPH_LG).abs() < 0.5);
+    let empty = rect(&rt, "composer");
+    let [x, y, w, h] = empty;
+    rt.drag_files(vec![paths[0].clone()], Some((x + w / 2.0, y + h / 2.0)));
+    run(&mut rt, 0.2);
+    rt.drop_files(vec![paths[0].clone()], Some((x + w / 2.0, y + h / 2.0)));
+    let files = |rt: &Runtime<State>| rt.state.model.draft().unwrap().files.len();
+    let until = |rt: &mut Runtime<State>, n: usize| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while files(rt) != n || !rt.state.model.draft().unwrap().reading.is_empty() {
+            assert!(std::time::Instant::now() < end, "never {n} files");
+            rt.frame(FRAME);
+        }
+        run(rt, 0.5);
+    };
+    until(&mut rt, 1);
+    // The box grows by the row of what is attached, over the words.
+    assert!(rect(&rt, "composer")[3] > empty[3] + GLYPH_LG);
+    assert!(rect(&rt, "composer-attached")[1] < rect(&rt, "composer-attach")[1]);
+    // The files win over the text that comes with them.
+    rt.click("composer-text-s1");
+    let copied = rune::ClipboardContent::new("/um/caminho");
+    rt.paste_content(copied.with_files([paths[1].clone()]));
+    until(&mut rt, 2);
+    assert_eq!(rt.state.model.draft().unwrap().text.text, "");
+    rt.click("detach-0");
+    run(&mut rt, 0.5);
+    let left = &rt.state.model.draft().unwrap().files;
+    assert_eq!(
+        left.iter().map(|f| &*f.name).collect::<Vec<_>>(),
+        ["dois.txt"]
+    );
+    // A picture is seen large when it is pressed.
+    let png = dir.join("tres.png");
+    std::fs::write(&png, moe_core::Img::unavailable().bytes).unwrap();
+    rt.drop_files(vec![png], Some((x + w / 2.0, y + h / 2.0)));
+    until(&mut rt, 1);
+    assert_eq!(rt.state.model.draft().unwrap().images.len(), 1);
+    rt.click("picture-open-attached-0");
+    run(&mut rt, 0.5);
+    assert_eq!(rt.state.surface, Some(Surface::Picture));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn scratch() -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("attached");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Presses "Reply" on this message as a person does: over the message, which shows its bar, and up to the button, whose upper half is outside
+/// of the message.
+fn answer(rt: &mut Runtime<State>, at: usize) {
+    let middle = |[x, y, w, h]: [f32; 4]| (x + w / 2.0, y + h / 2.0);
+    let from = middle(rect(rt, &format!("group-{at}")));
+    let to = middle(rect(rt, &format!("group-reply-{at}")));
+    let to = (to.0, to.1 - 8.0);
+    for step in 0..=10 {
+        let part = step as f32 / 10.0;
+        rt.pointer_move(
+            from.0 + (to.0 - from.0) * part,
+            from.1 + (to.1 - from.1) * part,
+        );
+        run(rt, 0.05);
+    }
+    rt.pointer_down(to.0, to.1);
+    rt.pointer_up(to.0, to.1);
+    run(rt, 0.5);
+}
+
+#[test]
+fn answering_a_message_of_a_group_shows_what_is_answered_over_the_box() {
+    let host = TestHost::new(Scenario::Group);
+    let state = window(vec![host.named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+    run(&mut rt, 0.1);
+    // It is in the list of chats: the first half of the switch.
+    let [x, y, w, h] = rect(&rt, "tabs");
+    rt.pointer_down(x + w / 4.0, y + h / 2.0);
+    rt.pointer_up(x + w / 4.0, y + h / 2.0);
+    run(&mut rt, 0.5);
+    rt.click("session-s0");
+    run(&mut rt, 1.0);
+    answer(&mut rt, 3);
+    let (bar, frame) = (rect(&rt, "reply-bar"), rect(&rt, "composer"));
+    assert!((bar[1] + bar[3] - frame[1]).abs() < 1.0 && (bar[2] - frame[2]).abs() < 1.0);
+    // The keyboard is in the box already.
+    rt.key(KeyEvent::from(Key::Text("ok".into())));
+    rt.key(KeyEvent::from(Key::Enter));
+    run(&mut rt, 1.0);
+    let message = "> ↪ proj-a: Fui eu: troquei a cor do botão.\nok";
+    assert_eq!(sent(&host).pop().unwrap().0, message);
+    assert!(part(&rt, "reply-bar").is_none());
+    answer(&mut rt, 2);
+    assert!(part(&rt, "reply-bar").is_some());
+    rt.click("reply-cancel");
+    run(&mut rt, 0.5);
+    assert!(part(&rt, "reply-bar").is_none());
 }

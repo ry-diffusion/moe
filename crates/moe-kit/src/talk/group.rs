@@ -86,6 +86,25 @@ pub fn quote(k: &Kit, a: &Author, begins: String) -> El {
         )
 }
 
+/// The bar over the box while a message is answered: who, and how what they said begins. `out` drops it.
+pub fn replying(k: &Kit, label: String, a: &Author, begins: String, out: El) -> El {
+    let quiet = |said: String| text(said).font(k.ty.text_small).color(k.c.text_faint);
+    row()
+        .key("reply-bar")
+        .w_full()
+        .min_w(0.0)
+        .px(SP_3)
+        .py(SP_2)
+        .gap(SP_2)
+        .items_center()
+        .corners([RAD_MD, RAD_MD, 0.0, 0.0])
+        .fill(k.c.layer_03)
+        .child(quiet(label).nowrap())
+        .child(name(k, a, k.ty.text_small, 600.0))
+        .child(quiet(begins).truncate().grow(1.0).min_w(0.0).shrink())
+        .child(out)
+}
+
 /// How many tools an answer used. With `goes` it is a way to somewhere: add `on_press`.
 pub fn used(k: &Kit, key: String, said: String, goes: bool) -> El {
     let words = text(said).font(k.ty.text_small).color(k.c.text_faint);

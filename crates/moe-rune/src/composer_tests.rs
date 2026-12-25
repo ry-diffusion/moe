@@ -1,8 +1,12 @@
 //! What is written is never lost: it leaves the box once, and is back in it when it did not arrive.
 
+use moe_core::Img;
+use moe_core::attach::{Attached, FILE_MAX_BYTES, MESSAGE_IMAGES_MAX, Refusal};
+use moe_core::group_chat::Quote;
 use moe_proto::client::Link;
 use moe_proto::{Command, Delivery, Draft, QueuedAction};
 
+use crate::attach::Piece;
 use crate::bare::Bare;
 use crate::fixture::{Scenario, TestHost, window};
 use crate::model::Event;
@@ -182,4 +186,168 @@ fn stop_takes_back_the_last_message_that_waits_and_then_interrupts_the_turn() {
     );
     w.wait(0.1);
     assert!(!w.model.running());
+}
+
+fn image(byte: u8) -> Attached {
+    Attached::Image(Img::new("image/png", vec![byte; 3]))
+}
+
+/// Attaches this to the open conversation, as if it had been read from the disk.
+fn attach(w: &mut Bare, what: Attached) -> Result<(), Refusal> {
+    let of = (w.model.connection, w.model.open.clone().unwrap());
+    let id = w.model.wait_for("algo".into()).unwrap();
+    let done = w.model.attach(&of, id, Ok(what));
+    w.turn();
+    done
+}
+
+/// What the Host was sent, by kind.
+fn kinds(host: &TestHost) -> Vec<&'static str> {
+    host.wrote().iter().map(|c| c.kind()).collect()
+}
+
+#[test]
+fn what_is_attached_arrives_before_its_message_and_the_next_one_waits_for_it() {
+    let host = TestHost::new(Scenario::HoldsWrites);
+    let mut w = on(&host, "s1");
+    attach(&mut w, image(1)).unwrap();
+    // The same picture twice is one.
+    attach(&mut w, image(1)).unwrap();
+    let file = |name: &str, size: usize| Attached::File {
+        name: name.into(),
+        bytes: Img::new("text/plain", vec![7; size]),
+    };
+    attach(&mut w, file("grande.txt", 1_100_000)).unwrap();
+    w.write("com anexos");
+    w.send(Event::Submit(false));
+    w.write("logo depois");
+    w.send(Event::Submit(false));
+    assert!(!w.model.has_draft("s1"));
+    host.release(false);
+    w.turn();
+    let uploads = [
+        "upload_blob",
+        "upload_chunk",
+        "upload_chunk",
+        "upload_chunk",
+        "upload_finish",
+    ];
+    assert_eq!(kinds(&host), uploads);
+    host.release(false);
+    w.turn();
+    let wrote = host.wrote();
+    let [
+        ..,
+        Command::Send {
+            message,
+            images,
+            uploads,
+            ..
+        },
+        Command::Send { message: next, .. },
+    ] = &wrote[..]
+    else {
+        panic!("{wrote:?}");
+    };
+    assert_eq!((&**message, &**next), ("com anexos", "logo depois"));
+    assert_eq!((images.len(), uploads.len()), (1, 1));
+    assert!(w.model.boxes.held.is_empty(), "nothing is kept for nobody");
+}
+
+#[test]
+fn a_message_that_fails_comes_back_with_all_that_was_attached_and_uploads_it_again() {
+    let host = TestHost::new(Scenario::Refuses);
+    let mut w = on(&host, "s1");
+    let file = Attached::File {
+        name: "nota.txt".into(),
+        bytes: Img::new("text/plain", vec![7]),
+    };
+    attach(&mut w, image(1)).unwrap();
+    attach(&mut w, file).unwrap();
+    w.write("com anexos");
+    let has = |w: &Bare| {
+        let d = w.model.draft().unwrap();
+        (d.text.text.clone(), d.images.len(), d.uploads.len())
+    };
+    let all = ("com anexos".to_string(), 1, 1);
+    // The upload is refused, so the message never leaves.
+    w.send(Event::Submit(false));
+    assert_eq!((has(&w), w.model.pending.len()), (all.clone(), 0));
+    assert!(!kinds(&host).contains(&"send"));
+    assert_eq!(w.told("A mensagem não foi enviada"), 1);
+    // The connection falls in the middle: it did not leave, and that is what is said.
+    host.set(Scenario::HoldsWrites);
+    w.send(Event::Submit(false));
+    host.link(down());
+    w.turn();
+    assert_eq!(has(&w), all);
+    assert!(matches!(w.model.notices.last().unwrap().end, End::NotSent));
+    host.set(Scenario::Ready);
+    host.link(UP);
+    w.turn();
+    let before = kinds(&host).len();
+    w.send(Event::Submit(false));
+    let again = ["upload_blob", "upload_file", "send"];
+    assert_eq!(kinds(&host)[before..], again);
+    assert!(!w.model.has_draft("s1"));
+}
+
+#[test]
+fn what_is_read_goes_to_the_draft_that_waits_for_it_and_only_there() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = on(&host, "s1");
+    let of = (0, "s1".to_string());
+    w.write("espera");
+    let [one, two] = ["a", "b"].map(|n| w.model.wait_for(n.into()).unwrap());
+    // It does not leave without what is still being read.
+    w.send(Event::Submit(false));
+    assert_eq!((host.wrote(), words(&w)), (vec![], "espera"));
+    w.model.detach(&Piece::Reading(two));
+    w.send(Event::Open("s2".into()));
+    w.model.attach(&of, one, Ok(image(1))).unwrap();
+    w.model.attach(&of, two, Ok(image(2))).unwrap();
+    assert!(!w.model.has_draft("s2"));
+    w.send(Event::Open("s1".into()));
+    let draft = w.model.draft().unwrap();
+    assert_eq!((draft.images.len(), draft.reading.len()), (1, 0));
+    let sha256 = draft.images[0].sha256.clone();
+    w.model.detach(&Piece::Image(sha256));
+    assert_eq!(w.model.draft().unwrap().images, []);
+    assert!(w.model.boxes.held.is_empty());
+    // What a Host refuses is refused here, before it is sent.
+    for n in 0..MESSAGE_IMAGES_MAX {
+        attach(&mut w, image(n as u8)).unwrap();
+    }
+    assert_eq!(attach(&mut w, image(200)), Err(Refusal::Full));
+    let large = |byte| Attached::File {
+        name: "g".into(),
+        bytes: Img::new("text/plain", vec![byte; FILE_MAX_BYTES]),
+    };
+    attach(&mut w, large(1)).unwrap();
+    attach(&mut w, large(2)).unwrap();
+    assert_eq!(attach(&mut w, large(3)), Err(Refusal::Full));
+}
+
+#[test]
+fn an_answer_goes_with_what_it_answers_and_comes_back_as_an_answer() {
+    let host = TestHost::new(Scenario::Group);
+    let mut w = on(&host, "s0");
+    let quote = Quote {
+        name: "proj-a".into(),
+        snippet: "Fui eu".into(),
+    };
+    w.model.draft_mut().unwrap().quote = Some(quote.clone());
+    assert!(!w.model.may_send(), "a quote alone says nothing");
+    w.write("pode manter");
+    w.send(Event::Submit(false));
+    let message = "> ↪ proj-a: Fui eu\npode manter";
+    assert!(matches!(host.wrote().pop(), Some(Command::Send { message: m, .. }) if m == message));
+    let answers = |w: &Bare| w.model.draft().and_then(|d| d.quote.clone());
+    assert_eq!((answers(&w), words(&w)), (None, ""));
+    w.model.fill("s0", text(message));
+    assert_eq!((answers(&w), words(&w)), (Some(quote), "pode manter"));
+    // Of another conversation the first line is only words.
+    w.model.fill("s1", text(message));
+    w.send(Event::Open("s1".into()));
+    assert_eq!((answers(&w), words(&w)), (None, message));
 }

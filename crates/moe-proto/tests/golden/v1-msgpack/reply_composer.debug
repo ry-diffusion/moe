@@ -79,6 +79,45 @@ Envelope {
                         state: "watching",
                     },
                 ],
+                branch: Some(
+                    "main",
+                ),
+                context: Some(
+                    ContextUse {
+                        used: 50000,
+                        size: 200000,
+                        parts: [
+                            ContextPart {
+                                name: "Messages",
+                                tokens: 40000,
+                                kind: "used",
+                            },
+                        ],
+                        idle: Some(
+                            BelowThreshold {
+                                min_tokens: 100000,
+                            },
+                        ),
+                        limits: [
+                            PlanWindow {
+                                window: "5h",
+                                share: 0.5,
+                                resets_at: Some(
+                                    1780000000,
+                                ),
+                            },
+                        ],
+                        cost: Some(
+                            (
+                                1.25,
+                                "USD",
+                            ),
+                        ),
+                        tokens: 320000,
+                        turns: 12,
+                        secs: 754,
+                    },
+                ),
             },
         ),
     },

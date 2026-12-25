@@ -2,14 +2,15 @@
 
 use std::sync::Arc;
 
+use moe_core::slash::{own, with_builtin};
 use moe_core::tasks::Kind;
 use moe_core::tasks::record::{Progress, State, Why};
 use moe_core::tasks::view::{QueueSum, SessionTasks, TaskItem};
 use moe_core::{
-    Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId, Step, StepStatus,
-    SubagentStep, Tool, ToolInput, ToolStatus,
+    Cmd, Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId, Step,
+    StepStatus, SubagentStep, Tool, ToolInput, ToolStatus,
 };
-use moe_proto::{BlobData, Item, QueuedMessage};
+use moe_proto::{BlobData, Composer, Engine, Item, ModelOpt, QueuedMessage};
 use serde_json::json;
 
 const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#d97757"/><circle cx="160" cy="90" r="54" fill="#faf9f5"/></svg>"##;
@@ -112,7 +113,7 @@ fn design(layer: Option<&str>, facts: &str) -> Img {
     img
 }
 
-fn picture() -> Img {
+pub(super) fn picture() -> Img {
     Img::new("image/svg+xml", DRAWING.as_bytes().to_vec())
 }
 
@@ -286,7 +287,7 @@ pub(super) fn runs() -> SessionTasks {
     }
 }
 
-fn file(name: &str, size: u64) -> FileRef {
+pub(super) fn file(name: &str, size: u64) -> FileRef {
     FileRef {
         path: format!("/exemplo/proj-a/{name}"),
         name: name.into(),
@@ -315,6 +316,72 @@ fn permission(questions: Vec<moe_core::Question>, answer: Option<&str>) -> Item 
         council: None,
     })
 }
+
+/// What the box of a conversation offers.
+pub(super) fn composer(asleep: bool) -> Composer {
+    let model = |id: &str, name: &str, efforts: &[&str]| ModelOpt {
+        id: id.into(),
+        name: name.into(),
+        efforts: efforts.iter().map(|e| (*e).into()).collect(),
+    };
+    let engine = |agent: &str, name: &str, models| Engine {
+        agent: agent.into(),
+        name: name.into(),
+        models,
+        accounts: vec![],
+    };
+    let some = &["low", "medium", "high"];
+    Composer {
+        agent: "claude".into(),
+        account: None,
+        model: Some("grande".into()),
+        effort: Some("high".into()),
+        perm_mode: "default".into(),
+        perm_modes: moe_core::permrules::MODES.map(Into::into).into(),
+        unstarted: false,
+        engines: vec![
+            engine(
+                "claude",
+                "Claude Code",
+                vec![
+                    model("grande", "Modelo grande", some),
+                    model("leve", "Modelo leve", &[]),
+                ],
+            ),
+            engine("codex", "Codex", vec![model("outro", "Outro", some)]),
+        ],
+        commands: with_builtin(
+            own(|key| moe_i18n::I18n::new(moe_i18n::Lang::PtBr).t(key)),
+            &[Cmd {
+                name: "revisar".into(),
+                description: "Lê as mudanças e aponta o que falta".into(),
+                hint: "[arquivo]".into(),
+            }],
+        ),
+        suggestion: None,
+        // Far away, so that it does not wake while a test looks.
+        asleep_until: asleep.then_some(4_000_000_000),
+        queued: vec![],
+        watches: vec![],
+        branch: Some("main".into()),
+        context: Some(serde_json::from_str(CONTEXT).unwrap()),
+    }
+}
+
+/// What the panel of the ring shows, as the Host sends it.
+const CONTEXT: &str = r#"{
+    "used": 50000, "size": 200000,
+    "parts": [
+        {"name": "System prompt", "tokens": 5000, "kind": "used"},
+        {"name": "MCP tools", "tokens": 9000, "kind": "used"},
+        {"name": "Messages", "tokens": 36000, "kind": "used"},
+        {"name": "MCP tools (deferred)", "tokens": 12000, "kind": "deferred"},
+        {"name": "Free space", "tokens": 150000, "kind": "free"}
+    ],
+    "idle": {"below_threshold": {"min_tokens": 100000}},
+    "limits": [{"window": "5h", "share": 0.42}, {"window": "7d", "share": 0.85}],
+    "cost": [1.25, "USD"], "tokens": 320000, "turns": 12, "secs": 754
+}"#;
 
 /// The agent asks to run a command.
 pub fn wants_to_run() -> Item {

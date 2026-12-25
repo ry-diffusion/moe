@@ -127,9 +127,13 @@ impl Img {
         }
     }
 
+    pub fn to_b64(&self) -> String {
+        base64::engine::general_purpose::STANDARD.encode(&self.bytes)
+    }
+
     /// ACP prompt content block.
     pub fn to_block(&self) -> Value {
-        json!({"type": "image", "mimeType": self.mime, "data": base64::engine::general_purpose::STANDARD.encode(&self.bytes)})
+        json!({"type": "image", "mimeType": self.mime, "data": self.to_b64()})
     }
 
     /// Guesses the MIME type from the file extension; None for non-images.
