@@ -297,7 +297,6 @@ perm-acceptEdits = Aceitar edições
 perm-plan = Planejamento
 perm-auto = Automático
 perm-bypassPermissions = Ignorar permissões
-ago = Há { $t }
 u-fork = Bifurcar a partir daqui
 u-retry = Tentar de novo
 u-edit = Editar

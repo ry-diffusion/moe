@@ -1,6 +1,6 @@
 # The Chat tab is a group chat: the Fujoshi and the projects mentioned are participants, each project with its own linked session (amends ADR 0083)
 
-Status: accepted
+Status: accepted (amended by [ADR 0164](0164-no-character-is-drawn-anywhere-the-group-chat-shows-an-initi.md))
 Date: 2026-12-14
 Card: #647
 

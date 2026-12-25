@@ -1,6 +1,6 @@
 # Chat messages draw no avatar or character; bots stay (amends ADR 0083 and ADR 0090)
 
-Status: accepted
+Status: accepted (amended by [ADR 0164](0164-no-character-is-drawn-anywhere-the-group-chat-shows-an-initi.md))
 Date: 2026-12-19
 Card: #734
 

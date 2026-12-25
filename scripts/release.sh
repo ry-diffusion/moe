@@ -22,6 +22,7 @@ main() {
   cd "$(dirname "$0")/.."
   local kind=${1:-}
   [[ ( $kind == patch || $kind == minor ) && ( $# == 1 || ( $# == 2 && $2 == --no-tag ) ) ]] || { echo "usage: $0 patch|minor [--no-tag]" >&2; exit 2; }
+  git symbolic-ref -q HEAD >/dev/null || { echo "HEAD is on no branch, so the bump would be in none. If Moe is integrating a card here, run this again when it ends; else git switch <branch> first" >&2; exit 1; }
   [[ -z $(git status --porcelain) ]] || { echo "working tree is not clean" >&2; exit 1; }
   local new
   new=$(next_version "$(tr -d '[:space:]' <VERSION)" "$kind" "$(date +%Y.%m | sed 's/\.0*/./')")

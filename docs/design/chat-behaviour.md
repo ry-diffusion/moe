@@ -8,9 +8,6 @@ and the measures already in `docs/design/reference-measures.md`. Nothing is copi
 images, fonts or texts. What was taken from a still frame and not yet watched moving is marked **unverified**: the timings below are
 Moe's own motion tokens until a session is watched on screen.
 
-The look is on by default. `MOE_CHAT_LOOK=0` draws the transcript as it was before this card (ADR 0108); the switch leaves once the
-look is approved.
-
 ## The column
 
 | Rule | Number |
@@ -97,8 +94,8 @@ The composer is the last thing in the column and is always whole; the transcript
   click opens its text under a thin rule. A card that moved keeps its own small row.
 * **The agent's notice over the composer** ("Heads up…") is one secondary line with an icon, cut at the column's edge, and an arrow; a
   click opens the whole notice, with its buttons, under a thin rule (at most 11 lines, scrolling inside). No box.
-* **The plugins' status band** (chips, numbers, buttons) is not in the transcript column any more: it is drawn under the composer's
-  chin. Its place is one constant, `chat_look::PLUGIN_STATUS`, for the card that moves it to its final home.
+* **The plugins' status band** (chips, numbers, buttons) is not in the transcript column any more: it is taken apart, in the composer's
+  chin (the numbers) and in the title bar (the actions); only a notice is a line of its own, under the chin.
 
 ## The question form
 

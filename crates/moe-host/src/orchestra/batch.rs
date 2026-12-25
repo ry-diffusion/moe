@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use moe_db::Card;
 
 use super::consequences::DiffRevision;
+use super::hold::{Held, NotLanded};
 use super::integrate::{docs_only_merge, gated_tree, landing, tip_in_base, GatedTree, IntegrateEnd, Landing, Sweep};
 use super::{base_branch, git, resume, run_integrate_gates, short, GateConfig, HOST_DOWN, NO_SPACE};
 use crate::agent_event::UiEffect;
@@ -113,7 +114,7 @@ pub enum StepEnd {
     Failed { merged: Vec<i64>, out: String },
     /// The merges are still in the checkout and nobody confirmed them: a person looks.
     LeftIn { merged: Vec<i64>, why: String },
-    /// Nothing was merged: the checkout is not what the step expects. `stale`: it is at another commit.
+    /// Nothing landed: the checkout or its branch is not what the step expects. `stale`: it is at another commit.
     Aborted { why: String, stale: bool },
     /// No card was left to merge.
     Nothing,
@@ -140,6 +141,10 @@ pub fn batch_gate_config(project: &Path, base: &str, members: &[BatchMember]) ->
         return config;
     }
     GateConfig::read_integrate(project, project)
+}
+
+fn cards_of(members: &[BatchMember]) -> Vec<i64> {
+    members.iter().map(|m| m.card).collect()
 }
 
 impl BatchJob {
@@ -186,7 +191,9 @@ impl BatchJob {
     fn step(&self, left: &mut Vec<(i64, Left)>, secs: &mut u64) -> StepEnd {
         let project = self.project.as_path();
         let aborted = |why: String| StepEnd::Aborted { why, stale: false };
-        let current = git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+        let Some(current) = super::hold::attached(project) else {
+            return aborted("the project checkout is on no branch (detached HEAD)".into());
+        };
         if let Some(base) = base_branch(project)
             && current != base
         {
@@ -225,9 +232,14 @@ impl BatchJob {
         // The marker is on disk before the first merge: a restart undoes what follows.
         crate::store::flush();
         super::heavy::set_current_phase(super::heavy::Phase::Merging);
+        // The base branch stays where it is until the gate passes (MOE-1180).
+        let mut held = match Held::take(project, &current, &self.base) {
+            Ok(held) => held,
+            Err(e) => return aborted(e),
+        };
         let mut merged: Vec<BatchMember> = Vec::new();
         for m in members {
-            let Err(e) = git(project, &["merge", "--no-ff", "--no-edit", &m.head]) else {
+            let Err(e) = held.merge(&m.head) else {
                 merged.push(m);
                 continue;
             };
@@ -239,25 +251,29 @@ impl BatchJob {
             left.push((m.card, Left::Alone(format!("conflito de merge ({})", short(&e, 200)))));
         }
         super::heavy::set_current_phase(super::heavy::Phase::Running { step: None });
-        let ids: Vec<i64> = merged.iter().map(|m| m.card).collect();
+        let ids = cards_of(&merged);
         if merged.is_empty() {
-            return StepEnd::Nothing;
+            return held.undo().map_or_else(|why| StepEnd::LeftIn { merged: cards_of(&self.members), why }, |()| StepEnd::Nothing);
         }
         let head = match git(project, &["rev-parse", "HEAD"]) {
             Ok(h) => h,
             Err(e) => return StepEnd::LeftIn { merged: ids, why: e },
         };
-        let passed = |note: String| StepEnd::Passed { merged: merged.iter().map(|m| (m.card, tip_in_base(project, &m.branch))).collect(), head: head.clone(), note };
+        let passed = |held: Held, note: String| match held.land() {
+            Ok(()) => StepEnd::Passed { merged: merged.iter().map(|m| (m.card, tip_in_base(project, &m.branch))).collect(), head: head.clone(), note },
+            Err(NotLanded::Moved) => StepEnd::Aborted { why: "the base moved during the gate, so the merges were undone".into(), stale: true },
+            Err(NotLanded::Stuck(why)) => StepEnd::LeftIn { merged: cards_of(&merged), why: format!("the gates passed, but {why}") },
+        };
         // A lone card keeps today's skips (ADR 0094); docs only needs no gate either way (ADR 0106).
         if let [only] = merged.as_slice()
             && let Some(g) = &only.gated
             && git(project, &["merge-base", "--is-ancestor", &self.base, &only.head]).is_ok()
             && git(project, &["rev-parse", "HEAD^{tree}"]).is_ok_and(|t| t == g.tree)
         {
-            return passed(format!("gate do integrate pulada: árvore idêntica a {} que já passou", g.tree));
+            return passed(held, format!("gate do integrate pulada: árvore idêntica a {} que já passou", g.tree));
         }
         if let Some(why) = docs_only_merge(project, &self.base) {
-            return passed(format!("gate do integrate pulada: o merge só muda documentação ({why}); nada a compilar nem testar (ADR 0106)"));
+            return passed(held, format!("gate do integrate pulada: o merge só muda documentação ({why}); nada a compilar nem testar (ADR 0106)"));
         }
         let started = std::time::Instant::now();
         let (ok, out) = match (&self.gate, &config) {
@@ -267,13 +283,11 @@ impl BatchJob {
         };
         *secs = started.elapsed().as_secs();
         if ok {
-            return passed(out);
+            return passed(held, out);
         }
-        // As for one card: undo only if the checkout is still exactly as the merges left it, and with --keep.
-        let untouched = git(project, &["symbolic-ref", "--short", "HEAD"]).is_ok_and(|c| c == current) && git(project, &["rev-parse", "HEAD"]).is_ok_and(|h| h == head);
-        match untouched.then(|| git(project, &["reset", "--keep", &self.base])) {
-            Some(Ok(_)) => StepEnd::Failed { merged: ids, out },
-            _ => StepEnd::LeftIn { merged: ids, why: format!("gates failed after the merges, but the checkout changed meanwhile so they were left in; undo them by hand (git reset --keep {}):\n{out}", self.base) },
+        match held.undo() {
+            Ok(()) => StepEnd::Failed { merged: ids, out },
+            Err(why) => StepEnd::LeftIn { merged: ids, why: format!("gates failed after the merges, but {why}:\n{out}") },
         }
     }
 }
@@ -544,7 +558,7 @@ impl Host {
             }
             StepEnd::Aborted { why, stale } => {
                 for &id in &cards {
-                    crate::store::log_card("gate log", id, "gate", &format!("lote interrompido antes do merge: {why}; o card continua pronto"));
+                    crate::store::log_card("gate log", id, "gate", &format!("lote interrompido: {why}; o card continua pronto"));
                 }
                 if stale {
                     refresh.extend(self.batch.as_ref().map_or_default(|b| b.pending.clone()));
@@ -1019,6 +1033,26 @@ mod tests {
         }
     }
 
+    /// MOE-1180: somebody moves the base branch while the gate runs. The gate passed, but not on that: nothing is overwritten.
+    #[test]
+    fn a_base_that_moves_during_the_gate_is_not_overwritten() {
+        let _q = super::super::gates::queue_test_lock();
+        let (d, cards) = three("moves-in-gate");
+        let gate: BatchGate = Arc::new(|p: &Path| {
+            let new = sh(p, &["commit-tree", "main^{tree}", "-p", "main", "-m", "theirs"]);
+            sh(p, &["update-ref", "refs/heads/main", &new]);
+            (true, "ok".into())
+        });
+        let (run, actor) = run_batch(&d, &cards, gate);
+        assert!(run.moves.is_empty());
+        assert_eq!((crate::orchestra::hold::attached(&d).as_deref(), sh(&d, &["log", "-1", "--format=%s"]).as_str()), (Some("main"), "theirs"));
+        assert!(!d.join("f1").exists() && git(&d, &["status", "--porcelain"]).unwrap().is_empty());
+        for (card, _) in &cards {
+            assert_eq!(lane_of(&actor.handle(), card.id), "ready");
+            assert!(logged(card.id, "the base moved during the gate"));
+        }
+    }
+
     #[test]
     fn a_full_disk_undoes_the_batch_without_splitting() {
         let _q = super::super::gates::queue_test_lock();
@@ -1076,23 +1110,30 @@ mod tests {
         let base = head(&d);
         let heads: Vec<String> = cards.iter().map(|c| c.1.head.clone()).collect();
         let heads: Vec<&str> = heads.iter().map(String::as_str).collect();
-        let undo = || resume::undo_batch(&d, &base, &heads);
-        let at_base = || head(&d) == base && git(&d, &["status", "--porcelain"]).unwrap().is_empty();
+        let undo = || resume::undo_batch(&d, Some("main"), &base, &heads);
+        let detach = || sh(&d, &["switch", "-q", "--detach"]);
+        let at_base = || head(&d) == base && crate::orchestra::hold::attached(&d).as_deref() == Some("main") && git(&d, &["status", "--porcelain"]).unwrap().is_empty();
         // After the marker, before any merge; and after the reset.
         assert!(undo().unwrap().contains("never started") && at_base());
+        detach();
+        assert!(undo().unwrap().contains("never started") && at_base());
         // In the middle of the first merge, and of a later one.
+        detach();
         sh(&d, &["merge", "--no-ff", "--no-commit", heads[0]]);
         assert!(undo().unwrap().contains("aborted") && at_base());
+        detach();
         sh(&d, &["merge", "--no-ff", "--no-edit", heads[0]]);
         sh(&d, &["merge", "--no-ff", "--no-commit", heads[1]]);
         undo().unwrap();
         assert!(at_base());
-        // During the gate (or after it passed and before the end was applied): all merges in.
+        // During the gate: all merges in.
+        detach();
         for h in &heads {
             sh(&d, &["merge", "--no-ff", "--no-edit", h]);
         }
         assert!(undo().unwrap().contains("undone") && at_base());
         // Local changes on the merges: left alone.
+        detach();
         sh(&d, &["merge", "--no-ff", "--no-edit", heads[0]]);
         std::fs::write(d.join("a"), "mine").unwrap();
         assert!(undo().is_err() && head(&d) != base);
@@ -1101,6 +1142,12 @@ mod tests {
         commit(&d, "user", "mine");
         let theirs = head(&d);
         assert!(undo().is_err() && head(&d) == theirs);
+        // The gate had passed and the branch moved, but Moe closed before HEAD was back on it: the merges stay.
+        sh(&d, &["reset", "-q", "--keep", "HEAD~1"]);
+        let landed = head(&d);
+        sh(&d, &["update-ref", "refs/heads/main", &landed]);
+        assert!(undo().unwrap_err().contains("already in the base branch"));
+        assert_eq!((crate::orchestra::hold::attached(&d).as_deref(), head(&d)), (Some("main"), landed));
         sh(&d, &["reset", "-q", "--keep", &base]);
         // A merge of something that is not a member: left alone.
         sh(&d, &["checkout", "-qb", "other"]);
@@ -1129,6 +1176,7 @@ mod tests {
         let base = head(&d);
         let ids: Vec<i64> = cards.iter().map(|c| c.0.id).collect();
         let marker = format!("{}base={base} batch={}", resume::INTEGRATE_STARTED, cards.iter().map(|c| format!("{}:{}", c.0.id, c.1.head)).collect::<Vec<_>>().join(","));
+        sh(&d, &["switch", "-q", "--detach"]);
         for (card, rev) in &cards {
             crate::store::log_card("test: marker", card.id, "gate", &marker);
             sh(&d, &["merge", "--no-ff", "--no-edit", &rev.head]);
@@ -1142,7 +1190,7 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "{:?}", log_of(ids[0]));
             std::thread::yield_now();
         }
-        assert_eq!(head(&d), base);
+        assert_eq!((crate::orchestra::hold::attached(&d).as_deref(), head(&d)), (Some("main"), base));
         for id in ids {
             assert_eq!(crate::store::with("test: card", move |db| db.card(id)).unwrap().lane, "ready");
             assert_eq!(resume::pending_batch(&log_of(id).into_iter().map(|e| (e.kind, e.text)).collect::<Vec<_>>()), None);
