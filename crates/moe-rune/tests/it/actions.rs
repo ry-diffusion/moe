@@ -364,7 +364,12 @@ fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
         let named = ["list", "tree", "tablist"].contains(&&*place.role);
         let own = ["picture-open", "card-open", "board-paused"].contains(&a.id);
         if !named && !own {
-            let name = a.name(&rt.state.i18n);
+            let i = &rt.state.i18n;
+            // The button of the members counts them, as today.
+            let name = match a.id {
+                "group-members" => i.ta("group-members", &[("n", 3_u64.into())]),
+                _ => a.name(i),
+            };
             assert!(says(&rt, last, &name), "{last} does not say {name}");
         }
     }
