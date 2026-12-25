@@ -8,14 +8,18 @@ use moe_acp::AgentKind;
 use moe_core::Level;
 use moe_daemon::auth::{Auth, AuthConfig, system_clock};
 use moe_daemon::local::{LocalServer, open_with};
+use moe_daemon::ports::{Ports, of_host};
 use moe_daemon::remote::Remote;
 use moe_host::actor::HostActor;
 use moe_host::host::Host;
 use moe_host::hub::Hub;
 use moe_host::ownership::{Owner, Ownership, acquire};
+use moe_host::terminals::{self, NewTab};
 use moe_i18n::Lang;
+use moe_proto::Command;
 use moe_rune::app::{State, app};
 use moe_rune::bare::Bare;
+use moe_rune::browser::{self, Go, Opens, Page, Picked};
 use moe_rune::model::Event;
 use moe_rune::writes::End;
 use moe_rune_app::this_computer;
@@ -37,6 +41,51 @@ fn what_is_done_to_sessions_is_taken_by_a_real_host() {
         "local_channel::what_is_done_to_sessions_is_taken_by_a_real_host",
         session_actions,
     );
+}
+
+#[test]
+fn a_server_started_in_a_terminal_of_moe_is_told_and_opens_with_one_press() {
+    alone(
+        "local_channel::a_server_started_in_a_terminal_of_moe_is_told_and_opens_with_one_press",
+        a_server_runs,
+    );
+}
+
+const SERVES: &str = "MOE_TEST_RUNE_SERVES";
+
+/// Not a test: the program the terminal below runs. It writes its port in the file the variable names, and listens until it is killed.
+#[test]
+fn a_server() {
+    let Some(file) = std::env::var_os(SERVES) else {
+        return;
+    };
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    std::fs::write(file, l.local_addr().unwrap().port().to_string()).unwrap();
+    for client in l.incoming() {
+        drop(client);
+    }
+}
+
+/// A server in a process of its own, killed at the end.
+struct Server(std::process::Child, u16);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn port_in(file: &std::path::Path) -> u16 {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let port = std::fs::read_to_string(file).unwrap_or_default();
+        if let Ok(port) = port.parse() {
+            return port;
+        }
+        assert!(Instant::now() < end, "it never listened");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The TCP and UDP sockets of this process, in any state.
@@ -113,7 +162,8 @@ pub(super) fn moe_with(titles: &[&str]) -> Moe {
     );
     let owner = acquire(&moe_db::data_dir(), Owner::Desktop).unwrap();
     let remote = Remote::headless(auth, hub, Arc::new(Vec::new));
-    let server = open_with(&owner, &remote).unwrap();
+    let ports = Ports::announced(of_host(&actor.handle()));
+    let server = open_with(&owner, &remote, ports).unwrap();
     Moe {
         _server: server,
         _owner: owner,
@@ -236,4 +286,93 @@ fn session_actions() {
     w.yes();
     let gone = |l: &Listed| l.len() == 2 && l.iter().all(|s| s.0 != two);
     host_has(w, &moe, "delete", gone);
+}
+
+/// A page of no window.
+struct Blank;
+
+impl Page for Blank {
+    fn go(&self, _: Go) {}
+    fn address(&self) -> Option<String> {
+        None
+    }
+    fn pick(&self, _: bool) {}
+    fn picked(&self) -> Option<Picked> {
+        None
+    }
+}
+
+fn a_server_runs() {
+    let moe = moe_with(&["Uma"]);
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let exe = std::env::current_exe().unwrap();
+    let args = ["--exact", "local_channel::a_server", "--nocapture"];
+
+    // One that Moe did not start.
+    let (theirs, ours) = (home.join("theirs"), home.join("ours"));
+    let mut other = std::process::Command::new(&exe);
+    let other = other.args(args).env(SERVES, &theirs).spawn().unwrap();
+    let other = Server(other, port_in(&theirs));
+
+    let tabs = moe.actor.handle().test_read("terminals", |h| {
+        (h.terminals.clone(), h.sessions.first().map(|s| s.id))
+    });
+    let (tabs, Some(session)) = tabs.unwrap() else {
+        panic!("no session")
+    };
+    let new = NewTab {
+        cwd: &home,
+        title: "servidor".into(),
+        by_agent: false,
+        rows: 30,
+        cols: 200,
+    };
+    let tab = terminals::open(&tabs, session, new).unwrap().to_string();
+    let line = format!(
+        "{SERVES}='{}' '{}' {}\r",
+        ours.display(),
+        exe.display(),
+        args.join(" ")
+    );
+    tabs.lock().by_id(&tab).unwrap().term.write(line.as_bytes());
+    let port = port_in(&ours);
+
+    let here = this_computer("Este computador".into(), moe_host::local::my_socket());
+    let mut state = State::new(Lang::PtBr, vec![here]);
+    let went = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let to = went.clone();
+    let opens: Opens = std::rc::Rc::new(move |_, url, _| {
+        to.borrow_mut().push(url.to_string());
+        Ok(Some(Box::new(Blank) as Box<dyn Page>))
+    });
+    state.browser.opens = Some(opens);
+    let w = &mut Bare::new(state);
+    host_has(w, &moe, "the session", |l| l.len() == 1);
+    let key = w.model.listed()[0].session_id.clone();
+    w.send(Event::Open(key));
+
+    let end = Instant::now() + Duration::from_secs(40);
+    while w.model.ports.is_empty() {
+        assert!(Instant::now() < end, "the server was never told");
+        std::thread::sleep(Duration::from_millis(10));
+        w.wait(0.01);
+    }
+    let found: Vec<u16> = w.model.ports.iter().map(|p| p.0).collect();
+    assert_eq!(found, [port], "and not {}, of someone else", other.1);
+    assert_eq!(w.told(&format!("localhost:{port}")), 1);
+    let notice = w.model.notices.last().unwrap().id;
+    w.with(|s, tx| browser::open_found(s, tx.clock(), notice));
+    assert_eq!(*went.borrow(), [format!("http://localhost:{port}")]);
+    assert!(w.model.notices.is_empty());
+
+    // Told is not forwarded: the way to another computer stays closed.
+    w.send(Event::Write(Command::ForwardPort { port }));
+    let end = Instant::now() + Duration::from_secs(20);
+    while w.told("A porta não abriu") == 0 {
+        assert!(Instant::now() < end, "{:?}", w.model.notices);
+        std::thread::sleep(Duration::from_millis(10));
+        w.wait(0.01);
+    }
+    // Closing the tab ends its shell and the server in it.
+    tabs.lock().close(|_, _| true);
 }

@@ -119,8 +119,7 @@ fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         };
         super::board::worded(s, k, "group-members", words)
     });
-    let members = members.flatten();
-    let all = find.into_iter().chain(plan).chain(members);
+    let all = find.into_iter().chain(plan).chain(members.flatten());
     all.chain([detail]).chain(panels).collect()
 }
 

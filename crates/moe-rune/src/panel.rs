@@ -22,6 +22,12 @@ pub const MENU: &[(Pane, &str, &Icon)] = &[
     (Pane::Changes, "panel-changes", &icons::GIT_BRANCH),
     (Pane::Tasks, "panel-tasks", &icons::LIST_CHECKS),
     (Pane::Activity, "panel-activity", &icons::CLOCK),
+    (Pane::Side, "panel-side", &icons::CHAT_CIRCLE),
+    (Pane::Artifact, "panel-artifact", &icons::FILE_TEXT),
+    (Pane::Browser, "panel-browser", &icons::GLOBE_SIMPLE),
+    (Pane::Design, "panel-design", &icons::BOOKMARK_SIMPLE),
+    (Pane::Plugin, "panel-plugin", &icons::LIGHTNING),
+    (Pane::Resources, "panel-manager", &icons::TREE_STRUCTURE),
 ];
 
 #[derive(Default)]
@@ -49,14 +55,19 @@ pub(crate) fn slug(pane: Pane) -> &'static str {
     entry(pane).map_or("", |m| m.1.trim_start_matches("panel-"))
 }
 
-/// The panes of the conversation on screen. There are none over the board.
+/// The board or the settings are in the place of the conversation and its panes.
+pub(crate) fn covered(s: &State) -> bool {
+    s.model.board.is_some() || s.settings.page.is_some()
+}
+
+/// The panes of the conversation on screen, when it is there.
 pub fn layout(s: &State) -> Option<&Layout> {
-    let open = s.model.open.as_ref().filter(|_| s.model.board.is_none())?;
+    let open = s.model.open.as_ref().filter(|_| !covered(s))?;
     s.panels.of.get(open)
 }
 
 pub fn layout_mut(s: &mut State) -> Option<&mut Layout> {
-    let open = s.model.open.clone().filter(|_| s.model.board.is_none())?;
+    let open = s.model.open.clone().filter(|_| !covered(s))?;
     Some(s.panels.of.entry(open).or_default())
 }
 
@@ -254,5 +265,6 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         changed |= s.send(now, Event::Failed("write-pr", why.to_string()));
     }
+    changed |= crate::inside::follow(s, now, tx);
     changed
 }

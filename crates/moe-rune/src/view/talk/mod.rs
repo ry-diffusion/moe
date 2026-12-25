@@ -17,8 +17,9 @@ use crate::model::Event;
 use crate::talk::{Conversation, Mark, agent_name};
 
 pub(super) mod acts;
-mod artifact;
+pub(super) mod artifact;
 pub(super) mod ask;
+pub(super) mod brief;
 pub(super) mod group;
 mod items;
 mod queue;
@@ -56,6 +57,18 @@ impl<'a> Talk<'a> {
             c,
             key,
             info,
+        })
+    }
+
+    /// A conversation that is on screen beside the open one.
+    fn beside(s: &'a State, k: &'a Kit, known: &'a Known, key: &'a str) -> Option<Self> {
+        Some(Self {
+            s,
+            k,
+            known,
+            c: s.model.conversations.get(key)?.load.shown()?,
+            key,
+            info: s.model.session(key),
         })
     }
 

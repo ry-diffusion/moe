@@ -104,11 +104,18 @@ pub(super) fn composer(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Opt
     let asked = asked.map(|card| look::above(card));
     let sleeps = super::chin::sleeps(s, k, id);
     let chin = (!wide).then(|| super::chin::chin(s, k, layer, id));
+    let plugins = (!wide).then(|| super::plugins::chin(s, k, layer));
+    let plugins = plugins.flatten().map(look::under_chin);
     let replying = draft.quote.as_ref().filter(|_| wide);
     let replying = replying.map(|quote| group::replying(s, k, quote));
     let asked = replying.into_iter().chain(asked);
-    let parts = asked.chain(offered(s, k)).chain(sleeps);
-    let parts = parts.chain([frame]).chain(chin.flatten()).collect();
+    let told = super::plugins::notices(s, k);
+    let parts = asked.chain(offered(s, k)).chain(told).chain(sleeps);
+    let parts = parts
+        .chain([frame])
+        .chain(chin.flatten())
+        .chain(plugins)
+        .collect();
     Some(look::place(wide, parts))
 }
 

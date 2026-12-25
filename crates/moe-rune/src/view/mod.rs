@@ -30,6 +30,7 @@ mod create;
 pub mod github;
 mod group;
 mod panel;
+mod plugins;
 mod project;
 mod session;
 mod settings;
@@ -85,6 +86,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     talk::whole(s, &k, &mut layer, cx.window_size());
     composer::map(s, &k, &mut layer, cx.window_size());
     talk::over(s, &k, &mut layer, cx.window_size(), moves.reduced);
+    panel::design::over(s, &k, &mut layer, cx.window_size());
+    panel::manager::doubt(s, &k, &mut layer, cx.window_size());
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
     panel::over(s, &k, &mut layer, cx.window_size());
@@ -155,7 +158,19 @@ fn peek(s: &State, k: &Kit, layer: &mut Vec<El>) {
 pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<String>) {
     let i = &s.i18n;
     let (end, detail) = match &n.end {
-        End::Done { .. } => ("done", None),
+        End::Listens { port, program } => {
+            let at = crate::browser::name_of(*port, program);
+            return (i.t(n.what), Some(at));
+        }
+        End::Done { .. } => (
+            "done",
+            n.count.map(|(done, of)| {
+                i.ta(
+                    "write-process-count",
+                    &[("done", done.into()), ("of", of.into())],
+                )
+            }),
+        ),
         End::Refused(e) if n.what == "write-watch" && e.reason == Some(Reason::TooMany) => {
             ("failed", Some(i.t("why-watch-many")))
         }
@@ -197,6 +212,7 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
             End::Done { .. } => Tone::Success,
             End::Refused(_) => Tone::Danger,
             End::NotSent | End::Unknown => Tone::Warning,
+            End::Listens { .. } => Tone::Accent,
         };
         let back = matches!(n.end, End::Done { undo: Some(_) });
         let undo = back.then(|| {
@@ -204,6 +220,11 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 move |s: &mut State, tx: &mut Tx| {
                     s.send(tx.clock(), Event::Undo(id));
                 },
+            )
+        });
+        let opens = matches!(n.end, End::Listens { .. }).then(|| {
+            notice_action(k, &format!("open-port-{id}"), i.t("port-open"), tone).on_press(
+                move |s: &mut State, tx: &mut Tx| crate::browser::open_found(s, tx.clock(), id),
             )
         });
         let close = notice_close(k, &format!("dismiss-{id}"), i.t("act-close")).on_press(
@@ -216,7 +237,7 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
             detail,
             tone,
         };
-        let body = notice_body(k, said, undo.into_iter().chain([close]));
+        let body = notice_body(k, said, undo.into_iter().chain(opens).chain([close]));
         let toast = Toast::custom(format!("notice-{id}"), body)
             .on_hover_change(|s: &mut State, over, tx: &mut Tx| {
                 s.send(tx.clock(), Event::Hold(over));
@@ -301,7 +322,7 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::TasksOff) => s.i18n.t("why-tasks-off"),
         Some(Reason::NotARepository) => s.i18n.t("why-no-repository"),
         Some(Reason::NothingStaged) => s.i18n.t("changes-stage-needed"),
-        Some(Reason::EmptyMessage) => s.i18n.t("changes-msg-needed"),
+        Some(Reason::EmptyMessage) => s.i18n.t("why-empty-message"),
         Some(Reason::ConfirmBase) => s.i18n.t("why-confirm-base"),
         Some(Reason::FileUnchanged) => s.i18n.t("why-file-unchanged"),
         Some(Reason::NotPushed) => s.i18n.t("why-not-pushed"),
@@ -310,6 +331,17 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         // What git or the file says is only in the words of the Host.
         Some(Reason::GitRefused) => format!("{}: {said}", s.i18n.t("why-git")),
         Some(Reason::TasksInvalid) => format!("{}: {said}", s.i18n.t("why-tasks-file")),
+        Some(Reason::ProcessGone) => s.i18n.t("why-process-gone"),
+        Some(Reason::ProcessNotOurs) => s.i18n.t("why-process-not-ours"),
+        Some(Reason::WorktreeMissing) => s.i18n.t("why-worktree-gone"),
+        Some(Reason::CardNotDone) => s.i18n.t("why-card-not-done"),
+        Some(Reason::WorktreeDirty) => s.i18n.t("why-worktree-dirty"),
+        Some(Reason::DocumentNotFound) => s.i18n.t("why-document-gone"),
+        Some(Reason::PluginStopped) => s.i18n.t("why-plugin-stopped"),
+        Some(Reason::PluginActionGone) => s.i18n.t("why-plugin-action-gone"),
+        Some(Reason::ViewNotFound) => s.i18n.t("why-view-gone"),
+        Some(Reason::AgentStopped) => s.i18n.t("why-agent-stopped"),
+        Some(Reason::SideChatBusy) => s.i18n.t("why-side-busy"),
         // The version of the file, or the rule, that this window had.
         Some(Reason::FileChanged) => s.i18n.t("why-file-changed"),
         Some(Reason::FileTooLarge) => s.i18n.t("why-file-large"),
@@ -432,6 +464,7 @@ fn retry_key(read: &Read) -> &'static str {
             Ask::Tasks(_) => "project-tasks-retry",
             Ask::Digest(_) => "digest-retry",
         },
+        Read::Beside(_) => "beside-retry",
         Read::Group(_) => "group-retry",
         Read::Bots => "bot-retry",
         Read::Plan(..) => "idea-retry",

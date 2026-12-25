@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use moe_daemon::net::RootsFn;
+use moe_daemon::ports::{Ports, Roots};
 use moe_daemon::remote::Remote;
 use moe_host::hub::Hub;
 use moe_host::ownership::{Owner, Ownership, acquire};
@@ -45,14 +46,14 @@ impl Drop for LocalChannel {
 }
 
 impl LocalChannel {
-    /// `roots` lists the project folders. Starts nothing in a test: it would be on the user's real data directory.
-    pub fn start(hub: Hub, roots: RootsFn, remote: SharedRemote) -> Self {
+    /// `roots` lists the project folders, `started` the processes whose local servers are told of. Starts nothing in a test: it would be on the user's real data directory.
+    pub fn start(hub: Hub, roots: RootsFn, started: Roots, remote: SharedRemote) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         if cfg!(test) || cfg!(not(unix)) {
             return Self(stop, None);
         }
         let stopped = stop.clone();
-        let thread = std::thread::Builder::new().name("moe-local-channel".into()).spawn(move || serve(&hub, &roots, &remote, &stopped));
+        let thread = std::thread::Builder::new().name("moe-local-channel".into()).spawn(move || serve(&hub, &roots, &started, &remote, &stopped));
         match thread {
             Ok(t) => Self(stop, Some(t.thread().clone())),
             Err(e) => {
@@ -64,18 +65,18 @@ impl LocalChannel {
 }
 
 #[cfg(not(unix))]
-fn serve(_: &Hub, _: &RootsFn, _: &SharedRemote, _: &AtomicBool) {
-    let _ = (RETRY, acquire, Owner::Desktop);
+fn serve(_: &Hub, _: &RootsFn, _: &Roots, _: &SharedRemote, _: &AtomicBool) {
+    let _ = (RETRY, Ports::announced, acquire, Owner::Desktop);
 }
 
 /// Tries until the channel is open, then keeps it open until told to stop.
 #[cfg(unix)]
-fn serve(hub: &Hub, roots: &RootsFn, remote: &SharedRemote, stop: &AtomicBool) {
+fn serve(hub: &Hub, roots: &RootsFn, started: &Roots, remote: &SharedRemote, stop: &AtomicBool) {
     let mut open = None;
     let mut told = String::new();
     while !stop.load(Ordering::Acquire) {
         if open.is_none() {
-            match try_open(hub, roots, remote) {
+            match try_open(hub, roots, started, remote) {
                 Ok(server) => open = Some(server),
                 Err(why) if why != told => {
                     tracing::warn!(%why, "the local channel is not open yet; trying again");
@@ -89,7 +90,7 @@ fn serve(hub: &Hub, roots: &RootsFn, remote: &SharedRemote, stop: &AtomicBool) {
 }
 
 #[cfg(unix)]
-fn try_open(hub: &Hub, roots: &RootsFn, remote: &SharedRemote) -> Result<moe_daemon::local::LocalServer, String> {
+fn try_open(hub: &Hub, roots: &RootsFn, started: &Roots, remote: &SharedRemote) -> Result<moe_daemon::local::LocalServer, String> {
     let data_dir = moe_db::data_dir();
     let mut owner = OWNER.lock().unwrap_or_else(PoisonError::into_inner);
     if owner.is_none() {
@@ -104,5 +105,5 @@ fn try_open(hub: &Hub, roots: &RootsFn, remote: &SharedRemote) -> Result<moe_dae
             remote.get_or_init(|| Ok(made.clone())).clone().unwrap_or(made)
         }
     };
-    moe_daemon::local::open_with(owner, &remote).map_err(|e| e.to_string())
+    moe_daemon::local::open_with(owner, &remote, Ports::announced(started.clone())).map_err(|e| e.to_string())
 }

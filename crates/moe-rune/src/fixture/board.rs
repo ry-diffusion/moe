@@ -82,9 +82,9 @@ pub fn all(long: bool) -> Vec<CardView> {
             }),
             frames: vec![FrameRef {
                 doc: "loja".into(),
-                frame: 7,
-                name: "Vitrine".into(),
-                page: "Início".into(),
+                frame: 11,
+                name: "Carrinho".into(),
+                page: "Telas".into(),
                 revision: 1,
             }],
             note: "Falta medir na janela menor.".into(),

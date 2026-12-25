@@ -399,6 +399,12 @@ pub fn chin(left: Vec<El>, right: Vec<El>) -> El {
         .child(row().gap(SP_1).items_center().children(right))
 }
 
+/// A line of its own under that row, which has no room to spare in a small window.
+pub fn under_chin(button: El) -> El {
+    let button = button.min_w(0.0).shrink();
+    row().w_full().mt(SP_1).px(SP_1).child(button)
+}
+
 /// A fact of that row. `faint` is the second one; its words are cut when there is no room. `short`: only the icon, and the words are its help.
 pub fn fact(
     k: &Kit,

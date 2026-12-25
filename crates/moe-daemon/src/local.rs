@@ -16,6 +16,7 @@ use moe_host::ownership::Ownership;
 
 use crate::auth::Auth;
 use crate::remote::{Remote, RemoteRef};
+use crate::ports::Ports;
 use crate::net::{Acceptor, Config, Role, RootsFn, local_connection};
 use crate::streams::Registry;
 
@@ -52,18 +53,19 @@ pub fn open(owner: &Ownership, hub: &Hub, roots: RootsFn, auth: &Arc<Auth>) -> s
     open_for(owner, hub, roots, auth, my_uid())
 }
 
-/// [`open`] for the owner that answers about its devices and connections too (card MOE-1224).
-pub fn open_with(owner: &Ownership, remote: &Arc<Remote>) -> std::io::Result<LocalServer> {
-    serve(owner, remote.hub(), remote.roots().clone(), remote.auth(), my_uid(), Arc::downgrade(remote))
+/// [`open`] for the owner that answers about its devices and connections too (card MOE-1224), and tells of `ports`: [`Ports::announced`]
+/// is the only kind that belongs here.
+pub fn open_with(owner: &Ownership, remote: &Arc<Remote>, ports: Arc<Ports>) -> std::io::Result<LocalServer> {
+    serve(owner, remote.hub(), remote.roots().clone(), remote.auth(), my_uid(), Arc::downgrade(remote), ports)
 }
 
 /// [`open`] for the user `uid`: the tests play another user with it.
 #[doc(hidden)]
 pub fn open_for(owner: &Ownership, hub: &Hub, roots: RootsFn, auth: &Arc<Auth>, uid: u32) -> std::io::Result<LocalServer> {
-    serve(owner, hub, roots, auth, uid, RemoteRef::new())
+    serve(owner, hub, roots, auth, uid, RemoteRef::new(), Ports::off())
 }
 
-fn serve(owner: &Ownership, hub: &Hub, roots: RootsFn, auth: &Arc<Auth>, uid: u32, remote: RemoteRef) -> std::io::Result<LocalServer> {
+fn serve(owner: &Ownership, hub: &Hub, roots: RootsFn, auth: &Arc<Auth>, uid: u32, remote: RemoteRef, ports: Arc<Ports>) -> std::io::Result<LocalServer> {
     let path = socket_path(owner.dir());
     if let Some(dir) = path.parent() {
         moe_host::task_queue::ensure_private(dir)?;
@@ -76,6 +78,7 @@ fn serve(owner: &Ownership, hub: &Hub, roots: RootsFn, auth: &Arc<Auth>, uid: u3
     let mut cfg = Config::new(auth.clone(), Role::Main);
     cfg.project_roots = Some(roots);
     cfg.remote = remote;
+    cfg.streams.ports = ports;
     hub.retain_events(cfg.ring);
     let (hub, wake, registry) = (hub.clone(), path.clone(), Arc::new(Registry::default()));
     let acceptor = Acceptor::start(

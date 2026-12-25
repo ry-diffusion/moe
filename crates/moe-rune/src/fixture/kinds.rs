@@ -80,7 +80,7 @@ fn system(kind: &str, said: &str) -> Item {
     }
 }
 
-fn asked(said: &str) -> Item {
+pub(super) fn asked(said: &str) -> Item {
     Item::User {
         text: said.into(),
         images: vec![],
@@ -90,7 +90,7 @@ fn asked(said: &str) -> Item {
     }
 }
 
-fn said(text: &str) -> Item {
+pub(super) fn said(text: &str) -> Item {
     Item::Agent {
         text: text.into(),
         images: vec![],
@@ -102,9 +102,9 @@ fn design(layer: Option<&str>, facts: &str) -> Img {
     let meta = DesignMeta {
         doc: "loja".into(),
         doc_name: "Loja".into(),
-        frame: 1,
-        frame_name: "Vitrine".into(),
-        layer: layer.map(|l| (2, l.into())),
+        frame: 11,
+        frame_name: "Carrinho".into(),
+        layer: layer.map(|l| (22, l.into())),
         facts: facts.into(),
         context: String::new(),
     };
@@ -194,6 +194,13 @@ pub(super) fn made() -> Vec<Artifact> {
             1,
             "fn frete() -> u32 {\n    7\n}",
         ),
+        one(
+            "conta",
+            "code",
+            "Conta do frete",
+            2,
+            "fn frete() -> u32 {\n    9\n}",
+        ),
     ]
 }
 
@@ -203,7 +210,11 @@ pub(super) fn artifacts() -> Vec<Item> {
         version: a.version,
     };
     let all = made().into_iter().map(card);
-    [asked("Desenhe a loja")].into_iter().chain(all).collect()
+    let mut first = asked("Desenhe a loja");
+    if let Item::User { images, .. } = &mut first {
+        *images = vec![design(Some("Botão"), "120 × 40"), design(None, "")];
+    }
+    [first].into_iter().chain(all).collect()
 }
 
 pub(super) fn blob() -> BlobData {

@@ -32,7 +32,7 @@ pub struct DesignDrag {
 
 /// Render scale for a dragged design element: 1× by default, never past `MAX_RENDER_SIDE`.
 pub fn render_scale(w: f64, h: f64) -> f32 {
-    crate::design::render_cap(w, h).min(1.)
+    moe_core::design::render_cap(w, h).min(1.)
 }
 
 impl DesignDrag {
@@ -423,7 +423,7 @@ mod tests {
         for (w, h) in [(1440., 16000.), (390., 40000.), (20000., 1000.)] {
             let sc = render_scale(w, h);
             assert!(sc < 1.0, "{w}x{h} should be scaled down, got {sc}");
-            assert!(f64::from(sc) * w.max(h) <= crate::design::MAX_RENDER_SIDE + 1., "{w}x{h} -> {sc}");
+            assert!(f64::from(sc) * w.max(h) <= moe_core::design::MAX_RENDER_SIDE + 1., "{w}x{h} -> {sc}");
         }
     }
 

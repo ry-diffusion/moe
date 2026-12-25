@@ -27,6 +27,7 @@ use moe_rune::actions::ACTIONS;
 use moe_rune::acts::{Disk, Job};
 use moe_rune::app::{Connection, State, Surface};
 use moe_rune::bare::Bare;
+use moe_rune::beside::Ask;
 use moe_rune::cards;
 use moe_rune::load::Load;
 use moe_rune::model::Event;
@@ -511,6 +512,7 @@ fn talking(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
 
     a_run_ends(p, &run);
     p.does("artifact-open");
+    panels(p, one);
     files(p, dir, &file);
 
     let watch = |h: &mut Host| {
@@ -1340,6 +1342,34 @@ fn bundles(p: &mut Person, moe: &Moe, dir: &Path) {
     seen(p, moe, c, "still in it", |c| c.pack_id == Some(pack));
 }
 
+/// Each of these panes opens beside the conversation and hears from the Host. The others, and where a pane can go, are in `common/panels.rs`.
+fn panels(p: &mut Person, one: &str) {
+    p.starts("panel-artifact");
+    let made = moe_rune::artifacts::shown(&p.w).map(|(_, a)| a.title.clone());
+    assert_eq!(made.as_deref(), Some("Painel"));
+    let answered = |w: &Bare, ask: &Ask| {
+        let slot = w.model.beside.get(ask);
+        slot.is_some_and(|f| f.load.shown().is_some() || f.load.error().is_some())
+    };
+    let known = |w: &Bare, ask: &Ask| w.model.beside.answer(ask).is_some();
+    p.starts("panel-manager");
+    p.until("what the computer does", |w| known(w, &Ask::Use));
+    p.starts("panel-side");
+    let side = Ask::Side(one.into());
+    p.until("the chat beside", |w| known(w, &side));
+    p.starts("panel-plugin");
+    let plugins = Ask::Plugins(one.into());
+    p.until("the plugins", |w| known(w, &plugins));
+    // There may be no program of designs here: then it says why.
+    p.starts("panel-design");
+    p.until("the design, or why not", |w| {
+        let of = moe_rune::design::project(w).unwrap_or_default();
+        answered(w, &Ask::Design(of, None))
+    });
+    p.starts("panel-browser");
+    p.starts("panel-close");
+}
+
 /// There may be no program of designs here: the frames are read or the reason is said, and one is linked by its number.
 fn designs(p: &mut Person, moe: &Moe, card: i64) {
     p.w.board.at = Some(card);
@@ -1352,6 +1382,10 @@ fn designs(p: &mut Person, moe: &Moe, card: i64) {
     p.w.link("loja", 12);
     p.taken("card-design");
     seen(p, moe, card, "its frame", |c| c.frames.len() == 1);
+    p.w.board.at = Some(card);
+    p.starts("card-compare");
+    assert_eq!(p.w.surface, Some(Surface::Frame));
+    p.w.surface = None;
     p.w.board.at = Some(card);
     p.does("card-design-seen");
 }

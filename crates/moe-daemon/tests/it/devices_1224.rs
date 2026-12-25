@@ -47,7 +47,7 @@ pub(crate) fn rig(name: &str, headless: bool) -> Rig {
     let prompt = Arc::new(Prompt(Mutex::new(LocalAuthResult::Approved)));
     let roots: moe_daemon::net::RootsFn = Arc::new(|| vec!["/work/demo".into()]);
     let remote = if headless { Remote::headless(auth.clone(), Hub::default(), roots) } else { Remote::new(auth.clone(), Hub::default(), roots, 0, prompt.clone(), true) };
-    let server = open_with(&owner, &remote).unwrap();
+    let server = open_with(&owner, &remote, moe_daemon::ports::Ports::off()).unwrap();
     let app = WsClient::connect(WsConfig::local(socket_path(&dir)), None);
     let end = Instant::now() + Duration::from_secs(20);
     while !app.is_connected() {

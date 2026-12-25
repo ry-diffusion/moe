@@ -2,7 +2,7 @@
 //! connection. What a person answers in a question or types in a field is a method here, and it calls what the button and the field call.
 
 use moe_kit::WINDOW;
-use rune::{El, Env, Key, KeyEvent, Mods, Runtime, el};
+use rune::{El, Env, Key, KeyEvent, Mods, Runtime, Tx, el};
 
 use crate::actions::{self, Action};
 use crate::acts;
@@ -10,7 +10,7 @@ use crate::app::{State, Surface, app};
 use crate::commands;
 use crate::model::{Event, SEARCH_AFTER};
 use crate::view::{arrows, said, typed};
-use crate::{board, changes, create, group, project, session, sheets, tasks, term};
+use crate::{board, changes, create, group, manager, project, session, sheets, side, tasks, term};
 use moe_proto::{MigrateScope, Slot};
 
 pub struct Bare(Runtime<State>);
@@ -141,6 +141,7 @@ impl Bare {
             Some(Surface::CardAccept | Surface::CardStop | Surface::CardIntegrate) => {
                 board::yes(s, tx.clock())
             }
+            Some(Surface::Doubt) => crate::inside::yes(s, tx.clock()),
             Some(Surface::Sure) => crate::settings::form::sure(s, tx),
             Some(Surface::CardEdit) => board::save(s, tx.clock()),
             Some(Surface::CommitBase) => changes::commit_on_base(s, tx),
@@ -152,6 +153,53 @@ impl Bare {
             other => panic!("{other:?} asks nothing"),
         });
         self.turn();
+    }
+
+    /// What a press inside a panel does.
+    pub fn with(&mut self, press: impl FnOnce(&mut State, &mut Tx)) {
+        self.0.update(press);
+        self.turn();
+    }
+
+    /// The buttons of the lines of the manager.
+    pub fn end_process(&mut self, p: &moe_proto::ProcessUse, count: usize) {
+        manager::end(self, p, p.name.clone(), count);
+        self.turn();
+    }
+
+    pub fn stop_owner(&mut self, o: &moe_proto::OwnerUse) {
+        manager::stop(self, o);
+        self.turn();
+    }
+
+    pub fn remove_worktree(&mut self, w: &moe_proto::WorktreeInfo) {
+        manager::remove(self, w);
+        self.turn();
+    }
+
+    pub fn measure(&mut self) {
+        self.0.update(|s, tx| manager::measure(s, tx.clock()));
+        self.turn();
+    }
+
+    /// Writes this beside the open conversation and sends it.
+    pub fn say_beside(&mut self, words: &str) {
+        self.write_beside(words);
+        self.0.update(|s, tx| side::send(s, tx.clock()));
+        self.turn();
+    }
+
+    pub fn write_beside(&mut self, words: &str) {
+        self.0.update(|s, _| {
+            let edit = side::edit(s).expect("no conversation is open");
+            edit.replace_text(words);
+        });
+    }
+
+    /// What is written there.
+    pub fn beside(&mut self) -> String {
+        let edit = side::edit(self);
+        edit.map_or_else(String::new, |e| e.text.clone())
     }
 
     /// Does what a control of the settings does.

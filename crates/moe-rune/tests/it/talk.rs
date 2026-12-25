@@ -139,7 +139,7 @@ fn everything_else_says_what_it_says_today() {
         &[
             "arquivos mudaram sem checagem",
             "Botão",
-            "Vitrine › Botão",
+            "Carrinho › Botão",
             "Detalhes indisponíveis, só a prévia",
             "Visitas, seg: 3, ter: 9, qua: 5",
             "Origem, busca: 60, rede: 30, outros: 10",

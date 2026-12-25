@@ -991,7 +991,7 @@ mod server {
 
     /// The port commands, answered here (the Host knows nothing of ports): `None` for every other command. The text is the audit target:
     /// the port and the process, so the log says what was forwarded (ADR 0049 section 6).
-    fn port_command(ports: &Ports, device: &str, cmd: &Command) -> Option<Result<(Reply, String), ProtoError>> {
+    fn port_command(ports: &Arc<Ports>, device: &str, cmd: &Command) -> Option<Result<(Reply, String), ProtoError>> {
         let off = || ProtoError::new(ErrorCode::NotAvailable, "port forwarding is off on this daemon (it is started with --forward-ports)");
         Some(match cmd {
             Command::ForwardPort { .. } | Command::UnforwardPort { .. } if !ports.is_on() => Err(off()),

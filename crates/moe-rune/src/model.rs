@@ -12,15 +12,16 @@ use moe_proto::{
     BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardView,
     Command, Composer, DesignFrames, Draft, Envelope, ErrorCode, Event as Wire, FoundItems,
     GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp, Markdown, Mentions,
-    Notice as HostNotice, NoticesReply, Places, Preferences, ProjectCreated, ProjectPlan,
-    ProjectSetup, ProjectsReply, ProtoError, PullRequestPage, QueuedAction, QueuedMessage, Reply,
-    RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted,
-    SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply, TermOpened, TranscriptPage,
-    Watch,
+    Notice as HostNotice, NoticesReply, Places, PluginEffect, Preferences, ProcessEnded,
+    ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply, ProtoError, PullRequestPage,
+    QueuedAction, QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest,
+    SessionInfo, SessionStarted, SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply,
+    TermOpened, TranscriptPage, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
 use crate::ask;
+use crate::beside::{Ask, Beside};
 use crate::board::{self, Lanes, OpenCard};
 use crate::cards::{self, Cards};
 use crate::complete::Names;
@@ -34,6 +35,9 @@ use crate::talk::{self, Mark, Picture, Put};
 use crate::tree::{self, Filter, Look, Row, Tab};
 use crate::writes::{self, End, Notice, Pending};
 use crate::{create, group};
+
+/// How long until the place of a web page is looked at again: it is in the window only after the first drawing.
+pub const PLACE_AFTER: f64 = 0.05;
 
 /// A skeleton shows only when the answer takes longer than this, so a fast one does not flash (plan: a first value, to tune in use).
 pub const SKELETON_AFTER: f64 = 0.12;
@@ -57,6 +61,9 @@ pub const CHANGES_AFTER: f64 = 5.0;
 pub const CHIP_AFTER: f64 = 15.0;
 /// The same for the messages that wait for its agent.
 pub const QUEUE_AFTER: f64 = 2.0;
+/// The pace of the current interface for the manager and what plugins draw, and for a design.
+pub const USE_AFTER: f64 = 2.0;
+pub const DESIGN_AFTER: f64 = 5.0;
 /// The same while the only thing awaited is a pull request.
 pub const WATCH_AFTER: f64 = 30.0;
 /// While a pairing code waits for its device, the list of devices is read again this long after the last answer: no event tells of a new one.
@@ -142,6 +149,8 @@ pub enum Read {
     DryRun(String),
     /// What a pane beside the open conversation shows.
     Panel(panes::Ask),
+    /// What a panel beside the conversation shows.
+    Beside(Ask),
     /// What a page of the settings is made of.
     Settings(settings::Ask),
     /// Who is in this group chat, and who is at work there.
@@ -259,6 +268,7 @@ impl Read {
             Read::DryRun(project) => Command::PreviewGithubBoard {
                 project: project.clone(),
             },
+            Read::Beside(ask) => ask.command(),
             Read::Settings(ask) => ask.command(),
             Read::Group(key) => Command::GetGroup {
                 session_id: key.clone(),
@@ -505,6 +515,9 @@ pub struct Model {
     pub dry_run: Fetch<GithubPreview>,
     /// The choices the dry run was made of.
     pub dry_of: Option<GithubBoard>,
+    pub beside: Beside,
+    /// The servers that run on the computer of the Host, as it told: the port and the program.
+    pub ports: Vec<(u16, String)>,
     /// What the pages of the settings read.
     pub set: settings::Known,
     pub open: Option<String>,
@@ -593,6 +606,8 @@ impl Default for Model {
             github: Fetch::default(),
             dry_run: Fetch::default(),
             dry_of: None,
+            beside: Beside::default(),
+            ports: Vec::new(),
             set: settings::Known::default(),
             open: None,
             started: None,
@@ -736,6 +751,8 @@ pub enum Effect {
     Reach(usize),
     /// The delivered file came, or why it did not.
     Keep(Picture, Result<Vec<u8>, String>),
+    /// What a plugin asks this window for, after one of its buttons.
+    Plugin(PluginEffect),
     /// What is on screen changed.
     Redraw,
 }
@@ -1002,6 +1019,7 @@ impl Model {
             self.verb_at,
             self.turn_at,
             self.clock_at,
+            self.beside_due(),
             self.set.due(),
         ];
         let branches = self.branches.values().map(Fetch::due);
@@ -1124,6 +1142,11 @@ impl Model {
             | Read::Engines => self.sheets.begin(&read, attempt, now),
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
             Read::DryRun(_) => self.dry_run.begin(attempt, now, Patience::Waiting),
+            Read::Beside(ask) => {
+                if !self.beside.begin(now, ask, attempt) {
+                    return Effects::one(Effect::Ask { read, attempt });
+                }
+            }
             Read::Settings(ask) => self.set.begin(ask, attempt, now),
         }
         Effects::two(Effect::Ask { read, attempt }, Effect::Redraw)
@@ -1165,7 +1188,8 @@ impl Model {
         self.told = Fetch::default();
         self.unsure = false;
         // What was done there cannot be undone from here, and what was not answered never will be.
-        self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
+        let theirs = |n: &Notice| matches!(n.end, End::Done { .. } | End::Listens { .. });
+        self.notices.retain(|n| !theirs(n));
         for p in lost {
             self.tell(p.id, None, p.what, End::Unknown);
         }
@@ -1182,6 +1206,8 @@ impl Model {
         self.frames = None;
         self.card = None;
         self.forget_github();
+        self.beside = Beside::default();
+        self.ports.clear();
         self.set = settings::Known::default();
         self.cards_rev += 1;
         self.asked.clear();
@@ -1440,6 +1466,7 @@ impl Model {
             return effects;
         }
         self.opening = None;
+        self.beside.linked(now);
         // Only reads are asked again by themselves (ADR 0138 item 6).
         if self.unsure {
             effects.extend(self.ask_lists(now));
@@ -1546,6 +1573,7 @@ impl Model {
         };
         let answer = answer.map_err(|e| refused(seq, e));
         let taken = match &read {
+            Read::Beside(ask) => return self.beside_came(now, ask, attempt, answer),
             Read::Group(key) => {
                 self.group_came(now, key, attempt, answer.and_then(decode::<Group>))
             }
@@ -1905,6 +1933,7 @@ impl Model {
             what,
             end,
             until,
+            count: None,
         });
         if self.notices.len() > NOTICES {
             let undoes = |n: &Notice| matches!(n.end, End::Done { undo: Some(_) });
@@ -2257,7 +2286,18 @@ impl Model {
             | Command::SetBlastRadius { .. } => self.panes.look_at_changes(now),
             Command::SetProjectTasks { .. } => self.panes.look_at_tasks(now),
             Command::RunTask { .. } => self.tasks_at = Some(now),
-            _ => {}
+            // How many of them ended is only in the answer.
+            Command::EndProcess { .. } => {
+                let ended = decode::<ProcessEnded>(reply).ok();
+                self.beside_did(now, &command, Reply::Ack);
+                let end = End::Done { undo: None };
+                self.tell(write, Some(now + UNDO_AFTER), what, end);
+                if let Some(n) = self.notices.last_mut() {
+                    n.count = ended.map(|e| (e.ended, e.of));
+                }
+                return effects;
+            }
+            _ => effects.extend(self.beside_did(now, &command, reply)),
         }
         // Sent from the board: no conversation on the screen shows it.
         let unseen = matches!(command, Command::Send { .. }) && self.board.is_some();
@@ -2603,6 +2643,21 @@ impl Model {
                     effects.extend(self.ask(now, Read::Conversation(key)));
                 }
                 effects
+            }
+            Wire::PortDetected { port, process, .. } => {
+                let program = process.unwrap_or_default();
+                let known = self.ports.contains(&(port, program.clone()));
+                self.ports.retain(|p| p.0 != port);
+                self.ports.push((port, program.clone()));
+                // After the link comes back the Host tells of all of them again.
+                if self.local && !known {
+                    // Many may be found at once: only the last is in the corner, and all are in the browser's list.
+                    let other = |n: &Notice| !matches!(n.end, End::Listens { .. });
+                    self.notices.retain(other);
+                    let end = End::Listens { port, program };
+                    self.tell(0, Some(now + UNDO_AFTER), writes::FOUND_PORT, end);
+                }
+                Effects::one(Effect::Redraw)
             }
             Wire::SettingsChanged { project, values } => {
                 let mut effects = redraw(self.settings_changed(project.as_deref(), &values));
@@ -2954,11 +3009,13 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             }
             changed |= m.found.as_mut().is_some_and(|f| f.hits.tick(now));
             changed |= m.output.as_mut().is_some_and(|(_, o)| o.tick(now));
+            changed |= m.tick_beside(now);
             changed |= m.next_verb(now);
             changed |= m.next_turn_time(now);
             changed |= m.clock(now) | m.panes.tick(now);
             let mut effects = m.ask_for_seen(now);
             effects.extend(m.ask_for_panes(now));
+            effects.extend(m.look_beside(now));
             // The conversation may have opened before the projects were known.
             effects.extend(m.look_at_places(now, false));
             effects.extend(m.look_for_names(now));

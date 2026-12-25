@@ -1,18 +1,22 @@
-//! An artifact the agent made (`moe-ui`, `artifacts.rs`): its card among the items, and what is in it, which a press on the card opens.
+//! An artifact the agent made (`moe-ui`, `artifacts.rs`): its card among the items, and what is in it, which a press on the card opens in its pane.
 
 use moe_core::steps::fence;
+use moe_core::tiles::Pane;
 use moe_core::{Artifact, parse_chart};
 use moe_i18n::I18n;
-use moe_kit::dialog::dialog;
+use moe_kit::beside;
+use moe_kit::composer::picker;
+use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::talk as look;
-use moe_kit::{ARTIFACT_DRAWING_H, SP_1, SP_3, SP_6, WHOLE_W, icons};
-use moe_proto::Item;
-use rune::{El, Icon, col, el, row, text};
-use rune_kit::Kit;
+use moe_kit::{ARTIFACT_DRAWING_H, MENU_MODE_W, icons};
+use rune::{El, Icon, Tx, col, row, text};
+use rune_kit::{Button, Kit};
 
 use super::words::{Known, chart_of, copy, markdown, picture};
 use super::{Talk, acts};
 use crate::app::{State, Surface};
+use crate::artifacts::{newest, show, shown, versions};
+use crate::panel::is_visible;
 use crate::talk::{Picture, drawing};
 
 pub(in crate::view) fn icon_of(kind: &str) -> &'static Icon {
@@ -26,7 +30,7 @@ pub(in crate::view) fn icon_of(kind: &str) -> &'static Icon {
 }
 
 /// "Gráfico · v2". A kind of a newer Host has no name here.
-fn about(i: &I18n, a: &Artifact) -> String {
+fn kind(i: &I18n, a: &Artifact) -> String {
     if moe_core::artifact::KINDS.contains(&a.kind.as_str()) {
         format!("{} · v{}", i.t(&format!("art-{}", a.kind)), a.version)
     } else {
@@ -42,63 +46,118 @@ pub(super) fn card(t: Talk<'_>, at: usize, id: &str, version: u32) -> El {
         let open = open.into_iter().collect();
         return look::file(t.k, &icons::FILE_TEXT, id.to_string(), version, open);
     };
+    let now = is_visible(t.s, Pane::Artifact)
+        .then(|| shown(t.s))
+        .flatten();
+    let on = now.is_some_and(|(_, b)| (&b.id, b.version) == (&a.id, a.version));
+    let of = id.to_string();
     look::artifact(
         t.k,
         format!("artifact-{at}"),
         icon_of(&a.kind),
         a.title.clone(),
-        about(t.i(), a),
-        t.s.surface == Some(Surface::Artifact(at)),
+        kind(t.i(), a),
+        on,
     )
-    .on_press(move |s: &mut State| s.surface = Some(Surface::Artifact(at)))
+    .on_press(move |s: &mut State| show(s, of.clone(), Some(version)))
 }
 
-/// What is in the artifact that is open.
-pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
-    let at = match s.surface {
-        Some(Surface::Artifact(at)) => Some(at),
-        _ => None,
+/// The pane: which artifact it is, with the menus of the others and of its versions, and what is in it.
+pub(in crate::view) fn pane(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str) -> El {
+    let known = Known::new(s, key);
+    let place = format!("artifact-body-{key}");
+    let open = Talk::new(s, k, &known).zip(shown(s));
+    let Some((t, (at, a))) = open else {
+        return beside::scrolls(&place, beside::hint(k, s.i18n.t("art-none")));
     };
-    let known = at.and_then(|_| Some(Known::new(s, s.model.open.as_deref()?)));
-    let open = at.zip(known.as_ref()).and_then(|(at, known)| {
-        let t = Talk::new(s, k, known)?;
-        match t.c.window().get(at)? {
-            Item::Artifact { id, version } => Some((t, at, t.c.artifact(id, *version)?)),
-            _ => None,
-        }
-    });
-    let title = open.map_or_else(String::new, |(_, _, a)| a.title.clone());
-    dialog(k, layer, window, "artifact", &title, open.is_some(), |d| {
-        let body = open.map(|(t, at, a)| {
-            let browser = a.opens_in_browser();
-            let browser = browser.then(|| acts::of_artifact(t, at, &icons::GLOBE_SIMPLE));
-            let copy = copy(
-                t,
-                &format!("copy-artifact-{at}"),
-                "act-copy-content",
-                a.content.as_str().into(),
-            );
-            let about = text(about(t.i(), a))
-                .font(k.ty.text_small)
-                .color(k.c.text_faint);
-            let head = row()
-                .w_full()
-                .gap(SP_1)
-                .items_center()
-                .child(about)
-                .child(el().grow(1.0))
-                .children(browser.flatten())
-                .child(copy);
-            col().w_full().gap(SP_3).child(head).child(inside(t, a))
-        });
-        d.width(WHOLE_W.min(window.0 - SP_6 - SP_6))
-            .body_padded(true)
-            .body_scrollable(true)
-            .child(body.unwrap_or_else(col))
-            .focus_return(at.map_or_else(String::new, |at| format!("artifact-{at}")))
-            .close_label(s.i18n.t("act-close"))
-            .on_close(|s: &mut State| s.surface = None)
-    });
+    let browser = a.opens_in_browser();
+    let browser = browser.then(|| acts::of_artifact(t, at, &icons::GLOBE_SIMPLE));
+    let what = a.content.as_str().into();
+    let copy = copy(t, "copy-artifact", "act-copy-content", what);
+    let name = beside::said(k, format!("{} · {}", a.title, kind(t.i(), a)));
+    let head = [name];
+    let head = head.into_iter().chain(others(s, k, layer, a));
+    let head = head.chain(versions_of(s, k, layer, a));
+    let head = head.chain(browser.flatten()).chain([copy]);
+    let head = beside::bar(k, "artifact-bar", head.collect());
+    // Another artifact starts at its top.
+    let place = format!("{place}-{}-{}", a.id, a.version);
+    let body = beside::lines(vec![inside(t, a)]);
+    col().w_full().h_full().min_h(0.0).child(head).child(
+        row()
+            .w_full()
+            .min_h(0.0)
+            .grow(1.0)
+            .shrink()
+            .child(beside::scrolls(&place, body)),
+    )
+}
+
+/// The name of one of the two menus of the pane, and what a choice of it shows.
+type Menu<'a> = (Surface, &'a str, &'a str);
+
+fn menu(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    (surface, key, name): Menu<'_>,
+    words: String,
+    all: Vec<(String, bool, (String, Option<u32>))>,
+) -> Option<El> {
+    if all.len() < 2 {
+        return None;
+    }
+    let name = s.i18n.t(name);
+    let press = move |b: Button| b.on_press(move |s: &mut State| s.toggle(surface));
+    let help = name.clone();
+    let trigger = picker(k, key, name, None, words, (true, false), press).help(help);
+    let (choices, to): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .enumerate()
+        .map(|(n, (label, on, to))| {
+            let choice = Choice {
+                key: format!("{key}-{n}"),
+                label,
+                on: Some(on),
+                ..Choice::default()
+            };
+            (choice, to)
+        })
+        .unzip();
+    let at = Anchor::Trigger(trigger);
+    let open = s.surface == Some(surface);
+    Some(pick_one(
+        k,
+        layer,
+        key,
+        at,
+        MENU_MODE_W,
+        open,
+        choices,
+        move |s: &mut State, n, _: &mut Tx| {
+            s.surface = None;
+            let (id, version) = to[n].clone();
+            show(s, id, version);
+        },
+        move |s: &mut State| {
+            s.surface.take_if(|open| *open == surface);
+        },
+    ))
+}
+
+fn others(s: &State, k: &Kit, layer: &mut Vec<El>, now: &Artifact) -> Option<El> {
+    let one = |a: &Artifact| (a.title.clone(), a.id == now.id, (a.id.clone(), None));
+    let all = newest(s).into_iter().map(one).collect();
+    let menu_of = (Surface::ArtifactSwitch, "artifact-switch", "art-switch");
+    menu(s, k, layer, menu_of, s.i18n.t("art-others"), all)
+}
+
+fn versions_of(s: &State, k: &Kit, layer: &mut Vec<El>, now: &Artifact) -> Option<El> {
+    let name = |v: u32| format!("v{v}");
+    let one = |v| (name(v), v == now.version, (now.id.clone(), Some(v)));
+    let all = versions(s).into_iter().map(one).collect();
+    let menu_of = (Surface::ArtifactVersion, "artifact-version", "art-versions");
+    menu(s, k, layer, menu_of, name(now.version), all)
 }
 
 fn inside(t: Talk<'_>, a: &Artifact) -> El {

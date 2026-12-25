@@ -21,6 +21,7 @@ use crate::app::{Connection, State};
 use crate::talk::Mark;
 
 mod app;
+pub mod beside;
 pub mod board;
 mod kinds;
 mod panels;
@@ -110,6 +111,11 @@ pub enum Scenario {
     /// The connection falls after the pane was read, or before.
     PanelsLoseLink,
     PanelsNeverUp,
+    /// The panels beside the conversation, with a plugin that draws; with nothing in them; and when they never come or fail.
+    Beside,
+    BesideEmpty,
+    BesideNoAnswer,
+    BesideFails,
     /// Settings with nothing in their lists, ones that never come, and ones that fail.
     SettingsEmpty,
     SettingsNoAnswer,
@@ -321,6 +327,16 @@ pub(crate) fn talk(s: &mut State, scenario: Scenario, then: fn(&mut State, f64))
     s.once_listed = Some(then);
 }
 
+/// Opens the artifact whose card is at this place of the open conversation.
+pub(crate) fn artifact(s: &mut State, at: usize) {
+    let all = crate::artifacts::all(s);
+    let of = all.iter().find(|(n, _)| *n == at);
+    let of = of.map(|(_, a)| (a.id.clone(), a.version));
+    if let Some((id, version)) = of {
+        crate::artifacts::show(s, id, Some(version));
+    }
+}
+
 /// Types this in the box of the open conversation.
 pub(crate) fn types(s: &mut State, words: &str) {
     if let Some(draft) = s.model.draft_mut() {
@@ -440,6 +456,16 @@ pub(crate) fn searches(s: &mut State, scenario: Scenario) {
     s.once_listed = Some(|s, now| {
         s.send(now, crate::model::Event::Find(WORDS.into()));
     });
+}
+
+/// What a Host tells every window.
+pub(crate) fn told(event: Event) -> Envelope {
+    Envelope {
+        v: PROTOCOL,
+        seq: 1,
+        ts: 0,
+        event,
+    }
 }
 
 /// Something was done to a session by the person, over an open conversation. On a remote Host when not `here`.
@@ -660,6 +686,7 @@ struct Inner {
     side: panels::Side,
     /// How many times the window looked for answers since a pane was read.
     looks: Option<u32>,
+    beside: beside::Held,
     kept: settings::Kept,
     sheets: board::Sheets,
     /// The writes that arrived.
@@ -669,6 +696,7 @@ struct Inner {
 fn is_write(cmd: &Command) -> bool {
     panels::is_write(cmd)
         || board::is_setting(cmd)
+        || beside::is_write(cmd)
         || crate::settings::what(cmd).is_some()
         || matches!(
             cmd,
@@ -774,6 +802,10 @@ impl TestHost {
             },
             side: panels::Side::new(scenario),
             looks: None,
+            beside: beside::Held::new(
+                scenario == Scenario::BesideEmpty,
+                scenario == Scenario::Beside,
+            ),
             kept: if scenario == Scenario::SettingsEmpty {
                 settings::Kept::bare()
             } else {
@@ -973,12 +1005,7 @@ impl Inner {
     }
 
     fn push(&mut self, seq: u64, event: Event) {
-        self.out.push(Envelope {
-            v: PROTOCOL,
-            seq,
-            ts: 0,
-            event,
-        });
+        self.out.push(Envelope { seq, ..told(event) });
     }
 
     fn lose(&mut self, id: RequestId) {
@@ -1051,6 +1078,16 @@ impl Inner {
                 task_machine: self.machine.clone(),
             }
             .into()),
+            _ if beside::is_read(cmd) => {
+                if self.scenario == Scenario::BesideFails {
+                    Err(beside::refusal(cmd))
+                } else {
+                    beside::answer(cmd, &mut self.beside)
+                }
+            }
+            Command::GetTranscriptPage { session_id, .. } if session_id == beside::SIDE => {
+                Ok(page(beside::talk()).into())
+            }
             _ if self.scenario == Scenario::SettingsFail && settings_read(self, cmd) => {
                 Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
             }
@@ -1082,6 +1119,12 @@ impl Inner {
         let known = |id: &String| self.sessions.iter().any(|s| s.session_id == *id);
         if !about.iter().all(known) {
             return Err(refusal(cmd));
+        }
+        if beside::is_write(cmd) {
+            if self.scenario == Scenario::BesideFails {
+                return Err(beside::refusal(cmd));
+            }
+            return beside::answer(cmd, &mut self.beside);
         }
         let what = crate::writes::what(cmd, &self.sessions);
         crate::writes::apply(cmd, what, &mut self.projects, &mut self.sessions);
@@ -1404,6 +1447,7 @@ fn refusal(cmd: &Command) -> ProtoError {
         }
         Command::StartCard { .. } => (ErrorCode::Conflict, Reason::LimitReached),
         Command::IntegrateCard { .. } => (ErrorCode::Conflict, Reason::CheckoutNotReady),
+        _ if beside::is_write(cmd) => return beside::refusal(cmd),
         Command::StartChat { .. } => (ErrorCode::BadRequest, Reason::BotNotFound),
         Command::CreateProject { .. } => (ErrorCode::Conflict, Reason::FolderExists),
         Command::WatchPr { .. } => (ErrorCode::BadRequest, Reason::PullRequestInvalid),
@@ -1435,6 +1479,19 @@ fn refusal(cmd: &Command) -> ProtoError {
 
 /// All that a pane shows was read by then: about a second of frames.
 const READ_BY: u32 = 30;
+/// A whole short conversation.
+fn page(all: Vec<Item>) -> TranscriptPage {
+    let total = all.len();
+    let items = all.into_iter().enumerate();
+    TranscriptPage {
+        items: items
+            .map(|(index, item)| IndexedItem { index, item })
+            .collect(),
+        total,
+        loaded: true,
+        ..TranscriptPage::default()
+    }
+}
 
 struct TestClient {
     host: TestHost,
@@ -1475,6 +1532,7 @@ impl Client for TestClient {
             ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd))
                 || (h.scenario == Scenario::PanelsNoAnswer && panels::is_read(&cmd))
                 || h.side.waits(&cmd)
+                || (h.scenario == Scenario::BesideNoAnswer && beside::is_read(&cmd))
                 || (h.scenario == Scenario::SettingsNoAnswer && settings_read(h, &cmd))
                 || (h.scenario == Scenario::SheetsNoAnswer && board::is_of_sheets(&cmd));
             if panels::is_of_pane(&cmd) {

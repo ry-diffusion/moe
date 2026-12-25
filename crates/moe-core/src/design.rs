@@ -73,6 +73,18 @@ pub fn fractions(root: &Layer, l: &Layer) -> (f64, f64, f64, f64) {
     ((l.x - root.x) / root.w, (l.y - root.y) / root.h, l.w / root.w, l.h / root.h)
 }
 
+/// A layer's box on the frame `root` drawn this large: left, top, width, height.
+pub fn placed(root: &Layer, l: &Layer, (w, h): (f32, f32)) -> [f32; 4] {
+    let (x, y, lw, lh) = fractions(root, l);
+    [x as f32 * w, y as f32 * h, lw as f32 * w, lh as f32 * h]
+}
+
+/// The same for a page point.
+pub fn placed_point(root: &Layer, (x, y): (f64, f64), drawn: (f32, f32)) -> (f32, f32) {
+    let [x, y, ..] = placed(root, &Layer { x, y, w: 0., h: 0., ..root.clone() }, drawn);
+    (x, y)
+}
+
 // ---- What the document looks like. ----
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,6 +146,87 @@ pub struct Reply {
 /// revision or scale (in 1/100) changes.
 pub fn cache_key(doc: &str, node: i64, revision: u64, scale: f32) -> (String, i64, u64, u32) {
     (doc.to_string(), node, revision, (scale * 100.).round() as u32)
+}
+
+/// The scale a cache key names.
+pub fn keyed_scale(hundredths: u32) -> f32 {
+    hundredths as f32 / 100.
+}
+
+/// Thumbnails render in steps of this many logical px of height, so resizing re-renders once per
+/// step instead of on every wheel tick.
+const THUMB_STEP: f32 = 32.;
+
+/// Render scale of a thumbnail `thumb_h` tall (rounded up to a step): about 1.6 device px per logical px.
+pub fn thumb_scale(w: f64, h: f64, thumb_h: f32) -> f32 {
+    let side = w.max(h);
+    let th = (thumb_h / THUMB_STEP).ceil() * THUMB_STEP;
+    if side <= 0. { 0.2 } else { (f64::from(th) * 1.6 / side).clamp(0.02, 2.) as f32 }
+}
+
+/// The longest side of a render, in px: keeps a tall page under the GPU texture limit (16384) and
+/// a PNG of a few hundred MB at most.
+pub const MAX_RENDER_SIDE: f64 = 8192.;
+
+/// The most a frame of `w`×`h` is rendered at.
+pub fn render_cap(w: f64, h: f64) -> f32 {
+    let side = w.max(h);
+    if side <= 0. { 4. } else { (MAX_RENDER_SIDE / side).min(4.) as f32 }
+}
+
+/// The lightbox render: the fit scale times the zoom rounded up (so it re-renders in steps, not
+/// on every wheel tick), never past 4x or `MAX_RENDER_SIDE`.
+pub fn lb_scale(w: f64, h: f64, zoom: f32) -> f32 {
+    (large_scale(w, h) * zoom.ceil().max(1.)).min(render_cap(w, h))
+}
+
+/// Fit to width: about 1400 px wide, never magnified past 2x, and within `MAX_RENDER_SIDE`.
+pub fn large_scale(w: f64, h: f64) -> f32 {
+    let fit = if w <= 0. { 1. } else { (1400. / w).clamp(0.05, 2.) as f32 };
+    fit.min(render_cap(w, h))
+}
+
+/// How much of the document a large frame shows: the whole of it, that made larger so many times, or one point for each of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zoom {
+    Fit(u8),
+    Real,
+}
+
+const ZOOM_STEP: f32 = 1.25;
+
+/// How large a frame is drawn in this room.
+pub fn drawn((w, h): (f64, f64), room: (f32, f32), zoom: Zoom) -> (f32, f32) {
+    let (w, h) = if w > 0. && h > 0. { (w as f32, h as f32) } else { (16., 9.) };
+    let fit = (room.0 / w).min(room.1 / h);
+    let at = match zoom {
+        Zoom::Real => 1.,
+        Zoom::Fit(n) => (fit * ZOOM_STEP.powi(n.into())).min(ZOOM_MAX_REAL.max(fit)),
+    };
+    (w * at, h * at)
+}
+
+/// The next step of `zoom`, one larger or one smaller. From the real size it goes to the nearest one.
+pub fn zoom_step(frame: (f64, f64), room: (f32, f32), zoom: Zoom, larger: bool) -> Zoom {
+    let wide = |z| drawn(frame, room, z).0;
+    let at = match zoom {
+        Zoom::Fit(n) => n,
+        Zoom::Real => (0..u8::MAX).find(|n| wide(Zoom::Fit(*n)) >= wide(Zoom::Real) || wide(Zoom::Fit(*n)) == wide(Zoom::Fit(n + 1))).unwrap_or(0),
+    };
+    let next = if larger { at.saturating_add(1) } else { at.saturating_sub(1) };
+    // At the most it stops counting, so the first step back is seen.
+    Zoom::Fit(if wide(Zoom::Fit(next)) == wide(Zoom::Fit(at)) { at } else { next })
+}
+
+/// The render for a frame drawn `wide`, in the steps of [`lb_scale`].
+pub fn drawn_scale(frame: (f64, f64), room: (f32, f32), wide: f32) -> f32 {
+    let fit = drawn(frame, room, Zoom::Fit(0)).0;
+    lb_scale(frame.0, frame.1, if fit > 0. { wide / fit } else { 1. })
+}
+
+/// "80%": how large it is drawn against its real size.
+pub fn percent_of(frame: (f64, f64), wide: f32) -> String {
+    format!("{:.0}%", f64::from(wide) / frame.0.max(1.) * 100.)
 }
 
 // ---- What crosses between the pane and whoever talks to `FigCraft` (the shell's socket client, later the daemon). ----
@@ -246,5 +339,31 @@ mod tests {
     fn the_cache_key_changes_with_the_scale_in_hundredths() {
         assert_eq!(cache_key("d", 1, 2, 0.404), ("d".to_string(), 1, 2, 40));
         assert_ne!(cache_key("d", 1, 2, 0.4), cache_key("d", 1, 3, 0.4));
+    }
+
+    #[test]
+    fn a_layer_and_a_point_are_placed_on_the_frame_as_it_is_drawn() {
+        let one = |id, x, y, w, h| Layer { id, name: String::new(), kind: String::new(), x, y, w, h };
+        let root = one(1, 100., 200., 400., 800.);
+        assert_eq!(placed(&root, &one(2, 200., 400., 100., 80.), (200., 400.)), [50., 100., 50., 40.]);
+        assert_eq!(placed_point(&root, (300., 600.), (200., 400.)), (100., 200.));
+    }
+
+    #[test]
+    fn a_large_frame_fits_grows_in_steps_and_stops_at_the_most() {
+        let (frame, room) = ((400., 800.), (600., 400.));
+        assert_eq!(drawn(frame, room, Zoom::Fit(0)), (200., 400.));
+        assert_eq!(drawn(frame, room, Zoom::Real), (400., 800.));
+        assert_eq!(drawn(frame, room, Zoom::Fit(200)).0, 400. * ZOOM_MAX_REAL);
+        assert_eq!(zoom_step(frame, room, Zoom::Fit(0), false), Zoom::Fit(0));
+        assert_eq!(zoom_step(frame, room, Zoom::Fit(1), true), Zoom::Fit(2));
+        let mut most = Zoom::Fit(0);
+        for _ in 0..100 {
+            most = zoom_step(frame, room, most, true);
+        }
+        let back = zoom_step(frame, room, most, false);
+        assert!(drawn(frame, room, back).0 < drawn(frame, room, most).0);
+        assert!(drawn(frame, room, zoom_step(frame, room, Zoom::Real, true)).0 > 400.);
+        assert_eq!(percent_of(frame, 200.), "50%");
     }
 }

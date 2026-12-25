@@ -1,6 +1,12 @@
 //! The panes beside the conversation: the columns, the heads and the ones that float. What a pane shows is a file of its own, and one arm of
 //! [`body`].
 
+mod browser;
+pub(super) mod design;
+pub(super) mod manager;
+mod plugin;
+mod side;
+
 use moe_core::tiles::{Layout, Node, Pane};
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::feedback::skeleton;
@@ -21,12 +27,18 @@ mod tasks;
 mod terminal;
 
 /// What the pane shows. `key` is the session's.
-fn body(s: &State, k: &Kit, _layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
+fn body(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
     match pane {
         Pane::Terminal => terminal::body(s, k, key),
         Pane::Changes => changes::body(s, k, key),
         Pane::Tasks => tasks::body(s, k, key),
         Pane::Activity => activity::body(s, k, key),
+        Pane::Side => side::body(s, k, layer, key),
+        Pane::Artifact => crate::view::talk::artifact::pane(s, k, layer, key),
+        Pane::Browser => browser::body(s, k, layer, key),
+        Pane::Design => design::body(s, k, layer, key),
+        Pane::Plugin => plugin::body(s, k, layer, key),
+        Pane::Resources => manager::body(s, k, layer, key),
         _ => el(),
     }
 }
