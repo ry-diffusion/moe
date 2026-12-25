@@ -14,7 +14,8 @@ Card #1099, ADR 0135. Rune no commit `7d60e8884d949d1505c244747f0b298602a3991d`.
   `GetTranscriptPage`.
 - `Load<T>` com `Attempt`, e uma máquina de estados só (`model.rs`). A resposta atrasada de uma tentativa velha é descartada.
 - Um botão e um menu com as molas do plano, um filtro e uma superfície flutuante ("Ir para o fim da conversa").
-- A superfície flutuante é **sólida**. A lente e o fosco existem só para medir, ligados por `MOE_RUNE_LENS=1` no programa de dados inventados.
+- A superfície flutuante era **sólida** nesta etapa; desde a ADR 0176 ela desfoca o que passa por baixo. `MOE_RUNE_GLASS=solid` ou `lens` troca a
+  superfície no programa de dados inventados, para medir.
 - `tests/boundary.rs` recusa `moe-host`, `moe-db`, `std::fs`, `std::process` e `block_on` na interface, e o Rune fora do commit fixado.
 
 O app atual não mudou de código. Ele ganha os textos `rune-*`, que não usa, e `cargo tree -p moe` não mostra Rune. O `Cargo.lock` só ganhou
@@ -91,7 +92,7 @@ Dados inventados (`--scene` só existe em debug ou com `--features rune/tooling`
 target/release/moe-rune-fixture
 # estados: ready, conversation, no-answer, failed, conversation-no-answer, conversation-failed, reduced
 target/debug/moe-rune-fixture --scene conversation
-MOE_RUNE_LENS=1 target/release/moe-rune-fixture
+MOE_RUNE_GLASS=lens target/release/moe-rune-fixture
 ```
 
 Tempo de quadro na janela: compile com

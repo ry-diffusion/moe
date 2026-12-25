@@ -11,6 +11,7 @@ use rune_kit::{
 
 use crate::button::{pressable, quiet, springy};
 use crate::check::CUT;
+use crate::floating::surface;
 use crate::icons;
 use crate::motion::{grow, grow_last, moves};
 use crate::values::*;
@@ -118,21 +119,15 @@ pub fn frame(
     } else {
         line.items_center()
     };
-    let (ink, fill) = if over {
-        (
-            c.text_accent,
-            rune_kit::over(c.text_accent.alpha(OVER_FILL), c.layer_01),
-        )
-    } else {
-        (c.border_base, c.layer_01)
-    };
     let drop = k.elevation.raised.first().copied();
-    let frame = col()
-        .w_full()
-        .radius(RAD_LG)
-        .border(LINE, ink)
-        .fill(fill)
-        .motion(moves(k).fast())
+    let frame = col().w_full().radius(RAD_LG).motion(moves(k).fast());
+    let frame = if over {
+        let fill = rune_kit::over(c.text_accent.alpha(OVER_FILL), c.layer_01);
+        frame.border(LINE, c.text_accent).fill(fill)
+    } else {
+        surface(k, frame.border(LINE, c.border_base))
+    };
+    let frame = frame
         .children(attached.map(|a| a.px(SP_3).pt(SP_3).pb(SP_1)))
         .child(line);
     match drop {
@@ -356,7 +351,6 @@ pub fn offered<S: 'static>(
         .padding(SP_1)
         .radius(RAD_LG)
         .border(LINE, c.border_base)
-        .fill(c.layer_01)
         .preserve_focus_on_press(true)
         // A press anywhere else closes it, and does what it does there too.
         .on_any_press(move |s: &mut S, _, p: PointerEvent, _: &mut Tx| {
@@ -365,6 +359,7 @@ pub fn offered<S: 'static>(
             }
         })
         .child(list);
+    let card = surface(k, card);
     let card = match k.elevation.raised.first() {
         Some(s) => card.shadow(s.y, s.blur, s.color),
         None => card,
@@ -378,31 +373,47 @@ pub fn above(e: El) -> El {
     col().w_full().pb(SP_2).child(e)
 }
 
-/// The row under the box: where the conversation is, and at the end what runs it.
-pub fn chin(left: Vec<El>, right: Vec<El>) -> El {
+/// What has to be seen, in lines right over the box, on one surface: the conversation passes under it.
+pub fn strip(k: &Kit, lines: Vec<El>) -> El {
+    let strip = col()
+        .key("composer-strip")
+        .w_full()
+        .py(SP_1)
+        .radius(RAD_LG)
+        .border(LINE, k.c.border_base)
+        .children(lines);
+    above(surface(k, strip))
+}
+
+/// The row under the box: where the conversation is, and at the end what runs it. `last` is of the first part too, and goes to a line of its own
+/// when it does not fit.
+pub fn chin(left: Vec<El>, last: Option<El>, right: Vec<El>) -> El {
     let left = row()
         .min_w(0.0)
         .shrink()
         .gap(SP_3)
         .items_center()
         .children(left);
+    let left = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .shrink()
+        .flex_wrap()
+        .gaps(SP_1, SP_3)
+        .items_center()
+        .child(left.h(GLYPH_LG))
+        .children(last.map(|last| row().h(GLYPH_LG).min_w(0.0).items_center().child(last)));
     row()
         .key("composer-chin")
         .w_full()
-        .h(GLYPH_LG)
+        .min_h(GLYPH_LG)
         .mt(SP_2)
         .px(SP_1)
         .gap(SP_2)
-        .items_center()
+        .items_start()
         .justify_between()
         .child(left)
-        .child(row().gap(SP_1).items_center().children(right))
-}
-
-/// A line of its own under that row, which has no room to spare in a small window.
-pub fn under_chin(button: El) -> El {
-    let button = button.min_w(0.0).shrink();
-    row().w_full().mt(SP_1).px(SP_1).child(button)
+        .child(row().h(GLYPH_LG).gap(SP_1).items_center().children(right))
 }
 
 /// A fact of that row. `faint` is the second one; its words are cut when there is no room. `short`: only the icon, and the words are its help.
@@ -732,15 +743,29 @@ pub fn sleeps(k: &Kit, words: String, wake: El) -> El {
         .child(wake)
 }
 
-/// The whole of it, under the conversation: as wide as the column of the words, or as the window for a `wide` chat.
-pub fn place(wide: bool, parts: Vec<El>) -> El {
-    let inner = col().w_full().children(parts);
+/// The part under the box, whose height [`place`] is given.
+pub const UNDER: &str = "composer-under";
+
+/// The whole of it, over the end of the conversation: as wide as the column of the words, or as the window for a `wide` chat. `over` and the
+/// box float; what is `under` the box is words with no surface, so the conversation ends behind the box and does not reach them. `under_h` is
+/// the height that part was given by the layout.
+pub fn place(k: &Kit, wide: bool, over: Vec<El>, frame: El, under: Vec<El>, under_h: f32) -> El {
+    let ground = el()
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        // Up to behind the corners of the box, which hides where the conversation is cut.
+        .h(under_h + RAD_LG)
+        .fill(k.c.bg_base);
+    let inner = col()
+        .w_full()
+        .children(over)
+        .child(ground)
+        .child(frame)
+        .child(col().key(UNDER).w_full().pb(SP_3).children(under));
     let inner = if wide { inner } else { inner.max_w(TALK_W) };
     row()
         .w_full()
         .justify_center()
         .px(SP_4)
         .pt(SP_2)
-        .pb(SP_3)
         .child(inner)
 }

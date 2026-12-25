@@ -5,13 +5,11 @@ use std::borrow::Cow;
 use moe_kit::button::{button, quiet};
 use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
-use moe_kit::floating::{Glass, floating};
+use moe_kit::floating::{Glass, floating, floats, on_glass};
 use moe_kit::motion::still;
-use moe_kit::{
-    BAR_H, BAR_PROJECT_W, FLOAT_STRIP, LINE, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, icons,
-};
+use moe_kit::{BAR_H, BAR_PROJECT_W, LINE, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, icons};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, Kit};
+use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::talk::{Known, before_the_first, find_bar, is_group, row_of};
 use super::{failure, waiting};
@@ -23,6 +21,16 @@ use crate::model::{Conversation, Fetch, Patience, Read};
 use crate::tree::{in_chats, project_name, project_of};
 
 const LATEST: &str = "latest";
+/// The box and what is around it, over the end of the conversation.
+pub(super) const OVER: &str = "over-talk";
+
+/// What floats over the conversation: its surface, and the heights the layout gave to [`OVER`] and to what is under the box.
+#[derive(Clone, Copy)]
+pub(super) struct Float {
+    pub glass: Glass,
+    pub high: f32,
+    pub under: f32,
+}
 
 /// The window's bar over the conversation, as in `moe-ui` (`chrome.rs`): the project, the title and the menu beside it. It starts with what the
 /// sidebar's part of the bar has when that is hidden.
@@ -127,7 +135,7 @@ pub(super) fn conversation(
     s: &State,
     k: &Kit,
     layer: &mut Vec<El>,
-    glass: Glass,
+    float: Float,
     window: (f32, f32),
 ) -> El {
     // With no sidebar to say it, the trouble with the connection is said here.
@@ -146,14 +154,19 @@ pub(super) fn conversation(
     };
     // The box is there however the words come: what was being written must be in sight.
     let words = col().w_full().grow(1.0).shrink().min_h(0.0);
-    let words = words_of(s, k, glass, key, fetch, words).children(find_bar(s, k));
+    let words = words_of(s, k, float.high, key, fetch, words).children(find_bar(s, k));
     let talk = col()
         .w_full()
         .h_full()
         .min_h(0.0)
         .child(words)
-        .children(super::composer::composer(s, k, layer, key))
-        .children(super::group::typing(s, k));
+        .child(over_talk(
+            s,
+            &floats(k, float.glass),
+            layer,
+            key,
+            float.under,
+        ));
     // The members of a group chat keep their column, and the panes share what is left.
     let (w, h) = crate::panel::area(s, window);
     let room = (w - super::group::column_w(s, window), h);
@@ -162,15 +175,18 @@ pub(super) fn conversation(
         .children(super::panel::floating(s, k, layer, key, room))
 }
 
-/// The words of the conversation, or what there is in their place.
-fn words_of(
-    s: &State,
-    k: &Kit,
-    glass: Glass,
-    key: &str,
-    fetch: &Fetch<Conversation>,
-    area: El,
-) -> El {
+/// The box with what is around it, and over that the way back to the end, which takes no place.
+fn over_talk(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, under: f32) -> El {
+    let over = col().key(OVER).w_full();
+    col()
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .wheel_scrolls(talk_key(key))
+        .children(to_latest(s, k))
+        .child(over.children(super::composer::composer(s, k, layer, key, under)))
+}
+
+/// The words of the conversation, or what there is in their place. They pass under what floats, and `end` is the room it takes at their end.
+fn words_of(s: &State, k: &Kit, end: f32, key: &str, fetch: &Fetch<Conversation>, area: El) -> El {
     let read = Read::Conversation(key.to_string());
     // Over the words, or where they will be.
     let column = |said: El| row().w_full().justify_center().child(said.max_w(TALK_W));
@@ -183,15 +199,13 @@ fn words_of(
             read.clone(),
         )))
     };
-    let talk = |area: El| {
-        area.child(transcript(s, k, key))
-            .child(to_latest(s, k, glass))
-    };
+    let talk = |area: El| area.child(transcript(s, k, key, end));
+    let above = |area: El| area.pb(end);
     match (&fetch.load, fetch.patience) {
         // Under 120 ms the area stays empty: a skeleton that flashes is worse than none.
         (Load::Idle, _) | (Load::Loading { .. }, Patience::Quiet) => area,
-        (Load::Loading { .. }, Patience::Waiting) => area.child(skeleton_talk(k)),
-        (Load::Loading { .. }, Patience::Slow) => wait(area),
+        (Load::Loading { .. }, Patience::Waiting) => above(area).child(skeleton_talk(k)),
+        (Load::Loading { .. }, Patience::Slow) => wait(above(area)),
         (Load::Ready(_), _) | (Load::Refreshing { .. }, Patience::Quiet | Patience::Waiting) => {
             talk(area)
         }
@@ -207,7 +221,7 @@ fn words_of(
             if shown.is_some() {
                 talk(area)
             } else {
-                area.child(skeleton_talk(&still(k)))
+                above(area).child(skeleton_talk(&still(k)))
             }
         }
         (Load::Failed { error, shown }, _) => {
@@ -219,7 +233,11 @@ fn words_of(
                 error,
                 read.clone(),
             )));
-            if shown.is_some() { talk(area) } else { area }
+            if shown.is_some() {
+                talk(area)
+            } else {
+                above(area)
+            }
         }
     }
 }
@@ -228,7 +246,7 @@ pub(crate) fn talk_key(key: &str) -> String {
     format!("talk-{key}")
 }
 
-fn transcript(s: &State, k: &Kit, key: &str) -> El {
+fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
     let Some(c) = s.model.conversation().and_then(|(_, f)| f.load.shown()) else {
         return el();
     };
@@ -239,7 +257,8 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
         let empty = (!s.model.starts()).then(empty);
         let waits = before_the_first(s, k, &known);
         let waits = waits.map(|e| row().w_full().justify_center().child(e.max_w(TALK_W)));
-        return col().w_full().children(empty).children(waits);
+        let area = col().w_full().grow(1.0).min_h(0.0).pb(end);
+        return area.children(empty).children(waits);
     }
     let rows = col().w_full();
     let rows = if s.model.session(key).is_some_and(is_group) {
@@ -276,6 +295,8 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
         .min_h(0.0)
         .items_center()
         .scroll(ScrollSpec::stick_bottom())
+        // What is looked for stops clear of what floats.
+        .scroll_margin(end)
         .on_at_bottom(|s: &mut State, at| {
             s.at_end = at;
             s.model.at_end = at;
@@ -286,6 +307,7 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
         })
         .children(older(s, k, key, c.has_older()))
         .child(rows)
+        .pb(end)
 }
 
 /// Over the first row that is here: the ones before it are on their way, or did not come.
@@ -306,21 +328,16 @@ fn older(s: &State, k: &Kit, key: &str, there_are: bool) -> Option<El> {
     Some(row().w_full().justify_center().child(said.max_w(TALK_W)))
 }
 
-/// The way back to the end, only while the end is out of sight. Its strip is always there, so it neither covers a word nor moves one.
-fn to_latest(s: &State, k: &Kit, glass: Glass) -> El {
-    let latest = actions::find("conversation-latest").filter(|a| a.blocked(s).is_none());
-    let go = latest.map(|a| {
-        let b = Button::new(a.name(&s.i18n))
-            .icon(&icons::ARROW_DOWN)
-            .on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx));
-        floating(k, glass, button(k, LATEST, b)).key("floating")
-    });
-    row()
-        .w_full()
-        .h(FLOAT_STRIP)
-        .justify_center()
-        .items_center()
-        .children(go)
+/// The way back to the end, only while the end is out of sight. The surface it is on has the only outline.
+fn to_latest(s: &State, k: &Kit) -> Option<El> {
+    let k = &on_glass(k);
+    let a = actions::find("conversation-latest").filter(|a| a.blocked(s).is_none())?;
+    let b = Button::new(a.name(&s.i18n))
+        .icon(&icons::ARROW_DOWN)
+        .variant(ButtonVariant::Ghost)
+        .on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx));
+    let go = floating(k, button(k, LATEST, b)).key("floating");
+    Some(row().w_full().justify_center().child(go))
 }
 
 /// What is done to the conversation is asked for in its own head.

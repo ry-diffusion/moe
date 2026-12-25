@@ -357,9 +357,15 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
     let start = format!("{key}-");
     for _ in 0..30 {
         let all = rt.elements();
+        // What floats over the conversation covers what is under it.
+        let over = all.iter().find(|e| e.key.as_deref() == Some("over-talk"));
+        let free = over.map_or(f32::MAX, |e| e.rect[1]);
         let is = |e: &&ElementInfo| {
-            let [_, _, w, h] = e.visible;
-            e.key.as_deref().is_some_and(|k| k.starts_with(&start)) && w > 8.0 && h > 8.0
+            let [_, y, w, h] = e.visible;
+            // It is pressed in its middle.
+            let middle = e.rect[1] + e.rect[3] / 2.0;
+            let seen = w > 8.0 && h > 8.0 && (y..(y + h).min(free)).contains(&middle);
+            e.key.as_deref().is_some_and(|k| k.starts_with(&start)) && seen
         };
         if let Some(e) = all.iter().find(is) {
             return e.key.as_ref().map(ToString::to_string);

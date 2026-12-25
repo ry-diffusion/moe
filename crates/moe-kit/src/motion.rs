@@ -111,6 +111,7 @@ pub(crate) fn grow_last(k: &Kit, layer: &mut Vec<El>, before: usize, anchor: Vec
     if layer.len() > before
         && let Some(surface) = layer.pop()
     {
+        let surface = crate::floating::popup(k, surface);
         layer.push(surface.transition(grow(k, 0.96, anchor)));
     }
 }

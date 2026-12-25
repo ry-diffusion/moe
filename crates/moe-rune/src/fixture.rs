@@ -634,9 +634,9 @@ fn reconnecting() -> Link {
 }
 
 fn scene_on(s: &mut State, host: &TestHost, open: bool) {
-    let lens = s.lens;
+    let glass = s.glass;
     *s = window(vec![host.named("Exemplo")]);
-    s.lens = lens;
+    s.glass = glass;
     s.open_first = open.then(|| session_key(0));
 }
 

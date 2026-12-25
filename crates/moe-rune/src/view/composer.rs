@@ -11,6 +11,7 @@ use moe_core::text::fmt_bytes;
 use moe_kit::button::button;
 use moe_kit::composer::{self as look, Dress, Pill};
 use moe_kit::dialog::dialog;
+use moe_kit::floating::on_glass;
 use moe_kit::icons;
 use moe_kit::talk::{code, scroll_box};
 use moe_kit::{SP_2, SP_6, WHOLE_H, WHOLE_W};
@@ -29,7 +30,16 @@ use crate::talk::Picture;
 
 pub(crate) const FIELD: &str = "composer-text";
 
-pub(super) fn composer(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Option<El> {
+/// `k` is the one of what floats, and `under_h` the height of what is under the box.
+pub(super) fn composer(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    id: &str,
+    under_h: f32,
+) -> Option<El> {
+    // Under the box there is no surface: those words keep their colours.
+    let (ground, k) = (k, &on_glass(k));
     let draft = s.model.draft()?;
     let wide = s.model.session(id).is_some_and(is_group);
     let i = &s.i18n;
@@ -103,20 +113,26 @@ pub(super) fn composer(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Opt
     let asked = ask::asked(s, k, &Known::new(s, id));
     let asked = asked.map(|card| look::above(card));
     let sleeps = super::chin::sleeps(s, k, id);
-    let chin = (!wide).then(|| super::chin::chin(s, k, layer, id));
-    let plugins = (!wide).then(|| super::plugins::chin(s, k, layer));
-    let plugins = plugins.flatten().map(look::under_chin);
+    let chin = (!wide).then(|| {
+        let plugins = super::plugins::chin(s, ground, layer);
+        super::chin::chin(s, ground, layer, id, plugins)
+    });
     let replying = draft.quote.as_ref().filter(|_| wide);
     let replying = replying.map(|quote| group::replying(s, k, quote));
-    let asked = replying.into_iter().chain(asked);
-    let told = super::plugins::notices(s, k);
-    let parts = asked.chain(offered(s, k)).chain(told).chain(sleeps);
-    let parts = parts
-        .chain([frame])
-        .chain(chin.flatten())
-        .chain(plugins)
-        .collect();
-    Some(look::place(wide, parts))
+    let told = super::plugins::notices(s, k).into_iter();
+    let lines: Vec<El> = told.chain(sleeps).chain(replying).collect();
+    let strip = (!lines.is_empty()).then(|| look::strip(k, lines));
+    let over = asked.into_iter().chain(offered(s, k)).chain(strip);
+    let typing = super::group::typing(s, ground);
+    let under = chin.flatten().into_iter().chain(typing).collect();
+    Some(look::place(
+        ground,
+        wide,
+        over.collect(),
+        frame,
+        under,
+        under_h,
+    ))
 }
 
 /// What is attached to the draft, each with its ×.
