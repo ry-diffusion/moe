@@ -1,0 +1,27 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: TermScreen(
+            TermScreen {
+                tab: "3",
+                title: "zsh",
+                running: true,
+                revision: 41,
+                rows: None,
+                cursor: (
+                    0,
+                    4,
+                ),
+                cursor_visible: true,
+                app_cursor: false,
+            },
+        ),
+    },
+}

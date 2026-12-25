@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "end_process",
+  "data": {
+    "pid": 4242,
+    "name": "node"
+  }
+}

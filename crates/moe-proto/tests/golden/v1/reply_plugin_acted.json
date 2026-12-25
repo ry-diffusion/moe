@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "plugin_acted",
+    "data": {
+      "effects": [
+        {
+          "type": "copy",
+          "data": {
+            "text": "abc"
+          }
+        },
+        {
+          "type": "open",
+          "data": {
+            "target": "https://example.com"
+          }
+        },
+        {
+          "type": "show_view",
+          "data": {
+            "plugin": "deploys",
+            "id": "main"
+          }
+        }
+      ]
+    }
+  }
+}

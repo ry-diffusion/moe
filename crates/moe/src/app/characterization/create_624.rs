@@ -104,7 +104,7 @@ fn the_serve_step_runs_in_a_moe_terminal_tab_and_can_be_stopped(cx: &mut TestApp
         m.setup_act(SetupId::Serve, cx);
         let Some(Stage::Setup(s)) = m.create.as_ref().map(|c| &c.stage) else { panic!("setup") };
         assert_eq!(s.serve_tab.map(|t| t.0), Some(sid), "the tab is the orchestrator's");
-        assert_eq!(m.panels.terms.get(&sid).map(Vec::len), Some(1));
+        assert_eq!(m.panels.terms.lock().of.get(&sid).map(Vec::len), Some(1));
         m.setup_stop(cx);
         let Some(Stage::Setup(s)) = m.create.as_ref().map(|c| &c.stage) else { panic!("setup") };
         assert!(s.serve_tab.is_none());

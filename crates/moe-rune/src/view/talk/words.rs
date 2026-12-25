@@ -3,7 +3,9 @@
 use std::rc::Rc;
 
 use moe_core::steps::fence;
-use moe_core::{ChartKind, FileKind, FileRef, Img, Segment, code, present, say, segments};
+use moe_core::{
+    ChartKind, ChartSpec, FileKind, FileRef, Img, Segment, code, present, say, segments,
+};
 use moe_i18n::I18n;
 use moe_kit::button::quiet_icon;
 use moe_kit::talk::{self as look, Plot};
@@ -111,7 +113,7 @@ pub(super) fn typed(k: &Kit, known: &Known, said: &str) -> El {
 }
 
 /// A picture of the conversation, or why it is not there yet.
-fn picture(t: Talk<'_>, of: &Picture, name: &str, high: f32) -> El {
+pub(super) fn picture(t: Talk<'_>, of: &Picture, name: &str, high: f32) -> El {
     let image = t.s.images.get(of);
     let refused =
         t.s.model
@@ -124,7 +126,7 @@ fn picture(t: Talk<'_>, of: &Picture, name: &str, high: f32) -> El {
     } else {
         "image-loading"
     };
-    look::picture(t.k, name, image, high, t.i().t(why))
+    look::picture(t.k, name, image, t.c.size_of(of), high, t.i().t(why))
 }
 
 /// The same, and a press shows it large.
@@ -159,6 +161,16 @@ pub(super) fn named(t: Talk<'_>, images: &[Img]) -> Vec<(Picture, String)> {
     all.map(|(n, i)| (Picture::of(i), name(n))).collect()
 }
 
+pub(super) fn chart_of(k: &Kit, key: String, chart: ChartSpec) -> El {
+    let plot = match chart.kind {
+        ChartKind::Bar => Plot::Bars,
+        ChartKind::Line => Plot::Line,
+        ChartKind::Area => Plot::Area,
+        ChartKind::Pie => Plot::Pie,
+    };
+    look::chart(k, key, chart.title, &chart.points, plot)
+}
+
 pub(super) fn answer(t: Talk<'_>, from: usize, said: &str, images: &[Img], live: bool) -> El {
     // Sessions of before kept an error of the service as an answer.
     if images.is_empty()
@@ -175,15 +187,7 @@ pub(super) fn answer(t: Talk<'_>, from: usize, said: &str, images: &[Img], live:
                 picture(t, &Picture::of(&drawing(&svg)), &name, DRAWING_H)
             }
             Segment::Mermaid(source) => look::source_box(t.k, "mermaid", &fence(&source, "")),
-            Segment::Chart(chart) => {
-                let plot = match chart.kind {
-                    ChartKind::Bar => Plot::Bars,
-                    ChartKind::Line => Plot::Line,
-                    ChartKind::Area => Plot::Area,
-                    ChartKind::Pie => Plot::Pie,
-                };
-                look::chart(t.k, key, chart.title, &chart.points, plot)
-            }
+            Segment::Chart(chart) => chart_of(t.k, key, chart),
         }
     });
     col()

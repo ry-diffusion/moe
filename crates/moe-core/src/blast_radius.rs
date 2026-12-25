@@ -5,14 +5,16 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RiskLevel {
     Low,
     Medium,
     High,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RiskFlag {
     DependencyChanged,
     MigrationOrSchema,
@@ -21,7 +23,7 @@ pub enum RiskFlag {
     TestsWeakened,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ImpactNode {
     pub path: String,
     pub added: u64,
@@ -31,7 +33,7 @@ pub struct ImpactNode {
     pub risks: Vec<RiskFlag>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BlastReport {
     pub nodes: Vec<ImpactNode>,
     pub total_callers: usize,

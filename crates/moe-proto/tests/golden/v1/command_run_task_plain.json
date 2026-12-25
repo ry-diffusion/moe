@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "run_task",
+  "data": {
+    "session_id": "a1b2c3",
+    "name": "test"
+  }
+}

@@ -1184,7 +1184,7 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["message-rewind"],
         &[CONVERSATION, MESSAGE],
-        |s, _| s.surface = acts::message(s).map(Surface::Rewind),
+        acts::ask_rewind,
     ),
     act(
         "message-retry",
@@ -1230,7 +1230,7 @@ pub static ACTIONS: &[Action] = &[
         "artifact-open",
         Group::Conversation,
         "",
-        &["artifact-open"],
+        &["artifact", "artifact-open"],
         &[CONVERSATION, ARTIFACT, THIS_COMPUTER],
         acts::open_artifact,
     ),

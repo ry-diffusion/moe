@@ -116,7 +116,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | P15 | Escolher onde as tarefas do projeto rodam | 2 | não | `set_task_place`; **só neste computador** | `app/view/composer.rs` | 2 | 4 |
 | P16 | Ver o uso do contexto | 1 | mudo | vem em `get_session` | `ui/composer.rs` | 1, com "Compactar" e "Limpar", 2 | 4 |
 | P17 | Aceitar a sugestão, acordar agente dormindo | 1 | mudo | `send_suggestion`, `wake_session` | `app/view/composer.rs` | 1 | 4 |
-| P18 | Ver as tarefas na fila, cancelar, abrir no terminal | 2 | mudo | `list_tasks`, `cancel_task`; falta abrir no terminal (etapa 6) | `ui/tasks_chip.rs` | 2 | 4 |
+| P18 | Ver as tarefas na fila, cancelar, abrir no terminal | 2 | mudo | `list_tasks`, `cancel_task`, `open_task_terminal` | `ui/tasks_chip.rs` | 2 | 4 |
 
 ### Quadro (Q)
 
@@ -133,7 +133,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | Q9 | Aceitar as consequências | **sem botão** | não | `acknowledge_consequences` | `app/app/board_write.rs` | botão no relatório, 2, com confirmação | 5 |
 | Q10 | Juntar cards num pacote, tirar, ver o pacote | 2 a 3, ou arrastar | mudo | `create_bundle`, `edit_bundle`; `mcp:board_bundle` | `ui/board_view.rs`, `host/orchestra/bundle.rs` | selecionar e "Juntar", 2 | 5 |
 | Q11 | Ligar um design ao card, marcar como tratado | 2 e diálogo | mudo | `list_design_frames`, `link_design`, `mark_design_seen`; `mcp:board_link_design` | `host/design_link.rs` | card aberto ▸ "Design", 2 | 5 |
-| Q12 | Responder um comentário de design | só agente | não | falta; `mcp:board_design_reply` | `host/mcp_board.rs` | comentário ▸ responder, 2 | 6 |
+| Q12 | Responder um comentário de design | só agente | não | `reply_design_comment`; `mcp:board_design_reply` | `host/mcp_board.rs` | comentário ▸ responder, 2 | 6 |
 | Q13 | Vigiar um PR, pausar, tirar | 2 a 3, só no inbox do quadro | mudo | `list_watchers`, `watch_pr`, `pause_watcher`, `remove_watcher`; `mcp:watch_pr` | `ui/board_view.rs`, `host/watchers.rs` | "Vigiar PR" no quadro, 2 | 5 |
 | Q14 | Mostrar detalhes, dobrar coluna pausada | 1 | mudo | não precisa | `ui/board_view.rs` | igual, 1; os controles importantes não ficam atrás de "detalhes" | 5 |
 | Q15 | Falar com o orquestrador a partir do quadro | 1 | mudo | `send` | `ui/chrome.rs` | 1 | 5 |
@@ -149,8 +149,8 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | F5 | Limite de workers do projeto | 3 | mudo | `set_worker_limit`; ler: `get_board_settings`; **só neste computador** | `app/view/sidebar_menus.rs` | cabeçalho ▸ "Fila", 2 | 5 |
 | F6 | Limite de workers de cada máquina (MOE-1175; antes, um só no computador todo) | 2, em Ajustes ▸ Máquinas | não | `set_machine_worker_limit`; ler: `list_machine_workers`; **só neste computador** | `host/orchestra/machine_wip.rs`, `app/settings_machines.rs` | Ajustes ▸ Máquinas, 2 | 5 |
 | F7 | Quantas tarefas pesadas, verificações e núcleos ao mesmo tempo | **sem tela** (`heavy_slots`, `gate_slots`, `jobserver_tokens`) | não | falta; **só neste computador** | `host/orchestra/heavy.rs`, `host/orchestra/gates.rs`, `host/jobserver.rs` | Ajustes ▸ Máquinas ▸ controle, 2 | 7 |
-| F8 | Rodar uma tarefa do projeto | só agente | não | falta; `mcp:run_task` | `host/run_task/` | painel Tarefas ▸ tarefa, 2 | 6 |
-| F9 | Ver e mudar as tarefas do projeto | editando `.moe/tasks.toml` | não | falta; **só neste computador** | `host/run_task/` | painel Tarefas ▸ "Editar", 2 | 6 |
+| F8 | Rodar uma tarefa do projeto | só agente | não | `list_project_tasks`, `run_task`; `mcp:run_task` | `host/run_task/` | painel Tarefas ▸ tarefa, 2 | 6 |
+| F9 | Ver e mudar as tarefas do projeto | editando `.moe/tasks.toml` | não | `list_project_tasks`; mudar: `set_project_tasks`, **só neste computador** | `host/run_task/` | painel Tarefas ▸ "Editar", 2 | 6 |
 | F10 | Agente e modelo do orquestrador, dos workers e dos revisores | 2 a 3 | mudo | `set_team_pick`; ler: `get_board_settings`; **só neste computador** | `ui/board_view.rs`, `app/view/sidebar_menus.rs` | cabeçalho ▸ "Equipe", 2 | 5 |
 | F11 | Adicionar, editar, testar e tirar máquina | 2 | não | falta; **só neste computador** | `app/settings_machines.rs` | Ajustes ▸ Máquinas, 2 | 7 |
 
@@ -173,24 +173,24 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
 | N1 | Abrir, mover e fechar painel | 2 | mudo (menos recursos) | não precisa | `ui/tiles.rs`, `ui/dock.rs` | botões no cabeçalho, 1 a 2 | 6 |
-| N2 | Terminal: usar e copiar | 2 | mudo | `open_stream`, `close_stream`, `stream_credit`, `term_resize`; `mcp:run_in_terminal`, `mcp:read_terminal` | `app/panels/terminal.rs`, `daemon/net.rs` | 1 | 6 |
-| N3 | Terminal: abrir, fechar e trocar de aba | só trocar; **abrir e fechar só agente** | não | `term_open`, `term_input`, `term_close` existem, mas **ninguém responde**; `mcp:open_terminal_tab`, `mcp:list_terminal_tabs`, `mcp:stop_terminal_tab` | `app/panels/terminal.rs` | "+" e "x" nas abas, 1 | 6 |
-| N4 | Mudanças: ver, preparar, commit, enviar, abrir PR | 1 a 2 | mudo | falta | `ui/changes.rs` | 1 a 2 | 6 |
-| N5 | Comentar linhas e mandar a revisão | 2 | mudo | falta (as linhas); `send` | `ui/changes.rs` | 2 | 6 |
-| N6 | Ver o alcance da mudança (Blast Radius) | 1, e só se ligado nos Ajustes | mudo | falta; ligar: **só neste computador** | `ui/changes.rs` | 1; desligado, o botão oferece ligar | 6 |
+| N2 | Terminal: usar e copiar | 2 | mudo | `read_term`, `term_input`, `term_resize`; no app atual, de longe: `open_stream`, `close_stream`, `stream_credit`; `mcp:run_in_terminal`, `mcp:read_terminal` | `app/panels/terminal.rs`, `daemon/net.rs` | 1 | 6 |
+| N3 | Terminal: abrir, fechar e trocar de aba | só trocar; **abrir e fechar só agente** | não | `term_open`, `list_term_tabs`, `term_close`, `open_task_terminal`; `mcp:open_terminal_tab`, `mcp:list_terminal_tabs`, `mcp:stop_terminal_tab` | `app/panels/terminal.rs` | "+" e "x" nas abas, 1 | 6 |
+| N4 | Mudanças: ver, preparar, commit, enviar, abrir PR | 1 a 2 | mudo | `get_changes`, `get_file_diff`, `stage_changes`, `commit_changes`, `push_changes`, `get_pull_request_page` | `ui/changes.rs` | 1 a 2 | 6 |
+| N5 | Comentar linhas e mandar a revisão | 2 | mudo | `review_changes` | `ui/changes.rs` | 2 | 6 |
+| N6 | Ver o alcance da mudança (Blast Radius) | 1, e só se ligado nos Ajustes | mudo | `get_blast_radius`; ligar: `set_blast_radius`, **só neste computador** | `ui/changes.rs` | 1; desligado, o botão oferece ligar | 6 |
 | N7 | Painel de atividade | 1 | mudo | vem em `get_session` | `ui/inspector.rs` | 1 | 6 |
-| N8 | Conversa ao lado | 2 | mudo | falta | `ui/side.rs` | 1 | 6 |
-| N9 | Navegador: abrir, navegar, escolher elemento | 2 | mudo | falta | `ui/browser.rs` | 1 a 2 | 6 |
-| N10 | Tarefas da sessão | 2; não está no menu Exibir | mudo | falta | `ui/tasks.rs` | 1 | 6 |
-| N11 | Gerenciador: medir, encerrar processo, parar sessão, apagar worktree | 1 a 2; o resultado de encerrar só vai ao log | tela sim, ações mudas | falta; evento de recursos existe | `ui/taskmgr.rs` | 1 a 2, com resultado | 6 |
-| N12 | Design: ver, comentar, comparar, levar ao compositor | 2 | mudo | falta | `ui/design.rs` | 2 | 6 |
+| N8 | Conversa ao lado | 2 | mudo | `get_side_chat`, `send_side_chat`; ler e parar como outra sessão | `ui/side.rs` | 1 | 6 |
+| N9 | Navegador: abrir, navegar, escolher elemento | 2 | mudo | não precisa: a página fica no aparelho (ADR [0166](../adr/0166-stage-6-commands-of-the-rune-app-the-side-panels-run-on-the-.md)); de longe, a porta vem por `forward_port` | `ui/browser.rs` | 1 a 2 | 6 |
+| N10 | Tarefas da sessão | 2; não está no menu Exibir | mudo | `list_tasks`, `cancel_task`, `read_task_output`, `open_task_terminal` | `ui/tasks.rs` | 1 | 6 |
+| N11 | Gerenciador: medir, encerrar processo, parar sessão, apagar worktree | 1 a 2; o resultado de encerrar só vai ao log | tela sim, ações mudas | `get_machine_use`, `measure_disk`, `end_process`, `remove_worktree`; parar: `stop` | `ui/taskmgr.rs` | 1 a 2, com resultado | 6 |
+| N12 | Design: ver, comentar, comparar, levar ao compositor | 2 | mudo | `get_design`, `render_design`, `get_design_layers`, `pick_design_layer`, `add_design_comment`, `reply_design_comment`, `resolve_design_comment`; protótipo: `preview_design`, **só neste computador** | `ui/design.rs` | 2 | 6 |
 | N13 | Abrir a porta de um servidor local no navegador de outro aparelho | **sem tela** | não | `forward_port`, `unforward_port`, `open_stream` | `daemon/net.rs` | aviso "porta aberta" ▸ "Abrir", 1; lista no painel Navegador, 2 | 6 |
 
 ### Plugins (G)
 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
-| G1 | Usar os botões, ações e telas de um plugin | 1 a 2; se falha, nada aparece | mudo | falta | `ui/plugin.rs`, `host/plugin_glue.rs` | igual, 1 a 2, com resultado | 6 |
+| G1 | Usar os botões, ações e telas de um plugin | 1 a 2; se falha, nada aparece | mudo | `get_plugin_ui`, `get_plugin_view`, `run_plugin_action`, `press_agent_band`; **só neste computador** na primeira fase | `ui/plugin.rs`, `host/plugin_glue.rs` | igual, 1 a 2, com resultado | 6 |
 | G2 | Ligar ou desligar um plugin | 2 | mudo | falta; **só neste computador** | `ui/settings/plugins.rs` | 2 | 7 |
 | G3 | Abrir a pasta, criar um plugin | 2; criar só copia um comando | mudo | falta; **só neste computador** | `ui/settings/plugins.rs` | 2, criando direto | 7 |
 
@@ -287,7 +287,6 @@ O app novo não pode chamar o Host direto, então cada *falta* das tabelas é tr
 
 | Lacuna | Etapa |
 |---|---|
-| `term_open`, `term_input` e `term_close` idem; o terminal remoto usa `open_stream` ([ADR 0081](../adr/0081-the-remote-terminal-is-the-term-stream-kind-raw-pty-bytes-re.md)). Escolher um caminho só e tirar o outro | 6 |
 | `new_session` só funciona com o app aberto; numa máquina sem tela responde "não disponível" | 4 |
 | `forward_port` só funciona se o serviço foi iniciado com essa opção | 6 |
 
@@ -485,8 +484,8 @@ print(len(linhas), "linhas; anexos citam linha que não existe:", sorted(set(re.
 PY
 ```
 
-Resultado em 2026-12-24: `Command::KINDS` igual aos nomes de `kind()`; **109** comandos, **32** ferramentas, **190** ações e **152** linhas no mapa;
-nada faltando. A lista de ferramentas é a de `tools()`; o Host ainda aceita `spawn_task`, um nome antigo de `start_session` que não aparece nela.
+Resultado em 2026-12-25: `Command::KINDS` igual aos nomes de `kind()`; **149** comandos, **32** ferramentas, **191** ações e **152** linhas no mapa.
+Dos comandos, faltam só os que outros cards criaram depois da etapa 5: `find_mentions`, `get_github_board`, `set_github_board`, `preview_github_board`, `set_card_public`; das ações, `host_request`. A lista de ferramentas é a de `tools()`; o Host ainda aceita `spawn_task`, um nome antigo de `start_session` que não aparece nela.
 
 Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das telas e das funções vazias de `web/actions.rs`, sem abrir o app. Os
 19 tipos de evento do protocolo não estão no mapa, porque avisam e não são ações. As 141 leituras de `ShellReads` também não.
@@ -513,7 +512,7 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `steer` | P2 |
 | `cancel` | P3 |
 | `answer_permission` | P8, P9, P10 |
-| `stop` | S17, S22, F3 |
+| `stop` | S17, S22, F3, N11 |
 | `archive` | S10, S12 |
 | `rename_session` | S7 |
 | `fork_session` | S8 |
@@ -543,13 +542,13 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `set_council_pick` | I5 |
 | `council_overturn` | P10, I6 |
 | `term_open` | N3 |
-| `term_input` | N3 |
+| `term_input` | N2 |
 | `term_resize` | N2 |
 | `term_close` | N3 |
 | `open_stream` | N2, N13 |
 | `close_stream` | N2 |
 | `stream_credit` | N2 |
-| `forward_port` | N13 |
+| `forward_port` | N9, N13 |
 | `unforward_port` | N13 |
 | `list_devices` | X2 |
 | `revoke_device` | X2 |
@@ -584,8 +583,8 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `migrate_sessions` | S27 |
 | `get_composer` | C19, P5, P6, P7, P11, P17 |
 | `find_in_session` | C8 |
-| `list_tasks` | C15, P18 |
-| `read_task_output` | C15 |
+| `list_tasks` | C15, P18, N10 |
+| `read_task_output` | C15, N10 |
 | `list_places` | P14, P15 |
 | `symbol_map` | P11 |
 | `fork_session_at` | C4 |
@@ -593,7 +592,7 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `retry_message` | C6 |
 | `edit_message` | C7 |
 | `open_artifact` | C11 |
-| `cancel_task` | C15, P18 |
+| `cancel_task` | C15, P18, N10 |
 | `cancel_watch` | C19 |
 | `act_on_queued` | P5 |
 | `set_session_model` | P6 |
@@ -604,6 +603,41 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `send_suggestion` | P17 |
 | `wake_session` | P17 |
 | `migrate_session` | S15 |
+| `list_machine_workers` | F6 |
+| `set_machine_worker_limit` | F6 |
+| `list_term_tabs` | N3 |
+| `read_term` | N2 |
+| `open_task_terminal` | P18, N3, N10 |
+| `list_project_tasks` | F8, F9 |
+| `run_task` | F8 |
+| `set_project_tasks` | F9 |
+| `get_changes` | N4 |
+| `get_file_diff` | N4 |
+| `stage_changes` | N4 |
+| `commit_changes` | N4 |
+| `push_changes` | N4 |
+| `get_pull_request_page` | N4 |
+| `review_changes` | N5 |
+| `get_blast_radius` | N6 |
+| `set_blast_radius` | N6 |
+| `get_machine_use` | N11 |
+| `measure_disk` | N11 |
+| `end_process` | N11 |
+| `remove_worktree` | N11 |
+| `get_design` | N12 |
+| `render_design` | N12 |
+| `get_design_layers` | N12 |
+| `pick_design_layer` | N12 |
+| `add_design_comment` | N12 |
+| `reply_design_comment` | Q12, N12 |
+| `resolve_design_comment` | N12 |
+| `preview_design` | N12 |
+| `get_plugin_ui` | G1 |
+| `get_plugin_view` | G1 |
+| `run_plugin_action` | G1 |
+| `press_agent_band` | G1 |
+| `get_side_chat` | N8 |
+| `send_side_chat` | N8 |
 
 ## Anexo B: ferramentas do Host para agentes
 

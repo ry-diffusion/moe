@@ -48,6 +48,10 @@ pub const QUEUE_AFTER: f64 = 2.0;
 pub const WATCH_AFTER: f64 = 30.0;
 /// How long one word for "thinking" stays.
 pub const VERB_AFTER: f64 = moe_i18n::THINKING_VERB_MS as f64 / 1000.0;
+/// The time of a turn is said in seconds.
+pub const TURN_AFTER: f64 = 1.0;
+/// It is said from its first minute on, as in the current interface.
+pub const TURN_SAID: u64 = 60;
 /// The most a Host returns in one page.
 pub const PAGE: usize = 200;
 /// The most conversations a search brings. With more than this the words are too few to choose by.
@@ -66,6 +70,8 @@ pub enum Read {
     Conversation(String),
     /// The page of a conversation that ends before this item.
     Older(String, usize),
+    /// Only what a page says of the item at this place: no event brings it. Nobody waits for it.
+    Details(String, usize),
     Picture(Picture),
     /// The logo of a project, by the SHA-256 the Host named.
     Logo(String),
@@ -162,6 +168,11 @@ impl Read {
                 before: Some(*before),
                 limit: OLDER_PAGE,
             },
+            Read::Details(key, at) => Command::GetTranscriptPage {
+                session_id: key.clone(),
+                before: Some(at + 1),
+                limit: 1,
+            },
             Read::Picture(it) | Read::File(it) => it.command(),
             Read::Logo(sha256) => Picture::Content(sha256.clone()).command(),
             Read::Tasks(key) => Command::ListTasks {
@@ -192,6 +203,17 @@ impl Read {
             },
         }
     }
+}
+
+/// The files as they were before a message, which can go back with the conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilesCopy {
+    Kept,
+    Missing,
+    /// The Host was asked and did not answer yet.
+    Asked,
+    /// This Host is from before they were told: it says so only when it is asked to go back.
+    Untold,
 }
 
 /// How long the person has waited for a request, in the three steps the screen tells apart.
@@ -379,6 +401,8 @@ pub struct Model {
     /// How many words for "thinking" were shown, and when the next one is due while nothing else says that the agent works.
     pub verb: u64,
     verb_at: Option<f64>,
+    /// When the time of the turn is looked at again. `None` while no line has room for it.
+    turn_at: Option<f64>,
     /// The rows on screen, and whether the first one is about to be. The window tells; [`Event::Tick`] asks for what they need.
     pub seen: Range<usize>,
     pub near_top: bool,
@@ -468,6 +492,7 @@ impl Default for Model {
             boxes: Boxes::default(),
             verb: 0,
             verb_at: None,
+            turn_at: None,
             seen: 0..0,
             near_top: false,
             at_end: true,
@@ -527,6 +552,8 @@ pub enum Event {
     FindHere(String),
     /// To the next place with those words, or back to the one before.
     Step(bool),
+    /// The person is about to be asked whether the conversation goes back to this message: whether its files were kept is read again.
+    Copy(usize),
     /// Shows this item of the open conversation.
     Seek(usize),
     /// The log of this run is about to be read; `None` when it closes.
@@ -668,6 +695,60 @@ impl Model {
             self.verb_at = Some(now + VERB_AFTER);
         }
         due
+    }
+
+    /// For how long the agent of the open conversation has been in its turn, in seconds, while a line has room for it, as in the current
+    /// interface: the one that says that the agent starts or thinks, and the last row when it is several steps together. The Host tells when
+    /// the turn started, so it is right for who connects in the middle of it.
+    pub fn turn_secs(&self) -> Option<u64> {
+        let (key, fetch) = self.conversation()?;
+        let c = fetch.load.shown()?;
+        let at_steps = || {
+            let last = c.rows().last();
+            self.running()
+                && last.is_some_and(|&(from, to)| {
+                    let step = matches!(c.window().get(from), Some(Item::Tool(_)));
+                    step && to - from > 1 && to == c.end()
+                })
+        };
+        if !(self.starts() || self.works_in_silence() || at_steps()) {
+            return None;
+        }
+        let since = self.session(key)?.place.as_ref()?.turn_started?;
+        // The clock of another computer may be ahead of this one.
+        Some(u64::try_from(crate::tree::unix_now() - since).unwrap_or(0))
+    }
+
+    /// The same when it is long enough to be said.
+    pub fn turn_said(&self) -> Option<u64> {
+        self.turn_secs().filter(|secs| *secs >= TURN_SAID)
+    }
+
+    /// True when the line that says the time of the turn has another one to say.
+    fn next_turn_time(&mut self, now: f64) -> bool {
+        let Some(secs) = self.turn_secs() else {
+            self.turn_at = None;
+            return false;
+        };
+        if self.turn_at.is_some_and(|at| now < at) {
+            return false;
+        }
+        self.turn_at.replace(now + TURN_AFTER).is_some() && secs >= TURN_SAID
+    }
+
+    /// Whether the files can go back with the conversation to this message.
+    pub fn copy_at(&self, at: usize) -> FilesCopy {
+        let open = self.conversation();
+        let info = open.and_then(|(key, _)| self.session(key));
+        // A Host that tells of the copies also tells, since the same version, when a session that has messages was last used.
+        let tells = info.and_then(|i| i.place.as_ref()?.last_activity).is_some();
+        let c = open.and_then(|(_, f)| f.load.shown());
+        match c.and_then(|c| c.copy_at(at)) {
+            _ if !tells => FilesCopy::Untold,
+            Some(true) => FilesCopy::Kept,
+            Some(false) => FilesCopy::Missing,
+            None => FilesCopy::Asked,
+        }
     }
 
     /// Whether this part of the open conversation is open. A thought is while it is written, unless the person closed it.
@@ -822,6 +903,7 @@ impl Model {
             self.output.as_ref().and_then(|(_, o)| o.due()),
             self.output_at.filter(|_| !self.cut_off()),
             self.verb_at,
+            self.turn_at,
             self.clock_at,
         ];
         let branches = self.branches.values().map(Fetch::due);
@@ -855,6 +937,7 @@ impl Model {
                 Patience::Quiet,
             ),
             Read::Older(key, _) => self.older.entry(key.clone()).or_default().begin(attempt),
+            Read::Details(..) => return Effects::one(Effect::Ask { read, attempt }),
             Read::Picture(p) => self.pictures.entry(p.clone()).or_default().begin(attempt),
             Read::Logo(sha) => self.logos.entry(sha.clone()).or_default().begin(attempt),
             Read::File(_) => {}
@@ -1336,7 +1419,9 @@ impl Model {
                 search.is_some_and(|s| s.hits.load.finish(attempt, hits))
             }
             Read::Conversation(key) => {
-                let page = answer.and_then(decode::<TranscriptPage>).map(held);
+                let page = answer
+                    .and_then(decode::<TranscriptPage>)
+                    .map(Conversation::of_page);
                 let taken = self.conversations.get_mut(key).is_some_and(|f| {
                     let waits = f.load.waiting_for() == Some(attempt);
                     let page = page.map(|new| match f.load.shown_mut().filter(|_| waits) {
@@ -1356,7 +1441,9 @@ impl Model {
                 taken
             }
             Read::Older(key, _) => {
-                let page = answer.and_then(decode::<TranscriptPage>).map(held);
+                let page = answer
+                    .and_then(decode::<TranscriptPage>)
+                    .map(Conversation::of_page);
                 let older = self.older.entry(key.clone()).or_default();
                 if older.waiting_for() == Some(attempt)
                     && let Ok(page) = &page
@@ -1379,6 +1466,15 @@ impl Model {
                     self.seek = None;
                 }
                 older.finish(attempt, page.map(|_| ()))
+            }
+            Read::Details(key, _) => {
+                let page = answer.and_then(decode::<TranscriptPage>);
+                if let Err(error) = &page {
+                    tracing::info!(%key, ?error, "nothing more is known of an item");
+                }
+                let held = self.conversations.get_mut(key);
+                let held = held.and_then(|f| f.load.shown_mut()).zip(page.ok());
+                held.is_some_and(|(c, page)| c.learn(&page))
             }
             Read::Picture(picture) => {
                 let img = answer.and_then(decode::<BlobData>).and_then(|b| {
@@ -2050,6 +2146,7 @@ impl Model {
             return Effects::none();
         };
         let about_a_run = open && talk::is_about_a_run(&item);
+        let lacks = open && c.lacks(index, &item);
         match c.put(index, item, appended) {
             Put::Taken => {}
             // While a page is on its way nothing is asked: it was cut after this item, and asking again would drop it, forever in a busy session.
@@ -2078,7 +2175,11 @@ impl Model {
         if open && appended {
             self.look_at_queue(now);
         }
-        Effects::one(Effect::Redraw)
+        let mut effects = Effects::one(Effect::Redraw);
+        if lacks {
+            effects.extend(self.ask(now, Read::Details(key, index)));
+        }
+        effects
     }
 
     fn upserted(&mut self, now: f64, session: SessionInfo) -> Effects<Effect> {
@@ -2230,11 +2331,6 @@ fn refused(seq: u64, error: ProtoError) -> LoadError {
     }
 }
 
-fn held(page: TranscriptPage) -> Conversation {
-    let base = page.items.first().map_or(0, |i| i.index);
-    Conversation::new(base, page.items.into_iter().map(|i| i.item).collect())
-}
-
 fn decode<T: Response>(reply: Reply) -> Result<T, LoadError> {
     reply
         .into_response()
@@ -2367,6 +2463,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.seek_found();
             Effects::one(Effect::Redraw)
         }
+        Event::Copy(at) => match m.open.clone() {
+            Some(key) if !m.cut_off() => m.ask(now, Read::Details(key, at)),
+            _ => Effects::none(),
+        },
         Event::Seek(at) => {
             m.seek = Some(at);
             Effects::one(Effect::Redraw)
@@ -2540,6 +2640,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.found.as_mut().is_some_and(|f| f.hits.tick(now));
             changed |= m.output.as_mut().is_some_and(|(_, o)| o.tick(now));
             changed |= m.next_verb(now);
+            changed |= m.next_turn_time(now);
             changed |= m.clock(now);
             let mut effects = m.ask_for_seen(now);
             // The conversation may have opened before the projects were known.

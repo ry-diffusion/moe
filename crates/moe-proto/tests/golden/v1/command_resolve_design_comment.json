@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "resolve_design_comment",
+  "data": {
+    "project": "/work/demo",
+    "doc": "3",
+    "comment": 5,
+    "resolved": true
+  }
+}

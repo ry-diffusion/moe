@@ -1,0 +1,124 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "plugin_view",
+    "data": {
+      "info": {
+        "plugin": "deploys",
+        "id": "main",
+        "title": "Deploys",
+        "icon": "lightning",
+        "badge": {
+          "text": "live",
+          "color": "green"
+        }
+      },
+      "subtitle": "demo",
+      "header_actions": [
+        {
+          "label": "Refresh",
+          "action": "refresh",
+          "style": "primary",
+          "icon": "arrow-clockwise",
+          "disabled": false
+        }
+      ],
+      "sections": [
+        {
+          "title": "Now",
+          "blocks": [
+            {
+              "type": "chips",
+              "data": [
+                {
+                  "label": "prod",
+                  "on": false,
+                  "action": "env"
+                }
+              ]
+            },
+            {
+              "type": "banner",
+              "data": {
+                "title": "Protected",
+                "color": "amber",
+                "buttons": []
+              }
+            },
+            {
+              "type": "stats",
+              "data": [
+                {
+                  "label": "pods",
+                  "value": "3",
+                  "color": "red"
+                }
+              ]
+            },
+            {
+              "type": "actions",
+              "data": [
+                {
+                  "label": "Refresh",
+                  "action": "refresh",
+                  "style": "primary",
+                  "icon": "arrow-clockwise",
+                  "disabled": false
+                }
+              ]
+            },
+            {
+              "type": "rows",
+              "data": [
+                {
+                  "title": "api",
+                  "meta": "1 min",
+                  "badge": {
+                    "text": "up",
+                    "color": "green"
+                  },
+                  "dot": "accent",
+                  "selected": true,
+                  "action": "pick"
+                }
+              ]
+            },
+            {
+              "type": "facts",
+              "data": [
+                {
+                  "key": "sha",
+                  "value": "abc",
+                  "mono": true
+                }
+              ]
+            },
+            {
+              "type": "code",
+              "data": {
+                "title": "log",
+                "text": "started"
+              }
+            },
+            {
+              "type": "text",
+              "data": "text"
+            },
+            {
+              "type": "empty",
+              "data": {
+                "title": "Nothing",
+                "actions": []
+              }
+            }
+          ]
+        }
+      ],
+      "truncated": false
+    }
+  }
+}

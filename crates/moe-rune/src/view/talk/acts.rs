@@ -14,12 +14,12 @@ use moe_proto::{PlanStatus, Watch};
 use rune::{El, Icon, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
-use super::Talk;
+use super::{Talk, artifact};
 use crate::actions;
 use crate::acts::{self, FIND_FIELD, File, Thing};
 use crate::app::{State, Surface};
 use crate::load::{Load, LoadError};
-use crate::model::{Event, Read};
+use crate::model::{Event, FilesCopy, Read};
 use crate::talk::Picture;
 
 /// The button of an action for one thing of the conversation. `which` makes its key its own.
@@ -37,7 +37,7 @@ pub(super) fn act_on(
         .label(name.clone())
         .disabled(off.is_some())
         .on_press(move |s: &mut State, tx: &mut Tx| acts::do_to(s, tx, a.id, thing.clone()));
-    let button = quiet_icon(k, &format!("{}-{which}", a.path[0]), look);
+    let button = quiet_icon(k, &format!("{}-{which}", a.path.last()?), look);
     Some(button.size(SP_5, SP_5).help(off.unwrap_or(name)))
 }
 
@@ -84,8 +84,7 @@ pub(super) fn of_run(t: Talk<'_>, at: usize, run: &str, live: bool) -> Vec<El> {
     [output, cancel].into_iter().flatten().flatten().collect()
 }
 
-pub(super) fn of_artifact(t: Talk<'_>, at: usize) -> Option<El> {
-    let i = &icons::ARROW_SQUARE_OUT;
+pub(super) fn of_artifact(t: Talk<'_>, at: usize, i: &'static Icon) -> Option<El> {
     act_on(
         t.s,
         t.k,
@@ -230,6 +229,7 @@ pub(in crate::view) fn over(
     reduced: bool,
 ) {
     rewind(s, k, layer, window);
+    artifact::over(s, k, layer, window);
     output(s, k, layer, window);
     plan(s, k, layer, window);
     large(s, k, layer, window, reduced);
@@ -247,29 +247,31 @@ fn rewind(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     };
     let title = i.t("rewind-title");
     dialog(k, layer, window, "rewind", &title, at.is_some(), |d| {
-        let end = |key, name, variant, press: fn(&mut State, &mut Tx)| {
-            let b = Button::new(i.t(name)).variant(variant).on_press(press);
-            button(k, key, b).press_on_return()
-        };
         let no = Button::new(i.t("rewind-cancel")).on_press(shut);
-        let chat = end(
-            "rewind-chat",
-            "rewind-chat-only",
-            ButtonVariant::Neutral,
-            |s, tx| acts::rewind(s, tx, false),
-        );
-        let both = end(
-            "rewind-both",
-            "rewind-both",
-            ButtonVariant::Danger,
-            |s, tx| acts::rewind(s, tx, true),
-        );
+        let chat = Button::new(i.t("rewind-chat-only"))
+            .variant(ButtonVariant::Neutral)
+            .on_press(|s: &mut State, tx: &mut Tx| acts::rewind(s, tx, false));
+        let chat = button(k, "rewind-chat", chat).press_on_return();
+        let copy = at.map_or(FilesCopy::Missing, |at| s.model.copy_at(at));
+        // Until the Host says there is a copy the button is there and off, so that no other one comes under the pointer.
+        let both = (copy != FilesCopy::Missing).then(|| {
+            let b = Button::new(i.t("rewind-both"))
+                .variant(ButtonVariant::Danger)
+                .disabled(copy == FilesCopy::Asked)
+                .on_press(|s: &mut State, tx: &mut Tx| acts::rewind(s, tx, true));
+            button(k, "rewind-both", b).press_on_return()
+        });
         let ends = row()
             .gap(SP_2)
             .child(button(k, "rewind-no", no).press_on_return())
             .child(chat)
-            .child(both);
-        let lost = format!("{}\n\n{}", i.t("ask-rewind-lost"), i.t("ask-rewind-files"));
+            .children(both);
+        let files = i.t(if copy == FilesCopy::Missing {
+            "rewind-body-chat"
+        } else {
+            "ask-rewind-files"
+        });
+        let lost = format!("{}\n\n{files}", i.t("ask-rewind-lost"));
         let back = at.map(|at| format!("message-rewind-{at}"));
         d.role("alertdialog")
             .width(moe_kit::DIALOG_PROJECT_W)

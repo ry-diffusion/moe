@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-pub use moe_core::resources::{bump_streaks, is_hot, subtree, totals, Entry, Owner, Proc, HOT_CPU, HOT_MEM, SUSTAIN};
+pub use moe_core::resources::{may_end, bump_streaks, is_hot, subtree, totals, Entry, Owner, Proc, HOT_CPU, HOT_MEM, SUSTAIN};
 use std::path::Path;
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -17,6 +17,18 @@ pub struct Targets {
     pub figcraft: Vec<u32>,
     /// What Moe knows about a pid it spawned (a plugin program: "Plugin exec: name").
     pub tags: HashMap<u32, String>,
+}
+
+impl Targets {
+    /// This process, its plugins' programs, `FigCraft` and these shells. Reads a folder: not on the actor.
+    pub fn with_shells(terms: Vec<(Owner, u32)>) -> Self {
+        Self {
+            me: std::process::id(),
+            terms,
+            figcraft: moe_figcraft::control_dir().map_or_default(|d| moe_figcraft::control_pids(&d)),
+            tags: moe_plugins::exec_live().into_iter().map(|(pid, plugin)| (pid, format!("Plugin exec: {plugin}"))).collect(),
+        }
+    }
 }
 
 /// What a process row says it is, and whether it is a transient job rather than part of the app.

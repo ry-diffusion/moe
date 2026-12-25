@@ -285,7 +285,7 @@ impl ProbeExt for ProjectProbe {
         }
         probe.checked = true;
         probe.batch = super::batch::batch_limit(project);
-        probe.head = git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+        probe.head = super::hold::checked_out(project).unwrap_or_default();
         probe.dirty = git(project, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty());
         probe
     }

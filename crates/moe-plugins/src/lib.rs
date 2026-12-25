@@ -143,13 +143,16 @@ impl Shared {
     }
 }
 
+/// Where the end of an action is told: what it asked of the window, or `None` when the plugin stopped on an error.
+type Done = mpsc::Sender<Option<Vec<Command>>>;
+
 enum Msg {
-    Emit { event: Arc<wit::Event>, only: Option<String> },
+    Emit { event: Arc<wit::Event>, only: Option<String>, done: Option<Done> },
     Stop,
 }
 
 enum PluginMsg {
-    Emit(Arc<wit::Event>),
+    Emit(Arc<wit::Event>, Option<Done>),
     Stop,
 }
 
@@ -267,10 +270,22 @@ struct State {
     /// How many more ticks this event may get back (resets at dispatch).
     refund_left: u64,
     limits: wasmtime::StoreLimits,
+    /// What the action somebody waits for asked of the window so far.
+    asked: Option<Vec<Command>>,
     /// Toast ids this plugin raised and has not dismissed.
     toasts: HashSet<String>,
     /// Fluent (`.ftl`) bundles for this plugin (from `locales/*.ftl` and `i18n.add-ftl`).
     i18n: i18n::PluginI18n,
+}
+
+impl State {
+    /// To who pressed the button when they wait for it, else to the app's own window.
+    fn ask_window(&mut self, c: Command) {
+        match &mut self.asked {
+            Some(asked) => asked.push(c),
+            None => self.shared.lock().unwrap_or_else(PoisonError::into_inner).outbox.push(c),
+        }
+    }
 }
 
 impl WasiView for State {
@@ -516,7 +531,7 @@ impl app::Host for State {
         if !self.has("copy") {
             return Err(self.deny("app.copy", "copy"));
         }
-        self.shared.lock().unwrap_or_else(PoisonError::into_inner).outbox.push(Command::Copy(text));
+        self.ask_window(Command::Copy(text));
         Ok(())
     }
 
@@ -525,7 +540,7 @@ impl app::Host for State {
         if !self.grants("open", &path) {
             return Err(self.deny("app.open", &format!("open:{path}")));
         }
-        self.shared.lock().unwrap_or_else(PoisonError::into_inner).outbox.push(Command::Open(path));
+        self.ask_window(Command::Open(path));
         Ok(())
     }
 }
@@ -571,10 +586,9 @@ impl ui::Host for State {
 
     fn open_view(&mut self, id: String) -> std::result::Result<(), String> {
         let plugin = self.name.clone();
-        self.ui("ui.open-view", |sh| {
-            sh.outbox.push(Command::OpenView { plugin, id });
-            Ok(())
-        })
+        self.ui("ui.open-view", |_| Ok(()))?;
+        self.ask_window(Command::OpenView { plugin, id });
+        Ok(())
     }
 }
 
@@ -742,7 +756,7 @@ fn instantiate(engine: &Engine, m: &Manifest, wasm: &[u8], shared: &Arc<Mutex<Sh
         let loc_dir = if m.builtin { dir.join(format!("{}.locales", m.name)) } else { dir.join("locales") };
         i18n.load_dir(&m.name, &loc_dir);
     }
-    let state = State { name: m.name.clone(), perms: m.permissions.clone(), shared: shared.clone(), wasi, table: ResourceTable::new(), db_path: moe_db::default_path(), db: None, exec_ticks: 0, refund_left: REFUND_CAP, limits: limits(), toasts: HashSet::new(), i18n };
+    let state = State { name: m.name.clone(), perms: m.permissions.clone(), shared: shared.clone(), wasi, table: ResourceTable::new(), db_path: moe_db::default_path(), db: None, exec_ticks: 0, refund_left: REFUND_CAP, limits: limits(), asked: None, toasts: HashSet::new(), i18n };
     let mut store = Store::new(engine, state);
     store.limiter(|s| &mut s.limits);
     store.set_epoch_deadline(EPOCH_BUDGET);
@@ -973,7 +987,7 @@ impl Host {
 
     /// Delivers an event to every plugin.
     pub fn emit(&self, event: wit::Event) {
-        let _ = self.tx.send(Msg::Emit { event: Arc::new(event), only: None });
+        let _ = self.tx.send(Msg::Emit { event: Arc::new(event), only: None, done: None });
     }
 
     /// A card changed lane (`from` is the lane it left; `card` holds the new one): tells the
@@ -988,12 +1002,20 @@ impl Host {
             to_lane: card.lane.clone(),
             external_id: card.external_id.clone(),
         });
-        let _ = self.tx.send(Msg::Emit { event: Arc::new(event), only: None });
+        let _ = self.tx.send(Msg::Emit { event: Arc::new(event), only: None, done: None });
     }
 
     /// A click on something a plugin drew.
     pub fn action(&self, plugin: &str, action: String, session: Option<wit::Session>) {
-        let _ = self.tx.send(Msg::Emit { event: Arc::new(wit::Event::Action(wit::ActionEvent { action, session })), only: Some(plugin.into()) });
+        let _ = self.tx.send(Msg::Emit { event: Arc::new(wit::Event::Action(wit::ActionEvent { action, session })), only: Some(plugin.into()), done: None });
+    }
+
+    /// The same, for who waits for its end: what the plugin asked of the window comes in the answer and not in [`Host::take_commands`]. The
+    /// sender is dropped when no such plugin runs.
+    pub fn ask_action(&self, plugin: &str, action: String, session: Option<wit::Session>) -> mpsc::Receiver<Option<Vec<Command>>> {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.tx.send(Msg::Emit { event: Arc::new(wit::Event::Action(wit::ActionEvent { action, session })), only: Some(plugin.into()), done: Some(tx) });
+        rx
     }
 
     pub fn take_notes(&self) -> Vec<NoteOp> {
@@ -1056,10 +1078,10 @@ impl Drop for Host {
 fn route(workers: &[(String, mpsc::Sender<PluginMsg>)], rx: &mpsc::Receiver<Msg>) {
     while let Ok(msg) = rx.recv() {
         match msg {
-            Msg::Emit { event, only } => {
+            Msg::Emit { event, only, done } => {
                 for (name, tx) in workers {
                     if only.as_ref().is_none_or(|o| o == name) {
-                        let _ = tx.send(PluginMsg::Emit(event.clone()));
+                        let _ = tx.send(PluginMsg::Emit(event.clone(), done.clone()));
                     }
                 }
             }
@@ -1077,7 +1099,14 @@ fn run_plugin(l: &mut Live, rx: &mpsc::Receiver<PluginMsg>, shared: &Mutex<Share
     // First tick runs after `every` seconds (plugins that want work at startup use `load`).
     loop {
         match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(PluginMsg::Emit(event)) => dispatch(l, &event, shared),
+            Ok(PluginMsg::Emit(event, done)) => {
+                l.store.data_mut().asked = done.is_some().then(Vec::new);
+                dispatch(l, &event, shared);
+                let asked = l.store.data_mut().asked.take().filter(|_| !l.dead);
+                if let Some(done) = done {
+                    let _ = done.send(asked);
+                }
+            }
             Ok(PluginMsg::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -1101,7 +1130,7 @@ mod tests {
     use super::*;
 
     fn state(perms: &[&str]) -> State {
-        State { name: "t".into(), perms: perms.iter().map(|s| (*s).to_string()).collect(), shared: Arc::default(), wasi: WasiCtxBuilder::new().build(), table: ResourceTable::new(), db_path: PathBuf::new(), db: None, exec_ticks: 0, refund_left: REFUND_CAP, limits: limits(), toasts: HashSet::new(), i18n: i18n::PluginI18n::default() }
+        State { name: "t".into(), perms: perms.iter().map(|s| (*s).to_string()).collect(), shared: Arc::default(), wasi: WasiCtxBuilder::new().build(), table: ResourceTable::new(), db_path: PathBuf::new(), db: None, exec_ticks: 0, refund_left: REFUND_CAP, limits: limits(), asked: None, toasts: HashSet::new(), i18n: i18n::PluginI18n::default() }
     }
 
     #[test]
@@ -1324,7 +1353,7 @@ mod tests {
         let mut live = instantiate(&engine().unwrap(), &m, &wasm, &shared).unwrap();
         live.budget = 0; // the epoch deadline is already due: the first event traps
         let (tx, rx) = mpsc::channel();
-        tx.send(PluginMsg::Emit(Arc::new(wit::Event::Load))).unwrap();
+        tx.send(PluginMsg::Emit(Arc::new(wit::Event::Load), None)).unwrap();
         tx.send(PluginMsg::Stop).unwrap();
         run_plugin(&mut live, &rx, &shared);
         assert!(live.dead, "the poisoned plugin is marked dead");

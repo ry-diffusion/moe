@@ -149,7 +149,6 @@ fn a_command_the_daemon_does_not_serve_yet_answers_not_available_and_never_goes_
     let h = actor.handle();
     let mut client = hub.connect_in_process();
     let asks = [
-        client.send(Command::TermOpen { cwd: None, title: None }),
         client.send(Command::NewSession { title: None, prompt: None, agent: None, cwd: "/tmp".into(), model: None, effort: None, perm_mode: None }),
         client.send(Command::ListDevices),
     ];

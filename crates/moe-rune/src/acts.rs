@@ -176,6 +176,14 @@ fn to_the_box(s: &State, tx: &mut Tx) {
     }
 }
 
+/// Asks before the conversation goes back. A copy of the files may have been made, or lost, since the message came.
+pub(crate) fn ask_rewind(s: &mut State, tx: &mut Tx) {
+    s.surface = message(s).map(Surface::Rewind);
+    if let Some(Surface::Rewind(at)) = s.surface {
+        s.send(tx.clock(), Event::Copy(at));
+    }
+}
+
 /// What the question before it says yes to, with the files or without them.
 pub(crate) fn rewind(s: &mut State, tx: &mut Tx, files: bool) {
     if let Some(Surface::Rewind(index)) = s.surface {

@@ -1,0 +1,28 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: TermTabs(
+            TermTabs {
+                tabs: [
+                    TermTabView {
+                        tab: "3",
+                        title: "test · t-9",
+                        cwd: "/work/demo",
+                        running: true,
+                        by_agent: true,
+                        task: Some(
+                            "t-9",
+                        ),
+                    },
+                ],
+            },
+        ),
+    },
+}

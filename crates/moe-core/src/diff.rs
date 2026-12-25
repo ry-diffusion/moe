@@ -1,4 +1,4 @@
-//! Unified-diff parsing and the review prompt for line comments in the Changes panel.
+//! Unified-diff parsing and the review prompt for line comments in the Changes panel (the current app's and the Host's, card MOE-1105).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

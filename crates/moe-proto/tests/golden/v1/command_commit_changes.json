@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "commit_changes",
+  "data": {
+    "session_id": "a1b2c3",
+    "message": "Fix the parser",
+    "confirm": "main"
+  }
+}

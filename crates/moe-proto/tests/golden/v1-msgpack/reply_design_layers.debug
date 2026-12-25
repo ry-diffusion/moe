@@ -1,0 +1,28 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: DesignLayers(
+            DesignLayers {
+                layers: [
+                    DesignLayer {
+                        id: 12,
+                        name: "Home",
+                        kind: "FRAME",
+                        x: 0.0,
+                        y: 0.0,
+                        w: 390.0,
+                        h: 844.0,
+                    },
+                ],
+                truncated: false,
+            },
+        ),
+    },
+}

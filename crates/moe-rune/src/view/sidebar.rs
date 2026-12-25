@@ -32,7 +32,7 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::project;
 use crate::session;
-use crate::tree::{Filter, Mark, Row, Tab, Times, drop_on, folder};
+use crate::tree::{Filter, Mark, Row, Tab, Times, drop_on, folder, unix_now};
 
 const FILTER: &str = "filter";
 const TREE: &str = "sessions";
@@ -382,11 +382,6 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
             _ => drawn,
         }
     })
-}
-
-pub(super) fn unix_now() -> i64 {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    since.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// How long ago something happened in a row, and when its usage limit ends, as words.

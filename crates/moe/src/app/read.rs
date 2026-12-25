@@ -431,7 +431,7 @@ impl moe_ui::shell::ShellReads for Moe {
     }
 
     fn side_of(&self, sid: u64) -> Option<u64> {
-        self.panels.side.get(&sid).copied()
+        self.panels.side_of(sid)
     }
 
     fn side_input(&self) -> &gpui::Entity<gpui::component::input::TextareaState> {

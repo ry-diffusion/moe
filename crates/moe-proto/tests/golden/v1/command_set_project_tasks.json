@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "set_project_tasks",
+  "data": {
+    "project": "/work/demo",
+    "text": "[[task]]\nname = \"test\"\ncmd = \"make test\"\n"
+  }
+}

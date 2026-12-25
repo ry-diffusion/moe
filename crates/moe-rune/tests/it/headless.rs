@@ -118,6 +118,31 @@ fn every_state_is_drawn() {
         ("finding", "3", "1 / 2"),
         ("find-failed", "3", "A busca falhou + falha de exemplo"),
         ("rewind", "3", "rewind-both + O Moe guarda antes uma cópia"),
+        ("rewind-chat", "3", "rewind-chat + Não há checkpoint"),
+        (
+            "rewind-old-host",
+            "3",
+            "rewind-both + O Moe guarda antes uma cópia",
+        ),
+        ("things-old-host", "3", "item-18"),
+        ("working", "3", "cargo test --all + 1h01m"),
+        (
+            "broken",
+            "3",
+            "Erro de conexão + the agent exited + message-retry-4",
+        ),
+        ("pictures-wait", "3", "Carregando imagem… + Imagem 3"),
+        (
+            "artifacts",
+            "3",
+            "Um painel da loja + HTML · v2 + Documento · v1 + Gráfico · v3 + Mermaid · v1",
+        ),
+        ("artifact-page", "3", "artifact-open-1 + Três vendas hoje"),
+        ("artifact-text", "3", "copy-artifact-2 + Primeiro as"),
+        ("artifact-drawing", "3", "artifact-open-3 + Diagrama · v1"),
+        ("artifact-chart", "3", "Vendas do mês + \"artifact-chart\""),
+        ("artifact-bad-chart", "3", "Não deu pra ler o JSON"),
+        ("artifact-diff", "3", "+cor: verde; + -cor: azul;"),
         ("run-output", "3", "test vitrine + aqui está só o fim"),
         ("plan", "3", "Primeira parte + Medir de novo"),
         ("detail-menu", "3", "detail-verbose"),
@@ -126,7 +151,8 @@ fn every_state_is_drawn() {
         ("things", "3", "item-18"),
         ("things-open", "3", "Compactando"),
         ("thinking", "3", "thinking"),
-        ("starting", "3", "Iniciando Claude Code…"),
+        ("thinking-long", "3", "\"thinking\" + 1h01m"),
+        ("starting", "3", "Iniciando Claude Code… + 1h01m"),
         ("queue", "3", "Entrando no turno"),
         ("group", "3", "usou 3 ferramentas"),
         ("permission", "3", "Permitir uma vez"),
@@ -271,6 +297,48 @@ fn the_plus_of_a_project_is_drawn_under_the_pointer() {
         });
         assert_ne!(images[0], images[1], "{theme}: nothing shows");
     }
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build has the headless flags only with the feature `rune/tooling`"
+)]
+fn the_consequences_of_the_open_card_are_reached_by_scrolling() {
+    let script = out("to-consequences.json");
+    std::fs::write(
+        &script,
+        r#"[{"t":2.0,"type":"wheel","x":600,"y":400,"dy":-420}]"#,
+    )
+    .unwrap();
+    let images = ["light", "dark"].map(|theme| {
+        let png = out(&format!("board-consequences-end-{theme}.png"));
+        run(&[
+            "--scene",
+            "board-consequences",
+            "--theme",
+            theme,
+            "--at",
+            "4",
+            "--snap",
+            &png,
+            "--script",
+            &script,
+        ]);
+        let still = out(&format!("board-consequences-top-{theme}.png"));
+        run(&[
+            "--scene",
+            "board-consequences",
+            "--theme",
+            theme,
+            "--at",
+            "4",
+            "--snap",
+            &still,
+        ]);
+        (std::fs::read(&png).unwrap(), std::fs::read(&still).unwrap())
+    });
+    assert!(images.iter().all(|(end, top)| end != top), "nothing moved");
 }
 
 #[test]

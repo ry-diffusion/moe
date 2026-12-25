@@ -56,6 +56,19 @@ pub enum Scenario {
     Cards,
     Things,
     Thinking,
+    /// The agent has been at several steps for an hour.
+    Working,
+    /// It has been thinking for as long.
+    ThinkingLong,
+    /// An artifact of each kind.
+    Artifacts,
+    /// The agent failed, and the error is not in what is here of the conversation.
+    Broken,
+    /// The pictures never come.
+    PicturesNoAnswer,
+    /// [`Scenario::Things`] and [`Scenario::Queue`] on a Host from before MOE-1179: it tells nothing of the items besides them.
+    OldThings,
+    OldQueue,
     /// The agent of a conversation that ended with an answer is starting again.
     Starting,
     /// The one where it was asked, with messages that wait for the agent; and a chat with several participants.
@@ -83,8 +96,15 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::ConversationEmpty => Vec::new(),
         Scenario::Steps => kinds::steps(),
         Scenario::Cards => kinds::cards(),
-        Scenario::Things => kinds::things(),
-        Scenario::Thinking | Scenario::Queue => kinds::thinking(),
+        Scenario::Things | Scenario::OldThings => kinds::things(),
+        Scenario::Working => kinds::working(),
+        Scenario::Artifacts => kinds::artifacts(),
+        Scenario::PicturesNoAnswer => kinds::pictures(),
+        Scenario::Thinking
+        | Scenario::ThinkingLong
+        | Scenario::Queue
+        | Scenario::OldQueue
+        | Scenario::Broken => kinds::thinking(),
         Scenario::Permission => [kinds::thinking(), vec![kinds::wants_to_run()]].concat(),
         Scenario::Form => [kinds::thinking(), vec![kinds::asks_a_form()]].concat(),
         Scenario::Starting => kinds::thinking().drain(..3).collect(),
@@ -201,9 +221,33 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
             };
             (projects, (0..500).map(one).collect())
         }
+        Scenario::Working | Scenario::ThinkingLong => {
+            let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
+            sessions[0].place.get_or_insert_default().turn_started = Some(ago(61));
+            (projects(), sessions)
+        }
+        Scenario::Broken => {
+            let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
+            sessions[0].status = SessionStatus::Idle;
+            let place = sessions[0].place.get_or_insert_default();
+            place.failed = true;
+            place.failure = Some("the agent exited".into());
+            place.turn_started = None;
+            (projects(), sessions)
+        }
+        Scenario::OldThings | Scenario::OldQueue => {
+            let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
+            for place in sessions.iter_mut().filter_map(|s| s.place.as_mut()) {
+                (place.last_activity, place.asleep_until) = (None, None);
+                (place.failed, place.failure) = (false, None);
+                (place.turn_started, place.model) = (None, None);
+            }
+            (projects(), sessions)
+        }
         Scenario::Starting => {
             let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
             sessions[0].status = SessionStatus::Connecting;
+            sessions[0].place.get_or_insert_default().turn_started = Some(ago(61));
             (projects(), sessions)
         }
         Scenario::Group => {
@@ -543,7 +587,7 @@ impl TestHost {
             sessions,
             branch: BRANCHES[0].into(),
             notices: notices(),
-            queue: if scenario == Scenario::Queue {
+            queue: if matches!(scenario, Scenario::Queue | Scenario::OldQueue) {
                 kinds::queue()
             } else {
                 Vec::new()
@@ -1110,6 +1154,7 @@ impl Client for TestClient {
                     Scenario::ConversationNoAnswer
                 ) | (Command::SearchSessions { .. }, Scenario::SearchNoAnswer)
                     | (Command::BoardSnapshot { .. }, Scenario::BoardNoAnswer)
+                    | (Command::GetBlob { .. }, Scenario::PicturesNoAnswer)
                     | (
                         Command::GetTranscriptPage {
                             before: Some(_),
@@ -1183,14 +1228,17 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             let end = before.unwrap_or(total).min(total);
             let start = end.saturating_sub(*limit);
             let items = (start..).zip(all.into_iter().skip(start).take(end - start));
+            let items: Vec<_> = items
+                .map(|(index, item)| IndexedItem { index, item })
+                .collect();
+            let told = !matches!(scenario, Scenario::OldThings | Scenario::OldQueue);
+            let details = told.then(|| details(&items));
             Ok(TranscriptPage {
-                items: items
-                    .map(|(index, item)| IndexedItem { index, item })
-                    .collect(),
+                items,
                 total,
                 has_more: start > 0,
                 loaded: true,
-                ..TranscriptPage::default()
+                ..details.unwrap_or_default()
             }
             .into())
         }
@@ -1258,6 +1306,32 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
         }
         .into()),
         _ => Err(ProtoError::new(ErrorCode::Forbidden, "not here")),
+    }
+}
+
+/// What the real one says of these items besides them. The files were kept before every message but the first.
+fn details(items: &[IndexedItem]) -> TranscriptPage {
+    let made = kinds::made();
+    let of = |i: &IndexedItem| match &i.item {
+        Item::Artifact { id, version } => made
+            .iter()
+            .find(|a| a.id == *id && a.version == *version)
+            .cloned(),
+        _ => None,
+    };
+    let mine = |i: &&IndexedItem| i.index > 0 && matches!(i.item, Item::User { system: None, .. });
+    let sizes = [
+        (kinds::picture(), (320, 180)),
+        (kinds::tall_picture(), (300, 900)),
+        (kinds::small_picture(), (40, 20)),
+    ];
+    TranscriptPage {
+        artifacts: items.iter().filter_map(of).collect(),
+        image_sizes: sizes
+            .map(|(img, size)| (img.sha256().to_string(), size))
+            .into(),
+        checkpoints: items.iter().filter(mine).map(|i| i.index).collect(),
+        ..TranscriptPage::default()
     }
 }
 

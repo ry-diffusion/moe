@@ -180,6 +180,7 @@ impl Host {
             Command::GetSessionDigest { session_id } | Command::ExportSession { session_id } | Command::ForkSession { session_id } => session_id,
             // Card #1150: what names an item, or reads or replaces the whole conversation.
             Command::GetComposer { session_id }
+            | Command::SendSideChat { session_id, .. }
             | Command::FindInSession { session_id, .. }
             | Command::ForkSessionAt { session_id, .. }
             | Command::RewindSession { session_id, .. }

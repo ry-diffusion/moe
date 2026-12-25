@@ -210,7 +210,7 @@ impl Moe {
         match self.open_term_tab(sid, &folder, title, false, 30, 110) {
             Ok(tab) => {
                 tracing::info!(sid, tab, cmd, step = ?id, "setup step started in a terminal tab");
-                if let Some(t) = self.panels.terms.get(&sid).and_then(|v| v.iter().find(|t| t.id == tab)) {
+                if let Some(t) = self.panels.terms.lock().find(sid, Some(&tab.to_string())) {
                     t.term.write(format!("{cmd}\r").as_bytes());
                 }
                 if let Some(Stage::Setup(s)) = self.create.as_mut().map(|c| &mut c.stage) {
@@ -233,7 +233,7 @@ impl Moe {
     pub fn setup_stop(&mut self, cx: &mut Context<Self>) {
         let Some(Stage::Setup(s)) = self.create.as_mut().map(|c| &mut c.stage) else { return };
         if let Some((sid, tab)) = s.serve_tab.take()
-            && let Some(t) = self.panels.terms.get(&sid).and_then(|v| v.iter().find(|t| t.id == tab))
+            && let Some(t) = self.panels.terms.lock().find(sid, Some(&tab.to_string()))
         {
             t.term.write(b"\x03");
         }

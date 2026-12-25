@@ -14,23 +14,12 @@ impl Moe {
             return;
         }
         self.panels.side_input.update(cx, |s, cx| s.set_value("", window, cx));
-        let existing = self.panels.side.get(&main).copied().filter(|id| self.sessions().get(*id).is_some());
+        let existing = self.panels.side_of(main).filter(|id| self.sessions().get(*id).is_some());
         let id = if let Some(id) = existing { id } else {
             let Some((agent, cwd, title, context)) = self.side_fork_source(main) else { return };
             let id = self.create_session(agent, cwd, Some(main), cx);
-            // Claude's /btw: a quiet fork on a small model, no orchestrator, never
-            // auto-approved, and nothing it says goes back to the main conversation.
-            self.post_edit(id, moe_host::edit::SessionEdit::Assign(moe_host::edit::Assign {
-                role: Some("side"),
-                title: Some(format!("↳ {title}")),
-                level: Some(moe_core::Level::Off),
-                side_defaults: true,
-                preamble: Some(format!(
-                    "## The user forked this session from another session\n\nThe user forked this session at this point to ask something on the side; continue from here on whatever they ask. Nothing you say here is reported automatically to the original session this conversation was forked from. Do not change files or run anything with side effects unless the user here asks for it explicitly.\n\n--- the conversation so far ---\n{context}"
-                )),
-                ..Default::default()
-            }));
-            self.panels.side.insert(main, id);
+            self.post_edit(id, moe_host::edit::SessionEdit::Assign(moe_host::sessions::side_assign(&title, &context)));
+            self.panels.sides().insert(main, id);
             tracing::info!(main, side = id, "side chat started");
             id
         };

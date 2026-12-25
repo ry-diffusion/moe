@@ -48,8 +48,6 @@ pub struct Ui {
     pub dequeued_rows: RefCell<HashMap<(u64, usize), Instant>>,
     /// How many of your messages each session had queued at the last frame.
     pub queued_seen: RefCell<HashMap<u64, usize>>,
-    /// The transcript of card #734 (no avatars, cut messages, quiet tool lines); false is the look of before (`MOE_CHAT_LOOK=0`, ADR 0108).
-    pub chat_look: bool,
     /// The chat's style (card #756): read by every row at every frame. Set it with [`Ui::set_style`].
     pub style: crate::chat_look::Style,
     /// The message of yours the pointer is over (its row key): the only one whose actions are drawn (card #734).
@@ -66,8 +64,6 @@ pub struct Ui {
     pub chat_find_wait: bool,
     /// GPU textures of chat images by where their bytes live (card #657); see `read_cache`.
     /// Titles of the board's cards by id: what `#123` in a message links to (the shell refreshes it when the board changes).
-    /// The chibis on screen: their live views, what each session's avatars remember, and the places drawn this frame (card #657).
-    pub avatars: crate::avatar_stage::Avatars,
     /// The Tarefas pane (card #687).
     pub tasks: crate::tasks::TasksState,
     /// The Alterações pane (card #687).
@@ -167,7 +163,6 @@ impl Default for Ui {
             regions: RefCell::new(None),
             dequeued_rows: RefCell::default(),
             queued_seen: RefCell::default(),
-            chat_look: crate::chat_look::enabled(std::env::var(crate::chat_look::ROLLBACK_ENV).ok().as_deref()),
             style: crate::chat_look::Style::default(),
             hover_msg: Cell::new(None),
             band_open: Cell::new(false),
@@ -176,7 +171,6 @@ impl Default for Ui {
             chat_find_matches: Vec::new(),
             chat_find_idx: 0,
             chat_find_wait: false,
-            avatars: crate::avatar_stage::Avatars::default(),
             tasks: crate::tasks::TasksState::default(),
             changes: crate::changes::ChangesState::default(),
             taskmgr: crate::taskmgr::TaskMgrState::default(),

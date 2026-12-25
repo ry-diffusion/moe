@@ -17,6 +17,7 @@ use crate::discover::{control_dir, discover};
 use crate::layers::{Layer, facts, parse_layers};
 use crate::proto::Error;
 
+use moe_core::design::{CommentOp, DesignRead};
 pub use moe_core::design::{Comment, DocInfo, Frame, Outline, Page, Reply, cache_key};
 
 const QUICK: Duration = Duration::from_secs(10);
@@ -86,6 +87,25 @@ impl Source {
                 Ok(Outline { pages, current_page: None, revision: mtime.map_or(0, |d| d.as_nanos() as u64) })
             }
         }
+    }
+
+    /// What the Design pane shows: `want` when it is open, else the document in front.
+    pub fn read(&self, want: Option<&str>) -> Result<DesignRead, Error> {
+        let docs = self.docs()?;
+        let doc = want.filter(|w| docs.iter().any(|x| x.id == *w)).map(str::to_string).or_else(|| docs.iter().find(|x| x.active).or(docs.first()).map(|x| x.id.clone())).ok_or(Error::NoFigcraft)?;
+        let outline = self.outline(&doc)?;
+        let comments = self.comments(&doc).unwrap_or_default();
+        Ok(DesignRead { docs, doc, outline, comments, is_app: self.is_app() })
+    }
+
+    /// Changes the comments as the user, and reads them again.
+    pub fn comment(&self, doc: &str, op: &CommentOp) -> Result<Vec<Comment>, Error> {
+        match op {
+            CommentOp::Reply { id, text } => self.reply_comment(doc, *id, text, None)?,
+            CommentOp::Resolve { id, resolved } => self.resolve_comment(doc, *id, *resolved, None)?,
+            CommentOp::Add { page, frame, x, y, text } => self.add_comment(doc, *page, *frame, *x, *y, text, None)?,
+        }
+        self.comments(doc)
     }
 
     /// The page name, frame name and revision of `frame` in `doc`, or None when it is not there.

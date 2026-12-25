@@ -235,6 +235,16 @@ impl crate::host::Host {
     }
 }
 
+/// Saves the setting of the blast radius alone, after every save queued before it, as [`crate::host::Host::save_projects`] does.
+pub fn save_blast_radius(on: bool) {
+    crate::store::send("save blast radius", move |db| {
+        let stored = db.setting("app")?.or_else(|| std::fs::read_to_string(data_dir().join("settings.json")).ok());
+        let mut v: serde_json::Value = stored.and_then(|t| serde_json::from_str(&t).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!(Settings::default()));
+        v["feat_blast_radius"] = on.into();
+        db.set_setting("app", &v.to_string())
+    });
+}
+
 /// The key of the remote-listener preference (ADR 0064 item 4: a setting opens nothing by itself).
 const REMOTE_KEY: &str = "remote.enabled";
 
@@ -641,6 +651,15 @@ mod chat_style_tests {
         let back = Settings::from_json(&saved);
         assert_eq!((back.chat_style.as_deref(), back.lang.as_deref()), (Some("antigravity"), Some("en")));
         assert_eq!(Settings::from_json(r#"{"chat_style": "moe-classic"}"#).chat_style.as_deref(), Some("moe-classic"), "an unknown name is kept; the reader falls back");
+    }
+
+    /// Card #755: a file that names what is gone (the look of before) loads: the key nobody reads is passed over and the rest
+    /// of the file is kept. The style it names falls back to the default in `moe_ui::chat_look::Style::from_setting`.
+    #[test]
+    fn a_file_that_names_the_removed_look_loads() {
+        let old = r#"{"lang": "en", "chat_look": false, "chat_style": "character"}"#;
+        let s = Settings::from_json(old);
+        assert_eq!((s.lang.as_deref(), s.chat_style.as_deref()), (Some("en"), Some("character")));
     }
 }
 

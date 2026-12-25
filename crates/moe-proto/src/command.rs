@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, MigrateScope, QueuedAction, Remember, SessionStatus};
+use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, LineComment, MigrateScope, QueuedAction, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
@@ -287,8 +287,12 @@ pub enum Command {
     /// Refused with `not_found` when there is no such decision and `conflict` when it was overturned already.
     CouncilOverturn { decision: i64 },
 
-    // Terminal.
+    // Terminal. The tabs are the Host's (card MOE-1105); the `term` stream kind of ADR 0081 is a shell of the connection alone.
+    /// A new tab of the session with the user's shell. `cwd` is a folder inside the session's own, which is also the default.
     TermOpen {
+        /// Without it the command is refused. Additive in v1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -532,6 +536,115 @@ pub enum Command {
     PreviewGithubBoard { project: String },
     /// Says that the card's spec may be shown on GitHub, or not any more.
     SetCardPublic { card: i64, public: bool },
+
+    // The side panels (card MOE-1105, stage 6 of the Rune app). Terminal and tasks.
+    /// The Terminal tabs of a session, the agent's too.
+    ListTermTabs { session_id: String },
+    /// The screen of a tab. With `since`, waits up to `wait_ms` (5 seconds at most) for the screen to change.
+    ReadTerm {
+        tab: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait_ms: Option<u32>,
+    },
+    /// A tab that follows one of the session's tasks: the one it has, or a new one. Answers `TermOpened`.
+    OpenTaskTerminal { session_id: String, task: String },
+    /// The tasks a project has, and the text of its `.moe/tasks.toml`.
+    ListProjectTasks { project: String },
+    /// MCP `run_task`, asked for by the user in this session.
+    RunTask {
+        session_id: String,
+        name: String,
+        /// Plain words, never shell.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        args: String,
+        /// The machine: a name of `ListPlaces`, or `local`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<String>,
+        /// The user said yes to a task that asks for it (a deploy).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        approved: bool,
+    },
+    /// Writes the project's `.moe/tasks.toml` and commits it on the base branch, as [`Self::SetProjectRules`] does.
+    SetProjectTasks { project: String, text: String },
+
+    // The changes of a session's checkout (card MOE-1105).
+    GetChanges { session_id: String },
+    /// `path` as `GetChanges` gives it.
+    GetFileDiff { session_id: String, path: String },
+    /// Puts files in the next commit, or takes them out of it; no path is all of them.
+    StageChanges {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<String>,
+        staged: bool,
+    },
+    /// Commits what is staged. On a base branch, `confirm` names the branch the user said yes to.
+    CommitChanges {
+        session_id: String,
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm: Option<String>,
+    },
+    /// Pushes the branch, never by force.
+    PushChanges { session_id: String },
+    /// The page that opens a pull request for the pushed branch: the client opens it in the browser of whoever asked.
+    GetPullRequestPage { session_id: String },
+    /// Sends the comments to the session's agent as one message.
+    ReviewChanges { session_id: String, comments: Vec<LineComment> },
+    /// What else the changes touch: who calls what changed, and what is risky in it.
+    GetBlastRadius { session_id: String },
+    /// Turns that analysis on or off (a setting).
+    SetBlastRadius { on: bool },
+
+    // The task manager (card MOE-1105). `Stop` stops a session.
+    GetMachineUse,
+    /// Reads the disk: may take minutes.
+    MeasureDisk,
+    /// Ends a process of `GetMachineUse` that says `can_end`, with everything below it. Refused when the pid is another program's by now.
+    EndProcess { pid: u32, name: String },
+    /// Deletes the checkout of a done card. Refused while it has changes that are not committed.
+    RemoveWorktree { card: i64 },
+
+    // The Design pane (card MOE-1105). Only what is open in `FigCraft` on the host's computer, or the project's own file.
+    /// The documents and what is in one of them: `doc` by its id, else the one in front.
+    GetDesign {
+        project: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        doc: Option<String>,
+    },
+    /// A picture of one frame, for the pane and for comparing.
+    RenderDesign { project: String, doc: String, frame: i64, scale: f32 },
+    GetDesignLayers { project: String, doc: String, frame: i64 },
+    /// Selects a layer in the app and answers what it looks like, in a line.
+    PickDesignLayer { project: String, doc: String, layer: i64 },
+    /// As the user, pinned at a point of the page.
+    AddDesignComment { project: String, doc: String, page: i64, frame: i64, x: f64, y: f64, text: String },
+    ReplyDesignComment { project: String, doc: String, comment: i64, text: String },
+    ResolveDesignComment { project: String, doc: String, comment: i64, resolved: bool },
+    /// Opens the prototype on the host's own screen.
+    PreviewDesign { project: String, doc: String },
+
+    // What plugins draw (card MOE-1105).
+    GetPluginUi {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+    GetPluginView { plugin: String, id: String },
+    /// A press on something the plugin draws now; answered when the plugin ended its work.
+    RunPluginAction {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        plugin: String,
+        action: String,
+    },
+    PressAgentBand { session_id: String, plugin: String, handle: u64 },
+
+    // The side chat (card MOE-1105): a session of its own, read and answered like any other.
+    GetSideChat { session_id: String },
+    /// Starts it on the first message, with the conversation so far as its context.
+    SendSideChat { session_id: String, message: String },
 }
 
 impl Command {
@@ -558,6 +671,10 @@ impl Command {
         "set_github_board",
         "preview_github_board",
         "set_card_public",
+        "list_term_tabs", "read_term", "open_task_terminal", "list_project_tasks", "run_task", "set_project_tasks",
+        "get_changes", "get_file_diff", "stage_changes", "commit_changes", "push_changes", "get_pull_request_page", "review_changes", "get_blast_radius", "set_blast_radius",
+        "get_machine_use", "measure_disk", "end_process", "remove_worktree",
+        "get_design", "render_design", "get_design_layers", "pick_design_layer", "add_design_comment", "reply_design_comment", "resolve_design_comment", "preview_design", "get_plugin_ui", "get_plugin_view", "run_plugin_action", "press_agent_band", "get_side_chat", "send_side_chat",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -680,6 +797,39 @@ impl Command {
             Command::SetGithubBoard { .. } => "set_github_board",
             Command::PreviewGithubBoard { .. } => "preview_github_board",
             Command::SetCardPublic { .. } => "set_card_public",
+            Command::ListTermTabs { .. } => "list_term_tabs",
+            Command::ReadTerm { .. } => "read_term",
+            Command::OpenTaskTerminal { .. } => "open_task_terminal",
+            Command::ListProjectTasks { .. } => "list_project_tasks",
+            Command::RunTask { .. } => "run_task",
+            Command::SetProjectTasks { .. } => "set_project_tasks",
+            Command::GetChanges { .. } => "get_changes",
+            Command::GetFileDiff { .. } => "get_file_diff",
+            Command::StageChanges { .. } => "stage_changes",
+            Command::CommitChanges { .. } => "commit_changes",
+            Command::PushChanges { .. } => "push_changes",
+            Command::GetPullRequestPage { .. } => "get_pull_request_page",
+            Command::ReviewChanges { .. } => "review_changes",
+            Command::GetBlastRadius { .. } => "get_blast_radius",
+            Command::SetBlastRadius { .. } => "set_blast_radius",
+            Command::GetMachineUse => "get_machine_use",
+            Command::MeasureDisk => "measure_disk",
+            Command::EndProcess { .. } => "end_process",
+            Command::RemoveWorktree { .. } => "remove_worktree",
+            Command::GetDesign { .. } => "get_design",
+            Command::RenderDesign { .. } => "render_design",
+            Command::GetDesignLayers { .. } => "get_design_layers",
+            Command::PickDesignLayer { .. } => "pick_design_layer",
+            Command::AddDesignComment { .. } => "add_design_comment",
+            Command::ReplyDesignComment { .. } => "reply_design_comment",
+            Command::ResolveDesignComment { .. } => "resolve_design_comment",
+            Command::PreviewDesign { .. } => "preview_design",
+            Command::GetPluginUi { .. } => "get_plugin_ui",
+            Command::GetPluginView { .. } => "get_plugin_view",
+            Command::RunPluginAction { .. } => "run_plugin_action",
+            Command::PressAgentBand { .. } => "press_agent_band",
+            Command::GetSideChat { .. } => "get_side_chat",
+            Command::SendSideChat { .. } => "send_side_chat",
         }
     }
 }

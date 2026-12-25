@@ -316,7 +316,8 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Cards => "cards-retry",
         Read::Card(_) => "card-retry",
         Read::CardLog(_) => "card-log-retry",
-        Read::Digest(_)
+        Read::Details(..)
+        | Read::Digest(_)
         | Read::Search(_)
         | Read::Branches(_)
         | Read::Places(_)

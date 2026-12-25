@@ -23,6 +23,21 @@ pub fn fork_preamble(s: &Session) -> String {
 pub const CONTEXT_CHARS: usize = 400_000;
 
 /// [`transcript_markdown`] cut to its last [`CONTEXT_CHARS`], for a fork, a rewind or a side chat to send to the agent.
+pub fn side_assign(main_title: &str, context: &str) -> crate::edit::Assign {
+    // Claude's /btw: a quiet fork on a small model, no orchestrator, never auto-approved, and nothing it says goes back to the main
+    // conversation.
+    crate::edit::Assign {
+        role: Some("side"),
+        title: Some(format!("↳ {main_title}")),
+        level: Some(moe_core::Level::Off),
+        side_defaults: true,
+        preamble: Some(format!(
+            "## The user forked this session from another session\n\nThe user forked this session at this point to ask something on the side; continue from here on whatever they ask. Nothing you say here is reported automatically to the original session this conversation was forked from. Do not change files or run anything with side effects unless the user here asks for it explicitly.\n\n--- the conversation so far ---\n{context}"
+        )),
+        ..Default::default()
+    }
+}
+
 pub fn transcript_context(s: &Session) -> String {
     let md = transcript_markdown(s);
     let skip = md.chars().count().saturating_sub(CONTEXT_CHARS);
@@ -193,6 +208,7 @@ impl Host {
         let gone: HashSet<u64> = ids.into_iter().collect();
         let keys = self.sessions.iter().filter(|s| gone.contains(&s.id)).map(|s| s.key.clone()).collect();
         self.sessions.retain(|s| !gone.contains(&s.id));
+        self.terminals.lock().close(|sid, _| gone.contains(&sid));
         self.coord_queue.retain(|id, _| !gone.contains(id));
         self.coord_later.retain(|id, _| !gone.contains(id));
         self.persist_pending();

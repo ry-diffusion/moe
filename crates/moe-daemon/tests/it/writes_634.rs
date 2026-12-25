@@ -506,3 +506,80 @@ fn the_conversation_commands_need_control_and_the_local_ones_the_host_itself() {
         assert_eq!(outcomes("boss", kind).last().map(String::as_str), Some("ok"), "{kind}");
     }
 }
+
+/// Card MOE-1105: the panel commands a control device may send, on a session, tab or project that does not exist.
+fn panel_control(session: &str) -> Vec<Command> {
+    let id = || session.to_string();
+    let project = || "/nonexistent/1105".to_string();
+    vec![
+        Command::TermOpen { session_id: Some(id()), cwd: None, title: None },
+        Command::TermInput { tab: "0".into(), data: "aGk=".into() },
+        Command::TermResize { tab: "0".into(), cols: 80, rows: 20 },
+        Command::TermClose { tab: "0".into() },
+        Command::ListTermTabs { session_id: id() },
+        Command::ReadTerm { tab: "0".into(), since: None, wait_ms: None },
+        Command::OpenTaskTerminal { session_id: id(), task: "none".into() },
+        Command::ListProjectTasks { project: project() },
+        Command::RunTask { session_id: id(), name: "test".into(), args: String::new(), on: None, approved: false },
+        Command::GetChanges { session_id: id() },
+        Command::GetFileDiff { session_id: id(), path: "a.rs".into() },
+        Command::StageChanges { session_id: id(), paths: vec![], staged: true },
+        Command::CommitChanges { session_id: id(), message: "m".into(), confirm: None },
+        Command::PushChanges { session_id: id() },
+        Command::GetPullRequestPage { session_id: id() },
+        Command::ReviewChanges { session_id: id(), comments: vec![moe_proto::LineComment { path: "a.rs".into(), line: 1, removed: false, text: "x".into(), comment: "y".into() }] },
+        Command::GetBlastRadius { session_id: id() },
+        Command::EndProcess { pid: 1, name: "init".into() },
+        Command::RemoveWorktree { card: -1 },
+        Command::GetDesign { project: project(), doc: None },
+        Command::RenderDesign { project: project(), doc: "1".into(), frame: 1, scale: 1. },
+        Command::GetDesignLayers { project: project(), doc: "1".into(), frame: 1 },
+        Command::PickDesignLayer { project: project(), doc: "1".into(), layer: 1 },
+        Command::AddDesignComment { project: project(), doc: "1".into(), page: 1, frame: 1, x: 0., y: 0., text: "t".into() },
+        Command::ReplyDesignComment { project: project(), doc: "1".into(), comment: 1, text: "t".into() },
+        Command::ResolveDesignComment { project: project(), doc: "1".into(), comment: 1, resolved: true },
+        Command::GetSideChat { session_id: id() },
+        Command::SendSideChat { session_id: id(), message: "m".into() },
+    ]
+}
+
+/// Card MOE-1105, ADR 0064: what is a setting, or happens on the host's own screen.
+fn panel_local(project: &str) -> Vec<Command> {
+    vec![
+        Command::SetProjectTasks { project: project.into(), text: "# SECRET".into() },
+        Command::SetBlastRadius { on: false },
+        Command::PreviewDesign { project: project.into(), doc: "1".into() },
+        Command::GetPluginUi { session_id: None },
+        Command::GetPluginView { plugin: "p".into(), id: "v".into() },
+        Command::RunPluginAction { session_id: None, plugin: "p".into(), action: "SECRET".into() },
+        Command::PressAgentBand { session_id: "chat-634".into(), plugin: "p".into(), handle: 1 },
+    ]
+}
+
+#[test]
+fn the_panel_commands_need_control_and_the_local_ones_the_host_itself() {
+    let rig = Rig::new("moe-1105-ws");
+    let (mut watcher, mut boss) = (rig.pair(Scope::Read, "watcher"), rig.pair(Scope::Control, "boss"));
+    let dir = rig.fake.dir.display().to_string();
+    for cmd in panel_control("chat-634").into_iter().chain(panel_local(&dir)) {
+        let kind = cmd.kind();
+        assert_eq!(code(watcher.ask(cmd)), ErrorCode::Forbidden, "{kind}");
+        assert_eq!(rig.audit_of("watcher", kind).last().map(|l| l.0.clone()), Some("denied".into()), "{kind}");
+    }
+    for cmd in panel_local(&dir) {
+        let kind = cmd.kind();
+        assert!(!moe_daemon::policy::target_of(&cmd).unwrap_or_default().contains("SECRET"), "{kind}");
+        let e = boss.ask(cmd).expect_err(kind);
+        assert!(e.code == ErrorCode::Forbidden && e.message.contains("only on the host itself"), "{kind}: {e}");
+    }
+    assert!(!rig.fake.dir.join(".moe/tasks.toml").exists(), "nothing ran");
+    // Control goes through the policy: the refusal is the Host's, with its reason.
+    for cmd in panel_control("nobody") {
+        let kind = cmd.kind();
+        let e = boss.ask(cmd).expect_err(kind);
+        assert!(e.reason.is_some(), "{kind}: {e:?}");
+    }
+    // A folder outside the projects is refused before the Host hears of it.
+    let e = boss.ask(Command::TermOpen { session_id: Some("chat-634".into()), cwd: Some("/".into()), title: None }).expect_err("outside");
+    assert_eq!(e.code, ErrorCode::Forbidden, "{e}");
+}

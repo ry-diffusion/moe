@@ -332,6 +332,9 @@ pub fn git_branch(dir: &std::path::Path) -> Option<String> {
     if out.status.success() && !b.is_empty() {
         return Some(b);
     }
+    if let Some(b) = crate::orchestra::hold::checked_out(dir) {
+        return Some(b);
+    }
     let out = std::process::Command::new("git").args(["rev-parse", "--short", "HEAD"]).current_dir(dir).output().ok()?;
     let b = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !b.is_empty()).then_some(b)
@@ -343,6 +346,14 @@ pub fn ago(t: std::time::SystemTime) -> String {
 }
 
 impl Session {
+    /// A press on the band the agent drew, sent back to its engine. False when no agent runs.
+    pub fn press_agent_band(&self, plugin: &str, handle: u64) -> bool {
+        let (Some(c), Some(a)) = (&self.client, &self.acp_id) else { return false };
+        tracing::info!(plugin, handle, "agent band press");
+        c.notify("_moe/ui_press", serde_json::json!({"sessionId": a, "plugin": plugin, "handle": handle}));
+        true
+    }
+
     pub fn new(id: u64, agent: AgentKind, cwd: PathBuf, level: Level) -> Self {
         Session {
             id,

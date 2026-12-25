@@ -297,7 +297,6 @@ perm-acceptEdits = Accept edits
 perm-plan = Plan
 perm-auto = Auto
 perm-bypassPermissions = Bypass permissions
-ago = { $t } ago
 u-fork = Fork from here
 u-retry = Retry
 u-edit = Edit

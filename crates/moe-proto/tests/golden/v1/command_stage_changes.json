@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "stage_changes",
+  "data": {
+    "session_id": "a1b2c3",
+    "paths": [
+      "src/a.rs"
+    ],
+    "staged": true
+  }
+}

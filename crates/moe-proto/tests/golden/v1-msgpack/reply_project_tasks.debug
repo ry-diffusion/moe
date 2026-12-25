@@ -1,0 +1,27 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: ProjectTasks(
+            ProjectTasksReply {
+                tasks: [
+                    ProjectTask {
+                        name: "test",
+                        cmd: "make test",
+                        kind: Test,
+                        on: None,
+                        confirm: false,
+                    },
+                ],
+                text: "[[task]]\nname = \"test\"\ncmd = \"make test\"\n",
+                error: None,
+            },
+        ),
+    },
+}

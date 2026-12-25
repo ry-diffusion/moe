@@ -1,6 +1,6 @@
 # The chrome draws no character; the avatar modules stay only for the group chat and the transcript rollback (amends ADR 0108)
 
-Status: accepted
+Status: accepted (amended by [ADR 0164](0164-no-character-is-drawn-anywhere-the-group-chat-shows-an-initi.md))
 Date: 2026-12-19
 Card: #732
 

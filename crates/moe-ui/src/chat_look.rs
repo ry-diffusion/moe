@@ -2,8 +2,6 @@
 //! rules the rows share (when a message of yours is cut, what a tool line names, the date under a message). The rows themselves are in
 //! `items`, `tools`, `ask` and `chat`; they read the numbers from here, so the document and the code cannot drift apart silently.
 //!
-//! A rollback switch stays until the look is approved (ADR 0108): `MOE_CHAT_LOOK=0` draws the transcript as it was before the card.
-//!
 //! The look has styles (card #756, ADR 0112): [`Style`] names them and [`Style::look`] is the one place that says what each one changes, as a
 //! [`Look`] of numbers and colours the rows read. "Claude" is the look of card #734 unchanged; "Antigravity" is the proposal of card
 //! #770 (`design/propostas/antigravity.figcraft`, frame "tokens"): rounder, roomier, tool lines as pills. Only the appearance differs;
@@ -16,14 +14,6 @@ pub use moe_core::steps::file_name_of;
 
 use crate::scale::LEAD_BASE;
 use crate::theme::{Pal, c, z};
-
-/// Environment switch that goes back to the transcript of before card #734 (avatars included). It leaves in a later card.
-pub const ROLLBACK_ENV: &str = "MOE_CHAT_LOOK";
-
-/// The new look is on unless the rollback variable says `0` (or `off`/`false`).
-pub fn enabled(env: Option<&str>) -> bool {
-    !matches!(env.map(str::trim), Some("0" | "off" | "false"))
-}
 
 /// A style of the chat's look (card #756), picked in Settings › General › Appearance and saved as `chat_style`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -277,45 +267,15 @@ pub const ASK_ROWS_MAX: f32 = 6.5;
 /// past it the pinned card scrolls inside, and the box and the chin stay whole.
 pub const COMPOSER_MAX_SHARE: f32 = 0.85;
 
-/// Where the plugins' status band (chips, numbers, buttons) is drawn. Card #734 took it out of the transcript column; card #732
-/// decides its final home, and this is the one place to change for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StatusPlace {
-    /// Between the transcript and the composer (the look of before).
-    OverComposer,
-    /// Under the composer's chin.
-    ComposerFoot,
-    /// Taken apart (card #732): the numbers (mode, cost, time) sit in the composer's chin beside the model, the actions are a
-    /// menu in the title bar, and only a notice, when there is one, is a quiet line under the chin.
-    Chin,
-}
-
-/// Where the plugins' status band goes in the new look.
-pub const PLUGIN_STATUS: StatusPlace = StatusPlace::Chin;
-
-/// Where the plugins' status band goes: [`PLUGIN_STATUS`] in the new look, over the composer in the look of before.
-pub fn status_place(look: bool) -> StatusPlace {
-    if look { PLUGIN_STATUS } else { StatusPlace::OverComposer }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_switch_is_on_unless_the_variable_says_no() {
-        assert!(enabled(None));
-        assert!(enabled(Some("1")));
-        for off in ["0", "off", "false", " 0 "] {
-            assert!(!enabled(Some(off)), "{off:?}");
-        }
-    }
 
     /// Card #756: the three states of the saved style. Absent or not a known value is the default; only the two names are read.
     #[test]
     fn a_saved_style_is_read_leniently() {
         assert_eq!(Style::from_setting(None), Style::Claude, "absent");
-        for bad in ["", "Antigravity", "experimental", "true", "1", "moe-classic"] {
+        for bad in ["", "Antigravity", "experimental", "true", "1", "moe-classic", "character"] {
             assert_eq!(Style::from_setting(Some(bad)), Style::Claude, "{bad:?} is not a style: the default");
         }
         assert_eq!(Style::from_setting(Some("claude")), Style::Claude);

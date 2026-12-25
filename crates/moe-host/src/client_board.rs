@@ -74,7 +74,7 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
     )
 }
 
-fn closing() -> ProtoError {
+pub(crate) fn closing() -> ProtoError {
     ProtoError::new(ErrorCode::Internal, "the host is not answering")
 }
 
@@ -108,6 +108,15 @@ impl Host {
         self.cached_card(id).ok_or_else(no_card)
     }
 
+    /// A listed project whose checkout no integrate is using.
+    pub(crate) fn free_checkout(&self, project: &str) -> Result<PathBuf, ProtoError> {
+        let dir = self.listed(project)?;
+        if self.integrating.is_some() {
+            return Err(refuse(ErrorCode::Conflict, Reason::IntegrateBusy, "a card is being integrated in this checkout; try again when it is done"));
+        }
+        Ok(dir)
+    }
+
     /// A card that changed without a move: the cache now, the clients, then the board as after any change.
     pub(crate) fn card_edited(&mut self, card: Card) {
         self.put_card_in_cache(&card);
@@ -119,7 +128,7 @@ impl Host {
 }
 
 /// Runs `f` on the Host's actor.
-async fn on<R: Send + 'static>(h: &HostHandle, f: impl FnOnce(&mut Host) -> Result<R, ProtoError> + Send + 'static) -> Result<R, ProtoError> {
+pub(crate) async fn on<R: Send + 'static>(h: &HostHandle, f: impl FnOnce(&mut Host) -> Result<R, ProtoError> + Send + 'static) -> Result<R, ProtoError> {
     h.call_async("board_command", f).await.unwrap_or_else(|| Err(closing()))
 }
 
@@ -268,14 +277,7 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             }
         }
         Command::SetProjectRules { project, text } => {
-            let dir = on(h, move |h| {
-                let dir = h.listed(&project)?;
-                if h.integrating.is_some() {
-                    return Err(refuse(ErrorCode::Conflict, Reason::IntegrateBusy, "a card is being integrated in this checkout; try again when it is done"));
-                }
-                Ok(dir)
-            })
-            .await?;
+            let dir = on(h, move |h| h.free_checkout(&project)).await?;
             smol::unblock(move || write_rules(&dir, &text)).await?;
             h.post(|h| {
                 h.settings_edited();
@@ -485,15 +487,20 @@ async fn integrate_card(h: &HostHandle, id: i64) -> Answer {
 /// Where a project keeps its gates and the rules of its integrations.
 const RULES: &str = ".moe/worktree.toml";
 
-/// Checks and writes the rules, and commits them: a change left in the checkout would hold every integrate. Blocking (git).
-// shortcut: an integrate that starts between the check and the commit finds a dirty checkout and says so, as with an ADR; a lock on the checkout if it ever happens.
+/// Checks and writes the rules. Blocking (git).
 fn write_rules(dir: &Path, text: &str) -> Result<(), ProtoError> {
     let invalid = |e: String| refuse(ErrorCode::BadRequest, Reason::RulesInvalid, e);
     let rules = parse_worktree_scripts(text).map_err(|e| invalid(e.to_string()))?;
     for steps in [&rules.gate_steps, &rules.integrate_gate_steps].into_iter().flatten() {
         gate_plan::parse(steps).map_err(invalid)?;
     }
-    let file = dir.join(RULES);
+    write_project_file(dir, RULES, text, "chore: change the project's integration rules")
+}
+
+/// Writes a file of the project's `.moe` and commits it: a change left in the checkout would hold every integrate. Blocking (git).
+// shortcut: an integrate that starts between the check and the commit finds a dirty checkout and says so, as with an ADR; a lock on the checkout if it ever happens.
+pub(crate) fn write_project_file(dir: &Path, name: &str, text: &str, msg: &str) -> Result<(), ProtoError> {
+    let file = dir.join(name);
     let old = std::fs::read(&file).ok();
     if old.as_deref() == Some(text.as_bytes()) {
         return Ok(());
@@ -503,17 +510,17 @@ fn write_rules(dir: &Path, text: &str) -> Result<(), ProtoError> {
         std::fs::write(&file, text)
     };
     // A file git ignores never dirties the checkout, so there is nothing to commit.
-    if git(dir, &["check-ignore", "-q", RULES]).is_ok() {
+    if git(dir, &["check-ignore", "-q", name]).is_ok() {
         return save().map_err(|e| not_saved(e.to_string()));
     }
     if !adr_on_base(dir, base_branch(dir).as_deref()) || checkout_dirty(dir) {
         return Err(refuse(ErrorCode::Conflict, Reason::CheckoutNotReady, "the checkout is not on the base branch, or has changes that are not committed"));
     }
     save().map_err(|e| not_saved(e.to_string()))?;
-    let commit = AdrCommit { touched: vec![file.clone()], msg: "chore: change the project's integration rules".into() };
+    let commit = AdrCommit { touched: vec![file.clone()], msg: msg.into() };
     commit_adr_retrying(dir, &commit).map_err(|e| {
         // As it was: no half change stays behind.
-        let _ = git(dir, &["reset", "-q", "--", RULES]);
+        let _ = git(dir, &["reset", "-q", "--", name]);
         let _ = match old {
             Some(bytes) => std::fs::write(&file, bytes),
             None => std::fs::remove_file(&file),

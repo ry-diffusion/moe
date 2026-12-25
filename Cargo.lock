@@ -5833,6 +5833,7 @@ dependencies = [
  "moe-plugins",
  "moe-proto",
  "moe-snapshot",
+ "moe-term",
  "moe-tmp",
  "rusqlite",
  "serde",

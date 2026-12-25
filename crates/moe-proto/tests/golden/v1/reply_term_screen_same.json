@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "term_screen",
+    "data": {
+      "tab": "3",
+      "title": "zsh",
+      "running": true,
+      "revision": 41,
+      "cursor": [
+        0,
+        4
+      ],
+      "cursor_visible": true,
+      "app_cursor": false
+    }
+  }
+}

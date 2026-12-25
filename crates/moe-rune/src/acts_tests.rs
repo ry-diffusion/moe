@@ -133,6 +133,8 @@ fn going_back_always_asks_and_takes_the_files_only_when_told_to() {
     // Another conversation is not what the question was about.
     let (mut w, host, _) = local(Scenario::Queue);
     w.act("message-rewind");
+    w.wait(0.1);
+    assert_eq!(w.model.copy_at(3), crate::model::FilesCopy::Kept);
     w.send(Event::Open("s2".into()));
     assert_eq!((w.surface, host.wrote().len()), (None, 0));
 }

@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "error",
+  "data": {
+    "id": "c-1",
+    "code": "conflict",
+    "message": "`ship` is a deploy",
+    "reason": "task_needs_approval"
+  }
+}

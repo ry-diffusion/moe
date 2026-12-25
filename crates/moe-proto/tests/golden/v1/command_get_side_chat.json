@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "get_side_chat",
+  "data": {
+    "session_id": "a1b2c3"
+  }
+}

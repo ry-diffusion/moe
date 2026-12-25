@@ -139,7 +139,7 @@ impl Moe {
             SettingKey::TasksFull => self.ui.tasks_full,
             SettingKey::GroupColumn => self.ui.group_column,
             SettingKey::Thinking => self.thinking_expanded,
-            SettingKey::BlastRadius => self.feat_blast_radius,
+            SettingKey::BlastRadius => self.blast_radius.load(std::sync::atomic::Ordering::Relaxed),
             SettingKey::AutoArchive => self.auto_archive,
             SettingKey::IoWarning => self.io_warning,
             SettingKey::AutoContinue => self.door_auto_continue(),
@@ -161,7 +161,7 @@ impl Moe {
                 self.door_set_group_column(on);
             }
             SettingKey::Thinking => self.thinking_expanded = on,
-            SettingKey::BlastRadius => self.feat_blast_radius = on,
+            SettingKey::BlastRadius => self.blast_radius.store(on, std::sync::atomic::Ordering::Relaxed),
             SettingKey::AutoArchive => self.auto_archive = on,
             SettingKey::IoWarning => self.io_warning = on,
             SettingKey::AutoContinue => self.door_set_auto_continue(on),
@@ -530,7 +530,7 @@ impl Moe {
             self.ui.style,
             self.mirror.keep_awake_mode.code(),
             self.mirror.limit_mode.code(),
-            (self.toasts.header(), self.feat_blast_radius, self.auto_archive, self.io_warning, self.start_figcraft),
+            (self.toasts.header(), self.blast_radius.load(std::sync::atomic::Ordering::Relaxed), self.auto_archive, self.io_warning, self.start_figcraft),
             format!("{:?}", self.settings_shell.role_picks),
             self.settings_shell.probe_rev,
             self.door_bots().iter().map(|b| format!("{b:?}")).collect::<Vec<_>>(),

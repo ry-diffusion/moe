@@ -269,7 +269,7 @@ impl Ui {
         if open {
             let label = format!("{:?}", e.owner);
             for (n, (depth, pr)) in e.procs.iter().enumerate() {
-                let sub = (*depth > 0).then(|| {
+                let sub = resources::may_end(e, n, false).then(|| {
                     let procs = resources::subtree(e, n);
                     let owner_label = label.clone();
                     let texts = (i.t("res-kill-title"), i.ta("res-kill-body", &[("name", pr.name.clone().into()), ("pid", pr.pid.to_string().into()), ("count", procs.len().to_string().into())]), i.t("res-kill"), i.t("res-cancel"));

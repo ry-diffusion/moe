@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "review_changes",
+  "data": {
+    "session_id": "a1b2c3",
+    "comments": [
+      {
+        "path": "src/a.rs",
+        "line": 4,
+        "removed": true,
+        "text": "let x = 1;",
+        "comment": "Why remove it?"
+      }
+    ]
+  }
+}

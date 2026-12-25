@@ -91,7 +91,7 @@ with "Reduce transparency" on (or `MOE_REDUCE_TRANSPARENCY=1`), the window is op
 | Title | about 16.6, regular weight; a "…" menu after it | `TXT_BASE` 14 → 16.8, regular |
 | Right icons | one size, no coloured dots | 28-unit buttons; a view with news has a small grey dot |
 
-The plugins' status is taken apart (`chat_look::StatusPlace::Chin`): the mode that is on and the numbers are pieces of the
+The plugins' status is taken apart: the mode that is on and the numbers are pieces of the
 composer's chin, beside the model; the other modes and the buttons are one menu in the title bar; a notice is one line under the chin.
 
 ## Toasts and floating surfaces (card #732; code in `moe_ui::toast`, `moe_ui::owner`)

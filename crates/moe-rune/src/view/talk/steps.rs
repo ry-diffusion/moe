@@ -66,8 +66,15 @@ pub(super) fn group(t: Talk<'_>, from: usize, to: usize) -> El {
             Item::TurnEnd { secs, .. } => Some(*secs),
             _ => None,
         });
+    let mut time = None;
     let words = match only.last() {
-        Some(last) if t.is_live(to) && ended.is_none() => label(t, last),
+        Some(last) if t.is_live(to) && ended.is_none() => {
+            time =
+                t.s.model
+                    .turn_said()
+                    .map(|s| Word::Quiet(say::secs_text(s)));
+            label(t, last)
+        }
         _ => {
             let parts = said::steps_summary_parts(t.i(), &only);
             let last = parts.len().saturating_sub(1);
@@ -100,7 +107,7 @@ pub(super) fn group(t: Talk<'_>, from: usize, to: usize) -> El {
         format!("steps-{from}"),
         Some(open),
         None,
-        [words],
+        [words].into_iter().chain(time),
         thumbs,
     );
     let list = open.then(|| {

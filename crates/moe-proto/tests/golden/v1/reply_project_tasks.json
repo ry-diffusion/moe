@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "project_tasks",
+    "data": {
+      "tasks": [
+        {
+          "name": "test",
+          "cmd": "make test",
+          "kind": "test",
+          "confirm": false
+        }
+      ],
+      "text": "[[task]]\nname = \"test\"\ncmd = \"make test\"\n"
+    }
+  }
+}
