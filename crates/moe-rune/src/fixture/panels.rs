@@ -28,6 +28,8 @@ pub(super) struct Side {
     branch: String,
     blast: bool,
     tasks: String,
+    /// A shell that is opened ends at once.
+    empty: bool,
 }
 
 fn no(reason: Reason) -> ProtoError {
@@ -66,6 +68,7 @@ impl Side {
             },
             branch: "vitrine".into(),
             blast: scenario != Scenario::PanelsEmpty,
+            empty,
             tasks: "[[task]]\nname = \"loja\"\ncmd = \"cargo run -p loja ${args}\"\n".into(),
         }
     }
@@ -209,6 +212,7 @@ impl Side {
 
     pub(super) fn write(&mut self, cmd: &Command) -> Option<Result<Reply, ProtoError>> {
         let reply: Reply = match cmd {
+            Command::TermOpen { .. } if self.empty => TermOpened { tab: "t0".into() }.into(),
             Command::TermOpen { .. } => {
                 let tab = self.open("zsh", None, vec!["proj-a $ ".into()]);
                 TermOpened { tab }.into()
@@ -274,8 +278,13 @@ impl Side {
     }
 }
 
-/// What only the panes ask for.
+/// What the panes show, with the runs, which the conversation asks for too.
 pub(super) fn is_read(cmd: &Command) -> bool {
+    is_of_pane(cmd) || matches!(cmd, Command::ListTasks { .. })
+}
+
+/// What only the panes ask for.
+pub(super) fn is_of_pane(cmd: &Command) -> bool {
     matches!(
         cmd,
         Command::ListTermTabs { .. }

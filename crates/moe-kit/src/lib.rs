@@ -24,6 +24,7 @@ pub mod lens;
 pub mod menu;
 pub mod motion;
 pub mod panel;
+pub mod settings;
 pub mod talk;
 pub mod terminal;
 pub mod tree;

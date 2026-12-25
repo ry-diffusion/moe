@@ -111,6 +111,8 @@ const OTHERS: &[Part] = &[
     Part::new("commit-base-yes"),
     Part::new("run-task-no"),
     Part::new("run-task-yes"),
+    Part::new("close-tab-no"),
+    Part::new("close-tab-yes"),
     Part::new("task-run"),
     Part::new("tasks-save"),
     Part::new("tasks-cancel"),
@@ -141,6 +143,10 @@ const OTHERS: &[Part] = &[
 
 /// The same, one for each of many: how the key starts.
 const MANY: &[Part] = &[
+    // The settings: the fields of a project, a plugin, a bot or a rule are called by it, and the rest have words of ours.
+    Part::theirs("set-of-"),
+    Part::theirs("set-page-"),
+    Part::new("set-"),
     // The arrows on the row do the same.
     Part::small("fold-"),
     Part::new("project-more-"),

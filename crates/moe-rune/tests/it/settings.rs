@@ -1,0 +1,948 @@
+//! The settings: each one reached and written, what is off for another computer, what asks before it is sent, and what must never stay in the
+//! window: a token, an address of notices, a pairing code that is over.
+
+use moe_core::permrules::{PermRule, Verdict};
+use moe_core::say::TranscriptView;
+use moe_i18n::{I18n, Lang};
+use moe_proto::client::Link;
+use moe_proto::{
+    AccountEdit, BotEdit, BotView, Command, ConnectionEdit, MachineAddress, MachineEdit,
+    Preference, SecretText, WebAccess,
+};
+use moe_rune::app::{Connection, State, Surface, app};
+use moe_rune::bare::Bare;
+use moe_rune::fixture::settings::CODE;
+use moe_rune::fixture::{Scenario, TestHost, window};
+use moe_rune::settings::form::{self, PUSH, TOKEN};
+use moe_rune::settings::{Page, Paired};
+use rune::{ElementInfo, Env, Runtime};
+
+const FRAME: f64 = 1.0 / 60.0;
+const PROJECT: &str = "/exemplo/proj-a";
+const RULES: &str = "/exemplo/casa/.claude/CLAUDE.md";
+
+fn run(rt: &mut Runtime<State>, secs: f64) {
+    for _ in 0..(secs / FRAME).ceil() as usize {
+        rt.frame(FRAME);
+    }
+}
+
+/// A window as tall as the longest page, so everything in it is within reach.
+fn open_in(connection: Connection) -> Runtime<State> {
+    let state = window(vec![connection]);
+    let mut rt = app(state).headless_runtime((1200.0, 5000.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    rt
+}
+
+fn remote(host: &TestHost) -> Connection {
+    Connection {
+        open_host: None,
+        ..host.named("a")
+    }
+}
+
+fn get(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
+    let there = |e: &ElementInfo| !e.exiting && e.key.as_deref() == Some(key);
+    rt.elements().into_iter().find(there)
+}
+
+#[track_caller]
+fn click(rt: &mut Runtime<State>, key: &str) {
+    let it = get(rt, key).unwrap_or_else(|| panic!("no {key}"));
+    assert!(!it.disabled, "{key} is off");
+    rt.click(key);
+    run(rt, 0.4);
+}
+
+fn go(rt: &mut Runtime<State>, page: Page) {
+    if rt.state.settings.page.is_none() {
+        click(rt, "settings-open");
+    }
+    click(rt, page.key());
+}
+
+/// Types this in a field, and lets it be drawn.
+fn types(rt: &mut Runtime<State>, field: &str, words: &str) {
+    rt.update(|s, _| s.settings.put(field, words));
+    run(rt, 0.1);
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    let said = |e: &ElementInfo| {
+        [&e.text, &e.label]
+            .iter()
+            .any(|t| t.as_deref().is_some_and(|t| t.contains(words)))
+    };
+    rt.elements().iter().any(said)
+}
+
+fn set(preference: Preference) -> Command {
+    Command::SetPreference { preference }
+}
+
+fn oficina() -> MachineAddress {
+    MachineAddress {
+        name: "oficina".into(),
+        address: "ana@example.com".into(),
+    }
+}
+
+/// What is typed first, what is clicked, and what the Host is asked to do.
+type One = (
+    &'static [(&'static str, &'static str)],
+    &'static [&'static str],
+    Command,
+);
+
+fn role(role: &str, agent: &str) -> Command {
+    set(Preference::RoleAgent {
+        role: role.into(),
+        agent: Some(agent.into()),
+    })
+}
+
+fn all(page: Page) -> Vec<One> {
+    let machine = || "oficina".to_string();
+    match page {
+        Page::General => vec![
+            (
+                &[],
+                &["set-appearance", "set-pick-1"],
+                set(Preference::Appearance("light".into())),
+            ),
+            (
+                &[],
+                &["set-chat-style", "set-pick-1"],
+                set(Preference::ChatStyle("antigravity".into())),
+            ),
+            (
+                &[],
+                &["set-group-column"],
+                set(Preference::GroupColumn(true)),
+            ),
+            (
+                &[],
+                &["set-keep-awake", "set-pick-2"],
+                set(Preference::KeepAwake("always".into())),
+            ),
+            (
+                &[],
+                &["set-notifications"],
+                set(Preference::Notifications(false)),
+            ),
+            (
+                &[],
+                &["set-progress-in-header"],
+                set(Preference::ProgressInHeader(false)),
+            ),
+            (
+                &[],
+                &["set-language", "set-pick-0"],
+                set(Preference::Language("en".into())),
+            ),
+        ],
+        Page::Work => vec![
+            (
+                &[],
+                &["set-thinking-display", "set-pick-2"],
+                set(Preference::ThinkingDisplay("omitted".into())),
+            ),
+            (
+                &[],
+                &["set-orchestrator", "set-pick-1"],
+                set(Preference::OrchestratorLevel("lite".into())),
+            ),
+            (&[], &["set-thinking"], set(Preference::Thinking(true))),
+            (&[], &["set-tasks-full"], set(Preference::TasksFull(true))),
+            (
+                &[],
+                &["set-auto-archive"],
+                set(Preference::AutoArchive(false)),
+            ),
+            (
+                &[("notice-minutes", "20")],
+                &["set-save-notice-minutes"],
+                set(Preference::NoticeMinutes(20)),
+            ),
+        ],
+        Page::Engines => vec![
+            (
+                &[],
+                &["set-default-engine", "set-pick-1"],
+                set(Preference::DefaultAgent("codex".into())),
+            ),
+            (
+                &[],
+                &["set-orch-agent", "set-pick-1"],
+                role("orchestrator", "claude"),
+            ),
+            (
+                &[],
+                &["set-worker-agent", "set-pick-2"],
+                role("worker", "codex"),
+            ),
+            (
+                &[],
+                &["set-limit-mode", "set-pick-1"],
+                set(Preference::LimitMode("migrate".into())),
+            ),
+            (
+                &[],
+                &["set-sign-mode", "set-pick-1"],
+                set(Preference::Signature {
+                    project: None,
+                    mode: Some("agent".into()),
+                }),
+            ),
+            (
+                &[],
+                &["set-of-sign-/exemplo/proj-a", "set-pick-3"],
+                set(Preference::Signature {
+                    project: Some(PROJECT.into()),
+                    mode: Some("custom".into()),
+                }),
+            ),
+            (
+                &[("sign/commit", "Feito por Ana")],
+                &["set-save-sign/commit"],
+                set(Preference::SignatureCommit("Feito por Ana".into())),
+            ),
+            (
+                &[("sign/pr", "Aberto por Ana")],
+                &["set-save-sign/pr"],
+                set(Preference::SignaturePr("Aberto por Ana".into())),
+            ),
+            (
+                &[],
+                &["set-account-add-codex"],
+                Command::EditAccounts {
+                    edit: AccountEdit::Add {
+                        agent: "codex".into(),
+                        label: None,
+                    },
+                },
+            ),
+            (
+                &[],
+                &["set-signin-a1"],
+                Command::EditAccounts {
+                    edit: AccountEdit::SignIn { id: "a1".into() },
+                },
+            ),
+            (
+                &[],
+                &["set-signout-a1", "set-sure-yes"],
+                Command::EditAccounts {
+                    edit: AccountEdit::Remove { id: "a1".into() },
+                },
+            ),
+        ],
+        Page::Bots => vec![
+            (
+                &[("bot-/name", "Tradutora")],
+                &["set-bot-add", "set-save-bot-/"],
+                Command::EditBots {
+                    edit: BotEdit::Save {
+                        bot: BotView {
+                            name: "Tradutora".into(),
+                            ..BotView::default()
+                        },
+                    },
+                },
+            ),
+            (
+                &[],
+                &["set-drop-bot-b1/", "set-sure-yes"],
+                Command::EditBots {
+                    edit: BotEdit::Delete { id: "b1".into() },
+                },
+            ),
+        ],
+        Page::Rules => vec![(
+            &[("file//exemplo/casa/.claude/CLAUDE.md", "Outra regra")],
+            &["set-rules-save"],
+            Command::SetRuleFile {
+                path: RULES.into(),
+                text: "Outra regra".into(),
+                opened: Some("# Regras\n\nResponda em português.\n".into()),
+                force: false,
+            },
+        )],
+        Page::Plugins => vec![
+            (
+                &[],
+                &["set-of-plugin-notas"],
+                Command::SetPluginEnabled {
+                    name: "notas".into(),
+                    on: true,
+                },
+            ),
+            (
+                &[],
+                &["set-of-plugin-quadro"],
+                Command::SetPluginEnabled {
+                    name: "quadro".into(),
+                    on: false,
+                },
+            ),
+            (
+                &[("plugin/name", "relogio")],
+                &["set-plugin-create"],
+                Command::CreatePlugin {
+                    name: "relogio".into(),
+                },
+            ),
+            (&[], &["set-open-plugins"], Command::OpenPluginsFolder),
+        ],
+        Page::Remote => vec![
+            (
+                &[],
+                &["set-pair-read"],
+                Command::PairDevice {
+                    scope: "read".into(),
+                },
+            ),
+            (&[], &["set-pair-cancel"], Command::StopPairing),
+            (
+                &[],
+                &["set-scope-d1"],
+                Command::GrantScope {
+                    device_id: "d1".into(),
+                    scope: "read".into(),
+                },
+            ),
+            (
+                &[("web/origins", "https://example.com, https://b.example.com")],
+                &["set-web-save"],
+                Command::SetWebAccess {
+                    access: WebAccess {
+                        origins: vec!["https://example.com".into(), "https://b.example.com".into()],
+                        ..WebAccess::default()
+                    },
+                },
+            ),
+            (
+                &[],
+                &["set-web"],
+                Command::SetWebAccess {
+                    access: WebAccess {
+                        enabled: true,
+                        origins: vec!["https://example.com".into(), "https://b.example.com".into()],
+                        ..WebAccess::default()
+                    },
+                },
+            ),
+            (
+                &[],
+                &["set-remote-accept", "set-sure-yes"],
+                Command::SetRemoteAccess { on: false },
+            ),
+            (
+                &[],
+                &["set-remote-accept"],
+                Command::SetRemoteAccess { on: true },
+            ),
+            (
+                &[],
+                &["set-revoke-d1", "set-sure-yes"],
+                Command::RevokeDevice {
+                    device_id: "d1".into(),
+                },
+            ),
+        ],
+        Page::Connections => vec![
+            (
+                &[(PUSH, "https://example.com/topico")],
+                &["set-push-save"],
+                set(Preference::PushAddress(Some(SecretText(
+                    "https://example.com/topico".into(),
+                )))),
+            ),
+            (
+                &[],
+                &["set-push-forget"],
+                set(Preference::PushAddress(None)),
+            ),
+            (
+                &[
+                    ("connection/address", "sala.example.com:7777"),
+                    (TOKEN, "sigilo-1"),
+                ],
+                &["set-connect-save"],
+                Command::EditConnections {
+                    edit: ConnectionEdit::Save {
+                        address: "sala.example.com:7777".into(),
+                        token: SecretText("sigilo-1".into()),
+                    },
+                },
+            ),
+            (
+                &[],
+                &["set-test-moe-sala.example.com:7777"],
+                Command::TestConnection {
+                    address: "sala.example.com:7777".into(),
+                },
+            ),
+            (
+                &[],
+                &["set-drop-moe-sala.example.com:7777", "set-sure-yes"],
+                Command::EditConnections {
+                    edit: ConnectionEdit::Remove {
+                        address: "sala.example.com:7777".into(),
+                    },
+                },
+            ),
+        ],
+        Page::Machines => vec![
+            (
+                &[("heavy-slots", "2")],
+                &["set-save-heavy-slots"],
+                set(Preference::HeavySlots(2)),
+            ),
+            (
+                &[("gate-slots", "2")],
+                &["set-save-gate-slots"],
+                set(Preference::GateSlots(2)),
+            ),
+            (
+                &[("build-cores", "4")],
+                &["set-save-build-cores"],
+                set(Preference::BuildCores(4)),
+            ),
+            (
+                &[("workers-local/", "5")],
+                &["set-save-workers-local/"],
+                Command::SetMachineWorkerLimit {
+                    machine: "local".into(),
+                    limit: 5,
+                },
+            ),
+            (
+                &[("slots-oficina-/exemplo/proj-a/", "3")],
+                &["set-save-slots-oficina-/exemplo/proj-a/"],
+                Command::SetMachineSlots {
+                    project: PROJECT.into(),
+                    machine: machine(),
+                    slots: 3,
+                },
+            ),
+            (
+                &[],
+                &["set-test-machine-oficina"],
+                Command::TestMachine { machine: machine() },
+            ),
+            (
+                &[],
+                &["set-setup-machine-oficina"],
+                Command::GetMachineSetup { machine: machine() },
+            ),
+            (
+                &[
+                    ("machine-/name", "sala"),
+                    ("machine-/address", "bia@example.com"),
+                ],
+                &["set-machines-add", "set-save-machine-/"],
+                Command::EditMachines {
+                    edit: MachineEdit::Add {
+                        machine: MachineAddress {
+                            name: "sala".into(),
+                            address: "bia@example.com".into(),
+                        },
+                    },
+                },
+            ),
+            (
+                &[("machine-oficina/address", "eva@example.com")],
+                &["set-edit-machine-oficina", "set-save-machine-oficina/"],
+                Command::EditMachines {
+                    edit: MachineEdit::Edit {
+                        from: oficina(),
+                        to: MachineAddress {
+                            address: "eva@example.com".into(),
+                            ..oficina()
+                        },
+                    },
+                },
+            ),
+            (
+                &[],
+                &["set-drop-machine-sala", "set-sure-yes"],
+                Command::EditMachines {
+                    edit: MachineEdit::Remove {
+                        machine: MachineAddress {
+                            name: "sala".into(),
+                            address: "bia@example.com".into(),
+                        },
+                    },
+                },
+            ),
+        ],
+        Page::Permissions => {
+            let one = |verdict| PermRule {
+                verdict,
+                tool: "Bash".into(),
+                pattern: Some("git status*".into()),
+                project: None,
+            };
+            vec![
+                (
+                    &[("rule-0/verdict", "deny")],
+                    &["set-edit-rule-0", "set-save-rule-0"],
+                    Command::EditPermissions {
+                        remove: Some(one(Verdict::Allow)),
+                        add: Some(one(Verdict::Deny)),
+                    },
+                ),
+                (
+                    &[],
+                    &["set-drop-rule-0"],
+                    Command::EditPermissions {
+                        remove: Some(one(Verdict::Deny)),
+                        add: None,
+                    },
+                ),
+            ]
+        }
+        Page::Advanced => vec![
+            (
+                &[],
+                &["set-figcraft"],
+                set(Preference::StartDesignTool(true)),
+            ),
+            (
+                &[],
+                &["set-of-notices-/exemplo/proj-a"],
+                set(Preference::BatchNotices {
+                    project: PROJECT.into(),
+                    on: false,
+                }),
+            ),
+            (
+                &[],
+                &["set-blast-radius"],
+                Command::SetBlastRadius { on: true },
+            ),
+            (&[], &["set-run-task"], set(Preference::RunTask(false))),
+            (
+                &[],
+                &["set-auto-continue"],
+                set(Preference::AutoContinue(true)),
+            ),
+            (&[], &["set-io-warning"], set(Preference::IoWarning(true))),
+        ],
+    }
+}
+
+#[test]
+fn every_setting_is_two_clicks_from_its_page_and_reaches_the_host() {
+    std::thread::scope(|s| {
+        for page in Page::all() {
+            s.spawn(move || {
+                let host = TestHost::new(Scenario::Ready);
+                let mut rt = open_in(host.named("a"));
+                go(&mut rt, page);
+                assert!(host.wrote().is_empty(), "{page:?} writes by opening");
+                for (typed, clicks, command) in all(page) {
+                    assert!(clicks.len() <= 2);
+                    for (field, words) in typed {
+                        types(&mut rt, field, words);
+                    }
+                    run(&mut rt, 0.1);
+                    let before = host.wrote().len();
+                    let (last, first) = clicks.split_last().unwrap();
+                    for key in first {
+                        click(&mut rt, key);
+                        assert_eq!(host.wrote().len(), before, "{key} only asks");
+                    }
+                    click(&mut rt, last);
+                    assert_eq!(host.wrote()[before..], [command], "{clicks:?}");
+                }
+            });
+        }
+    });
+}
+
+/// Everything that can be pressed in a page, without its menu and the way out.
+fn controls(rt: &Runtime<State>) -> Vec<ElementInfo> {
+    let role = |e: &ElementInfo| matches!(e.role, "button" | "switch" | "textbox");
+    let all = rt.elements().into_iter().filter(role);
+    let ours = |e: &ElementInfo| {
+        let key = e.key.as_deref().unwrap_or_default();
+        key.starts_with("set-") && key != "set-back" && !key.starts_with("set-page-")
+    };
+    all.filter(ours).collect()
+}
+
+#[test]
+fn on_another_computer_everything_is_there_and_off_with_one_reason() {
+    for page in Page::all() {
+        let host = TestHost::new(Scenario::Ready);
+        let mut here = open_in(host.named("a"));
+        let mut there = open_in(remote(&host));
+        go(&mut here, page);
+        go(&mut there, page);
+        assert!(get(&here, "set-only-here").is_none());
+        assert!(get(&there, "set-only-here").is_some(), "{page:?}");
+        let keys = |rt| controls(rt).into_iter().map(|e| e.key).collect::<Vec<_>>();
+        assert_eq!(keys(&here), keys(&there), "{page:?}");
+        let on: Vec<_> = controls(&there)
+            .into_iter()
+            .filter(|e| !e.disabled && (e.role != "textbox" || e.focusable))
+            .collect();
+        assert!(on.is_empty(), "{page:?}: {on:#?}");
+    }
+}
+
+fn bare(host: &TestHost, page: Page) -> Bare {
+    let mut w = Bare::new(window(vec![host.named("a")]));
+    w.settings(|s, now| form::open(s, now, Some(page)));
+    w
+}
+
+#[test]
+fn a_refusal_puts_the_setting_back_and_keeps_what_was_typed() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host, Page::Machines);
+    host.set(Scenario::Refuses);
+    w.settings(|s, now| {
+        s.settings.put("machine-/name", "sala");
+        s.settings.put("machine-/address", "bia@example.com");
+        form::save_machine(s, now, None);
+        form::write(s, now, set(Preference::Notifications(false)));
+    });
+    assert!(w.model.preferences().unwrap().notifications);
+    assert_eq!(w.settings.now("machine-/name", ""), "sala");
+    assert_eq!(w.model.notices.len(), 2, "{:?}", w.model.notices);
+    host.set(Scenario::Ready);
+    w.settings(|s, now| form::save_machine(s, now, None));
+    assert_eq!(w.settings.now("machine-/name", ""), "");
+}
+
+#[test]
+fn a_setting_is_shown_as_it_was_put_before_the_host_answers() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host, Page::General);
+    host.set(Scenario::HoldsWrites);
+    w.settings(|s, now| form::write(s, now, set(Preference::Notifications(false))));
+    assert!(!w.model.preferences().unwrap().notifications);
+}
+
+#[test]
+fn the_window_follows_its_own_settings() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host, Page::Work);
+    w.settings(|s, now| {
+        form::write(s, now, set(Preference::Thinking(true)));
+        form::write(s, now, set(Preference::Language("en".into())));
+    });
+    w.turn();
+    assert_eq!(w.model.view, TranscriptView::Thinking);
+    assert_eq!(w.i18n.lang, Lang::En);
+    // What is picked in a conversation stays until the setting changes.
+    w.send(moe_rune::model::Event::View(TranscriptView::Normal));
+    assert_eq!(w.model.view, TranscriptView::Normal);
+}
+
+#[test]
+fn a_gesture_is_never_repeated_by_the_connection() {
+    let host = TestHost::new(Scenario::HoldsWrites);
+    let mut w = bare(&host, Page::Machines);
+    let machine = || "oficina".to_string();
+    w.settings(|s, now| {
+        form::write(s, now, Command::TestMachine { machine: machine() });
+        let on = true;
+        form::write(s, now, Command::SetRemoteAccess { on });
+    });
+    assert_eq!(host.wrote().len(), 0, "the Host still holds them");
+    host.set(Scenario::Ready);
+    host.link(Link::Reconnecting {
+        attempt: 1,
+        reason: "gone".into(),
+    });
+    w.wait(1.0);
+    host.link(Link::Connected { head_seq: 1 });
+    w.wait(60.0);
+    assert!(host.wrote().is_empty(), "{:?}", host.wrote());
+    assert!(w.model.pending.is_empty());
+}
+
+#[test]
+fn a_secret_leaves_the_window_when_it_is_sent_and_when_the_page_closes() {
+    let host = TestHost::new(Scenario::Refuses);
+    let mut w = bare(&host, Page::Connections);
+    w.settings(|s, now| {
+        s.settings
+            .put("connection/address", "sala.example.com:7777");
+        s.settings.put(TOKEN, "sigilo-1");
+        s.settings.put(PUSH, "https://example.com/sigilo-2");
+        form::save_connection(s, now);
+        form::save_push(s, now);
+    });
+    // Refused or not, it is typed again.
+    assert_eq!(w.settings.now(TOKEN, ""), "");
+    assert_eq!(w.settings.now(PUSH, ""), "");
+    let kept = format!(
+        "{:?}{:?}{:?}",
+        w.model.set, w.model.pending, w.model.notices
+    );
+    assert!(!kept.contains("sigilo"), "{kept}");
+
+    w.settings(|s, _| {
+        s.settings.put(TOKEN, "sigilo-3");
+        form::close(s);
+    });
+    assert_eq!(w.settings.now(TOKEN, ""), "");
+}
+
+#[test]
+fn a_token_is_not_drawn_while_it_is_typed() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(host.named("a"));
+    go(&mut rt, Page::Connections);
+    types(&mut rt, TOKEN, "sigilo-1");
+    types(&mut rt, PUSH, "https://example.com/sigilo-2");
+    run(&mut rt, 0.2);
+    let all = format!("{:?}", rt.elements());
+    assert!(!all.contains("sigilo"));
+}
+
+fn pairs(w: &mut Bare) {
+    let scope = "control".to_string();
+    w.settings(|s, now| form::write(s, now, Command::PairDevice { scope }));
+    assert_eq!(w.model.set.code.as_ref().unwrap().it.code, CODE);
+}
+
+#[test]
+fn a_code_is_shown_only_while_it_is_worth_something() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host, Page::Remote);
+    pairs(&mut w);
+    assert!(!format!("{:?}", w.model.set).contains(CODE));
+    w.wait(200.0);
+    assert!(w.model.set.code.is_none());
+    assert_eq!(w.model.set.paired, Some(Paired::Expired));
+
+    // Given up.
+    pairs(&mut w);
+    w.settings(|s, now| form::write(s, now, Command::StopPairing));
+    assert!(w.model.set.code.is_none() && w.model.set.paired.is_none());
+
+    // Left behind: the Host is told that it is over.
+    pairs(&mut w);
+    w.settings(|s, now| form::open(s, now, Some(Page::General)));
+    w.turn();
+    assert!(w.model.set.code.is_none());
+    assert_eq!(host.wrote().last(), Some(&Command::StopPairing));
+
+    // Used.
+    w.settings(|s, now| form::open(s, now, Some(Page::Remote)));
+    pairs(&mut w);
+    host.pairs();
+    w.wait(2.5);
+    w.wait(0.1);
+    assert!(w.model.set.code.is_none());
+    assert!(matches!(&w.model.set.paired, Some(Paired::Done(d)) if d.device_id == "d3"));
+}
+
+#[test]
+fn a_code_left_behind_with_no_connection_is_given_up_once() {
+    for page in [Some(Page::General), None] {
+        let host = TestHost::new(Scenario::Ready);
+        let mut w = bare(&host, Page::Remote);
+        pairs(&mut w);
+        host.link(Link::Reconnecting {
+            attempt: 1,
+            reason: "gone".into(),
+        });
+        w.turn();
+        assert!(w.model.set.code.is_some(), "it is still worth something");
+        let before = w.model.notices.len();
+        w.settings(|s, now| match page {
+            Some(page) => form::open(s, now, Some(page)),
+            None => form::close(s),
+        });
+        for _ in 0..5 {
+            w.turn();
+        }
+        assert!(w.model.set.code.is_none());
+        assert_eq!(w.model.notices.len(), before + 1, "{page:?}");
+    }
+}
+
+#[test]
+fn a_new_app_takes_the_place_of_the_settings() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host, Page::General);
+    for _ in 0..2 {
+        w.send(moe_rune::model::Event::Create);
+        assert!(w.settings.page.is_none() && w.model.create.shown);
+        // The settings over it, and back to it again.
+        w.settings(|s, now| form::open(s, now, None));
+        assert!(w.settings.page.is_some());
+    }
+}
+
+#[test]
+fn a_question_sends_nothing_until_the_person_is_sure() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host, Page::Remote);
+    w.settings(|s, _| form::doubt(s, Command::RevokeAllDevices));
+    assert_eq!(w.surface, Some(Surface::Sure));
+    w.surface = None;
+    w.wait(1.0);
+    assert!(host.wrote().is_empty());
+    w.settings(|s, _| form::doubt(s, Command::RevokeAllDevices));
+    w.yes();
+    assert_eq!(host.wrote(), [Command::RevokeAllDevices]);
+    assert!(w.model.set.devices.shown().unwrap().is_empty());
+}
+
+#[test]
+fn what_somebody_else_wrote_in_a_file_is_not_lost() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host, Page::Rules);
+    let had = w.model.set.rule.shown().unwrap().text.clone();
+    let types = |s: &mut State| {
+        let edit = s.settings.edit_file(RULES, had.as_deref());
+        edit.replace_text("meu texto");
+    };
+    w.settings(|s, _| types(s));
+    host.touches_rules();
+    w.settings(|s, now| form::save_file(s, now, false));
+    assert_eq!(
+        w.settings.text(&format!("file/{RULES}"), "").text,
+        "meu texto"
+    );
+    // The person writes over it, and the page has the new text at once.
+    w.settings(|s, now| form::save_file(s, now, true));
+    let now = w.model.set.rule.shown().unwrap().text.clone();
+    assert_eq!(now.as_deref(), Some("meu texto"));
+    assert!(!w.settings.is_changed(RULES, "meu texto"));
+    let forced = |c: &Command| matches!(c, Command::SetRuleFile { force: true, .. });
+    assert_eq!(host.wrote().iter().filter(|c| forced(c)).count(), 1);
+}
+
+#[test]
+fn each_machine_says_what_runs_there_and_what_waits() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(host.named("a"));
+    go(&mut rt, Page::Machines);
+    assert!(says(&rt, "Rodando agora: test EXA-12"));
+    assert!(says(&rt, "Esperando para rodar: gate EXA-16"));
+    // No event tells that it changed, so the open page looks again by itself, and only that page.
+    host.tasks(&[("gate EXA-16", false)]);
+    run(&mut rt, 2.5);
+    assert!(says(&rt, "Rodando agora: gate EXA-16"));
+    assert!(!says(&rt, "EXA-12"));
+    host.tasks(&[]);
+    run(&mut rt, 2.5);
+    assert!(get(&rt, "set-tasks-oficina").is_none());
+    go(&mut rt, Page::Plugins);
+    run(&mut rt, 2.5);
+    assert_eq!(rt.state.model.set.due(), None, "nothing is awaited");
+}
+
+#[test]
+fn preparing_a_machine_only_shows_the_commands() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(host.named("a"));
+    go(&mut rt, Page::Machines);
+    click(&mut rt, "set-setup-machine-oficina");
+    assert!(says(&rt, "loginctl enable-linger"));
+    click(&mut rt, "set-copy-oficina-2");
+    assert_eq!(host.wrote().len(), 1, "copying asks nothing of the Host");
+}
+
+#[test]
+fn the_search_finds_a_page_by_what_is_in_it() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(host.named("a"));
+    go(&mut rt, Page::General);
+    let words = rt.state.i18n.t("set-heavy-slots");
+    rt.update(|s, _| s.settings.find.replace_text(&words));
+    run(&mut rt, 0.3);
+    assert!(get(&rt, Page::Machines.key()).is_some());
+    assert!(get(&rt, Page::Plugins.key()).is_none());
+    rt.update(|s, _| s.settings.find.replace_text("zzzz"));
+    run(&mut rt, 0.3);
+    assert!(get(&rt, "set-search-none").is_some());
+}
+
+#[test]
+fn the_machine_menu_of_the_box_leads_to_the_settings() {
+    let (a, b) = (
+        TestHost::new(Scenario::Ready),
+        TestHost::new(Scenario::Ready),
+    );
+    let state = window(vec![a.named("a"), b.named("b")]);
+    let mut rt = app(state).headless_runtime((1200.0, 900.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    click(&mut rt, "session-s0");
+    let pick = |rt: &mut Runtime<State>, key: &str| {
+        click(rt, "composer-machine");
+        click(rt, key);
+    };
+    pick(&mut rt, "machine-add");
+    assert_eq!(rt.state.settings.page, Some(Page::Machines));
+    click(&mut rt, "set-back");
+    assert_eq!(rt.state.settings.page, None);
+    pick(&mut rt, "machine-1");
+    assert_eq!(rt.state.settings.page, Some(Page::Connections));
+    assert_eq!(rt.state.model.connection, 1);
+    run(&mut rt, 0.5);
+    assert!(get(&rt, "set-push").is_some(), "the page of the other Host");
+}
+
+#[test]
+fn another_connection_forgets_what_was_typed_for_the_last_one() {
+    let (a, b) = (
+        TestHost::new(Scenario::Ready),
+        TestHost::new(Scenario::Ready),
+    );
+    let mut w = Bare::new(window(vec![a.named("a"), b.named("b")]));
+    w.settings(|s, now| form::open(s, now, Some(Page::Machines)));
+    w.settings(|s, _| s.settings.put("machine-/name", "sala"));
+    w.send(moe_rune::model::Event::Connect(1));
+    assert_eq!(w.settings.now("machine-/name", ""), "");
+    assert_eq!(w.settings.page, Some(Page::Machines));
+    assert!(w.model.set.machines.shown().is_some());
+}
+
+/// A message that is missing is shown by its name.
+#[test]
+fn every_word_of_the_settings_is_written_in_both_languages() {
+    for lang in [Lang::En, Lang::PtBr] {
+        let host = TestHost::new(Scenario::Ready);
+        let mut rt = open_in(remote(&host));
+        rt.update(|s, _| s.i18n = I18n::new(lang));
+        for page in Page::all() {
+            go(&mut rt, page);
+            let open = match page {
+                Page::Bots => "bot-/".into(),
+                Page::Permissions => "rule-0/".into(),
+                _ => "machine-/".into(),
+            };
+            rt.update(|s, _| s.settings.open = Some(open));
+            run(&mut rt, 0.2);
+            for e in rt.elements() {
+                for words in [e.text, e.label].into_iter().flatten() {
+                    let bare = |start| words.starts_with(start) && !words.contains(' ');
+                    let is_name = [
+                        "set-",
+                        "why-",
+                        "write-",
+                        "act-",
+                        "gh-",
+                        "bot-",
+                        "thinking-",
+                        "lvl-",
+                        "orch-",
+                        "model-",
+                    ];
+                    assert!(!is_name.into_iter().any(bare), "{lang:?} {page:?}: {words}");
+                }
+            }
+        }
+    }
+}

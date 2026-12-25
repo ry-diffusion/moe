@@ -21,6 +21,7 @@ use crate::model::{Event, Read};
 use crate::panel;
 use crate::project;
 use crate::session;
+use crate::settings::{Page, form};
 use crate::sheets;
 use crate::tasks;
 use crate::term;
@@ -1921,6 +1922,17 @@ pub static ACTIONS: &[Action] = &[
         &[],
         |s, tx| project::show(s, tx.clock(), Surface::Notices),
     ),
+    act(
+        "settings",
+        Group::Window,
+        "mod+,",
+        &["settings-open"],
+        &[],
+        |s, tx| form::open(s, tx.clock(), None),
+    ),
+    act("devices", Group::Window, "", &["devices"], &[], |s, tx| {
+        form::open(s, tx.clock(), Some(Page::Remote))
+    }),
     act("help", Group::Window, "mod+/", &["help"], &[], |s, _| {
         s.surface = Some(Surface::Help)
     }),

@@ -1,0 +1,479 @@
+//! The settings: the menu of the pages in the place of the sidebar, and the page that is open. Each page is a file here; what its fields do is
+//! in [`crate::settings::form`].
+
+use moe_kit::button::{button, quiet};
+use moe_kit::controls::{field, switch};
+use moe_kit::feedback::skeleton;
+use moe_kit::menu::{Anchor, Choice, pick_one};
+use moe_kit::motion::still;
+use moe_kit::settings::{self as look, line};
+use moe_kit::{BAR_H, BAR_LEFT, SET_MENU_W, SET_NUMBER_W, SP_2, SP_4, icons};
+use moe_proto::Command;
+use rune::{El, Icon, Tx, col, el, icon, row, text};
+use rune_kit::{Button, Kit, Switch, TextInput};
+
+use super::session::{Ask as Question, question as asks_first};
+use super::{failure, waiting};
+use crate::actions::has_words;
+use crate::app::{State, Surface};
+use crate::load::{Load, LoadError};
+use crate::model::{Event, Fetch, Patience, Read};
+use crate::settings::form::{self, asks, close, open, save, sure, write};
+use crate::settings::{Ask, Page};
+use crate::tree::folder;
+
+mod advanced;
+mod bots;
+mod connections;
+mod engines;
+mod general;
+mod machines;
+mod permissions;
+mod plugins;
+mod remote;
+mod rules;
+mod work;
+
+/// Whether the window is dark: the system decides unless the person did.
+pub(super) fn dark(s: &State, system: bool) -> bool {
+    // The settings of another computer say nothing of this window.
+    let own = s.model.preferences().filter(|_| s.model.local);
+    match own.as_ref().map(|p| p.appearance.as_str()) {
+        Some("light") => false,
+        Some("dark") => true,
+        _ => system,
+    }
+}
+
+pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page) -> El {
+    let body = match page {
+        Page::General => general::page(s, k, layer),
+        Page::Work => work::page(s, k, layer),
+        Page::Engines => engines::page(s, k, layer),
+        Page::Bots => bots::page(s, k, layer),
+        Page::Rules => rules::page(s, k, layer),
+        Page::Plugins => plugins::page(s, k),
+        Page::Remote => remote::page(s, k),
+        Page::Connections => connections::page(s, k),
+        Page::Machines => machines::page(s, k),
+        Page::Permissions => permissions::page(s, k, layer),
+        Page::Advanced => advanced::page(s, k),
+    };
+    // What is off is off for one reason, said once.
+    let only_here = (!s.model.local).then(|| {
+        let why = look::said(k, s.i18n.t("act-only-here"), k.c.text_muted);
+        why.key("set-only-here")
+    });
+    let body = only_here.into_iter().chain(body).collect();
+    let title = s.i18n.t(page.name());
+    let side = col()
+        .key("set-side")
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(row().key("bar").w_full().h(BAR_H).window_drag())
+        .children(crate::connection::bar(s, k))
+        .child(look::page(k, page.key(), title, body));
+    row()
+        .key("settings")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .child(nav(s, k, page))
+        .child(side)
+}
+
+fn nav(s: &State, k: &Kit, on: Page) -> El {
+    let i = &s.i18n;
+    let words = &s.settings.find.text;
+    let finds = has_words(words);
+    let is = |p: Page| {
+        let all = std::iter::once(p.name()).chain(p.words().iter().copied());
+        finds(&all.map(|id| i.t(id)).collect::<Vec<_>>().join(" "))
+    };
+    let mut body = Vec::new();
+    for (head, pages) in Page::PARTS {
+        let pages: Vec<Page> = pages.iter().copied().filter(|p| is(*p)).collect();
+        if pages.is_empty() {
+            continue;
+        }
+        body.push(look::nav_head(k, i.t(head)));
+        for page in pages {
+            let row = look::nav_row(k, page.key(), drawn(page), i.t(page.name()), page == on);
+            body.push(row.on_press(move |s: &mut State, tx: &mut Tx| {
+                open(s, tx.clock(), Some(page));
+            }));
+        }
+    }
+    if body.is_empty() {
+        let none = i.t("set-search-none");
+        body.push(look::said(k, none, k.c.text_muted).key("set-search-none"));
+    }
+    let back = Button::new(i.t("set-back"))
+        .leading(icon(&icons::CARET_LEFT, moe_kit::IC_SM).color(k.c.icon_muted))
+        .on_press(|s: &mut State| close(s));
+    let find = TextInput::new(&s.settings.find)
+        .label(i.t("set-search"))
+        .placeholder(i.t("set-search"))
+        .width(None)
+        .on_edit(|s: &mut State| &mut s.settings.find)
+        .build(k)
+        .w_full();
+    let head = col()
+        .w_full()
+        .gap(SP_2)
+        .pb(SP_2)
+        .child(row().w_full().h(BAR_H).pl(BAR_LEFT).window_drag())
+        .child(row().px(SP_2).child(quiet(k, "set-back", back)))
+        .child(row().key("set-search").w_full().px(SP_2).child(find));
+    look::nav(k, i.t("set-title"), head, body)
+}
+
+fn drawn(page: Page) -> &'static Icon {
+    match page {
+        Page::General => &icons::GEAR_SIX,
+        Page::Work => &icons::LIST_CHECKS,
+        Page::Engines | Page::Machines => &icons::TERMINAL_WINDOW,
+        Page::Bots => &icons::CHAT_CIRCLE,
+        Page::Rules => &icons::FILE_TEXT,
+        Page::Plugins => &icons::WRENCH,
+        Page::Remote => &icons::LAPTOP,
+        Page::Connections => &icons::GLOBE_SIMPLE,
+        Page::Permissions => &icons::SHIELD,
+        Page::Advanced => &icons::CODE,
+    }
+}
+
+/// The question before what does not come back.
+pub(super) fn question(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let of = s.settings.doubt.as_ref().and_then(asks);
+    let ([title, lost, yes], id) = of.unwrap_or_default();
+    let name = named(s, id);
+    let args = [("name", name.into())];
+    let words = |id: &str| {
+        if id.is_empty() {
+            String::new()
+        } else {
+            s.i18n.ta(id, &args)
+        }
+    };
+    let ask = Question {
+        surface: Surface::Sure,
+        key: "set-sure",
+        title: words(title),
+        lost: words(lost),
+        yes: words(yes),
+        act: sure,
+        danger: true,
+    };
+    let back = s.settings.page.map_or("settings", Page::key);
+    asks_first(s, k, layer, window, ask, of.is_some(), back.into());
+}
+
+/// What the person calls a device, an account or a bot. A machine and a connection are called by what names them.
+fn named(s: &State, id: &str) -> String {
+    let set = &s.model.set;
+    let device = set.devices.shown().into_iter().flatten();
+    let device = device
+        .filter(|d| d.device_id == id)
+        .find_map(|d| d.name.clone());
+    let accounts = set.accounts.shown().into_iter().flat_map(|a| &a.engines);
+    let mut accounts = accounts.flat_map(|e| &e.accounts);
+    let bots = set.prefs.shown().into_iter().flat_map(|p| &p.bots);
+    let bot = || bots.clone().find(|b| b.id == id).map(|b| b.name.clone());
+    device
+        .or_else(|| accounts.find(|a| a.id == id).map(|a| a.label.clone()))
+        .or_else(bot)
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// What was read, or what is on the page until then.
+fn shown<'a, T>(s: &State, k: &Kit, of: &'a Fetch<T>, ask: Ask) -> Result<&'a T, Vec<El>> {
+    if let Some(it) = of.shown() {
+        return Ok(it);
+    }
+    let read = Read::Settings(ask);
+    Err(vec![match (&of.load, of.patience) {
+        // The bar over the page says why, and it is read as soon as the connection is back.
+        (
+            Load::Failed {
+                error: LoadError::Offline,
+                ..
+            },
+            _,
+        ) => bones(&still(k)),
+        (Load::Failed { error, .. }, _) => {
+            failure(s, k, "set-failed", "set-read-failed", error, read)
+        }
+        (_, Patience::Slow) => waiting(s, k, "set-waiting", "set-read-slow", read),
+        // It is there at once most of the time: a skeleton that flashes is worse than none.
+        (_, Patience::Quiet) => el(),
+        _ => bones(k),
+    }])
+}
+
+/// What is on the page is from before: the last time it was asked for it did not come.
+fn stale<T>(s: &State, k: &Kit, of: &Fetch<T>, ask: Ask) -> Option<El> {
+    let error = of.load.error().filter(|e| **e != LoadError::Offline)?;
+    of.shown()?;
+    let read = Read::Settings(ask);
+    Some(failure(s, k, "set-stale", "set-read-failed", error, read))
+}
+
+fn bones(k: &Kit) -> El {
+    let bones = (0..3).map(|_| skeleton(k, 3));
+    col()
+        .key("set-skeleton")
+        .busy(true)
+        .w_full()
+        .gap(SP_4)
+        .children(bones)
+}
+
+/// What picking something in a menu does.
+#[derive(Clone)]
+enum To {
+    Write(Command),
+    /// It is part of what is being written, saved with the rest.
+    Put(String, String),
+    /// Opens this file of rules.
+    File(String),
+}
+
+/// A line whose control turns something on and off.
+fn flag(
+    s: &State,
+    k: &Kit,
+    key: &str,
+    (title, hint): (String, Option<String>),
+    on: bool,
+    to: impl Fn(bool) -> To + 'static,
+) -> El {
+    let look = Switch::new(on)
+        .label(title.clone())
+        .hide_label()
+        .disabled(!s.model.local)
+        .on_toggle_tx(move |s: &mut State, tx: &mut Tx| go(s, tx.clock(), to(!on)));
+    line(k, title, hint, Some(switch(k, key, look)))
+}
+
+/// The same for a setting, by its messages: `<id>` and `<id>-hint`.
+fn setting(s: &State, k: &Kit, id: &str, on: bool, to: fn(bool) -> Command) -> El {
+    let words = (s.i18n.t(id), Some(s.i18n.t(&format!("{id}-hint"))));
+    flag(s, k, id, words, on, move |on| To::Write(to(on)))
+}
+
+fn go(s: &mut State, now: f64, to: To) {
+    match to {
+        To::Write(command) => write(s, now, command),
+        To::Put(field, value) => s.settings.put(&field, &value),
+        To::File(path) => {
+            s.send(now, Event::Again(Read::Settings(Ask::Rule(path))));
+        }
+    }
+}
+
+/// One thing a field can be: its value, and its name.
+type Option_ = (String, String);
+
+/// A line whose control opens a menu with everything the field can be.
+fn choice(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    (title, hint): (String, Option<String>),
+    now: &str,
+    all: Vec<Option_>,
+    to: impl Fn(String) -> To,
+) -> El {
+    let menu = menu(s, k, layer, key, &title, now, all, to);
+    line(k, title, hint, Some(menu))
+}
+
+fn menu(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    key: &str,
+    title: &str,
+    now: &str,
+    all: Vec<Option_>,
+    to: impl Fn(String) -> To,
+) -> El {
+    let named = all.iter().find(|(value, _)| value == now);
+    // A value from a newer Moe is shown as it is.
+    let words = named.map_or_else(|| now.to_string(), |(_, name)| name.clone());
+    let is_open = s.surface == Some(Surface::Choose) && s.settings.picking.as_deref() == Some(key);
+    let of = key.to_string();
+    let off = !s.model.local;
+    let name = format!("{title}: {words}");
+    let trigger = look::picker(k, key, name, words, |b| {
+        b.disabled(off).on_press(move |s: &mut State| {
+            s.settings.picking = Some(of.clone());
+            s.surface = Some(Surface::Choose);
+        })
+    });
+    let choices = all.iter().enumerate().map(|(n, (value, name))| Choice {
+        key: format!("set-pick-{n}"),
+        label: name.clone(),
+        on: Some(value == now),
+        ..Choice::default()
+    });
+    let choices = choices.collect();
+    let acts: Vec<To> = all.into_iter().map(|(value, _)| to(value)).collect();
+    pick_one(
+        k,
+        layer,
+        &format!("{key}-menu"),
+        Anchor::Trigger(trigger),
+        SET_MENU_W,
+        is_open,
+        choices,
+        move |s: &mut State, n, tx: &mut Tx| {
+            s.surface = None;
+            go(s, tx.clock(), acts[n].clone());
+        },
+        |s: &mut State| {
+            s.surface.take_if(|open| *open == Surface::Choose);
+        },
+    )
+}
+
+/// The names of the values of a setting: the message of each is `<start>-<value>`.
+fn named_by(s: &State, start: &str, values: &[&str]) -> Vec<Option_> {
+    let name = |v: &&str| ((*v).to_string(), s.i18n.t(&format!("{start}-{v}")));
+    values.iter().map(name).collect()
+}
+
+/// A line of text over the whole width, which goes out with what is around it.
+fn input(s: &State, k: &Kit, name: &str, label: &str, saved: &str, dress: Dress) -> El {
+    let (of, had) = (name.to_string(), saved.to_string());
+    let edit = s.settings.text(name, saved);
+    let input = dress(TextInput::new(&edit))
+        .disabled(!s.model.local)
+        .on_edit(move |s: &mut State| s.settings.edit(&of, &had));
+    field(k, label, input, None).key(format!("set-in-{name}"))
+}
+
+type Dress = fn(TextInput) -> TextInput;
+
+/// A line with a whole number, saved with its button or with Return.
+fn number(
+    s: &State,
+    k: &Kit,
+    name: &str,
+    (title, hint): (String, Option<String>),
+    saved: u32,
+    (min, max): (u32, u32),
+    to: impl Fn(u32) -> Command + Clone + 'static,
+) -> El {
+    let i = &s.i18n;
+    let had = saved.to_string();
+    let edit = s.settings.text(name, &had);
+    let typed = s.settings.typed(name, &had);
+    let good = |t: &str| t.trim().parse().ok().filter(|n| (min..=max).contains(n));
+    let wrong = typed.is_some_and(|t| good(t).is_none());
+    let (of, saving) = (name.to_string(), name.to_string());
+    let old = had.clone();
+    let send = move |s: &mut State, tx: &mut Tx| {
+        let now = s.settings.now(&saving, &old);
+        let n = now.trim().parse().ok().filter(|n| (min..=max).contains(n));
+        if let Some(n) = n.filter(|_| now != old) {
+            save(s, tx.clock(), &saving, to(n));
+        }
+    };
+    let submit = send.clone();
+    let input = TextInput::new(&edit)
+        .label(title.clone())
+        .invalid(wrong)
+        .disabled(!s.model.local)
+        .width(Some(SET_NUMBER_W))
+        .on_edit(move |s: &mut State| s.settings.edit(&of, &had))
+        .on_submit(submit)
+        .build(k)
+        .key(format!("set-in-{name}"));
+    let keep = typed.map(|_| {
+        let look = Button::new(i.t("set-permissions-save"));
+        let look = look.disabled(wrong).on_press(send);
+        button(k, &format!("set-save-{name}"), look)
+    });
+    let bad = i.ta(
+        "set-number-bad",
+        &[("min", min.into()), ("max", max.into())],
+    );
+    let hint = if wrong { Some(bad) } else { hint };
+    let ends = row().gap(SP_2).items_center().child(input).children(keep);
+    line(k, title, hint, Some(ends))
+}
+
+/// A button of a page. It is off, like everything that changes the Host's computer, when that is another one.
+fn press(
+    s: &State,
+    k: &Kit,
+    key: &str,
+    words: String,
+    off: bool,
+    act: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let look = Button::new(words).disabled(off || !s.model.local);
+    button(k, key, look.on_press(act))
+}
+
+/// A button that sends this command, off while it is on its way.
+fn sends(s: &State, k: &Kit, key: &str, words: String, command: Command) -> El {
+    let off = s.model.is_sending(&command);
+    press(s, k, key, words, off, move |s, tx| {
+        write(s, tx.clock(), command.clone());
+    })
+}
+
+/// A button that asks before it sends this command.
+fn doubts(s: &State, k: &Kit, key: &str, words: String, command: Command) -> El {
+    let off = s.model.is_sending(&command);
+    press(s, k, key, words, off, move |s, _| {
+        form::doubt(s, command.clone());
+    })
+}
+
+/// A button that puts this in the clipboard, which anybody may.
+fn copies(k: &Kit, key: &str, name: String, what: String) -> El {
+    let look = Button::new(name).on_press(move |_: &mut State, tx: &mut Tx| tx.copy(what.clone()));
+    button(k, key, look)
+}
+
+fn faint(k: &Kit, words: String) -> El {
+    look::said(k, words, k.c.text_muted)
+}
+
+fn warns(k: &Kit, words: String) -> El {
+    look::said(k, words, k.c.warning.fg)
+}
+
+/// The projects of the list: the folder and what it is called.
+fn projects(s: &State) -> Vec<Option_> {
+    let all = s.model.grouped().map_or(&[][..], |p| &p.projects);
+    let name = |p: &String| (p.clone(), crate::project::name(s, p));
+    all.iter().map(name).collect()
+}
+
+/// What a rule or a file is of: a project, or all of them.
+fn scope(s: &State, project: Option<&str>) -> String {
+    match project {
+        Some(p) => folder(p).to_string(),
+        None => s.i18n.t("set-permissions-global"),
+    }
+}
+
+/// The engines of this computer: the code and the name.
+fn engines(s: &State) -> Vec<Option_> {
+    let all = s.model.set.accounts.shown().into_iter();
+    let all = all.flat_map(|a| &a.engines);
+    all.map(|e| (e.agent.clone(), e.name.clone())).collect()
+}
+
+fn title(k: &Kit, words: String) -> El {
+    text(words).font(k.ty.ui).color(k.c.text_base).wrap()
+}

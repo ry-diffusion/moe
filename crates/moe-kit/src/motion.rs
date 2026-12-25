@@ -74,6 +74,11 @@ impl Moves {
     }
 }
 
+/// Whole seconds, such as the Host counts them, on the clock of the frames.
+pub fn seconds(n: u32) -> f64 {
+    f64::from(n)
+}
+
 /// `cor_rapida`: colour and transparency of small things.
 pub fn colour_fast() -> Spring {
     spring(3800.0, 1.0)

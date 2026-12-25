@@ -10,13 +10,13 @@ Stage 6 of docs/research/rune-migration-plan.md (ADR 0135) is the panes beside a
 
 ## Decision
 
-1. Parity, operation by operation. "Tested" means: behaviour without a window, every action over the real Host in memory (with a real shell and a real repository), and the rules of a screen (ADR 0158) in the normal and the smallest window, in both themes. Nobody has compared the feel with the current app on the Mac yet, so no pane has its parity approved.
+1. Parity, operation by operation. "Tested" means: behaviour without a window, every action over the real Host in memory (with a real shell and a real repository), and the rules of a screen (ADR 0158) in the normal and the smallest window, in both themes, for each pane with content, waiting, failed, empty, and without connection before and after it was read. Nobody has compared the feel with the current app on the Mac yet, so no pane has its parity approved.
 
 | Operation of the current app | Map | In the Rune app | Owner | State |
 |---|---|---|---|---|
 | Open, move, split, float, hide and close a pane | N1 | the menu of panes in the head of the conversation; the menu and the x of the pane; the line between two panes | MOE-1220 | tested |
 | Type, paste, select and copy in the terminal | N2 | the pane "Terminal" | MOE-1220 | tested |
-| Open, close and switch the tabs of the terminal | N3 | the strip of tabs, "+" and x; the current app only switches | MOE-1220 | tested |
+| Open, close and switch the tabs of the terminal | N3 | the strip of tabs, "+" and x; the current app only switches; closing a shell that still lives asks first | MOE-1220 | tested |
 | See, stage, commit, push, open the pull request | N4 | the pane "Mudanças"; a commit to a base branch asks first | MOE-1220 | tested |
 | Comment lines and send the review | N5 | a line of the open diff | MOE-1220 | tested |
 | Blast radius: see it, turn it on, ask the agent for an audit | N6 | a box in the pane of the changes; turning it on is only for the computer of Moe | MOE-1220 | tested |

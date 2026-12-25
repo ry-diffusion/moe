@@ -80,6 +80,8 @@ impl Moe {
         const { assert!(moe_host::IN_MEMORY_STORE, "never on moe.db") };
         let mut host = Host::new();
         host.headless = true;
+        // The window speaks the language of the Host of its computer.
+        host.set_lang(Lang::PtBr);
         for project in projects {
             host.add_project(project.to_path_buf());
         }
@@ -344,6 +346,11 @@ fn looking(p: &mut Person, moe: &Moe, one: &str, two: &str) {
     p.w.find_and_do("help");
     assert_eq!(p.w.surface, Some(Surface::Help));
     p.w.surface = None;
+    p.starts("settings");
+    p.until("the settings", |w| w.model.preferences().is_some());
+    p.starts("devices");
+    assert_eq!(p.w.settings.page, Some(moe_rune::settings::Page::Remote));
+    p.w.settings(|s, _| moe_rune::settings::form::close(s));
     p.starts("sidebar");
     assert!(p.w.sidebar_hidden);
     p.starts("sidebar");

@@ -50,6 +50,14 @@ impl TaskItem {
     }
 }
 
+/// A task as the list of the machines says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnMachine {
+    pub label: String,
+    pub card: Option<i64>,
+    pub waits: bool,
+}
+
 /// One queue as the item sums it up: `Build 2/3`, `Test 1 waiting`, `Deploy ✓ 3 min`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueSum {
@@ -116,6 +124,15 @@ impl TasksView {
         let mine: Vec<&TaskItem> = self.items.iter().filter(|i| (key.is_some() && i.session.as_deref() == key) || (i.moe && card.is_some() && i.card == card) || (!i.moe && i.session.is_none() && i.card.is_none())).collect();
         let others = self.items.iter().filter(|i| !i.state.ended() && i.host.is_none() && !mine.iter().any(|m| m.id == i.id)).count();
         (mine, others)
+    }
+
+    /// What runs on the user's machine `name` now, and then what waits for it.
+    pub fn on_machine(&self, name: &str) -> Vec<OnMachine> {
+        let of = |state| self.items.iter().filter(move |t| t.state == state && t.runs_on(name));
+        let all = of(State::Running).chain(of(State::Queued));
+        // The label ends in the machine's name, which whoever shows this says already.
+        let short = |label: &str| label.strip_suffix(name).and_then(|l| l.strip_suffix(" · ")).unwrap_or(label).to_string();
+        all.map(|t| OnMachine { label: short(&t.label), card: t.card, waits: t.state == State::Queued }).collect()
     }
 
     /// Whether anything is worth showing (else the item is not drawn).

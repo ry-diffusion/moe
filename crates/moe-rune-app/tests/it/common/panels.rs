@@ -78,11 +78,15 @@ fn terminal(p: &mut Person) {
     p.until("another shell", move |w| {
         w.model.panes.tab().is_some_and(|t| t.tab != was)
     });
-    p.does("term-close");
+    p.starts("term-close");
+    p.w.yes();
+    p.taken("term-close");
     p.until("the first one", move |w| {
         w.model.panes.tab().is_some_and(|t| t.tab == first)
     });
-    p.does("term-close");
+    p.starts("term-close");
+    p.w.yes();
+    p.taken("term-close");
     p.starts("panel-close");
 }
 

@@ -24,6 +24,7 @@ mod app;
 pub mod board;
 mod kinds;
 mod panels;
+pub mod settings;
 pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};
 
 /// The length of the made-up conversation, and what the scrolling is measured on.
@@ -106,6 +107,13 @@ pub enum Scenario {
     PanelsFail,
     PanelsEmpty,
     PanelsLong,
+    /// The connection falls after the pane was read, or before.
+    PanelsLoseLink,
+    PanelsNeverUp,
+    /// Settings with nothing in their lists, ones that never come, and ones that fail.
+    SettingsEmpty,
+    SettingsNoAnswer,
+    SettingsFail,
     /// [`Scenario::Board`] where what its sheets show never comes, fails, or has nothing in it.
     SheetsNoAnswer,
     SheetsFail,
@@ -531,6 +539,21 @@ pub(crate) fn shows_panes(s: &mut State, _: f64, panes: &[moe_core::tiles::Pane]
     }
 }
 
+/// One pane beside the conversation, with a Host of this kind.
+pub(crate) fn pane(s: &mut State, scenario: Scenario, pane: moe_core::tiles::Pane) {
+    use moe_core::tiles::Pane;
+    talk(
+        s,
+        scenario,
+        match pane {
+            Pane::Changes => |s, now| shows_panes(s, now, &[Pane::Changes]),
+            Pane::Tasks => |s, now| shows_panes(s, now, &[Pane::Tasks]),
+            Pane::Activity => |s, now| shows_panes(s, now, &[Pane::Activity]),
+            _ => |s, now| shows_panes(s, now, &[Pane::Terminal]),
+        },
+    );
+}
+
 /// The lines of the first changed file, with a comment on one of them.
 pub(crate) fn reads_change(s: &mut State) {
     const PATH: &str = "src/loja/vitrine.rs";
@@ -635,6 +658,9 @@ struct Inner {
     asked: Option<(usize, Item)>,
     cards: Vec<CardView>,
     side: panels::Side,
+    /// How many times the window looked for answers since a pane was read.
+    looks: Option<u32>,
+    kept: settings::Kept,
     sheets: board::Sheets,
     /// The writes that arrived.
     wrote: Vec<Command>,
@@ -643,6 +669,7 @@ struct Inner {
 fn is_write(cmd: &Command) -> bool {
     panels::is_write(cmd)
         || board::is_setting(cmd)
+        || crate::settings::what(cmd).is_some()
         || matches!(
             cmd,
             Command::EditSidebar { .. }
@@ -746,6 +773,12 @@ impl TestHost {
                 _ => cards(),
             },
             side: panels::Side::new(scenario),
+            looks: None,
+            kept: if scenario == Scenario::SettingsEmpty {
+                settings::Kept::bare()
+            } else {
+                settings::Kept::new()
+            },
             sheets: board::Sheets::new(scenario == Scenario::SheetsEmpty),
             wrote: Vec::new(),
             scenario,
@@ -866,6 +899,21 @@ impl TestHost {
             }
             h.push(1, Event::SessionUpserted { session });
         });
+    }
+
+    /// A device uses the pairing code.
+    pub fn pairs(&self) {
+        self.with(|h| h.kept.pair());
+    }
+
+    /// These are the tasks on the other machine now: the name of each, and whether it waits.
+    pub fn tasks(&self, all: &[(&str, bool)]) {
+        self.with(|h| h.sheets.run(all));
+    }
+
+    /// Somebody else changes the first file of rules.
+    pub fn touches_rules(&self) {
+        self.with(|h| h.kept.touch());
     }
 
     /// A live event.
@@ -1003,15 +1051,32 @@ impl Inner {
                 task_machine: self.machine.clone(),
             }
             .into()),
+            _ if self.scenario == Scenario::SettingsFail && settings_read(self, cmd) => {
+                Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
+            }
+            // The bots of the box, which these scenes are about.
+            Command::GetPreferences
+                if matches!(self.scenario, Scenario::NoBots | Scenario::GroupFails) =>
+            {
+                answer(cmd, self.scenario)
+            }
             _ => {
                 let of_panes = self.side.answer(cmd, self.scenario);
-                of_panes.unwrap_or_else(|| answer(cmd, self.scenario))
+                let known = of_panes.or_else(|| self.kept.answer(cmd));
+                known.unwrap_or_else(|| answer(cmd, self.scenario))
             }
         };
         self.answer(id, done);
     }
 
     fn write(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
+        // Both have it: the page of the settings and the pane of the changes.
+        if let Command::SetBlastRadius { .. } = cmd {
+            self.side.write(cmd);
+        }
+        if let Some(done) = self.kept.write(cmd) {
+            return done;
+        }
         let about = crate::writes::about(cmd);
         // As the real one: one id it does not know, or an empty one, and nothing is done.
         let known = |id: &String| self.sessions.iter().any(|s| s.session_id == *id);
@@ -1292,6 +1357,10 @@ impl Inner {
     }
 }
 
+fn settings_read(h: &Inner, cmd: &Command) -> bool {
+    h.kept.answer(cmd).is_some()
+}
+
 /// What it says when it takes no write.
 fn refusal(cmd: &Command) -> ProtoError {
     let (code, reason) = match cmd {
@@ -1356,10 +1425,16 @@ fn refusal(cmd: &Command) -> ProtoError {
         _ if board::is_setting(cmd) => (ErrorCode::NotFound, Reason::ProjectNotFound),
         _ if crate::writes::card_of(cmd).is_some() => (ErrorCode::NotFound, Reason::CardNotFound),
         _ if let Some(reason) = panels::refusal(cmd) => (ErrorCode::Conflict, reason),
-        _ => (ErrorCode::NotFound, Reason::SessionNotFound),
+        _ => match settings::refusal(cmd) {
+            Some(reason) => (ErrorCode::Conflict, reason),
+            None => (ErrorCode::NotFound, Reason::SessionNotFound),
+        },
     };
     ProtoError::because(code, reason, "refused by the made-up Host")
 }
+
+/// All that a pane shows was read by then: about a second of frames.
+const READ_BY: u32 = 30;
 
 struct TestClient {
     host: TestHost,
@@ -1400,7 +1475,14 @@ impl Client for TestClient {
             ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd))
                 || (h.scenario == Scenario::PanelsNoAnswer && panels::is_read(&cmd))
                 || h.side.waits(&cmd)
+                || (h.scenario == Scenario::SettingsNoAnswer && settings_read(h, &cmd))
                 || (h.scenario == Scenario::SheetsNoAnswer && board::is_of_sheets(&cmd));
+            if panels::is_of_pane(&cmd) {
+                h.looks.get_or_insert(0);
+                if h.scenario == Scenario::PanelsNeverUp {
+                    h.link = Some(reconnecting());
+                }
+            }
             if h.down() {
                 h.lose(id);
             } else if holds {
@@ -1419,7 +1501,15 @@ impl Client for TestClient {
     }
 
     fn poll(&mut self) -> Vec<Envelope> {
-        self.host.with(|h| std::mem::take(&mut h.out))
+        self.host.with(|h| {
+            if let Some(looks) = &mut h.looks {
+                *looks += 1;
+                if h.scenario == Scenario::PanelsLoseLink && *looks == READ_BY {
+                    h.link = Some(reconnecting());
+                }
+            }
+            std::mem::take(&mut h.out)
+        })
     }
 
     fn link(&self) -> Option<Link> {

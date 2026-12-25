@@ -7,4 +7,6 @@ mod common;
 #[cfg(unix)]
 mod local_channel;
 mod real_host;
+#[cfg(unix)]
+mod settings;
 mod slow_server;

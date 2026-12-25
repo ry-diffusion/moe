@@ -13,6 +13,7 @@ mod panel;
 mod panes;
 mod project;
 mod session;
+mod settings;
 mod sheets;
 mod sidebar;
 mod talk;

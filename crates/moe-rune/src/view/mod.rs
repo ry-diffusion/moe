@@ -32,6 +32,7 @@ mod group;
 mod panel;
 mod project;
 mod session;
+mod settings;
 mod sheets;
 mod sidebar;
 mod talk;
@@ -49,7 +50,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         feel: s.feel,
         reduced: s.reduce_motion || cx.is_reduced_motion(),
     };
-    let k = moe_kit::kit(cx.system_dark(), moves);
+    let k = moe_kit::kit(settings::dark(s, cx.system_dark()), moves);
     let glass = Glass::pick(
         cx.system_reduced_transparency(),
         s.lens,
@@ -57,14 +58,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     );
     cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
     let mut layer = Vec::new();
-    let side = (!s.sidebar_hidden).then(|| sidebar::sidebar(s, &k, &mut layer));
+    let page = s.settings.page;
+    let side = (!s.sidebar_hidden && page.is_none()).then(|| sidebar::sidebar(s, &k, &mut layer));
     let base = row()
         .key("window")
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
         .children(side)
-        .child(if s.model.create.shown {
+        .child(if let Some(page) = page {
+            settings::settings(s, &k, &mut layer, page)
+        } else if s.model.create.shown {
             create::screen(s, &k, &mut layer)
         } else if s.model.board.is_some() {
             board::board(s, &k, &mut layer)
@@ -84,6 +88,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
     panel::over(s, &k, &mut layer, cx.window_size());
+    settings::question(s, &k, &mut layer, cx.window_size());
     group::over_narrow(s, &k, &mut layer, cx.window_size());
     group::ask(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
@@ -151,6 +156,14 @@ pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<Stri
     let i = &s.i18n;
     let (end, detail) = match &n.end {
         End::Done { .. } => ("done", None),
+        End::Refused(e) if n.what == "write-watch" && e.reason == Some(Reason::TooMany) => {
+            ("failed", Some(i.t("why-watch-many")))
+        }
+        End::Refused(e)
+            if n.what.starts_with("write-bot") && e.reason == Some(Reason::BotNotFound) =>
+        {
+            ("failed", Some(i.t("why-bot-gone")))
+        }
         End::Refused(e) => ("failed", Some(refusal(s, e.reason, &e.message))),
         End::NotSent => ("failed", Some(i.t("write-not-sent"))),
         End::Unknown => ("failed", Some(i.t("write-unknown"))),
@@ -297,15 +310,37 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         // What git or the file says is only in the words of the Host.
         Some(Reason::GitRefused) => format!("{}: {said}", s.i18n.t("why-git")),
         Some(Reason::TasksInvalid) => format!("{}: {said}", s.i18n.t("why-tasks-file")),
+        // The version of the file, or the rule, that this window had.
+        Some(Reason::FileChanged) => s.i18n.t("why-file-changed"),
+        Some(Reason::FileTooLarge) => s.i18n.t("why-file-large"),
+        Some(Reason::FileNotListed) => s.i18n.t("why-file-gone"),
+        Some(Reason::FileUnreadable) => s.i18n.t("why-file-unreadable"),
+        Some(Reason::PermissionNotFound) => s.i18n.t("why-permission-gone"),
+        Some(Reason::ValueInvalid) => s.i18n.t("why-value"),
+        Some(Reason::LimitInvalid) => s.i18n.t("why-number"),
+        Some(Reason::OneAccountOnly) => s.i18n.t("why-one-account"),
+        Some(Reason::AccountNotFound) => s.i18n.t("why-account-gone"),
+        Some(Reason::NameInvalid) => s.i18n.t("why-name"),
+        Some(Reason::TooMany) => s.i18n.t("why-too-many"),
+        Some(Reason::PluginNotFound) => s.i18n.t("why-plugin-gone"),
+        Some(Reason::RemoteUnavailable) => s.i18n.t("why-remote"),
+        Some(Reason::NoDevicePaired) => s.i18n.t("set-remote-no-device"),
+        Some(Reason::NotConfirmed) => s.i18n.t("set-remote-cancelled"),
+        Some(Reason::AddressInvalid) => s.i18n.t("why-address"),
+        Some(Reason::ConnectionNotFound) => s.i18n.t("why-connection-gone"),
+        Some(Reason::TokenRefused) => s.i18n.t("set-connect-refused-token"),
+        Some(Reason::MachineNotFound) => s.i18n.t("why-machine-gone"),
+        Some(Reason::Unreachable) => s.i18n.t("why-unreachable"),
+        Some(Reason::LoginRefused) => s.i18n.t("set-machines-fail-login"),
+        Some(Reason::HostKeyNew) => s.i18n.t("set-machines-fail-new"),
+        Some(Reason::HostKeyChanged) => s.i18n.t("set-machines-fail-changed"),
+        Some(Reason::ShellMissing) => s.i18n.t("set-machines-fail-shell"),
         Some(Reason::PullRequestInvalid) => s.i18n.t("why-pull-request"),
         Some(Reason::TriggerUnknown) => s.i18n.t("why-watch-trigger"),
-        Some(Reason::TooMany) => s.i18n.t("why-watch-many"),
-        Some(Reason::LimitInvalid) => s.i18n.t("why-limit"),
         Some(Reason::RoleUnknown) => s.i18n.t("why-role"),
         Some(Reason::DecisionNotFound) => s.i18n.t("why-decision-gone"),
         Some(Reason::AlreadyOverturned) => s.i18n.t("why-decision-overturned"),
         Some(Reason::AdrNotFound) => s.i18n.t("why-adr-gone"),
-        Some(Reason::MachineNotFound) => s.i18n.t("why-machine-gone"),
         // Which line is wrong is only in what the Host says.
         Some(Reason::RulesInvalid) => format!("{} {said}", s.i18n.t("why-rules")),
         _ => said.to_string(),
@@ -403,5 +438,6 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Setup(_) => "setup-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
+        Read::Settings(ask) => ask.retry(),
     }
 }

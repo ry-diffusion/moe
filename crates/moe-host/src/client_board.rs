@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use moe_acp::AgentKind;
 use moe_core::migrate::BatchScope;
 use moe_db::{Card, CardEdit};
-use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, Engine, Engines, ErrorCode, Lane, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
+use moe_core::tasks::view::OnMachine;
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, Engine, Engines, ErrorCode, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
 
 use crate::actor::HostHandle;
 use crate::client_write::{Answer, refuse};
@@ -244,9 +245,18 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
         }
         Command::ListMachineWorkers => {
             let listed = listed_machines().await?;
+            let names = listed.clone();
+            // The code of a card is read from the disk.
+            let mut tasks = smol::unblock(move || {
+                let view = crate::run_task::status::view();
+                let name = |t: &OnMachine| t.card.map_or_else(|| t.label.clone(), |c| format!("{} {}", t.label, store::code_of(c)));
+                let of = |m: &String| view.on_machine(m).iter().map(|t| MachineTask { name: name(t), waits: t.waits }).collect::<Vec<_>>();
+                names.iter().map(|m| (m.clone(), of(m))).collect::<std::collections::HashMap<_, _>>()
+            })
+            .await;
             on(h, move |h| {
                 let running = workers_by_machine(&h.cards_sorted);
-                let row = |machine: String| MachineWorkers { limit: limit_shown(&machine), running: running.get(&machine).and_then(|n| u32::try_from(*n).ok()).unwrap_or(0), machine };
+                let row = |machine: String| MachineWorkers { tasks: tasks.remove(&machine).unwrap_or_default(), limit: limit_shown(&machine), running: running.get(&machine).and_then(|n| u32::try_from(*n).ok()).unwrap_or(0), machine };
                 Ok(MachineWorkersList { machines: std::iter::once(LOCAL.to_string()).chain(listed).map(row).collect() }.into())
             })
             .await

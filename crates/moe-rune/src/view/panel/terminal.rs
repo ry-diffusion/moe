@@ -9,11 +9,34 @@ use rune_kit::{Button, IconButton, Kit};
 
 use super::lacks;
 use crate::actions;
-use crate::app::State;
+use crate::app::{State, Surface};
 use crate::commands::action_button;
 use crate::model::Read;
 use crate::panes::Ask;
 use crate::term::{self, SCREEN};
+use crate::view::session::{Ask as Question, question};
+
+/// Before a shell that still lives is closed.
+pub(super) fn ask(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let of = s.term.closing.as_ref();
+    let tabs = s.model.panes.tabs.shown().map(|t| &t.tabs);
+    let tab = tabs.and_then(|all| all.iter().find(|t| Some(&t.tab) == of));
+    let lost = match tab.and_then(|t| t.task.as_ref()) {
+        Some(_) => "ask-close-tab-task",
+        None => "ask-close-tab-lost",
+    };
+    let name = tab.map_or("", |t| t.title.as_str());
+    let ask = Question {
+        surface: Surface::CloseTab,
+        key: "close-tab",
+        title: s.i18n.ta("ask-close-tab", &[("name", name.into())]),
+        lost: s.i18n.t(lost),
+        yes: s.i18n.t("act-close"),
+        act: term::close_running,
+        danger: true,
+    };
+    question(s, k, layer, window, ask, tab.is_some(), "term-close".into());
+}
 
 pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
     let i = &s.i18n;

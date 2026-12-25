@@ -76,11 +76,40 @@ fn a_tab_is_opened_picked_and_closed_and_the_last_one_may_be_closed() {
     let second = b.model.panes.tab().unwrap().tab.clone();
     assert_ne!(first, second, "the new one is on show");
     b.act("term-close");
+    b.yes();
     assert_eq!(b.model.panes.tab().unwrap().tab, first);
     b.act("term-close");
+    b.yes();
     b.wait(4.0);
     assert!(b.model.panes.tab().is_none());
     assert_eq!(wrote(&host, opens), 2, "who closed the last one wants none");
+}
+
+#[test]
+fn a_shell_that_lives_is_closed_only_after_a_yes_and_an_ended_one_at_once() {
+    let (mut b, host) = on(Scenario::Ready, "panel-terminal");
+    let closes = |c: &Command| matches!(c, Command::TermClose { .. });
+    let first = b.model.panes.tab().unwrap().tab.clone();
+    b.act("term-close");
+    assert_eq!(b.surface, Some(Surface::CloseTab));
+    assert_eq!(wrote(&host, closes), 0);
+    // The question is about the tab it was asked for, not about the one that came on show meanwhile.
+    host.write(&Command::TermOpen {
+        session_id: Some("s0".into()),
+        cwd: None,
+        title: None,
+    });
+    b.wait(4.0);
+    b.yes();
+    assert_eq!(b.surface, None);
+    let of_first = |c: &Command| matches!(c, Command::TermClose { tab } if *tab == first);
+    assert_eq!((wrote(&host, closes), wrote(&host, of_first)), (1, 1));
+    let second = b.model.panes.tab().unwrap().tab.clone();
+    host.ends(&second);
+    b.wait(4.0);
+    b.act("term-close");
+    assert_eq!(b.surface, None);
+    assert_eq!(wrote(&host, closes), 2);
 }
 
 #[test]

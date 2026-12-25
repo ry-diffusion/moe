@@ -24,6 +24,7 @@ use crate::chin::in_use;
 use crate::connection::why;
 use crate::model::Event;
 use crate::panel;
+use crate::settings::{Page, form};
 use crate::tree::folder;
 
 pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Option<El> {
@@ -121,6 +122,8 @@ fn toggle(surface: Surface) -> impl Fn(&mut State, &mut Tx) + 'static {
 enum Act {
     Write(Command),
     Connect(usize),
+    /// Shows the page where the machines are added.
+    Machines,
     /// It is in use already.
     Nothing,
 }
@@ -146,7 +149,16 @@ fn menu(
             s.surface = None;
             match acts[i].clone() {
                 Act::Write(command) => s.send(tx.clock(), Event::Write(command)),
-                Act::Connect(to) => s.send(tx.clock(), Event::Connect(to)),
+                // Another Host: what it lets this window do is on the page of the connections.
+                Act::Connect(to) => {
+                    s.send(tx.clock(), Event::Connect(to));
+                    form::open(s, tx.clock(), Some(Page::Connections));
+                    true
+                }
+                Act::Machines => {
+                    form::open(s, tx.clock(), Some(Page::Machines));
+                    true
+                }
                 Act::Nothing => false,
             };
         },
@@ -395,6 +407,14 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             all.push((choice, Act::Write(set)));
         }
     }
+    let add = Choice {
+        key: "machine-add".into(),
+        label: i.t("machine-add"),
+        lead: Some(icon(&icons::PLUS, IC_SM).color(ink).a11y_hidden()),
+        part: 2,
+        ..Choice::default()
+    };
+    all.push((add, Act::Machines));
     let words = match &picked {
         Some(to) => i.ta("machine-tasks-on", &[("machine", to.as_str().into())]),
         None => called(s.model.connection),

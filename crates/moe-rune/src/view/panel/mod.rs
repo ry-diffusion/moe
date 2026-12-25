@@ -35,6 +35,7 @@ fn body(s: &State, k: &Kit, _layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
 pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     changes::ask(s, k, layer, window);
     tasks::ask(s, k, layer, window);
+    terminal::ask(s, k, layer, window);
 }
 
 /// What is there instead of what a pane reads: it waits, it takes long, or it did not come. Over what is there already only the last one shows.

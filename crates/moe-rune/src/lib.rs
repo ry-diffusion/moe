@@ -27,6 +27,7 @@ pub mod panes;
 pub mod parts;
 mod project;
 mod session;
+pub mod settings;
 pub mod sheets;
 pub mod talk;
 pub mod tasks;

@@ -10,7 +10,7 @@ use moe_kit::terminal::{Run, line, room as kit_room};
 use moe_proto::{Command, TermRun, TermScreen};
 use rune::{GridRow, Ime, Key, KeyEvent, KeyPlatform, Tx};
 
-use crate::app::State;
+use crate::app::{State, Surface};
 use crate::model::Event;
 use crate::panel;
 use crate::panes::open_tab;
@@ -37,6 +37,8 @@ pub struct Term {
     pub(crate) focused: bool,
     /// Where the selection starts and where it ends, and the tab it is in.
     picked: Option<(String, Cell, Cell)>,
+    /// The tab the question is about.
+    pub(crate) closing: Option<String>,
     drawn: RefCell<Vec<Drawn>>,
 }
 
@@ -265,8 +267,24 @@ pub(crate) fn new(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// Closes the tab on show. While its shell lives, what runs there would end with it, so it asks first.
 pub(crate) fn close(s: &mut State, tx: &mut Tx) {
-    if let Some(tab) = s.model.panes.tab().map(|t| t.tab.clone()) {
+    let Some(on) = s.model.panes.tab() else {
+        return;
+    };
+    let (tab, running) = (on.tab.clone(), on.running);
+    if running {
+        s.term.closing = Some(tab);
+        s.surface = Some(Surface::CloseTab);
+    } else {
+        s.send(tx.clock(), Event::Write(Command::TermClose { tab }));
+    }
+}
+
+/// The tab that was asked about, whichever is on show by now.
+pub(crate) fn close_running(s: &mut State, tx: &mut Tx) {
+    s.surface = None;
+    if let Some(tab) = s.term.closing.take() {
         s.send(tx.clock(), Event::Write(Command::TermClose { tab }));
     }
 }
