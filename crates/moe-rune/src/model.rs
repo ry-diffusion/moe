@@ -6,17 +6,20 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use moe_core::Img;
+use moe_core::say::TranscriptView;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
-    BlobData, BoardSnapshotReply, BranchesReply, Command, Composer, Envelope, ErrorCode,
-    Event as Wire, GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown,
-    Notice as HostNotice, NoticesReply, ProjectsReply, ProtoError, QueuedMessage, Reply, RequestId,
-    Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus,
-    SessionsReply, TasksReply, TranscriptPage,
+    BlobData, BoardSnapshotReply, BranchesReply, Command, Composer, Draft, Envelope, ErrorCode,
+    Event as Wire, FoundItems, GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown,
+    Notice as HostNotice, NoticesReply, ProjectsReply, ProtoError, QueuedAction, QueuedMessage,
+    Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted,
+    SessionStatus, SessionsReply, TaskOutput, TasksReply, TranscriptPage, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
+use crate::ask;
 use crate::cards::Cards;
+use crate::composer::Boxes;
 use crate::load::{Load, LoadError};
 pub use crate::talk::Conversation;
 use crate::talk::{self, Mark, Picture, Put};
@@ -37,6 +40,8 @@ pub const UNDO_AFTER: f64 = 8.0;
 pub const TASKS_AFTER: f64 = 2.0;
 /// The same for the messages that wait for its agent.
 pub const QUEUE_AFTER: f64 = 2.0;
+/// The same while the only thing awaited is a pull request.
+pub const WATCH_AFTER: f64 = 30.0;
 /// How long one word for "thinking" stays.
 pub const VERB_AFTER: f64 = moe_i18n::THINKING_VERB_MS as f64 / 1000.0;
 /// The most a Host returns in one page.
@@ -63,6 +68,12 @@ pub enum Read {
     Queue(String),
     /// What a whole conversation did, for its summary.
     Digest(String),
+    /// The items of a session with these words.
+    Found(String, String),
+    /// The end of the log of a run of a session.
+    Output(String, String),
+    /// A file the agent delivered, to be saved on this computer.
+    File(Picture),
     /// The conversations with these words.
     Search(String),
     /// The branches of this project's folder.
@@ -94,6 +105,14 @@ impl Read {
             Read::Digest(key) => Command::GetSessionDigest {
                 session_id: key.clone(),
             },
+            Read::Found(key, words) => Command::FindInSession {
+                session_id: key.clone(),
+                query: words.clone(),
+            },
+            Read::Output(key, task) => Command::ReadTaskOutput {
+                session_id: key.clone(),
+                task: task.clone(),
+            },
             Read::Search(words) => Command::SearchSessions {
                 query: words.clone(),
                 archived_only: false,
@@ -109,7 +128,7 @@ impl Read {
                 before: Some(*before),
                 limit: OLDER_PAGE,
             },
-            Read::Picture(picture) => picture.command(),
+            Read::Picture(it) | Read::File(it) => it.command(),
             Read::Tasks(key) => Command::ListTasks {
                 session_id: key.clone(),
             },
@@ -217,6 +236,23 @@ pub struct Search {
     pub hits: Fetch<Vec<SearchHit>>,
 }
 
+/// The items of the open conversation with the words that were typed.
+#[derive(Debug)]
+pub struct Found {
+    pub words: String,
+    at: Option<f64>,
+    pub hits: Fetch<Vec<usize>>,
+    /// Which of them the person is at.
+    pub place: usize,
+}
+
+impl Found {
+    /// The places in the transcript, the oldest first.
+    pub fn all(&self) -> &[usize] {
+        self.hits.load.shown().map_or(&[], Vec::as_slice)
+    }
+}
+
 /// What is awaited under the id of a request.
 #[derive(Debug)]
 enum Asked {
@@ -270,6 +306,19 @@ pub struct Model {
     /// changes and, while there are some, every [`QUEUE_AFTER`].
     pub queue: Load<Vec<QueuedMessage>>,
     queue_at: Option<f64>,
+    pub found: Option<Found>,
+    /// The item somebody asked to see. The older pages come until it is here.
+    seek: Option<usize>,
+    /// The end of the log of the run whose id is here.
+    pub output: Option<(String, Fetch<TaskOutput>)>,
+    /// When to read it again, while the run goes on.
+    output_at: Option<f64>,
+    /// For every conversation, until the window closes, as in the current interface.
+    pub view: TranscriptView,
+    /// What the box of the open conversation offers (engines, modes, commands), read together with the queue.
+    pub about: Option<Composer>,
+    /// What is written in each conversation.
+    pub boxes: Boxes,
     /// How many words for "thinking" were shown, and when the next one is due while nothing else says that the agent works.
     pub verb: u64,
     verb_at: Option<f64>,
@@ -338,6 +387,13 @@ impl Default for Model {
             tasks_at: None,
             queue: Load::default(),
             queue_at: None,
+            found: None,
+            seek: None,
+            output: None,
+            output_at: None,
+            view: TranscriptView::default(),
+            about: None,
+            boxes: Boxes::default(),
             verb: 0,
             verb_at: None,
             seen: 0..0,
@@ -388,6 +444,19 @@ pub enum Event {
     RevealProject(String),
     /// What is typed in the search, after each letter. Empty when it closes.
     Find(String),
+    /// What is typed in the search of the open conversation, after each letter. Empty when it closes.
+    FindHere(String),
+    /// To the next place with those words, or back to the one before.
+    Step(bool),
+    /// Shows this item of the open conversation.
+    Seek(usize),
+    /// The log of this run is about to be read; `None` when it closes.
+    Output(Option<String>),
+    /// This picture is about to be shown, and may be far from the rows on screen.
+    Show(Picture),
+    View(TranscriptView),
+    /// Something this computer did, with no Host in it.
+    Did(&'static str),
     /// The summary of this session is about to be read.
     Peek(String),
     /// The pointer or the keyboard rests on this project.
@@ -396,6 +465,12 @@ pub enum Event {
     Failed(&'static str, String),
     /// The board of this project on GitHub is about to be read.
     Github(String),
+    /// Sends what is in the box of the open conversation, to wait for the end of the turn when `true`.
+    Submit(bool),
+    /// Answers what the agent of the open conversation asks, or fills its form.
+    Reply(ask::Reply),
+    /// Takes back the last message that waits, or interrupts the turn.
+    Halt,
     /// Sends a command that changes something. The only way one leaves.
     Write(Command),
     /// Takes back what this notice says was done.
@@ -440,6 +515,10 @@ pub enum Effect {
     Decode(Picture, Img),
     /// Puts this in the clipboard.
     Copy(String),
+    /// Brings the row that starts at this item to the middle.
+    Reach(usize),
+    /// The delivered file came, or why it did not.
+    Keep(Picture, Result<Vec<u8>, String>),
     /// What is on screen changed.
     Redraw,
 }
@@ -499,7 +578,10 @@ impl Model {
         let marks = self.open.as_ref().and_then(|key| self.marks.get(key));
         let turned = marks.is_some_and(|m| m.contains(&mark));
         match (mark, item) {
-            (Mark::Item(at), Some(Item::Thought { .. })) => self.is_thinking(at) != turned,
+            (Mark::Item(at), Some(Item::Thought { .. })) => {
+                self.view.thought_is_open(self.is_thinking(at), turned)
+            }
+            (Mark::Group(_), _) => self.view.steps_are_open(turned),
             _ => turned,
         }
     }
@@ -600,6 +682,9 @@ impl Model {
             self.dry_run.due(),
             self.tasks_at.filter(|_| self.may_ask_tasks()),
             self.queue_at.filter(|_| self.may_ask_queue()),
+            self.found.as_ref().and_then(|f| f.at.or(f.hits.due())),
+            self.output.as_ref().and_then(|(_, o)| o.due()),
+            self.output_at.filter(|_| !self.cut_off()),
             self.verb_at,
         ];
         let branches = self.branches.values().map(Fetch::due);
@@ -634,6 +719,21 @@ impl Model {
             ),
             Read::Older(key, _) => self.older.entry(key.clone()).or_default().begin(attempt),
             Read::Picture(p) => self.pictures.entry(p.clone()).or_default().begin(attempt),
+            Read::File(_) => {}
+            Read::Found(key, words) => match &mut self.found {
+                Some(f) if f.words == *words && self.open.as_ref() == Some(key) => {
+                    f.at = None;
+                    f.hits.begin(attempt, now, Patience::Quiet);
+                }
+                _ => return Effects::none(),
+            },
+            Read::Output(key, task) => match &mut self.output {
+                Some((id, load)) if id == task && self.open.as_ref() == Some(key) => {
+                    self.output_at = None;
+                    load.begin(attempt, now, Patience::Quiet);
+                }
+                _ => return Effects::none(),
+            },
             Read::Tasks(_) => {
                 self.tasks_at = None;
                 self.tasks.begin(attempt);
@@ -668,6 +768,11 @@ impl Model {
     /// Another connection, or the same one from the start. Nothing read from the old one stays: it may be another Host, and the ids of its
     /// requests start again from 1. The attempts go on counting, so no answer to an old one can fit.
     fn connect(&mut self, now: f64, to: usize) -> Effects<Effect> {
+        // Before anything else changes: these are for the boxes of the connection that is left.
+        let lost = std::mem::take(&mut self.pending);
+        for p in &lost {
+            self.give_back(&p.command);
+        }
         self.connection = to;
         self.link = None;
         self.opening = None;
@@ -684,7 +789,7 @@ impl Model {
         self.unsure = false;
         // What was done there cannot be undone from here, and what was not answered never will be.
         self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
-        for p in std::mem::take(&mut self.pending) {
+        for p in lost {
             self.tell(None, p.what, End::Unknown);
         }
         self.projects = Fetch::default();
@@ -709,6 +814,9 @@ impl Model {
         self.tasks_at = None;
         self.queue = Load::default();
         self.queue_at = None;
+        (self.found, self.seek) = (None, None);
+        (self.output, self.output_at) = (None, None);
+        self.about = None;
         (self.seen, self.near_top, self.at_end) = (0..0, false, true);
     }
 
@@ -750,6 +858,8 @@ impl Model {
         // What asked for it while it was on its way still counts.
         if self.queue.error().is_none() && some {
             self.queue_at.get_or_insert(now + QUEUE_AFTER);
+        } else if self.queue.error().is_none() && !self.watches().is_empty() {
+            self.queue_at.get_or_insert(now + WATCH_AFTER);
         }
         self.queue.shown().map_or(&[][..], Vec::as_slice) != before
     }
@@ -791,13 +901,48 @@ impl Model {
         shown.is_some_and(|(key, c)| self.wants_older(key, c) || missing(key, c))
     }
 
+    /// This run of the open conversation has not ended, as far as the Host said.
+    pub fn goes_on(&self, run: &str) -> bool {
+        let mut mine = self.tasks.shown().into_iter().flat_map(|t| &t.mine);
+        mine.any(|t| t.id == run && !t.state.ended())
+    }
+
+    /// The pull requests the open session waits for.
+    pub fn watches(&self) -> &[Watch] {
+        self.about.as_ref().map_or(&[], |a| &a.watches)
+    }
+
+    /// This command is on its way.
+    pub fn is_sending(&self, command: &Command) -> bool {
+        self.pending.iter().any(|p| p.command == *command)
+    }
+
+    /// Goes to the item the person asked for once its row is here.
+    fn reach(&mut self) -> Option<usize> {
+        let at = self.seek?;
+        let c = self.conversation()?.1.load.shown()?;
+        // An item with no row of its own is told by the row before it.
+        let row = c.rows().iter().rfind(|(from, _)| *from <= at).map(|r| r.0);
+        if row.is_some() || !c.has_older() {
+            self.seek = None;
+        }
+        row
+    }
+
+    /// The items with the words came: the first one is shown, or the one the person was at when they came again.
+    fn seek_found(&mut self) {
+        let Some(f) = &mut self.found else { return };
+        f.place = f.place.min(f.all().len().saturating_sub(1));
+        self.seek = f.all().get(f.place).copied();
+    }
+
     /// The first row is about to show and there is a page above it. One that did not come waits for the person to ask again.
     fn wants_older(&self, key: &str, c: &Conversation) -> bool {
         let idle = !matches!(
             self.older.get(key),
             Some(Load::Loading { .. } | Load::Refreshing { .. } | Load::Failed { .. })
         );
-        self.near_top && c.has_older() && idle
+        (self.near_top || self.seek.is_some()) && c.has_older() && idle
     }
 
     /// What the rows on screen need and nobody asked for yet.
@@ -814,6 +959,26 @@ impl Model {
         }
         if self.queue_at.is_some_and(|at| now >= at) && self.may_ask_queue() {
             effects.extend(self.ask(now, Read::Queue(key.clone())));
+        }
+        if let Some(f) = self
+            .found
+            .as_ref()
+            .filter(|f| f.at.is_some_and(|at| now >= at))
+        {
+            let words = f.words.clone();
+            effects.extend(self.ask(now, Read::Found(key.clone(), words)));
+        }
+        if let Some((run, _)) = self
+            .output
+            .as_ref()
+            .filter(|_| self.output_at.is_some_and(|at| now >= at))
+        {
+            let run = run.clone();
+            effects.extend(self.ask(now, Read::Output(key.clone(), run)));
+        }
+        if let Some(row) = self.reach() {
+            effects.push(Effect::Reach(row));
+            effects.push(Effect::Redraw);
         }
         let Some(c) = self.conversations.get(&key).and_then(|f| f.load.shown()) else {
             return effects;
@@ -852,7 +1017,8 @@ impl Model {
             return;
         };
         let mark = Mark::Item(c.end() - 1);
-        if !open || !self.running() {
+        // In the other views it stays open whether it is being written or not, so the mark says the same before and after.
+        if !open || !self.running() || self.view != TranscriptView::Normal {
             return;
         }
         let marks = self.marks.entry(key.to_string()).or_default();
@@ -918,6 +1084,16 @@ impl Model {
         if self.queue.is_offline() {
             self.look_at_queue(now);
         }
+        if let Some(f) = self.found.as_mut().filter(|f| f.hits.load.is_offline()) {
+            f.at = Some(now);
+        }
+        if self
+            .output
+            .as_ref()
+            .is_some_and(|(_, o)| o.load.is_offline())
+        {
+            self.output_at = Some(now);
+        }
         effects
     }
 
@@ -967,6 +1143,10 @@ impl Model {
                 if taken && self.open.as_ref() == Some(key) {
                     self.look_at_tasks(now);
                     self.look_at_queue(now);
+                    // The places may be others now.
+                    if let Some(f) = &mut self.found {
+                        f.at = Some(now);
+                    }
                 }
                 taken
             }
@@ -984,10 +1164,14 @@ impl Model {
                     tracing::debug!(%key, fits, items = page.items.len(), "an older page came");
                     // Nothing before it, whatever the numbers said: asking again would go on for ever.
                     if page.items.is_empty() {
+                        self.seek = None;
                         let error = Err(LoadError::Unreadable("an empty page".into()));
                         older.finish(attempt, error);
                         return Effects::one(Effect::Redraw);
                     }
+                }
+                if matches!(page, Err(LoadError::Refused(_) | LoadError::Unreadable(_))) {
+                    self.seek = None;
                 }
                 older.finish(attempt, page.map(|_| ()))
             }
@@ -1007,6 +1191,37 @@ impl Model {
                 }
                 taken
             }
+            Read::File(file) => {
+                let bytes = answer.and_then(decode::<BlobData>).and_then(|b| {
+                    let bytes = Img::from_b64(&b.mime, &b.data).map(|i| i.bytes.to_vec());
+                    bytes.ok_or_else(|| LoadError::Unreadable("not a file".into()))
+                });
+                let kept = bytes.map_err(|e| match e {
+                    LoadError::Refused(why) | LoadError::Unreadable(why) => why,
+                    LoadError::Offline => String::new(),
+                });
+                return Effects::two(Effect::Keep(file.clone(), kept), Effect::Redraw);
+            }
+            Read::Found(_, words) => {
+                let hits = answer.and_then(decode::<FoundItems>).map(|f| f.indexes);
+                let found = self.found.as_mut().filter(|f| f.words == *words);
+                let before = found.as_ref().map(|f| f.all().to_vec());
+                let taken = found.is_some_and(|f| f.hits.load.finish(attempt, hits));
+                // The same places again: whoever is reading elsewhere by now stays there.
+                if taken && self.found.as_ref().map(|f| f.all().to_vec()) != before {
+                    self.seek_found();
+                }
+                taken
+            }
+            Read::Output(_, run) => {
+                let said = answer.and_then(decode::<TaskOutput>);
+                let output = self.output.as_mut().filter(|(id, _)| id == run);
+                let taken = output.is_some_and(|(_, o)| o.load.finish(attempt, said));
+                if taken && self.goes_on(run) {
+                    self.output_at = Some(now + TASKS_AFTER);
+                }
+                taken
+            }
             Read::Tasks(_) => {
                 let taken = self
                     .tasks
@@ -1018,11 +1233,18 @@ impl Model {
                 taken
             }
             Read::Queue(_) => {
-                let queue = answer.and_then(decode::<Composer>).map(|c| {
-                    let mine = c.queued.into_iter().filter(|m| m.system.is_none());
-                    mine.collect()
+                let mut about = answer.and_then(decode::<Composer>);
+                let queue = about.as_mut().map_err(|e| e.clone()).map(|c| {
+                    let all = std::mem::take(&mut c.queued);
+                    all.into_iter().filter(|m| m.system.is_none()).collect()
                 });
-                return if self.queue_came(now, attempt, queue) {
+                let waits = self.queue.waiting_for() == Some(attempt);
+                let about = about.ok().filter(|_| waits);
+                let other = about.is_some() && self.about != about;
+                if other {
+                    self.about = about;
+                }
+                return if self.queue_came(now, attempt, queue) || other {
                     Effects::one(Effect::Redraw)
                 } else {
                     Effects::none()
@@ -1092,7 +1314,7 @@ impl Model {
     }
 
     /// `back`: whether it can be undone.
-    fn write(&mut self, now: f64, command: Command, back: bool) -> Effects<Effect> {
+    pub(crate) fn write(&mut self, now: f64, command: Command, back: bool) -> Effects<Effect> {
         let what = writes::what(&command, self.listed());
         if self.cut_off() {
             self.refuse(&command);
@@ -1132,6 +1354,7 @@ impl Model {
 
     /// What only this window remembers of a write that was not done.
     fn refuse(&mut self, command: &Command) {
+        self.give_back(command);
         if let Command::EditSidebar {
             edit: LayoutOp::SetOpened(path, _),
         } = command
@@ -1158,8 +1381,13 @@ impl Model {
             undo,
             ..
         } = pending;
-        if matches!(command, Command::ActOnQueued { .. }) {
-            self.look_at_queue(now);
+        match command {
+            Command::ActOnQueued { .. }
+            | Command::Send { .. }
+            | Command::Cancel { .. }
+            | Command::CancelWatch { .. } => self.look_at_queue(now),
+            Command::CancelTask { .. } => self.look_at_tasks(now),
+            _ => {}
         }
         let error = match answer {
             Ok(reply) => return self.done(now, command, what, undo, reply),
@@ -1168,6 +1396,14 @@ impl Model {
         tracing::info!(write, ?error, "a write was not done");
         self.refuse(&command);
         if !is_offline(seq, &error) {
+            if let Command::ActOnQueued {
+                message,
+                action: QueuedAction::Edit,
+                ..
+            } = &command
+            {
+                self.boxes.kept = Some(*message);
+            }
             self.tell(None, what, End::Refused(error));
         } else if writes::leaves_no_trace(&command) {
             self.tell(None, what, End::NotSent);
@@ -1201,6 +1437,7 @@ impl Model {
         match command {
             Command::NewSession { .. }
             | Command::ForkSession { .. }
+            | Command::ForkSessionAt { .. }
             | Command::NewProject { .. }
             | Command::StartOrchestrator { .. } => {
                 if matches!(command, Command::NewProject { .. }) {
@@ -1221,6 +1458,11 @@ impl Model {
                     return effects;
                 }
             },
+            Command::RewindSession { ref session_id, .. }
+            | Command::EditMessage { ref session_id, .. } => match decode::<Draft>(reply) {
+                Ok(draft) => self.fill(session_id, draft),
+                Err(error) => tracing::warn!(?error, "a message came back unreadable"),
+            },
             Command::DeleteSessions { ref session_ids } => self.forget(session_ids),
             // What was saved is what the next answers are about.
             Command::SetGithubBoard {
@@ -1234,6 +1476,15 @@ impl Model {
                     effects.extend(self.ask(now, Read::DryRun(project.clone())));
                 }
             }
+            // Nobody waits any more for what the agent gave back.
+            Command::ActOnQueued {
+                ref session_id,
+                action: QueuedAction::Edit,
+                ..
+            } => match decode::<Draft>(reply) {
+                Ok(draft) => self.fill(session_id, draft),
+                Err(error) => tracing::warn!(?error, "a message came back unreadable"),
+            },
             Command::OpenFolder { ref app, .. } => self.folder_app.clone_from(app),
             // The Host may write the folder in its own way, and gives it a code.
             Command::AddProject { ref path } => {
@@ -1291,6 +1542,7 @@ impl Model {
             self.marks.remove(id);
             self.digests.remove(id);
             self.finished.remove(id);
+            self.boxes.forget(self.connection, id);
         }
     }
 
@@ -1349,6 +1601,8 @@ impl Model {
         self.finished.remove(&id);
         self.leave_talk();
         self.open = Some(id.clone());
+        // Its box is there from now on, empty or as it was left.
+        self.draft_mut();
         self.ask(now, Read::Conversation(id))
     }
 
@@ -1398,6 +1652,8 @@ impl Model {
             && let Some(marks) = self.marks.get_mut(&key)
             && marks.contains(&Mark::Item(from))
             && matches!(c.window().get(from), Some(Item::Tool(_)))
+            // There every row of tools is open already, and the mark would close it.
+            && self.view != TranscriptView::Verbose
         {
             marks.insert(Mark::Group(from));
         }
@@ -1503,6 +1759,9 @@ impl Model {
             {
                 // The places of its items are others now.
                 self.marks.remove(&session_id);
+                if self.open.as_ref() == Some(&session_id) {
+                    self.seek = None;
+                }
                 self.older.remove(&session_id);
                 let held = self.conversations.get_mut(&session_id);
                 if let Some(c) = held.and_then(|f| f.load.shown_mut()) {
@@ -1661,6 +1920,72 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             });
             Effects::one(Effect::Redraw)
         }
+        Event::FindHere(words) => {
+            let words = words.trim().to_string();
+            if m.found.as_ref().map_or("", |f| &f.words) == words {
+                return Effects::none();
+            }
+            m.seek = None;
+            m.found = (!words.is_empty()).then(|| Found {
+                words,
+                at: Some(now + SEARCH_AFTER),
+                hits: Fetch::default(),
+                place: 0,
+            });
+            Effects::one(Effect::Redraw)
+        }
+        Event::Step(forward) => {
+            let Some(f) = &mut m.found else {
+                return Effects::none();
+            };
+            let all = f.all().len();
+            if all == 0 {
+                // It may have been said since.
+                f.at = Some(now);
+                return Effects::one(Effect::Redraw);
+            }
+            f.place = (f.place + if forward { 1 } else { all - 1 }) % all;
+            m.seek_found();
+            Effects::one(Effect::Redraw)
+        }
+        Event::Seek(at) => {
+            m.seek = Some(at);
+            Effects::one(Effect::Redraw)
+        }
+        Event::Output(run) => {
+            (m.output, m.output_at) = (None, None);
+            let (Some(run), Some(key)) = (run, m.open.clone()) else {
+                return Effects::one(Effect::Redraw);
+            };
+            m.output = Some((run.clone(), Fetch::default()));
+            m.ask(now, Read::Output(key, run))
+        }
+        Event::Show(picture) => {
+            if !m.pictures.get(&picture).is_none_or(Load::is_idle) || m.cut_off() {
+                return Effects::none();
+            }
+            let open = m.conversation();
+            let shown = open.and_then(|(key, f)| Some((key, f.load.shown()?)));
+            let here = shown.and_then(|(key, c)| {
+                let mut all = c.pictures(key, &(0..c.rows().len()));
+                all.find(|(p, _)| *p == picture)?.1
+            });
+            match here {
+                Some(img) => {
+                    m.pictures.insert(picture.clone(), Load::Ready(img.clone()));
+                    Effects::two(Effect::Decode(picture, img), Effect::Redraw)
+                }
+                None => m.ask(now, Read::Picture(picture)),
+            }
+        }
+        Event::View(view) => {
+            m.view = view;
+            Effects::one(Effect::Redraw)
+        }
+        Event::Did(what) => {
+            m.tell(Some(now + UNDO_AFTER), what, End::Done { undo: None });
+            Effects::one(Effect::Redraw)
+        }
         Event::Peek(id) => {
             let out = m.digests.get(&id).and_then(Load::waiting_for);
             if out.is_some() || m.cut_off() {
@@ -1683,6 +2008,9 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.forget_github();
             m.ask(now, Read::Github(project))
         }
+        Event::Submit(later) => m.submit(now, later),
+        Event::Halt => m.halt(now),
+        Event::Reply(with) => m.reply(now, with),
         Event::Write(command) => m.write(now, command, true),
         Event::Undo(id) => {
             let Some(at) = m.notices.iter().position(|n| n.id == id) else {
@@ -1759,6 +2087,8 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 changed |= s.hits.tick(now);
                 words = s.at.filter(|at| now >= *at).map(|_| s.words.clone());
             }
+            changed |= m.found.as_mut().is_some_and(|f| f.hits.tick(now));
+            changed |= m.output.as_mut().is_some_and(|(_, o)| o.tick(now));
             changed |= m.next_verb(now);
             let mut effects = m.ask_for_seen(now);
             if let Some(words) = words {

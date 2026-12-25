@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use moe_kit::button::button;
+use moe_kit::button::{button, quiet};
 use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
 use moe_kit::floating::{Glass, floating};
@@ -13,13 +13,13 @@ use moe_kit::{
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, Kit};
 
-use super::talk::{Known, before_the_first, is_group, row_of};
+use super::talk::{Known, before_the_first, find_bar, is_group, row_of};
 use super::{failure, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
-use crate::commands::menu_button;
+use crate::commands::{action_button, action_menu, menu_button};
 use crate::load::{Load, LoadError};
-use crate::model::{Patience, Read};
+use crate::model::{Conversation, Fetch, Patience, Read};
 use crate::tree::{in_chats, project_name, project_of};
 
 const LATEST: &str = "latest";
@@ -70,7 +70,29 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .then(|| super::sidebar::controls(s, k, layer)),
         )
         .child(said)
+        .children(ways(s, k, layer))
         .children(super::session::folder(s, k, layer))
+}
+
+/// The search, the plan and how much is drawn open.
+fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+    // The box of the new name needs their place in a small window.
+    if s.model.open.is_none() || s.renaming.is_some() {
+        return Vec::new();
+    }
+    let find = action_button(s, k, "conversation-find", &icons::MAGNIFYING_GLASS);
+    let plan = actions::find("conversation-plan").and_then(|a| {
+        let button = action_button(s, k, a.id, &icons::LIST_CHECKS)?;
+        Some(match a.blocked(s) {
+            Some(why) => button.help(why),
+            None => button,
+        })
+    });
+    let look =
+        Button::new(s.i18n.t("detail-menu")).on_press(|s: &mut State| s.toggle(Surface::Detail));
+    let look = quiet(k, "detail", look);
+    let detail = action_menu(s, k, layer, Surface::Detail, "detail", look);
+    find.into_iter().chain(plan).chain([detail]).collect()
 }
 
 pub(super) fn conversation(s: &State, k: &Kit, layer: &mut Vec<El>, glass: Glass) -> El {
@@ -88,6 +110,22 @@ pub(super) fn conversation(s: &State, k: &Kit, layer: &mut Vec<El>, glass: Glass
     let Some((key, fetch)) = s.model.conversation() else {
         return area.child(nothing(k, "conversation-none", s.i18n.t("rune-pick")));
     };
+    // The box is there however the words come: what was being written must be in sight.
+    let words = col().w_full().grow(1.0).shrink().min_h(0.0);
+    let words = words_of(s, k, glass, key, fetch, words).children(find_bar(s, k));
+    area.child(words)
+        .children(super::composer::composer(s, k, key))
+}
+
+/// The words of the conversation, or what there is in their place.
+fn words_of(
+    s: &State,
+    k: &Kit,
+    glass: Glass,
+    key: &str,
+    fetch: &Fetch<Conversation>,
+    area: El,
+) -> El {
     let read = Read::Conversation(key.to_string());
     // Over the words, or where they will be.
     let column = |said: El| row().w_full().justify_center().child(said.max_w(TALK_W));

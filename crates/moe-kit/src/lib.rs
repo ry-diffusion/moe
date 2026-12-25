@@ -4,9 +4,11 @@
 //! parts are `rune-kit`'s, dressed by the [`Kit`](rune_kit::Kit) that [`values::kit`] fills; only those with a motion of their own are wrapped,
 //! and that motion lives inside the part.
 
+pub mod ask;
 pub mod button;
 pub mod check;
 pub mod commands;
+pub mod composer;
 pub mod containers;
 pub mod controls;
 pub mod dialog;
@@ -20,5 +22,6 @@ pub mod motion;
 pub mod talk;
 pub mod tree;
 pub mod values;
+pub mod viewer;
 
 pub use values::*;
