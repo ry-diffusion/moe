@@ -17,6 +17,7 @@ pub mod group_chat;
 pub mod icon;
 pub mod keep_awake;
 pub mod loopguard;
+pub mod machines;
 pub mod moe_cards;
 pub mod migrate;
 pub mod notice;

@@ -172,7 +172,7 @@ pub fn reviewer_pick(agent_code: Option<&str>, model: Option<String>, orch: Agen
 /// not a worker's, so it never blocks a spawn. The message still shows both counts, separately: `gates` running of `gate_cap`.
 /// (A card bounced from validating back to building never goes through this check, as #239 decided.)
 pub fn wip_refusal(wip: i64, limit: i64, gates: usize, gate_cap: usize) -> Option<String> {
-    (wip >= limit).then(|| format!("WIP limit reached (workers {wip}/{limit} · gates {gates}/{gate_cap}). Wait for one to finish, or do it yourself."))
+    moe_core::machines::is_full(wip, Some(limit)).then(|| format!("WIP limit reached (workers {wip}/{limit} · gates {gates}/{gate_cap}). Wait for one to finish, or do it yourself."))
 }
 
 /// Cards whose gates are running now (in memory: a restart re-runs them anyway).
