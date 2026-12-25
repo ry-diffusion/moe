@@ -651,6 +651,9 @@ pub fn app(state: State) -> App<State> {
             ("working", |s| {
                 fixture::talk(s, Scenario::Working, |_, _| ());
             }),
+            ("thinking-long", |s| {
+                fixture::talk(s, Scenario::ThinkingLong, |_, _| ());
+            }),
             ("broken", |s| {
                 fixture::talk(s, Scenario::Broken, |_, _| ());
             }),

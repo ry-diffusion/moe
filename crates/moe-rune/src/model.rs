@@ -648,22 +648,31 @@ impl Model {
         due
     }
 
-    /// For how long the agent of the open conversation has been in its turn, in seconds, while the last row is several steps together: the
-    /// current interface says it there. The Host tells when the turn started, so it is right for who connects in the middle of it.
+    /// For how long the agent of the open conversation has been in its turn, in seconds, while a line has room for it, as in the current
+    /// interface: the one that says that the agent starts or thinks, and the last row when it is several steps together. The Host tells when
+    /// the turn started, so it is right for who connects in the middle of it.
     pub fn turn_secs(&self) -> Option<u64> {
-        if !self.running() {
-            return None;
-        }
         let (key, fetch) = self.conversation()?;
         let c = fetch.load.shown()?;
-        let (from, to) = c.rows().last().copied()?;
-        let steps = to - from > 1 && matches!(c.window().get(from), Some(Item::Tool(_)));
-        if !steps || to != c.end() {
+        let at_steps = || {
+            let last = c.rows().last();
+            self.running()
+                && last.is_some_and(|&(from, to)| {
+                    let step = matches!(c.window().get(from), Some(Item::Tool(_)));
+                    step && to - from > 1 && to == c.end()
+                })
+        };
+        if !(self.starts() || self.works_in_silence() || at_steps()) {
             return None;
         }
         let since = self.session(key)?.place.as_ref()?.turn_started?;
         // The clock of another computer may be ahead of this one.
         Some(u64::try_from(crate::tree::unix_now() - since).unwrap_or(0))
+    }
+
+    /// The same when it is long enough to be said.
+    pub fn turn_said(&self) -> Option<u64> {
+        self.turn_secs().filter(|secs| *secs >= TURN_SAID)
     }
 
     /// True when the line that says the time of the turn has another one to say.

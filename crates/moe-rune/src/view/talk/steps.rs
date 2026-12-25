@@ -17,7 +17,7 @@ use rune_kit::{IconButton, Kit};
 use super::words::{copy_words, named, pictures};
 use super::{Talk, acts, turn};
 use crate::app::{State, Surface};
-use crate::model::{Event, TURN_SAID};
+use crate::model::Event;
 use crate::talk::{Mark, Picture};
 
 /// How many of the pictures of closed steps show at the end of their line.
@@ -69,8 +69,10 @@ pub(super) fn group(t: Talk<'_>, from: usize, to: usize) -> El {
     let mut time = None;
     let words = match only.last() {
         Some(last) if t.is_live(to) && ended.is_none() => {
-            let secs = t.s.model.turn_secs().filter(|s| *s >= TURN_SAID);
-            time = secs.map(|s| Word::Quiet(say::secs_text(s)));
+            time =
+                t.s.model
+                    .turn_said()
+                    .map(|s| Word::Quiet(say::secs_text(s)));
             label(t, last)
         }
         _ => {

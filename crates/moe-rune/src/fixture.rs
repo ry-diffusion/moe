@@ -57,6 +57,8 @@ pub enum Scenario {
     Thinking,
     /// The agent has been at several steps for an hour.
     Working,
+    /// It has been thinking for as long.
+    ThinkingLong,
     /// An artifact of each kind.
     Artifacts,
     /// The agent failed, and the error is not in what is here of the conversation.
@@ -91,9 +93,11 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::Working => kinds::working(),
         Scenario::Artifacts => kinds::artifacts(),
         Scenario::PicturesNoAnswer => kinds::pictures(),
-        Scenario::Thinking | Scenario::Queue | Scenario::OldQueue | Scenario::Broken => {
-            kinds::thinking()
-        }
+        Scenario::Thinking
+        | Scenario::ThinkingLong
+        | Scenario::Queue
+        | Scenario::OldQueue
+        | Scenario::Broken => kinds::thinking(),
         Scenario::Permission => [kinds::thinking(), vec![kinds::wants_to_run()]].concat(),
         Scenario::Form => [kinds::thinking(), vec![kinds::asks_a_form()]].concat(),
         Scenario::Starting => kinds::thinking().drain(..3).collect(),
@@ -210,7 +214,7 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
             };
             (projects, (0..500).map(one).collect())
         }
-        Scenario::Working => {
+        Scenario::Working | Scenario::ThinkingLong => {
             let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
             sessions[0].place.get_or_insert_default().turn_started = Some(ago(61));
             (projects(), sessions)
@@ -236,6 +240,7 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
         Scenario::Starting => {
             let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
             sessions[0].status = SessionStatus::Connecting;
+            sessions[0].place.get_or_insert_default().turn_started = Some(ago(61));
             (projects(), sessions)
         }
         Scenario::Group => {

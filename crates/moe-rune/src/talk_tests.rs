@@ -525,16 +525,47 @@ fn the_time_of_a_turn_is_right_for_who_comes_in_the_middle_and_moves_by_itself()
     in_turn(&mut m, Some(-90));
     assert_eq!(m.turn_secs(), Some(0));
 
-    // One step has no such line, a turn that ended has no time, and an older Host tells none.
-    let mut one = open(0, vec![ask("a"), tool("t1")]);
-    in_turn(&mut one, Some(3_600));
-    assert_eq!(one.turn_secs(), None);
+    // A turn that ended has no time, and an older Host tells none.
     in_turn(&mut m, None);
     assert_eq!(m.turn_secs(), None);
     in_turn(&mut m, Some(3_600));
     run(&mut m, 2.0, status(SessionStatus::Idle), 0);
     run(&mut m, 2.0, Event::Tick, 0);
     assert_eq!((m.turn_secs(), m.turn_at), (None, None));
+}
+
+#[test]
+fn the_time_of_a_turn_is_beside_what_says_that_the_agent_thinks_or_starts() {
+    let one = |status| {
+        let step = fixture::tool("t1", "read", "Read a.rs", status);
+        vec![ask("a"), Item::Tool(step)]
+    };
+    let long = |items| {
+        let mut m = open(0, items);
+        in_turn(&mut m, Some(3_600));
+        m
+    };
+    let asked = || vec![ask("a")];
+    for items in [asked(), one(ToolStatus::Done), vec![ask("a"), think("")]] {
+        let mut m = long(items);
+        assert!(m.works_in_silence() && m.turn_said().is_some());
+        run(&mut m, 1.0, Event::Tick, 0);
+        assert_eq!(m.turn_at, Some(1.0 + TURN_AFTER));
+        // Its first minute, and an older Host.
+        in_turn(&mut m, Some(5));
+        assert!(m.turn_secs().is_some() && m.turn_said().is_none());
+        in_turn(&mut m, None);
+        assert_eq!(m.turn_secs(), None);
+    }
+    for items in [asked(), Vec::new()] {
+        let mut m = long(items);
+        run(&mut m, 1.0, status(SessionStatus::Connecting), 0);
+        assert!(m.starts() && m.turn_said().is_some());
+    }
+    // What moves says it by itself: a step that runs alone, and an answer being written.
+    for items in [one(ToolStatus::Running), vec![ask("a"), say("so")]] {
+        assert_eq!(long(items).turn_secs(), None);
+    }
 }
 
 fn made() -> moe_core::Artifact {

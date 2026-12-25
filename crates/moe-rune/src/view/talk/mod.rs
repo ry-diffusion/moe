@@ -187,13 +187,19 @@ fn thinking(t: Talk<'_>) -> Option<El> {
     } else {
         return None;
     };
+    let time = t.s.model.turn_said().map(|secs| {
+        text(say::secs_text(secs))
+            .font(k.ty.ui)
+            .color(k.c.text_faint)
+    });
     let line = row()
         .key("thinking")
         .role("status")
         .gap(SP_2)
         .items_center()
         .child(talk::thinking_mark(k))
-        .child(talk::shimmer(k, said, k.ty.ui, k.c.text_faint));
+        .child(talk::shimmer(k, said, k.ty.ui, k.c.text_faint))
+        .children(time);
     Some(line)
 }
 
