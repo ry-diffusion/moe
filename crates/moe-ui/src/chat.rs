@@ -444,11 +444,6 @@ pub fn busy_elsewhere(s: &dyn SessionRead, last: Option<&Item>) -> bool {
     }
 }
 
-/// Whether `it` is a message of a group chat (what the Discord rows draw); anything else keeps the ordinary row.
-pub fn is_group_message(it: &Item) -> bool {
-    matches!(it, Item::User { system: None, .. } | Item::BotReply { .. } | Item::Error { .. })
-}
-
 impl Ui {
     /// One transcript row (an item, or a run of tool calls). Its images and markdown were warmed by the shell first ([`Self::warm_row`]).
     pub fn chat_row<V: ShellActions + ShellReads>(&self, shell: &V, i: &I18n, sid: u64, start: usize, end: usize, first: bool, p: &Pal, cx: &mut Context<V>) -> AnyElement {
@@ -458,7 +453,7 @@ impl Ui {
         let total = items.len();
         let animate_from = if s.running() { total.saturating_sub(2) } else { total };
         let it = &items[start];
-        let group = is_group_message(it) && shell.is_group_chat(sid);
+        let group = moe_core::group_chat::is_message(it) && shell.is_group_chat(sid);
         let mut continued = false;
         let row = if group {
             let (row, cont) = shell.group_row(sid, start, p, cx);

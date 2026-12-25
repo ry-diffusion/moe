@@ -36,7 +36,7 @@ pub mod time;
 pub mod exit;
 pub mod file_chip;
 pub mod present;
-pub mod group_chat;
+pub use moe_core::group_chat;
 pub mod group_column;
 pub mod group_view;
 pub mod kit;

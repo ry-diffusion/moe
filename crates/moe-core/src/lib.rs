@@ -10,6 +10,7 @@ pub mod code;
 pub mod consequences;
 pub mod council;
 pub mod design;
+pub mod group_chat;
 pub mod icon;
 pub mod keep_awake;
 pub mod loopguard;

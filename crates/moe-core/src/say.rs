@@ -189,6 +189,13 @@ pub fn sent_at(i: &I18n, at: u64, now: &ZonedDateTime) -> String {
     )
 }
 
+/// The hour of a message on this computer's clock, "14:05". `None` for a message that has no time.
+pub fn hour_now(at: u64) -> Option<String> {
+    let at = Timestamp::from_second(i64::try_from(at).ok()?).ok().filter(|_| at > 0)?;
+    let t = at.to_zoned_datetime(ZonedDateTime::now().time_zone().clone());
+    Some(format!("{:02}:{:02}", t.hour(), t.minute()))
+}
+
 /// [`sent_at`] on this computer's clock. `None` for a message that has no time.
 pub fn sent_now(i: &I18n, at: u64) -> Option<String> {
     (at > 0).then(|| sent_at(i, at, &ZonedDateTime::now()))
