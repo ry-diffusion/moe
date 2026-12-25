@@ -23,7 +23,9 @@ fn dir() -> PathBuf {
 fn golden<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(name: &str, value: &T) {
     let path = dir().join(format!("{name}.json"));
     let got = serde_json::to_value(value).unwrap();
-    if std::env::var_os("MOE_PROTO_BLESS").is_some() {
+    // One that says the same in other spaces or another order stays as it is.
+    let same = || fs::read_to_string(&path).is_ok_and(|old| serde_json::from_str::<Value>(&old).is_ok_and(|old| old == got));
+    if std::env::var_os("MOE_PROTO_BLESS").is_some() && !same() {
         fs::write(&path, serde_json::to_string_pretty(&got).unwrap() + "\n").unwrap();
     }
     let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("missing fixture {}: {e} (run with MOE_PROTO_BLESS=1)", path.display()));
@@ -225,6 +227,7 @@ fn commands() -> Vec<Command> {
         Command::MigrateSessions { project: s("/work/demo"), scope: MigrateScope::Workers, agent: s("claude"), model: Some(s("some-model")) },
         Command::ListMachineWorkers,
         Command::SetMachineWorkerLimit { machine: s("devbox"), limit: 6 },
+        Command::ListEngines,
         Command::GetComposer { session_id: s("a1b2c3") },
         Command::FindInSession { session_id: s("a1b2c3"), query: s("oauth") },
         Command::FindMentions { session_id: s("a1b2c3"), query: s("src") },
@@ -285,7 +288,116 @@ fn commands() -> Vec<Command> {
         Command::PressAgentBand { session_id: s("a1b2c3"), plugin: s("stats"), handle: 7 },
         Command::GetSideChat { session_id: s("a1b2c3") },
         Command::SendSideChat { session_id: s("a1b2c3"), message: s("What is this?") },
+        Command::GetPreferences,
+        Command::SetPreference { preference: Preference::KeepAwake(s("always")) },
+        Command::ListAccounts,
+        Command::EditAccounts { edit: AccountEdit::Add { agent: s("claude"), label: Some(s("Work")) } },
+        Command::EditBots { edit: BotEdit::Save { bot: bot() } },
+        Command::EditPermissions { remove: Some(perm_rule(Verdict::Deny)), add: Some(perm_rule(Verdict::Allow)) },
+        Command::ListRuleFiles,
+        Command::GetRuleFile { path: s("/work/demo/CLAUDE.md") },
+        Command::SetRuleFile { path: s("/work/demo/CLAUDE.md"), text: s("Use tabs.\n"), opened: Some(s("Use spaces.\n")), force: true },
+        Command::GetRemoteAccess,
+        Command::SetRemoteAccess { on: true },
+        Command::PairDevice { scope: s("read") },
+        Command::StopPairing,
+        Command::RevokeAllDevices,
+        Command::ListDeviceHistory { limit: Some(50) },
+        Command::SetWebAccess { access: web_access() },
+        Command::ListConnections,
+        Command::EditConnections { edit: ConnectionEdit::Save { address: s("moe.example.com:443"), token: SecretText(s("a-made-up-token")) } },
+        Command::TestConnection { address: s("moe.example.com:443") },
+        Command::ListMachines,
+        Command::EditMachines { edit: MachineEdit::Add { machine: machine("box") } },
+        Command::SetMachineSlots { project: s("/work/demo"), machine: s("box"), slots: 2 },
+        Command::TestMachine { machine: s("box") },
+        Command::GetMachineSetup { machine: s("box") },
+        Command::ListPlugins,
+        Command::SetPluginEnabled { name: s("hello"), on: true },
+        Command::OpenPluginsFolder,
+        Command::CreatePlugin { name: s("hello") },
+        Command::GetGroup { session_id: s("a1b2c3") },
+        Command::ReplyInGroup { session_id: s("a1b2c3"), index: 4, message: s("The first one") },
+        Command::StartChat { project: Some(s("/work/demo")), message: s("@Moe what is on the board?") },
+        Command::PlanProject { idea: s("a site for my bakery"), parent: Some(s("/work")) },
+        Command::CreateProject { idea: s("a site for my bakery"), parent: s("/work"), name: s("my-bakery") },
+        Command::GetProjectSetup { project: s("/work/my-bakery") },
     ]
+}
+
+fn bot() -> BotView {
+    BotView { id: s("ana"), name: s("Ana"), avatar: s("A"), agent: Some(s("claude")), account: Some(s("claude-2")), instructions: s("Be brief."), board: true, builtin: false }
+}
+
+fn machine(name: &str) -> MachineAddress {
+    MachineAddress { name: s(name), address: s("ana@example.com") }
+}
+
+fn web_access() -> WebAccess {
+    WebAccess { enabled: true, origins: vec![s("https://moe.example.com")], hosts: vec![s("moe.example.com:443")] }
+}
+
+fn perm_rule(verdict: Verdict) -> PermRule {
+    PermRule { verdict, tool: s("Bash"), pattern: Some(s("cargo test*")), project: Some(s("/work/demo")) }
+}
+
+fn plan_window() -> PlanWindow {
+    PlanWindow { window: s("5h"), share: 0.5, resets_at: Some(1_780_000_000) }
+}
+
+fn preferences() -> Preferences {
+    Preferences {
+        language: s("en"),
+        appearance: s("system"),
+        chat_style: s("claude"),
+        group_column: false,
+        keep_awake: s("while_agents_run"),
+        thinking: false,
+        thinking_display: s("summarized"),
+        tasks_full: false,
+        progress_in_header: true,
+        orchestrator_level: s("off"),
+        auto_archive: true,
+        notifications: true,
+        default_agent: s("claude"),
+        roles: [(s("worker"), TeamPick { agent: Some(s("codex")), model: Some(s("some-model")) })].into(),
+        limit_mode: s("sleep"),
+        signature: s("custom"),
+        signature_commit: s("Signed-off"),
+        signature_pr: s("Made with care"),
+        project_signatures: [(s("/work/demo"), s("none"))].into(),
+        run_task: true,
+        auto_continue: false,
+        io_warning: false,
+        start_design_tool: false,
+        blast_radius: true,
+        unbatched_projects: vec![s("/work/demo")],
+        notice_minutes: 30,
+        push: true,
+        permissions: vec![perm_rule(Verdict::Allow)],
+        bots: vec![bot()],
+    }
+}
+
+/// Card MOE-1224: the short forms of the settings commands, and every setting's own shape on the wire.
+#[test]
+fn the_short_forms_of_the_settings_commands_match_their_fixtures() {
+    let set = |name: &str, preference| golden(name, &cmd(Command::SetPreference { preference }));
+    set("command_set_preference_flag", Preference::RunTask(false));
+    set("command_set_preference_role_cleared", Preference::RoleAgent { role: s("worker"), agent: None });
+    set("command_set_preference_signature_follow", Preference::Signature { project: Some(s("/work/demo")), mode: None });
+    set("command_set_preference_batch", Preference::BatchNotices { project: s("/work/demo"), on: false });
+    set("command_set_preference_push_off", Preference::PushAddress(None));
+    golden("command_edit_connections_remove", &cmd(Command::EditConnections { edit: ConnectionEdit::Remove { address: s("moe.example.com:443") } }));
+    set("command_set_preference_heavy_slots", Preference::HeavySlots(4));
+    set("command_set_preference_gate_slots", Preference::GateSlots(2));
+    set("command_set_preference_build_cores", Preference::BuildCores(0));
+    golden("command_start_chat_group", &cmd(Command::StartChat { project: None, message: s("Good morning") }));
+    golden("command_plan_project_default", &cmd(Command::PlanProject { idea: s("a site for my bakery"), parent: None }));
+    golden("command_edit_machines_edit", &cmd(Command::EditMachines { edit: MachineEdit::Edit { from: machine("box"), to: machine("bigger-box") } }));
+    golden("command_edit_machines_remove", &cmd(Command::EditMachines { edit: MachineEdit::Remove { machine: machine("box") } }));
+    golden("command_edit_bots_delete", &cmd(Command::EditBots { edit: BotEdit::Delete { id: s("ana") } }));
+    golden("command_edit_accounts_sign_in", &cmd(Command::EditAccounts { edit: AccountEdit::SignIn { id: s("claude-2") } }));
 }
 
 fn design_comment() -> DesignComment {
@@ -336,7 +448,7 @@ fn replies() -> Vec<Reply> {
         Reply::Overturned(Overturned { decision: 12, overturned: true }),
         Reply::TermOpened(TermOpened { tab: s("t-1") }),
         Reply::StreamOpened(StreamOpened { stream: 1, window: Some(65_536) }),
-        Reply::Devices(DevicesReply { devices: vec![DeviceInfo { device_id: s("d-1"), scope: s("read-only") }] }),
+        Reply::Devices(DevicesReply { devices: vec![DeviceInfo { device_id: s("d-1"), scope: s("read-only"), name: None, paired_at: None, last_seen: None, last_address: None }] }),
         Reply::Markdown(Markdown { markdown: s("# Fix the parser\n\n**You:** Go on.\n\n") }),
         Reply::Branches(BranchesReply { current: Some(s("main")), branches: vec![s("main"), s("fix/parser")] }),
         Reply::Notices(NoticesReply { notices: vec![notice()] }),
@@ -351,6 +463,7 @@ fn replies() -> Vec<Reply> {
         Reply::Migrating(Migrating { sessions: vec![s("abc")] }),
         Reply::GithubStatus(GithubStatus { board: github_board(), synced_at: Some(1_780_000_000), problem: Some(s("no network")) }),
         Reply::GithubPreview(GithubPreview { out: vec![s("create the issue DEMO-7 Add the thing")], back: vec![s("DEMO-8: lane → done, by @ana")], held: vec![s("DEMO-9: it has a word of the private list")] }),
+        Reply::Engines(Engines { engines: vec![Engine { agent: s("claude"), name: s("Claude Code"), models: vec![ModelOpt { id: s("some-model"), name: s("Some model"), efforts: vec![] }], accounts: vec![] }] }),
         Reply::MachineWorkers(MachineWorkersList { machines: vec![MachineWorkers { machine: s("local"), limit: 0, running: 1 }, MachineWorkers { machine: s("devbox"), limit: 6, running: 4 }] }),
         Reply::Ack,
         Reply::Pong,
@@ -407,6 +520,41 @@ fn replies() -> Vec<Reply> {
         }),
         Reply::PluginActed(PluginActed { effects: vec![PluginEffect::Copy { text: s("abc") }, PluginEffect::Open { target: s("https://example.com") }, PluginEffect::ShowView { plugin: s("deploys"), id: s("main") }] }),
         Reply::SideChat(SideChat { session_id: Some(s("d4e5f6")) }),
+        Reply::Preferences(preferences()),
+        Reply::Accounts(Accounts { engines: vec![EngineAccounts { agent: s("claude"), name: s("Claude Code"), path: Some(s("/usr/local/bin/claude")), signed_in: Some(s("ana@example.com")), limits: vec![plan_window()], many: true, signs: true, accounts: vec![AccountInfo { id: s("claude-2"), label: s("Work"), signed_in: None, limits: vec![] }] }] }),
+        Reply::RuleFiles(RuleFiles { files: vec![RuleFileInfo { path: s("/work/demo/CLAUDE.md"), project: Some(s("/work/demo")), exists: true }] }),
+        Reply::RuleFile(RuleFileText { path: s("/work/demo/CLAUDE.md"), text: Some(s("Use tabs.\n")) }),
+        Reply::RemoteAccess(RemoteAccess {
+            available: true,
+            address: Some(s("127.0.0.1:47421")),
+            idle_days: 30,
+            pairing: Some(PairingState { address: s("127.0.0.1:50000"), scope: s("read"), expires_at: 1_780_000_120 }),
+            web: web_access(),
+            fixed_origins: vec![s("https://other.example.com")],
+            fixed_hosts: vec![s("other.example.com")],
+        }),
+        Reply::PairingCode(PairingCode { code: s("AAAAA-BBBBB"), uri: s("moe-pair://127.0.0.1:50000/#AAAAA-BBBBB"), address: s("127.0.0.1:50000"), scope: s("read"), expires_at: 1_780_000_120 }),
+        Reply::DeviceHistory(DeviceHistory { actions: vec![DeviceAction { at: 1_780_000_000, action: s("send"), result: s("ok"), device_id: Some(s("d-1")), device: Some(s("Phone")), target: Some(s("session:a1b2c3")) }] }),
+        Reply::Connections(Connections { connections: vec![ConnectionInfo { address: s("moe.example.com:443"), token: true }] }),
+        Reply::Machines(Machines {
+            machines: vec![MachineInfo { name: s("box"), address: s("ana@example.com"), slots: [(s("/work/demo"), 2)].into() }],
+            problem: Some(s("line 3 cannot be read")),
+            max_slots: 8,
+            this_computer: ThisComputer { cores: 10, heavy_slots: 4, max_heavy_slots: 64, gate_slots: 1, max_gate_slots: 4, build_cores: 8 },
+        }),
+        Reply::MachineTest(MachineTest { git: true, cargo: false, free: Some(2_147_483_648) }),
+        Reply::MachineSetup(MachineSetup { system: s("Linux x86_64"), steps: vec![SetupStep { step: s("install"), done: true, command: s("moe-daemon devbox add ana@example.com") }] }),
+        Reply::Plugins(Plugins {
+            plugins: vec![PluginInfo { name: s("hello"), version: s("0.1.0"), description: s("Says hello"), builtin: true, enabled: false, error: Some(s("no plugin.wasm")), permissions: vec![s("read:/work")], icon: Some(s("hand-waving")) }],
+            folder: s("/data/plugins"),
+        }),
+        Reply::PluginCreated(PluginCreated { path: s("/data/plugins/hello") }),
+        Reply::Group(Group { members: vec![GroupMember { id: s("you"), name: s("Ana"), working: false, session_id: None }, GroupMember { id: s("project:/work/demo"), name: s("demo"), working: true, session_id: Some(s("a1b2c3")) }] }),
+        Reply::ProjectPlan(ProjectPlan { kind: s("site"), name: s("my-bakery"), parent: s("/work"), steps: vec![s("Make the folder")], cards: vec![PlannedCard { title: s("Choose the look"), spec: s("Three ideas") }] }),
+        Reply::ProjectCreated(ProjectCreated { project: s("/work/my-bakery"), cards: vec![s("Choose the look")], session_id: s("a1b2c3") }),
+        Reply::ProjectSetup(ProjectSetup {
+            steps: vec![ProjectStep { step: s("rojo"), title: s("Install Rojo"), body: s("It joins the two"), state: s("todo"), page: Some(s("https://example.com/rojo")), command: Some(s("rojo serve")) }],
+        }),
         Reply::Unknown,
     ]
 }
@@ -651,6 +799,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
         "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code",
         "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
         "command_term_open_session", "command_run_task_plain", "reply_term_screen_same", "event_error_task_needs_approval",
+        "command_set_preference_flag", "command_set_preference_role_cleared", "command_set_preference_signature_follow", "command_set_preference_batch", "command_set_preference_push_off", "command_start_chat_group", "command_plan_project_default", "command_edit_connections_remove", "command_set_preference_heavy_slots", "command_set_preference_gate_slots", "command_set_preference_build_cores", "command_edit_machines_edit", "command_edit_machines_remove", "reply_devices_full", "command_edit_bots_delete", "command_edit_accounts_sign_in",
         "reply_session_last_activity", "reply_session_asleep_until", "reply_session_model", "reply_session_failed", "reply_session_failure", "reply_session_turn_started", "reply_projects_person", "reply_projects_icons", "reply_transcript_page_artifacts", "reply_transcript_page_image_sizes", "reply_transcript_page_checkpoints"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
@@ -828,4 +977,30 @@ fn every_field_of_the_new_look_has_a_fixture_and_is_left_out_when_empty() {
     let image_sizes = [("0".repeat(64), (640, 480))].into_iter().collect();
     golden("reply_transcript_page_image_sizes", &answer(Reply::TranscriptPage(TranscriptPage { image_sizes, ..page() })));
     golden("reply_transcript_page_checkpoints", &answer(Reply::TranscriptPage(TranscriptPage { checkpoints: vec![0], ..page() })));
+}
+
+/// Card MOE-1224: a client from before the settings, the devices and what came with them reads a new answer as `Unknown`, a new reason as
+/// `Unknown` with its message, and a device with more fields as it did.
+#[test]
+fn a_client_from_before_the_settings_commands_goes_on() {
+    for r in replies().into_iter().skip_while(|r| r.kind() != "preferences").filter(|r| *r != Reply::Unknown) {
+        let mut v = serde_json::to_value(ev(Event::Reply { id: RequestId(1), reply: r.clone() })).unwrap();
+        v["data"]["kind"] = "from_the_future".into();
+        let e: Envelope = serde_json::from_value(v).unwrap();
+        assert_eq!(e.event, Event::Reply { id: RequestId(1), reply: Reply::Unknown }, "{}", r.kind());
+    }
+    let error: ProtoError = serde_json::from_str(r#"{"code":"bad_request","message":"no","reason":"from_the_future"}"#).unwrap();
+    assert_eq!((error.reason, error.message.as_str()), (Some(Reason::Unknown), "no"));
+
+    let device = DeviceInfo { device_id: s("d-1"), scope: s("control"), name: Some(s("Phone")), paired_at: Some(1_780_000_000), last_seen: Some(1_780_000_100), last_address: Some(s("127.0.0.1")) };
+    golden("reply_devices_full", &ev(Event::Reply { id: RequestId(1), reply: Reply::Devices(DevicesReply { devices: vec![device.clone()] }) }));
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    struct Before {
+        device_id: String,
+        scope: String,
+    }
+    assert_eq!(serde_json::from_value::<Before>(serde_json::to_value(device).unwrap()).unwrap(), Before { device_id: s("d-1"), scope: s("control") });
+    // An older Moe answers with fewer settings: they read as not set.
+    let p: Preferences = serde_json::from_str(r#"{"language":"en","from_the_future":1}"#).unwrap();
+    assert_eq!(p, Preferences { language: s("en"), ..Preferences::default() });
 }

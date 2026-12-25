@@ -219,6 +219,50 @@ pub enum Reason {
     AgentStopped,
     /// The side chat is still answering.
     SideChatBusy,
+    /// Not one of the values the setting takes.
+    ValueInvalid,
+    /// The engine has one account only.
+    OneAccountOnly,
+    BotNotFound,
+    /// A bot's name has no spaces and no "@".
+    NameInvalid,
+    /// There is no such permission rule.
+    PermissionNotFound,
+    /// Not one of the files the list gives.
+    FileNotListed,
+    /// Somebody changed the file after it was opened.
+    FileChanged,
+    /// The file is too big to edit here.
+    FileTooLarge,
+    /// This Moe cannot turn it on: it has no window to ask in, or this version does not have it.
+    RemoteUnavailable,
+    /// Remote access needs a paired device.
+    NoDevicePaired,
+    /// The person at the host's computer did not confirm.
+    NotConfirmed,
+    /// Not the address of a page, a host or a machine.
+    AddressInvalid,
+    ConnectionNotFound,
+    /// The other Moe does not know this device's token any more: pair again.
+    TokenRefused,
+    /// Nobody answered at the address.
+    Unreachable,
+    /// The file has something Moe cannot read: it is left as it is.
+    FileUnreadable,
+    /// The machine does not take this computer's key.
+    LoginRefused,
+    /// The machine's key was never accepted on this computer.
+    HostKeyNew,
+    /// The machine's key is not the one this computer knows.
+    HostKeyChanged,
+    /// The machine answered, but has no bash.
+    ShellMissing,
+    PluginNotFound,
+    /// The session is not a group chat.
+    NotAGroup,
+    EmptyIdea,
+    /// There is something at the folder already: nothing is written over it.
+    FolderExists,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

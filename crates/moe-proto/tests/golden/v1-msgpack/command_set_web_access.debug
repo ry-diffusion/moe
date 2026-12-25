@@ -1,0 +1,19 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: SetWebAccess {
+        access: WebAccess {
+            enabled: true,
+            origins: [
+                "https://moe.example.com",
+            ],
+            hosts: [
+                "moe.example.com:443",
+            ],
+        },
+    },
+}

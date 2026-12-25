@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "reply_in_group",
+  "data": {
+    "session_id": "a1b2c3",
+    "index": 4,
+    "message": "The first one"
+  }
+}

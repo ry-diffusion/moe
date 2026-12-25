@@ -30,6 +30,15 @@ cmd = "cargo build ${args}"
 name = "test-cache"
 cmd = "python3 -I scripts/test-cache.py -- cargo nextest run ${args}"
 
+# Writes the protocol's fixtures again after an intended change, JSON first because the MessagePack ones are made from it, then
+# checks them: the test that lists them may run before the last one is written. The task
+# brings them back from the machine it ran on (ADR 0134); read their diff before the commit.
+[[task]]
+name = "proto-fixtures"
+queue = "test"
+cmd = "t='sh scripts/cargo-task.sh cargo nextest run -p moe-proto --no-fail-fast -E'; export MOE_PROTO_BLESS=1; $t 'test(/^golden::/)'; $t 'test(/^golden_msgpack::/)'; unset MOE_PROTO_BLESS; $t 'test(/^golden/)'"
+outputs = ["crates/moe-proto/tests/golden"]
+
 # The Mac binaries, in target/mac-build (ADR 0150). Where it runs is the project's environment (ADR 0134): on another machine it
 # cross-compiles there and the folder comes back.
 [[task]]

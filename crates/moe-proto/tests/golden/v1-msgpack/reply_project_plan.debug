@@ -1,0 +1,28 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: ProjectPlan(
+            ProjectPlan {
+                kind: "site",
+                name: "my-bakery",
+                parent: "/work",
+                steps: [
+                    "Make the folder",
+                ],
+                cards: [
+                    PlannedCard {
+                        title: "Choose the look",
+                        spec: "Three ideas",
+                    },
+                ],
+            },
+        ),
+    },
+}

@@ -1,0 +1,25 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "engines",
+    "data": {
+      "engines": [
+        {
+          "agent": "claude",
+          "name": "Claude Code",
+          "models": [
+            {
+              "id": "some-model",
+              "name": "Some model",
+              "efforts": []
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

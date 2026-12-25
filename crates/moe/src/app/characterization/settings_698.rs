@@ -146,7 +146,7 @@ fn opening_settings_leaves_the_listener_off(cx: &mut gpui::TestAppContext) {
     let remote = Remote::new(auth, moe_host::hub::Hub::default(), Arc::new(Vec::new), 0, prompt.clone(), true);
     let (m, vcx) = moe_rooted(cx);
     m.update(vcx, |m, _| {
-        m.remote = std::cell::OnceCell::new();
+        m.remote = crate::local_channel::SharedRemote::default();
         let _ = m.remote.set(Ok(remote.clone()));
     });
     moe_host::settings::set_remote_enabled(true);
@@ -466,4 +466,39 @@ fn the_board_on_github_is_set_up_on_the_connections_page(cx: &mut gpui::TestAppC
     assert!(vcx.debug_bounds("gh-on").is_none());
     reach(vcx, "gh-setup-proj-gh");
     assert!(vcx.debug_bounds("gh-form").is_none(), "the same button closes it");
+}
+
+/// A draft of a rules file keeps what the file had when it was opened, so a change made outside is not written over (card #698).
+#[test]
+fn a_draft_keeps_the_text_the_file_had_when_it_was_opened() {
+    use moe_host::rule_files::{Saved, read, save};
+    use moe_ui::settings::rules::open_file;
+    let d = moe_tmp::TempPath::new("moe-rules-draft", "");
+    let p = d.join("CLAUDE.md");
+    save(&p, "v1", None, false).unwrap();
+    std::fs::write(&p, "outside").unwrap();
+    let (text, opened) = open_file(&p, Some(("edited".into(), Some("v1".into()))), &|p| read(p)).unwrap();
+    assert_eq!((text.as_str(), opened.as_deref()), ("edited", Some("v1")));
+    assert_eq!(save(&p, &text, opened.as_deref(), false).unwrap(), Saved::Conflict);
+    assert_eq!(open_file(&p, None, &|p| read(p)).unwrap(), ("outside".to_string(), Some("outside".to_string())));
+}
+
+/// Card MOE-1224: the Host refuses a chat style the interface does not have, so both name the same ones.
+#[test]
+fn the_host_knows_the_interfaces_chat_styles() {
+    assert_eq!(moe_host::settings::CHAT_STYLES, moe_ui::chat_look::Style::ALL.map(|s| s.code()));
+}
+
+/// Card MOE-1224: a client's change of a setting this window holds is in the window, so its next save does not undo it.
+#[gpui::test]
+fn the_window_takes_a_setting_a_client_changed(cx: &mut gpui::TestAppContext) {
+    use moe_proto::Preference as P;
+    let (m, vcx) = moe(cx);
+    m.update(vcx, |m, cx| {
+        for p in [P::Thinking(true), P::Notifications(false), P::TasksFull(true), P::AutoArchive(false), P::Language("pt-BR".into()), P::Appearance("dark".into()), P::ChatStyle("antigravity".into()), P::OrchestratorLevel("ultra".into())] {
+            m.take_preference(p, cx);
+        }
+        assert_eq!([m.thinking_expanded, m.notifications, m.ui.tasks_full, m.auto_archive], [true, false, true, false]);
+        assert_eq!((m.i18n.lang.code(), m.appearance.as_str(), m.ui.style.code(), m.level.code()), ("pt-BR", "dark", "antigravity", "ultra"));
+    });
 }

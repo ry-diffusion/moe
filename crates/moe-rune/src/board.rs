@@ -18,6 +18,7 @@ use crate::app::{State, Surface};
 use crate::cards::Card;
 use crate::model::{Event, Fetch, Read};
 use crate::project;
+use crate::sheets;
 use crate::writes::{self, End};
 
 /// A lane, the cards it draws and how many it has.
@@ -189,6 +190,11 @@ pub(crate) fn open(s: &mut State, now: f64, project: String) {
             paused_open: s.board.paused_open,
             ..Form::default()
         };
+        // Rules that were being written wait for their own project.
+        s.sheets = sheets::Form {
+            rules: std::mem::take(&mut s.sheets.rules),
+            ..sheets::Form::default()
+        };
     }
     s.send(now, Event::Board(project));
 }
@@ -230,7 +236,7 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
 }
 
 /// Whether this very write was not done: the notice of an earlier one, or of another card, may still be there.
-fn refused(s: &State, write: u64) -> bool {
+pub(crate) fn refused(s: &State, write: u64) -> bool {
     let is = |n: &writes::Notice| n.write == write && !matches!(n.end, End::Done { .. });
     s.model.notices.iter().any(is)
 }

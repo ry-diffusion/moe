@@ -1,7 +1,7 @@
 //! Writes the list of machines that run tasks (`task-hosts.toml`, card #917, ADR 0124) for Settings → Machines.
 //!
-//! This is in the desktop app on purpose: the Host, its MCP tools and the daemon cannot depend on this crate, so no agent tool can reach a
-//! function that writes the list. The file stays the only truth. Each change is applied to what is on disk at that moment, keeps the
+//! This is not in the Host on purpose: the MCP tools the agents call are there, and they cannot depend on this crate, so no agent tool can
+//! reach a function that writes the list. The file stays the only truth. Each change is applied to what is on disk at that moment, keeps the
 //! comments and the order of the other lines, and is checked by [`parse_hosts`], the reader's own rule. A file that rule refuses is never
 //! written.
 

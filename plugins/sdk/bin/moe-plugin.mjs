@@ -4,7 +4,7 @@
 //   moe-plugin build          in a plugin folder: types, bundle, componentize → dist/plugin.wasm
 //   moe-plugin install        copy dist/ + plugin.json into ~/Library/Application Support/Moe/plugins/<name>
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,8 +87,10 @@ function install() {
   const to = join(homedir(), "Library/Application Support/Moe/plugins", m.name);
   mkdirSync(to, { recursive: true });
   cpSync("dist/plugin.wasm", join(to, "plugin.wasm"));
-  cpSync("plugin.json", join(to, "plugin.json"));
-  if (existsSync("locales")) {
+  // The source of a plugin made in Moe is already in its folder.
+  const here = realpathSync(to) === realpathSync(".");
+  if (!here) cpSync("plugin.json", join(to, "plugin.json"));
+  if (!here && existsSync("locales")) {
     rmSync(join(to, "locales"), { recursive: true, force: true });
     cpSync("locales", join(to, "locales"), { recursive: true });
   }

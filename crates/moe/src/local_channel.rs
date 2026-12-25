@@ -2,10 +2,11 @@
 //! computer. Everything happens on a thread of its own; nothing of it shows on this app's screen.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use moe_daemon::net::RootsFn;
+use moe_daemon::remote::Remote;
 use moe_host::hub::Hub;
 use moe_host::ownership::{Owner, Ownership, acquire};
 
@@ -17,6 +18,18 @@ const RETRY: Duration = Duration::from_secs(1);
 /// What `main` got when it asked for the store.
 pub fn keep(owner: Option<Ownership>) {
     *OWNER.lock().unwrap_or_else(PoisonError::into_inner) = owner;
+}
+
+/// The one [`Remote`] of the app: Settings and the clients of this channel read and change the same listener (card MOE-1224). Settings makes
+/// it when it is asked for; the channel, when it opens.
+pub type SharedRemote = Arc<OnceLock<Result<Arc<Remote>, String>>>;
+
+/// The store's devices, the in-process hub every client shares, the real macOS prompt, and the default port. Off at every start.
+pub fn make_remote(hub: &Hub, roots: RootsFn) -> Result<Arc<Remote>, String> {
+    let db = moe_db::Db::open_default().map_err(|e| format!("the device store did not open: {e}"))?;
+    let auth = moe_daemon::auth::Auth::new(db, moe_daemon::auth::system_clock(), moe_daemon::auth::AuthConfig::default(), Some(moe_daemon::cli::audit_file(&moe_db::data_dir())));
+    // Available in release too: the token lives in the Keychain (#542, ADR 0091) and the browser path is closed by default (#543, ADR 0101).
+    Ok(Remote::new(auth, hub.clone(), roots, moe_daemon::service::DEFAULT_LISTEN_PORT, Arc::new(crate::local_auth::NativeAuth), true))
 }
 
 /// Serves until dropped. The drop only says so and does not wait: it runs on the interface's thread.
@@ -33,13 +46,13 @@ impl Drop for LocalChannel {
 
 impl LocalChannel {
     /// `roots` lists the project folders. Starts nothing in a test: it would be on the user's real data directory.
-    pub fn start(hub: Hub, roots: RootsFn) -> Self {
+    pub fn start(hub: Hub, roots: RootsFn, remote: SharedRemote) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         if cfg!(test) || cfg!(not(unix)) {
             return Self(stop, None);
         }
         let stopped = stop.clone();
-        let thread = std::thread::Builder::new().name("moe-local-channel".into()).spawn(move || serve(&hub, &roots, &stopped));
+        let thread = std::thread::Builder::new().name("moe-local-channel".into()).spawn(move || serve(&hub, &roots, &remote, &stopped));
         match thread {
             Ok(t) => Self(stop, Some(t.thread().clone())),
             Err(e) => {
@@ -51,18 +64,18 @@ impl LocalChannel {
 }
 
 #[cfg(not(unix))]
-fn serve(_: &Hub, _: &RootsFn, _: &AtomicBool) {
+fn serve(_: &Hub, _: &RootsFn, _: &SharedRemote, _: &AtomicBool) {
     let _ = (RETRY, acquire, Owner::Desktop);
 }
 
 /// Tries until the channel is open, then keeps it open until told to stop.
 #[cfg(unix)]
-fn serve(hub: &Hub, roots: &RootsFn, stop: &AtomicBool) {
+fn serve(hub: &Hub, roots: &RootsFn, remote: &SharedRemote, stop: &AtomicBool) {
     let mut open = None;
     let mut told = String::new();
     while !stop.load(Ordering::Acquire) {
         if open.is_none() {
-            match try_open(hub, roots) {
+            match try_open(hub, roots, remote) {
                 Ok(server) => open = Some(server),
                 Err(why) if why != told => {
                     tracing::warn!(%why, "the local channel is not open yet; trying again");
@@ -76,14 +89,20 @@ fn serve(hub: &Hub, roots: &RootsFn, stop: &AtomicBool) {
 }
 
 #[cfg(unix)]
-fn try_open(hub: &Hub, roots: &RootsFn) -> Result<moe_daemon::local::LocalServer, String> {
+fn try_open(hub: &Hub, roots: &RootsFn, remote: &SharedRemote) -> Result<moe_daemon::local::LocalServer, String> {
     let data_dir = moe_db::data_dir();
     let mut owner = OWNER.lock().unwrap_or_else(PoisonError::into_inner);
     if owner.is_none() {
         *owner = Some(acquire(&data_dir, Owner::Desktop).map_err(|e| e.to_string())?);
     }
     let Some(owner) = owner.as_ref() else { return Err("the store has another owner".into()) };
-    let db = moe_db::Db::open_default().map_err(|e| format!("the device store did not open: {e}"))?;
-    let auth = moe_daemon::auth::Auth::new(db, moe_daemon::auth::system_clock(), moe_daemon::auth::AuthConfig::default(), Some(moe_daemon::cli::audit_file(&data_dir)));
-    moe_daemon::local::open(owner, hub, roots.clone(), &auth).map_err(|e| e.to_string())
+    // A store that did not open for Settings is tried again here.
+    let remote = match remote.get() {
+        Some(Ok(remote)) => remote.clone(),
+        _ => {
+            let made = make_remote(hub, roots.clone())?;
+            remote.get_or_init(|| Ok(made.clone())).clone().unwrap_or(made)
+        }
+    };
+    moe_daemon::local::open_with(owner, &remote).map_err(|e| e.to_string())
 }

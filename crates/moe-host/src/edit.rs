@@ -96,6 +96,7 @@ pub enum SessionEdit {
     /// The session's transcript is read from the db now. `Edited::Key` is the key to load, `None` when it is in or loading.
     BeginLoad,
     SetSleepCut(bool),
+    SetCompactOnWake(bool),
     Assign(Assign),
     /// The worker's brief never went out: takes the unsent row back so the resend does not show it twice.
     PopUnsentBrief,
@@ -226,7 +227,7 @@ impl Host {
                 if !idle_compact_allowed(s.running, s.connecting, s.client.is_some() && s.acp_id.is_some(), s.idle_compacting, asleep) {
                     return Some(Edited::Started(false));
                 }
-                tracing::info!(sid, key = %s.key, "starting idle compaction before prompt cache expires");
+                tracing::info!(sid, key = %s.key, "starting a silent compaction");
                 s.idle_compacting = true;
                 if s.idle_compacted_at != Some(s.last_activity) {
                     s.idle_compact_failures = 0;
@@ -357,6 +358,10 @@ impl Host {
             }
             SessionEdit::SetSleepCut(on) => {
                 s.sleep_cut = on;
+                Edited::Done
+            }
+            SessionEdit::SetCompactOnWake(on) => {
+                s.compact_on_wake = on;
                 Edited::Done
             }
             SessionEdit::Assign(a) => {

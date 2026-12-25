@@ -17,6 +17,7 @@ test-streams = []
 [dependencies]
 anyhow.workspace = true
 color-eyre.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 serde_json.workspace = true
@@ -34,6 +35,7 @@ dirs.workspace = true
 tungstenite.workspace = true
 sha2.workspace = true
 base64.workspace = true
+toml_edit = "0.22"
 # Constant-time comparison of token hashes (ADR 0049 section 7.7).
 subtle = "2"
 # OS randomness that also works on Windows (already in the lockfile).

@@ -6,6 +6,7 @@
 //! computer come in by the local channel ([`local`], ADR 0139), which is no network socket. It stops on
 //! SIGTERM or SIGINT with the quit routine of the app (`lifecycle::quit_save`); holders keep running (ADR 0003).
 
+pub mod admin;
 mod ask;
 mod stop;
 pub mod audit;
@@ -14,6 +15,8 @@ pub mod browser;
 pub mod cli;
 pub mod devbox;
 pub mod limits;
+mod machines;
+pub mod machines_file;
 #[cfg(unix)]
 pub mod local;
 pub mod mcp;
@@ -163,23 +166,26 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     let auth = moe_db::Db::open_default()
         .map(|db| auth::Auth::new(db, auth::system_clock(), auth::AuthConfig::default(), Some(cli::audit_file(&data_dir))))
         .map_err(|e| format!("the device store did not open: {e}"));
+    let remote = auth.map(|auth| remote::Remote::headless(auth, hub.clone(), remote::roots_of(&handle)));
     #[cfg(unix)]
-    let local = auth.clone().and_then(|auth| local::open(&owner, &hub, remote::roots_of(&handle), &auth).map_err(|e| e.to_string())).inspect_err(|why| tracing::warn!(%why, "the local channel is not open")).ok();
+    let local = remote.clone().and_then(|remote| local::open_with(&owner, &remote).map_err(|e| e.to_string())).inspect_err(|why| tracing::warn!(%why, "the local channel is not open")).ok();
     #[cfg(unix)]
     let local_socket = local.as_ref().map(|l| l.path().to_path_buf());
     #[cfg(not(unix))]
     let local_socket = None::<PathBuf>;
     // 5b. The network server: only when asked for with `--listen`, only on loopback, and only when a device is paired (ADR 0049 section 7.1).
-    let (server, refused) = match opts.listen {
+    let (addr, refused) = match opts.listen {
         None => (None, None),
-        Some(port) => start_server(&hub, &handle, port, auth, opts.forward_ports, opts.web_bundle.as_deref()),
+        Some(port) => start_server(remote.clone(), port, opts.forward_ports, opts.web_bundle.as_deref()),
     };
-    println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "local_socket": local_socket, "remote_enabled": server.is_some(), "remote_addr": server_addr(server.as_ref()), "remote_refused": refused}));
+    println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "local_socket": local_socket, "remote_enabled": addr.is_some(), "remote_addr": addr, "remote_refused": refused}));
 
     // 6. Until a signal.
     let signal = signals.wait();
     tracing::info!(?signal, "stop requested; saving");
-    drop(server);
+    if let Ok(remote) = &remote {
+        remote.stop();
+    }
     #[cfg(unix)]
     drop(local);
     pump.stop();
@@ -193,14 +199,14 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     Ok(())
 }
 
-/// Opens the server, or says why not (the rules live in [`remote::open_listener`], shared with the desktop's Settings action).
-fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, port: u16, auth: Result<std::sync::Arc<auth::Auth>, String>, forward_ports: bool, web_bundle: Option<&std::path::Path>) -> (Option<net::Server>, Option<String>) {
+/// Opens the server, or says why not (the rules live in [`remote::Remote::listen`], shared with the desktop's Settings action).
+fn start_server(remote: Result<std::sync::Arc<remote::Remote>, String>, port: u16, forward_ports: bool, web_bundle: Option<&std::path::Path>) -> (Option<String>, Option<String>) {
     let refuse = |why: String| {
         tracing::warn!("--listen given, but no listener is opened: {why}");
         (None, Some(why))
     };
-    let auth = match auth {
-        Ok(auth) => auth,
+    let remote = match remote {
+        Ok(remote) => remote,
         Err(e) => return refuse(e),
     };
     let mut streams = streams::StreamsConfig::default();
@@ -215,12 +221,8 @@ fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, 
     if let Some(b) = &bundle {
         tracing::info!(files = b.len(), "serving the verified web bundle (public static files; /v1 still needs a token)");
     }
-    match remote::open_listener_web(hub, remote::roots_of(handle), port, &auth, streams, bundle) {
-        Ok(s) => (Some(s), None),
+    match remote.listen(port, streams, bundle) {
+        Ok(addr) => (Some(addr.to_string()), None),
         Err(e) => refuse(e.to_string()),
     }
-}
-
-fn server_addr(server: Option<&net::Server>) -> Option<String> {
-    server.map(|s| s.addr().to_string())
 }

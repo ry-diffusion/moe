@@ -1,0 +1,47 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Accounts(
+            Accounts {
+                engines: [
+                    EngineAccounts {
+                        agent: "claude",
+                        name: "Claude Code",
+                        path: Some(
+                            "/usr/local/bin/claude",
+                        ),
+                        signed_in: Some(
+                            "ana@example.com",
+                        ),
+                        limits: [
+                            PlanWindow {
+                                window: "5h",
+                                share: 0.5,
+                                resets_at: Some(
+                                    1780000000,
+                                ),
+                            },
+                        ],
+                        many: true,
+                        signs: true,
+                        accounts: [
+                            AccountInfo {
+                                id: "claude-2",
+                                label: "Work",
+                                signed_in: None,
+                                limits: [],
+                            },
+                        ],
+                    },
+                ],
+            },
+        ),
+    },
+}

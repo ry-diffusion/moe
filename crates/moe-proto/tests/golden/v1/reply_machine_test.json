@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "machine_test",
+    "data": {
+      "git": true,
+      "cargo": false,
+      "free": 2147483648
+    }
+  }
+}

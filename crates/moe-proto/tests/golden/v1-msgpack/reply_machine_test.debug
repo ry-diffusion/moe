@@ -1,0 +1,21 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: MachineTest(
+            MachineTest {
+                git: true,
+                cargo: false,
+                free: Some(
+                    2147483648,
+                ),
+            },
+        ),
+    },
+}

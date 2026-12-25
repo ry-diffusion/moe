@@ -23,12 +23,16 @@ mod panels_1105;
 mod participants_647;
 mod permission_537;
 mod persist_536;
+#[cfg(unix)]
+mod group_1224;
+mod plugins_1224;
 mod pre_card500_db;
 mod present_files_699;
 mod queue_737;
 mod reattach_565;
 mod restart_557;
 mod send_message_560;
+mod settings_1224;
 mod spawn_533;
 mod spawn_551;
 mod spawn_745;

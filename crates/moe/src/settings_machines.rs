@@ -16,7 +16,7 @@ use moe_core::tasks::view::TasksView;
 use moe_host::run_task::remote::{self, Hosts, Probe, ProbeError};
 use moe_i18n::I18n;
 
-use crate::machines_file::{self, Change, Machine, WriteError};
+use moe_daemon::machines_file::{self, Change, Machine, WriteError};
 use crate::theme::Pal;
 
 const REFRESH: Duration = Duration::from_secs(2);

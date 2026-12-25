@@ -31,8 +31,11 @@ pub(crate) fn is_about(open: Surface) -> bool {
 }
 
 fn of_project(open: Surface) -> bool {
-    use Surface::{Branch, EditProject, Move, Project, RemoveProject};
-    matches!(open, Project | Move | Branch | EditProject | RemoveProject)
+    use Surface::{Branch, EditProject, Migrate, Move, Project, RemoveProject};
+    matches!(
+        open,
+        Project | Move | Branch | EditProject | RemoveProject | Migrate
+    )
 }
 
 fn of_group(open: Surface) -> bool {

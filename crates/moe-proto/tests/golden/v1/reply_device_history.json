@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "device_history",
+    "data": {
+      "actions": [
+        {
+          "at": 1780000000,
+          "action": "send",
+          "result": "ok",
+          "device_id": "d-1",
+          "device": "Phone",
+          "target": "session:a1b2c3"
+        }
+      ]
+    }
+  }
+}

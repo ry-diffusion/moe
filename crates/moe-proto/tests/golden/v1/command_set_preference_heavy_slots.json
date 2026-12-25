@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "set_preference",
+  "data": {
+    "preference": {
+      "key": "heavy_slots",
+      "value": 4
+    }
+  }
+}

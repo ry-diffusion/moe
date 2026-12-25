@@ -1,0 +1,16 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: EditMachines {
+        edit: Add {
+            machine: MachineAddress {
+                name: "box",
+                address: "ana@example.com",
+            },
+        },
+    },
+}

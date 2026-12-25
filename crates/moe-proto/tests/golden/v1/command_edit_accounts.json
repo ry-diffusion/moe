@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "edit_accounts",
+  "data": {
+    "edit": {
+      "op": "add",
+      "agent": "claude",
+      "label": "Work"
+    }
+  }
+}

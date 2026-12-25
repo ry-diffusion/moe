@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "edit_bots",
+  "data": {
+    "edit": {
+      "op": "delete",
+      "id": "ana"
+    }
+  }
+}

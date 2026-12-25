@@ -313,6 +313,8 @@ pub const DIALOG_CARD_W: f32 = z(640.0);
 /// The box where what a card asks is written, and the one of a decision.
 pub const SPEC_LINES: usize = 10;
 pub const DECISION_LINES: usize = 3;
+/// The box of the rules of a project, which is a whole file.
+pub const RULES_LINES: usize = 18;
 
 /// A guess for a row not measured yet; Rune corrects it when the row is laid out.
 pub const MESSAGE_H: f32 = z(60.0);

@@ -201,24 +201,10 @@ impl Ui {
 
     /// Everyone in chat `sid`: you, the Fujoshi and each project that joined (a child session of the chat in the project's folder), with whether they are in a turn.
     pub fn members_of(&self, shell: &impl ShellReads, sid: u64) -> Vec<(Who, bool)> {
-        let typing = self.typing_in(shell, sid);
-        let mut out = vec![
-            (Who { id: "you".into(), name: shell.user_first_name(), kind: Kind::You }, false),
-            (Who { id: shell.fujoshi_id().into(), name: shell.fujoshi_name().into(), kind: Kind::Fujoshi }, typing.iter().any(|n| n == shell.fujoshi_name())),
-        ];
-        // The projects that joined: each one that answered in this chat (its replies carry `project:<path>`), and each whose orchestrator is
-        // handling a request of this chat now (card #669: the project's coordinator answers, not a session of the chat's own).
-        let mut paths: Vec<std::path::PathBuf> = shell.sessions().get(sid).map_or_default(|s| shell.items_of(s).iter().filter_map(|it| if let Item::BotReply { bot, .. } = it { shell.project_of(bot) } else { None }).collect());
-        paths.extend(shell.sessions().all().filter(|s| s.role() == "coordinator" && !s.archived() && s.handling_chats().contains(&sid)).map(|s| s.cwd().to_path_buf()));
-        for path in paths {
-            if out.iter().any(|(w, _)| w.kind == Kind::Project(path.clone())) {
-                continue;
-            }
-            let name = shell.project_name(&path);
-            let working = shell.sessions().all().any(|c| c.role() == "coordinator" && !c.archived() && c.cwd() == path && c.handling_chats().contains(&sid));
-            out.push((Who { id: shell.participant_id(&path), name, kind: Kind::Project(path) }, working));
-        }
-        out
+        let all: Vec<_> = shell.sessions().all().collect();
+        let win = shell.sessions().get(sid).map(|s| shell.items_of(s));
+        let items = win.iter().flat_map(|w| w.iter());
+        moe_proto::group_members(sid, &all, items, &shell.user_first_name(), |p| shell.project_name(p)).into_iter().map(|m| (m.who, m.working)).collect()
     }
 
     /// The members list at the right of a group chat: collapsible, each member with a dot (green free, amber working).
@@ -278,10 +264,7 @@ impl Ui {
 
     /// The participants in a turn right now, by name: the Fujoshi's helper, and the projects whose orchestrator is answering this chat.
     pub fn typing_in(&self, shell: &impl ShellReads, sid: u64) -> Vec<String> {
-        // The Fujoshi's helper while it works; a project, while its orchestrator is handling this chat's request (not merely busy with its own work).
-        let helpers = shell.sessions().all().filter(|s| s.parent() == Some(sid) && s.working() && !s.archived() && s.role() != "chat").map(|_| shell.fujoshi_name().to_string());
-        let projects = shell.sessions().all().filter(|s| s.role() == "coordinator" && !s.archived() && s.handling_chats().contains(&sid)).map(|s| shell.project_name(s.cwd()));
-        helpers.chain(projects).collect()
+        moe_proto::group_typing(sid, &shell.sessions().all().collect::<Vec<_>>(), |p| shell.project_name(p))
     }
 
     /// "Name is typing…" with three dots that come and go, under the composer; nothing when no one is in a turn.

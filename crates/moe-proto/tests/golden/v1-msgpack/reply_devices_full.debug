@@ -1,0 +1,34 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Devices(
+            DevicesReply {
+                devices: [
+                    DeviceInfo {
+                        device_id: "d-1",
+                        scope: "control",
+                        name: Some(
+                            "Phone",
+                        ),
+                        paired_at: Some(
+                            1780000000,
+                        ),
+                        last_seen: Some(
+                            1780000100,
+                        ),
+                        last_address: Some(
+                            "127.0.0.1",
+                        ),
+                    },
+                ],
+            },
+        ),
+    },
+}

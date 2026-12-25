@@ -49,15 +49,9 @@ pub fn next_scope(scopes: &[String], current: Option<&str>) -> Option<String> {
 
 /// The rules with `edit` applied; `None` when the tool is empty (a rule needs one).
 pub fn edited(rules: &[PermRule], ix: usize, verdict: Verdict, tool: &str, pattern: &str, project: Option<String>) -> Option<Vec<PermRule>> {
-    let tool = tool.trim();
-    if tool.is_empty() || ix >= rules.len() {
-        return None;
-    }
+    let rule = PermRule { verdict, tool: tool.into(), pattern: Some(pattern.into()), project }.cleaned()?;
     let mut out = rules.to_vec();
-    out[ix].verdict = verdict;
-    out[ix].project = project;
-    out[ix].tool = tool.to_string();
-    out[ix].pattern = Some(pattern.trim().to_string()).filter(|p| !p.is_empty());
+    *out.get_mut(ix)? = rule;
     Some(out)
 }
 

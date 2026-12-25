@@ -77,13 +77,6 @@ pub fn next_profile_in(base_dir: &Path, agent: AgentKind, existing: &[AgentProfi
     Some(AgentProfile { id, agent: code.to_string(), label, config_dir })
 }
 
-/// Creates a new profile directory on disk under Moe's `profiles/` dir.
-pub fn create_profile(agent: AgentKind, existing: &[AgentProfile], label: Option<String>) -> Option<AgentProfile> {
-    let profile = next_profile_in(&profiles_dir(), agent, existing, label)?;
-    let _ = std::fs::create_dir_all(&profile.config_dir);
-    Some(profile)
-}
-
 /// Opens macOS Terminal to run the CLI's native login flow inside `profile.config_dir`.
 pub fn launch_profile_login(profile: &AgentProfile) -> std::io::Result<()> {
     let _ = std::fs::create_dir_all(&profile.config_dir);
@@ -103,10 +96,59 @@ pub fn launch_profile_login(profile: &AgentProfile) -> std::io::Result<()> {
     let sh_cmd = format!("{var}='{}' '{}' {login_args}", esc_sq(&dir), esc_sq(&exe));
     let apple_cmd = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
     let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{apple_cmd}\"\nend tell");
-    std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", &script])
-        .spawn()?;
+    // Tests never open a window on the machine that runs them.
+    if !cfg!(any(test, feature = "test-support")) {
+        std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).spawn()?;
+    }
     Ok(())
+}
+
+/// An engine on this computer: its program and who is signed in, on its default account and on each extra one (by profile id).
+#[derive(Clone, Debug)]
+pub struct EngineLook {
+    pub agent: AgentKind,
+    pub path: Option<String>,
+    pub signed_in: Option<String>,
+    pub profiles: Vec<(String, Option<String>)>,
+}
+
+/// Looks at every engine. It walks `PATH` and reads the engines' files: never on the UI thread or the actor.
+pub fn look(profiles: &[AgentProfile]) -> Vec<EngineLook> {
+    let one = |agent: AgentKind| {
+        let bin = match agent {
+            AgentKind::Claude => "claude",
+            AgentKind::Codex => "codex",
+            AgentKind::Agy => "agy",
+        };
+        let signed = |dir| agent_account_in(agent, dir).map(|a| a.display());
+        let profiles = profiles.iter().filter(|p| p.agent_kind() == Some(agent)).map(|p| (p.id.clone(), signed(Some(&p.config_dir)))).collect();
+        EngineLook { agent, path: moe_acp::which(bin).map(|p| p.display().to_string()), signed_in: signed(None), profiles }
+    };
+    AgentKind::ALL.into_iter().map(one).collect()
+}
+
+impl crate::host::Host {
+    /// Puts one more account of `agent` on the list; none when the engine has one account only. Its folder is made by the sign-in, off this
+    /// thread ([`launch_profile_login`]).
+    pub fn add_agent_profile(&mut self, agent: AgentKind, label: Option<String>) -> Option<AgentProfile> {
+        let profile = next_profile_in(&profiles_dir(), agent, &self.agent_profiles, label)?;
+        self.agent_profiles.push(profile.clone());
+        save_profiles(&self.agent_profiles);
+        self.limits_fetched = None;
+        Some(profile)
+    }
+
+    /// Takes an account off the list; its folder stays on disk. False when there is none.
+    pub fn remove_agent_profile(&mut self, id: &str) -> bool {
+        let before = self.agent_profiles.len();
+        self.agent_profiles.retain(|p| p.id != id);
+        if self.agent_profiles.len() == before {
+            return false;
+        }
+        save_profiles(&self.agent_profiles);
+        self.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
+        true
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,7 +169,7 @@ impl AgentAccount {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    Some(moe_db::home_dir()).filter(|p| !p.as_os_str().is_empty())
+    Some(crate::settings::home_dir()).filter(|p| !p.as_os_str().is_empty())
 }
 
 /// Parses Claude Code's `~/.claude.json` `oauthAccount` metadata.

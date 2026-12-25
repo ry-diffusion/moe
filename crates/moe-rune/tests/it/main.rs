@@ -11,6 +11,7 @@ mod panel;
 mod panes;
 mod project;
 mod session;
+mod sheets;
 mod sidebar;
 mod talk;
 mod ui;

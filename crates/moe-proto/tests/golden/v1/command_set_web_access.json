@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "set_web_access",
+  "data": {
+    "access": {
+      "enabled": true,
+      "origins": [
+        "https://moe.example.com"
+      ],
+      "hosts": [
+        "moe.example.com:443"
+      ]
+    }
+  }
+}

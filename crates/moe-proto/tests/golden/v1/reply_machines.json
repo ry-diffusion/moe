@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "machines",
+    "data": {
+      "machines": [
+        {
+          "name": "box",
+          "address": "ana@example.com",
+          "slots": {
+            "/work/demo": 2
+          }
+        }
+      ],
+      "problem": "line 3 cannot be read",
+      "max_slots": 8,
+      "this_computer": {
+        "cores": 10,
+        "heavy_slots": 4,
+        "max_heavy_slots": 64,
+        "gate_slots": 1,
+        "max_gate_slots": 4,
+        "build_cores": 8
+      }
+    }
+  }
+}

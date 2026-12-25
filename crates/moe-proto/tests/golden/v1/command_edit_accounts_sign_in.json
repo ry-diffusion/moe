@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "edit_accounts",
+  "data": {
+    "edit": {
+      "op": "sign_in",
+      "id": "claude-2"
+    }
+  }
+}

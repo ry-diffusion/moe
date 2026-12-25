@@ -1,0 +1,37 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Machines(
+            Machines {
+                machines: [
+                    MachineInfo {
+                        name: "box",
+                        address: "ana@example.com",
+                        slots: {
+                            "/work/demo": 2,
+                        },
+                    },
+                ],
+                problem: Some(
+                    "line 3 cannot be read",
+                ),
+                max_slots: 8,
+                this_computer: ThisComputer {
+                    cores: 10,
+                    heavy_slots: 4,
+                    max_heavy_slots: 64,
+                    gate_slots: 1,
+                    max_gate_slots: 4,
+                    build_cores: 8,
+                },
+            },
+        ),
+    },
+}

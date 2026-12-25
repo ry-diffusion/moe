@@ -45,7 +45,8 @@ while read l; do :; done"#
 
     let mut host = Host::new();
     host.agent_command = Some(AgentCommand { bin: "/bin/sh".into(), args: vec![agent_dir.join("agent.sh").display().to_string()] });
-    let created = host.create_project(&plan, Lang::PtBr).expect("created");
+    let created = starter::create_project(&plan, Lang::PtBr).expect("created");
+    host.add_project(created.folder.clone());
     let f = &created.folder;
 
     // The folder: Rojo project, Luau sources, README, a repo with a commit on main.

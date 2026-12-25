@@ -1,0 +1,20 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: EditMachines {
+        edit: Edit {
+            from: MachineAddress {
+                name: "box",
+                address: "ana@example.com",
+            },
+            to: MachineAddress {
+                name: "bigger-box",
+                address: "ana@example.com",
+            },
+        },
+    },
+}

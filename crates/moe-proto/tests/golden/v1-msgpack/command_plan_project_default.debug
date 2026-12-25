@@ -1,0 +1,12 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: PlanProject {
+        idea: "a site for my bakery",
+        parent: None,
+    },
+}

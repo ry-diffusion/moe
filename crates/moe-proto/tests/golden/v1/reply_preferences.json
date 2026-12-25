@@ -1,0 +1,67 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "preferences",
+    "data": {
+      "language": "en",
+      "appearance": "system",
+      "chat_style": "claude",
+      "group_column": false,
+      "keep_awake": "while_agents_run",
+      "thinking": false,
+      "thinking_display": "summarized",
+      "tasks_full": false,
+      "progress_in_header": true,
+      "orchestrator_level": "off",
+      "auto_archive": true,
+      "notifications": true,
+      "default_agent": "claude",
+      "roles": {
+        "worker": {
+          "agent": "codex",
+          "model": "some-model"
+        }
+      },
+      "limit_mode": "sleep",
+      "signature": "custom",
+      "signature_commit": "Signed-off",
+      "signature_pr": "Made with care",
+      "project_signatures": {
+        "/work/demo": "none"
+      },
+      "run_task": true,
+      "auto_continue": false,
+      "io_warning": false,
+      "start_design_tool": false,
+      "blast_radius": true,
+      "unbatched_projects": [
+        "/work/demo"
+      ],
+      "notice_minutes": 30,
+      "push": true,
+      "permissions": [
+        {
+          "verdict": "allow",
+          "tool": "Bash",
+          "pattern": "cargo test*",
+          "project": "/work/demo"
+        }
+      ],
+      "bots": [
+        {
+          "id": "ana",
+          "name": "Ana",
+          "avatar": "A",
+          "agent": "claude",
+          "account": "claude-2",
+          "instructions": "Be brief.",
+          "board": true
+        }
+      ]
+    }
+  }
+}

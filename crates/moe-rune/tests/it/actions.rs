@@ -226,6 +226,12 @@ fn ready_for(id: &str) -> Runtime<State> {
             if id == "board-ask" {
                 leads(&host, &mut rt);
             }
+            if id == "board-council" {
+                host.write(&Command::SetAutopilot {
+                    project: "/exemplo/proj-a".into(),
+                    on: true,
+                });
+            }
             if id == "card-join" {
                 host.write(&Command::CreateBundle {
                     project: "/exemplo/proj-a".into(),

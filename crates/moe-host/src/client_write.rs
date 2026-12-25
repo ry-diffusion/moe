@@ -236,7 +236,7 @@ impl Host {
     }
 
     /// Adds the folder when it is new, saves, and lets a window look for its icon and worktrees.
-    fn client_add_project(&mut self, p: PathBuf) {
+    pub(crate) fn client_add_project(&mut self, p: PathBuf) {
         if self.add_project(p.clone()) {
             self.save_projects();
             self.park_ui_effect(UiEffect::ProjectAdded(p));

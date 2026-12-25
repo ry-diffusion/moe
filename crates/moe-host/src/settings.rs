@@ -162,6 +162,11 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
+/// The user's folder, where the engines keep their accounts and their global rules; a folder of the tests' own under test.
+pub fn home_dir() -> PathBuf {
+    if cfg!(any(test, feature = "test-support")) { data_dir().join("home") } else { moe_db::home_dir() }
+}
+
 impl Settings {
     pub fn load() -> Self {
         let text = crate::store::read("load settings", |db| db.setting("app")).flatten().or_else(|| {
@@ -174,7 +179,7 @@ impl Settings {
     }
 
     /// Settings from the saved JSON text; unreadable text gives the defaults.
-    fn from_json(text: &str) -> Self {
+    pub(crate) fn from_json(text: &str) -> Self {
         let mut s: Settings = serde_json::from_str(text).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "settings unreadable; using defaults");
             Settings::default()
@@ -235,15 +240,29 @@ impl crate::host::Host {
     }
 }
 
-/// Saves the setting of the blast radius alone, after every save queued before it, as [`crate::host::Host::save_projects`] does.
+/// Saves the setting of the blast radius alone.
 pub fn save_blast_radius(on: bool) {
-    crate::store::send("save blast radius", move |db| {
-        let stored = db.setting("app")?.or_else(|| std::fs::read_to_string(data_dir().join("settings.json")).ok());
-        let mut v: serde_json::Value = stored.and_then(|t| serde_json::from_str(&t).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!(Settings::default()));
-        v["feat_blast_radius"] = on.into();
-        db.set_setting("app", &v.to_string())
-    });
+    crate::store::send("save blast radius", move |db| write_key(db, "feat_blast_radius", on.into()));
 }
+
+/// Saves one key of the settings alone and says whether it was written.
+pub(crate) async fn save_key(key: &'static str, value: Value) -> bool {
+    crate::store::call("save a setting", move |db| write_key(db, key, value)).await.is_some()
+}
+
+/// Writes `key` in the stored settings on the writer thread, after every save queued before it; every other key stays as it is, as
+/// [`crate::host::Host::save_projects`] does.
+fn write_key(db: &mut moe_db::Db, key: &str, value: Value) -> moe_db::Result<()> {
+    let stored = db.setting("app")?.or_else(|| std::fs::read_to_string(data_dir().join("settings.json")).ok());
+    let mut v: Value = stored.and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| serde_json::json!(Settings::default()));
+    v[key] = value;
+    db.set_setting("app", &v.to_string())
+}
+
+/// The codes of the settings that are a choice and have no type of their own. The first is the default.
+pub const APPEARANCES: [&str; 3] = ["system", "light", "dark"];
+pub const CHAT_STYLES: [&str; 2] = ["claude", "antigravity"];
+pub const THINKING_DISPLAYS: [&str; 3] = ["summarized", "highlights", "omitted"];
 
 /// The key of the remote-listener preference (ADR 0064 item 4: a setting opens nothing by itself).
 const REMOTE_KEY: &str = "remote.enabled";

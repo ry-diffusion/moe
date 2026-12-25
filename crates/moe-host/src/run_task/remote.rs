@@ -245,17 +245,25 @@ pub enum ProbeError {
     Other(String),
 }
 
-/// Connects once to `target` as a task would (no password, a login shell) and asks what is there. It blocks for up to `limit` and only
-/// runs when the user asks. `ssh` is the program (tests give a script).
+/// Connects once to `target` and asks what a task would find there ([`ask`]).
 pub fn probe(ssh: &str, target: &str, limit: Duration) -> Result<Probe, ProbeError> {
-    let check = r#"echo moe-probe
-command -v git >/dev/null 2>&1 && echo moe-git
+    let check = r#"command -v git >/dev/null 2>&1 && echo moe-git
 command -v cargo >/dev/null 2>&1 && echo moe-cargo
 echo "moe-free $(df -Pk "$HOME" 2>/dev/null | awk 'END { print $4 }')""#;
+    let out = ask(ssh, target, check, limit)?;
+    let has = |word: &str| out.lines().any(|l| l == word);
+    let free = out.lines().find_map(|l| l.strip_prefix("moe-free ")).and_then(|kb| kb.trim().parse::<u64>().ok()).map(|kb| kb.saturating_mul(1024));
+    Ok(Probe { git: has("moe-git"), cargo: has("moe-cargo"), free })
+}
+
+/// Connects once to `target` as a task would (no password, a login shell), runs `check` there and returns what it printed; a greeting of
+/// the shell may come first. It blocks for up to `limit` and only runs when the user asks. `ssh` is the program (tests give a script), and
+/// `target` an address [`parse_hosts`] took: it goes after `--`, never as an option.
+pub fn ask(ssh: &str, target: &str, check: &str, limit: Duration) -> Result<String, ProbeError> {
     // ControlPath=none: an open shared connection would answer for a login that no longer works.
     let mut child = Command::new(ssh)
         .args(SSH_OPTIONS.split(' '))
-        .args(["-o", "ControlPath=none", target, &format!("bash -lc {}", quote(check))])
+        .args(["-o", "ControlPath=none", "--", target, &format!("bash -lc {}", quote(&format!("echo moe-probe\n{check}")))])
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -279,11 +287,8 @@ echo "moe-free $(df -Pk "$HOME" 2>/dev/null | awk 'END { print $4 }')""#;
     // A proxy command of the user's ssh configuration may keep the pipes open after ssh ended: never wait on them for long.
     let text = |rx: mpsc::Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
     let (out, err) = (text(out), text(err));
-    // A login shell may print a greeting first: only our own lines count.
     if out.lines().any(|l| l == "moe-probe") {
-        let has = |word: &str| out.lines().any(|l| l == word);
-        let free = out.lines().find_map(|l| l.strip_prefix("moe-free ")).and_then(|kb| kb.trim().parse::<u64>().ok()).map(|kb| kb.saturating_mul(1024));
-        return Ok(Probe { git: has("moe-git"), cargo: has("moe-cargo"), free });
+        return Ok(out);
     }
     // 255 is ssh's own failure; anything else is the remote command's.
     Err(if status.code() == Some(255) { why_not(&err) } else { ProbeError::Shell })

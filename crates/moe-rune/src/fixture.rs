@@ -94,6 +94,10 @@ pub enum Scenario {
     PanelsFail,
     PanelsEmpty,
     PanelsLong,
+    /// [`Scenario::Board`] where what its sheets show never comes, fails, or has nothing in it.
+    SheetsNoAnswer,
+    SheetsFail,
+    SheetsEmpty,
 }
 
 /// The conversation of a scenario.
@@ -545,12 +549,14 @@ struct Inner {
     asked: Option<(usize, Item)>,
     cards: Vec<CardView>,
     side: panels::Side,
+    sheets: board::Sheets,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
 
 fn is_write(cmd: &Command) -> bool {
     panels::is_write(cmd)
+        || board::is_setting(cmd)
         || matches!(
             cmd,
             Command::EditSidebar { .. }
@@ -609,6 +615,7 @@ fn is_write(cmd: &Command) -> bool {
                 | Command::MarkDesignSeen { .. }
                 | Command::CreateBundle { .. }
                 | Command::EditBundle { .. }
+                | Command::MigrateSessions { .. }
         )
 }
 
@@ -642,13 +649,16 @@ impl TestHost {
                     .last()
             },
             cards: match scenario {
-                Scenario::Board | Scenario::BoardLong => {
-                    board::all(scenario == Scenario::BoardLong)
-                }
+                Scenario::Board
+                | Scenario::BoardLong
+                | Scenario::SheetsNoAnswer
+                | Scenario::SheetsFail
+                | Scenario::SheetsEmpty => board::all(scenario == Scenario::BoardLong),
                 Scenario::BoardEmpty => Vec::new(),
                 _ => cards(),
             },
             side: panels::Side::new(scenario),
+            sheets: board::Sheets::new(scenario == Scenario::SheetsEmpty),
             wrote: Vec::new(),
             scenario,
             waker: None,
@@ -886,8 +896,11 @@ impl Inner {
             }
             Command::GetCard { .. }
             | Command::GetCardLog { .. }
-            | Command::ListDesignFrames { .. }
-            | Command::GetBoardSettings { .. } => board::answer(cmd, &self.cards),
+            | Command::ListDesignFrames { .. } => board::answer(cmd, &self.cards),
+            _ if board::is_of_sheets(cmd) && self.scenario == Scenario::SheetsFail => {
+                Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
+            }
+            _ if board::is_of_sheets(cmd) => self.sheets.answer(cmd),
             Command::ListPlaces { .. } => Ok(Places {
                 system: "linux".into(),
                 machines: vec!["oficina".into()],
@@ -920,6 +933,9 @@ impl Inner {
         }
         if let Some(done) = self.side.write(cmd) {
             return done;
+        }
+        if board::is_setting(cmd) {
+            return self.sheets.write(cmd);
         }
         let of = self
             .sessions
@@ -1198,6 +1214,23 @@ fn refusal(cmd: &Command) -> ProtoError {
         }
         Command::StartCard { .. } => (ErrorCode::Conflict, Reason::LimitReached),
         Command::IntegrateCard { .. } => (ErrorCode::Conflict, Reason::CheckoutNotReady),
+        Command::WatchPr { .. } => (ErrorCode::BadRequest, Reason::PullRequestInvalid),
+        Command::PauseWatcher { .. } | Command::RemoveWatcher { .. } => {
+            (ErrorCode::NotFound, Reason::WatcherNotFound)
+        }
+        Command::SetWorkerLimit { .. } => (ErrorCode::BadRequest, Reason::LimitInvalid),
+        Command::SetMachineWorkerLimit { .. } => (ErrorCode::NotFound, Reason::MachineNotFound),
+        Command::SetTeamPick { .. } | Command::SetCouncilPick { .. } => {
+            (ErrorCode::BadRequest, Reason::RoleUnknown)
+        }
+        Command::SetBaseBranch { .. } => (ErrorCode::NotFound, Reason::BranchNotFound),
+        Command::SetProjectRules { .. } => {
+            let why = "linha 2: falta fechar as aspas";
+            return ProtoError::because(ErrorCode::BadRequest, Reason::RulesInvalid, why);
+        }
+        Command::CouncilOverturn { .. } => (ErrorCode::Conflict, Reason::AlreadyOverturned),
+        Command::MigrateSessions { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
+        _ if board::is_setting(cmd) => (ErrorCode::NotFound, Reason::ProjectNotFound),
         _ if crate::writes::card_of(cmd).is_some() => (ErrorCode::NotFound, Reason::CardNotFound),
         _ if let Some(reason) = panels::refusal(cmd) => (ErrorCode::Conflict, reason),
         _ => (ErrorCode::NotFound, Reason::SessionNotFound),
@@ -1237,7 +1270,8 @@ impl Client for TestClient {
                     )
             ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd))
                 || (h.scenario == Scenario::PanelsNoAnswer && panels::is_read(&cmd))
-                || h.side.waits(&cmd);
+                || h.side.waits(&cmd)
+                || (h.scenario == Scenario::SheetsNoAnswer && board::is_of_sheets(&cmd));
             if h.down() {
                 h.lose(id);
             } else if holds {

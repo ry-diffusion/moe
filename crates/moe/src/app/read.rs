@@ -524,7 +524,7 @@ impl moe_ui::shell::ShellReads for Moe {
     }
 
     fn settings_rule_read(&self, path: &Path) -> std::io::Result<Option<String>> {
-        crate::settings_rules::read(path)
+        moe_host::rule_files::read(path)
     }
 
     fn settings_perm_rules(&self) -> Vec<moe_core::permrules::PermRule> {

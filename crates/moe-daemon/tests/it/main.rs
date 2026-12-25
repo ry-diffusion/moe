@@ -3,6 +3,10 @@
 //! group, read outside the crate or re-run their own binary by name (`ports_607`), so the test cache (ADR 0117) can still keep this binary.
 mod browser_543;
 mod devbox_605;
+#[cfg(unix)]
+mod devices_1224;
+#[cfg(unix)]
+mod machines_1224;
 mod headless_564;
 mod linux_service;
 #[cfg(unix)]
