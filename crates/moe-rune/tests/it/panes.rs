@@ -220,9 +220,11 @@ fn the_comments_go_to_the_agent_and_stay_when_the_host_refuses() {
 fn what_else_the_changes_touch_goes_to_the_box_as_a_question() {
     let (mut b, _) = on(Scenario::Ready, "panel-changes");
     b.act("changes-blast");
+    b.write("Antes, olhe a vitrine.");
     b.act("changes-audit");
-    let words = b.model.draft().map(|d| d.text.text.clone());
-    assert!(words.unwrap().contains("src/loja/vitrine.rs"));
+    let words = b.model.draft().map(|d| d.text.text.clone()).unwrap();
+    assert!(words.starts_with("Antes, olhe a vitrine.\n\n"), "{words}");
+    assert!(words.contains("src/loja/vitrine.rs"), "{words}");
 }
 
 #[test]

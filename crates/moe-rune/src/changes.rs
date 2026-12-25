@@ -262,11 +262,10 @@ pub(crate) fn turn_blast_on(s: &mut State, tx: &mut Tx) {
     );
 }
 
-/// The question for the agent goes to the box, for the person to send.
+/// The question for the agent goes to the box, after what is already there, for the person to send.
 pub(crate) fn audit(s: &mut State, tx: &mut Tx) {
     let report = s.model.panes.blast.shown().map(BlastReport::audit_prompt);
-    if let (Some(words), Some(draft)) = (report, s.model.draft_mut()) {
-        draft.text.replace_text(&words);
+    if report.is_some_and(|words| s.model.add_words(&words)) {
         crate::view::composer::focus_box(s, tx);
     }
 }
