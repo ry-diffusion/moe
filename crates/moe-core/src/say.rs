@@ -1,6 +1,8 @@
 //! Small rules of the conversation's rows that both interfaces follow (moved from `moe-ui` by MOE-1102): when a long message of yours is
 //! cut, the date under it, a thought's caption, what an error is about.
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use jiff::{Timestamp, ZonedDateTime};
 use moe_i18n::I18n;
 
@@ -94,6 +96,103 @@ pub fn secs_text(s: u64) -> String {
 
 pub fn tokens_text(n: u64) -> String {
     if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else if n >= 1000 { format!("{:.1}k", n as f64 / 1e3) } else { n.to_string() }
+}
+
+// ---- The panel of the context ring (MOE-1103). ----
+
+/// Where a Claude session stands on compacting its context while idle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdleCompactState {
+    /// Armed: will run `/compact` at `SystemTime` (before the 1h prompt cache expires).
+    Scheduled(#[serde(with = "unix_secs")] SystemTime),
+    /// Currently running idle compaction.
+    Running,
+    /// Enabled for this Claude session; will arm once context reaches `min_tokens`.
+    BelowThreshold { min_tokens: u64 },
+    /// Paused because Claude's 5h or 7d usage limit is >= 90%.
+    NearLimit,
+    /// Already compacted while idle since the last user turn.
+    Done,
+    /// Explicitly disabled in `~/.claude/settings.json` or env.
+    Disabled,
+    /// Not applicable (non-Claude, 5m cache, busy, or cache already expired).
+    Inactive,
+}
+
+mod unix_secs {
+    use super::{Duration, SystemTime, UNIX_EPOCH};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(at: &SystemTime, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_u64(at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<SystemTime, D::Error> {
+        let secs = u64::deserialize(d)?;
+        UNIX_EPOCH.checked_add(Duration::from_secs(secs)).ok_or_else(|| serde::de::Error::custom("a time out of range"))
+    }
+}
+
+/// When an idle session is compacted, and whether that is about to happen or happens now. `None`: there is nothing to say.
+pub fn idle_compact(i: &I18n, state: IdleCompactState, now: SystemTime) -> Option<(String, bool)> {
+    Some(match state {
+        IdleCompactState::Scheduled(at) => match at.duration_since(now).unwrap_or_default().as_secs() {
+            ..60 => (i.t("idle-compact-soon"), true),
+            left => (i.ta("idle-compact-in", &[("t", format!("{}m", (left + 30) / 60).into())]), true),
+        },
+        IdleCompactState::Running => (i.t("idle-compact-running"), true),
+        IdleCompactState::BelowThreshold { min_tokens } => (i.ta("idle-compact-at", &[("tokens", tokens_text(min_tokens).into())]), false),
+        IdleCompactState::NearLimit => (i.t("idle-compact-near-limit"), false),
+        IdleCompactState::Done => (i.t("idle-compact-done"), false),
+        IdleCompactState::Disabled => (i.t("idle-compact-off"), false),
+        IdleCompactState::Inactive => return None,
+    })
+}
+
+/// The name of a part of the context window, or the agent's own where we have no word for it.
+pub fn context_part(i: &I18n, name: &str) -> String {
+    let key = format!("ctx-{}", name.to_lowercase().replace([' ', '(', ')'], "-").trim_end_matches('-'));
+    i.t_or(&key, name)
+}
+
+/// The name of a limit of the plan ("5h", "7d", ...).
+pub fn limit_name(i: &I18n, window: &str) -> String {
+    i.t_or(&format!("limits-{window}"), window)
+}
+
+/// When a limit starts again; `None` once it did. Both in unix seconds.
+pub fn limit_resets(i: &I18n, at: Option<i64>, now: i64) -> Option<String> {
+    Some(i.ta("limits-resets-in", &[("t", format_reset_in(at?, now)?.into())]))
+}
+
+/// Human-friendly reset countdown (e.g. `"2h 14m"` / `"3d 4h"` / `"18m"`).
+pub fn format_reset_in(resets_at: i64, now_secs: i64) -> Option<String> {
+    let diff = resets_at - now_secs;
+    if diff <= 0 {
+        return None;
+    }
+    let mins = (diff + 30) / 60;
+    if mins < 60 {
+        return Some(format!("{}m", mins.max(1)));
+    }
+    let hours = mins / 60;
+    let rem_m = mins % 60;
+    if hours < 24 {
+        return Some(if rem_m > 0 { format!("{hours}h {rem_m}m") } else { format!("{hours}h") });
+    }
+    let days = hours / 24;
+    let rem_h = hours % 24;
+    Some(if rem_h > 0 { format!("{days}d {rem_h}h") } else { format!("{days}d") })
+}
+
+/// The session so far, in one line: its cost, tokens, turns and time. What is still zero is left out.
+pub fn session_stats(i: &I18n, cost: Option<&(f64, String)>, tokens: u64, turns: u32, secs: u64) -> String {
+    let cost = cost.map(|(n, currency)| if currency == "USD" { format!("${n:.2}") } else { format!("{n:.2} {currency}") });
+    let tokens = (tokens > 0).then(|| format!("{} {}", tokens_text(tokens), i.t("st-tokens")));
+    let turns = (turns > 0).then(|| i.ta("st-turns", &[("n", turns.into())]));
+    let secs = (secs > 0).then(|| secs_text(secs));
+    [cost, tokens, turns, secs].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// The line of a thought that stands for it: the last one while it is written, the first one after.
@@ -221,4 +320,31 @@ pub fn hour_now(at: u64) -> Option<String> {
 /// [`sent_at`] on this computer's clock. `None` for a message that has no time.
 pub fn sent_now(i: &I18n, at: u64) -> Option<String> {
     (at > 0).then(|| sent_at(i, at, &ZonedDateTime::now()))
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+    use moe_i18n::Lang;
+
+    #[test]
+    fn the_panel_of_the_ring_is_in_words() {
+        let i = I18n::new(Lang::PtBr);
+        let now = UNIX_EPOCH + Duration::from_secs(1_000);
+        let at = |secs| idle_compact(&i, IdleCompactState::Scheduled(now + Duration::from_secs(secs)), now).unwrap();
+        assert_eq!((at(59), at(150)), (("em instantes".into(), true), ("em 3m".into(), true)));
+        assert_eq!(idle_compact(&i, IdleCompactState::BelowThreshold { min_tokens: 100_000 }, now), Some(("a partir de 100.0k".into(), false)));
+        assert_eq!(idle_compact(&i, IdleCompactState::Inactive, now), None);
+        assert_eq!((context_part(&i, "MCP tools (deferred)"), context_part(&i, "Novo")), ("Ferramentas MCP (carregamento adiado)".into(), "Novo".into()));
+        assert_eq!((limit_resets(&i, Some(3_600), 0), limit_resets(&i, Some(1), 2)), (Some("renova em 1h".into()), None));
+        assert_eq!(session_stats(&i, Some(&(1.5, "EUR".into())), 0, 1, 0), "1.50 EUR · 1 turno");
+    }
+
+    #[test]
+    fn the_time_of_a_compaction_travels_in_seconds() {
+        let state = IdleCompactState::Scheduled(UNIX_EPOCH + Duration::from_secs(1_780_000_000));
+        let sent = serde_json::to_string(&state).unwrap();
+        assert_eq!(sent, r#"{"scheduled":1780000000}"#);
+        assert_eq!(serde_json::from_str::<IdleCompactState>(&sent).unwrap(), state);
+    }
 }

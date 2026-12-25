@@ -10,7 +10,7 @@ The Rune app gets the composer of the current app (MOE-1103). It only speaks moe
 
 ## Decision
 
-1. "@" is one additive read, `FindMentions { session_id, query }`: the Host searches with the rule of the current app and answers at most 50 names (bots and files; projects and the Fujoshi in a group chat). `Composer` gains the optional fields `branch` and `context`.
+1. "@" is one additive read, `FindMentions { session_id, query }`: the Host searches with the rule of the current app and answers at most 50 names (bots and files; projects and the Fujoshi in a group chat). `Composer` gains the optional fields `branch` and `context`. `context` is all the panel of the ring shows: the tokens and what takes them, the idle compaction, the limits of the plan and the cost, turns and time of the session.
 
 2. The Host decides who a message of the person is for, in `deliver_planned`: with nothing attached, everything written in a group chat goes to the project it calls or answers, or to the Fujoshi (`Host::group_send`), and "@Bot text" goes to the bot. Both apps use it. What a participant cannot take now stays in the chat with the note, and a conversation that is not in memory refuses the message; words are never dropped in silence.
 

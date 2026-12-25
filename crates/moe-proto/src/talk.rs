@@ -5,7 +5,7 @@ use moe_core::tasks::view::SessionTasks;
 use moe_core::{Cmd, FileRef};
 use serde::{Deserialize, Serialize};
 
-use crate::{ImageRef, ModelOpt};
+use crate::{IdleCompactState, ImageRef, ModelOpt};
 
 /// What `ActOnQueued` does to a message that waits in the queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,11 +136,42 @@ pub struct Composer {
     pub context: Option<ContextUse>,
 }
 
-/// Tokens in the context window, of the ones that fit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Tokens in the context window, of the ones that fit (`size` is 0 until the agent says it), and what else the panel of the ring shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ContextUse {
     pub used: u64,
     pub size: u64,
+    /// What takes the room, once the agent told it.
+    pub parts: Vec<ContextPart>,
+    /// Where the compaction of an idle session stands; `None` where there is none.
+    pub idle: Option<IdleCompactState>,
+    /// The limits of the account's plan.
+    pub limits: Vec<PlanWindow>,
+    /// The session so far: its cost and the currency, its tokens, its turns and how long the agent worked.
+    pub cost: Option<(f64, String)>,
+    pub tokens: u64,
+    pub turns: u32,
+    pub secs: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextPart {
+    /// The agent's own name for it ("MCP tools").
+    pub name: String,
+    pub tokens: u64,
+    /// "used", "free" or "deferred".
+    pub kind: String,
+}
+
+/// One limit of the plan: `window` is "5h", "7d", "7d-opus" or "7d-sonnet".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlanWindow {
+    pub window: String,
+    /// From 0 to 1.
+    pub share: f32,
+    /// Unix seconds.
+    pub resets_at: Option<i64>,
 }
 
 /// `ListTasks`, on the wire as `moe-core` builds it for the current app too.
@@ -148,11 +179,16 @@ pub type TasksReply = SessionTasks;
 
 impl ContextUse {
     /// From 0 to 1.
-    pub fn share(self) -> f32 {
-        if self.size == 0 { 0. } else { (self.used as f32 / self.size as f32).clamp(0., 1.) }
+    pub fn share(&self) -> f32 {
+        self.share_of(self.used).min(1.)
     }
 
-    pub fn percent(self) -> u64 {
+    /// These tokens, of the ones that fit.
+    pub fn share_of(&self, tokens: u64) -> f32 {
+        if self.size == 0 { 0. } else { tokens as f32 / self.size as f32 }
+    }
+
+    pub fn percent(&self) -> u64 {
         (self.share() * 100.).round() as u64
     }
 }

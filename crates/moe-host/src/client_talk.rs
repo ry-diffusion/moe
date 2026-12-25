@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use moe_acp::AgentKind;
 use moe_core::permrules::MODES;
 use moe_core::tasks::view::TaskItem;
-use moe_proto::{Account, Command, Composer, ContextUse, DirListing, Draft, Engine, ErrorCode, FoundItems, Markdown, Mentions, ModelOpt, Places, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, TaskOutput, Watch};
+use moe_proto::{Account, Command, Composer, ContextPart, ContextUse, DirListing, Draft, Engine, ErrorCode, FoundItems, IdleCompactState, Markdown, Mentions, ModelOpt, Places, PlanWindow, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, TaskOutput, Watch};
 
 use crate::client_write::{Answer, refuse};
 use crate::bots;
@@ -330,6 +330,24 @@ impl Host {
         Draft { text, images: images.into_iter().map(|i| self.stash_image(i)).collect(), files }.into()
     }
 
+    fn context_of(&self, s: &crate::session::Session) -> ContextUse {
+        let (used, size) = s.t.context_use();
+        let limits = self.limits_for(s.agent, s.profile_id.as_deref());
+        let idle = s.idle_compact_state(self.idle_compaction_enabled, limits, std::time::SystemTime::now());
+        let u = &s.t.usage;
+        ContextUse {
+            used,
+            size,
+            parts: s.t.context.iter().flat_map(|c| &c.categories).map(|(name, tokens, kind)| ContextPart { name: name.clone(), tokens: *tokens, kind: kind.clone() }).collect(),
+            idle: Some(idle).filter(|i| *i != IdleCompactState::Inactive),
+            limits: limits.into_iter().flat_map(crate::limits::PlanLimits::shown).map(|(window, w)| PlanWindow { window: window.into(), share: w.utilization.clamp(0., 1.), resets_at: w.resets_at }).collect(),
+            cost: u.cost.clone(),
+            tokens: u.tokens,
+            turns: u.turns,
+            secs: u.agent_secs + s.turn_started.map_or(0, |t| t.elapsed().as_secs()),
+        }
+    }
+
     fn composer(&self, key: &str) -> Answer {
         let sid = self.sid(key)?;
         let s = self.session(sid).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::SessionNotFound, "no such session"))?;
@@ -355,7 +373,7 @@ impl Host {
             queued: s.queued.iter().map(queued).collect(),
             watches: self.watchers_of_session(&s.key).into_iter().map(|w| Watch { id: w.id, target: w.target, state: w.state.into() }).collect(),
             branch: s.branch_name.clone(),
-            context: Some(s.t.context_use()).filter(|(_, size)| *size > 0).map(|(used, size)| ContextUse { used, size }),
+            context: Some(self.context_of(s)),
         }
         .into())
     }

@@ -493,6 +493,8 @@ pub enum Event {
     Reply(ask::Reply),
     /// The menu of the machines opens: where the project's tasks may run is read again.
     Places,
+    /// The panel of the context opens: what it says is read again.
+    Context,
     /// Takes back the last message that waits, or interrupts the turn.
     Halt,
     /// Sends a command that changes something. The only way one leaves.
@@ -2148,6 +2150,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         Event::Halt => m.halt(now),
         Event::Reply(with) => m.reply(now, with),
         Event::Places => m.look_at_places(now, true),
+        Event::Context => {
+            m.look_at_queue(now);
+            Effects::none()
+        }
         Event::Write(command) => m.write(now, command, true),
         Event::Undo(id) => {
             let Some(at) = m.notices.iter().position(|n| n.id == id) else {

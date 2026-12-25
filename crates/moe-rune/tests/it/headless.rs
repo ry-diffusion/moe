@@ -134,6 +134,11 @@ fn every_state_is_drawn() {
         ("model-menu", "3", "Modelo leve"),
         ("mode-menu", "3", "Planejamento"),
         ("machine-menu", "3", "oficina"),
+        (
+            "context",
+            "3",
+            "Ferramentas MCP + Limites de uso + 85% + 12 turnos",
+        ),
         ("asleep", "3", "Acordar agora"),
         ("commands", "3", "/remember + Lê as mudanças"),
         (

@@ -10,7 +10,7 @@ use moe_core::{
     Cmd, Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId, Step,
     StepStatus, SubagentStep, Tool, ToolInput, ToolStatus,
 };
-use moe_proto::{BlobData, Composer, ContextUse, Engine, Item, ModelOpt, QueuedMessage};
+use moe_proto::{BlobData, Composer, Engine, Item, ModelOpt, QueuedMessage};
 use serde_json::json;
 
 const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#d97757"/><circle cx="160" cy="90" r="54" fill="#faf9f5"/></svg>"##;
@@ -364,12 +364,24 @@ pub(super) fn composer(asleep: bool) -> Composer {
         queued: vec![],
         watches: vec![],
         branch: Some("main".into()),
-        context: Some(ContextUse {
-            used: 50_000,
-            size: 200_000,
-        }),
+        context: Some(serde_json::from_str(CONTEXT).unwrap()),
     }
 }
+
+/// What the panel of the ring shows, as the Host sends it.
+const CONTEXT: &str = r#"{
+    "used": 50000, "size": 200000,
+    "parts": [
+        {"name": "System prompt", "tokens": 5000, "kind": "used"},
+        {"name": "MCP tools", "tokens": 9000, "kind": "used"},
+        {"name": "Messages", "tokens": 36000, "kind": "used"},
+        {"name": "MCP tools (deferred)", "tokens": 12000, "kind": "deferred"},
+        {"name": "Free space", "tokens": 150000, "kind": "free"}
+    ],
+    "idle": {"below_threshold": {"min_tokens": 100000}},
+    "limits": [{"window": "5h", "share": 0.42}, {"window": "7d", "share": 0.85}],
+    "cost": [1.25, "USD"], "tokens": 320000, "turns": 12, "secs": 754
+}"#;
 
 /// The agent asks to run a command.
 pub fn wants_to_run() -> Item {

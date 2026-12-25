@@ -13,7 +13,33 @@
         }
       ],
       "context": {
+        "cost": [
+          1.25,
+          "USD"
+        ],
+        "idle": {
+          "below_threshold": {
+            "min_tokens": 100000
+          }
+        },
+        "limits": [
+          {
+            "resets_at": 1780000000,
+            "share": 0.5,
+            "window": "5h"
+          }
+        ],
+        "parts": [
+          {
+            "kind": "used",
+            "name": "Messages",
+            "tokens": 40000
+          }
+        ],
+        "secs": 754,
         "size": 200000,
+        "tokens": 320000,
+        "turns": 12,
         "used": 50000
       },
       "effort": "high",

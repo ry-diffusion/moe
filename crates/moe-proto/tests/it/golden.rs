@@ -334,7 +334,17 @@ fn composer() -> Composer {
         queued: vec![QueuedMessage { id: 1_780_000_000_000_001, text: s("Then the lints"), images: 1, files: 0, system: None, steering: false, changing: false }],
         watches: vec![Watch { id: s("w-1"), target: s("demo/app#12"), state: s("watching") }],
         branch: Some(s("main")),
-        context: Some(ContextUse { used: 50_000, size: 200_000 }),
+        context: Some(ContextUse {
+            used: 50_000,
+            size: 200_000,
+            parts: vec![ContextPart { name: s("Messages"), tokens: 40_000, kind: s("used") }],
+            idle: Some(IdleCompactState::BelowThreshold { min_tokens: 100_000 }),
+            limits: vec![PlanWindow { window: s("5h"), share: 0.5, resets_at: Some(1_780_000_000) }],
+            cost: Some((1.25, s("USD"))),
+            tokens: 320_000,
+            turns: 12,
+            secs: 754,
+        }),
     }
 }
 

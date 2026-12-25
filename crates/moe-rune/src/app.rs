@@ -165,6 +165,8 @@ pub struct State {
     pub(crate) brought: (Sender<Brought>, Receiver<Brought>),
     /// The session whose summary is shown, and the part it is beside.
     pub(crate) peek: Option<(String, String)>,
+    /// The pointer or the keyboard is on the ring under the box: its panel shows.
+    pub(crate) on_ring: bool,
     /// The row under what is dragged, and where it would go.
     pub(crate) drop: Option<(String, DropAt)>,
     /// What is open was asked for by a shortcut or the search, not by a button.
@@ -234,6 +236,7 @@ impl State {
             over_box: false,
             brought: channel(),
             peek: None,
+            on_ring: false,
             drop: None,
             from_keys: false,
             on: None,
@@ -669,6 +672,9 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Ready, |s, _| {
                     s.surface = Some(Surface::Machine)
                 });
+            }),
+            ("context", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| s.on_ring = true);
             }),
             ("asleep", |s| {
                 fixture::talk(s, Scenario::Asleep, |_, _| ());

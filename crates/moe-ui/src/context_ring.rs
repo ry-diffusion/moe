@@ -9,7 +9,7 @@ use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, Render, Window, d
 use gpui::component::{h_flex, v_flex};
 use moe_proto::SessionRead;
 
-use crate::kit::{secs_text, tokens_text};
+use crate::kit::tokens_text;
 use crate::theme::{Pal, z};
 use crate::scale::{GLYPH_LG, RAD_LG, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, TXT_MD, TXT_SM};
 
@@ -85,15 +85,11 @@ pub struct ContextPopover {
     pub idle_compact: Option<(String, String, bool)>,
     pub limits: Vec<LimitRow>,
     pub limits_title: String,
-    pub cost: Option<String>,
-    pub tokens: u64,
-    pub turns: u32,
-    pub elapsed_secs: u64,
+    /// The session so far, in one line.
+    pub stats: String,
     pub title: String,
     pub send_hint: String,
     pub used_label: String,
-    pub tokens_label: String,
-    pub turns_label: String,
 }
 
 impl Render for ContextPopover {
@@ -115,17 +111,6 @@ impl Render for ContextPopover {
         } else {
             String::new()
         };
-        let stats = [
-            self.cost.clone(),
-            (self.tokens > 0).then(|| format!("{} {}", tokens_text(self.tokens), self.tokens_label)),
-            (self.turns > 0).then(|| self.turns_label.clone()),
-            (self.elapsed_secs > 0).then(|| secs_text(self.elapsed_secs)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-
         let mut bar = h_flex().w_full().h(z(SP_1)).rounded_full().bg(p.fill).overflow_hidden();
         if !self.categories.is_empty() {
             for (name, tok, kind, _) in &self.categories {
@@ -200,9 +185,9 @@ impl Render for ContextPopover {
                     .child(div().text_size(z(TXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(self.limits_title.clone()))
                     .child(render_limit_rows(&self.limits, &p))
             })
-            .when(!stats.is_empty(), |d| {
+            .when(!self.stats.is_empty(), |d| {
                 d.child(div().h(z(1.)).bg(p.line))
-                    .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(stats))
+                    .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(self.stats.clone()))
             })
     }
 }

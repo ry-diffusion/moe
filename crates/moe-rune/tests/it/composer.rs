@@ -187,6 +187,36 @@ fn the_row_under_the_box_says_where_and_with_what_the_conversation_runs() {
 }
 
 #[test]
+fn the_ring_tells_what_fills_the_window_while_the_pointer_is_on_it() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    assert!(!says(&rt, "Janela de contexto"));
+    let ring = rect(&rt, "composer-ring");
+    rt.pointer_move(ring[0] + ring[2] / 2.0, ring[1] + ring[3] / 2.0);
+    run(&mut rt, 0.5);
+    for words in [
+        "Janela de contexto",
+        "50.0k / 200.0k",
+        "Ferramentas MCP",
+        "4.5%",
+        "—",
+        "a partir de 100.0k",
+        "Sessão (5h)",
+        "42%",
+        "$1.25 · 320.0k tokens · 12 turnos",
+    ] {
+        assert!(says(&rt, words), "{words}");
+    }
+    let all = rt.elements();
+    let title = |e: &&ElementInfo| e.text.as_deref() == Some("Janela de contexto");
+    let title = all.iter().find(title).expect("the title of the panel").rect;
+    assert!(title[1] + title[3] < ring[1], "{title:?} {ring:?}");
+    rt.pointer_move(ring[0] - 400.0, ring[1] - 400.0);
+    run(&mut rt, 0.5);
+    assert!(!says(&rt, "Janela de contexto"));
+}
+
+#[test]
 fn a_menu_opens_over_the_row_and_what_is_picked_leaves() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = opened(&host, "s1");

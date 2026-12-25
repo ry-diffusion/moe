@@ -224,6 +224,12 @@ pub const RING_LINE: f32 = RING * 2.4 / 20.0;
 /// Over this the ring is red, and over the other amber.
 pub const USE_RED: f32 = 0.8;
 pub const USE_AMBER: f32 = 0.6;
+/// The panel over the ring, the square of a part of the window in it, and the part of the MCP tools.
+pub const USE_W: f32 = z(268.0);
+pub const USE_DOT: f32 = z(2.0);
+pub(crate) fn mcp_ink() -> Color {
+    hsl(0.06, 0.75, 0.55)
+}
 /// The clock of a sleeping account.
 pub const IC_CLOCK: f32 = z(13.0);
 /// What was picked and is on its way to the Host.

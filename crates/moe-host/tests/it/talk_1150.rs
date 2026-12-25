@@ -475,3 +475,24 @@ fn an_artifact_opens_and_a_wait_is_cancelled() {
     r.ok(cancel("1150-art-1"));
     assert!(composer(&mut r, "1150-art-1").watches.is_empty());
 }
+
+#[test]
+fn the_composer_tells_what_the_panel_of_the_ring_shows() {
+    let mut r = rig("1150-ctx", true);
+    let empty = composer(&mut r, "1150-ctx-1").context.unwrap();
+    assert_eq!((empty.size, empty.parts.len(), empty.limits.len()), (0, 0, 0), "the panel says what to do until the agent answers");
+    r.host(|h| {
+        use moe_host::limits::{LimitWindow, PlanLimits};
+        let window = |utilization| Some(LimitWindow { utilization, resets_at: Some(1_780_000_000), status: None });
+        let agent = one(h).agent;
+        h.profile_limits.insert((agent, None), PlanLimits { five_hour: window(0.5), seven_day_opus: window(0.), ..Default::default() });
+        let t = &mut one(h).t;
+        t.context = Some(moe_core::transcript::ContextUsage { total: 50, max: 200, categories: vec![(s("Messages"), 50, s("used"))] });
+        (t.usage.cost, t.usage.tokens, t.usage.turns, t.usage.agent_secs) = (Some((1.25, s("USD"))), 300, 2, 60);
+    });
+    let c = composer(&mut r, "1150-ctx-1").context.unwrap();
+    assert_eq!((c.used, c.size, c.cost.clone(), c.tokens, c.turns), (50, 200, Some((1.25, s("USD"))), 300, 2));
+    assert!(c.secs >= 60);
+    assert_eq!(c.parts.iter().map(|p| (p.name.as_str(), p.tokens, p.kind.as_str())).collect::<Vec<_>>(), [("Messages", 50, "used")]);
+    assert_eq!(c.limits.iter().map(|l| (l.window.as_str(), l.share, l.resets_at)).collect::<Vec<_>>(), [("5h", 0.5, Some(1_780_000_000))], "a model's own window shows once it is used");
+}

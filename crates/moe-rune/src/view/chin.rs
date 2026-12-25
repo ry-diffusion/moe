@@ -1,13 +1,15 @@
 //! The row under the box: the folder, the branch and the machine of the conversation, its model, its mode and how full its window is (`moe-ui`:
 //! `composer.rs`). What a choice does is in [`crate::chin`].
 
-use moe_core::sleep;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use moe_core::{say, sleep};
 use moe_kit::button::small;
 use moe_kit::composer as look;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::{ASK_BUTTON_H, IC_SM, MENU_MACHINE_W, MENU_MODE_W, MENU_MODEL_W, SP_3, icons};
 use moe_proto::client::Link;
-use moe_proto::{Command, Composer};
+use moe_proto::{Command, Composer, ContextPart, ContextUse, PlanWindow};
 use rune::{El, Tx, icon};
 use rune_kit::{ButtonVariant, Kit};
 
@@ -28,14 +30,63 @@ pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Option<
     let left = left.chain([machine(s, k, layer)]).collect();
     // Until the Host says what it offers there is nothing to pick from.
     let right = of.as_ref().map(|of| {
-        let ring = of.context.map(|c| {
-            let name = s.i18n.ta("ctx-used", &[("pct", c.percent().into())]);
-            look::ring(k, name, c.share())
-        });
+        let ring = of.context.as_ref().map(|c| context(s, k, layer, c));
         let both = [model(s, k, layer, id, of), mode(s, k, layer, id, of)];
         both.into_iter().chain(ring).collect()
     });
     Some(look::chin(left, right.unwrap_or_default()))
+}
+
+/// How full the model's window is; more about it while the pointer or the keyboard is there, unless a menu is open.
+fn context(s: &State, k: &Kit, layer: &mut Vec<El>, c: &ContextUse) -> El {
+    let i = &s.i18n;
+    let used = i.ta("ctx-used", &[("pct", c.percent().into())]);
+    let ring = look::ring(k, used.clone(), c.share(), |s: &mut State, on, tx| {
+        s.on_ring = on;
+        if on {
+            s.send(tx.clock(), Event::Context);
+        }
+    });
+    if !s.on_ring || s.surface.is_some() {
+        return ring;
+    }
+    let now = SystemTime::now();
+    let secs = now.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = i64::try_from(secs.as_secs()).unwrap_or(i64::MAX);
+    let part = |p: &ContextPart| look::UsePart {
+        label: say::context_part(i, &p.name),
+        name: p.name.clone(),
+        tokens: say::tokens_text(p.tokens),
+        share: c.share_of(p.tokens),
+        kind: p.kind.clone(),
+    };
+    let limit = |l: &PlanWindow| look::UseLimit {
+        label: say::limit_name(i, &l.window),
+        resets: say::limit_resets(i, l.resets_at, secs),
+        share: l.share,
+    };
+    let of_all = format!(
+        "{} / {}",
+        say::tokens_text(c.used),
+        say::tokens_text(c.size)
+    );
+    let idle = c.idle.and_then(|state| say::idle_compact(i, state, now));
+    let of = look::Usage {
+        title: i.t("ctx-window"),
+        full: c.share(),
+        used: if c.size > 0 {
+            Ok((used, of_all))
+        } else {
+            Err(i.t("ctx-send-hint"))
+        },
+        parts: c.parts.iter().map(part).collect(),
+        idle: idle.map(|(words, near)| (i.t("idle-compact-label"), words, near)),
+        limits_title: i.t("limits-title"),
+        limits: c.limits.iter().map(limit).collect(),
+        stats: say::session_stats(i, c.cost.as_ref(), c.tokens, c.turns, c.secs),
+    };
+    look::usage(k, layer, of, |s: &mut State| s.on_ring = false);
+    ring
 }
 
 /// Opens or closes a menu of this row.

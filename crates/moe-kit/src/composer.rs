@@ -2,17 +2,17 @@
 //! box and the row under it. The caller brings the words and what each part does.
 
 use rune::{
-    El, Icon, Image, PointerEvent, SurfaceFit, TextStyle, Tx, Vec2, col, el, icon, row, text,
+    Color, El, Icon, Image, PointerEvent, SurfaceFit, TextStyle, Tx, Vec2, col, el, icon, row, text,
 };
 use rune_kit::{
-    Button, IconButton, IconButtonVariant, Kit, PopupItem, PopupList, ProgressCircle, TextArea,
-    TextAreaMetrics,
+    Button, HoverCard, IconButton, IconButtonVariant, Kit, Placement, PopupItem, PopupList,
+    ProgressCircle, TextArea, TextAreaMetrics,
 };
 
 use crate::button::{quiet, springy};
 use crate::check::CUT;
 use crate::icons;
-use crate::motion::{grow, moves};
+use crate::motion::{grow, grow_last, moves};
 use crate::values::*;
 
 /// How many lines the box shows before it scrolls.
@@ -458,28 +458,191 @@ pub fn picker(
     }
 }
 
-/// How full the model's window is, from 0 to 1.
-pub fn ring(k: &Kit, name: String, full: f32) -> El {
+/// The colour of a share that is used: the ring, its panel and the limits of the plan.
+fn use_ink(k: &Kit, share: f32) -> Color {
     let c = &k.c;
-    let ink = if full > USE_RED {
+    if share > USE_RED {
         c.danger.fg
-    } else if full > USE_AMBER {
+    } else if share > USE_AMBER {
         c.warning.fg
     } else {
         c.text_accent
-    };
+    }
+}
+
+/// How full the model's window is, from 0 to 1. `turn` is told when the pointer or the keyboard comes and goes: [`usage`] shows meanwhile.
+pub fn ring<S: 'static>(
+    k: &Kit,
+    name: String,
+    full: f32,
+    turn: impl Fn(&mut S, bool, &mut Tx) + Clone + 'static,
+) -> El {
     let ring = ProgressCircle::new(full)
         .size(RING)
         .thickness(RING_LINE)
-        .color(ink)
-        .label(name.clone())
+        .color(use_ink(k, full))
+        .label(name)
         .build(k);
-    row()
+    let ring = row()
         .key("composer-ring")
         .size(GLYPH_LG, GLYPH_LG)
+        .radius(GLYPH_LG / 2.0)
         .center()
-        .child(ring)
-        .help(name)
+        .focusable(true)
+        .on_hover_change(turn.clone())
+        .on_focus_change(turn)
+        .child(ring);
+    k.focus_ring(ring, LINE, 0.0)
+}
+
+/// A part of the model's window: `name` is the agent's, which gives its colour, and `label` ours.
+pub struct UsePart {
+    pub name: String,
+    pub label: String,
+    pub tokens: String,
+    pub share: f32,
+    /// "used", "free" or "deferred".
+    pub kind: String,
+}
+
+/// A limit of the account's plan.
+pub struct UseLimit {
+    pub label: String,
+    pub resets: Option<String>,
+    pub share: f32,
+}
+
+/// What the panel over the ring says (`context_ring.rs`).
+pub struct Usage {
+    pub title: String,
+    pub full: f32,
+    /// "25% used" and "50.0k / 200.0k"; otherwise what to do to know it.
+    pub used: Result<(String, String), String>,
+    pub parts: Vec<UsePart>,
+    /// The compaction of an idle session: its name, when, and whether that is near.
+    pub idle: Option<(String, String, bool)>,
+    pub limits_title: String,
+    pub limits: Vec<UseLimit>,
+    pub stats: String,
+}
+
+fn part_ink(k: &Kit, part: &UsePart) -> Color {
+    match part.name.as_str() {
+        _ if part.kind == "free" => k.c.layer_03,
+        "Messages" => k.c.text_accent,
+        "MCP tools" => mcp_ink(),
+        "System tools" => k.c.success.fg,
+        "Skills" => k.c.warning.fg,
+        _ => k.c.text_faint,
+    }
+}
+
+/// A thin bar, filled from its start by these shares.
+fn use_bar(k: &Kit, fills: impl IntoIterator<Item = (f32, Color)>) -> El {
+    let fill = |(share, ink)| el().h_full().w_frac(share).fill(ink);
+    row()
+        .w_full()
+        .h(SP_1)
+        .radius(SP_1 / 2.0)
+        .fill(k.c.layer_03)
+        .clip_rounded(SP_1 / 2.0)
+        .children(fills.into_iter().map(fill))
+        .a11y_hidden()
+}
+
+/// The panel over [`ring`]: what fills the model's window, the limits of the plan and the session so far.
+pub fn usage<S: 'static>(
+    k: &Kit,
+    layer: &mut Vec<El>,
+    of: Usage,
+    close: impl Fn(&mut S) + 'static,
+) {
+    let c = &k.c;
+    let (small, medium) = (k.ty.small, k.ty.small_medium);
+    let strong = |style: TextStyle| TextStyle {
+        weight: 600.0,
+        ..style
+    };
+    let said = |words: String, font: TextStyle, ink: Color| text(words).font(font).color(ink);
+    let rule = || el().w_full().h(LINE).fill(c.border_muted);
+    let line = || row().w_full().gap(SP_2).items_center();
+    let grows = |e: El| row().grow(1.0).min_w(0.0).child(e);
+    let ink = use_ink(k, of.full);
+
+    let head = said(of.title.clone(), strong(k.ty.text_small), c.text_base);
+    let head = line().justify_between().child(head);
+    let mut all = match of.used {
+        Ok((share, tokens)) => {
+            let share = said(share, medium, ink);
+            let tokens = said(tokens, small, c.text_faint);
+            let both = row().gap(SP_2).items_center().child(share).child(tokens);
+            let fills: Vec<_> = if of.parts.is_empty() {
+                vec![(of.full, ink)]
+            } else {
+                let used = of.parts.iter().filter(|p| p.kind == "used");
+                used.map(|p| (p.share, part_ink(k, p))).collect()
+            };
+            vec![head.child(both), use_bar(k, fills)]
+        }
+        Err(hint) => {
+            let hint = said(hint, k.ty.text_small, c.text_muted).wrap().w_full();
+            vec![head, hint]
+        }
+    };
+    if !of.parts.is_empty() {
+        let part = |p: UsePart| {
+            let ink = part_ink(k, &p);
+            let share = if p.kind == "deferred" {
+                "—".to_string()
+            } else {
+                format!("{:.1}%", p.share * 100.0)
+            };
+            let share = said(share, small, c.text_faint);
+            line()
+                .child(el().size(SP_2, SP_2).radius(USE_DOT).fill(ink))
+                .child(grows(said(p.label, small, c.text_muted).truncate()))
+                .child(said(p.tokens, small, c.text_faint))
+                .child(row().w(ROW_MAIN).justify_end().child(share))
+        };
+        let parts = of.parts.into_iter().map(part);
+        all.push(col().w_full().gap(SP_1).pt(SP_1).children(parts));
+    }
+    if let Some((label, when, near)) = of.idle {
+        let ink = if near { c.text_accent } else { c.text_muted };
+        let label = grows(said(label, small, c.text_faint).truncate());
+        all.push(line().pt(SP_1).child(label).child(said(when, small, ink)));
+    }
+    if !of.limits.is_empty() {
+        let limit = |l: UseLimit| {
+            let ink = use_ink(k, l.share);
+            let words = line()
+                .child(grows(said(l.label, small, c.text_muted).truncate()))
+                .children(l.resets.map(|r| said(r, small, c.text_faint)))
+                .child(said(format!("{:.0}%", l.share * 100.0), medium, ink));
+            let bar = use_bar(k, [(l.share, ink)]);
+            col().w_full().gap(SP_1).child(words).child(bar)
+        };
+        all.push(rule());
+        all.push(said(of.limits_title, strong(small), c.text_base));
+        let limits = of.limits.into_iter().map(limit);
+        all.push(col().w_full().gap(SP_2).children(limits));
+    }
+    if !of.stats.is_empty() {
+        all.push(rule());
+        all.push(said(of.stats, small, c.text_faint).wrap().w_full());
+    }
+    let before = layer.len();
+    // The surface has a padding of its own (`HoverCard`), a third of what the panel has.
+    HoverCard::new("usage")
+        .anchor_key("composer-ring")
+        .placement(Placement::TopEnd)
+        .width(USE_W)
+        .open(true)
+        .label(of.title)
+        .on_escape(move |s: &mut S, _| close(s))
+        .child(col().w_full().padding(SP_2).gap(SP_2).children(all))
+        .build_overlay(k, layer);
+    grow_last(k, layer, before, Vec2::new(1.0, 1.0));
 }
 
 /// Over the box while the agent's account sleeps: when it wakes, and the button that wakes it.
