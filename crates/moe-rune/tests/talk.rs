@@ -483,3 +483,22 @@ fn a_step_can_be_seen_whole_in_a_dialog() {
     run(&mut rt, 1.0);
     says_none(&rt, &["whole-part-11-0"]);
 }
+
+#[test]
+fn what_shows_under_the_pointer_is_beside_your_message_and_leaves_no_line_under_it() {
+    let rt = whole(Scenario::Things);
+    let all = rt.elements();
+    let copies = all.iter().filter_map(|e| {
+        let at = e.key.as_deref()?.strip_prefix("copy-")?;
+        let row = format!("item-{at}");
+        let row = all.iter().find(|e| e.key.as_deref() == Some(&row))?;
+        Some((e.rect, row.rect))
+    });
+    // An error has its button at its top; only a message has one at its end.
+    let ends = copies.filter(|(copy, row)| copy[1] > row[1] + row[3] / 2.0);
+    let left: Vec<f32> = ends
+        .map(|(copy, row)| row[1] + row[3] - copy[1] - copy[3])
+        .collect();
+    assert!(!left.is_empty(), "{}", dump(&rt));
+    assert!(left.iter().all(|l| l.abs() < 1.0), "{left:?}");
+}
