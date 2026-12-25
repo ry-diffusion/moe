@@ -2412,7 +2412,10 @@ impl Model {
         self.leave_create();
         self.board = Some(project.clone());
         self.settings = Fetch::default();
-        self.ask(now, Read::Board(project))
+        let mut effects = self.ask(now, Read::Board(project));
+        // A card that waits says which limit holds it.
+        effects.extend(self.ask(now, Read::Machines));
+        effects
     }
 
     /// Leaves the conversation or the board, for a screen that takes their place.
@@ -2624,15 +2627,24 @@ impl Model {
                     .shown_mut()
                     .filter(|cards| cards.get(&id) != Some(&card));
                 let changed = new.is_some();
+                let at = |c: &cards::Card| (c.lane, c.worker.is_some());
+                let moved = new
+                    .as_ref()
+                    .is_some_and(|all| all.get(&id).map(at) != Some(at(&card)));
                 if let Some(cards) = new {
                     Arc::make_mut(cards).insert(id, card);
                     self.cards_rev += 1;
                 }
                 // What it says in full, and what happened to it, are others now.
+                let mut effects = redraw(changed);
                 if changed && self.card.as_ref().is_some_and(|c| c.id == id) {
-                    return self.ask_card(now, id);
+                    effects.extend(self.ask_card(now, id));
                 }
-                redraw(changed)
+                // A place was taken or left, here or in another project.
+                if moved && self.board.is_some() {
+                    effects.extend(self.ask(now, Read::Machines));
+                }
+                effects
             }
             Wire::Resync { .. } => {
                 // Events were lost for good. Conversations that are not on screen are forgotten; opening one asks for it again.

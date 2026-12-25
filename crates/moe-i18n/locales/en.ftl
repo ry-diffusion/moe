@@ -2507,11 +2507,11 @@ set-web-fixed = Always allowed by this computer's own configuration: { $all }
 set-history = History
 set-history-hint = What the devices did here, the newest first.
 set-history-none = No device did anything yet.
-set-workers-hint = How many workers this machine runs at once. 0 is no limit.
-set-workers = Workers at once
+set-workers-hint = Each worker is an agent that takes care of a card on this machine. 0 is no limit.
+set-workers = Agents at work at once
 set-cores = { $n } cores
-set-heavy-slots = Heavy tasks at once
-set-heavy-slots-hint = Builds, tests and other heavy commands of every project.
+set-heavy-slots = Builds and tests at once
+set-heavy-slots-hint = What the agents ask to build and test. It is another line: waiting in it keeps no worker from starting.
 set-gate-slots = Checks at once
 set-gate-slots-hint = The checks a card goes through before it is ready.
 set-build-cores = Cores for builds
@@ -2784,3 +2784,89 @@ write-overturn-doing = Overturn the decision.
 write-migrate-all-done = Migration started
 write-migrate-all-failed = The sessions did not move
 write-migrate-all-doing = Migrate the sessions.
+
+# What holds a worker back, said by moe-core (card MOE-1233)
+machine-state-unused = Free: no project uses { $machine }.
+machine-state-idle = { $limit ->
+    [0] Free: no worker now, no limit.
+   *[other] Free: no worker now, the limit is { $limit }.
+}
+machine-state-full = { $n ->
+    [one] Full: { $n } worker, the limit is { $limit }. No new one starts.
+   *[other] Full: { $n } workers, the limit is { $limit }. No new one starts.
+}
+machine-state-cpu = Processor at its most: more workers only make the line longer.
+machine-state-project = It has room, but { $why }.
+machine-state-room = { $n ->
+    [one] Room for more: { $n } worker, { $limit ->
+        [0] no limit.
+       *[other] the limit is { $limit }.
+    }
+   *[other] Room for more: { $n } workers, { $limit ->
+        [0] no limit.
+       *[other] the limit is { $limit }.
+    }
+}
+machine-hold-project = { $project } is at its own limit, { $n } of { $limit }
+machine-hold-machine = { $machine } is at its limit, { $n } of { $limit }
+machine-effect-starts = { $n ->
+    [one] { $n } more worker starts.
+   *[other] { $n } more workers start.
+}
+machine-effect-over = { $n ->
+    [one] No new one starts: there is { $n } worker already, and the limit becomes { $limit }. The one at work goes on.
+   *[other] No new one starts: there are { $n } workers already, and the limit becomes { $limit }. The ones at work go on.
+}
+machine-effect-none = Nothing changes now: { $why }.
+machine-effect-unused = no project uses { $machine }
+machine-effect-nobody = no card is waiting for a place
+machine-tasks-line = { $n ->
+    [0] { $waiting ->
+        [0] Nothing running
+       *[other] Nothing running, { $waiting } in line
+    }
+   *[other] { $waiting ->
+        [0] { $n } running
+       *[other] { $n } running, { $waiting } in line
+    }
+}
+machine-wait-tasks = They wait for the limit of builds and tests.
+machine-wait-checks = They wait for the limit of card checks.
+machine-wait-processor = They wait for the processor to calm down.
+machine-wait-memory = They wait for free memory.
+machine-wait-disk = They wait for free disk space.
+machine-wait-card = They wait for another task of the same card.
+machine-wait-approval = They wait for your approval.
+machine-this-mac = this Mac
+machine-this-computer = this computer
+machine-waits = Waiting for a place: { $why }
+set-machines-holding = What holds now
+set-machines-others = Other projects ({ $n })
+set-machines-tasks = Builds and tests: { $line }
+set-machines-usage = Processor { $cpu }% · { $free } of { $total } GB of memory free
+set-machines-usage-disk = { $gb } GB free on the disk
+set-machines-unmeasured = Moe only measures the computer it runs on.
+set-project-workers = { $n } of { $limit } workers{ $waiting ->
+    [0] {""}
+    [one] , { $waiting } card waits
+   *[other] , { $waiting } cards wait
+}
+set-project-place = Where { $project } runs
+set-project-limit = Worker limit of { $project }
+set-project-limit-hint = How many agents work on this project at once, on whatever machine.
+set-ask-place = Change where { $name } runs?
+set-ask-place-lost = { $n ->
+    [one] { $n } worker is at work. It does not stop, it counts on { $machine } from now on, and its next builds and tests run there.
+   *[other] { $n } workers are at work. They do not stop, they count on { $machine } from now on, and their next builds and tests run there.
+}
+set-ask-place-yes = Change
+act-card-limit = See the limit
+act-card-limit-help = Opens the settings at the limit that holds this card.
+act-card-not-held = No limit holds this card.
+set-project-slots = Builds and tests at once: { $project }
+machine-tasks-starts = { $n ->
+    [one] { $n } more starts now.
+   *[other] { $n } more start now.
+}
+machine-tasks-fewer = What runs goes on; the limit is for the next ones.
+machine-tasks-nobody = nothing waits for this limit

@@ -405,6 +405,9 @@ fn body(s: &State, k: &Kit, lean: &Card) -> Vec<El> {
     if !acts.is_empty() {
         out.push(row().w_full().flex_wrap().gap(SP_2).children(acts));
     }
+    if let Some(held) = super::board::held(s, lean) {
+        out.push(quiet(held).key("card-held"));
+    }
     if let Some(info) = worker_of(s, lean) {
         out.push(quiet(super::state_of(s, info)).key("card-worker"));
     }

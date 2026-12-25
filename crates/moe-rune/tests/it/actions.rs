@@ -136,6 +136,7 @@ fn ready_for(id: &str) -> Runtime<State> {
     let host = TestHost::new(match id.split('-').next() {
         Some("panel") if id == "panel-artifact" => Scenario::Artifacts,
         _ if id == "group-members" => Scenario::Group,
+        _ if id == "card-limit" => Scenario::MachinesFull,
         Some("run" | "watch") => Scenario::Cards,
         Some("artifact" | "file" | "files" | "picture") => Scenario::Things,
         Some("board" | "card") => Scenario::Board,
@@ -254,8 +255,8 @@ fn ready_for(id: &str) -> Runtime<State> {
             rt.click("board-in-/exemplo/proj-a");
             run(&mut rt, 1.0);
             rt.state.board.at = Some(match id {
-                "card-start" | "card-next" | "card-last" | "card-public" | "card-design"
-                | "card-pick" | "card-bundle" => 41,
+                "card-start" | "card-limit" | "card-next" | "card-last" | "card-public"
+                | "card-design" | "card-pick" | "card-bundle" => 41,
                 "card-take-out" => 51,
                 "card-join" => moe_rune::fixture::board::BUNDLE,
                 "card-accept" => 14,
@@ -347,6 +348,7 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
         "board-in",
         "card-at",
         "card-start",
+        "card-limit",
         "card-integrate",
         "panel-place",
         "panel-close",

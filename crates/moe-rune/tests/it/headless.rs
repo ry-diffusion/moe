@@ -111,6 +111,15 @@ const EVERY_WAY: &[&str] = &[
     "browser",
     "port-found",
     "browser-far",
+    "machines-free",
+    "machines-full",
+    "machines-full-open",
+    "machines-unused-limit",
+    "machines-project-full",
+    "machines-move",
+    "machines-offline",
+    "settings-empty-machines",
+    "board-held",
 ];
 
 /// The rules of every screen (`moe_kit::check`), in both themes; the smallest window is where things are cut and pushed out.
@@ -513,7 +522,7 @@ fn every_state_is_drawn() {
         (
             "settings-machines",
             "3",
-            "set-machine-oficina + set-machines-add + Rodando agora: test EXA-12",
+            "set-machine-oficina + set-machines-add + 1 rodando, 1 na fila",
         ),
         ("settings-permissions", "3", "set-edit-rule-1"),
         ("settings-advanced", "3", "set-blast-radius + set-run-task"),
@@ -535,6 +544,42 @@ fn every_state_is_drawn() {
             "set-tested-oficina + loginctl",
         ),
         ("settings-machine-new", "3", "set-save-machine-/"),
+        (
+            "machines-free",
+            "3",
+            "Livre: nenhum worker agora, o limite é 4 + Processador 12% + Outros projetos (4)",
+        ),
+        (
+            "machines-full",
+            "3",
+            "Livre: nenhum projeto usa este Mac + Cheia: 7 workers, o limite é 6 + 4 rodando, 13 na fila + O que segura agora",
+        ),
+        (
+            "machines-full-open",
+            "3",
+            "Esperando para rodar: build EXA-28 + Limite de workers do proj-d",
+        ),
+        (
+            "machines-unused-limit",
+            "3",
+            "Não muda nada agora: nenhum projeto usa este Mac + set-save-workers-local/",
+        ),
+        (
+            "machines-project-full",
+            "3",
+            "Tem vaga, mas o proj-a está no limite dele, 4 de 4",
+        ),
+        (
+            "machines-move",
+            "3",
+            "set-sure-yes + 4 workers estão trabalhando",
+        ),
+        ("machines-offline", "3", "connection-trouble + set-skeleton"),
+        (
+            "board-held",
+            "3",
+            "card-limit-40 + Espera vaga: o proj-a está no limite dele, 4 de 4",
+        ),
         ("settings-rule-edit", "3", "set-save-rule-0"),
         ("settings-remote-host", "3", "set-only-here"),
         ("settings-offline", "3", "connection-trouble + set-skeleton"),
@@ -622,8 +667,14 @@ fn every_state_is_drawn() {
         let images = ["light", "dark"].map(|theme| {
             let name = format!("{scene}-{at}-{theme}");
             let (png, tree) = (out(&format!("{name}.png")), out(&format!("{name}.json")));
+            // The page of the machines is longer than a window, and what is under the edge is what it is about.
+            let size = match scene.starts_with("machines-") && scene != "machines-move" {
+                true => "1200x2000".into(),
+                false => format!("{}x{}", WINDOW.0, WINDOW.1),
+            };
             run(&[
-                "--scene", scene, "--theme", theme, "--at", at, "--snap", &png, "--tree", &tree,
+                "--scene", scene, "--theme", theme, "--at", at, "--size", &size, "--snap", &png,
+                "--tree", &tree,
             ]);
             let tree = std::fs::read_to_string(&tree).unwrap();
             for part in expected.split(" + ") {

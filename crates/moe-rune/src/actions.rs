@@ -18,6 +18,7 @@ use crate::attach;
 use crate::board;
 use crate::cards::Card;
 use crate::changes;
+use crate::machines;
 use crate::model::{Event, Read};
 use crate::panel;
 use crate::project;
@@ -282,6 +283,8 @@ macro_rules! card_need {
     };
 }
 card_need!(CARD_STARTS, "act-card-no-start", board::starts);
+card_need!(CARD_HELD, "act-card-not-held", |s, c| machines::holds(s, c)
+    .is_some());
 card_need!(CARD_READY, "act-card-not-ready", board::integrates);
 card_need!(CARD_RETRIES, "act-card-no-retry", board::retries);
 card_need!(CARD_STOPS, "why-card-no-worker", |_, c| board::stops(c));
@@ -1139,6 +1142,14 @@ pub static ACTIONS: &[Action] = &[
         &["card-start"],
         &[CARD, CARD_STARTS],
         |s, tx| board::write_one(s, tx.clock(), |c| Command::StartCard { card: c.id }),
+    ),
+    act(
+        "card-limit",
+        Group::Board,
+        "",
+        &["card-limit"],
+        &[CARD, CARD_HELD],
+        machines::go_to_limit,
     ),
     act(
         "card-integrate",

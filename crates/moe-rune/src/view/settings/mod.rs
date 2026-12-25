@@ -55,7 +55,7 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page) -> E
         Page::Plugins => plugins::page(s, k),
         Page::Remote => remote::page(s, k),
         Page::Connections => connections::page(s, k),
-        Page::Machines => machines::page(s, k),
+        Page::Machines => machines::page(s, k, layer),
         Page::Permissions => permissions::page(s, k, layer),
         Page::Advanced => advanced::page(s, k),
     };
@@ -151,7 +151,9 @@ pub(super) fn question(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f3
     let of = s.settings.doubt.as_ref().and_then(asks);
     let ([title, lost, yes], id) = of.unwrap_or_default();
     let name = named(s, id);
-    let args = [("name", name.into())];
+    let mut args = vec![("name", name.into())];
+    let place = machines::moves(s, s.settings.doubt.as_ref());
+    args.extend(place);
     let words = |id: &str| {
         if id.is_empty() {
             String::new()
@@ -166,7 +168,7 @@ pub(super) fn question(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f3
         lost: words(lost),
         yes: words(yes),
         act: sure,
-        danger: true,
+        danger: !matches!(s.settings.doubt, Some(Command::SetTaskPlace { .. })),
     };
     let back = s.settings.page.map_or("settings", Page::key);
     asks_first(s, k, layer, window, ask, of.is_some(), back.into());
@@ -183,7 +185,9 @@ fn named(s: &State, id: &str) -> String {
     let mut accounts = accounts.flat_map(|e| &e.accounts);
     let bots = set.prefs.shown().into_iter().flat_map(|p| &p.bots);
     let bot = || bots.clone().find(|b| b.id == id).map(|b| b.name.clone());
+    let project = || projects(s).into_iter().find(|p| p.0 == id).map(|p| p.1);
     device
+        .or_else(project)
         .or_else(|| accounts.find(|a| a.id == id).map(|a| a.label.clone()))
         .or_else(bot)
         .unwrap_or_else(|| id.to_string())
@@ -236,6 +240,8 @@ fn bones(k: &Kit) -> El {
 #[derive(Clone)]
 enum To {
     Write(Command),
+    /// The same, once the person said yes.
+    Ask(Command),
     /// It is part of what is being written, saved with the rest.
     Put(String, String),
     /// Opens this file of rules.
@@ -268,6 +274,7 @@ fn setting(s: &State, k: &Kit, id: &str, on: bool, to: fn(bool) -> Command) -> E
 fn go(s: &mut State, now: f64, to: To) {
     match to {
         To::Write(command) => write(s, now, command),
+        To::Ask(command) => form::doubt(s, command),
         To::Put(field, value) => s.settings.put(&field, &value),
         To::File(path) => {
             s.send(now, Event::Again(Read::Settings(Ask::Rule(path))));
