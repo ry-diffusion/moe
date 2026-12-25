@@ -119,6 +119,47 @@ debug = "line-tables-only"
 debug = false
 opt-level = 1
 
+# What draws a frame of the new interface: at level 1 one that only moves took about 17 ms on the main thread (MOE-1253).
+[profile.dev.package.rune-runtime]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-runtime-paint]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-render-core]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-render-fx]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-gpu]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-host]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-present]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-motion]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-layout]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-text]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-text-raster]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-core]
+opt-level = 3
+debug = false
+[profile.dev.package.rune-el]
+opt-level = 3
+debug = false
+
 # Test programs have no symbol table: a third less to write (ADR 0162). A test's backtrace then has no names nor lines (the panic's own
 # file and line stay); CARGO_PROFILE_TEST_STRIP=none brings them back. The app is built by the dev and release profiles, not this one.
 [profile.test]
