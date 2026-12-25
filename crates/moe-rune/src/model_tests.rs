@@ -346,7 +346,7 @@ fn what_is_said_of_a_write_has_words_in_both_languages() {
     use moe_i18n::{I18n, Lang};
     for lang in [Lang::PtBr, Lang::En] {
         let i = I18n::new(lang);
-        for what in crate::writes::WHATS {
+        for what in crate::writes::WHATS.iter().chain(crate::settings::WHATS) {
             for end in ["done", "failed", "doing"] {
                 let id = format!("{what}-{end}");
                 assert_ne!(i.t(&id), id, "{lang:?}");

@@ -27,6 +27,7 @@ mod conversation;
 pub mod github;
 mod project;
 mod session;
+mod settings;
 mod sidebar;
 mod talk;
 pub(crate) use talk::ask::meet;
@@ -43,7 +44,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         feel: s.feel,
         reduced: s.reduce_motion || cx.is_reduced_motion(),
     };
-    let k = moe_kit::kit(cx.system_dark(), moves);
+    let k = moe_kit::kit(settings::dark(s, cx.system_dark()), moves);
     let glass = Glass::pick(
         cx.system_reduced_transparency(),
         s.lens,
@@ -51,14 +52,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     );
     cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
     let mut layer = Vec::new();
-    let side = (!s.sidebar_hidden).then(|| sidebar::sidebar(s, &k, &mut layer));
+    let page = s.settings.page;
+    let side = (!s.sidebar_hidden && page.is_none()).then(|| sidebar::sidebar(s, &k, &mut layer));
     let base = row()
         .key("window")
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
         .children(side)
-        .child(if s.model.board.is_some() {
+        .child(if let Some(page) = page {
+            settings::settings(s, &k, &mut layer, page)
+        } else if s.model.board.is_some() {
             board::board(s, &k, &mut layer)
         } else {
             conversation::conversation(s, &k, &mut layer, glass)
@@ -73,6 +77,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     talk::over(s, &k, &mut layer, cx.window_size(), moves.reduced);
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
+    settings::question(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
     root(base, layer)
 }
@@ -260,6 +265,33 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::NoBranch) => s.i18n.t("why-no-branch"),
         Some(Reason::NeedsRead) => s.i18n.t("why-needs-read"),
         Some(Reason::CheckoutNotReady) => s.i18n.t("why-checkout"),
+        // The version of the file, or the rule, that this window had.
+        Some(Reason::FileChanged) => s.i18n.t("why-file-changed"),
+        Some(Reason::FileTooLarge) => s.i18n.t("why-file-large"),
+        Some(Reason::FileNotListed) => s.i18n.t("why-file-gone"),
+        Some(Reason::FileUnreadable) => s.i18n.t("why-file-unreadable"),
+        Some(Reason::PermissionNotFound) => s.i18n.t("why-permission-gone"),
+        Some(Reason::ValueInvalid) => s.i18n.t("why-value"),
+        Some(Reason::LimitInvalid) => s.i18n.t("why-number"),
+        Some(Reason::OneAccountOnly) => s.i18n.t("why-one-account"),
+        Some(Reason::AccountNotFound) => s.i18n.t("why-account-gone"),
+        Some(Reason::BotNotFound) => s.i18n.t("why-bot-gone"),
+        Some(Reason::NameInvalid) => s.i18n.t("why-name"),
+        Some(Reason::TooMany) => s.i18n.t("why-too-many"),
+        Some(Reason::PluginNotFound) => s.i18n.t("why-plugin-gone"),
+        Some(Reason::FolderExists) => s.i18n.t("why-folder-exists"),
+        Some(Reason::RemoteUnavailable) => s.i18n.t("why-remote"),
+        Some(Reason::NoDevicePaired) => s.i18n.t("set-remote-no-device"),
+        Some(Reason::NotConfirmed) => s.i18n.t("set-remote-cancelled"),
+        Some(Reason::AddressInvalid) => s.i18n.t("why-address"),
+        Some(Reason::ConnectionNotFound) => s.i18n.t("why-connection-gone"),
+        Some(Reason::TokenRefused) => s.i18n.t("set-connect-refused-token"),
+        Some(Reason::MachineNotFound) => s.i18n.t("why-machine-gone"),
+        Some(Reason::Unreachable) => s.i18n.t("why-unreachable"),
+        Some(Reason::LoginRefused) => s.i18n.t("set-machines-fail-login"),
+        Some(Reason::HostKeyNew) => s.i18n.t("set-machines-fail-new"),
+        Some(Reason::HostKeyChanged) => s.i18n.t("set-machines-fail-changed"),
+        Some(Reason::ShellMissing) => s.i18n.t("set-machines-fail-shell"),
         _ => said.to_string(),
     }
 }
@@ -335,5 +367,6 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Map(_) => "read-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
+        Read::Settings(ask) => ask.retry(),
     }
 }

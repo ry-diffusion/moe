@@ -141,9 +141,16 @@ impl Bare {
             Some(Surface::CardAccept | Surface::CardStop | Surface::CardIntegrate) => {
                 board::yes(s, tx.clock())
             }
+            Some(Surface::Sure) => crate::settings::form::sure(s, tx),
             Some(Surface::CardEdit) => board::save(s, tx.clock()),
             other => panic!("{other:?} asks nothing"),
         });
+        self.turn();
+    }
+
+    /// Does what a control of the settings does.
+    pub fn settings(&mut self, act: impl FnOnce(&mut State, f64)) {
+        self.0.update(|s, tx| act(s, tx.clock()));
         self.turn();
     }
 

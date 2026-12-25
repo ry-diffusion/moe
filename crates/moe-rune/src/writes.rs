@@ -155,7 +155,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::MarkDesignSeen { .. } => "write-card-design-seen",
         Command::CreateBundle { .. } => "write-bundle-new",
         Command::EditBundle { .. } => "write-bundle-edit",
-        _ => "write-other",
+        _ => crate::settings::what(cmd).unwrap_or("write-other"),
     }
 }
 
@@ -271,9 +271,11 @@ pub fn about(cmd: &Command) -> Vec<String> {
 
 /// Whether the person is told that it was done, though nothing takes it back: what is on screen does not show it.
 pub fn is_told(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::ExportSession { .. }
+    let of_settings = crate::settings::is_told(cmd);
+    of_settings
+        || matches!(
+            cmd,
+            Command::ExportSession { .. }
             | Command::DeleteSessions { .. }
             | Command::PromoteOrchestrator { .. }
             | Command::Stop { .. }
@@ -295,18 +297,20 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::EditSidebar {
                 edit: LayoutOp::DeleteGroup(_)
             }
-    )
+        )
 }
 
 /// Whether nothing was changed by it when its answer is lost, so there is nothing to look for in the lists.
 pub fn leaves_no_trace(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::ExportSession { .. }
-            | Command::OpenFolder { .. }
-            | Command::OpenArtifact { .. }
-            | Command::EditMessage { .. }
-    )
+    let only_looks = crate::settings::only_looks(cmd);
+    only_looks
+        || matches!(
+            cmd,
+            Command::ExportSession { .. }
+                | Command::OpenFolder { .. }
+                | Command::OpenArtifact { .. }
+                | Command::EditMessage { .. }
+        )
 }
 
 /// Does to the lists what the Host will do, and doing it twice is the same as once: the Host may say it before it answers. `what` is the one

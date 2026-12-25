@@ -22,6 +22,7 @@ use crate::talk::Mark;
 
 pub mod board;
 mod kinds;
+pub mod settings;
 pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};
 
 /// The length of the made-up conversation, and what the scrolling is measured on.
@@ -88,6 +89,10 @@ pub enum Scenario {
     BoardEmpty,
     BoardNoAnswer,
     BoardFails,
+    /// Settings with nothing in their lists, ones that never come, and ones that fail.
+    SettingsEmpty,
+    SettingsNoAnswer,
+    SettingsFail,
 }
 
 /// The conversation of a scenario.
@@ -513,70 +518,73 @@ struct Inner {
     /// The last thing an agent asked, and where.
     asked: Option<(usize, Item)>,
     cards: Vec<CardView>,
+    kept: settings::Kept,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
 
 fn is_write(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::EditSidebar { .. }
-            | Command::MoveSession { .. }
-            | Command::NewSession { .. }
-            | Command::ForkSession { .. }
-            | Command::ExportSession { .. }
-            | Command::RenameSession { .. }
-            | Command::Archive { .. }
-            | Command::DeleteSessions { .. }
-            | Command::PromoteOrchestrator { .. }
-            | Command::Stop { .. }
-            | Command::OpenFolder { .. }
-            | Command::AddProject { .. }
-            | Command::NewProject { .. }
-            | Command::StartOrchestrator { .. }
-            | Command::EditProject { .. }
-            | Command::RemoveProject { .. }
-            | Command::SwitchBranch { .. }
-            | Command::DismissNotice { .. }
-            | Command::ActNotice { .. }
-            | Command::SetGithubBoard { .. }
-            | Command::SendSuggestion { .. }
-            | Command::ActOnQueued { .. }
-            | Command::ForkSessionAt { .. }
-            | Command::RewindSession { .. }
-            | Command::RetryMessage { .. }
-            | Command::EditMessage { .. }
-            | Command::OpenArtifact { .. }
-            | Command::CancelTask { .. }
-            | Command::CancelWatch { .. }
-            | Command::Send { .. }
-            | Command::AnswerPermission { .. }
-            | Command::Cancel { .. }
-            | Command::SetSessionModel { .. }
-            | Command::SetPermMode { .. }
-            | Command::MigrateSession { .. }
-            | Command::SetTaskPlace { .. }
-            | Command::WakeSession { .. }
-            | Command::ClearSession { .. }
-            | Command::RememberRule { .. }
-            | Command::UploadBlob { .. }
-            | Command::UploadFile { .. }
-            | Command::UploadChunk { .. }
-            | Command::UploadFinish { .. }
-            | Command::MoveCard { .. }
-            | Command::StartCard { .. }
-            | Command::QueueCard { .. }
-            | Command::StopCard { .. }
-            | Command::EditCard { .. }
-            | Command::DecideCard { .. }
-            | Command::AcknowledgeConsequences { .. }
-            | Command::IntegrateCard { .. }
-            | Command::SetCardPublic { .. }
-            | Command::LinkDesign { .. }
-            | Command::MarkDesignSeen { .. }
-            | Command::CreateBundle { .. }
-            | Command::EditBundle { .. }
-    )
+    let of_settings = crate::settings::what(cmd).is_some();
+    of_settings
+        || matches!(
+            cmd,
+            Command::EditSidebar { .. }
+                | Command::MoveSession { .. }
+                | Command::NewSession { .. }
+                | Command::ForkSession { .. }
+                | Command::ExportSession { .. }
+                | Command::RenameSession { .. }
+                | Command::Archive { .. }
+                | Command::DeleteSessions { .. }
+                | Command::PromoteOrchestrator { .. }
+                | Command::Stop { .. }
+                | Command::OpenFolder { .. }
+                | Command::AddProject { .. }
+                | Command::NewProject { .. }
+                | Command::StartOrchestrator { .. }
+                | Command::EditProject { .. }
+                | Command::RemoveProject { .. }
+                | Command::SwitchBranch { .. }
+                | Command::DismissNotice { .. }
+                | Command::ActNotice { .. }
+                | Command::SetGithubBoard { .. }
+                | Command::SendSuggestion { .. }
+                | Command::ActOnQueued { .. }
+                | Command::ForkSessionAt { .. }
+                | Command::RewindSession { .. }
+                | Command::RetryMessage { .. }
+                | Command::EditMessage { .. }
+                | Command::OpenArtifact { .. }
+                | Command::CancelTask { .. }
+                | Command::CancelWatch { .. }
+                | Command::Send { .. }
+                | Command::AnswerPermission { .. }
+                | Command::Cancel { .. }
+                | Command::SetSessionModel { .. }
+                | Command::SetPermMode { .. }
+                | Command::MigrateSession { .. }
+                | Command::SetTaskPlace { .. }
+                | Command::WakeSession { .. }
+                | Command::ClearSession { .. }
+                | Command::RememberRule { .. }
+                | Command::UploadBlob { .. }
+                | Command::UploadFile { .. }
+                | Command::UploadChunk { .. }
+                | Command::UploadFinish { .. }
+                | Command::MoveCard { .. }
+                | Command::StartCard { .. }
+                | Command::QueueCard { .. }
+                | Command::StopCard { .. }
+                | Command::EditCard { .. }
+                | Command::DecideCard { .. }
+                | Command::AcknowledgeConsequences { .. }
+                | Command::IntegrateCard { .. }
+                | Command::SetCardPublic { .. }
+                | Command::LinkDesign { .. }
+                | Command::MarkDesignSeen { .. }
+                | Command::CreateBundle { .. }
+                | Command::EditBundle { .. }
+        )
 }
 
 impl TestHost {
@@ -614,6 +622,11 @@ impl TestHost {
                 }
                 Scenario::BoardEmpty => Vec::new(),
                 _ => cards(),
+            },
+            kept: if scenario == Scenario::SettingsEmpty {
+                settings::Kept::bare()
+            } else {
+                settings::Kept::new()
             },
             wrote: Vec::new(),
             scenario,
@@ -705,6 +718,16 @@ impl TestHost {
             }
             h.push(1, Event::SessionUpserted { session });
         });
+    }
+
+    /// A device uses the pairing code.
+    pub fn pairs(&self) {
+        self.with(|h| h.kept.pair());
+    }
+
+    /// Somebody else changes the first file of rules.
+    pub fn touches_rules(&self) {
+        self.with(|h| h.kept.touch());
     }
 
     /// A live event.
@@ -828,12 +851,18 @@ impl Inner {
                 task_machine: self.machine.clone(),
             }
             .into()),
-            _ => answer(cmd, self.scenario),
+            _ if self.scenario == Scenario::SettingsFail && settings_read(self, cmd) => {
+                Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
+            }
+            _ => (self.kept.answer(cmd)).unwrap_or_else(|| answer(cmd, self.scenario)),
         };
         self.answer(id, done);
     }
 
     fn write(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
+        if let Some(done) = self.kept.write(cmd) {
+            return done;
+        }
         let about = crate::writes::about(cmd);
         // As the real one: one id it does not know, or an empty one, and nothing is done.
         let known = |id: &String| self.sessions.iter().any(|s| s.session_id == *id);
@@ -1083,6 +1112,10 @@ impl Inner {
     }
 }
 
+fn settings_read(h: &Inner, cmd: &Command) -> bool {
+    h.kept.answer(cmd).is_some()
+}
+
 /// What it says when it takes no write.
 fn refusal(cmd: &Command) -> ProtoError {
     let (code, reason) = match cmd {
@@ -1127,7 +1160,10 @@ fn refusal(cmd: &Command) -> ProtoError {
         Command::StartCard { .. } => (ErrorCode::Conflict, Reason::LimitReached),
         Command::IntegrateCard { .. } => (ErrorCode::Conflict, Reason::CheckoutNotReady),
         _ if crate::writes::card_of(cmd).is_some() => (ErrorCode::NotFound, Reason::CardNotFound),
-        _ => (ErrorCode::NotFound, Reason::SessionNotFound),
+        _ => match settings::refusal(cmd) {
+            Some(reason) => (ErrorCode::Conflict, reason),
+            None => (ErrorCode::NotFound, Reason::SessionNotFound),
+        },
     };
     ProtoError::because(code, reason, "refused by the made-up Host")
 }
@@ -1162,7 +1198,8 @@ impl Client for TestClient {
                         },
                         Scenario::OlderNoAnswer
                     )
-            ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd));
+            ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd))
+                || (h.scenario == Scenario::SettingsNoAnswer && settings_read(h, &cmd));
             if h.down() {
                 h.lose(id);
             } else if holds {

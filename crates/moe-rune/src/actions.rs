@@ -17,6 +17,7 @@ use crate::cards::Card;
 use crate::model::{Event, Read};
 use crate::project;
 use crate::session;
+use crate::settings::{Page, form};
 use crate::tree::{Filter, Row, Tab, archived, project_of, running, step_to};
 use crate::view::talk_key;
 use crate::writes::{self, End};
@@ -1458,6 +1459,17 @@ pub static ACTIONS: &[Action] = &[
         &[],
         |s, tx| project::show(s, tx.clock(), Surface::Notices),
     ),
+    act(
+        "settings",
+        Group::Window,
+        "mod+,",
+        &["settings-open"],
+        &[],
+        |s, tx| form::open(s, tx.clock(), None),
+    ),
+    act("devices", Group::Window, "", &["devices"], &[], |s, tx| {
+        form::open(s, tx.clock(), Some(Page::Remote))
+    }),
     act("help", Group::Window, "mod+/", &["help"], &[], |s, _| {
         s.surface = Some(Surface::Help)
     }),
