@@ -32,7 +32,29 @@ impl Host {
         }
     }
 
+    /// A session woken from a plan limit compacts a big conversation before its first message (card MOE-1229): the message stays queued and
+    /// the end of the compaction, good or bad, sends it. True while the message has to wait for that.
+    fn compact_on_wake(&mut self, sid: u64) -> bool {
+        let Some(s) = self.session(sid).filter(|s| s.compact_on_wake && !s.flush_blocked() && self.sleep_until_of(s).is_none()) else { return false };
+        let has_message = !s.queued.is_empty() || !s.queue.is_empty();
+        if self.idle_compaction_enabled && has_message && s.wake_compact_due() {
+            if s.client.is_none() {
+                // Its connect lands in `send_queued`, which comes back here.
+                self.connect(sid);
+                return true;
+            }
+            self.edit(sid, SessionEdit::SetCompactOnWake(false));
+            self.start_idle_compaction(sid);
+            return self.is_idle_compacting(sid);
+        }
+        self.edit(sid, SessionEdit::SetCompactOnWake(false));
+        false
+    }
+
     fn send_queued_message(&mut self, sid: u64) {
+        if self.compact_on_wake(sid) {
+            return;
+        }
         let asleep = self.session(sid).is_some_and(|s| self.sleep_until_of(s).is_some());
         let Some(Edited::Next(Some(next))) = self.edit(sid, SessionEdit::NextQueued { asleep }) else { return };
         match next {
