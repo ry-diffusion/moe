@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use moe_acp::AgentKind;
 use moe_core::migrate::BatchScope;
 use moe_db::{Card, CardEdit};
-use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, ErrorCode, Lane, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, Engine, Engines, ErrorCode, Lane, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
 
 use crate::actor::HostHandle;
 use crate::client_write::{Answer, refuse};
@@ -71,6 +71,7 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::SetCardPublic { .. }
             | Command::ListMachineWorkers
             | Command::SetMachineWorkerLimit { .. }
+            | Command::ListEngines
     )
 }
 
@@ -247,6 +248,13 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
                 let running = workers_by_machine(&h.cards_sorted);
                 let row = |machine: String| MachineWorkers { limit: limit_shown(&machine), running: running.get(&machine).and_then(|n| u32::try_from(*n).ok()).unwrap_or(0), machine };
                 Ok(MachineWorkersList { machines: std::iter::once(LOCAL.to_string()).chain(listed).map(row).collect() }.into())
+            })
+            .await
+        }
+        Command::ListEngines => {
+            on(h, |h| {
+                let engine = |a: AgentKind| Engine { agent: a.code().into(), name: a.name().into(), models: h.models_for(a), accounts: vec![] };
+                Ok(Engines { engines: AgentKind::ALL.into_iter().map(engine).collect() }.into())
             })
             .await
         }

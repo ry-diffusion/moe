@@ -25,6 +25,7 @@ use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, Read, step};
 use crate::parts::part;
 use crate::project::{self, Asked};
+use crate::sheets;
 use crate::talk::Picture;
 use crate::view::{github::Form, meet, talk_key, view};
 use crate::writes::{self, OPEN_FILE};
@@ -103,6 +104,16 @@ pub enum Surface {
     CardAccept,
     CardStop,
     CardIntegrate,
+    /// The sheets of the board, and a decision on record by its number.
+    Queue,
+    Team,
+    Autopilot,
+    Rules,
+    Base,
+    Watch,
+    Adr(u32),
+    /// Where all the sessions of a project go.
+    Migrate,
     /// The step at this place of the open conversation, with all that went in and came out.
     Step(usize),
     /// The board of the project of the open conversation on GitHub.
@@ -165,6 +176,7 @@ pub struct State {
     /// The project or the group that what is open is about, and what was typed there.
     pub(crate) asked: Asked,
     pub board: board::Form,
+    pub sheets: sheets::Form,
     /// The project under the pointer or the keyboard, which shows its branch.
     pub(crate) over: Option<String>,
     /// The session whose title is being changed, and the new one so far.
@@ -244,6 +256,7 @@ impl State {
             menu_at: (0.0, 0.0),
             asked: Asked::default(),
             board: board::Form::default(),
+            sheets: sheets::Form::default(),
             over: None,
             renaming: None,
             form_seen: None,
@@ -370,6 +383,7 @@ impl State {
                     // A question about the sessions of the other one is not for this one.
                     self.over = None;
                     self.board = board::Form::default();
+                    self.sheets = sheets::Form::default();
                     self.surface.take_if(|open| {
                         let about =
                             matches!(open, Surface::Row | Surface::Delete | Surface::Replace);
@@ -377,6 +391,7 @@ impl State {
                             || open.is_of_talk()
                             || project::is_about(*open)
                             || board::is_about(*open)
+                            || sheets::is_about(*open)
                     });
                     // Only a connection to this computer can open its Host.
                     let here = self.connections.get(to);
@@ -472,6 +487,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= s.send(now, Event::Output(None));
     }
     changed |= board::follow(s, now);
+    changed |= sheets::follow(s);
     changed |= s.send(now, Event::Tick);
     if let (Some(row), Some(key)) = (s.reach.take(), &s.model.open) {
         tx.scroll_center_in(talk_key(key), format!("item-{row}"));
@@ -903,6 +919,133 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     fixture::board::opens(s, now);
                     board::ask(s, 12, None);
+                });
+            }),
+            ("sheet-queue", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Queue);
+                });
+            }),
+            ("sheet-queue-remote", |s| {
+                fixture::act(s, false, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Queue);
+                });
+            }),
+            ("sheet-no-answer", |s| {
+                fixture::talk(s, Scenario::SheetsNoAnswer, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Queue);
+                });
+            }),
+            ("sheet-failed", |s| {
+                fixture::talk(s, Scenario::SheetsFail, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Queue);
+                });
+            }),
+            ("sheet-offline", |s| {
+                fixture::talk(s, Scenario::LosesLink, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Queue);
+                });
+            }),
+            ("sheet-team", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Team);
+                    s.send(
+                        now,
+                        Event::Write(moe_proto::Command::SetTeamPick {
+                            project: "/exemplo/proj-a".into(),
+                            role: "worker".into(),
+                            agent: Some("claude".into()),
+                            model: Some("claude-sonnet-5".into()),
+                        }),
+                    );
+                });
+            }),
+            ("sheet-team-remote", |s| {
+                fixture::act(s, false, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Team);
+                });
+            }),
+            ("sheet-team-failed", |s| {
+                fixture::talk(s, Scenario::SheetsFail, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Team);
+                });
+            }),
+            ("sheet-autopilot", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Autopilot);
+                });
+            }),
+            ("sheet-autopilot-remote", |s| {
+                fixture::act(s, false, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Autopilot);
+                });
+            }),
+            ("sheet-rules", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Rules);
+                });
+            }),
+            ("sheet-rules-empty", |s| {
+                fixture::talk(s, Scenario::SheetsEmpty, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Rules);
+                });
+            }),
+            ("sheet-rules-refused", |s| {
+                fixture::talk(s, Scenario::Refuses, fixture::board::rules_sent);
+            }),
+            ("sheet-rules-remote", |s| {
+                fixture::act(s, false, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Rules);
+                });
+            }),
+            ("sheet-base", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Base);
+                });
+            }),
+            ("sheet-base-empty", |s| {
+                fixture::talk(s, Scenario::SheetsEmpty, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Base);
+                });
+            }),
+            ("sheet-watch", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Watch);
+                });
+            }),
+            ("sheet-watch-empty", |s| {
+                fixture::talk(s, Scenario::SheetsEmpty, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Watch);
+                });
+            }),
+            ("sheet-watch-no-answer", |s| {
+                fixture::talk(s, Scenario::SheetsNoAnswer, |s, now| {
+                    fixture::board::sheet(s, now, Surface::Watch);
+                });
+            }),
+            ("decisions", |s| {
+                fixture::talk(s, Scenario::Board, fixture::board::decisions);
+            }),
+            ("decisions-empty", |s| {
+                fixture::talk(s, Scenario::SheetsEmpty, fixture::board::decisions);
+            }),
+            ("decisions-no-answer", |s| {
+                fixture::talk(s, Scenario::SheetsNoAnswer, fixture::board::decisions);
+            }),
+            ("decisions-failed", |s| {
+                fixture::talk(s, Scenario::SheetsFail, fixture::board::decisions);
+            }),
+            ("decision", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::decisions(s, now);
+                    sheets::show(s, now, Surface::Adr(2));
+                });
+            }),
+            ("migrate", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::shows(s, now, Surface::Migrate);
+                    sheets::ask_migrate(s, now);
+                    s.sheets.migrate.agent = Some("claude".into());
                 });
             }),
             ("reduced", |s| {
