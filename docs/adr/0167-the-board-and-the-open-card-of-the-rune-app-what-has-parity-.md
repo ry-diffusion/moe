@@ -6,7 +6,7 @@ Card: MOE-1104
 
 ## Context
 
-Stage 5 of docs/research/rune-migration-plan.md (ADR 0135) is the board. It has about 35 operations, so it was split: this card has the board and the open card (Q1 to Q11, Q14, Q15, F1 to F3, I1 and I7 of docs/research/moe-actions-map.md), and MOE-1219 has the sheets of the header and the Decisions tab. The consequences review asked for a list of the screens, each with an owner and a state, for the current app to stay the default, and for a decision about the open cards that change screens of the current app.
+Stage 5 of docs/research/rune-migration-plan.md (ADR 0135) is the board. It has about 35 operations, so it was split: this card has the board and the open card (Q1 to Q11, Q14, Q15, F1 to F3, I1 and I7 of docs/research/moe-actions-map.md), and MOE-1219 has the sheets of the header, the Decisions tab and the watched pull requests (Q13). The consequences review asked for a list of the screens, each with an owner and a state, for the current app to stay the default, and for a decision about the open cards that change screens of the current app.
 
 ## Decision
 
@@ -22,9 +22,10 @@ Stage 5 of docs/research/rune-migration-plan.md (ADR 0135) is the board. It has 
 | Accept consequences, integrate, stop a worker | Q9, I1, F3 | a question first | MOE-1104 | tested |
 | Bundles | Q10 | dragging, or selecting and "Juntar" | MOE-1104 | tested |
 | Design of a card | Q11 | a part of the open card and a dialog of frames | MOE-1104 | tested |
-| Sheets Fila, Equipe, Regras, Autopilot | F4 to F6, F10, I2 to I6, I8, I9, S26, S27 | none | MOE-1219 | not started |
-| Tab Decisões | Q13 | none | MOE-1219 | not started |
-| Tasks of a card in the panel | Q12 | none | stage 6 | not started |
+| Sheets Fila, Equipe, Regras, Autopilot | F4 to F6, F10, I2 to I5, I8, S26, S27 | none | MOE-1219 | not started |
+| Tab Decisões: the decisions of the council and the ADRs | I6, I9 | none | MOE-1219 | not started |
+| Watch a pull request, pause, remove | Q13 | none | MOE-1219 | not started |
+| Answer a comment on a design | Q12 | none | stage 6 | not started |
 
 2. The GPUI app stays the default and loses no screen. Removal is stage 10.
 3. An open card that changes a screen of the current app is either a fix, which goes on there, or it waits in needs_you until its screen has approved parity and is then done in moe-rune. The orchestrator moves them; a worker cannot.

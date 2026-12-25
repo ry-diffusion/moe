@@ -127,7 +127,8 @@ fn edit(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
         let shut = |s: &mut State| crate::board::shut(s);
         let save = |s: &mut State, tx: &mut Tx| crate::board::save(s, tx.clock());
         let wrong = crate::board::wrong(s);
-        let off = !e.filled || wrong.iter().any(Option::is_some);
+        let unread = e.was.is_none();
+        let off = unread || wrong.iter().any(Option::is_some);
         let say = |of: Option<&str>| of.map(|id| i.t(id));
         let fixed = card.is_some_and(|c| !crate::board::rewrites(c));
         let small = |said: String| {
@@ -138,29 +139,29 @@ fn edit(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
                 .w_full()
         };
         let open = s.model.card.as_ref();
-        let slow = open.filter(|_| !e.filled).and_then(|o| {
+        let slow = open.filter(|_| unread).and_then(|o| {
             let keys = ("card-failed", "card-waiting");
             let words = ("rune-failed-card", "rune-wait-card");
             trouble(s, k, &o.full, keys, words, Read::Card(o.id))
         });
         let name = TextInput::new(&e.title)
-            .read_only(fixed || !e.filled)
+            .read_only(fixed || unread)
             .on_edit(|s: &mut State| &mut s.board.edit.title)
             .on_submit(save);
         let spec = TextArea::new(&e.spec)
             .label(i.t("card-spec"))
-            .read_only(fixed || !e.filled)
+            .read_only(fixed || unread)
             .auto_grow(3, SPEC_LINES)
             .width(None)
             .on_edit(|s: &mut State| &mut s.board.edit.spec);
         let on = TextInput::new(&e.on)
             .placeholder("EXA-12, EXA-13")
-            .read_only(!e.filled)
+            .read_only(unread)
             .on_edit(|s: &mut State| &mut s.board.edit.on)
             .on_submit(save);
         let model = TextInput::new(&e.model)
             .placeholder(i.t("card-default"))
-            .read_only(!e.filled)
+            .read_only(unread)
             .on_edit(|s: &mut State| &mut s.board.edit.model)
             .on_submit(save);
         let strong = |id| text(i.t(id)).font(k.ty.ui_medium).color(k.c.text_base);

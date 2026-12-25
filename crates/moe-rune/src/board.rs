@@ -123,8 +123,9 @@ pub struct Edit {
     pub model: TextEdit,
     /// Empty: the one of the project.
     pub agent: String,
-    /// The card was read in full, so what it says is here.
-    pub(crate) filled: bool,
+    /// The card as it was read in full to fill the form. What differs from it is what the person changed: the card itself may
+    /// change under the open form.
+    pub(crate) was: Option<Card>,
     sent: bool,
 }
 
@@ -218,7 +219,7 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
         }
         changed = true;
     }
-    if s.surface == Some(Surface::CardEdit) && !s.board.edit.filled {
+    if s.surface == Some(Surface::CardEdit) && s.board.edit.was.is_none() {
         changed |= fill(s);
     }
     changed
@@ -415,7 +416,7 @@ fn fill(s: &mut State) -> bool {
         on: TextEdit::new(&on.join(", ")),
         model: TextEdit::new(c.model.as_deref().unwrap_or_default()),
         agent: c.agent.clone().unwrap_or_default(),
-        filled: true,
+        was: Some(c.clone()),
         sent: false,
     };
     true
@@ -443,7 +444,7 @@ fn written(s: &State) -> Option<Vec<i64>> {
 /// What is wrong in the form, by its message, in the order of its fields: the title, the cards it waits for, the model.
 pub(crate) fn wrong(s: &State) -> [Option<&'static str>; 3] {
     let e = &s.board.edit;
-    if !e.filled {
+    if e.was.is_none() {
         return [None; 3];
     }
     let alone = e.agent.is_empty() && !e.model.text.trim().is_empty();
@@ -456,14 +457,13 @@ pub(crate) fn wrong(s: &State) -> [Option<&'static str>; 3] {
 
 /// Saves what changed in the form.
 pub(crate) fn save(s: &mut State, now: f64) {
-    if !s.board.edit.filled || wrong(s).iter().any(Option::is_some) {
+    if wrong(s).iter().any(Option::is_some) {
         return;
     }
-    let full = s.model.card.as_ref().and_then(|c| c.full.shown());
-    let (Some(c), Some(on)) = (full, written(s)) else {
+    let e = &s.board.edit;
+    let (Some(c), Some(on)) = (&e.was, written(s)) else {
         return;
     };
-    let e = &s.board.edit;
     let new = |is: &str, was: &str| (is != was).then(|| is.to_string());
     let text = rewrites(c);
     let command = Command::EditCard {

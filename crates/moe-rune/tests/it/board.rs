@@ -309,6 +309,41 @@ fn the_form_sends_only_what_changed_and_keeps_what_was_refused() {
 }
 
 #[test]
+fn what_an_agent_changes_under_the_open_form_is_not_undone_by_it() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 41, "card-edit");
+    w.board.edit.title.replace_text("Outro título");
+    host.write(&Command::EditCard {
+        card: 41,
+        title: None,
+        spec: Some("Outro pedido".into()),
+        urgent: None,
+        depends_on: Some(vec![42]),
+        model: Some("sonnet".into()),
+        agent: Some("claude".into()),
+    });
+    w.turn();
+    let full = w.model.card.as_ref().unwrap().full.shown().unwrap();
+    assert_eq!(full.spec, "Outro pedido", "the change arrived");
+    w.yes();
+    assert_eq!(
+        wrote(&host),
+        Command::EditCard {
+            card: 41,
+            title: Some("Outro título".into()),
+            spec: None,
+            urgent: None,
+            depends_on: None,
+            model: None,
+            agent: None,
+        }
+    );
+    let c = w.model.card_of(41).unwrap();
+    assert_eq!((&*c.title, &*c.spec), ("Outro título", "Outro pedido"));
+    assert_eq!(c.depends_on, [42]);
+}
+
+#[test]
 fn a_worker_reads_the_same_request_while_it_works() {
     let (host, mut w) = on_board(Scenario::Board);
     at(&mut w, 12, "card-edit");
