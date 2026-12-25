@@ -51,7 +51,7 @@ impl Moe {
         match e {
             SleepEffect::SuggestMigration { agent, profile } => self.suggest_quota_migration_from(agent, profile.as_deref(), cx),
             SleepEffect::Asleep { agent } => {
-                self.toasts.dismiss(crate::toast::APP, &format!("quota-{}", agent.code()));
+                self.toasts.dismiss(crate::toast::APP, &moe_app::notices::quota_id(agent));
                 cx.notify();
             }
         }

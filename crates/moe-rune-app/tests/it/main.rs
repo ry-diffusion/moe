@@ -5,6 +5,8 @@ mod actions;
 #[cfg(unix)]
 mod common;
 #[cfg(unix)]
+mod desk;
+#[cfg(unix)]
 mod local_channel;
 #[cfg(unix)]
 mod owner;

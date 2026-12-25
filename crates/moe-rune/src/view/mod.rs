@@ -253,6 +253,13 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
             });
         all.push(toast);
     }
+    for n in s.model.in_the_corner() {
+        let body = project::of_host(s, k, n, "said", None);
+        all.push(Toast::custom(
+            format!("said-toast-{}-{}", n.owner, n.id),
+            body,
+        ));
+    }
     notices(k, layer, all);
 }
 

@@ -141,10 +141,6 @@ impl Moe {
                 self.save_settings();
                 self.discover_worktrees(project, cx);
             }
-            UiEffect::NeedsYou { text } => {
-                let title = self.i18n.t("needs-you-toast");
-                self.notify_simple("needs-you", title, Some(text), moe_core::notice::Color::Amber, cx);
-            }
             UiEffect::DismissNotice { owner, id } => self.dismiss_toast(&owner, &id, cx),
             UiEffect::ActNotice { id, action } => self.app_toast_action(&id, &action, cx),
             UiEffect::QuotaHit { agent, profile } => self.quota_hit(agent, profile.as_deref(), cx),
@@ -153,7 +149,6 @@ impl Moe {
                 self.sync_plugin_mirror_later(cx);
                 self.toasts.retain_app();
             }
-            effect @ UiEffect::Integrated { .. } => self.integrate_toast(effect, cx),
             effect => self.autopilot_effect(effect, cx),
         }
     }

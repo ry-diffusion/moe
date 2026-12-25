@@ -62,6 +62,30 @@ impl State {
         }
     }
 
+    /// The notices of the Host that are open now, for the window of the program that owns it. They show in the corner, and the last ones first
+    /// when they are many.
+    pub fn shows(&mut self, open: Vec<moe_proto::Notice>) {
+        self.model.of_host = open;
+    }
+
+    /// Goes to this place, if it is still there. Whatever was open over the window closes, or it would cover it.
+    pub fn go(&mut self, now: f64, place: Place) -> bool {
+        let there = match &place {
+            Place::Session(key) => self.model.session(key).is_some_and(|s| !tree::archived(s)),
+            Place::Board(_) => true,
+            Place::New => false,
+        };
+        if !there {
+            return false;
+        }
+        self.surface = None;
+        match place {
+            Place::Session(key) => self.send(now, Event::Open(key)),
+            Place::Board(project) => self.send(now, Event::Board(project)),
+            Place::New => false,
+        }
+    }
+
     /// Once the list is there: what the last run ended on, unless it is gone or the person already went somewhere.
     pub(crate) fn come_back(&mut self, now: f64) -> bool {
         if self.model.rows.is_empty() {
@@ -73,13 +97,6 @@ impl State {
         if self.model.open.is_some() || self.model.board.is_some() {
             return false;
         }
-        match place {
-            Place::Session(key) => {
-                let there = self.model.session(&key).is_some_and(|s| !tree::archived(s));
-                there && self.send(now, Event::Open(key))
-            }
-            Place::Board(project) => self.send(now, Event::Board(project)),
-            Place::New => false,
-        }
+        self.go(now, place)
     }
 }

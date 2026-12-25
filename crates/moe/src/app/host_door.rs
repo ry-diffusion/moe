@@ -233,14 +233,6 @@ impl Moe {
 
 impl Moe {
     // ---- migrate (ADR 0017/0018) ----
-    pub(crate) fn door_limit_mode(&self) -> moe_core::sleep::LimitMode {
-        self.snap.limit_mode
-    }
-
-    pub(crate) fn door_agent_profiles(&self) -> Vec<moe_host::accounts::AgentProfile> {
-        self.snap.agent_profiles.clone()
-    }
-
     /// Every bot, the built-in ones first (card #616): what the "@" popup lists and Settings shows.
     pub(crate) fn door_bots(&self) -> &[moe_host::bots::Bot] {
         &self.snap.bots
@@ -585,11 +577,6 @@ impl Moe {
         self.hpost("door_autopilot_tick", moe_host::host::Host::autopilot_tick);
     }
 
-    pub(crate) fn door_autopilot_postpone(&self) {
-        self.hpost("door_autopilot_postpone", move |host| {
-        host.autopilot_postpone();
-        });
-    }
 
 }
 
@@ -1028,10 +1015,6 @@ impl Moe {
 
     pub(crate) fn door_council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
         self.snap.council_cache.get(project).cloned().unwrap_or_default()
-    }
-
-    pub(crate) fn door_profile_label(&self, agent: moe_acp::AgentKind, profile_id: &str) -> Option<String> {
-        self.snap.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).map(|p| p.label.clone())
     }
 
     pub(crate) fn door_limits_for(&self, agent: moe_acp::AgentKind, profile_id: Option<&str>) -> Option<moe_host::limits::PlanLimits> {

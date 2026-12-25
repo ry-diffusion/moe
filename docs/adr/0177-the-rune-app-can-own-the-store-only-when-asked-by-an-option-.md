@@ -19,6 +19,8 @@ ADR 0138 made moe-rune only ever a client while two apps coexist, and its item 7
 7. The database, its schema and its migrations are the same code for both apps, so going back to the current app needs no conversion.
 8. The window tells its owner two things: that something is written and not sent, in any conversation, or that something is open over it, and what is on the screen. Autopilot waits for the first two and for a pause in the keys, as with the current app. The place is kept in the setting the current app uses (last_view), so either app comes back to it.
 9. A conversation asked for in a folder that is gone is refused, with the reason. The current app takes the default folder without a word, and an agent would work where nobody asked.
+10. What the system is asked for (the menu bar item, notifications, the number on the icon, the push to the phone) and the notices Moe raises itself are decided in moe-app by the same code for both apps: the current one asks AppKit itself, the new one asks Rune. The owner keeps the list of open notices, which before was the window's, and tells it to its window and to the clients of the Host.
+11. On macOS and Windows closing the window does not end Moe; the menu bar item brings it back. There is one main window, as in the current app.
 
 ## Options considered
 

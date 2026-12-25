@@ -14,9 +14,13 @@ moe-bench.workspace = true
 moe-core.workspace = true
 moe-daemon.workspace = true
 moe-db.workspace = true
+moe-figcraft.workspace = true
 moe-host = { workspace = true, features = ["os-keyring"] }
+moe-i18n.workspace = true
 moe-mcp.workspace = true
 moe-plugins.workspace = true
+moe-proto.workspace = true
+serde_json.workspace = true
 sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 tracing.workspace = true
 tracing-error.workspace = true

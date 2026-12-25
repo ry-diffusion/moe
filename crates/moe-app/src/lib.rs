@@ -3,9 +3,15 @@
 //! Moe runs itself with (`hold`, `acp`, `mcp`, the shims) and who may own the store are the same whichever of them is open.
 
 pub mod cli;
+mod design;
 pub mod desk;
 pub mod launch;
 pub mod local_auth;
+pub mod notices;
+pub mod notify;
+pub mod push;
+pub mod toast_wit;
+pub mod tray;
 
 /// The git commit this was built from.
 pub const COMMIT: &str = env!("MOE_GIT");

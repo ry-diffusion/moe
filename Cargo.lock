@@ -5698,13 +5698,17 @@ dependencies = [
  "moe-core",
  "moe-daemon",
  "moe-db",
+ "moe-figcraft",
  "moe-host",
+ "moe-i18n",
  "moe-mcp",
  "moe-plugins",
+ "moe-proto",
  "moe-tmp",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "serde_json",
  "sysinfo",
  "tracing",
  "tracing-error",
@@ -5967,6 +5971,7 @@ dependencies = [
  "moe-db",
  "moe-host",
  "moe-i18n",
+ "moe-kit",
  "moe-mcp",
  "moe-plugins",
  "moe-proto",
@@ -5974,6 +5979,7 @@ dependencies = [
  "moe-tmp",
  "moe-web",
  "rune",
+ "rune-notify",
  "serde_json",
  "tracing",
  "tracing-subscriber",
@@ -8602,6 +8608,19 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=7d60e8884d949d1505c244747f0b298602a3991d#7d60e8884d949d1505c244747f0b298602a3991d"
 dependencies = [
  "rune-alloc",
+]
+
+[[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=7d60e8884d949d1505c244747f0b298602a3991d#7d60e8884d949d1505c244747f0b298602a3991d"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]

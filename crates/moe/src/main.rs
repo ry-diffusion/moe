@@ -21,9 +21,7 @@ mod notify;
 mod orchestra;
 mod platform;
 mod panels;
-mod push;
 mod toast;
-mod toast_wit;
 mod tray;
 mod search;
 mod slash;
@@ -45,7 +43,7 @@ use color_eyre::eyre::{Result, eyre};
 use gpui::{App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, OsAction, WindowBounds, WindowOptions, px, size};
 use gpui::component::{Root, TitleBar, input};
 use moe_i18n::I18n;
-use moe_app::{cli, launch};
+use moe_app::{cli, launch, push, toast_wit};
 
 use app::{OpenSettings, RestartMoe, Hide, HideOthers, ShowAll, Quit, NewSession, NewProject, OpenFolder, AttachImage, Stop, CopyLast, GoBack, GoForward, OpenBoard, ToggleSidebar, ToggleInspector, ShowChanges, ShowDesign, ShowResources, ShowTerminal, ShowBrowser, ShowSide, FocusComposer, ToggleLang, Minimize, Zoom, OpenLogs, OpenPluginsDir, Moe, ClearSelection, AskPick, AskUp, AskDown, AskEnter, AskSubmit};
 

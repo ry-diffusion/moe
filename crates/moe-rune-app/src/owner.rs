@@ -1,11 +1,14 @@
 //! The new interface as the owner of the store (ADR 0177): only when it is told to be, and never beside another owner.
 
 use std::cell::Cell;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::system::{self, Looks, Window};
+use crate::{disk, open, pages};
 use color_eyre::eyre::{Result, bail, eyre};
-use moe_app::desk::{AtDesk, Desk, Face};
+use moe_app::desk::{AtDesk, Desk, Face, Place as Goes, Question};
 use moe_app::launch::{self, Claim};
 use moe_app::local_auth::NativeAuth;
 use moe_daemon::owner::{As, Running, start};
@@ -15,9 +18,6 @@ use moe_host::store;
 use moe_i18n::{I18n, Lang};
 use moe_rune::app::{Connection, State, app};
 use moe_rune::watch::{Place, Seen};
-use rune::AppHandle;
-
-use crate::{disk, open, pages};
 
 /// Owns the store and shows it.
 pub const OWNER: &str = "--owner";
@@ -26,7 +26,6 @@ pub const NO_WINDOW: &str = "--no-window";
 
 /// The owner of this process, until it ends.
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
-static DESK: OnceLock<Desk> = OnceLock::new();
 
 /// Saves and lets the store go. Every normal end of the interface comes through here, once.
 fn finish() {
@@ -55,18 +54,6 @@ fn save() {
     }
 }
 
-struct Window(AppHandle<State>);
-
-impl Face for Window {
-    fn quit(&self) {
-        self.0.quit();
-    }
-
-    fn copy(&self, text: String) {
-        self.0.update(move |s, _| s.copy(text));
-    }
-}
-
 /// Nobody's screen: it only waits to be told to end.
 struct Nobody(std::sync::mpsc::Sender<()>);
 
@@ -76,6 +63,15 @@ impl Face for Nobody {
     }
 
     fn copy(&self, _: String) {}
+    fn show(&self, _: Goes) {}
+    fn looks_at(&self) -> (bool, Option<String>) {
+        (false, None)
+    }
+    fn notices(&self, _: Vec<(String, String, moe_core::notice::Notification)>) {}
+    fn tray(&self, _: &moe_app::tray::Model) {}
+    fn post(&self, _: &moe_app::notify::Note) {}
+    fn badge(&self, _: usize) {}
+    fn ask(&self, _: Question, _: Box<dyn FnOnce() + Send>) {}
 }
 
 /// The setting with what was on the screen, in the words the current app writes and reads.
@@ -98,10 +94,11 @@ fn saved(place: &Place) -> String {
 }
 
 /// The window comes back to what the last run showed, keeps that for the next one, and tells the Host when a restart would interrupt somebody.
-pub fn accompany(state: &mut State, host: HostHandle) {
+pub fn accompany(state: &mut State, host: HostHandle, looks: Arc<Looks>) {
     state.back_to = store::setting(LAST_VIEW).as_deref().and_then(place_of);
     let kept = Cell::new(None);
     state.watch = Some(Box::new(move |seen: &Seen| {
+        looks.at(seen.place.as_ref());
         let quiet = WindowQuiet {
             typed_text: seen.writing,
             popup_open: seen.busy,
@@ -173,12 +170,12 @@ pub fn run(args: &[String]) -> Result<()> {
     } else {
         vec![OWNER, NO_WINDOW]
     };
-    let desk = DESK.get_or_init(|| Desk::new(again));
+    let desk = Desk::new(again);
     let detected = Lang::detect();
     let running = start(
         owner,
         As::App {
-            app: Arc::new(AtDesk(desk)),
+            app: Arc::new(AtDesk(desk.clone())),
             auth: Arc::new(NativeAuth),
             lang: detected,
         },
@@ -211,13 +208,26 @@ pub fn run(args: &[String]) -> Result<()> {
     let mut state = State::new(lang, vec![here]);
     state.disk = disk(open);
     state.browser.opens = pages();
-    accompany(&mut state, host.clone());
+    let looks = Arc::new(Looks::default());
+    accompany(&mut state, host.clone(), looks.clone());
     let mut typed = typed(host);
     let app = app(state)
         .args([])
         .on_window_key(move |_| typed())
+        .on_window_focus({
+            let looks = looks.clone();
+            move |e| looks.focused.store(e.focused(), Ordering::Relaxed)
+        })
         .on_quit(|_, _| save());
-    desk.shows(Window(app.handle()));
+    // The menu bar item brings the window back; without one, closing it is the end.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let app = app.keep_running();
+    system::prepare(desk.clone());
+    desk.shows(Window {
+        app: app.handle(),
+        looks,
+        desk: desk.clone(),
+    });
     rune::fast_exit(finish);
     // The save is bounded by itself; past this something is stuck, and the system takes the process.
     app.on_quit_cleanup(Duration::from_secs(40), |_, done, _| {

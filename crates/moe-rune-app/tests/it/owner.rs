@@ -26,7 +26,7 @@ use crate::common::alone;
 
 const LONG: Duration = Duration::from_secs(90);
 
-fn until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
+pub fn until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + LONG;
     loop {
         if let Some(t) = done() {
@@ -50,7 +50,7 @@ fn answer(c: &mut dyn Client, id: RequestId) -> Result<Reply, ProtoError> {
     })
 }
 
-fn ask(c: &mut dyn Client, cmd: Ask) -> Result<Reply, ProtoError> {
+pub fn ask(c: &mut dyn Client, cmd: Ask) -> Result<Reply, ProtoError> {
     let id = c.send(cmd);
     answer(c, id)
 }
@@ -63,7 +63,7 @@ fn as_app(app: Arc<dyn App>) -> As {
     }
 }
 
-fn new_session(cwd: &Path, prompt: Option<&str>) -> Ask {
+pub fn new_session(cwd: &Path, prompt: Option<&str>) -> Ask {
     Ask::NewSession {
         title: Some("Uma conversa".into()),
         prompt: prompt.map(str::to_string),
@@ -102,7 +102,7 @@ impl App for Restarts {
     }
 }
 
-struct Never;
+pub struct Never;
 
 impl LocalAuth for Never {
     fn confirm(&self, _: &str) -> LocalAuthResult {
@@ -210,7 +210,7 @@ fn window_and_autopilot() {
         open_host: None,
     };
     let mut state = State::new(Lang::PtBr, vec![here]);
-    accompany(&mut state, host.clone());
+    accompany(&mut state, host.clone(), Default::default());
     let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
     let mut frames = |rt: &mut Runtime<State>, what: &str, done: &dyn Fn(&State) -> bool| {
         until(what, || {
