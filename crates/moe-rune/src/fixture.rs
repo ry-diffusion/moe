@@ -124,6 +124,11 @@ pub enum Scenario {
     SheetsNoAnswer,
     SheetsFail,
     SheetsEmpty,
+    /// [`Scenario::Board`] where no machine has anything to do; where the other machine has every project and is full, and nobody uses this
+    /// one; and where a project is at its own limit on a machine with room.
+    MachinesFree,
+    MachinesFull,
+    MachinesProjectFull,
 }
 
 /// The conversation of a scenario.
@@ -796,7 +801,10 @@ impl TestHost {
                 | Scenario::BoardLong
                 | Scenario::SheetsNoAnswer
                 | Scenario::SheetsFail
-                | Scenario::SheetsEmpty => board::all(scenario == Scenario::BoardLong),
+                | Scenario::SheetsEmpty
+                | Scenario::MachinesFree
+                | Scenario::MachinesFull
+                | Scenario::MachinesProjectFull => board::all(scenario == Scenario::BoardLong),
                 Scenario::BoardEmpty => Vec::new(),
                 _ => cards(),
             },
@@ -811,7 +819,7 @@ impl TestHost {
             } else {
                 settings::Kept::new()
             },
-            sheets: board::Sheets::new(scenario == Scenario::SheetsEmpty),
+            sheets: board::Sheets::new(scenario),
             wrote: Vec::new(),
             scenario,
             waker: None,
@@ -1339,8 +1347,9 @@ impl Inner {
                 (self.composer.model, self.composer.effort) = (None, None);
                 Ok(Reply::Ack)
             }
-            Command::SetTaskPlace { machine, .. } => {
+            Command::SetTaskPlace { project, machine } => {
                 self.machine.clone_from(machine);
+                self.sheets.place(project, machine.as_deref());
                 Ok(Reply::Ack)
             }
             Command::WakeSession { .. } => {

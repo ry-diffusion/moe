@@ -445,6 +445,25 @@ pub(crate) fn opens(s: &mut State, now: f64, page: Page) {
     form::open(s, now, Some(page));
 }
 
+/// The page of the machines with everything in it open.
+pub(crate) fn machines_open(s: &mut State, now: f64) {
+    opens(s, now, Page::Machines);
+    let all = [
+        "set-tasks-oficina",
+        "set-others-oficina",
+        "set-others-local",
+    ];
+    s.settings.machines.open.extend(all.map(String::from));
+}
+
+/// The project in this folder is about to go to this computer, with its workers at work.
+pub(crate) fn moves_home(s: &mut State, now: f64, project: usize) {
+    opens(s, now, Page::Machines);
+    let project = super::PROJECTS[project].to_string();
+    let machine = None;
+    form::doubt(s, Command::SetTaskPlace { project, machine });
+}
+
 /// Opened while the connection is down.
 pub(crate) fn offline(s: &mut State) {
     let host = super::TestHost::new(super::Scenario::Ready);

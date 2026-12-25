@@ -589,6 +589,11 @@ fn on_another_computer_everything_is_there_and_off_with_one_reason() {
         let on: Vec<_> = controls(&there)
             .into_iter()
             .filter(|e| !e.disabled && (e.role != "textbox" || e.focusable))
+            // A list that opens is read, and changes nothing.
+            .filter(|e| {
+                let key = e.key.as_deref().unwrap_or_default();
+                !key.starts_with("set-others-") && !key.starts_with("set-tasks-")
+            })
             .collect();
         assert!(on.is_empty(), "{page:?}: {on:#?}");
     }
@@ -828,6 +833,9 @@ fn each_machine_says_what_runs_there_and_what_waits() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open_in(host.named("a"));
     go(&mut rt, Page::Machines);
+    assert!(says(&rt, "Compilações e testes: 1 rodando, 1 na fila"));
+    assert!(!says(&rt, "EXA-12"), "the list is closed");
+    click(&mut rt, "set-tasks-oficina");
     assert!(says(&rt, "Rodando agora: test EXA-12"));
     assert!(says(&rt, "Esperando para rodar: gate EXA-16"));
     // No event tells that it changed, so the open page looks again by itself, and only that page.

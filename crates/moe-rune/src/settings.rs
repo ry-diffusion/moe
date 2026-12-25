@@ -566,7 +566,9 @@ pub(crate) fn changes(command: &Command, rule: Option<&str>) -> Vec<Ask> {
         Command::SetWebAccess { .. } => vec![Ask::Remote],
         // A token the other one refuses is forgotten.
         Command::EditConnections { .. } | Command::TestConnection { .. } => vec![Ask::Connections],
-        Command::SetMachineWorkerLimit { .. } => vec![Ask::Workers],
+        Command::SetMachineWorkerLimit { .. }
+        | Command::SetWorkerLimit { .. }
+        | Command::SetTaskPlace { .. } => vec![Ask::Workers],
         _ => Vec::new(),
     }
 }
