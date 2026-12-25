@@ -1,6 +1,5 @@
 //! Every action of the registry, once, over the real Host: in memory, with no window and no socket. The Host of `moe-rune`'s own tests is made up,
 //! so it says yes to what we think is right; this one is what says it. A new action that is not done here fails the test by its name.
-#![cfg(unix)]
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -28,7 +27,6 @@ use moe_rune::tree::{Filter, Tab, project_key, running, session_key};
 use moe_rune::writes::End;
 use rune::{Key, Mods};
 
-mod common;
 #[path = "common/composer.rs"]
 mod composer;
 
@@ -207,8 +205,8 @@ impl Person {
 
 #[test]
 fn every_action_of_the_registry_is_taken_by_the_real_host() {
-    common::alone(
-        "every_action_of_the_registry_is_taken_by_the_real_host",
+    crate::common::alone(
+        "actions::every_action_of_the_registry_is_taken_by_the_real_host",
         scenario,
     );
 }

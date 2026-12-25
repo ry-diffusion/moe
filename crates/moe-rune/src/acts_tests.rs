@@ -1,5 +1,5 @@
 //! What can be done in the open conversation, over a made-up Host and a made-up disk: what is asked, about which item, and what is said when it
-//! cannot be done. That the real Host takes it is in `moe-rune-app/tests/actions.rs`.
+//! cannot be done. That the real Host takes it is in `moe-rune-app/tests/it/actions.rs`.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

@@ -2,7 +2,7 @@
 
 const CHILD: &str = "MOE_TEST_RUNE_LOCAL_CHILD";
 
-/// Runs the test `name` in a process and a HOME of its own.
+/// Runs the test `name` (with its module, as nextest lists it) in a process and a HOME of its own.
 pub fn alone(name: &str, scenario: fn()) {
     if std::env::var_os(CHILD).is_some() {
         return scenario();

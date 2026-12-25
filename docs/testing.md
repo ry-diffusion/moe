@@ -51,13 +51,18 @@ that is never compiled and makes cargo use the libraries the gates already built
 the tests also compile Moe's crates incrementally. A new crate must be listed in `crates/moe-features/Cargo.toml` (a test of moe-core says so).
 Cargo's warning about `moe` missing a lib target is expected. Tests of the script: `sh scripts/cargo-task.test.sh`.
 
-## Integration tests: one binary per crate (ADR 0118)
+## Integration tests: one binary per crate (ADR 0118, 0161)
 
-Each `tests/*.rs` file is its own binary that links the whole crate (~60 MB in moe-host), so moe-host and moe-daemon keep their
-integration tests as modules of `tests/it/` (listed in `tests/it/main.rs`). Put a new integration test there and add its `mod`
-line. Keep a file directly in `tests/` only when it is in the run-alone group of `.config/nextest.toml` or reads outside its crate or
-`target/`, so the test cache (ADR 0117) can still keep the merged binary. The merged modules share one process under plain
-`cargo test`; nextest gives each test its own process.
+Each `tests/*.rs` file is its own binary that links the whole crate, so the integration tests are modules of `tests/it/`, listed in
+`tests/it/main.rs`. Put a new integration test there and add its `mod` line. The memory of the passed tests keeps a key per module: editing
+one runs again only that one and the modules that name it by `crate::` or `super::`. For that, `main.rs` has nothing but comments,
+`#[cfg(...)]` and `mod x;` lines; with anything else in it the whole binary is one unit.
+
+Keep a file directly in `tests/` only when it changes an environment variable of its own process, owns the store or other global state, or
+is in the run-alone group of `.config/nextest.toml`. The modules share one process under plain `cargo test`; nextest gives each test its own.
+A test that runs its own binary again with `--exact` gives its name with the module (`real_host::the_name`).
+
+Test programs have no symbol table (ADR 0162), so `RUST_BACKTRACE=1` shows no names; add `CARGO_PROFILE_TEST_STRIP=none` to get them.
 
 ## Tags: the module name is the tag
 
@@ -78,10 +83,10 @@ For `moe-kit`, `moe-rune` and `moe-rune-app` only; the current app does not chan
 
 | what | where | how |
 | --- | --- | --- |
-| what the app decides: state, commands, refusals, undo, connection, loading | `moe-rune/tests/*.rs`, `src/model_tests.rs` | `moe_rune::bare::Bare`, the window with nothing drawn, over the made-up `TestHost` (it can be late, fail or lose the link) |
-| that the Host takes it | `moe-rune-app/tests/actions.rs` | every action of the registry once, over the real Host in memory; a new action has to be added there |
-| what every screen respects: no text cut, nothing to press out of sight, small, unnamed or unknown, one focus, one menu open, no skeleton beside old content, no key twice | `moe_kit::check` | `every_state_is_drawn` (all scenes) and `tests/walk.rs` run it; a new screen is a new scene |
-| focus, pointer, motion and measures | `moe-rune/tests/*.rs` | `headless_runtime`, as few as it takes |
+| what the app decides: state, commands, refusals, undo, connection, loading | `moe-rune/tests/it/*.rs`, `src/model_tests.rs` | `moe_rune::bare::Bare`, the window with nothing drawn, over the made-up `TestHost` (it can be late, fail or lose the link) |
+| that the Host takes it | `moe-rune-app/tests/it/actions.rs` | every action of the registry once, over the real Host in memory; a new action has to be added there |
+| what every screen respects: no text cut, nothing to press out of sight, small, unnamed or unknown, one focus, one menu open, no skeleton beside old content, no key twice | `moe_kit::check` | `every_state_is_drawn` (all scenes) and `tests/it/walk.rs` run it; a new screen is a new scene |
+| focus, pointer, motion and measures | `moe-rune/tests/it/*.rs` | `headless_runtime`, as few as it takes |
 
 A button that is not in the registry goes in `moe-rune/src/parts.rs`; a text cut on purpose is under `trace_name(moe_kit::check::CUT)`.
 In the person's window a broken rule is one `ERROR` line per place, with words of the source only. Before a test of the screen is deleted,

@@ -114,6 +114,11 @@ debug = "line-tables-only"
 debug = false
 opt-level = 1
 
+# Test programs have no symbol table: a third less to write (ADR 0162). A test's backtrace then has no names nor lines (the panic's own
+# file and line stay); CARGO_PROFILE_TEST_STRIP=none brings them back. The app is built by the dev and release profiles, not this one.
+[profile.test]
+strip = "symbols"
+
 [profile.release]
 lto = "thin"
 codegen-units = 16
