@@ -118,6 +118,11 @@ impl Items {
         self.blocks.iter().map(|b| b.as_slice())
     }
 
+    /// The blocks themselves, oldest first: keeping one costs a pointer until the list changes that block (MOE-1215).
+    pub fn shared(&self) -> &[Arc<Vec<Item>>] {
+        &self.blocks
+    }
+
     pub fn contains(&self, it: &Item) -> bool
     where
         Item: PartialEq,
