@@ -1,6 +1,6 @@
 //! The members of a group chat and who is typing there (`moe-ui`: `group_view.rs`).
 
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, Icon, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use crate::button::pressable;
@@ -74,6 +74,51 @@ pub fn member(k: &Kit, key: String, a: &Author, working: bool, state: String, go
         .focusable(true)
         .press_on_return();
     pressable(&key, k.focus_ring(line, LINE, 0.0))
+}
+
+/// One of who works on a project, or a machine it works on: its mark with a dot, its name, and under it what it does now. Add `on_press`.
+pub fn teammate(
+    k: &Kit,
+    key: &str,
+    mark: &'static Icon,
+    name: String,
+    does: String,
+    dot: El,
+) -> El {
+    let line = |words: &str, font, ink| {
+        let words = text(words.to_string()).font(font).color(ink);
+        words.truncate().w_full()
+    };
+    let said = format!("{name}, {does}");
+    let words = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(line(&name, k.ty.ui, k.c.text_base))
+        .child(line(&does, k.ty.small, k.c.text_faint));
+    let mark = icon(mark, GLYPH_MD).color(k.c.icon_muted).a11y_hidden();
+    let line = row()
+        .w_full()
+        .px(SP_2)
+        .py(SP_1)
+        .gap(SP_2)
+        .items_center()
+        .radius(RAD_SM)
+        .label(said)
+        .role("button")
+        .hover_fill(k.c.hover)
+        .focusable(true)
+        .press_on_return()
+        .child(mark)
+        .child(words)
+        .child(dot);
+    pressable(key, k.focus_ring(line, LINE, 0.0))
+}
+
+/// The name of a part of the column, after the first.
+pub fn part(k: &Kit, title: String) -> El {
+    let words = text(title).font(k.ty.text_small).color(k.c.text_faint);
+    row().w_full().px(SP_2).pt(SP_4).pb(SP_1).child(words)
 }
 
 /// "Name is typing…" with three dots that breathe, under the box.

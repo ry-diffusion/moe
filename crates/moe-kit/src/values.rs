@@ -95,6 +95,8 @@ pub const GCOL_GAP: f32 = z(5.0);
 pub const GCOL_DOT: f32 = z(6.7);
 pub const GCOL_RING: f32 = z(10.0);
 pub const GCOL_GLYPH: f32 = z(15.0);
+/// The logo or the initial of a project on its tile.
+pub const GCOL_LOGO: f32 = z(20.0);
 pub const GCOL_RULE: f32 = z(17.0);
 /// The project's name in the bar is cut at this width; the title has the rest.
 pub const BAR_PROJECT_W: f32 = z(140.0);
@@ -410,7 +412,7 @@ pub const QR_MODULE: f32 = 4.0;
 pub const QR_QUIET: f32 = 4.0;
 
 pub const WINDOW: (f32, f32) = (1200.0, 800.0);
-pub const WINDOW_MIN: (f32, f32) = (720.0, 480.0);
+pub const WINDOW_MIN: (f32, f32) = (720.0 + GCOL_W, 480.0);
 
 /// Today's palette (`Pal`), by its names there.
 #[derive(Clone, Copy, Debug)]

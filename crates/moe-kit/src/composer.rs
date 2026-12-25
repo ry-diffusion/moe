@@ -401,26 +401,24 @@ pub fn strip(k: &Kit, lines: Vec<El>) -> El {
 }
 
 /// The row under the box, always one line: the facts of where the conversation is, the buttons beside them, and at the end what runs it. What
-/// does not fit is cut, the first two before the last.
+/// does not fit is cut: the first two before the last, and never a button to less than its icon.
 pub fn chin(facts: Vec<El>, buttons: Vec<El>, right: Vec<El>) -> El {
-    let part = || row().min_w(0.0).shrink().items_center();
     // A button has room of its own around its words.
-    let left = part()
-        .h(GLYPH_LG)
-        .gap(SP_1)
-        .child(part().gap(SP_3).children(facts))
-        .children(buttons);
+    let facts = facts.into_iter().map(|e| e.mr(SP_3 - SP_1));
+    let buttons = buttons.into_iter();
+    let buttons = buttons.map(|e| e.min_w(GLYPH_LG).shrink_by(GIVES_WAY));
     row()
         .key("composer-chin")
         .w_full()
         .h(GLYPH_LG)
         .mt(SP_2)
         .px(SP_1)
-        .gap(SP_2)
+        .gap(SP_1)
         .items_center()
-        .justify_between()
-        .child(left)
-        .child(row().h(GLYPH_LG).gap(SP_1).items_center().children(right))
+        .children(facts)
+        .children(buttons)
+        .child(el().grow(1.0))
+        .children(right)
 }
 
 /// A fact of that row. `faint` is the second one; its words are cut when there is no room. `short`: only the icon, and the words are its help.
@@ -444,7 +442,7 @@ pub fn fact(
     let line = row()
         .key(key)
         .min_w(0.0)
-        .shrink()
+        .shrink_by(GIVES_WAY)
         .gap(SP_1)
         .items_center()
         .trace_name(CUT)
@@ -489,7 +487,11 @@ pub fn picker(
                     .truncate()
                     .shrink()
             } else {
-                text(words.clone()).font(font).color(ink)
+                text(words.clone())
+                    .font(font)
+                    .color(ink)
+                    .truncate()
+                    .shrink()
             })
             .children(caret)
             .min_w(0.0)
@@ -500,8 +502,9 @@ pub fn picker(
     let button = if muted {
         button.min_w(GLYPH_LG).shrink().help(said)
     } else {
-        button
-    };
+        button.min_w(GLYPH_LG).shrink()
+    }
+    .trace_name(CUT);
     if leaving {
         button.opacity(LEAVING)
     } else {

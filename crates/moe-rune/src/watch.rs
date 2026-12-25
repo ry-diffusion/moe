@@ -27,6 +27,8 @@ pub struct Seen {
     pub place: Option<Place>,
     /// Where the conversation of `place` is being read.
     pub scroll: Option<ScrollMark>,
+    /// The project the list is narrowed to.
+    pub focus: Option<String>,
 }
 
 pub type Watch = Box<dyn Fn(&Seen)>;
@@ -61,6 +63,7 @@ impl State {
             _ => None,
         };
         Seen {
+            focus: m.focus.clone(),
             scroll: scroll.filter(|_| !m.rows.is_empty()),
             writing: m.writes() || typed.into_iter().any(|t| !t.text.trim().is_empty()),
             busy: self.surface.is_some() || self.renaming.is_some() || self.finding.is_some(),

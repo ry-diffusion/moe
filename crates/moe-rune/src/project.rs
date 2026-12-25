@@ -57,11 +57,13 @@ pub(crate) fn project(s: &State) -> Option<String> {
         let here = row.and_then(|r| match r {
             Row::Project { path, .. } => Some(path.clone()),
             Row::Session { project, .. } => project.clone(),
-            Row::Workers { project, .. } => Some(project.clone()),
+            Row::Workers { project, .. } | Row::Tool { project, .. } => Some(project.clone()),
             _ => None,
         });
         let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
-        here.or_else(|| Some(project_of(open?, s.model.grouped())))
+        let open = open.map(|o| project_of(o, s.model.grouped()));
+        here.or(open)
+            .or_else(|| s.model.focused().map(String::from))
     };
     path.filter(|p| listed(s, p))
 }
@@ -100,7 +102,10 @@ fn write(s: &mut State, now: f64, command: Command) {
 /// Opens the menu of the row keyed `key`: at this point, or under its button.
 pub(crate) fn ask(s: &mut State, key: &str, at: Option<(f32, f32)>) {
     let row = s.model.rows.iter().find(|r| r.key() == key);
+    // A project of the column may have no row in the list.
+    let of = key.strip_prefix(crate::tree::PROJECT).map(String::from);
     let (project, group) = match row {
+        None if of.as_ref().is_some_and(|p| listed(s, p)) => (of, None),
         Some(Row::Project { path, .. }) if listed(s, path) => (Some(path.clone()), None),
         Some(Row::Section {
             slot: Some(Slot::Group(i)),

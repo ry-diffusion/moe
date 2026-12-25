@@ -107,7 +107,6 @@ impl Page {
                 "set-appearance",
                 "set-chat-style",
                 "set-language",
-                "set-group-column",
                 "set-keep-awake",
                 "set-notifications",
                 "set-progress-in-header",

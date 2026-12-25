@@ -50,11 +50,6 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
             languages.into(),
             |v| set(Preference::Language(v)),
         ),
-        setting(s, k, "set-group-column", p.group_column, |on| {
-            Command::SetPreference {
-                preference: Preference::GroupColumn(on),
-            }
-        }),
     ];
     let awake = ["off", "while_agents_run", "always"];
     let system = vec![

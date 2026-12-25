@@ -663,8 +663,13 @@ fn set_to(s: &mut State, scenario: Scenario, set: impl FnOnce(&mut Inner)) {
     scene_on(s, &host, true);
 }
 
-pub(crate) fn group_column(s: &mut State) {
-    set_to(s, Scenario::Ready, |h| h.kept.prefs.group_column = true);
+/// The list narrowed to the first project, with who works on it beside.
+pub(crate) fn one_project(s: &mut State) {
+    let host = TestHost::new(Scenario::Ready);
+    scene_on(s, &host, true);
+    s.once_listed = Some(|s, now| {
+        s.send(now, crate::model::Event::Focus(Some(PROJECTS[0].into())));
+    });
 }
 
 pub(crate) fn tasks_full(s: &mut State) {

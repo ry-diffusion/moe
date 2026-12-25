@@ -91,15 +91,23 @@ fn mark_of(saved: &str) -> Option<ScrollMark> {
     saved.lines().nth(1).and_then(ScrollMark::decode)
 }
 
-fn saved(place: &Place, scroll: Option<&ScrollMark>) -> String {
+/// The project its list was narrowed to: the third line.
+fn focus_of(saved: &str) -> Option<String> {
+    let line = saved.lines().nth(2)?;
+    (!line.is_empty()).then(|| line.into())
+}
+
+fn saved(place: &Place, scroll: Option<&ScrollMark>, focus: Option<&str>) -> String {
     let screen = match place {
         Place::Session(key) => format!("s\t{key}"),
         Place::Board(project) => format!("b\t{project}"),
         Place::New => "n".into(),
     };
-    match scroll {
-        Some(mark) => format!("{screen}\n{}", mark.encode()),
-        None => screen,
+    let mark = scroll.map(ScrollMark::encode);
+    match (mark, focus) {
+        (None, None) => screen,
+        (Some(mark), None) => format!("{screen}\n{mark}"),
+        (mark, Some(focus)) => format!("{screen}\n{}\n{focus}", mark.unwrap_or_default()),
     }
 }
 
@@ -112,6 +120,7 @@ pub fn accompany(state: &mut State, host: HostHandle, looks: Arc<Looks>) {
     {
         state.reading.back_at(key.clone(), mark);
     }
+    state.model.focus = last.as_deref().and_then(focus_of);
     let kept = RefCell::new(None);
     state.watch = Some(Box::new(move |seen: &Seen| {
         looks.at(seen.place.as_ref());
@@ -121,7 +130,7 @@ pub fn accompany(state: &mut State, host: HostHandle, looks: Arc<Looks>) {
         };
         host.post_named("window_quiet", move |h| h.set_window_quiet(quiet));
         if let Some(place) = &seen.place {
-            let now = saved(place, seen.scroll.as_ref());
+            let now = saved(place, seen.scroll.as_ref(), seen.focus.as_deref());
             if kept.replace(Some(now.clone())).as_ref() != Some(&now) {
                 store::set_setting("last view", LAST_VIEW, &now);
             }
@@ -257,4 +266,22 @@ pub fn run(args: &[String]) -> Result<()> {
     })
     .run();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_on_the_screen_is_read_as_it_was_kept() {
+        let (place, mark) = (Place::Session("a".into()), ScrollMark::at(3, 0.0, false));
+        for scroll in [None, Some(&mark)] {
+            for focus in [None, Some("/exemplo/proj-a")] {
+                let kept = saved(&place, scroll, focus);
+                assert_eq!(place_of(&kept), Some(place.clone()));
+                assert_eq!(mark_of(&kept).as_ref(), scroll);
+                assert_eq!(focus_of(&kept).as_deref(), focus);
+            }
+        }
+    }
 }

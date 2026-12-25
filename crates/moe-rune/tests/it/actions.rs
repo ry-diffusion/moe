@@ -268,6 +268,7 @@ fn ready_for(id: &str) -> Runtime<State> {
                 "card-join" => rt.state.board.picked = [41].into(),
                 "board-paused" => rt.click("sidebar-toggle"),
                 "card-integrate" | "card-accept" => rt.wheel_xy(700.0, 600.0, -2000.0, 0.0),
+                "card-take-out" => rt.wheel(700.0, 600.0, -150.0),
                 _ => {}
             }
             run(&mut rt, 0.5);

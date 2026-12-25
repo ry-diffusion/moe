@@ -23,13 +23,13 @@ use crate::group;
 use crate::load::{Load, LoadError};
 use crate::model::{Patience, Read};
 
-fn is_open_group(s: &State) -> bool {
+pub(super) fn is_open_group(s: &State) -> bool {
     let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
     open.is_some_and(super::is_group)
 }
 
 /// Whether the window has room for the column beside the conversation.
-fn wide(s: &State, window: (f32, f32)) -> bool {
+pub(super) fn wide(s: &State, window: (f32, f32)) -> bool {
     let side = crate::panel::side_width(s);
     window.0 - side - MEMBERS_W >= MEMBERS_LEAVE
 }
@@ -142,6 +142,9 @@ fn list(s: &State, k: &Kit) -> El {
 
 /// The column at the right of a group chat, while there is room for it and it was not turned away.
 pub(super) fn column(s: &State, k: &Kit, window: (f32, f32)) -> Option<El> {
+    if super::team::shows(s, window) {
+        return Some(super::team::column(s, k));
+    }
     has_column(s, window).then(|| list(s, k))
 }
 
@@ -151,7 +154,7 @@ fn has_column(s: &State, window: (f32, f32)) -> bool {
 
 /// What the column takes from the conversation and the panes beside it.
 pub(super) fn column_w(s: &State, window: (f32, f32)) -> f32 {
-    if has_column(s, window) {
+    if has_column(s, window) || super::team::shows(s, window) {
         MEMBERS_W
     } else {
         0.0

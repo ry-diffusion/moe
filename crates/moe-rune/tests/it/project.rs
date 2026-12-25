@@ -867,3 +867,73 @@ fn what_the_owner_tells_shows_in_the_corner_until_it_is_over() {
     run(&mut rt, 1.0);
     assert_eq!(says(&rt, "Aviso restart"), 0);
 }
+
+/// Card MOE-1259: a press in the column narrows the list to a project, shows its orchestrator and who works on it; the list goes after what is opened.
+#[test]
+fn the_column_of_projects_goes_to_one_and_back_to_all() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(&host);
+    assert!(get(&rt, B).is_some() && get(&rt, "go-board").is_none());
+    click(&mut rt, "rail-/exemplo/proj-a");
+    assert_eq!(
+        rt.state.model.open.as_deref(),
+        Some("s1"),
+        "its orchestrator"
+    );
+    assert!(get(&rt, B).is_none(), "only one project");
+    for key in [A, "go-board", "go-changes", "team", "team-s1"] {
+        assert!(get(&rt, key).is_some(), "no {key}");
+    }
+    // Its row and the column say who it is, not the name of the project again.
+    assert!(
+        get(&rt, A)
+            .unwrap()
+            .label
+            .unwrap()
+            .starts_with("Orquestrador")
+    );
+    // Turned away and back.
+    click(&mut rt, "go-team");
+    assert!(get(&rt, "team").is_none());
+    click(&mut rt, "go-team");
+    // A pane takes the place of the column, and its row closes it.
+    click(&mut rt, "go-changes");
+    assert!(moe_rune::panel::is_visible(
+        &rt.state,
+        moe_core::tiles::Pane::Changes
+    ));
+    assert!(get(&rt, "team").is_none());
+    click(&mut rt, "go-changes");
+    assert!(get(&rt, "team").is_some());
+    // The board of the project, and back to the conversation.
+    click(&mut rt, "go-board");
+    assert_eq!(rt.state.model.board.as_deref(), Some(PATH_A));
+    click(&mut rt, "go-board");
+    assert_eq!(rt.state.model.open.as_deref(), Some("s1"));
+    // What is opened elsewhere takes the list with it.
+    rt.update(|s, tx| {
+        let there = s.go(tx.clock(), moe_rune::watch::Place::Session("s8".into()));
+        assert!(there);
+    });
+    run(&mut rt, 0.5);
+    assert_eq!(rt.state.model.focused(), Some("/exemplo/proj-b"));
+    click(&mut rt, "rail-home");
+    assert_eq!(rt.state.model.focused(), None);
+    assert!(get(&rt, A).is_some() && get(&rt, B).is_some());
+    assert_eq!(
+        rt.state.model.open.as_deref(),
+        Some("s8"),
+        "nothing else moved"
+    );
+}
+
+/// The menu of a project opens from the column too, while the list is of another one.
+#[test]
+fn the_menu_of_a_project_opens_from_the_column() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(&host);
+    click(&mut rt, "rail-/exemplo/proj-a");
+    right_click(&mut rt, "rail-/exemplo/proj-b");
+    assert_eq!(rt.state.surface, Some(Surface::Project));
+    assert!(get(&rt, "project-edit").is_some());
+}

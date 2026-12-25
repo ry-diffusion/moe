@@ -2,6 +2,7 @@
 
 use moe_kit::beside as look;
 use moe_kit::button::{quiet_icon, small};
+use moe_kit::check::CUT;
 use moe_kit::icons;
 use rune::{El, Icon, Tx, col};
 use rune_kit::{IconButton, Kit, TextInput};
@@ -57,7 +58,8 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
                 act::turn(s, Go::Reload);
             },
         ),
-        look::typed(format!("web-address-{key}"), words.build(k)),
+        // A long address goes along as it is typed in.
+        look::typed(format!("web-address-{key}"), words.build(k)).trace_name(CUT),
         tool("web-pick", picking, picks, none, |s, _| act::pick(s)),
         tool(
             "web-outside",

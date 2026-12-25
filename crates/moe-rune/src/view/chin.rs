@@ -289,7 +289,10 @@ fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El
         |b| b.on_press(press),
     );
     let of = (Surface::Model, "model", MENU_MODEL_W);
+    // The last of the row to give way.
     menu(k, layer, s, of, (button, true), all)
+        .min_w(moe_kit::GLYPH_LG)
+        .shrink()
 }
 
 fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El {
@@ -449,8 +452,7 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
     let button = if short { button.help(words) } else { button };
     let of = (Surface::Machine, "machine", MENU_MACHINE_W);
     // In a narrow conversation it gives way to what is on the other side.
-    let menu = menu(k, layer, s, of, (button, false), all);
-    menu.min_w(0.0).shrink()
+    menu(k, layer, s, of, (button, false), all)
 }
 
 /// The run that goes on, waits or ended last, or the queue that is taken; a press opens the pane of the tasks. With nothing to tell it is not there.

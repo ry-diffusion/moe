@@ -12,10 +12,10 @@ use crate::icons;
 use crate::motion::{fade, grow_last, moves};
 use crate::values::{
     AVATAR, AVATAR_RADIUS, AVATAR_TEXT, CHAT_ICON, DOT_ROW, DROP_LINE, GCOL_DOT, GCOL_GLYPH,
-    GCOL_RING, GCOL_TILE, GLYPH, GLYPH_MD, IC_CARET, IC_XS, LINE, MARK_LEFT, MARK_W, PAD_AGENT,
-    PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON, PULSE, PULSE_PERIOD, PULSE_STEPS, RAD_MD,
-    RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY, ROW_AGENT, ROW_LIST, SECTION_H, SP_1, SP_2, SP_3,
-    SP_4, SP_5, SUMMARY_W, initial_fill,
+    GCOL_LOGO, GCOL_RING, GCOL_TILE, GLYPH, GLYPH_MD, IC_CARET, IC_XS, LINE, MARK_LEFT, MARK_W,
+    PAD_AGENT, PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON, PULSE, PULSE_PERIOD, PULSE_STEPS,
+    RAD_MD, RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY, ROW_AGENT, ROW_LIST, SECTION_H, SP_1,
+    SP_2, SP_3, SP_4, SP_5, SUMMARY_W, initial_fill,
 };
 
 /// What a row says at a glance. Only the dot of what is at work moves, so a still window asks for no frame.
@@ -50,6 +50,8 @@ pub enum Of {
     Agent(String),
     /// What shows the agents that are left out.
     More,
+    /// A place of the open project, with the icon of this file name.
+    Place(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -168,6 +170,13 @@ pub(crate) fn initial(k: &Kit, folder: &str, size: f32) -> El {
         Color::WHITE,
         initial_fill(k.dark, folder),
     )
+}
+
+/// The logo of a project, or the initial of its folder while it has none.
+pub fn project_mark(k: &Kit, folder: &str, image: Option<&Image>, size: f32) -> El {
+    image
+        .filter(|i| i.is_ready())
+        .map_or_else(|| initial(k, folder, size), |i| logo(i, size))
 }
 
 /// The person's plain avatar: the first letters of the name (`sidebar_footer.rs`, `initials`).
@@ -303,13 +312,11 @@ pub fn tree_row(
     let slot = |e: El| row().size(GLYPH_MD, GLYPH_MD).center().child(e);
     let (height, start, before) = match &r.of {
         Of::Section => (SECTION_H, SP_2, None),
-        Of::Project(folder) => {
-            let drawn = image.filter(|i| i.is_ready()).map_or_else(
-                || initial(k, folder, PROJECT_ICON),
-                |i| logo(i, PROJECT_ICON),
-            );
-            (ROW_LIST, SP_2, Some(drawn))
-        }
+        Of::Project(folder) => (
+            ROW_LIST,
+            SP_2,
+            Some(project_mark(k, folder, image, PROJECT_ICON)),
+        ),
         Of::Chat => {
             let faint = if r.selected { lit } else { k.c.text_faint };
             let drawn = icon(&icons::CHAT_CIRCLE, CHAT_ICON).color(faint);
@@ -325,6 +332,11 @@ pub fn tree_row(
             (height, start, Some(slot(drawn)))
         }
         Of::More => (ROW_LIST, PAD_MORE, None),
+        Of::Place(file) => {
+            let drawn = icons::ALL.iter().find(|(name, _)| name == file);
+            let drawn = drawn.map(|(_, i)| icon(i, GLYPH).color(k.c.icon_muted).a11y_hidden());
+            (ROW_LIST, SP_2, drawn.map(slot))
+        }
     };
     let before = if r.picked {
         Some(slot(check(k)))
@@ -436,7 +448,7 @@ pub fn tree_row(
         }
     });
     let level = match r.of {
-        Of::Section | Of::Project(_) | Of::Chat => 1,
+        Of::Section | Of::Project(_) | Of::Chat | Of::Place(_) => 1,
         _ => 2,
     };
     let base = row()
@@ -531,13 +543,19 @@ pub fn summary<S: 'static>(
     grow_last(k, layer, before, rune::Vec2::new(0.0, 0.0));
 }
 
-/// An icon of the group column (`group_column.rs`): a tile with an icon or a letter, inverted while it is the filter, with a dot for what goes on in
-/// its group. `waits` is the colour of the dot: what waits for the person wins over what is at work.
-pub struct Tile {
+/// An icon of the column of projects: a tile with an icon or the mark of a project, inverted while the list is of it, with a dot for what goes on in
+/// it. `waits` is the colour of the dot: what waits for the person wins over what is at work.
+pub struct Tile<'a> {
     pub name: String,
-    pub glyph: Result<&'static Icon, String>,
+    pub glyph: Glyph<'a>,
     pub on: bool,
     pub waits: Option<bool>,
+}
+
+pub enum Glyph<'a> {
+    Icon(&'static Icon),
+    /// The folder of a project, and its logo.
+    Project(&'a str, Option<&'a Image>),
 }
 
 /// `press` puts on the tile what a press of it does: the dot beside it is not part of what is pressed.
@@ -545,11 +563,8 @@ pub fn group_tile(k: &Kit, key: &str, t: Tile, press: impl FnOnce(El) -> El) -> 
     let c = &k.c;
     let ink = if t.on { c.bg_base } else { c.text_muted };
     let glyph = match t.glyph {
-        Ok(drawn) => icon(drawn, GCOL_GLYPH).color(ink).a11y_hidden(),
-        Err(letter) => text(letter)
-            .font(k.ty.small_medium)
-            .color(ink)
-            .a11y_hidden(),
+        Glyph::Icon(drawn) => icon(drawn, GCOL_GLYPH).color(ink).a11y_hidden(),
+        Glyph::Project(folder, image) => project_mark(k, folder, image, GCOL_LOGO),
     };
     let look = row()
         .size(GCOL_TILE, GCOL_TILE)

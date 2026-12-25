@@ -257,7 +257,7 @@ fn window_and_autopilot() {
     let mut state = State::new(Lang::PtBr, vec![here]);
     accompany(&mut state, host.clone(), Default::default());
     let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
-    let mut frames = |rt: &mut Runtime<State>, what: &str, done: &dyn Fn(&State) -> bool| {
+    let frames = |rt: &mut Runtime<State>, what: &str, done: &dyn Fn(&State) -> bool| {
         until(what, || {
             rt.frame(1.0 / 60.0);
             done(&rt.state).then_some(())

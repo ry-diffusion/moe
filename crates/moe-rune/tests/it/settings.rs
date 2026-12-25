@@ -3,13 +3,12 @@
 
 use moe_core::permrules::{PermRule, Verdict};
 use moe_core::say::TranscriptView;
-use moe_core::sidebar_layout::GroupFilter;
 use moe_i18n::{I18n, Lang};
 use moe_kit::IC_SM;
 use moe_proto::client::Link;
 use moe_proto::{
-    AccountEdit, BotEdit, BotView, Command, ConnectionEdit, LayoutOp, MachineAddress, MachineEdit,
-    Preference, SecretText, Slot, WebAccess,
+    AccountEdit, BotEdit, BotView, Command, ConnectionEdit, MachineAddress, MachineEdit,
+    Preference, SecretText, WebAccess,
 };
 use moe_rune::app::{Connection, State, Surface, app};
 use moe_rune::bare::Bare;
@@ -117,11 +116,6 @@ fn all(page: Page) -> Vec<One> {
                 &[],
                 &["set-chat-style", "set-pick-1"],
                 set(Preference::ChatStyle("antigravity".into())),
-            ),
-            (
-                &[],
-                &["set-group-column"],
-                set(Preference::GroupColumn(true)),
             ),
             (
                 &[],
@@ -1012,33 +1006,6 @@ fn talking(host: &TestHost) -> Runtime<State> {
 fn written(rt: &mut Runtime<State>, preference: Preference) {
     rt.update(|s, tx| form::write(s, tx.clock(), set(preference)));
     run(rt, 4.0);
-}
-
-#[test]
-fn the_group_column_comes_and_goes_with_its_setting() {
-    let host = TestHost::new(Scenario::Ready);
-    let mut rt = talking(&host);
-    assert!(get(&rt, "gcol-all").is_none());
-    written(&mut rt, Preference::GroupColumn(true));
-    assert!(get(&rt, "gcol-all").is_some());
-    click(&mut rt, "gcol-pinned");
-    assert_eq!(rt.state.model.group_filter(), GroupFilter::Pinned);
-    let why = I18n::new(Lang::PtBr).t("gcol-no-pinned");
-    assert!(!says(&rt, &why), "a project is pinned");
-    // Nothing pinned, the common case: the sessions are there, so the list says why it shows none.
-    rt.update(|s, tx| {
-        let edit = LayoutOp::MoveProject {
-            project: PROJECT.into(),
-            to: Slot::Ungrouped,
-            before: None,
-        };
-        form::write(s, tx.clock(), Command::EditSidebar { edit });
-    });
-    run(&mut rt, 0.5);
-    assert!(says(&rt, &why));
-    written(&mut rt, Preference::GroupColumn(false));
-    assert!(get(&rt, "gcol-all").is_none());
-    assert_eq!(rt.state.model.group_filter(), GroupFilter::All);
 }
 
 #[test]

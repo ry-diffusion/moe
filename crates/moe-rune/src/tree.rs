@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use moe_core::sidebar_layout::{GroupFilter, project_folded};
+use moe_core::sidebar_layout::project_folded;
+use moe_core::tiles::Pane;
 use moe_proto::{Command, Lane, LayoutOp, ProjectsReply, SessionInfo, SessionStatus, Slot};
 
 use crate::cards::{Card, Cards, inside};
@@ -40,8 +41,52 @@ pub enum Tab {
     Code,
 }
 
+/// What the list of one project is made of, besides its orchestrator and who works for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    /// What waits for the person.
+    Waiting,
+    Talks,
+    Tools,
+}
+
+/// What a person goes to from the list of one project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tool {
+    Board,
+    Team,
+    Pane(Pane),
+}
+
+impl Tool {
+    pub const ALL: [Tool; 6] = [
+        Tool::Board,
+        Tool::Pane(Pane::Changes),
+        Tool::Pane(Pane::Tasks),
+        Tool::Pane(Pane::Terminal),
+        Tool::Pane(Pane::Browser),
+        Tool::Team,
+    ];
+
+    fn slug(self) -> &'static str {
+        match self {
+            Tool::Board => "board",
+            Tool::Team => "team",
+            Tool::Pane(pane) => crate::panel::slug(pane),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
+    /// The name of a part of the list of one project.
+    Part { part: Part, project: String },
+    /// `waits` is how many of its things wait for the person.
+    Tool {
+        tool: Tool,
+        project: String,
+        waits: usize,
+    },
     Section {
         /// `None` for the folders that are no project of the list.
         slot: Option<Slot>,
@@ -65,6 +110,8 @@ pub enum Row {
         times: Times,
         folded: bool,
         mark: Mark,
+        /// The list is of this project only: the row is its orchestrator, and it does not fold.
+        alone: bool,
     },
     Session {
         id: String,
@@ -131,6 +178,9 @@ pub fn project_key(path: &str) -> String {
     format!("{PROJECT}{path}")
 }
 
+/// Of the places of a project.
+pub const TOOL: &str = "go-";
+
 fn workers_key(project: &str) -> String {
     format!("workers-{project}")
 }
@@ -155,16 +205,23 @@ impl Row {
             Row::Session { id, .. } => session_key(id),
             Row::Workers { project, .. } => workers_key(project),
             Row::Nothing { of } => format!("nothing-{of}"),
+            Row::Part { part, .. } => match part {
+                Part::Waiting => "part-waiting".into(),
+                Part::Talks => "part-talks".into(),
+                Part::Tools => "part-tools".into(),
+            },
+            Row::Tool { tool, .. } => format!("{TOOL}{}", tool.slug()),
         }
     }
 
     /// `None` for a row that does not open.
     pub fn folded(&self) -> Option<bool> {
         match self {
+            Row::Project { alone: true, .. } => None,
             Row::Section { folded, .. }
             | Row::Project { folded, .. }
             | Row::Workers { folded, .. } => Some(*folded),
-            Row::Session { .. } | Row::Nothing { .. } => None,
+            Row::Session { .. } | Row::Nothing { .. } | Row::Part { .. } | Row::Tool { .. } => None,
         }
     }
 }
@@ -181,8 +238,8 @@ pub struct Look<'a> {
     pub folds: &'a HashMap<String, bool>,
     /// The sessions that stopped working and were not opened since.
     pub finished: &'a HashSet<String>,
-    /// What the group column narrows the list to; `All` with the column off.
-    pub group: GroupFilter,
+    /// The project the list is narrowed to; `None` is all of them.
+    pub focus: Option<&'a str>,
 }
 
 pub fn running(s: &SessionInfo) -> bool {
@@ -267,8 +324,25 @@ pub fn waiting(look: &Look, tab: Tab) -> usize {
 pub fn at_work(look: &Look) -> usize {
     let here =
         |s: &&SessionInfo| !hidden(s) && !archived(s) && (look.tab == Tab::Chats) == in_chats(s);
-    let all = look.sessions.iter().filter(here);
-    all.filter(|s| running(s)).count()
+    let all = look.sessions.iter().filter(here).filter(|s| running(s));
+    let focus = look.focus.filter(|_| look.tab == Tab::Code);
+    all.filter(|s| focus.is_none_or(|p| project_of(s, look.projects) == p))
+        .count()
+}
+
+/// Of each project with something going on: how many of its sessions wait for the person, and whether one is at work.
+pub fn activity(look: &Look) -> HashMap<String, (usize, bool)> {
+    let mut all: HashMap<String, (usize, bool)> = HashMap::new();
+    let here = |s: &&SessionInfo| !hidden(s) && !archived(s) && !in_chats(s);
+    for s in look.sessions.iter().filter(here) {
+        let mark = mark(s, look.cards, look.finished);
+        if matches!(mark, Mark::Waiting | Mark::Working) {
+            let of = all.entry(project_of(s, look.projects)).or_default();
+            of.0 += usize::from(mark == Mark::Waiting);
+            of.1 |= mark == Mark::Working;
+        }
+    }
+    all
 }
 
 pub fn build(look: &Look) -> Vec<Row> {
@@ -324,6 +398,9 @@ pub fn build(look: &Look) -> Vec<Row> {
     if look.tab == Tab::Chats {
         return chats;
     }
+    if let Some(path) = look.focus {
+        return one_project(look, path, of.remove(path).unwrap_or_default());
+    }
     let mut out = Vec::new();
     let everything = look.filter == Filter::All;
     let mut sections = Vec::new();
@@ -339,7 +416,6 @@ pub fn build(look: &Look) -> Vec<Row> {
         let named = look.projects.is_some_and(|p| !p.projects.is_empty());
         sections.push((None, None, false, named, elsewhere));
     }
-    sections.retain(|s| look.group.keeps(s.0.unwrap_or(Slot::Ungrouped)));
     for (slot, name, folded, header, mut projects) in sections {
         // A filter shows what it found, and only that.
         if !everything {
@@ -386,6 +462,92 @@ struct Under {
     recent: bool,
 }
 
+/// The list of one project: what waits for the person, its orchestrator with who works for it, the places to go to, and the
+/// conversations.
+fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
+    let everything = look.filter == Filter::All;
+    let nothing = under.sessions.is_empty() && under.workers.is_empty();
+    if !everything && nothing && under.orchestrator.is_none() {
+        return Vec::new();
+    }
+    let part = |part| Row::Part {
+        part,
+        project: path.into(),
+    };
+    let calls = |r: &mut Row| {
+        matches!(
+            r,
+            Row::Session {
+                mark: Mark::Waiting,
+                ..
+            }
+        )
+    };
+    let mut waiting: Vec<Row> = under
+        .workers
+        .extract_if(.., |w| calls(&mut w.2))
+        .map(|w| w.2)
+        .collect();
+    waiting.extend(under.sessions.extract_if(.., calls));
+    let mut out = Vec::new();
+    if !waiting.is_empty() {
+        out.push(part(Part::Waiting));
+        out.extend(waiting);
+    }
+    let (sessions, workers) = (
+        std::mem::take(&mut under.sessions),
+        std::mem::take(&mut under.workers),
+    );
+    let layout = look.projects.and_then(|p| p.layout.as_ref());
+    let slot = layout.map_or(Slot::Ungrouped, |l| l.slot_of(path));
+    out.push(project_row(look, Some(slot), path, &mut under, false, true));
+    push_workers(look, &mut out, path.into(), workers);
+    if everything {
+        let calls = |c: &&Card| c.lane == Lane::NeedsYou && c.project == path;
+        let cards = look
+            .cards
+            .map_or(0, |all| all.values().filter(calls).count());
+        out.push(part(Part::Tools));
+        out.extend(Tool::ALL.map(|tool| Row::Tool {
+            tool,
+            project: path.into(),
+            waits: if tool == Tool::Board { cards } else { 0 },
+        }));
+    }
+    // The last, because it is the one that grows.
+    if everything || !sessions.is_empty() {
+        out.push(part(Part::Talks));
+        out.extend(sessions);
+    }
+    out
+}
+
+fn project_row(
+    look: &Look,
+    slot: Option<Slot>,
+    path: &str,
+    under: &mut Under,
+    folded: bool,
+    alone: bool,
+) -> Row {
+    let (orchestrator, own, times) = match under.orchestrator.take() {
+        Some((id, own, times)) => (Some(id), own, times),
+        None => (None, Mark::default(), Times::default()),
+    };
+    Row::Project {
+        orchestrator,
+        own,
+        times,
+        name: project_name(path, look.projects),
+        code: look.projects.and_then(|p| p.codes.get(path)).cloned(),
+        path: path.into(),
+        slot,
+        folded,
+        mark: under.mark,
+        alone,
+    }
+}
+
 fn push_project(
     look: &Look,
     out: &mut Vec<Row>,
@@ -399,38 +561,30 @@ fn push_project(
     let [closed, opened] = layout.map_or([false; 2], |l| [l.is_closed(&path), l.is_opened(&path)]);
     let by_itself = project_folded(closed, opened, under.recent);
     let folded = everything && look.folds.get(&key).copied().unwrap_or(by_itself);
-    let (orchestrator, own, times) = match under.orchestrator {
-        Some((id, own, times)) => (Some(id), own, times),
-        None => (None, Mark::default(), Times::default()),
-    };
-    let alone = orchestrator.is_none();
-    out.push(Row::Project {
-        orchestrator,
-        own,
-        times,
-        name: project_name(&path, look.projects),
-        code: look.projects.and_then(|p| p.codes.get(&path)).cloned(),
-        path: path.clone(),
-        slot,
-        folded,
-        mark: under.mark,
-    });
+    let alone = under.orchestrator.is_none();
+    out.push(project_row(look, slot, &path, &mut under, folded, false));
     if folded {
         return;
     }
     if alone && under.sessions.is_empty() && under.workers.is_empty() {
         out.push(Row::Nothing { of: key });
     }
+    push_workers(look, out, path, under.workers);
+    out.extend(under.sessions);
+}
+
+fn push_workers(
+    look: &Look,
+    out: &mut Vec<Row>,
+    path: String,
+    mut workers: Vec<(bool, Mark, Row)>,
+) {
     // The ones at work first; the sort keeps the Host's order among equals.
-    under.workers.sort_by_key(|w| !w.0);
+    workers.sort_by_key(|w| !w.0);
     let shut = look.folds.get(&workers_key(&path)).copied().unwrap_or(true);
-    let folds = everything && under.workers.len() > WORKERS_SHOWN;
-    let rest = under.workers.split_off(if folds {
-        WORKERS_SHOWN
-    } else {
-        under.workers.len()
-    });
-    out.extend(under.workers.into_iter().map(|w| w.2));
+    let folds = look.filter == Filter::All && workers.len() > WORKERS_SHOWN;
+    let rest = workers.split_off(if folds { WORKERS_SHOWN } else { workers.len() });
+    out.extend(workers.into_iter().map(|w| w.2));
     if folds {
         let more = Row::Workers {
             project: path,
@@ -443,7 +597,6 @@ fn push_project(
         }
         out.push(more);
     }
-    out.extend(under.sessions);
 }
 
 /// The rows that have to be open for this session to be seen.
@@ -515,7 +668,7 @@ pub fn drop_on(
                     path: over, slot, ..
                 } => ((*slot)?, Some(over.clone())),
                 // Anywhere under a project is after it.
-                Row::Session { .. } | Row::Workers { .. } | Row::Nothing { .. } => {
+                _ => {
                     let up = rows[..at(rows, target)?].iter().rev();
                     let (over, slot) = up.into_iter().find_map(|r| match r {
                         Row::Project { path, slot, .. } => Some((path, *slot)),

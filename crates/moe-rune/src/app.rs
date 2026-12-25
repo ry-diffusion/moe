@@ -287,6 +287,8 @@ pub struct State {
     pub glass: Glass,
     pub(crate) connections: Vec<Connection>,
     pub(crate) open_first: Option<String>,
+    /// The column of who works on the project was turned away.
+    pub team_hidden: bool,
     /// What the last run left on the screen.
     pub back_to: Option<Place>,
     /// Where the open conversation is being read, this run and the last.
@@ -398,6 +400,7 @@ impl State {
             glass: Glass::Frosted,
             connections,
             open_first: None,
+            team_hidden: false,
             back_to: None,
             reading: Reading::default(),
             slowest: None,
@@ -807,7 +810,7 @@ pub fn app(state: State) -> App<State> {
             ("refused", |s| fixture::moves(s, Scenario::Refuses)),
             ("moved", |s| fixture::moves(s, Scenario::Ready)),
             ("long-names", fixture::long_names),
-            ("group-column", fixture::group_column),
+            ("one-project", fixture::one_project),
             ("tasks-full", fixture::tasks_full),
             ("progress", fixture::progress),
             ("antigravity", fixture::antigravity),

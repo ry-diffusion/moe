@@ -7,6 +7,7 @@ struct Seen {
     cards: Cards,
     folds: HashMap<String, bool>,
     finished: HashSet<String>,
+    focus: Option<String>,
 }
 
 fn seen() -> Seen {
@@ -21,6 +22,7 @@ fn seen() -> Seen {
         ),
         folds: HashMap::new(),
         finished: HashSet::new(),
+        focus: None,
     }
 }
 
@@ -34,7 +36,7 @@ impl Seen {
             tab,
             folds: &self.folds,
             finished: &self.finished,
-            group: Default::default(),
+            focus: self.focus.as_deref(),
         })
     }
 
@@ -180,7 +182,7 @@ fn without_the_projects_the_sessions_are_under_their_folders() {
         tab: Tab::Code,
         folds: &s.folds,
         finished: &s.finished,
-        group: Default::default(),
+        focus: None,
     });
     let folders = ["project-proj-a", "project-proj-b", "project-proj-c"];
     assert_eq!(order(&rows), folders);
@@ -296,4 +298,37 @@ fn what_undoes_a_move_of_a_project_puts_it_back_where_it_was() {
     let back = crate::writes::undo(&cmd, &s.projects, &s.sessions).unwrap();
     assert_ne!(s.after(&cmd), start);
     assert_eq!(s.after(&back), start);
+}
+
+/// Card MOE-1259: the list of one project says first what waits, then its orchestrator with the ones at work for it, the places and the conversations.
+#[test]
+fn one_project_has_its_parts_in_order_and_nothing_of_another() {
+    let mut s = seen();
+    s.focus = Some("/exemplo/proj-a".into());
+    let keys: Vec<String> = s.all().iter().map(Row::key).collect();
+    let at = |key: &str| {
+        let at = keys.iter().position(|k| k == key);
+        at.unwrap_or_else(|| panic!("no {key} in {keys:?}"))
+    };
+    let order = [
+        "part-waiting",
+        "session-s2",
+        "project-/exemplo/proj-a",
+        "session-s6",
+        "part-tools",
+        "go-board",
+        "go-team",
+        "part-talks",
+        "session-s0",
+    ]
+    .map(at);
+    assert!(order.is_sorted(), "{keys:?}");
+    let once: HashSet<&String> = keys.iter().collect();
+    assert_eq!(once.len(), keys.len(), "a session is in two parts");
+    assert!(!keys.contains(&"session-s7".into()), "of another project");
+    // A filter that finds nothing says so, instead of names of parts with nothing under them.
+    s.focus = Some("/exemplo/proj-d".into());
+    assert!(s.rows(Filter::Waiting, Tab::Code).is_empty());
+    assert_eq!(s.all()[0].key(), "project-/exemplo/proj-d");
+    assert_eq!(s.all()[0].folded(), None);
 }

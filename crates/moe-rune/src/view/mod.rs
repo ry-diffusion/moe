@@ -38,6 +38,7 @@ mod sheets;
 mod sidebar;
 mod slow_io;
 mod talk;
+mod team;
 pub(crate) use talk::ask::meet;
 
 pub(crate) use conversation::{rows_key, talk_key};
@@ -63,10 +64,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     let page = s.settings.page;
     let side = (!s.sidebar_hidden && page.is_none()).then(|| sidebar::sidebar(s, &k, &mut layer));
-    let column = page
-        .is_none()
-        .then(|| sidebar::group_column(s, &k))
-        .flatten();
+    let column = page.is_none().then(|| sidebar::rail(s, &k)).flatten();
     let base = row()
         .key("window")
         .w_full()

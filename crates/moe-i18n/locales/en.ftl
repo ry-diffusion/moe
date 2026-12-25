@@ -2870,3 +2870,16 @@ machine-tasks-starts = { $n ->
 }
 machine-tasks-fewer = What runs goes on; the limit is for the next ones.
 machine-tasks-nobody = nothing waits for this limit
+side-talks = Conversations
+side-tools = Project
+team-none = Nobody is working now
+team-tasks = { $n ->
+    [0] { $waiting ->
+        [0] Free
+       *[other] { $waiting } waiting
+    }
+   *[other] { $waiting ->
+        [0] { $n } running
+       *[other] { $n } running · { $waiting } waiting
+    }
+}

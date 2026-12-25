@@ -8,7 +8,6 @@ use std::sync::Arc;
 use moe_core::Img;
 use moe_core::notice::Progress;
 use moe_core::say::TranscriptView;
-use moe_core::sidebar_layout::GroupFilter;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
     BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardView,
@@ -545,8 +544,10 @@ pub struct Model {
     pub forward: Vec<String>,
     pub filter: Filter,
     pub tab: Tab,
-    /// The group the column narrows the list to. Of this window: it is not saved.
-    pub group: GroupFilter,
+    /// The project the list is narrowed to, while it is one of the list; `None` is all of them.
+    pub focus: Option<String>,
+    /// What goes on in each project ([`tree::activity`]).
+    pub activity: HashMap<String, (usize, bool)>,
     /// The Host is on this computer, the only place where the order of the sidebar can be changed.
     pub local: bool,
     pub page: usize,
@@ -638,7 +639,8 @@ impl Default for Model {
             forward: Vec::new(),
             filter: Filter::All,
             tab: Tab::default(),
-            group: GroupFilter::All,
+            focus: None,
+            activity: HashMap::new(),
             local: false,
             page: PAGE,
             connection: 0,
@@ -667,7 +669,8 @@ pub enum Event {
     Filter(Filter),
     Tab(Tab),
     /// An icon of the group column was pressed.
-    Group(GroupFilter),
+    /// The list is of this project from now on, or of all of them.
+    Focus(Option<String>),
     /// Opens or closes the row with this key.
     Fold(String),
     /// Opens what has to be open for this session to be in the list.
@@ -951,13 +954,24 @@ impl Model {
             .map_or_else(String::new, |p| p.chat_style.clone())
     }
 
-    /// The group the column is on; `All` while the column is off.
-    pub fn group_filter(&self) -> GroupFilter {
-        let on = self.own().is_some_and(|p| p.group_column);
-        match self.grouped().and_then(|p| p.layout.as_ref()) {
-            Some(layout) if on => self.group.resolve(layout),
-            _ => GroupFilter::All,
+    /// The project the list is of; `None` while it is of all of them.
+    pub fn focused(&self) -> Option<&str> {
+        let focus = self.focus.as_ref()?;
+        let listed = &self.grouped()?.projects;
+        listed.contains(focus).then_some(focus.as_str())
+    }
+
+    /// A list of one project goes after what is on screen, which may be of another.
+    fn follow(&mut self, project: Option<String>) {
+        if self.focus.is_none() {
+            return;
         }
+        self.tab = if project.is_some() {
+            Tab::Code
+        } else {
+            Tab::Chats
+        };
+        self.focus = project.or(self.focus.take());
     }
 
     fn look(&self) -> Look<'_> {
@@ -969,7 +983,7 @@ impl Model {
             tab: self.tab,
             folds: &self.folds,
             finished: &self.finished,
-            group: self.group_filter(),
+            focus: self.focused(),
         }
     }
 
@@ -994,7 +1008,8 @@ impl Model {
         let rows = tree::build(&look);
         let waiting = [Tab::Chats, Tab::Code].map(|tab| tree::waiting(&look, tab));
         let at_work = tree::at_work(&look);
-        (self.waiting, self.at_work) = (waiting, at_work);
+        let activity = tree::activity(&look);
+        (self.waiting, self.at_work, self.activity) = (waiting, at_work, activity);
         if *self.rows != rows {
             self.rows = Arc::new(rows);
             self.rows_rev += 1;
@@ -2059,11 +2074,6 @@ impl Model {
             })
             .or_else(|| self.undo_setting(&command))
             .filter(|_| back);
-        if let Command::EditSidebar { edit } = &command
-            && let Some(layout) = self.grouped().and_then(|p| p.layout.as_ref())
-        {
-            self.group = self.group.after(edit, layout);
-        }
         if let Command::EditSidebar {
             edit: LayoutOp::MoveGroup(..) | LayoutOp::DeleteGroup(_),
         } = &command
@@ -2523,6 +2533,7 @@ impl Model {
     fn show_board(&mut self, now: f64, project: String) -> Effects<Effect> {
         self.put_away();
         self.leave_create();
+        self.follow(Some(project.clone()));
         self.board = Some(project.clone());
         self.settings = Fetch::default();
         let mut effects = self.ask(now, Read::Board(project));
@@ -2547,6 +2558,10 @@ impl Model {
         self.leave_talk();
         self.board = None;
         self.leave_create();
+        if let Some(s) = self.session(&id) {
+            let of = (!tree::in_chats(s)).then(|| tree::project_of(s, self.grouped()));
+            self.follow(of);
+        }
         self.open = Some(id.clone());
         // Its box is there from now on, empty or as it was left.
         self.draft_mut();
@@ -2883,15 +2898,31 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.filter = filter;
             Effects::one(Effect::Redraw)
         }
-        Event::Group(filter) => {
-            // In the list of chats no icon is lit: a press picks the group and goes to the other list.
-            m.group = if m.tab == Tab::Code {
-                m.group_filter().clicked(filter)
-            } else {
-                filter
-            };
-            m.tab = Tab::Code;
-            Effects::one(Effect::Redraw)
+        Event::Focus(to) => {
+            (m.focus, m.tab) = (to.clone(), Tab::Code);
+            let mut effects = Effects::one(Effect::Redraw);
+            let Some(project) = to else { return effects };
+            effects.extend(m.ask(now, Read::Machines));
+            // What is on screen stays when it is of this project; a board gives its place to the board of this one.
+            if let Some(board) = &m.board {
+                if *board != project {
+                    effects.extend(m.show_board(now, project));
+                }
+                return effects;
+            }
+            let of =
+                |s: &SessionInfo| !tree::in_chats(s) && tree::project_of(s, m.grouped()) == project;
+            let here = m
+                .open
+                .as_deref()
+                .and_then(|id| m.session(id))
+                .is_some_and(of);
+            let runs = |s: &&SessionInfo| writes::orchestrates(s) && s.cwd == project;
+            let to = m.listed().iter().find(runs).map(|s| s.session_id.clone());
+            if let Some(id) = to.filter(|_| !here) {
+                effects.extend(turn(m, now, Event::Open(id)));
+            }
+            effects
         }
         Event::Tab(tab) => {
             m.tab = tab;
@@ -3150,7 +3181,9 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.tick_beside(now);
             changed |= m.next_verb(now);
             changed |= m.next_turn_time(now);
-            changed |= m.clock(now) | m.panes.tick(now);
+            let due = m.clock(now);
+            changed |= due | m.panes.tick(now);
+            let machines = due && m.focused().is_some();
             let mut effects = m.ask_for_seen(now);
             effects.extend(m.ask_for_panes(now));
             effects.extend(m.look_beside(now));
@@ -3161,6 +3194,9 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             effects.extend(m.ask_group(now));
             effects.extend(m.ask_setup(now));
             effects.extend(m.ask_progress(now));
+            if machines {
+                effects.extend(m.ask(now, Read::Machines));
+            }
             if let Some(words) = words {
                 effects.extend(m.ask(now, Read::Search(words)));
             }

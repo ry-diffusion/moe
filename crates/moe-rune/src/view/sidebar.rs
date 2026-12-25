@@ -3,19 +3,18 @@
 use std::borrow::Cow;
 
 use moe_core::code;
-use moe_core::sidebar_layout::{Activity, GroupFilter, Slot, initial};
 use moe_kit::button::quiet;
 use moe_kit::controls::{Tone, icon_tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::motion::still;
 use moe_kit::tree::{
-    Drop, Of, Sign, Tile, TreeRow, caret, caret_button, group_tile, off_hover, on_hover, tree_note,
-    tree_row, working_dot,
+    Drop, Glyph, Of, Sign, Tile, TreeRow, caret, caret_button, group_tile, off_hover, on_hover,
+    project_mark, tree_note, tree_row, working_dot,
 };
 use moe_kit::{
     BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_LG, GLYPH_MD, IC_MD,
-    LEAD_MD, LINE, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, code_pill,
-    icons,
+    LEAD_MD, LINE, PROJECT_ICON, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4,
+    code_pill, icons,
 };
 use rune::{
     El, GrowthSpec, Key, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, icon,
@@ -34,10 +33,7 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::project;
 use crate::session;
-use crate::tree::{
-    Filter, Mark, Row, Tab, Times, archived, drop_on, folder, hidden, in_chats, mark, project_of,
-    running, unix_now,
-};
+use crate::tree::{Filter, Mark, Part, Row, Tab, Times, Tool, drop_on, folder, unix_now};
 
 const FILTER: &str = "filter";
 const TREE: &str = "sessions";
@@ -99,12 +95,7 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     row()
         .h(BAR_H)
         // The column, when it is there, is already under the window's own buttons.
-        .pl(if column_shows(s) {
-            BAR_LEFT - GCOL_W
-        } else {
-            BAR_LEFT
-        }
-        .max(SP_2))
+        .pl(if hidden { BAR_LEFT } else { BAR_LEFT - GCOL_W }.max(SP_2))
         .pr(SP_2)
         .gap(BAR_GAP)
         .items_center()
@@ -118,76 +109,83 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(lists(s, k))
 }
 
-fn column_shows(s: &State) -> bool {
-    !s.sidebar_hidden && s.model.own().is_some_and(|p| p.group_column)
-}
-
-/// The group column at the left of the sidebar, as in `moe-ui` (`group_column.rs`): all, the pinned ones and each group, under the window's bar.
-pub(super) fn group_column(s: &State, k: &Kit) -> Option<El> {
-    if !column_shows(s) {
+/// The column of the projects at the left of the sidebar, under the window's bar: all of them, then each in the order of the list, with a rule
+/// between its sections, and the way to add one. A press narrows the list to that project.
+pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
+    if s.sidebar_hidden {
         return None;
     }
     let i = &s.i18n;
     let projects = s.model.grouped();
     let layout = projects.and_then(|p| p.layout.clone()).unwrap_or_default();
     let listed = projects.map(|p| p.projects.as_slice()).unwrap_or_default();
-    let sections = layout.sections(listed);
-    let waits = |slot| {
-        let section = sections.iter().find(|sec| sec.slot == slot)?;
-        let here = s.model.listed().iter().filter(|x| {
-            !hidden(x)
-                && !archived(x)
-                && !in_chats(x)
-                && section.projects.contains(&project_of(x, projects))
-        });
-        let activity = Activity::of(here.map(|x| {
-            let mark = mark(x, s.model.cards.shown(), &s.model.finished);
-            (running(x), mark == Mark::Waiting)
-        }))?;
-        Some(activity == Activity::Waiting)
+    let now = (s.model.tab == Tab::Code).then(|| s.model.focused());
+    let home = Tile {
+        name: i.t("gcol-all"),
+        glyph: Glyph::Icon(&icons::HOUSE),
+        on: now == Some(None),
+        waits: None,
     };
-    let now = (s.model.tab == Tab::Code).then(|| s.model.group_filter());
-    let tile = |filter: GroupFilter, name: String, glyph, dot| {
-        let key = format!("gcol-{}", filter.code());
-        let on = now == Some(filter);
-        let tile = Tile {
-            name,
-            glyph,
-            on,
-            waits: dot,
-        };
-        group_tile(k, &key, tile, |b| {
-            b.on_press(move |s: &mut State, tx: &mut Tx| {
-                s.send(tx.clock(), Event::Group(filter));
-            })
+    let mut tiles = vec![group_tile(k, "rail-home", home, |b| {
+        b.on_press(|s: &mut State, tx: &mut Tx| {
+            s.send(tx.clock(), Event::Focus(None));
         })
+    })];
+    let rule = || {
+        el().w(GCOL_RULE)
+            .h(LINE)
+            .fill(k.c.border_muted)
+            .a11y_hidden()
     };
-    let all = i.t("gcol-all");
-    let mut tiles = vec![
-        tile(GroupFilter::All, all, Ok(&icons::HOUSE), None),
-        tile(
-            GroupFilter::Pinned,
-            i.t("grp-pinned"),
-            Ok(&icons::BOOKMARK_SIMPLE),
-            waits(Slot::Pinned),
-        ),
-    ];
-    if !layout.groups.is_empty() {
-        // All and Pinned are the app's; the groups under the rule are the person's.
-        let rule = el().w(GCOL_RULE).h(LINE).fill(k.c.border_muted);
-        tiles.push(rule.a11y_hidden());
+    for section in layout.sections(listed) {
+        if section.projects.is_empty() {
+            continue;
+        }
+        tiles.push(rule());
+        for path in section.projects {
+            let (waits, works) = s.model.activity.get(&path).copied().unwrap_or_default();
+            let name = project::name(s, &path);
+            let tile = Tile {
+                name: match waits {
+                    0 => name,
+                    n => i.ta(
+                        "rune-tab-waiting",
+                        &[("name", name.into()), ("n", n.into())],
+                    ),
+                },
+                glyph: Glyph::Project(folder(&path), logo_of(s, &path)),
+                on: now == Some(Some(path.as_str())),
+                waits: (waits > 0 || works).then_some(waits > 0),
+            };
+            let (key, of) = (format!("rail-{path}"), crate::tree::project_key(&path));
+            let to = path.clone();
+            tiles.push(group_tile(k, &key, tile, |b| {
+                b.on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.send(tx.clock(), Event::Focus(Some(to.clone())));
+                })
+                .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+                    project::ask(s, &of, Some((at.x, at.y)));
+                })
+            }));
+        }
     }
-    tiles.extend(layout.groups.iter().enumerate().map(|(n, g)| {
-        let letter = Err(initial(&g.name));
-        tile(
-            GroupFilter::Group(n),
-            g.name.clone(),
-            letter,
-            waits(Slot::Group(n)),
-        )
-    }));
+    if let Some(a) = actions::find("project-add").filter(|a| a.blocked(s).is_none()) {
+        let add = Tile {
+            name: a.name(i),
+            glyph: Glyph::Icon(&icons::PLUS),
+            on: false,
+            waits: None,
+        };
+        tiles.push(rule());
+        tiles.push(group_tile(k, "rail-add", add, |b| {
+            b.on_press(|s: &mut State, tx: &mut Tx| {
+                s.from_keys = false;
+                a.press(s, tx);
+            })
+        }));
+    }
     let inner = col()
-        .key("group-column-list")
+        .key("rail-list")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -199,7 +197,7 @@ pub(super) fn group_column(s: &State, k: &Kit) -> Option<El> {
         .children(tiles);
     Some(
         col()
-            .key("group-column")
+            .key("rail")
             .w(GCOL_W)
             .h_full()
             .min_h(0.0)
@@ -261,10 +259,13 @@ fn find(s: &State, k: &Kit) -> Option<El> {
 /// The name of the list, which opens the choice of what it shows, and how many are at work.
 fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let i = &s.i18n;
-    let mut words = i.t(match s.model.tab {
-        Tab::Chats => "chats",
-        Tab::Code => "projects",
-    });
+    let of = s.model.focused().filter(|_| s.model.tab == Tab::Code);
+    let mut words = match (s.model.tab, of) {
+        (Tab::Chats, _) => i.t("chats"),
+        (Tab::Code, None) => i.t("projects"),
+        (Tab::Code, Some(path)) => project::name(s, path),
+    };
+    let mark = of.map(|p| project_mark(k, folder(p), logo_of(s, p), PROJECT_ICON));
     let only = match s.model.filter {
         Filter::All => None,
         Filter::Waiting => Some("rune-only-waiting"),
@@ -281,11 +282,16 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             row()
                 .gap(SP_1)
                 .items_center()
-                .child(text(words).font(font).color(ink).nowrap())
+                .min_w(0.0)
+                .child(text(words).font(font).color(ink).truncate().shrink())
                 .child(caret(&kit, false))
         })
         .on_press(|s: &mut State| s.toggle(Surface::Filter));
-    let trigger = quiet(k, FILTER, look).h(LEAD_MD).px(SP_1);
+    let trigger = quiet(k, FILTER, look)
+        .h(LEAD_MD)
+        .px(SP_1)
+        .min_w(0.0)
+        .shrink();
     let trigger = trigger.help(i.t("rune-filter"));
     let at_work = (s.model.at_work > 0).then(|| {
         let words = i.ta("sb-running", &[("n", s.model.at_work.into())]);
@@ -304,6 +310,7 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .pt(SP_2)
         .pb(SP_1)
         .items_center()
+        .children(mark)
         .child(action_menu(s, k, layer, Surface::Filter, FILTER, trigger))
         .child(el().grow(1.0))
         .children(at_work)
@@ -388,13 +395,7 @@ fn list(s: &State, k: &Kit) -> El {
 fn rows(s: &State, k: &Kit) -> El {
     let rows = s.model.rows.clone();
     if rows.is_empty() {
-        // With nothing pinned there is no Pinned section at all, so the filter says why the list is empty.
-        let layout = s.model.grouped().and_then(|p| p.layout.as_ref());
-        let unpinned = s.model.tab == Tab::Code
-            && s.model.group_filter() == GroupFilter::Pinned
-            && layout.is_some_and(|l| l.pinned.is_empty());
         let id = match (s.model.filter, s.model.tab) {
-            _ if unpinned => "gcol-no-pinned",
             (Filter::All, Tab::Chats) => "rune-chats-none",
             (Filter::All, Tab::Code) => "set-connect-sessions-none",
             (Filter::Waiting, _) => "rune-waiting-none",
@@ -481,17 +482,46 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
         said.clone(),
         over,
         logo.is_some(),
+        matches!(line, Row::Tool { tool, .. } if shows_tool(s, *tool)),
     );
-    let (open_here, picked) = (look.1, look.4);
+    let (open_here, picked) = (look.1 || look.11, look.4);
     let theme = (k.dark, s.feel, s.reduce_motion, s.i18n.lang.code());
     memo(format!("memo-{key}"), (look, theme), || {
         built();
         let drawn = draw(s, k, line, (open_here, picked), saving, drop, &said, logo);
         match line {
-            Row::Section { .. } => col().w_full().pt(SP_2).child(drawn),
+            Row::Section { .. } | Row::Part { .. } => col().w_full().pt(SP_2).child(drawn),
             _ => drawn,
         }
     })
+}
+
+/// Whether what this row goes to is on screen.
+fn shows_tool(s: &State, tool: Tool) -> bool {
+    match tool {
+        Tool::Board => s.model.board.is_some(),
+        Tool::Team => !s.team_hidden,
+        Tool::Pane(pane) => crate::panel::is_visible(s, pane),
+    }
+}
+
+/// Goes to a place of this project. A pane is beside a conversation: without one on screen, the orchestrator comes first.
+fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
+    match tool {
+        Tool::Board if s.model.board.is_some() => {
+            s.send(tx.clock(), Event::Back);
+        }
+        Tool::Board => crate::board::open(s, tx.clock(), project.into()),
+        Tool::Team => s.team_hidden = !s.team_hidden,
+        Tool::Pane(pane) => {
+            if s.model.open.is_none() || crate::panel::covered(s) {
+                project::open(s, tx.clock(), project);
+                crate::panel::show(s, pane);
+            } else {
+                crate::panel::toggle(s, pane);
+            }
+        }
+    }
 }
 
 /// How long ago something happened in a row, and when its usage limit ends, as words.
@@ -513,6 +543,14 @@ fn logo_of<'a>(s: &'a State, path: &str) -> Option<&'a rune::Image> {
     let sha = s.model.grouped()?.icons.get(path)?;
     let image = s.images.get(&crate::talk::Picture::Content(sha.clone()))?;
     image.is_ready().then_some(image)
+}
+
+/// The file of the icon of a pane.
+fn pane_icon(pane: moe_core::tiles::Pane) -> &'static str {
+    let icon = crate::panel::about_pane(pane).map(|a| a.1);
+    let mut all = icons::ALL.iter();
+    let of = all.find(|(_, i)| icon.is_some_and(|icon| std::ptr::eq(*i, icon)));
+    of.map_or("file-text", |(name, _)| name)
 }
 
 fn sign_of(mark: Mark) -> Option<Sign> {
@@ -542,6 +580,31 @@ fn draw(
     let (mut end, mut fold) = (Vec::new(), None);
     let mut said = Vec::new();
     let mut look = match line {
+        Row::Part { part, project } => {
+            let (words, more) = match part {
+                Part::Waiting => ("needs-you-toast", None),
+                Part::Talks => ("side-talks", new_in(s, k, project)),
+                Part::Tools => ("side-tools", None),
+            };
+            let look = TreeRow::new(Of::Section, i.t(words));
+            // It is only a name: there is nothing to do to it.
+            return tree_row(k, TREE, &key, &look, None, None, more.into_iter().collect())
+                .focusable(false);
+        }
+        Row::Tool { tool, waits, .. } => {
+            let (words, icon) = match tool {
+                Tool::Board => (i.t("board"), "columns"),
+                Tool::Team => (i.t("act-board-team"), "laptop"),
+                Tool::Pane(pane) => {
+                    let name = crate::panel::about_pane(*pane).map(|a| a.0.name(i));
+                    (name.unwrap_or_default(), pane_icon(*pane))
+                }
+            };
+            TreeRow {
+                calls: (*waits > 0).then(|| waits.to_string()),
+                ..TreeRow::new(Of::Place(icon), words)
+            }
+        }
         Row::Section {
             slot,
             name,
@@ -572,6 +635,7 @@ fn draw(
             mark,
             own,
             times,
+            alone,
             ..
         } => {
             said.extend(in_words(*mark));
@@ -612,14 +676,21 @@ fn draw(
             });
             let caret = caret_button(k, &format!("fold-{path}"), *folded, folds);
             let caret = caret.focus_group_item(false);
-            fold = Some(caret.on_press(move |s: &mut State, tx: &mut Tx| {
-                s.send(tx.clock(), Event::Fold(of.clone()));
-            }));
+            fold = (!alone).then(|| {
+                caret.on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.send(tx.clock(), Event::Fold(of.clone()));
+                })
+            });
+            let (of, title) = if *alone {
+                (Of::Place("tree-structure"), i.t("orchestrator"))
+            } else {
+                (Of::Project(folder(path).into()), name.clone())
+            };
             TreeRow {
                 reset: reset.clone(),
                 failed: times.failed && *own != Mark::Working,
                 sign: shut(folded, mark).or(sign_of(*own)),
-                ..TreeRow::new(Of::Project(folder(path).into()), name.clone())
+                ..TreeRow::new(of, title)
             }
         }
         Row::Workers {
@@ -732,6 +803,11 @@ struct Dragged(String);
 
 /// What a row does.
 fn wired(e: El, line: &Row, key: String) -> El {
+    if let Row::Tool { tool, project, .. } = line {
+        let (tool, project) = (*tool, project.clone());
+        let e = e.on_key(move |s: &mut State, ev, tx: &mut Tx| arrows(s, &key, ev, tx));
+        return e.on_press(move |s: &mut State, tx: &mut Tx| go_to(s, tx, tool, &project));
+    }
     let (at, keyed, hovered, dropped) = (key.clone(), key.clone(), key.clone(), key.clone());
     let left = key.clone();
     let e = e

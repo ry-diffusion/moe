@@ -290,7 +290,12 @@ const MANY: &[Part] = &[
     Part::new("setup-page-"),
     Part::new("setup-run-"),
     Part::new("setup-stop-"),
-    Part::new("gcol-"),
+    // The column of projects, the places of one, and who works on it.
+    Part::new("rail-home"),
+    Part::new("rail-add"),
+    Part::theirs("rail-"),
+    Part::new("go-"),
+    Part::theirs("team-"),
     Part::new("tb-progress"),
     Part::theirs("tb-progress-x-"),
     Part::new("setup-copy-"),

@@ -134,13 +134,12 @@ pub(crate) fn is_at(s: &State, to: Placement) -> bool {
     at == Some(to)
 }
 
-/// What the sidebar takes of the window, the group column included.
+/// What the sidebar takes of the window, the column of projects included.
 pub(crate) fn side_width(s: &State) -> f32 {
-    let column = s.model.own().is_some_and(|p| p.group_column);
-    match (s.sidebar_hidden, column) {
-        (true, _) => 0.0,
-        (false, false) => SIDEBAR_W,
-        (false, true) => SIDEBAR_W + GCOL_W,
+    if s.sidebar_hidden {
+        0.0
+    } else {
+        SIDEBAR_W + GCOL_W
     }
 }
 

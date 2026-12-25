@@ -1,9 +1,9 @@
 //! The screen without a window, over the fixture.
 
 use moe_kit::{
-    AVATAR, BAR_H, BAR_LEFT, FOOTER_ROW_H, GLYPH, GLYPH_LG, GLYPH_MD, PAD_SESSION, ROW_AGENT,
-    ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SEG_H, SEG_ICON_W, SIDEBAR_W, SP_2, TOAST_BOTTOM,
-    TOAST_W,
+    AVATAR, BAR_H, BAR_LEFT, FOOTER_ROW_H, GCOL_W, GLYPH, GLYPH_LG, GLYPH_MD, PAD_SESSION,
+    ROW_AGENT, ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SEG_H, SEG_ICON_W, SIDEBAR_W, SP_2,
+    TOAST_BOTTOM, TOAST_W,
 };
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, state};
@@ -325,29 +325,30 @@ fn the_frame_and_the_sidebar_have_the_places_of_the_current_interface() {
     };
     let [x, y, w, h] = rect(&rt, "sidebar");
     near("sidebar", w, SIDEBAR_W);
-    assert_eq!([x, y, h], [0.0, 0.0, 800.0]);
+    near("sidebar, after the projects", x, GCOL_W);
+    assert_eq!([y, h], [0.0, 800.0]);
     let bar = rect(&rt, "bar");
-    near("bar starts after the sidebar", bar[0], SIDEBAR_W);
+    near("bar starts after the sidebar", bar[0], GCOL_W + SIDEBAR_W);
     near("bar", bar[3], BAR_H);
     let toggle = rect(&rt, "sidebar-toggle");
-    near("first button", toggle[0], BAR_LEFT);
+    near("first button", toggle[0], BAR_LEFT.max(GCOL_W + SP_2));
     near("button, wide", toggle[2], GLYPH_LG);
     near("button, high", toggle[3], GLYPH_LG);
     near("button, middle", toggle[1] + toggle[3] / 2.0, BAR_H / 2.0);
     let tabs = rect(&rt, "tabs");
     near("switch, wide", tabs[2], 2.0 * SEG_ICON_W);
     near("switch, high", tabs[3], SEG_H);
-    near("switch ends", tabs[0] + tabs[2], SIDEBAR_W - SP_2);
+    near("switch ends", tabs[0] + tabs[2], GCOL_W + SIDEBAR_W - SP_2);
     let search = rect(&rt, "search");
     near("search, high", search[3], ROW_MAIN);
     near("search, top", search[1], BAR_H + SP_2);
-    near("search, left", search[0], SP_2);
+    near("search, left", search[0], GCOL_W + SP_2);
     let (project, agent) = (
         rect(&rt, "project-/exemplo/proj-a"),
         rect(&rt, "session-s6"),
     );
     let (first, second) = (rect(&rt, "session-s0"), rect(&rt, "session-s1"));
-    near("row, left", first[0], SP_2);
+    near("row, left", first[0], GCOL_W + SP_2);
     near("row, wide", first[2], SIDEBAR_W - 2.0 * SP_2);
     near("row, high", first[3], ROW_LIST);
     near("rows, apart", second[1] - first[1], ROW_LIST + ROW_GAP);
@@ -368,11 +369,12 @@ fn the_frame_and_the_sidebar_have_the_places_of_the_current_interface() {
         let inside = |r: &[f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
         let all = rt.elements().into_iter().map(|e| e.rect);
         all.filter(inside)
+            .filter(|r| r[0] >= GCOL_W)
             .find(|r| (r[2] - size).abs() < 0.1 && (r[3] - size).abs() < 0.1)
             .unwrap_or_else(|| panic!("nothing of {size} in {row:?}"))
     };
     let mark = drawn(first, GLYPH);
-    let slot = SP_2 + PAD_SESSION + (GLYPH_MD - GLYPH) / 2.0;
+    let slot = GCOL_W + SP_2 + PAD_SESSION + (GLYPH_MD - GLYPH) / 2.0;
     near("engine, left", mark[0], slot);
     let more = rect(&rt, "more");
     near("account, high", more[3], FOOTER_ROW_H);
