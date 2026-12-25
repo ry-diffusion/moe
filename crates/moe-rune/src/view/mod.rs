@@ -24,7 +24,9 @@ mod card;
 mod chin;
 pub(crate) mod composer;
 mod conversation;
+mod create;
 pub mod github;
+mod group;
 mod panel;
 mod plugins;
 mod project;
@@ -61,11 +63,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(k.c.bg_base)
         .children(side)
-        .child(if s.model.board.is_some() {
+        .child(if s.model.create.shown {
+            create::screen(s, &k, &mut layer)
+        } else if s.model.board.is_some() {
             board::board(s, &k, &mut layer)
         } else {
             conversation::conversation(s, &k, &mut layer, glass, cx.window_size())
-        });
+        })
+        .children(group::column(s, &k, cx.window_size()));
     peek(s, &k, &mut layer);
     card::over(s, &k, &mut layer, cx.window_size());
     sheets::over(s, &k, &mut layer, cx.window_size());
@@ -79,6 +84,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     panel::manager::doubt(s, &k, &mut layer, cx.window_size());
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
+    group::over_narrow(s, &k, &mut layer, cx.window_size());
+    group::ask(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
     root(base, layer)
 }
@@ -236,6 +243,8 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::BranchNotFound) => s.i18n.t("why-branch-gone"),
         Some(Reason::NoticeGone) => s.i18n.t("why-notice-gone"),
         Some(Reason::NameTaken) => s.i18n.t("why-name-taken"),
+        Some(Reason::FolderExists) => s.i18n.t("why-folder-exists"),
+        Some(Reason::BotNotFound) => s.i18n.t("why-no-bot"),
         Some(Reason::CodeInvalid) => s.i18n.t("why-code-invalid"),
         Some(Reason::CodeTaken) => s.i18n.t("why-code-taken"),
         Some(Reason::IconMissing) => s.i18n.t("why-icon-gone"),
@@ -388,6 +397,10 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Frames(_)
         | Read::Map(_) => "read-retry",
         Read::Beside(_) => "beside-retry",
+        Read::Group(_) => "group-retry",
+        Read::Bots => "bot-retry",
+        Read::Plan(..) => "idea-retry",
+        Read::Setup(_) => "setup-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
     }

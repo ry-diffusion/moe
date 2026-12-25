@@ -451,6 +451,9 @@ fn a_group_chat_says_who_wrote_each_message_once_for_each_run() {
     run(&mut rt, 0.5);
     rt.click("session-s0");
     run(&mut rt, 1.0);
+    // The column of members names them too: it is turned away, to count only the messages.
+    rt.click("group-members");
+    run(&mut rt, 1.0);
     let there = dump(&rt);
     let named = |name: &str| there.matches(&format!("Some(\"{name}\")")).count();
     // Two in a row are one run; five minutes later it is another. The quote says whom it answers.

@@ -25,6 +25,7 @@ use crate::sheets;
 use crate::tree::{Filter, Row, Tab, archived, project_of, running, step_to};
 use crate::view::talk_key;
 use crate::writes::{self, End};
+use crate::{create, group};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -79,6 +80,14 @@ pub struct Need {
 const LISTED: Need = Need {
     met: |s| !s.model.listed().is_empty(),
     why: "act-no-session",
+    shown: false,
+};
+const GROUP_CHAT: Need = Need {
+    met: |s| {
+        let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
+        open.is_some_and(crate::view::is_group)
+    },
+    why: "act-no-group-chat",
     shown: false,
 };
 const CONVERSATION: Need = Need {
@@ -689,6 +698,22 @@ pub static ACTIONS: &[Action] = &[
         |s, tx| session::start(s, tx, None),
     ),
     act(
+        "chat-bot",
+        Group::Sessions,
+        "",
+        &["new", "new-bot"],
+        &[],
+        group::ask_bot,
+    ),
+    act(
+        "group-members",
+        Group::Conversation,
+        "",
+        &["group-members"],
+        &[GROUP_CHAT],
+        |s, _| s.bot.turned = !s.bot.turned,
+    ),
+    act(
         "selection-clear",
         Group::Sessions,
         "escape",
@@ -762,6 +787,14 @@ pub static ACTIONS: &[Action] = &[
         &["new", "new-project"],
         &[THIS_COMPUTER],
         |s, tx| project::pick_folder(s, tx, true),
+    ),
+    act(
+        "create-app",
+        Group::Project,
+        "",
+        &["new", "new-idea"],
+        &[THIS_COMPUTER],
+        create::open,
     ),
     act(
         "project-add",

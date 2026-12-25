@@ -111,8 +111,16 @@ fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         "panels-open",
         &icons::COLUMNS,
     );
-    let all = find.into_iter().chain(plan).chain([detail]);
-    all.chain(panels).collect()
+    let members = s.model.members().map(|m| {
+        let n = m.shown().map_or(0, |g| g.members.len() as u64);
+        let words = match n {
+            0 => s.i18n.t("act-group-members"),
+            n => s.i18n.ta("group-members", &[("n", n.into())]),
+        };
+        super::board::worded(s, k, "group-members", words)
+    });
+    let all = find.into_iter().chain(plan).chain(members.flatten());
+    all.chain([detail]).chain(panels).collect()
 }
 
 pub(super) fn conversation(
@@ -144,8 +152,10 @@ pub(super) fn conversation(
         .h_full()
         .min_h(0.0)
         .child(words)
-        .children(super::composer::composer(s, k, layer, key));
-    let room = crate::panel::area(s, window);
+        .children(super::composer::composer(s, k, layer, key))
+        .children(super::group::typing(s, k));
+    let (wide, high) = crate::panel::area(s, window);
+    let room = (wide - super::group::column_w(s, window), high);
     let beside = super::panel::beside(s, k, layer, key, room, talk);
     area.child(row().w_full().grow(1.0).shrink().min_h(0.0).child(beside))
         .children(super::panel::floating(s, k, layer, key, room))

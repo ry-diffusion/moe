@@ -129,6 +129,21 @@ const OTHERS: &[Part] = &[
     Part::new("composer-stop"),
     Part::new("map-copy"),
     Part::new("map-insert"),
+    // The dialog that calls a bot.
+    Part::new("bot-message"),
+    Part::new("bot-send"),
+    Part::new("bot-retry"),
+    Part::new("group-retry"),
+    // A new app.
+    Part::new("idea"),
+    Part::new("idea-folder"),
+    Part::new("idea-plan"),
+    Part::new("idea-own-folder"),
+    Part::new("idea-go"),
+    Part::new("idea-edit"),
+    Part::new("idea-retry"),
+    Part::new("setup-retry"),
+    Part::new("setup-board"),
 ];
 
 /// The same, one for each of many: how the key starts.
@@ -220,6 +235,14 @@ const MANY: &[Part] = &[
     Part::new("orch-send-"),
     Part::new("group-tools-"),
     Part::new("group-open-"),
+    // A member of a group chat, by its place; a bot and an example, by theirs.
+    Part::theirs("who-"),
+    Part::theirs("bot-pick-"),
+    Part::new("idea-example-"),
+    Part::new("setup-page-"),
+    Part::new("setup-run-"),
+    Part::new("setup-copy-"),
+    Part::new("setup-ok-"),
 ];
 
 /// The part with this key. Its name is from the source, so it can be logged: the key has folders and branches in it.
