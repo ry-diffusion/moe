@@ -101,10 +101,8 @@ impl Moe {
     /// A click on something a plugin drew.
     /// A press on the agent's own plugin band (Claude Code mods), sent back to its engine.
     pub fn agent_ui_press(&self, plugin: &str, handle: u64) {
-        let Some(s) = self.cur() else { return };
-        if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
-            tracing::info!(plugin, handle, "agent band press");
-            c.notify("_moe/ui_press", serde_json::json!({"sessionId": a, "plugin": plugin, "handle": handle}));
+        if let Some(s) = self.cur() {
+            s.press_agent_band(plugin, handle);
         }
     }
 

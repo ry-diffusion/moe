@@ -531,6 +531,15 @@ fn panel_control(session: &str) -> Vec<Command> {
         Command::GetBlastRadius { session_id: id() },
         Command::EndProcess { pid: 1, name: "init".into() },
         Command::RemoveWorktree { card: -1 },
+        Command::GetDesign { project: project(), doc: None },
+        Command::RenderDesign { project: project(), doc: "1".into(), frame: 1, scale: 1. },
+        Command::GetDesignLayers { project: project(), doc: "1".into(), frame: 1 },
+        Command::PickDesignLayer { project: project(), doc: "1".into(), layer: 1 },
+        Command::AddDesignComment { project: project(), doc: "1".into(), page: 1, frame: 1, x: 0., y: 0., text: "t".into() },
+        Command::ReplyDesignComment { project: project(), doc: "1".into(), comment: 1, text: "t".into() },
+        Command::ResolveDesignComment { project: project(), doc: "1".into(), comment: 1, resolved: true },
+        Command::GetSideChat { session_id: id() },
+        Command::SendSideChat { session_id: id(), message: "m".into() },
     ]
 }
 
@@ -539,6 +548,11 @@ fn panel_local(project: &str) -> Vec<Command> {
     vec![
         Command::SetProjectTasks { project: project.into(), text: "# SECRET".into() },
         Command::SetBlastRadius { on: false },
+        Command::PreviewDesign { project: project.into(), doc: "1".into() },
+        Command::GetPluginUi { session_id: None },
+        Command::GetPluginView { plugin: "p".into(), id: "v".into() },
+        Command::RunPluginAction { session_id: None, plugin: "p".into(), action: "SECRET".into() },
+        Command::PressAgentBand { session_id: "chat-634".into(), plugin: "p".into(), handle: 1 },
     ]
 }
 

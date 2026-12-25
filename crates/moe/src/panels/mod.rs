@@ -45,8 +45,8 @@ pub struct Panels {
     pub web_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub web_url: gpui::Entity<InputState>,
     pub web_picking: bool,
-    /// Main session → its side conversation.
-    pub side: HashMap<u64, u64>,
+    /// Main session → its side conversation, the Host's own map.
+    side: std::sync::Arc<std::sync::Mutex<HashMap<u64, u64>>>,
     pub side_input: gpui::Entity<TextareaState>,
     /// Alterações: (when read, files with +/−). What the pane remembers is `Ui::changes`.
     pub changes: Option<(Instant, Vec<(String, u64, u64)>)>,
@@ -70,7 +70,7 @@ pub struct Panels {
 }
 
 impl Panels {
-    pub fn new(window: &mut Window, cx: &mut Context<Moe>, placeholder: String, terms: moe_host::terminals::Terminals) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Moe>, placeholder: String, terms: moe_host::terminals::Terminals, side: std::sync::Arc<std::sync::Mutex<HashMap<u64, u64>>>) -> Self {
         Panels {
             terms,
             popup_focus: cx.focus_handle(),
@@ -81,7 +81,7 @@ impl Panels {
             web_bounds: Rc::new(Cell::new(Bounds::default())),
             web_url: cx.new(|cx| InputState::new(window, cx).placeholder("localhost:3000")),
             web_picking: false,
-            side: HashMap::new(),
+            side,
             side_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder(placeholder)),
             changes: None,
             change_diff: None,
@@ -97,6 +97,16 @@ impl Panels {
             design_source: None,
             res: taskmgr::State::default(),
         }
+    }
+}
+
+impl Panels {
+    pub(crate) fn sides(&self) -> std::sync::MutexGuard<'_, HashMap<u64, u64>> {
+        self.side.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn side_of(&self, main: u64) -> Option<u64> {
+        self.sides().get(&main).copied()
     }
 }
 

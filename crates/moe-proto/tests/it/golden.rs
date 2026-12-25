@@ -271,7 +271,33 @@ fn commands() -> Vec<Command> {
         Command::MeasureDisk,
         Command::EndProcess { pid: 4242, name: s("node") },
         Command::RemoveWorktree { card: 7 },
+        Command::GetDesign { project: s("/work/demo"), doc: Some(s("3")) },
+        Command::RenderDesign { project: s("/work/demo"), doc: s("3"), frame: 12, scale: 0.5 },
+        Command::GetDesignLayers { project: s("/work/demo"), doc: s("3"), frame: 12 },
+        Command::PickDesignLayer { project: s("/work/demo"), doc: s("3"), layer: 14 },
+        Command::AddDesignComment { project: s("/work/demo"), doc: s("3"), page: 1, frame: 12, x: 40.5, y: 8.0, text: s("Bigger") },
+        Command::ReplyDesignComment { project: s("/work/demo"), doc: s("3"), comment: 5, text: s("Done") },
+        Command::ResolveDesignComment { project: s("/work/demo"), doc: s("3"), comment: 5, resolved: true },
+        Command::PreviewDesign { project: s("/work/demo"), doc: s("3") },
+        Command::GetPluginUi { session_id: Some(s("a1b2c3")) },
+        Command::GetPluginView { plugin: s("deploys"), id: s("main") },
+        Command::RunPluginAction { session_id: Some(s("a1b2c3")), plugin: s("deploys"), action: s("refresh") },
+        Command::PressAgentBand { session_id: s("a1b2c3"), plugin: s("stats"), handle: 7 },
+        Command::GetSideChat { session_id: s("a1b2c3") },
+        Command::SendSideChat { session_id: s("a1b2c3"), message: s("What is this?") },
     ]
+}
+
+fn design_comment() -> DesignComment {
+    DesignComment { id: 5, author: s("Ana"), text: s("Bigger"), created: 1_700_000_000, resolved: false, frame: Some(12), at: Some((40.5, 8.0)), replies: vec![DesignReply { author: s("Moe"), text: s("Done"), created: 1_700_000_100 }] }
+}
+
+fn plugin_button() -> PluginButton {
+    PluginButton { label: s("Refresh"), action: s("refresh"), style: PluginButtonStyle::Primary, icon: Some(s("arrow-clockwise")), disabled: false }
+}
+
+fn plugin_view_info() -> PluginViewInfo {
+    PluginViewInfo { plugin: s("deploys"), id: s("main"), title: s("Deploys"), icon: Some(s("lightning")), badge: Some(PluginBadge { text: s("live"), color: PluginColor::Green }) }
 }
 
 fn github_board() -> GithubBoard {
@@ -344,6 +370,41 @@ fn replies() -> Vec<Reply> {
         Reply::MachineUse(MachineUse { owners: vec![OwnerUse { kind: OwnerKind::Session, name: s("Fix auth"), session_id: Some(s("a1b2c3")), tab: None, project: Some(s("/work/demo")), cpu: 12.5, mem: 1_048_576, processes: vec![ProcessUse { pid: 4242, depth: 1, name: s("node"), label: s("node …/server.js"), cpu: 12.5, mem: 1_048_576, can_end: true }] }], worktrees: vec![WorktreeInfo { card: 7, code: s("DEMO-7"), project: s("/work/demo"), branch: s("moe/DEMO-7"), done: true }] }),
         Reply::DiskSizes(DiskSizes { worktrees: vec![WorktreeSize { card: 7, bytes: 1_048_576 }], builds: vec![BuildSize { dir: s("/work/demo/target"), project: s("/work/demo"), card: None, kind: s("project"), occupied: 2_097_152, freed: 1_048_576 }], builds_total: 2_097_152 }),
         Reply::ProcessEnded(ProcessEnded { ended: 2, of: 2 }),
+        Reply::Design(Design { docs: vec![DesignDoc { id: s("3"), name: s("App"), active: true }], doc: s("3"), revision: 99, current_page: Some(1), pages: vec![DesignPage { id: 1, name: s("Screens"), frames: vec![DesignPageFrame { id: 12, name: s("Home"), width: 390.0, height: 844.0 }] }], comments: vec![design_comment()], live: true }),
+        Reply::DesignImage(DesignImage { data: s("iVBORw0KGgo="), scale: 0.5 }),
+        Reply::DesignLayers(DesignLayers { layers: vec![DesignLayer { id: 12, name: s("Home"), kind: s("FRAME"), x: 0.0, y: 0.0, w: 390.0, h: 844.0 }], truncated: false }),
+        Reply::DesignComments(DesignComments { comments: vec![design_comment()] }),
+        Reply::PluginUi(PluginUi {
+            revision: 4,
+            bands: vec![PluginBand { plugin: s("stats"), id: s("b"), chips: vec![PluginChip { label: s("Lite"), on: true, action: s("lite") }], buttons: vec![plugin_button()], metrics: vec![PluginStat { label: s("cost"), value: s("0.50"), sub: Some(s("2 turns")), color: None }], notice: Some(PluginNotice { text: s("New"), buttons: vec![] }) }],
+            panels: vec![PluginPanel { plugin: s("stats"), id: s("p"), title: s("Stats"), items: vec![PluginItem { text: s("ok"), color: PluginColor::Green, action: None }], action: Some(s("open")) }],
+            views: vec![plugin_view_info()],
+            busy: vec![s("deploys")],
+            agent_band: Some(s(r#"{"type":"Text","props":{"text":"hi"}}"#)),
+        }),
+        Reply::PluginView(PluginView {
+            info: plugin_view_info(),
+            subtitle: Some(s("demo")),
+            header_actions: vec![plugin_button()],
+            sections: vec![PluginSection {
+                title: Some(s("Now")),
+                meta: None,
+                blocks: vec![
+                    PluginBlock::Chips(vec![PluginChip { label: s("prod"), on: false, action: s("env") }]),
+                    PluginBlock::Banner { title: s("Protected"), detail: None, color: PluginColor::Amber, buttons: vec![] },
+                    PluginBlock::Stats(vec![PluginStat { label: s("pods"), value: s("3"), sub: None, color: Some(PluginColor::Red) }]),
+                    PluginBlock::Actions(vec![plugin_button()]),
+                    PluginBlock::Rows(vec![PluginRow { title: s("api"), subtitle: None, meta: Some(s("1 min")), badge: Some(PluginBadge { text: s("up"), color: PluginColor::Green }), dot: Some(PluginColor::Accent), selected: true, action: Some(s("pick")), actions: vec![] }]),
+                    PluginBlock::Facts(vec![PluginFact { key: s("sha"), value: s("abc"), mono: true }]),
+                    PluginBlock::Code { title: Some(s("log")), text: s("started") },
+                    PluginBlock::Text(s("text")),
+                    PluginBlock::Empty { icon: None, title: s("Nothing"), body: None, status: None, actions: vec![] },
+                ],
+            }],
+            truncated: false,
+        }),
+        Reply::PluginActed(PluginActed { effects: vec![PluginEffect::Copy { text: s("abc") }, PluginEffect::Open { target: s("https://example.com") }, PluginEffect::ShowView { plugin: s("deploys"), id: s("main") }] }),
+        Reply::SideChat(SideChat { session_id: Some(s("d4e5f6")) }),
         Reply::Unknown,
     ]
 }

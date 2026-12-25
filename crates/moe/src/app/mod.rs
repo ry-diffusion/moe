@@ -366,7 +366,7 @@ impl Moe {
         let plugins = moe_plugins::Host::start(&builtin_dir, &user_dir, &s.plugins, &s.plugin_approved, lang.code());
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
         let h = moe_host::lifecycle::boot_host(&s, lang, plugins, boot);
-        let (done, terminals, blast_radius) = (h.done.clone(), h.terminals.clone(), h.blast_radius.clone());
+        let (done, terminals, sides, blast_radius) = (h.done.clone(), h.terminals.clone(), h.sides.clone(), h.blast_radius.clone());
         let host_actor = moe_host::actor::HostActor::start(h);
         // The in-process hub is served on the actor's thread after each message (card #502): a client's command wakes it.
         let (hub, hub_shell) = (crate::client::Hub::default(), Arc::new(std::sync::Mutex::new(Vec::new())));
@@ -474,7 +474,7 @@ impl Moe {
             placeholder: String::new(),
             layouts: HashMap::new(),
             pane_flex: moe_host::store::read("pane flex", |db| db.setting("pane_flex")).flatten().and_then(|v| v.parse().ok()).unwrap_or(0.8),
-            panels: crate::panels::Panels::new(window, cx, side_placeholder, terminals),
+            panels: crate::panels::Panels::new(window, cx, side_placeholder, terminals, sides),
             idle_compaction_enabled: moe_host::session::idle_compaction_enabled(),
             sidebar_search: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(sb_search_ph)),
             chat_find: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(chat_find_ph)),

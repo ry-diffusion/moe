@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use moe_core::tasks::record::State;
 use moe_host::run_task;
-use moe_proto::{Changes, Command, ErrorCode, LineComment, MachineUse, OwnerKind, OwnerUse, ProjectTasksReply, Reason, Reply, TermScreen, TermTabView};
+use moe_proto::{Changes, Design, PluginColor, Command, ErrorCode, LineComment, MachineUse, OwnerKind, OwnerUse, ProjectTasksReply, Reason, Reply, TermScreen, TermTabView};
 
 use crate::board_1125::{add, load, to_lane};
 use crate::stage2_1124::{Rig, rig, s};
@@ -456,4 +456,221 @@ fn a_checkout_goes_only_when_its_card_is_done_and_nothing_is_unsaved() {
     assert!(!tree.exists());
     assert!(git(&dir, &["log", "--format=%s", "moe/a"]).contains("new.txt"), "the branch keeps the work");
     r.refused(remove(card), ErrorCode::NotFound, Reason::WorktreeMissing);
+}
+
+/// A `FigCraft` that answers like the app's control socket: one document, "3", with one comment. `dir` is its control folder.
+fn figcraft(dir: &Path, big: bool) -> std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> {
+    use std::io::{BufRead as _, Write as _};
+    std::fs::create_dir_all(dir).unwrap();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::fs::write(dir.join(format!("{port}.token")), "t").unwrap();
+    std::fs::write(dir.join(format!("{port}.pid")), std::process::id().to_string()).unwrap();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let log = asked.clone();
+    std::thread::Builder::new()
+        .name("fake-figcraft".into())
+        .spawn(move || {
+            for c in l.incoming().map_while(Result::ok) {
+                let log = log.clone();
+                std::thread::Builder::new()
+                    .name("fake-figcraft-conn".into())
+                    .spawn(move || {
+                        let mut w = c.try_clone().unwrap();
+                        for line in std::io::BufReader::new(c).lines().map_while(Result::ok) {
+                            let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+                            let p = &v["params"];
+                            let result = match (v["method"].as_str().unwrap(), p["command"].as_str().unwrap_or_default()) {
+                                (_, "doc.list") => serde_json::json!([{"id": 3, "name": "App", "path": "/work/app.figcraft", "active": true}]),
+                                ("document.inspect", _) => serde_json::json!({"currentPage": 1, "pages": [{"id": 1, "name": "Screens", "children": [{"id": 12, "name": "Home", "width": 390, "height": 844}]}]}),
+                                (_, "comment.list") => serde_json::json!({"comments": [{"id": 5, "text": "Bigger", "author": "Ana", "created": 7, "frame": 12, "x": 1.5, "y": 2, "replies": []}]}),
+                                ("ui.render", _) => {
+                                    // As big as the scale asks for, when `big`.
+                                    let side = p["scale"].as_f64().unwrap() * 1000.;
+                                    let n = if big { (side * side * 4.) as usize } else { 8 };
+                                    serde_json::json!({"data": base64::engine::general_purpose::STANDARD.encode(vec![7u8; n])})
+                                }
+                                ("node.get", _) => serde_json::json!({"id": 12, "name": "Home", "type": "FRAME", "width": 390, "height": 844, "absoluteBounds": {"x": 0, "y": 0, "width": 390, "height": 844}}),
+                                _ => serde_json::Value::Null,
+                            };
+                            let id = v["id"].clone();
+                            log.lock().unwrap().push(v);
+                            writeln!(w, "{}", serde_json::json!({"id": id, "ok": true, "result": result})).unwrap();
+                        }
+                    })
+                    .unwrap();
+            }
+        })
+        .unwrap();
+    asked
+}
+
+fn control_dir(dir: &Path) {
+    // SAFETY: nextest runs each test in its own process, and nothing else reads the environment yet.
+    #[allow(unsafe_code)]
+    unsafe {
+        std::env::set_var("FIGCRAFT_CONTROL_DIR", dir);
+    }
+}
+
+fn design(r: &mut Rig, project: &str, doc: Option<&str>) -> Design {
+    match r.ask(Command::GetDesign { project: s(project), doc: doc.map(s) }) {
+        Ok(Reply::Design(d)) => d,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_design_is_seen_compared_and_commented() {
+    let dir = moe_tmp::TempPath::new("moe-1105-fig", "");
+    control_dir(&dir);
+    let mut r = rig("1105-fig", false);
+    let p = r.path("proj-a");
+    let doc = || s("3");
+    r.refused(Command::GetDesign { project: p.clone(), doc: None }, ErrorCode::NotAvailable, Reason::DesignUnavailable);
+    let asked = figcraft(&dir, true);
+    let d = design(&mut r, &p, None);
+    assert_eq!((d.doc.as_str(), d.live, d.pages[0].frames[0].id, d.comments[0].at), ("3", true, 12, Some((1.5, 2.))));
+    // A card's link names the document by its file.
+    assert_eq!(design(&mut r, &p, Some("/work/app.figcraft")).doc, "3");
+
+    let size = |r: &mut Rig, scale| match r.ask(Command::RenderDesign { project: p.clone(), doc: s("3"), frame: 12, scale }) {
+        Ok(Reply::DesignImage(i)) => (i.data.len(), i.scale),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(size(&mut r, 0.1).1, 0.1);
+    let (len, scale) = size(&mut r, 2.);
+    assert!(len < 1024 * 1024 && scale < 2., "a large picture is made smaller to fit in a frame: {len} at {scale}");
+
+    match r.ask(Command::GetDesignLayers { project: p.clone(), doc: doc(), frame: 12 }) {
+        Ok(Reply::DesignLayers(l)) => assert_eq!((l.layers.len(), l.layers[0].kind.as_str(), l.truncated), (1, "FRAME", false)),
+        other => panic!("{other:?}"),
+    }
+    match r.ask(Command::PickDesignLayer { project: p.clone(), doc: doc(), layer: 12 }) {
+        Ok(Reply::Message(m)) => assert!(m.message.contains("390×844"), "{}", m.message),
+        other => panic!("{other:?}"),
+    }
+    let reply = |text: &str| Command::ReplyDesignComment { project: p.clone(), doc: s("3"), comment: 5, text: s(text) };
+    let add = |text: &str| Command::AddDesignComment { project: p.clone(), doc: s("3"), page: 1, frame: 12, x: 4., y: 5., text: s(text) };
+    for cmd in [reply("ok"), add("here"), Command::ResolveDesignComment { project: p.clone(), doc: doc(), comment: 5, resolved: true }] {
+        assert!(matches!(r.ask(cmd), Ok(Reply::DesignComments(c)) if c.comments.len() == 1));
+    }
+    r.ok(Command::PreviewDesign { project: p.clone(), doc: doc() });
+    let sent: Vec<(String, serde_json::Value)> = asked.lock().unwrap().iter().filter_map(|v| Some((v["params"]["command"].as_str()?.to_string(), v["params"].clone()))).collect();
+    let got = |c: &str| sent.iter().find(|(n, _)| n == c).unwrap_or_else(|| panic!("no {c}")).1.clone();
+    assert_eq!(got("comment.reply")["params"], serde_json::json!({"id": 5, "text": "ok"}));
+    assert!(got("comment.reply").get("agent").is_none(), "the user's own words are not signed by an agent");
+    assert_eq!(got("comment.resolve")["params"]["resolved"], true);
+    assert_eq!(got("comment.add")["params"]["anchor"], 12);
+    got("select.set");
+    got("proto.preview");
+
+    r.refused(reply("  "), ErrorCode::BadRequest, Reason::EmptyMessage);
+    r.refused(add(""), ErrorCode::BadRequest, Reason::EmptyMessage);
+    // A path of the client's own never reaches the app.
+    let before = asked.lock().unwrap().len();
+    let other = || s("/etc/passwd");
+    for cmd in [
+        Command::GetDesign { project: p.clone(), doc: Some(other()) },
+        Command::RenderDesign { project: p.clone(), doc: other(), frame: 1, scale: 1. },
+        Command::GetDesignLayers { project: p.clone(), doc: other(), frame: 1 },
+        Command::PickDesignLayer { project: p.clone(), doc: other(), layer: 1 },
+        Command::AddDesignComment { project: p.clone(), doc: other(), page: 1, frame: 1, x: 0., y: 0., text: s("t") },
+        Command::ReplyDesignComment { project: p.clone(), doc: other(), comment: 1, text: s("t") },
+        Command::ResolveDesignComment { project: p.clone(), doc: other(), comment: 1, resolved: true },
+        Command::PreviewDesign { project: p.clone(), doc: other() },
+    ] {
+        r.refused(cmd, ErrorCode::NotFound, Reason::DocumentNotFound);
+    }
+    assert!(asked.lock().unwrap()[before..].iter().all(|v| v["params"]["command"] == "doc.list"), "only the list of documents was asked");
+    r.refused(Command::GetDesign { project: s("/nobody"), doc: None }, ErrorCode::NotFound, Reason::ProjectNotFound);
+}
+
+#[test]
+fn what_plugins_draw_is_read_and_only_that_can_be_pressed() {
+    use moe_plugins::wit_ui as wit;
+    let mut r = rig("1105-plug", false);
+    let key = s("1105-plug-1");
+    let button = |action: &str, disabled| wit::ViewButton { label: s("Go"), action: s(action), style: wit::ButtonStyle::Danger, icon: None, disabled };
+    let view = wit::View {
+        title: s("Deploys"),
+        subtitle: None,
+        icon: None,
+        badge: Some(wit::Badge { text: s("live"), color: wit::Color::Green }),
+        header_actions: vec![button("refresh", false), button("off", true)],
+        sections: vec![wit::Section { title: None, meta: None, blocks: vec![wit::Block::Code(wit::CodeBlock { title: None, text: "é".repeat(400_000) }), wit::Block::Text(s("after"))] }],
+    };
+    let band = wit::Band { chips: vec![wit::Chip { label: s("Lite"), on: true, action: s("lite") }], buttons: vec![], metrics: vec![wit::Metric { label: s("cost"), value: s("1"), sub: None }], notice: None };
+    let k = key.clone();
+    r.host(move |h| {
+        // The search for plugins, which finds none, ends by writing the list.
+        assert!(h.plugins.wait_ready(Duration::from_secs(60)));
+        {
+            let mut sh = h.plugins.shared.lock().unwrap();
+            sh.bands.insert((s("deploys"), s("b")), band);
+            sh.views.insert((s("deploys"), s("v")), view);
+            sh.plugins.push(moe_plugins::Manifest { name: s("deploys"), version: s("1.0.0"), description: String::new(), permissions: vec![s("ui")], every: 0, api: None, icon: None, builtin: true, dir: None, enabled: true, error: None });
+        }
+        let x = h.sessions.iter_mut().find(|x| x.key == k).unwrap();
+        x.t.above_prompt = Some(std::sync::Arc::new(serde_json::json!({"type": "Box", "children": [{"type": "Button", "press": {"plugin": "stats", "handle": 7}}]})));
+    });
+    match r.ask(Command::GetPluginUi { session_id: Some(key.clone()) }) {
+        Ok(Reply::PluginUi(u)) => {
+            assert_eq!((u.bands[0].chips[0].action.as_str(), u.bands[0].metrics[0].label.as_str(), u.views[0].title.as_str()), ("lite", "cost", "Deploys"));
+            let tree: serde_json::Value = serde_json::from_str(&u.agent_band.unwrap()).unwrap();
+            assert_eq!(tree["children"][0]["press"]["handle"], 7);
+        }
+        other => panic!("{other:?}"),
+    }
+    match r.ask(Command::GetPluginView { plugin: s("deploys"), id: s("v") }) {
+        Ok(Reply::PluginView(v)) => {
+            assert_eq!(v.info.badge.as_ref().unwrap().color, PluginColor::Green);
+            assert!(v.truncated && serde_json::to_string(&v).unwrap().len() < 1024 * 1024, "a long log still fits in a frame");
+        }
+        other => panic!("{other:?}"),
+    }
+    let act = |plugin: &str, action: &str| Command::RunPluginAction { session_id: Some(s("1105-plug-1")), plugin: s(plugin), action: s(action) };
+    r.refused(act("deploys", "delete-everything"), ErrorCode::Conflict, Reason::PluginActionGone);
+    r.refused(act("deploys", "off"), ErrorCode::Conflict, Reason::PluginActionGone);
+    r.refused(act("nobody", "lite"), ErrorCode::NotAvailable, Reason::PluginStopped);
+    // On the screen, but its worker is not there: the press says so instead of nothing.
+    r.refused(act("deploys", "lite"), ErrorCode::NotAvailable, Reason::PluginStopped);
+    r.refused(Command::GetPluginView { plugin: s("deploys"), id: s("x") }, ErrorCode::NotFound, Reason::ViewNotFound);
+    r.refused(Command::GetPluginUi { session_id: Some(s("nobody")) }, NOBODY.0, NOBODY.1);
+    let press = |key: &str, handle| Command::PressAgentBand { session_id: s(key), plugin: s("stats"), handle };
+    r.refused(press("nobody", 7), NOBODY.0, NOBODY.1);
+    r.refused(press(&key, 8), ErrorCode::Conflict, Reason::PluginActionGone);
+    r.refused(press(&key, 7), ErrorCode::Conflict, Reason::AgentStopped);
+}
+
+#[test]
+fn the_side_chat_is_one_quiet_session_beside_the_main_one() {
+    let mut r = rig("1105-side", false);
+    r.host(|h| {
+        h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2);
+        h.sessions.iter_mut().find(|x| x.key == "1105-side-1").unwrap().t.push_user("the main question".into(), vec![]);
+    });
+    let get = |key: &str| Command::GetSideChat { session_id: s(key) };
+    let send = |key: &str, m: &str| Command::SendSideChat { session_id: s(key), message: s(m) };
+    let side = |r: &mut Rig, cmd| match r.ask(cmd) {
+        Ok(Reply::SideChat(c)) => c.session_id,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(side(&mut r, get("1105-side-1")), None);
+    r.refused(send("1105-side-1", " "), ErrorCode::BadRequest, Reason::EmptyMessage);
+    r.refused(send("nobody", "hi"), NOBODY.0, NOBODY.1);
+    r.refused(get("nobody"), NOBODY.0, NOBODY.1);
+    let key = side(&mut r, send("1105-side-1", "what is this?")).unwrap();
+    assert_eq!(side(&mut r, get("1105-side-1")).as_deref(), Some(key.as_str()));
+    let k = key.clone();
+    let (role, title, mode, parent) = r.host(move |h| {
+        let main = h.sessions.iter().find(|x| x.key == "1105-side-1").unwrap().id;
+        let x = h.sessions.iter().find(|x| x.key == k).unwrap();
+        (x.role.clone(), x.title.clone(), x.perm_mode.clone(), x.parent == Some(main))
+    });
+    assert!(role == "side" && title.starts_with('↳') && parent && !matches!(mode.as_str(), "auto" | "bypassPermissions"), "{role} {title} {mode}");
+    assert_eq!(side(&mut r, send("1105-side-1", "and this?")).as_deref(), Some(key.as_str()), "the second message goes to the same one");
+    let k = key.clone();
+    r.host(move |h| h.sessions.iter_mut().find(|x| x.key == k).unwrap().running = true);
+    r.refused(send("1105-side-1", "more"), ErrorCode::Conflict, Reason::SideChatBusy);
 }

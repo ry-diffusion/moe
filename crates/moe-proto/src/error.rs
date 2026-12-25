@@ -207,6 +207,18 @@ pub enum Reason {
     CardNotDone,
     /// The checkout has changes that are not committed.
     WorktreeDirty,
+    /// The document is not one of those open in the design tool.
+    DocumentNotFound,
+    /// The plugin is off, or it stopped after an error.
+    PluginStopped,
+    /// What was pressed is not on the screen any more.
+    PluginActionGone,
+    /// No plugin draws this screen now.
+    ViewNotFound,
+    /// The agent of the session is not running.
+    AgentStopped,
+    /// The side chat is still answering.
+    SideChatBusy,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

@@ -264,3 +264,340 @@ pub struct ProcessEnded {
     pub ended: usize,
     pub of: usize,
 }
+
+/// A document `FigCraft` has open, or the project's file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignDoc {
+    pub id: String,
+    pub name: String,
+    /// The one in front.
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesignPage {
+    pub id: i64,
+    pub name: String,
+    pub frames: Vec<DesignPageFrame>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesignPageFrame {
+    pub id: i64,
+    pub name: String,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignReply {
+    pub author: String,
+    pub text: String,
+    /// Unix seconds, 0 when unknown.
+    pub created: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesignComment {
+    pub id: i64,
+    pub author: String,
+    pub text: String,
+    /// Unix seconds, 0 when unknown.
+    pub created: i64,
+    pub resolved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<i64>,
+    /// Where its pin is, in the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<(f64, f64)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<DesignReply>,
+}
+
+/// `GetDesign`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Design {
+    pub docs: Vec<DesignDoc>,
+    /// The one the rest is about.
+    pub doc: String,
+    /// Changes when the document does: a picture is asked again only then.
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_page: Option<i64>,
+    pub pages: Vec<DesignPage>,
+    pub comments: Vec<DesignComment>,
+    /// The app is running: layers, comments and the prototype need it.
+    pub live: bool,
+}
+
+/// `RenderDesign`: a PNG.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesignImage {
+    /// Standard base64.
+    pub data: String,
+    /// Smaller than the one asked for when the picture did not fit in one answer.
+    pub scale: f32,
+}
+
+/// The box of a layer, in the page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesignLayer {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// `GetDesignLayers`: a parent before its children, back to front.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesignLayers {
+    pub layers: Vec<DesignLayer>,
+    pub truncated: bool,
+}
+
+/// What `AddDesignComment`, `ReplyDesignComment` and `ResolveDesignComment` answer: the comments after it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DesignComments {
+    pub comments: Vec<DesignComment>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginColor {
+    Accent,
+    Red,
+    Amber,
+    Green,
+    Muted,
+    /// A colour from a newer daemon.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginButtonStyle {
+    Primary,
+    #[default]
+    Secondary,
+    Danger,
+    Ghost,
+    /// A style from a newer daemon.
+    #[serde(other)]
+    Unknown,
+}
+
+/// `action` goes back in `RunPluginAction`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginButton {
+    pub label: String,
+    pub action: String,
+    #[serde(default)]
+    pub style: PluginButtonStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginChip {
+    pub label: String,
+    pub on: bool,
+    pub action: String,
+}
+
+/// A number with its label.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginStat {
+    pub label: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<PluginColor>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginNotice {
+    pub text: String,
+    pub buttons: Vec<PluginButton>,
+}
+
+/// What a plugin shows by the composer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginBand {
+    pub plugin: String,
+    pub id: String,
+    pub chips: Vec<PluginChip>,
+    pub buttons: Vec<PluginButton>,
+    pub metrics: Vec<PluginStat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<PluginNotice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginItem {
+    pub text: String,
+    pub color: PluginColor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+}
+
+/// A plugin's section of the sidebar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginPanel {
+    pub plugin: String,
+    pub id: String,
+    pub title: String,
+    pub items: Vec<PluginItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginBadge {
+    pub text: String,
+    pub color: PluginColor,
+}
+
+/// A plugin's screen, as a list names it; `GetPluginView` has what is in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginViewInfo {
+    pub plugin: String,
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<PluginBadge>,
+}
+
+/// `GetPluginUi`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginUi {
+    /// Changes when any of it does.
+    pub revision: u64,
+    pub bands: Vec<PluginBand>,
+    pub panels: Vec<PluginPanel>,
+    pub views: Vec<PluginViewInfo>,
+    /// The plugins at work now.
+    pub busy: Vec<String>,
+    /// The band the session's own agent draws: the tree it sent, as JSON text. `PressAgentBand` presses its buttons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_band: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginRow {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<PluginBadge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dot: Option<PluginColor>,
+    #[serde(default)]
+    pub selected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<PluginButton>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginFact {
+    pub key: String,
+    pub value: String,
+    pub mono: bool,
+}
+
+/// A piece of a plugin's screen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum PluginBlock {
+    Chips(Vec<PluginChip>),
+    Banner {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        color: PluginColor,
+        buttons: Vec<PluginButton>,
+    },
+    Stats(Vec<PluginStat>),
+    Actions(Vec<PluginButton>),
+    Rows(Vec<PluginRow>),
+    Facts(Vec<PluginFact>),
+    Code {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        text: String,
+    },
+    Text(String),
+    Empty {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
+        actions: Vec<PluginButton>,
+    },
+    /// A piece from a newer daemon.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginSection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<String>,
+    pub blocks: Vec<PluginBlock>,
+}
+
+/// `GetPluginView`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginView {
+    pub info: PluginViewInfo,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    pub header_actions: Vec<PluginButton>,
+    pub sections: Vec<PluginSection>,
+    /// It has more than fits in one answer.
+    pub truncated: bool,
+}
+
+/// What a plugin asks of the window where its button was pressed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum PluginEffect {
+    Copy { text: String },
+    /// A page or a file, that the plugin's permissions let it open.
+    Open { target: String },
+    ShowView { plugin: String, id: String },
+    /// An effect from a newer daemon.
+    #[serde(other)]
+    Unknown,
+}
+
+/// `RunPluginAction`: the plugin ended its work.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginActed {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<PluginEffect>,
+}
+
+/// The conversation beside a session's, when it has one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SideChat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}

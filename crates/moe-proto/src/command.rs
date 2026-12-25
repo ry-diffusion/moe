@@ -606,6 +606,45 @@ pub enum Command {
     EndProcess { pid: u32, name: String },
     /// Deletes the checkout of a done card. Refused while it has changes that are not committed.
     RemoveWorktree { card: i64 },
+
+    // The Design pane (card MOE-1105). Only what is open in `FigCraft` on the host's computer, or the project's own file.
+    /// The documents and what is in one of them: `doc` by its id, else the one in front.
+    GetDesign {
+        project: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        doc: Option<String>,
+    },
+    /// A picture of one frame, for the pane and for comparing.
+    RenderDesign { project: String, doc: String, frame: i64, scale: f32 },
+    GetDesignLayers { project: String, doc: String, frame: i64 },
+    /// Selects a layer in the app and answers what it looks like, in a line.
+    PickDesignLayer { project: String, doc: String, layer: i64 },
+    /// As the user, pinned at a point of the page.
+    AddDesignComment { project: String, doc: String, page: i64, frame: i64, x: f64, y: f64, text: String },
+    ReplyDesignComment { project: String, doc: String, comment: i64, text: String },
+    ResolveDesignComment { project: String, doc: String, comment: i64, resolved: bool },
+    /// Opens the prototype on the host's own screen.
+    PreviewDesign { project: String, doc: String },
+
+    // What plugins draw (card MOE-1105).
+    GetPluginUi {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+    GetPluginView { plugin: String, id: String },
+    /// A press on something the plugin draws now; answered when the plugin ended its work.
+    RunPluginAction {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        plugin: String,
+        action: String,
+    },
+    PressAgentBand { session_id: String, plugin: String, handle: u64 },
+
+    // The side chat (card MOE-1105): a session of its own, read and answered like any other.
+    GetSideChat { session_id: String },
+    /// Starts it on the first message, with the conversation so far as its context.
+    SendSideChat { session_id: String, message: String },
 }
 
 impl Command {
@@ -635,6 +674,7 @@ impl Command {
         "list_term_tabs", "read_term", "open_task_terminal", "list_project_tasks", "run_task", "set_project_tasks",
         "get_changes", "get_file_diff", "stage_changes", "commit_changes", "push_changes", "get_pull_request_page", "review_changes", "get_blast_radius", "set_blast_radius",
         "get_machine_use", "measure_disk", "end_process", "remove_worktree",
+        "get_design", "render_design", "get_design_layers", "pick_design_layer", "add_design_comment", "reply_design_comment", "resolve_design_comment", "preview_design", "get_plugin_ui", "get_plugin_view", "run_plugin_action", "press_agent_band", "get_side_chat", "send_side_chat",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -776,6 +816,20 @@ impl Command {
             Command::MeasureDisk => "measure_disk",
             Command::EndProcess { .. } => "end_process",
             Command::RemoveWorktree { .. } => "remove_worktree",
+            Command::GetDesign { .. } => "get_design",
+            Command::RenderDesign { .. } => "render_design",
+            Command::GetDesignLayers { .. } => "get_design_layers",
+            Command::PickDesignLayer { .. } => "pick_design_layer",
+            Command::AddDesignComment { .. } => "add_design_comment",
+            Command::ReplyDesignComment { .. } => "reply_design_comment",
+            Command::ResolveDesignComment { .. } => "resolve_design_comment",
+            Command::PreviewDesign { .. } => "preview_design",
+            Command::GetPluginUi { .. } => "get_plugin_ui",
+            Command::GetPluginView { .. } => "get_plugin_view",
+            Command::RunPluginAction { .. } => "run_plugin_action",
+            Command::PressAgentBand { .. } => "press_agent_band",
+            Command::GetSideChat { .. } => "get_side_chat",
+            Command::SendSideChat { .. } => "send_side_chat",
         }
     }
 }

@@ -152,7 +152,18 @@ pub fn need(c: &Command) -> Need {
         | Command::GetMachineUse
         | Command::MeasureDisk
         | Command::EndProcess { .. }
-        | Command::RemoveWorktree { .. } => Need::Control,
+        | Command::RemoveWorktree { .. }
+        | Command::GetDesign { .. }
+        | Command::RenderDesign { .. }
+        | Command::GetDesignLayers { .. }
+        | Command::PickDesignLayer { .. }
+        | Command::AddDesignComment { .. }
+        | Command::ReplyDesignComment { .. }
+        | Command::ResolveDesignComment { .. }
+        | Command::GetSideChat { .. }
+        | Command::SendSideChat { .. } => Need::Control,
+        // Card MOE-1105: the prototype opens on the host's own screen, and what plugins draw is not for other devices yet (ADR 0049 section 2).
+        Command::PreviewDesign { .. } | Command::GetPluginUi { .. } | Command::GetPluginView { .. } | Command::RunPluginAction { .. } | Command::PressAgentBand { .. } => Need::LocalOnly,
         // Card MOE-1105: the commands a project runs are its settings.
         Command::SetProjectTasks { .. } | Command::SetBlastRadius { .. } => Need::LocalOnly,
         // Settings writes (ADR 0049 section 7.12). `restart_app` and plugin management are not in the protocol at all.
@@ -239,6 +250,9 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::PushChanges { session_id }
         | Command::GetPullRequestPage { session_id }
         | Command::ReviewChanges { session_id, .. }
+        | Command::GetSideChat { session_id }
+        | Command::SendSideChat { session_id, .. }
+        | Command::PressAgentBand { session_id, .. }
         | Command::GetBlastRadius { session_id } => Some(format!("session:{session_id}")),
         Command::CancelTask { task, .. } | Command::ReadTaskOutput { task, .. } | Command::OpenTaskTerminal { task, .. } => Some(format!("task:{task}")),
         Command::ListDir { path } => Some(format!("cwd:{path}")),
@@ -271,6 +285,14 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::SetGithubBoard { project, .. }
         | Command::PreviewGithubBoard { project }
         | Command::ListProjectTasks { project }
+        | Command::GetDesign { project, .. }
+        | Command::RenderDesign { project, .. }
+        | Command::GetDesignLayers { project, .. }
+        | Command::PickDesignLayer { project, .. }
+        | Command::AddDesignComment { project, .. }
+        | Command::ReplyDesignComment { project, .. }
+        | Command::ResolveDesignComment { project, .. }
+        | Command::PreviewDesign { project, .. }
         | Command::SetProjectTasks { project, .. } => Some(format!("project:{project}")),
         Command::SetMachineWorkerLimit { machine, .. } => Some(format!("machine:{machine}")),
         Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
@@ -297,6 +319,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::NewSession { cwd, .. } => Some(format!("cwd:{cwd}")),
         Command::TermOpen { cwd, .. } => cwd.as_ref().map(|c| format!("cwd:{c}")),
         Command::CouncilOverturn { decision } => Some(format!("decision:{decision}")),
+        Command::GetPluginView { plugin, .. } | Command::RunPluginAction { plugin, .. } => Some(format!("plugin:{plugin}")),
         Command::EndProcess { pid, .. } => Some(format!("process:{pid}")),
         Command::PauseWatcher { id, .. } | Command::RemoveWatcher { id } => Some(format!("watcher:{id}")),
         Command::UploadChunk { upload_id, .. } | Command::UploadFinish { upload_id, .. } => Some(format!("upload:{upload_id}")),

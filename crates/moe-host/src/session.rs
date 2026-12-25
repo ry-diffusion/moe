@@ -343,6 +343,14 @@ pub fn ago(t: std::time::SystemTime) -> String {
 }
 
 impl Session {
+    /// A press on the band the agent drew, sent back to its engine. False when no agent runs.
+    pub fn press_agent_band(&self, plugin: &str, handle: u64) -> bool {
+        let (Some(c), Some(a)) = (&self.client, &self.acp_id) else { return false };
+        tracing::info!(plugin, handle, "agent band press");
+        c.notify("_moe/ui_press", serde_json::json!({"sessionId": a, "plugin": plugin, "handle": handle}));
+        true
+    }
+
     pub fn new(id: u64, agent: AgentKind, cwd: PathBuf, level: Level) -> Self {
         Session {
             id,

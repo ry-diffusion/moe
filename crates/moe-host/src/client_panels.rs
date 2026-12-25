@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use moe_core::changes::{Deny, GitStatusInfo, PrCli, commit_args, commit_gate, is_base_branch, pr_cli_for_remote, pr_page, push_args, stage_args, unstage_args};
 use moe_core::resources::{BuildFolder, BuildKind, DiskUse, Entry, Owner, Proc};
-use moe_proto::{BuildSize, ChangedFile, Changes, Command, DiskSizes, ErrorCode, FileDiff, LineComment, MachineUse, MessageReply, OwnerKind, OwnerUse, ProcessEnded, ProcessUse, ProjectTask, ProjectTasksReply, ProtoError, PullRequestPage, Reason, Reply, RequestId, TaskStarted, TermOpened, TermRun, TermScreen, TermTabView, TermTabs, WorktreeInfo, WorktreeSize};
+use moe_proto::{BuildSize, ChangedFile, Changes, Command, DiskSizes, ErrorCode, FileDiff, LineComment, MachineUse, MessageReply, OwnerKind, OwnerUse, ProcessEnded, ProcessUse, ProjectTask, ProjectTasksReply, ProtoError, PullRequestPage, Reason, Reply, RequestId, SideChat, TaskStarted, TermOpened, TermRun, TermScreen, TermTabView, TermTabs, WorktreeInfo, WorktreeSize};
 
 use crate::actor::HostHandle;
 use crate::changes;
@@ -68,6 +68,20 @@ pub(crate) fn is_panel_command(cmd: &Command) -> bool {
             | Command::MeasureDisk
             | Command::EndProcess { .. }
             | Command::RemoveWorktree { .. }
+            | Command::GetDesign { .. }
+            | Command::RenderDesign { .. }
+            | Command::GetDesignLayers { .. }
+            | Command::PickDesignLayer { .. }
+            | Command::AddDesignComment { .. }
+            | Command::ReplyDesignComment { .. }
+            | Command::ResolveDesignComment { .. }
+            | Command::PreviewDesign { .. }
+            | Command::GetPluginUi { .. }
+            | Command::GetPluginView { .. }
+            | Command::RunPluginAction { .. }
+            | Command::PressAgentBand { .. }
+            | Command::GetSideChat { .. }
+            | Command::SendSideChat { .. }
     )
 }
 
@@ -391,6 +405,35 @@ pub async fn panel_command(h: &HostHandle, cmd: &Command) -> Answer {
             })
             .await
         }
+        Command::GetSideChat { session_id } => {
+            on(h, move |h| {
+                let main = h.sid(&session_id)?;
+                Ok(h.side_chat(main).into())
+            })
+            .await
+        }
+        Command::SendSideChat { session_id, message } => {
+            if message.trim().is_empty() {
+                return Err(refuse(ErrorCode::BadRequest, Reason::EmptyMessage, "the message is empty"));
+            }
+            let key = session_id.clone();
+            let (main, cwd) = on(h, move |h| {
+                let main = h.sid(&key)?;
+                Ok((main, h.session(main).map_or_default(|s| s.cwd.clone())))
+            })
+            .await?;
+            let branch = smol::unblock(move || crate::session::git_branch(&cwd)).await;
+            on(h, move |h| h.send_side_chat(main, branch, message)).await
+        }
+        Command::GetPluginUi { .. } | Command::GetPluginView { .. } | Command::RunPluginAction { .. } | Command::PressAgentBand { .. } => crate::client_plugins::plugin_command(h, cmd).await,
+        Command::GetDesign { .. }
+        | Command::RenderDesign { .. }
+        | Command::GetDesignLayers { .. }
+        | Command::PickDesignLayer { .. }
+        | Command::AddDesignComment { .. }
+        | Command::ReplyDesignComment { .. }
+        | Command::ResolveDesignComment { .. }
+        | Command::PreviewDesign { .. } => crate::client_design::design_command(h, cmd).await,
         other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a panel command", other.kind()))),
     }
 }
@@ -459,6 +502,37 @@ fn no_branch() -> ProtoError {
 /// The first line of what git said, as the current app shows it.
 fn said(r: Result<String, String>) -> Answer {
     r.map(|out| MessageReply { message: out.lines().next().unwrap_or_default().to_string() }.into()).map_err(git_refused)
+}
+
+// ---- the side chat ----
+
+impl Host {
+    fn side_chat(&self, main: u64) -> SideChat {
+        let side = self.sides.lock().unwrap_or_else(PoisonError::into_inner).get(&main).copied();
+        SideChat { session_id: side.and_then(|id| self.session(id)).map(|s| s.key.clone()) }
+    }
+
+    /// As the current app's `side_send`, which makes its session through the window.
+    fn send_side_chat(&mut self, main: u64, branch: Option<String>, message: String) -> Answer {
+        let key = match self.side_chat(main).session_id {
+            Some(key) => key,
+            None => {
+                let gone = || refuse(ErrorCode::NotFound, Reason::SessionNotFound, "no such session");
+                let s = self.session(main).ok_or_else(gone)?;
+                let (agent, cwd, assign) = (s.agent, s.cwd.clone(), crate::sessions::side_assign(s.display_title(), &crate::sessions::transcript_context(s)));
+                let id = self.create_background_session(agent, cwd, Some(main), branch);
+                self.edit(id, crate::edit::SessionEdit::Assign(assign));
+                self.sides.lock().unwrap_or_else(PoisonError::into_inner).insert(main, id);
+                tracing::info!(main, side = id, "side chat started by a client");
+                self.session(id).ok_or_else(gone)?.key.clone()
+            }
+        };
+        if self.sessions.iter().any(|s| s.key == key && s.running) {
+            return Err(refuse(ErrorCode::Conflict, Reason::SideChatBusy, "the side chat is still answering"));
+        }
+        self.headless_deliver(&Command::Send { session_id: key, message, priority: None, images: vec![], files: vec![], uploads: vec![] })?;
+        Ok(self.side_chat(main).into())
+    }
 }
 
 // ---- the task manager ----
