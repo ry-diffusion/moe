@@ -340,7 +340,7 @@ fn the_word_for_thinking_changes_only_while_nothing_else_moves() {
     let mut m = open(0, vec![ask("a")]);
     assert!(m.works_in_silence());
     run(&mut m, 1.0, Event::Tick, 0);
-    assert_eq!((m.verb, m.due()), (0, Some(1.0 + VERB_AFTER)));
+    assert_eq!((m.verb, m.verb_at), (0, Some(1.0 + VERB_AFTER)));
     run(&mut m, 1.0 + VERB_AFTER, Event::Tick, 0);
     assert_eq!(m.verb, 1);
     run(&mut m, 9.0, new(1, say("so")), 0);
