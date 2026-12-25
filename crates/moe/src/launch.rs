@@ -8,6 +8,9 @@ use moe_host::ownership::{Owner, Ownership, OwnershipError, acquire};
 /// How long a new Moe waits for the old one's lock: a restart opens the new one while the old one may still be saving (up to 5 s).
 pub const HANDOVER: Duration = Duration::from_secs(10);
 
+/// How much longer it waits for one that is no longer running but still holds the lock: macOS took 15 s to tear one down (MOE-1241).
+const ENDING: Duration = Duration::from_secs(60);
+
 const POLL: Duration = Duration::from_millis(100);
 
 pub const HELP: &str = "\
@@ -43,8 +46,8 @@ pub enum Claim {
     Leave,
 }
 
-/// Asks for the store of `dir` before anything there is opened. While another desktop holds it, waits up to `wait`, then hands the
-/// holder's pid to `front`. A daemon is an error at once (ADR 0062).
+/// Asks for the store of `dir` before anything there is opened. While another desktop holds it, waits up to `wait` (`ENDING` more if that one is only
+/// ending), then hands the holder's pid to `front`. A daemon is an error at once (ADR 0062).
 pub fn claim(dir: &Path, wait: Duration, front: impl FnOnce(u32)) -> Result<Claim, OwnershipError> {
     let start = Instant::now();
     loop {
@@ -52,6 +55,7 @@ pub fn claim(dir: &Path, wait: Duration, front: impl FnOnce(u32)) -> Result<Clai
             Ok(owner) => return Ok(Claim::Open(Some(owner))),
             Err(e) if e.held_by_daemon() => return Err(e),
             Err(OwnershipError::Held { .. }) if start.elapsed() < wait => std::thread::sleep(POLL),
+            Err(OwnershipError::Held { pid: Some(pid), .. }) if start.elapsed() < wait + ENDING && exe_of(pid).is_none() => std::thread::sleep(POLL),
             Err(OwnershipError::Held { pid, .. }) => {
                 tracing::warn!(?pid, dir = %dir.display(), "not starting: another Moe is open on this data directory");
                 if let Some(pid) = pid {
@@ -142,6 +146,24 @@ mod tests {
             drop(old);
         });
         assert!(matches!(claim(&dir, LONG, |_| panic!("the old one ended")).unwrap(), Claim::Open(Some(_))));
+        quit.join().unwrap();
+    }
+
+    // Unix: Windows cannot read the holder's pid.
+    #[cfg(unix)]
+    #[test]
+    fn a_moe_that_is_only_ending_is_waited_for_past_the_limit() {
+        let dir = moe_tmp::TempPath::dir("claim-ending");
+        let old = acquire(&dir, Owner::Desktop).unwrap();
+        let gone = u32::MAX - 1;
+        let file = dir.join("moe.owner");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace(&std::process::id().to_string(), &gone.to_string())).unwrap();
+        let quit = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(old);
+        });
+        assert!(matches!(claim(&dir, Duration::ZERO, |_| panic!("the old one was ending")).unwrap(), Claim::Open(Some(_))));
         quit.join().unwrap();
     }
 
