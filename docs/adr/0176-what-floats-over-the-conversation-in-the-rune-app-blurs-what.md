@@ -22,4 +22,25 @@ The lens on the Mac: it needs a graphics card for every image and is harder to r
 
 ## Consequences
 
-What is added to the box takes its kit from `on_glass`. The numbers of the frame's cost are below.
+What is added to the box takes its kit from `on_glass`.
+
+### Cost of the frame
+
+A relative comparison, not the Mac's number: debug build, no window and no graphics card (the processor paints the blur), scale 1, 60 frames of scrolling a long conversation, dark theme, 5 alternated rounds on a busy machine. Mean processor time per frame:
+
+| | Solid | Blur |
+| --- | --- | --- |
+| Median of the rounds | 13.2 ms | 32.0 ms |
+| Best round | 12.7 ms | 23.5 ms |
+| View and layout only, median | 4.7 ms | 4.0 ms |
+
+The view and the layout cost the same within the noise; what is added is the painting of the blur, about twice the frame when the processor does it. The blurred area is only the box, the notices, the button and the open menus. The cost on a graphics card was not measured: `measure_the_frame_with_and_without_blur` in `tests/it/glass.rs` does it on a Mac.
+
+### Contrast
+
+The lowest ratio over black, middle grey and white under the surface, by calculation:
+
+| | Main text | Every other ink |
+| --- | --- | --- |
+| Light | 9.85 | 4.55 |
+| Dark | 6.91 | 4.55 |

@@ -87,7 +87,7 @@ fn the_end_stays_above_the_box_in_every_frame_while_it_grows_and_shrinks() {
     let mut rt = opened(Scenario::Ready, "s0", WINDOW, false);
     let was = gap(&rt);
     rt.click("composer-text-s0");
-    let mut held = |rt: &mut Runtime<State>, what: &str| {
+    let held = |rt: &mut Runtime<State>, what: &str| {
         for n in 0..40 {
             rt.frame(FRAME);
             assert!(gap(rt) > -0.5, "{what}, frame {n}: {}", gap(rt));
