@@ -8,6 +8,7 @@ pub mod app;
 pub mod ask;
 pub mod bare;
 pub mod cards;
+mod chin;
 mod commands;
 pub mod composer;
 mod connection;

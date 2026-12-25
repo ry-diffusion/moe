@@ -154,3 +154,87 @@ fn a_message_on_its_way_is_seen_under_the_words() {
     run(&mut rt, 0.5);
     assert!(!there(&rt, "Enviando") && there(&rt, "A mensagem não foi enviada"));
 }
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    let all = rt.elements();
+    let said = |t: &Option<String>| t.as_deref().is_some_and(|t| t.contains(words));
+    all.iter().any(|e| said(&e.text) || said(&e.label))
+}
+
+#[test]
+fn the_row_under_the_box_says_where_and_with_what_the_conversation_runs() {
+    let host = TestHost::new(Scenario::Ready);
+    let rt = opened(&host, "s1");
+    let (frame, chin) = (rect(&rt, "composer"), rect(&rt, "composer-chin"));
+    assert!((chin[1] - (frame[1] + frame[3]) - SP_2).abs() < 1.0);
+    assert!((chin[3] - GLYPH_LG).abs() < 0.5);
+    // From left to right as in the current interface.
+    let row = [
+        "composer-folder",
+        "composer-branch",
+        "composer-machine",
+        "composer-model",
+        "composer-mode",
+        "composer-ring",
+    ];
+    let starts = row.map(|key| rect(&rt, key)[0]);
+    assert!(starts.is_sorted(), "{starts:?}");
+    let ring = rect(&rt, "composer-ring");
+    assert!((ring[0] + ring[2] - (chin[0] + chin[2])).abs() < SP_2);
+    for words in ["main", "Modelo grande  Alto", "Manual", "25% usado"] {
+        assert!(says(&rt, words), "{words}");
+    }
+}
+
+#[test]
+fn a_menu_opens_over_the_row_and_what_is_picked_leaves() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    rt.click("composer-mode");
+    run(&mut rt, 0.5);
+    let (menu, row) = (rect(&rt, "mode-menu"), rect(&rt, "composer-mode"));
+    assert!(menu[1] + menu[3] <= row[1] + 1.0, "{menu:?} {row:?}");
+    assert!(says(&rt, "Criar um plano antes de fazer alterações"));
+    rt.click("mode-plan");
+    run(&mut rt, 0.5);
+    rt.click("composer-model");
+    run(&mut rt, 0.5);
+    // It began, so another engine is another conversation.
+    assert!(says(&rt, "Migrar para…") && says(&rt, "Codex"));
+    rt.click("model-leve");
+    run(&mut rt, 0.5);
+    let wrote = host.wrote();
+    let [
+        Command::SetPermMode { mode, .. },
+        Command::SetSessionModel {
+            agent,
+            model,
+            effort,
+            ..
+        },
+    ] = &wrote[..]
+    else {
+        panic!("{wrote:?}");
+    };
+    assert_eq!(mode, "plan");
+    // The new model takes no effort, so none is asked for.
+    let model = model.as_deref();
+    assert_eq!((agent, model, effort), (&None, Some("leve"), &None));
+    assert!(says(&rt, "Planejamento") && part(&rt, "model-menu").is_none());
+}
+
+#[test]
+fn where_the_tasks_run_is_picked_in_two_clicks() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    rt.click("composer-machine");
+    run(&mut rt, 0.5);
+    rt.click("tasks-1");
+    run(&mut rt, 0.5);
+    let wrote = host.wrote();
+    assert!(
+        matches!(&wrote[..], [Command::SetTaskPlace { machine: Some(m), .. }] if m == "oficina"),
+        "{wrote:?}"
+    );
+    assert!(says(&rt, "Tarefas em oficina"));
+}

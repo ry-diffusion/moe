@@ -9,7 +9,7 @@ use moe_core::{
     Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId, Step, StepStatus,
     SubagentStep, Tool, ToolInput, ToolStatus,
 };
-use moe_proto::{BlobData, Item, QueuedMessage};
+use moe_proto::{BlobData, Composer, ContextUse, Engine, Item, ModelOpt, QueuedMessage};
 use serde_json::json;
 
 const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#d97757"/><circle cx="160" cy="90" r="54" fill="#faf9f5"/></svg>"##;
@@ -314,6 +314,53 @@ fn permission(questions: Vec<moe_core::Question>, answer: Option<&str>) -> Item 
         cursor: 0,
         council: None,
     })
+}
+
+/// What the box of a conversation offers.
+pub(super) fn composer(asleep: bool) -> Composer {
+    let model = |id: &str, name: &str, efforts: &[&str]| ModelOpt {
+        id: id.into(),
+        name: name.into(),
+        efforts: efforts.iter().map(|e| (*e).into()).collect(),
+    };
+    let engine = |agent: &str, name: &str, models| Engine {
+        agent: agent.into(),
+        name: name.into(),
+        models,
+        accounts: vec![],
+    };
+    let some = &["low", "medium", "high"];
+    Composer {
+        agent: "claude".into(),
+        account: None,
+        model: Some("grande".into()),
+        effort: Some("high".into()),
+        perm_mode: "default".into(),
+        perm_modes: moe_core::permrules::MODES.map(Into::into).into(),
+        unstarted: false,
+        engines: vec![
+            engine(
+                "claude",
+                "Claude Code",
+                vec![
+                    model("grande", "Modelo grande", some),
+                    model("leve", "Modelo leve", &[]),
+                ],
+            ),
+            engine("codex", "Codex", vec![model("outro", "Outro", some)]),
+        ],
+        commands: vec![],
+        suggestion: None,
+        // Far away, so that it does not wake while a test looks.
+        asleep_until: asleep.then_some(4_000_000_000),
+        queued: vec![],
+        watches: vec![],
+        branch: Some("main".into()),
+        context: Some(ContextUse {
+            used: 50_000,
+            size: 200_000,
+        }),
+    }
 }
 
 /// The agent asks to run a command.

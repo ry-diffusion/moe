@@ -9,9 +9,9 @@ use moe_proto::client::{Client, Link};
 use moe_proto::{
     BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Delivered, Draft, Envelope,
     ErrorCode, Event, GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp,
-    Markdown, MessageReply, Notice, NoticesReply, PROTOCOL, PlanStatus, PlanStep, ProjectsReply,
-    ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit,
-    SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus,
+    Markdown, MessageReply, Notice, NoticesReply, PROTOCOL, Places, PlanStatus, PlanStep,
+    ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile,
+    SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus,
     SessionsReply, SidebarLayout, TranscriptPage,
 };
 use rune::Waker;
@@ -60,6 +60,8 @@ pub enum Scenario {
     /// The agent waits for a permission, or for the answers of a form.
     Permission,
     Form,
+    /// The account of its agent sleeps.
+    Asleep,
     /// The page above the first one never comes, or is refused.
     OlderNoAnswer,
     OlderFails,
@@ -354,6 +356,9 @@ struct Inner {
     notices: Vec<Notice>,
     /// What waits for the agent of every session.
     queue: Vec<QueuedMessage>,
+    /// What the box of every session offers, and where the tasks of every project run.
+    composer: Composer,
+    machine: Option<String>,
     /// The last thing an agent asked, and where.
     asked: Option<(usize, Item)>,
     /// The writes that arrived.
@@ -388,6 +393,11 @@ fn is_write(cmd: &Command) -> bool {
             | Command::Send { .. }
             | Command::AnswerPermission { .. }
             | Command::Cancel { .. }
+            | Command::SetSessionModel { .. }
+            | Command::SetPermMode { .. }
+            | Command::MigrateSession { .. }
+            | Command::SetTaskPlace { .. }
+            | Command::WakeSession { .. }
     )
 }
 
@@ -404,6 +414,8 @@ impl TestHost {
             } else {
                 Vec::new()
             },
+            composer: kinds::composer(scenario == Scenario::Asleep),
+            machine: None,
             asked: {
                 let all = transcript(scenario).into_iter().enumerate();
                 all.filter(|(_, i)| matches!(i, Item::Permission(p) if p.answer.is_none()))
@@ -589,19 +601,14 @@ impl Inner {
             }
             .into()),
             Command::GetComposer { .. } => Ok(Composer {
-                agent: "claude".into(),
-                account: None,
-                model: None,
-                effort: None,
-                perm_mode: "default".into(),
-                perm_modes: vec![],
-                unstarted: false,
-                engines: vec![],
-                commands: vec![],
-                suggestion: None,
-                asleep_until: None,
                 queued: self.queue.clone(),
-                watches: vec![],
+                ..self.composer.clone()
+            }
+            .into()),
+            Command::ListPlaces { .. } => Ok(Places {
+                system: "linux".into(),
+                machines: vec!["oficina".into()],
+                task_machine: self.machine.clone(),
             }
             .into()),
             _ => answer(cmd, self.scenario),
@@ -758,6 +765,23 @@ impl Inner {
                         },
                     );
                 }
+                Ok(Reply::Ack)
+            }
+            Command::SetSessionModel { .. } | Command::SetPermMode { .. } => {
+                crate::chin::choose(cmd, &mut self.composer);
+                Ok(Reply::Ack)
+            }
+            Command::MigrateSession { agent, .. } => {
+                self.composer.agent.clone_from(agent);
+                (self.composer.model, self.composer.effort) = (None, None);
+                Ok(Reply::Ack)
+            }
+            Command::SetTaskPlace { machine, .. } => {
+                self.machine.clone_from(machine);
+                Ok(Reply::Ack)
+            }
+            Command::WakeSession { .. } => {
+                self.composer.asleep_until = None;
                 Ok(Reply::Ack)
             }
             Command::Cancel { .. } => {

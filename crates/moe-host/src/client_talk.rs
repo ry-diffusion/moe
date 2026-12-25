@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use moe_acp::AgentKind;
 use moe_core::permrules::MODES;
 use moe_core::tasks::view::TaskItem;
-use moe_proto::{Account, Command, Composer, DirListing, Draft, Engine, ErrorCode, FoundItems, Markdown, ModelOpt, Places, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, TaskOutput, Watch};
+use moe_proto::{Account, Command, Composer, ContextUse, DirListing, Draft, Engine, ErrorCode, FoundItems, Markdown, ModelOpt, Places, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, TaskOutput, Watch};
 
 use crate::client_write::{Answer, refuse};
 use crate::files::{self, DirRefusal};
@@ -327,6 +327,8 @@ impl Host {
             asleep_until: self.sleep_until_of(s),
             queued: s.queued.iter().map(queued).collect(),
             watches: self.watchers_of_session(&s.key).into_iter().map(|w| Watch { id: w.id, target: w.target, state: w.state.into() }).collect(),
+            branch: s.branch_name.clone(),
+            context: Some(s.t.context_use()).filter(|(_, size)| *size > 0).map(|(used, size)| ContextUse { used, size }),
         }
         .into())
     }

@@ -3,7 +3,7 @@
 use moe_core::{Item, Permission};
 use moe_host::host::Host;
 use moe_i18n::Lang;
-use moe_proto::{QueuedAction, Remember};
+use moe_proto::{Command, QueuedAction, Reason, Remember};
 use moe_rune::app::State;
 use moe_rune::ask::Reply;
 use moe_rune::bare::Bare;
@@ -30,7 +30,7 @@ fn scenario() {
     let one = moe.sessions()[0].0.clone();
     // At work, so that nothing here starts an agent: a message waits.
     let key = one.clone();
-    let change = move |act: fn(&mut moe_host::session::Session)| {
+    let change = |act: fn(&mut moe_host::session::Session)| {
         let key = key.clone();
         let work = move |h: &mut Host| act(h.sessions.iter_mut().find(|s| s.key == key).unwrap());
         moe.actor.handle().test_call("change", work).unwrap();
@@ -93,7 +93,7 @@ fn scenario() {
     assert_eq!(waits(), 1);
     let queued = |w: &Bare| w.model.queue.shown().and_then(|q| q.first()).map(|m| m.id);
     p.until("the queue", |w| queued(w).is_some());
-    p.w.send(Event::Write(moe_proto::Command::ActOnQueued {
+    p.w.send(Event::Write(Command::ActOnQueued {
         session_id: one.clone(),
         message: queued(&p.w).unwrap(),
         action: QueuedAction::Edit,
@@ -111,4 +111,50 @@ fn scenario() {
     p.until("no queue", |w| queued(w).is_none());
     p.w.send(Event::Halt);
     p.taken("the stop");
+
+    // What runs it, and where.
+    p.until("what it offers", |w| w.model.about.is_some());
+    let about = p.w.model.about.clone().unwrap();
+    let engine = about.engines.iter().find(|e| e.agent == about.agent);
+    let model = engine.and_then(|e| e.models.last()).map(|m| m.id.clone());
+    let session_id = one.clone();
+    let mode = "plan".to_string();
+    p.w.send(Event::Write(Command::SetPermMode { session_id, mode }));
+    p.w.send(Event::Write(Command::SetSessionModel {
+        session_id: one.clone(),
+        agent: None,
+        model: model.clone(),
+        effort: None,
+    }));
+    p.taken("a mode and a model");
+    let key = one.clone();
+    let set = moe.host(move |h| {
+        let s = h.sessions.iter().find(|s| s.key == key).unwrap();
+        (s.perm_mode.clone(), s.model.clone())
+    });
+    assert_eq!(set, ("plan".into(), model));
+    let project = moe.host(|h| h.projects[0].display().to_string());
+    let place = |machine: Option<&str>| {
+        Event::Write(Command::SetTaskPlace {
+            project: project.clone(),
+            machine: machine.map(Into::into),
+        })
+    };
+    p.w.send(place(None));
+    p.taken("where the tasks run");
+    p.w.send(place(Some("nenhuma")));
+    assert_eq!(p.refused("no machine"), Some(Reason::MachineNotFound));
+    let session_id = one.clone();
+    p.w.send(Event::Write(Command::WakeSession { session_id }));
+    assert_eq!(p.refused("awake"), Some(Reason::NotAsleep));
+    let to = |agent: String| {
+        Event::Write(Command::MigrateSession {
+            session_id: one.clone(),
+            agent,
+            account: None,
+            model: None,
+        })
+    };
+    p.w.send(to(about.agent.clone()));
+    assert_eq!(p.refused("the same engine"), Some(Reason::NothingToChange));
 }

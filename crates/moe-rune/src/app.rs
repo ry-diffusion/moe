@@ -57,6 +57,10 @@ pub enum Surface {
     More,
     /// The menu of the open conversation.
     Talk,
+    /// The menus under the box: where the conversation runs, its model and its mode.
+    Machine,
+    Model,
+    Mode,
     /// The menu of what can be started.
     New,
     /// The menu of the row that was right-clicked, or of the selected ones.
@@ -248,8 +252,15 @@ impl State {
                     // A question about the sessions of the other one is not for this one.
                     self.over = None;
                     self.surface.take_if(|open| {
-                        let about =
-                            matches!(open, Surface::Row | Surface::Delete | Surface::Replace);
+                        let about = matches!(
+                            open,
+                            Surface::Row
+                                | Surface::Delete
+                                | Surface::Replace
+                                | Surface::Machine
+                                | Surface::Model
+                                | Surface::Mode
+                        );
                         about || project::is_about(*open)
                     });
                     // Only a connection to this computer can open its Host.
@@ -497,6 +508,20 @@ pub fn app(state: State) -> App<State> {
             }),
             ("question", |s| {
                 fixture::talk(s, Scenario::Form, |_, _| ());
+            }),
+            ("model-menu", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| s.surface = Some(Surface::Model));
+            }),
+            ("mode-menu", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| s.surface = Some(Surface::Mode));
+            }),
+            ("machine-menu", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| {
+                    s.surface = Some(Surface::Machine)
+                });
+            }),
+            ("asleep", |s| {
+                fixture::talk(s, Scenario::Asleep, |_, _| ());
             }),
             ("step-whole", |s| {
                 fixture::talk(s, Scenario::Steps, |s, _| {

@@ -523,13 +523,13 @@ impl Side<'_> {
             self.is_open(Overlay::Menu),
             vec![
                 Choice {
-                    key: "first",
+                    key: "first".into(),
                     label: "First".into(),
                     on: Some(self.s.picked == 0),
                     ..Choice::default()
                 },
                 Choice {
-                    key: "second",
+                    key: "second".into(),
                     label: "Second".into(),
                     on: Some(self.s.picked == 1),
                     keys: vec!["Ctrl".into(), "K".into()],

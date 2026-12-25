@@ -46,6 +46,11 @@ const OTHERS: &[Part] = &[
     Part::new("latest"),
     // The box where a message is written.
     Part::new("composer-send"),
+    // Under it.
+    Part::theirs("composer-machine"),
+    Part::theirs("composer-model"),
+    Part::new("composer-mode"),
+    Part::new("composer-wake"),
     // What the agent asks. The names of a permission's options are the agent's.
     Part::new("perm-always-project"),
     Part::new("perm-never"),
@@ -87,6 +92,12 @@ const MANY: &[Part] = &[
     Part::theirs("run-"),
     Part::new("more-"),
     Part::new("whole-"),
+    // The menus under the box: the engines name their models, and the person the machines.
+    Part::theirs("model-"),
+    Part::theirs("mode-"),
+    Part::theirs("effort-"),
+    Part::theirs("machine-"),
+    Part::theirs("tasks-"),
     Part::theirs("perm-option-"),
     Part::theirs("ask-option-"),
     Part::new("queue-edit-"),

@@ -105,7 +105,7 @@ fn menu_of(
     let choices = entries
         .iter()
         .map(|a| Choice {
-            key: a.path[1],
+            key: a.path[1].into(),
             label: match a.name(&s.i18n) {
                 name if many > 1 && a.group == Group::Session => format!("{name} ({many})"),
                 name => name,
@@ -114,6 +114,7 @@ fn menu_of(
             keys: a.keycaps(KeyPlatform::current()),
             off: a.blocked(s),
             part: a.part,
+            ..Choice::default()
         })
         .collect();
     pick_one(

@@ -1,10 +1,14 @@
 //! The box where a message is written, with the look of the current interface (`moe-ui`: `composer.rs`, `file_chip.rs`): what is over the box, the
 //! box and the row under it. The caller brings the words and what each part does.
 
-use rune::{El, Icon, TextStyle, col, row};
-use rune_kit::{IconButton, IconButtonVariant, Kit, TextArea, TextAreaMetrics};
+use rune::{El, Icon, TextStyle, col, icon, row, text};
+use rune_kit::{
+    Button, IconButton, IconButtonVariant, Kit, ProgressCircle, TextArea, TextAreaMetrics,
+};
 
-use crate::button::springy;
+use crate::button::{quiet, springy};
+use crate::check::CUT;
+use crate::icons;
 use crate::motion::moves;
 use crate::values::*;
 
@@ -137,6 +141,141 @@ pub fn frame(
 /// What is pinned over the box.
 pub fn above(e: El) -> El {
     col().w_full().pb(SP_2).child(e)
+}
+
+/// The row under the box: where the conversation is, and at the end what runs it.
+pub fn chin(left: Vec<El>, right: Vec<El>) -> El {
+    let left = row()
+        .min_w(0.0)
+        .shrink()
+        .gap(SP_3)
+        .items_center()
+        .children(left);
+    row()
+        .key("composer-chin")
+        .w_full()
+        .h(GLYPH_LG)
+        .mt(SP_2)
+        .px(SP_1)
+        .gap(SP_2)
+        .items_center()
+        .justify_between()
+        .child(left)
+        .child(row().gap(SP_1).items_center().children(right))
+}
+
+/// A fact of that row. `faint` is the second one; its words are cut when there is no room.
+pub fn fact(k: &Kit, key: &str, drawn: &'static Icon, words: String, faint: bool) -> El {
+    let c = &k.c;
+    let ink = if faint { c.text_faint } else { c.text_muted };
+    let said = text(words.clone())
+        .font(k.ty.text_small)
+        .color(ink)
+        .truncate();
+    let line = row()
+        .key(key)
+        .min_w(0.0)
+        .shrink()
+        .gap(SP_1)
+        .items_center()
+        .trace_name(CUT)
+        .child(icon(drawn, IC_SM).color(ink).a11y_hidden())
+        .child(row().min_w(0.0).shrink().child(said))
+        .help(words);
+    if faint {
+        line.max_w(CHIN_BRANCH_W)
+    } else {
+        line
+    }
+}
+
+/// A button of that row, which opens a menu: `name` is all it says, `lead` what is drawn before the words, and its size. `leaving`: what it shows was picked
+/// and the Host did not take it yet.
+pub fn picker(
+    k: &Kit,
+    key: &str,
+    name: String,
+    lead: Option<(&'static Icon, f32)>,
+    words: String,
+    (muted, leaving): (bool, bool),
+    act: impl FnOnce(Button) -> Button,
+) -> El {
+    let c = &k.c;
+    let (ink, caret) = (if muted { c.text_muted } else { c.text_base }, c.text_faint);
+    let font = k.ty.text_small;
+    let look = Button::new(name).label_with(move |_, _| {
+        let caret = muted.then(|| icon(&icons::CARET_DOWN, IC_XS).color(caret));
+        row()
+            .gap(SP_1)
+            .items_center()
+            .children(lead.map(|(drawn, size)| {
+                let drawn = icon(drawn, size).a11y_hidden();
+                if muted { drawn.color(ink) } else { drawn }
+            }))
+            .child(text(words.clone()).font(font).color(ink))
+            .children(caret)
+    });
+    let button = quiet(k, key, act(look)).h(ASK_BUTTON_H).px(SP_2);
+    if leaving {
+        button.opacity(LEAVING)
+    } else {
+        button
+    }
+}
+
+/// How full the model's window is, from 0 to 1.
+pub fn ring(k: &Kit, name: String, full: f32) -> El {
+    let c = &k.c;
+    let ink = if full > USE_RED {
+        c.danger.fg
+    } else if full > USE_AMBER {
+        c.warning.fg
+    } else {
+        c.text_accent
+    };
+    let ring = ProgressCircle::new(full)
+        .size(RING)
+        .thickness(RING_LINE)
+        .color(ink)
+        .label(name.clone())
+        .build(k);
+    row()
+        .key("composer-ring")
+        .size(GLYPH_LG, GLYPH_LG)
+        .center()
+        .child(ring)
+        .help(name)
+}
+
+/// The dot of another machine: whether it is there (`None` while it is being called).
+pub fn place_dot(k: &Kit, there: Option<bool>) -> El {
+    let c = &k.c;
+    let dot = row().size(PLACE_DOT, PLACE_DOT).radius(PLACE_DOT);
+    match there {
+        Some(true) => dot.fill(c.success.fg),
+        None => dot.fill(c.warning.fg),
+        Some(false) => dot.border(LINE, c.text_faint),
+    }
+}
+
+/// Over the box while the agent's account sleeps: when it wakes, and the button that wakes it.
+pub fn sleeps(k: &Kit, words: String, wake: El) -> El {
+    let c = &k.c;
+    let said = text(words).font(k.ty.text_small).color(c.text_muted);
+    row()
+        .key("composer-sleeps")
+        .w_full()
+        .gap(SP_2)
+        .px(SP_3)
+        .py(SP_2)
+        .items_center()
+        .child(
+            icon(&icons::CLOCK, IC_CLOCK)
+                .color(c.warning.fg)
+                .a11y_hidden(),
+        )
+        .child(said.wrap().grow(1.0).min_w(0.0))
+        .child(wake)
 }
 
 /// The whole of it, under the conversation: as wide as the column of the words, or as the window for a `wide` chat.

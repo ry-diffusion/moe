@@ -10,9 +10,9 @@ use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
     BlobData, BoardSnapshotReply, BranchesReply, Command, Composer, Draft, Envelope, ErrorCode,
     Event as Wire, GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown,
-    Notice as HostNotice, NoticesReply, ProjectsReply, ProtoError, QueuedAction, QueuedMessage,
-    Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted,
-    SessionStatus, SessionsReply, TasksReply, TranscriptPage,
+    Notice as HostNotice, NoticesReply, Places, ProjectsReply, ProtoError, QueuedAction,
+    QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
+    SessionStarted, SessionStatus, SessionsReply, TasksReply, TranscriptPage,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -69,6 +69,8 @@ pub enum Read {
     Search(String),
     /// The branches of this project's folder.
     Branches(String),
+    /// Where the tasks of this project may run.
+    Places(String),
     /// What the Host told the person lately.
     Notices,
     /// Every card, for the codes in the words. Without them the words stay plain: no wait and no failure of theirs is shown.
@@ -90,6 +92,9 @@ impl Read {
             },
             Read::Projects => Command::ListProjects,
             Read::Branches(project) => Command::ListBranches {
+                project: project.clone(),
+            },
+            Read::Places(project) => Command::ListPlaces {
                 project: project.clone(),
             },
             Read::Notices => Command::ListNotices,
@@ -255,6 +260,8 @@ pub struct Model {
     pub search: Option<Search>,
     /// The branches of the projects that were looked at.
     pub branches: HashMap<String, Fetch<BranchesReply>>,
+    /// Where the tasks of the projects may run. Read when a conversation of the project opens, and again with the menu.
+    pub places: HashMap<String, Fetch<Places>>,
     /// The notices of the Host, the last one first. Read each time the list of them opens: no event tells of one.
     pub told: Fetch<Vec<HostNotice>>,
     /// Every conversation opened since the window appeared: going back to one shows it at once and refreshes over it.
@@ -335,6 +342,7 @@ impl Default for Model {
             digests: HashMap::new(),
             search: None,
             branches: HashMap::new(),
+            places: HashMap::new(),
             told: Fetch::default(),
             conversations: HashMap::new(),
             older: HashMap::new(),
@@ -408,6 +416,8 @@ pub enum Event {
     Submit(bool),
     /// Answers what the agent of the open conversation asks, or fills its form.
     Reply(ask::Reply),
+    /// The menu of the machines opens: where the project's tasks may run is read again.
+    Places,
     /// Takes back the last message that waits, or interrupts the turn.
     Halt,
     /// Sends a command that changes something. The only way one leaves.
@@ -627,7 +637,7 @@ impl Model {
             .min_by(f64::total_cmp)
     }
 
-    fn ask(&mut self, now: f64, read: Read) -> Effects<Effect> {
+    pub(crate) fn ask(&mut self, now: f64, read: Read) -> Effects<Effect> {
         let attempt = self.seq.next();
         match &read {
             // The list is the window's own structure: its skeleton is there from the first frame.
@@ -663,6 +673,10 @@ impl Model {
                 now,
                 Patience::Quiet,
             ),
+            Read::Places(project) => {
+                let of = self.places.entry(project.clone()).or_default();
+                of.begin(attempt, now, Patience::Quiet);
+            }
             Read::Notices => self.told.begin(attempt, now, Patience::Quiet),
             Read::Cards => self.cards.begin(attempt),
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
@@ -699,6 +713,7 @@ impl Model {
         self.digests.clear();
         self.search = None;
         self.branches.clear();
+        self.places.clear();
         self.told = Fetch::default();
         self.unsure = false;
         // What was done there cannot be undone from here, and what was not answered never will be.
@@ -918,6 +933,10 @@ impl Model {
         for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
             effects.extend(self.ask(now, Read::Branches(project)));
         }
+        let lost = self.places.iter().filter(|(_, f)| f.load.is_offline());
+        for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
+            effects.extend(self.ask(now, Read::Places(project)));
+        }
         if let Some(s) = self.search.as_ref().filter(|s| s.hits.load.is_offline()) {
             let read = Read::Search(s.words.clone());
             effects.extend(self.ask(now, read));
@@ -1060,6 +1079,11 @@ impl Model {
                 let asked = self.branches.get_mut(project);
                 asked.is_some_and(|f| f.load.finish(attempt, branches))
             }
+            Read::Places(project) => {
+                let places = answer.and_then(decode::<Places>);
+                let asked = self.places.get_mut(project);
+                asked.is_some_and(|f| f.load.finish(attempt, places))
+            }
             Read::Notices => {
                 let told = answer.and_then(decode::<NoticesReply>).map(|r| r.notices);
                 self.told.load.finish(attempt, told)
@@ -1188,7 +1212,13 @@ impl Model {
         } = pending;
         if matches!(
             command,
-            Command::ActOnQueued { .. } | Command::Send { .. } | Command::Cancel { .. }
+            Command::ActOnQueued { .. }
+                | Command::Send { .. }
+                | Command::Cancel { .. }
+                | Command::SetSessionModel { .. }
+                | Command::SetPermMode { .. }
+                | Command::MigrateSession { .. }
+                | Command::WakeSession { .. }
         ) {
             self.look_at_queue(now);
         }
@@ -1237,6 +1267,7 @@ impl Model {
         let projects = self.projects.load.shown_mut().unwrap_or(&mut nothing);
         writes::apply(&command, what, projects, sessions);
         let mut effects = Effects::one(Effect::Redraw);
+        self.chosen(&command);
         match command {
             Command::NewSession { .. }
             | Command::ForkSession { .. }
@@ -1400,7 +1431,9 @@ impl Model {
         self.open = Some(id.clone());
         // Its box is there from now on, empty or as it was left.
         self.draft_mut();
-        self.ask(now, Read::Conversation(id))
+        let mut effects = self.ask(now, Read::Conversation(id));
+        effects.extend(self.look_at_places(now, false));
+        effects
     }
 
     fn status(&mut self, id: &str, was: SessionStatus, is: SessionStatus) {
@@ -1737,6 +1770,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         Event::Submit(later) => m.submit(now, later),
         Event::Halt => m.halt(now),
         Event::Reply(with) => m.reply(now, with),
+        Event::Places => m.look_at_places(now, true),
         Event::Write(command) => m.write(now, command, true),
         Event::Undo(id) => {
             let Some(at) = m.notices.iter().position(|n| n.id == id) else {
@@ -1815,6 +1849,8 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             }
             changed |= m.next_verb(now);
             let mut effects = m.ask_for_seen(now);
+            // The conversation may have opened before the projects were known.
+            effects.extend(m.look_at_places(now, false));
             if let Some(words) = words {
                 effects.extend(m.ask(now, Read::Search(words)));
             }

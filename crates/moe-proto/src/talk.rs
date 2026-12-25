@@ -122,7 +122,31 @@ pub struct Composer {
     pub asleep_until: Option<i64>,
     pub queued: Vec<QueuedMessage>,
     pub watches: Vec<Watch>,
+    /// The git branch of the session's folder. Additive in v1 (card MOE-1103), as `context`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// How much of the model's window the conversation takes; `None` until the agent says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextUse>,
+}
+
+/// Tokens in the context window, of the ones that fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextUse {
+    pub used: u64,
+    pub size: u64,
 }
 
 /// `ListTasks`, on the wire as `moe-core` builds it for the current app too.
 pub type TasksReply = SessionTasks;
+
+impl ContextUse {
+    /// From 0 to 1.
+    pub fn share(self) -> f32 {
+        if self.size == 0 { 0. } else { (self.used as f32 / self.size as f32).clamp(0., 1.) }
+    }
+
+    pub fn percent(self) -> u64 {
+        (self.share() * 100.).round() as u64
+    }
+}

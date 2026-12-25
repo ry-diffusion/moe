@@ -16,14 +16,8 @@ use crate::scale::{GLYPH_LG, RAD_LG, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, TXT_MD, T
 /// Authoritative context window usage: prefers `get_context_usage` (`s.t.context`) over raw
 /// `usage_update` so the ring percentage and token breakdown never disagree.
 pub fn session_context_usage(s: &dyn SessionRead) -> (u64, u64, f32) {
-    if let Some(c) = &s.transcript().context
-        && c.max > 0
-    {
-        return (c.total, c.max, (c.total as f32 / c.max as f32).clamp(0., 1.));
-    }
-    let u = &s.transcript().usage;
-    let pct = if u.ctx_size > 0 { (u.ctx_used as f32 / u.ctx_size as f32).clamp(0., 1.) } else { 0. };
-    (u.ctx_used, u.ctx_size, pct)
+    let (used, size) = s.transcript().context_use();
+    (used, size, if size > 0 { (used as f32 / size as f32).clamp(0., 1.) } else { 0. })
 }
 
 #[derive(Clone)]

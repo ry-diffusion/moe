@@ -209,6 +209,23 @@ pub const ASK_ROWS_H: f32 = 6.5 * ROW_LIST;
 pub const ASK_NAME: f32 = 0.6;
 pub const ASK_RING: f32 = 0.60;
 pub const ASK_BUTTON_H: f32 = z(24.0);
+/// The menus of the row under the box, the width its branch may take, and the ring that says how full the model's window is.
+pub const MENU_MODEL_W: f32 = z(220.0);
+pub const MENU_MODE_W: f32 = z(280.0);
+pub const MENU_MACHINE_W: f32 = z(260.0);
+pub const CHIN_BRANCH_W: f32 = z(140.0);
+/// `context_ring.rs` draws it 20 wide in a picture of 16: the line is 2.4 of those 20.
+pub const RING: f32 = SP_4;
+pub const RING_LINE: f32 = RING * 2.4 / 20.0;
+/// Over this the ring is red, and over the other amber.
+pub const USE_RED: f32 = 0.8;
+pub const USE_AMBER: f32 = 0.6;
+/// The clock of a sleeping account.
+pub const IC_CLOCK: f32 = z(13.0);
+/// The dot of another machine.
+pub const PLACE_DOT: f32 = z(7.0);
+/// What was picked and is on its way to the Host.
+pub const LEAVING: f32 = 0.55;
 /// The accent over the box while files are dragged over it.
 pub const OVER_FILL: f32 = 0.06;
 

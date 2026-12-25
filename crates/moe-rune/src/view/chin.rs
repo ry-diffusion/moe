@@ -1,0 +1,373 @@
+//! The row under the box: the folder, the branch and the machine of the conversation, its model, its mode and how full its window is (`moe-ui`:
+//! `composer.rs`). What a choice does is in [`crate::chin`].
+
+use moe_core::sleep;
+use moe_kit::button::small;
+use moe_kit::composer as look;
+use moe_kit::menu::{Anchor, Choice, pick_one};
+use moe_kit::{ASK_BUTTON_H, IC_SM, MENU_MACHINE_W, MENU_MODE_W, MENU_MODEL_W, SP_3, icons};
+use moe_proto::client::Link;
+use moe_proto::{Command, Composer};
+use rune::{El, Tx, icon};
+use rune_kit::{ButtonVariant, Kit};
+
+use crate::app::{State, Surface};
+use crate::chin::in_use;
+use crate::connection::why;
+use crate::model::Event;
+use crate::tree::folder;
+
+pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Option<El> {
+    let info = s.model.session(id)?;
+    let of = s.model.offers();
+    let here = folder(&info.cwd).to_string();
+    let here = look::fact(k, "composer-folder", &icons::FOLDER_SIMPLE, here, false);
+    let branch = of.as_ref().and_then(|of| of.branch.clone());
+    let branch = branch.map(|b| look::fact(k, "composer-branch", &icons::GIT_BRANCH, b, true));
+    let left = [here].into_iter().chain(branch);
+    let left = left.chain([machine(s, k, layer)]).collect();
+    // Until the Host says what it offers there is nothing to pick from.
+    let right = of.as_ref().map(|of| {
+        let ring = of.context.map(|c| {
+            let name = s.i18n.ta("ctx-used", &[("pct", c.percent().into())]);
+            look::ring(k, name, c.share())
+        });
+        let both = [model(s, k, layer, id, of), mode(s, k, layer, id, of)];
+        both.into_iter().chain(ring).collect()
+    });
+    Some(look::chin(left, right.unwrap_or_default()))
+}
+
+/// Opens or closes a menu of this row.
+fn toggle(surface: Surface) -> impl Fn(&mut State, &mut Tx) + 'static {
+    move |s, tx| {
+        s.toggle(surface);
+        if s.surface == Some(Surface::Machine) {
+            s.send(tx.clock(), Event::Places);
+        }
+    }
+}
+
+/// One of the three menus, whose entries each send a command, or go to another connection.
+#[derive(Clone)]
+enum Act {
+    Write(Command),
+    Connect(usize),
+    /// It is in use already.
+    Nothing,
+}
+
+fn menu(
+    k: &Kit,
+    layer: &mut Vec<El>,
+    s: &State,
+    (surface, key, wide): (Surface, &str, f32),
+    (trigger, end): (El, bool),
+    all: Vec<(Choice, Act)>,
+) -> El {
+    let (choices, acts): (Vec<_>, Vec<_>) = all.into_iter().unzip();
+    pick_one(
+        k,
+        layer,
+        key,
+        Anchor::Above { trigger, end },
+        wide,
+        s.surface == Some(surface),
+        choices,
+        move |s: &mut State, i, tx: &mut Tx| {
+            s.surface = None;
+            match acts[i].clone() {
+                Act::Write(command) => s.send(tx.clock(), Event::Write(command)),
+                Act::Connect(to) => s.send(tx.clock(), Event::Connect(to)),
+                Act::Nothing => false,
+            };
+        },
+        move |s: &mut State| {
+            s.surface.take_if(|open| *open == surface);
+        },
+    )
+}
+
+/// The name of an effort. One this version does not know is shown as the engine writes it.
+fn effort(s: &State, code: &str) -> String {
+    const KNOWN: [&str; 7] = ["low", "medium", "high", "xhigh", "max", "minimal", "none"];
+    if KNOWN.contains(&code) {
+        s.i18n.t(&format!("effort-{code}"))
+    } else {
+        code.into()
+    }
+}
+
+fn model(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El {
+    let i = &s.i18n;
+    let (engine, now) = in_use(of);
+    let named = now.map(|m| m.name.clone());
+    let named = named.or_else(|| engine.map(|e| e.name.clone()));
+    let mut words = named.unwrap_or_else(|| of.agent.clone());
+    if let Some(e) = &of.effort {
+        words = format!("{words}  {}", effort(s, e));
+    }
+    let set = |agent: Option<&str>, model: Option<&str>, effort: Option<&str>| {
+        Act::Write(Command::SetSessionModel {
+            session_id: id.into(),
+            agent: agent.map(Into::into),
+            model: model.map(Into::into),
+            effort: effort.map(Into::into),
+        })
+    };
+    let mut all = Vec::new();
+    for e in &of.engines {
+        // A conversation that began cannot change its engine: it goes on in another.
+        let (on, act) = if of.unstarted {
+            (Some(e.agent == of.agent), set(Some(&e.agent), None, None))
+        } else if e.agent == of.agent {
+            continue;
+        } else {
+            let to = Command::MigrateSession {
+                session_id: id.into(),
+                agent: e.agent.clone(),
+                account: None,
+                model: None,
+            };
+            (None, Act::Write(to))
+        };
+        let head = i.t(if of.unstarted {
+            "pick-agent"
+        } else {
+            "m-migrate"
+        });
+        let choice = Choice {
+            key: format!("model-agent-{}", e.agent),
+            label: e.name.clone(),
+            head: all.is_empty().then_some(head),
+            on,
+            ..Choice::default()
+        };
+        all.push((choice, act));
+    }
+    for (n, m) in engine.iter().flat_map(|e| &e.models).enumerate() {
+        // The effort stays when the new model takes it.
+        let kept = of
+            .effort
+            .as_deref()
+            .filter(|e| m.efforts.iter().any(|x| x == e));
+        let first = m.efforts.first().map(String::as_str);
+        let to = of.effort.as_ref().and_then(|_| kept.or(first));
+        let choice = Choice {
+            key: format!("model-{}", m.id),
+            label: m.name.clone(),
+            head: (n == 0).then(|| i.t("pick-model")),
+            on: Some(now.is_some_and(|now| now.id == m.id)),
+            part: 1,
+            ..Choice::default()
+        };
+        all.push((choice, set(None, Some(&m.id), to)));
+    }
+    let efforts = now
+        .into_iter()
+        .flat_map(|m| m.efforts.iter().map(move |e| (m, e)));
+    for (n, (m, e)) in efforts.enumerate() {
+        let choice = Choice {
+            key: format!("effort-{e}"),
+            label: effort(s, e),
+            head: (n == 0).then(|| i.t("pick-effort")),
+            on: Some(of.effort.as_ref() == Some(e)),
+            part: 2,
+            ..Choice::default()
+        };
+        all.push((choice, set(None, Some(&m.id), Some(e))));
+    }
+    let leaving = s.model.is_leaving(|c| {
+        matches!(
+            c,
+            Command::SetSessionModel { .. } | Command::MigrateSession { .. }
+        )
+    });
+    let name = format!("{}: {words}", i.t("pick-model"));
+    let lead = icons::engine(&of.agent).map(|e| (e, SP_3));
+    let press = toggle(Surface::Model);
+    let button = look::picker(
+        k,
+        "composer-model",
+        name,
+        lead,
+        words,
+        (false, leaving),
+        |b| b.on_press(press),
+    );
+    let of = (Surface::Model, "model", MENU_MODEL_W);
+    menu(k, layer, s, of, (button, true), all)
+}
+
+fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El {
+    let i = &s.i18n;
+    let name_of = |mode: &str| {
+        let known = moe_core::permrules::MODES.contains(&mode);
+        if known {
+            i.t(&format!("perm-{mode}"))
+        } else {
+            mode.into()
+        }
+    };
+    let all = of.perm_modes.iter().enumerate().map(|(n, m)| {
+        let choice = Choice {
+            key: format!("mode-{m}"),
+            label: name_of(m),
+            about: (name_of(m) != *m).then(|| i.t(&format!("perm-{m}-d"))),
+            head: (n == 0).then(|| i.t("mode")),
+            on: Some(*m == of.perm_mode),
+            ..Choice::default()
+        };
+        let set = Command::SetPermMode {
+            session_id: id.into(),
+            mode: m.clone(),
+        };
+        (choice, Act::Write(set))
+    });
+    let all = all.collect();
+    let words = name_of(&of.perm_mode);
+    let leaving = s
+        .model
+        .is_leaving(|c| matches!(c, Command::SetPermMode { .. }));
+    let name = format!("{}: {words}", i.t("mode"));
+    let press = toggle(Surface::Mode);
+    let button = look::picker(
+        k,
+        "composer-mode",
+        name,
+        None,
+        words,
+        (false, leaving),
+        |b| b.on_press(press),
+    );
+    let of = (Surface::Mode, "mode", MENU_MODE_W);
+    menu(k, layer, s, of, (button, true), all)
+}
+
+fn machine(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let i = &s.i18n;
+    let ink = k.c.text_muted;
+    let drawn = |far: bool| {
+        let drawn = if far {
+            &icons::GLOBE_SIMPLE
+        } else {
+            &icons::LAPTOP
+        };
+        icon(drawn, IC_SM).color(ink).a11y_hidden()
+    };
+    let here = |n: usize| s.connections[n].open_host.is_some();
+    let called = |n: usize| {
+        if here(n) {
+            i.t("this-computer")
+        } else {
+            s.connections[n].name.clone()
+        }
+    };
+    let mut all: Vec<(Choice, Act)> = Vec::new();
+    for n in 0..s.connections.len() {
+        let now = n == s.model.connection;
+        // Only the connection in use is up: the others are called when they are picked.
+        let state = (!here(n)).then(|| match &s.model.link {
+            None | Some(Link::Connected { .. }) if now => "machine-connected",
+            Some(Link::Connecting | Link::Reconnecting { .. }) if now => "machine-connecting",
+            _ => "machine-disconnected",
+        });
+        let choice = Choice {
+            key: format!("machine-{n}"),
+            label: called(n),
+            about: state.map(|state| i.t(state)),
+            lead: Some(drawn(!here(n))),
+            head: (n == 0).then(|| i.t("machine-where")),
+            on: Some(now),
+            ..Choice::default()
+        };
+        let act = if now { Act::Nothing } else { Act::Connect(n) };
+        all.push((choice, act));
+    }
+    let project = s.model.project_here();
+    let picked = s.model.task_machine().map(str::to_string);
+    if let (Some(project), Some(f)) = (project, s.model.places_here()) {
+        let known = f.load.shown();
+        // A machine that left the list stays while the project points at it.
+        let mut names = known.map(|p| p.machines.clone()).unwrap_or_default();
+        names.extend(picked.clone().filter(|m| !names.contains(m)));
+        let only_here = (!s.model.local).then(|| i.t("act-only-here"));
+        let off = match f.load.error() {
+            Some(error) if known.is_none() => Some((i.t("rune-places-failed"), why(s, error))),
+            None if known.is_none() => Some((i.t("rune-places-wait"), String::new())),
+            _ => None,
+        };
+        let head = |n: usize| (n == 0).then(|| i.t("machine-tasks-where"));
+        if let Some((label, why)) = off {
+            let choice = Choice {
+                key: "tasks-unknown".into(),
+                label,
+                head: head(0),
+                off: Some(why),
+                part: 1,
+                ..Choice::default()
+            };
+            all.push((choice, Act::Nothing));
+        }
+        let places = std::iter::once(None).chain(names.into_iter().map(Some));
+        let any = places.clone().count() > 1;
+        for (n, machine) in places.filter(|_| any).enumerate() {
+            let choice = Choice {
+                key: format!("tasks-{n}"),
+                label: machine.clone().unwrap_or_else(|| i.t("this-computer")),
+                lead: Some(drawn(machine.is_some())),
+                head: head(n),
+                on: Some(machine == picked),
+                off: only_here.clone(),
+                part: 1,
+                ..Choice::default()
+            };
+            let project = project.clone();
+            let set = Command::SetTaskPlace { project, machine };
+            all.push((choice, Act::Write(set)));
+        }
+    }
+    let words = match &picked {
+        Some(to) => i.ta("machine-tasks-on", &[("machine", to.as_str().into())]),
+        None => called(s.model.connection),
+    };
+    let mut leaving = s.model.pending.iter();
+    let leaving = leaving.any(|p| matches!(p.command, Command::SetTaskPlace { .. }));
+    let name = format!("{}: {words}", i.t("machine-where"));
+    let lead = Some((&icons::LAPTOP, IC_SM));
+    let press = toggle(Surface::Machine);
+    let button = look::picker(
+        k,
+        "composer-machine",
+        name,
+        lead,
+        words,
+        (true, leaving),
+        |b| b.on_press(press),
+    );
+    let of = (Surface::Machine, "machine", MENU_MACHINE_W);
+    menu(k, layer, s, of, (button, false), all)
+}
+
+/// Over the box while the agent's account sleeps.
+pub(super) fn sleeps(s: &State, k: &Kit, id: &str) -> Option<El> {
+    let until = s.model.about.as_ref()?.asleep_until?;
+    let i = &s.i18n;
+    let at = sleep::clock(until, None);
+    let words = i.ta("sleep-composer", &[("at", at.into())]);
+    let off = s
+        .model
+        .is_leaving(|c| matches!(c, Command::WakeSession { .. }));
+    let id = id.to_string();
+    let wake = small(k, "composer-wake", i.t("sleep-wake-now"), |b| {
+        let b = b.variant(ButtonVariant::GhostMuted).disabled(off);
+        b.on_press(move |s: &mut State, tx: &mut Tx| {
+            let session_id = id.clone();
+            s.send(
+                tx.clock(),
+                Event::Write(Command::WakeSession { session_id }),
+            );
+        })
+    });
+    Some(look::sleeps(k, words, wake.h(ASK_BUTTON_H)))
+}

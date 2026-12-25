@@ -406,6 +406,8 @@ fn queue(ids: &[u64]) -> Composer {
         asleep_until: None,
         queued: ids.iter().map(one).collect(),
         watches: vec![],
+        branch: None,
+        context: None,
     }
 }
 

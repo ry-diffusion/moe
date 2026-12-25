@@ -19,6 +19,7 @@ use crate::model::{Event, Patience, Read};
 use crate::tree::{Mark, card_of, folder, mark, project_name, project_of};
 use crate::writes::End;
 
+mod chin;
 pub(crate) mod composer;
 mod conversation;
 pub mod github;
@@ -297,6 +298,7 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Digest(_)
         | Read::Search(_)
         | Read::Branches(_)
+        | Read::Places(_)
         | Read::Notices
         | Read::Picture(_)
         | Read::Tasks(_)

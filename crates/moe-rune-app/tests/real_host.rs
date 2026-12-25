@@ -72,6 +72,7 @@ fn scenario() {
     const { assert!(moe_host::IN_MEMORY_STORE, "never on moe.db") };
     let mut host = Host::new();
     host.headless = true;
+    host.add_project("/exemplo".into());
     let id = host.insert_session(
         AgentKind::Claude,
         "/exemplo".into(),
@@ -176,6 +177,34 @@ fn scenario() {
     until(&mut local, "tool-403");
     local.click("tool-403");
     until(&mut local, "Imagem 1");
+
+    // What the agent asks is answered by who may, and a device that only reads is told why not; what it wrote stays with it.
+    live(|t| t.items.push(moe_rune::fixture::wants_to_run()));
+    until(&mut rt, "perm-option-0");
+    rt.click("perm-option-0");
+    until(&mut rt, "A resposta não foi enviada");
+    assert!(shown(&rt).contains("perm-option-0"));
+    let field = format!("composer-text-{key}");
+    rt.click(&field);
+    rt.key(rune::KeyEvent::from(rune::Key::Text("olá, à ação".into())));
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    until(&mut rt, "A mensagem não foi enviada");
+    let written = rt.state.model.draft().map(|d| d.text.text.clone());
+    assert_eq!(written.as_deref(), Some("olá, à ação"));
+    rt.click("composer-machine");
+    until(&mut rt, "Não foi possível ler as máquinas");
+    rt.key(rune::KeyEvent::from(rune::Key::Escape));
+    // Neither the model nor the mode is offered to it.
+    assert!(!shown(&rt).contains("composer-mode"));
+    until(&mut local, "perm-option-0");
+    local.click("perm-option-0");
+    let end = Instant::now() + Duration::from_secs(20);
+    while shown(&rt).contains("perm-option-0") {
+        assert!(Instant::now() < end, "the answer never came");
+        std::thread::sleep(Duration::from_millis(10));
+        rt.frame(0.01);
+        local.frame(0.01);
+    }
 
     // The part before the first page.
     let first = |rt: &Runtime<State>| shown(rt).contains("\"Linha 0\"");

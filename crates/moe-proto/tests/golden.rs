@@ -331,6 +331,8 @@ fn composer() -> Composer {
         asleep_until: Some(1_780_000_000),
         queued: vec![QueuedMessage { id: 1_780_000_000_000_001, text: s("Then the lints"), images: 1, files: 0, system: None, steering: false, changing: false }],
         watches: vec![Watch { id: s("w-1"), target: s("demo/app#12"), state: s("watching") }],
+        branch: Some(s("main")),
+        context: Some(ContextUse { used: 50_000, size: 200_000 }),
     }
 }
 

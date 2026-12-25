@@ -14,7 +14,7 @@ use crate::model::Event;
 
 pub(crate) const FIELD: &str = "composer-text";
 
-pub(super) fn composer(s: &State, k: &Kit, id: &str) -> Option<El> {
+pub(super) fn composer(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Option<El> {
     let draft = s.model.draft()?;
     let wide = s.model.session(id).is_some_and(is_group);
     let i = &s.i18n;
@@ -63,10 +63,10 @@ pub(super) fn composer(s: &State, k: &Kit, id: &str) -> Option<El> {
     let frame = look::frame(k, false, many, None, None, field, after).key("composer");
     let asked = ask::asked(s, k, &Known::new(s, id));
     let asked = asked.map(|card| look::above(card));
-    Some(look::place(
-        wide,
-        asked.into_iter().chain([frame]).collect(),
-    ))
+    let sleeps = super::chin::sleeps(s, k, id);
+    let chin = (!wide).then(|| super::chin::chin(s, k, layer, id));
+    let parts = asked.into_iter().chain(sleeps).chain([frame]);
+    Some(look::place(wide, parts.chain(chin.flatten()).collect()))
 }
 
 fn placeholder(s: &State, id: &str, wide: bool) -> String {

@@ -4,6 +4,7 @@
       "account": "claude-2",
       "agent": "claude",
       "asleep_until": 1780000000,
+      "branch": "main",
       "commands": [
         {
           "description": "Start over",
@@ -11,6 +12,10 @@
           "name": "clear"
         }
       ],
+      "context": {
+        "size": 200000,
+        "used": 50000
+      },
       "effort": "high",
       "engines": [
         {
