@@ -4,19 +4,7 @@
 
 use crate::nav::Screen;
 
-/// Where a chat was scrolled: the transcript item at the top of the viewport and how far into it, plus how many items the
-/// transcript had. A transcript that grew since (`items` differs) opens at its end instead.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ScrollMark {
-    /// Absolute index of the transcript item at the top of the viewport.
-    pub item: usize,
-    /// Pixels scrolled into that item.
-    pub offset: f32,
-    /// Items in the transcript when this was written.
-    pub items: usize,
-    /// The reader was at the end (following the tail).
-    pub follow: bool,
-}
+pub use moe_core::last_view::ScrollMark;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LastView {
@@ -29,7 +17,8 @@ impl LastView {
     pub fn encode(&self) -> String {
         let mut out = self.screen.encode();
         if let Some(m) = &self.scroll {
-            out.push_str(&format!("\n{}\t{}\t{}\t{}", m.item, m.offset, m.items, u8::from(m.follow)));
+            out.push('\n');
+            out.push_str(&m.encode());
         }
         out
     }
@@ -38,14 +27,7 @@ impl LastView {
     pub fn decode(text: &str) -> Option<Self> {
         let mut lines = text.lines();
         let screen = Screen::decode(lines.next()?)?;
-        let scroll = lines.next().and_then(|l| {
-            let mut f = l.split('\t');
-            let item = f.next()?.parse().ok()?;
-            let offset = f.next()?.parse::<f32>().ok().filter(|o| o.is_finite())?;
-            let items = f.next()?.parse().ok()?;
-            let follow = f.next()? == "1";
-            Some(ScrollMark { item, offset, items, follow })
-        });
+        let scroll = lines.next().and_then(ScrollMark::decode);
         Some(Self { screen, scroll })
     }
 }

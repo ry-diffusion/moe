@@ -78,7 +78,7 @@ pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
             .on_press(|s: &mut State| s.toggle(Surface::Plugins))
     });
     let (choices, acts): (Vec<_>, Vec<_>) = all.into_iter().unzip();
-    Some(pick_one(
+    let menu = pick_one(
         &on_glass(k),
         layer,
         "plugins",
@@ -101,7 +101,9 @@ pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
         |s: &mut State| {
             s.surface.take_if(|open| *open == Surface::Plugins);
         },
-    ))
+    );
+    // With no room for all of the row its words are cut.
+    Some(menu.min_w(0.0).shrink())
 }
 
 /// What they want seen, over the box: each notice with its buttons, and the band the agent draws, one line until it is opened.

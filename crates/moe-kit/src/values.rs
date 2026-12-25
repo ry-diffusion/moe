@@ -84,6 +84,8 @@ pub const BAR_GAP: f32 = z(2.0);
 /// The chip of what is in progress and its list: `progress_chip.rs`.
 pub const PROGRESS_CHIP_W: f32 = z(180.0);
 pub const PROGRESS_LIST_W: f32 = z(300.0);
+/// The list under the "Slow I/O" warning: `popovers.rs`.
+pub const SLOW_IO_W: f32 = z(268.0);
 /// Widest the full line of the tasks under the box gets: `tasks_chip.rs`.
 pub const TASKS_FULL_W: f32 = z(320.0);
 // The group column at the left of the sidebar: `group_column.rs`.
@@ -249,6 +251,10 @@ pub const LOOP_RATE: f32 = 30.0;
 pub const AMBIENT_RATE: f32 = 60.0;
 /// The same while another window has the keyboard.
 pub const UNFOCUSED_RATE: f32 = 15.0;
+/// How long the words stay still before where they are is kept, in seconds.
+pub const READ_SETTLE: f64 = 0.5;
+/// What rounding leaves of the distance to the end of a conversation.
+pub const END_SLACK: f32 = 1.0;
 /// The page above is asked for this long before the first row shows.
 pub const NEAR_TOP: f32 = z(600.0);
 /// The search in a conversation, and how strong the colour of a row it found is: the one the person is at, and the others.
@@ -918,6 +924,12 @@ mod tests {
             "progress_chip.rs",
             "v_flex()\n            .w(z(",
             PROGRESS_LIST_W,
+        ),
+        (
+            "slow I/O list",
+            "popovers.rs",
+            "let p = Pal::of(cx);\n        v_flex()\n            .w(z(",
+            SLOW_IO_W,
         ),
         (
             "tasks line",

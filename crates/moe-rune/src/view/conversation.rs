@@ -91,6 +91,7 @@ pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, end
         )
         .child(said)
         .children(super::progress::chip(s, k, layer))
+        .children(super::slow_io::chip(s, k, layer))
         .children(ends)
 }
 
@@ -255,6 +256,11 @@ pub(crate) fn talk_key(key: &str) -> String {
     format!("talk-{key}")
 }
 
+/// The list of the rows of a conversation, to ask which one is at the top.
+pub(crate) fn rows_key(key: &str) -> String {
+    format!("rows-{key}")
+}
+
 fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
     let Some(c) = s.model.conversation().and_then(|(_, f)| f.load.shown()) else {
         return el();
@@ -276,6 +282,7 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         rows.max_w(TALK_W)
     };
     let rows = rows
+        .key(rows_key(key))
         .growth(GrowthSpec::default())
         .virtual_rows(
             c.rows().len(),
@@ -306,6 +313,14 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         .scroll(ScrollSpec::stick_bottom())
         // What is looked for stops clear of what floats.
         .scroll_margin(end)
+        .on_scroll_offset_state({
+            let key = key.to_string();
+            move |s: &mut State, pos, tx: &mut Tx| {
+                // Nothing drawn changes with it.
+                tx.live_only();
+                crate::reading::scrolled(s, &key, pos, tx);
+            }
+        })
         .on_at_bottom(|s: &mut State, at| {
             s.at_end = at;
             s.model.at_end = at;

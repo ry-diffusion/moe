@@ -16,6 +16,7 @@ pub mod diff;
 pub mod group_chat;
 pub mod icon;
 pub mod keep_awake;
+pub mod last_view;
 pub mod loopguard;
 pub mod machines;
 pub mod moe_cards;

@@ -1,10 +1,12 @@
 //! What a conversation shows, each kind of item in its states, and that what is being read stays where it is. The words are the ones the
 //! current interface shows for the same items (`moe-ui`: `items.rs`, `tools.rs`, `task_card.rs`), written here so that neither can drift.
 
+use moe_core::last_view::ScrollMark;
 use moe_kit::SP_3;
 use moe_proto::{Command, Event, Item, QueuedAction, SessionStatus};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, window as state_of};
+use moe_rune::watch::Place;
 use rune::{Env, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -524,4 +526,92 @@ fn what_shows_under_the_pointer_is_beside_your_message_and_leaves_no_line_under_
         .collect();
     assert!(!left.is_empty(), "{}", dump(&rt));
     assert!(left.iter().all(|l| l.abs() < 1.0), "{left:?}");
+}
+
+/// A window of a new run on the same Host, told what the last one kept.
+fn restarted(host: &TestHost, page: usize, mark: Option<ScrollMark>) -> Runtime<State> {
+    let mut state = state_of(vec![host.named("Exemplo")]);
+    state.model.page = page;
+    state.back_to = Some(Place::Session("s0".into()));
+    if let Some(mark) = mark {
+        state.reading.back_at("s0".into(), mark);
+    }
+    let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+    run(&mut rt, 2.0);
+    rt
+}
+
+/// The end is on the screen.
+fn at_end(rt: &Runtime<State>) -> bool {
+    let last = format!("item-{}", ITEMS - 1);
+    rt.elements()
+        .iter()
+        .any(|e| e.key.as_deref() == Some(last.as_str()))
+}
+
+#[test]
+fn a_restart_comes_back_to_what_was_being_read() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, 200, 800.0);
+    assert!(rt.state.seen().scroll.is_none_or(|m| m.follow));
+    scroll(&mut rt, 1500.0);
+    let row = being_read(&rt);
+    let was = rect(&rt, &row);
+    let mark = rt.state.seen().scroll.expect("nothing kept");
+    assert!(!mark.follow && mark.items == ITEMS, "{mark:?}");
+
+    let mut again = restarted(&host, 200, Some(mark));
+    let is = rect(&again, &row);
+    assert!((is[1] - was[1]).abs() < 1.0, "{row}: {was:?} {is:?}");
+    let kept = again.state.seen().scroll.expect("forgotten by the restart");
+    assert_eq!((kept.item, kept.items), (mark.item, mark.items));
+    // Reading on is kept over what the last run left.
+    scroll(&mut again, 500.0);
+    assert!(again.state.seen().scroll.expect("kept").item < mark.item);
+}
+
+#[test]
+fn a_restart_fetches_the_older_pages_the_reader_was_in() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, 200, 800.0);
+    scroll(&mut rt, 3000.0);
+    let row = being_read(&rt);
+    let was = rect(&rt, &row);
+    let mark = rt.state.seen().scroll.expect("nothing kept");
+    // The next run reads a page that stops after it.
+    let page = (ITEMS - mark.item) / 2;
+    let again = restarted(&host, page, Some(mark));
+    let is = rect(&again, &row);
+    assert!((is[1] - was[1]).abs() < 1.0, "{row}: {was:?} {is:?}");
+}
+
+#[test]
+fn with_nothing_to_go_back_to_the_conversation_opens_at_its_end() {
+    let host = TestHost::new(Scenario::Ready);
+    let good = ScrollMark {
+        item: ITEMS - 60,
+        offset: 0.0,
+        items: ITEMS,
+        follow: false,
+    };
+    assert!(!at_end(&restarted(&host, 200, Some(good))));
+    let lost = [
+        None,
+        Some(ScrollMark {
+            follow: true,
+            ..good
+        }),
+        // It grew since.
+        Some(ScrollMark {
+            items: ITEMS - 1,
+            ..good
+        }),
+        Some(ScrollMark {
+            item: ITEMS + 7,
+            ..good
+        }),
+    ];
+    for mark in lost {
+        assert!(at_end(&restarted(&host, 200, mark)), "{mark:?}");
+    }
 }

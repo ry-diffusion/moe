@@ -34,6 +34,7 @@ pub mod panes;
 pub mod parts;
 pub mod plugins;
 mod project;
+pub mod reading;
 mod session;
 pub mod settings;
 pub mod sheets;

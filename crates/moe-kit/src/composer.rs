@@ -400,32 +400,24 @@ pub fn strip(k: &Kit, lines: Vec<El>) -> El {
     above(surface(k, strip))
 }
 
-/// The row under the box: where the conversation is, and at the end what runs it. `last` is of the first part too, and goes to a line of its own
-/// when it does not fit.
-pub fn chin(left: Vec<El>, last: Option<El>, right: Vec<El>) -> El {
-    let left = row()
-        .min_w(0.0)
-        .shrink()
-        .gap(SP_3)
-        .items_center()
-        .children(left);
-    let left = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .shrink()
-        .flex_wrap()
-        .gaps(SP_1, SP_3)
-        .items_center()
-        .child(left.h(GLYPH_LG))
-        .children(last.map(|last| row().h(GLYPH_LG).min_w(0.0).items_center().child(last)));
+/// The row under the box, always one line: the facts of where the conversation is, the buttons beside them, and at the end what runs it. What
+/// does not fit is cut, the first two before the last.
+pub fn chin(facts: Vec<El>, buttons: Vec<El>, right: Vec<El>) -> El {
+    let part = || row().min_w(0.0).shrink().items_center();
+    // A button has room of its own around its words.
+    let left = part()
+        .h(GLYPH_LG)
+        .gap(SP_1)
+        .child(part().gap(SP_3).children(facts))
+        .children(buttons);
     row()
         .key("composer-chin")
         .w_full()
-        .min_h(GLYPH_LG)
+        .h(GLYPH_LG)
         .mt(SP_2)
         .px(SP_1)
         .gap(SP_2)
-        .items_start()
+        .items_center()
         .justify_between()
         .child(left)
         .child(row().h(GLYPH_LG).gap(SP_1).items_center().children(right))

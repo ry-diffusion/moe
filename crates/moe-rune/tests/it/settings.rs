@@ -1084,3 +1084,29 @@ fn the_chat_takes_the_picked_style_at_once() {
     written(&mut rt, Preference::ChatStyle("claude".into()));
     assert_eq!(words(&rt), before);
 }
+
+#[test]
+fn the_slow_disk_warning_is_on_the_title_bar_only_with_its_setting() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = talking(&host);
+    let words = I18n::new(Lang::PtBr);
+    let tell = |rt: &mut Runtime<State>, slow: bool| {
+        let slowest = slow.then(|| vec![("save transcript".to_string(), 4200, 3)]);
+        rt.update(|s, _| s.slow_io(slowest));
+        run(rt, 0.5);
+    };
+    written(&mut rt, Preference::IoWarning(true));
+    assert!(get(&rt, "tb-slow-io").is_none(), "nothing is slow");
+    tell(&mut rt, true);
+    click(&mut rt, "tb-slow-io");
+    for said in ["slow-io-body", "slow-io-slowest"] {
+        assert!(says(&rt, &words.t(said)), "{said}");
+    }
+    assert!(says(&rt, "save transcript") && says(&rt, "4200 ms"));
+    written(&mut rt, Preference::IoWarning(false));
+    assert!(get(&rt, "tb-slow-io").is_none());
+    written(&mut rt, Preference::IoWarning(true));
+    assert!(get(&rt, "tb-slow-io").is_some());
+    tell(&mut rt, false);
+    assert!(get(&rt, "tb-slow-io").is_none());
+}

@@ -1,6 +1,8 @@
 //! What the window tells whoever runs it, each time it changes: whether the person is in the middle of something, which a restart would lose, and
 //! what is on the screen, to come back to it.
 
+use moe_core::last_view::ScrollMark;
+
 use crate::app::State;
 use crate::model::{Event, Model};
 use crate::tree;
@@ -15,7 +17,7 @@ pub enum Place {
     New,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
     /// Something is written that was not sent.
     pub writing: bool,
@@ -23,6 +25,8 @@ pub struct Seen {
     pub busy: bool,
     /// `None` until the list of sessions came: what the last run left on the screen still stands.
     pub place: Option<Place>,
+    /// Where the conversation of `place` is being read.
+    pub scroll: Option<ScrollMark>,
 }
 
 pub type Watch = Box<dyn Fn(&Seen)>;
@@ -46,7 +50,18 @@ impl State {
             (_, Some(key)) => Place::Session(key.clone()),
             _ => Place::New,
         };
+        let scroll = match &place {
+            Place::Session(key) => self.reading.of(key).map(|mark| {
+                let loaded = m.conversation().and_then(|(_, f)| f.load.shown());
+                // While it waits to be gone back to, it says what it was kept with.
+                let loaded = loaded.filter(|_| !self.reading.waits_for(key));
+                let items = loaded.map_or(mark.items, crate::talk::Conversation::end);
+                ScrollMark { items, ..mark }
+            }),
+            _ => None,
+        };
         Seen {
+            scroll: scroll.filter(|_| !m.rows.is_empty()),
             writing: m.writes() || typed.into_iter().any(|t| !t.text.trim().is_empty()),
             busy: self.surface.is_some() || self.renaming.is_some() || self.finding.is_some(),
             place: (!m.rows.is_empty()).then_some(place),
@@ -66,6 +81,11 @@ impl State {
     /// when they are many.
     pub fn shows(&mut self, open: Vec<moe_proto::Notice>) {
         self.model.of_host = open;
+    }
+
+    /// The store got slow, or stopped being: the title bar warns of it while its setting is on.
+    pub fn slow_io(&mut self, slowest: Option<Vec<(String, u64, usize)>>) {
+        self.slowest = slowest;
     }
 
     /// Goes to this place, if it is still there. Whatever was open over the window closes, or it would cover it.

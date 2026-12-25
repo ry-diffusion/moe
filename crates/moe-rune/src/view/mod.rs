@@ -36,10 +36,11 @@ mod session;
 mod settings;
 mod sheets;
 mod sidebar;
+mod slow_io;
 mod talk;
 pub(crate) use talk::ask::meet;
 
-pub(crate) use conversation::talk_key;
+pub(crate) use conversation::{rows_key, talk_key};
 pub(crate) use sidebar::arrows;
 pub(crate) use talk::{is_group, typed};
 

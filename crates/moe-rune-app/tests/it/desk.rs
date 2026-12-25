@@ -31,6 +31,8 @@ enum Asked {
 struct Recorder {
     all: Arc<Mutex<Vec<Asked>>>,
     notices: Arc<Mutex<Vec<(String, String, Notification)>>>,
+    /// Whether the last thing told of the store was that it is slow.
+    slow: Arc<Mutex<bool>>,
 }
 
 impl Recorder {
@@ -74,6 +76,9 @@ impl Face for Recorder {
     }
     fn badge(&self, n: usize) {
         self.note(Asked::Badge(n));
+    }
+    fn slow_io(&self, slowest: Option<Vec<(String, u64, usize)>>) {
+        *self.slow.lock().unwrap() = slowest.is_some_and(|s| !s.is_empty());
     }
     fn ask(&self, q: Question, yes: Box<dyn FnOnce() + Send>) {
         self.note(Asked::Question(q.yes));
@@ -188,6 +193,21 @@ fn asked_of_the_system() {
     until("the system tells it", || {
         posts(&seen.all.lock().unwrap()).then_some(())
     });
+
+    // A slow store is told to the window, only while the setting is on.
+    for _ in 0..moe_host::iostats::WINDOW_OPS {
+        let queued = Instant::now() - Duration::from_secs(10);
+        moe_host::iostats::run("sync", "a slow disk", queued, |_| ());
+    }
+    let warns = |on| Command::SetPreference {
+        preference: Preference::IoWarning(on),
+    };
+    let slow = |is: bool| (*seen.slow.lock().unwrap() == is).then_some(());
+    assert!(!*seen.slow.lock().unwrap(), "the setting is off");
+    ask(c, warns(true)).unwrap();
+    until("the window is told", || slow(true));
+    ask(c, warns(false)).unwrap();
+    until("and told it is over", || slow(false));
 
     // The last item ends all the agents and then Moe, after a yes when one is at work.
     runs(true);

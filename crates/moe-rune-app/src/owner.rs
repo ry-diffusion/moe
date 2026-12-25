@@ -1,6 +1,6 @@
 //! The new interface as the owner of the store (ADR 0177): only when it is told to be, and never beside another owner.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -11,6 +11,7 @@ use color_eyre::eyre::{Result, bail, eyre};
 use moe_app::desk::{AtDesk, Desk, Face, Place as Goes, Question};
 use moe_app::launch::{self, Claim};
 use moe_app::local_auth::NativeAuth;
+use moe_core::last_view::ScrollMark;
 use moe_daemon::owner::{As, Running, start};
 use moe_host::actor::HostHandle;
 use moe_host::orchestra::state::WindowQuiet;
@@ -85,18 +86,33 @@ fn place_of(saved: &str) -> Option<Place> {
     }
 }
 
-fn saved(place: &Place) -> String {
-    match place {
+/// Where the conversation of that screen was being read: the second line.
+fn mark_of(saved: &str) -> Option<ScrollMark> {
+    saved.lines().nth(1).and_then(ScrollMark::decode)
+}
+
+fn saved(place: &Place, scroll: Option<&ScrollMark>) -> String {
+    let screen = match place {
         Place::Session(key) => format!("s\t{key}"),
         Place::Board(project) => format!("b\t{project}"),
         Place::New => "n".into(),
+    };
+    match scroll {
+        Some(mark) => format!("{screen}\n{}", mark.encode()),
+        None => screen,
     }
 }
 
 /// The window comes back to what the last run showed, keeps that for the next one, and tells the Host when a restart would interrupt somebody.
 pub fn accompany(state: &mut State, host: HostHandle, looks: Arc<Looks>) {
-    state.back_to = store::setting(LAST_VIEW).as_deref().and_then(place_of);
-    let kept = Cell::new(None);
+    let last = store::setting(LAST_VIEW);
+    state.back_to = last.as_deref().and_then(place_of);
+    if let (Some(Place::Session(key)), Some(mark)) =
+        (&state.back_to, last.as_deref().and_then(mark_of))
+    {
+        state.reading.back_at(key.clone(), mark);
+    }
+    let kept = RefCell::new(None);
     state.watch = Some(Box::new(move |seen: &Seen| {
         looks.at(seen.place.as_ref());
         let quiet = WindowQuiet {
@@ -105,10 +121,8 @@ pub fn accompany(state: &mut State, host: HostHandle, looks: Arc<Looks>) {
         };
         host.post_named("window_quiet", move |h| h.set_window_quiet(quiet));
         if let Some(place) = &seen.place {
-            let now = Some(saved(place));
-            if kept.replace(now.clone()) != now
-                && let Some(now) = now
-            {
+            let now = saved(place, seen.scroll.as_ref());
+            if kept.replace(Some(now.clone())).as_ref() != Some(&now) {
                 store::set_setting("last view", LAST_VIEW, &now);
             }
         }

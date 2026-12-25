@@ -28,7 +28,7 @@ use crate::panel;
 use crate::settings::{Page, form};
 use crate::tree::folder;
 
-/// `last` is one more part of it, at the end of the first half.
+/// `last` is one more button of it, at the end of the first half.
 pub(super) fn chin(
     s: &State,
     k: &Kit,
@@ -49,16 +49,16 @@ pub(super) fn chin(
     let branch = of.as_ref().and_then(|of| of.branch.clone());
     let branch =
         branch.map(|b| look::fact(k, "composer-branch", &icons::GIT_BRANCH, b, (true, short)));
-    let left = [here].into_iter().chain(branch);
-    let left = left.chain([machine(s, k, layer, short)]);
-    let left = left.chain(tasks).collect();
+    let facts = [here].into_iter().chain(branch).collect();
+    let buttons = [machine(s, k, layer, short)].into_iter().chain(tasks);
+    let buttons = buttons.chain(last).collect();
     // Until the Host says what it offers there is nothing to pick from.
     let right = of.as_ref().map(|of| {
         let ring = of.context.as_ref().map(|c| context(s, k, layer, c));
         let both = [model(s, k, layer, id, of), mode(s, k, layer, id, of)];
         both.into_iter().chain(ring).collect()
     });
-    Some(look::chin(left, last, right.unwrap_or_default()))
+    Some(look::chin(facts, buttons, right.unwrap_or_default()))
 }
 
 /// How full the model's window is; more about it while the pointer or the keyboard is there, unless a menu is open.

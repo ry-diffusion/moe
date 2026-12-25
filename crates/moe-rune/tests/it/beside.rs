@@ -88,12 +88,25 @@ fn looked(
         }
         let found = broken(&rt, part);
         assert!(found.is_empty(), "{at}: {found:#?}");
-        // A pane takes room from the row under the box, whose ends must not meet.
+        // A pane takes room from the row under the box: it stays one line, whose parts must not meet.
         let all = rt.elements();
-        let place = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key));
-        if let Some((where_, with)) = place("composer-machine").zip(place("composer-model")) {
-            let ends = where_.rect[0] + where_.rect[2];
-            assert!(ends <= with.rect[0], "{at}: the row under the box");
+        let row = [
+            "composer-machine",
+            "composer-tasks",
+            "composer-plugins",
+            "composer-model",
+            "composer-mode",
+        ];
+        let row: Vec<_> = row
+            .iter()
+            .filter_map(|key| all.iter().find(|e| e.key.as_deref() == Some(*key)))
+            .map(|e| e.rect)
+            .collect();
+        for two in row.windows(2) {
+            let ([x, y, w, h], [x2, y2, _, h2]) = (two[0], two[1]);
+            assert!(x + w <= x2 + 0.5, "{at}: the row under the box: {row:?}");
+            let middles = (y + h / 2.0) - (y2 + h2 / 2.0);
+            assert!(middles.abs() < 1.0, "{at}: a second line: {row:?}");
         }
     }
 }

@@ -178,7 +178,7 @@ fn with_reduce_transparency_all_of_it_is_solid() {
 }
 
 #[test]
-fn the_button_of_the_plugins_is_in_the_row_under_the_box_while_it_fits() {
+fn the_button_of_the_plugins_is_in_the_row_under_the_box_at_every_size() {
     let at = |size| {
         let rt = opened(Scenario::Beside, "s0", size, false);
         let middle = |key| rect(&rt, key)[1] + rect(&rt, key)[3] / 2.0;
@@ -186,9 +186,9 @@ fn the_button_of_the_plugins_is_in_the_row_under_the_box_while_it_fits() {
         assert!((middle("composer-model") - folder).abs() < 1.0);
         plugins - folder
     };
-    assert!(at(WINDOW).abs() < 1.0, "{}", at(WINDOW));
-    let narrow = at(WINDOW_MIN);
-    assert!(narrow.abs() < 1.0 || narrow > 10.0, "{narrow}");
+    for size in [WINDOW, WINDOW_MIN] {
+        assert!(at(size).abs() < 1.0, "{size:?}: {}", at(size));
+    }
 }
 
 /// The graphics card's time and the processor's for a frame of a long conversation that scrolls at 120 Hz, at 2x, solid and blurred in turns.

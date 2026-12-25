@@ -55,6 +55,9 @@ pub trait Face: Send + Sync {
     fn post(&self, note: &Note);
     /// The number on the app's icon; 0 is none.
     fn badge(&self, n: usize);
+    /// The store got slow, or stopped being: the slowest operations, each with its worst time in ms and how often it ran. Only while the
+    /// setting "Slow I/O warning" is on.
+    fn slow_io(&self, _slowest: Option<Vec<(String, u64, usize)>>) {}
     /// Asks the person, and runs `yes` if they agree.
     fn ask(&self, question: Question, yes: Box<dyn FnOnce() + Send>);
 }
@@ -69,6 +72,7 @@ struct Seen {
     state: Option<tray::Snapshot>,
     tray: Option<Model>,
     badge: usize,
+    slow: Option<Vec<(String, u64, usize)>>,
 }
 
 pub struct Desk {
@@ -79,6 +83,8 @@ pub struct Desk {
     restarting: AtomicBool,
     /// The setting "notifications".
     notifies: AtomicBool,
+    /// The setting "Slow I/O warning".
+    warns_io: AtomicBool,
     words: Mutex<Arc<I18n>>,
     seen: Mutex<Seen>,
 }
@@ -103,6 +109,7 @@ impl Desk {
             host: OnceLock::new(),
             restarting: AtomicBool::new(false),
             notifies: AtomicBool::new(set.notifications.unwrap_or(true)),
+            warns_io: AtomicBool::new(set.io_warning.unwrap_or(false)),
             words: Mutex::new(Arc::new(I18n::new(lang))),
             seen: Mutex::default(),
         })
@@ -197,6 +204,12 @@ impl Desk {
                 seen.notices.set(APP, &id, n, now);
             }
             seen.notices.expire(now);
+            let warns = self.warns_io.load(Ordering::Relaxed);
+            let slow = (warns && moe_host::iostats::slow_io()).then(|| moe_host::iostats::slowest(6).into_iter().map(|s| (s.what, s.max_ms, s.count)).collect::<Vec<_>>());
+            if slow != seen.slow {
+                seen.slow.clone_from(&slow);
+                face.slow_io(slow);
+            }
         }
         self.tell();
     }
@@ -338,6 +351,7 @@ impl App for AtDesk {
             }
             UiEffect::PluginsChanged => desk.change(Notices::forget_plugins),
             UiEffect::Preference(Preference::Notifications(on)) => desk.notifies.store(on, Ordering::Relaxed),
+            UiEffect::Preference(Preference::IoWarning(on)) => desk.warns_io.store(on, Ordering::Relaxed),
             UiEffect::Preference(Preference::Language(code)) => {
                 if let Some(lang) = Lang::from_code(&code) {
                     *desk.words.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(I18n::new(lang));

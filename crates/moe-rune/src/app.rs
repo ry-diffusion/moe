@@ -41,6 +41,7 @@ use crate::panel;
 use crate::parts::part;
 use crate::plugins;
 use crate::project::{self, Asked};
+use crate::reading::{self, Reading};
 use crate::settings::{self, Page};
 use crate::sheets;
 use crate::talk::Picture;
@@ -115,6 +116,8 @@ pub enum Surface {
     NameGroup,
     /// What the Host told the person lately.
     Notices,
+    /// The slowest operations, under their warning.
+    SlowIo,
     Search,
     Help,
     /// A card with all it has: one of the board, or the one whose code was clicked in the words.
@@ -286,6 +289,10 @@ pub struct State {
     pub(crate) open_first: Option<String>,
     /// What the last run left on the screen.
     pub back_to: Option<Place>,
+    /// Where the open conversation is being read, this run and the last.
+    pub reading: Reading,
+    /// While the store is slow: the slowest of it, each with its worst time in ms and how often it ran. The owner of the store tells it.
+    pub(crate) slowest: Option<Vec<(String, u64, usize)>>,
     /// Who is told of [`Seen`].
     pub watch: Option<Watch>,
     pub(crate) told_last: Seen,
@@ -392,6 +399,8 @@ impl State {
             connections,
             open_first: None,
             back_to: None,
+            reading: Reading::default(),
+            slowest: None,
             watch: None,
             told_last: Seen::default(),
             once_listed: None,
@@ -666,6 +675,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= s.send(now, Event::Link(link));
     }
     changed |= s.come_back(now);
+    changed |= reading::follow(s, now, tx);
     if !s.model.rows.is_empty()
         && let Some(act) = s.once_listed.take()
     {

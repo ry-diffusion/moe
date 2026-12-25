@@ -157,6 +157,10 @@ impl Face for Window {
         self.app.update(move |s, _| s.shows(open));
     }
 
+    fn slow_io(&self, slowest: Option<Vec<(String, u64, usize)>>) {
+        self.app.update(move |s, _| s.slow_io(slowest));
+    }
+
     fn tray(&self, m: &Model) {
         let (m, desk) = (m.clone(), self.desk.clone());
         self.app.update_if(move |_, _| {

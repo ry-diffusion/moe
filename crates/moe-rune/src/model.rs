@@ -500,6 +500,8 @@ pub struct Model {
     /// The rows on screen, and whether the first one is about to be. The window tells; [`Event::Tick`] asks for what they need.
     pub seen: Range<usize>,
     pub near_top: bool,
+    /// The item the last run was being read at, while it is in a page above the ones that are here.
+    pub back_to_item: Option<usize>,
     /// The open conversation shows its end: what is new pushes the rest up, and nobody is reading further back.
     pub at_end: bool,
     pub cards: Fetch<Cards>,
@@ -609,6 +611,7 @@ impl Default for Model {
             turn_at: None,
             seen: 0..0,
             near_top: false,
+            back_to_item: None,
             at_end: true,
             cards: Fetch::default(),
             cards_ahead: None,
@@ -1273,7 +1276,7 @@ impl Model {
         self.tasks_at = None;
         self.queue = Load::default();
         self.queue_at = None;
-        (self.found, self.seek) = (None, None);
+        (self.found, self.seek, self.back_to_item) = (None, None, None);
         (self.output, self.output_at) = (None, None);
         self.about = None;
         (self.seen, self.near_top, self.at_end) = (0..0, false, true);
@@ -1448,7 +1451,8 @@ impl Model {
             self.older.get(key),
             Some(Load::Loading { .. } | Load::Refreshing { .. } | Load::Failed { .. })
         );
-        (self.near_top || self.seek.is_some()) && c.has_older() && idle
+        let asked = self.seek.is_some() || self.back_to_item.is_some();
+        (self.near_top || asked) && c.has_older() && idle
     }
 
     /// What the rows on screen need and nobody asked for yet.
