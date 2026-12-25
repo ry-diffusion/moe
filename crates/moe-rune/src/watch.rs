@@ -1,0 +1,85 @@
+//! What the window tells whoever runs it, each time it changes: whether the person is in the middle of something, which a restart would lose, and
+//! what is on the screen, to come back to it.
+
+use crate::app::State;
+use crate::model::{Event, Model};
+use crate::tree;
+
+/// What is on the screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Session(String),
+    /// The board of a project, by its path.
+    Board(String),
+    /// Nothing is open yet.
+    New,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// Something is written that was not sent.
+    pub writing: bool,
+    /// Something is open over the window, or a name is being changed.
+    pub busy: bool,
+    /// `None` until the list of sessions came: what the last run left on the screen still stands.
+    pub place: Option<Place>,
+}
+
+pub type Watch = Box<dyn Fn(&Seen)>;
+
+impl Model {
+    fn writes(&self) -> bool {
+        let forms = self.boxes.forms.values();
+        self.boxes.drafts.values().any(|d| !d.is_empty())
+            || forms.into_iter().any(|f| !f.other.text.trim().is_empty())
+    }
+}
+
+impl State {
+    pub fn seen(&self) -> Seen {
+        let m = &self.model;
+        let words = [&self.board.ask, &self.create.idea];
+        let change = crate::changes::draft(self).map(|d| &d.message);
+        let typed = words.into_iter().chain(change);
+        let place = match (&m.board, &m.open) {
+            (Some(project), _) => Place::Board(project.clone()),
+            (_, Some(key)) => Place::Session(key.clone()),
+            _ => Place::New,
+        };
+        Seen {
+            writing: m.writes() || typed.into_iter().any(|t| !t.text.trim().is_empty()),
+            busy: self.surface.is_some() || self.renaming.is_some() || self.finding.is_some(),
+            place: (!m.rows.is_empty()).then_some(place),
+        }
+    }
+
+    pub(crate) fn tell(&mut self) {
+        let Some(watch) = &self.watch else { return };
+        let now = self.seen();
+        if now != self.told_last {
+            watch(&now);
+            self.told_last = now;
+        }
+    }
+
+    /// Once the list is there: what the last run ended on, unless it is gone or the person already went somewhere.
+    pub(crate) fn come_back(&mut self, now: f64) -> bool {
+        if self.model.rows.is_empty() {
+            return false;
+        }
+        let Some(place) = self.back_to.take() else {
+            return false;
+        };
+        if self.model.open.is_some() || self.model.board.is_some() {
+            return false;
+        }
+        match place {
+            Place::Session(key) => {
+                let there = self.model.session(&key).is_some_and(|s| !tree::archived(s));
+                there && self.send(now, Event::Open(key))
+            }
+            Place::Board(project) => self.send(now, Event::Board(project)),
+            Place::New => false,
+        }
+    }
+}

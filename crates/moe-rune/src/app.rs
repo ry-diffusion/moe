@@ -39,6 +39,7 @@ use crate::talk::Picture;
 use crate::tasks;
 use crate::term;
 use crate::view::{github::Form, meet, talk_key, view};
+use crate::watch::{Place, Seen, Watch};
 use crate::writes::{self, OPEN_FILE};
 use crate::{create, group};
 
@@ -273,6 +274,11 @@ pub struct State {
     pub lens: bool,
     pub(crate) connections: Vec<Connection>,
     pub(crate) open_first: Option<String>,
+    /// What the last run left on the screen.
+    pub back_to: Option<Place>,
+    /// Who is told of [`Seen`].
+    pub watch: Option<Watch>,
+    pub(crate) told_last: Seen,
     /// What a scene does as soon as the lists are there.
     pub(crate) once_listed: Option<fn(&mut State, f64)>,
     /// The pictures of the open conversation, ready to be drawn or on their way there: they are decoded away from the interface's thread.
@@ -341,6 +347,9 @@ impl State {
             lens: false,
             connections,
             open_first: None,
+            back_to: None,
+            watch: None,
+            told_last: Seen::default(),
             once_listed: None,
             images: HashMap::new(),
             decoder: None,
@@ -548,6 +557,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(link) = link {
         changed |= s.send(now, Event::Link(link));
     }
+    changed |= s.come_back(now);
     if !s.model.rows.is_empty()
         && let Some(act) = s.once_listed.take()
     {
@@ -583,6 +593,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if changed {
         meet(s, tx);
     }
+    s.tell();
     // Keyed, so an answer also cancels the wake its wait had asked for: "never" is infinity.
     tx.wake_at_key(PATIENCE, s.model.due().unwrap_or(f64::INFINITY));
     changed

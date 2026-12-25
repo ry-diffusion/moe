@@ -17,6 +17,8 @@ ADR 0138 made moe-rune only ever a client while two apps coexist, and its item 7
 5. An owner refuses to start when any process holds moe.owner, desktop or daemon. A second Moe brings the first to the front and leaves; when the first is only finishing its end, the second waits for it (MOE-1241). A store that cannot be locked is a refusal, never a start without the lock. A build with the store in memory refuses too.
 6. A restart saves first, then starts the process that waits for this one to end, then quits. If that process cannot start, Moe stays open. Agents live in their holders and are attached again by the next owner. The next owner is started with the same options.
 7. The database, its schema and its migrations are the same code for both apps, so going back to the current app needs no conversion.
+8. The window tells its owner two things: that something is written and not sent, in any conversation, or that something is open over it, and what is on the screen. Autopilot waits for the first two and for a pause in the keys, as with the current app. The place is kept in the setting the current app uses (last_view), so either app comes back to it.
+9. A conversation asked for in a folder that is gone is refused, with the reason. The current app takes the default folder without a word, and an agent would work where nobody asked.
 
 ## Options considered
 

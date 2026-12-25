@@ -17,6 +17,9 @@ use moe_host::ws_client::{WsClient, WsConfig};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{Command as Ask, ErrorCode, Event, ProtoError, Reply, RequestId};
+use moe_rune::app::{Connection, State, Surface, app};
+use moe_rune_app::owner::accompany;
+use rune::{Env, Runtime};
 use serde_json::{Value, json};
 
 use crate::common::alone;
@@ -50,6 +53,14 @@ fn answer(c: &mut dyn Client, id: RequestId) -> Result<Reply, ProtoError> {
 fn ask(c: &mut dyn Client, cmd: Ask) -> Result<Reply, ProtoError> {
     let id = c.send(cmd);
     answer(c, id)
+}
+
+fn as_app(app: Arc<dyn App>) -> As {
+    As::App {
+        app,
+        auth: Arc::new(Never),
+        lang: Lang::PtBr,
+    }
 }
 
 fn new_session(cwd: &Path, prompt: Option<&str>) -> Ask {
@@ -113,11 +124,7 @@ fn in_process() {
     let data = moe_db::data_dir();
     assert!(data.starts_with(&home));
     let (tx, restarts) = channel();
-    let who = As::App {
-        app: Arc::new(Restarts(Mutex::new(tx))),
-        auth: Arc::new(Never),
-        lang: Lang::PtBr,
-    };
+    let who = as_app(Arc::new(Restarts(Mutex::new(tx))));
     let moe = start(acquire(&data, Owner::Desktop).unwrap(), who).unwrap();
     let (woke, wakes) = channel();
     let woke = Mutex::new(woke);
@@ -169,6 +176,78 @@ fn in_process() {
     assert!(acquire(&data, Owner::Desktop).is_err());
     moe.stop();
     assert!(acquire(&data, Owner::Desktop).is_ok());
+}
+
+#[test]
+fn the_window_comes_back_to_its_place_and_says_when_a_restart_would_interrupt() {
+    alone(
+        "owner::the_window_comes_back_to_its_place_and_says_when_a_restart_would_interrupt",
+        window_and_autopilot,
+    );
+}
+
+fn window_and_autopilot() {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let (tx, _restarts) = channel();
+    let owner = acquire(&moe_db::data_dir(), Owner::Desktop).unwrap();
+    let moe = start(owner, as_app(Arc::new(Restarts(Mutex::new(tx))))).unwrap();
+    let host = moe.handle();
+    let mut talks = Vec::new();
+    let mut client = moe.clients()(Arc::new(|| ()));
+    for _ in 0..2 {
+        let Ok(Reply::SessionStarted(born)) = ask(client.as_mut(), new_session(&home, None)) else {
+            panic!("not a session")
+        };
+        talks.push(born.session_id);
+    }
+    let first = &talks[0];
+    // As the current app leaves it, with where the conversation was scrolled.
+    moe_host::store::set_setting("test", "last_view", &format!("s\t{first}\n3\t0\t9\t0"));
+
+    let here = Connection {
+        name: "aqui".into(),
+        connect: Box::new(moe.clients()),
+        open_host: None,
+    };
+    let mut state = State::new(Lang::PtBr, vec![here]);
+    accompany(&mut state, host.clone());
+    let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+    let mut frames = |rt: &mut Runtime<State>, what: &str, done: &dyn Fn(&State) -> bool| {
+        until(what, || {
+            rt.frame(1.0 / 60.0);
+            done(&rt.state).then_some(())
+        });
+    };
+    frames(&mut rt, "back to the conversation", &|s| {
+        s.model.open.as_ref() == Some(first)
+    });
+    let quiet = || host.test_call("quiet", |h| h.autopilot.window).unwrap();
+    assert!(!quiet().typed_text && !quiet().popup_open);
+
+    let words = |s: &mut State, w: &str| s.model.draft_mut().unwrap().text.replace_text(w);
+    words(&mut rt.state, "pela metade");
+    frames(&mut rt, "it knows of the words", &|_| quiet().typed_text);
+    // Another conversation is on the screen, and the words are still there to be lost.
+    rt.click(&format!("session-{}", talks[1]));
+    frames(&mut rt, "the other one", &|s| {
+        s.model.open.as_ref() == Some(&talks[1])
+    });
+    assert!(quiet().typed_text);
+    let kept = moe_host::store::setting("last_view");
+    assert_eq!(kept, Some(format!("s\t{}", talks[1])));
+    rt.click(&format!("session-{first}"));
+    frames(&mut rt, "back again", &|s| {
+        s.model.open.as_ref() == Some(first)
+    });
+    words(&mut rt.state, "");
+    rt.state.surface = Some(Surface::Help);
+    frames(&mut rt, "only the help is open", &|_| {
+        quiet().popup_open && !quiet().typed_text
+    });
+    rt.state.surface = None;
+    frames(&mut rt, "quiet", &|_| !quiet().popup_open);
+    drop(rt);
+    moe.stop();
 }
 
 /// Names a `moe-rune` built apart from the tests.
@@ -345,8 +424,17 @@ fn a_restart_keeps_the_agent_and_a_second_owner_leaves() {
         home.owner().filter(|p| *p != first.0.id())
     });
 
-    // The same agent, never ended, gets the next message.
+    // Nothing said before is gone, and the same agent, never ended, gets the next message.
     let mut w = home.window();
+    let page = Ask::GetTranscriptPage {
+        session_id: key.clone(),
+        before: None,
+        limit: 50,
+    };
+    until("the conversation is back", || {
+        let page = format!("{:?}", ask(&mut w, page.clone()).ok()?);
+        page.contains("primeiro pedido").then_some(())
+    });
     let send = Ask::Send {
         session_id: key,
         message: "segundo pedido".into(),
