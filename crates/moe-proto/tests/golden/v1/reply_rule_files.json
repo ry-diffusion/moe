@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "rule_files",
+    "data": {
+      "files": [
+        {
+          "path": "/work/demo/CLAUDE.md",
+          "project": "/work/demo",
+          "exists": true
+        }
+      ]
+    }
+  }
+}

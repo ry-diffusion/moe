@@ -1,0 +1,13 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: EditBots {
+        edit: Delete {
+            id: "ana",
+        },
+    },
+}

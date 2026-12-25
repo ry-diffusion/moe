@@ -1,0 +1,26 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: EditBots {
+        edit: Save {
+            bot: BotView {
+                id: "ana",
+                name: "Ana",
+                avatar: "A",
+                agent: Some(
+                    "claude",
+                ),
+                account: Some(
+                    "claude-2",
+                ),
+                instructions: "Be brief.",
+                board: true,
+                builtin: false,
+            },
+        },
+    },
+}

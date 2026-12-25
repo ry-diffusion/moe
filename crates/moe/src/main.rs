@@ -39,7 +39,6 @@ mod machines_file;
 mod settings_connect;
 mod settings_bots;
 mod settings_signature;
-mod settings_rules;
 mod theme;
 mod view;
 

@@ -219,6 +219,21 @@ pub enum Reason {
     AgentStopped,
     /// The side chat is still answering.
     SideChatBusy,
+    /// Not one of the values the setting takes.
+    ValueInvalid,
+    /// The engine has one account only.
+    OneAccountOnly,
+    BotNotFound,
+    /// A bot's name has no spaces and no "@".
+    NameInvalid,
+    /// There is no such permission rule.
+    PermissionNotFound,
+    /// Not one of the files the list gives.
+    FileNotListed,
+    /// Somebody changed the file after it was opened.
+    FileChanged,
+    /// The file is too big to edit here.
+    FileTooLarge,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

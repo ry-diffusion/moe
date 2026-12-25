@@ -52,6 +52,29 @@ pub fn set_project(project: &Path, a: Option<&Attribution>) {
     orchestra::set_project_pick(project, PR, a.map(Attribution::pr_text));
 }
 
+/// The mode a project shows when it has none of its own.
+pub const FOLLOW: &str = "follow";
+
+/// The mode of a project ([`FOLLOW`]: the global one), or the global one with `None`.
+pub fn mode_of(project: Option<&Path>) -> &'static str {
+    match project {
+        None => global().code(),
+        Some(p) => project_override(p).map_or(FOLLOW, |a| a.code()),
+    }
+}
+
+/// Picks a mode; the texts already typed stay for later.
+pub fn pick_mode(project: Option<&Path>, code: &str) {
+    match project {
+        None => {
+            let (commit, pr) = global_texts();
+            set_global(&Attribution::from_parts(Some(code), &commit, &pr));
+        }
+        // Custom on a project starts from the global texts (an empty pair means "the global ones").
+        Some(p) => set_project(p, (code != FOLLOW).then(|| Attribution::from_parts(Some(code), "", "")).as_ref()),
+    }
+}
+
 /// What an agent started for `project` signs with: the project's override, else the global value, else none.
 pub fn effective(project: Option<&Path>) -> Attribution {
     project.and_then(project_override).unwrap_or_else(global)

@@ -31,6 +31,7 @@ pub mod forward;
 pub mod mux;
 pub mod pair;
 mod panels;
+mod prefs;
 mod read_model;
 mod reply;
 pub mod rows;
@@ -45,6 +46,7 @@ pub use envelope::{CommandFrame, Envelope};
 pub use error::{ErrorCode, ProtoError, Reason, RequestId};
 pub use event::{Event, NoticeLevel};
 pub use panels::*;
+pub use prefs::*;
 pub use reply::*;
 pub use talk::*;
 pub use settings::{CouncilPick, SettingsValues};
@@ -55,4 +57,5 @@ pub use version::{ClientKind, Hello, HelloFrame, PROTOCOL, ProtoVersion, Welcome
 // The moe-core types the protocol carries, so a client depends on one crate for the contract.
 pub use moe_core::consequences::Report as Consequences;
 pub use moe_core::{Item, Permission, Usage};
+pub use moe_core::permrules::{PermRule, Verdict};
 pub use moe_core::sidebar_layout::{LayoutOp, SidebarLayout, Slot};

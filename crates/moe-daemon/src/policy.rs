@@ -161,7 +161,14 @@ pub fn need(c: &Command) -> Need {
         | Command::ReplyDesignComment { .. }
         | Command::ResolveDesignComment { .. }
         | Command::GetSideChat { .. }
-        | Command::SendSideChat { .. } => Need::Control,
+        | Command::SendSideChat { .. }
+        // Card MOE-1224: reading the settings shows accounts, folders and the rules' text.
+        | Command::GetPreferences
+        | Command::ListAccounts
+        | Command::ListRuleFiles
+        | Command::GetRuleFile { .. } => Need::Control,
+        // Card MOE-1224: writing them (ADR 0049 section 7.12).
+        Command::SetPreference { .. } | Command::EditAccounts { .. } | Command::EditBots { .. } | Command::EditPermissions { .. } | Command::SetRuleFile { .. } => Need::LocalOnly,
         // Card MOE-1105: the prototype opens on the host's own screen, and what plugins draw is not for other devices yet (ADR 0049 section 2).
         Command::PreviewDesign { .. } | Command::GetPluginUi { .. } | Command::GetPluginView { .. } | Command::RunPluginAction { .. } | Command::PressAgentBand { .. } => Need::LocalOnly,
         // Card MOE-1105: the commands a project runs are its settings.
@@ -320,6 +327,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::TermOpen { cwd, .. } => cwd.as_ref().map(|c| format!("cwd:{c}")),
         Command::CouncilOverturn { decision } => Some(format!("decision:{decision}")),
         Command::GetPluginView { plugin, .. } | Command::RunPluginAction { plugin, .. } => Some(format!("plugin:{plugin}")),
+        Command::GetRuleFile { path } | Command::SetRuleFile { path, .. } => Some(format!("file:{path}")),
         Command::EndProcess { pid, .. } => Some(format!("process:{pid}")),
         Command::PauseWatcher { id, .. } | Command::RemoveWatcher { id } => Some(format!("watcher:{id}")),
         Command::UploadChunk { upload_id, .. } | Command::UploadFinish { upload_id, .. } => Some(format!("upload:{upload_id}")),

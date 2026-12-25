@@ -1,0 +1,456 @@
+//! The settings a client reads and writes (card MOE-1224, stage 7 of the Rune app): the preferences, the accounts, the bots, the permission
+//! rules and the rules files. The path is the one of [`client_panels`](crate::client_panels). A value the setting does not take is refused
+//! with its [`Reason`] before anything is written. The rules live where the current app uses them too; what its window keeps in memory it
+//! hears of by [`UiEffect::Preference`], or it would write its old value back. Who may send which command is the daemon's `policy`: the
+//! writes are for the host's own computer only (ADR 0049 section 7.12).
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering::Relaxed;
+
+use moe_acp::AgentKind;
+use moe_core::Level;
+use moe_core::permrules::PermRule;
+use moe_core::sleep::LimitMode;
+use moe_i18n::Lang;
+use moe_proto::{AccountEdit, AccountInfo, Accounts, BotEdit, BotView, Command, EngineAccounts, ErrorCode, PlanWindow, Preference, Preferences, ProtoError, Reason, Reply, RequestId, RuleFileInfo, RuleFileText, RuleFiles, TeamPick};
+use serde_json::Value;
+
+use crate::accounts;
+use crate::actor::HostHandle;
+use crate::agent_event::UiEffect;
+use crate::attribution;
+use crate::bots::{self, Bot, BotError, BotTools};
+use crate::client_board::{closing, on};
+use crate::client_write::{Answer, refuse};
+use crate::host::Host;
+use crate::hub::Hub;
+use crate::keep_awake::KeepAwakeMode;
+use crate::limits::PlanLimits;
+use crate::orchestra::{self, notices, picks};
+use crate::rule_files::{self, Saved};
+use crate::run_task;
+use crate::settings::{self, APPEARANCES, CHAT_STYLES, Settings, THINKING_DISPLAYS};
+
+/// The biggest rules file a client edits: its text, twice, inside a frame of the connection (ADR 0104).
+const FILE_MAX: usize = 384 * 1024;
+
+/// The commands this module answers.
+pub(crate) fn is_settings_command(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::GetPreferences
+            | Command::SetPreference { .. }
+            | Command::ListAccounts
+            | Command::EditAccounts { .. }
+            | Command::EditBots { .. }
+            | Command::EditPermissions { .. }
+            | Command::ListRuleFiles
+            | Command::GetRuleFile { .. }
+            | Command::SetRuleFile { .. }
+    )
+}
+
+impl Host {
+    /// Answers `cmd` when its work is done, as [`Host::serve_board_command`] does.
+    pub(crate) fn serve_settings_command(&mut self, hub: &Hub, cid: u64, id: RequestId, cmd: Command) {
+        let ts = || u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
+        let Some(me) = self.mailbox.clone() else { return hub.reply(cid, id, Err(closing()), ts()) };
+        let hub = hub.clone();
+        self.runtime
+            .spawn(async move {
+                let r = settings_command(&me, &cmd).await;
+                if let Err(e) = &r {
+                    tracing::info!(%id, kind = cmd.kind(), code = ?e.code, reason = ?e.reason, message = %e.message, "settings command refused");
+                }
+                me.post_named("settings_command", move |_| hub.reply(cid, id, r, ts()));
+            })
+            .detach();
+    }
+
+    fn bot_views(&self) -> Vec<BotView> {
+        let view = |b: Bot| BotView { id: b.id, name: b.name, avatar: b.avatar, agent: b.agent, account: b.profile_id, instructions: b.instructions, board: b.tools == BotTools::Board, builtin: b.builtin };
+        bots::all(&self.bots).into_iter().map(view).collect()
+    }
+
+    fn first_models(&self) -> HashMap<AgentKind, String> {
+        AgentKind::ALL.into_iter().filter_map(|a| Some((a, self.models_for(a).into_iter().next()?.id))).collect()
+    }
+
+    fn edit_bot(&mut self, edit: BotEdit) -> Result<(), ProtoError> {
+        let gone = || refuse(ErrorCode::NotFound, Reason::BotNotFound, "no such bot, or a built-in one");
+        let mut list = self.bots.clone();
+        let at = |list: &[Bot], id: &str| list.iter().position(|b| b.id == id).ok_or_else(gone);
+        match edit {
+            BotEdit::Delete { id } => {
+                list.remove(at(&list, &id)?);
+            }
+            BotEdit::Save { bot } => {
+                let agent = bot.agent.as_deref().map(engine).transpose()?;
+                if let Some(id) = &bot.account
+                    && !self.agent_profiles.iter().any(|p| p.id == *id && p.agent_kind() == agent)
+                {
+                    return Err(refuse(ErrorCode::NotFound, Reason::AccountNotFound, "the engine has no such account"));
+                }
+                let new = Bot { id: String::new(), name: bot.name, avatar: bot.avatar.trim().into(), agent: bot.agent, profile_id: bot.account, instructions: bot.instructions, tools: if bot.board { BotTools::Board } else { BotTools::None }, builtin: false };
+                if bot.id.is_empty() {
+                    list.push(new);
+                } else {
+                    let i = at(&list, &bot.id)?;
+                    list[i] = new;
+                }
+            }
+        }
+        self.set_bots(list).map_err(|e| {
+            let (code, reason) = match &e {
+                BotError::NoName => (ErrorCode::BadRequest, Reason::EmptyName),
+                BotError::BadName => (ErrorCode::BadRequest, Reason::NameInvalid),
+                BotError::Duplicate(_) => (ErrorCode::Conflict, Reason::NameTaken),
+                BotError::TooMany => (ErrorCode::Conflict, Reason::TooMany),
+            };
+            refuse(code, reason, e.to_string())
+        })
+    }
+
+    fn edit_permissions(&mut self, remove: Option<PermRule>, add: Option<PermRule>) -> Result<(), ProtoError> {
+        if remove.is_none() && add.is_none() {
+            return Err(refuse(ErrorCode::BadRequest, Reason::NothingToChange, "the command names no rule"));
+        }
+        let add = add.map(|r| r.cleaned().ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::EmptyName, "a rule needs a tool"))).transpose()?;
+        // A rule of a project that left the list stays editable, so only a new scope is looked up.
+        if let Some(project) = add.as_ref().and_then(|r| r.project.as_deref())
+            && remove.as_ref().and_then(|r| r.project.as_deref()) != Some(project)
+        {
+            self.listed(project)?;
+        }
+        let mut rules = self.perm_rules.clone();
+        let mut at = rules.len();
+        if let Some(r) = remove {
+            at = rules.iter().position(|x| *x == r).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::PermissionNotFound, "no such permission rule"))?;
+            rules.remove(at);
+        }
+        if let Some(r) = add.filter(|r| !rules.contains(r)) {
+            rules.insert(at, r);
+        }
+        self.set_perm_rules(rules);
+        Ok(())
+    }
+}
+
+/// One of the commands of [`is_settings_command`], for a client or for the interface in the same process.
+pub async fn settings_command(h: &HostHandle, cmd: &Command) -> Answer {
+    match cmd.clone() {
+        Command::GetPreferences => preferences(h).await.map(Into::into),
+        Command::SetPreference { preference } => set_preference(h, preference).await.map(|()| Reply::Ack),
+        Command::ListAccounts => {
+            let (profiles, limits) = on(h, |h| Ok((h.agent_profiles.clone(), h.profile_limits.clone()))).await?;
+            let engines = smol::unblock(move || {
+                let left = |agent, id: Option<&str>| windows(crate::board::pick_limits(&limits, agent, id));
+                let view = |mut e: accounts::EngineLook| {
+                    let account = |p: &accounts::AgentProfile| {
+                        let signed_in = e.profiles.iter_mut().find(|(id, _)| *id == p.id).and_then(|(_, who)| who.take());
+                        AccountInfo { id: p.id.clone(), label: p.label.clone(), signed_in, limits: left(e.agent, Some(&p.id)) }
+                    };
+                    let accounts = profiles.iter().filter(|p| p.agent_kind() == Some(e.agent)).map(account).collect();
+                    EngineAccounts {
+                        agent: e.agent.code().into(),
+                        name: e.agent.name().into(),
+                        path: e.path,
+                        signed_in: e.signed_in,
+                        limits: left(e.agent, None),
+                        many: accounts::AgentProfile::env_var(e.agent).is_some(),
+                        signs: attribution::engine_honours(e.agent),
+                        accounts,
+                    }
+                };
+                accounts::look(&profiles).into_iter().map(view).collect()
+            })
+            .await;
+            Ok(Accounts { engines }.into())
+        }
+        Command::EditAccounts { edit } => {
+            let gone = || refuse(ErrorCode::NotFound, Reason::AccountNotFound, "no such account");
+            let sign_in = match edit {
+                AccountEdit::Add { agent, label } => {
+                    let agent = engine(&agent)?;
+                    on(h, move |h| h.add_agent_profile(agent, label.map(|l| l.trim().to_string())).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::OneAccountOnly, "this engine has one account only"))).await?
+                }
+                AccountEdit::SignIn { id } => on(h, move |h| h.agent_profiles.iter().find(|p| p.id == id).cloned().ok_or_else(gone)).await?,
+                AccountEdit::Remove { id } => return on(h, move |h| if h.remove_agent_profile(&id) { Ok(Reply::Ack) } else { Err(gone()) }).await,
+            };
+            smol::unblock(move || accounts::launch_profile_login(&sign_in)).await.map_err(|e| failed(&e))?;
+            Ok(Reply::Ack)
+        }
+        Command::EditBots { edit } => on(h, move |h| h.edit_bot(edit).map(|()| Reply::Ack)).await,
+        Command::EditPermissions { remove, add } => on(h, move |h| h.edit_permissions(remove, add).map(|()| Reply::Ack)).await,
+        Command::ListRuleFiles => {
+            let projects = on(h, |h| Ok(h.projects.clone())).await?;
+            let info = |f: rule_files::RuleFile| RuleFileInfo { exists: f.path.is_file(), path: f.path.display().to_string(), project: f.project.map(|p| p.display().to_string()) };
+            Ok(smol::unblock(move || RuleFiles { files: rule_files::rule_files(&settings::home_dir(), &projects).into_iter().map(info).collect() }).await.into())
+        }
+        Command::GetRuleFile { path } => {
+            let file = rule_file(h, &path).await?;
+            let text = smol::unblock(move || rule_files::read(&file)).await.map_err(|e| failed(&e))?;
+            small(text.as_deref())?;
+            Ok(RuleFileText { path, text }.into())
+        }
+        Command::SetRuleFile { path, text, opened, force } => {
+            let file = rule_file(h, &path).await?;
+            small(Some(&text))?;
+            match smol::unblock(move || rule_files::save(&file, &text, opened.as_deref(), force)).await.map_err(|e| failed(&e))? {
+                Saved::Done => Ok(Reply::Ack),
+                Saved::Conflict => Err(refuse(ErrorCode::Conflict, Reason::FileChanged, "the file changed after it was opened")),
+            }
+        }
+        other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a settings command", other.kind()))),
+    }
+}
+
+fn failed(e: &std::io::Error) -> ProtoError {
+    refuse(ErrorCode::Internal, Reason::SystemFailed, e.to_string())
+}
+
+fn invalid(what: &str) -> ProtoError {
+    refuse(ErrorCode::BadRequest, Reason::ValueInvalid, format!("{what} does not take this value"))
+}
+
+fn engine(code: &str) -> Result<AgentKind, ProtoError> {
+    AgentKind::from_code(code).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::EngineUnknown, format!("no engine {code:?} (claude, codex or agy)")))
+}
+
+fn windows(limits: Option<&PlanLimits>) -> Vec<PlanWindow> {
+    limits.into_iter().flat_map(PlanLimits::windows).collect()
+}
+
+/// A file of the list and no other: a client's text is never a path of its own.
+async fn rule_file(h: &HostHandle, path: &str) -> Result<PathBuf, ProtoError> {
+    let projects = on(h, |h| Ok(h.projects.clone())).await?;
+    rule_files::rule_files(&settings::home_dir(), &projects).into_iter().map(|f| f.path).find(|p| p.as_os_str() == path).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::FileNotListed, "not one of the rules files"))
+}
+
+fn small(text: Option<&str>) -> Result<(), ProtoError> {
+    if text.is_some_and(|t| t.len() > FILE_MAX) { Err(refuse(ErrorCode::BadRequest, Reason::FileTooLarge, "the file is too big to edit here")) } else { Ok(()) }
+}
+
+/// Every value in force. A setting nobody chose is what the app starts with.
+async fn preferences(h: &HostHandle) -> Result<Preferences, ProtoError> {
+    // In order after every save queued before this.
+    let stored = crate::store::call("read the settings", |db| db.setting("app")).await.ok_or_else(closing)?;
+    let saved = smol::unblock(move || stored.map_or_else(Settings::load, |t| Settings::from_json(&t))).await;
+    let (live, projects, default_agent, first) = on(h, move |h| {
+        let agent = saved.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(AgentKind::Claude);
+        let known = |v: Option<String>, all: &[&str]| v.filter(|v| all.contains(&v.as_str())).unwrap_or_else(|| all[0].into());
+        let live = Preferences {
+            language: h.i18n.lang.code().into(),
+            appearance: known(saved.appearance, &APPEARANCES),
+            chat_style: known(saved.chat_style, &CHAT_STYLES),
+            group_column: saved.group_column.unwrap_or(false),
+            keep_awake: h.keep_awake_mode.code().into(),
+            thinking: saved.thinking.unwrap_or(false),
+            thinking_display: known(Some(h.thinking_display.clone()), &THINKING_DISPLAYS),
+            tasks_full: saved.tasks_full.unwrap_or(false),
+            progress_in_header: saved.progress_in_header.unwrap_or(true),
+            orchestrator_level: saved.level.as_deref().and_then(level).unwrap_or_default().code().into(),
+            auto_archive: saved.auto_archive.unwrap_or(true),
+            notifications: saved.notifications.unwrap_or(true),
+            default_agent: agent.code().into(),
+            limit_mode: h.limit_mode.code().into(),
+            auto_continue: h.auto_continue,
+            io_warning: saved.io_warning.unwrap_or(false),
+            start_design_tool: saved.start_figcraft.unwrap_or(false),
+            blast_radius: h.blast_radius.load(Relaxed),
+            permissions: h.perm_rules.clone(),
+            bots: h.bot_views(),
+            ..Preferences::default()
+        };
+        Ok((live, h.projects.clone(), agent, h.first_models()))
+    })
+    .await?;
+    let (signature_commit, signature_pr) = attribution::global_texts();
+    let of = |p: &PathBuf| p.display().to_string();
+    Ok(Preferences {
+        roles: roles(default_agent, &first),
+        signature: attribution::mode_of(None).into(),
+        signature_commit,
+        signature_pr,
+        project_signatures: projects.iter().filter_map(|p| Some((of(p), attribution::project_override(p)?.code().to_string()))).collect(),
+        run_task: run_task::enabled(),
+        unbatched_projects: projects.iter().filter(|p| !notices::batching_enabled(p)).map(of).collect(),
+        notice_minutes: u32::try_from(notices::batch_minutes()).unwrap_or(u32::MAX),
+        ..live
+    })
+}
+
+fn roles(default_agent: AgentKind, first: &HashMap<AgentKind, String>) -> BTreeMap<String, TeamPick> {
+    let [orch_agent, orch_model, worker_agent, worker_model] = ["orch_agent", "orch_model", "worker_agent", "worker_model"].map(orchestra::global_pick);
+    let raw = picks::RawPicks { orch_agent: orch_agent.as_deref(), orch_model: orch_model.as_deref(), worker_agent: worker_agent.as_deref(), worker_model: worker_model.as_deref() };
+    let now = picks::role_pick_state(raw, default_agent, first);
+    let orchestrator = TeamPick { agent: orch_agent, model: now.orch_model };
+    let worker = TeamPick { agent: now.worker_agent.map(|a| a.code().into()), model: now.worker_model };
+    [("orchestrator".to_string(), orchestrator), ("worker".to_string(), worker)].into()
+}
+
+fn level(code: &str) -> Option<Level> {
+    Level::ALL.into_iter().find(|l| l.code() == code)
+}
+
+/// The prefix of a role's settings. The reviewer has none that is global.
+fn role_key(role: &str) -> Result<&'static str, ProtoError> {
+    settings::TEAM.iter().filter(|(_, k)| *k != "reviewer").find(|(r, _)| *r == role).map(|(_, k)| *k).ok_or_else(|| refuse(ErrorCode::BadRequest, Reason::RoleUnknown, format!("no role {role:?} (orchestrator or worker)")))
+}
+
+fn one_of(v: String, all: &[&str], what: &str) -> Result<Value, ProtoError> {
+    if all.contains(&v.as_str()) { Ok(v.into()) } else { Err(invalid(what)) }
+}
+
+type Apply = Box<dyn FnOnce(&mut Host) + Send>;
+
+/// The key of a setting the settings file holds, its value, and what changes in the running Host. `None`: it is stored elsewhere.
+fn in_the_file(p: &Preference) -> Result<Option<(&'static str, Value, Apply)>, ProtoError> {
+    let nothing = || -> Apply { Box::new(|_| {}) };
+    Ok(Some(match p.clone() {
+        Preference::Language(v) => {
+            let lang = Lang::from_code(&v).filter(|l| l.code() == v).ok_or_else(|| invalid("the language"))?;
+            ("lang", v.into(), Box::new(move |h| {
+                h.plugins.set_lang(lang.code());
+                h.set_lang(lang);
+            }))
+        }
+        Preference::Appearance(v) => ("appearance", one_of(v, &APPEARANCES, "the appearance")?, nothing()),
+        Preference::ChatStyle(v) => ("chat_style", one_of(v, &CHAT_STYLES, "the chat style")?, nothing()),
+        Preference::GroupColumn(on) => ("group_column", on.into(), Box::new(move |h| {
+            h.set_group_column(on);
+            h.save_projects();
+        })),
+        Preference::KeepAwake(v) => {
+            let mode = KeepAwakeMode::from_code(&v).ok_or_else(|| invalid("keeping the computer awake"))?;
+            ("keep_awake", mode.code().into(), Box::new(move |h| {
+                h.keep_awake_mode = mode;
+                h.keep_awake_tick();
+            }))
+        }
+        Preference::Thinking(on) => ("thinking", on.into(), nothing()),
+        Preference::ThinkingDisplay(v) => ("thinking_display", one_of(v.clone(), &THINKING_DISPLAYS, "the reasoning")?, Box::new(move |h| h.thinking_display = v)),
+        Preference::TasksFull(on) => ("tasks_full", on.into(), nothing()),
+        Preference::ProgressInHeader(on) => ("progress_in_header", on.into(), nothing()),
+        Preference::OrchestratorLevel(v) => {
+            let level = level(&v).ok_or_else(|| invalid("the orchestrator"))?;
+            ("level", v.into(), Box::new(move |h| h.new_session.level = level))
+        }
+        Preference::AutoArchive(on) => ("auto_archive", on.into(), Box::new(move |h| h.auto_archive = on)),
+        Preference::Notifications(on) => ("notifications", on.into(), nothing()),
+        Preference::DefaultAgent(v) => {
+            let agent = engine(&v)?;
+            ("agent", v.into(), Box::new(move |h| h.new_session.agent = agent))
+        }
+        Preference::LimitMode(v) => {
+            let mode = LimitMode::from_code(Some(&v));
+            if mode.code() != v {
+                return Err(invalid("the plan limit"));
+            }
+            ("limit_mode", v.into(), Box::new(move |h| h.limit_mode = mode))
+        }
+        Preference::AutoContinue(on) => ("auto_continue", on.into(), Box::new(move |h| h.auto_continue = on)),
+        Preference::IoWarning(on) => ("io_warning", on.into(), nothing()),
+        Preference::StartDesignTool(on) => ("start_figcraft", on.into(), nothing()),
+        Preference::RoleAgent { .. }
+        | Preference::RoleModel { .. }
+        | Preference::Signature { .. }
+        | Preference::SignatureCommit(_)
+        | Preference::SignaturePr(_)
+        | Preference::RunTask(_)
+        | Preference::BatchNotices { .. }
+        | Preference::NoticeMinutes(_) => return Ok(None),
+    }))
+}
+
+async fn set_preference(h: &HostHandle, p: Preference) -> Result<(), ProtoError> {
+    if let Some((key, value, apply)) = in_the_file(&p)? {
+        if !settings::save_key(key, value).await {
+            return Err(refuse(ErrorCode::Internal, Reason::SystemFailed, "the setting could not be saved"));
+        }
+        tracing::info!(key, "a client changed a setting");
+        return on(h, move |h| {
+            apply(h);
+            h.park_ui_effect(UiEffect::Preference(p));
+            Ok(())
+        })
+        .await;
+    }
+    match p {
+        Preference::RoleAgent { ref role, ref agent } => {
+            let (key, agent) = (role_key(role)?, agent.as_deref().map(engine).transpose()?);
+            let (saved, first) = default_engine(h).await?;
+            picks::set_role_agent(key, agent, saved, &first);
+            tell(h, p).await
+        }
+        Preference::RoleModel { ref role, ref model } => {
+            let key = role_key(role)?;
+            // The model of a worker with no engine of its own would be of an engine nobody named.
+            if model.is_some() && key == "worker" && orchestra::global_pick("worker_agent").is_none() {
+                return Err(refuse(ErrorCode::BadRequest, Reason::ModelNeedsEngine, "a model needs an engine"));
+            }
+            orchestra::set_global_pick(&format!("{key}_model"), model.as_deref().map(str::trim).filter(|m| !m.is_empty()));
+            tell(h, p).await
+        }
+        Preference::Signature { project, mode } => {
+            let project = match project {
+                Some(p) => Some(on(h, move |h| h.listed(&p)).await?),
+                None => None,
+            };
+            let mode = match mode {
+                Some(m) if ["none", "agent", "custom"].contains(&m.as_str()) => m,
+                None if project.is_some() => attribution::FOLLOW.into(),
+                _ => return Err(invalid("the signature")),
+            };
+            attribution::pick_mode(project.as_deref(), &mode);
+            Ok(())
+        }
+        Preference::SignatureCommit(text) => {
+            attribution::set_global_texts(&text, &attribution::global_texts().1);
+            Ok(())
+        }
+        Preference::SignaturePr(text) => {
+            attribution::set_global_texts(&attribution::global_texts().0, &text);
+            Ok(())
+        }
+        Preference::RunTask(on) => {
+            run_task::set_enabled(on);
+            if !on {
+                smol::unblock(run_task::disable_cleanup).await;
+            }
+            Ok(())
+        }
+        Preference::BatchNotices { project, on: join } => {
+            let project = on(h, move |h| h.listed(&project)).await?;
+            notices::set_batching(&project, join);
+            Ok(())
+        }
+        Preference::NoticeMinutes(n) => {
+            let n = u64::from(n);
+            if !(1..=notices::MAX_BATCH_MINUTES).contains(&n) {
+                return Err(refuse(ErrorCode::BadRequest, Reason::LimitInvalid, format!("from 1 to {} minutes", notices::MAX_BATCH_MINUTES)));
+            }
+            notices::set_batch_minutes(n);
+            Ok(())
+        }
+        // Answered above: they are in the settings file.
+        _ => Err(ProtoError::new(ErrorCode::Internal, "this setting is stored nowhere")),
+    }
+}
+
+/// The engine of a new conversation as the settings say it, and the first model of each engine.
+async fn default_engine(h: &HostHandle) -> Result<(AgentKind, HashMap<AgentKind, String>), ProtoError> {
+    let stored = crate::store::call("read the settings", |db| db.setting("app")).await.ok_or_else(closing)?;
+    let agent = stored.and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| AgentKind::from_code(v["agent"].as_str()?)).unwrap_or(AgentKind::Claude);
+    on(h, move |h| Ok((agent, h.first_models()))).await
+}
+
+/// The window keeps this one in memory.
+async fn tell(h: &HostHandle, p: Preference) -> Result<(), ProtoError> {
+    on(h, move |h| {
+        h.park_ui_effect(UiEffect::Preference(p));
+        Ok(())
+    })
+    .await
+}

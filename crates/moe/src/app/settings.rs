@@ -179,11 +179,11 @@ impl Moe {
         }
     }
 
-    pub fn toggle_lang(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_lang(self.i18n.lang.toggle(), window, cx);
+    pub fn toggle_lang(&mut self, cx: &mut Context<Self>) {
+        self.set_lang(self.i18n.lang.toggle(), cx);
     }
 
-    pub fn set_lang(&mut self, lang: Lang, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_lang(&mut self, lang: Lang, cx: &mut Context<Self>) {
         self.i18n = I18n::new(lang);
         self.door_plugins_set_lang(lang.code());
         cx.set_menus(crate::menus(&self.i18n));

@@ -1,25 +1,26 @@
-//! Settings → Rules, the files (card #698): where CLAUDE.md / AGENTS.md live and reading and writing them. The page that edits them is
-//! `moe_ui::settings::rules`; it reaches these through the shell's `ShellReads::settings_rule_files` / `settings_rule_read` and
-//! `ShellActions::settings_rule_save`.
+//! The files with the rules and the memory the agents read (card #698; the Host's since card MOE-1224): where CLAUDE.md, AGENTS.md and
+//! `.moe/memory.md` live, and reading and writing them. The current app's Rules page and `SetRuleFile` both end here.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use moe_ui::settings::Saved;
+#[derive(Debug, PartialEq, Eq)]
+pub enum Saved {
+    Done,
+    /// The file on disk is no longer what was opened; nothing was written.
+    Conflict,
+}
 
 pub struct RuleFile {
     pub path: PathBuf,
-    /// "Global" or the project folder name.
-    pub scope: Option<String>,
+    /// The project's folder; none for the global files.
+    pub project: Option<PathBuf>,
 }
 
 /// Global files first (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`), then CLAUDE.md, AGENTS.md and `.moe/memory.md` of each project.
 pub fn rule_files(home: &Path, projects: &[PathBuf]) -> Vec<RuleFile> {
-    let global = [home.join(".claude/CLAUDE.md"), home.join(".codex/AGENTS.md")].map(|path| RuleFile { path, scope: None });
-    let per_project = projects.iter().flat_map(|p| {
-        let name = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
-        ["CLAUDE.md", "AGENTS.md", ".moe/memory.md"].map(|f| RuleFile { path: p.join(f), scope: Some(name.clone()) })
-    });
+    let global = [home.join(".claude/CLAUDE.md"), home.join(".codex/AGENTS.md")].map(|path| RuleFile { path, project: None });
+    let per_project = projects.iter().flat_map(|p| ["CLAUDE.md", "AGENTS.md", ".moe/memory.md"].map(|f| RuleFile { path: p.join(f), project: Some(p.clone()) }));
     global.into_iter().chain(per_project).collect()
 }
 
@@ -70,22 +71,7 @@ mod tests {
                 Path::new("/w/lib").join(".moe/memory.md"),
             ]
         );
-        assert_eq!((f[0].scope.clone(), f[2].scope.clone()), (None, Some("app".into())));
-    }
-
-    #[test]
-    fn draft_keeps_original_opened_content() {
-        let d = tmp("draft");
-        let read = |p: &Path| read(p);
-        let p = d.join("CLAUDE.md");
-        save(&p, "v1", None, false).unwrap();
-        let draft = Some(("edited".to_string(), Some("v1".to_string())));
-        std::fs::write(&p, "outside").unwrap();
-        let (text, opened) = moe_ui::settings::rules::open_file(&p, draft, &read).unwrap();
-        assert_eq!((text.as_str(), opened.as_deref()), ("edited", Some("v1")));
-        assert_eq!(save(&p, &text, opened.as_deref(), false).unwrap(), Saved::Conflict);
-        assert_eq!(moe_ui::settings::rules::open_file(&p, None, &read).unwrap(), ("outside".to_string(), Some("outside".to_string())));
-        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!((f[0].project.clone(), f[2].project.clone()), (None, Some("/w/app".into())));
     }
 
     #[test]

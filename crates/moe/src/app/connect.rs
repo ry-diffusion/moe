@@ -164,6 +164,7 @@ impl Moe {
             UiEffect::DismissNotice { owner, id } => self.dismiss_toast(&owner, &id, cx),
             UiEffect::ActNotice { id, action } => self.app_toast_action(&id, &action, cx),
             UiEffect::QuotaHit { agent, profile } => self.quota_hit(agent, profile.as_deref(), cx),
+            UiEffect::Preference(p) => self.take_preference(p, cx),
             effect @ UiEffect::Integrated { .. } => self.integrate_toast(effect, cx),
             effect => self.autopilot_effect(effect, cx),
         }

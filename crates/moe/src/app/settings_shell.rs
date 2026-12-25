@@ -29,24 +29,14 @@ pub(crate) struct SettingsProbe {
 }
 
 impl SettingsProbe {
-    fn collect(profiles: Vec<AgentProfile>) -> Self {
-        let mut paths = HashMap::new();
-        let mut accounts = HashMap::new();
-        for a in AgentKind::ALL {
-            let bin = match a {
-                AgentKind::Claude => "claude",
-                AgentKind::Codex => "codex",
-                AgentKind::Agy => "agy",
-            };
-            paths.insert(a, moe_acp::which(bin).map(|p| p.display().to_string()));
-            accounts.insert(a, moe_host::accounts::agent_account(a).map(|acc| acc.display()));
+    fn collect(profiles: &[AgentProfile]) -> Self {
+        let mut out = Self { loaded: true, ..Self::default() };
+        for e in moe_host::accounts::look(profiles) {
+            out.paths.insert(e.agent, e.path);
+            out.accounts.insert(e.agent, e.signed_in);
+            out.profile_accounts.extend(e.profiles);
         }
-        let mut profile_accounts = HashMap::with_capacity(profiles.len());
-        for prof in profiles {
-            let acc = prof.agent_kind().and_then(|a| moe_host::accounts::agent_account_in(a, Some(&prof.config_dir))).map(|acc| acc.display());
-            profile_accounts.insert(prof.id, acc);
-        }
-        Self { loaded: true, paths, accounts, profile_accounts }
+        out
     }
 }
 
@@ -215,7 +205,7 @@ impl Moe {
             SettingKey::WorkerAgent => picks.worker_agent.clone().unwrap_or_default(),
             SettingKey::WorkerModel => self.ss_roles().worker_model.unwrap_or_default(),
             SettingKey::LimitMode => self.mirror.limit_mode.code().to_string(),
-            SettingKey::SignMode(project) => crate::settings_signature::mode_of(project.as_deref()).to_string(),
+            SettingKey::SignMode(project) => moe_host::attribution::mode_of(project.as_deref()).to_string(),
             SettingKey::SignCommit => moe_host::attribution::global_texts().0,
             SettingKey::SignPr => moe_host::attribution::global_texts().1,
             SettingKey::Bot(n, field) => {
@@ -240,7 +230,7 @@ impl Moe {
         match key {
             SettingKey::Language => vec![("en".into(), "English".into()), ("pt-BR".into(), "Português (Brasil)".into())],
             SettingKey::KeepAwake => moe_host::keep_awake::KeepAwakeMode::ALL.iter().map(|m| (m.code().to_string(), i.t(&format!("keep-awake-{}", m.code())))).collect(),
-            SettingKey::ThinkingDisplay => ["summarized", "highlights", "omitted"].iter().map(|k| ((*k).to_string(), i.t(&format!("thinking-{k}")))).collect(),
+            SettingKey::ThinkingDisplay => moe_host::settings::THINKING_DISPLAYS.iter().map(|k| ((*k).to_string(), i.t(&format!("thinking-{k}")))).collect(),
             SettingKey::Orchestrator => Level::ALL.iter().map(|l| (l.code().to_string(), i.t(&format!("lvl-name-{}", l.code())))).collect(),
             SettingKey::DefaultEngine => engine_options(),
             SettingKey::OrchAgent => with(("", i.t("model-default")), engine_options()),
@@ -293,10 +283,8 @@ impl Moe {
                 }
             }
             SettingKey::OrchAgent => {
-                moe_host::orchestra::set_global_pick("orch_agent", picked.as_deref());
-                moe_host::orchestra::set_global_pick("orch_model", None);
+                self.settings_shell.role_picks.orch_model = moe_host::orchestra::picks::set_role_agent("orch", AgentKind::from_code(&v), self.agent, &self.first_model_by_agent());
                 self.settings_shell.role_picks.orch_agent = picked;
-                self.settings_shell.role_picks.orch_model = None;
                 self.board_changed(cx);
                 cx.notify();
             }
@@ -307,12 +295,8 @@ impl Moe {
                 cx.notify();
             }
             SettingKey::WorkerAgent => {
-                let orch = self.ss_roles().orch_agent;
-                let def_m = moe_host::orchestra::picks::worker_default_model(orch, picked.as_deref().and_then(AgentKind::from_code), &self.first_model_by_agent());
-                moe_host::orchestra::set_global_pick("worker_agent", picked.as_deref());
-                moe_host::orchestra::set_global_pick("worker_model", def_m.as_deref());
+                self.settings_shell.role_picks.worker_model = moe_host::orchestra::picks::set_role_agent("worker", AgentKind::from_code(&v), self.agent, &self.first_model_by_agent());
                 self.settings_shell.role_picks.worker_agent = picked;
-                self.settings_shell.role_picks.worker_model = def_m;
                 self.board_changed(cx);
                 cx.notify();
             }
@@ -323,7 +307,7 @@ impl Moe {
                 cx.notify();
             }
             SettingKey::LimitMode => self.set_limit_mode(moe_core::sleep::LimitMode::from_code(Some(&v)), cx),
-            SettingKey::SignMode(project) => crate::settings_signature::pick_mode(project.as_deref(), &v),
+            SettingKey::SignMode(project) => moe_host::attribution::pick_mode(project.as_deref(), &v),
             SettingKey::SignCommit => {
                 let (_, pr) = moe_host::attribution::global_texts();
                 moe_host::attribution::set_global_texts(&v, &pr);
@@ -357,21 +341,50 @@ impl Moe {
         }
     }
 
-    pub(crate) fn ss_set_text_in(&mut self, key: &SettingKey, v: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn ss_set_text_in(&mut self, key: &SettingKey, v: String, window: Option<&mut Window>, cx: &mut Context<Self>) {
         match key {
             SettingKey::Language => {
                 if let Some(lang) = Lang::from_code(&v) {
-                    self.set_lang(lang, window, cx);
+                    self.set_lang(lang, cx);
                 }
             }
             SettingKey::Appearance => {
                 self.appearance = v;
                 self.save_settings();
                 cx.notify();
-                crate::theme::apply_theme(Some(window), cx);
+                crate::theme::apply_theme(window, cx);
             }
             other => self.ss_set_text(other, v, cx),
         }
+    }
+
+    /// A client changed a setting this window keeps in memory (card MOE-1224): it takes the value as if it was picked here. What the Host
+    /// keeps arrives with its snapshot.
+    pub(crate) fn take_preference(&mut self, p: moe_proto::Preference, cx: &mut Context<Self>) {
+        use moe_proto::Preference as P;
+        let (key, on) = match p {
+            P::GroupColumn(on) => (SettingKey::GroupColumn, on),
+            P::Thinking(on) => (SettingKey::Thinking, on),
+            P::TasksFull(on) => (SettingKey::TasksFull, on),
+            P::ProgressInHeader(on) => (SettingKey::ProgressInHeader, on),
+            P::AutoArchive(on) => (SettingKey::AutoArchive, on),
+            P::Notifications(on) => (SettingKey::Notifications, on),
+            P::IoWarning(on) => (SettingKey::IoWarning, on),
+            P::StartDesignTool(on) => (SettingKey::Figcraft, on),
+            P::Language(v) => return self.ss_set_text_in(&SettingKey::Language, v, None, cx),
+            P::Appearance(v) => return self.ss_set_text_in(&SettingKey::Appearance, v, None, cx),
+            P::ChatStyle(v) => return self.ss_set_text(&SettingKey::ChatStyle, v, cx),
+            P::OrchestratorLevel(v) => return self.ss_set_text(&SettingKey::Orchestrator, v, cx),
+            P::DefaultAgent(v) => return self.ss_set_text(&SettingKey::DefaultEngine, v, cx),
+            P::RoleAgent { .. } | P::RoleModel { .. } => {
+                self.ss_probe(cx);
+                return self.board_changed(cx);
+            }
+            P::KeepAwake(_) | P::ThinkingDisplay(_) | P::LimitMode(_) | P::AutoContinue(_) | P::Signature { .. } | P::SignatureCommit(_) | P::SignaturePr(_) | P::RunTask(_) | P::BatchNotices { .. } | P::NoticeMinutes(_) => {
+                return cx.notify();
+            }
+        };
+        self.ss_set_flag(&key, on, cx);
     }
 
     pub(crate) fn ss_plugins(&self) -> Vec<PluginCard> {
@@ -393,7 +406,7 @@ impl Moe {
         let profiles = super::mirror::agent_profiles(&self.mirror);
         self.settings_shell.profiles_seen = Some(profile_stamp(&self.mirror));
         cx.spawn(async move |this, cx| {
-            let (probe, picks) = cx.background_executor().spawn(async move { (SettingsProbe::collect(profiles), RolePicks::load()) }).await;
+            let (probe, picks) = cx.background_executor().spawn(async move { (SettingsProbe::collect(&profiles), RolePicks::load()) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.settings_shell.probe = probe;
                 this.settings_shell.role_picks = picks;
@@ -482,11 +495,12 @@ impl Moe {
         let home = moe_db::home_dir();
         let short = |path: &Path| path.strip_prefix(&home).map_or_else(|_| path.display().to_string(), |rel| format!("~/{}", rel.display()));
         let i = &self.i18n;
-        crate::settings_rules::rule_files(&home, &self.mirror.projects)
+        moe_host::rule_files::rule_files(&home, &self.mirror.projects)
             .into_iter()
             .map(|f| {
-                let label = match &f.scope {
-                    Some(s) => format!("{s} · {}", f.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())),
+                let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+                let label = match &f.project {
+                    Some(p) => format!("{} · {}", name(p).unwrap_or_else(|| p.display().to_string()), name(&f.path).unwrap_or_default()),
                     None => format!("{} · {}", i.t("set-rules-global"), short(&f.path)),
                 };
                 RuleOption { path: f.path, label }
@@ -495,7 +509,10 @@ impl Moe {
     }
 
     pub(crate) fn ss_rule_save(path: &Path, text: &str, opened: Option<&str>, force: bool) -> std::io::Result<Saved> {
-        crate::settings_rules::save(path, text, opened, force)
+        Ok(match moe_host::rule_files::save(path, text, opened, force)? {
+            moe_host::rule_files::Saved::Done => Saved::Done,
+            moe_host::rule_files::Saved::Conflict => Saved::Conflict,
+        })
     }
 
     pub(crate) fn ss_perm_scopes(&self) -> Vec<String> {

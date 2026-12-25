@@ -1050,23 +1050,22 @@ impl Moe {
     /// Makes a new account profile and launches its CLI login (card #538: posted; the profile reaches the settings window with the next snapshot).
     pub(crate) fn door_add_agent_profile(&self, agent: moe_acp::AgentKind) {
         self.hpost("door_add_agent_profile", move |host| {
-        let Some(profile) = moe_host::accounts::create_profile(agent, &host.agent_profiles, None) else { return };
-        if let Err(e) = moe_host::accounts::launch_profile_login(&profile) {
-            tracing::warn!(profile = %profile.id, error = %e, "could not launch profile login");
-        }
-        host.agent_profiles.push(profile);
-        moe_host::accounts::save_profiles(&host.agent_profiles);
-        host.limits_fetched = None;
+            let Some(profile) = host.add_agent_profile(agent, None) else { return };
+            let login = move || {
+                if let Err(e) = moe_host::accounts::launch_profile_login(&profile) {
+                    tracing::warn!(profile = %profile.id, error = %e, "could not launch profile login");
+                }
+            };
+            if let Err(e) = std::thread::Builder::new().name("moe-sign-in".into()).spawn(login) {
+                tracing::warn!(error = %e, "could not launch profile login");
+            }
         });
     }
 
     pub(crate) fn door_remove_agent_profile(&self, id: &str) {
         let id = id.to_owned();
         self.hpost("door_remove_agent_profile", move |host| {
-            let id = id.as_str();
-        host.agent_profiles.retain(|p| p.id != id);
-        moe_host::accounts::save_profiles(&host.agent_profiles);
-        host.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
+            host.remove_agent_profile(&id);
         });
     }
 }

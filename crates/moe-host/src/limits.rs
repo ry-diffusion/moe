@@ -40,6 +40,11 @@ impl PlanLimits {
         all.into_iter().filter_map(|(name, w)| Some((name, w?)))
     }
 
+    /// [`Self::shown`] as a client reads them.
+    pub fn windows(&self) -> impl Iterator<Item = moe_proto::PlanWindow> {
+        self.shown().map(|(window, w)| moe_proto::PlanWindow { window: window.into(), share: w.utilization.clamp(0., 1.), resets_at: w.resets_at })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.five_hour.is_none() && self.seven_day.is_none() && self.seven_day_opus.is_none() && self.seven_day_sonnet.is_none()
     }

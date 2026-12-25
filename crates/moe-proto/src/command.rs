@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use moe_core::permrules::PermRule;
+
+use crate::prefs::{AccountEdit, BotEdit, Preference};
 use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, LineComment, MigrateScope, QueuedAction, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
@@ -645,6 +648,36 @@ pub enum Command {
     GetSideChat { session_id: String },
     /// Starts it on the first message, with the conversation so far as its context.
     SendSideChat { session_id: String, message: String },
+
+    // The settings (card MOE-1224, stage 7 of the Rune app).
+    /// Every setting, the bots and the permission rules. A secret is only said to be set or not.
+    GetPreferences,
+    /// Writes one setting.
+    SetPreference { preference: Preference },
+    /// The engines on the host's computer, their accounts and what is left of each one's plan.
+    ListAccounts,
+    EditAccounts { edit: AccountEdit },
+    EditBots { edit: BotEdit },
+    /// Takes `remove` off the list and puts `add` in its place (at the end without it), in one step.
+    EditPermissions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remove: Option<PermRule>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        add: Option<PermRule>,
+    },
+    /// The files with the rules and the memory of the agents: the global ones and each project's.
+    ListRuleFiles,
+    /// `path` as `ListRuleFiles` gives it.
+    GetRuleFile { path: String },
+    /// `opened` is the text the edit started from; when the file has another one by now it is refused, unless `force`.
+    SetRuleFile {
+        path: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opened: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
 }
 
 impl Command {
@@ -675,6 +708,7 @@ impl Command {
         "get_changes", "get_file_diff", "stage_changes", "commit_changes", "push_changes", "get_pull_request_page", "review_changes", "get_blast_radius", "set_blast_radius",
         "get_machine_use", "measure_disk", "end_process", "remove_worktree",
         "get_design", "render_design", "get_design_layers", "pick_design_layer", "add_design_comment", "reply_design_comment", "resolve_design_comment", "preview_design", "get_plugin_ui", "get_plugin_view", "run_plugin_action", "press_agent_band", "get_side_chat", "send_side_chat",
+        "get_preferences", "set_preference", "list_accounts", "edit_accounts", "edit_bots", "edit_permissions", "list_rule_files", "get_rule_file", "set_rule_file",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -830,6 +864,15 @@ impl Command {
             Command::PressAgentBand { .. } => "press_agent_band",
             Command::GetSideChat { .. } => "get_side_chat",
             Command::SendSideChat { .. } => "send_side_chat",
+            Command::GetPreferences => "get_preferences",
+            Command::SetPreference { .. } => "set_preference",
+            Command::ListAccounts => "list_accounts",
+            Command::EditAccounts { .. } => "edit_accounts",
+            Command::EditBots { .. } => "edit_bots",
+            Command::EditPermissions { .. } => "edit_permissions",
+            Command::ListRuleFiles => "list_rule_files",
+            Command::GetRuleFile { .. } => "get_rule_file",
+            Command::SetRuleFile { .. } => "set_rule_file",
         }
     }
 }

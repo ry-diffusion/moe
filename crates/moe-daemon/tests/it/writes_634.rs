@@ -583,3 +583,49 @@ fn the_panel_commands_need_control_and_the_local_ones_the_host_itself() {
     let e = boss.ask(Command::TermOpen { session_id: Some("chat-634".into()), cwd: Some("/".into()), title: None }).expect_err("outside");
     assert_eq!(e.code, ErrorCode::Forbidden, "{e}");
 }
+
+/// Card MOE-1224: what a control device may read of the settings.
+fn settings_control() -> Vec<Command> {
+    vec![Command::GetPreferences, Command::ListAccounts, Command::ListRuleFiles]
+}
+
+/// Card MOE-1224, ADR 0049 section 7.12: every write of a setting, an account, a bot, a permission or a rules file.
+fn settings_local(project: &str) -> Vec<Command> {
+    use moe_proto::{AccountEdit, BotEdit, BotView, PermRule, Preference, Verdict};
+    vec![
+        Command::SetPreference { preference: Preference::SignatureCommit("SECRET".into()) },
+        Command::EditAccounts { edit: AccountEdit::Add { agent: "claude".into(), label: Some("SECRET".into()) } },
+        Command::EditBots { edit: BotEdit::Save { bot: BotView { name: "Ana".into(), instructions: "SECRET".into(), ..BotView::default() } } },
+        Command::EditPermissions { remove: None, add: Some(PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("SECRET".into()), project: None }) },
+        Command::SetRuleFile { path: format!("{project}/CLAUDE.md"), text: "SECRET".into(), opened: None, force: true },
+    ]
+}
+
+/// Neither a read nor a control device sends `local`; a control device sends `control`.
+fn only_here(rig: &Rig, control: Vec<Command>, local: Vec<Command>) {
+    let (mut watcher, mut boss) = (rig.pair(Scope::Read, "watcher"), rig.pair(Scope::Control, "boss"));
+    for cmd in control.iter().chain(&local) {
+        let kind = cmd.kind();
+        assert_eq!(code(watcher.ask(cmd.clone())), ErrorCode::Forbidden, "{kind}");
+        assert_eq!(rig.audit_of("watcher", kind).last().map(|l| l.0.clone()), Some("denied".into()), "{kind}");
+    }
+    for cmd in local {
+        let kind = cmd.kind();
+        assert!(!moe_daemon::policy::target_of(&cmd).unwrap_or_default().contains("SECRET"), "{kind}");
+        let e = boss.ask(cmd).expect_err(kind);
+        assert!(e.code == ErrorCode::Forbidden && e.message.contains("only on the host itself"), "{kind}: {e}");
+        assert_eq!(rig.audit_of("boss", kind).last().map(|l| l.0.clone()), Some("denied".into()), "{kind}");
+    }
+    for cmd in control {
+        let kind = cmd.kind();
+        assert!(!matches!(boss.ask(cmd), Err(e) if e.code == ErrorCode::Forbidden), "{kind}");
+    }
+}
+
+#[test]
+fn the_settings_are_read_with_control_and_written_on_the_host_itself() {
+    let rig = Rig::new("moe-1224-settings");
+    let dir = rig.fake.dir.display().to_string();
+    only_here(&rig, settings_control(), settings_local(&dir));
+    assert!(!rig.fake.dir.join("CLAUDE.md").exists(), "nothing ran");
+}

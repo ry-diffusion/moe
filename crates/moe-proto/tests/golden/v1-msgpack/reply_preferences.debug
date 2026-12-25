@@ -1,0 +1,83 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Preferences(
+            Preferences {
+                language: "en",
+                appearance: "system",
+                chat_style: "claude",
+                group_column: false,
+                keep_awake: "while_agents_run",
+                thinking: false,
+                thinking_display: "summarized",
+                tasks_full: false,
+                progress_in_header: true,
+                orchestrator_level: "off",
+                auto_archive: true,
+                notifications: true,
+                default_agent: "claude",
+                roles: {
+                    "worker": TeamPick {
+                        agent: Some(
+                            "codex",
+                        ),
+                        model: Some(
+                            "some-model",
+                        ),
+                    },
+                },
+                limit_mode: "sleep",
+                signature: "custom",
+                signature_commit: "Signed-off",
+                signature_pr: "Made with care",
+                project_signatures: {
+                    "/work/demo": "none",
+                },
+                run_task: true,
+                auto_continue: false,
+                io_warning: false,
+                start_design_tool: false,
+                blast_radius: true,
+                unbatched_projects: [
+                    "/work/demo",
+                ],
+                notice_minutes: 30,
+                permissions: [
+                    PermRule {
+                        verdict: Allow,
+                        tool: "Bash",
+                        pattern: Some(
+                            "cargo test*",
+                        ),
+                        project: Some(
+                            "/work/demo",
+                        ),
+                    },
+                ],
+                bots: [
+                    BotView {
+                        id: "ana",
+                        name: "Ana",
+                        avatar: "A",
+                        agent: Some(
+                            "claude",
+                        ),
+                        account: Some(
+                            "claude-2",
+                        ),
+                        instructions: "Be brief.",
+                        board: true,
+                        builtin: false,
+                    },
+                ],
+            },
+        ),
+    },
+}

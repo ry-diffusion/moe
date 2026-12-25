@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "accounts",
+    "data": {
+      "engines": [
+        {
+          "agent": "claude",
+          "name": "Claude Code",
+          "path": "/usr/local/bin/claude",
+          "signed_in": "ana@example.com",
+          "limits": [
+            {
+              "window": "5h",
+              "share": 0.5,
+              "resets_at": 1780000000
+            }
+          ],
+          "many": true,
+          "signs": true,
+          "accounts": [
+            {
+              "id": "claude-2",
+              "label": "Work"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

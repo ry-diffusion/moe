@@ -23,7 +23,9 @@ fn dir() -> PathBuf {
 fn golden<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(name: &str, value: &T) {
     let path = dir().join(format!("{name}.json"));
     let got = serde_json::to_value(value).unwrap();
-    if std::env::var_os("MOE_PROTO_BLESS").is_some() {
+    // One that says the same in other spaces or another order stays as it is.
+    let same = || fs::read_to_string(&path).is_ok_and(|old| serde_json::from_str::<Value>(&old).is_ok_and(|old| old == got));
+    if std::env::var_os("MOE_PROTO_BLESS").is_some() && !same() {
         fs::write(&path, serde_json::to_string_pretty(&got).unwrap() + "\n").unwrap();
     }
     let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("missing fixture {}: {e} (run with MOE_PROTO_BLESS=1)", path.display()));
@@ -285,7 +287,73 @@ fn commands() -> Vec<Command> {
         Command::PressAgentBand { session_id: s("a1b2c3"), plugin: s("stats"), handle: 7 },
         Command::GetSideChat { session_id: s("a1b2c3") },
         Command::SendSideChat { session_id: s("a1b2c3"), message: s("What is this?") },
+        Command::GetPreferences,
+        Command::SetPreference { preference: Preference::KeepAwake(s("always")) },
+        Command::ListAccounts,
+        Command::EditAccounts { edit: AccountEdit::Add { agent: s("claude"), label: Some(s("Work")) } },
+        Command::EditBots { edit: BotEdit::Save { bot: bot() } },
+        Command::EditPermissions { remove: Some(perm_rule(Verdict::Deny)), add: Some(perm_rule(Verdict::Allow)) },
+        Command::ListRuleFiles,
+        Command::GetRuleFile { path: s("/work/demo/CLAUDE.md") },
+        Command::SetRuleFile { path: s("/work/demo/CLAUDE.md"), text: s("Use tabs.\n"), opened: Some(s("Use spaces.\n")), force: true },
     ]
+}
+
+fn bot() -> BotView {
+    BotView { id: s("ana"), name: s("Ana"), avatar: s("A"), agent: Some(s("claude")), account: Some(s("claude-2")), instructions: s("Be brief."), board: true, builtin: false }
+}
+
+fn perm_rule(verdict: Verdict) -> PermRule {
+    PermRule { verdict, tool: s("Bash"), pattern: Some(s("cargo test*")), project: Some(s("/work/demo")) }
+}
+
+fn plan_window() -> PlanWindow {
+    PlanWindow { window: s("5h"), share: 0.5, resets_at: Some(1_780_000_000) }
+}
+
+fn preferences() -> Preferences {
+    Preferences {
+        language: s("en"),
+        appearance: s("system"),
+        chat_style: s("claude"),
+        group_column: false,
+        keep_awake: s("while_agents_run"),
+        thinking: false,
+        thinking_display: s("summarized"),
+        tasks_full: false,
+        progress_in_header: true,
+        orchestrator_level: s("off"),
+        auto_archive: true,
+        notifications: true,
+        default_agent: s("claude"),
+        roles: [(s("worker"), TeamPick { agent: Some(s("codex")), model: Some(s("some-model")) })].into(),
+        limit_mode: s("sleep"),
+        signature: s("custom"),
+        signature_commit: s("Signed-off"),
+        signature_pr: s("Made with care"),
+        project_signatures: [(s("/work/demo"), s("none"))].into(),
+        run_task: true,
+        auto_continue: false,
+        io_warning: false,
+        start_design_tool: false,
+        blast_radius: true,
+        unbatched_projects: vec![s("/work/demo")],
+        notice_minutes: 30,
+        permissions: vec![perm_rule(Verdict::Allow)],
+        bots: vec![bot()],
+    }
+}
+
+/// Card MOE-1224: the short forms of the settings commands, and every setting's own shape on the wire.
+#[test]
+fn the_short_forms_of_the_settings_commands_match_their_fixtures() {
+    let set = |name: &str, preference| golden(name, &cmd(Command::SetPreference { preference }));
+    set("command_set_preference_flag", Preference::RunTask(false));
+    set("command_set_preference_role_cleared", Preference::RoleAgent { role: s("worker"), agent: None });
+    set("command_set_preference_signature_follow", Preference::Signature { project: Some(s("/work/demo")), mode: None });
+    set("command_set_preference_batch", Preference::BatchNotices { project: s("/work/demo"), on: false });
+    golden("command_edit_bots_delete", &cmd(Command::EditBots { edit: BotEdit::Delete { id: s("ana") } }));
+    golden("command_edit_accounts_sign_in", &cmd(Command::EditAccounts { edit: AccountEdit::SignIn { id: s("claude-2") } }));
 }
 
 fn design_comment() -> DesignComment {
@@ -405,6 +473,10 @@ fn replies() -> Vec<Reply> {
         }),
         Reply::PluginActed(PluginActed { effects: vec![PluginEffect::Copy { text: s("abc") }, PluginEffect::Open { target: s("https://example.com") }, PluginEffect::ShowView { plugin: s("deploys"), id: s("main") }] }),
         Reply::SideChat(SideChat { session_id: Some(s("d4e5f6")) }),
+        Reply::Preferences(preferences()),
+        Reply::Accounts(Accounts { engines: vec![EngineAccounts { agent: s("claude"), name: s("Claude Code"), path: Some(s("/usr/local/bin/claude")), signed_in: Some(s("ana@example.com")), limits: vec![plan_window()], many: true, signs: true, accounts: vec![AccountInfo { id: s("claude-2"), label: s("Work"), signed_in: None, limits: vec![] }] }] }),
+        Reply::RuleFiles(RuleFiles { files: vec![RuleFileInfo { path: s("/work/demo/CLAUDE.md"), project: Some(s("/work/demo")), exists: true }] }),
+        Reply::RuleFile(RuleFileText { path: s("/work/demo/CLAUDE.md"), text: Some(s("Use tabs.\n")) }),
         Reply::Unknown,
     ]
 }
@@ -649,6 +721,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
         "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code",
         "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
         "command_term_open_session", "command_run_task_plain", "reply_term_screen_same", "event_error_task_needs_approval",
+        "command_set_preference_flag", "command_set_preference_role_cleared", "command_set_preference_signature_follow", "command_set_preference_batch", "command_edit_bots_delete", "command_edit_accounts_sign_in",
         "reply_session_last_activity", "reply_session_asleep_until", "reply_session_model", "reply_session_failed", "reply_session_failure", "reply_session_turn_started", "reply_projects_person", "reply_projects_icons", "reply_transcript_page_artifacts", "reply_transcript_page_image_sizes", "reply_transcript_page_checkpoints"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));

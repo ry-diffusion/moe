@@ -781,7 +781,7 @@ impl moe_ui::shell::ShellActions for Moe {
     }
 
     fn set_setting_text_in(&mut self, key: &moe_ui::settings::SettingKey, value: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.ss_set_text_in(key, value, window, cx);
+        self.ss_set_text_in(key, value, Some(window), cx);
     }
 
     fn settings_plugin_enabled(&mut self, name: &str, on: bool, cx: &mut Context<Self>) {
@@ -942,8 +942,8 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::stop(self, window, cx);
     }
 
-    fn toggle_lang(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        Moe::toggle_lang(self, window, cx);
+    fn toggle_lang(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        Moe::toggle_lang(self, cx);
     }
 
     fn copy_last(&mut self, cx: &mut Context<Self>) {
