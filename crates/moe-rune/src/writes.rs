@@ -167,6 +167,19 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::RunPluginAction { .. } | Command::PressAgentBand { .. } => "write-plugin",
         Command::ForwardPort { .. } => "write-port",
         Command::UnforwardPort { .. } => "write-port-close",
+        Command::SetStartQueue { .. } => "write-start-queue",
+        Command::SetWorkerLimit { .. } | Command::SetMachineWorkerLimit { .. } => "write-limit",
+        Command::SetTeamPick { .. } | Command::SetCouncilPick { .. } => "write-team",
+        Command::SetAutopilot { .. } => "write-autopilot",
+        Command::SetGate { .. } => "write-gate",
+        Command::SetFsd { .. } => "write-council",
+        Command::SetBaseBranch { .. } => "write-base",
+        Command::SetProjectRules { .. } => "write-rules",
+        Command::WatchPr { .. } => "write-watch",
+        Command::PauseWatcher { .. } => "write-watch-pause",
+        Command::RemoveWatcher { .. } => "write-watch-remove",
+        Command::CouncilOverturn { .. } => "write-overturn",
+        Command::MigrateSessions { .. } => "write-migrate-all",
         _ => "write-other",
     }
 }
@@ -248,6 +261,19 @@ pub const WHATS: &[&str] = &[
     "write-plugin",
     "write-port",
     "write-port-close",
+    "write-start-queue",
+    "write-limit",
+    "write-team",
+    "write-autopilot",
+    "write-gate",
+    "write-council",
+    "write-base",
+    "write-rules",
+    "write-watch",
+    "write-watch-pause",
+    "write-watch-remove",
+    "write-overturn",
+    "write-migrate-all",
     "write-other",
 ];
 
@@ -314,12 +340,17 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::LinkDesign { .. }
             | Command::MarkDesignSeen { .. }
             | Command::CreateBundle { .. }
+            | Command::SetBaseBranch { .. }
+            | Command::SetProjectRules { .. }
+            | Command::WatchPr { .. }
+            | Command::CouncilOverturn { .. }
             // It goes on for a while after the Host took it.
             | Command::MigrateSession { .. }
             | Command::RemoveWorktree { .. }
             | Command::PreviewDesign { .. }
             // The current interface says nothing of it, even when it fails.
             | Command::RunPluginAction { .. }
+            | Command::MigrateSessions { .. }
             | Command::EditSidebar {
                 edit: LayoutOp::DeleteGroup(_)
             }

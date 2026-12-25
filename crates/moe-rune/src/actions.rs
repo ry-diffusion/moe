@@ -7,7 +7,7 @@ use moe_core::tiles::{Pane, Placement};
 use moe_i18n::I18n;
 use moe_kit::PANE_SHARE;
 use moe_proto::client::Link;
-use moe_proto::{Command, Lane, SessionInfo};
+use moe_proto::{BoardSettings, Command, Lane, SessionInfo};
 use rune::{KeyPlatform, Keybind, Tx};
 use rune_kit::search::Fold;
 
@@ -21,6 +21,7 @@ use crate::model::{Event, Read};
 use crate::panel;
 use crate::project;
 use crate::session;
+use crate::sheets;
 use crate::tree::{Filter, Row, Tab, archived, project_of, running, step_to};
 use crate::view::talk_key;
 use crate::writes::{self, End};
@@ -301,8 +302,18 @@ const CARDS_FIT: Need = Need {
     shown: true,
 };
 const QUEUE_ON: Need = Need {
-    met: |s| s.model.settings.shown().is_none_or(|b| b.queue),
+    met: |s| s.model.board_settings().is_none_or(|b| b.queue),
     why: "why-queue-off",
+    shown: true,
+};
+const SETTINGS: Need = Need {
+    met: |s| s.model.settings.shown().is_some(),
+    why: "act-no-settings",
+    shown: true,
+};
+const AUTOPILOT_ON: Need = Need {
+    met: |s| is(s, |b| b.autopilot),
+    why: "fsd-toast-needs-autopilot",
     shown: true,
 };
 const BOARD_ORCHESTRATED: Need = Need {
@@ -392,6 +403,11 @@ const WATCH: Need = Need {
     why: "act-no-watch",
     shown: false,
 };
+
+/// Whether this setting of the board is on.
+fn is(s: &State, on: fn(&BoardSettings) -> bool) -> bool {
+    s.model.board_settings().is_some_and(|b| on(&b))
+}
 
 /// The project of the open conversation, when it is one of the Host's.
 fn project(s: &State) -> Option<String> {
@@ -802,6 +818,15 @@ pub static ACTIONS: &[Action] = &[
     )
     .part(1),
     act(
+        "project-migrate",
+        Group::Project,
+        "",
+        &["project-more", "project-migrate"],
+        &[ON_PROJECT, THIS_COMPUTER],
+        |s, tx| sheets::ask_migrate(s, tx.clock()),
+    )
+    .part(1),
+    act(
         "project-stop",
         Group::Project,
         "",
@@ -879,6 +904,99 @@ pub static ACTIONS: &[Action] = &[
         &["paused-lane"],
         &[BOARD],
         |s, _| s.board.paused_open = !s.board.paused_open,
+    ),
+    act(
+        "board-decisions",
+        Group::Board,
+        "",
+        &["board-pages"],
+        &[BOARD],
+        |s, tx| sheets::turn(s, tx.clock(), !s.sheets.decisions),
+    )
+    .on(|s| s.sheets.decisions),
+    act(
+        "board-queue",
+        Group::Board,
+        "",
+        &["board-queue"],
+        &[BOARD],
+        |s, tx| sheets::show(s, tx.clock(), Surface::Queue),
+    ),
+    act(
+        "board-queue-toggle",
+        Group::Board,
+        "",
+        &["board-queue", "queue-switch"],
+        &[BOARD, SETTINGS, THIS_COMPUTER],
+        |s, tx| sheets::turn_queue(s, tx.clock()),
+    )
+    .on(|s| is(s, |b| b.queue)),
+    act(
+        "board-team",
+        Group::Board,
+        "",
+        &["board-team"],
+        &[BOARD],
+        |s, tx| sheets::show(s, tx.clock(), Surface::Team),
+    ),
+    act(
+        "board-autopilot",
+        Group::Board,
+        "",
+        &["board-autopilot"],
+        &[BOARD],
+        |s, tx| sheets::show(s, tx.clock(), Surface::Autopilot),
+    ),
+    act(
+        "board-autopilot-toggle",
+        Group::Board,
+        "",
+        &["board-autopilot", "autopilot-switch"],
+        &[BOARD, SETTINGS, THIS_COMPUTER],
+        |s, tx| sheets::turn_autopilot(s, tx.clock()),
+    )
+    .on(|s| is(s, |b| b.autopilot)),
+    act(
+        "board-gate",
+        Group::Board,
+        "",
+        &["board-autopilot", "gate-switch"],
+        &[BOARD, SETTINGS, THIS_COMPUTER],
+        |s, tx| sheets::turn_gate(s, tx.clock()),
+    )
+    .on(|s| is(s, |b| b.gate)),
+    act(
+        "board-council",
+        Group::Board,
+        "",
+        &["board-autopilot", "council-switch"],
+        &[BOARD, SETTINGS, THIS_COMPUTER, AUTOPILOT_ON],
+        |s, tx| sheets::turn_council(s, tx.clock()),
+    )
+    .on(|s| is(s, |b| b.fsd)),
+    act(
+        "board-rules",
+        Group::Board,
+        "",
+        &["board-rules"],
+        &[BOARD],
+        |s, tx| sheets::show(s, tx.clock(), Surface::Rules),
+    ),
+    act(
+        "board-base",
+        Group::Board,
+        "",
+        &["board-base"],
+        &[BOARD],
+        |s, tx| sheets::show(s, tx.clock(), Surface::Base),
+    ),
+    act(
+        "board-watch",
+        Group::Board,
+        "",
+        &["board-watch"],
+        &[BOARD],
+        |s, tx| sheets::show(s, tx.clock(), Surface::Watch),
     ),
     act(
         "card-open",

@@ -29,6 +29,7 @@ mod panel;
 mod plugins;
 mod project;
 mod session;
+mod sheets;
 mod sidebar;
 mod talk;
 pub(crate) use talk::ask::meet;
@@ -67,6 +68,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         });
     peek(s, &k, &mut layer);
     card::over(s, &k, &mut layer, cx.window_size());
+    sheets::over(s, &k, &mut layer, cx.window_size());
     github::github(s, &k, &mut layer, cx.window_size());
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
@@ -284,6 +286,17 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::AgentStopped) => s.i18n.t("why-agent-stopped"),
         Some(Reason::SideChatBusy) => s.i18n.t("why-side-busy"),
         Some(Reason::EmptyMessage) => s.i18n.t("why-empty-message"),
+        Some(Reason::PullRequestInvalid) => s.i18n.t("why-pull-request"),
+        Some(Reason::TriggerUnknown) => s.i18n.t("why-watch-trigger"),
+        Some(Reason::TooMany) => s.i18n.t("why-watch-many"),
+        Some(Reason::LimitInvalid) => s.i18n.t("why-limit"),
+        Some(Reason::RoleUnknown) => s.i18n.t("why-role"),
+        Some(Reason::DecisionNotFound) => s.i18n.t("why-decision-gone"),
+        Some(Reason::AlreadyOverturned) => s.i18n.t("why-decision-overturned"),
+        Some(Reason::AdrNotFound) => s.i18n.t("why-adr-gone"),
+        Some(Reason::MachineNotFound) => s.i18n.t("why-machine-gone"),
+        // Which line is wrong is only in what the Host says.
+        Some(Reason::RulesInvalid) => format!("{} {said}", s.i18n.t("why-rules")),
         _ => said.to_string(),
     }
 }
@@ -355,6 +368,13 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Queue(_)
         | Read::Names(..)
         | Read::Board(_)
+        | Read::Watchers(_)
+        | Read::Council(_)
+        | Read::Adrs(_)
+        | Read::Adr(..)
+        | Read::Rules(_)
+        | Read::Machines
+        | Read::Engines
         | Read::Frames(_)
         | Read::Map(_) => "read-retry",
         Read::Beside(_) => "beside-retry",
