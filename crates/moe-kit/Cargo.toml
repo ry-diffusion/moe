@@ -11,6 +11,7 @@ rune.workspace = true
 rune-fx.workspace = true
 rune-kit.workspace = true
 tracing.workspace = true
+unicode-width.workspace = true
 
 # Every part in every state, light beside dark, with Rune's headless flags (`--scene`, `--tree`, `--snap`).
 [[bin]]

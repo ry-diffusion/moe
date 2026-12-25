@@ -38,6 +38,7 @@ pub mod starter;
 pub mod steps;
 pub mod suggest;
 pub mod tasks;
+pub mod term_keys;
 pub mod text;
 pub mod tiles;
 pub mod transcript;

@@ -7,6 +7,7 @@ license.workspace = true
 description = "Moe's new interface, in Rune (ADR 0135). It sees the Host only as moe-proto messages: no moe-host, no moe-db, no disk, no waiting."
 
 [dependencies]
+base64.workspace = true
 moe-core.workspace = true
 moe-i18n.workspace = true
 moe-kit.workspace = true

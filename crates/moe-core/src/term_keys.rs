@@ -1,4 +1,4 @@
-//! GPUI key names to the bytes a terminal expects.
+//! The names of keys to the bytes a terminal expects.
 
 /// Like [`key_bytes_mode`] with normal cursor keys.
 pub fn key_bytes(key: &str, ctrl: bool, alt: bool, shift: bool) -> Vec<u8> {
