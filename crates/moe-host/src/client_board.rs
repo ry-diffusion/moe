@@ -6,11 +6,13 @@
 //! with a [`Reason`]. Git, the disk, the database and the design tool are read off the actor. Who may send which command is the daemon's
 //! `policy` (ADR 0064).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use moe_acp::AgentKind;
 use moe_core::migrate::BatchScope;
 use moe_db::{Card, CardEdit};
+use moe_core::machines::ProjectLoad;
 use moe_core::tasks::view::OnMachine;
 use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, Engine, Engines, ErrorCode, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
 
@@ -246,17 +248,33 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
         Command::ListMachineWorkers => {
             let listed = listed_machines().await?;
             let names = listed.clone();
-            // The code of a card is read from the disk.
-            let mut tasks = smol::unblock(move || {
+            let disk = crate::mcp_board::data_free(h).await;
+            // The code of a card is read from the disk, and so is how busy this computer is.
+            let (mut tasks, usage) = smol::unblock(move || {
                 let view = crate::run_task::status::view();
                 let name = |t: &OnMachine| t.card.map_or_else(|| t.label.clone(), |c| format!("{} {}", t.label, store::code_of(c)));
-                let of = |m: &String| view.on_machine(m).iter().map(|t| MachineTask { name: name(t), waits: t.waits }).collect::<Vec<_>>();
-                names.iter().map(|m| (m.clone(), of(m))).collect::<std::collections::HashMap<_, _>>()
+                let of = |host| view.on_host(host).into_iter().map(|t| (name(&t), t)).collect::<Vec<_>>();
+                let mut all: HashMap<String, Vec<(String, OnMachine)>> = names.iter().map(|m| (m.clone(), of(Some(m.as_str())))).collect();
+                all.insert(LOCAL.into(), of(None));
+                (all, moe_core::machines::Usage { disk_free: disk, ..crate::task_queue::usage() })
             })
             .await;
             on(h, move |h| {
                 let running = workers_by_machine(&h.cards_sorted);
-                let row = |machine: String| MachineWorkers { tasks: tasks.remove(&machine).unwrap_or_default(), limit: limit_shown(&machine), running: running.get(&machine).and_then(|n| u32::try_from(*n).ok()).unwrap_or(0), machine };
+                let mut projects = h.projects_by_machine();
+                let row = |machine: String| {
+                    let here = machine == LOCAL;
+                    let of = tasks.remove(&machine).unwrap_or_default().into_iter();
+                    MachineWorkers {
+                        tasks: of.map(|(name, t)| MachineTask { name, waits: t.waits, wait: t.wait.map(Into::into), project: h.project_of_task(&t) }).collect(),
+                        projects: Some(projects.remove(&machine).unwrap_or_default()),
+                        usage: here.then_some(usage),
+                        system: here.then(|| std::env::consts::OS.into()),
+                        limit: limit_shown(&machine),
+                        running: running.get(&machine).map_or(0, |n| count(*n)),
+                        machine,
+                    }
+                };
                 Ok(MachineWorkersList { machines: std::iter::once(LOCAL.to_string()).chain(listed).map(row).collect() }.into())
             })
             .await
@@ -375,6 +393,10 @@ fn limit_shown(machine: &str) -> u32 {
     machine_limit(machine).and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
 }
 
+fn count(n: i64) -> u32 {
+    u32::try_from(n).unwrap_or(0)
+}
+
 /// The names in the user's list of machines, read off the actor.
 async fn listed_machines() -> Result<Vec<String>, ProtoError> {
     let hosts = smol::unblock(crate::run_task::remote::hosts).await.map_err(|e| refuse(ErrorCode::Internal, Reason::SystemFailed, e))?;
@@ -419,6 +441,33 @@ impl Host {
         self.board_dirty();
         self.autopilot_soon();
         Reply::Ack
+    }
+
+    /// The projects of the list on the machine each one runs on, with the numbers `spawn_refusal` compares (card MOE-1233).
+    pub fn projects_by_machine(&self) -> HashMap<String, Vec<ProjectLoad>> {
+        let mut out: HashMap<String, Vec<ProjectLoad>> = HashMap::new();
+        for p in &self.projects {
+            let key = project_key(p);
+            let mine = || self.cards_sorted.iter().filter(|c| c.project == key);
+            let n = |of: &dyn Fn(&Card) -> bool| count(mine().filter(|c| of(c)).count() as i64);
+            let load = ProjectLoad {
+                project: p.display().to_string(),
+                running: n(&|c| c.lane == "building" && c.in_wip()),
+                taken: n(&|c| c.in_wip()),
+                limit: count(wip_limit(p)),
+                waiting: n(&|c| c.lane == "inbox" && c.session_key.is_none() && self.autopilot.startable.contains(&c.id)),
+            };
+            out.entry(machine_of(p)).or_default().push(load);
+        }
+        out
+    }
+
+    /// The project of the list a task is of: its card's, or its session's.
+    fn project_of_task(&self, t: &OnMachine) -> Option<String> {
+        let of_card = || Some(PathBuf::from(self.cached_card(t.card?)?.project));
+        let of_session = || self.sessions.iter().find(|s| Some(&s.key) == t.session.as_ref()).map(|s| s.cwd.clone());
+        let at = of_card().or_else(of_session)?;
+        self.projects.iter().find(|p| at.starts_with(p)).map(|p| p.display().to_string())
     }
 
     fn board_settings(&self, p: &Path) -> BoardSettings {

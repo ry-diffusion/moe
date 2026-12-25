@@ -1,24 +1,50 @@
 {
-  "data": {
-    "data": {
-      "machines": [
-        {
-          "limit": 0,
-          "machine": "local",
-          "running": 1
-        },
-        {
-          "limit": 6,
-          "machine": "devbox",
-          "running": 4
-        }
-      ]
-    },
-    "id": "c-1",
-    "kind": "machine_workers"
-  },
+  "v": 1,
   "seq": 42,
   "ts": 1780000000000,
   "type": "result",
-  "v": 1
+  "data": {
+    "id": "c-1",
+    "kind": "machine_workers",
+    "data": {
+      "machines": [
+        {
+          "machine": "local",
+          "limit": 0,
+          "running": 1,
+          "projects": [],
+          "usage": {
+            "cpu": 100,
+            "cpu_full": true,
+            "memory_free": 8589934592,
+            "memory_total": 34359738368,
+            "disk_free": 128849018880
+          },
+          "system": "macos"
+        },
+        {
+          "machine": "devbox",
+          "limit": 6,
+          "running": 4,
+          "tasks": [
+            {
+              "name": "test DEMO-7",
+              "waits": true,
+              "wait": "tasks",
+              "project": "/work/demo"
+            }
+          ],
+          "projects": [
+            {
+              "project": "/work/demo",
+              "running": 4,
+              "taken": 5,
+              "limit": 5,
+              "waiting": 2
+            }
+          ]
+        }
+      ]
+    }
+  }
 }

@@ -1,26 +1,29 @@
-//! What this computer runs at once, and the other ones that run tasks for it.
+//! The machines: what each one is doing and what holds it, in words, the projects on it, and its limits (card MOE-1233).
 
-use moe_kit::settings::{command, ends, group, line};
-use moe_kit::{SP_2, SP_3};
+use moe_core::machines::{ProjectLoad, Usage, tasks_effect, tasks_line, wait_words};
+use moe_i18n::Value;
+use moe_kit::button::quiet;
+use moe_kit::settings::{command, ends, group, line, said};
+use moe_kit::{IC_CARET, SP_1, SP_2, SP_3, SP_4, icons};
 use moe_proto::{
-    Command, MachineAddress, MachineEdit, MachineInfo, MachineSetup, MachineTest,
-    MachineWorkersList, Machines, Preference,
+    Command, MachineAddress, MachineEdit, MachineInfo, MachineSetup, MachineTask, MachineTest,
+    MachineWorkers, MachineWorkersList, Machines, Preference,
 };
-use rune::{El, col, row};
-use rune_kit::Kit;
+use rune::{El, col, icon, row, text};
+use rune_kit::{Button, Kit};
 
 use super::{
-    Ask, State, copies, doubts, faint, form, input, number, press, projects, sends, shown, stale,
-    warns,
+    Ask, State, To, copies, doubts, faint, form, input, menu, number, press, projects, sends,
+    shown, stale, warns,
 };
+use crate::machines::{self, HERE};
+use crate::sheets::PROJECT_MAX;
 
-/// The name the Host's own computer has in the list of limits.
-const HERE: &str = "local";
 /// The most workers of a machine (`SetMachineWorkerLimit`), and the most cores a build is told to use.
 const WORKERS: u32 = 64;
 const GIB: u64 = 1 << 30;
 
-pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
+pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let set = &s.model.set;
     let of = match shown(s, k, &set.machines, Ask::Machines) {
         Ok(of) => of,
@@ -38,70 +41,357 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
         .into_iter()
         .chain(lost.into_iter().flatten())
         .collect();
-    out.push(here(s, k, of, workers));
+    out.extend(workers.and_then(|w| holding(s, k, w)));
+    out.push(here(s, k, layer, of, workers));
+    for m in &of.machines {
+        out.push(machine(s, k, layer, of, m, workers));
+    }
     out.push(others(s, k, of));
-    let each = of.machines.iter().map(|m| machine(s, k, of, m, workers));
-    out.extend(each);
     out
 }
 
-fn limit(s: &State, k: &Kit, of: Option<&MachineWorkersList>, name: &str) -> Option<El> {
+/// What holds somebody back now, before everything else: a person who changes a limit starts by the one that matters.
+fn holding(s: &State, k: &Kit, of: &MachineWorkersList) -> Option<El> {
+    let asks = of.machines.iter().filter(|m| m.load().asks());
+    let lines = asks.map(|m| {
+        let is = m.load().states().into_iter().next();
+        let why = is.map(|is| machines::state(s, &m.machine, &is));
+        let title = line(k, title_of(s, &m.machine), None, None);
+        let why = why.map(|w| said(k, w, k.c.warning.fg));
+        col().w_full().gap(SP_1).child(title).children(why)
+    });
+    let lines: Vec<El> = lines.collect();
+    let title = s.i18n.t("set-machines-holding");
+    (!lines.is_empty()).then(|| group(k, "set-holding", title, None, lines))
+}
+
+/// The name of a machine as a title.
+fn title_of(s: &State, name: &str) -> String {
+    let name = machines::called(s, name);
+    let mut all = name.chars();
+    let first = all.next().map(char::to_uppercase);
+    if name == machines::called(s, HERE) {
+        first.into_iter().flatten().chain(all).collect()
+    } else {
+        name
+    }
+}
+
+/// How the machine is, in words: whether there is room, and how busy it is.
+fn state(s: &State, k: &Kit, m: &MachineWorkers) -> El {
+    let load = m.load();
+    let asks = load.asks();
+    let says = load.states().into_iter().enumerate().map(|(n, is)| {
+        let ink = if asks { k.c.warning.fg } else { k.c.text_base };
+        let font = if n == 0 { k.ty.ui_medium } else { k.ty.ui };
+        let words = machines::state(s, &m.machine, &is);
+        text(words).font(font).color(ink).wrap().w_full()
+    });
+    let busy = match m.usage {
+        Some(u) => usage(s, &u),
+        None => s.i18n.t("set-machines-unmeasured"),
+    };
+    col()
+        .key(format!("set-state-{}", m.machine))
+        .role("status")
+        .w_full()
+        .gap(SP_1)
+        .children(says)
+        .child(faint(k, busy))
+}
+
+fn usage(s: &State, u: &Usage) -> String {
     let i = &s.i18n;
-    let it = of?.machines.iter().find(|m| m.machine == name)?;
-    let running = i.ta("set-machines-workers", &[("n", it.running.into())]);
+    let gb = |bytes: u64| bytes / GIB;
+    let args = [
+        ("cpu", u.cpu.into()),
+        ("free", gb(u.memory_free).into()),
+        ("total", gb(u.memory_total).into()),
+    ];
+    let disk = u.disk_free.map(|free| {
+        let args = [("gb", gb(free).into())];
+        i.ta("set-machines-usage-disk", &args)
+    });
+    let all = [Some(i.ta("set-machines-usage", &args)), disk];
+    all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// A limit whose hint says what the number that is typed does at once.
+fn limit(
+    s: &State,
+    k: &Kit,
+    field: &str,
+    words: (String, String),
+    now: u32,
+    range: (u32, u32),
+    does: impl Fn(u32) -> String,
+    to: impl Fn(u32) -> Command + Clone + 'static,
+) -> El {
+    let typed = s.settings.typed(field, &now.to_string());
+    let typed = typed.and_then(|t| t.trim().parse().ok());
+    let (title, hint) = words;
+    let hint = typed.map_or(hint, does);
+    number(s, k, field, (title, Some(hint)), now, range, to)
+}
+
+fn agents(s: &State, k: &Kit, of: Option<&MachineWorkersList>, name: &str) -> Option<El> {
+    let i = &s.i18n;
+    let it = on(of, name)?;
     let machine = name.to_string();
     let to = move |limit| Command::SetMachineWorkerLimit {
         machine: machine.clone(),
         limit,
     };
-    let words = (running, Some(i.t("set-workers-hint")));
-    let field = format!("workers-{name}/");
-    Some(number(s, k, &field, words, it.limit, (0, WORKERS), to))
+    let field = machines::of_machine(name);
+    let words = (i.t("set-workers"), i.t("set-workers-hint"));
+    let does = |n| machines::effect(s, name, &it.load().with_limit(n));
+    let range = (0, WORKERS);
+    Some(limit(s, k, &field, words, it.limit, range, does, to))
 }
 
-fn here(s: &State, k: &Kit, of: &Machines, workers: Option<&MachineWorkersList>) -> El {
+fn on<'a>(of: Option<&'a MachineWorkersList>, name: &str) -> Option<&'a MachineWorkers> {
+    of?.machines.iter().find(|m| m.machine == name)
+}
+
+fn here(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    of: &Machines,
+    workers: Option<&MachineWorkersList>,
+) -> El {
     let i = &s.i18n;
     let this = &of.this_computer;
-    let words = |id: &str| (i.t(id), Some(i.t(&format!("{id}-hint"))));
+    let both = |id: &str| (i.t(id), i.t(&format!("{id}-hint")));
     let set = |preference| Command::SetPreference { preference };
-    let lines = [
-        number(
-            s,
-            k,
-            "heavy-slots",
-            words("set-heavy-slots"),
-            this.heavy_slots,
-            (1, this.max_heavy_slots),
-            move |n| set(Preference::HeavySlots(n)),
-        ),
-        number(
-            s,
-            k,
-            "gate-slots",
-            words("set-gate-slots"),
-            this.gate_slots,
-            (1, this.max_gate_slots),
-            move |n| set(Preference::GateSlots(n)),
-        ),
-        number(
-            s,
-            k,
-            "build-cores",
-            words("set-build-cores"),
-            this.build_cores,
-            (0, this.cores),
-            move |n| set(Preference::BuildCores(n)),
-        ),
-    ];
-    let lines = limit(s, k, workers, HERE).into_iter().chain(lines);
-    let cores = i.ta("set-cores", &[("n", this.cores.into())]);
-    group(
+    let it = on(workers, HERE);
+    let mut lines: Vec<El> = it.map(|m| state(s, k, m)).into_iter().collect();
+    lines.extend(it.into_iter().flat_map(|m| busy(s, k, layer, of, m)));
+    lines.extend(agents(s, k, workers, HERE));
+    let waits = |why: &str| it.map_or(0, |m| waiting(m, |t| t.wait.as_deref() == Some(why)));
+    let (heavy, gates) = (waits("tasks"), waits("checks"));
+    lines.push(limit(
+        s,
         k,
-        "set-this-computer",
-        i.t("this-computer"),
-        Some(cores),
-        lines.collect(),
-    )
+        "heavy-slots",
+        both("set-heavy-slots"),
+        this.heavy_slots,
+        (1, this.max_heavy_slots),
+        |n| tasks_effect(i, heavy, this.heavy_slots, n),
+        move |n| set(Preference::HeavySlots(n)),
+    ));
+    lines.extend(it.and_then(|m| tasks(s, k, m)));
+    lines.push(limit(
+        s,
+        k,
+        "gate-slots",
+        both("set-gate-slots"),
+        this.gate_slots,
+        (1, this.max_gate_slots),
+        |n| tasks_effect(i, gates, this.gate_slots, n),
+        move |n| set(Preference::GateSlots(n)),
+    ));
+    lines.push(number(
+        s,
+        k,
+        "build-cores",
+        (i.t("set-build-cores"), Some(i.t("set-build-cores-hint"))),
+        this.build_cores,
+        (0, this.cores),
+        move |n| set(Preference::BuildCores(n)),
+    ));
+    lines.extend(it.and_then(|m| rest(s, k, layer, of, m)));
+    let cores = i.ta("set-cores", &[("n", this.cores.into())]);
+    let title = title_of(s, HERE);
+    group(k, "set-this-computer", title, Some(cores), lines)
+}
+
+/// The projects at work on it, or that want to be.
+fn busy(s: &State, k: &Kit, layer: &mut Vec<El>, of: &Machines, m: &MachineWorkers) -> Vec<El> {
+    let all = m.projects.iter().flatten().filter(|p| at_work(m, p));
+    all.map(|p| project(s, k, layer, of, m, Some(p), &p.project))
+        .collect()
+}
+
+/// How many of its tasks are like this.
+fn waiting(m: &MachineWorkers, like: impl Fn(&MachineTask) -> bool) -> u32 {
+    let n = m.tasks.iter().filter(|t| like(t)).count();
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+fn at_work(m: &MachineWorkers, p: &ProjectLoad) -> bool {
+    let its = |t: &MachineTask| t.project.as_ref() == Some(&p.project);
+    p.is_active() || m.tasks.iter().any(its)
+}
+
+/// The other projects, closed until somebody looks: the ones with nothing going on, and the ones of another machine, to be brought here.
+fn rest(s: &State, k: &Kit, layer: &mut Vec<El>, of: &Machines, m: &MachineWorkers) -> Option<El> {
+    let here = m.projects.as_ref()?;
+    let load = |path: &str| here.iter().find(|p| p.project == path);
+    let mut all = projects(s);
+    all.retain(|(path, _)| load(path).is_none_or(|p| !at_work(m, p)));
+    all.sort_by_key(|(path, _)| load(path).is_none());
+    if all.is_empty() {
+        return None;
+    }
+    let args = [("n", all.len().into())];
+    let words = s.i18n.ta("set-machines-others", &args);
+    let key = format!("set-others-{}", m.machine);
+    let (open, head) = folds(s, k, &key, words);
+    let each = all.iter().filter(|_| open).map(|(path, _)| {
+        let its = load(path);
+        project(s, k, layer, of, m, its, path)
+    });
+    let each: Vec<El> = each.collect();
+    Some(col().w_full().gap(SP_4).child(head).children(each))
+}
+
+/// A line that opens and closes what is under it.
+fn folds(s: &State, k: &Kit, key: &str, words: String) -> (bool, El) {
+    let open = s.settings.machines.open.contains(key);
+    let caret = if open {
+        &icons::CARET_DOWN
+    } else {
+        &icons::CARET_RIGHT
+    };
+    let of = key.to_string();
+    let look = Button::new(words)
+        .leading(icon(caret, IC_CARET).color(k.c.icon_muted))
+        .on_press(move |s: &mut State| {
+            let all = &mut s.settings.machines.open;
+            if !all.remove(&of) {
+                all.insert(of.clone());
+            }
+        });
+    (open, row().child(quiet(k, key, look).expanded(open)))
+}
+
+/// A project on the page of machine `m`: how many workers it has of how many, where it runs, and its limits.
+fn project(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    of: &Machines,
+    m: &MachineWorkers,
+    its: Option<&ProjectLoad>,
+    path: &str,
+) -> El {
+    let i = &s.i18n;
+    let name = crate::project::name(s, path);
+    let called = |id: &str| i.ta(id, &[("project", name.as_str().into())]);
+    let said = its.map(|p| {
+        let args = [
+            ("n", p.taken.into()),
+            ("limit", p.limit.into()),
+            ("waiting", p.waiting.into()),
+        ];
+        let count = i.ta("set-project-workers", &args);
+        // Who waits is told which limit it is.
+        let hold = m.load().hold(path).filter(|_| p.waiting > 0);
+        let hold = hold.map(|h| {
+            i.ta(
+                "machine-waits",
+                &[("why", machines::hold(s, &m.machine, &h).into())],
+            )
+        });
+        [Some(count), hold]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(". ")
+    });
+    let picks = place(s, k, layer, of, m, path, &called("set-project-place"));
+    let mut lines = vec![line(k, name.clone(), said, picks)];
+    if let Some(p) = its {
+        let to = {
+            let project = path.to_string();
+            move |limit| Command::SetWorkerLimit {
+                project: project.clone(),
+                limit,
+            }
+        };
+        let words = (called("set-project-limit"), i.t("set-project-limit-hint"));
+        let does = |n| machines::effect(s, &m.machine, &m.load().with_project_limit(path, n));
+        let field = machines::of_project(path);
+        let range = (1, PROJECT_MAX);
+        lines.push(limit(s, k, &field, words, p.limit, range, does, to));
+    }
+    if let Some(info) = of.machines.iter().find(|i| i.name == m.machine) {
+        // One, until somebody says another number.
+        let now = info.slots.get(path).copied().unwrap_or(1);
+        let field = format!("slots-{}-{path}/", m.machine);
+        let (project, machine) = (path.to_string(), m.machine.clone());
+        let to = move |slots| Command::SetMachineSlots {
+            project: project.clone(),
+            machine: machine.clone(),
+            slots,
+        };
+        let words = (called("set-project-slots"), i.t("set-heavy-slots-hint"));
+        let its = |t: &MachineTask| {
+            t.project.as_deref() == Some(path) && t.wait.as_deref() == Some("tasks")
+        };
+        let waits = waiting(m, its);
+        let does = |n| tasks_effect(i, waits, now, n);
+        let range = (1, of.max_slots);
+        lines.push(limit(s, k, &field, words, now, range, does, to));
+    }
+    col()
+        .key(format!("set-project-{}-{path}", m.machine))
+        .w_full()
+        .gap(SP_3)
+        .children(lines)
+}
+
+/// Where the project runs, and the menu that changes it. With workers at work it asks first.
+fn place(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    of: &Machines,
+    m: &MachineWorkers,
+    path: &str,
+    title: &str,
+) -> Option<El> {
+    let (now, working) = lives(s, path)?;
+    if of.machines.is_empty() {
+        return None;
+    }
+    let names = std::iter::once(HERE).chain(of.machines.iter().map(|m| m.name.as_str()));
+    let all = names.map(|n| (n.to_string(), title_of(s, n))).collect();
+    let key = format!("set-of-place-{}-{path}", m.machine);
+    let to = |machine: String| {
+        let asks = working > 0 && machine != now;
+        let machine = Some(machine).filter(|m| m != HERE);
+        let command = Command::SetTaskPlace {
+            project: path.to_string(),
+            machine,
+        };
+        if asks {
+            To::Ask(command)
+        } else {
+            To::Write(command)
+        }
+    };
+    Some(menu(s, k, layer, &key, title, &now, all, to))
+}
+
+/// The machine a project is on, and how many workers it has there now.
+fn lives(s: &State, path: &str) -> Option<(String, u32)> {
+    let all = &s.model.set.workers.shown()?.machines;
+    all.iter().find_map(|m| {
+        let its = m.projects.iter().flatten().find(|p| p.project == path)?;
+        Some((m.machine.clone(), its.running))
+    })
+}
+
+/// What the question before a project goes to another machine says besides its name.
+pub(super) fn moves(s: &State, command: Option<&Command>) -> Vec<(&'static str, Value<'static>)> {
+    let Some(Command::SetTaskPlace { project, machine }) = command else {
+        return Vec::new();
+    };
+    let to = machines::called(s, machine.as_deref().unwrap_or(HERE));
+    let n = lives(s, project).map_or(0, |l| l.1);
+    vec![("machine", to.into()), ("n", n.into())]
 }
 
 fn others(s: &State, k: &Kit, of: &Machines) -> El {
@@ -176,6 +466,7 @@ fn fields(s: &State, k: &Kit, from: Option<&MachineAddress>) -> El {
 fn machine(
     s: &State,
     k: &Kit,
+    layer: &mut Vec<El>,
     of: &Machines,
     m: &MachineInfo,
     workers: Option<&MachineWorkersList>,
@@ -186,8 +477,13 @@ fn machine(
         name: m.name.clone(),
         address: m.address.clone(),
     };
+    let it = on(workers, &m.name);
+    let mut lines: Vec<El> = it.map(|m| state(s, k, m)).into_iter().collect();
+    lines.extend(it.into_iter().flat_map(|m| busy(s, k, layer, of, m)));
+    lines.extend(agents(s, k, workers, &m.name));
+    lines.extend(it.and_then(|m| tasks(s, k, m)));
+    lines.extend(it.and_then(|m| rest(s, k, layer, of, m)));
     let start = form::machine(Some(&m.name));
-    let mut lines = Vec::new();
     if s.settings.open.as_ref() == Some(&start) {
         lines.push(fields(s, k, Some(&address)));
     } else {
@@ -204,42 +500,43 @@ fn machine(
     if let Some(found) = set.setups.get(&m.name) {
         lines.push(prepare(s, k, &m.name, found));
     }
-    lines.extend(limit(s, k, workers, &m.name));
-    lines.extend(tasks(s, k, workers, &m.name));
-    for (project, name) in projects(s) {
-        let title = i.ta("set-machines-slots", &[("project", name.into())]);
-        // One, until somebody says another number.
-        let now = m.slots.get(&project).copied().unwrap_or(1);
-        let field = format!("slots-{}-{project}/", m.name);
-        let to = {
-            let machine = m.name.clone();
-            move |slots| Command::SetMachineSlots {
-                project: project.clone(),
-                machine: machine.clone(),
-                slots,
-            }
-        };
-        let range = (1, of.max_slots);
-        lines.push(number(s, k, &field, (title, None), now, range, to));
-    }
     let key = format!("set-machine-{}", m.name);
     let at = Some(m.address.clone());
     group(k, &key, m.name.clone(), at, lines)
 }
 
-/// What runs there now and what waits for it, over every project.
-fn tasks(s: &State, k: &Kit, of: Option<&MachineWorkersList>, name: &str) -> Option<El> {
-    let it = of?.machines.iter().find(|m| m.machine == name)?;
-    let all = it.tasks.iter().map(|t| {
+/// The builds and tests there, in one line that opens into the list: over every project, what runs and then what waits.
+fn tasks(s: &State, k: &Kit, m: &MachineWorkers) -> Option<El> {
+    let i = &s.i18n;
+    let (waits, runs): (Vec<_>, Vec<_>) = m.tasks.iter().partition(|t| t.waits);
+    let waits: Vec<&str> = waits
+        .iter()
+        .map(|t| t.wait.as_deref().unwrap_or_default())
+        .collect();
+    let count = u32::try_from(runs.len()).unwrap_or(u32::MAX);
+    if m.tasks.is_empty() {
+        return None;
+    }
+    let (said, why) = tasks_line(i, count, &waits);
+    let args = [("line", said.into())];
+    let words = i.ta("set-machines-tasks", &args);
+    let key = format!("set-tasks-{}", m.machine);
+    let (open, head) = folds(s, k, &key, words);
+    let all = m.tasks.iter().filter(|_| open).map(|t| {
         let id = if t.waits {
             "set-machines-queued"
         } else {
             "set-machines-running"
         };
-        faint(k, s.i18n.ta(id, &[("task", t.name.as_str().into())]))
+        let said = i.ta(id, &[("task", t.name.as_str().into())]);
+        let why = t.wait.as_deref().and_then(|w| wait_words(i, w));
+        let said = [Some(said), why].into_iter().flatten();
+        faint(k, said.collect::<Vec<_>>().join(" · "))
     });
-    let list = col().key(format!("set-tasks-{name}")).w_full().gap(SP_2);
-    (!it.tasks.is_empty()).then(|| list.children(all))
+    let list = col().w_full().gap(SP_2);
+    // A button is one line: the reason goes under it, where it can take another.
+    let why = why.map(|w| faint(k, w));
+    Some(list.child(head).children(why).children(all))
 }
 
 fn buttons(s: &State, k: &Kit, m: &MachineAddress) -> El {

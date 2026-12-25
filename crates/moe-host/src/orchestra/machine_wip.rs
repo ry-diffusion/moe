@@ -111,7 +111,7 @@ impl MachineLoad {
     }
 
     pub fn full(&self) -> bool {
-        self.limit.is_some_and(|l| self.running >= l)
+        moe_core::machines::is_full(self.running, self.limit)
     }
 
     /// `devbox 6/6`, when it is full.

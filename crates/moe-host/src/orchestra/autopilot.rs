@@ -653,7 +653,7 @@ impl Host {
     /// Step c and d: whether workers start in the free slots of this project, and the disk check.
     pub fn autopilot_spawn_gate(&mut self, project: &Path, probe: &ProjectProbe, cards: &[Card], data_free: Option<u64>) -> SpawnGate {
         let limit = wip_limit(project);
-        if wip_of(cards) >= limit || !cards.iter().any(|c| c.lane == "inbox") {
+        if moe_core::machines::is_full(wip_of(cards), Some(limit)) || !cards.iter().any(|c| c.lane == "inbox") {
             return SpawnGate::Stop;
         }
         if base_branch(project).is_none() {
@@ -684,12 +684,14 @@ impl Host {
         self.spawn_pass(cards, reads, moe_acp::which("claude").is_some())
     }
 
-    pub fn spawn_pass(&mut self, fresh: &[Card], reads: &TickReads, cli: bool) -> SpawnPass {
-        let mut notices = vec![];
-        forget_moved(&mut self.autopilot.spawn_failed, fresh.iter().filter(|c| c.lane == "inbox").map(|c| c.id));
-        // A bundle's members never start on their own: only the bundle does (card #696, ADR 0095).
-        let pending_ids: HashSet<i64> = fresh.iter().filter(|c| c.pack_id.is_none() && self.consequences.pending_with(cli, c, &reads.revs)).map(|c| c.id).collect();
-        let mut cands: Vec<Candidate> = fresh
+    /// The cards whose consequences report can still arrive. A bundle's members never start on their own: only the bundle does (card #696, ADR 0095).
+    fn pending_reports(&self, fresh: &[Card], reads: &TickReads, cli: bool) -> HashSet<i64> {
+        fresh.iter().filter(|c| c.pack_id.is_none() && self.consequences.pending_with(cli, c, &reads.revs)).map(|c| c.id).collect()
+    }
+
+    /// The cards of the inbox a worker could take, each with what holds it.
+    fn candidates(&self, fresh: &[Card], reads: &TickReads, pending_ids: &HashSet<i64>) -> Vec<Candidate> {
+        fresh
             .iter()
             .filter(|c| c.lane == "inbox" && c.session_key.is_none() && c.pack_id.is_none() && c.person.is_none())
             .map(|c| Candidate {
@@ -700,7 +702,21 @@ impl Host {
                 held: self.autopilot.spawn_failed.contains(&c.id) || pending_ids.contains(&c.id) || reads.proposed.contains(&c.id) || reads.stopped.contains(&c.id),
                 pos: c.queue_pos,
             })
-            .collect();
+            .collect()
+    }
+
+    /// Of these cards of one project, the ones that start by themselves once there is room.
+    fn startable(&self, cards: &[Card], reads: &TickReads, cli: bool) -> Vec<i64> {
+        let pending = self.pending_reports(cards, reads, cli);
+        let all = self.candidates(cards, reads, &pending);
+        all.iter().filter(|c| !c.blocked && !c.held && brief_of(cards, c.id, &reads.briefs).is_some()).map(|c| c.id).collect()
+    }
+
+    pub fn spawn_pass(&mut self, fresh: &[Card], reads: &TickReads, cli: bool) -> SpawnPass {
+        let mut notices = vec![];
+        forget_moved(&mut self.autopilot.spawn_failed, fresh.iter().filter(|c| c.lane == "inbox").map(|c| c.id));
+        let pending_ids = self.pending_reports(fresh, reads, cli);
+        let mut cands = self.candidates(fresh, reads, &pending_ids);
         // A card without its report waits for the orchestrator; it is told once.
         let held: Vec<i64> = fresh.iter().filter(|c| c.lane == "inbox" && c.session_key.is_none() && pending_ids.contains(&c.id)).map(|c| c.id).filter(|id| cands.iter().any(|k| k.id == *id && !k.blocked) && !self.autopilot.spawn_failed.contains(id) && !reads.proposed.contains(id)).collect();
         for id in held {
@@ -1028,9 +1044,17 @@ impl Host {
         self.council_limit_reset(moe_db::now());
         self.autopilot.spawned_in_tick.clear();
         self.autopilot.held_in_tick.clear();
+        self.autopilot.startable.clear();
+        let cli = moe_acp::which("claude").is_some();
         for project in projects {
             // The project may have switched autopilot off while the snapshot was gathered.
             if self.autopilot_on(&project) {
+                if base_branch(&project).is_some() {
+                    let key = project_key(&project);
+                    let cards: Vec<Card> = reads.cards.iter().filter(|c| c.project == key).cloned().collect();
+                    let ids = self.startable(&cards, reads, cli);
+                    self.autopilot.startable.extend(ids);
+                }
                 self.autopilot_project(&project, reads, data_free);
             }
         }
@@ -1086,7 +1110,7 @@ impl Host {
             }
         };
         // One pass: the gate answers and the lease lands after it, so the next worker is picked by the tick the landing runs (card #511).
-        if wip_of(&cards) >= limit {
+        if moe_core::machines::is_full(wip_of(&cards), Some(limit)) {
             return;
         }
         // Card MOE-1175: the limit of the project's machine. The card stays in the inbox (its place in the start queue holds) until a slot opens there.

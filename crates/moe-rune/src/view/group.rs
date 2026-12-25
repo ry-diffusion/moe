@@ -12,7 +12,7 @@ use moe_kit::feedback::skeleton;
 use moe_kit::group as look;
 use moe_kit::motion::still;
 use moe_kit::talk::group::{Author, Voice};
-use moe_kit::{MEMBERS_LEAVE, MEMBERS_W, SIDEBAR_W, SP_1, SP_2};
+use moe_kit::{MEMBERS_LEAVE, MEMBERS_W, SP_1, SP_2};
 use moe_proto::GroupMember;
 use rune::{El, Tx, col, row};
 use rune_kit::{Button, Kit, TextInput};
@@ -30,7 +30,7 @@ fn is_open_group(s: &State) -> bool {
 
 /// Whether the window has room for the column beside the conversation.
 fn wide(s: &State, window: (f32, f32)) -> bool {
-    let side = if s.sidebar_hidden { 0.0 } else { SIDEBAR_W };
+    let side = crate::panel::side_width(s);
     window.0 - side - MEMBERS_W >= MEMBERS_LEAVE
 }
 

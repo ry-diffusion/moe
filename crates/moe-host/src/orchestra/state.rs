@@ -27,6 +27,8 @@ pub struct Autopilot {
     pub spawned_in_tick: HashMap<String, i64>,
     /// Projects this tick held back because their machine was full, by machine (card MOE-1175).
     pub held_in_tick: HashMap<String, usize>,
+    /// Cards the last tick would start if there were room: what "waiting" means on the page of the machines (card MOE-1233).
+    pub startable: HashSet<i64>,
     /// Free bytes at the last integrate that hit ENOSPC: it is retried only once free space has grown.
     pub nospace_free: Option<u64>,
     pub briefless_told: HashSet<i64>,

@@ -137,10 +137,11 @@ fn idea(s: &State, k: &Kit) -> Vec<El> {
 
 fn planned(s: &State, k: &Kit, plan: &ProjectPlan) -> Vec<El> {
     let i = &s.i18n;
-    let sub = format!("{} {}", i.t("create-plan-title"), i.t("create-plan-sub"));
+    // Two sentences with no full stop of their own: a line each.
     let mut parts = vec![
         look::said(k, s.model.create.of.clone()).color(k.c.text_base),
-        look::said(k, sub),
+        look::said(k, i.t("create-plan-title")),
+        look::said(k, i.t("create-plan-sub")),
     ];
     let steps = plan.steps.iter().enumerate();
     parts.extend(steps.map(|(at, step)| look::numbered(k, at + 1, step.clone())));
@@ -224,11 +225,21 @@ fn step(s: &State, k: &Kit, at: usize, step: &ProjectStep) -> El {
             ));
         }
         if let Some(command) = step.command.clone() {
-            // shortcut: running it needs a terminal in this app (card MOE-1220); until then it is off, with why.
-            let words = i.t(&format!("setup-{}-button", step.step));
-            let run = Button::new(words).disabled(true);
-            buttons.push(button(k, &format!("setup-run-{at}"), run));
-            parts.push(look::said(k, i.t("setup-run-later")));
+            let run = s.model.create.run.as_ref().filter(|r| r.step == step.step);
+            if run.is_some_and(|r| r.tab.is_some()) {
+                parts.push(look::said(k, i.t("setup-serve-running")));
+                let stop = Button::new(i.t("setup-serve-stop")).on_press(create::stop);
+                buttons.push(button(k, &format!("setup-stop-{at}"), stop));
+            } else {
+                let words = i.t(&format!("setup-{}-button", step.step));
+                let off = s.model.cut_off() || create::starting(s);
+                let (name, command) = (step.step.clone(), command.clone());
+                let go = Button::new(words).disabled(off);
+                let go = go.on_press(move |s: &mut State, tx: &mut Tx| {
+                    create::run(s, tx, &name, command.clone())
+                });
+                buttons.push(button(k, &format!("setup-run-{at}"), go));
+            }
             let copied = s.create.copied.as_ref() == Some(&step.step);
             let words = i.t(if copied {
                 "setup-copied"

@@ -3,17 +3,19 @@
 use std::borrow::Cow;
 
 use moe_core::code;
+use moe_core::sidebar_layout::{Activity, GroupFilter, Slot, initial};
 use moe_kit::button::quiet;
 use moe_kit::controls::{Tone, icon_tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::motion::still;
 use moe_kit::tree::{
-    Drop, Of, Sign, TreeRow, caret, caret_button, off_hover, on_hover, tree_note, tree_row,
-    working_dot,
+    Drop, Of, Sign, Tile, TreeRow, caret, caret_button, group_tile, off_hover, on_hover, tree_note,
+    tree_row, working_dot,
 };
 use moe_kit::{
-    BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GLYPH_LG, GLYPH_MD, IC_MD, LEAD_MD, LINE, ROW_GAP,
-    ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, code_pill, icons,
+    BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_LG, GLYPH_MD, IC_MD,
+    LEAD_MD, LINE, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, code_pill,
+    icons,
 };
 use rune::{
     El, GrowthSpec, Key, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, icon,
@@ -32,7 +34,10 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::project;
 use crate::session;
-use crate::tree::{Filter, Mark, Row, Tab, Times, drop_on, folder, unix_now};
+use crate::tree::{
+    Filter, Mark, Row, Tab, Times, archived, drop_on, folder, hidden, in_chats, mark, project_of,
+    running, unix_now,
+};
 
 const FILTER: &str = "filter";
 const TREE: &str = "sessions";
@@ -93,7 +98,13 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let space = (!hidden).then(|| el().grow(1.0));
     row()
         .h(BAR_H)
-        .pl(BAR_LEFT)
+        // The column, when it is there, is already under the window's own buttons.
+        .pl(if column_shows(s) {
+            BAR_LEFT - GCOL_W
+        } else {
+            BAR_LEFT
+        }
+        .max(SP_2))
         .pr(SP_2)
         .gap(BAR_GAP)
         .items_center()
@@ -105,6 +116,97 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .children(action_button(s, k, "nav-forward", &icons::CARET_RIGHT))
         .children(space)
         .child(lists(s, k))
+}
+
+fn column_shows(s: &State) -> bool {
+    !s.sidebar_hidden && s.model.own().is_some_and(|p| p.group_column)
+}
+
+/// The group column at the left of the sidebar, as in `moe-ui` (`group_column.rs`): all, the pinned ones and each group, under the window's bar.
+pub(super) fn group_column(s: &State, k: &Kit) -> Option<El> {
+    if !column_shows(s) {
+        return None;
+    }
+    let i = &s.i18n;
+    let projects = s.model.grouped();
+    let layout = projects.and_then(|p| p.layout.clone()).unwrap_or_default();
+    let listed = projects.map(|p| p.projects.as_slice()).unwrap_or_default();
+    let sections = layout.sections(listed);
+    let waits = |slot| {
+        let section = sections.iter().find(|sec| sec.slot == slot)?;
+        let here = s.model.listed().iter().filter(|x| {
+            !hidden(x)
+                && !archived(x)
+                && !in_chats(x)
+                && section.projects.contains(&project_of(x, projects))
+        });
+        let activity = Activity::of(here.map(|x| {
+            let mark = mark(x, s.model.cards.shown(), &s.model.finished);
+            (running(x), mark == Mark::Waiting)
+        }))?;
+        Some(activity == Activity::Waiting)
+    };
+    let now = (s.model.tab == Tab::Code).then(|| s.model.group_filter());
+    let tile = |filter: GroupFilter, name: String, glyph, dot| {
+        let key = format!("gcol-{}", filter.code());
+        let on = now == Some(filter);
+        let tile = Tile {
+            name,
+            glyph,
+            on,
+            waits: dot,
+        };
+        group_tile(k, &key, tile, |b| {
+            b.on_press(move |s: &mut State, tx: &mut Tx| {
+                s.send(tx.clock(), Event::Group(filter));
+            })
+        })
+    };
+    let all = i.t("gcol-all");
+    let mut tiles = vec![
+        tile(GroupFilter::All, all, Ok(&icons::HOUSE), None),
+        tile(
+            GroupFilter::Pinned,
+            i.t("grp-pinned"),
+            Ok(&icons::BOOKMARK_SIMPLE),
+            waits(Slot::Pinned),
+        ),
+    ];
+    if !layout.groups.is_empty() {
+        // All and Pinned are the app's; the groups under the rule are the person's.
+        let rule = el().w(GCOL_RULE).h(LINE).fill(k.c.border_muted);
+        tiles.push(rule.a11y_hidden());
+    }
+    tiles.extend(layout.groups.iter().enumerate().map(|(n, g)| {
+        let letter = Err(initial(&g.name));
+        tile(
+            GroupFilter::Group(n),
+            g.name.clone(),
+            letter,
+            waits(Slot::Group(n)),
+        )
+    }));
+    let inner = col()
+        .key("group-column-list")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .py(SP_2)
+        .gap(GCOL_GAP)
+        .items_center()
+        .border_sides([0.0, LINE, 0.0, 0.0], k.c.border_muted)
+        .scroll(ScrollSpec::default())
+        .children(tiles);
+    Some(
+        col()
+            .key("group-column")
+            .w(GCOL_W)
+            .h_full()
+            .min_h(0.0)
+            .fill(k.c.bg_deep)
+            .child(el().w_full().h(BAR_H).window_drag())
+            .child(inner),
+    )
 }
 
 /// The two lists. Each says how many of its sessions wait for the person, so the one that is not open is not forgotten.
@@ -286,7 +388,13 @@ fn list(s: &State, k: &Kit) -> El {
 fn rows(s: &State, k: &Kit) -> El {
     let rows = s.model.rows.clone();
     if rows.is_empty() {
+        // With nothing pinned there is no Pinned section at all, so the filter says why the list is empty.
+        let layout = s.model.grouped().and_then(|p| p.layout.as_ref());
+        let unpinned = s.model.tab == Tab::Code
+            && s.model.group_filter() == GroupFilter::Pinned
+            && layout.is_some_and(|l| l.pinned.is_empty());
         let id = match (s.model.filter, s.model.tab) {
+            _ if unpinned => "gcol-no-pinned",
             (Filter::All, Tab::Chats) => "rune-chats-none",
             (Filter::All, Tab::Code) => "set-connect-sessions-none",
             (Filter::Waiting, _) => "rune-waiting-none",

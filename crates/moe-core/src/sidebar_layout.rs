@@ -318,6 +318,115 @@ impl LayoutOp {
     }
 }
 
+/// What the sidebar lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GroupFilter {
+    /// Everything, as with the column off.
+    #[default]
+    All,
+    /// Only the Pinned section.
+    Pinned,
+    /// Only the group at this position (card #735 names groups by position).
+    Group(usize),
+}
+
+impl GroupFilter {
+    /// The filter that can be shown over `layout`: a group that is no longer there (deleted here or by another client) is All.
+    pub fn resolve(self, layout: &SidebarLayout) -> Self {
+        match self {
+            Self::Group(i) if i >= layout.groups.len() => Self::All,
+            other => other,
+        }
+    }
+
+    /// Whether a section is listed. All keeps every section, No group included; a filter keeps only its own.
+    pub fn keeps(self, slot: Slot) -> bool {
+        match self {
+            Self::All => true,
+            Self::Pinned => slot == Slot::Pinned,
+            Self::Group(i) => slot == Slot::Group(i),
+        }
+    }
+
+    /// A click on an icon: it becomes the filter, and a click on the one in use goes back to All.
+    pub fn clicked(self, icon: Self) -> Self {
+        if self == icon { Self::All } else { icon }
+    }
+
+    /// The filter after an edit of the groups, so it stays on the same group: a rename keeps the position, a move follows the
+    /// group, and deleting the filtered group goes back to All. `layout` is the layout before the edit.
+    pub fn after(self, op: &LayoutOp, layout: &SidebarLayout) -> Self {
+        let Self::Group(at) = self else { return self };
+        let mut next = layout.clone();
+        if !op.apply(&mut next) {
+            return self;
+        }
+        match *op {
+            LayoutOp::DeleteGroup(i) if i == at => Self::All,
+            LayoutOp::DeleteGroup(i) if i < at => Self::Group(at - 1),
+            LayoutOp::MoveGroup(i, d) => {
+                let to = i.saturating_add_signed(d);
+                if i == at {
+                    Self::Group(to)
+                } else if to == at {
+                    Self::Group(i)
+                } else {
+                    self
+                }
+            }
+            _ => self,
+        }
+    }
+
+    /// The suffix of the icon's debug selector.
+    pub fn code(self) -> String {
+        match self {
+            Self::All => "all".into(),
+            Self::Pinned => "pinned".into(),
+            Self::Group(i) => i.to_string(),
+        }
+    }
+}
+
+/// What a group's dot says. Waiting wins: it is the one that needs the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    /// A session of the group is working.
+    Working,
+    /// A card of the group is in "needs you".
+    Waiting,
+}
+
+impl Activity {
+    /// From what the sidebar already knows of a group's sessions: `(working, its card waits for the user)` of each.
+    pub fn of(sessions: impl IntoIterator<Item = (bool, bool)>) -> Option<Self> {
+        let mut out = None;
+        for (working, waiting) in sessions {
+            if waiting {
+                return Some(Self::Waiting);
+            }
+            if working {
+                out = Some(Self::Working);
+            }
+        }
+        out
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+        }
+    }
+}
+
+/// The letter a group's icon shows: the first letter or digit of its name, in upper case ("?" when it has none).
+pub fn initial(name: &str) -> String {
+    name.chars()
+        .find(|c| c.is_alphanumeric())
+        .map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect())
+}
+
 /// Whether a project's own list (its agents and chats) is folded. The user's last word wins: folded by hand stays folded, opened by
 /// hand stays open; with neither, a project with no recent session starts folded.
 pub fn project_folded(folded_by_user: bool, opened_by_user: bool, has_recent: bool) -> bool {
