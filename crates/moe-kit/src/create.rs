@@ -53,7 +53,7 @@ pub fn line(parts: Vec<El>) -> El {
     row()
         .w_full()
         .gap(SP_2)
-        .wrap()
+        .flex_wrap()
         .items_center()
         .children(parts)
 }

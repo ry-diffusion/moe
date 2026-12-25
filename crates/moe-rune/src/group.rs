@@ -129,7 +129,8 @@ impl Model {
     /// Somebody started or stopped, or something was said.
     pub(crate) fn group_changed(&mut self, now: f64) {
         if self.chat.members.is_some() {
-            self.chat.members_at.get_or_insert(now);
+            // Now, also when the next look was already set for later.
+            self.chat.members_at = Some(now);
         }
     }
 

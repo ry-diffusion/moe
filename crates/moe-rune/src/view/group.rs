@@ -78,7 +78,13 @@ fn member(s: &State, k: &Kit, at: usize, m: &GroupMember) -> El {
 /// The members, or what there is in their place.
 fn list(s: &State, k: &Kit) -> El {
     let Some(fetch) = s.model.members() else {
-        return look::members(k, s.i18n.t("act-group-members"), Vec::new());
+        // Never asked: there was no connection to ask on.
+        let waits = s
+            .model
+            .cut_off()
+            .then(|| col().key("members-skeleton").child(skeleton(&still(k), 3)));
+        let title = s.i18n.t("act-group-members");
+        return look::members(k, title, waits.into_iter().collect());
     };
     let Some((key, _)) = &s.model.chat.members else {
         return look::members(k, s.i18n.t("act-group-members"), Vec::new());

@@ -163,7 +163,11 @@ fn every_state_is_drawn() {
         ("group-waits", "1", "members-skeleton"),
         ("group-waits", "11", "members-waiting"),
         ("group-failed", "3", "members-failed + falha de exemplo"),
-        ("group-offline", "3", "connection-trouble + who-2"),
+        (
+            "group-offline",
+            "3",
+            "connection-trouble + members-skeleton",
+        ),
         ("bot", "3", "bot-send + @Revisora"),
         ("bot-waits", "1", "bots-skeleton"),
         ("bot-waits", "11", "bots-waiting"),
@@ -179,7 +183,7 @@ fn every_state_is_drawn() {
         ("idea-waits", "1", "plan-skeleton"),
         ("idea-waits", "11", "plan-waiting"),
         ("idea-failed", "3", "plan-failed + falha de exemplo"),
-        ("idea-offline", "3", "plan-skeleton + Sem conexão"),
+        ("idea-offline", "3", "jogo-de-ia + Sem conexão"),
         ("idea-making", "3", "create-working"),
         ("idea-refused", "3", "O projeto não foi criado"),
         (

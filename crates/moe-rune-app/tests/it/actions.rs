@@ -286,6 +286,7 @@ fn scenario() {
 
 /// A bot that nobody is, so that no agent starts: the Host opens the group chat all the same, and says in it that there is no such name.
 fn a_group_and_a_new_app(p: &mut Person, moe: &Moe) {
+    p.w.send(Event::Tab(Tab::Chats));
     p.starts("chat-bot");
     p.until("the bots", |w| w.model.chat.bots.shown().is_some());
     p.w.call("ninguem", "oi");

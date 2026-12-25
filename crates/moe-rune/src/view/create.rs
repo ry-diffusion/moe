@@ -44,14 +44,16 @@ pub(super) fn screen(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let trouble = s.sidebar_hidden.then(|| crate::connection::bar(s, k));
     let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     let c = &s.model.create;
-    let parts = if c.done.is_some() {
-        setup(s, k)
+    // Each stage is a column of its own, so no part of one is taken for a part of another.
+    let (stage, parts) = if c.done.is_some() {
+        ("stage-setup", setup(s, k))
     } else if create::making(s) {
-        vec![loader(k, &s.i18n.t("create-working")).key("create-working")]
+        let working = loader(k, &s.i18n.t("create-working")).key("create-working");
+        ("stage-making", vec![working])
     } else if create::planning(s) {
-        plan(s, k)
+        ("stage-plan", plan(s, k))
     } else {
-        idea(s, k)
+        ("stage-idea", idea(s, k))
     };
     let title = if c.done.is_some() {
         "setup-title"
@@ -64,7 +66,7 @@ pub(super) fn screen(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
-        .child(look::page(k, s.i18n.t(title), parts));
+        .child(look::page(k, s.i18n.t(title), parts).key(stage));
     col()
         .key("create-page")
         .grow(1.0)
