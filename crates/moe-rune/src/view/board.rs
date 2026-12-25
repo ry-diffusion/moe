@@ -156,14 +156,14 @@ fn head(s: &State, k: &Kit, name: String) -> El {
         let words = actions::find(id)?.name(i);
         worded(s, k, id, words)
     });
-    let sheets = line()
-        .children(sheets)
-        .children(worded(s, k, "board-details", details));
+    let sheets = line().children(sheets);
+    // What shows more of the title line is on it: with the sheets it did not fit and went alone to a line of its own.
+    let details = worded(s, k, "board-details", details).map(|b| row().grow(1.0).justify_end().child(b));
     let name = line().gap(SP_2).child(name).child(pages(s, k));
     col()
         .w_full()
         .gap(SP_1)
-        .child(name.children(limits))
+        .child(name.children(limits).children(details))
         .child(sheets)
 }
 
