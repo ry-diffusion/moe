@@ -957,11 +957,19 @@ impl Model {
         if self.queue_at.is_some_and(|at| now >= at) && self.may_ask_queue() {
             effects.extend(self.ask(now, Read::Queue(key.clone())));
         }
-        if let Some(f) = self.found.as_ref().filter(|f| f.at.is_some_and(|at| now >= at)) {
+        if let Some(f) = self
+            .found
+            .as_ref()
+            .filter(|f| f.at.is_some_and(|at| now >= at))
+        {
             let words = f.words.clone();
             effects.extend(self.ask(now, Read::Found(key.clone(), words)));
         }
-        if let Some((run, _)) = self.output.as_ref().filter(|_| self.output_at.is_some_and(|at| now >= at)) {
+        if let Some((run, _)) = self
+            .output
+            .as_ref()
+            .filter(|_| self.output_at.is_some_and(|at| now >= at))
+        {
             let run = run.clone();
             effects.extend(self.ask(now, Read::Output(key.clone(), run)));
         }
@@ -1076,7 +1084,11 @@ impl Model {
         if let Some(f) = self.found.as_mut().filter(|f| f.hits.load.is_offline()) {
             f.at = Some(now);
         }
-        if self.output.as_ref().is_some_and(|(_, o)| o.load.is_offline()) {
+        if self
+            .output
+            .as_ref()
+            .is_some_and(|(_, o)| o.load.is_offline())
+        {
             self.output_at = Some(now);
         }
         effects

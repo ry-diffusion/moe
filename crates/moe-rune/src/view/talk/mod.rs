@@ -16,12 +16,15 @@ use crate::app::State;
 use crate::model::Event;
 use crate::talk::{Conversation, Mark, agent_name};
 
+mod acts;
 mod group;
 mod items;
 mod queue;
 mod steps;
 mod words;
 
+pub(crate) use acts::typed;
+pub(super) use acts::{find_bar, over};
 use steps::Goes;
 pub(super) use steps::whole;
 pub(super) use words::Known;
@@ -77,7 +80,7 @@ impl<'a> Talk<'a> {
 }
 
 /// A chat where projects and helpers may be called: its messages have rows of their own, over all the width.
-pub(super) fn is_group(info: &SessionInfo) -> bool {
+pub(crate) fn is_group(info: &SessionInfo) -> bool {
     let place = info.place.as_ref();
     info.parent.is_none() && place.is_some_and(|p| p.in_chats && p.role == "chat")
 }
@@ -115,6 +118,10 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
         other => items::item(t, from, other),
     };
     // Only the start of the whole conversation has more room above: a row that was the first one held must not move when older ones come.
+    let body = match acts::is_found(s, from, to) {
+        Some(here) => talk::found(k, body, here),
+        None => body,
+    };
     let above = match from {
         0 => TALK_TOP,
         _ if group && group::goes_on(t, from) => 0.0,
@@ -135,17 +142,19 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
     }
 }
 
-/// Under everything else: that the agent works, and what waits for it.
+/// Under everything else: that the agent works, what it waits for, and what waits for it.
 fn after(t: Talk<'_>) -> Option<El> {
     let queue = queue::waiting(t);
     let thinking = thinking(t);
-    if thinking.is_none() && queue.is_empty() {
+    let awaited = t.s.model.watches().iter().map(|w| acts::awaited(t, w));
+    let awaited: Vec<El> = awaited.collect();
+    if thinking.is_none() && queue.is_empty() && awaited.is_empty() {
         return None;
     }
     // A message of a group reaches the edge; this does not.
     let room = if t.is_group() { SP_4 } else { 0.0 };
     let all = col().w_full().px(room).pt(SP_2).gap(SP_2);
-    Some(all.children(thinking).children(queue))
+    Some(all.children(thinking).children(awaited).children(queue))
 }
 
 /// A conversation nothing was said in yet may have messages that wait.

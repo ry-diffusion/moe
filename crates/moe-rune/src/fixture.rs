@@ -8,11 +8,11 @@ use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
     BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Delivered, Draft, Envelope,
-    ErrorCode, Event, GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp,
-    Markdown, MessageReply, Notice, NoticesReply, PROTOCOL, PlanStatus, PlanStep, ProjectsReply,
-    ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit,
-    SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus,
-    SessionsReply, SidebarLayout, TranscriptPage,
+    ErrorCode, Event, FoundItems, GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item,
+    Lane, LayoutOp, Markdown, MessageReply, Notice, NoticesReply, PROTOCOL, PlanStatus, PlanStep,
+    ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile,
+    SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus,
+    SessionsReply, SidebarLayout, TaskOutput, TranscriptPage, Watch,
 };
 use rune::Waker;
 
@@ -275,6 +275,23 @@ pub(crate) fn act(s: &mut State, here: bool, then: fn(&mut State, f64)) {
     s.once_listed = Some(then);
 }
 
+/// The words are searched for in the open conversation.
+pub(crate) fn finds(s: &mut State, now: f64, words: &str) {
+    s.finding = Some((session_key(0), rune::TextEdit::new(words)));
+    s.send(now, crate::model::Event::FindHere(words.into()));
+}
+
+/// The picture the agent delivered is over the window.
+pub(crate) fn shows_picture(s: &mut State, now: f64) {
+    let all = crate::acts::gallery(s).into_iter();
+    let mut delivered = all.filter(|(_, name)| name.as_deref() == Some("tela.svg"));
+    if let Some((picture, _)) = delivered.next() {
+        s.viewing = Some(picture.clone());
+        s.surface = Some(crate::app::Surface::Picture);
+        s.send(now, crate::model::Event::Show(picture));
+    }
+}
+
 /// The menu of the project or the group on this row.
 pub(crate) fn menu_of(s: &mut State, row: &str) {
     crate::project::ask(s, row, None);
@@ -349,6 +366,8 @@ struct Inner {
     notices: Vec<Notice>,
     /// What waits for the agent of every session.
     queue: Vec<QueuedMessage>,
+    /// The pull requests every session waits for.
+    watches: Vec<Watch>,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
@@ -378,6 +397,13 @@ fn is_write(cmd: &Command) -> bool {
             | Command::SetGithubBoard { .. }
             | Command::SendSuggestion { .. }
             | Command::ActOnQueued { .. }
+            | Command::ForkSessionAt { .. }
+            | Command::RewindSession { .. }
+            | Command::RetryMessage { .. }
+            | Command::EditMessage { .. }
+            | Command::OpenArtifact { .. }
+            | Command::CancelTask { .. }
+            | Command::CancelWatch { .. }
             | Command::Send { .. }
             | Command::Cancel { .. }
     )
@@ -393,6 +419,15 @@ impl TestHost {
             notices: notices(),
             queue: if scenario == Scenario::Queue {
                 kinds::queue()
+            } else {
+                Vec::new()
+            },
+            watches: if scenario == Scenario::Cards {
+                vec![Watch {
+                    id: "w1".into(),
+                    target: "exemplo/proj-a#7".into(),
+                    state: "watching".into(),
+                }]
             } else {
                 Vec::new()
             },
@@ -580,7 +615,7 @@ impl Inner {
                 suggestion: None,
                 asleep_until: None,
                 queued: self.queue.clone(),
-                watches: vec![],
+                watches: self.watches.clone(),
             }
             .into()),
             _ => answer(cmd, self.scenario),
@@ -604,6 +639,7 @@ impl Inner {
         match cmd {
             Command::NewSession { .. }
             | Command::ForkSession { .. }
+            | Command::ForkSessionAt { .. }
             | Command::NewProject { .. }
             | Command::StartOrchestrator { .. } => {
                 let old = of.map(|at| self.sessions[at].clone());
@@ -634,6 +670,22 @@ impl Inner {
                     status: "idle".into(),
                 }
                 .into())
+            }
+            // The conversation of a scenario never changes; what the real Host does to it is tested over the real one.
+            Command::RewindSession { index, .. } | Command::EditMessage { index, .. } => {
+                match transcript(self.scenario).into_iter().nth(*index) {
+                    Some(Item::User { text, .. }) => Ok(Draft {
+                        text,
+                        images: vec![],
+                        files: vec![],
+                    }
+                    .into()),
+                    _ => Err(refusal(cmd)),
+                }
+            }
+            Command::CancelWatch { watch, .. } => {
+                self.watches.retain(|w| w.id != *watch);
+                Ok(Reply::Ack)
             }
             Command::ExportSession { session_id } => Ok(Markdown {
                 markdown: format!("# {session_id}\n\nTexto de exemplo.\n"),
@@ -805,6 +857,16 @@ fn refusal(cmd: &Command) -> ProtoError {
         Command::NewSession { .. } => (ErrorCode::BadRequest, Reason::FolderMissing),
         Command::PromoteOrchestrator { .. } => (ErrorCode::Conflict, Reason::OrchestratorExists),
         Command::OpenFolder { .. } => (ErrorCode::NotFound, Reason::AppMissing),
+        Command::RewindSession { files: true, .. } => {
+            (ErrorCode::NotFound, Reason::CheckpointMissing)
+        }
+        Command::RetryMessage { .. } => (ErrorCode::Conflict, Reason::TurnRunning),
+        Command::ForkSessionAt { .. }
+        | Command::EditMessage { .. }
+        | Command::RewindSession { .. } => (ErrorCode::NotFound, Reason::MessageNotFound),
+        Command::OpenArtifact { .. } => (ErrorCode::BadRequest, Reason::ArtifactNotOpenable),
+        Command::CancelTask { .. } => (ErrorCode::Conflict, Reason::TaskNotCancellable),
+        Command::CancelWatch { .. } => (ErrorCode::NotFound, Reason::WatcherNotFound),
         _ => (ErrorCode::NotFound, Reason::SessionNotFound),
     };
     ProtoError::because(code, reason, "refused by the made-up Host")
@@ -917,6 +979,25 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             Err(ProtoError::new(ErrorCode::NotFound, "gone"))
         }
         (Command::GetBlob { .. }, _) => Ok(kinds::blob().into()),
+        (Command::FindInSession { .. }, Scenario::SearchFails) => {
+            Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
+        }
+        (Command::FindInSession { query, .. }, _) => {
+            let has = |item: &Item| match item {
+                Item::User { text, .. } | Item::Agent { text, .. } => {
+                    text.to_lowercase().contains(&query.to_lowercase())
+                }
+                _ => false,
+            };
+            let all = transcript(scenario).into_iter().enumerate();
+            let indexes = all.filter(|(_, i)| has(i)).map(|(n, _)| n).collect();
+            Ok(FoundItems { indexes }.into())
+        }
+        (Command::ReadTaskOutput { .. }, _) => Ok(TaskOutput {
+            text: "   Compiling loja v0.1.0\n     Running tests\ntest vitrine ... ok\n".into(),
+            truncated: true,
+        }
+        .into()),
         (Command::ListTasks { .. }, _) => Ok(kinds::runs().into()),
         (Command::BoardSnapshot { .. }, _) => Ok(BoardSnapshotReply {
             version: 1,

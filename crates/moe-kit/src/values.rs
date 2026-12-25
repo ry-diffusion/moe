@@ -194,6 +194,10 @@ pub const WORD_FADE: f32 = 0.15;
 pub const LOOP_RATE: f32 = 30.0;
 /// The page above is asked for this long before the first row shows.
 pub const NEAR_TOP: f32 = z(600.0);
+/// The search in a conversation, and how strong the colour of a row it found is: the one the person is at, and the others.
+pub const FIND_W: f32 = z(310.0);
+pub const FOUND_FILL: [f32; 2] = [0.14, 0.06];
+pub const FOUND_LINE: [f32; 2] = [0.55, 0.22];
 /// Your message's bubble is at most this wide.
 pub const BUBBLE_W: f32 = z(512.0);
 // The box where a message is written: `composer.rs`.
@@ -705,6 +709,12 @@ mod tests {
             "chat.rs",
             "-> f32 {\n    if first {\n        ",
             TALK_TOP,
+        ),
+        (
+            "find bar",
+            "chat.rs",
+            ".right(z(SP_4))\n                .w(z(",
+            FIND_W,
         ),
         ("bubble", "chat_look.rs", "USER_MAX_W: f32 = ", BUBBLE_W),
         (

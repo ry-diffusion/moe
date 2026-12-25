@@ -4,6 +4,7 @@
 //! the database, the disk, child processes and blocking calls here. The binary that connects the two is `crates/moe-rune-app`.
 
 pub mod actions;
+pub mod acts;
 pub mod app;
 pub mod bare;
 pub mod cards;

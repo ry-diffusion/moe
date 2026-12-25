@@ -15,7 +15,7 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::ButtonVariant;
 
 use super::words::{Sent, copy, file_of, markdown, pictures, sent};
-use super::{Talk, going_of, plain, steps, thought, turn};
+use super::{Talk, acts, going_of, plain, steps, thought, turn};
 use crate::app::State;
 use crate::model::Event;
 use crate::talk::{Mark, Picture};
@@ -54,7 +54,14 @@ pub(super) fn item(t: Talk<'_>, at: usize, item: &Item) -> El {
         Item::Orchestrator { decision, sent } => decided(t, at, decision, *sent),
         // Its title and its kind are not in the protocol yet.
         Item::Artifact { id, version } => {
-            look::file(k, &icons::FILE_TEXT, id.clone(), format!("v{version}"))
+            let open = acts::of_artifact(t, at).into_iter().collect();
+            look::file(
+                k,
+                &icons::FILE_TEXT,
+                id.clone(),
+                format!("v{version}"),
+                open,
+            )
         }
         Item::Files { caption, files } => delivered(t, at, caption, files),
         Item::Error { text } => trouble(t, at, text),
@@ -275,7 +282,12 @@ pub(super) fn trouble(t: Talk<'_>, at: usize, said: &str) -> El {
         i.t(what.key()),
         main.to_string(),
         notes.into_iter().map(String::from).collect(),
-        copy(t, &format!("copy-{at}"), "u-copy", said.trim().into()),
+        row().gap(SP_1).children(acts::retry(t, at)).child(copy(
+            t,
+            &format!("copy-{at}"),
+            "u-copy",
+            said.trim().into(),
+        )),
     )
 }
 
@@ -283,7 +295,7 @@ pub(super) fn trouble(t: Talk<'_>, at: usize, said: &str) -> El {
 fn delivered(t: Talk<'_>, at: usize, caption: &str, files: &[FileRef]) -> El {
     let k = t.k;
     let (mut shown, mut cards) = (Vec::new(), Vec::new());
-    for f in files {
+    for (n, f) in files.iter().enumerate() {
         let of = Picture::file(t.key, &f.path);
         let refused =
             t.s.model
@@ -294,7 +306,13 @@ fn delivered(t: Talk<'_>, at: usize, caption: &str, files: &[FileRef]) -> El {
         if present::is_image(&f.name) && !refused && !broken {
             shown.push((of, f.name.clone()));
         } else {
-            cards.push(file_of(t, f));
+            // One that is known to be gone has nothing to be pressed.
+            let acts = if refused {
+                Vec::new()
+            } else {
+                acts::of_file(t, &format!("{at}-{n}"), f)
+            };
+            cards.push(file_of(t, f, acts));
         }
     }
     let caption = (!caption.is_empty()).then(|| {
@@ -304,6 +322,7 @@ fn delivered(t: Talk<'_>, at: usize, caption: &str, files: &[FileRef]) -> El {
             .wrap()
             .w_full()
     });
+    let all = acts::save_all(t, at, files);
     // Under the pictures when there is nothing else, over the cards when there is.
     let (over, under) = if cards.is_empty() {
         (None, caption)
@@ -316,5 +335,6 @@ fn delivered(t: Talk<'_>, at: usize, caption: &str, files: &[FileRef]) -> El {
         .children(pictures(t, format!("pictures-{at}"), &shown))
         .children(over)
         .children(cards)
+        .children(all)
         .children(under)
 }

@@ -2,12 +2,14 @@
 //! none of them has words or a shortcut of its own. A new action is one entry here and its two messages, `act-<id>` and `act-<id>-help`, in each
 //! language; `tests/actions.rs` refuses one without words, with a shortcut already taken, or that is not where its `path` says.
 
+use moe_core::say::TranscriptView;
 use moe_i18n::I18n;
 use moe_proto::client::Link;
 use moe_proto::{Command, SessionInfo};
 use rune::{KeyPlatform, Keybind, Tx};
 use rune_kit::search::Fold;
 
+use crate::acts;
 use crate::app::{State, Surface};
 use crate::model::{Event, Read};
 use crate::project;
@@ -221,6 +223,58 @@ const ORCHESTRATED: Need = Need {
     shown: false,
 };
 
+const MESSAGE: Need = Need {
+    met: |s| acts::message(s).is_some(),
+    why: "act-no-message",
+    shown: false,
+};
+const NOT_AT_WORK: Need = Need {
+    met: |s| !s.model.running(),
+    why: "why-turn-running",
+    shown: true,
+};
+const LIVE_RUN: Need = Need {
+    met: |s| acts::run(s, true).is_some(),
+    why: "act-no-live-run",
+    shown: false,
+};
+const RUN: Need = Need {
+    met: |s| acts::run(s, false).is_some(),
+    why: "act-no-run",
+    shown: false,
+};
+const PLAN: Need = Need {
+    met: |s| !acts::steps(s).is_empty() || !acts::chapters(s).is_empty(),
+    why: "act-no-plan",
+    shown: true,
+};
+const ARTIFACT: Need = Need {
+    met: |s| acts::artifact(s).is_some(),
+    why: "act-no-artifact",
+    shown: false,
+};
+const PICTURE: Need = Need {
+    met: |s| acts::picture(s).is_some(),
+    why: "act-no-picture",
+    shown: false,
+};
+/// Its bytes are here too.
+const PICTURE_READ: Need = Need {
+    met: |s| acts::bytes(s).is_some(),
+    why: "act-picture-waits",
+    shown: true,
+};
+const FILE: Need = Need {
+    met: |s| !acts::files(s).is_empty(),
+    why: "act-no-file",
+    shown: false,
+};
+const WATCH: Need = Need {
+    met: |s| acts::watch(s).is_some(),
+    why: "act-no-watch",
+    shown: false,
+};
+
 /// The project of the open conversation, when it is one of the Host's.
 fn project(s: &State) -> Option<String> {
     let all = s.model.grouped()?;
@@ -272,7 +326,8 @@ pub struct Action {
     /// As [`Keybind::new`] reads it: `mod` is Cmd on a Mac and Ctrl elsewhere. Empty: no shortcut.
     pub keys: &'static str,
     /// The keys of what is clicked to get there, at most two. With two, the first opens a menu, and the action is in it because it says so here.
-    /// Of a menu that each row has, this is the start of the key: `project-more-<folder>`, `group-more-<place>`.
+    /// Of a menu that each row has, and of a button that each item of a conversation has, this is the start of the key: `project-more-<folder>`,
+    /// `group-more-<place>`, `message-fork-<item>`.
     pub path: &'static [&'static str],
     pub needs: &'static [Need],
     /// For a choice: whether it is the one in use.
@@ -343,6 +398,14 @@ impl Action {
     /// Whether its menu has it now, even if it cannot be done.
     pub fn is_listed(&self, s: &State) -> bool {
         self.needs.iter().all(|n| n.shown || (n.met)(s))
+    }
+
+    /// The same from the large picture, which stays open.
+    pub(crate) fn press_over(&self, s: &mut State, tx: &mut Tx) {
+        if self.blocked(s).is_none() {
+            tracing::debug!(id = self.id, "action");
+            (self.run)(s, tx);
+        }
     }
 
     /// Does it, when it can be done. Whatever menu or dialog is open closes; asking for the one that is open only closes it.
@@ -716,6 +779,175 @@ pub static ACTIONS: &[Action] = &[
         },
     )
     .part(1),
+    act(
+        "conversation-find",
+        Group::Conversation,
+        "mod+f",
+        &["conversation-find"],
+        &[CONVERSATION],
+        acts::find,
+    ),
+    act(
+        "conversation-plan",
+        Group::Conversation,
+        "",
+        &["conversation-plan"],
+        &[CONVERSATION, PLAN],
+        |s, _| s.surface = Some(Surface::Plan),
+    ),
+    act(
+        "detail-normal",
+        Group::Conversation,
+        "",
+        &["detail", "detail-normal"],
+        &[CONVERSATION],
+        |s, tx| {
+            s.send(tx.clock(), Event::View(TranscriptView::Normal));
+        },
+    )
+    .on(|s| s.model.view == TranscriptView::Normal),
+    act(
+        "detail-thinking",
+        Group::Conversation,
+        "",
+        &["detail", "detail-thinking"],
+        &[CONVERSATION],
+        |s, tx| {
+            s.send(tx.clock(), Event::View(TranscriptView::Thinking));
+        },
+    )
+    .on(|s| s.model.view == TranscriptView::Thinking),
+    act(
+        "detail-verbose",
+        Group::Conversation,
+        "",
+        &["detail", "detail-verbose"],
+        &[CONVERSATION],
+        |s, tx| {
+            s.send(tx.clock(), Event::View(TranscriptView::Verbose));
+        },
+    )
+    .on(|s| s.model.view == TranscriptView::Verbose),
+    act(
+        "message-fork",
+        Group::Conversation,
+        "",
+        &["message-fork"],
+        &[CONVERSATION, MESSAGE],
+        acts::fork,
+    ),
+    act(
+        "message-rewind",
+        Group::Conversation,
+        "",
+        &["message-rewind"],
+        &[CONVERSATION, MESSAGE],
+        |s, _| s.surface = acts::message(s).map(Surface::Rewind),
+    ),
+    act(
+        "message-retry",
+        Group::Conversation,
+        "",
+        &["message-retry"],
+        &[CONVERSATION, MESSAGE, NOT_AT_WORK],
+        acts::retry,
+    ),
+    act(
+        "message-edit",
+        Group::Conversation,
+        "",
+        &["message-edit"],
+        &[CONVERSATION, MESSAGE],
+        acts::edit,
+    ),
+    act(
+        "run-output",
+        Group::Conversation,
+        "",
+        &["run-output"],
+        &[CONVERSATION, RUN],
+        acts::read_run,
+    ),
+    act(
+        "run-cancel",
+        Group::Conversation,
+        "",
+        &["run-cancel"],
+        &[CONVERSATION, LIVE_RUN],
+        acts::cancel_run,
+    ),
+    act(
+        "watch-cancel",
+        Group::Conversation,
+        "",
+        &["watch-cancel"],
+        &[CONVERSATION, WATCH],
+        acts::cancel_watch,
+    ),
+    act(
+        "artifact-open",
+        Group::Conversation,
+        "",
+        &["artifact-open"],
+        &[CONVERSATION, ARTIFACT, THIS_COMPUTER],
+        acts::open_artifact,
+    ),
+    act(
+        "file-open",
+        Group::Conversation,
+        "",
+        &["file-open"],
+        &[CONVERSATION, FILE, THIS_COMPUTER],
+        acts::open_file,
+    ),
+    act(
+        "file-save",
+        Group::Conversation,
+        "",
+        &["file-save"],
+        &[CONVERSATION, FILE],
+        acts::save_file,
+    ),
+    act(
+        "files-save",
+        Group::Conversation,
+        "",
+        &["files-save"],
+        &[CONVERSATION, FILE],
+        acts::save_files,
+    ),
+    act(
+        "picture-open",
+        Group::Conversation,
+        "",
+        &["picture-open"],
+        &[CONVERSATION, PICTURE],
+        acts::show_picture,
+    ),
+    act(
+        "picture-copy",
+        Group::Conversation,
+        "",
+        &["picture-open", "picture-copy"],
+        &[CONVERSATION, PICTURE, PICTURE_READ],
+        acts::copy_picture,
+    ),
+    act(
+        "picture-save",
+        Group::Conversation,
+        "",
+        &["picture-open", "picture-save"],
+        &[CONVERSATION, PICTURE, PICTURE_READ],
+        acts::save_picture,
+    ),
+    act(
+        "picture-app",
+        Group::Conversation,
+        "",
+        &["picture-open", "picture-app"],
+        &[CONVERSATION, PICTURE, PICTURE_READ],
+        acts::open_picture,
+    ),
     act(
         "session-archive",
         Group::Session,

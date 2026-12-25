@@ -1,6 +1,7 @@
 //! The window: its state, the turn that moves messages between the Host and the [`model`](crate::model), and the Rune app around them.
 
 use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use moe_i18n::{I18n, Lang};
 use moe_kit::check::watch;
@@ -9,17 +10,21 @@ use moe_kit::lens::LensCompositor;
 use moe_kit::motion::Feel;
 use moe_kit::tree::Drop as DropAt;
 use moe_kit::{CHROME, WINDOW, WINDOW_MIN, icons};
+use moe_proto::Event as Wire;
 use moe_proto::client::Client;
 use rune::machine::Effects;
 use rune::{App, AppSpec, Image, ImageCache, TextEdit, Tx, WakeKey, Waker};
+use rune_kit::ImageZoom;
 
+use crate::acts::{self, Disk, Job, Thing, To};
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
 use crate::parts::part;
 use crate::project::{self, Asked};
 use crate::talk::Picture;
-use crate::view::{github::Form, view};
+use crate::view::{github::Form, talk_key, view};
+use crate::writes::OPEN_FILE;
 
 /// Makes a client. It is called on the interface's thread, so it must return at once: a connector starts its own thread and calls the waker when
 /// something arrived or the link changed. It is called again each time the person comes back to the connection.
@@ -87,6 +92,30 @@ pub enum Surface {
     Step(usize),
     /// The board of the project of the open conversation on GitHub.
     Github,
+    /// The question before the open conversation goes back to this message.
+    Rewind(usize),
+    /// The end of the log of a run.
+    Output,
+    /// The plan and the chapters of the open conversation.
+    Plan,
+    /// How much of the open conversation is drawn open.
+    Detail,
+    /// A picture over the whole window.
+    Picture,
+}
+
+impl Surface {
+    /// It goes with the conversation it was opened over.
+    fn is_of_talk(self) -> bool {
+        matches!(
+            self,
+            Surface::Step(_)
+                | Surface::Rewind(_)
+                | Surface::Output
+                | Surface::Plan
+                | Surface::Picture
+        )
+    }
 }
 
 pub struct State {
@@ -123,6 +152,21 @@ pub struct State {
     pub(crate) drop: Option<(String, DropAt)>,
     /// What is open was asked for by a shortcut or the search, not by a button.
     pub(crate) from_keys: bool,
+    /// What a button of the open conversation is about, while it is pressed.
+    pub(crate) on: Option<Thing>,
+    /// The session whose conversation is being searched, and the words so far.
+    pub(crate) finding: Option<(String, TextEdit)>,
+    /// The row that comes to the middle on the next turn, by its first item.
+    reach: Option<usize>,
+    /// The large picture, and how near it is.
+    pub(crate) viewing: Option<Picture>,
+    pub(crate) zoom: ImageZoom,
+    /// What this computer can do with files. Without one it refuses.
+    pub disk: Disk,
+    /// What the disk did, from its thread.
+    told: (Sender<Told>, Receiver<Told>),
+    /// The files on their way from another computer, and where they go.
+    pub(crate) saving: Vec<(Picture, To)>,
     /// The open conversation shows its end, so there is nowhere to jump to.
     pub at_end: bool,
     /// The Appearance setting "Animado" or "Discreto". The settings screen (a later stage) saves it.
@@ -144,6 +188,9 @@ pub struct State {
     waker: Option<Waker>,
     started: bool,
 }
+
+/// What was done, and why not.
+type Told = (&'static str, Result<(), String>);
 
 impl State {
     /// The window starts on the first connection.
@@ -169,6 +216,14 @@ impl State {
             peek: None,
             drop: None,
             from_keys: false,
+            on: None,
+            finding: None,
+            reach: None,
+            viewing: None,
+            zoom: ImageZoom::new(),
+            disk: Disk::default(),
+            told: channel(),
+            saving: Vec::new(),
             at_end: true,
             feel: Feel::default(),
             reduce_motion: false,
@@ -207,7 +262,16 @@ impl State {
 
     /// Steps the model and carries out what it asks for. True when the screen changed.
     pub(crate) fn send(&mut self, now: f64, event: Event) -> bool {
+        let open = self.model.open.clone();
+        // Its items have other places now.
+        let reset = matches!(&event, Event::Arrived(env) if matches!(&env.event,
+            Wire::TranscriptReset { session_id, .. } if Some(session_id) == open.as_ref()));
         let effects = step(&mut self.model, now, event);
+        if reset || self.model.open != open {
+            self.surface.take_if(|s| s.is_of_talk());
+        }
+        let open = &self.model.open;
+        self.finding.take_if(|(of, _)| Some(&*of) != open.as_ref());
         if !self.github.filled
             && let Some(st) = self.model.github.load.shown()
         {
@@ -218,6 +282,25 @@ impl State {
         let held = &self.model.pictures;
         self.images.retain(|picture, _| held.contains_key(picture));
         redraw
+    }
+
+    /// Has the disk do this, on a thread of its own. `what` is the name of its messages.
+    pub(crate) fn job(&mut self, now: f64, what: &'static str, job: Job) {
+        let (does, tell) = (self.disk.does.clone(), self.told.0.clone());
+        let waker = self.waker.clone();
+        let started = std::thread::Builder::new()
+            .name("moe-rune-disk".into())
+            .spawn(move || {
+                // The window may be gone: nobody is left to tell.
+                let _ = tell.send((what, does(job)));
+                if let Some(wake) = waker {
+                    wake();
+                }
+            });
+        if let Err(error) = started {
+            tracing::warn!(%error, what, "no thread for the disk");
+            self.send(now, Event::Failed(what, error.to_string()));
+        }
     }
 
     /// True when a picture was decoded, or turned out not to be one, since the last call.
@@ -242,12 +325,13 @@ impl State {
                     self.picked.clear();
                     self.anchor = None;
                     self.renaming = None;
+                    self.saving.clear();
                     // A question about the sessions of the other one is not for this one.
                     self.over = None;
                     self.surface.take_if(|open| {
                         let about =
                             matches!(open, Surface::Row | Surface::Delete | Surface::Replace);
-                        about || project::is_about(*open)
+                        about || open.is_of_talk() || project::is_about(*open)
                     });
                     // Only a connection to this computer can open its Host.
                     let here = self.connections.get(to);
@@ -266,6 +350,8 @@ impl State {
                     }
                 }
                 Effect::Copy(words) => self.copying = Some(words),
+                Effect::Reach(row) => self.reach = Some(row),
+                Effect::Keep(file, bytes) => acts::came(self, now, &file, bytes),
                 Effect::OpenHost => {
                     let host = self.connections.get(self.model.connection);
                     if let Some(open) = host.and_then(|c| c.open_host.as_ref()) {
@@ -318,7 +404,28 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         act(s, now);
         changed = true;
     }
+    while let Ok((what, done)) = s.told.1.try_recv() {
+        changed |= match done {
+            // It is there to be seen.
+            Ok(()) if what == OPEN_FILE => false,
+            Ok(()) => s.send(now, Event::Did(what)),
+            Err(why) => {
+                tracing::warn!(what, %why, "the disk did not do it");
+                s.send(now, Event::Failed(what, why))
+            }
+        };
+    }
+    // However its window closed, nobody reads the log any more.
+    if s.surface != Some(Surface::Output) && s.model.output.is_some() {
+        changed |= s.send(now, Event::Output(None));
+    }
     changed |= s.send(now, Event::Tick);
+    if let (Some(row), Some(key)) = (s.reach.take(), &s.model.open) {
+        tx.scroll_center_in(talk_key(key), format!("item-{row}"));
+    }
+    if s.zoom.gliding() {
+        changed |= s.zoom.poll(now, tx);
+    }
     if let Some(words) = s.copying.take() {
         tx.copy(words);
     }
@@ -473,6 +580,36 @@ pub fn app(state: State) -> App<State> {
             }),
             ("things-open", |s| {
                 fixture::talk(s, Scenario::Things, fixture::open_all);
+            }),
+            ("finding", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::finds(s, now, "pedido 499")
+                });
+            }),
+            ("find-failed", |s| {
+                fixture::talk(s, Scenario::SearchFails, |s, now| {
+                    fixture::finds(s, now, "pedido")
+                });
+            }),
+            ("rewind", |s| {
+                fixture::talk(s, Scenario::Queue, |s, _| {
+                    s.surface = Some(Surface::Rewind(3));
+                });
+            }),
+            ("run-output", |s| {
+                fixture::talk(s, Scenario::Cards, |s, now| {
+                    s.surface = Some(Surface::Output);
+                    s.send(now, Event::Output(Some("r1".into())));
+                });
+            }),
+            ("plan", |s| {
+                fixture::talk(s, Scenario::Things, |s, _| s.surface = Some(Surface::Plan));
+            }),
+            ("detail-menu", |s| {
+                fixture::act(s, true, |s, _| s.surface = Some(Surface::Detail));
+            }),
+            ("picture", |s| {
+                fixture::talk(s, Scenario::Things, fixture::shows_picture);
             }),
             ("thinking", |s| {
                 fixture::talk(s, Scenario::Thinking, |_, _| ());

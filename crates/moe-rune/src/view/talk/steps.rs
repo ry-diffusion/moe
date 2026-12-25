@@ -15,7 +15,7 @@ use rune::{El, Tx, col, row, text};
 use rune_kit::{IconButton, Kit};
 
 use super::words::{copy_words, named, pictures};
-use super::{Talk, turn};
+use super::{Talk, acts, turn};
 use crate::app::{State, Surface};
 use crate::model::Event;
 use crate::talk::{Mark, Picture};
@@ -398,7 +398,9 @@ fn run_card(t: Talk<'_>, at: usize, open: bool, run: TaskCard) -> El {
         Body::Cancelled => Going::Stopped,
     };
     let fold = look::fold(k, format!("fold-{at}"), open, i.t("tool-expand"));
+    let acts = acts::of_run(t, at, &run.id, run.terminal, run.cancel);
     let head = look::run_head(k, is, run.name, run.args, run.time)
+        .children(acts)
         .child(fold.on_press(turn(Mark::Item(at))));
     let queue = |s: Option<Slots>| {
         let s = s?;

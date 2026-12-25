@@ -44,6 +44,22 @@ const OTHERS: &[Part] = &[
     Part::new("bulk-archive"),
     Part::new("bulk-delete"),
     Part::new("latest"),
+    // The question before going back to a message.
+    Part::new("rewind-no"),
+    Part::new("rewind-chat"),
+    Part::new("rewind-both"),
+    // The search in the conversation.
+    Part::new("find-before"),
+    Part::new("find-next"),
+    Part::new("find-close"),
+    Part::new("find-retry"),
+    // The large picture: `rune-kit`'s bar, and ours beside it.
+    Part::new("image-preview-close"),
+    Part::new("image-preview-zoom-out"),
+    Part::new("image-preview-zoom-level"),
+    Part::new("image-preview-zoom-in"),
+    Part::new("picture-before"),
+    Part::new("picture-next"),
     // The box where a message is written.
     Part::new("composer-send"),
     Part::new("composer-stop"),
@@ -71,6 +87,7 @@ const MANY: &[Part] = &[
     Part::new("thought-md-"),
     Part::new("whole-copy-"),
     // Its lines that open; their words are of who wrote or did it.
+    Part::theirs("chapter-"),
     Part::theirs("told-"),
     Part::theirs("tool-"),
     Part::theirs("steps-"),
@@ -92,6 +109,12 @@ pub fn part(key: &str) -> Option<Part> {
     let mut places = ACTIONS.iter().flat_map(|a| a.path);
     let action = places.find(|p| **p == key).map(|p| Part::new(p));
     let one = || OTHERS.iter().find(|p| p.name == key).copied();
+    // One for each item of a conversation.
+    let each = || {
+        let mut places = ACTIONS.iter().flat_map(|a| a.path);
+        let is = |p: &&&str| key.strip_prefix(**p).is_some_and(|r| r.starts_with('-'));
+        places.find(is).map(|p| Part::new(p))
+    };
     let many = || MANY.iter().find(|p| key.starts_with(p.name)).copied();
-    action.or_else(one).or_else(many)
+    action.or_else(one).or_else(each).or_else(many)
 }

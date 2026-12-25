@@ -46,9 +46,10 @@ pub enum End {
 const UNARCHIVE: &str = "write-unarchive";
 pub(crate) const ADD_PROJECT: &str = "write-add-project";
 pub(crate) const NEW_PROJECT: &str = "write-new-project";
-/// These two are done by this computer: no command says them.
+/// These are done by this computer: no command says them.
 pub(crate) const OPEN_FILE: &str = "write-file-open";
 pub(crate) const SAVE_FILE: &str = "write-file-save";
+pub(crate) const COPY_PICTURE: &str = "write-picture-copy";
 pub(crate) const EDIT_PROJECT: &str = "write-edit-project";
 
 /// The name of its messages: `<name>-done`, `<name>-failed` and `<name>-doing`. `sessions` are the ones from before it: the same command
@@ -135,6 +136,7 @@ pub const WHATS: &[&str] = &[
     "write-watch-cancel",
     OPEN_FILE,
     SAVE_FILE,
+    COPY_PICTURE,
     "write-copy",
     "write-rename",
     "write-archive",

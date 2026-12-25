@@ -21,5 +21,6 @@ pub mod motion;
 pub mod talk;
 pub mod tree;
 pub mod values;
+pub mod viewer;
 
 pub use values::*;

@@ -15,6 +15,7 @@ use crate::app::{State, Surface};
 use crate::load::Load;
 use crate::model::{Event, Read};
 use crate::talk::{Conversation, Picture};
+use crate::view::composer::FIELD;
 use crate::view::is_group;
 use crate::writes::{COPY_PICTURE, OPEN_FILE, SAVE_FILE};
 
@@ -48,15 +49,24 @@ pub enum To {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
     /// Opens a file of the session's folder in the system's own program.
-    Open { root: PathBuf, path: String },
+    Open {
+        root: PathBuf,
+        path: String,
+    },
     /// The same for a picture that may be in no folder.
-    Show { name: String, bytes: Arc<[u8]> },
+    Show {
+        name: String,
+        bytes: Arc<[u8]>,
+    },
     /// Copies files of the session's folder.
     Copy {
         root: PathBuf,
         files: Vec<(String, To)>,
     },
-    Write { bytes: Arc<[u8]>, to: To },
+    Write {
+        bytes: Arc<[u8]>,
+        to: To,
+    },
 }
 
 pub type Does = Arc<dyn Fn(Job) -> Result<(), String> + Send + Sync>;
@@ -105,16 +115,14 @@ fn up_to(s: &State) -> impl Iterator<Item = (usize, &Item)> {
         _ => None,
     };
     c.into_iter().flat_map(move |c| {
-        let all = (c.base..).zip(&c.items).rev();
+        let all = c.items.iter().enumerate().rev();
+        let all = all.map(|(at, item)| (c.base + at, item));
         all.filter(move |(at, _)| of.is_none_or(|of| *at < of))
     })
 }
 
 /// Only what fits the thing it is about, or the last one that does.
-fn one<'a, T: 'a>(
-    s: &'a State,
-    is: impl Fn(usize, &'a Item) -> Option<T> + 'a,
-) -> Option<T> {
+fn one<'a, T: 'a>(s: &'a State, is: impl Fn(usize, &'a Item) -> Option<T> + 'a) -> Option<T> {
     let mut all = up_to(s);
     if matches!(s.on, Some(Thing::Item(_))) {
         let (at, item) = all.next()?;
@@ -135,20 +143,36 @@ pub(crate) fn message(s: &State) -> Option<usize> {
 
 pub(crate) fn fork(s: &mut State, tx: &mut Tx) {
     if let Some(index) = message(s) {
-        write(s, tx, |session_id| Command::ForkSessionAt { session_id, index });
+        write(s, tx, |session_id| Command::ForkSessionAt {
+            session_id,
+            index,
+        });
     }
 }
 
 pub(crate) fn retry(s: &mut State, tx: &mut Tx) {
     if let Some(index) = message(s) {
-        write(s, tx, |session_id| Command::RetryMessage { session_id, index });
+        write(s, tx, |session_id| Command::RetryMessage {
+            session_id,
+            index,
+        });
     }
 }
 
-/// The Host gives the message back; the conversation stays as it is until the new one is sent.
+/// The Host gives the message back, and it goes in the box before what is being written there: nothing is lost, so nothing is asked.
 pub(crate) fn edit(s: &mut State, tx: &mut Tx) {
     if let Some(index) = message(s) {
-        write(s, tx, |session_id| Command::EditMessage { session_id, index });
+        write(s, tx, |session_id| Command::EditMessage {
+            session_id,
+            index,
+        });
+        to_the_box(s, tx);
+    }
+}
+
+fn to_the_box(s: &State, tx: &mut Tx) {
+    if let Some(open) = &s.model.open {
+        tx.focus_when_shown(format!("{FIELD}-{open}"), true);
     }
 }
 
@@ -161,6 +185,7 @@ pub(crate) fn rewind(s: &mut State, tx: &mut Tx, files: bool) {
             index,
             files,
         });
+        to_the_box(s, tx);
     }
 }
 
@@ -226,7 +251,7 @@ pub(crate) fn open_artifact(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn watch(s: &State) -> Option<&Watch> {
-    let mut all = s.model.watches.iter();
+    let mut all = s.model.watches().iter();
     match &s.on {
         Some(Thing::Watch(id)) => all.find(|w| w.id == *id),
         _ => all.next_back(),
@@ -235,7 +260,10 @@ pub(crate) fn watch(s: &State) -> Option<&Watch> {
 
 pub(crate) fn cancel_watch(s: &mut State, tx: &mut Tx) {
     if let Some(watch) = watch(s).map(|w| w.id.clone()) {
-        write(s, tx, |session_id| Command::CancelWatch { session_id, watch });
+        write(s, tx, |session_id| Command::CancelWatch {
+            session_id,
+            watch,
+        });
     }
 }
 
@@ -274,6 +302,7 @@ pub(crate) fn find(s: &mut State, tx: &mut Tx) {
     if s.finding.is_none() {
         s.finding = Some((open, TextEdit::default()));
     }
+    // From the search of commands, which gives the focus back first.
     tx.focus_when_shown(FIND_FIELD, true);
 }
 
@@ -347,16 +376,17 @@ fn ask_where(
         file_name: Some(name),
         ..FileDialogOptions::default()
     };
-    tx.save_file(options, move |s: &mut State, answer: FileDialogResult, tx| {
-        match answer {
+    tx.save_file(
+        options,
+        move |s: &mut State, answer: FileDialogResult, tx| match answer {
             Ok(Some(to)) => then(s, tx.clock(), to),
             Ok(None) => {}
             Err(error) => {
                 tracing::warn!(%error, "no file dialog");
                 s.send(tx.clock(), Event::Failed(SAVE_FILE, error.to_string()));
             }
-        }
-    });
+        },
+    );
 }
 
 /// Saves the last of them where the person says.
@@ -545,3 +575,7 @@ pub(crate) fn open_picture(s: &mut State, tx: &mut Tx) {
         s.job(tx.clock(), OPEN_FILE, Job::Show { name, bytes });
     }
 }
+
+#[cfg(test)]
+#[path = "acts_tests.rs"]
+mod tests;

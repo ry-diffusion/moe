@@ -5920,6 +5920,7 @@ dependencies = [
  "moe-proto",
  "rune",
  "rune-kit",
+ "serde_json",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -5939,6 +5940,7 @@ dependencies = [
  "moe-rune",
  "moe-tmp",
  "rune",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
  "tungstenite",
