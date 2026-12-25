@@ -9,12 +9,12 @@ use rune_kit::{Kit, State};
 use crate::button::pressable;
 use crate::check::CUT;
 use crate::composer;
-use crate::talk::{ink_icon, opened};
+use crate::talk::{code as talk_code, ink_icon, opened, scroll_box};
 use crate::tree::{caret, off_hover, on_hover};
 use crate::values::{
-    BAR, BAR_MIN, COMMENT_W, DOT, GLYPH_LG, GLYPH_MD, HOT_FILL, IC_CARET, IC_SM, INDENT, LINE,
-    PIN_LINE, RAD_MD, RAD_ROW, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, SP_5, STAT_W,
-    THUMB_SHAPE, USE_CPU_W, USE_DISK_W, USE_MEM_W,
+    ADDRESS_W, BAR, BAR_MIN, COMMENT_W, DOT, GLYPH_LG, GLYPH_MD, HOT_FILL, IC_CARET, IC_SM, INDENT,
+    LINE, NOTICE_H, PIN_LINE, RAD_MD, RAD_ROW, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4,
+    SP_5, STAGE_REST, STAGE_ROOM, STAT_W, THUMB_SHAPE, USE_CPU_W, USE_DISK_W, USE_MEM_W, WHOLE_H,
 };
 
 /// What is inside a pane, which scrolls on its own.
@@ -281,6 +281,16 @@ pub fn bar(k: &Kit, key: &str, all: Vec<El>) -> El {
         .children(all)
 }
 
+/// A field of that bar, over the room the buttons leave.
+pub fn typed(key: String, field: El) -> El {
+    row()
+        .key(key)
+        .min_w(ADDRESS_W)
+        .grow(1.0)
+        .shrink()
+        .child(field.w_full())
+}
+
 /// Pushes what comes after it to the end.
 pub fn space() -> El {
     el().grow(1.0)
@@ -408,6 +418,76 @@ pub fn stage(k: &Kit, shot: Option<&Image>, (w, h): (f32, f32), over: Vec<El>) -
         .children(over)
 }
 
+/// The room a frame has when it is large, in a window of this size.
+pub fn stage_room(window: (f32, f32)) -> (f32, f32) {
+    (
+        window.0 * STAGE_ROOM.0 - 2.0 * SP_4,
+        (window.1 * STAGE_ROOM.1).min(window.1 - STAGE_REST),
+    )
+}
+
+/// If `x` is past the middle of something this wide.
+pub fn past_middle(x: f32, wide: f32) -> bool {
+    x > wide / 2.0
+}
+
+/// How wide the dialog with that room in it is.
+pub fn stage_w(window: (f32, f32)) -> f32 {
+    window.0 * STAGE_ROOM.0
+}
+
+/// The room, with the frame in its middle or, larger than it, moved by the wheel. What is said of a place of it is over one end: the left one
+/// with `Some((_, true))`.
+pub fn stage_view(k: &Kit, (w, h): (f32, f32), stage: El, said: Option<(El, bool)>) -> El {
+    let inside = row()
+        .min_w(w)
+        .min_h(h)
+        .justify_center()
+        .items_center()
+        .child(stage);
+    let view = el()
+        .key("frame-view")
+        .w(w)
+        .h(h)
+        .radius(RAD_MD)
+        .clip_rounded(RAD_MD)
+        .fill(k.c.layer_01)
+        .scroll_xy()
+        .child(inside);
+    let said = said.map(|(said, left)| {
+        let (l, r) = if left {
+            (Some(SP_2), None)
+        } else {
+            (None, Some(SP_2))
+        };
+        col()
+            .key("frame-said")
+            .pin(Some(SP_2), r, None, l)
+            .w(COMMENT_W.min(w - 2.0 * SP_2))
+            .max_h(h - 2.0 * SP_2)
+            .scroll(ScrollSpec::default())
+            .child(said)
+    });
+    el().w(w).h(h).child(view).children(said)
+}
+
+/// What can be done with it, in a line under it.
+pub fn under(all: Vec<El>) -> El {
+    buttons(all).pt(SP_3)
+}
+
+/// The words at the start of that line, which has room for one.
+pub fn said(k: &Kit, said: String) -> El {
+    text(said)
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .truncate()
+        .trace_name(CUT)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+}
+
 /// The place of a layer on it.
 pub fn outline(k: &Kit, [x, y, w, h]: [f32; 4], picked: bool, name: Option<String>) -> El {
     let said = name.map(|n| {
@@ -523,7 +603,98 @@ pub fn banner(k: &Kit, title: String, detail: Option<String>, ink: Color, ends: 
         .children((!ends.is_empty()).then(|| row().flex_wrap().gap(SP_2).children(ends)))
 }
 
-/// A line of a list of a plugin. With `press`, add `on_press` to what this returns.
+/// A few words in the colour the plugin gave.
+pub fn badge(k: &Kit, said: String, ink: Color) -> El {
+    let said = text(said).font(k.ty.small_medium).color(ink);
+    row()
+        .px(SP_2)
+        .py(SP_1)
+        .radius(RAD_MD)
+        .fill(ink.alpha(HOT_FILL))
+        .child(said)
+}
+
+/// Something small beside a name.
+pub fn about(k: &Kit, said: String) -> El {
+    text(said).font(k.ty.small).color(k.c.text_faint).wrap()
+}
+
+pub fn plain(k: &Kit, said: String) -> El {
+    let said = text(said).font(k.ty.ui).color(k.c.text_base);
+    said.selectable(true).wrap().w_full()
+}
+
+pub fn code(k: &Kit, key: String, fenced: &str) -> El {
+    scroll_box(k, key, WHOLE_H, talk_code(k, fenced))
+}
+
+/// What a plugin wants seen over the box of the conversation, with its buttons.
+pub fn notice(k: &Kit, key: String, said: String, ends: Vec<El>) -> El {
+    let said = text(said).font(k.ty.text_small).color(k.c.text_muted);
+    row()
+        .key(key)
+        .w_full()
+        .flex_wrap()
+        .gap(SP_2)
+        .px(SP_3)
+        .py(SP_1)
+        .items_center()
+        .child(ink_icon(&crate::icons::LIGHTNING, k.c.text_faint))
+        .child(said.wrap().grow(1.0).shrink().min_w(0.0))
+        .children(ends)
+}
+
+/// The same for the band of an agent: one line, that a press opens. Add `on_press` to what this returns.
+pub fn notice_line(k: &Kit, key: &str, said: String, open: bool) -> El {
+    let look = row()
+        .w_full()
+        .min_h(SP_5)
+        .gap(SP_2)
+        .px(SP_3)
+        .items_center()
+        .role("button")
+        .label(said.clone())
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .child(ink_icon(&crate::icons::WARNING_CIRCLE, k.c.text_faint))
+        .child(
+            text(said)
+                .font(k.ty.text_small)
+                .color(k.c.text_muted)
+                .truncate()
+                .trace_name(CUT)
+                .min_w(0.0)
+                .shrink(),
+        )
+        .child(caret(k, !open));
+    pressable(key, k.focus_ring_state(look, 2.0, -2.0, false))
+}
+
+/// All it says, under that line.
+pub fn notice_whole(k: &Kit, lines: Vec<String>, ends: Vec<El>) -> El {
+    let line = |s: String| {
+        let said = text(s).font(k.ty.text_small).color(k.c.text_muted);
+        said.wrap().w_full()
+    };
+    let inside = col()
+        .w_full()
+        .gap(SP_1)
+        .children(lines.into_iter().map(line))
+        .children((!ends.is_empty()).then(|| buttons(ends)));
+    let inside = col()
+        .key("agent-band-whole")
+        .w_full()
+        .max_h(NOTICE_H)
+        .scroll(ScrollSpec::default())
+        .child(opened(inside));
+    col().w_full().px(SP_3).pb(SP_1).child(inside)
+}
+
+/// What a press on a line does to it.
+pub type Pressed = Box<dyn FnOnce(El) -> El>;
+
+/// A line of a list of a plugin.
 #[derive(Default)]
 pub struct Thing {
     pub title: String,
@@ -532,7 +703,7 @@ pub struct Thing {
     pub dot: Option<Color>,
     pub badge: Option<El>,
     pub selected: bool,
-    pub press: bool,
+    pub press: Option<Pressed>,
     pub ends: Vec<El>,
 }
 
@@ -571,14 +742,14 @@ pub fn thing(k: &Kit, key: &str, t: Thing) -> El {
         .child(words)
         .children(t.badge)
         .children(t.about.map(faint));
-    let look = if t.press {
+    let look = if let Some(press) = t.press {
         let look = look
             .role("button")
             .label(t.title)
             .focusable(true)
             .press_on_return()
             .hover_fill(k.c.hover);
-        pressable(key, k.focus_ring_state(look, 2.0, -2.0, false))
+        press(pressable(key, k.focus_ring_state(look, 2.0, -2.0, false)))
     } else {
         look.key(key.to_string())
     };

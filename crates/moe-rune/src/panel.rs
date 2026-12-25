@@ -18,6 +18,10 @@ pub const MENU: &[(Pane, &str, &Icon)] = &[
     (Pane::Tasks, "panel-tasks", &icons::LIST_CHECKS),
     (Pane::Activity, "panel-activity", &icons::CLOCK),
     (Pane::Side, "panel-side", &icons::CHAT_CIRCLE),
+    (Pane::Artifact, "panel-artifact", &icons::FILE_TEXT),
+    (Pane::Browser, "panel-browser", &icons::GLOBE_SIMPLE),
+    (Pane::Design, "panel-design", &icons::BOOKMARK_SIMPLE),
+    (Pane::Plugin, "panel-plugin", &icons::LIGHTNING),
     (Pane::Resources, "panel-manager", &icons::TREE_STRUCTURE),
 ];
 
@@ -198,6 +202,6 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(pane) = s.panels.fresh.take() {
         tx.scroll_into_view(format!("panel-tab-{}", slug(pane)));
     }
-    let changed = crate::inside::follow(s, now);
+    let changed = crate::inside::follow(s, now, tx);
     changed
 }

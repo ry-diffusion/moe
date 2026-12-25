@@ -2,7 +2,7 @@
 //! connection. What a person answers in a question or types in a field is a method here, and it calls what the button and the field call.
 
 use moe_kit::WINDOW;
-use rune::{El, Env, Key, KeyEvent, Mods, Runtime, el};
+use rune::{El, Env, Key, KeyEvent, Mods, Runtime, Tx, el};
 
 use crate::actions::{self, Action};
 use crate::acts;
@@ -145,6 +145,12 @@ impl Bare {
             Some(Surface::CardEdit) => board::save(s, tx.clock()),
             other => panic!("{other:?} asks nothing"),
         });
+        self.turn();
+    }
+
+    /// What a press inside a panel does.
+    pub fn with(&mut self, press: impl FnOnce(&mut State, &mut Tx)) {
+        self.0.update(press);
         self.turn();
     }
 

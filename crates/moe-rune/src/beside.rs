@@ -130,6 +130,11 @@ impl Ask {
     }
 }
 
+/// No plugin draws anything, as in most conversations.
+fn is_bare(ui: &PluginUi) -> bool {
+    ui.bands.is_empty() && ui.views.is_empty() && ui.busy.is_empty() && ui.agent_band.is_none()
+}
+
 #[derive(Debug, Default)]
 struct Slot {
     fetch: Fetch<Answer>,
@@ -318,7 +323,8 @@ impl Beside {
         }
         if came {
             // What asked for it while it was on its way still counts.
-            slot.at = slot.at.or(ask.every().map(|e| now + e));
+            let none = matches!(slot.fetch.shown(), Some(Answer::Plugins(ui)) if is_bare(ui));
+            slot.at = slot.at.or(ask.every().filter(|_| !none).map(|e| now + e));
         }
         let changed = slow || !came || slot.fetch.shown() != before.as_ref();
         if let Some(Answer::Use(u)) = slot.fetch.shown().filter(|_| came) {

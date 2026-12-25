@@ -3,13 +3,16 @@
 
 use moe_core::tiles::Pane;
 use moe_proto::Command;
-use rune::TextEdit;
+use rune::{TextEdit, Tx};
 
 use crate::app::{State, Surface};
 use crate::beside::Ask;
+use crate::browser;
+use crate::design;
 use crate::manager;
 use crate::model::{Event, Model};
 use crate::panel::is_visible;
+use crate::plugins;
 use crate::side;
 use crate::writes::End;
 
@@ -17,6 +20,8 @@ use crate::writes::End;
 pub struct Inside {
     pub manager: manager::Form,
     pub side: side::Form,
+    pub design: design::Form,
+    pub plugins: plugins::Form,
     pub(crate) doubt: Option<Doubt>,
 }
 
@@ -34,6 +39,10 @@ impl Words {
 
     pub(crate) fn is_going(&self) -> bool {
         self.sent.is_some()
+    }
+
+    pub(crate) fn ready(&self) -> bool {
+        !self.is_empty() && !self.is_going()
     }
 
     pub(crate) fn went(&mut self, write: u64) {
@@ -104,7 +113,7 @@ pub(crate) fn yes(s: &mut State, now: f64) {
 }
 
 /// Before each frame: what the panels on screen show is read, and only that.
-pub(crate) fn follow(s: &mut State, now: f64) -> bool {
+pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (mut asks, mut changed) = (Vec::new(), false);
     if is_visible(s, Pane::Resources) {
         asks.push(Ask::Use);
@@ -112,6 +121,9 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     if is_visible(s, Pane::Side) {
         changed |= side::follow(s, &mut asks);
     }
+    changed |= design::follow(s, &mut asks);
+    changed |= browser::follow(s, tx);
+    plugins::follow(s, now, &mut asks);
     s.model.beside.show(now, asks);
     changed
 }

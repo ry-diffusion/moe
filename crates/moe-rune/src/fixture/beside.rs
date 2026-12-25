@@ -10,6 +10,8 @@ use moe_proto::{
 };
 
 use super::{PROJECTS, ago};
+use crate::app::State;
+use crate::inside::Doubt;
 use crate::talk::drawing;
 
 /// The session beside every other one, once somebody wrote to it.
@@ -596,4 +598,15 @@ pub(super) fn talk() -> Vec<Item> {
         super::kinds::asked("Por que a lista pula?"),
         super::kinds::said("Porque a altura muda depois de medida. Veja `lista.rs`."),
     ]
+}
+
+/// The question before a process ends.
+pub(crate) fn doubts(s: &mut State) {
+    let doubt = Doubt::End {
+        pid: 201,
+        name: "cargo".into(),
+        shown: "cargo".into(),
+        count: 2,
+    };
+    crate::inside::ask(s, doubt);
 }

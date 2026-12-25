@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+pub use moe_core::web::normalize_url;
 use raw_window_handle::HasWindowHandle;
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{WebView, WebViewBuilder};
@@ -179,6 +180,11 @@ fn handle_ipc(body: &str, active: &AtomicBool, cancelled: &AtomicBool, picked: &
 impl Web {
     /// Must be called on the main thread (`WKWebView` requirement).
     pub fn new(parent: &impl HasWindowHandle, bounds: Rect, url: &str) -> Result<Web> {
+        Self::telling(parent, bounds, url, || {})
+    }
+
+    /// The same; `news` is called when the page changes and when an element is picked, so nobody has to ask over and over.
+    pub fn telling(parent: &impl HasWindowHandle, bounds: Rect, url: &str, news: impl Fn() + Clone + 'static) -> Result<Web> {
         let current = Arc::new(Mutex::new(None));
         let seen = current.clone();
         let picked = Arc::new(Mutex::new(Vec::new()));
@@ -189,6 +195,7 @@ impl Web {
         let active_rx = pick_active.clone();
         let url = normalize_url(url);
         tracing::debug!(%url, "opening embedded browser");
+        let loaded = news.clone();
         let view = WebViewBuilder::new()
             .with_bounds(bounds.into())
             .with_url(&url)
@@ -196,9 +203,11 @@ impl Web {
                 if let Ok(mut g) = seen.lock() {
                     *g = Some(u);
                 }
+                loaded();
             })
             .with_ipc_handler(move |req| {
                 handle_ipc(req.body().as_str(), &active_rx, &cancel_tx, &picked_tx);
+                news();
             })
             .build_as_child(parent)?;
         Ok(Web { view, url: current, picked, pick_cancelled, pick_active })
@@ -269,54 +278,8 @@ impl Web {
     }
 }
 
-/// Always returns an http(s) URL: keeps an existing http/https scheme, otherwise prefixes
-/// `http://` for local hosts (localhost, loopback/IP, *.local) and `https://` for the rest.
-pub fn normalize_url(input: &str) -> String {
-    let s = input.trim();
-    let lower = s.to_ascii_lowercase();
-    // Non-network schemes stay as they are ("https://about:blank" is not a URL and makes
-    // WKWebView's loader panic).
-    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("about:") || lower.starts_with("file:") || lower.starts_with("data:") {
-        return s.to_string();
-    }
-    if s.is_empty() {
-        return "about:blank".into();
-    }
-    let host = s.split(['/', '?', '#']).next().unwrap_or("");
-    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
-    let name = if host.starts_with('[') {
-        host
-    } else {
-        host.split(':').next().unwrap_or("")
-    };
-    let local = name == "localhost"
-        || name.ends_with(".localhost")
-        || name.ends_with(".local")
-        || name.starts_with('[')
-        || (!name.is_empty() && name.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())));
-    format!("{}://{s}", if local { "http" } else { "https" })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::normalize_url as n;
-
-    #[test]
-    fn normalizes() {
-        assert_eq!(n("localhost:3000"), "http://localhost:3000");
-        assert_eq!(n(" localhost:3000/a?b=1 "), "http://localhost:3000/a?b=1");
-        assert_eq!(n("127.0.0.1:8080"), "http://127.0.0.1:8080");
-        assert_eq!(n("[::1]:5173"), "http://[::1]:5173");
-        assert_eq!(n("app.local"), "http://app.local");
-        assert_eq!(n("example.com"), "https://example.com");
-        assert_eq!(n("example.com:8443/x"), "https://example.com:8443/x");
-        assert_eq!(n("http://example.com"), "http://example.com");
-        assert_eq!(n("HTTPS://Example.com"), "HTTPS://Example.com");
-        assert_eq!(n("about:blank"), "about:blank");
-        assert_eq!(n(""), "about:blank");
-        assert_eq!(n("file:///tmp/a.html"), "file:///tmp/a.html");
-    }
-
     #[test]
     fn parses_picked_payload_and_formats_for_composer() {
         assert_eq!(super::parse_picked_payload("other"), None);

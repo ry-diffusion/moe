@@ -21,7 +21,9 @@ use rune_kit::ImageZoom;
 use crate::acts::{self, Disk, Job, Thing, To};
 use crate::attach::{self, Brought};
 use crate::board;
+use crate::browser::Browser;
 use crate::commands::on_key;
+use crate::design;
 use crate::fixture::{self, Scenario};
 use crate::inside::Inside;
 use crate::model::{Effect, Event, Model, Read, step};
@@ -115,8 +117,9 @@ pub enum Surface {
     Map,
     /// The question before the open conversation goes back to this message.
     Rewind(usize),
-    /// What is in the artifact whose card is at this place of the open conversation.
-    Artifact(usize),
+    /// The menus of the pane of the artifacts: the others, and the versions of the one it shows.
+    ArtifactSwitch,
+    ArtifactVersion,
     /// The end of the log of a run.
     Output,
     /// The plan and the chapters of the open conversation.
@@ -130,6 +133,10 @@ pub enum Surface {
     PanelPlace(Pane),
     /// The question before a process, a session or a worktree of the manager ends.
     Doubt,
+    /// What the plugins can be asked for.
+    Plugins,
+    /// A frame of a design, large.
+    Frame,
 }
 
 impl Surface {
@@ -139,7 +146,8 @@ impl Surface {
             self,
             Surface::Step(_)
                 | Surface::Rewind(_)
-                | Surface::Artifact(_)
+                | Surface::ArtifactSwitch
+                | Surface::ArtifactVersion
                 | Surface::Output
                 | Surface::Plan
                 | Surface::Picture
@@ -150,6 +158,8 @@ impl Surface {
                 | Surface::Panels
                 | Surface::PanelPlace(_)
                 | Surface::Doubt
+                | Surface::Frame
+                | Surface::Plugins
         )
     }
 }
@@ -212,6 +222,7 @@ pub struct State {
     pub(crate) zoom: ImageZoom,
     /// What this computer can do with files. Without one it refuses.
     pub disk: Disk,
+    pub browser: Browser,
     /// What the disk did, from its thread.
     told: (Sender<Told>, Receiver<Told>),
     /// The files on their way from another computer, and where they go.
@@ -278,6 +289,7 @@ impl State {
             viewing: None,
             zoom: ImageZoom::new(),
             disk: Disk::default(),
+            browser: Browser::default(),
             told: channel(),
             saving: Vec::new(),
             at_end: true,
@@ -706,32 +718,32 @@ pub fn app(state: State) -> App<State> {
             }),
             ("artifact-page", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(1));
+                    fixture::artifact(s, 1);
                 });
             }),
             ("artifact-text", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(2));
+                    fixture::artifact(s, 2);
                 });
             }),
             ("artifact-drawing", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(3));
+                    fixture::artifact(s, 3);
                 });
             }),
             ("artifact-chart", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(4));
+                    fixture::artifact(s, 4);
                 });
             }),
             ("artifact-bad-chart", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(5));
+                    fixture::artifact(s, 5);
                 });
             }),
             ("artifact-diff", |s| {
                 fixture::talk(s, Scenario::Artifacts, |s, _| {
-                    s.surface = Some(Surface::Artifact(6));
+                    fixture::artifact(s, 6);
                 });
             }),
             ("run-output", |s| {
@@ -948,6 +960,69 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Ready, |s, _| {
                     panel::show(s, Pane::Terminal);
                     s.surface = Some(Surface::PanelPlace(Pane::Terminal));
+                });
+            }),
+            ("side", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Side);
+                });
+            }),
+            ("manager", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Resources);
+                });
+            }),
+            ("manager-asks", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Resources);
+                    fixture::beside::doubts(s);
+                });
+            }),
+            ("design", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Design);
+                });
+            }),
+            ("design-large", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Design);
+                    design::open(s, 11);
+                    design::turn_thread(s, 1);
+                });
+            }),
+            ("design-wide", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Design);
+                    design::open(s, 12);
+                });
+            }),
+            ("plugin", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Plugin);
+                });
+            }),
+            ("plugin-menu", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    s.inside.plugins.open = true;
+                    s.surface = Some(Surface::Plugins);
+                });
+            }),
+            ("browser", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Browser);
+                    s.model.ports = vec![(5173, "vite".into())];
+                });
+            }),
+            ("browser-far", |s| {
+                fixture::talk(s, Scenario::Beside, |s, _| {
+                    panel::show(s, Pane::Browser);
+                    s.model.local = false;
+                });
+            }),
+            ("artifact-switch", |s| {
+                fixture::talk(s, Scenario::Artifacts, |s, _| {
+                    fixture::artifact(s, 1);
+                    s.surface = Some(Surface::ArtifactSwitch);
                 });
             }),
             ("reduced", |s| {

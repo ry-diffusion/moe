@@ -1,19 +1,26 @@
 //! The manager and the other panels of card MOE-1221: what each does with the Host, and that every state of it is drawn and keeps the rules of the
 //! screens.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use moe_core::tiles::Pane;
 use moe_kit::check::broken;
 use moe_kit::{WINDOW, WINDOW_MIN};
-use moe_proto::Command;
 use moe_proto::client::Link;
+use moe_proto::{Command, Event as HostEvent};
 use moe_rune::app::{State, Surface, app};
+use moe_rune::artifacts;
 use moe_rune::bare::Bare;
 use moe_rune::beside::Ask;
+use moe_rune::browser::{self, Go, Opens, Page, Picked};
+use moe_rune::design;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::load::LoadError;
 use moe_rune::model::Event;
-use moe_rune::panel::show;
+use moe_rune::panel::{close, is_visible, show};
 use moe_rune::parts::part;
+use moe_rune::plugins;
 use moe_rune::writes::End;
 use rune::{Env, Runtime};
 
@@ -266,5 +273,364 @@ fn the_chat_beside_is_drawn_in_every_state() {
         1.0,
         nothing,
         &["side-failed"],
+    );
+}
+
+// ---- the design ----
+
+/// The project's design, with the phone screen of it large and the pointer in the middle of its title.
+fn large(scenario: Scenario) -> (TestHost, Bare) {
+    let (host, mut w) = opened(scenario);
+    w.act("panel-design");
+    w.with(|s, _| design::open(s, 11));
+    w.with(|s, _| design::over(s, (90.0, 24.0), (180.0, 320.0)));
+    (host, w)
+}
+
+#[test]
+fn a_frame_goes_to_the_message_with_its_picture_and_the_layer_that_was_picked() {
+    let (_, mut w) = large(Scenario::Beside);
+    w.write("Olhe isto");
+    w.with(|s, _| design::press(s));
+    assert_eq!(w.inside.design.large.as_ref().unwrap().picked, Some(21));
+    w.wait(1.0);
+    w.with(design::take);
+    // Another thread reads the picture.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while w.model.draft().is_none_or(|d| d.images.is_empty()) {
+        assert!(std::time::Instant::now() < end, "the picture never came");
+        w.turn();
+    }
+    let draft = w.model.draft().expect("there is no draft");
+    let words = &draft.text.text;
+    assert!(
+        words.starts_with("Olhe isto\n\nReferência de design: Loja, frame \"Carrinho\" (nó 11)"),
+        "{words}"
+    );
+    assert!(words.contains("camada \"Título\" (nó 21)"), "{words}");
+    assert_eq!(draft.images.len(), 1);
+    assert_eq!(w.surface, None);
+}
+
+#[test]
+fn a_comment_goes_where_the_pointer_was_and_a_refused_one_stays() {
+    let (host, mut w) = large(Scenario::Beside);
+    w.with(|s, _| design::turn_commenting(s));
+    w.with(|s, _| design::press(s));
+    w.with(|s, _| design::new_edit(s).replace_text("Maior aqui"));
+    host.set(Scenario::BesideFails);
+    w.with(|s, tx| design::comment(s, tx.clock()));
+    let form = &w.inside.design;
+    assert!(
+        form.large.as_ref().unwrap().spot.is_some(),
+        "it stays there"
+    );
+    host.set(Scenario::Beside);
+    w.with(|s, tx| design::comment(s, tx.clock()));
+    let last = host.wrote().pop();
+    assert!(
+        matches!(&last, Some(Command::AddDesignComment { frame: 11, page: 1, x: 180.0, y: 48.0, text, .. })
+        if text == "Maior aqui"),
+        "{last:?}"
+    );
+    assert_eq!(w.inside.design.large.as_ref().unwrap().spot, None);
+    let d = design::design(&w).unwrap();
+    assert_eq!(design::threads(d, 11).len(), 3, "it is there at once");
+}
+
+#[test]
+fn a_comment_is_answered_and_resolved() {
+    let (host, mut w) = large(Scenario::Beside);
+    w.with(|s, _| design::turn_thread(s, 1));
+    w.with(|s, _| design::reply_edit(s).replace_text(" Feito "));
+    w.with(|s, tx| design::reply(s, tx.clock()));
+    w.with(|s, tx| design::resolve(s, tx.clock(), 1, true));
+    let wrote = host.wrote();
+    assert!(matches!(&wrote[..], [
+        Command::ReplyDesignComment { comment: 1, text, .. },
+        Command::ResolveDesignComment { comment: 1, resolved: true, .. },
+    ] if text == "Feito"));
+    let d = design::design(&w).unwrap();
+    let first = design::threads(d, 11)[0];
+    assert_eq!((first.replies.len(), first.resolved), (2, true));
+}
+
+#[test]
+fn what_is_known_of_a_document_goes_with_the_project() {
+    let (_, mut w) = large(Scenario::Beside);
+    w.surface = None;
+    w.with(|s, _| design::choose_doc(s, "site".into()));
+    assert_eq!(design::design(&w).unwrap().doc, "site");
+    assert!(w.inside.design.large.is_none(), "closed, nothing is large");
+}
+
+#[test]
+fn the_design_is_drawn_in_every_state() {
+    let nothing: fn(&mut State) = |_| {};
+    let all = Pane::Design;
+    let has = ["design-frame-11", "comment-3", "design-preview"];
+    drawn(all, Scenario::Beside, 1.0, nothing, &has);
+    let empty = ["Esta página não tem camadas no topo."];
+    drawn(all, Scenario::BesideEmpty, 1.0, nothing, &empty);
+    drawn(
+        all,
+        Scenario::BesideNoAnswer,
+        12.0,
+        nothing,
+        &["design-slow"],
+    );
+    drawn(all, Scenario::BesideFails, 1.0, nothing, &["design-failed"]);
+    let link = Some(gone());
+    looked(
+        all,
+        Scenario::Beside,
+        link,
+        1.0,
+        nothing,
+        &["design-failed"],
+    );
+}
+
+#[test]
+fn a_large_frame_is_drawn_with_what_was_said_of_it() {
+    let all = Pane::Design;
+    let open: fn(&mut State) = |s| design::open(s, 11);
+    let has = ["frame-stage", "comment-pin-1", "frame-send"];
+    drawn(all, Scenario::Beside, 1.5, open, &has);
+    let said: fn(&mut State) = |s| {
+        design::open(s, 12);
+        design::open(s, 11);
+        design::turn_thread(s, 1);
+    };
+    let has = ["comment-1", "comment-reply", "Vou tentar."];
+    drawn(all, Scenario::Beside, 1.5, said, &has);
+    drawn(all, Scenario::BesideNoAnswer, 1.0, open, &["Carregando…"]);
+}
+
+// ---- the plugins ----
+
+#[test]
+fn a_press_on_a_plugin_goes_to_it_and_what_it_asks_for_is_done() {
+    let (host, mut w) = opened(Scenario::Beside);
+    let bands = |w: &Bare| plugins::ui(w).expect("no plugin").bands.clone();
+    assert_eq!(plugins::facts(&bands(&w)), ["Resumo", "Vendas 128"]);
+    w.with(|s, tx| plugins::act(s, tx.clock(), "exemplo", "resumo"));
+    w.wait(0.5);
+    assert_eq!(plugins::facts(&bands(&w)), ["Vendas 128"]);
+    w.with(|s, tx| plugins::act(s, tx.clock(), "exemplo", "conferir"));
+    assert!(is_visible(&w, Pane::Plugin), "it asked for its screen");
+    w.wait(0.5);
+    assert!(w.model.beside.screen("exemplo", "painel").is_some());
+    w.with(|s, tx| plugins::press(s, tx.clock(), "exemplo", 5));
+    let wrote = host.wrote();
+    assert!(
+        matches!(&wrote[..], [
+        Command::RunPluginAction { action: a, .. },
+        Command::RunPluginAction { action: b, .. },
+        Command::PressAgentBand { session_id, plugin, handle: 5 },
+    ] if a == "resumo" && b == "conferir" && session_id == "s0" && plugin == "exemplo"),
+        "{wrote:?}"
+    );
+}
+
+#[test]
+fn a_plugin_that_stopped_says_so() {
+    let (host, mut w) = opened(Scenario::Beside);
+    host.set(Scenario::BesideFails);
+    w.with(|s, tx| plugins::act(s, tx.clock(), "exemplo", "resumo"));
+    assert_eq!(
+        w.told("O plugin está desligado ou parou depois de um erro."),
+        1
+    );
+}
+
+#[test]
+fn the_plugins_are_drawn_in_every_state() {
+    let nothing: fn(&mut State) = |_| {};
+    let all = Pane::Plugin;
+    let has = ["Uma venda falhou", "plugin-code-2-1"];
+    drawn(all, Scenario::Beside, 1.5, nothing, &has);
+    // In the small window the pane covers the conversation.
+    let shut: fn(&mut State) = |s| close(s, Pane::Plugin);
+    let has = ["plugin-notice-0", "agent-band-line", "composer-plugins"];
+    drawn(all, Scenario::Beside, 1.5, shut, &has);
+    let band: fn(&mut State) = |s| {
+        close(s, Pane::Plugin);
+        s.inside.plugins.open = true;
+        s.surface = Some(Surface::Plugins);
+    };
+    let has = ["agent-band-0", "plugin-does-0"];
+    drawn(all, Scenario::Beside, 1.5, band, &has);
+    let empty = ["Nenhuma visualização de plugin disponível."];
+    drawn(all, Scenario::BesideEmpty, 1.5, nothing, &empty);
+    drawn(
+        all,
+        Scenario::BesideNoAnswer,
+        12.0,
+        nothing,
+        &["plugin-slow"],
+    );
+    drawn(all, Scenario::BesideFails, 1.5, nothing, &["plugin-failed"]);
+}
+
+// ---- the browser ----
+
+/// A page that only writes down what it is told.
+#[derive(Default)]
+struct Made {
+    went: RefCell<Vec<Go>>,
+    address: RefCell<Option<String>>,
+    picking: Cell<bool>,
+    picked: RefCell<Option<Picked>>,
+}
+
+struct OnScreen(Rc<Made>);
+
+impl Page for OnScreen {
+    fn go(&self, to: Go) {
+        if let Go::To(url) = &to {
+            *self.0.address.borrow_mut() = Some(url.clone());
+        }
+        self.0.went.borrow_mut().push(to);
+    }
+    fn address(&self) -> Option<String> {
+        self.0.address.borrow().clone()
+    }
+    fn pick(&self, on: bool) {
+        self.0.picking.set(on);
+    }
+    fn picked(&self) -> Option<Picked> {
+        self.0.picked.borrow_mut().take()
+    }
+}
+
+fn pages(made: &Rc<Made>) -> Opens {
+    let made = made.clone();
+    Rc::new(move |_, url, _| {
+        let page = OnScreen(made.clone());
+        page.go(Go::To(url.into()));
+        Ok(Some(Box::new(page) as Box<dyn Page>))
+    })
+}
+
+#[test]
+fn a_page_opens_where_it_is_typed_and_moves() {
+    let (_, mut w) = opened(Scenario::Beside);
+    let made = Rc::new(Made::default());
+    w.browser.opens = Some(pages(&made));
+    w.act("panel-browser");
+    w.with(|s, tx| browser::go_to(s, tx.clock(), "localhost:3000"));
+    w.with(|s, _| browser::turn(s, Go::Back));
+    let to = Go::To("http://localhost:3000".into());
+    assert_eq!(*made.went.borrow(), [to, Go::Back]);
+    *made.address.borrow_mut() = Some("http://localhost:3000/a".into());
+    w.turn();
+    assert_eq!(w.browser.address.text, "http://localhost:3000/a");
+}
+
+#[test]
+fn a_picked_element_goes_to_the_message_and_giving_up_does_not() {
+    let (_, mut w) = opened(Scenario::Beside);
+    let made = Rc::new(Made::default());
+    w.browser.opens = Some(pages(&made));
+    w.act("panel-browser");
+    w.with(|s, tx| browser::go_to(s, tx.clock(), "example.com"));
+    w.write("Mude isto");
+    w.with(|s, _| browser::pick(s));
+    assert!(made.picking.get());
+    *made.picked.borrow_mut() = Some(Picked::Nothing);
+    w.turn();
+    assert!(!w.browser.picking && !made.picking.get());
+    w.with(|s, _| browser::pick(s));
+    *made.picked.borrow_mut() = Some(Picked::Element("[o botão]".into()));
+    w.turn();
+    let draft = w.model.draft().unwrap();
+    assert_eq!(draft.text.text, "Mude isto\n\n[o botão]");
+    assert!(!w.browser.picking);
+    w.with(|s, _| browser::pick(s));
+    w.act("panel-browser");
+    assert!(!made.picking.get(), "out of sight nothing is picked");
+}
+
+#[test]
+fn a_server_that_runs_here_opens_with_one_press() {
+    let (host, mut w) = opened(Scenario::Beside);
+    host.emit(HostEvent::PortDetected {
+        port: 5173,
+        process: Some("vite".into()),
+        session: None,
+    });
+    w.turn();
+    assert_eq!(w.model.ports, [(5173, "vite".to_string())]);
+}
+
+#[test]
+fn the_browser_is_drawn_in_every_state() {
+    let all = Pane::Browser;
+    let ports: fn(&mut State) = |s| s.model.ports = vec![(5173, "vite".into())];
+    drawn(
+        all,
+        Scenario::Beside,
+        1.0,
+        ports,
+        &["web-port-5173", "Este sistema não"],
+    );
+    let far: fn(&mut State) = |s| s.model.local = false;
+    drawn(all, Scenario::Beside, 1.0, far, &["web-port-off"]);
+    let fails: fn(&mut State) = |s| {
+        s.browser.opens = Some(Rc::new(|_, _, _| Err("sem rede".into())));
+        browser::go_to(s, 0.0, "example.com");
+    };
+    drawn(all, Scenario::Beside, 1.0, fails, &["sem rede"]);
+    let page: fn(&mut State) = |s| {
+        s.browser.opens = Some(pages(&Rc::default()));
+        browser::go_to(s, 0.0, "example.com");
+    };
+    drawn(all, Scenario::Beside, 1.0, page, &["web-pick"]);
+}
+
+// ---- the artifacts ----
+
+#[test]
+fn the_pane_shows_the_last_artifact_and_switches_to_another_and_to_a_version() {
+    let (_, mut w) = opened(Scenario::Artifacts);
+    w.act("panel-artifact");
+    let all: Vec<(String, u32)> = artifacts::all(&w)
+        .iter()
+        .map(|(_, a)| (a.id.clone(), a.version))
+        .collect();
+    let now = |w: &Bare| artifacts::shown(w).map(|(_, a)| (a.id.clone(), a.version));
+    assert_eq!(now(&w).as_ref(), all.last(), "the last one made");
+    assert_eq!(artifacts::versions(&w), [2, 1]);
+    w.with(|s, _| artifacts::show(s, "conta".into(), Some(1)));
+    assert_eq!(now(&w), Some(("conta".into(), 1)));
+    let first = all[0].clone();
+    w.with(|s, _| artifacts::show(s, first.0.clone(), None));
+    assert_eq!(now(&w).unwrap().0, first.0);
+    let newest: Vec<&str> = artifacts::newest(&w).iter().map(|a| &*a.id).collect();
+    assert_eq!(newest.first().copied(), all.last().map(|a| &*a.0));
+    w.with(|s, _| artifacts::show(s, "gone".into(), Some(9)));
+    assert_eq!(now(&w).as_ref(), all.last(), "what is gone gives its place");
+}
+
+#[test]
+fn the_artifact_is_drawn_in_every_state() {
+    let all = Pane::Artifact;
+    let nothing: fn(&mut State) = |_| {};
+    drawn(
+        all,
+        Scenario::Artifacts,
+        1.5,
+        nothing,
+        &["artifact-switch", "copy-artifact"],
+    );
+    let menu: fn(&mut State) = |s| s.surface = Some(Surface::ArtifactSwitch);
+    drawn(all, Scenario::Artifacts, 1.5, menu, &["artifact-switch-0"]);
+    drawn(
+        all,
+        Scenario::Ready,
+        1.0,
+        nothing,
+        &["Ainda não há artefato"],
     );
 }

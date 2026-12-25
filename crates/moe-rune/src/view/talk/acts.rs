@@ -14,7 +14,7 @@ use moe_proto::{PlanStatus, Watch};
 use rune::{El, Icon, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
-use super::{Talk, artifact};
+use super::Talk;
 use crate::actions;
 use crate::acts::{self, FIND_FIELD, File, Thing};
 use crate::app::{State, Surface};
@@ -229,7 +229,6 @@ pub(in crate::view) fn over(
     reduced: bool,
 ) {
     rewind(s, k, layer, window);
-    artifact::over(s, k, layer, window);
     output(s, k, layer, window);
     plan(s, k, layer, window);
     large(s, k, layer, window, reduced);

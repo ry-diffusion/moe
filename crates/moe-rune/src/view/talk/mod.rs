@@ -17,7 +17,7 @@ use crate::model::Event;
 use crate::talk::{Conversation, Mark, agent_name};
 
 pub(super) mod acts;
-mod artifact;
+pub(super) mod artifact;
 pub(super) mod ask;
 pub(super) mod brief;
 pub(super) mod group;

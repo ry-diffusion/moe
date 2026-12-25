@@ -276,6 +276,16 @@ pub const FRAME_FIRST_H: f32 = z(96.0);
 pub const FRAME_STEP: f32 = 1.25;
 pub const THUMB_SHAPE: (f32, f32) = (0.5, 3.0);
 pub const PIN_LINE: f32 = z(2.0);
+/// The least of the address of a page that is seen.
+pub const ADDRESS_W: f32 = z(96.0);
+/// The most of the band of an agent there is over the box; the rest scrolls.
+pub const NOTICE_H: f32 = z(160.0);
+/// The share of the window a large frame has.
+pub const STAGE_ROOM: (f32, f32) = (0.86, 0.66);
+/// What a small window keeps for the title over that frame and two lines of buttons under it.
+pub const STAGE_REST: f32 = z(190.0);
+/// The most words of a menu button under the box take.
+pub const PICKER_W: f32 = z(240.0);
 pub const COMMENT_W: f32 = z(360.0);
 pub const STAT_W: f32 = z(90.0);
 

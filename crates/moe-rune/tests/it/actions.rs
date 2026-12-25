@@ -134,6 +134,7 @@ fn ready_for(id: &str) -> Runtime<State> {
     let of_item = ["message-", "run-", "watch-", "artifact", "file", "picture-"];
     let of_item = of_item.iter().any(|p| id.starts_with(p));
     let host = TestHost::new(match id.split('-').next() {
+        Some("panel") if id == "panel-artifact" => Scenario::Artifacts,
         Some("run" | "watch") => Scenario::Cards,
         Some("artifact" | "file" | "files" | "picture") => Scenario::Things,
         Some("board" | "card") => Scenario::Board,

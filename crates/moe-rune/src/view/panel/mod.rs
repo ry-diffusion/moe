@@ -1,7 +1,10 @@
 //! The panes beside the conversation: the columns, the heads and the ones that float. What a pane shows is a file of its own, and one arm of
 //! [`body`].
 
+mod browser;
+pub(super) mod design;
 pub(super) mod manager;
+mod plugin;
 mod side;
 
 use moe_core::tiles::{Layout, Node, Pane};
@@ -19,6 +22,10 @@ use crate::panel::{self, slug};
 fn body(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
     match pane {
         Pane::Side => side::body(s, k, layer, key),
+        Pane::Artifact => crate::view::talk::artifact::pane(s, k, layer, key),
+        Pane::Browser => browser::body(s, k, layer, key),
+        Pane::Design => design::body(s, k, layer, key),
+        Pane::Plugin => plugin::body(s, k, layer, key),
         Pane::Resources => manager::body(s, k, layer, key),
         _ => el(),
     }

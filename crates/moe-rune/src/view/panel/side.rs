@@ -10,7 +10,6 @@ use rune_kit::{Kit, TextArea};
 use crate::app::State;
 use crate::beside::Ask;
 use crate::inside::Words;
-use crate::load::Load;
 use crate::model::{Patience, Read};
 use crate::side;
 use crate::view::talk::{Known, brief::brief};

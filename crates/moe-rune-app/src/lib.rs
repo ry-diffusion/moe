@@ -3,6 +3,9 @@
 //! The Moe of this computer is reached by its local channel, with no pairing (ADR 0139). Another machine's is paired
 //! with a one-time code, so the device token stays in this process's memory: never on disk, in the environment or on screen.
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod web;
+
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,6 +18,7 @@ use moe_host::ws_client::{Secret, WsClient, WsConfig};
 use moe_proto::pair::{PairFrame, PairRequest, PairedFrame};
 use moe_rune::acts::{Disk, Job, To};
 use moe_rune::app::Connection;
+use moe_rune::browser::Opens;
 use tungstenite::Message;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -109,6 +113,14 @@ pub fn disk(open: fn(&Path) -> std::io::Result<()>) -> Disk {
         downloads: Some(downloads),
         does: Arc::new(does),
     }
+}
+
+/// The pages of the browser pane, where this system can have one in the window.
+pub fn pages() -> Option<Opens> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    return Some(web::opens());
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    None
 }
 
 /// The last part of it, so it never leaves the folder it is put in.

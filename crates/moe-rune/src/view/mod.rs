@@ -26,6 +26,7 @@ pub(crate) mod composer;
 mod conversation;
 pub mod github;
 mod panel;
+mod plugins;
 mod project;
 mod session;
 mod sidebar;
@@ -72,6 +73,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     talk::whole(s, &k, &mut layer, cx.window_size());
     composer::map(s, &k, &mut layer, cx.window_size());
     talk::over(s, &k, &mut layer, cx.window_size(), moves.reduced);
+    panel::design::over(s, &k, &mut layer, cx.window_size());
     panel::manager::doubt(s, &k, &mut layer, cx.window_size());
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());

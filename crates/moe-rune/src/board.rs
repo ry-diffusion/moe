@@ -663,6 +663,15 @@ pub(crate) fn design(s: &mut State, now: f64) {
     }
 }
 
+/// Opens this one of the frames the card is made from, large.
+pub(crate) fn compare(s: &mut State, n: usize) {
+    let Some(c) = card(s) else { return };
+    let project = c.project.clone();
+    if let Some(f) = c.frames.get(n).cloned() {
+        crate::design::open_ref(s, project, f.doc, f.frame, None);
+    }
+}
+
 pub(crate) fn link(s: &mut State, now: f64, frame: DesignRef) {
     write_one(s, now, |c| Command::LinkDesign {
         card: c.id,

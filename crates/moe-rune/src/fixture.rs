@@ -289,6 +289,16 @@ pub(crate) fn talk(s: &mut State, scenario: Scenario, then: fn(&mut State, f64))
     s.once_listed = Some(then);
 }
 
+/// Opens the artifact whose card is at this place of the open conversation.
+pub(crate) fn artifact(s: &mut State, at: usize) {
+    let all = crate::artifacts::all(s);
+    let of = all.iter().find(|(n, _)| *n == at);
+    let of = of.map(|(_, a)| (a.id.clone(), a.version));
+    if let Some((id, version)) = of {
+        crate::artifacts::show(s, id, Some(version));
+    }
+}
+
 /// Types this in the box of the open conversation.
 pub(crate) fn types(s: &mut State, words: &str) {
     if let Some(draft) = s.model.draft_mut() {

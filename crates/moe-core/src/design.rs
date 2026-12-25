@@ -73,6 +73,18 @@ pub fn fractions(root: &Layer, l: &Layer) -> (f64, f64, f64, f64) {
     ((l.x - root.x) / root.w, (l.y - root.y) / root.h, l.w / root.w, l.h / root.h)
 }
 
+/// A layer's box on the frame `root` drawn this large: left, top, width, height.
+pub fn placed(root: &Layer, l: &Layer, (w, h): (f32, f32)) -> [f32; 4] {
+    let (x, y, lw, lh) = fractions(root, l);
+    [x as f32 * w, y as f32 * h, lw as f32 * w, lh as f32 * h]
+}
+
+/// The same for a page point.
+pub fn placed_point(root: &Layer, (x, y): (f64, f64), drawn: (f32, f32)) -> (f32, f32) {
+    let [x, y, ..] = placed(root, &Layer { x, y, w: 0., h: 0., ..root.clone() }, drawn);
+    (x, y)
+}
+
 // ---- What the document looks like. ----
 
 #[derive(Clone, Debug, PartialEq)]
@@ -327,6 +339,14 @@ mod tests {
     fn the_cache_key_changes_with_the_scale_in_hundredths() {
         assert_eq!(cache_key("d", 1, 2, 0.404), ("d".to_string(), 1, 2, 40));
         assert_ne!(cache_key("d", 1, 2, 0.4), cache_key("d", 1, 3, 0.4));
+    }
+
+    #[test]
+    fn a_layer_and_a_point_are_placed_on_the_frame_as_it_is_drawn() {
+        let one = |id, x, y, w, h| Layer { id, name: String::new(), kind: String::new(), x, y, w, h };
+        let root = one(1, 100., 200., 400., 800.);
+        assert_eq!(placed(&root, &one(2, 200., 400., 100., 80.), (200., 400.)), [50., 100., 50., 40.]);
+        assert_eq!(placed_point(&root, (300., 600.), (200., 400.)), (100., 200.));
     }
 
     #[test]

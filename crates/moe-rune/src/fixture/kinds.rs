@@ -194,6 +194,13 @@ pub(super) fn made() -> Vec<Artifact> {
             1,
             "fn frete() -> u32 {\n    7\n}",
         ),
+        one(
+            "conta",
+            "code",
+            "Conta do frete",
+            2,
+            "fn frete() -> u32 {\n    9\n}",
+        ),
     ]
 }
 

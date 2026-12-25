@@ -31,6 +31,9 @@ use crate::talk::{self, Mark, Picture, Put};
 use crate::tree::{self, Filter, Look, Row, Tab};
 use crate::writes::{self, End, Notice, Pending};
 
+/// How long until the place of a web page is looked at again: it is in the window only after the first drawing.
+pub const PLACE_AFTER: f64 = 0.05;
+
 /// A skeleton shows only when the answer takes longer than this, so a fast one does not flash (plan: a first value, to tune in use).
 pub const SKELETON_AFTER: f64 = 0.12;
 /// After this long without an answer the screen says what it waits for and offers to try again.
@@ -436,6 +439,8 @@ pub struct Model {
     /// The choices the dry run was made of.
     pub dry_of: Option<GithubBoard>,
     pub beside: Beside,
+    /// The servers that run on the computer of the Host, as it told: the port and the program.
+    pub ports: Vec<(u16, String)>,
     pub open: Option<String>,
     /// The session that was started from here and is not in the list yet: it is shown there when it comes.
     started: Option<String>,
@@ -519,6 +524,7 @@ impl Default for Model {
             dry_run: Fetch::default(),
             dry_of: None,
             beside: Beside::default(),
+            ports: Vec::new(),
             open: None,
             started: None,
             folder_app: None,
@@ -1076,6 +1082,7 @@ impl Model {
         self.card = None;
         self.forget_github();
         self.beside = Beside::default();
+        self.ports.clear();
         self.cards_rev += 1;
         self.asked.clear();
         let mut effects = Effects::one(Effect::Connect(to));
@@ -2354,6 +2361,11 @@ impl Model {
                     effects.extend(self.ask(now, Read::Conversation(key)));
                 }
                 effects
+            }
+            Wire::PortDetected { port, process, .. } => {
+                self.ports.retain(|p| p.0 != port);
+                self.ports.push((port, process.unwrap_or_default()));
+                Effects::one(Effect::Redraw)
             }
             // The board's version, settings, terminals and streams have no screen here yet; an unknown event comes from a newer Host.
             _ => Effects::none(),

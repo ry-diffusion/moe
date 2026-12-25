@@ -13,6 +13,7 @@ use rune_kit::search::Fold;
 
 use crate::acts;
 use crate::app::{State, Surface};
+use crate::artifacts;
 use crate::attach;
 use crate::board;
 use crate::cards::Card;
@@ -364,6 +365,11 @@ const ARTIFACT: Need = Need {
     met: |s| acts::artifact(s).is_some(),
     why: "act-no-artifact",
     shown: false,
+};
+const ARTIFACTS: Need = Need {
+    met: |s| !artifacts::all(s).is_empty(),
+    why: "art-none",
+    shown: true,
 };
 const PICTURE: Need = Need {
     met: |s| acts::picture(s).is_some(),
@@ -1021,6 +1027,15 @@ pub static ACTIONS: &[Action] = &[
     )
     .part(1),
     act(
+        "card-compare",
+        Group::Board,
+        "",
+        &["card-more", "card-compare"],
+        &[CARD, CARD_FRAMED],
+        |s, _| board::compare(s, 0),
+    )
+    .part(1),
+    act(
         "card-design-seen",
         Group::Board,
         "",
@@ -1202,6 +1217,42 @@ pub static ACTIONS: &[Action] = &[
         |s, _| panel::toggle(s, Pane::Side),
     )
     .on(|s| panel::is_visible(s, Pane::Side)),
+    act(
+        "panel-artifact",
+        Group::Panel,
+        "",
+        &["panels", "panel-artifact"],
+        &[TALK, ARTIFACTS],
+        |s, _| panel::toggle(s, Pane::Artifact),
+    )
+    .on(|s| panel::is_visible(s, Pane::Artifact)),
+    act(
+        "panel-browser",
+        Group::Panel,
+        "",
+        &["panels", "panel-browser"],
+        &[TALK],
+        |s, _| panel::toggle(s, Pane::Browser),
+    )
+    .on(|s| panel::is_visible(s, Pane::Browser)),
+    act(
+        "panel-design",
+        Group::Panel,
+        "mod+shift+e",
+        &["panels", "panel-design"],
+        &[TALK],
+        |s, _| panel::toggle(s, Pane::Design),
+    )
+    .on(|s| panel::is_visible(s, Pane::Design)),
+    act(
+        "panel-plugin",
+        Group::Panel,
+        "",
+        &["panels", "panel-plugin"],
+        &[TALK, THIS_COMPUTER],
+        |s, _| panel::toggle(s, Pane::Plugin),
+    )
+    .on(|s| panel::is_visible(s, Pane::Plugin)),
     act(
         "panel-manager",
         Group::Panel,

@@ -399,6 +399,11 @@ pub fn chin(left: Vec<El>, right: Vec<El>) -> El {
         .child(row().gap(SP_1).items_center().children(right))
 }
 
+/// A line of its own under that row, which has no room to spare in a small window.
+pub fn under_chin(button: El) -> El {
+    row().w_full().mt(SP_1).px(SP_1).child(button)
+}
+
 /// A fact of that row. `faint` is the second one; its words are cut when there is no room.
 pub fn fact(k: &Kit, key: &str, drawn: &'static Icon, words: String, faint: bool) -> El {
     let c = &k.c;
@@ -447,7 +452,12 @@ pub fn picker(
                 let drawn = icon(drawn, size).a11y_hidden();
                 if muted { drawn.color(ink) } else { drawn }
             }))
-            .child(text(words.clone()).font(font).color(ink))
+            .child(
+                row()
+                    .trace_name(CUT)
+                    .max_w(PICKER_W)
+                    .child(text(words.clone()).font(font).color(ink).truncate()),
+            )
             .children(caret)
     });
     let button = quiet(k, key, act(look)).h(ASK_BUTTON_H).px(SP_2);
