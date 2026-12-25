@@ -366,12 +366,32 @@ impl Bare {
     /// Writes the file of the tasks and saves it; false when it is wrong and stays.
     pub fn save_tasks(&mut self, words: &str) -> bool {
         self.0.update(|s, tx| {
-            let file = s.tasks.file.as_mut().expect("the file is closed");
-            file.replace_text(words);
+            assert!(tasks::draft(s).is_some(), "the file is closed");
+            tasks::draft_mut(s).text.replace_text(words);
             tasks::save(s, tx);
         });
         self.turn();
-        self.0.state.tasks.file.is_none()
+        self.tasks_file().is_none()
+    }
+
+    /// Writes in the open file of the tasks, and does not save it.
+    pub fn write_tasks(&mut self, words: &str) {
+        tasks::draft_mut(&mut self.0.state).text.replace_text(words);
+        self.turn();
+    }
+
+    /// The file of the tasks as it is written here, while it is open.
+    pub fn tasks_file(&self) -> Option<&str> {
+        tasks::draft(self).map(|d| d.text.text.as_str())
+    }
+
+    /// Leaves it for what the project has now, when somebody else changed it meanwhile.
+    pub fn take_their_tasks(&mut self) -> bool {
+        let differ = tasks::differs(self);
+        if differ {
+            tasks::take_theirs(&mut self.0.state);
+        }
+        differ
     }
 
     /// A limit picked in the sheet of the queue: of the project, or of this machine.

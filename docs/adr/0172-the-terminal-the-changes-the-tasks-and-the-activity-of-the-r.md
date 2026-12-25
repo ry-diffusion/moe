@@ -37,9 +37,10 @@ Stage 6 of docs/research/rune-migration-plan.md (ADR 0135) is the panes beside a
 - A press on an artifact goes to it in the conversation.
 - The button says "Abrir PR" for GitHub and for GitLab.
 
-3. The terminal is a screen at a time: the app asks the Host for the visible rows, with one question on its way, and a row that did not change is not made again. So a long output costs what one screen costs. As in the current app, the lines that scrolled away are not shown.
+3. The terminal is a screen at a time: the app asks the Host for the visible rows, with one question on its way, and a row that did not change is not made again. So a long output costs what one screen costs. As in the current app, the lines that scrolled away are not shown. What is typed while there is no connection is thrown away: kept, a command would run later, when nobody looks.
 4. The digest of a conversation has the connectors and the last version of each artifact, as an addition to protocol v1. The keys a terminal sends are in moe-core, moved, not copied.
-5. The GPUI app stays the default and loses no pane. Removal is stage 10.
+5. The file of the tasks has other writers (agents, editors). It is read again when the pane comes back, when it is opened to be changed and every few seconds in sight. If it changed while the person wrote, the pane says so and offers the new one; saving then replaces it, as in the rules of the project (ADR 0169). What was written and not saved is kept for each project.
+6. The GPUI app stays the default and loses no pane. Removal is stage 10.
 
 ## Options considered
 

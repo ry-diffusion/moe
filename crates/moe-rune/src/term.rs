@@ -157,8 +157,12 @@ pub(crate) fn picked(s: &mut State) {
     s.term.picked.take_if(|(_, from, to)| from == to);
 }
 
-/// These bytes go to the shell on screen. One that ended gives its place to a new one.
+/// These bytes go to the shell on screen. One that ended gives its place to a new one. With no connection they go nowhere: kept, a command would run
+/// later, unseen.
 fn send(s: &mut State, tx: &mut Tx, bytes: &[u8]) {
+    if s.model.cut_off() {
+        return;
+    }
     let Some(tab) = s.model.panes.tab().filter(|_| !bytes.is_empty()) else {
         return;
     };

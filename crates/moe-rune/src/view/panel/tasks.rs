@@ -211,8 +211,8 @@ fn project(s: &State, k: &Kit) -> Vec<El> {
     let Some(project) = s.model.panes.need.tasks.clone() else {
         return vec![title(vec![]), look::hint(k, i.t("act-no-project"), false)];
     };
-    if let Some(file) = &s.tasks.file {
-        return vec![title(vec![]), editor(s, k, file)];
+    if let Some(file) = does::draft(s) {
+        return vec![title(vec![]), editor(s, k, &file.text)];
     }
     let read = Read::Panel(Ask::Tasks(project));
     let fetch = &s.model.panes.tasks;
@@ -286,18 +286,28 @@ fn editor(s: &State, k: &Kit, file: &rune::TextEdit) -> El {
         .label(".moe/tasks.toml")
         .auto_grow(6, SPEC_LINES)
         .width(None)
-        .on_edit(|s: &mut State| s.tasks.file.get_or_insert_default());
+        .on_edit(|s: &mut State| &mut does::draft_mut(s).text);
     let wrong = does::wrong(s);
     let off = wrong.is_some();
     let save = Button::new(i.t("proj-save"))
         .variant(ButtonVariant::Submit)
         .disabled(off)
         .on_press(does::save);
-    let no = Button::new(i.t("proj-cancel")).on_press(|s: &mut State| s.tasks.file = None);
+    let no = Button::new(i.t("proj-cancel")).on_press(does::close);
     let ends = vec![button(k, "tasks-save", save), quiet(k, "tasks-cancel", no)];
     let said = look::hint(k, i.t("tasks-file-hint"), false);
     let area = area.build(k).key(FILE_FIELD).w_full();
     let wrong = wrong.map(|w| look::hint(k, w, true));
-    let all = [area, said].into_iter().chain(wrong);
+    let differ = does::differs(s).then(|| {
+        let theirs = small(k, "tasks-theirs", i.t("tasks-file-theirs"), |b| {
+            b.on_press(does::take_theirs)
+        });
+        let said = look::hint(k, i.t("tasks-file-differ"), true);
+        col()
+            .w_full()
+            .child(said)
+            .child(look::line_of(vec![theirs]))
+    });
+    let all = differ.into_iter().chain([area, said]).chain(wrong);
     look::boxed(k, all.chain([look::line_of(ends)]).collect())
 }

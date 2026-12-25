@@ -114,6 +114,7 @@ const OTHERS: &[Part] = &[
     Part::new("task-run"),
     Part::new("tasks-save"),
     Part::new("tasks-cancel"),
+    Part::new("tasks-theirs"),
     Part::small("tasks-ended"),
     Part::new("activity-commit"),
     Part::new("subs-more"),

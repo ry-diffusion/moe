@@ -466,6 +466,13 @@ pub(crate) fn reads_change(s: &mut State) {
     crate::changes::draft_mut(s).comments.push(comment);
 }
 
+/// The file of the tasks with something written in it, which somebody else changed meanwhile.
+pub(crate) fn writes_tasks(s: &mut State) {
+    let draft = s.tasks.files.entry(PROJECTS[0].into()).or_default();
+    draft.text.replace_text("[[task]]\nname = \"loja\"\n");
+    draft.was = "antes".into();
+}
+
 /// The menu of the project or the group on this row.
 pub(crate) fn menu_of(s: &mut State, row: &str) {
     crate::project::ask(s, row, None);
@@ -748,6 +755,14 @@ impl TestHost {
             h.side.ends(tab);
             h.tell_screens();
         });
+    }
+
+    /// Somebody else writes the file of the tasks.
+    pub fn writes_tasks(&self, text: &str) {
+        let project = PROJECTS[0].into();
+        let text = text.into();
+        let write = Command::SetProjectTasks { project, text };
+        self.with(|h| h.side.write(&write).unwrap().unwrap());
     }
 
     /// The folder of every session is on its base branch.

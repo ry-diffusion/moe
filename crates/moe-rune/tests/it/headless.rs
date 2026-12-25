@@ -263,7 +263,11 @@ fn every_state_is_drawn() {
             "task-term-r1 + task-cancel-r1 + project-task-nextest + tasks-edit",
         ),
         ("tasks-ask", "3", "Rodar publicar? + run-task-yes"),
-        ("tasks-file", "3", "tasks-save + .moe/tasks.toml"),
+        (
+            "tasks-file",
+            "3",
+            "tasks-save + tasks-theirs + .moe/tasks.toml",
+        ),
         (
             "activity",
             "3",

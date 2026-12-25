@@ -1008,7 +1008,7 @@ pub fn app(state: State) -> App<State> {
             ("tasks-file", |s| {
                 fixture::talk(s, Scenario::Ready, |s, now| {
                     fixture::shows_panes(s, now, &[Pane::Tasks]);
-                    s.tasks.file = Some(TextEdit::new("[[task]]\nname = \"loja\"\n"));
+                    fixture::writes_tasks(s);
                 });
             }),
             ("activity", |s| {

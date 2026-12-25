@@ -222,7 +222,7 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if was.session != s.model.open {
         // What is being written about the lines of another folder does not go to this one.
         (s.changes.editing, s.changes.missing) = (None, None);
-        (s.tasks.open, s.tasks.picked, s.tasks.file) = (None, None, None);
+        (s.tasks.open, s.tasks.picked) = (None, None);
         s.term.focused = false;
     }
     if activity && was.digest.is_none() {
@@ -244,10 +244,11 @@ pub(crate) fn follow(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 session_id,
                 comments,
             } => changes::reviewed(s, &session_id, &comments),
-            Command::SetProjectTasks { text, .. } => tasks::saved(s, &text),
+            Command::SetProjectTasks { project, text } => tasks::saved(s, &project, &text),
             _ => {}
         }
     }
+    changed |= tasks::follow(s);
     if let Some(page) = s.model.panes.page.take()
         && let Err(why) = tx.open_url(&page)
     {

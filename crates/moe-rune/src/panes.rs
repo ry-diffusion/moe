@@ -111,6 +111,7 @@ pub struct Panes {
     blast_old: bool,
     pub tasks: Fetch<ProjectTasksReply>,
     tasks_of: Option<String>,
+    tasks_at: Option<f64>,
     pub digest: Fetch<SessionDigest>,
     digest_at: Option<f64>,
     /// What the Host did, for the forms that wait to know it.
@@ -186,8 +187,14 @@ impl Panes {
         self.changes_at = Some(now);
     }
 
-    pub(crate) fn look_at_tasks(&mut self) {
-        self.tasks_of = None;
+    /// The file of the tasks may be another now.
+    pub(crate) fn look_at_tasks(&mut self, now: f64) {
+        self.tasks_at = Some(now);
+    }
+
+    /// The connection fell. What was typed is not kept: it would run later, when nobody looks.
+    pub(crate) fn cut(&mut self) {
+        self.typed.clear();
     }
 
     /// What the panes in sight lack now.
@@ -233,13 +240,16 @@ impl Panes {
                 asks.push(Ask::Digest(key));
             }
         }
-        if let Some(project) = &self.need.tasks
-            && (self.tasks_of.as_ref() != Some(project) || self.tasks.load.is_offline())
-        {
-            if self.tasks_of.is_some() {
+        if let Some(project) = &self.need.tasks {
+            if self.tasks_of.as_ref() != Some(project) {
                 self.tasks = Fetch::default();
             }
-            asks.push(Ask::Tasks(project.clone()));
+            if wants(&self.tasks, self.tasks_at, now) {
+                asks.push(Ask::Tasks(project.clone()));
+            }
+        } else {
+            // Agents and editors write that file too: it is read again when the pane comes back.
+            self.tasks_at = Some(now);
         }
         (asks, does)
     }
@@ -331,6 +341,7 @@ impl Panes {
             }
             Ask::Tasks(project) => {
                 self.tasks_of = Some(project.clone());
+                self.tasks_at = None;
                 first(&mut self.tasks, attempt, now)
             }
             Ask::Digest(_) => {
@@ -390,7 +401,13 @@ impl Panes {
                 changed
             }
             Ask::Blast(_) => take(&mut self.blast, attempt, read(answer)),
-            Ask::Tasks(_) => take(&mut self.tasks, attempt, read(answer)),
+            Ask::Tasks(_) => {
+                let changed = take(&mut self.tasks, attempt, read(answer));
+                if self.tasks.load.error().is_none() {
+                    self.tasks_at.get_or_insert(now + CHANGES_AFTER);
+                }
+                changed
+            }
             Ask::Digest(_) => {
                 let changed = take(&mut self.digest, attempt, read(answer));
                 if self.digest.load.error().is_none() {
@@ -426,6 +443,8 @@ impl Panes {
         let all = [
             idle(self.tabs_at, self.tabs.load.waiting_for().is_some()).filter(|_| terminal),
             idle(self.changes_at, self.changes.load.waiting_for().is_some()).filter(|_| changes),
+            idle(self.tasks_at, self.tasks.load.waiting_for().is_some())
+                .filter(|_| self.need.tasks.is_some()),
             self.screen.due().filter(|_| self.screen.shown().is_none()),
             self.tabs.due(),
             self.changes.due(),

@@ -271,3 +271,65 @@ fn without_a_connection_what_was_read_stays_and_the_rest_comes_with_it() {
     assert_eq!(files(&b), Some(3));
     assert_eq!(host.wrote().len(), asks, "nothing is done by itself");
 }
+
+#[test]
+fn what_is_typed_without_a_connection_never_reaches_the_shell() {
+    let (mut b, host) = on(Scenario::Ready, "panel-terminal");
+    host.link(Link::Absent);
+    b.wait(0.1);
+    b.paste_in_terminal("rm a.txt\n");
+    b.in_terminal(Key::Text("x".into()), Mods::default());
+    b.in_terminal(Key::Enter, Mods::default());
+    host.link(Link::Connected { head_seq: 1 });
+    b.wait(4.0);
+    let typed = |c: &Command| matches!(c, Command::TermInput { .. });
+    assert_eq!(wrote(&host, typed), 0);
+    b.in_terminal(Key::Text("y".into()), Mods::default());
+    b.wait(0.1);
+    assert_eq!(wrote(&host, typed), 1, "and then it takes keys again");
+    assert!(screen(&b).ends_with("$ y"), "{}", screen(&b));
+}
+
+const THEIRS: &str = "[[task]]\nname = \"deles\"\ncmd = \"echo a\"\n";
+const MINE: &str = "[[task]]\nname = \"meu\"\ncmd = \"echo b\"\n";
+
+#[test]
+fn the_file_of_the_tasks_is_the_one_the_project_has_now() {
+    let (mut b, host) = on(Scenario::Ready, "panel-tasks");
+    b.act("panel-tasks");
+    host.writes_tasks(THEIRS);
+    b.act("panel-tasks");
+    b.wait(0.1);
+    b.act("tasks-edit");
+    assert_eq!(b.tasks_file(), Some(THEIRS), "read again with the pane");
+
+    // Written by somebody else while it is open: untouched it follows, and what was written here is not lost.
+    host.writes_tasks("");
+    b.wait(6.0);
+    assert_eq!(b.tasks_file(), Some(""));
+    b.write_tasks(MINE);
+    assert!(!b.take_their_tasks(), "nobody else wrote");
+    host.writes_tasks(THEIRS);
+    b.wait(6.0);
+    assert_eq!(b.tasks_file(), Some(MINE));
+    assert!(b.take_their_tasks(), "it says so");
+    assert_eq!(b.tasks_file(), Some(THEIRS));
+}
+
+#[test]
+fn another_conversation_does_not_throw_away_what_was_written_in_the_file_of_the_tasks() {
+    let (mut b, _) = on(Scenario::Ready, "panel-tasks");
+    b.act("tasks-edit");
+    b.write_tasks(MINE);
+    b.send(Event::Open("s8".into()));
+    b.wait(0.1);
+    assert_eq!(
+        b.tasks_file(),
+        None,
+        "the one of another project is not here"
+    );
+    b.send(Event::Open("s0".into()));
+    b.wait(0.1);
+    assert_eq!(b.tasks_file(), Some(MINE));
+    assert!(b.save_tasks(MINE));
+}

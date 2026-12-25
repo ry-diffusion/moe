@@ -46,7 +46,7 @@ pub const UNDO_AFTER: f64 = 8.0;
 pub const TASKS_AFTER: f64 = 2.0;
 /// A tab the agent opened, and the end of one that only follows a task, show after this long.
 pub const TABS_AFTER: f64 = 3.0;
-/// The files are looked at again this often while they are in sight.
+/// The changes and the file of the tasks are looked at again this often while they are in sight.
 pub const CHANGES_AFTER: f64 = 5.0;
 /// The same while none goes on: one may start that the conversation does not tell of.
 pub const CHIP_AFTER: f64 = 15.0;
@@ -1381,6 +1381,7 @@ impl Model {
             effects.push(Effect::Redraw);
         }
         if !up {
+            self.panes.cut();
             return effects;
         }
         self.opening = None;
@@ -2164,7 +2165,7 @@ impl Model {
             | Command::CommitChanges { .. }
             | Command::PushChanges { .. }
             | Command::SetBlastRadius { .. } => self.panes.look_at_changes(now),
-            Command::SetProjectTasks { .. } => self.panes.look_at_tasks(),
+            Command::SetProjectTasks { .. } => self.panes.look_at_tasks(now),
             Command::RunTask { .. } => self.tasks_at = Some(now),
             _ => {}
         }
