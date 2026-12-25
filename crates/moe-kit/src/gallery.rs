@@ -1,5 +1,5 @@
 //! The gallery: every part in every state, light beside dark. It is a tool for who builds the interface, so its words are not translated.
-//! A key is `<theme>-<part>-<state>`, which is how `tests/gallery.rs` knows nothing is missing.
+//! A key is `<theme>-<part>-<state>`, which is how `tests/it/gallery.rs` knows nothing is missing.
 
 use rune::{App, AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{

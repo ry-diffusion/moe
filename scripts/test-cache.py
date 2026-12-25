@@ -7,6 +7,7 @@ A test that passed at the first try is left out of the next runs while the key o
 is built from and reads, never of where it was built, so every checkout of the machine (both slots of a build host) shares the results: the
 sources of its crate and of the workspace crates it depends on, the data dirs in SHARED, the root manifests and lock, .config/nextest.toml,
 the toolchain, cargo's configuration and the build arguments. A binary whose sources reach a file outside that is keyed by the whole tree.
+A test binary of modules (tests/it/main.rs with nothing but `mod` lines) has a key per module: editing one runs that one and those that use it.
 VERSION is not in the key of a crate that only gets it through a dependency: a bump after every landing would forget everything.
 Always run: a test that needed a retry, a binary that reads target/ of the workspace, and everything when anything here is in doubt (the
 plain command runs). There is no periodic full run, by the user's choice (ADR 0154): MOE_GATE_NO_CACHE=1 runs every test, by hand.
@@ -98,6 +99,59 @@ def test_sources(ws_root, crate_dir, tree, kind, name, others):
     return lambda rest: rest.split("/")[1].removesuffix(".rs") not in left_out
 
 
+# A line that may be in the main.rs of a test binary whose modules have a key each.
+MOD_LINE = re.compile(r"\s*(?://.*|#\[cfg\([^\[\]]*\)\]|(?:mod (\w+);)?)\s*")
+
+
+def test_modules(ws_root, crate_dir, tree, name, own):
+    """{module: `own` of [`built_from`]} of the integration test tests/<name>/main.rs, {} when it is anything but a list of modules. A module has
+    its own files and those of the modules it names by `crate::` or `super::` (and of the ones these name); in doubt, all of them."""
+    home = f"tests/{name}/"
+
+    def read(path):
+        with open(os.path.join(ws_root, path), encoding="utf-8", errors="replace") as f:
+            return f.read()
+
+    if f"{crate_dir}/{home}main.rs" not in tree:
+        return {}
+    lines = [MOD_LINE.fullmatch(line) for line in read(f"{crate_dir}/{home}main.rs").splitlines()]
+    if not all(lines):
+        return {}
+    mods = [m.group(1) for m in lines if m.group(1)]
+
+    def module_of(rest):
+        first = rest[len(home) :].split("/")[0].removesuffix(".rs")
+        return first if first in mods else None
+
+    uses = {m: {m} for m in mods}
+    for n in tree:
+        rest = n[len(crate_dir) + 1 :]
+        if not n.startswith(f"{crate_dir}/{home}") or not n.endswith(".rs") or not module_of(rest):
+            continue
+        text = read(n)
+        named = set(re.findall(r"\b(?:crate|super)::\s*(\w+|\S)", text))
+        named |= {o for o in mods if re.search(rf"\b{o}(?:\.rs|/)", text)}
+        # `super::*` at the first column is the binary's root, where every module is in reach; inside `mod tests { }` it is the module's own.
+        everything = named & {"{", "super", "self"} or re.search(r"(?m)^(?:pub )?use super::\*", text) or re.search(r"\bcrate::\*", text)
+        uses[module_of(rest)] |= set(mods) if everything else named & set(mods)
+    owns = {}
+    for m in mods:
+        needed, todo = set(), [m]
+        while todo:
+            o = todo.pop()
+            if o not in needed:
+                needed.add(o)
+                todo += uses[o]
+
+        def owned(rest, needed=frozenset(needed)):
+            if not own(rest) or rest == home + "main.rs":
+                return False
+            return not rest.startswith(home) or module_of(rest) is None or module_of(rest) in needed
+
+        owns[m] = owned
+    return owns
+
+
 INCLUDE = re.compile(r'(?:include(?:_str|_bytes)?!\s*\(\s*|#\[path\s*=\s*)"([^"]*\.\.[^"]*)"')
 
 
@@ -105,11 +159,29 @@ INCLUDE = re.compile(r'(?:include(?:_str|_bytes)?!\s*\(\s*|#\[path\s*=\s*)"([^"]
 TEST_MOD = re.compile(r"(?ms)^#\[cfg\(test\)\]\s*(?:pub(?:\([a-z]+\))? )?mod \w+ \{.*?^\}")
 
 
+# The same in a file of its own.
+TEST_FILE = re.compile(r"(?m)^#\[cfg\(test\)\]\s*(?:pub(?:\([a-z]+\))? )?mod (\w+);")
+
+
+def test_files(ws_root, files):
+    """Those of `files` that are a module only the crate's own tests have (`#[cfg(test)] mod x;`), or below one."""
+    roots = []
+    for name in files:
+        with open(os.path.join(ws_root, name), encoding="utf-8", errors="replace") as f:
+            base, last = posixpath.split(name)
+            base = base if last in ("lib.rs", "main.rs", "mod.rs") else name.removesuffix(".rs")
+            roots += [f"{base}/{m}" for m in TEST_FILE.findall(f.read())]
+    return {n for n in files if any(n == f"{r}.rs" or n.startswith(r + "/") for r in roots)}
+
+
 def reaches(ws_root, files, crate_dir, own):
     """What these sources (relative paths, all of `crate_dir`) name outside their folder: {path from the root: the file that names it}.
     "." is anything a path walks up to. An ignored test does not count, it does not run; nor do the tests of a dependency (not `own`)."""
     found = {}
+    skip = set() if own else test_files(ws_root, files)
     for name in files:
+        if name in skip:
+            continue
         with open(os.path.join(ws_root, name), encoding="utf-8", errors="replace") as f:
             text = f.read()
         if not own:
@@ -278,7 +350,7 @@ def build_env():
 
 
 def binary_keys(ws_root, tree, metadata, binaries, common):
-    """{binary id: key} and {binary id: why it has none, or why the whole tree is its key}."""
+    """{unit: key} and {unit: why it has none, or why the whole tree is its key}. A unit is a binary id, or "<binary id> <module>"."""
     packages = {}
     for p in metadata["packages"]:
         d = os.path.relpath(os.path.dirname(p["manifest_path"]), ws_root).replace(os.sep, "/")
@@ -292,30 +364,39 @@ def binary_keys(ws_root, tree, metadata, binaries, common):
             notes[bid] = "always runs: unknown package"
             continue
         home, target = packages[name]["dir"], b.get("binary-name", "")
-        own = test_sources(ws_root, home, tree, b.get("kind", ""), target, packages[name]["tests"])
+        whole_own = test_sources(ws_root, home, tree, b.get("kind", ""), target, packages[name]["tests"])
+        modules = test_modules(ws_root, home, tree, target, whole_own) if b.get("kind") == "test" else {}
         deps = [packages[d]["dir"] for d in closure(packages, name)]
 
-        def mine(n):
-            return built_from(n, home, own) or any(built_from(n, d) for d in deps)
+        for unit, own in {f"{bid} {m}": o for m, o in modules.items()}.items() or [(bid, whole_own)]:
 
-        outside = {}
-        for d in [home] + deps:
-            which = (d, bid if d == home else "")
-            if which not in reached:
-                sources = [n for n in tree if n.endswith(".rs") and (built_from(n, home, own) if d == home else built_from(n, d))]
-                reached[which] = reaches(ws_root, sources, d, d == home)
-            outside.update({p: f for p, f in reached[which].items() if not (is_shared(p) or mine(p) or p == "VERSION" and d != home)})
-        if any(p.split("/")[0] == "target" for p in outside):
-            notes[bid] = "always runs: it reads target/"
-            continue
-        if outside:
-            p = min(outside)
-            notes[bid] = f"keyed by the whole tree: {outside[p]} reads {'files up from its crate' if p == '.' else p}"
-        h = hashlib.sha256()
-        for part in (FORMAT, bid, whole if outside else digest(tree, mine), shared, common):
-            h.update(part.encode() + b"\0")
-        keys[bid] = h.hexdigest()
+            def mine(n, own=own):
+                return built_from(n, home, own) or any(built_from(n, d) for d in deps)
+
+            outside = {}
+            for d in [home] + deps:
+                which = (d, unit if d == home else "")
+                if which not in reached:
+                    sources = [n for n in tree if n.endswith(".rs") and (built_from(n, home, own) if d == home else built_from(n, d))]
+                    reached[which] = reaches(ws_root, sources, d, d == home)
+                outside.update({p: f for p, f in reached[which].items() if not (is_shared(p) or mine(p) or p == "VERSION" and d != home)})
+            if any(p.split("/")[0] == "target" for p in outside):
+                notes[unit] = "always runs: it reads target/"
+                continue
+            if outside:
+                p = min(outside)
+                notes[unit] = f"keyed by the whole tree: {outside[p]} reads {'files up from its crate' if p == '.' else p}"
+            h = hashlib.sha256()
+            for part in (FORMAT, unit, whole if outside else digest(tree, mine), shared, common):
+                h.update(part.encode() + b"\0")
+            keys[unit] = h.hexdigest()
     return keys, notes
+
+
+def unit_of(bid, test, units):
+    """The unit a test is remembered in: its module's, when the binary has a key per module."""
+    module = f"{bid} {test.split('::')[0]}"
+    return module if module in units else bid
 
 
 def plan(run_args, ws_root, cache):
@@ -333,8 +414,10 @@ def plan(run_args, ws_root, cache):
     common = "\0".join([out(["cargo", "-vV"]), build_env(), *build])
     keys, notes = binary_keys(ws_root, read_tree(ws_root), metadata, suites, common)
     skip, partial = set(), {}
-    for bid, key in keys.items():
-        left = tests[bid] - cache.passed(key)
+    units = set(keys) | set(notes)
+    passed = {unit: cache.passed(key) for unit, key in keys.items()}
+    for bid in tests:
+        left = {t for t in tests[bid] if t not in passed.get(unit_of(bid, t, units), ())}
         if not left:
             skip.add(bid)
         elif left != tests[bid]:
@@ -378,9 +461,13 @@ def main(argv):
         with open(junit, encoding="utf-8") as f:
             passes = junit_passes(f.read())
         # A failed run counts too: nextest runs each test in a process of its own, so one that failed says nothing about the others.
+        by_unit = {}
         for bid, ts in passes.items():
-            if bid in keys:
-                cache.add(keys[bid], bid, ts)
+            for t in ts:
+                by_unit.setdefault(unit_of(bid, t, set(keys) | set(notes)), []).append(t)
+        for unit, ts in by_unit.items():
+            if unit in keys:
+                cache.add(keys[unit], unit, ts)
                 written += len(ts)
         log("slowest:")
         for s, b, t in sorted(((s, b, t) for b, ts in passes.items() for t, s in ts.items()), reverse=True)[:15]:

@@ -1,6 +1,5 @@
 //! The new app over the local channel (ADR 0139), both ends in one process of its own: it opens connected with no pairing, says when no Moe is
 //! open, comes back when one is, and no network socket exists at any moment.
-#![cfg(unix)]
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,13 +20,12 @@ use moe_rune::writes::End;
 use moe_rune_app::this_computer;
 use rune::{Env, Key, Mods, Runtime};
 
-mod common;
-use common::alone;
+use crate::common::alone;
 
 #[test]
 fn the_app_opens_connected_and_follows_the_owner_with_no_network_socket() {
     alone(
-        "the_app_opens_connected_and_follows_the_owner_with_no_network_socket",
+        "local_channel::the_app_opens_connected_and_follows_the_owner_with_no_network_socket",
         scenario,
     );
 }
@@ -35,7 +33,7 @@ fn the_app_opens_connected_and_follows_the_owner_with_no_network_socket() {
 #[test]
 fn what_is_done_to_sessions_is_taken_by_a_real_host() {
     alone(
-        "what_is_done_to_sessions_is_taken_by_a_real_host",
+        "local_channel::what_is_done_to_sessions_is_taken_by_a_real_host",
         session_actions,
     );
 }

@@ -1,6 +1,6 @@
 //! Everything a person can do in this window, once. The menus, the buttons, the search, the shortcuts and the help are read from [`ACTIONS`];
 //! none of them has words or a shortcut of its own. A new action is one entry here and its two messages, `act-<id>` and `act-<id>-help`, in each
-//! language; `tests/actions.rs` refuses one without words, with a shortcut already taken, or that is not where its `path` says.
+//! language; `tests/it/actions.rs` refuses one without words, with a shortcut already taken, or that is not where its `path` says.
 
 use moe_i18n::I18n;
 use moe_proto::client::Link;

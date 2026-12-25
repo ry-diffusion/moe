@@ -2,7 +2,7 @@
 //! snapshot, the `Debug` of the decoded value, so a reviewer reads what the bytes mean without a tool.
 //!
 //! The JSON fixtures stay the contract of the serde shape; these files lock the encoding of the same values (named fields, the kind
-//! byte). After an intended change, regenerate with `MOE_PROTO_BLESS=1 cargo test -p moe-proto --test golden_msgpack`.
+//! byte). After an intended change, regenerate with `MOE_PROTO_BLESS=1 cargo test -p moe-proto --test it golden_msgpack::`.
 //! Fixtures are public: no hostnames, company names or real paths.
 
 use std::fs;

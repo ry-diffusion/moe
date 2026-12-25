@@ -30,7 +30,7 @@ def package(root, name, deps=(), tests=()):
     }
 
 
-class Workspace(unittest.TestCase):
+class Tree(unittest.TestCase):
     """app -> ui -> core, app also has `helper` only for its tests; ui has the integration tests `a`, `b` (which names `common`) and `far`."""
 
     def setUp(self):
@@ -71,6 +71,8 @@ class Workspace(unittest.TestCase):
         after = self.keys()
         return {b for b in before if before[b] != after.get(b)}
 
+
+class Workspace(Tree):
     def test_two_checkouts_of_the_same_files_have_the_same_keys(self):
         with tempfile.TemporaryDirectory() as d:
             other = os.path.realpath(d) + "/slot-2"
@@ -101,6 +103,78 @@ class Workspace(unittest.TestCase):
 
     def test_only_a_binary_that_reads_the_workspaces_target_has_no_key(self):
         self.assertEqual(set(self.bins) - set(self.keys()), {"built"}, "ui only writes one in a temporary folder")
+
+
+class Modules(Tree):
+    """The crate `many` has one test binary of modules: `solo`, `far` (reads files up from its crate), `rig`, `one` and `two` (through `one`) use it."""
+
+    MAIN = "//! Doc.\nmod far;\n#[cfg(unix)]\nmod one;\nmod rig;\nmod solo;\nmod two;\n"
+
+    def setUp(self):
+        super().setUp()
+        for path, text in {
+            "src/lib.rs": "",
+            "tests/data.txt": "x",
+            "tests/it/main.rs": self.MAIN,
+            "tests/it/solo.rs": "mod tests {\n    use super::*;\n}",
+            "tests/it/far.rs": 'env!("CARGO_MANIFEST_DIR").join("../..")',
+            "tests/it/rig.rs": "pub fn rig() {}",
+            "tests/it/one.rs": "use crate::rig::rig;",
+            "tests/it/two.rs": "use super::one;",
+        }.items():
+            write(f"{self.root}/crates/many/{path}", text)
+        self.meta["packages"].append(package(self.root, "many", [], ["it"]))
+        self.bins = {"many::it": {"package-id": "id-many", "kind": "test", "binary-name": "it"}}
+
+    def modules(self, *names):
+        return {f"many::it {n}" for n in names}
+
+    def test_a_module_changes_itself_and_those_that_use_it(self):
+        self.assertEqual(set(self.keys()), self.modules("far", "one", "rig", "solo", "two"))
+        self.assertEqual(self.changed_by("crates/many/tests/it/solo.rs"), self.modules("solo", "far"))
+        self.assertEqual(self.changed_by("crates/many/tests/it/one.rs", "use crate::rig::rig; //"), self.modules("one", "two", "far"))
+        self.assertEqual(self.changed_by("crates/many/tests/it/rig.rs"), self.modules("rig", "one", "two", "far"))
+        self.assertEqual(self.changed_by("crates/many/tests/it/rig/deep.rs"), self.modules("rig", "one", "two", "far"))
+
+    def test_the_crate_and_its_fixtures_change_every_module_and_the_rest_of_the_tree_only_the_one_that_reads_it(self):
+        everything = self.modules("far", "one", "rig", "solo", "two")
+        self.assertEqual(self.changed_by("crates/many/src/lib.rs"), everything)
+        self.assertEqual(self.changed_by("crates/many/tests/data.txt"), everything)
+        self.assertEqual(self.changed_by("crates/other/src/lib.rs"), self.modules("far"))
+
+    def test_a_new_module_leaves_the_others_as_they_are(self):
+        write(f"{self.root}/crates/many/tests/it/new.rs", "")
+        before = self.keys()
+        write(f"{self.root}/crates/many/tests/it/main.rs", self.MAIN + "mod new;\n")
+        after = self.keys()
+        self.assertEqual({u for u in after if after[u] != before.get(u)} - self.modules("new", "far"), self.modules("one", "rig", "solo", "two"), "the file was nobody's, so everybody's")
+        self.assertEqual(self.changed_by("crates/many/tests/it/new.rs"), self.modules("new", "far"))
+
+    def test_a_module_that_may_use_any_other_has_them_all(self):
+        for text in ("use super::*;", "use crate::{solo, rig};", "use super::super::x;", "fn f() { crate::*; }"):
+            write(f"{self.root}/crates/many/tests/it/one.rs", text)
+            write(f"{self.root}/crates/many/tests/it/solo.rs", "")
+            self.assertLessEqual(self.modules("one", "two"), self.changed_by("crates/many/tests/it/solo.rs"), text)
+
+    def test_a_main_with_anything_else_is_one_unit(self):
+        for extra in ("fn helper() {}", '#[path = "x.rs"]\nmod x;', "#[macro_use]\nmod m;", "mod inline { }"):
+            write(f"{self.root}/crates/many/tests/it/main.rs", self.MAIN + extra + "\n")
+            self.assertEqual(set(self.keys()), {"many::it"}, extra)
+
+    def test_a_test_belongs_to_its_module_when_the_binary_has_them(self):
+        units = self.modules("one")
+        self.assertEqual(tc.unit_of("many::it", "one::tests::x", units), "many::it one")
+        self.assertEqual(tc.unit_of("ui::a", "one::tests::x", units), "ui::a")
+
+
+class TestsOfADependency(Tree):
+    def test_a_test_module_in_its_own_file_is_not_what_the_dependency_reads(self):
+        write(f"{self.root}/crates/core/src/lib.rs", "mod tasks;\n")
+        write(f"{self.root}/crates/core/src/tasks/mod.rs", "#[cfg(test)]\nmod tests;\n")
+        write(f"{self.root}/crates/core/src/tasks/tests.rs", 'env!("CARGO_MANIFEST_DIR").join("../..")')
+        self.assertEqual(self.changed_by("docs/a.md"), {"core", "ui::far"})
+        write(f"{self.root}/crates/core/src/tasks/mod.rs", "mod tests;\n")
+        self.assertEqual(self.changed_by("docs/a.md", "again"), set(self.keys()) - {"helper", "other"}, "without the cfg it is part of the crate")
 
 
 class Verdicts(unittest.TestCase):

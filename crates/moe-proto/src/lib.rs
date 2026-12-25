@@ -8,7 +8,7 @@
 //! * Client to daemon: [`CommandFrame`] `{v, id, type, data}` carrying a [`Command`].
 //! * Daemon to client: [`Envelope`] `{v, seq, ts, type, data}` carrying an [`Event`]. The answer to a command is
 //!   `Event::Reply` with a typed [`Reply`]; a refusal is `Event::Error` with a [`ProtoError`]. No public type holds a
-//!   `serde_json::Value`: `tests/typed.rs` keeps it that way.
+//!   `serde_json::Value`: `tests/it/typed.rs` keeps it that way.
 //!
 //! Compatibility rules (the golden fixtures under `tests/golden/v1/` make a change visible in
 //! review): new optional fields and new event or command kinds are additive and do not bump
@@ -17,7 +17,7 @@
 //! breaking change: bump the major and add a `golden/v2` set.
 //!
 //! The session and board commands mirror the sessions MCP tools (`moe_mcp::tools()`) so one
-//! handler can serve both transports; `tests/mcp_sync.rs` keeps them in step.
+//! handler can serve both transports; `tests/it/mcp_sync.rs` keeps them in step.
 
 mod board;
 mod command;
