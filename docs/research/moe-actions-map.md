@@ -7,11 +7,11 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 
 ## Resumo
 
-- O Moe tem **109 comandos** no protocolo, **32 ferramentas** para agentes e **190 ações** que a interface pode disparar. Os anexos A, B e C ligam cada
+- O Moe tem **183 comandos** no protocolo, **32 ferramentas** para agentes e **190 ações** que a interface pode disparar. Os anexos A, B e C ligam cada
   um a uma linha do mapa.
 - **O maior buraco é o protocolo.** O app novo só pode falar `moe-proto`, e a maior parte das ações de hoje não tem comando: o app atual chama o
-  Host direto. Os das etapas 2 a 5 (sessões, projetos, avisos, conversa, compositor, quadro, fila e integração) já existem; painéis e quase todos
-  os Ajustes precisam de comando novo na etapa que entrega a tela.
+  Host direto. Os das etapas 2 a 7 (sessões, projetos, avisos, conversa, compositor, quadro, fila, integração, painéis, Ajustes,
+  conexões, grupo e app novo) já existem; os da etapa 8 entram com ela.
 - **Coisas importantes só um agente faz na interface de hoje:** ler um card inteiro, marcar urgente, registrar decisão, aceitar consequências, integrar agora, rodar
   uma tarefa do projeto, abrir outra aba de terminal.
 - **Nem todo comando novo é para todos.** Gravar ajustes, integrar, reiniciar, cuidar de plugins e usar pasta fora dos projetos só valem no próprio
@@ -148,11 +148,11 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | F4 | Ligar a fila de início | 2 a 3, só com "detalhes" aberto | mudo | `set_start_queue`; ler: `get_board_settings`; **só neste computador** | `ui/board_view.rs` | cabeçalho ▸ "Fila", 2 | 5 |
 | F5 | Limite de workers do projeto | 3 | mudo | `set_worker_limit`; ler: `get_board_settings`; **só neste computador** | `app/view/sidebar_menus.rs` | cabeçalho ▸ "Fila", 2 | 5 |
 | F6 | Limite de workers de cada máquina (MOE-1175; antes, um só no computador todo) | 2, em Ajustes ▸ Máquinas | não | `set_machine_worker_limit`; ler: `list_machine_workers`; **só neste computador** | `host/orchestra/machine_wip.rs`, `app/settings_machines.rs` | Ajustes ▸ Máquinas, 2 | 5 |
-| F7 | Quantas tarefas pesadas, verificações e núcleos ao mesmo tempo | **sem tela** (`heavy_slots`, `gate_slots`, `jobserver_tokens`) | não | falta; **só neste computador** | `host/orchestra/heavy.rs`, `host/orchestra/gates.rs`, `host/jobserver.rs` | Ajustes ▸ Máquinas ▸ controle, 2 | 7 |
+| F7 | Quantas tarefas pesadas, verificações e núcleos ao mesmo tempo | **sem tela** (`heavy_slots`, `gate_slots`, `jobserver_tokens`) | não | `set_preference`; ler: `list_machines`; **só neste computador** | `host/orchestra/heavy.rs`, `host/orchestra/gates.rs`, `host/jobserver.rs` | Ajustes ▸ Máquinas ▸ controle, 2 | 7 |
 | F8 | Rodar uma tarefa do projeto | só agente | não | `list_project_tasks`, `run_task`; `mcp:run_task` | `host/run_task/` | painel Tarefas ▸ tarefa, 2 | 6 |
 | F9 | Ver e mudar as tarefas do projeto | editando `.moe/tasks.toml` | não | `list_project_tasks`; mudar: `set_project_tasks`, **só neste computador** | `host/run_task/` | painel Tarefas ▸ "Editar", 2 | 6 |
 | F10 | Agente e modelo do orquestrador, dos workers e dos revisores | 2 a 3 | mudo | `set_team_pick`; ler: `get_board_settings`; **só neste computador** | `ui/board_view.rs`, `app/view/sidebar_menus.rs` | cabeçalho ▸ "Equipe", 2 | 5 |
-| F11 | Adicionar, editar, testar e tirar máquina | 2 | não | falta; **só neste computador** | `app/settings_machines.rs` | Ajustes ▸ Máquinas, 2 | 7 |
+| F11 | Adicionar, editar, testar e tirar máquina | 2 | não | `edit_machines`, `test_machine`, `set_machine_slots`; ler: `list_machines`; **só neste computador** | `app/settings_machines.rs` | Ajustes ▸ Máquinas, 2 | 7 |
 
 ### Integração (I)
 
@@ -191,46 +191,46 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
 | G1 | Usar os botões, ações e telas de um plugin | 1 a 2; se falha, nada aparece | mudo | `get_plugin_ui`, `get_plugin_view`, `run_plugin_action`, `press_agent_band`; **só neste computador** na primeira fase | `ui/plugin.rs`, `host/plugin_glue.rs` | igual, 1 a 2, com resultado | 6 |
-| G2 | Ligar ou desligar um plugin | 2 | mudo | falta; **só neste computador** | `ui/settings/plugins.rs` | 2 | 7 |
-| G3 | Abrir a pasta, criar um plugin | 2; criar só copia um comando | mudo | falta; **só neste computador** | `ui/settings/plugins.rs` | 2, criando direto | 7 |
+| G2 | Ligar ou desligar um plugin | 2 | mudo | `set_plugin_enabled`; ler: `list_plugins`; **só neste computador** | `ui/settings/plugins.rs` | 2 | 7 |
+| G3 | Abrir a pasta, criar um plugin | 2; criar só copia um comando | mudo | `open_plugins_folder`, `create_plugin`; **só neste computador** | `ui/settings/plugins.rs` | 2, criando direto | 7 |
 
 ### Ajustes (J)
 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
-| J1 | Abrir os Ajustes | 1 a 2 | sim | falta (ler e gravar ajustes); gravar: **só neste computador** | `ui/settings/view.rs` | 1 | 7 |
-| J2 | Tema, estilo do chat, idioma, coluna de grupos | 1 a 2 | mudo | falta; **só neste computador** | `ui/settings/general.rs` | 2 | 7 |
-| J3 | Manter o computador acordado | 1 a 2; pela sessão, 3 | mudo | falta; **só neste computador** | `host/keep_awake.rs` | 2 | 7 |
-| J4 | Trabalho: raciocínio, linha de tarefas, orquestrador, arquivar sozinho | 2 | mudo | falta; **só neste computador** | `ui/settings/general.rs` | 2 | 7 |
-| J5 | Agentes padrão, assinatura, contas, limites | 2 a 3 | mudo | falta; **só neste computador** | `ui/settings/engines.rs`, `host/accounts.rs` | 2 | 7 |
-| J6 | Criar, editar e apagar bots | 2 | mudo | falta; **só neste computador** | `ui/settings/bots.rs` | 2 | 7 |
-| J7 | Editar as regras e a memória do projeto | 2 | mudo | falta; **só neste computador** | `ui/settings/rules.rs`, `app/settings_rules.rs` | 2 | 7 |
-| J8 | Permitir ou negar ferramentas | 2 | mudo | falta; **só neste computador** | `ui/settings/permissions.rs` | 2 | 7 |
-| J9 | Avançado: `run_task`, continuar sozinho, avisos, Blast Radius | 2 | mudo | falta; **só neste computador** | `ui/settings/advanced.rs` | 2 | 7 |
-| J10 | De quanto em quanto tempo o orquestrador recebe avisos | juntar avisos tem chave; o **intervalo não tem tela** (`role:notice_minutes`) | não | falta; **só neste computador** | `host/orchestra/notices.rs` | Ajustes ▸ Trabalho, 2 | 7 |
+| J1 | Abrir os Ajustes | 1 a 2 | sim | `get_preferences`, `set_preference`; gravar: **só neste computador** | `ui/settings/view.rs` | 1 | 7 |
+| J2 | Tema, estilo do chat, idioma, coluna de grupos | 1 a 2 | mudo | `set_preference`; ler: `get_preferences`; **só neste computador** | `ui/settings/general.rs` | 2 | 7 |
+| J3 | Manter o computador acordado | 1 a 2; pela sessão, 3 | mudo | `set_preference`; ler: `get_preferences`; **só neste computador** | `host/keep_awake.rs` | 2 | 7 |
+| J4 | Trabalho: raciocínio, linha de tarefas, orquestrador, arquivar sozinho | 2 | mudo | `set_preference`; ler: `get_preferences`; **só neste computador** | `ui/settings/general.rs` | 2 | 7 |
+| J5 | Agentes padrão, assinatura, contas, limites | 2 a 3 | mudo | `set_preference`, `edit_accounts`; ler: `get_preferences`, `list_accounts`; **só neste computador** | `ui/settings/engines.rs`, `host/accounts.rs` | 2 | 7 |
+| J6 | Criar, editar e apagar bots | 2 | mudo | `edit_bots`; ler: `get_preferences`; **só neste computador** | `ui/settings/bots.rs` | 2 | 7 |
+| J7 | Editar as regras e a memória do projeto | 2 | mudo | `set_rule_file`; ler: `list_rule_files`, `get_rule_file`; **só neste computador** | `ui/settings/rules.rs`, `app/settings_rules.rs` | 2 | 7 |
+| J8 | Permitir ou negar ferramentas | 2 | mudo | `edit_permissions`; ler: `get_preferences`; **só neste computador** | `ui/settings/permissions.rs` | 2 | 7 |
+| J9 | Avançado: `run_task`, continuar sozinho, avisos, Blast Radius | 2 | mudo | `set_preference`, `set_blast_radius`; ler: `get_preferences`; **só neste computador** | `ui/settings/advanced.rs` | 2 | 7 |
+| J10 | De quanto em quanto tempo o orquestrador recebe avisos | juntar avisos tem chave; o **intervalo não tem tela** (`role:notice_minutes`) | não | `set_preference`; ler: `get_preferences`; **só neste computador** | `host/orchestra/notices.rs` | Ajustes ▸ Trabalho, 2 | 7 |
 
 ### Grupo e app novo (R)
 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
-| R1 | Conversar em grupo, chamar projeto ou bot | 1 e digitar | sim (enviar) | `send`, `mcp:chat_reply` | `ui/group_chat.rs` | 1 | 7 |
-| R2 | Responder a uma mensagem do grupo, copiar | 1 | mudo | falta (a referência) | `ui/group_view.rs` | 1 | 7 |
-| R3 | Ver os membros, abrir a sessão de um | 1 | mudo | `get_session` | `ui/group_view.rs` | 1 a 2 | 7 |
-| R4 | Falar com um bot em conversa nova | 2 | mudo | falta | `ui/sidebar_top.rs` | 2 | 7 |
-| R5 | Criar um app a partir de uma ideia | 2 e as etapas do plano | mudo | falta (ver ADR 0086); **só neste computador** | `ui/create.rs`, `host/starter.rs` | "+" ▸ ideia, 2 | 7 |
+| R1 | Conversar em grupo, chamar projeto ou bot | 1 e digitar | sim (enviar) | `send`, `start_chat`, `mcp:chat_reply` | `ui/group_chat.rs` | 1 | 7 |
+| R2 | Responder a uma mensagem do grupo, copiar | 1 | mudo | `reply_in_group`; copiar é da tela | `ui/group_view.rs` | 1 | 7 |
+| R3 | Ver os membros, abrir a sessão de um | 1 | mudo | `get_group`, `get_session` | `ui/group_view.rs` | 1 a 2 | 7 |
+| R4 | Falar com um bot em conversa nova | 2 | mudo | `start_chat` | `ui/sidebar_top.rs` | 2 | 7 |
+| R5 | Criar um app a partir de uma ideia | 2 e as etapas do plano | mudo | `plan_project`, `create_project`, `get_project_setup`; **só neste computador** | `ui/create.rs`, `host/starter.rs` | "+" ▸ ideia, 2 | 7 |
 
 ### Conexões (X)
 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
-| X1 | Ligar o acesso remoto e parear um aparelho | 2 (página e botão); o ícone de aparelhos só abre os Ajustes | não | falta (parear); **só neste computador** | `app/settings_remote.rs`, `daemon/main.rs` | ícone de aparelhos abre a página ▸ "Parear", 2 | 7 |
+| X1 | Ligar o acesso remoto e parear um aparelho | 2 (página e botão); o ícone de aparelhos só abre os Ajustes | não | `set_remote_access`, `pair_device`, `stop_pairing`; ler: `get_remote_access`; **só neste computador** | `app/settings_remote.rs`, `daemon/main.rs` | ícone de aparelhos abre a página ▸ "Parear", 2 | 7 |
 | X2 | Ver aparelhos, tirar, mudar para só leitura | 2 | não | `list_devices`, `revoke_device`, `grant_scope` | `app/settings_remote.rs`, `daemon/net.rs` | 2 | 7 |
-| X3 | Tirar todos os aparelhos | só terminal | não | falta | `daemon/main.rs` | mesma página, 2, com confirmação | 7 |
-| X4 | Ver o que os aparelhos fizeram | só terminal (`audit`) | não | falta | `daemon/main.rs` | mesma página ▸ "Histórico", 2 | 7 |
-| X5 | Escolher os endereços que podem abrir o cliente web | variável de ambiente; a página só mostra | não | falta; **só neste computador** | `app/settings_remote.rs` | mesma página, 2 | 7 |
-| X6 | Avisos no celular | 2 | não | falta; **só neste computador** | `app/settings_push.rs` | 2 | 7 |
-| X7 | Conectar a outro Moe | 2, só em versão de desenvolvimento | não | `ping`; gravar a conexão: **só neste computador** | `app/settings_connect.rs` | Ajustes ▸ Conexões, 2 | 7 |
-| X8 | Instalar o serviço do Moe numa máquina sem tela; preparar máquina de tarefas | só terminal | não | falta; **só neste computador** | `daemon/main.rs` | Ajustes ▸ Máquinas ▸ "Preparar", 2 | 7 |
+| X3 | Tirar todos os aparelhos | só terminal | não | `revoke_all_devices`; **só neste computador** | `daemon/main.rs` | mesma página, 2, com confirmação | 7 |
+| X4 | Ver o que os aparelhos fizeram | só terminal (`audit`) | não | `list_device_history` | `daemon/main.rs` | mesma página ▸ "Histórico", 2 | 7 |
+| X5 | Escolher os endereços que podem abrir o cliente web | variável de ambiente; a página só mostra | não | `set_web_access`; ler: `get_remote_access`; **só neste computador** | `app/settings_remote.rs` | mesma página, 2 | 7 |
+| X6 | Avisos no celular | 2 | não | `set_preference`; ler: `get_preferences` (só diz se está ligado); **só neste computador** | `app/settings_push.rs` | 2 | 7 |
+| X7 | Conectar a outro Moe | 2, só em versão de desenvolvimento | não | `edit_connections`, `test_connection`; ler: `list_connections`; **só neste computador**; só em versão de desenvolvimento, até a revisão de segurança | `app/settings_connect.rs` | Ajustes ▸ Conexões, 2 | 7 |
+| X8 | Instalar o serviço do Moe numa máquina sem tela; preparar máquina de tarefas | só terminal | não | `get_machine_setup` (mostra o comando e o estado, não instala); **só neste computador** | `daemon/main.rs` | Ajustes ▸ Máquinas ▸ "Preparar", 2 | 7 |
 
 ### Sistema (M)
 
@@ -298,7 +298,7 @@ web, **mesmo com permissão de controle**, que é a padrão ao parear:
 
 | Proibido de longe | Linhas |
 |---|---|
-| Gravar ajustes, inclusive os do projeto, das máquinas e das regras | S23, S24, S26 a S30, P11 (`/remember`), P15, F4 a F7, F9 a F11, I2 a I5, I8, J1 a J10, N6 (ligar), X1, X5 a X8 |
+| Gravar ajustes, inclusive os do projeto, das máquinas e das regras | S23, S24, S26 a S30, P11 (`/remember`), P15, F4 a F7, F9 a F11, I2 a I5, I8, J1 a J10, N6 (ligar), X1, X3, X5 a X8 |
 | Integrar | I1 |
 | Reiniciar o app | M4 |
 | Cuidar de plugins (ligar, abrir a pasta, criar) | G2, G3 |
@@ -315,8 +315,8 @@ Como cada etapa cumpre:
 5. **Mudar esta regra, mesmo para uma linha só, exige ADR novo.** Nenhuma etapa pode abrir exceção por conta própria.
 
 O ADR 0064 também registra que `integrate`, `restart_app` e plugins nem existem no protocolo. Integrar entrou como `integrate_card`, `LocalOnly`: a
-proibição continua igual, e o ADR 0144 registra que essa frase mudou. `restart_app` e plugins ainda não entraram; a etapa que os criar deve fazer o
-mesmo. S27 também é só deste computador, porque troca o agente dos próximos workers, que é um ajuste.
+proibição continua igual, e o ADR 0144 registra que essa frase mudou. Os plugins entraram com o MOE-1105 (as telas) e o MOE-1224 (ligar,
+abrir a pasta e criar), todos `LocalOnly`; ler a lista pede controle. `restart_app` ainda não entrou; a etapa que o criar deve fazer o mesmo. S27 também é só deste computador, porque troca o agente dos próximos workers, que é um ajuste.
 
 Outros limites do ADR 0049 (seção 2): abrir no editor ou no Finder (S18, M5) e abrir artefato no navegador (C11) são só locais, e de longe oferece "copiar caminho"; o navegador (N9) não existe
 no web, onde a porta abre numa aba; o Design (N12) fica desligado de longe, salvo se o FigCraft estiver na mesma máquina do Moe; telas de plugin (G1)
@@ -342,7 +342,7 @@ outro aparelho o botão fica desligado, com o motivo. As demais passam a funcion
 | Parar, fila, modelo, modo, permissões, perguntas, `/` e `@` | P3, P5 a P18 | 4 | P13 (fora dos projetos), P15; P8 e P11 em parte |
 | Quadro além de mover, Autopilot, conselho | Q2, Q5 a Q15, F1 a F6, F10, I1 a I9 | 5 (Q12: 6) | F4, F5, F6, F10, I1 a I5, I8 |
 | Painéis e plugins | F8, F9, N1 a N13, G1 | 6 | F9, N6 (ligar); N9, N12 e G1 com os limites da seção 2.2 |
-| Ajustes, grupo, conexões | F7, F11, G2, G3, J1 a J10, R2 a R5, X1 a X8 | 7 | F7, F11, G2, G3, J1 a J10 (ler pode), R5, X1, X5 a X8 |
+| Ajustes, grupo, conexões | F7, F11, G2, G3, J1 a J10, R2 a R5, X1 a X8 | 7 | F7, F11, G2, G3, J1 a J10 (ler pode), R5, X1, X3, X5 a X8 |
 | Avisos e sistema | M3, M6, M7 | 2 | nenhuma |
 | Bandeja, notificações, reinício e sistema | M1, M2, M4, M5, M8, M9 | 8 | M4, M5; bandeja e janela são de cada computador |
 
@@ -638,6 +638,40 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `press_agent_band` | G1 |
 | `get_side_chat` | N8 |
 | `send_side_chat` | N8 |
+| `get_preferences` | J1 a J6, J8 a J10, X6 |
+| `set_preference` | F7, J1 a J5, J9, J10, X6 |
+| `list_accounts` | J5 |
+| `edit_accounts` | J5 |
+| `edit_bots` | J6 |
+| `edit_permissions` | J8 |
+| `list_rule_files` | J7 |
+| `get_rule_file` | J7 |
+| `set_rule_file` | J7 |
+| `get_remote_access` | X1, X5 |
+| `set_remote_access` | X1 |
+| `pair_device` | X1 |
+| `stop_pairing` | X1 |
+| `revoke_all_devices` | X3 |
+| `list_device_history` | X4 |
+| `set_web_access` | X5 |
+| `list_connections` | X7 |
+| `edit_connections` | X7 |
+| `test_connection` | X7 |
+| `list_machines` | F7, F11 |
+| `edit_machines` | F11 |
+| `set_machine_slots` | F11 |
+| `test_machine` | F11 |
+| `get_machine_setup` | X8 |
+| `list_plugins` | G2 |
+| `set_plugin_enabled` | G2 |
+| `open_plugins_folder` | G3 |
+| `create_plugin` | G3 |
+| `get_group` | R3 |
+| `reply_in_group` | R2 |
+| `start_chat` | R1, R4 |
+| `plan_project` | R5 |
+| `create_project` | R5 |
+| `get_project_setup` | R5 |
 
 ## Anexo B: ferramentas do Host para agentes
 
