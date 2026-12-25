@@ -22,12 +22,13 @@ use moe_host::session::Session;
 use moe_host::{checkpoint, run_task, store};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link, Refusal};
-use moe_proto::{Command, Envelope, Lane, Reason, RequestId, Slot};
+use moe_proto::{Command, Envelope, Lane, MigrateScope, Reason, RequestId, Slot};
 use moe_rune::actions::ACTIONS;
 use moe_rune::acts::{Disk, Job};
 use moe_rune::app::{Connection, State, Surface};
 use moe_rune::bare::Bare;
 use moe_rune::cards;
+use moe_rune::load::Load;
 use moe_rune::model::Event;
 use moe_rune::tree::{Filter, Tab, project_key, running, session_key};
 use moe_rune::writes::End;
@@ -852,6 +853,19 @@ fn projects(p: &mut Person, moe: &Moe, project: &str) {
     p.does("project-orchestrator");
     assert!(leader().is_some());
 
+    p.starts("project-migrate");
+    assert_eq!(p.w.surface, Some(Surface::Migrate));
+    p.w.migrates(MigrateScope::Orchestrator, "codex", None);
+    p.w.yes();
+    p.taken("project-migrate");
+    p.until("the other engine", |_| {
+        let id = leader();
+        moe.host(move |h| {
+            id.and_then(|id| h.session(id))
+                .is_some_and(|s| s.agent == AgentKind::Codex)
+        })
+    });
+
     p.starts("project-branch");
     let known = |w: &Bare| {
         let mut all = w.model.branches.values();
@@ -980,12 +994,16 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     std::fs::create_dir_all(dir.join(".moe")).unwrap();
     let rules = "gates = \"true\"\nmin_free_gb = 0\n";
     std::fs::write(dir.join(".moe/worktree.toml"), rules).unwrap();
+    std::fs::create_dir_all(dir.join("docs/adr")).unwrap();
+    let adr = "# O carrinho\n\nStatus: accepted\n\n## Decision\n\nNo servidor.\n";
+    std::fs::write(dir.join("docs/adr/0001-o-carrinho.md"), adr).unwrap();
     git(&["config", "commit.gpgsign", "false"]);
     git(&["add", "."]);
     git(&["commit", "-qm", "rules"]);
     orchestra::set_base_branch(dir, "outra");
     orchestra::queue::set_queue_enabled(dir, true);
 
+    sheets(p, dir);
     let calm = Report::default();
     let grave = Report {
         irreversible: true,
@@ -1126,6 +1144,140 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     assert_eq!(moe.times_sent(words), 1);
     p.does("board-orchestrator");
     assert!(p.w.model.open.is_some() && p.w.model.board.is_none());
+}
+
+/// The sheets of the board, with no card in it, so that nothing starts by itself.
+fn sheets(p: &mut Person, dir: &Path) {
+    let project = dir.display().to_string();
+    p.w.send(Event::Board(project));
+    let settings = |w: &Bare| w.model.settings.shown().cloned();
+    p.until("the settings", |w| settings(w).is_some());
+
+    p.starts("board-queue");
+    p.until("the machines", |w| !w.model.machines().is_empty());
+    let was = settings(&p.w).unwrap();
+    p.w.limit(None, 7);
+    p.w.limit(Some("local"), 9);
+    p.taken("board-queue");
+    p.until("the limits", |w| {
+        settings(w).unwrap().worker_limit == 7
+            && w.model.sheets.machines.shown().unwrap()[0].limit == 9
+    });
+    assert_eq!(orchestra::wip_limit(dir), 7);
+    // What the Host says when it is asked again, not what the screen shows meanwhile.
+    let of = |w: &Bare| match &w.model.settings.load {
+        Load::Ready(b) => Some((b.queue, b.autopilot, b.gate, b.fsd)),
+        _ => None,
+    };
+    let council = moe_rune::actions::find("board-council").unwrap();
+    assert!(council.blocked(&p.w).is_some(), "the Autopilot is off");
+    p.until("the settings again", |w| of(w).is_some());
+    let first = of(&p.w);
+    for id in ["board-queue-toggle", "board-gate"] {
+        p.does(id);
+        p.until(id, |w| of(w).is_some_and(|b| Some(b) != first));
+        p.does(id);
+        p.until(id, |w| of(w) == first);
+    }
+    p.does("board-autopilot-toggle");
+    p.until("the Autopilot", |w| of(w).is_some_and(|b| b.1));
+    p.does("board-council");
+    p.until("the council", |w| of(w).is_some_and(|b| b.3));
+    p.does("board-autopilot-toggle");
+    p.until("no council either", |w| of(w) == first);
+    p.does("board-autopilot-toggle");
+    p.until("the council again", |w| of(w).is_some_and(|b| b.1 && b.3));
+    p.does("board-council");
+    p.does("board-autopilot-toggle");
+    p.until("as it was", |w| of(w) == first);
+    p.starts("board-autopilot");
+    assert_eq!(p.w.surface, Some(Surface::Autopilot));
+
+    p.starts("board-team");
+    p.until("the engines", |w| w.model.sheets.engines.shown().is_some());
+    p.w.pick("worker", Some("codex"), None);
+    p.w.pick(moe_rune::sheets::COUNCIL[0], Some("claude"), None);
+    p.taken("board-team");
+    p.until("the team", |w| {
+        let now = settings(w).unwrap();
+        now.team
+            .get("worker")
+            .is_some_and(|t| t.agent.as_deref() == Some("codex"))
+    });
+    p.w.pick("worker", None, None);
+    p.w.pick(moe_rune::sheets::COUNCIL[0], None, None);
+    p.w.limit(None, was.worker_limit);
+    p.w.limit(Some("local"), 0);
+    p.taken("as it was");
+
+    p.starts("board-base");
+    let branches = |w: &Bare| {
+        let mut all = w.model.branches.values();
+        all.find_map(|b| b.load.shown().cloned())
+    };
+    p.until("the branches", |w| branches(w).is_some());
+    let all = branches(&p.w).unwrap().branches;
+    let other = all.into_iter().find(|b| b != "outra").unwrap();
+    for to in [other.as_str(), "outra"] {
+        p.w.base(to);
+        p.taken("board-base");
+        p.until("the base", |w| {
+            settings(w).unwrap().base.as_deref() == Some(to)
+        });
+    }
+
+    p.starts("board-rules");
+    p.until("the rules", |w| w.sheets.rules.text.text.contains("gates"));
+    let rules = p.w.sheets.rules.text.text.clone();
+    p.w.sheets.rules.text = rune::TextEdit::new("gates = ");
+    p.w.yes();
+    assert_eq!(p.refused("rules in pieces"), Some(Reason::RulesInvalid));
+    assert_eq!(p.w.surface, Some(Surface::Rules));
+    let new = format!("{rules}# mais\n");
+    p.w.sheets.rules.text = rune::TextEdit::new(&new);
+    p.w.yes();
+    p.taken("board-rules");
+    assert_eq!(p.w.surface, None);
+    let file = std::fs::read_to_string(dir.join(".moe/worktree.toml")).unwrap();
+    assert_eq!(file, new);
+
+    p.starts("board-watch");
+    p.w.sheets.watch.url.replace_text("isto não é um PR");
+    p.w.yes();
+    assert_eq!(
+        p.refused("no pull request"),
+        Some(Reason::PullRequestInvalid)
+    );
+    p.w.sheets.watch.url.replace_text("exemplo/proj-a#7");
+    p.w.yes();
+    p.taken("board-watch");
+    let watched = |w: &Bare| w.model.sheets.watchers.shown().cloned().unwrap_or_default();
+    p.until("the pull request", |w| watched(w).len() == 1);
+    let id = watched(&p.w).remove(0).id;
+    let (id, paused) = (id.clone(), Command::PauseWatcher { id, paused: true });
+    p.w.send(Event::Write(paused));
+    p.taken("a pause");
+    p.until("it rests", |w| watched(w)[0].state == "paused");
+    p.w.send(Event::Write(Command::RemoveWatcher { id }));
+    p.taken("no more of it");
+    p.until("none", |w| watched(w).is_empty());
+
+    p.starts("board-decisions");
+    p.until("the decisions", |w| {
+        w.model.sheets.adrs.shown().is_some_and(|a| a.len() == 1)
+            && w.model.sheets.council.shown().is_some()
+    });
+    p.w.adr(1);
+    p.until("one of them, whole", |w| {
+        let adr = w.model.sheets.adr.as_ref();
+        adr.is_some_and(|a| a.1.shown().is_some_and(|t| t.contains("No servidor")))
+    });
+    let decision = Command::CouncilOverturn { decision: 99 };
+    p.w.send(Event::Write(decision));
+    assert_eq!(p.refused("no such one"), Some(Reason::DecisionNotFound));
+    p.starts("board-decisions");
+    p.w.surface = None;
+    p.w.turn();
 }
 
 /// Two cards are put together, a third joins and leaves.

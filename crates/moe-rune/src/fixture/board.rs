@@ -2,8 +2,10 @@
 
 use moe_core::consequences::{Affected, Axis, Report};
 use moe_proto::{
-    Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command, DesignFrame,
-    DesignFrames, ErrorCode, FrameRef, Lane, PersonaRef, ProtoError, Reason, Reply, StartState,
+    AdrInfo, Adrs, Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command,
+    CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
+    FrameRef, Lane, MachineWorkers, MachineWorkersList, Markdown, ModelOpt, PersonaRef,
+    ProjectRules, ProtoError, Reason, Reply, StartState, WatcherView, Watchers,
 };
 
 use super::{PROJECTS, ago, cards};
@@ -177,18 +179,230 @@ pub(super) fn answer(cmd: &Command, all: &[CardView]) -> Result<Reply, ProtoErro
             }
             .into())
         }
-        _ => Ok(BoardSettings {
-            base: Some("main".into()),
-            queue: true,
-            worker_limit: 4,
-            global_worker_limit: 0,
-            autopilot: false,
-            gate: true,
-            fsd: false,
-            team: Default::default(),
-            council: Default::default(),
+        _ => Err(gone()),
+    }
+}
+
+/// What the sheets of the board show, and what they change.
+pub(super) struct Sheets {
+    settings: BoardSettings,
+    machines: Vec<MachineWorkers>,
+    watchers: Vec<WatcherView>,
+    council: Vec<CouncilDecisionView>,
+    adrs: Vec<AdrInfo>,
+    rules: String,
+}
+
+/// A command that reads something of a sheet.
+pub(super) fn is_of_sheets(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::GetBoardSettings { .. }
+            | Command::ListMachineWorkers
+            | Command::ListWatchers { .. }
+            | Command::ListCouncilDecisions { .. }
+            | Command::ListAdrs { .. }
+            | Command::GetAdr { .. }
+            | Command::GetProjectRules { .. }
+            | Command::ListEngines
+    )
+}
+
+/// A command that changes something of a sheet.
+pub(super) fn is_setting(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::SetStartQueue { .. }
+            | Command::SetWorkerLimit { .. }
+            | Command::SetMachineWorkerLimit { .. }
+            | Command::SetTeamPick { .. }
+            | Command::SetCouncilPick { .. }
+            | Command::SetAutopilot { .. }
+            | Command::SetGate { .. }
+            | Command::SetFsd { .. }
+            | Command::SetBaseBranch { .. }
+            | Command::SetProjectRules { .. }
+            | Command::WatchPr { .. }
+            | Command::PauseWatcher { .. }
+            | Command::RemoveWatcher { .. }
+            | Command::CouncilOverturn { .. }
+    )
+}
+
+impl Sheets {
+    pub(super) fn new(empty: bool) -> Self {
+        let machine = |name: &str, limit, running| MachineWorkers {
+            machine: name.into(),
+            limit,
+            running,
+        };
+        let watcher = |id: &str, n: u32, state: &str, owner: &str| WatcherView {
+            id: id.into(),
+            target: format!("exemplo/proj-a#{n}"),
+            triggers: vec!["checks_finished".into(), "closed".into()],
+            state: state.into(),
+            owner: owner.into(),
+            last_event: ago(12),
+        };
+        let decision = |id, card, minutes, question: &str, choice: &str| CouncilDecisionView {
+            id,
+            card,
+            at: ago(minutes),
+            question: question.into(),
+            choice: choice.into(),
+            record: "O arquiteto e o cético concordaram; o operador pediu um aviso antes.".into(),
+            overturned: id == 1,
+        };
+        let adr = |number, title: &str| AdrInfo {
+            number,
+            title: title.into(),
+            status: "Accepted".into(),
+        };
+        let sheets = Self {
+            settings: BoardSettings {
+                base: Some("main".into()),
+                queue: true,
+                worker_limit: 4,
+                global_worker_limit: 0,
+                autopilot: false,
+                gate: true,
+                fsd: false,
+                team: Default::default(),
+                council: Default::default(),
+            },
+            machines: vec![machine("local", 4, 2), machine("oficina", 0, 0)],
+            watchers: vec![
+                watcher("w1", 7, "watching", "board"),
+                watcher("w2", 9, "paused", "session"),
+            ],
+            council: vec![
+                decision(
+                    2,
+                    Some(14),
+                    20,
+                    "O botão do carrinho pode ir para o alto da página?",
+                    "Sim, com um aviso por uma semana",
+                ),
+                decision(1, None, 300, "Usar uma biblioteca de datas?", "Não"),
+            ],
+            adrs: vec![
+                adr(1, "O carrinho fica no servidor"),
+                adr(2, "Os preços são guardados em centavos"),
+            ],
+            rules: "gates = \"cargo test\"\nmin_free_gb = 5\n".into(),
+        };
+        if !empty {
+            return sheets;
         }
-        .into()),
+        Self {
+            settings: BoardSettings {
+                base: None,
+                ..sheets.settings
+            },
+            machines: sheets.machines,
+            watchers: vec![],
+            council: vec![],
+            adrs: vec![],
+            rules: String::new(),
+        }
+    }
+
+    pub(super) fn answer(&self, cmd: &Command) -> Result<Reply, ProtoError> {
+        Ok(match cmd {
+            Command::ListMachineWorkers => MachineWorkersList {
+                machines: self.machines.clone(),
+            }
+            .into(),
+            Command::ListWatchers { .. } => Watchers {
+                watchers: self.watchers.clone(),
+            }
+            .into(),
+            Command::ListCouncilDecisions { .. } => CouncilDecisions {
+                decisions: self.council.clone(),
+            }
+            .into(),
+            Command::ListAdrs { .. } => Adrs {
+                adrs: self.adrs.clone(),
+            }
+            .into(),
+            Command::GetAdr { number, .. } => {
+                let one = self.adrs.iter().find(|a| a.number == *number);
+                let one = one.ok_or_else(|| {
+                    ProtoError::because(ErrorCode::NotFound, Reason::AdrNotFound, "no such ADR")
+                })?;
+                let markdown = format!(
+                    "## Contexto\n\nDuas telas mostravam totais diferentes.\n\n## Decisão\n\n{}.\n",
+                    one.title
+                );
+                Markdown { markdown }.into()
+            }
+            Command::GetProjectRules { .. } => ProjectRules {
+                text: self.rules.clone(),
+            }
+            .into(),
+            Command::ListEngines => {
+                let engine = |agent: &str, name: &str, models: &[(&str, &str)]| Engine {
+                    agent: agent.into(),
+                    name: name.into(),
+                    models: models
+                        .iter()
+                        .map(|(id, name)| ModelOpt {
+                            id: (*id).into(),
+                            name: (*name).into(),
+                            efforts: vec![],
+                        })
+                        .collect(),
+                    accounts: vec![],
+                };
+                let engines = vec![
+                    engine(
+                        "claude",
+                        "Claude",
+                        &[("claude-opus-5", "Opus 5"), ("claude-sonnet-5", "Sonnet 5")],
+                    ),
+                    engine("codex", "Codex", &[("codex-um", "Codex Um")]),
+                    engine("agy", "Antigravity", &[]),
+                ];
+                Engines { engines }.into()
+            }
+            _ => self.settings.clone().into(),
+        })
+    }
+
+    pub(super) fn write(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
+        let gone = || super::refusal(cmd);
+        crate::sheets::apply(cmd, PROJECTS[0], &mut self.settings);
+        match cmd {
+            Command::SetMachineWorkerLimit { machine, limit } => {
+                let mut all = self.machines.iter_mut();
+                all.find(|m| m.machine == *machine).ok_or_else(gone)?.limit = *limit;
+            }
+            Command::SetProjectRules { text, .. } => self.rules.clone_from(text),
+            Command::WatchPr { url, triggers, .. } => {
+                let target = url.trim_start_matches("https://github.com/");
+                self.watchers.push(WatcherView {
+                    id: format!("w{}", self.watchers.len() + 1),
+                    target: target.replace("/pull/", "#"),
+                    triggers: triggers.clone(),
+                    state: "watching".into(),
+                    owner: "board".into(),
+                    last_event: ago(0),
+                });
+            }
+            Command::PauseWatcher { id, paused } => {
+                let mut all = self.watchers.iter_mut();
+                let one = all.find(|w| w.id == *id).ok_or_else(gone)?;
+                one.state = if *paused { "paused" } else { "watching" }.into();
+            }
+            Command::RemoveWatcher { id } => self.watchers.retain(|w| w.id != *id),
+            Command::CouncilOverturn { decision } => {
+                let mut all = self.council.iter_mut();
+                let one = all.find(|d| d.id == *decision && !d.overturned);
+                one.ok_or_else(gone)?.overturned = true;
+            }
+            _ => {}
+        }
+        Ok(Reply::Ack)
     }
 }
 
@@ -308,4 +522,25 @@ pub(crate) fn asks(s: &mut crate::app::State, now: f64, card: i64, open: crate::
     s.board.at = Some(card);
     // The cards may not be here yet, and the question waits for them.
     s.surface = Some(open);
+}
+
+/// Rules with something wrong in them were sent.
+pub(crate) fn rules_sent(s: &mut crate::app::State, now: f64) {
+    sheet(s, now, crate::app::Surface::Rules);
+    let was = Sheets::new(false).rules;
+    s.sheets.rules.text = rune::TextEdit::new(format!("{was}orders = \"meia frase\n"));
+    s.sheets.rules.was = Some(was);
+    crate::sheets::save_rules(s, now);
+}
+
+/// The decisions are on the page of the board.
+pub(crate) fn decisions(s: &mut crate::app::State, now: f64) {
+    opens(s, now);
+    crate::sheets::turn(s, now, true);
+}
+
+/// A sheet of the board is open over it, as when its button was pressed.
+pub(crate) fn sheet(s: &mut crate::app::State, now: f64, open: crate::app::Surface) {
+    opens(s, now);
+    crate::sheets::show(s, now, open);
 }

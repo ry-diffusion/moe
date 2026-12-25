@@ -10,8 +10,8 @@ use crate::app::{State, Surface, app};
 use crate::commands;
 use crate::model::{Event, SEARCH_AFTER};
 use crate::view::{arrows, said, typed};
-use crate::{board, create, group, project, session};
-use moe_proto::Slot;
+use crate::{board, create, group, project, session, sheets};
+use moe_proto::{MigrateScope, Slot};
 
 pub struct Bare(Runtime<State>);
 
@@ -142,6 +142,9 @@ impl Bare {
                 board::yes(s, tx.clock())
             }
             Some(Surface::CardEdit) => board::save(s, tx.clock()),
+            Some(Surface::Rules) => sheets::save_rules(s, tx.clock()),
+            Some(Surface::Watch) => sheets::watch(s, tx.clock()),
+            Some(Surface::Migrate) => sheets::migrate(s, tx.clock()),
             other => panic!("{other:?} asks nothing"),
         });
         self.turn();
@@ -299,6 +302,51 @@ impl Bare {
             board::link(s, tx.clock(), moe_proto::DesignRef { doc, frame });
         });
         self.turn();
+    }
+
+    /// A limit picked in the sheet of the queue: of the project, or of this machine.
+    pub fn limit(&mut self, machine: Option<&str>, limit: u32) {
+        self.0.update(|s, tx| match machine {
+            Some(machine) => sheets::limit_of(s, tx.clock(), machine, limit),
+            None => sheets::limit(s, tx.clock(), limit),
+        });
+        self.turn();
+    }
+
+    /// Who does this role, of the team or of the council.
+    pub fn pick(&mut self, role: &str, agent: Option<&str>, model: Option<&str>) {
+        self.0
+            .update(|s, tx| sheets::pick(s, tx.clock(), role, agent, model));
+        self.turn();
+    }
+
+    pub fn base(&mut self, branch: &str) {
+        self.0
+            .update(|s, tx| sheets::base(s, tx.clock(), branch.into()));
+        self.turn();
+    }
+
+    /// Opens this decision of the project.
+    pub fn adr(&mut self, number: u32) {
+        self.0
+            .update(|s, tx| sheets::show(s, tx.clock(), Surface::Adr(number)));
+        self.turn();
+    }
+
+    /// What is chosen in the question of where the sessions go.
+    pub fn migrates(&mut self, scope: MigrateScope, agent: &str, model: Option<&str>) {
+        let to = &mut self.0.state.sheets.migrate;
+        (to.scope, to.agent) = (scope, Some(agent.into()));
+        to.model = model.map(Into::into);
+    }
+
+    /// Leaves the rules that were written for the ones the project has now, when they are others.
+    pub fn take_their_rules(&mut self) -> bool {
+        let differ = sheets::rules_differ(self);
+        if differ {
+            sheets::take_theirs(&mut self.0.state);
+        }
+        differ
     }
 
     /// How many notices have these words, in the title or under it.

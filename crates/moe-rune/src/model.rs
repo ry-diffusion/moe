@@ -25,6 +25,7 @@ use crate::cards::{self, Cards};
 use crate::complete::Names;
 use crate::composer::Boxes;
 use crate::load::{Load, LoadError};
+use crate::sheets::{self, Sheets};
 pub use crate::talk::Conversation;
 use crate::talk::{self, Mark, Picture, Put};
 use crate::tree::{self, Filter, Look, Row, Tab};
@@ -110,6 +111,18 @@ pub enum Read {
     CardLog(i64),
     /// The limits and the switches of the board of this project.
     Board(String),
+    /// The pull requests this project's board watches.
+    Watchers(String),
+    /// What the council decided in this project, and the decisions it has on record.
+    Council(String),
+    Adrs(String),
+    Adr(String, u32),
+    /// The rules of this project, as they are written.
+    Rules(String),
+    /// The workers of each machine.
+    Machines,
+    /// The engines and their models.
+    Engines,
     /// The frames of the design that is open in the program of designs, for a card of this project.
     Frames(String),
     /// How the board of this project goes to GitHub.
@@ -206,6 +219,24 @@ impl Read {
             Read::Board(project) => Command::GetBoardSettings {
                 project: project.clone(),
             },
+            Read::Watchers(project) => Command::ListWatchers {
+                project: project.clone(),
+            },
+            Read::Council(project) => Command::ListCouncilDecisions {
+                project: project.clone(),
+            },
+            Read::Adrs(project) => Command::ListAdrs {
+                project: project.clone(),
+            },
+            Read::Adr(project, number) => Command::GetAdr {
+                project: project.clone(),
+                number: *number,
+            },
+            Read::Rules(project) => Command::GetProjectRules {
+                project: project.clone(),
+            },
+            Read::Machines => Command::ListMachineWorkers,
+            Read::Engines => Command::ListEngines,
             Read::Github(project) => Command::GetGithubBoard {
                 project: project.clone(),
             },
@@ -438,11 +469,13 @@ pub struct Model {
     /// What each of its lanes has, in the order it is drawn. The same `Arc` while nothing in them changes.
     pub lanes: Arc<Lanes>,
     pub lanes_rev: u64,
+    /// As the Host confirmed them; [`Model::board_settings`] has what is on its way too.
     pub settings: Fetch<BoardSettings>,
     /// Who is in the open group chat, and the bots.
     pub chat: group::Chat,
     /// An app being made from an idea.
     pub create: create::Create,
+    pub sheets: Sheets,
     /// The frames a card can be linked to, of the project they were asked for.
     pub frames: Option<(String, Fetch<DesignFrames>)>,
     /// The card that is open, over the board or over a conversation.
@@ -532,6 +565,7 @@ impl Default for Model {
             settings: Fetch::default(),
             chat: group::Chat::default(),
             create: create::Create::default(),
+            sheets: Sheets::default(),
             frames: None,
             card: None,
             cards_rev: 0,
@@ -931,6 +965,7 @@ impl Model {
             self.dry_run.due(),
             self.cards.due().filter(|_| self.board.is_some()),
             self.settings.due(),
+            self.sheets.due(),
             self.frames.as_ref().and_then(|f| f.1.due()),
             self.card.as_ref().and_then(|c| c.full.due()),
             self.card.as_ref().and_then(|c| c.log.due()),
@@ -1043,6 +1078,13 @@ impl Model {
                 frames.begin(attempt, now, Patience::Quiet);
                 self.frames = of;
             }
+            Read::Watchers(_)
+            | Read::Council(_)
+            | Read::Adrs(_)
+            | Read::Adr(..)
+            | Read::Rules(_)
+            | Read::Machines
+            | Read::Engines => self.sheets.begin(&read, attempt, now),
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
             Read::DryRun(_) => self.dry_run.begin(attempt, now, Patience::Waiting),
         }
@@ -1097,6 +1139,7 @@ impl Model {
         self.cards = Fetch::default();
         self.board = None;
         self.settings = Fetch::default();
+        self.sheets = Sheets::default();
         self.frames = None;
         self.card = None;
         self.forget_github();
@@ -1366,6 +1409,9 @@ impl Model {
             .filter(|_| self.settings.load.is_offline())
         {
             effects.extend(self.ask(now, Read::Board(project)));
+        }
+        for read in self.sheets.lost() {
+            effects.extend(self.ask(now, read));
         }
         let lost = self.frames.as_ref().filter(|f| f.1.load.is_offline());
         if let Some(project) = lost.map(|f| f.0.clone()) {
@@ -1690,6 +1736,13 @@ impl Model {
                 let settings = answer.and_then(decode::<BoardSettings>);
                 self.settings.load.finish(attempt, settings)
             }
+            Read::Watchers(_)
+            | Read::Council(_)
+            | Read::Adrs(_)
+            | Read::Adr(..)
+            | Read::Rules(_)
+            | Read::Machines
+            | Read::Engines => self.sheets.finish(&read, attempt, answer),
             Read::Frames(project) => {
                 let frames = answer.and_then(decode::<DesignFrames>);
                 let of = self.frames.as_mut().filter(|f| f.0 == *project);
@@ -1792,6 +1845,7 @@ impl Model {
                 let full = self.card.as_ref().and_then(|c| c.full.shown());
                 writes::undo_card(&command, self.board_cards()?, full)
             })
+            .or_else(|| self.undo_setting(&command))
             .filter(|_| back);
         if let Command::EditSidebar {
             edit: LayoutOp::MoveGroup(..) | LayoutOp::DeleteGroup(_),
@@ -1972,6 +2026,15 @@ impl Model {
             }
         }
         self.chosen(&command);
+        for read in self.sheets.done(&command) {
+            effects.extend(self.ask(now, read));
+        }
+        if let (Some(of), Some(b)) = (&self.board, self.settings.load.shown_mut())
+            && sheets::apply(&command, of, b)
+        {
+            let read = Read::Board(of.clone());
+            effects.extend(self.ask(now, read));
+        }
         match command {
             Command::CreateProject { .. } => {
                 match decode::<ProjectCreated>(reply) {
@@ -2406,7 +2469,16 @@ impl Model {
                 }
                 effects
             }
-            // The board's version, settings, terminals and streams have no screen here yet; an unknown event comes from a newer Host.
+            Wire::SettingsChanged { project, values } => {
+                let mut effects = redraw(self.settings_changed(project.as_deref(), &values));
+                // The council that was picked before comes back with the Autopilot, and only the settings say so.
+                let here = self.board.clone().filter(|b| Some(b) == project.as_ref());
+                if let Some(of) = here.filter(|_| values.autopilot.is_some()) {
+                    effects.extend(self.ask(now, Read::Board(of)));
+                }
+                effects
+            }
+            // The board's version, terminals and streams have no screen here yet; an unknown event comes from a newer Host.
             _ => Effects::none(),
         }
     }
@@ -2425,7 +2497,7 @@ fn refused(seq: u64, error: ProtoError) -> LoadError {
     }
 }
 
-fn decode<T: Response>(reply: Reply) -> Result<T, LoadError> {
+pub(crate) fn decode<T: Response>(reply: Reply) -> Result<T, LoadError> {
     reply
         .into_response()
         .map_err(|e| LoadError::Unreadable(e.message))
@@ -2719,7 +2791,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.boxes.map.as_mut().is_some_and(|f| f.1.tick(now));
             changed |= m.github.tick(now) | m.dry_run.tick(now);
             changed |= m.cards.tick(now) && m.board.is_some();
-            changed |= m.settings.tick(now);
+            changed |= m.settings.tick(now) | m.sheets.tick(now);
             changed |= m.chat.bots.tick(now) | m.create.plan.tick(now) | m.create.setup.tick(now);
             changed |= m.chat.members.as_mut().is_some_and(|g| g.1.tick(now));
             changed |= m.frames.as_mut().is_some_and(|f| f.1.tick(now));
