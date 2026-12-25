@@ -922,6 +922,12 @@ fn stored(id: i64) -> Card {
     store::with("test: card", move |db| db.card(id)).unwrap()
 }
 
+/// Its log. The Host answers a write before the line about it is there.
+fn logged(id: i64) -> Vec<moe_db::CardEvent> {
+    store::flush();
+    store::with("test: log", move |db| db.events(id)).unwrap()
+}
+
 /// The card is as told on the screen.
 #[track_caller]
 fn seen(p: &mut Person, moe: &Moe, id: i64, what: &str, so: impl Fn(&cards::Card) -> bool) {
@@ -985,8 +991,7 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     p.w.board.decision.replace_text("Sem biblioteca nova");
     p.w.decide();
     p.taken("card-decide");
-    store::flush();
-    let log = store::with("test: log", move |db| db.events(one)).unwrap();
+    let log = logged(one);
     let decided = |e: &moe_db::CardEvent| e.kind == "decision" && e.text == "Sem biblioteca nova";
     assert!(log.iter().any(decided), "{log:?}");
     p.does("card-urgent");
@@ -1035,7 +1040,7 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     p.starts("card-accept");
     p.w.yes();
     p.taken("card-accept");
-    let ends = store::with("test: log", move |db| db.events(waits)).unwrap();
+    let ends = logged(waits);
     assert!(ends.len() > 1, "it is in its log: {ends:?}");
 
     p.w.board.at = Some(one);
@@ -1066,7 +1071,7 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     });
     p.w.board.at = Some(one);
     p.does("card-retry");
-    let log = store::with("test: log", move |db| db.events(one)).unwrap();
+    let log = logged(one);
     assert!(log.iter().any(|e| e.text.contains("validating")), "{log:?}");
 
     git(&["checkout", "-qb", "feat"]);

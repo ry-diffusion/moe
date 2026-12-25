@@ -367,12 +367,68 @@ fn a_decision_is_written_in_the_open_card_and_stays_there_when_refused() {
     host.set(Scenario::Refuses);
     w.decide();
     assert_eq!(w.board.decision.text, "Pode ir para o alto.");
+    // The notice of the refusal is still there, and says nothing about the next one.
     host.set(Scenario::Board);
-    let refused = w.model.notices[0].id;
-    w.send(moe_rune::model::Event::Dismiss(refused));
     w.decide();
+    assert_eq!(w.model.notices.len(), 2);
     assert_eq!(w.board.decision.text, "");
     assert_eq!(w.told("Decisão registrada"), 1);
+    let sent = host.wrote().len();
+    w.decide();
+    assert_eq!(host.wrote().len(), sent, "it is not recorded twice");
+}
+
+#[test]
+fn a_form_that_was_taken_is_read_again_whatever_was_refused_before() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 41, "card-edit");
+    w.board.edit.title.replace_text("Outro título");
+    host.set(Scenario::Refuses);
+    w.yes();
+    host.set(Scenario::Board);
+    at(&mut w, 41, "card-edit");
+    assert_eq!(w.board.edit.title.text, "Outro título", "it is kept");
+    w.yes();
+    // The same kind of write, about the same card, is refused after it.
+    host.set(Scenario::Refuses);
+    at(&mut w, 41, "card-urgent");
+    host.set(Scenario::Board);
+    host.write(&Command::EditCard {
+        card: 41,
+        title: Some("O do agente".into()),
+        spec: None,
+        urgent: None,
+        depends_on: None,
+        model: None,
+        agent: None,
+    });
+    w.turn();
+    at(&mut w, 41, "card-edit");
+    assert_eq!(w.board.edit.title.text, "O do agente");
+    let sent = host.wrote().len();
+    w.yes();
+    assert_eq!(host.wrote().len(), sent, "nothing was changed");
+}
+
+#[test]
+fn a_decision_on_its_way_is_not_in_the_box_of_another_card() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 14, "card-decide");
+    w.board.decision.replace_text("Pode ir para o alto.");
+    host.set(Scenario::HoldsWrites);
+    w.decide();
+    w.surface = None;
+    w.turn();
+    w.surface = Some(Surface::Card(12));
+    w.turn();
+    assert_eq!(w.board.decision.text, "");
+    // Nor does its end take what is written there meanwhile.
+    w.board.decision.replace_text("Outra coisa.");
+    host.set(Scenario::Board);
+    host.release(false);
+    w.turn();
+    assert_eq!(w.told("Decisão registrada"), 1);
+    assert_eq!(w.board.decision.text, "Outra coisa.");
 }
 
 #[test]

@@ -87,9 +87,9 @@ pub struct Form {
     pub(crate) menu_at: Option<(f32, f32)>,
     /// What is typed for the orchestrator.
     pub ask: TextEdit,
-    /// What is decided about the open card, and the one it was sent for.
+    /// What is decided about the open card. Until it ends: the card it was sent for, and the write that has it.
     pub decision: TextEdit,
-    decided: Option<i64>,
+    decided: Option<(i64, u64)>,
     /// The open card was asked for to decide, so its box has the keyboard.
     pub(crate) deciding: bool,
     /// The question or the form was opened from the open card, which comes back after it.
@@ -126,7 +126,8 @@ pub struct Edit {
     /// The card as it was read in full to fill the form. What differs from it is what the person changed: the card itself may
     /// change under the open form.
     pub(crate) was: Option<Card>,
-    sent: bool,
+    /// The write that has it.
+    sent: Option<u64>,
 }
 
 /// The cards of the project on the screen.
@@ -204,17 +205,20 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
         if is.is_some() {
             s.board.at = is;
         }
-        if s.board.decided.is_none() {
+        // The words that were sent wait for their card, and are not for another one.
+        let waits = |(card, _): (i64, u64)| is.is_none_or(|id| id == card);
+        if !s.board.decided.is_some_and(waits) {
+            s.board.decided = None;
             s.board.decision = TextEdit::default();
         }
         changed = s.send(now, Event::Card(is));
     }
     s.board.deciding &= matches!(s.surface, Some(Surface::Card(_)));
-    let waits = |p: &writes::Pending| matches!(p.command, Command::DecideCard { .. });
-    if s.board.decided.is_some() && !s.model.pending.iter().any(waits) {
+    let ended = |(_, write): &(i64, u64)| !s.model.pending.iter().any(|p| p.id == *write);
+    if let Some((_, write)) = s.board.decided.filter(ended) {
         s.board.decided = None;
         // What was refused is still there to be sent again.
-        if !refused(s, "write-card-decide") {
+        if !refused(s, write) {
             s.board.decision = TextEdit::default();
         }
         changed = true;
@@ -225,8 +229,9 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     changed
 }
 
-fn refused(s: &State, what: &str) -> bool {
-    let is = |n: &writes::Notice| n.what == what && !matches!(n.end, End::Done { .. });
+/// Whether this very write was not done: the notice of an earlier one, or of another card, may still be there.
+fn refused(s: &State, write: u64) -> bool {
+    let is = |n: &writes::Notice| n.write == write && !matches!(n.end, End::Done { .. });
     s.model.notices.iter().any(is)
 }
 
@@ -239,7 +244,7 @@ pub(crate) fn show(s: &mut State, open: Surface) {
     let same = s.board.at == Some(id);
     s.board.at = Some(id);
     // What the Host did not take is not typed again.
-    let kept = same && s.board.edit.sent && refused(s, "write-card-edit");
+    let kept = same && s.board.edit.sent.is_some_and(|id| refused(s, id));
     if open == Surface::CardEdit && !kept {
         s.board.edit = Edit::default();
     }
@@ -304,11 +309,13 @@ pub(crate) fn rewrites(c: &Card) -> bool {
     lane && c.worker.is_none()
 }
 
-/// Sends this, unless the same is on its way.
-pub(crate) fn write(s: &mut State, now: f64, command: Command) {
-    if !s.model.pending.iter().any(|p| p.command == command) {
-        s.send(now, Event::Write(command));
+/// Sends this, unless the same is on its way. The [`writes::Pending::id`] of the one that has it.
+pub(crate) fn write(s: &mut State, now: f64, command: Command) -> u64 {
+    if let Some(p) = s.model.pending.iter().find(|p| p.command == command) {
+        return p.id;
     }
+    s.send(now, Event::Write(command));
+    s.model.last_write
 }
 
 /// The same for the card an action is about.
@@ -361,16 +368,12 @@ pub(crate) fn decide(s: &mut State, tx: &mut Tx) {
         return;
     }
     if s.board.decided.is_none() {
-        s.board.decided = Some(id);
-        write(
-            s,
-            tx.clock(),
-            Command::DecideCard {
-                card: id,
-                text,
-                project: None,
-            },
-        );
+        let command = Command::DecideCard {
+            card: id,
+            text,
+            project: None,
+        };
+        s.board.decided = Some((id, write(s, tx.clock(), command)));
     }
 }
 
@@ -417,7 +420,7 @@ fn fill(s: &mut State) -> bool {
         model: TextEdit::new(c.model.as_deref().unwrap_or_default()),
         agent: c.agent.clone().unwrap_or_default(),
         was: Some(c.clone()),
-        sent: false,
+        sent: None,
     };
     true
 }
@@ -485,8 +488,7 @@ pub(crate) fn save(s: &mut State, now: f64) {
         agent: None,
     };
     if command != same {
-        s.board.edit.sent = true;
-        write(s, now, command);
+        s.board.edit.sent = Some(write(s, now, command));
     }
     shut(s);
 }

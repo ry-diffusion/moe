@@ -450,6 +450,8 @@ pub struct Model {
     seq: Seq,
     asked: HashMap<RequestId, Asked>,
     count: u64,
+    /// The [`Pending::id`] of the last write that was asked for, also when it did not leave.
+    pub(crate) last_write: u64,
 }
 
 impl Default for Model {
@@ -523,6 +525,7 @@ impl Default for Model {
             seq: Seq::new(),
             asked: HashMap::new(),
             count: 0,
+            last_write: 0,
         }
     }
 }
@@ -1041,7 +1044,7 @@ impl Model {
         // What was done there cannot be undone from here, and what was not answered never will be.
         self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
         for p in lost {
-            self.tell(None, p.what, End::Unknown);
+            self.tell(p.id, None, p.what, End::Unknown);
         }
         self.projects = Fetch::default();
         self.sessions = Fetch::default();
@@ -1690,7 +1693,7 @@ impl Model {
         due
     }
 
-    fn tell(&mut self, until: Option<f64>, what: &'static str, end: End) {
+    fn tell(&mut self, write: u64, until: Option<f64>, what: &'static str, end: End) {
         self.count += 1;
         // One thing at a time can be undone: the last. What cannot be undone does not take that away.
         if let End::Done { undo } = &end {
@@ -1702,6 +1705,7 @@ impl Model {
         }
         self.notices.push(Notice {
             id: self.count,
+            write,
             what,
             end,
             until,
@@ -1716,9 +1720,12 @@ impl Model {
     /// `back`: whether it can be undone.
     pub(crate) fn write(&mut self, now: f64, command: Command, back: bool) -> Effects<Effect> {
         let what = writes::what(&command, self.listed());
+        self.count += 1;
+        let write = self.count;
+        self.last_write = write;
         if self.cut_off() {
             self.refuse(&command);
-            self.tell(None, what, End::NotSent);
+            self.tell(write, None, what, End::NotSent);
             return Effects::one(Effect::Redraw);
         }
         let grouped = self.grouped().unwrap_or(&NOTHING);
@@ -1728,8 +1735,6 @@ impl Model {
                 writes::undo_card(&command, self.board_cards()?, full)
             })
             .filter(|_| back);
-        self.count += 1;
-        let write = self.count;
         if let Command::EditSidebar {
             edit: LayoutOp::MoveGroup(..) | LayoutOp::DeleteGroup(_),
         } = &command
@@ -1853,7 +1858,7 @@ impl Model {
             _ => {}
         }
         let error = match answer {
-            Ok(reply) => return self.done(now, command, what, undo, reply),
+            Ok(reply) => return self.done(now, write, command, what, undo, reply),
             Err(error) => error,
         };
         tracing::info!(write, ?error, "a write was not done");
@@ -1867,16 +1872,16 @@ impl Model {
             {
                 self.boxes.kept = Some(*message);
             }
-            self.tell(None, what, End::Refused(error));
+            self.tell(write, None, what, End::Refused(error));
         } else if !left || writes::leaves_no_trace(&command) {
-            self.tell(None, what, End::NotSent);
+            self.tell(write, None, what, End::NotSent);
         } else {
             // It may have arrived before the connection fell: only the lists can tell, and nothing sends it twice.
             self.unsure = true;
             if let Command::SwitchBranch { project, .. } = &command {
                 self.branches.remove(project);
             }
-            self.tell(None, what, End::Unknown);
+            self.tell(write, None, what, End::Unknown);
         }
         Effects::one(Effect::Redraw)
     }
@@ -1884,6 +1889,7 @@ impl Model {
     fn done(
         &mut self,
         now: f64,
+        write: u64,
         command: Command,
         what: &'static str,
         undo: Option<Command>,
@@ -1928,7 +1934,7 @@ impl Model {
                 Err(error) => {
                     tracing::warn!(?error, "a conversation came back unreadable");
                     let error = ProtoError::new(ErrorCode::Internal, "unreadable answer");
-                    self.tell(None, what, End::Refused(error));
+                    self.tell(write, None, what, End::Refused(error));
                     return effects;
                 }
             },
@@ -1947,7 +1953,12 @@ impl Model {
                     _ => None,
                 };
                 if let Some(what) = said {
-                    self.tell(Some(now + UNDO_AFTER), what, End::Done { undo: None });
+                    self.tell(
+                        write,
+                        Some(now + UNDO_AFTER),
+                        what,
+                        End::Done { undo: None },
+                    );
                     return effects;
                 }
             }
@@ -1995,7 +2006,7 @@ impl Model {
         // Sent from the board: no conversation on the screen shows it.
         let unseen = matches!(command, Command::Send { .. }) && self.board.is_some();
         if undo.is_some() || unseen || writes::is_told(&command) {
-            self.tell(Some(now + UNDO_AFTER), what, End::Done { undo });
+            self.tell(write, Some(now + UNDO_AFTER), what, End::Done { undo });
         }
         effects
     }
@@ -2502,7 +2513,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             Effects::one(Effect::Redraw)
         }
         Event::Did(what) => {
-            m.tell(Some(now + UNDO_AFTER), what, End::Done { undo: None });
+            m.tell(0, Some(now + UNDO_AFTER), what, End::Done { undo: None });
             Effects::one(Effect::Redraw)
         }
         Event::Peek(id) => {
@@ -2520,7 +2531,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         }
         Event::Failed(what, why) => {
             let error = ProtoError::new(ErrorCode::Internal, why);
-            m.tell(None, what, End::Refused(error));
+            m.tell(0, None, what, End::Refused(error));
             Effects::one(Effect::Redraw)
         }
         Event::Github(project) => {

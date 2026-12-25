@@ -31,6 +31,8 @@ pub struct Pending {
 #[derive(Debug)]
 pub struct Notice {
     pub id: u64,
+    /// The [`Pending::id`] it had; 0 for what was not a write.
+    pub(crate) write: u64,
     /// The write it is about, for its messages ([`what`]).
     pub what: &'static str,
     pub end: End,
