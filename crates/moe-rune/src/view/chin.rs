@@ -3,9 +3,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use moe_core::tasks::card::kind_name;
+use moe_core::tasks::card::{StateIcon, full_parts, kind_name};
 use moe_core::tasks::record::{State as Stage, duration};
-use moe_core::tasks::view::QueueSum;
+use moe_core::tasks::view::{QueueSum, SessionTasks};
 use moe_core::tiles::Layout;
 use moe_core::{say, sleep};
 use moe_kit::button::small;
@@ -31,16 +31,19 @@ pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Option<
     let info = s.model.session(id)?;
     let of = s.model.offers();
     let here = folder(&info.cwd).to_string();
-    // With a pane beside there is no room for these words and the ones of the tasks.
-    let short = panel::layout(s).is_some_and(Layout::side_open);
+    let tasks = tasks(s, k);
+    // With a pane beside, or with the whole line of the tasks, there is no room for these words and the ones of the tasks: the signs stay and
+    // their tips say the names.
+    let full = s.model.own().is_some_and(|p| p.tasks_full) && tasks.is_some();
+    let short = full || panel::layout(s).is_some_and(Layout::side_open);
     let is = (false, short);
     let here = look::fact(k, "composer-folder", &icons::FOLDER_SIMPLE, here, is);
     let branch = of.as_ref().and_then(|of| of.branch.clone());
     let branch =
         branch.map(|b| look::fact(k, "composer-branch", &icons::GIT_BRANCH, b, (true, short)));
     let left = [here].into_iter().chain(branch);
-    let left = left.chain([machine(s, k, layer)]);
-    let left = left.chain(tasks(s, k)).collect();
+    let left = left.chain([machine(s, k, layer, short)]);
+    let left = left.chain(tasks).collect();
     // Until the Host says what it offers there is nothing to pick from.
     let right = of.as_ref().map(|of| {
         let ring = of.context.as_ref().map(|c| context(s, k, layer, c));
@@ -324,7 +327,7 @@ fn mode(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str, of: &Composer) -> El 
     menu(k, layer, s, of, (button, true), all)
 }
 
-fn machine(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+fn machine(s: &State, k: &Kit, layer: &mut Vec<El>, short: bool) -> El {
     let i = &s.i18n;
     let ink = k.c.text_muted;
     let drawn = |far: bool| {
@@ -429,10 +432,11 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         "composer-machine",
         name,
         lead,
-        words,
+        if short { String::new() } else { words.clone() },
         (true, leaving),
         |b| b.on_press(press),
     );
+    let button = if short { button.help(words) } else { button };
     let of = (Surface::Machine, "machine", MENU_MACHINE_W);
     // In a narrow conversation it gives way to what is on the other side.
     let menu = menu(k, layer, s, of, (button, false), all);
@@ -444,6 +448,9 @@ fn tasks(s: &State, k: &Kit) -> Option<El> {
     let i = &s.i18n;
     let a = actions::find("panel-tasks")?;
     let all = s.model.tasks.shown()?;
+    if s.model.own().is_some_and(|p| p.tasks_full) {
+        return full_tasks(s, k, a, all);
+    }
     let waits = |n: usize| i.ta("tasks-waiting", &[("n", n.into())]);
     let (is, words) = if let Some(t) = all.lead() {
         let queue = all.queues.iter().find(|q| q.kind == t.kind);
@@ -472,6 +479,29 @@ fn tasks(s: &State, k: &Kit) -> Option<El> {
     let name = format!("{}: {words}", a.name(i));
     let chip = look::chip(k, "composer-tasks", name, going(k, is, IC_SM), words);
     Some(chip.on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx)))
+}
+
+/// The line of the setting "Linha completa": the run that goes on or waits and the other queues, in the words of the current interface.
+fn full_tasks(s: &State, k: &Kit, a: &'static actions::Action, all: &SessionTasks) -> Option<El> {
+    let parts = full_parts(&s.i18n, all);
+    if parts.is_empty() {
+        return None;
+    }
+    let said = parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>();
+    let name = format!("{}: {}", a.name(&s.i18n), said.join(" · "));
+    let sign = |icon| {
+        let is = match icon {
+            StateIcon::Spinner => Going::Running,
+            StateIcon::Clock => Going::Queued,
+            StateIcon::Check => Going::Done,
+            StateIcon::Fail => Going::Failed,
+            StateIcon::Slash => Going::Stopped,
+        };
+        going(k, is, IC_SM)
+    };
+    let parts = parts.into_iter().map(|p| (p.icon.map(sign), p.text));
+    let line = look::full_line(k, "composer-tasks", name, parts.collect());
+    Some(line.on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx)))
 }
 
 /// Over the box while the agent's account sleeps.

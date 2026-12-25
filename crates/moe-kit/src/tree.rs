@@ -1,7 +1,9 @@
 //! The rows of the sidebar, with the measures and the colours of the current one (`crates/moe-ui/src/sidebar.rs`), and the summary that shows
 //! beside a row.
 
-use rune::{Color, Cycle, El, Image, LoopSpec, SurfaceFit, TextStyle, col, el, icon, row, text};
+use rune::{
+    Color, Cycle, El, Icon, Image, LoopSpec, SurfaceFit, TextStyle, col, el, icon, row, text,
+};
 use rune_kit::{HoverCard, Kit, Placement, State};
 
 use crate::button::pressable;
@@ -9,10 +11,11 @@ use crate::controls::{Tone, ink};
 use crate::icons;
 use crate::motion::{fade, grow_last, moves};
 use crate::values::{
-    AVATAR, AVATAR_RADIUS, AVATAR_TEXT, CHAT_ICON, DOT_ROW, DROP_LINE, GLYPH, GLYPH_MD, IC_CARET,
-    IC_XS, LINE, MARK_LEFT, MARK_W, PAD_AGENT, PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON,
-    PULSE, PULSE_PERIOD, PULSE_STEPS, RAD_MD, RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY,
-    ROW_AGENT, ROW_LIST, SECTION_H, SP_1, SP_2, SP_3, SP_4, SP_5, SUMMARY_W, initial_fill,
+    AVATAR, AVATAR_RADIUS, AVATAR_TEXT, CHAT_ICON, DOT_ROW, DROP_LINE, GCOL_DOT, GCOL_GLYPH,
+    GCOL_RING, GCOL_TILE, GLYPH, GLYPH_MD, IC_CARET, IC_XS, LINE, MARK_LEFT, MARK_W, PAD_AGENT,
+    PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON, PULSE, PULSE_PERIOD, PULSE_STEPS, RAD_MD,
+    RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY, ROW_AGENT, ROW_LIST, SECTION_H, SP_1, SP_2, SP_3,
+    SP_4, SP_5, SUMMARY_W, initial_fill,
 };
 
 /// What a row says at a glance. Only the dot of what is at work moves, so a still window asks for no frame.
@@ -526,4 +529,65 @@ pub fn summary<S: 'static>(
         )
         .build_overlay(k, layer);
     grow_last(k, layer, before, rune::Vec2::new(0.0, 0.0));
+}
+
+/// An icon of the group column (`group_column.rs`): a tile with an icon or a letter, inverted while it is the filter, with a dot for what goes on in
+/// its group. `waits` is the colour of the dot: what waits for the person wins over what is at work.
+pub struct Tile {
+    pub name: String,
+    pub glyph: Result<&'static Icon, String>,
+    pub on: bool,
+    pub waits: Option<bool>,
+}
+
+/// `press` puts on the tile what a press of it does: the dot beside it is not part of what is pressed.
+pub fn group_tile(k: &Kit, key: &str, t: Tile, press: impl FnOnce(El) -> El) -> El {
+    let c = &k.c;
+    let ink = if t.on { c.bg_base } else { c.text_muted };
+    let glyph = match t.glyph {
+        Ok(drawn) => icon(drawn, GCOL_GLYPH).color(ink).a11y_hidden(),
+        Err(letter) => text(letter)
+            .font(k.ty.small_medium)
+            .color(ink)
+            .a11y_hidden(),
+    };
+    let look = row()
+        .size(GCOL_TILE, GCOL_TILE)
+        .radius(RAD_MD)
+        .items_center()
+        .justify_center()
+        .role("button")
+        .label(t.name.clone())
+        .a11y_selected(t.on)
+        .focusable(true)
+        .press_on_return()
+        .child(glyph);
+    let look = if t.on {
+        look.fill(c.text_base)
+    } else {
+        look.fill(c.layer_03).hover_fill(c.pressed)
+    };
+    let look = k.focus_ring(look, LINE, 0.0).help(t.name);
+    let dot = t.waits.map(|waits| {
+        let ink = if waits { c.warning.fg } else { c.info.fg };
+        let off = (GCOL_DOT - GCOL_RING) / 2.0 - LINE;
+        row()
+            .pin(None, Some(off), Some(off), None)
+            .size(GCOL_RING, GCOL_RING)
+            .radius(GCOL_RING / 2.0)
+            .fill(c.bg_deep)
+            .items_center()
+            .justify_center()
+            .a11y_hidden()
+            .child(
+                el().size(GCOL_DOT, GCOL_DOT)
+                    .radius(GCOL_DOT / 2.0)
+                    .fill(ink),
+            )
+    });
+    // The dot goes over the corner, outside of what is pressed.
+    el().key(format!("{key}-box"))
+        .size(GCOL_TILE, GCOL_TILE)
+        .child(press(crate::button::pressable(key, look)))
+        .children(dot)
 }

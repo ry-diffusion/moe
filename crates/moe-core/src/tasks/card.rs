@@ -313,3 +313,107 @@ impl SessionTasks {
         Slots::new(held, cap, mine, waiting)
     }
 }
+/// `3 min`, `40 s`, `2 h`.
+pub fn ago(i: &I18n, secs: i64) -> String {
+    let s = secs.max(0);
+    if s < 60 {
+        i.ta("tasks-ago-s", &[("n", s.into())])
+    } else if s < 3600 {
+        i.ta("tasks-ago-min", &[("n", (s / 60).into())])
+    } else {
+        i.ta("tasks-ago-h", &[("n", (s / 3600).into())])
+    }
+}
+
+/// What a task is doing, in one line: its phase and progress, why it waits, or how long it took. The state itself is the row's icon
+/// ([`state_icon`]), not a glyph in the text.
+pub fn task_line(i: &I18n, t: &TaskItem) -> String {
+    match t.state {
+        State::Running => t
+            .progress
+            .as_ref()
+            .map_or_else(|| i.t("tasks-run-running"), super::record::Progress::line),
+        State::Queued => t
+            .why
+            .as_ref()
+            .map_or_else(|| i.t("tasks-queued"), |w| why_line(i, w)),
+        State::Done | State::Failed => duration(t.secs),
+        State::Cancelled => i.t("tasks-cancelled"),
+    }
+}
+
+/// One queue summed up in plain text, for the board's header line: `Build 2/3`, `Test 1 na fila`, `Lint livre`, `Deploy ✓ 3 min`. The
+/// composer's item draws [`queue_part`] instead (an icon, no glyph).
+pub fn queue_line(i: &I18n, q: &QueueSum) -> String {
+    let kind = kind_name(i, q.kind);
+    if q.waiting > 0 {
+        return i.ta(
+            "tasks-queue-waiting",
+            &[("kind", kind.into()), ("n", (q.waiting as i64).into())],
+        );
+    }
+    if q.running > 0 {
+        return i.ta(
+            "tasks-queue-running",
+            &[
+                ("kind", kind.into()),
+                ("running", (q.running as i64).into()),
+                ("cap", (q.cap as i64).into()),
+            ],
+        );
+    }
+    match q.last {
+        Some((State::Done, a)) => format!("{kind} ✓ {}", ago(i, a)),
+        Some((State::Failed, a)) => format!("{kind} ✗ {}", ago(i, a)),
+        _ => i.ta("tasks-queue-free", &[("kind", kind.into())]),
+    }
+}
+
+/// A piece of the item: an optional state icon, then its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub icon: Option<StateIcon>,
+    pub text: String,
+}
+
+/// One queue as a piece: like [`queue_line`], with the last run's state as an icon (`Deploy 3 min` under a check).
+pub fn queue_part(i: &I18n, q: &QueueSum) -> Part {
+    match q.last {
+        Some((s @ (State::Done | State::Failed), a)) if q.waiting == 0 && q.running == 0 => Part {
+            icon: Some(state_icon(s)),
+            text: format!("{} {}", kind_name(i, q.kind), ago(i, a)),
+        },
+        _ => Part {
+            icon: None,
+            text: queue_line(i, q),
+        },
+    }
+}
+
+/// The full item (the setting `tasks_full`): the lead task's line, then the other queues
+/// (`Building moe-ui… 120/300 · Test 1 na fila`).
+pub fn full_parts(i: &I18n, c: &SessionTasks) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let lead = c.lead().filter(|t| !t.state.ended());
+    if let Some(t) = lead {
+        parts.push(Part {
+            icon: Some(state_icon(t.state)),
+            text: task_line(i, t),
+        });
+    }
+    for q in &c.queues {
+        if lead.is_some_and(|t| t.kind == q.kind && q.waiting == 0) {
+            continue;
+        }
+        parts.push(queue_part(i, q));
+    }
+    if parts.is_empty()
+        && let Some(t) = c.lead()
+    {
+        parts.push(Part {
+            icon: Some(state_icon(t.state)),
+            text: format!("{} {}", t.label, task_line(i, t)),
+        });
+    }
+    parts
+}

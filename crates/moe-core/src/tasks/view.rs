@@ -55,7 +55,11 @@ impl TaskItem {
 pub struct OnMachine {
     pub label: String,
     pub card: Option<i64>,
+    /// The session that asked (its key).
+    pub session: Option<String>,
     pub waits: bool,
+    /// What it waits for ([`crate::machines::task_wait`]).
+    pub wait: Option<&'static str>,
 }
 
 /// One queue as the item sums it up: `Build 2/3`, `Test 1 waiting`, `Deploy ✓ 3 min`.
@@ -128,11 +132,21 @@ impl TasksView {
 
     /// What runs on the user's machine `name` now, and then what waits for it.
     pub fn on_machine(&self, name: &str) -> Vec<OnMachine> {
-        let of = |state| self.items.iter().filter(move |t| t.state == state && t.runs_on(name));
+        self.on_host(Some(name))
+    }
+
+    /// The same, of this computer with `None`.
+    pub fn on_host(&self, host: Option<&str>) -> Vec<OnMachine> {
+        let name = host.unwrap_or_default();
+        let of = |state| self.items.iter().filter(move |t| t.state == state && t.host.as_deref() == host);
         let all = of(State::Running).chain(of(State::Queued));
         // The label ends in the machine's name, which whoever shows this says already.
         let short = |label: &str| label.strip_suffix(name).and_then(|l| l.strip_suffix(" · ")).unwrap_or(label).to_string();
-        all.map(|t| OnMachine { label: short(&t.label), card: t.card, waits: t.state == State::Queued }).collect()
+        let one = |t: &TaskItem| {
+            let waits = t.state == State::Queued;
+            OnMachine { label: short(&t.label), card: t.card, session: t.session.clone(), waits, wait: waits.then(|| crate::machines::task_wait(t.why.as_ref())) }
+        };
+        all.map(one).collect()
     }
 
     /// Whether anything is worth showing (else the item is not drawn).

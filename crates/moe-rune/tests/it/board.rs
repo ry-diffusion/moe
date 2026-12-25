@@ -588,3 +588,21 @@ fn a_card_is_dragged_with_the_pointer_to_the_lane_beside() {
     assert_eq!(host.wrote(), [moved]);
     assert_eq!(rt.state.surface, None, "it was not a click");
 }
+
+#[test]
+fn in_the_normal_window_the_sheets_of_the_head_are_on_one_line() {
+    let scenes = app(window(Vec::new())).spec.scenes;
+    let mut state = moe_rune::fixture::state(Scenario::Ready);
+    scenes.iter().find(|s| s.0 == "board").unwrap().1(&mut state);
+    let mut rt = app(state).headless_runtime(moe_kit::WINDOW, Env::default());
+    run(&mut rt, 3.0);
+    let y = |key: &str| {
+        let all = rt.elements();
+        let one = all.iter().find(|e| e.key.as_deref() == Some(key));
+        one.unwrap_or_else(|| panic!("no {key}")).rect[1]
+    };
+    let sheets = ["queue", "team", "autopilot", "rules", "base", "watch"];
+    let lines = sheets.map(|s| y(&format!("board-{s}")));
+    assert!(lines.iter().all(|at| *at == lines[0]), "{lines:?}");
+    assert!(y("board-details") < lines[0]);
+}

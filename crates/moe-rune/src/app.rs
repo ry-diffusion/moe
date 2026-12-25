@@ -32,6 +32,7 @@ use crate::commands::on_key;
 use crate::design;
 use crate::fixture::{self, Scenario};
 use crate::inside::Inside;
+use crate::machines;
 use crate::model::{Effect, Event, Model, Read, step};
 use crate::panel;
 use crate::parts::part;
@@ -147,6 +148,8 @@ pub enum Surface {
     Plan,
     /// How much of the open conversation is drawn open.
     Detail,
+    /// The list of what is in progress, under its chip in the title bar.
+    Progress,
     /// A picture over the whole window.
     Picture,
     /// The panes of the open conversation, and where one of them goes.
@@ -665,6 +668,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= board::follow(s, now);
     changed |= panel::follow(s, now, tx);
     changed |= settings::form::follow(s, now);
+    changed |= machines::follow(s, tx);
     changed |= sheets::follow(s);
     changed |= s.send(now, Event::Tick);
     if let (Some(row), Some(key)) = (s.reach.take(), &s.model.open) {
@@ -773,6 +777,12 @@ pub fn app(state: State) -> App<State> {
             ("slow", |s| fixture::moves(s, Scenario::HoldsWrites)),
             ("refused", |s| fixture::moves(s, Scenario::Refuses)),
             ("moved", |s| fixture::moves(s, Scenario::Ready)),
+            ("long-names", fixture::long_names),
+            ("group-column", fixture::group_column),
+            ("tasks-full", fixture::tasks_full),
+            ("progress", fixture::progress),
+            ("antigravity", fixture::antigravity),
+            ("antigravity-asks", fixture::antigravity_asks),
             ("more", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.surface = Some(Surface::More);
@@ -1535,6 +1545,42 @@ pub fn app(state: State) -> App<State> {
                 fixture::act(s, false, |s, now| {
                     fixture::settings::opens(s, now, Page::Machines);
                 });
+            }),
+            ("machines-free", |s| {
+                fixture::talk(s, Scenario::MachinesFree, |s, now| {
+                    fixture::settings::opens(s, now, Page::Machines);
+                });
+            }),
+            ("machines-full", |s| {
+                fixture::talk(s, Scenario::MachinesFull, |s, now| {
+                    fixture::settings::opens(s, now, Page::Machines);
+                });
+            }),
+            ("machines-full-open", |s| {
+                fixture::talk(s, Scenario::MachinesFull, fixture::settings::machines_open);
+            }),
+            ("machines-unused-limit", |s| {
+                fixture::talk(s, Scenario::MachinesFull, |s, now| {
+                    fixture::settings::opens(s, now, Page::Machines);
+                    s.settings.put(&machines::of_machine(machines::HERE), "8");
+                });
+            }),
+            ("machines-project-full", |s| {
+                fixture::talk(s, Scenario::MachinesProjectFull, |s, now| {
+                    fixture::settings::opens(s, now, Page::Machines);
+                });
+            }),
+            ("machines-move", |s| {
+                fixture::talk(s, Scenario::MachinesFull, |s, now| {
+                    fixture::settings::moves_home(s, now, 0);
+                });
+            }),
+            ("machines-offline", |s| {
+                fixture::settings::offline(s);
+                s.settings.page = Some(Page::Machines);
+            }),
+            ("board-held", |s| {
+                fixture::talk(s, Scenario::MachinesFull, fixture::board::opens);
             }),
             ("settings-offline", |s| {
                 fixture::settings::offline(s);

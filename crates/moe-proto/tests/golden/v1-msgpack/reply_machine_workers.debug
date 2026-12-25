@@ -16,12 +16,53 @@ Envelope {
                         limit: 0,
                         running: 1,
                         tasks: [],
+                        projects: Some(
+                            [],
+                        ),
+                        usage: Some(
+                            Usage {
+                                cpu: 100,
+                                cpu_full: true,
+                                memory_free: 8589934592,
+                                memory_total: 34359738368,
+                                disk_free: Some(
+                                    128849018880,
+                                ),
+                            },
+                        ),
+                        system: Some(
+                            "macos",
+                        ),
                     },
                     MachineWorkers {
                         machine: "devbox",
                         limit: 6,
                         running: 4,
-                        tasks: [],
+                        tasks: [
+                            MachineTask {
+                                name: "test DEMO-7",
+                                waits: true,
+                                wait: Some(
+                                    "tasks",
+                                ),
+                                project: Some(
+                                    "/work/demo",
+                                ),
+                            },
+                        ],
+                        projects: Some(
+                            [
+                                ProjectLoad {
+                                    project: "/work/demo",
+                                    running: 4,
+                                    taken: 5,
+                                    limit: 5,
+                                    waiting: 2,
+                                },
+                            ],
+                        ),
+                        usage: None,
+                        system: None,
                     },
                 ],
             },

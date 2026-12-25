@@ -1,6 +1,7 @@
 //! The made-up board: a card in each lane, and each sign a card can have.
 
 use moe_core::consequences::{Affected, Axis, Report};
+use moe_core::machines::{ProjectLoad, Usage};
 use moe_proto::{
     AdrInfo, Adrs, Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command,
     CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
@@ -8,7 +9,7 @@ use moe_proto::{
     PersonaRef, ProjectRules, ProtoError, Reason, Reply, StartState, WatcherView, Watchers,
 };
 
-use super::{PROJECTS, ago, cards};
+use super::{PROJECTS, Scenario, ago, cards};
 
 /// The bundle that is made here.
 pub const BUNDLE: i64 = 60;
@@ -230,17 +231,8 @@ pub(super) fn is_setting(cmd: &Command) -> bool {
 }
 
 impl Sheets {
-    pub(super) fn new(empty: bool) -> Self {
-        let machine = |name: &str, limit, running| MachineWorkers {
-            machine: name.into(),
-            limit,
-            running,
-            tasks: Vec::new(),
-        };
-        let task = |name: &str, waits| MachineTask {
-            name: name.into(),
-            waits,
-        };
+    pub(super) fn new(scenario: Scenario) -> Self {
+        let empty = scenario == Scenario::SheetsEmpty;
         let watcher = |id: &str, n: u32, state: &str, owner: &str| WatcherView {
             id: id.into(),
             target: format!("exemplo/proj-a#{n}"),
@@ -275,13 +267,7 @@ impl Sheets {
                 team: Default::default(),
                 council: Default::default(),
             },
-            machines: vec![
-                machine("local", 4, 2),
-                MachineWorkers {
-                    tasks: vec![task("test EXA-12", false), task("gate EXA-16", true)],
-                    ..machine("oficina", 0, 0)
-                },
-            ],
+            machines: machines(scenario),
             watchers: vec![
                 watcher("w1", 7, "watching", "board"),
                 watcher("w2", 9, "paused", "session"),
@@ -319,12 +305,8 @@ impl Sheets {
     }
 
     pub(super) fn run(&mut self, all: &[(&str, bool)]) {
-        let task = |(name, waits): &(&str, bool)| MachineTask {
-            name: (*name).into(),
-            waits: *waits,
-        };
         if let Some(m) = self.machines.last_mut() {
-            m.tasks = all.iter().map(task).collect();
+            m.tasks = all.iter().map(|(n, waits)| task(n, *waits)).collect();
         }
     }
 
@@ -398,6 +380,11 @@ impl Sheets {
                 let mut all = self.machines.iter_mut();
                 all.find(|m| m.machine == *machine).ok_or_else(gone)?.limit = *limit;
             }
+            Command::SetWorkerLimit { project, limit } => {
+                let all = self.machines.iter_mut().flat_map(|m| &mut m.projects);
+                let its = all.flatten().find(|p| p.project == *project);
+                its.ok_or_else(gone)?.limit = *limit;
+            }
             Command::SetProjectRules { text, .. } => self.rules.clone_from(text),
             Command::WatchPr { url, triggers, .. } => {
                 let target = url.trim_start_matches("https://github.com/");
@@ -424,6 +411,99 @@ impl Sheets {
             _ => {}
         }
         Ok(Reply::Ack)
+    }
+}
+
+impl Sheets {
+    /// The project goes to this machine, with its workers.
+    pub(super) fn place(&mut self, project: &str, machine: Option<&str>) {
+        let to = machine.unwrap_or("local");
+        let mut its = None;
+        for m in &mut self.machines {
+            let all = m.projects.get_or_insert_default();
+            if let Some(at) = all.iter().position(|p| p.project == project) {
+                let p = all.remove(at);
+                m.running -= p.running;
+                its = Some(p);
+            }
+        }
+        let there = self.machines.iter_mut().find(|m| m.machine == to);
+        if let Some((p, m)) = its.zip(there) {
+            m.running += p.running;
+            m.projects.get_or_insert_default().push(p);
+        }
+    }
+}
+
+fn task(name: &str, waits: bool) -> MachineTask {
+    MachineTask {
+        name: name.into(),
+        waits,
+        wait: waits.then(|| "tasks".into()),
+        project: Some(PROJECTS[0].into()),
+    }
+}
+
+/// The machines of a scene. The names are made up, and so is how busy they are.
+fn machines(scenario: Scenario) -> Vec<MachineWorkers> {
+    // Of each project: the workers now, the limit, and the cards that wait.
+    let of = |n: usize, running, limit, waiting| ProjectLoad {
+        project: PROJECTS[n].into(),
+        running,
+        taken: running,
+        limit,
+        waiting,
+    };
+    let machine = |name: &str, limit, projects: Vec<ProjectLoad>| MachineWorkers {
+        machine: name.into(),
+        limit,
+        running: projects.iter().map(|p| p.running).sum(),
+        tasks: Vec::new(),
+        projects: Some(projects),
+        usage: None,
+        system: None,
+    };
+    let here = |limit, projects| MachineWorkers {
+        usage: Some(Usage {
+            cpu: 12,
+            cpu_full: false,
+            memory_free: 20 << 30,
+            memory_total: 32 << 30,
+            disk_free: Some(210 << 30),
+        }),
+        system: Some("macos".into()),
+        ..machine("local", limit, projects)
+    };
+    let idle = |n| of(n, 0, 3, 0);
+    match scenario {
+        Scenario::MachinesFree => vec![
+            here(4, vec![idle(0), idle(1)]),
+            machine("oficina", 6, vec![idle(2), idle(3)]),
+        ],
+        // Everything is on the other machine, which is full: the day the limit of this one went up and nothing changed.
+        Scenario::MachinesFull => {
+            let runs = (12..16).map(|n| task(&format!("test EXA-{n}"), false));
+            let waits = (16..29).map(|n| task(&format!("build EXA-{n}"), true));
+            let all = vec![of(0, 4, 4, 2), of(1, 3, 5, 3), idle(2), idle(3)];
+            vec![
+                here(4, vec![]),
+                MachineWorkers {
+                    tasks: runs.chain(waits).collect(),
+                    ..machine("oficina", 6, all)
+                },
+            ]
+        }
+        Scenario::MachinesProjectFull => vec![
+            here(8, vec![of(0, 4, 4, 2), idle(1)]),
+            machine("oficina", 6, vec![idle(2), idle(3)]),
+        ],
+        _ => vec![
+            here(4, vec![of(1, 2, 3, 0)]),
+            MachineWorkers {
+                tasks: vec![task("test EXA-12", false), task("gate EXA-16", true)],
+                ..machine("oficina", 0, vec![of(0, 1, 4, 0), idle(2), idle(3)])
+            },
+        ],
     }
 }
 
@@ -548,7 +628,7 @@ pub(crate) fn asks(s: &mut crate::app::State, now: f64, card: i64, open: crate::
 /// Rules with something wrong in them were sent.
 pub(crate) fn rules_sent(s: &mut crate::app::State, now: f64) {
     sheet(s, now, crate::app::Surface::Rules);
-    let was = Sheets::new(false).rules;
+    let was = Sheets::new(Scenario::Board).rules;
     s.sheets.rules.text = rune::TextEdit::new(format!("{was}orders = \"meia frase\n"));
     s.sheets.rules.was = Some(was);
     crate::sheets::save_rules(s, now);

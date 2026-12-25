@@ -51,7 +51,7 @@ pub fn words(k: &Kit) -> MarkdownStyle {
         (13.0 / 15.0, 1.35, 1.4),
     ];
     for (level, (size, line, above)) in (1..).zip(levels) {
-        let size = TXT_BASE * size;
+        let size = k.ty.ui.size * size;
         let font = TextStyle {
             size,
             line_height: size * line,
@@ -329,6 +329,50 @@ pub fn line(
     }
 }
 
+/// A line of tools in a style that draws it as a pill. `draw` is given the kit its words are written with.
+pub fn pilled(k: &Kit, draw: impl FnOnce(&Kit) -> El) -> El {
+    let Some(pill) = chat_look(k).tool_pill else {
+        return draw(k);
+    };
+    let mut own = k.clone();
+    own.ty.ui.size = pill.txt;
+    let fill = if k.dark { pill.fill.0 } else { pill.fill.1 };
+    let inside = row()
+        .min_w(0.0)
+        .shrink()
+        .min_h(pill.h)
+        .px(pill.px)
+        .items_center()
+        .radius(pill.h / 2.0)
+        .fill(k.c.text_base.alpha(fill))
+        .child(draw(&own));
+    row().w_full().min_w(0.0).child(inside)
+}
+
+/// The steps of an open group: a card in the style that has one, else beside a rule.
+pub fn steps_under(k: &Kit, body: El) -> El {
+    match chat_look(k).steps_card {
+        Some(card) => outlined(k, card, body),
+        None => under(k, LINE, body),
+    }
+}
+
+/// The steps of the open plan, as [`steps_under`].
+pub fn plan_under(k: &Kit, rule: f32, body: El) -> El {
+    match chat_look(k).plan_card {
+        Some(card) => outlined(k, card, body),
+        None => under(k, rule, body),
+    }
+}
+
+fn outlined(k: &Kit, card: Outlined, body: El) -> El {
+    let body = body
+        .padding(card.pad)
+        .radius(card.radius)
+        .border(LINE, k.c.border_muted);
+    opened(col().w_full().min_w(0.0).pt(SP_1).child(body))
+}
+
 /// What just opened shows with a short fade and takes its place at once: what is above never moves.
 pub fn opened(body: El) -> El {
     body.transition(fade())
@@ -494,11 +538,12 @@ pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
     } else {
         said
     };
+    let look = chat_look(k);
     col()
         .max_w(BUBBLE_W)
-        .px(SP_4)
-        .py(SP_3)
-        .radius(RAD_LG)
+        .px(look.bubble_px)
+        .py(look.bubble_py)
+        .radius(look.bubble_radius)
         .fill(k.c.layer_02)
         .child(said)
         .children(more.map(|m| m.pt(SP_3)))
@@ -1106,7 +1151,7 @@ pub fn thumb(k: &Kit, image: Option<&Image>) -> El {
         .map_or(1.0, |[w, h]| w as f32 / h as f32);
     let cell = el()
         .size((THUMB_H * ratio).clamp(THUMB_H, THUMB_W), THUMB_H)
-        .radius(SP_1)
+        .radius(chat_look(k).thumb_radius)
         .fill(k.c.layer_03)
         .border(LINE, k.c.border_muted);
     match ready {

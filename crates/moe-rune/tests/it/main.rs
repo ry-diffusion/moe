@@ -10,6 +10,7 @@ mod create;
 mod group;
 mod headless;
 mod loads;
+mod machines;
 mod panel;
 mod panes;
 mod project;
