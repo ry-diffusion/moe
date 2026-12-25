@@ -5,14 +5,18 @@
 //! (ADR 0075) the lease expiry, the ADR commits, plugin sends, check results and the launch resume run on the Host itself. Whatever only a
 //! window can show or run (toasts, clipboard, open, plugin views) is counted and logged at `warn`, so a daemon that skipped something says so.
 
-use std::time::{Duration, SystemTime};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 use futures::StreamExt as _;
 use futures::channel::oneshot;
 use moe_host::actor::HostHandle;
 
 use crate::ask::Ask as _;
-use moe_host::connect::Applied;
+use crate::owner::App;
+use moe_host::agent_event::UiEffect;
+use moe_host::connect::{Applied, drain_batch};
+use moe_host::edit::SessionEdit;
 use moe_host::host::{Change, Host};
 use moe_host::work::Done;
 use moe_proto::SessionRead as _;
@@ -39,10 +43,11 @@ impl Pump {
     }
 }
 
-pub fn start(h: &HostHandle, hub: moe_host::hub::Hub) -> Pump {
+/// `app`: who shows and runs what only an app does. Without one it is dropped, and told in the log.
+pub fn start(h: &HostHandle, hub: moe_host::hub::Hub, app: Option<Arc<dyn App>>) -> Pump {
     let changes = h.call("subscribe", |host| host.changes.subscribe()).expect("the Host actor is running");
     let (stop, stopped) = oneshot::channel::<()>();
-    let handle = h.clone();
+    let (handle, shows) = (h.clone(), app.clone());
     let thread = std::thread::Builder::new()
         .name("moe-daemon-pump".into())
         .spawn(move || {
@@ -51,12 +56,12 @@ pub fn start(h: &HostHandle, hub: moe_host::hub::Hub) -> Pump {
             loop {
                 let next = futures::executor::block_on(futures::future::select(changes.next(), &mut stopped));
                 match next {
-                    futures::future::Either::Left((Some(Change::Done), _)) => drain(&handle, &hub),
+                    futures::future::Either::Left((Some(Change::Done), _)) => drain(&handle, &hub, shows.as_ref()),
                     futures::future::Either::Left((Some(_), _)) => {}
                     _ => break,
                 }
             }
-            drain(&handle, &hub);
+            drain(&handle, &hub, shows.as_ref());
         })
         .map_err(|e| tracing::error!(error = %e, "daemon pump did not start"))
         .ok();
@@ -66,7 +71,20 @@ pub fn start(h: &HostHandle, hub: moe_host::hub::Hub) -> Pump {
     let minute = std::thread::Builder::new()
         .name("moe-daemon-minute".into())
         .spawn(move || {
-            while minute_rx.recv_timeout(Duration::from_secs(60)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let mut minute = Instant::now();
+            // An app also looks every second for the runs an agent left behind.
+            let every = if app.is_some() { Duration::from_secs(1) } else { MINUTE };
+            while minute_rx.recv_timeout(every) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                if app.is_some() {
+                    show_left_runs(&handle);
+                }
+                if minute.elapsed() < MINUTE {
+                    continue;
+                }
+                minute = Instant::now();
+                if let Some(app) = &app {
+                    app_minute(&handle, app.as_ref());
+                }
                 let now = SystemTime::now();
                 let secs = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
                 handle.post_named("daemon_minute", move |host| {
@@ -83,12 +101,62 @@ pub fn start(h: &HostHandle, hub: moe_host::hub::Hub) -> Pump {
     Pump { stop: Some(stop), thread, minute_stop: Some(minute_stop), minute }
 }
 
-fn drain(h: &HostHandle, hub: &moe_host::hub::Hub) {
-    let Some(done) = h.read("take_done", Host::take_done) else { return };
-    apply(h, hub, done);
+const MINUTE: Duration = Duration::from_mins(1);
+
+/// What the minute has in an app and not in a daemon: the computer kept awake, what the gates have to say, and the agents whose limit is over.
+fn app_minute(h: &HostHandle, app: &dyn App) {
+    let lid = h.call("app_minute", |host| {
+        host.keep_awake_tick();
+        for (project, text) in moe_host::orchestra::drain_gate_notices() {
+            host.notify_coordinator(&project, text, true);
+        }
+        host.wake_due(moe_db::now());
+        host.take_lid_warning()
+    });
+    if lid == Some(true) {
+        app.lid();
+    }
 }
 
-fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
+/// A run whose agent is no longer in a turn gets a terminal tab in its session, once (card #824).
+fn show_left_runs(h: &HostHandle) {
+    let runs = moe_host::run_task::tracked();
+    if runs.iter().all(|r| r.state.ended()) {
+        return;
+    }
+    let Some((terms, due)) = h.read("left_runs", move |host| {
+        let followed = host.terminals.lock().followed.clone();
+        let by_key = |key: &str| host.sessions.iter().find(|s| s.key == key);
+        let due = moe_host::run_task::tabs_to_open(&runs, |key| by_key(key).map(|s| s.turn_active() || s.connecting()), |id| followed.contains(id));
+        let due: Vec<_> = due.into_iter().map(|r| (r.session.as_deref().and_then(by_key).map(|s| s.id), r)).collect();
+        (host.terminals.clone(), due)
+    }) else {
+        return;
+    };
+    for (sid, r) in due {
+        // Once, opened or not. A session that is gone has nobody to show it to.
+        terms.lock().followed.insert(r.id.clone());
+        if let Some(sid) = sid
+            && let Err(e) = moe_host::terminals::open_run(&terms, sid, &r)
+        {
+            tracing::warn!(id = %r.id, error = %e, "run_task tab not opened");
+        }
+    }
+}
+
+fn drain(h: &HostHandle, hub: &moe_host::hub::Hub, app: Option<&Arc<dyn App>>) {
+    let Some(done) = h.read("take_done", Host::take_done) else { return };
+    apply(h, hub, app, done);
+}
+
+fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, app: Option<&Arc<dyn App>>, mut done: Done) {
+    if let Some(app) = app {
+        for tick in &mut done.plugin_ticks {
+            std::mem::take(&mut tick.commands).into_iter().for_each(|c| app.plugin(c));
+        }
+        std::mem::take(&mut done.ui_effects).into_iter().for_each(|e| app.effect(h, e));
+        std::mem::take(&mut done.sleep_effects).into_iter().for_each(|e| app.sleep(h, e));
+    }
     let mut skipped: Vec<(&'static str, usize)> = Vec::new();
     let mut skip = |what: &'static str, n: usize| {
         if n > 0 {
@@ -140,11 +208,11 @@ fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
         }
     }
     for c in done.connected {
-        listen(h, c.sid, c.generation, c.events);
+        listen(h, app.cloned(), c.sid, c.generation, c.events);
     }
     for r in done.reattached {
         if let Some(events) = r.events {
-            listen(h, r.sid, r.generation, events);
+            listen(h, app.cloned(), r.sid, r.generation, events);
         }
     }
     if !skipped.is_empty() {
@@ -178,26 +246,22 @@ fn finish_launch(h: &HostHandle, probe: moe_host::lifecycle::LaunchProbe) {
 }
 
 /// Folds an agent's events into its session until the connection is replaced (the desktop's `consume_agent_events`).
-fn listen(h: &HostHandle, sid: u64, generation: u64, mut events: futures::channel::mpsc::UnboundedReceiver<moe_acp::Event>) {
+fn listen(h: &HostHandle, app: Option<Arc<dyn App>>, sid: u64, generation: u64, mut events: futures::channel::mpsc::UnboundedReceiver<moe_acp::Event>) {
     let h = h.clone();
     let spawned = std::thread::Builder::new().name(format!("moe-daemon-events-{sid}")).spawn(move || {
         futures::executor::block_on(async move {
-            while let Some(ev) = events.next().await {
+            let person = app.is_some();
+            while let Some(first) = events.next().await {
+                // What already waits goes as one message, in order (card #650).
+                let batch = drain_batch(first, &mut events);
                 // Awaited, not `Ask::call`: this is already inside `block_on`, and a nested one panics (card #604: every agent event of a daemon
                 // session took this path, so the listener died on the first one and the session ended with "agent exited").
-                let step = h.call_async("agent_event", move |host| {
-                    // `take_event` also counts the event, so a turn's end waits for the chunks the reader sent before it (card #650).
-                    let (effects, applied) = host.take_event(sid, generation, ev, host.i18n.lang)?;
-                    if matches!(applied, Applied::Taken { retry_connect: true }) {
-                        host.send_queued(sid);
-                    }
-                    Some(effects.len())
-                })
-                .await;
-                match step {
-                    Some(Some(0)) => {}
-                    Some(Some(n)) => tracing::debug!(sid, effects = n, "agent event effects only a window shows were not applied"),
-                    _ => break,
+                let step = h.call_async("agent_event", move |host| take_events(host, sid, generation, batch, person)).await;
+                let Some(Some(effects)) = step else { break };
+                match &app {
+                    Some(app) => effects.into_iter().for_each(|e| app.effect(&h, e)),
+                    None if effects.is_empty() => {}
+                    None => tracing::debug!(sid, effects = effects.len(), "agent event effects only a window shows were not applied"),
                 }
             }
         });
@@ -205,6 +269,42 @@ fn listen(h: &HostHandle, sid: u64, generation: u64, mut events: futures::channe
     if let Err(e) = spawned {
         tracing::error!(sid, error = %e, "agent event listener did not start");
     }
+}
+
+/// Folds a batch on the Host. `None` when the connection is no longer the current one. With a person's app (`person`) the prompts of an FSD
+/// project go to the council and a limit puts the agent to sleep, as in the desktop.
+fn take_events(host: &mut Host, sid: u64, generation: u64, batch: Vec<moe_acp::Event>, person: bool) -> Option<Vec<UiEffect>> {
+    // A batch ends at a permission request, so it is the last item of the transcript here.
+    let prompt = matches!(batch.last(), Some(moe_acp::Event::Permission { .. }));
+    // `take_events` also counts them, so a turn's end waits for the chunks the reader sent before it (card #650).
+    let taken = host.take_events(sid, generation, batch, host.i18n.lang)?;
+    let mut effects = Vec::new();
+    let mut alive = false;
+    for (asked, applied) in taken {
+        for effect in asked {
+            match effect {
+                UiEffect::QuotaHit { agent, profile } if person => host.quota_hit(agent, profile.as_deref(), moe_db::now()),
+                effect => effects.push(effect),
+            }
+        }
+        if let Applied::Taken { retry_connect } = applied {
+            alive = true;
+            if retry_connect {
+                host.send_queued(sid);
+            }
+        }
+    }
+    if person && alive {
+        if prompt
+            && let Some(idx) = host.session(sid).and_then(|s| s.t.items.len().checked_sub(1))
+            && let Some(project) = host.project_of(sid)
+        {
+            host.council_on_prompt(&project, sid, idx);
+        }
+        // Work the agent does on its own (a background task woke it) counts as activity.
+        host.edit(sid, SessionEdit::TouchActivityIfAwake);
+    }
+    Some(effects)
 }
 
 #[cfg(test)]
@@ -226,7 +326,7 @@ mod tests {
         let actor = HostActor::start(host);
         let h = actor.handle();
         let (tx, rx) = futures::channel::mpsc::unbounded();
-        listen(&h, 1, generation, rx);
+        listen(&h, None, 1, generation, rx);
         let chunk = |t: &str| moe_acp::Event::Update(serde_json::json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": t}}}));
         tx.unbounded_send(chunk("uma ")).unwrap();
         tx.unbounded_send(chunk("resposta")).unwrap();
@@ -247,7 +347,7 @@ mod tests {
         let actor = HostActor::start(Host::new());
         let h = actor.handle();
         let hub = moe_host::hub::Hub::default();
-        let pump = start(&h, hub);
+        let pump = start(&h, hub, None);
 
         let project = "/tmp/p-602";
         let id = moe_host::store::with("test: add", |db| db.add_card(&moe_db::NewCard { project: project.into(), title: "t".into(), ..Default::default() })).expect("card added");

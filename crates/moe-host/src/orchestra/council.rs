@@ -581,6 +581,18 @@ impl Host {
         card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id)
     }
 
+    /// A prompt that is still open after the rules and the mode, at `idx` of `sid` in `project`: the council answers it when it is the council's
+    /// to answer (FSD, #152).
+    pub fn council_on_prompt(&mut self, project: &Path, sid: u64, idx: usize) {
+        if let Some((question, options)) = self.form_question(sid, idx) {
+            self.council_start(project, None, Subject::Form { sid, idx, options }, question);
+            return;
+        }
+        let Some((question, card_id)) = self.permission_question(sid, idx) else { return };
+        let card = card_id.and_then(|id| self.cached_card(id));
+        self.council_start(project, card, Subject::Permission { sid, idx }, question);
+    }
+
     /// The question the council would be asked for a worker's tool-permission prompt (`idx` of its transcript) and the worker's card; `None`
     /// when the prompt is not the council's to answer (not a worker, answered, a question, or a tool the guardrails keep for the user).
     pub fn permission_question(&self, sid: u64, idx: usize) -> Option<(String, Option<i64>)> {

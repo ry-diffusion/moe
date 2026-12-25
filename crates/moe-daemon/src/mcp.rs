@@ -4,11 +4,15 @@
 //! guard) over the Host handle. A tool that is not served answers with an error that says so.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use moe_host::actor::HostHandle;
+use moe_host::terminals;
 
 use crate::DaemonError;
 use crate::ask::Ask as _;
+use crate::owner::App;
 
 /// Whether the daemon answers `tool`: the shared handler's tools (card #561 moved the board tools and `start_session` into it).
 pub fn serves(tool: &str) -> bool {
@@ -24,9 +28,13 @@ fn unavailable(tool: &str) -> String {
     }
 }
 
-pub fn listen(sock: &Path, host: HostHandle, hub: moe_host::hub::Hub) -> Result<(), DaemonError> {
+/// `app`: what serves the tools that need one (the terminals, `restart_app`).
+pub fn listen(sock: &Path, host: HostHandle, hub: moe_host::hub::Hub, app: Option<Arc<dyn App>>) -> Result<(), DaemonError> {
     moe_mcp::listen(sock, move |req, reply| {
-        let r = handle(&host, &hub, &req);
+        let r = match &app {
+            Some(app) if moe_host::mcp_board::window_only(&req.tool).is_some() => app_tool(&host, app, &req),
+            _ => handle(&host, &hub, &req),
+        };
         let _ = reply.send(r);
     })
     .map_err(|e| DaemonError::Mcp(e.to_string()))
@@ -58,4 +66,40 @@ pub fn handle(h: &HostHandle, hub: &moe_host::hub::Hub, req: &moe_mcp::Request) 
         }
     }
     served.text
+}
+
+/// The tools a daemon refuses and an app serves, on the connection's own thread: a shell may have to start, or be waited for.
+fn app_tool(h: &HostHandle, app: &Arc<dyn App>, req: &moe_mcp::Request) -> Result<String, String> {
+    tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
+    let prep = h
+        .call("mcp_prepare", {
+            let (tool, args, from, token) = (req.tool.clone(), req.args.clone(), req.from.clone(), req.token.clone());
+            move |host| host.mcp_prepare(&tool, &args, from.as_deref(), token.as_deref())
+        })
+        .ok_or("moe is closing")?;
+    prep.refused?;
+    if req.tool == "restart_app" {
+        tracing::info!(from = ?prep.auth.session, "restart requested by an agent");
+        return crate::restart::ask(h, app, prep.auth.session);
+    }
+    let sid = prep.auth.session.ok_or(terminals::NO_SESSION)?;
+    let (terms, cwd, title) = h
+        .read("terminal_tool", move |host| (host.terminals.clone(), host.session(sid).map_or_else(|| host.new_session.cwd.clone(), |s| s.cwd.clone()), host.i18n.t("panel-terminal")))
+        .ok_or("moe is closing")?;
+    let wait = if req.tool == "read_terminal" { req.args["wait_for_output_ms"].as_u64().unwrap_or(0).min(30_000) } else { 0 };
+    let new = wait == 0 || {
+        let tab = req.args["tab_id"].as_str();
+        let (before, until) = (terms.probe(sid, tab), Instant::now() + Duration::from_millis(wait));
+        loop {
+            if terms.probe(sid, tab) != before {
+                break true;
+            }
+            if Instant::now() >= until {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let text = terminals::agent_tool(&terms, &req.tool, &req.args, sid, &cwd, title)?;
+    Ok(if new { text } else { format!("[waited {wait}ms: no new output]\n\n{text}") })
 }

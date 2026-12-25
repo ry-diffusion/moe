@@ -243,7 +243,7 @@ pub fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "stop_terminal_tab", "description": "Stop what runs in a tab you opened (Ctrl-C), or close it: that ends its shell and whatever runs in it and removes it from the pane. Only tabs you opened.",
          "inputSchema": {"type": "object", "properties": {"tab_id": {"type": "string", "description": "The tab to stop: must be a tab you opened."}, "close": {"type": "boolean", "description": "Close the tab instead. Default false."}}, "required": ["tab_id"]}},
-        {"name": "restart_app", "description": "Restart Moe itself, e.g. after you rebuilt it (./bundle.sh) so the new build runs. Agents keep running and Moe reattaches; your conversation continues after the restart.",
+        {"name": "restart_app", "description": "Restart Moe itself, e.g. after you rebuilt it (./bundle.sh) so the new build runs. Agents keep running and Moe reattaches; your conversation continues after the restart. It may wait for a moment that interrupts nobody; the answer says so.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "wrap_up", "description": "Close a turn that changed files or ran commands: a 2-3 sentence recap (<=300 chars) of what is now true, including what is NOT done or verified. It becomes the session's status and the report a parent session reads.",
          "inputSchema": {"type": "object", "properties": {"recap": {"type": "string"}, "ask": {"type": "string", "description": "One decision question for the user, if any"}}, "required": ["recap"]}}

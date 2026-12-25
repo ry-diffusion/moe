@@ -1,11 +1,9 @@
 use gpui::Context;
 #[cfg(test)]
 use moe_db::Card;
-use moe_core::notice::{Button, Color, Notification, Progress};
 use crate::app::Moe;
 use moe_host::agent_event::UiEffect;
-use moe_host::orchestra::short;
-use moe_host::orchestra::autopilot::RESTART_TOAST;
+use moe_app::notices::Says;
 
 impl Moe {
     /// Runs soon, not now: callers are mid-change (`board_changed` fires inside spawn and move). The tick is the Host's (card #533): it queues
@@ -33,58 +31,21 @@ impl Moe {
 
     /// The window's half of the build and the restart: toasts, notifications and the relaunch itself.
     pub(crate) fn autopilot_effect(&mut self, effect: UiEffect, cx: &mut Context<Self>) {
-        match effect {
-            UiEffect::AutopilotLanded { cards } => self.landed_toast(&cards),
-            UiEffect::AutopilotBuildFailed { error } => {
-                let title = self.i18n.t("autopilot-build-failed");
-                self.notify_user(&title, &error, 0);
-                self.notify("autopilot-build-failed", Notification { title, body: Some(error), color: Color::Red, progress: Progress::None, sticky: true, buttons: vec![] });
-            }
-            UiEffect::RestartAnnounce { n } => {
-                let title = self.i18n.ta("autopilot-restart-toast", &[("n", (n as i64).into())]);
-                let button = Button { label: self.i18n.t("autopilot-postpone"), action: "autopilot-postpone".into() };
-                self.notify(RESTART_TOAST, Notification { title, body: None, color: Color::Accent, progress: Progress::Indeterminate, sticky: true, buttons: vec![button] });
-            }
-            UiEffect::AutopilotDiskLow { free, min, freed } => {
-                let (gb, freed_gb) = ((free >> 30) as i64, format!("{:.1}", freed as f64 / (1u64 << 30) as f64));
-                let key = if freed > 0 { "autopilot-disk-low-body-freed" } else { "autopilot-disk-low-body" };
-                let body = self.i18n.ta(key, &[("gb", gb.into()), ("need", ((min >> 30) as i64).into()), ("freed", freed_gb.into())]);
-                let title = self.i18n.t("autopilot-disk-low");
-                self.notify_user(&title, &body, 0);
-                self.notify("autopilot-disk-low", Notification { title, body: Some(body), color: Color::Amber, progress: Progress::None, sticky: true, buttons: vec![] });
-            }
-            UiEffect::AutopilotDiskBack => self.toasts.dismiss(crate::toast::APP, "autopilot-disk-low"),
-            UiEffect::RestartCancelled => self.toasts.dismiss(crate::toast::APP, RESTART_TOAST),
+        if matches!(effect, UiEffect::Restart) {
             // `restart` saves once (card #335).
-            UiEffect::Restart => cx.defer(crate::restart),
-            _ => {}
+            cx.defer(crate::restart);
+        }
+        match moe_app::notices::says(&effect, &self.i18n, |id| self.door_card_code(id)) {
+            Some(Says::Show(id, n, post)) => {
+                if let Some(post) = post.filter(|_| self.notifications) {
+                    crate::notify::post(&post);
+                }
+                self.notify(id, n);
+            }
+            Some(Says::Over(id)) => self.toasts.dismiss(crate::toast::APP, id),
+            None => {}
         }
         cx.notify();
-    }
-
-    /// "N changes landed": a macOS notification and a toast listing what is now there to try.
-    fn landed_toast(&mut self, landed: &[(i64, String, bool)]) {
-        if landed.is_empty() {
-            return;
-        }
-        let title = self.i18n.ta("autopilot-landed", &[("n", (landed.len() as i64).into())]);
-        let list = landed.iter().map(|(id, t, _)| format!("{} {t}", self.door_card_code(*id))).collect::<Vec<_>>().join("\n");
-        tracing::info!(n = landed.len(), "autopilot: a batch landed");
-        self.notify_user(&title, &short(&list, 300), landed[0].0);
-        self.notify("autopilot-landed", Notification { title, body: Some(list), color: Color::Green, progress: Progress::None, sticky: false, buttons: vec![] });
-    }
-
-    pub(crate) fn autopilot_postpone(&mut self, cx: &mut Context<Self>) {
-        self.door_autopilot_postpone();
-        self.toasts.dismiss(crate::toast::APP, RESTART_TOAST);
-        cx.notify();
-    }
-
-    /// A macOS notification (and a log line) for something that needs the person.
-    fn notify_user(&self, title: &str, body: &str, card: i64) {
-        if self.notifications {
-            crate::notify::post(&crate::notify::Note { title: title.into(), body: body.into(), target: crate::notify::Target::Card(card) });
-        }
     }
 }
 /// Records `now` as sent and says whether it differs from what was sent before (the first one always does).

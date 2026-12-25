@@ -639,12 +639,6 @@ impl Moe {
         self.door_council_decisions(project)
     }
 
-    /// Display label for `profile_id`, if it refers to an extra profile of `agent`.
-    pub fn profile_label(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<String> {
-        let pid = profile_id?;
-        self.door_profile_label(agent, pid)
-    }
-
     /// Returns the known usage limits for `(agent, profile_id)`.
     pub fn limits_for(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<moe_host::limits::PlanLimits> {
         self.door_limits_for(agent, profile_id)

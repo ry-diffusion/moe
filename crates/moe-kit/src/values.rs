@@ -59,6 +59,8 @@ pub const IC_CARET: f32 = z(10.0);
 pub const GLYPH: f32 = z(16.0);
 pub const GLYPH_MD: f32 = z(20.0);
 pub const GLYPH_LG: f32 = z(28.0);
+/// The icon of the system's menu bar, in its own points: it does not follow the scale of the window.
+pub const TRAY_ICON: f32 = 18.0;
 pub const DOT: f32 = z(8.0);
 pub const LINE: f32 = 1.0;
 

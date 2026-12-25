@@ -12,7 +12,7 @@ impl Moe {
             if lid.await == Some(true) {
                 this.update(cx, |this, _| {
                     if this.notifications {
-                        crate::notify::post(&crate::notify::Note { title: this.i18n.t("lid-warning-title"), body: this.i18n.t("lid-warning-body"), target: crate::notify::Target::Lid });
+                        crate::notify::post(&moe_app::notices::lid(&this.i18n));
                     }
                 })
                 .ok();

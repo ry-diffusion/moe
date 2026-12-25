@@ -15,10 +15,11 @@ echo wasm >assets/plugins/a.wasm; echo '{}' >assets/plugins/a.json
 tool() { cat >"$1"; chmod +x "$1"; }
 # The "compiled" app is a script that answers warm-plugins.
 tool new-moe <<<$'#!/bin/sh\nexit 0'
+tool new-rune <<<$'#!/bin/sh\n# rune\nexit 0'
 tool bin/cargo <<'S'
 #!/bin/sh
 [ "$FAIL" != compile ] || exit 1
-echo local >>built; mkdir -p target/debug; cp new-moe target/debug/moe
+echo local >>built; mkdir -p target/debug; cp new-moe target/debug/moe; cp new-rune target/debug/moe-rune
 S
 cp "$root/scripts/mac-build.sh" scripts/
 tool bin/uname <<<$'#!/bin/sh\necho Darwin'
@@ -42,6 +43,7 @@ S
 tool bin/security <<<$'#!/bin/sh\nexit 0'
 tool bin/codesign <<'S'
 #!/bin/sh
+echo "$*" >>signed
 case "$FAIL $1" in "sign --force"|"verify --verify") exit 1;; esac
 S
 # Fails only the rename that puts the new app in place.
@@ -51,8 +53,9 @@ case "$FAIL $1" in "swap "*.new) exit 1;; esac
 exec /bin/mv "$@"
 S
 
-run() { # <failing step or none> <1 when the task mac-build already made the binaries, else empty>
-  FAIL=$1 MOE_PREBUILT=$2 PROFILE=debug MOE_BUNDLE_SNAPSHOT=0 MOE_LSREGISTER=true PATH="$tmp/bin:$PATH" bash ./bundle.sh >out 2>&1
+run() { # <failing step or none> <1 when the task mac-build already made the binaries, else empty> [arguments]
+  local fail=$1 made=$2; shift 2
+  FAIL=$fail MOE_PREBUILT=$made PROFILE=debug MOE_BUNDLE_SNAPSHOT=0 MOE_LSREGISTER=true PATH="$tmp/bin:$PATH" bash ./bundle.sh "$@" >out 2>&1
 }
 previous() { rm -rf dist; mkdir -p dist/Moe.app/Contents/MacOS dist/Moe.app/Contents/Resources; echo old >dist/Moe.app/Contents/MacOS/Moe; echo old >dist/Moe.app/Contents/Resources/r; }
 only_the_app() { [ "$(ls -A dist)" = Moe.app ] || die "$1: left in dist: $(ls -A dist)"; [ ! -e target/.bundle.lock ] || die "$1: the lock stayed"; }
@@ -70,11 +73,27 @@ for prebuilt in "" 1; do
   if [ -n "$prebuilt" ]; then mkdir -p target/mac-build/debug; cp new-moe target/mac-build/debug/moe; fi
   run none "$prebuilt" || die "a good run (prebuilt '$prebuilt') failed"
   cmp -s new-moe dist/Moe.app/Contents/MacOS/Moe || die "the new binary is not in place"
+  [ ! -e dist/Moe.app/Contents/MacOS/Moe-classic ] && [ ! -e dist/Moe.app/Contents/Resources/rune-owner ] || die "the default is not the current app alone"
   [ ! -e dist/Moe.app/Contents/Resources/r ] || die "a file of the previous app stayed"
   for f in Info.plist Resources/Assets.car Resources/plugins/a.wasm; do [ -s "dist/Moe.app/Contents/$f" ] || die "no $f"; done
   only_the_app "good run"
   if [ -n "$prebuilt" ]; then [ ! -e built ] || die "compiled again"; else [ "$(cat built)" = local ] || die "not compiled here"; fi
 done
+
+# With the new interface: it is the app, and the current one is beside it, signed as the same app before the bundle is.
+previous; rm -rf built signed target/mac-build
+run none "" rune || die "a run with the new interface failed"
+cmp -s new-rune dist/Moe.app/Contents/MacOS/Moe || die "the new interface is not the app"
+cmp -s new-moe dist/Moe.app/Contents/MacOS/Moe-classic || die "the current app is not beside it"
+[ -s dist/Moe.app/Contents/Resources/rune-owner ] || die "the new interface is not told that it is Moe"
+grep -q '<string>br.com.zesmoi.moe</string>' dist/Moe.app/Contents/Info.plist || die "another identifier"
+head -1 signed | grep -q -- '--identifier br.com.zesmoi.moe .*/Moe-classic$' || die "Moe-classic is not signed first, as Moe"
+only_the_app "with the new interface"
+rm -rf before; cp -Rp dist/Moe.app before
+if run sign "" rune; then die "sign (new interface) did not fail"; fi
+diff -r before dist/Moe.app >&2 || die "a failed run with the new interface changed the previous app"
+run none "" || die "the default after it failed"
+cmp -s new-moe dist/Moe.app/Contents/MacOS/Moe && [ ! -e dist/Moe.app/Contents/MacOS/Moe-classic ] || die "the default does not bring the current app back"
 
 # A run killed between the two renames: the next one puts the previous app back before anything else.
 previous; mv dist/Moe.app dist/.Moe.app.old; mkdir dist/.Moe.app.new

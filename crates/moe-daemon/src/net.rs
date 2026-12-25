@@ -110,6 +110,7 @@ pub fn ensure_loopback(addr: SocketAddr) -> Result<SocketAddr, BindError> {
 }
 
 pub use server::{Server, start};
+pub(crate) use server::{Asked, administer, device_admin, port_command, upload_command};
 #[cfg(unix)]
 pub(crate) use server::{Acceptor, local_connection};
 
@@ -934,7 +935,7 @@ mod server {
                                         break;
                                     }
                                 } else if crate::admin::is_admin_command(&frame.command) || (session.is_local() && matches!(frame.command, Command::RevokeDevice { .. }) && cfg.remote.strong_count() > 0) {
-                                    administer(cfg, &session, hub, client.client_id(), frame, target, digest);
+                                    administer(&cfg.remote, &session, hub, Asked { cid: client.client_id(), id: frame.id, command: frame.command, target, digest: Some(digest) }, || ());
                                 } else if let Some(reply) = device_admin(&auth, &session, &frame.command) {
                                     let result = if reply.is_ok() { AuditResult::Ok } else { AuditResult::Denied };
                                     auth.audit_for(&session, kind, result, target, Some(digest));
@@ -980,7 +981,7 @@ mod server {
 
     /// The chunked-upload commands (card #730), kept here and not in the Host: a piece is a frame's worth of a device's own bytes. `Ok(None)` is
     /// a piece taken, `Ok(Some(c))` the finished upload as the command the Host stores; `None` for every other command.
-    fn upload_command(uploads: &crate::uploads::Uploads, device: &str, cmd: &Command) -> Option<Result<Option<Command>, ProtoError>> {
+    pub(crate) fn upload_command(uploads: &crate::uploads::Uploads, device: &str, cmd: &Command) -> Option<Result<Option<Command>, ProtoError>> {
         let now = Instant::now();
         match cmd {
             Command::UploadChunk { upload_id, index, data } => Some(uploads.chunk(device, upload_id, *index, data, now).map(|()| None)),
@@ -991,7 +992,7 @@ mod server {
 
     /// The port commands, answered here (the Host knows nothing of ports): `None` for every other command. The text is the audit target:
     /// the port and the process, so the log says what was forwarded (ADR 0049 section 6).
-    fn port_command(ports: &Arc<Ports>, device: &str, cmd: &Command) -> Option<Result<(Reply, String), ProtoError>> {
+    pub(crate) fn port_command(ports: &Arc<Ports>, device: &str, cmd: &Command) -> Option<Result<(Reply, String), ProtoError>> {
         let off = || ProtoError::new(ErrorCode::NotAvailable, "port forwarding is off on this daemon (it is started with --forward-ports)");
         Some(match cmd {
             Command::ForwardPort { .. } | Command::UnforwardPort { .. } if !ports.is_on() => Err(off()),
@@ -1072,19 +1073,30 @@ mod server {
         cfg.project_roots.as_ref().is_some_and(|roots| roots().iter().any(|r| path.starts_with(r)))
     }
 
-    /// Answers a command of [`crate::admin`] from a thread of its own: it may wait for the person, the network or a server's threads.
-    fn administer(cfg: &Config, session: &Session, hub: &Hub, cid: u64, frame: CommandFrame, target: Option<String>, digest: String) {
-        let (id, kind) = (frame.id, frame.command.kind());
-        let (auth, by, out, remote) = (cfg.auth.clone(), session.actor(), hub.clone(), cfg.remote.clone());
+    /// A command of [`crate::admin`], and where its answer goes.
+    pub(crate) struct Asked {
+        pub(crate) cid: u64,
+        pub(crate) id: RequestId,
+        pub(crate) command: Command,
+        pub(crate) target: Option<String>,
+        pub(crate) digest: Option<String>,
+    }
+
+    /// Answers a command of [`crate::admin`] from a thread of its own: it may wait for the person, the network or a server's threads. `told` runs
+    /// once the answer is in the hub.
+    pub(crate) fn administer(remote: &crate::remote::RemoteRef, session: &Session, hub: &Hub, asked: Asked, told: impl FnOnce() + Send + 'static) {
+        let Asked { cid, id, command, target, digest } = asked;
+        let kind = command.kind();
+        let (auth, by, out, remote) = (session.auth().clone(), session.actor(), hub.clone(), remote.clone());
         let work = move || {
             let answer = match remote.upgrade() {
-                Some(remote) => crate::admin::answer(&remote, &by, &frame.command),
+                Some(remote) => crate::admin::answer(&remote, &by, &command),
                 None => Err(ProtoError::new(ErrorCode::NotAvailable, "this Moe does not answer for its devices here")),
             };
             // The person's own look at the page is no news in the history the page shows.
-            let quiet = matches!(by, crate::auth::Actor::Local) && matches!(frame.command, Command::GetRemoteAccess | Command::ListDeviceHistory { .. } | Command::ListConnections | Command::ListMachines);
+            let quiet = matches!(by, crate::auth::Actor::Local) && matches!(command, Command::GetRemoteAccess | Command::ListDeviceHistory { .. } | Command::ListConnections | Command::ListMachines);
             if !quiet {
-                auth.audit_by(&by, kind, if answer.is_ok() { AuditResult::Ok } else { AuditResult::Error }, target, Some(digest));
+                auth.audit_by(&by, kind, if answer.is_ok() { AuditResult::Ok } else { AuditResult::Error }, target, digest);
             }
             let event = match answer {
                 Ok(reply) => Event::Reply { id, reply },
@@ -1094,6 +1106,7 @@ mod server {
                 }
             };
             out.tell(cid, event, now_ms());
+            told();
         };
         if let Err(e) = std::thread::Builder::new().name("moe-devices".into()).spawn(work) {
             hub.tell(cid, Event::Error { id: Some(id), error: ProtoError::new(ErrorCode::Internal, e.to_string()) }, now_ms());
@@ -1101,7 +1114,7 @@ mod server {
     }
 
     /// The commands about devices, answered here (the Host knows nothing of them). `None` for every other command.
-    fn device_admin(auth: &Auth, session: &Session, cmd: &Command) -> Option<Result<Reply, ProtoError>> {
+    pub(crate) fn device_admin(auth: &Auth, session: &Session, cmd: &Command) -> Option<Result<Reply, ProtoError>> {
         let failed = crate::admin::admin_error;
         // The names and the addresses of the devices are for who controls this Moe (ADR 0143).
         let full = session.scope_now().is_ok_and(|s| s == Scope::Control);

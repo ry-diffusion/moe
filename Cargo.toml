@@ -43,6 +43,7 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # shell (crates/moe) adds back so its feature set is exactly what it was.
 gpui = { package = "gpui-kit", version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "syntect"] }
 moe-acp = { path = "crates/moe-acp" }
+moe-app = { path = "crates/moe-app" }
 moe-core = { path = "crates/moe-core" }
 moe-i18n = { path = "crates/moe-i18n" }
 moe-kit = { path = "crates/moe-kit" }
@@ -61,6 +62,7 @@ moe-figcraft = { path = "crates/moe-figcraft" }
 moe-rune = { path = "crates/moe-rune" }
 # The new interface's SDK (ADR 0135): one commit for every Rune crate, never a branch. Changing the rev is a decision of its own.
 rune = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d", default-features = false, features = ["chart", "syntax", "markdown", "menu", "shell-layout"] }
 rune-fx = { git = "https://github.com/anomalyco/rune", rev = "7d60e8884d949d1505c244747f0b298602a3991d" }
 # bundled: no system SQLite needed; the same file is shared by the app, plugin host and MCP.

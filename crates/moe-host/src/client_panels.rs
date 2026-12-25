@@ -104,7 +104,7 @@ impl Host {
 
     /// A Host without a window closes the tabs of ended runs itself; the window knows what is on its screen and does it there.
     pub(crate) fn close_ended_tabs(&self) {
-        if self.headless {
+        if self.headless || self.closes_tabs {
             self.terminals.lock().close_ended(&run_task::tracked(), None);
         }
     }

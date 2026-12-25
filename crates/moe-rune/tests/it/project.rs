@@ -3,8 +3,9 @@
 
 use std::path::PathBuf;
 
+use moe_core::notice::{Button, Color, Notification, Progress};
 use moe_proto::client::Link;
-use moe_proto::{Command, LayoutOp, Slot};
+use moe_proto::{Command, LayoutOp, Notice, Slot};
 use moe_rune::app::{Connection, State, Surface, app};
 use moe_rune::bare::Bare;
 use moe_rune::fixture::{Scenario, TestHost, window};
@@ -791,4 +792,45 @@ fn an_open_notice_is_answered_or_dismissed_and_stays_when_the_host_refuses() {
         assert_eq!(get(&rt, press_on).is_some(), refused, "{press_on}");
         assert_eq!(says(&rt, "Esse aviso já saiu."), usize::from(refused));
     }
+}
+
+#[test]
+fn what_the_owner_tells_shows_in_the_corner_until_it_is_over() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open(&host);
+    let notice = |id: &str, progress, buttons| Notice {
+        owner: "Moe".into(),
+        id: id.into(),
+        notice: Notification {
+            title: format!("Aviso {id}"),
+            body: None,
+            color: Color::Accent,
+            progress,
+            sticky: true,
+            buttons,
+        },
+        at: 0,
+        open: true,
+    };
+    let postpone = Button {
+        label: "Adiar".into(),
+        action: "later".into(),
+    };
+    let restarts = notice("restart", Progress::Indeterminate, vec![postpone]);
+    // Progress with nothing to press is the title bar's.
+    let runs = notice("runs", Progress::Fraction(0.5), vec![]);
+    rt.update(|s, _| s.shows(vec![restarts, runs]));
+    run(&mut rt, 0.5);
+    assert_eq!(says(&rt, "Aviso restart"), 1);
+    assert_eq!(says(&rt, "Aviso runs"), 0);
+    click(&mut rt, "said-later-Moe-restart");
+    let answer = Command::ActNotice {
+        owner: "Moe".into(),
+        id: "restart".into(),
+        action: "later".into(),
+    };
+    assert_eq!(host.wrote(), [answer]);
+    rt.update(|s, _| s.shows(vec![]));
+    run(&mut rt, 1.0);
+    assert_eq!(says(&rt, "Aviso restart"), 0);
 }
