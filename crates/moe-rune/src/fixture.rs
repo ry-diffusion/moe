@@ -419,7 +419,6 @@ pub(crate) fn searches(s: &mut State, scenario: Scenario) {
     });
 }
 
-/// Something was done to a session by the person, over an open conversation. On a remote Host when not `here`.
 /// What a Host tells every window.
 pub(crate) fn told(event: Event) -> Envelope {
     Envelope {
@@ -430,6 +429,7 @@ pub(crate) fn told(event: Event) -> Envelope {
     }
 }
 
+/// Something was done to a session by the person, over an open conversation. On a remote Host when not `here`.
 pub(crate) fn act(s: &mut State, here: bool, then: fn(&mut State, f64)) {
     let host = TestHost::new(Scenario::Ready);
     host.with(|h| {
