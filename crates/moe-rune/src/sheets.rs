@@ -186,6 +186,12 @@ impl Sheets {
                 }
                 vec![Read::Machines]
             }
+            // What holds the cards of the board is another thing now.
+            Command::SetWorkerLimit { .. } | Command::SetTaskPlace { .. }
+                if self.machines.shown().is_some() =>
+            {
+                vec![Read::Machines]
+            }
             Command::WatchPr { project, .. } => vec![Read::Watchers(project.clone())],
             Command::PauseWatcher { .. } | Command::RemoveWatcher { .. } => again(Read::Watchers),
             Command::CouncilOverturn { decision } => {

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use moe_core::machines::{Machine, ProjectLoad, Usage};
 use serde::{Deserialize, Serialize};
 
 /// A frame of a design document, as MCP `board_link_design` names it.
@@ -227,9 +228,25 @@ pub struct MachineWorkers {
     pub limit: u32,
     /// Workers building now.
     pub running: u32,
-    /// The tasks that run there, and then the ones that wait for it. Not told of the host's own computer.
+    /// The tasks that run there, and then the ones that wait for it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<MachineTask>,
+    /// The projects whose workers and tasks go there. `None`: this Host is from before they were told (MOE-1233).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<ProjectLoad>>,
+    /// How busy it is. Only told of the host's own computer, the one it can look at without connecting anywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
+    /// `macos` or `linux`, when the host knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+}
+
+impl MachineWorkers {
+    /// As the rules of what holds a worker look at it.
+    pub fn load(&self) -> Machine<'_> {
+        Machine { running: self.running, limit: self.limit, projects: self.projects.as_deref(), cpu_full: self.usage.is_some_and(|u| u.cpu_full) }
+    }
 }
 
 /// A task on a machine.
@@ -239,10 +256,31 @@ pub struct MachineTask {
     pub name: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// What it waits for (`moe_core::machines::task_wait`): `tasks`, `checks`, `processor`, `memory`, `disk`, `card` or `approval`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<String>,
+    /// The project it is of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// `ListMachineWorkers`: the host's own computer first, then the listed machines by name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineWorkersList {
     pub machines: Vec<MachineWorkers>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a Host from before MOE-1233 says is still read, and is not taken for "no project".
+    #[test]
+    fn the_workers_of_an_older_host_are_read() {
+        let old = r#"{"machines":[{"machine":"devbox","limit":6,"running":4,"tasks":[{"name":"test DEMO-7","waits":true}]}]}"#;
+        let all: MachineWorkersList = serde_json::from_str(old).unwrap();
+        let m = &all.machines[0];
+        assert_eq!((&m.projects, m.usage, &m.system, &m.tasks[0].wait), (&None, None, &None, &None));
+        assert_eq!(serde_json::to_string(&all).unwrap(), old, "and nothing is added when it is said again");
+    }
 }

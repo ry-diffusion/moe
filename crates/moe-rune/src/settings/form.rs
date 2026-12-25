@@ -42,6 +42,7 @@ pub struct Form {
     thinking: bool,
     /// What the question that is open is about to send.
     pub(crate) doubt: Option<Command>,
+    pub machines: crate::machines::Lists,
 }
 
 impl Form {
@@ -376,6 +377,10 @@ pub(crate) fn asks(command: &Command) -> Option<([&'static str; 3], &str)> {
                 "set-machines-remove",
             ],
             &machine.name,
+        ),
+        Command::SetTaskPlace { project, .. } => (
+            ["set-ask-place", "set-ask-place-lost", "set-ask-place-yes"],
+            project,
         ),
         Command::EditConnections {
             edit: ConnectionEdit::Remove { address },

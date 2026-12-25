@@ -147,3 +147,40 @@ fn one_autopilot_tick_fills_each_machine_only_to_its_limit() {
         store::set_setting("test: autopilot", &format!("autopilot:{}", project_key(&p)), "0");
     }
 }
+
+/// Card MOE-1233: the page's numbers are the ones the refusal is made of, and the project that moves takes its workers along; none stops.
+#[test]
+fn the_page_says_what_the_refusal_says_before_and_after_a_project_moves() {
+    use moe_core::machines::{Hold, Machine, ProjectLoad};
+    set_machine_limit("page-a", 2);
+    set_machine_limit("page-b", 9);
+    let (full, other) = (project("page-full", "page-a"), project("page-other", "page-a"));
+    set_wip_limit(&full, 2);
+    let running = [building(&full), building(&full)];
+    let (own, theirs) = (add(&full, "own"), add(&other, "theirs"));
+    let on = |machine: &str| {
+        let mut h = host();
+        h.projects = vec![full.clone(), other.clone()];
+        h.projects_by_machine().remove(machine).unwrap_or_default()
+    };
+    let load = |p: &Path, n, limit| ProjectLoad { project: project_key(p), running: n, taken: n, limit, waiting: 0 };
+    let here = on("page-a");
+    assert_eq!(here, [load(&full, 2, 2), load(&other, 0, 3)]);
+    let m = Machine { running: 2, limit: 2, projects: Some(&here), cpu_full: false };
+    assert!(matches!(m.hold(&project_key(&full)), Some(Hold::Project { .. })));
+    assert!(refused(&full, own).unwrap().contains("(workers 2/2"), "its own limit, looked at first");
+    assert!(matches!(m.hold(&project_key(&other)), Some(Hold::Machine { .. })));
+    assert!(refused(&other, theirs).unwrap().contains("page-a 2/2"));
+
+    set_environment(&full, Some("page-b"));
+    assert_eq!((on("page-a"), on("page-b")), (vec![load(&other, 0, 3)], vec![load(&full, 2, 2)]));
+    assert!(running.iter().all(|id| card(*id).in_wip()), "no worker stops");
+    assert_eq!(refused(&other, theirs), None, "and the place it left is free");
+}
+
+/// Card MOE-1233: read off the calm machine of the tests.
+#[test]
+fn this_computer_says_how_busy_it_is() {
+    let u = moe_host::task_queue::usage();
+    assert!(u.cpu <= 100 && !u.cpu_full && u.memory_total > 0 && u.memory_free <= u.memory_total, "{u:?}");
+}

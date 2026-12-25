@@ -29,6 +29,7 @@ use crate::board::{self, LaneOf, Over, key};
 use crate::cards::Card;
 use crate::commands::menu_at;
 use crate::load::{Load, LoadError};
+use crate::machines;
 use crate::model::{Patience, Read};
 use crate::project;
 use crate::tree::{running, unix_now};
@@ -375,7 +376,7 @@ fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
             s.board.at,
             s.surface == Some(Surface::CardMenu),
             dropped(s),
-            board::picked(s),
+            (board::picked(s), machines::seen(s)),
         ));
     area.child(cards)
 }
@@ -526,6 +527,13 @@ pub(super) fn members(s: &State, k: &Kit, pack: &Card) -> Vec<El> {
     board::members(s, pack.id).into_iter().map(line).collect()
 }
 
+/// The limit it waits for, in words.
+pub(super) fn held(s: &State, c: &Card) -> Option<String> {
+    let (machine, hold) = machines::holds(s, c)?;
+    let why = machines::hold(s, &machine.machine, &hold);
+    Some(s.i18n.ta("machine-waits", &[("why", why.into())]))
+}
+
 fn card(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
     let i = &s.i18n;
     let of = board::members(s, c.id);
@@ -543,11 +551,21 @@ fn card(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
         s.model.pending.iter().any(|p| {
             p.patience != Patience::Quiet && crate::writes::card_of(&p.command) == Some(c.id)
         });
+    // A chip is one line that is cut: the limit is said where it can take two.
+    let mut chips = chips(s, k, c);
+    let mut note = Some(c.note.clone()).filter(|n| !n.is_empty());
+    if let Some(held) = held(s, c) {
+        if note.is_some() {
+            chips.push(look::chip(k, None, held, Tone::Neutral));
+        } else {
+            note = Some(held);
+        }
+    }
     let look = look::Card {
         code: c.code.clone(),
         title: c.title.clone(),
-        note: Some(c.note.clone()).filter(|n| !n.is_empty()),
-        chips: chips(s, k, c),
+        note,
+        chips,
         about: about(s, k, c),
         worker: worker(s, c),
         bundle,
@@ -595,9 +613,10 @@ fn acts(s: &State, k: &Kit, c: &Card) -> Vec<El> {
         Some(button(k, &key, look).focus_group_item(false).help(help))
     };
     let start = one("card-start", board::starts(s, c), false);
+    let held = one("card-limit", machines::holds(s, c).is_some(), false);
     let local = s.model.local;
     let integrate = one("card-integrate", board::integrates(s, c), !local);
-    start.into_iter().chain(integrate).collect()
+    [start, held, integrate].into_iter().flatten().collect()
 }
 
 /// The ⋯ of a card. The keyboard has Shift+F10 on the card, and the search.

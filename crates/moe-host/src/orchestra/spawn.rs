@@ -139,7 +139,8 @@ impl Host {
     /// Whether the project's worker slots are full (the number `wip_refusal` compares), or the ones of its machine are (card MOE-1175).
     pub fn wip_full(&self, project: &Path) -> bool {
         let key = project_key(project);
-        self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64 >= wip_limit(project) || MachineLoad::of(&self.cards_sorted, project).full()
+        let taken = self.cards_sorted.iter().filter(|c| c.project == key && c.in_wip()).count() as i64;
+        moe_core::machines::is_full(taken, Some(wip_limit(project))) || MachineLoad::of(&self.cards_sorted, project).full()
     }
 
     /// The answer of a spawn that joined the queue: never an error, the place in line (and why, when the card could not start at once).
