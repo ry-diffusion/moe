@@ -1,7 +1,9 @@
 //! The rows of the sidebar, with the measures and the colours of the current one (`crates/moe-ui/src/sidebar.rs`), and the summary that shows
 //! beside a row.
 
-use rune::{Color, El, TextStyle, col, el, icon, row, text};
+use rune::{
+    Color, Cycle, El, Image, LoopSpec, SurfaceFit, TextStyle, col, el, icon, row, text,
+};
 use rune_kit::{HoverCard, Kit, Placement, State};
 
 use crate::button::pressable;
@@ -11,14 +13,16 @@ use crate::motion::{fade, grow_last, moves};
 use crate::values::{
     AVATAR, AVATAR_RADIUS, AVATAR_TEXT, CHAT_ICON, DOT_ROW, DROP_LINE, GLYPH, GLYPH_MD, IC_CARET,
     IC_XS, LINE, MARK_LEFT, MARK_W, PAD_AGENT, PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON,
-    RAD_MD, RAD_ROW, RAD_SM, REST, REST_AWAY, ROW_AGENT, ROW_LIST, SECTION_H, SP_1, SP_2, SP_3,
-    SP_4, SP_5, SUMMARY_W, initial_fill,
+    PULSE, PULSE_PERIOD, PULSE_STEPS, RAD_MD, RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY,
+    ROW_AGENT, ROW_LIST, SECTION_H, SP_1, SP_2, SP_3, SP_4, SP_5, SUMMARY_W, initial_fill,
 };
 
-/// What a row says at a glance. It is never moving: a still window asks for no frame.
+/// What a row says at a glance. Only the dot of what is at work moves, so a still window asks for no frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sign {
     Dot(Tone),
+    /// The dot of what is at work, which breathes.
+    Working,
     Check,
 }
 
@@ -58,6 +62,14 @@ pub struct TreeRow {
     pub calls: Option<String>,
     /// Quiet words at the end; an agent's are on its second line.
     pub note: Option<String>,
+    /// The model of a card's agent, first on its second line.
+    pub model: Option<String>,
+    /// When the usage limit that holds its work ends.
+    pub reset: Option<String>,
+    /// How long ago something happened in it.
+    pub ago: Option<String>,
+    /// A project whose orchestrator failed: a red dot before what it says.
+    pub failed: bool,
     pub selected: bool,
     /// It is one of the ones selected to do something to all of them.
     pub picked: bool,
@@ -78,6 +90,10 @@ impl TreeRow {
             sign: None,
             calls: None,
             note: None,
+            model: None,
+            reset: None,
+            ago: None,
+            failed: false,
             selected: false,
             picked: false,
             saving: false,
@@ -94,9 +110,25 @@ pub fn dot(k: &Kit, tone: Tone) -> El {
         .a11y_hidden()
 }
 
+/// A dot that breathes while what it is of goes on; still, and at full strength, with Reduce Motion.
+pub fn working_dot(k: &Kit) -> El {
+    let dot = dot(k, Tone::Accent);
+    if moves(k).reduced {
+        return dot;
+    }
+    dot.looping(LoopSpec::cycle(Cycle {
+        period: PULSE_PERIOD,
+        phase: 0.0,
+        stops: &PULSE,
+        still: 1.0,
+        fps: PULSE_STEPS / PULSE_PERIOD,
+    }))
+}
+
 fn sign(k: &Kit, s: Sign) -> El {
     match s {
         Sign::Dot(tone) => dot(k, tone),
+        Sign::Working => working_dot(k),
         Sign::Check => icon(&icons::CHECK, IC_XS)
             .color(k.c.success.fg)
             .a11y_hidden(),
@@ -115,7 +147,15 @@ fn letters(size: f32, radius: f32, words: String, font: TextStyle, on: Color, fi
         .a11y_hidden()
 }
 
-/// `sidebar_list.rs`, `project_icon_sized`: the folder's initial. shortcut: the logo of a project is not in what the Host says yet.
+/// `sidebar_list.rs`, `project_icon_sized`: a project's logo, in the square of its initial.
+pub fn logo(image: &Image, size: f32) -> El {
+    el().size(size, size)
+        .radius(size * 0.28)
+        .pixels_fit(image.pixels(), SurfaceFit::Fill)
+        .a11y_hidden()
+}
+
+/// `sidebar_list.rs`, `project_icon_sized`: the folder's initial, for a project without a logo.
 pub(crate) fn initial(k: &Kit, folder: &str, size: f32) -> El {
     let first = folder.chars().next().map(|c| c.to_uppercase().to_string());
     let font = TextStyle::new(size * 0.6, 700.0).lh(size);
@@ -225,6 +265,7 @@ pub fn tree_row(
     key: &str,
     r: &TreeRow,
     fold: Option<El>,
+    image: Option<&Image>,
     end: Option<El>,
 ) -> El {
     let section = r.of == Of::Section;
@@ -255,7 +296,13 @@ pub fn tree_row(
     let slot = |e: El| row().size(GLYPH_MD, GLYPH_MD).center().child(e);
     let (height, start, before) = match &r.of {
         Of::Section => (SECTION_H, SP_2, None),
-        Of::Project(folder) => (ROW_LIST, SP_2, Some(initial(k, folder, PROJECT_ICON))),
+        Of::Project(folder) => {
+            let drawn = image.filter(|i| i.is_ready()).map_or_else(
+                || initial(k, folder, PROJECT_ICON),
+                |i| logo(i, PROJECT_ICON),
+            );
+            (ROW_LIST, SP_2, Some(drawn))
+        }
         Of::Chat => {
             let faint = if r.selected { lit } else { k.c.text_faint };
             let drawn = icon(&icons::CHAT_CIRCLE, CHAT_ICON).color(faint);
@@ -287,6 +334,24 @@ pub fn tree_row(
     let calls = r.calls.as_ref().map(|s| small(s, k.c.warning.fg));
     let note = r.note.as_ref().map(|s| small(s, k.c.text_faint));
     let sign = r.sign.map(|s| sign(k, s));
+    let faint = if r.selected || r.picked {
+        k.c.text_muted
+    } else {
+        k.c.text_faint
+    };
+    let ago = r.ago.as_ref().map(|s| small(s, faint));
+    let model = r
+        .model
+        .as_ref()
+        .map(|s| small(s, faint).truncate().min_w(0.0).shrink());
+    let reset = r.reset.as_ref().map(|s| {
+        let clock = icon(&icons::CLOCK, RESET_ICON)
+            .color(k.c.warning.fg)
+            .a11y_hidden();
+        let words = small(s, k.c.warning.fg);
+        row().gap(SP_1).items_center().child(clock).child(words)
+    });
+    let failed = r.failed.then(|| dot(k, Tone::Danger).key("failed"));
     let line = || row().w_full().min_w(0.0).gap(SP_2).items_center();
     let inside = match r.of {
         Of::Section => line()
@@ -304,15 +369,20 @@ pub fn tree_row(
                 .children(before)
                 .child(title.grow(1.0))
                 .children(note)
+                .children(reset)
+                .children(failed)
                 .children(sign)
                 .children(end)
         }
         Of::Agent(_) => {
             let under = line()
+                .children(model)
                 .children(end)
+                .children(reset)
                 .child(el().grow(1.0))
                 .children(calls)
-                .children(note);
+                .children(note)
+                .children(ago);
             let words = col()
                 .grow(1.0)
                 .shrink()
@@ -328,6 +398,8 @@ pub fn tree_row(
             .children(calls)
             .children(note)
             .children(end)
+            .children(reset)
+            .children(ago)
             .children(sign),
     };
     let over = r.drop.map(|d| {

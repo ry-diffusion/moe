@@ -75,6 +75,7 @@ Points are units × 1.2. Read from the source by the test (`--no-capture` prints
 | avatar | `sidebar_footer.rs` | 18 | 21.6 | 21.6 |
 | avatar radius | `sidebar_footer.rs` | 4.5 | 5.4 | 5.4 |
 | avatar letters | `sidebar_footer.rs` | 8.5 | 10.2 | 10.2 |
+| reset icon (MOE-1179) | `sidebar.rs` | 11 | 13.2 | 13.2 |
 | project dialog | `dialogs.rs` | 460 | 552.0 | 552.0 |
 | session menu | `chrome.rs` | 260 | 312.0 | 312.0 |
 | new menu | `sidebar_top.rs` | 230 | 276.0 | 276.0 |
@@ -128,14 +129,13 @@ The places, measured in the drawn window by `the_frame_and_the_sidebar_have_the_
 
 ## Differences that stay
 
-- The dots do not pulse: a still window asks for no frame.
-- No time, usage limit or project logo in a row: the protocol does not send them. No model either: what the app keeps of a card does not have it yet. An agent's second line has the card's code and its state.
-- A session that failed has no red dot: the protocol does not say that a session failed.
+- An agent's second line has the card's state in words, where the current one has the state's badge. An archived agent keeps its two lines.
 - A session that finished and was not opened has a small check instead of the dot (from ADR 0145).
 - The reason in a notice wraps instead of being cut.
 - The sidebar is solid; the current one is slightly see-through on a Mac.
-- The person's name is "Você": the protocol does not send the name.
 - The differences of the menus are in ADR 0153 (sessions) and ADR 0156 (projects and groups). A card's worker and reviewer are two rows with no header over them.
+
+Since MOE-1179 the Host sends the time, the usage limit, the project's logo, the model, the failure and the person's name, and the rows show them where the current interface does. The dot of what is at work breathes as the current one does (`pulse_animation`: a second, eight steps; `moe-kit` compares the values with that file), and holds still with Reduce Motion. A still window still asks for no frame: the times are said again every thirty seconds.
 
 ## Options considered
 

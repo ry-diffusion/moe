@@ -19,6 +19,7 @@ pub mod migrate;
 pub mod notice;
 pub mod orchestrator;
 pub mod permrules;
+pub mod person;
 pub mod persona;
 pub mod present;
 pub mod private;

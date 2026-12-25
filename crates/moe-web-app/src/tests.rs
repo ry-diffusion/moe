@@ -65,7 +65,7 @@ impl Client for Scripted {
                 let all = items();
                 let end = before.unwrap_or(all.len());
                 let start = end.saturating_sub(limit.min(3));
-                Reply::TranscriptPage(TranscriptPage { items: all[start..end].to_vec(), total: all.len(), has_more: start > 0, loaded: true })
+                Reply::TranscriptPage(TranscriptPage { items: all[start..end].to_vec(), total: all.len(), has_more: start > 0, loaded: true, ..Default::default() })
             }
             _ => Reply::Ack,
         };

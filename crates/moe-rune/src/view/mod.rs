@@ -297,6 +297,7 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Branches(_)
         | Read::Notices
         | Read::Picture(_)
+        | Read::Logo(_)
         | Read::Tasks(_)
         | Read::Queue(_) => "read-retry",
         Read::Github(_) => "github-retry",

@@ -129,7 +129,7 @@ impl Client for FakeDaemon {
                 let all: Vec<IndexedItem> = transcript(&session_id).into_iter().enumerate().map(|(index, item)| IndexedItem { index, item }).collect();
                 let end = before.unwrap_or(all.len()).min(all.len());
                 let start = end.saturating_sub(limit);
-                Reply::TranscriptPage(TranscriptPage { items: all[start..end].to_vec(), total: all.len(), has_more: start > 0, loaded: true })
+                Reply::TranscriptPage(TranscriptPage { items: all[start..end].to_vec(), total: all.len(), has_more: start > 0, loaded: true, ..Default::default() })
             }
             _ => Reply::Ack,
         };

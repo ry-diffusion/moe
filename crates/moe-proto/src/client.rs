@@ -660,7 +660,7 @@ mod reset_tests {
 
     fn page(items: &[&str]) -> Reply {
         let list = items.iter().enumerate().map(|(index, t)| IndexedItem { index, item: agent(t) }).collect();
-        TranscriptPage { items: list, total: items.len(), has_more: false, loaded: true }.into()
+        TranscriptPage { items: list, total: items.len(), has_more: false, loaded: true, ..Default::default() }.into()
     }
 
     /// Feeds the newest page of `key` the way a client does: `wanted`, `sent`, the host's answer.

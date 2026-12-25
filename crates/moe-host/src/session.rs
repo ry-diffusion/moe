@@ -339,13 +339,7 @@ pub fn git_branch(dir: &std::path::Path) -> Option<String> {
 
 /// "<1m", "18m", "11h", "3d" since `t` (avoids ticking seconds like a running timer).
 pub fn ago(t: std::time::SystemTime) -> String {
-    let s = t.elapsed().map_or(0, |d| d.as_secs());
-    match s {
-        0..60 => "<1m".into(),
-        60..3600 => format!("{}m", s / 60),
-        3600..86_400 => format!("{}h", s / 3600),
-        _ => format!("{}d", s / 86_400),
-    }
+    moe_core::text::elapsed(t.elapsed().map_or(0, |d| d.as_secs()))
 }
 
 impl Session {

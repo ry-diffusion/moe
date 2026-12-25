@@ -53,6 +53,16 @@ pub fn exists(dir: &Path, ref_name: &str) -> bool {
     git_out(dir, &["rev-parse", "--verify", "--quiet", ref_name], &[]).is_ok()
 }
 
+/// The indexes of the messages of this session that have a checkpoint in `dir`'s repository; none when it is no git folder.
+pub fn indexes(dir: &Path, session_key: &str) -> std::collections::HashSet<usize> {
+    if !dir.is_dir() {
+        return Default::default();
+    }
+    let prefix = format!("refs/moe/checkpoints/{}/", sanitize(session_key));
+    let out = git_out(dir, &["for-each-ref", "--format=%(refname)", &prefix], &[]).unwrap_or_default();
+    out.lines().filter_map(|l| l.strip_prefix(&prefix)?.parse().ok()).collect()
+}
+
 /// A path for an index of our own, with nothing there yet.
 fn temp_index() -> std::path::PathBuf {
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);

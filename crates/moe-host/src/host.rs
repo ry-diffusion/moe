@@ -276,6 +276,8 @@ pub struct Host {
     pub worktrees: HashMap<PathBuf, Vec<crate::projects::Worktree>>,
     /// Discovered icon per project (`None` while it is being looked up or when there is none).
     pub project_icons: HashMap<PathBuf, Option<PathBuf>>,
+    /// The logos that were sent to a client, by file.
+    pub(crate) logos: std::sync::Mutex<HashMap<PathBuf, crate::projects::Logo>>,
     /// Per-project orchestrator settings read from SQLite (version of the board it was read at, when, the values).
     // ---- sleeps, keep-awake and check watches (card #449, stage 3) ----
     /// Agents asleep on a plan limit and until when (card #151); persisted in the db.
@@ -417,6 +419,7 @@ impl Host {
             file_blob_window: std::sync::Mutex::default(),
             worktrees: HashMap::new(),
             project_icons: HashMap::new(),
+            logos: std::sync::Mutex::default(),
             sleeps: moe_core::sleep::Sleeps::default(),
             limit_mode: moe_core::sleep::LimitMode::default(),
             sleep_probing: std::collections::BTreeSet::new(),

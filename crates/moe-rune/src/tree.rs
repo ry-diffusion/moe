@@ -61,6 +61,8 @@ pub enum Row {
         orchestrator: Option<String>,
         /// What that one says, whether the row is open or not.
         own: Mark,
+        /// Of the orchestrator: when something last happened in it, when its usage limit ends and whether it failed.
+        times: Times,
         folded: bool,
         mark: Mark,
     },
@@ -76,6 +78,9 @@ pub enum Row {
         agent: String,
         /// It has not taken a turn yet.
         fresh: bool,
+        /// The model of a card's worker.
+        model: Option<String>,
+        times: Times,
         mark: Mark,
         archived: bool,
     },
@@ -88,6 +93,24 @@ pub enum Row {
     },
     /// An open row with nothing in it. It has the key of that row.
     Nothing { of: String },
+}
+
+/// What a row says of the time and of trouble, from what the Host sent. Unix seconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Times {
+    pub last: Option<i64>,
+    pub asleep_until: Option<i64>,
+    /// Its agent failed, and it is not at work again.
+    pub failed: bool,
+}
+
+pub fn times_of(s: &SessionInfo) -> Times {
+    let place = s.place.as_ref();
+    Times {
+        last: place.and_then(|p| p.last_activity),
+        asleep_until: place.and_then(|p| p.asleep_until),
+        failed: place.is_some_and(|p| p.failed) && !running(s),
+    }
 }
 
 pub const SESSION: &str = "session-";
@@ -249,6 +272,13 @@ pub fn build(look: &Look) -> Vec<Row> {
         worker: worker(s),
         agent: s.agent.clone(),
         fresh: s.turns == 0,
+        model: s
+            .place
+            .as_ref()
+            .filter(|p| p.role == "worker")
+            .and_then(|p| p.model.clone())
+            .filter(|m| !m.is_empty()),
+        times: times_of(s),
         mark,
         archived: archived(s),
     };
@@ -274,7 +304,7 @@ pub fn build(look: &Look) -> Vec<Row> {
         let up = if seen { Mark::Quiet } else { mark };
         under.mark = under.mark.max(up);
         if orchestrates(s) && s.cwd == project && listed(&project) {
-            under.orchestrator = Some((s.session_id.clone(), mark));
+            under.orchestrator = Some((s.session_id.clone(), mark, times_of(s)));
         } else if worker(s) {
             under
                 .workers
@@ -342,7 +372,7 @@ struct Under {
     sessions: Vec<Row>,
     /// Whether it is at work, what it tells the rows above it, and its row.
     workers: Vec<(bool, Mark, Row)>,
-    orchestrator: Option<(String, Mark)>,
+    orchestrator: Option<(String, Mark, Times)>,
     mark: Mark,
     recent: bool,
 }
@@ -360,11 +390,15 @@ fn push_project(
     let [closed, opened] = layout.map_or([false; 2], |l| [l.is_closed(&path), l.is_opened(&path)]);
     let by_itself = project_folded(closed, opened, under.recent);
     let folded = everything && look.folds.get(&key).copied().unwrap_or(by_itself);
-    let (orchestrator, own) = under.orchestrator.unzip();
+    let (orchestrator, own, times) = match under.orchestrator {
+        Some((id, own, times)) => (Some(id), own, times),
+        None => (None, Mark::default(), Times::default()),
+    };
     let alone = orchestrator.is_none();
     out.push(Row::Project {
         orchestrator,
-        own: own.unwrap_or_default(),
+        own,
+        times,
         name: project_name(&path, look.projects),
         code: look.projects.and_then(|p| p.codes.get(&path)).cloned(),
         path: path.clone(),

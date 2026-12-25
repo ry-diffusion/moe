@@ -347,7 +347,7 @@ fn bench_open_session() {
             let total = loaded.items.len();
             let start = total.saturating_sub(FIRST_PAGE);
             let page: Vec<moe_proto::IndexedItem> = loaded.items.skip_to(start).enumerate().map(|(i, item)| moe_proto::IndexedItem { index: start + i, item: item.clone() }).collect();
-            let reply = moe_proto::TranscriptPage { items: page, total, has_more: start > 0, loaded: true };
+            let reply = moe_proto::TranscriptPage { items: page, total, has_more: start > 0, loaded: true, ..Default::default() };
             let bytes = serde_json::to_string(&reply).map_or(0, |s| s.len());
             let mut mirror = crate::client::SessionMirror::default();
             let info = moe_proto::SessionInfo { session_id: key.clone(), title: String::new(), agent: "claude".into(), cwd: String::new(), status: moe_proto::SessionStatus::Idle, parent: None, plan: vec![], last_message: None, turns: 0, tokens: 0, place: None };

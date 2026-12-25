@@ -43,6 +43,8 @@ pub const VERB_AFTER: f64 = moe_i18n::THINKING_VERB_MS as f64 / 1000.0;
 pub const PAGE: usize = 200;
 /// The most conversations a search brings. With more than this the words are too few to choose by.
 pub const HITS: usize = 30;
+/// The time a row says is looked at again this often.
+pub const CLOCK_EVERY: f64 = 30.0;
 /// One letter is in every conversation.
 const LETTERS: usize = 2;
 /// How many notices are shown; the oldest leaves first.
@@ -57,6 +59,8 @@ pub enum Read {
     /// The page of a conversation that ends before this item.
     Older(String, usize),
     Picture(Picture),
+    /// The logo of a project, by the SHA-256 the Host named.
+    Logo(String),
     /// The runs of `run_task` of a session and the queues they are in.
     Tasks(String),
     /// The messages of a session that wait for its agent.
@@ -110,6 +114,7 @@ impl Read {
                 limit: OLDER_PAGE,
             },
             Read::Picture(picture) => picture.command(),
+            Read::Logo(sha256) => Picture::Content(sha256.clone()).command(),
             Read::Tasks(key) => Command::ListTasks {
                 session_id: key.clone(),
             },
@@ -166,6 +171,8 @@ static NOTHING: ProjectsReply = ProjectsReply {
     layout: None,
     names: std::collections::BTreeMap::new(),
     codes: std::collections::BTreeMap::new(),
+    person: None,
+    icons: std::collections::BTreeMap::new(),
 };
 
 /// A [`Load`] and how long its current attempt has been out.
@@ -263,6 +270,10 @@ pub struct Model {
     marks: HashMap<String, HashSet<Mark>>,
     /// The pictures of the open conversation.
     pub pictures: HashMap<Picture, Load<Img>>,
+    /// The logos of the projects, by SHA-256. They stay whatever conversation is open.
+    pub logos: HashMap<String, Load<Img>>,
+    /// When the rows that say a time are looked at again. `None` while no row says one.
+    clock_at: Option<f64>,
     pub tasks: Load<TasksReply>,
     /// When to ask for the runs. `None` while no run of the open conversation goes on.
     tasks_at: Option<f64>,
@@ -334,6 +345,8 @@ impl Default for Model {
             older: HashMap::new(),
             marks: HashMap::new(),
             pictures: HashMap::new(),
+            logos: HashMap::new(),
+            clock_at: None,
             tasks: Load::default(),
             tasks_at: None,
             queue: Load::default(),
@@ -601,6 +614,7 @@ impl Model {
             self.tasks_at.filter(|_| self.may_ask_tasks()),
             self.queue_at.filter(|_| self.may_ask_queue()),
             self.verb_at,
+            self.clock_at,
         ];
         let branches = self.branches.values().map(Fetch::due);
         let writes = self.pending.iter().map(|p| due_at(p.patience, p.since));
@@ -634,6 +648,7 @@ impl Model {
             ),
             Read::Older(key, _) => self.older.entry(key.clone()).or_default().begin(attempt),
             Read::Picture(p) => self.pictures.entry(p.clone()).or_default().begin(attempt),
+            Read::Logo(sha) => self.logos.entry(sha.clone()).or_default().begin(attempt),
             Read::Tasks(_) => {
                 self.tasks_at = None;
                 self.tasks.begin(attempt);
@@ -911,6 +926,10 @@ impl Model {
         // These are asked for by the next tick, when what needs them is still on screen.
         self.older.retain(|_, o| !o.is_offline());
         self.pictures.retain(|_, p| !p.is_offline());
+        let lost = self.logos.iter().filter(|(_, l)| l.is_offline());
+        for sha in lost.map(|(s, _)| s.clone()).collect::<Vec<_>>() {
+            effects.extend(self.ask(now, Read::Logo(sha)));
+        }
         if self.tasks.is_offline() {
             self.tasks = Load::default();
             self.look_at_tasks(now);
@@ -1007,6 +1026,23 @@ impl Model {
                 }
                 taken
             }
+            Read::Logo(sha) => {
+                let img = answer.and_then(decode::<BlobData>).and_then(|b| {
+                    let img = Img::from_b64(&b.mime, &b.data);
+                    img.ok_or_else(|| LoadError::Unreadable("not a picture".into()))
+                });
+                if let Err(error) = &img {
+                    tracing::info!(%sha, ?error, "a logo did not come: the initial stays");
+                }
+                let came = img.clone().ok();
+                let load = self.logos.get_mut(sha);
+                let taken = load.is_some_and(|l| l.finish(attempt, img));
+                if let (true, Some(img)) = (taken, came) {
+                    let picture = Picture::Content(sha.clone());
+                    return Effects::two(Effect::Decode(picture, img), Effect::Redraw);
+                }
+                taken
+            }
             Read::Tasks(_) => {
                 let taken = self
                     .tasks
@@ -1061,11 +1097,54 @@ impl Model {
             return Effects::none();
         }
         let mut effects = Effects::one(Effect::Redraw);
+        if read == Read::Projects {
+            effects.extend(self.ask_for_logos(now));
+        }
         // The cards come after the list, the first thing a person waits for, and again whenever it is read again.
         if read == Read::Sessions && matches!(self.sessions.load, Load::Ready(_)) {
             effects.extend(self.ask(now, Read::Cards));
         }
         effects
+    }
+
+    /// The logos the Host named that were never asked for.
+    fn ask_for_logos(&mut self, now: f64) -> Effects<Effect> {
+        let mut effects = Effects::none();
+        let Some(projects) = self.projects.load.shown() else {
+            return effects;
+        };
+        let new: HashSet<&String> = projects
+            .icons
+            .values()
+            .filter(|sha| !self.logos.contains_key(*sha))
+            .collect();
+        for sha in new.into_iter().cloned().collect::<Vec<_>>() {
+            effects.extend(self.ask(now, Read::Logo(sha)));
+        }
+        effects
+    }
+
+    /// True when the times the rows say have to be said again.
+    fn clock(&mut self, now: f64) -> bool {
+        let says = self.rows.iter().any(|row| match row {
+            Row::Session { times, .. } | Row::Project { times, .. } => {
+                times.last.is_some() || times.asleep_until.is_some()
+            }
+            _ => false,
+        });
+        if !says {
+            self.clock_at = None;
+            return false;
+        }
+        if self.clock_at.is_some_and(|at| now < at) {
+            return false;
+        }
+        let due = self.clock_at.replace(now + CLOCK_EVERY).is_some();
+        if due {
+            // The list draws again what it keeps; a row whose words did not change is taken as it was.
+            self.rows_rev += 1;
+        }
+        due
     }
 
     fn tell(&mut self, until: Option<f64>, what: &'static str, end: End) {
@@ -1760,6 +1839,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 words = s.at.filter(|at| now >= *at).map(|_| s.words.clone());
             }
             changed |= m.next_verb(now);
+            changed |= m.clock(now);
             let mut effects = m.ask_for_seen(now);
             if let Some(words) = words {
                 effects.extend(m.ask(now, Read::Search(words)));

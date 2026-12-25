@@ -160,7 +160,8 @@ pub(crate) fn menu_button(
 /// The menu at the foot of the sidebar, opened by the person's name and the project on screen, as the account of the current interface.
 pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let i = &s.i18n;
-    let name = i.t("sb-account-fallback");
+    let person = s.model.grouped().and_then(|p| p.person.clone());
+    let name = person.unwrap_or_else(|| i.t("sb-account-fallback"));
     let open = s.model.open.as_deref().and_then(|id| s.model.session(id));
     let of = s.model.grouped();
     let project = open
