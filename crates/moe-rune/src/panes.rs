@@ -233,6 +233,9 @@ impl Panes {
             if self.blast_open && on && wants(&self.blast, self.blast_old.then_some(now), now) {
                 asks.push(Ask::Blast(key.clone()));
             }
+        } else {
+            // Agents and editors change the files meanwhile: they are read again when the pane comes back.
+            self.changes_at = Some(now);
         }
         if self.need.digest.is_some() {
             let at = self.digest_at.filter(|_| self.digest_is_old());

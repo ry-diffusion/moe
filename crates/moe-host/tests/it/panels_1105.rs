@@ -77,9 +77,20 @@ fn until(r: &mut Rig, tab: &str, what: &str) -> TermScreen {
     }
 }
 
+/// The terminals of the test run nobody's own shell: fish drops what is typed before its prompt.
+#[cfg(unix)]
+fn plain_shell() {
+    // SAFETY: nextest runs each test in its own process, and nothing else reads the environment yet.
+    #[allow(unsafe_code)]
+    unsafe {
+        std::env::set_var("SHELL", "/bin/sh");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_terminal_tab_opens_takes_keys_shows_its_screen_and_closes() {
+    plain_shell();
     for window in [true, false] {
         let name = if window { "1105-term-w" } else { "1105-term-d" };
         let mut r = rig(name, window);
@@ -384,17 +395,19 @@ fn machine(r: &mut Rig) -> MachineUse {
 #[cfg(unix)]
 #[test]
 fn a_process_is_ended_only_below_its_owner() {
+    plain_shell();
     let mut r = rig("1105-proc", false);
     let tab = open(&mut r, Command::TermOpen { session_id: Some(s("1105-proc-1")), cwd: None, title: None });
-    r.ok(typed(&tab, "sleep 987 & echo up-$((40+2))\r"));
+    // The name of a process is read once, so one seen between its fork and its exec keeps the shell's: the list is asked for after that.
+    r.ok(typed(&tab, "sleep 987 & until ps -o comm= -p $! | grep -q sleep; do :; done; echo up-$((40+2))\r"));
     until(&mut r, &tab, "up-42");
     let end = Instant::now() + Duration::from_secs(20);
     let shell: OwnerUse = loop {
         let found = machine(&mut r).owners.into_iter().find(|o| o.kind == OwnerKind::Terminal && o.tab.as_deref() == Some(tab.as_str()));
-        if let Some(o) = found.filter(|o| o.processes.iter().any(|p| p.name == "sleep")) {
-            break o;
+        if let Some(o) = found.as_ref().filter(|o| o.processes.iter().any(|p| p.name == "sleep")) {
+            break o.clone();
         }
-        assert!(Instant::now() < end, "the tab's processes never showed");
+        assert!(Instant::now() < end, "the tab's processes never showed: {found:?}");
     };
     assert_eq!(shell.session_id.as_deref(), Some("1105-proc-1"));
     let root = &shell.processes[0];
