@@ -3,7 +3,7 @@
 //! imported once on first launch and left on disk.
 
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use moe_acp::AgentKind;
@@ -391,10 +391,10 @@ pub fn seed_loaded(key: &str, t: &Transcript, seed: Seed) {
     }
     let mut sent = vec![];
     let mut hashes = vec![];
-    for (c, h) in t.items.blocks().zip(&seed.slices) {
+    for (c, h) in t.items.shared().iter().zip(&seed.slices) {
         // A slice the load does not vouch for must not look "unchanged": an empty entry never equals a real one,
         // and hash 0 never equals a real hash, so the writer rewrites it.
-        sent.push(if h.is_some() { c.to_vec() } else { vec![] });
+        sent.push(if h.is_some() { c.clone() } else { Arc::default() });
         hashes.push(h.unwrap_or(0));
     }
     note_saved(key, hash_of(&format!("{row_text}{}", seed.rest_json)));
@@ -405,7 +405,7 @@ pub fn seed_loaded(key: &str, t: &Transcript, seed: Seed) {
 /// Whether the writer was already sent exactly these items (nothing changed since the last save).
 pub(crate) fn items_in_sync(key: &str, t: &Transcript) -> bool {
     let sent = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    sent.get(key).is_some_and(|c| c.len() == t.items.blocks().len() && t.items.blocks().zip(c).all(|(a, b)| a == b.as_slice()))
+    sent.get(key).is_some_and(|c| c.len() == t.items.shared().len() && t.items.shared().iter().zip(c).all(|(a, b)| same_slice(a, b)))
 }
 
 /// What a quit save decided, for the log and the tests.
@@ -548,10 +548,19 @@ pub(crate) fn chunked_for_tests() {
     CHUNKED.store(1, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// A slice as last sent to the writer: the transcript's own block, shared.
+type SentSlice = Arc<Vec<moe_core::Item>>;
+
 /// The slices as last sent to the writer, per session: the main thread compares against it (no
 /// allocation) and clones only what differs. Forgotten on delete or when the writer fails, so
-/// the next save is a full rewrite.
-static SENT: LazyLock<Mutex<std::collections::HashMap<String, Vec<Vec<moe_core::Item>>>>> = LazyLock::new(Default::default);
+/// the next save is a full rewrite. It shares the transcript's blocks (ADR 0060), so what is saved is not in memory
+/// twice: a block is copied only when the session changes it, until the next save (MOE-1215).
+static SENT: LazyLock<Mutex<std::collections::HashMap<String, Vec<SentSlice>>>> = LazyLock::new(Default::default);
+
+/// Whether two slices hold the same items; the same block is not walked.
+fn same_slice(a: &SentSlice, b: &SentSlice) -> bool {
+    Arc::ptr_eq(a, b) || a == b
+}
 
 fn forget(key: &str) {
     SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
@@ -583,22 +592,20 @@ fn snapshot(key: &str, t: &Transcript) -> Snapshot {
 }
 
 /// Compares `t`'s slices with `cache` (the last ones sent), updates it, returns what changed.
-fn diff_slices(cache: &mut Vec<Vec<moe_core::Item>>, t: &Transcript) -> (Transcript, usize, Vec<Option<Vec<moe_core::Item>>>) {
+fn diff_slices(cache: &mut Vec<SentSlice>, t: &Transcript) -> (Transcript, usize, Vec<Option<Vec<moe_core::Item>>>) {
     let slices: Vec<Option<Vec<moe_core::Item>>> = t
         .items
-        .blocks()
+        .shared()
+        .iter()
         .enumerate()
         .map(|(i, c)| {
-            if cache.get(i).is_some_and(|old| old.as_slice() == c) {
-                None
-            } else {
-                if i < cache.len() {
-                    cache[i] = c.to_vec();
-                } else {
-                    cache.push(c.to_vec());
-                }
-                Some(c.to_vec())
+            let same = cache.get(i).is_some_and(|old| same_slice(old, c));
+            // Equal items in another block (a walk that changed nothing) are shared again too.
+            match cache.get_mut(i) {
+                Some(old) => *old = c.clone(),
+                None => cache.push(c.clone()),
             }
+            (!same).then(|| c.to_vec())
         })
         .collect();
     cache.truncate(slices.len());
@@ -1304,9 +1311,21 @@ pub struct LoadedTranscript {
 }
 
 /// Reads and parses the transcripts of `keys` (row part, slices, image blobs), off the UI thread.
+/// One session at a time: the stored text of a session is let go before the next is read. All of them at once took as much memory
+/// again as the transcripts, and the process kept it (MOE-1215).
 pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTranscript>> {
     let started = std::time::Instant::now();
-    let parts = db.transcript_parts(keys)?;
+    let mut out = Vec::with_capacity(keys.len());
+    for key in keys {
+        out.extend(load_transcript(db, key)?);
+    }
+    tracing::info!(count = out.len(), ms = started.elapsed().as_millis() as u64, "transcripts loaded");
+    Ok(out)
+}
+
+/// The transcript of `key`; none when there is no such session.
+fn load_transcript(db: &Db, key: &String) -> moe_db::Result<Vec<LoadedTranscript>> {
+    let parts = db.transcript_parts(std::slice::from_ref(key))?;
     // Per key: the stored slice bodies, kept for the seed after the fix-ups below (card #336).
     let mut bodies: std::collections::HashMap<String, (bool, Vec<String>)> = std::collections::HashMap::new();
     let mut out: Vec<LoadedTranscript> = parts
@@ -1365,7 +1384,6 @@ pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTr
             l.seed = Some(Seed { rest_json: rest_json(t), slices });
         }
     }
-    tracing::info!(count = out.len(), ms = started.elapsed().as_millis() as u64, "transcripts loaded");
     Ok(out)
 }
 
@@ -1504,6 +1522,9 @@ pub fn load_pending_of(key: &str) -> crate::pending::Snapshot {
 /// Tests that write sessions through the shared store take this, so they do not interleave with the quit tests.
 #[cfg(test)]
 pub(crate) static STORE_TESTS: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+mod memory;
 
 #[cfg(test)]
 mod tests {
@@ -1953,6 +1974,51 @@ mod tests {
         assert!(db.session_rows().unwrap().iter().any(|r| r.title == "renamed row"));
     }
 
+    /// How many of the session's blocks the save bookkeeping holds as they are, without a copy.
+    fn shared_with_sent(s: &Session) -> usize {
+        SENT.lock().unwrap()[&s.key].iter().zip(s.t.items.shared()).filter(|(a, b)| Arc::ptr_eq(a, b)).count()
+    }
+
+    /// MOE-1215: knowing what was saved does not keep a second copy of the conversation.
+    #[test]
+    fn what_was_saved_shares_the_blocks_of_the_transcript() {
+        let (_p, path, loaded) = launch_db("sent-shared", 1, 0);
+        let mut sessions = launch(&path, &loaded);
+        let s = &mut sessions[0];
+        assert_eq!(shared_with_sent(s), 3, "all of them after the load");
+        s.t.items[60] = user("edited");
+        assert!(!items_in_sync(&s.key, &s.t), "the edit does not reach what was saved");
+        assert_eq!(shared_with_sent(s), 2, "only the changed block is held apart");
+        snapshot_for_test(&s.key, &s.t);
+        assert_eq!(shared_with_sent(s), 3, "and the next save shares it again");
+        // A walk that may write but changes nothing copies the blocks: still clean, and shared again at the next save.
+        assert_eq!(s.t.items.iter_mut().count(), 120);
+        assert_eq!((shared_with_sent(s), items_in_sync(&s.key, &s.t)), (0, true));
+        snapshot_for_test(&s.key, &s.t);
+        assert_eq!(shared_with_sent(s), 3);
+    }
+
+    /// MOE-1215: closing and opening again brings back every message, the ones changed or added after a load too.
+    #[test]
+    fn close_and_open_again_loses_no_message() {
+        let (_p, path, loaded) = launch_db("reopen", 3, 2);
+        let mut sessions = launch(&path, &loaded);
+        for round in 0..3 {
+            let s = sessions.iter_mut().find(|s| s.key == loaded[round % 2]).unwrap();
+            s.t.items[round * 50] = user(&format!("edited in round {round}"));
+            s.t.push_user(format!("new in round {round}"), vec![moe_core::Img::new("image/png", vec![round as u8 + 1; 500])]);
+            let before: Vec<(String, Vec<moe_core::Item>)> = loaded.iter().map(|k| (k.clone(), sessions.iter().find(|s| s.key == *k).unwrap().t.items.to_vec())).collect();
+            quit_through_writer(&path, &sessions);
+            for k in &loaded {
+                release_memory(k);
+            }
+            sessions = launch(&path, &loaded);
+            for (k, items) in &before {
+                assert_eq!(&sessions.iter().find(|s| s.key == *k).unwrap().t.items.to_vec(), items, "round {round}, {k}");
+            }
+        }
+    }
+
     /// The seeded SENT has to come with the writer's hashes: a normal per-turn save of a seeded session
     /// sends only the changed slice and must not fail on "unchanged but never written".
     #[test]
@@ -2203,7 +2269,7 @@ mod tests {
         let (mut row, mut t) = with_images("a", vec![]);
         t.items = big(CHUNK * 4).items;
         let (mut cache, mut w) = (vec![], Written::new());
-        let partial = |t: &Transcript, cache: &mut Vec<Vec<moe_core::Item>>| {
+        let partial = |t: &Transcript, cache: &mut Vec<SentSlice>| {
             let (rest, total, slices) = diff_slices(cache, t);
             Snapshot::Partial { rest, total, slices }
         };
@@ -2237,7 +2303,7 @@ mod tests {
     #[test]
     fn delete_and_release_memory_forget_the_save_bookkeeping() {
         let remember = |key: &str| {
-            SENT.lock().unwrap().insert(key.into(), vec![vec![]]);
+            SENT.lock().unwrap().insert(key.into(), vec![Arc::default()]);
             SEEDED.lock().unwrap().insert(key.into(), vec![1]);
             LAST.lock().unwrap().insert(key.into(), 7);
         };
@@ -2574,7 +2640,7 @@ mod tests {
         t.items = long_transcript().items;
         let mut w = Written::new();
         // The main thread's view, as `full_job` keeps it.
-        let mut cache: Vec<Vec<moe_core::Item>> = vec![];
+        let mut cache: Vec<SentSlice> = vec![];
         let mut full = |db: &mut Db, w: &mut Written, row: &mut SessionRow, t: &Transcript| {
             let (_, _, slices) = diff_slices(&mut cache, t);
             let dirty: Vec<bool> = slices.iter().map(Option::is_some).collect();
