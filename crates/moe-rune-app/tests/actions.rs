@@ -366,7 +366,7 @@ fn talking(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
         let key = one.to_string();
         moe.host(move |h| {
             let s = h.sessions.iter().find(|s| s.key == key).unwrap();
-            (s.t.items.len(), s.queue.len())
+            (s.t.items.len(), s.queued.len())
         })
     };
     let written = |w: &Bare| w.model.draft().unwrap().text.text.clone();
@@ -469,7 +469,7 @@ fn talking(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
     p.w.write("");
     p.does("message-retry");
     assert_eq!(items().1, 1, "it waits for the agent that sleeps");
-    change(Box::new(|s| s.queue.clear()));
+    change(Box::new(|s| s.queued.clear()));
     let before = moe.sessions().len();
     p.does("message-fork");
     let fork = p.w.model.open.clone().unwrap();

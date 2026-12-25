@@ -11,6 +11,7 @@ use rune::{Key, Mods, Tx};
 use super::*;
 use crate::bare::Bare;
 use crate::fixture::{ITEMS, Scenario, TestHost, window};
+use crate::model::PAGE;
 use crate::talk::Mark;
 
 type Asked = Arc<Mutex<Vec<Job>>>;
@@ -383,8 +384,12 @@ fn the_search_goes_from_one_message_to_the_next_and_around() {
 #[test]
 fn a_message_found_above_what_is_here_brings_the_pages_down_to_it() {
     let (mut w, _, _) = local(Scenario::Ready);
+    // As the Host sends it, not all at once.
+    w.model.page = PAGE;
+    w.send(Event::Open("s3".into()));
+    w.wait(0.1);
     let first = |w: &Bare| open(w).unwrap().base;
-    let far = ITEMS - 400;
+    let far = ITEMS - 3 * PAGE;
     assert!(first(&w) > far);
     w.act("conversation-find");
     w.find_here(&format!("pedido {far}:"));

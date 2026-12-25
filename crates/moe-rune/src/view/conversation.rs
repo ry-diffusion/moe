@@ -76,7 +76,8 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 
 /// The search, the plan and how much is drawn open.
 fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
-    if s.model.open.is_none() {
+    // The box of the new name needs their place in a small window.
+    if s.model.open.is_none() || s.renaming.is_some() {
         return Vec::new();
     }
     let find = action_button(s, k, "conversation-find", &icons::MAGNIFYING_GLASS);

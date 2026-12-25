@@ -189,19 +189,21 @@ pub(crate) fn rewind(s: &mut State, tx: &mut Tx, files: bool) {
     }
 }
 
+/// The Host still has this run, so the end of its log can be read. It never sends the path of the log.
+pub(crate) fn has_log(s: &State, run: &str) -> bool {
+    let mut mine = s.model.tasks.shown().into_iter().flat_map(|t| &t.mine);
+    mine.any(|t| t.id == run && !t.moe)
+}
+
 /// The run of `run_task` it is about: one that did not end, or any the Host still has.
 pub(crate) fn run(s: &State, live: bool) -> Option<Run> {
-    let listed = |id: &str| {
-        let mine = s.model.tasks.shown().map(|t| &t.mine);
-        mine.is_some_and(|m| m.iter().any(|t| t.id == id))
-    };
     one(s, |_, item| {
         let Item::Tool(tool) = item else { return None };
         let run = run_of(tool)?;
         let fits = if live {
             s.model.goes_on(&run.id)
         } else {
-            listed(&run.id)
+            has_log(s, &run.id)
         };
         fits.then_some(run)
     })

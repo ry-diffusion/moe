@@ -268,7 +268,7 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
         if let Some(e) = all.iter().find(is) {
             return e.key.as_ref().map(ToString::to_string);
         }
-        rt.wheel(700.0, 400.0, -200.0);
+        rt.wheel(700.0, 400.0, 200.0);
         run(rt, 0.3);
     }
     None
@@ -302,7 +302,9 @@ fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
         let [_, _, w, h] = place.visible;
         assert!(w > 1.0 && h > 1.0, "{} is out of sight", a.id);
         // A list is the place of what is done to its rows, and has a name of its own.
-        if !["list", "tree", "tablist"].contains(&&*place.role) {
+        // So has a picture, which is its own button.
+        let named = ["list", "tree", "tablist"].contains(&&*place.role);
+        if !named && a.id != "picture-open" {
             let name = a.name(&rt.state.i18n);
             assert!(says(&rt, last, &name), "{last} does not say {name}");
         }

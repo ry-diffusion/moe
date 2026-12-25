@@ -8,7 +8,7 @@ use crate::actions::{self, Action};
 use crate::acts;
 use crate::app::{State, Surface, app};
 use crate::commands;
-use crate::model::Event;
+use crate::model::{Event, SEARCH_AFTER};
 use crate::view::{arrows, said, typed};
 use crate::{project, session};
 use moe_proto::Slot;
@@ -167,7 +167,7 @@ impl Bare {
             edit.replace_text(words);
             acts::found_words(s, tx);
         });
-        self.wait(1.0);
+        self.wait(SEARCH_AFTER);
     }
 
     /// A key while the search of the open conversation has the focus.

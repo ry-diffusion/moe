@@ -135,7 +135,8 @@ fn opens(t: Talk<'_>, which: String, of: &Picture, name: &str, high: f32) -> El 
     if broken || load.is_some_and(|p| p.error().is_some()) {
         return shown;
     }
-    acts::pressable(t.k, &which, shown.label(name.to_string()), of)
+    let says = t.i().t("act-picture-open");
+    acts::pressable(t.k, &which, shown.label(name.to_string()), of).help(says)
 }
 
 pub(super) fn pictures(t: Talk<'_>, key: String, all: &[(Picture, String)]) -> Option<El> {

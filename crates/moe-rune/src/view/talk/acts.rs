@@ -74,10 +74,10 @@ pub(super) fn retry(t: Talk<'_>, at: usize) -> Option<El> {
 }
 
 /// The end of the log of a run, and the way to stop it while it goes on.
-pub(super) fn of_run(t: Talk<'_>, at: usize, run: &str, listed: bool, live: bool) -> Vec<El> {
+pub(super) fn of_run(t: Talk<'_>, at: usize, run: &str, live: bool) -> Vec<El> {
     let which = at.to_string();
     let act = |id, i| act_on(t.s, t.k, id, &which, i, Thing::Item(at));
-    let output = listed.then(|| act("run-output", &icons::TERMINAL_WINDOW));
+    let output = acts::has_log(t.s, run).then(|| act("run-output", &icons::TERMINAL_WINDOW));
     // One press is enough: the Host takes a moment to stop it.
     let command = acts::cancel_command(t.key.to_string(), run.to_string());
     let cancel = (live && !t.s.model.is_sending(&command)).then(|| act("run-cancel", &icons::X));

@@ -398,7 +398,7 @@ fn run_card(t: Talk<'_>, at: usize, open: bool, run: TaskCard) -> El {
         Body::Cancelled => Going::Stopped,
     };
     let fold = look::fold(k, format!("fold-{at}"), open, i.t("tool-expand"));
-    let acts = acts::of_run(t, at, &run.id, run.terminal, run.cancel);
+    let acts = acts::of_run(t, at, &run.id, run.cancel);
     let head = look::run_head(k, is, run.name, run.args, run.time)
         .children(acts)
         .child(fold.on_press(turn(Mark::Item(at))));
