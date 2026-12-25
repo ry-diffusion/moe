@@ -264,7 +264,7 @@ fn every_state_is_drawn() {
         (
             "settings-machines",
             "3",
-            "set-machine-oficina + set-machines-add",
+            "set-machine-oficina + set-machines-add + Rodando agora: test EXA-12",
         ),
         ("settings-permissions", "3", "set-edit-rule-1"),
         ("settings-advanced", "3", "set-blast-radius + set-run-task"),
@@ -289,6 +289,79 @@ fn every_state_is_drawn() {
         ("settings-rule-edit", "3", "set-save-rule-0"),
         ("settings-remote-host", "3", "set-only-here"),
         ("settings-offline", "3", "connection-trouble + set-skeleton"),
+        (
+            "sheet-queue",
+            "3",
+            "project-limit + machine-limit-oficina + Começar pela ordem da fila + 2 ",
+        ),
+        ("sheet-queue-remote", "3", "only-here + machine-limit-local"),
+        (
+            "sheet-no-answer",
+            "11",
+            "Lendo as configurações do quadro + Lendo os limites das máquinas",
+        ),
+        (
+            "sheet-failed",
+            "3",
+            "As configurações do quadro não foram lidas + falha de exemplo",
+        ),
+        ("sheet-offline", "3", "queue-sheet + Sem conexão"),
+        (
+            "sheet-team",
+            "3",
+            "team-orchestrator + pick-worker-claude-sonnet-5 + team-product",
+        ),
+        ("sheet-team-remote", "3", "only-here + team-worker"),
+        (
+            "sheet-team-failed",
+            "3",
+            "As configurações do quadro não foram lidas",
+        ),
+        (
+            "sheet-autopilot",
+            "3",
+            "autopilot-switch + gate-switch + council-switch + Ligue o Autopilot também",
+        ),
+        ("sheet-autopilot-remote", "3", "only-here + gate-switch"),
+        ("sheet-rules", "3", "rules-text + min_free_gb + rules-save"),
+        (
+            "sheet-rules-empty",
+            "3",
+            "Este projeto ainda não tem regras",
+        ),
+        (
+            "sheet-rules-refused",
+            "3",
+            "As regras não foram salvas + falta fechar as aspas + meia frase",
+        ),
+        ("sheet-rules-remote", "3", "only-here + rules-text"),
+        ("sheet-base", "3", "base-main + base-ajuste/lista"),
+        ("sheet-base-empty", "3", "Ninguém escolheu o branch base"),
+        (
+            "sheet-watch",
+            "3",
+            "watcher-w1 + watcher-pause-w2 + trigger-review + Quem espera é uma sessão",
+        ),
+        ("sheet-watch-empty", "3", "watchers-none"),
+        ("sheet-watch-no-answer", "11", "Lendo os PRs vigiados"),
+        (
+            "decisions",
+            "3",
+            "decision-2 + overturn-2 + Revertida + adr-1",
+        ),
+        ("decisions-empty", "3", "council-none + adrs-none"),
+        ("decisions-no-answer", "11", "Lendo as decisões do conselho"),
+        (
+            "decisions-failed",
+            "3",
+            "As decisões do conselho não foram lidas",
+        ),
+        ("decision", "3", "0002 · Os preços + Duas telas mostravam"),
+        (
+            "migrate",
+            "3",
+            "migrate-to-codex + pick-migrate-claude-opus-5 + migrate-yes",
+        ),
     ];
     for (scene, _) in app(state(Scenario::Ready)).spec.scenes {
         assert!(states.iter().any(|s| s.0 == *scene), "{scene} is not here");

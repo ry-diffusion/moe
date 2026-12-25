@@ -10,6 +10,7 @@ mod loads;
 mod project;
 mod session;
 mod settings;
+mod sheets;
 mod sidebar;
 mod talk;
 mod ui;

@@ -12,7 +12,7 @@ use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui::{AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task, WeakEntity, Window, div, px};
 use moe_core::tasks::record::State;
-use moe_core::tasks::view::TasksView;
+use moe_core::tasks::view::{OnMachine, TasksView};
 use moe_host::run_task::remote::{self, Hosts, Probe, ProbeError};
 use moe_i18n::I18n;
 
@@ -257,16 +257,11 @@ impl MachinesSection {
 
     /// The tasks on a machine now: the ones running, then the ones waiting for it.
     fn tasks_on(&self, name: &str, view: &TasksView) -> Vec<String> {
-        let mut lines = Vec::new();
-        for (state, key) in [(State::Running, "set-machines-running"), (State::Queued, "set-machines-queued")] {
-            for t in view.items.iter().filter(|t| t.state == state && t.runs_on(name)) {
-                // The label ends in the machine's name, which is this row's title.
-                let label = t.label.strip_suffix(name).and_then(|l| l.strip_suffix(" · ")).unwrap_or(&t.label);
-                let task = t.card.map_or_else(|| label.to_string(), |c| format!("{label} {}", self.codes.get(&c).cloned().unwrap_or_else(|| moe_core::code::write(None, c))));
-                lines.push(self.i18n.ta(key, &[("task", task.into())]));
-            }
-        }
-        lines
+        let line = |t: OnMachine| {
+            let task = t.card.map_or_else(|| t.label.clone(), |c| format!("{} {}", t.label, self.codes.get(&c).cloned().unwrap_or_else(|| moe_core::code::write(None, c))));
+            self.i18n.ta(if t.waits { "set-machines-queued" } else { "set-machines-running" }, &[("task", task.into())])
+        };
+        view.on_machine(name).into_iter().map(line).collect()
     }
 
     /// How many tasks of `project` run at once on `machine`, with a button on each side of the number.

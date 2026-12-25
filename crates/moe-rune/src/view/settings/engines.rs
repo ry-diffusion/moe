@@ -45,9 +45,8 @@ fn some(v: String) -> Option<String> {
     (v != AUTO).then_some(v)
 }
 
-/// The models of an engine, as any conversation tells them.
 fn models(s: &State, engine: &str) -> Vec<Option_> {
-    let all = s.model.about.iter().flat_map(|a| &a.engines);
+    let all = s.model.sheets.engines.shown().into_iter().flatten();
     let of = all.filter(|e| e.agent == engine).flat_map(|e| &e.models);
     of.map(|m| (m.id.clone(), m.name.clone())).collect()
 }

@@ -78,6 +78,12 @@ pub struct Engine {
     pub accounts: Vec<Account>,
 }
 
+/// `ListEngines`: what a session of this Host may run on, without the accounts (they need control).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Engines {
+    pub engines: Vec<Engine>,
+}
+
 /// A message that waits for its turn.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedMessage {

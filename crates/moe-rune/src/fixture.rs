@@ -93,6 +93,10 @@ pub enum Scenario {
     SettingsEmpty,
     SettingsNoAnswer,
     SettingsFail,
+    /// [`Scenario::Board`] where what its sheets show never comes, fails, or has nothing in it.
+    SheetsNoAnswer,
+    SheetsFail,
+    SheetsEmpty,
 }
 
 /// The conversation of a scenario.
@@ -519,72 +523,73 @@ struct Inner {
     asked: Option<(usize, Item)>,
     cards: Vec<CardView>,
     kept: settings::Kept,
+    sheets: board::Sheets,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
 
 fn is_write(cmd: &Command) -> bool {
-    let of_settings = crate::settings::what(cmd).is_some();
-    of_settings
-        || matches!(
-            cmd,
-            Command::EditSidebar { .. }
-                | Command::MoveSession { .. }
-                | Command::NewSession { .. }
-                | Command::ForkSession { .. }
-                | Command::ExportSession { .. }
-                | Command::RenameSession { .. }
-                | Command::Archive { .. }
-                | Command::DeleteSessions { .. }
-                | Command::PromoteOrchestrator { .. }
-                | Command::Stop { .. }
-                | Command::OpenFolder { .. }
-                | Command::AddProject { .. }
-                | Command::NewProject { .. }
-                | Command::StartOrchestrator { .. }
-                | Command::EditProject { .. }
-                | Command::RemoveProject { .. }
-                | Command::SwitchBranch { .. }
-                | Command::DismissNotice { .. }
-                | Command::ActNotice { .. }
-                | Command::SetGithubBoard { .. }
-                | Command::SendSuggestion { .. }
-                | Command::ActOnQueued { .. }
-                | Command::ForkSessionAt { .. }
-                | Command::RewindSession { .. }
-                | Command::RetryMessage { .. }
-                | Command::EditMessage { .. }
-                | Command::OpenArtifact { .. }
-                | Command::CancelTask { .. }
-                | Command::CancelWatch { .. }
-                | Command::Send { .. }
-                | Command::AnswerPermission { .. }
-                | Command::Cancel { .. }
-                | Command::SetSessionModel { .. }
-                | Command::SetPermMode { .. }
-                | Command::MigrateSession { .. }
-                | Command::SetTaskPlace { .. }
-                | Command::WakeSession { .. }
-                | Command::ClearSession { .. }
-                | Command::RememberRule { .. }
-                | Command::UploadBlob { .. }
-                | Command::UploadFile { .. }
-                | Command::UploadChunk { .. }
-                | Command::UploadFinish { .. }
-                | Command::MoveCard { .. }
-                | Command::StartCard { .. }
-                | Command::QueueCard { .. }
-                | Command::StopCard { .. }
-                | Command::EditCard { .. }
-                | Command::DecideCard { .. }
-                | Command::AcknowledgeConsequences { .. }
-                | Command::IntegrateCard { .. }
-                | Command::SetCardPublic { .. }
-                | Command::LinkDesign { .. }
-                | Command::MarkDesignSeen { .. }
-                | Command::CreateBundle { .. }
-                | Command::EditBundle { .. }
-        )
+    matches!(
+        cmd,
+        Command::EditSidebar { .. }
+            | Command::MoveSession { .. }
+            | Command::NewSession { .. }
+            | Command::ForkSession { .. }
+            | Command::ExportSession { .. }
+            | Command::RenameSession { .. }
+            | Command::Archive { .. }
+            | Command::DeleteSessions { .. }
+            | Command::PromoteOrchestrator { .. }
+            | Command::Stop { .. }
+            | Command::OpenFolder { .. }
+            | Command::AddProject { .. }
+            | Command::NewProject { .. }
+            | Command::StartOrchestrator { .. }
+            | Command::EditProject { .. }
+            | Command::RemoveProject { .. }
+            | Command::SwitchBranch { .. }
+            | Command::DismissNotice { .. }
+            | Command::ActNotice { .. }
+            | Command::SetGithubBoard { .. }
+            | Command::SendSuggestion { .. }
+            | Command::ActOnQueued { .. }
+            | Command::ForkSessionAt { .. }
+            | Command::RewindSession { .. }
+            | Command::RetryMessage { .. }
+            | Command::EditMessage { .. }
+            | Command::OpenArtifact { .. }
+            | Command::CancelTask { .. }
+            | Command::CancelWatch { .. }
+            | Command::Send { .. }
+            | Command::AnswerPermission { .. }
+            | Command::Cancel { .. }
+            | Command::SetSessionModel { .. }
+            | Command::SetPermMode { .. }
+            | Command::MigrateSession { .. }
+            | Command::SetTaskPlace { .. }
+            | Command::WakeSession { .. }
+            | Command::ClearSession { .. }
+            | Command::RememberRule { .. }
+            | Command::UploadBlob { .. }
+            | Command::UploadFile { .. }
+            | Command::UploadChunk { .. }
+            | Command::UploadFinish { .. }
+            | Command::MoveCard { .. }
+            | Command::StartCard { .. }
+            | Command::QueueCard { .. }
+            | Command::StopCard { .. }
+            | Command::EditCard { .. }
+            | Command::DecideCard { .. }
+            | Command::AcknowledgeConsequences { .. }
+            | Command::IntegrateCard { .. }
+            | Command::SetCardPublic { .. }
+            | Command::LinkDesign { .. }
+            | Command::MarkDesignSeen { .. }
+            | Command::CreateBundle { .. }
+            | Command::EditBundle { .. }
+            | Command::MigrateSessions { .. }
+    ) || board::is_setting(cmd)
+        || crate::settings::what(cmd).is_some()
 }
 
 impl TestHost {
@@ -617,9 +622,11 @@ impl TestHost {
                     .last()
             },
             cards: match scenario {
-                Scenario::Board | Scenario::BoardLong => {
-                    board::all(scenario == Scenario::BoardLong)
-                }
+                Scenario::Board
+                | Scenario::BoardLong
+                | Scenario::SheetsNoAnswer
+                | Scenario::SheetsFail
+                | Scenario::SheetsEmpty => board::all(scenario == Scenario::BoardLong),
                 Scenario::BoardEmpty => Vec::new(),
                 _ => cards(),
             },
@@ -628,6 +635,7 @@ impl TestHost {
             } else {
                 settings::Kept::new()
             },
+            sheets: board::Sheets::new(scenario == Scenario::SheetsEmpty),
             wrote: Vec::new(),
             scenario,
             waker: None,
@@ -723,6 +731,11 @@ impl TestHost {
     /// A device uses the pairing code.
     pub fn pairs(&self) {
         self.with(|h| h.kept.pair());
+    }
+
+    /// These are the tasks on the other machine now: the name of each, and whether it waits.
+    pub fn tasks(&self, all: &[(&str, bool)]) {
+        self.with(|h| h.sheets.run(all));
     }
 
     /// Somebody else changes the first file of rules.
@@ -843,8 +856,11 @@ impl Inner {
             }
             Command::GetCard { .. }
             | Command::GetCardLog { .. }
-            | Command::ListDesignFrames { .. }
-            | Command::GetBoardSettings { .. } => board::answer(cmd, &self.cards),
+            | Command::ListDesignFrames { .. } => board::answer(cmd, &self.cards),
+            _ if board::is_of_sheets(cmd) && self.scenario == Scenario::SheetsFail => {
+                Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
+            }
+            _ if board::is_of_sheets(cmd) => self.sheets.answer(cmd),
             Command::ListPlaces { .. } => Ok(Places {
                 system: "linux".into(),
                 machines: vec!["oficina".into()],
@@ -877,6 +893,9 @@ impl Inner {
                 self.push(1, Event::CardChanged { card });
             }
             return Ok(reply);
+        }
+        if board::is_setting(cmd) {
+            return self.sheets.write(cmd);
         }
         let of = self
             .sessions
@@ -1159,6 +1178,23 @@ fn refusal(cmd: &Command) -> ProtoError {
         }
         Command::StartCard { .. } => (ErrorCode::Conflict, Reason::LimitReached),
         Command::IntegrateCard { .. } => (ErrorCode::Conflict, Reason::CheckoutNotReady),
+        Command::WatchPr { .. } => (ErrorCode::BadRequest, Reason::PullRequestInvalid),
+        Command::PauseWatcher { .. } | Command::RemoveWatcher { .. } => {
+            (ErrorCode::NotFound, Reason::WatcherNotFound)
+        }
+        Command::SetWorkerLimit { .. } => (ErrorCode::BadRequest, Reason::LimitInvalid),
+        Command::SetMachineWorkerLimit { .. } => (ErrorCode::NotFound, Reason::MachineNotFound),
+        Command::SetTeamPick { .. } | Command::SetCouncilPick { .. } => {
+            (ErrorCode::BadRequest, Reason::RoleUnknown)
+        }
+        Command::SetBaseBranch { .. } => (ErrorCode::NotFound, Reason::BranchNotFound),
+        Command::SetProjectRules { .. } => {
+            let why = "linha 2: falta fechar as aspas";
+            return ProtoError::because(ErrorCode::BadRequest, Reason::RulesInvalid, why);
+        }
+        Command::CouncilOverturn { .. } => (ErrorCode::Conflict, Reason::AlreadyOverturned),
+        Command::MigrateSessions { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
+        _ if board::is_setting(cmd) => (ErrorCode::NotFound, Reason::ProjectNotFound),
         _ if crate::writes::card_of(cmd).is_some() => (ErrorCode::NotFound, Reason::CardNotFound),
         _ => match settings::refusal(cmd) {
             Some(reason) => (ErrorCode::Conflict, reason),
@@ -1199,7 +1235,8 @@ impl Client for TestClient {
                         Scenario::OlderNoAnswer
                     )
             ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd))
-                || (h.scenario == Scenario::SettingsNoAnswer && settings_read(h, &cmd));
+                || (h.scenario == Scenario::SettingsNoAnswer && settings_read(h, &cmd))
+                || (h.scenario == Scenario::SheetsNoAnswer && board::is_of_sheets(&cmd));
             if h.down() {
                 h.lose(id);
             } else if holds {

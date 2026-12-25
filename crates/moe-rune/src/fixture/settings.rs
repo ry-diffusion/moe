@@ -6,9 +6,9 @@ use moe_core::permrules::{PermRule, Verdict};
 use moe_proto::{
     AccountEdit, AccountInfo, Accounts, BotEdit, BotView, Command, ConnectionEdit, ConnectionInfo,
     Connections, DeviceAction, DeviceHistory, DeviceInfo, DevicesReply, EngineAccounts, ErrorCode,
-    MachineEdit, MachineInfo, MachineSetup, MachineTest, MachineWorkers, MachineWorkersList,
-    Machines, PairingCode, PluginCreated, PluginInfo, Plugins, Preference, Preferences, ProtoError,
-    Reason, RemoteAccess, Reply, RuleFileInfo, RuleFileText, RuleFiles, SetupStep, ThisComputer,
+    MachineEdit, MachineInfo, MachineSetup, MachineTest, Machines, PairingCode, PluginCreated,
+    PluginInfo, Plugins, Preference, Preferences, ProtoError, Reason, RemoteAccess, Reply,
+    RuleFileInfo, RuleFileText, RuleFiles, SetupStep, ThisComputer,
 };
 
 use crate::app::State;
@@ -27,7 +27,6 @@ pub(super) struct Kept {
     devices: Vec<DeviceInfo>,
     connections: Vec<ConnectionInfo>,
     machines: Machines,
-    workers: Vec<MachineWorkers>,
 }
 
 fn rule(verdict: Verdict, tool: &str, pattern: Option<&str>, project: Option<&str>) -> PermRule {
@@ -174,13 +173,6 @@ impl Kept {
                     build_cores: 0,
                 },
             },
-            workers: [("local", 3, 1), ("oficina", 0, 2)]
-                .map(|(machine, limit, running)| MachineWorkers {
-                    machine: machine.into(),
-                    limit,
-                    running,
-                })
-                .into(),
         }
     }
 
@@ -194,7 +186,6 @@ impl Kept {
         it.devices.clear();
         it.connections.clear();
         it.machines.machines.clear();
-        it.workers.truncate(1);
         it.remote.address = None;
         it
     }
@@ -249,10 +240,6 @@ impl Kept {
             }
             .into(),
             Command::ListMachines => self.machines.clone().into(),
-            Command::ListMachineWorkers => MachineWorkersList {
-                machines: self.workers.clone(),
-            }
-            .into(),
             _ => return None,
         }))
     }
@@ -390,12 +377,6 @@ impl Kept {
                 let mut all = self.machines.machines.iter_mut();
                 if let Some(m) = all.find(|m| m.name == machine) {
                     m.slots.insert(project, slots);
-                }
-            }
-            Command::SetMachineWorkerLimit { machine, limit } => {
-                let mut all = self.workers.iter_mut();
-                if let Some(m) = all.find(|m| m.machine == machine) {
-                    m.limit = limit;
                 }
             }
             Command::TestMachine { .. } => {

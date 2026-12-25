@@ -786,6 +786,26 @@ fn what_somebody_else_wrote_in_a_file_is_not_lost() {
 }
 
 #[test]
+fn each_machine_says_what_runs_there_and_what_waits() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = open_in(host.named("a"));
+    go(&mut rt, Page::Machines);
+    assert!(says(&rt, "Rodando agora: test EXA-12"));
+    assert!(says(&rt, "Esperando para rodar: gate EXA-16"));
+    // No event tells that it changed, so the open page looks again by itself, and only that page.
+    host.tasks(&[("gate EXA-16", false)]);
+    run(&mut rt, 2.5);
+    assert!(says(&rt, "Rodando agora: gate EXA-16"));
+    assert!(!says(&rt, "EXA-12"));
+    host.tasks(&[]);
+    run(&mut rt, 2.5);
+    assert!(get(&rt, "set-tasks-oficina").is_none());
+    go(&mut rt, Page::Plugins);
+    run(&mut rt, 2.5);
+    assert_eq!(rt.state.model.set.due(), None, "nothing is awaited");
+}
+
+#[test]
 fn preparing_a_machine_only_shows_the_commands() {
     let host = TestHost::new(Scenario::Ready);
     let mut rt = open_in(host.named("a"));

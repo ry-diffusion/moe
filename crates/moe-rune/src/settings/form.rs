@@ -114,12 +114,8 @@ pub fn open(s: &mut State, now: f64, page: Option<Page>) {
     for ask in page.asks() {
         s.send(now, Event::Again(Read::Settings(ask.clone())));
     }
-    // The models are only told by a conversation: any of them has the ones of every engine.
-    if page == Page::Engines
-        && s.model.about.is_none()
-        && let Some(first) = s.model.listed().first().map(|i| i.session_id.clone())
-    {
-        s.send(now, Event::Again(Read::Queue(first)));
+    if page == Page::Engines {
+        s.send(now, Event::Again(Read::Engines));
     }
     if page == Page::Rules {
         let open = s.model.set.rule_of.clone();
@@ -152,6 +148,7 @@ pub(crate) fn is_about(surface: Surface) -> bool {
 /// Before each frame: what became of what was sent, and what must not outlive its page.
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     let mut changed = false;
+    s.model.set.watches = s.settings.page == Some(Page::Machines);
     let ended = |id: u64, s: &State| !s.model.pending.iter().any(|p| p.id == id);
     let (over, sent) = std::mem::take(&mut s.settings.sent)
         .into_iter()

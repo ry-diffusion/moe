@@ -17,7 +17,7 @@ use moe_proto::{
 use rune::machine::Attempt;
 
 use crate::load::LoadError;
-use crate::model::{DEVICES_AFTER, Fetch, Model, Patience, decode};
+use crate::model::{DEVICES_AFTER, Fetch, Model, Patience, TASKS_AFTER, decode};
 use crate::tree::unix_now;
 use crate::writes::Pending;
 
@@ -280,6 +280,9 @@ pub struct Known {
     pub code: Option<Code>,
     pub paired: Option<Paired>,
     devices_at: Option<f64>,
+    /// The page of the machines is open: what runs on them changes with no event that tells.
+    pub(crate) watches: bool,
+    workers_at: Option<f64>,
     /// What a write whose answer was lost may have changed.
     unsure: Vec<Ask>,
 }
@@ -316,8 +319,10 @@ impl Known {
             self.rule_of = Some(path.clone());
             self.rule = Fetch::default();
         }
-        if *ask == Ask::Devices {
-            self.devices_at = None;
+        match ask {
+            Ask::Devices => self.devices_at = None,
+            Ask::Workers => self.workers_at = None,
+            _ => {}
         }
         each!(self, |is, of| if is == *ask {
             of.begin(attempt, now, Patience::Quiet);
@@ -345,7 +350,10 @@ impl Known {
                 self.connections.load.finish(attempt, all)
             }
             Ask::Machines => self.machines.load.finish(attempt, answer.and_then(decode)),
-            Ask::Workers => self.workers.load.finish(attempt, answer.and_then(decode)),
+            Ask::Workers => {
+                self.workers_at = Some(now + TASKS_AFTER);
+                self.workers.load.finish(attempt, answer.and_then(decode))
+            }
             Ask::Devices => {
                 let all = answer.and_then(decode::<DevicesReply>).map(|r| r.devices);
                 let taken = self.devices.load.finish(attempt, all);
@@ -371,7 +379,7 @@ impl Known {
         }
     }
 
-    pub(crate) fn due(&self) -> Option<f64> {
+    pub fn due(&self) -> Option<f64> {
         let mut soonest = None;
         let mut sooner = |at: Option<f64>| {
             soonest = [soonest, at].into_iter().flatten().min_by(f64::total_cmp);
@@ -398,11 +406,12 @@ impl Known {
             ));
             sooner(self.devices_at);
         }
+        sooner(self.workers_at.filter(|_| self.watches));
         soonest
     }
 
-    /// Moves the clocks on: whether the screen changed, and whether the devices are to be read again.
-    pub(crate) fn tick(&mut self, now: f64, up: bool) -> (bool, bool) {
+    /// Moves the clocks on: whether the screen changed, and what is to be read again.
+    pub(crate) fn tick(&mut self, now: f64, up: bool) -> (bool, Vec<Ask>) {
         let mut changed = false;
         each!(&mut *self, |_is, of| changed |= of.tick(now));
         if let Some(code) = &mut self.code {
@@ -413,16 +422,29 @@ impl Known {
                 self.paired = Some(Paired::Expired);
             }
         }
-        let look = self.devices_at.is_some_and(|at| now >= at);
-        if self.code.is_none() {
-            self.devices_at = None;
+        let mut again = Vec::new();
+        if self.devices_at.take_if(|at| now >= *at).is_some() && self.code.is_some() {
+            again.push(Ask::Devices);
         }
-        (changed, look && up && self.code.is_some())
+        if self.watches && self.workers_at.take_if(|at| now >= *at).is_some() {
+            again.push(Ask::Workers);
+        }
+        // Without a connection both are read when it is back.
+        again.retain(|_| up);
+        (changed, again)
     }
 
     /// What to ask again now that the connection is back.
     pub(crate) fn lost(&mut self) -> Vec<Ask> {
         let mut all = std::mem::take(&mut self.unsure);
+        for (waits, ask) in [
+            (self.code.is_some(), Ask::Devices),
+            (self.watches, Ask::Workers),
+        ] {
+            if waits && !all.contains(&ask) {
+                all.push(ask);
+            }
+        }
         each!(
             &mut *self,
             |is, of| if of.load.is_offline() && !all.contains(&is) {
@@ -679,9 +701,7 @@ pub(crate) fn what(command: &Command) -> Option<&'static str> {
             edit: MachineEdit::Remove { .. },
         } => "write-machine-remove",
         Command::EditMachines { .. } => "write-machine",
-        Command::SetMachineSlots { .. } | Command::SetMachineWorkerLimit { .. } => {
-            "write-machine-limit"
-        }
+        Command::SetMachineSlots { .. } => "write-machine-limit",
         Command::TestMachine { .. } => "write-machine-test",
         Command::GetMachineSetup { .. } => "write-machine-setup",
         Command::SetPluginEnabled { .. } => "write-plugin",

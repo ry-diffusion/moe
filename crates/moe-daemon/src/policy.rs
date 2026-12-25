@@ -67,6 +67,8 @@ pub fn need(c: &Command) -> Need {
         | Command::GetGithubBoard { .. }
         // Card MOE-1175.
         | Command::ListMachineWorkers
+        // Card MOE-1219: names of engines and models only.
+        | Command::ListEngines
         | Command::Ping => Need::Read,
         Command::NewSession { .. }
         | Command::Send { .. }
@@ -425,6 +427,7 @@ mod tests {
         ];
         assert_eq!(need(&Command::SetGlobalWorkerLimit { limit: 4 }), Need::LocalOnly);
         assert_eq!(need(&Command::ListMachineWorkers), Need::Read);
+        assert_eq!(need(&Command::ListEngines), Need::Read);
         for (needs, list) in [(Need::Read, &read[..]), (Need::Control, &control[..]), (Need::LocalOnly, &host[..])] {
             for (c, target) in list {
                 assert_eq!((need(c), target_of(c).as_deref()), (needs, Some(*target)), "{c:?}");

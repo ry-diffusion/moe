@@ -7,7 +7,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 
 ## Resumo
 
-- O Moe tem **183 comandos** no protocolo, **32 ferramentas** para agentes e **190 ações** que a interface pode disparar. Os anexos A, B e C ligam cada
+- O Moe tem **184 comandos** no protocolo, **32 ferramentas** para agentes e **190 ações** que a interface pode disparar. Os anexos A, B e C ligam cada
   um a uma linha do mapa.
 - **O maior buraco é o protocolo.** O app novo só pode falar `moe-proto`, e a maior parte das ações de hoje não tem comando: o app atual chama o
   Host direto. Os das etapas 2 a 7 (sessões, projetos, avisos, conversa, compositor, quadro, fila, integração, painéis, Ajustes,
@@ -604,6 +604,7 @@ Limites: a contagem de cliques e o que é *mudo* no web vêm da leitura das tela
 | `wake_session` | P17 |
 | `migrate_session` | S15 |
 | `list_machine_workers` | F6 |
+| `list_engines` | F10, I5, S27 |
 | `set_machine_worker_limit` | F6 |
 | `list_term_tabs` | N3 |
 | `read_term` | N2 |

@@ -57,6 +57,16 @@ pub(crate) fn tabs_in<S: 'static>(
         .key(key.to_string())
 }
 
+/// [`tabs`] that say what is picked and cannot be changed now. Whoever draws them says why.
+pub fn tabs_off(k: &Kit, key: &str, labels: &[String], on: usize) -> El {
+    SegmentedControl::new(labels, Some(on))
+        .aria_disabled(true)
+        .as_tabs()
+        .width(Some(tabs_width(k, labels)))
+        .build(k)
+        .key(key.to_string())
+}
+
 /// The switch of icons in the bar (`sidebar_tabs.rs`): the picked one is on a pill as large as its place. An icon with `true` has a dot, for
 /// something that waits there; its label says it in words.
 pub fn icon_tabs<S: 'static>(

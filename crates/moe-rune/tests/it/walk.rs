@@ -9,6 +9,14 @@ use moe_rune::parts::part;
 use rune::{ElementInfo, Env, Key, KeyEvent, Runtime};
 
 const FRAME: f64 = 1.0 / 30.0;
+const SHEETS: [&str; 6] = [
+    "board-queue",
+    "board-team",
+    "board-autopilot",
+    "board-rules",
+    "board-base",
+    "board-watch",
+];
 
 fn get(rt: &Runtime<State>, is: impl Fn(&ElementInfo) -> bool) -> Option<ElementInfo> {
     rt.elements().into_iter().find(|e| !e.exiting && is(e))
@@ -36,7 +44,7 @@ fn click(rt: &mut Runtime<State>, key: &str, at: &str) {
 #[test]
 fn the_menus_and_dialogs_open_and_close_and_keep_the_rules_of_the_screen() {
     let project = "project-more-/exemplo/proj-a";
-    let stops: [&[&str]; 20] = [
+    let stops: [&[&str]; 21] = [
         &["filter"],
         &["search"],
         &["help"],
@@ -55,6 +63,7 @@ fn the_menus_and_dialogs_open_and_close_and_keep_the_rules_of_the_screen() {
         &[project, "project-branch"],
         &[project, "project-edit"],
         &[project, "project-remove"],
+        &[project, "project-migrate"],
         &["group-more-0"],
         &["group-more-0", "group-rename"],
     ];
@@ -74,6 +83,15 @@ fn the_menus_and_dialogs_open_and_close_and_keep_the_rules_of_the_screen() {
                         click(&mut rt, key, &at);
                         assert!(is_open(&rt), "{at}: {key} opened nothing");
                     }
+                    rt.key(KeyEvent::from(Key::Escape));
+                    stop(&mut rt, &format!("{at}, closed"));
+                    assert!(!is_open(&rt), "{at} stays open");
+                }
+                click(&mut rt, "board-in-/exemplo/proj-a", "the board");
+                for key in SHEETS {
+                    let at = format!("{key}, dark: {dark}");
+                    click(&mut rt, key, &at);
+                    assert!(is_open(&rt), "{at} opened nothing");
                     rt.key(KeyEvent::from(Key::Escape));
                     stop(&mut rt, &format!("{at}, closed"));
                     assert!(!is_open(&rt), "{at} stays open");

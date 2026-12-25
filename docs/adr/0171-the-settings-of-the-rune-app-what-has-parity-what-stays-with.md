@@ -27,6 +27,7 @@ Stage 7 of docs/research/rune-migration-plan.md (ADR 0135) was split in three: t
 | Conexões: another Moe (development builds) | X7 | save, test and forget a connection; see 3 | tested |
 | Conexões: board on GitHub | page of the current app | each project opens the dialog its own menu opens | tested |
 | Máquinas: add, change, test, remove, places per project | F11 | the same page, and "Adicionar máquina…" in the machine menu of the box | tested |
+| Máquinas: what runs on each machine now, and what waits for it | F11 | the same lines on each machine, read again every 2 s while the page is open | tested; see 8 |
 | No screen before: heavy tasks, checks, cores, workers of each machine | F6, F7 | the page Máquinas | tested |
 | Terminal only: preparing a machine | X8 | "Preparar" shows the commands and what is done; none is run | tested |
 | Permissões | J8 | the same page | tested |
@@ -38,6 +39,7 @@ Stage 7 of docs/research/rune-migration-plan.md (ADR 0135) was split in three: t
 5. Every change is a gesture: opening a page only reads, and nothing is sent again when the connection comes back. Turning the access off, revoking a device or all, and removing an account, a machine, a connection or a bot ask first.
 6. On a connection to another computer everything is in its place, off, with the reason said once at the top.
 7. The current app stays the default and loses no page.
+8. The tasks of a machine are a new field, `tasks`, in each line of the answer to `list_machine_workers`: the name with the code of its card, and whether it waits. It is additive: an older Host does not send it and the page shows none. The arguments of a task are not told. Both apps take the order and the words from one function in moe-core.
 
 ## Options considered
 

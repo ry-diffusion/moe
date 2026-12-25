@@ -205,6 +205,7 @@ fn machine(
         lines.push(prepare(s, k, &m.name, found));
     }
     lines.extend(limit(s, k, workers, &m.name));
+    lines.extend(tasks(s, k, workers, &m.name));
     for (project, name) in projects(s) {
         let title = i.ta("set-machines-slots", &[("project", name.into())]);
         // One, until somebody says another number.
@@ -224,6 +225,21 @@ fn machine(
     let key = format!("set-machine-{}", m.name);
     let at = Some(m.address.clone());
     group(k, &key, m.name.clone(), at, lines)
+}
+
+/// What runs there now and what waits for it, over every project.
+fn tasks(s: &State, k: &Kit, of: Option<&MachineWorkersList>, name: &str) -> Option<El> {
+    let it = of?.machines.iter().find(|m| m.machine == name)?;
+    let all = it.tasks.iter().map(|t| {
+        let id = if t.waits {
+            "set-machines-queued"
+        } else {
+            "set-machines-running"
+        };
+        faint(k, s.i18n.ta(id, &[("task", t.name.as_str().into())]))
+    });
+    let list = col().key(format!("set-tasks-{name}")).w_full().gap(SP_2);
+    (!it.tasks.is_empty()).then(|| list.children(all))
 }
 
 fn buttons(s: &State, k: &Kit, m: &MachineAddress) -> El {

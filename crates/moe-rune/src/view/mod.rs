@@ -28,6 +28,7 @@ pub mod github;
 mod project;
 mod session;
 mod settings;
+mod sheets;
 mod sidebar;
 mod talk;
 pub(crate) use talk::ask::meet;
@@ -69,6 +70,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         });
     peek(s, &k, &mut layer);
     card::over(s, &k, &mut layer, cx.window_size());
+    sheets::over(s, &k, &mut layer, cx.window_size());
     github::github(s, &k, &mut layer, cx.window_size());
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
@@ -137,6 +139,9 @@ pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<Stri
     let i = &s.i18n;
     let (end, detail) = match &n.end {
         End::Done { .. } => ("done", None),
+        End::Refused(e) if n.what == "write-watch" && e.reason == Some(Reason::TooMany) => {
+            ("failed", Some(i.t("why-watch-many")))
+        }
         End::Refused(e) => ("failed", Some(refusal(s, e.reason, &e.message))),
         End::NotSent => ("failed", Some(i.t("write-not-sent"))),
         End::Unknown => ("failed", Some(i.t("write-unknown"))),
@@ -292,6 +297,14 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::HostKeyNew) => s.i18n.t("set-machines-fail-new"),
         Some(Reason::HostKeyChanged) => s.i18n.t("set-machines-fail-changed"),
         Some(Reason::ShellMissing) => s.i18n.t("set-machines-fail-shell"),
+        Some(Reason::PullRequestInvalid) => s.i18n.t("why-pull-request"),
+        Some(Reason::TriggerUnknown) => s.i18n.t("why-watch-trigger"),
+        Some(Reason::RoleUnknown) => s.i18n.t("why-role"),
+        Some(Reason::DecisionNotFound) => s.i18n.t("why-decision-gone"),
+        Some(Reason::AlreadyOverturned) => s.i18n.t("why-decision-overturned"),
+        Some(Reason::AdrNotFound) => s.i18n.t("why-adr-gone"),
+        // Which line is wrong is only in what the Host says.
+        Some(Reason::RulesInvalid) => format!("{} {said}", s.i18n.t("why-rules")),
         _ => said.to_string(),
     }
 }
@@ -363,6 +376,13 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Queue(_)
         | Read::Names(..)
         | Read::Board(_)
+        | Read::Watchers(_)
+        | Read::Council(_)
+        | Read::Adrs(_)
+        | Read::Adr(..)
+        | Read::Rules(_)
+        | Read::Machines
+        | Read::Engines
         | Read::Frames(_)
         | Read::Map(_) => "read-retry",
         Read::Github(_) => "github-retry",
