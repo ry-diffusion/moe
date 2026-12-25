@@ -5,6 +5,8 @@
 
 use std::path::PathBuf;
 
+use moe_core::Cmd;
+
 /// A project that can be mentioned: where it is and the name the sidebar shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mentionable {
@@ -57,6 +59,13 @@ fn mention_at(text: &str, at: usize, projects: &[Mentionable]) -> Option<(usize,
         }
     }
     best.map(|(i, len)| (i, at + 1 + len))
+}
+
+/// Who "@" may call when `q` was typed after it: the projects first, the Fujoshi last, each with what it is.
+pub fn matching(projects: &[Mentionable], q: &str, project: &str, fujoshi: &str) -> Vec<Cmd> {
+    let q = q.to_lowercase();
+    let all = projects.iter().map(|p| (p.name.as_str(), project)).chain([(FUJOSHI_NAME, fujoshi)]);
+    all.filter(|(name, _)| name.to_lowercase().starts_with(&q)).map(|(name, what)| Cmd { name: name.into(), description: what.into(), hint: String::new() }).collect()
 }
 
 /// The participants a message calls.
@@ -118,6 +127,15 @@ mod tests {
             Route::Projects(v) => v.into_iter().map(|a| (a.name, a.ask)).collect(),
             other => panic!("not projects: {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_projects_come_before_the_fujoshi_and_only_by_how_the_name_starts() {
+        let names = |q| matching(&ps(), q, "p", "f").into_iter().map(|c| (c.name, c.description)).collect::<Vec<_>>();
+        assert_eq!(names("").iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), ["Projeto A", "Projeto A2", "Projeto B", FUJOSHI_NAME]);
+        assert_eq!(names("projeto a2"), [("Projeto A2".into(), "p".into())]);
+        assert_eq!(names("FU"), [(FUJOSHI_NAME.into(), "f".into())]);
+        assert_eq!(names("Projeto A faz"), []);
     }
 
     #[test]

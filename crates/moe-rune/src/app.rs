@@ -17,6 +17,7 @@ use rune::{App, AppSpec, Image, ImageCache, TextEdit, Tx, WakeKey, Waker};
 use rune_kit::ImageZoom;
 
 use crate::acts::{self, Disk, Job, Thing, To};
+use crate::attach::{self, Brought};
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
@@ -62,6 +63,10 @@ pub enum Surface {
     More,
     /// The menu of the open conversation.
     Talk,
+    /// The menus under the box: where the conversation runs, its model and its mode.
+    Machine,
+    Model,
+    Mode,
     /// The menu of what can be started.
     New,
     /// The menu of the row that was right-clicked, or of the selected ones.
@@ -92,6 +97,8 @@ pub enum Surface {
     Step(usize),
     /// The board of the project of the open conversation on GitHub.
     Github,
+    /// The symbols of the folder of the open conversation.
+    Map,
     /// The question before the open conversation goes back to this message.
     Rewind(usize),
     /// The end of the log of a run.
@@ -114,6 +121,10 @@ impl Surface {
                 | Surface::Output
                 | Surface::Plan
                 | Surface::Picture
+                | Surface::Machine
+                | Surface::Model
+                | Surface::Mode
+                | Surface::Map
         )
     }
 }
@@ -148,8 +159,14 @@ pub struct State {
     pub(crate) form_seen: Option<(String, usize)>,
     /// What goes to the clipboard on the next turn.
     copying: Option<String>,
+    /// Files are being dragged over the box.
+    pub(crate) over_box: bool,
+    /// What was read from the disk to be attached.
+    pub(crate) brought: (Sender<Brought>, Receiver<Brought>),
     /// The session whose summary is shown, and the part it is beside.
     pub(crate) peek: Option<(String, String)>,
+    /// The pointer or the keyboard is on the ring under the box: its panel shows.
+    pub(crate) on_ring: bool,
     /// The row under what is dragged, and where it would go.
     pub(crate) drop: Option<(String, DropAt)>,
     /// What is open was asked for by a shortcut or the search, not by a button.
@@ -187,7 +204,7 @@ pub struct State {
     /// The ones still being decoded: the end of it changes the screen, and no event of the Host tells it.
     decoding: Vec<Picture>,
     client: InUse,
-    waker: Option<Waker>,
+    pub(crate) waker: Option<Waker>,
     started: bool,
 }
 
@@ -216,7 +233,10 @@ impl State {
             renaming: None,
             form_seen: None,
             copying: None,
+            over_box: false,
+            brought: channel(),
             peek: None,
+            on_ring: false,
             drop: None,
             from_keys: false,
             on: None,
@@ -371,6 +391,13 @@ impl State {
                     let id = client.send(read.command(self.model.page));
                     step(&mut self.model, now, Event::Sent { id, read, attempt });
                 }
+                Effect::Upload { write, command } => {
+                    let Some(client) = self.client.0.as_mut() else {
+                        continue;
+                    };
+                    let id = client.send(command);
+                    step(&mut self.model, now, Event::Uploads { id, write });
+                }
                 Effect::Write { write, command } => {
                     let Some(client) = self.client.0.as_mut() else {
                         continue;
@@ -391,7 +418,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // The link is read before the envelopes and told after them: what it says is never newer than the failures already taken in.
     let link = s.client.0.as_ref().and_then(|c| c.link());
     let arrived = s.client.0.as_mut().map(|c| c.poll()).unwrap_or_default();
-    let mut changed = s.decoded();
+    let mut changed = s.decoded() | attach::arrived(s, now);
     for env in arrived {
         changed |= s.send(now, Event::Arrived(env));
     }
@@ -637,6 +664,48 @@ pub fn app(state: State) -> App<State> {
             }),
             ("question", |s| {
                 fixture::talk(s, Scenario::Form, |_, _| ());
+            }),
+            ("model-menu", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| s.surface = Some(Surface::Model));
+            }),
+            ("mode-menu", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| s.surface = Some(Surface::Mode));
+            }),
+            ("machine-menu", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| {
+                    s.surface = Some(Surface::Machine)
+                });
+            }),
+            ("context", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| s.on_ring = true);
+            }),
+            ("asleep", |s| {
+                fixture::talk(s, Scenario::Asleep, |_, _| ());
+            }),
+            ("commands", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| fixture::types(s, "/"));
+            }),
+            ("attached", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| fixture::attaches(s));
+            }),
+            ("reply", |s| {
+                fixture::talk(s, Scenario::Group, |s, _| fixture::replies(s));
+            }),
+            ("mentions", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| fixture::types(s, "veja @ma"));
+            }),
+            ("mentions-failed", |s| {
+                fixture::talk(s, Scenario::NamesFail, |s, _| fixture::types(s, "@ma"));
+            }),
+            ("mentions-group", |s| {
+                fixture::talk(s, Scenario::Group, |s, _| fixture::types(s, "@"));
+            }),
+            ("map", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::types(s, "/map");
+                    s.surface = Some(Surface::Map);
+                    s.send(now, Event::Submit(false));
+                });
             }),
             ("step-whole", |s| {
                 fixture::talk(s, Scenario::Steps, |s, _| {

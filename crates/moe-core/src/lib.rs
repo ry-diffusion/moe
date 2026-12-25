@@ -3,6 +3,7 @@
 
 pub mod ansi;
 pub mod artifact;
+pub mod attach;
 pub mod blast_radius;
 pub mod budget;
 pub mod bundle;
@@ -28,10 +29,12 @@ pub mod resources;
 pub mod say;
 pub mod search;
 pub mod sidebar_layout;
+pub mod mention;
 pub mod slash;
 pub mod sleep;
 pub mod starter;
 pub mod steps;
+pub mod suggest;
 pub mod tasks;
 pub mod text;
 pub mod transcript;

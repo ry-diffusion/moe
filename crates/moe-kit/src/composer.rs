@@ -1,11 +1,18 @@
 //! The box where a message is written, with the look of the current interface (`moe-ui`: `composer.rs`, `file_chip.rs`): what is over the box, the
 //! box and the row under it. The caller brings the words and what each part does.
 
-use rune::{El, Icon, TextStyle, col, row};
-use rune_kit::{IconButton, IconButtonVariant, Kit, TextArea, TextAreaMetrics};
+use rune::{
+    Color, El, Icon, Image, PointerEvent, SurfaceFit, TextStyle, Tx, Vec2, col, el, icon, row, text,
+};
+use rune_kit::{
+    Button, HoverCard, IconButton, IconButtonVariant, Kit, Placement, PopupItem, PopupList,
+    ProgressCircle, TextArea, TextAreaMetrics,
+};
 
-use crate::button::springy;
-use crate::motion::moves;
+use crate::button::{quiet, springy};
+use crate::check::CUT;
+use crate::icons;
+use crate::motion::{grow, grow_last, moves};
 use crate::values::*;
 
 /// How many lines the box shows before it scrolls.
@@ -134,9 +141,528 @@ pub fn frame(
     }
 }
 
+/// What is attached, over the words: the pictures and then the files.
+pub fn attached(pieces: Vec<El>) -> El {
+    row()
+        .key("composer-attached")
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .gap(SP_2)
+        .items_center()
+        .children(pieces)
+}
+
+/// A round button of something attached. The one that takes a picture out is on its corner, and dark, to be seen over any picture.
+pub fn round(
+    k: &Kit,
+    key: &str,
+    drawn: &'static Icon,
+    name: String,
+    on_picture: bool,
+    act: impl FnOnce(IconButton) -> IconButton,
+) -> El {
+    let mut own = k.clone();
+    if let Some(m) = &mut own.metrics.icon_button {
+        for m in [
+            &mut m.mini,
+            &mut m.small,
+            &mut m.regular,
+            &mut m.large,
+            &mut m.extra_large,
+        ] {
+            (m.size, m.icon) = (GLYPH_MD, IC_XS);
+        }
+    }
+    let (words, page) = (k.c.text_base, k.c.bg_base);
+    let b = IconButton::new(drawn).label(name.clone());
+    let b = b.variant(IconButtonVariant::GhostMuted);
+    let b = if on_picture {
+        b.skin_with(move |mut s| {
+            (s.fill, s.icon, s.hover) = (words, page, page.alpha(SOLID_HOVER));
+            s
+        })
+    } else {
+        b
+    };
+    let half = GLYPH_MD / 2.0;
+    springy(k, key, act(b).build(&own), half, half).help(name)
+}
+
+/// How a piece comes in, and goes to where another one was.
+fn comes(k: &Kit, e: El) -> El {
+    e.motion(moves(k).fast())
+        .transition(grow(k, 0.9, Vec2::new(0.5, 1.0)))
+}
+
+/// A picture that is attached, whole; a square while it is not ready. `opens` makes it a button, to be seen large.
+pub fn picture(
+    k: &Kit,
+    key: &str,
+    name: String,
+    image: Option<&Image>,
+    opens: impl FnOnce(El) -> El,
+    detach: El,
+) -> El {
+    let ready = image.filter(|i| i.is_ready());
+    let size = ready.and_then(|i| {
+        i.intrinsic_size()
+            .or(i.size().map(|[w, h]| [w as f32, h as f32]))
+    });
+    let size = size.filter(|[w, h]| *w > 0.0 && *h > 0.0);
+    let [w, h] = size.unwrap_or([PIECE_H, PIECE_H]).map(|side| side * ZOOM);
+    let fit = (PIECE_H / w).min(PIECE_H / h).min(1.0);
+    // Never so small that the button covers it.
+    let cell = el()
+        .role("img")
+        .label(name)
+        .size((w * fit).max(GLYPH_LG), (h * fit).max(GLYPH_LG))
+        .radius(RAD_MD)
+        .border(LINE, k.c.border_base)
+        .fill(k.c.layer_03);
+    let cell = match ready {
+        Some(i) => cell.pixels_fit(i.pixels(), SurfaceFit::Fit),
+        None => cell,
+    };
+    let corner = (w * fit).max(GLYPH_LG) - GLYPH_MD + SP_2;
+    let piece = el().key(key).child(opens(cell));
+    comes(k, piece.child(detach.absolute(corner, -SP_2)))
+}
+
+/// A file that is attached.
+pub struct Pill {
+    pub icon: &'static Icon,
+    pub name: String,
+    pub about: String,
+    /// All that the pointer on it says.
+    pub tip: String,
+    /// The agent may not reach it.
+    pub warns: bool,
+}
+
+/// `open` is what a press on it does, when it can be opened here; `after` are its buttons.
+pub fn pill(
+    k: &Kit,
+    key: &str,
+    p: Pill,
+    open: Option<impl FnOnce(Button) -> Button>,
+    after: Vec<El>,
+) -> El {
+    let c = &k.c;
+    let (ink, line) = if p.warns {
+        (c.warning.fg, c.warning.fg)
+    } else {
+        (c.text_faint, c.border_base)
+    };
+    let (drawn, warns) = (p.icon, p.warns);
+    let (words, faint, amber) = (c.text_base, c.text_faint, c.warning.fg);
+    let (small, tiny) = (k.ty.small, k.ty.text_small);
+    let name = p.name.clone();
+    let about = p.about;
+    let face = move || {
+        let lines = col()
+            .min_w(0.0)
+            .shrink()
+            .child(text(name.clone()).font(small).color(words).truncate())
+            .child(text(about.clone()).font(tiny).color(faint).truncate());
+        let warning = warns.then(|| icon(&icons::WARNING_CIRCLE, IC_MD).color(amber));
+        row()
+            .min_w(0.0)
+            .shrink()
+            .gap(SP_2)
+            .items_center()
+            .trace_name(CUT)
+            .child(icon(drawn, PILL_ICON).color(ink).a11y_hidden())
+            .child(lines)
+            .children(warning.map(El::a11y_hidden))
+    };
+    let face = match open {
+        Some(open) => {
+            let b = Button::new(p.name).label_with(move |_, _| face());
+            quiet(k, &format!("{key}-open"), open(b))
+                .h(LEAD_MD + LEAD_SM)
+                .px(0.0)
+                .min_w(0.0)
+                .shrink()
+        }
+        None => face(),
+    };
+    let pill = row()
+        .key(key)
+        .max_w(PILL_W)
+        .gap(SP_2)
+        .pl(SP_3)
+        .pr(SP_2)
+        .py(SP_2)
+        .items_center()
+        .radius((LEAD_MD + LEAD_SM) / 2.0 + SP_2)
+        .border(LINE, line)
+        .fill(c.hover.alpha(c.hover.a * PILL_FILL))
+        .child(face.help(p.tip))
+        .children(after);
+    comes(k, pill)
+}
+
+/// A line of what "/" or "@" lists: its name as it is written, and what it is.
+pub struct Offer {
+    pub name: String,
+    pub about: String,
+}
+
+/// The list over the box, with the line `at` lit and kept in sight. The keyboard stays in the box, so the caller moves `at`. With no line it says
+/// `none`. A line is keyed `offered-option-<place>`; both `on_active` and `on_choose` get the place.
+pub fn offered<S: 'static>(
+    k: &Kit,
+    label: String,
+    none: String,
+    lines: Vec<Offer>,
+    at: usize,
+    on_active: impl Fn(&mut S, usize) + 'static,
+    on_choose: impl Fn(&mut S, usize, &mut Tx) + 'static,
+    on_close: impl Fn(&mut S) + 'static,
+) -> El {
+    let c = &k.c;
+    let lines = lines.into_iter().enumerate().map(|(n, line)| {
+        let name = text(line.name.clone()).font(k.ty.ui).color(c.text_base);
+        let about = text(line.about).font(k.ty.text_small).color(c.text_faint);
+        let drawn = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(SP_3)
+            .items_center()
+            .trace_name(CUT)
+            .child(row().shrink().min_w(0.0).child(name.truncate()))
+            .child(row().grow(1.0).min_w(0.0).child(about.truncate()));
+        PopupItem::new(n.to_string(), line.name)
+            .label_with(drawn)
+            .height(ROW_LIST)
+    });
+    let list = PopupList::new("offered", "")
+        .items(lines)
+        .active(Some(at))
+        .max_height(OFFERED_H)
+        .label(label)
+        .empty_message(none)
+        .on_active(on_active)
+        .on_choose(move |s: &mut S, id: &str, tx: &mut Tx| {
+            if let Ok(n) = id.parse() {
+                on_choose(s, n, tx);
+            }
+        })
+        .build_list(k);
+    let card = col()
+        .key("composer-offered")
+        .w_full()
+        .padding(SP_1)
+        .radius(RAD_LG)
+        .border(LINE, c.border_base)
+        .fill(c.layer_01)
+        .preserve_focus_on_press(true)
+        // A press anywhere else closes it, and does what it does there too.
+        .on_any_press(move |s: &mut S, _, p: PointerEvent, _: &mut Tx| {
+            if p.x < 0.0 || p.y < 0.0 || p.x > p.w || p.y > p.h {
+                on_close(s);
+            }
+        })
+        .child(list);
+    let card = match k.elevation.raised.first() {
+        Some(s) => card.shadow(s.y, s.blur, s.color),
+        None => card,
+    };
+    // It comes from the box under it.
+    above(card).transition(grow(k, 0.96, Vec2::new(0.5, 1.0)))
+}
+
 /// What is pinned over the box.
 pub fn above(e: El) -> El {
     col().w_full().pb(SP_2).child(e)
+}
+
+/// The row under the box: where the conversation is, and at the end what runs it.
+pub fn chin(left: Vec<El>, right: Vec<El>) -> El {
+    let left = row()
+        .min_w(0.0)
+        .shrink()
+        .gap(SP_3)
+        .items_center()
+        .children(left);
+    row()
+        .key("composer-chin")
+        .w_full()
+        .h(GLYPH_LG)
+        .mt(SP_2)
+        .px(SP_1)
+        .gap(SP_2)
+        .items_center()
+        .justify_between()
+        .child(left)
+        .child(row().gap(SP_1).items_center().children(right))
+}
+
+/// A fact of that row. `faint` is the second one; its words are cut when there is no room.
+pub fn fact(k: &Kit, key: &str, drawn: &'static Icon, words: String, faint: bool) -> El {
+    let c = &k.c;
+    let ink = if faint { c.text_faint } else { c.text_muted };
+    let said = text(words.clone())
+        .font(k.ty.text_small)
+        .color(ink)
+        .truncate();
+    let line = row()
+        .key(key)
+        .min_w(0.0)
+        .shrink()
+        .gap(SP_1)
+        .items_center()
+        .trace_name(CUT)
+        .child(icon(drawn, IC_SM).color(ink).a11y_hidden())
+        .child(row().min_w(0.0).shrink().child(said))
+        .help(words);
+    if faint {
+        line.max_w(CHIN_BRANCH_W)
+    } else {
+        line
+    }
+}
+
+/// A button of that row, which opens a menu: `name` is all it says, `lead` what is drawn before the words, and its size. `leaving`: what it shows was picked
+/// and the Host did not take it yet.
+pub fn picker(
+    k: &Kit,
+    key: &str,
+    name: String,
+    lead: Option<(&'static Icon, f32)>,
+    words: String,
+    (muted, leaving): (bool, bool),
+    act: impl FnOnce(Button) -> Button,
+) -> El {
+    let c = &k.c;
+    let (ink, caret) = (if muted { c.text_muted } else { c.text_base }, c.text_faint);
+    let font = k.ty.text_small;
+    let look = Button::new(name).label_with(move |_, _| {
+        let caret = muted.then(|| icon(&icons::CARET_DOWN, IC_XS).color(caret));
+        row()
+            .gap(SP_1)
+            .items_center()
+            .children(lead.map(|(drawn, size)| {
+                let drawn = icon(drawn, size).a11y_hidden();
+                if muted { drawn.color(ink) } else { drawn }
+            }))
+            .child(text(words.clone()).font(font).color(ink))
+            .children(caret)
+    });
+    let button = quiet(k, key, act(look)).h(ASK_BUTTON_H).px(SP_2);
+    if leaving {
+        button.opacity(LEAVING)
+    } else {
+        button
+    }
+}
+
+/// The colour of a share that is used: the ring, its panel and the limits of the plan.
+fn use_ink(k: &Kit, share: f32) -> Color {
+    let c = &k.c;
+    if share > USE_RED {
+        c.danger.fg
+    } else if share > USE_AMBER {
+        c.warning.fg
+    } else {
+        c.text_accent
+    }
+}
+
+/// How full the model's window is, from 0 to 1. `turn` is told when the pointer or the keyboard comes and goes: [`usage`] shows meanwhile.
+pub fn ring<S: 'static>(
+    k: &Kit,
+    name: String,
+    full: f32,
+    turn: impl Fn(&mut S, bool, &mut Tx) + Clone + 'static,
+) -> El {
+    let ring = ProgressCircle::new(full)
+        .size(RING)
+        .thickness(RING_LINE)
+        .color(use_ink(k, full))
+        .label(name)
+        .build(k);
+    let ring = row()
+        .key("composer-ring")
+        .size(GLYPH_LG, GLYPH_LG)
+        .radius(GLYPH_LG / 2.0)
+        .center()
+        .focusable(true)
+        .on_hover_change(turn.clone())
+        .on_focus_change(turn)
+        .child(ring);
+    k.focus_ring(ring, LINE, 0.0)
+}
+
+/// A part of the model's window: `name` is the agent's, which gives its colour, and `label` ours.
+pub struct UsePart {
+    pub name: String,
+    pub label: String,
+    pub tokens: String,
+    pub share: f32,
+    /// "used", "free" or "deferred".
+    pub kind: String,
+}
+
+/// A limit of the account's plan.
+pub struct UseLimit {
+    pub label: String,
+    pub resets: Option<String>,
+    pub share: f32,
+}
+
+/// What the panel over the ring says (`context_ring.rs`).
+pub struct Usage {
+    pub title: String,
+    pub full: f32,
+    /// "25% used" and "50.0k / 200.0k"; otherwise what to do to know it.
+    pub used: Result<(String, String), String>,
+    pub parts: Vec<UsePart>,
+    /// The compaction of an idle session: its name, when, and whether that is near.
+    pub idle: Option<(String, String, bool)>,
+    pub limits_title: String,
+    pub limits: Vec<UseLimit>,
+    pub stats: String,
+}
+
+fn part_ink(k: &Kit, part: &UsePart) -> Color {
+    match part.name.as_str() {
+        _ if part.kind == "free" => k.c.layer_03,
+        "Messages" => k.c.text_accent,
+        "MCP tools" => mcp_ink(),
+        "System tools" => k.c.success.fg,
+        "Skills" => k.c.warning.fg,
+        _ => k.c.text_faint,
+    }
+}
+
+/// A thin bar, filled from its start by these shares.
+fn use_bar(k: &Kit, fills: impl IntoIterator<Item = (f32, Color)>) -> El {
+    let fill = |(share, ink)| el().h_full().w_frac(share).fill(ink);
+    row()
+        .w_full()
+        .h(SP_1)
+        .radius(SP_1 / 2.0)
+        .fill(k.c.layer_03)
+        .clip_rounded(SP_1 / 2.0)
+        .children(fills.into_iter().map(fill))
+        .a11y_hidden()
+}
+
+/// The panel over [`ring`]: what fills the model's window, the limits of the plan and the session so far.
+pub fn usage<S: 'static>(
+    k: &Kit,
+    layer: &mut Vec<El>,
+    of: Usage,
+    close: impl Fn(&mut S) + 'static,
+) {
+    let c = &k.c;
+    let (small, medium) = (k.ty.small, k.ty.small_medium);
+    let strong = |style: TextStyle| TextStyle {
+        weight: 600.0,
+        ..style
+    };
+    let said = |words: String, font: TextStyle, ink: Color| text(words).font(font).color(ink);
+    let rule = || el().w_full().h(LINE).fill(c.border_muted);
+    let line = || row().w_full().gap(SP_2).items_center();
+    let grows = |e: El| row().grow(1.0).min_w(0.0).child(e);
+    let ink = use_ink(k, of.full);
+
+    let head = said(of.title.clone(), strong(k.ty.text_small), c.text_base);
+    let head = line().justify_between().flex_wrap().child(head);
+    let mut all = match of.used {
+        Ok((share, tokens)) => {
+            let share = said(share, medium, ink);
+            let tokens = said(tokens, small, c.text_faint);
+            let both = row().gap(SP_2).items_center().child(share).child(tokens);
+            let fills: Vec<_> = if of.parts.is_empty() {
+                vec![(of.full, ink)]
+            } else {
+                let used = of.parts.iter().filter(|p| p.kind == "used");
+                used.map(|p| (p.share, part_ink(k, p))).collect()
+            };
+            vec![head.child(both), use_bar(k, fills)]
+        }
+        Err(hint) => {
+            let hint = said(hint, k.ty.text_small, c.text_muted).wrap().w_full();
+            vec![head, hint]
+        }
+    };
+    if !of.parts.is_empty() {
+        let part = |p: UsePart| {
+            let ink = part_ink(k, &p);
+            let share = if p.kind == "deferred" {
+                "—".to_string()
+            } else {
+                format!("{:.1}%", p.share * 100.0)
+            };
+            let share = said(share, small, c.text_faint);
+            line()
+                .child(el().size(SP_2, SP_2).radius(USE_DOT).fill(ink))
+                .child(grows(said(p.label, small, c.text_muted).truncate()))
+                .child(said(p.tokens, small, c.text_faint))
+                .child(row().w(ROW_MAIN).justify_end().child(share))
+        };
+        let parts = of.parts.into_iter().map(part);
+        all.push(col().w_full().gap(SP_1).pt(SP_1).children(parts));
+    }
+    if let Some((label, when, near)) = of.idle {
+        let ink = if near { c.text_accent } else { c.text_muted };
+        let label = grows(said(label, small, c.text_faint).truncate());
+        all.push(line().pt(SP_1).child(label).child(said(when, small, ink)));
+    }
+    if !of.limits.is_empty() {
+        let limit = |l: UseLimit| {
+            let ink = use_ink(k, l.share);
+            let words = line()
+                .child(grows(said(l.label, small, c.text_muted).truncate()))
+                .children(l.resets.map(|r| said(r, small, c.text_faint)))
+                .child(said(format!("{:.0}%", l.share * 100.0), medium, ink));
+            let bar = use_bar(k, [(l.share, ink)]);
+            col().w_full().gap(SP_1).child(words).child(bar)
+        };
+        all.push(rule());
+        all.push(said(of.limits_title, strong(small), c.text_base));
+        let limits = of.limits.into_iter().map(limit);
+        all.push(col().w_full().gap(SP_2).children(limits));
+    }
+    if !of.stats.is_empty() {
+        all.push(rule());
+        all.push(said(of.stats, small, c.text_faint).wrap().w_full());
+    }
+    let before = layer.len();
+    // The surface has a padding of its own (`HoverCard`), a third of what the panel has.
+    HoverCard::new("usage")
+        .anchor_key("composer-ring")
+        .placement(Placement::TopEnd)
+        .width(USE_W)
+        .open(true)
+        .label(of.title)
+        .on_escape(move |s: &mut S, _| close(s))
+        .child(col().w_full().padding(SP_2).gap(SP_2).children(all))
+        .build_overlay(k, layer);
+    grow_last(k, layer, before, Vec2::new(1.0, 1.0));
+}
+
+/// Over the box while the agent's account sleeps: when it wakes, and the button that wakes it.
+pub fn sleeps(k: &Kit, words: String, wake: El) -> El {
+    let c = &k.c;
+    let said = text(words).font(k.ty.text_small).color(c.text_muted);
+    row()
+        .key("composer-sleeps")
+        .w_full()
+        .gap(SP_2)
+        .px(SP_3)
+        .py(SP_2)
+        .items_center()
+        .child(
+            icon(&icons::CLOCK, IC_CLOCK)
+                .color(c.warning.fg)
+                .a11y_hidden(),
+        )
+        .child(said.wrap().grow(1.0).min_w(0.0))
+        .child(wake)
 }
 
 /// The whole of it, under the conversation: as wide as the column of the words, or as the window for a `wide` chat.

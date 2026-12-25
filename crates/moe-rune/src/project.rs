@@ -4,7 +4,7 @@
 use moe_core::code::{self, CodeRefusal};
 use moe_core::sidebar_layout::LayoutRefusal;
 use moe_proto::{Command, LayoutOp, SessionInfo, SidebarLayout, Slot};
-use rune::{FileDialogOptions, FileDialogResult, TextEdit, Tx};
+use rune::{FileDialogError, FileDialogOptions, FileDialogResult, TextEdit, Tx};
 
 use crate::app::{State, Surface};
 use crate::model::{Event, Read};
@@ -221,9 +221,18 @@ pub(crate) fn put(s: &mut State, now: f64, to: Slot) {
 
 /// The picked path, or what kept the system from asking.
 fn picked(s: &mut State, now: f64, what: &'static str, answer: FileDialogResult) -> Option<String> {
+    // shortcut: a path that is not Unicode is changed here, and the Host then says that there is no such folder. The protocol has only text.
+    answered(s, now, what, answer).map(|p| p.to_string_lossy().into_owned())
+}
+
+pub(crate) fn answered<T>(
+    s: &mut State,
+    now: f64,
+    what: &'static str,
+    answer: Result<Option<T>, FileDialogError>,
+) -> Option<T> {
     match answer {
-        // shortcut: a path that is not Unicode is changed here, and the Host then says that there is no such folder. The protocol has only text.
-        Ok(path) => path.map(|p| p.to_string_lossy().into_owned()),
+        Ok(picked) => picked,
         Err(error) => {
             tracing::warn!(%error, what, "no file dialog");
             s.send(now, Event::Failed(what, error.to_string()));

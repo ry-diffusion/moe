@@ -88,12 +88,13 @@ impl Host {
         self.runtime
             .spawn(async move {
                 let result = smol::unblock(move || {
-                    let plan = r::read_checkout(&project).map(|co| r::plan_integrate(&base, &head, &co));
+                    let branch = super::base_branch(&project);
+                    let plan = r::read_checkout(&project, branch.as_deref()).map(|co| r::plan_integrate(&base, &head, &co));
                     tracing::info!(card = id, dry, ?plan, "resume: integrate interrupted by the last run");
                     if dry {
                         return None;
                     }
-                    let result = plan.and_then(|p| r::apply_integrate(&project, &p));
+                    let result = plan.and_then(|p| r::apply_integrate(&project, branch.as_deref(), &p));
                     store::log_card("gate log", id, "gate", r::INTEGRATE_FINISHED);
                     Some(result)
                 })
@@ -122,7 +123,7 @@ impl Host {
                         return None;
                     }
                     let heads: Vec<&str> = members.iter().map(|m| m.1.as_str()).collect();
-                    let result = r::undo_batch(&project, &base, &heads);
+                    let result = r::undo_batch(&project, super::base_branch(&project).as_deref(), &base, &heads);
                     for (id, _) in &members {
                         store::log_card("gate log", *id, "gate", r::INTEGRATE_FINISHED);
                     }

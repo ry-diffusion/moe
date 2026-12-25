@@ -76,7 +76,10 @@ impl Host {
             return;
         };
         let (agent, context, title, key) = (m.agent, transcript_context(m), m.display_title().to_string(), m.key.clone());
-        let note = |h: &mut Self, k: &str| h.push_item(main, Item::Error { text: h.i18n.ta(k, &[("name", name.clone().into())]) });
+        let note = |h: &mut Self, k: &str| {
+            let said = h.i18n.ta(k, &[("name", name.clone().into())]);
+            h.group_note(main, shown.clone(), said);
+        };
         let Some(cid) = self.coordinator(&project).or_else(|| self.ensure_coordinator(&project, agent)) else {
             return note(self, "chat-ask-no-orchestrator");
         };

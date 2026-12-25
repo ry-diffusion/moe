@@ -114,7 +114,7 @@ pub(super) fn conversation(s: &State, k: &Kit, layer: &mut Vec<El>, glass: Glass
     let words = col().w_full().grow(1.0).shrink().min_h(0.0);
     let words = words_of(s, k, glass, key, fetch, words).children(find_bar(s, k));
     area.child(words)
-        .children(super::composer::composer(s, k, key))
+        .children(super::composer::composer(s, k, layer, key))
 }
 
 /// The words of the conversation, or what there is in their place.

@@ -11,14 +11,15 @@ use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
     BlobData, BoardSnapshotReply, BranchesReply, Command, Composer, Draft, Envelope, ErrorCode,
     Event as Wire, FoundItems, GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown,
-    Notice as HostNotice, NoticesReply, ProjectsReply, ProtoError, QueuedAction, QueuedMessage,
-    Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted,
-    SessionStatus, SessionsReply, TaskOutput, TasksReply, TranscriptPage, Watch,
+    Mentions, Notice as HostNotice, NoticesReply, Places, ProjectsReply, ProtoError, QueuedAction,
+    QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
+    SessionStarted, SessionStatus, SessionsReply, TaskOutput, TasksReply, TranscriptPage, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
 use crate::ask;
 use crate::cards::Cards;
+use crate::complete::Names;
 use crate::composer::Boxes;
 use crate::load::{Load, LoadError};
 pub use crate::talk::Conversation;
@@ -81,6 +82,12 @@ pub enum Read {
     Search(String),
     /// The branches of this project's folder.
     Branches(String),
+    /// Where the tasks of this project may run.
+    Places(String),
+    /// What "@" and these words may be, in this session.
+    Names(String, String),
+    /// The symbols of the folder of a session.
+    Map(String),
     /// What the Host told the person lately.
     Notices,
     /// Every card, for the codes in the words. Without them the words stay plain: no wait and no failure of theirs is shown.
@@ -103,6 +110,16 @@ impl Read {
             Read::Projects => Command::ListProjects,
             Read::Branches(project) => Command::ListBranches {
                 project: project.clone(),
+            },
+            Read::Places(project) => Command::ListPlaces {
+                project: project.clone(),
+            },
+            Read::Names(key, query) => Command::FindMentions {
+                session_id: key.clone(),
+                query: query.clone(),
+            },
+            Read::Map(key) => Command::SymbolMap {
+                session_id: key.clone(),
             },
             Read::Notices => Command::ListNotices,
             Read::Digest(key) => Command::GetSessionDigest {
@@ -213,21 +230,21 @@ impl<T> Default for Fetch<T> {
 }
 
 impl<T> Fetch<T> {
-    fn begin(&mut self, attempt: Attempt, now: f64, patience: Patience) {
+    pub(crate) fn begin(&mut self, attempt: Attempt, now: f64, patience: Patience) {
         self.load.begin(attempt);
         self.since = now;
         self.patience = patience;
     }
 
     /// Moves the patience on; true when the screen changes.
-    fn tick(&mut self, now: f64) -> bool {
+    pub(crate) fn tick(&mut self, now: f64) -> bool {
         if self.load.waiting_for().is_none() {
             return false;
         }
         grow(&mut self.patience, now - self.since)
     }
 
-    fn due(&self) -> Option<f64> {
+    pub(crate) fn due(&self) -> Option<f64> {
         self.load.waiting_for()?;
         due_at(self.patience, self.since)
     }
@@ -264,6 +281,8 @@ impl Found {
 enum Asked {
     Read(Read, Attempt),
     Write(u64),
+    /// Something the message with this number carries.
+    Upload(u64),
 }
 
 #[derive(Debug)]
@@ -295,6 +314,8 @@ pub struct Model {
     pub search: Option<Search>,
     /// The branches of the projects that were looked at.
     pub branches: HashMap<String, Fetch<BranchesReply>>,
+    /// Where the tasks of the projects may run. Read when a conversation of the project opens, and again with the menu.
+    pub places: HashMap<String, Fetch<Places>>,
     /// The notices of the Host, the last one first. Read each time the list of them opens: no event tells of one.
     pub told: Fetch<Vec<HostNotice>>,
     /// Every conversation opened since the window appeared: going back to one shows it at once and refreshes over it.
@@ -388,6 +409,7 @@ impl Default for Model {
             digests: HashMap::new(),
             search: None,
             branches: HashMap::new(),
+            places: HashMap::new(),
             told: Fetch::default(),
             conversations: HashMap::new(),
             older: HashMap::new(),
@@ -481,6 +503,10 @@ pub enum Event {
     Submit(bool),
     /// Answers what the agent of the open conversation asks, or fills its form.
     Reply(ask::Reply),
+    /// The menu of the machines opens: where the project's tasks may run is read again.
+    Places,
+    /// The panel of the context opens: what it says is read again.
+    Context,
     /// Takes back the last message that waits, or interrupts the turn.
     Halt,
     /// Sends a command that changes something. The only way one leaves.
@@ -505,6 +531,11 @@ pub enum Event {
         id: RequestId,
         write: u64,
     },
+    /// Something the message `write` carries left with this id.
+    Uploads {
+        id: RequestId,
+        write: u64,
+    },
     Arrived(Envelope),
     /// Time passed.
     Tick,
@@ -520,6 +551,11 @@ pub enum Effect {
         attempt: Attempt,
     },
     Write {
+        write: u64,
+        command: Command,
+    },
+    /// Sends something that the message `write` carries, which goes after it.
+    Upload {
         write: u64,
         command: Command,
     },
@@ -692,6 +728,8 @@ impl Model {
             self.told.due(),
             self.github.due(),
             self.dry_run.due(),
+            self.boxes.names.as_ref().and_then(Names::due),
+            self.boxes.map.as_ref().and_then(|m| m.1.due()),
             self.tasks_at.filter(|_| self.may_ask_tasks()),
             self.queue_at.filter(|_| self.may_ask_queue()),
             self.found.as_ref().and_then(|f| f.at.or(f.hits.due())),
@@ -711,7 +749,7 @@ impl Model {
             .min_by(f64::total_cmp)
     }
 
-    fn ask(&mut self, now: f64, read: Read) -> Effects<Effect> {
+    pub(crate) fn ask(&mut self, now: f64, read: Read) -> Effects<Effect> {
         let attempt = self.seq.next();
         match &read {
             // The list is the window's own structure: its skeleton is there from the first frame.
@@ -763,6 +801,19 @@ impl Model {
                 now,
                 Patience::Quiet,
             ),
+            Read::Places(project) => {
+                let of = self.places.entry(project.clone()).or_default();
+                of.begin(attempt, now, Patience::Quiet);
+            }
+            Read::Names(key, query) => {
+                let of = Names::begin(&mut self.boxes.names, key, query);
+                of.begin(attempt, now, Patience::Quiet);
+            }
+            Read::Map(key) => {
+                let mut of = Fetch::default();
+                of.begin(attempt, now, Patience::Quiet);
+                self.boxes.map = Some((key.clone(), of));
+            }
             Read::Notices => self.told.begin(attempt, now, Patience::Quiet),
             Read::Cards => self.cards.begin(attempt),
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
@@ -799,6 +850,8 @@ impl Model {
         self.digests.clear();
         self.search = None;
         self.branches.clear();
+        self.places.clear();
+        (self.boxes.names, self.boxes.map) = (None, None);
         self.told = Fetch::default();
         self.unsure = false;
         // What was done there cannot be undone from here, and what was not answered never will be.
@@ -1078,6 +1131,10 @@ impl Model {
         for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
             effects.extend(self.ask(now, Read::Branches(project)));
         }
+        let lost = self.places.iter().filter(|(_, f)| f.load.is_offline());
+        for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
+            effects.extend(self.ask(now, Read::Places(project)));
+        }
         if let Some(s) = self.search.as_ref().filter(|s| s.hits.load.is_offline()) {
             let read = Read::Search(s.words.clone());
             effects.extend(self.ask(now, read));
@@ -1124,7 +1181,12 @@ impl Model {
     ) -> Effects<Effect> {
         let (read, attempt) = match self.asked.remove(&id) {
             Some(Asked::Read(read, attempt)) => (read, attempt),
-            Some(Asked::Write(write)) => return self.written(now, write, seq, answer),
+            Some(Asked::Write(write)) => {
+                let mut effects = self.written(now, write, seq, answer);
+                effects.extend(self.release());
+                return effects;
+            }
+            Some(Asked::Upload(write)) => return self.uploaded(now, write, seq, answer),
             None => return Effects::none(),
         };
         let answer = answer.map_err(|e| refused(seq, e));
@@ -1290,6 +1352,21 @@ impl Model {
                 let asked = self.branches.get_mut(project);
                 asked.is_some_and(|f| f.load.finish(attempt, branches))
             }
+            Read::Places(project) => {
+                let places = answer.and_then(decode::<Places>);
+                let asked = self.places.get_mut(project);
+                asked.is_some_and(|f| f.load.finish(attempt, places))
+            }
+            Read::Names(..) => {
+                let names = answer.and_then(decode::<Mentions>).map(|m| m.items);
+                let asked = self.boxes.names.as_mut();
+                asked.is_some_and(|n| n.finish(attempt, names))
+            }
+            Read::Map(_) => {
+                let map = answer.and_then(decode::<Markdown>).map(|m| m.markdown);
+                let asked = self.boxes.map.as_mut();
+                asked.is_some_and(|m| m.1.load.finish(attempt, map))
+            }
             Read::Notices => {
                 let told = answer.and_then(decode::<NoticesReply>).map(|r| r.notices);
                 self.told.load.finish(attempt, told)
@@ -1418,16 +1495,68 @@ impl Model {
                 undo.take_if(|u| writes::is_by_place(u));
             }
         }
-        tracing::info!(kind = command.kind(), write, "a write leaves");
+        let uploads = self.uploads(&command, write);
+        tracing::info!(
+            kind = command.kind(),
+            write,
+            uploads = uploads.len(),
+            "a write leaves"
+        );
         self.pending.push(Pending {
             id: write,
-            command: command.clone(),
+            command,
             what,
             undo,
             since: now,
             patience: Patience::Quiet,
+            waits: uploads.len(),
+            left: false,
         });
-        Effects::two(Effect::Write { write, command }, Effect::Redraw)
+        let uploads = uploads.into_iter();
+        let mut effects = Effects::none();
+        for command in uploads {
+            effects.push(Effect::Upload { write, command });
+        }
+        effects.extend(self.release());
+        effects.push(Effect::Redraw);
+        effects
+    }
+
+    /// Sends the writes that wait for nothing more. A message also waits for the ones written before it in its conversation, which may still be
+    /// uploading what they carry.
+    fn release(&mut self) -> Effects<Effect> {
+        let (mut effects, mut held) = (Effects::none(), HashSet::new());
+        for p in self.pending.iter_mut().filter(|p| !p.left) {
+            if let Command::Send { session_id, .. } = &p.command
+                && (held.contains(session_id) || p.waits > 0)
+            {
+                held.insert(session_id.clone());
+                continue;
+            }
+            p.left = true;
+            let (write, command) = (p.id, p.command.clone());
+            effects.push(Effect::Write { write, command });
+        }
+        self.let_go();
+        effects
+    }
+
+    /// Something that a message carries arrived at the Host. One that did not stops the message, which comes back whole.
+    fn uploaded(
+        &mut self,
+        now: f64,
+        write: u64,
+        seq: u64,
+        answer: Result<Reply, ProtoError>,
+    ) -> Effects<Effect> {
+        let mut effects = Effects::none();
+        if let Err(error) = answer {
+            effects.extend(self.written(now, write, seq, Err(error)));
+        } else if let Some(p) = self.pending.iter_mut().find(|p| p.id == write) {
+            p.waits = p.waits.saturating_sub(1);
+        }
+        effects.extend(self.release());
+        effects
     }
 
     /// What only this window remembers of a write that was not done.
@@ -1457,12 +1586,18 @@ impl Model {
             command,
             what,
             undo,
+            left,
             ..
         } = pending;
         match command {
             Command::ActOnQueued { .. }
             | Command::Send { .. }
             | Command::Cancel { .. }
+            | Command::SetSessionModel { .. }
+            | Command::SetPermMode { .. }
+            | Command::MigrateSession { .. }
+            | Command::WakeSession { .. }
+            | Command::ClearSession { .. }
             | Command::CancelWatch { .. } => self.look_at_queue(now),
             Command::CancelTask { .. } => self.look_at_tasks(now),
             _ => {}
@@ -1483,7 +1618,7 @@ impl Model {
                 self.boxes.kept = Some(*message);
             }
             self.tell(None, what, End::Refused(error));
-        } else if writes::leaves_no_trace(&command) {
+        } else if !left || writes::leaves_no_trace(&command) {
             self.tell(None, what, End::NotSent);
         } else {
             // It may have arrived before the connection fell: only the lists can tell, and nothing sends it twice.
@@ -1512,6 +1647,7 @@ impl Model {
         let projects = self.projects.load.shown_mut().unwrap_or(&mut nothing);
         writes::apply(&command, what, projects, sessions);
         let mut effects = Effects::one(Effect::Redraw);
+        self.chosen(&command);
         match command {
             Command::NewSession { .. }
             | Command::ForkSession { .. }
@@ -1681,7 +1817,9 @@ impl Model {
         self.open = Some(id.clone());
         // Its box is there from now on, empty or as it was left.
         self.draft_mut();
-        self.ask(now, Read::Conversation(id))
+        let mut effects = self.ask(now, Read::Conversation(id));
+        effects.extend(self.look_at_places(now, false));
+        effects
     }
 
     fn status(&mut self, id: &str, was: SessionStatus, is: SessionStatus) {
@@ -2089,6 +2227,11 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         Event::Submit(later) => m.submit(now, later),
         Event::Halt => m.halt(now),
         Event::Reply(with) => m.reply(now, with),
+        Event::Places => m.look_at_places(now, true),
+        Event::Context => {
+            m.look_at_queue(now);
+            Effects::none()
+        }
         Event::Write(command) => m.write(now, command, true),
         Event::Undo(id) => {
             let Some(at) = m.notices.iter().position(|n| n.id == id) else {
@@ -2133,6 +2276,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.asked.insert(id, Asked::Write(write));
             Effects::none()
         }
+        Event::Uploads { id, write } => {
+            m.asked.insert(id, Asked::Upload(write));
+            Effects::none()
+        }
         Event::Arrived(env) => m.arrived(now, env),
         Event::Tick => {
             let open = m
@@ -2151,6 +2298,8 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             for f in m.branches.values_mut() {
                 changed |= f.tick(now);
             }
+            changed |= m.boxes.names.as_mut().is_some_and(|n| n.tick(now));
+            changed |= m.boxes.map.as_mut().is_some_and(|f| f.1.tick(now));
             changed |= m.github.tick(now) | m.dry_run.tick(now);
             for p in &mut m.pending {
                 changed |= grow(&mut p.patience, now - p.since);
@@ -2170,6 +2319,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.next_verb(now);
             changed |= m.clock(now);
             let mut effects = m.ask_for_seen(now);
+            // The conversation may have opened before the projects were known.
+            effects.extend(m.look_at_places(now, false));
+            effects.extend(m.look_for_names(now));
+            effects.extend(m.look_at_attached(now));
             if let Some(words) = words {
                 effects.extend(m.ask(now, Read::Search(words)));
             }

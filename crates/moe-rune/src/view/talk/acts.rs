@@ -117,7 +117,7 @@ pub(super) fn save_all(t: Talk<'_>, at: usize, files: &[moe_core::FileRef]) -> O
 }
 
 /// A picture that is pressed to be seen large.
-pub(super) fn pressable(k: &Kit, which: &str, shown: El, of: &Picture) -> El {
+pub(in crate::view) fn pressable(k: &Kit, which: &str, shown: El, of: &Picture) -> El {
     let of = of.clone();
     look::opens(k, format!("picture-open-{which}"), shown).on_press(
         move |s: &mut State, tx: &mut Tx| {

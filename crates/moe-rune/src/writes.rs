@@ -17,6 +17,9 @@ pub struct Pending {
     pub(crate) undo: Option<Command>,
     pub(crate) since: f64,
     pub patience: Patience,
+    /// How many uploads have to arrive before it leaves, and whether it did.
+    pub(crate) waits: usize,
+    pub(crate) left: bool,
 }
 
 /// Something the person is told about a write.
@@ -51,6 +54,7 @@ pub(crate) const OPEN_FILE: &str = "write-file-open";
 pub(crate) const SAVE_FILE: &str = "write-file-save";
 pub(crate) const COPY_PICTURE: &str = "write-picture-copy";
 pub(crate) const EDIT_PROJECT: &str = "write-edit-project";
+pub(crate) const ATTACH: &str = "write-attach";
 
 /// The name of its messages: `<name>-done`, `<name>-failed` and `<name>-doing`. `sessions` are the ones from before it: the same command
 /// archives and brings back.
@@ -112,6 +116,13 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::Send { .. } => "write-send",
         Command::AnswerPermission { .. } => "write-answer",
         Command::Cancel { .. } => "write-cancel",
+        Command::SetSessionModel { .. } => "write-model",
+        Command::SetPermMode { .. } => "write-mode",
+        Command::MigrateSession { .. } => "write-migrate",
+        Command::SetTaskPlace { .. } => "write-places",
+        Command::WakeSession { .. } => "write-wake",
+        Command::ClearSession { .. } => "write-clear",
+        Command::RememberRule { .. } => "write-remember",
         Command::ActOnQueued {
             action: QueuedAction::Edit,
             ..
@@ -164,8 +175,16 @@ pub const WHATS: &[&str] = &[
     "write-github",
     "write-suggestion",
     "write-send",
+    ATTACH,
     "write-answer",
     "write-cancel",
+    "write-model",
+    "write-mode",
+    "write-migrate",
+    "write-places",
+    "write-wake",
+    "write-clear",
+    "write-remember",
     "write-queue-edit",
     "write-queue-remove",
     "write-queue-now",
@@ -201,6 +220,12 @@ pub fn about(cmd: &Command) -> Vec<String> {
         | Command::Send { session_id, .. }
         | Command::AnswerPermission { session_id, .. }
         | Command::Cancel { session_id }
+        | Command::SetSessionModel { session_id, .. }
+        | Command::SetPermMode { session_id, .. }
+        | Command::MigrateSession { session_id, .. }
+        | Command::WakeSession { session_id }
+        | Command::ClearSession { session_id }
+        | Command::RememberRule { session_id, .. }
         | Command::OpenFolder { session_id, .. } => vec![session_id.clone()],
         _ => Vec::new(),
     }
@@ -218,6 +243,9 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::AddProject { .. }
             | Command::RemoveProject { .. }
             | Command::SwitchBranch { .. }
+            | Command::RememberRule { .. }
+            // It goes on for a while after the Host took it.
+            | Command::MigrateSession { .. }
             | Command::EditSidebar {
                 edit: LayoutOp::DeleteGroup(_)
             }
@@ -455,7 +483,13 @@ pub fn is_about(cmd: &Command, row: &str) -> bool {
         | Command::RemoveProject { project }
         | Command::SwitchBranch { project, .. } => crate::tree::project_key(project) == row,
         // What is said to an agent shows in its conversation.
-        Command::Send { .. } | Command::Cancel { .. } | Command::AnswerPermission { .. } => false,
+        Command::Send { .. }
+        | Command::Cancel { .. }
+        | Command::AnswerPermission { .. }
+        | Command::SetSessionModel { .. }
+        | Command::SetPermMode { .. }
+        | Command::SetTaskPlace { .. }
+        | Command::WakeSession { .. } => false,
         _ => {
             let id = row.strip_prefix(crate::tree::SESSION);
             id.is_some_and(|id| about(cmd).iter().any(|a| a == id))

@@ -477,7 +477,7 @@ impl Ui {
                     .gap(z(SP_2))
                     .text_size(z(TXT_MD))
                     .child(div().size(z(SP_2)).rounded(z(2.)).flex_none().bg(if kind == "free" { p.fill } else { color(name) }))
-                    .child(div().flex_1().min_w_0().truncate().text_color(p.muted).child(i.t_or(&format!("ctx-{}", name.to_lowercase().replace([' ', '(', ')'], "-").trim_end_matches('-')), name)))
+                    .child(div().flex_1().min_w_0().truncate().text_color(p.muted).child(moe_core::say::context_part(i, name)))
                     .child(div().text_color(p.subtle).child(tokens_text(*tokens)))
                     .child(div().w(z(44.)).text_right().text_color(p.subtle).child(pct)),
             );

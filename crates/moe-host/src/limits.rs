@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+pub use moe_core::say::format_reset_in;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LimitWindow {
     /// 0.0..=1.0
@@ -31,6 +33,13 @@ pub struct PlanLimits {
 }
 
 impl PlanLimits {
+    /// The windows a screen shows, by the name `moe_core::say::limit_name` puts in words. Those of one model only once they are used.
+    pub fn shown(&self) -> impl Iterator<Item = (&'static str, &LimitWindow)> {
+        let used = |w: &&LimitWindow| w.utilization > 0.0;
+        let all = [("5h", self.five_hour.as_ref()), ("7d", self.seven_day.as_ref()), ("7d-opus", self.seven_day_opus.as_ref().filter(used)), ("7d-sonnet", self.seven_day_sonnet.as_ref().filter(used))];
+        all.into_iter().filter_map(|(name, w)| Some((name, w?)))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.five_hour.is_none() && self.seven_day.is_none() && self.seven_day_opus.is_none() && self.seven_day_sonnet.is_none()
     }
@@ -171,26 +180,6 @@ pub fn parse_oauth_usage(body: &str, subscription: Option<String>) -> Option<Pla
         ..PlanLimits::default()
     };
     (!limits.is_empty()).then_some(limits)
-}
-
-/// Human-friendly reset countdown (e.g. `"2h 14m"` / `"3d 4h"` / `"18m"`).
-pub fn format_reset_in(resets_at: i64, now_secs: i64) -> Option<String> {
-    let diff = resets_at - now_secs;
-    if diff <= 0 {
-        return None;
-    }
-    let mins = (diff + 30) / 60;
-    if mins < 60 {
-        return Some(format!("{}m", mins.max(1)));
-    }
-    let hours = mins / 60;
-    let rem_m = mins % 60;
-    if hours < 24 {
-        return Some(if rem_m > 0 { format!("{hours}h {rem_m}m") } else { format!("{hours}h") });
-    }
-    let days = hours / 24;
-    let rem_h = hours % 24;
-    Some(if rem_h > 0 { format!("{days}d {rem_h}h") } else { format!("{days}d") })
 }
 
 pub fn now_secs() -> i64 {

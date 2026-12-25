@@ -16,9 +16,9 @@ use crate::app::State;
 use crate::model::Event;
 use crate::talk::{Conversation, Mark, agent_name};
 
-mod acts;
+pub(super) mod acts;
 pub(super) mod ask;
-mod group;
+pub(super) mod group;
 mod items;
 mod queue;
 mod steps;
@@ -28,7 +28,7 @@ pub(crate) use acts::typed;
 pub(super) use acts::{find_bar, over};
 use steps::Goes;
 pub(super) use steps::whole;
-pub(super) use words::Known;
+pub(super) use words::{Known, file_size};
 
 /// What a row is drawn from.
 #[derive(Clone, Copy)]

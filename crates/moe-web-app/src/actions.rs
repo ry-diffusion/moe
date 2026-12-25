@@ -225,8 +225,8 @@ impl ShellActions for WebShell {
             model: ModelPick { agent: agent.clone(), agents: vec![agent], models: vec![], current: None, effort: None, locked: None },
             mode: "default".into(),
             ring: moe_ui::context_ring::ContextPopover {
-                pct: 0., ctx_used: 0, ctx_size: 0, categories: vec![], idle_compact: None, limits: vec![], limits_title: String::new(), cost: None, tokens: 0, turns: 0,
-                elapsed_secs: 0, title: String::new(), send_hint: String::new(), used_label: String::new(), tokens_label: String::new(), turns_label: String::new(),
+                pct: 0., ctx_used: 0, ctx_size: 0, categories: vec![], idle_compact: None, limits: vec![], limits_title: String::new(), stats: String::new(),
+                title: String::new(), send_hint: String::new(), used_label: String::new(),
             },
             ring_open: (false, false),
             dock: None,

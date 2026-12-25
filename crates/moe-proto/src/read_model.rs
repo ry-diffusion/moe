@@ -10,6 +10,7 @@
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
+pub use moe_core::say::IdleCompactState;
 use moe_core::{Img, Transcript};
 use serde::{Deserialize, Serialize};
 
@@ -19,25 +20,6 @@ pub struct ModelOpt {
     pub id: String,
     pub name: String,
     pub efforts: Vec<String>,
-}
-
-/// Where a Claude session stands on compacting its context while idle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IdleCompactState {
-    /// Armed: will run `/compact` at `SystemTime` (before the 1h prompt cache expires).
-    Scheduled(SystemTime),
-    /// Currently running idle compaction.
-    Running,
-    /// Enabled for this Claude session; will arm once context reaches `min_tokens`.
-    BelowThreshold { min_tokens: u64 },
-    /// Paused because Claude's 5h or 7d usage limit is >= 90%.
-    NearLimit,
-    /// Already compacted while idle since the last user turn.
-    Done,
-    /// Explicitly disabled in `~/.claude/settings.json` or env.
-    Disabled,
-    /// Not applicable (non-Claude, 5m cache, busy, or cache already expired).
-    Inactive,
 }
 
 /// A prompt typed while the agent was busy, waiting its turn.

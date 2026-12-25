@@ -8,15 +8,17 @@ use std::path::{Path, PathBuf};
 use moe_acp::AgentKind;
 use moe_core::permrules::MODES;
 use moe_core::tasks::view::TaskItem;
-use moe_proto::{Account, Command, Composer, DirListing, Draft, Engine, ErrorCode, FoundItems, Markdown, ModelOpt, Places, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, TaskOutput, Watch};
+use moe_proto::{Account, Command, Composer, ContextPart, ContextUse, DirListing, Draft, Engine, ErrorCode, FoundItems, IdleCompactState, Markdown, Mentions, ModelOpt, Places, PlanWindow, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, TaskOutput, Watch};
 
 use crate::client_write::{Answer, refuse};
+use crate::bots;
 use crate::files::{self, DirRefusal};
 use crate::host::Host;
 use crate::hub::Hub;
+use crate::participants::{self, Mentionable};
 use crate::queue::{QueueAction, QueueDone};
 use crate::run_task::{self, remote, status};
-use crate::session::models_or;
+use crate::session::{Session, models_or};
 use crate::sessions::{RetryRefusal, RewindRefusal, UserMessage, user_message};
 use crate::watchers::Owner;
 
@@ -35,6 +37,7 @@ pub(crate) fn is_talk_command(cmd: &Command) -> bool {
         Command::ListDir { .. }
             | Command::GetComposer { .. }
             | Command::FindInSession { .. }
+            | Command::FindMentions { .. }
             | Command::ListTasks { .. }
             | Command::ReadTaskOutput { .. }
             | Command::ListPlaces { .. }
@@ -129,6 +132,20 @@ impl Host {
                         DirRefusal::Missing => refuse(ErrorCode::NotFound, Reason::FolderMissing, "no such folder"),
                     });
                     Box::new(move |_| r)
+                })
+            }
+            Command::FindMentions { session_id, query } => {
+                let (sid, dir, query) = (self.sid(session_id)?, self.cwd_of(session_id)?, query.clone());
+                if self.session(sid).is_some_and(|s| self.is_group_chat(s)) {
+                    let items = participants::matching(&self.mentionable(), &query, &self.i18n.t("group-badge-project"), &self.i18n.t("group-badge-fujoshi"));
+                    return Ok(Some(Box::new(move || Box::new(move |_| Ok(Mentions { items }.into())))));
+                }
+                let bots: Vec<String> = bots::matching(&bots::all(&self.bots), &query).into_iter().map(|b| b.name.clone()).collect();
+                let badge = self.i18n.t("bot-badge");
+                Box::new(move || {
+                    let bots: Vec<&str> = bots.iter().map(String::as_str).collect();
+                    let items = files::mentions(&dir, &bots, &query, &badge);
+                    Box::new(move |_| Ok(Mentions { items }.into()))
                 })
             }
             Command::SymbolMap { session_id } => {
@@ -293,6 +310,16 @@ impl Host {
         }
     }
 
+    /// A chat of the Chat tab, where the user, the Fujoshi and the projects talk (card #647).
+    pub(crate) fn is_group_chat(&self, s: &Session) -> bool {
+        s.parent.is_none() && s.role == "chat" && s.cwd == crate::settings::data_dir().join("chats")
+    }
+
+    /// The projects a message in a group chat may call, by the name the sidebar shows.
+    pub fn mentionable(&self) -> Vec<Mentionable> {
+        self.projects.iter().map(|p| Mentionable { path: p.clone(), name: self.project_name(p) }).collect()
+    }
+
     fn cwd_of(&self, key: &str) -> Result<PathBuf, ProtoError> {
         let sid = self.sid(key)?;
         Ok(self.session(sid).map_or_default(|s| s.cwd.clone()))
@@ -301,6 +328,24 @@ impl Host {
     /// The message for a composer; its images wait here for the `Send` that names them.
     fn draft(&mut self, (text, images, files): UserMessage) -> Reply {
         Draft { text, images: images.into_iter().map(|i| self.stash_image(i)).collect(), files }.into()
+    }
+
+    fn context_of(&self, s: &crate::session::Session) -> ContextUse {
+        let (used, size) = s.t.context_use();
+        let limits = self.limits_for(s.agent, s.profile_id.as_deref());
+        let idle = s.idle_compact_state(self.idle_compaction_enabled, limits, std::time::SystemTime::now());
+        let u = &s.t.usage;
+        ContextUse {
+            used,
+            size,
+            parts: s.t.context.iter().flat_map(|c| &c.categories).map(|(name, tokens, kind)| ContextPart { name: name.clone(), tokens: *tokens, kind: kind.clone() }).collect(),
+            idle: Some(idle).filter(|i| *i != IdleCompactState::Inactive),
+            limits: limits.into_iter().flat_map(crate::limits::PlanLimits::shown).map(|(window, w)| PlanWindow { window: window.into(), share: w.utilization.clamp(0., 1.), resets_at: w.resets_at }).collect(),
+            cost: u.cost.clone(),
+            tokens: u.tokens,
+            turns: u.turns,
+            secs: u.agent_secs + s.turn_started.map_or(0, |t| t.elapsed().as_secs()),
+        }
     }
 
     fn composer(&self, key: &str) -> Answer {
@@ -327,6 +372,8 @@ impl Host {
             asleep_until: self.sleep_until_of(s),
             queued: s.queued.iter().map(queued).collect(),
             watches: self.watchers_of_session(&s.key).into_iter().map(|w| Watch { id: w.id, target: w.target, state: w.state.into() }).collect(),
+            branch: s.branch_name.clone(),
+            context: Some(self.context_of(s)),
         }
         .into())
     }

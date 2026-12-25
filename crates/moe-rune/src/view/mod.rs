@@ -19,6 +19,7 @@ use crate::model::{Event, Patience, Read};
 use crate::tree::{Mark, card_of, folder, mark, project_name, project_of};
 use crate::writes::End;
 
+mod chin;
 pub(crate) mod composer;
 mod conversation;
 pub mod github;
@@ -62,6 +63,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
     talk::whole(s, &k, &mut layer, cx.window_size());
+    composer::map(s, &k, &mut layer, cx.window_size());
     talk::over(s, &k, &mut layer, cx.window_size(), moves.reduced);
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
@@ -214,6 +216,8 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::QueuedGone) => s.i18n.t("why-queued-gone"),
         Some(Reason::AgentRefused) => s.i18n.t("why-agent-refused"),
         Some(Reason::SuggestionGone) => s.i18n.t("why-suggestion-gone"),
+        Some(Reason::EmptyRule) => s.i18n.t("mem-usage"),
+        Some(Reason::RuleExists) => s.i18n.t("mem-exists"),
         Some(Reason::CardWithPerson) => s.i18n.t("why-card-with-person"),
         Some(Reason::MessageNotFound) => s.i18n.t("why-message-gone"),
         Some(Reason::TurnRunning) => s.i18n.t("why-turn-running"),
@@ -311,6 +315,7 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Digest(_)
         | Read::Search(_)
         | Read::Branches(_)
+        | Read::Places(_)
         | Read::Notices
         | Read::Picture(_)
         | Read::Logo(_)
@@ -318,7 +323,9 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Found(..)
         | Read::Output(..)
         | Read::File(_)
-        | Read::Queue(_) => "read-retry",
+        | Read::Queue(_)
+        | Read::Names(..)
+        | Read::Map(_) => "read-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
     }

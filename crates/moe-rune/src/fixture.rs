@@ -3,16 +3,17 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use moe_core::ToolStatus;
+use moe_core::attach::Attached;
+use moe_core::{Cmd, FileRef, ToolStatus, mention};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
     BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Delivered, Draft, Envelope,
     ErrorCode, Event, FoundItems, GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item,
-    Lane, LayoutOp, Markdown, MessageReply, Notice, NoticesReply, PROTOCOL, PlanStatus, PlanStep,
-    ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile,
-    SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus,
-    SessionsReply, SidebarLayout, TaskOutput, TranscriptPage, Watch,
+    Lane, LayoutOp, Markdown, Mentions, MessageReply, Notice, NoticesReply, PROTOCOL, Places,
+    PlanStatus, PlanStep, ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reason, Reply,
+    RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace,
+    SessionStarted, SessionStatus, SessionsReply, SidebarLayout, TaskOutput, TranscriptPage, Watch,
 };
 use rune::Waker;
 
@@ -45,6 +46,8 @@ pub enum Scenario {
     HoldsWrites,
     SearchNoAnswer,
     SearchFails,
+    /// What "@" may be is refused.
+    NamesFail,
     /// 500 sessions in 20 projects.
     Many,
     /// A short conversation with each kind of step, of card, and of everything else; and one where the agent has just been asked.
@@ -60,6 +63,8 @@ pub enum Scenario {
     /// The agent waits for a permission, or for the answers of a form.
     Permission,
     Form,
+    /// The account of its agent sleeps.
+    Asleep,
     /// The page above the first one never comes, or is refused.
     OlderNoAnswer,
     OlderFails,
@@ -227,6 +232,74 @@ pub(crate) fn talk(s: &mut State, scenario: Scenario, then: fn(&mut State, f64))
     s.once_listed = Some(then);
 }
 
+/// Types this in the box of the open conversation.
+pub(crate) fn types(s: &mut State, words: &str) {
+    if let Some(draft) = s.model.draft_mut() {
+        draft.text.replace_text(words);
+        draft.text.set_caret(words.len());
+    }
+}
+
+/// An answer to what a project said, being written.
+pub(crate) fn replies(s: &mut State) {
+    types(s, "Pode manter.");
+    if let Some(draft) = s.model.draft_mut() {
+        draft.quote = Some(moe_core::group_chat::Quote {
+            name: "proj-a".into(),
+            snippet: "Fui eu: troquei a cor do botão.".into(),
+        });
+    }
+}
+
+/// A picture, a file, one the agent may not reach and one still being read, attached to the open conversation.
+pub(crate) fn attaches(s: &mut State) {
+    let Some(session) = s.model.open.clone() else {
+        return;
+    };
+    let of = (s.model.connection, session);
+    let far = FileRef {
+        unreachable: true,
+        ..kinds::file(
+            "um-nome-muito-comprido-que-nao-cabe-na-linha.pdf",
+            1_200_000,
+        )
+    };
+    let all = [
+        Attached::Image(kinds::picture()),
+        Attached::Path(kinds::file("notas.md", 2_048)),
+        Attached::Path(far),
+    ];
+    for one in all {
+        let id = s.model.wait_for(String::new()).unwrap_or_default();
+        let _ = s.model.attach(&of, id, Ok(one));
+    }
+    s.model.wait_for("planilha.csv".into());
+}
+
+/// What "@" finds, by the rules of the real Host.
+fn names(scenario: Scenario, query: &str) -> Vec<Cmd> {
+    if scenario == Scenario::Group {
+        let all = [
+            ("Loja", "Projeto"),
+            ("proj a", "Projeto"),
+            ("Fujoshi", "Companhia do chat"),
+        ];
+        let fit = all.iter().filter(|n| {
+            let name = n.0.to_lowercase();
+            name.starts_with(&query.to_lowercase())
+        });
+        let cmd = |n: &(&str, &str)| Cmd {
+            name: n.0.into(),
+            description: n.1.into(),
+            hint: String::new(),
+        };
+        return fit.map(cmd).collect();
+    }
+    let files = ["src/main.rs", "src/pedido/mapa.rs", "docs/manual.md"];
+    let files = mention::with_dirs(files.map(String::from).into());
+    mention::items(&[], &files, query, "Bot")
+}
+
 /// Opens every step and card of the conversation.
 pub(crate) fn open_all(s: &mut State, now: f64) {
     for at in 0..64 {
@@ -381,6 +454,9 @@ struct Inner {
     notices: Vec<Notice>,
     /// What waits for the agent of every session.
     queue: Vec<QueuedMessage>,
+    /// What the box of every session offers, and where the tasks of every project run.
+    composer: Composer,
+    machine: Option<String>,
     /// The pull requests every session waits for.
     watches: Vec<Watch>,
     /// The last thing an agent asked, and where.
@@ -424,6 +500,17 @@ fn is_write(cmd: &Command) -> bool {
             | Command::Send { .. }
             | Command::AnswerPermission { .. }
             | Command::Cancel { .. }
+            | Command::SetSessionModel { .. }
+            | Command::SetPermMode { .. }
+            | Command::MigrateSession { .. }
+            | Command::SetTaskPlace { .. }
+            | Command::WakeSession { .. }
+            | Command::ClearSession { .. }
+            | Command::RememberRule { .. }
+            | Command::UploadBlob { .. }
+            | Command::UploadFile { .. }
+            | Command::UploadChunk { .. }
+            | Command::UploadFinish { .. }
     )
 }
 
@@ -440,6 +527,8 @@ impl TestHost {
             } else {
                 Vec::new()
             },
+            composer: kinds::composer(scenario == Scenario::Asleep),
+            machine: None,
             watches: if scenario == Scenario::Cards {
                 vec![Watch {
                     id: "w1".into(),
@@ -645,19 +734,15 @@ impl Inner {
             }
             .into()),
             Command::GetComposer { .. } => Ok(Composer {
-                agent: "claude".into(),
-                account: None,
-                model: None,
-                effort: None,
-                perm_mode: "default".into(),
-                perm_modes: vec![],
-                unstarted: false,
-                engines: vec![],
-                commands: vec![],
-                suggestion: None,
-                asleep_until: None,
                 queued: self.queue.clone(),
                 watches: self.watches.clone(),
+                ..self.composer.clone()
+            }
+            .into()),
+            Command::ListPlaces { .. } => Ok(Places {
+                system: "linux".into(),
+                machines: vec!["oficina".into()],
+                task_machine: self.machine.clone(),
             }
             .into()),
             _ => answer(cmd, self.scenario),
@@ -833,6 +918,24 @@ impl Inner {
                 }
                 Ok(Reply::Ack)
             }
+            Command::SetSessionModel { .. } | Command::SetPermMode { .. } => {
+                crate::chin::choose(cmd, &mut self.composer);
+                Ok(Reply::Ack)
+            }
+            Command::MigrateSession { agent, .. } => {
+                self.composer.agent.clone_from(agent);
+                (self.composer.model, self.composer.effort) = (None, None);
+                Ok(Reply::Ack)
+            }
+            Command::SetTaskPlace { machine, .. } => {
+                self.machine.clone_from(machine);
+                Ok(Reply::Ack)
+            }
+            Command::WakeSession { .. } => {
+                self.composer.asleep_until = None;
+                Ok(Reply::Ack)
+            }
+            Command::ClearSession { .. } | Command::RememberRule { .. } => Ok(Reply::Ack),
             Command::Cancel { .. } => {
                 if let Some(at) = of {
                     self.sessions[at].status = SessionStatus::Idle;
@@ -993,6 +1096,7 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
         (Command::ListSessions { .. }, Scenario::Fails)
         | (Command::ListProjects, Scenario::ProjectsFail)
         | (Command::SearchSessions { .. }, Scenario::SearchFails)
+        | (Command::FindMentions { .. }, Scenario::NamesFail)
         | (Command::GetTranscriptPage { .. }, Scenario::ConversationFails) => {
             Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
         }
@@ -1051,6 +1155,14 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             .into())
         }
         (Command::GetBlob { .. }, _) => Ok(kinds::blob().into()),
+        (Command::FindMentions { query, .. }, _) => Ok(Mentions {
+            items: names(scenario, query),
+        }
+        .into()),
+        (Command::SymbolMap { .. }, _) => Ok(Markdown {
+            markdown: "src/main.rs\n  fn main\n  struct Pedido\n".into(),
+        }
+        .into()),
         (Command::FindInSession { .. }, Scenario::SearchFails) => {
             Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
         }

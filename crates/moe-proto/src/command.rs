@@ -456,6 +456,9 @@ pub enum Command {
     GetComposer { session_id: String },
     /// The search inside one conversation, over every item the host holds.
     FindInSession { session_id: String, query: String },
+    /// What "@" may complete to in the session's composer when `query` follows it, the best first: in a group chat its participants, elsewhere the
+    /// bots and the files and folders of the session's folder.
+    FindMentions { session_id: String, query: String },
     /// The session's `run_task` runs and its card's checks, with the machine's queues.
     ListTasks { session_id: String },
     /// The end of the log of one of the session's tasks.
@@ -549,7 +552,7 @@ impl Command {
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
         "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "set_base_branch", "migrate_sessions",
         "list_machine_workers", "set_machine_worker_limit",
-        "get_composer", "find_in_session", "list_tasks", "read_task_output", "list_places", "symbol_map", "fork_session_at", "rewind_session", "retry_message", "edit_message", "open_artifact",
+        "get_composer", "find_in_session", "find_mentions", "list_tasks", "read_task_output", "list_places", "symbol_map", "fork_session_at", "rewind_session", "retry_message", "edit_message", "open_artifact",
         "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "clear_session", "remember_rule", "set_task_place", "send_suggestion", "wake_session", "migrate_session",
         "get_github_board",
         "set_github_board",
@@ -652,6 +655,7 @@ impl Command {
             Command::SetMachineWorkerLimit { .. } => "set_machine_worker_limit",
             Command::GetComposer { .. } => "get_composer",
             Command::FindInSession { .. } => "find_in_session",
+            Command::FindMentions { .. } => "find_mentions",
             Command::ListTasks { .. } => "list_tasks",
             Command::ReadTaskOutput { .. } => "read_task_output",
             Command::ListPlaces { .. } => "list_places",
