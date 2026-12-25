@@ -303,7 +303,10 @@ fn an_older_page_comes_in_above_without_moving_what_is_read() {
     host.set(Scenario::Ready);
     host.release(false);
     run(&mut rt, 1.0);
-    assert_eq!(rect(&rt, &row), was, "{row} moved");
+    // The layout rounds to 1/64 of a pixel.
+    let is = rect(&rt, &row);
+    let still = is.iter().zip(was).all(|(is, was)| (is - was).abs() < 0.05);
+    assert!(still, "{row} moved: {was:?} {is:?}");
     let above = |e: &rune::ElementInfo| {
         let n = e.key.as_deref().and_then(|k| k.strip_prefix("item-"));
         n.and_then(|n| n.parse::<usize>().ok())

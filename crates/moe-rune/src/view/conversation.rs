@@ -19,7 +19,7 @@ use crate::actions;
 use crate::app::{State, Surface};
 use crate::commands::menu_button;
 use crate::load::{Load, LoadError};
-use crate::model::{Patience, Read};
+use crate::model::{Conversation, Fetch, Patience, Read};
 use crate::tree::{in_chats, project_name, project_of};
 
 const LATEST: &str = "latest";
@@ -88,6 +88,22 @@ pub(super) fn conversation(s: &State, k: &Kit, layer: &mut Vec<El>, glass: Glass
     let Some((key, fetch)) = s.model.conversation() else {
         return area.child(nothing(k, "conversation-none", s.i18n.t("rune-pick")));
     };
+    // The box is there however the words come: what was being written must be in sight.
+    let words = col().w_full().grow(1.0).shrink().min_h(0.0);
+    let words = words_of(s, k, glass, key, fetch, words);
+    area.child(words)
+        .children(super::composer::composer(s, k, key))
+}
+
+/// The words of the conversation, or what there is in their place.
+fn words_of(
+    s: &State,
+    k: &Kit,
+    glass: Glass,
+    key: &str,
+    fetch: &Fetch<Conversation>,
+    area: El,
+) -> El {
     let read = Read::Conversation(key.to_string());
     // Over the words, or where they will be.
     let column = |said: El| row().w_full().justify_center().child(said.max_w(TALK_W));

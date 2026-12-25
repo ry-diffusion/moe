@@ -19,6 +19,7 @@ phosphor! {
     ARCHIVE "archive",
     ARROW_CLOCKWISE "arrow-clockwise",
     ARROW_DOWN "arrow-down",
+    ARROW_UP "arrow-up",
     ARROW_SQUARE_OUT "arrow-square-out",
     ARROWS_LEFT_RIGHT "arrows-left-right",
     ARROWS_OUT "arrows-out",

@@ -7,12 +7,12 @@ use moe_core::ToolStatus;
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
-    BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Envelope, ErrorCode, Event,
-    GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp, Markdown, Notice,
-    NoticesReply, PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, QueuedAction,
-    QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest,
-    SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply, SidebarLayout,
-    TranscriptPage,
+    BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Delivered, Draft, Envelope,
+    ErrorCode, Event, GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp,
+    Markdown, MessageReply, Notice, NoticesReply, PROTOCOL, PlanStatus, PlanStep, ProjectsReply,
+    ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit,
+    SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus,
+    SessionsReply, SidebarLayout, TranscriptPage,
 };
 use rune::Waker;
 
@@ -378,6 +378,8 @@ fn is_write(cmd: &Command) -> bool {
             | Command::SetGithubBoard { .. }
             | Command::SendSuggestion { .. }
             | Command::ActOnQueued { .. }
+            | Command::Send { .. }
+            | Command::Cancel { .. }
     )
 }
 
@@ -649,18 +651,85 @@ impl Inner {
             Command::ActOnQueued {
                 message, action, ..
             } => {
+                let mut reply = Reply::Ack;
                 match action {
+                    QueuedAction::Edit => {
+                        let at = self.queue.iter().position(|m| m.id == *message);
+                        let taken = at.map(|at| self.queue.remove(at));
+                        reply = Draft {
+                            text: taken.map(|m| m.text).unwrap_or_default(),
+                            images: vec![],
+                            files: vec![],
+                        }
+                        .into();
+                    }
                     QueuedAction::SendNow => {
                         let mut all = self.queue.iter_mut();
                         if let Some(m) = all.find(|m| m.id == *message) {
                             m.steering = true;
                         }
                     }
-                    QueuedAction::Edit | QueuedAction::Remove => {
+                    QueuedAction::Remove => {
                         self.queue.retain(|m| m.id != *message);
                     }
                 }
-                Ok(Reply::Ack)
+                Ok(reply)
+            }
+            // At work, the message waits; otherwise it is the next item.
+            Command::Send {
+                session_id,
+                message,
+                files,
+                images,
+                ..
+            } => {
+                let works = of.is_some_and(|at| self.sessions[at].status == SessionStatus::Running);
+                let delivery = if works { "queued" } else { "sent" };
+                if works {
+                    self.queue.push(QueuedMessage {
+                        id: 100 + self.queue.len() as u64,
+                        text: message.clone(),
+                        images: images.len(),
+                        files: files.len(),
+                        system: None,
+                        steering: false,
+                        changing: false,
+                    });
+                } else {
+                    let item = Item::User {
+                        text: message.clone(),
+                        images: vec![],
+                        files: files.clone(),
+                        at: 0,
+                        system: None,
+                    };
+                    let index = transcript(self.scenario).len();
+                    let session_id = session_id.clone();
+                    self.push(
+                        1,
+                        Event::ItemAppended {
+                            session_id,
+                            index,
+                            item,
+                        },
+                    );
+                }
+                Ok(Delivered {
+                    delivery: delivery.into(),
+                    message: String::new(),
+                }
+                .into())
+            }
+            Command::Cancel { .. } => {
+                if let Some(at) = of {
+                    self.sessions[at].status = SessionStatus::Idle;
+                    let session = self.sessions[at].clone();
+                    self.push(1, Event::SessionUpserted { session });
+                }
+                Ok(MessageReply {
+                    message: String::new(),
+                }
+                .into())
             }
             Command::SendSuggestion { session_id, index } => {
                 if let Some(Item::Orchestrator { decision, .. }) =

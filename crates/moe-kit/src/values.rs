@@ -196,6 +196,14 @@ pub const LOOP_RATE: f32 = 30.0;
 pub const NEAR_TOP: f32 = z(600.0);
 /// Your message's bubble is at most this wide.
 pub const BUBBLE_W: f32 = z(512.0);
+// The box where a message is written: `composer.rs`.
+/// The send button with nothing to send, and the light over it under the pointer.
+pub const OFF_FILL: f32 = 0.5;
+pub const OFF_INK: f32 = 0.55;
+pub const SOLID_HOVER: f32 = 0.12;
+/// The accent over the box while files are dragged over it.
+pub const OVER_FILL: f32 = 0.06;
+
 /// A guess for a row not measured yet; Rune corrects it when the row is laid out.
 pub const MESSAGE_H: f32 = z(60.0);
 /// The strip kept free under a conversation, where the floating surface shows up without covering a word.
