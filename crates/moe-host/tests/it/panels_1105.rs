@@ -398,15 +398,16 @@ fn a_process_is_ended_only_below_its_owner() {
     plain_shell();
     let mut r = rig("1105-proc", false);
     let tab = open(&mut r, Command::TermOpen { session_id: Some(s("1105-proc-1")), cwd: None, title: None });
-    r.ok(typed(&tab, "sleep 987 & echo up-$((40+2))\r"));
+    // The name of a process is read once, so one seen between its fork and its exec keeps the shell's: the list is asked for after that.
+    r.ok(typed(&tab, "sleep 987 & until ps -o comm= -p $! | grep -q sleep; do :; done; echo up-$((40+2))\r"));
     until(&mut r, &tab, "up-42");
     let end = Instant::now() + Duration::from_secs(20);
     let shell: OwnerUse = loop {
         let found = machine(&mut r).owners.into_iter().find(|o| o.kind == OwnerKind::Terminal && o.tab.as_deref() == Some(tab.as_str()));
-        if let Some(o) = found.filter(|o| o.processes.iter().any(|p| p.name == "sleep")) {
-            break o;
+        if let Some(o) = found.as_ref().filter(|o| o.processes.iter().any(|p| p.name == "sleep")) {
+            break o.clone();
         }
-        assert!(Instant::now() < end, "the tab's processes never showed");
+        assert!(Instant::now() < end, "the tab's processes never showed: {found:?}");
     };
     assert_eq!(shell.session_id.as_deref(), Some("1105-proc-1"));
     let root = &shell.processes[0];
