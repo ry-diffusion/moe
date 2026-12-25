@@ -2,13 +2,15 @@
 //! the current interface). A row's name is the place of its first item in the Host's transcript, and it never changes: not when text grows,
 //! not when something new arrives, not when older items come in above it. That is what lets the text being read stay where it is.
 
+use std::collections::BTreeMap;
+
 use moe_core::moe_cards::{RUN_TASK, is_card};
 use moe_core::tasks::card::{Run, run_of};
 use moe_core::tasks::record::Note;
-use moe_core::{Decision, Img, Segment, present};
+use moe_core::{Artifact, Decision, Img, Segment, present};
 use moe_proto::client::ItemWindow;
 use moe_proto::rows::{end_note, rows_in};
-use moe_proto::{Command, Item};
+use moe_proto::{Command, Item, TranscriptPage};
 
 /// What a person opens and closes in a conversation, by the place of its first item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -83,6 +85,16 @@ pub fn own_card(item: &Item) -> bool {
     matches!(item, Item::Tool(t) if is_card(t.server.as_deref(), t.name.as_deref()))
 }
 
+/// What a Host says of the items besides the items themselves. An older one says none of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Details {
+    artifacts: Vec<Artifact>,
+    /// Width and height of the pictures, by the SHA-256 of their content.
+    sizes: BTreeMap<String, (u32, u32)>,
+    /// The person's messages it told of, and whether the files were kept as they were before each.
+    copies: BTreeMap<usize, bool>,
+}
+
 /// The newest part of a transcript.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Conversation {
@@ -97,6 +109,7 @@ pub struct Conversation {
     rev: u64,
     /// The Host said that what is held is no longer the transcript.
     stale: bool,
+    details: Details,
 }
 
 impl Conversation {
@@ -108,6 +121,73 @@ impl Conversation {
         };
         c.cut_start();
         c
+    }
+
+    /// A page as the Host sent it.
+    pub fn of_page(page: TranscriptPage) -> Self {
+        let details = details(&page);
+        let base = page.items.first().map_or(0, |i| i.index);
+        let items = page.items.into_iter().map(|i| i.item).collect();
+        Self {
+            details,
+            ..Self::new(base, items)
+        }
+    }
+
+    /// Takes only what this page says of its items. False when all of it was known.
+    pub fn learn(&mut self, page: &TranscriptPage) -> bool {
+        let before = self.details.clone();
+        // Its places may be of a transcript that is no more.
+        if !self.stale {
+            self.know(details(page));
+        }
+        self.details != before
+    }
+
+    fn know(&mut self, new: Details) {
+        let held = &mut self.details;
+        for a in new.artifacts {
+            let same = |b: &Artifact| (&b.id, b.version) == (&a.id, a.version);
+            held.artifacts.retain(|b| !same(b));
+            held.artifacts.push(a);
+        }
+        held.sizes.extend(new.sizes);
+        held.copies.extend(new.copies);
+    }
+
+    pub fn artifact(&self, id: &str, version: u32) -> Option<&Artifact> {
+        let mut all = self.details.artifacts.iter();
+        all.find(|a| a.id == id && a.version == version)
+    }
+
+    /// The size of a picture, which may not be here yet.
+    pub fn size_of(&self, picture: &Picture) -> Option<[u32; 2]> {
+        let Picture::Content(sha256) = picture else {
+            return None;
+        };
+        self.details.sizes.get(sha256).map(|(w, h)| [*w, *h])
+    }
+
+    /// Whether the files were kept as they were before this message; `None` when the Host did not tell.
+    pub fn copy_at(&self, at: usize) -> Option<bool> {
+        self.details.copies.get(&at).copied()
+    }
+
+    /// `new` is about to be the item at `index` and brings something only a page tells of: an artifact, or a picture whose size is not known.
+    pub fn lacks(&self, index: usize, new: &Item) -> bool {
+        let old = self.window().get(index);
+        match new {
+            Item::Artifact { id, version } => {
+                old != Some(new) && self.artifact(id, *version).is_none()
+            }
+            _ => {
+                let had = old.map_or(&[][..], images);
+                images(new).iter().any(|i| {
+                    !self.details.sizes.contains_key(i.sha256())
+                        && !had.iter().any(|h| h.sha256() == i.sha256())
+                })
+            }
+        }
     }
 
     pub fn end(&self) -> usize {
@@ -197,6 +277,7 @@ impl Conversation {
         }
         let mut items = page.items;
         items.append(&mut self.items);
+        self.know(page.details);
         (self.base, self.items) = (page.base, items);
         self.cut_start();
         true
@@ -223,6 +304,7 @@ impl Conversation {
         let mut c = self;
         c.items.truncate(at);
         c.items.extend(fresh.items);
+        c.know(fresh.details);
         c.cut = c.cut.min(c.items.len());
         c.cut_rows();
         c
@@ -257,6 +339,12 @@ impl Conversation {
                     .filter(|f| present::is_image(&f.name))
                     .map(|f| (Picture::file(session, &f.path), None))
                     .collect(),
+                // Drawn in what its card opens.
+                Item::Artifact { id, version } => {
+                    let a = self.artifact(id, *version);
+                    let a = a.filter(|a| a.kind == "svg");
+                    a.map(|a| of(&drawing(&a.content))).into_iter().collect()
+                }
                 _ => Vec::new(),
             }
         })
@@ -277,6 +365,26 @@ impl Conversation {
 
     pub fn end_of(&self, at: usize, run: &Run) -> Option<Note> {
         end_note(self.window(), at, &run.id)
+    }
+}
+
+fn details(page: &TranscriptPage) -> Details {
+    let mine = page.items.iter();
+    let mine = mine.filter(|i| matches!(&i.item, Item::User { system: None, .. }));
+    Details {
+        artifacts: page.artifacts.clone(),
+        sizes: page.image_sizes.clone(),
+        copies: mine
+            .map(|i| (i.index, page.checkpoints.contains(&i.index)))
+            .collect(),
+    }
+}
+
+fn images(item: &Item) -> &[Img] {
+    match item {
+        Item::User { images, .. } | Item::Agent { images, .. } => images,
+        Item::Tool(t) => &t.images,
+        _ => &[],
     }
 }
 

@@ -7,8 +7,8 @@ use moe_core::tasks::Kind;
 use moe_core::tasks::record::{Progress, State, Why};
 use moe_core::tasks::view::{QueueSum, SessionTasks, TaskItem};
 use moe_core::{
-    Cmd, Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId, Step,
-    StepStatus, SubagentStep, Tool, ToolInput, ToolStatus,
+    Artifact, Cmd, Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId,
+    Step, StepStatus, SubagentStep, Tool, ToolInput, ToolStatus,
 };
 use moe_proto::{BlobData, Composer, Engine, Item, ModelOpt, QueuedMessage};
 use serde_json::json;
@@ -115,6 +115,95 @@ fn design(layer: Option<&str>, facts: &str) -> Img {
 
 pub(super) fn picture() -> Img {
     Img::new("image/svg+xml", DRAWING.as_bytes().to_vec())
+}
+
+/// Taller than its place, and smaller than the words that say it is coming.
+pub(super) fn tall_picture() -> Img {
+    Img::new("image/png", b"tall".to_vec())
+}
+
+pub(super) fn small_picture() -> Img {
+    Img::new("image/png", b"small".to_vec())
+}
+
+/// Pictures whose bytes are only at the Host: alone, and several together.
+pub(super) fn pictures() -> Vec<Item> {
+    // As the Host sends it: the hash without the bytes.
+    let far = |img: Img| -> Img {
+        let sent = serde_json::to_value(img).expect("a picture is written");
+        serde_json::from_value(sent).expect("a picture is read")
+    };
+    let said = |images: Vec<Img>| Item::Agent {
+        text: "Veja.".into(),
+        images,
+    };
+    let all = [picture(), tall_picture(), small_picture()];
+    vec![
+        asked("Mostre as telas"),
+        said(all.map(far).into()),
+        asked("E a primeira?"),
+        said(vec![far(picture())]),
+    ]
+}
+
+/// The artifacts of the conversations of this Host, one of each kind and one whose chart cannot be read.
+pub(super) fn made() -> Vec<Artifact> {
+    let one = |id: &str, kind: &str, title: &str, version, content: &str| Artifact {
+        id: id.into(),
+        kind: kind.into(),
+        title: title.into(),
+        content: content.into(),
+        version,
+    };
+    vec![
+        one(
+            "painel",
+            "html",
+            "Um painel da loja",
+            2,
+            "<h1>Loja</h1>\n<p>Três vendas hoje.</p>",
+        ),
+        one(
+            "plano",
+            "markdown",
+            "Plano da vitrine, com um nome comprido que não cabe na linha do cartão",
+            1,
+            "# Vitrine\n\nPrimeiro as **fotos**, depois os preços.\n\n- azul\n- verde",
+        ),
+        one("mapa", "svg", "Mapa da loja", 1, DRAWING),
+        one(
+            "vendas",
+            "chart",
+            "Vendas do mês",
+            3,
+            r#"{"type":"bar","title":"Vendas","data":[{"label":"a","value":3},{"label":"b","value":5}]}"#,
+        ),
+        one("quebrado", "chart", "Gráfico quebrado", 1, "{"),
+        one(
+            "troca",
+            "diff",
+            "Troca da cor",
+            1,
+            "--- a/loja.css\n+++ b/loja.css\n@@ -1,2 +1,2 @@\n-cor: azul;\n+cor: verde;\n\n fim",
+        ),
+        one("fluxo", "mermaid", "Fluxo do pedido", 1, "graph TD; a-->b"),
+        one(
+            "conta",
+            "code",
+            "Conta do frete",
+            1,
+            "fn frete() -> u32 {\n    7\n}",
+        ),
+    ]
+}
+
+pub(super) fn artifacts() -> Vec<Item> {
+    let card = |a: Artifact| Item::Artifact {
+        id: a.id,
+        version: a.version,
+    };
+    let all = made().into_iter().map(card);
+    [asked("Desenhe a loja")].into_iter().chain(all).collect()
 }
 
 pub(super) fn blob() -> BlobData {
@@ -533,6 +622,15 @@ pub(super) fn things() -> Vec<Item> {
             to: None,
             idle: false,
         },
+    ]
+}
+
+/// Two steps together, the last of them still running.
+pub(super) fn working() -> Vec<Item> {
+    vec![
+        asked("Rode os testes"),
+        command("w0", "ls", "Cargo.toml", ToolStatus::Done),
+        command("w1", "cargo test --all", "", ToolStatus::Running),
     ]
 }
 

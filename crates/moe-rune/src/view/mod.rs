@@ -312,7 +312,8 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Conversation(_) => "conversation-retry",
         Read::Older(..) => "older-retry",
         Read::Cards => "cards-retry",
-        Read::Digest(_)
+        Read::Details(..)
+        | Read::Digest(_)
         | Read::Search(_)
         | Read::Branches(_)
         | Read::Places(_)

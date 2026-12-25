@@ -129,14 +129,7 @@ fn no_id_and_no_shortcut_is_taken_twice_on_any_system() {
 /// A window in which this action can be done.
 fn ready_for(id: &str) -> Runtime<State> {
     // The items each kind of button is on.
-    let of_item = [
-        "message-",
-        "run-",
-        "watch-",
-        "artifact-",
-        "file",
-        "picture-",
-    ];
+    let of_item = ["message-", "run-", "watch-", "artifact", "file", "picture-"];
     let of_item = of_item.iter().any(|p| id.starts_with(p));
     let host = TestHost::new(match id.split('-').next() {
         Some("run" | "watch") => Scenario::Cards,
@@ -252,7 +245,7 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
         "message-",
         "run-",
         "watch-",
-        "artifact-",
+        "artifact",
         "file",
         "picture-open",
     ];
