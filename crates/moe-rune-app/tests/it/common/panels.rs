@@ -99,7 +99,10 @@ fn changes(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
             all.is_some_and(|c| c.files.len() == n)
         }
     };
-    p.until("the new file", files(1));
+    // Loading, failed or ready, and which files.
+    p.until_telling("the new file", files(1), |w| {
+        format!("{:?}", w.model.panes.changes.load)
+    });
     p.w.open_change("vitrine.rs");
     p.until("its lines", |w| !w.model.panes.lines.is_empty());
     p.starts("changes-select");
