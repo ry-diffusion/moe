@@ -9,7 +9,7 @@
 # another --manifest-path.
 #
 # The same runs, when they check or test on a Linux build host, compile Moe's own crates incrementally: 2 to 4 times faster after an edit,
-# for about 3 GB per slot. The gates do not come through here and keep their own copies. A CARGO_INCREMENTAL already set wins.
+# for about 4 GB per slot. The gates do not come through here and keep their own copies. A CARGO_INCREMENTAL already set wins.
 # CARGO_TASK_DRY_RUN=1 prints the command (the tests use it).
 set -eu
 named=0 other=0 release=0
