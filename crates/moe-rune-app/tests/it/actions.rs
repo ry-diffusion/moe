@@ -175,13 +175,25 @@ struct Person {
 impl Person {
     #[track_caller]
     fn until(&mut self, what: &str, so: impl Fn(&Bare) -> bool) {
+        self.until_telling(what, so, |_| String::new());
+    }
+
+    /// The same, and `tell` says what was there instead, when it never came.
+    #[track_caller]
+    fn until_telling(
+        &mut self,
+        what: &str,
+        so: impl Fn(&Bare) -> bool,
+        tell: impl Fn(&Bare) -> String,
+    ) {
         let end = Instant::now() + Duration::from_secs(20);
         while !so(&self.w) {
             assert!(
                 Instant::now() < end,
-                "{what}: {:?} {:?}",
+                "{what}: {:?} {:?} {}",
                 self.w.model.pending,
-                self.w.model.notices
+                self.w.model.notices,
+                tell(&self.w)
             );
             std::thread::sleep(Duration::from_millis(2));
             self.w.wait(0.002);
