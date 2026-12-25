@@ -362,3 +362,25 @@ fn another_project_has_nothing_of_the_one_before() {
     w.act("board-rules");
     assert!(w.model.sheets.watchers.shown().is_none());
 }
+
+#[test]
+fn what_is_typed_while_the_rules_are_on_their_way_is_not_taken_as_saved() {
+    let (host, mut w) = board(Scenario::Board);
+    w.act("board-rules");
+    let was = w.sheets.rules.text.text.clone();
+    let sent = format!("{was}# mais\n");
+    w.sheets.rules.text = rune::TextEdit::new(&sent);
+    host.set(Scenario::HoldsWrites);
+    w.yes();
+    let more = format!("{sent}# e outra\n");
+    w.sheets.rules.text = rune::TextEdit::new(&more);
+    host.set(Scenario::Board);
+    host.release(false);
+    w.turn();
+    assert_eq!(w.surface, Some(Surface::Rules), "not all of it was saved");
+    assert_eq!(w.sheets.rules.text.text, more);
+    assert_eq!(w.model.sheets.rules.shown(), Some(&sent));
+    w.yes();
+    assert_eq!(w.surface, None);
+    assert_eq!(w.model.sheets.rules.shown(), Some(&more));
+}

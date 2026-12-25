@@ -30,6 +30,7 @@ pub mod github;
 mod group;
 mod panel;
 mod plugins;
+mod progress;
 mod project;
 mod session;
 mod settings;
@@ -61,11 +62,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     let page = s.settings.page;
     let side = (!s.sidebar_hidden && page.is_none()).then(|| sidebar::sidebar(s, &k, &mut layer));
+    let column = page
+        .is_none()
+        .then(|| sidebar::group_column(s, &k))
+        .flatten();
     let base = row()
         .key("window")
         .w_full()
         .h_full()
         .fill(k.c.bg_base)
+        .children(column)
         .children(side)
         .child(if let Some(page) = page {
             settings::settings(s, &k, &mut layer, page)
@@ -437,6 +443,7 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Branches(_)
         | Read::Places(_)
         | Read::Notices
+        | Read::Progress
         | Read::Picture(_)
         | Read::Logo(_)
         | Read::Found(..)

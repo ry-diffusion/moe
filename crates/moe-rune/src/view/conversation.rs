@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use moe_kit::button::{button, quiet};
+use moe_kit::chat_kit;
 use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
 use moe_kit::floating::{Glass, floating, floats, on_glass};
@@ -89,6 +90,7 @@ pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, end
                 .then(|| super::sidebar::controls(s, k, layer)),
         )
         .child(said)
+        .children(super::progress::chip(s, k, layer))
         .children(ends)
 }
 
@@ -154,19 +156,26 @@ pub(super) fn conversation(
     };
     // The box is there however the words come: what was being written must be in sight.
     let words = col().w_full().grow(1.0).shrink().min_h(0.0);
-    let words = words_of(s, k, float.high, key, fetch, words).children(find_bar(s, k));
+    // The style of the chat changes the conversation and its box; the bar and the panes keep the app's kit.
+    let chat = chat_kit(k, &s.model.chat_style());
+    let words = words_of(s, &chat, float.high, key, fetch, words).children(find_bar(s, k));
     let talk = col()
+        .key("talk-column")
         .w_full()
         .h_full()
         .min_h(0.0)
         .child(words)
         .child(over_talk(
             s,
-            &floats(k, float.glass),
+            &floats(&chat, float.glass),
             layer,
             key,
             float.under,
         ));
+    let talk = match chat.c.bg_base == k.c.bg_base {
+        true => talk,
+        false => talk.fill(chat.c.bg_base),
+    };
     // The members of a group chat keep their column, and the panes share what is left.
     let (w, h) = crate::panel::area(s, window);
     let room = (w - super::group::column_w(s, window), h);
@@ -279,7 +288,7 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
             move |s: &State, n| row_of(s, &kit, &known, n),
         )
         // The keys are the Host's indices and new rows only go at the end; the revision moves when anything else happened to them.
-        .virtual_rows_version((key, c.rev()))
+        .virtual_rows_version((key, c.rev(), s.model.chat_style()))
         .virtual_rows_append_only()
         // What a row needs (its pictures) is asked for by the tick after this, so a frame is only wanted when there is something to ask.
         .on_visible_rows(|s: &mut State, seen| {

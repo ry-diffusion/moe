@@ -379,7 +379,8 @@ pub struct Watch {
     pub url: TextEdit,
     /// Which of [`TRIGGERS`] are on.
     pub on: [bool; TRIGGERS.len()],
-    sent: Option<u64>,
+    /// The write, and what the field had then.
+    sent: Option<(u64, String)>,
 }
 
 impl Default for Watch {
@@ -400,7 +401,8 @@ pub struct Rules {
     pub text: TextEdit,
     /// The text of the project that what is typed started from.
     pub(crate) was: Option<String>,
-    sent: Option<u64>,
+    /// The write, and the text it took.
+    sent: Option<(u64, String)>,
 }
 
 impl Rules {
@@ -479,21 +481,22 @@ pub(crate) fn turn(s: &mut State, now: f64, decisions: bool) {
 pub(crate) fn follow(s: &mut State) -> bool {
     let ended = |id: &u64, all: &[Pending]| !all.iter().any(|p| p.id == *id);
     let mut changed = false;
-    let sent = s.sheets.watch.sent;
-    if let Some(id) = sent.filter(|id| ended(id, &s.model.pending)) {
-        s.sheets.watch.sent = None;
-        // What was refused is still there to be put right.
-        if !refused(s, id) {
+    let gone = |sent: &mut (u64, String)| ended(&sent.0, &s.model.pending);
+    if let Some((id, url)) = s.sheets.watch.sent.take_if(gone) {
+        // What was refused, or typed meanwhile, is still there.
+        if !refused(s, id) && s.sheets.watch.url.text == url {
             s.sheets.watch.url = TextEdit::default();
         }
         changed = true;
     }
-    let sent = s.sheets.rules.sent;
-    if let Some(id) = sent.filter(|id| ended(id, &s.model.pending)) {
-        s.sheets.rules.sent = None;
+    let gone = |sent: &mut (u64, String)| ended(&sent.0, &s.model.pending);
+    if let Some((id, text)) = s.sheets.rules.sent.take_if(gone) {
         if !refused(s, id) {
-            s.sheets.rules.was = Some(s.sheets.rules.text.text.clone());
-            s.surface.take_if(|open| *open == Surface::Rules);
+            // What was typed meanwhile is not saved: the sheet stays with it.
+            if s.sheets.rules.text.text == text {
+                s.surface.take_if(|open| *open == Surface::Rules);
+            }
+            s.sheets.rules.was = Some(text);
         }
         changed = true;
     }
@@ -536,7 +539,9 @@ pub(crate) fn save_rules(s: &mut State, now: f64) {
         return;
     };
     let text = s.sheets.rules.text.text.clone();
-    s.sheets.rules.sent = Some(write(s, now, Command::SetProjectRules { project, text }));
+    let sent = text.clone();
+    let id = write(s, now, Command::SetProjectRules { project, text });
+    s.sheets.rules.sent = Some((id, sent));
 }
 
 /// Changes a setting of the board. Only on the computer where Moe runs.
@@ -631,7 +636,7 @@ pub(crate) fn cannot_watch(s: &State) -> Option<&'static str> {
     } else if !w.on.contains(&true) {
         Some("why-watch-trigger")
     } else {
-        w.sent.map(|_| "why-watch-sending")
+        w.sent.as_ref().map(|_| "why-watch-sending")
     }
 }
 
@@ -649,7 +654,8 @@ pub(crate) fn watch(s: &mut State, now: f64) {
         url: w.url.text.trim().to_string(),
         triggers: on.map(|(code, _)| (*code).into()).collect(),
     };
-    s.sheets.watch.sent = Some(write(s, now, command));
+    let url = s.sheets.watch.url.text.clone();
+    s.sheets.watch.sent = Some((write(s, now, command), url));
 }
 
 /// Starts the choice of where the sessions of the project go, from the beginning.

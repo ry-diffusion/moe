@@ -1,12 +1,13 @@
 //! The one surface of what floats over the conversation (ADR 0176): it blurs what passes under it, or is solid. Which one it is travels in the
 //! [`Kit`], so the parts of the box take no argument for it.
 
-use std::sync::OnceLock;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Mutex, PoisonError};
 
 use rune::{BackdropBlur, Color, ColorMatrix, El, row};
 use rune_kit::{Kit, KitExt, PopupBackdrop, legible_on_all, over};
 
-use crate::values::{LINE, RAD_LG, SP_1};
+use crate::values::{LINE, RAD_LG, SP_1, chat_look};
 use crate::{lens, motion};
 
 const BLUR: f32 = 14.0;
@@ -73,15 +74,28 @@ fn frosted(k: &Kit) -> Color {
     k.c.bg_base.alpha(FROSTED_FILL)
 }
 
-/// The surface with the worst for the words under it: white in the dark theme, black in the light one; and the same under a part that is lit.
-fn worst(k: &Kit) -> [Color; 2] {
-    let under = Color::srgb(if k.dark { 0xffffff } else { 0x000000 });
-    let plain = over(frosted(k), under);
-    [plain, over(k.c.hover, plain)]
+/// The same for the box, which in some styles of the chat has a colour of its own.
+fn frosted_box(k: &Kit) -> Color {
+    let own = chat_look(k).composer_fill;
+    own.map_or(frosted(k), |fill| fill.alpha(FROSTED_FILL))
 }
 
-/// The colours of [`on_glass`], for the two themes: finding them takes milliseconds, and a scroll asks for them in every frame.
-static HELD: [OnceLock<Kit>; 2] = [const { OnceLock::new() }; 2];
+/// The surfaces with the worst for the words under them: white in the dark theme, black in the light one; and the same under a part that is lit.
+fn worst(k: &Kit) -> [Color; 4] {
+    let under = Color::srgb(if k.dark { 0xffffff } else { 0x000000 });
+    let (plain, own) = (over(frosted(k), under), over(frosted_box(k), under));
+    [plain, over(k.c.hover, plain), own, over(k.c.hover, own)]
+}
+
+/// The kits of [`on_glass`] by the colours they come from, one for each theme and style of the chat: finding them takes milliseconds, and a
+/// scroll asks for them in every frame.
+static HELD: Mutex<Vec<(u64, Kit)>> = Mutex::new(Vec::new());
+
+fn colours_of(k: &Kit) -> u64 {
+    let mut all = DefaultHasher::new();
+    (k.dark, k.c, chat_look(k).composer_fill).hash(&mut all);
+    all.finish()
+}
 
 fn held(k: &Kit) -> Kit {
     let worst = worst(k);
@@ -106,8 +120,15 @@ pub fn on_glass(k: &Kit) -> Kit {
     if is_solid(k) {
         return on;
     }
-    let held = HELD[usize::from(k.dark)].get_or_init(|| held(k));
-    (on.c, on.roles) = (held.c, held.roles);
+    let from = colours_of(k);
+    let mut all = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = all.iter().position(|(of, _)| *of == from);
+    let at = at.unwrap_or_else(|| {
+        all.push((from, held(k)));
+        all.len() - 1
+    });
+    (on.c, on.roles) = (all[at].1.c, all[at].1.roles);
+    drop(all);
     on.metrics.popup_backdrop = Some(PopupBackdrop::tinted(BLUR, frosted(k)));
     on
 }
@@ -118,6 +139,15 @@ pub fn surface(k: &Kit, e: El) -> El {
         e.fill(k.c.layer_01)
     } else {
         e.backdrop_blur(blur(k)).fill(frosted(k))
+    }
+}
+
+/// [`surface`] for the box where a message is written, in the colour the style of the chat gives it.
+pub(crate) fn box_surface(k: &Kit, e: El) -> El {
+    match chat_look(k).composer_fill {
+        Some(fill) if is_solid(k) => e.fill(fill),
+        Some(_) => e.backdrop_blur(blur(k)).fill(frosted_box(k)),
+        None => surface(k, e),
     }
 }
 
@@ -156,6 +186,7 @@ pub fn floating(k: &Kit, content: El) -> El {
 mod tests {
     use super::*;
     use crate::motion::Moves;
+    use crate::values::chat_kit;
 
     #[test]
     fn reduced_transparency_is_always_solid() {
@@ -173,8 +204,14 @@ mod tests {
     /// Whatever is under it (a picture, code, pale words) is between black and white, and a blur never leaves what it blurs.
     #[test]
     fn the_words_on_the_glass_are_readable_over_anything() {
-        for dark in [false, true] {
-            let k = floats(&crate::kit(dark, Moves::default()), Glass::Frosted);
+        for (dark, style) in [
+            (false, "claude"),
+            (true, "claude"),
+            (false, "antigravity"),
+            (true, "antigravity"),
+        ] {
+            let k = chat_kit(&crate::kit(dark, Moves::default()), style);
+            let k = floats(&k, Glass::Frosted);
             let on = on_glass(&k);
             let c = &on.c;
             let inks = [
@@ -187,12 +224,19 @@ mod tests {
                 ("danger", c.danger.fg),
             ];
             for (name, ink) in inks {
+                let mut lowest = f32::MAX;
                 for under in [0x000000, 0x808080, 0xffffff].map(Color::srgb) {
-                    let glass = over(frosted(&k), under);
-                    let is = contrast(ink, glass).min(contrast(ink, over(c.hover, glass)));
-                    println!("dark {dark}, {name} over {under:?}: {is:.2}");
-                    assert!(is >= READABLE, "dark {dark}, {name}: {is:.2}");
+                    for fill in [frosted(&k), frosted_box(&k)] {
+                        let glass = over(fill, under);
+                        let is = contrast(ink, glass).min(contrast(ink, over(c.hover, glass)));
+                        lowest = lowest.min(is);
+                    }
                 }
+                println!("{style}, dark {dark}, {name}: {lowest:.2}");
+                assert!(
+                    lowest >= READABLE,
+                    "{style}, dark {dark}, {name}: {lowest:.2}"
+                );
             }
         }
     }

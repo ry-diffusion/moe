@@ -48,6 +48,15 @@ pub fn fmt_bytes(b: u64) -> String {
     if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", U[i]) }
 }
 
+/// [`fmt_bytes`] as the language writes it: "2,9 GB" in pt-BR, and a whole number with no decimals ("420 MB").
+pub fn fmt_bytes_in(b: u64, lang: moe_i18n::Lang) -> String {
+    let said = fmt_bytes(b).replace(".0 ", " ");
+    match lang {
+        moe_i18n::Lang::PtBr => said.replace('.', ","),
+        moe_i18n::Lang::En => said,
+    }
+}
+
 /// Strips raw inline markdown (`**`, `__`, `` ` ``, leading `# `) from a single-line status
 /// snippet and detects legacy `Error:` / `Erro:` prefixes so raw `**Error:**` never leaks.
 pub fn clean_status_line(raw: &str) -> (String, bool) {
@@ -78,6 +87,14 @@ pub fn clean_status_line(raw: &str) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bytes_are_written_as_the_language_writes_numbers() {
+        use moe_i18n::Lang::{En, PtBr};
+        let gb = 3_113_851_290;
+        assert_eq!((fmt_bytes_in(gb, PtBr).as_str(), fmt_bytes_in(gb, En).as_str()), ("2,9 GB", "2.9 GB"));
+        assert_eq!((fmt_bytes_in(420 << 20, PtBr).as_str(), fmt_bytes_in(512, En).as_str()), ("420 MB", "512 B"));
+    }
 
     #[test]
     fn clean_status_line_strips_markdown_and_detects_errors() {

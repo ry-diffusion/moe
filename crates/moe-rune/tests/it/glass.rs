@@ -2,8 +2,10 @@
 //! That the words on it are readable over anything is worked out in `moe-kit` (`floating.rs`).
 
 use moe_kit::{SP_5, WINDOW, WINDOW_MIN};
+use moe_proto::{Command, Preference};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, window};
+use moe_rune::settings::form;
 use rune::{ElementInfo, Env, Key, KeyEvent, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -79,6 +81,32 @@ fn the_words_pass_under_the_box_and_end_right_above_it() {
             let e = part(&rt, key).unwrap();
             assert!(e.backdrop_blur > 0.0 && e.fill.a < 1.0, "{at}: {key}");
         }
+    }
+}
+
+/// The box of this style has a colour of its own, which must not make it solid.
+#[test]
+fn the_box_blurs_in_the_antigravity_style_too() {
+    for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+        let mut rt = opened(Scenario::Ready, "s0", size, dark);
+        let style = Preference::ChatStyle("antigravity".into());
+        rt.update(|s, tx| form::write(s, tx.clock(), Command::SetPreference { preference: style }));
+        run(&mut rt, 4.0);
+        let at = format!("{size:?}, dark {dark}");
+        assert!((-0.5..SP_5).contains(&gap(&rt)), "{at}: {}", gap(&rt));
+        leave(&mut rt);
+        let glass = |rt: &Runtime<State>| {
+            ["composer", "floating"].map(|key| {
+                let e = part(rt, key).unwrap_or_else(|| panic!("{at}: no {key}"));
+                (e.backdrop_blur > 0.0, e.fill.a < 1.0)
+            })
+        };
+        assert_eq!(glass(&rt), [(true, true); 2], "{at}");
+        let fill = |rt: &Runtime<State>, key| part(rt, key).unwrap().fill;
+        assert_ne!(fill(&rt, "composer"), fill(&rt, "floating"), "{at}");
+        rt.set_system_reduced_transparency(true);
+        run(&mut rt, 1.0);
+        assert_eq!(glass(&rt), [(false, false); 2], "{at}");
     }
 }
 

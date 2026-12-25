@@ -4,6 +4,8 @@
 use moe_core::ph;
 use moe_i18n::I18n;
 
+pub use moe_core::notice::readable;
+
 /// A notice's owner as it is shown: a name and the icon beside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Owner {
@@ -22,14 +24,6 @@ pub fn owner_of(plugin: &str, i: &I18n) -> Option<Owner> {
         "backboard" => Owner { name: "Backboard".into(), icon: ph!("list-checks") },
         other => Owner { name: readable(other), icon: ph!("package") },
     })
-}
-
-/// A plugin id as words: separators become spaces, a scope or version suffix ("name@builtin") is dropped, the first letter is a capital.
-pub fn readable(id: &str) -> String {
-    let base = id.split('@').next().unwrap_or(id);
-    let words = base.split(['-', '_', '.']).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
-    let mut c = words.chars();
-    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 #[cfg(test)]

@@ -183,3 +183,38 @@ fn a_new_plan_that_is_refused_keeps_the_one_of_before_and_says_why() {
     assert!(w.model.create.plan.load.error().is_some());
     assert_eq!(w.model.create.plan.shown().unwrap().parent, "/exemplo");
 }
+
+#[test]
+fn a_step_moe_runs_is_typed_in_a_shell_of_the_orchestrator() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = open(&host);
+    w.see_plan(IDEA);
+    w.confirm_plan();
+    w.wait(0.1);
+    let chat = w.model.create.done.as_ref().unwrap().session_id.clone();
+    w.run_step("serve", "rojo serve");
+    w.wait(0.1);
+    let tab = w
+        .model
+        .create
+        .run
+        .as_ref()
+        .and_then(|r| r.tab.clone())
+        .unwrap();
+    let wrote = host.wrote();
+    let opened = |c: &Command| matches!(c, Command::TermOpen { session_id: Some(s), title: Some(t), .. } if *s == chat && t == "rojo serve");
+    assert!(wrote.iter().any(opened), "{wrote:?}");
+    // "rojo serve" and Return, in base64.
+    let typed = Command::TermInput {
+        tab: tab.clone(),
+        data: "cm9qbyBzZXJ2ZQ0=".into(),
+    };
+    assert_eq!(wrote.last(), Some(&typed));
+    w.stop_step();
+    let stop = Command::TermInput {
+        tab,
+        data: "Aw==".into(),
+    };
+    assert_eq!(host.wrote().last(), Some(&stop));
+    assert!(w.model.create.run.is_none());
+}
