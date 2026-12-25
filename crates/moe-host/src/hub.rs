@@ -118,6 +118,54 @@ struct ClientState {
     board: bool,
     sessions: bool,
     out: VecDeque<Envelope>,
+    /// How many of `out` a `Resync` covers ([`resync_covers`]): what the cap counts.
+    news: usize,
+}
+
+/// The most session and board changes that wait for one client (card #1198). A client that stops reading (the board's, while the chat is on
+/// screen) used to keep every change for ever.
+const OUT_CAP: usize = 1024;
+
+/// Whether a client that got a `Resync` instead of `event` ends up knowing the same: it refetches the sessions, the items and the board.
+/// Answers, stream frames, settings and notices are not in what it refetches, so they are never dropped.
+const fn resync_covers(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::SessionUpserted { .. }
+            | Event::ItemAppended { .. }
+            | Event::ItemUpdated { .. }
+            | Event::StatusChanged { .. }
+            | Event::TranscriptReset { .. }
+            | Event::PermissionRequested { .. }
+            | Event::CardChanged { .. }
+            | Event::BoardVersion { .. }
+            | Event::Resync { .. }
+    )
+}
+
+impl ClientState {
+    /// Queues `env`. With `cap` changes already waiting the client is too far behind: they all go, and one `Resync` stands for them.
+    fn push(&mut self, env: Envelope, cap: usize) {
+        if !resync_covers(&env.event) {
+            self.out.push_back(env);
+            return;
+        }
+        if self.news < cap {
+            self.news += 1;
+            self.out.push_back(env);
+            return;
+        }
+        tracing::debug!(dropped = self.news + 1, seq = env.seq, "a client fell behind: its waiting changes became one resync");
+        self.out.retain(|e| !resync_covers(&e.event));
+        self.out.shrink_to(cap);
+        self.out.push_back(Envelope { event: Event::Resync { head_seq: env.seq }, ..env });
+        self.news = 1;
+    }
+
+    fn take(&mut self) -> Vec<Envelope> {
+        self.news = 0;
+        self.out.drain(..).collect()
+    }
 }
 
 /// Who an event is for.
@@ -128,6 +176,11 @@ enum Audience {
 }
 
 impl Shared {
+    /// The cap of a client's queue: never below the ring, or a full replay would turn into a `Resync`.
+    fn out_cap(&self) -> usize {
+        self.retain.max(OUT_CAP)
+    }
+
     fn emit(&mut self, ts: u64, event: Event, to: Audience) {
         self.seq += 1;
         let env = Envelope { v: PROTOCOL, seq: self.seq, ts, event };
@@ -139,11 +192,12 @@ impl Shared {
             }
             self.ring.push_back((to, env.clone()));
         }
+        let cap = self.out_cap();
         for c in self.clients.values_mut().filter(|c| match to {
             Audience::Board => c.board,
             Audience::Sessions => c.sessions,
         }) {
-            c.out.push_back(env.clone());
+            c.push(env.clone(), cap);
         }
     }
 }
@@ -306,8 +360,9 @@ impl Hub {
         let mut s = self.lock();
         s.seq += 1;
         let env = Envelope { v: PROTOCOL, seq: s.seq, ts, event };
+        let cap = s.out_cap();
         if let Some(c) = s.clients.get_mut(&cid) {
-            c.out.push_back(env);
+            c.push(env, cap);
         }
     }
 
@@ -317,8 +372,9 @@ impl Hub {
         let mut s = self.lock();
         s.seq += 1;
         let env = Envelope { v: PROTOCOL, seq: s.seq, ts, event };
+        let cap = s.out_cap();
         if let Some(c) = s.clients.get_mut(&cid) {
-            c.out.push_back(env);
+            c.push(env, cap);
         }
     }
 
@@ -425,6 +481,7 @@ impl InProcess {
             (c.board, c.sessions) = (true, true);
         }
         let head = s.seq;
+        let cap = s.out_cap();
         let outcome = match resume_from {
             None => Resumed::Fresh,
             Some(from) if from == head => Resumed::Replayed(0),
@@ -434,7 +491,9 @@ impl InProcess {
                 let missed: Vec<Envelope> = s.ring.iter().filter(|(_, e)| e.seq > from).map(|(_, e)| e.clone()).collect();
                 let n = missed.len();
                 if let Some(c) = s.clients.get_mut(&cid) {
-                    c.out.extend(missed);
+                    for env in missed {
+                        c.push(env, cap);
+                    }
                 }
                 Resumed::Replayed(n)
             }
@@ -443,7 +502,7 @@ impl InProcess {
             s.seq += 1;
             let env = Envelope { v: PROTOCOL, seq: s.seq, ts, event: Event::Resync { head_seq: head } };
             if let Some(c) = s.clients.get_mut(&cid) {
-                c.out.push_back(env);
+                c.push(env, cap);
             }
         }
         drop(s);
@@ -495,7 +554,7 @@ impl Client for InProcess {
         id
     }
     fn poll(&mut self) -> Vec<Envelope> {
-        self.hub.lock().clients.get_mut(&self.cid).map_or_default(|c| c.out.drain(..).collect())
+        self.hub.lock().clients.get_mut(&self.cid).map_or_default(|c| c.take())
     }
 }
 
@@ -582,6 +641,39 @@ mod tests {
         assert_eq!((c1.id, c1.lane), (1, Lane::Building), "the last change of a card wins");
         hub.flush(6);
         assert_eq!(c.poll().len(), 0, "an empty flush emits nothing");
+    }
+
+    /// Card #1198: the board's client reads only while the board draws, and its queue grew for as long as the app was open.
+    #[test]
+    fn a_client_that_stops_reading_keeps_a_capped_queue_and_loses_nothing() {
+        let hub = Hub::default();
+        let mut c = hub.connect_in_process();
+        c.follow_board();
+        let cid = c.client_id();
+        let mut mirror = BoardMirror::default();
+        mirror.fetch_sent(RequestId(1));
+        let first = BoardSnapshotReply { version: 1, cards: vec![card(1, Lane::Inbox, false)] };
+        hub.reply(cid, RequestId(1), Ok(first.into()), 0);
+        hub.settings_changed(None, SettingsValues::gate(false));
+        hub.tell(cid, Event::StreamCredit { stream: 7, bytes: 64 }, 0);
+        for i in 0..10_000 {
+            hub.card_changed(card(1, if i % 2 == 0 { Lane::Building } else { Lane::Done }, false));
+            hub.flush(i);
+        }
+        let waiting = hub.lock().clients[&cid].out.len();
+        assert!(waiting <= OUT_CAP + 3, "{waiting} envelopes wait for a client that does not read");
+        let got = c.poll();
+        assert!(got.windows(2).all(|w| w[0].seq < w[1].seq), "still in order");
+        let count = |k: &str| got.iter().filter(|e| e.event.kind() == k).count();
+        assert_eq!((count("result"), count("settings_changed"), count("stream_credit"), count("resync")), (1, 1, 1, 1), "what a resync does not cover stays");
+        for env in got {
+            mirror.apply(env);
+        }
+        assert!(mirror.needs_fetch(), "the client asks for the board again");
+        // Caught up: the next changes arrive as they are.
+        hub.card_changed(card(1, Lane::Inbox, false));
+        hub.flush(1);
+        assert_eq!(c.poll().iter().map(|e| e.event.kind()).collect::<Vec<_>>(), ["card_changed", "board_version"]);
     }
 
     #[test]

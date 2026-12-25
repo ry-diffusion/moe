@@ -13,6 +13,8 @@ pub struct TermTab {
     pub cwd: std::path::PathBuf,
     pub term: moe_term::Term,
     pub by_agent: bool,
+    /// The `run_task` run this tab only follows: the tab goes when the run ends (card #1198). `None` once somebody typed in it.
+    pub run: Option<String>,
     size: (u16, u16),
 }
 
@@ -69,7 +71,7 @@ impl Moe {
         self.panels.next_tab += 1;
         tracing::info!(sid, id, cwd = %cwd.display(), by_agent, rows, cols, "terminal tab opened");
         let title = title.unwrap_or_else(|| self.i18n.t("panel-terminal"));
-        self.panels.terms.entry(sid).or_default().push(TermTab { id, title, cwd: cwd.to_path_buf(), term, by_agent, size: (rows, cols) });
+        self.panels.terms.entry(sid).or_default().push(TermTab { id, title, cwd: cwd.to_path_buf(), term, by_agent, run: None, size: (rows, cols) });
         // The user's own shell stays on screen; an agent's first tab shows when there is none.
         if !by_agent || !self.panels.term_tab.contains_key(&sid) {
             self.panels.term_tab.insert(sid, id);
@@ -133,8 +135,9 @@ impl Moe {
                         .unwrap_or_else(|| self.cwd.clone());
                     self.open_term_tab(sid, &cwd, a["title"].as_str().map(str::to_string), true, 30, 110).map_err(|e| e.to_string())?
                 };
-                let t = self.panels.terms.get(&sid).and_then(|v| v.iter().find(|t| t.id == id)).expect("tab just found or opened");
+                let t = self.panels.terms.get_mut(&sid).and_then(|v| v.iter_mut().find(|t| t.id == id)).expect("tab just found or opened");
                 if let Some(c) = command {
+                    t.run = None;
                     tracing::info!(sid, tab = id, command = c, "agent typed into a terminal tab");
                     t.term.write(format!("{c}\r").as_bytes());
                 }
@@ -189,6 +192,13 @@ impl Moe {
         };
         if !bytes.is_empty() {
             term.write(&bytes);
+            // The shell is the user's from here on: it stays when the run it followed ends.
+            let active = self.panels.term_tab.get(&sid).copied();
+            if let Some(tabs) = self.panels.terms.get_mut(&sid)
+                && let Some(i) = tabs.iter().position(|t| Some(t.id) == active).or((!tabs.is_empty()).then_some(0))
+            {
+                tabs[i].run = None;
+            }
             cx.stop_propagation();
         }
     }

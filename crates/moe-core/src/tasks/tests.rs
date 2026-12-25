@@ -348,3 +348,39 @@ fn outputs_stay_inside_the_project() {
         assert!(matches!(file(bad), Err(TasksError::BadOutput { .. })), "{bad:?}");
     }
 }
+
+// ---- this repository's own tasks (ADR 0160) --------------------------------------------------------------------------------
+
+fn repo() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+#[test]
+fn moe_features_names_every_crate_and_no_crate_uses_it() {
+    let manifest = |dir: &std::path::Path| toml::from_str::<toml::Value>(&std::fs::read_to_string(dir.join("Cargo.toml")).unwrap()).unwrap();
+    let mut crates = Vec::new();
+    for dir in std::fs::read_dir(repo().join("crates")).unwrap().map(|e| e.unwrap().path()).filter(|d| d.join("Cargo.toml").is_file()) {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        if name != "moe-features" {
+            assert!(!manifest(&dir).to_string().contains("moe-features"), "{name} must not depend on moe-features: it would get the features of every other crate");
+            crates.push(name);
+        }
+    }
+    crates.sort();
+    let hack = manifest(&repo().join("crates/moe-features"));
+    let mut listed: Vec<String> = hack["dependencies"].as_table().unwrap().keys().cloned().collect();
+    listed.sort();
+    assert_eq!(listed, crates, "crates/moe-features/Cargo.toml must list every other crate under [dependencies]: name = {{ path = \"../name\" }}");
+}
+
+#[test]
+fn this_repositorys_cargo_tasks_pin_the_features_and_the_plain_commands_stay_refused() {
+    let file = TasksFile::parse(&std::fs::read_to_string(repo().join(TASKS_FILE)).unwrap()).unwrap();
+    let tasks = effective(Some(&file), Project { cargo: true, node: None });
+    for (name, plain, kind) in [("nextest", "cargo nextest run", Kind::Test), ("test", "cargo test", Kind::Test), ("check", "cargo check", Kind::Typecheck), ("build", "cargo build", Kind::Build)] {
+        let run = tasks.iter().find(|t| t.name == name).unwrap();
+        assert_eq!((run.cmd.as_str(), run.kind()), (format!("sh scripts/cargo-task.sh {plain} {ARGS}").as_str(), kind));
+        let refused = find_direct(&format!("{plain} -p moe-ui"), &tasks).unwrap();
+        assert_eq!((refused.task.as_str(), refused.args.as_str()), (name, "-p moe-ui"));
+    }
+}

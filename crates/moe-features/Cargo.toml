@@ -1,0 +1,45 @@
+[package]
+name = "moe-features"
+description = "Selected next to the packages of a task, so cargo gives every library the features of the whole workspace (ADR 0160). Never compiled."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Never on: with its only target left out, cargo counts the dependencies below when it picks features, and compiles none of them.
+[features]
+never = []
+
+[[bin]]
+name = "moe-features"
+path = "src/main.rs"
+required-features = ["never"]
+
+# Every other crate of the workspace, and nothing else: cargo finds the features by itself. A test of moe-core says when one is missing.
+# No crate may depend on this one: the app and the browser build would get the features of all the others.
+[dependencies]
+moe = { path = "../moe" } # a program with no library: cargo warns, and still counts its features
+moe-acp = { path = "../moe-acp" }
+moe-adapters = { path = "../moe-adapters" }
+moe-bench = { path = "../moe-bench" }
+moe-core = { path = "../moe-core" }
+moe-daemon = { path = "../moe-daemon" }
+moe-db = { path = "../moe-db" }
+moe-figcraft = { path = "../moe-figcraft" }
+moe-host = { path = "../moe-host" }
+moe-i18n = { path = "../moe-i18n" }
+moe-kit = { path = "../moe-kit" }
+moe-mcp = { path = "../moe-mcp" }
+moe-plugins = { path = "../moe-plugins" }
+moe-proto = { path = "../moe-proto" }
+moe-rune = { path = "../moe-rune" }
+moe-rune-app = { path = "../moe-rune-app" }
+moe-snapshot = { path = "../moe-snapshot" }
+moe-term = { path = "../moe-term" }
+moe-tmp = { path = "../moe-tmp" }
+moe-ui = { path = "../moe-ui" }
+moe-web = { path = "../moe-web" }
+moe-web-app = { path = "../moe-web-app" }
+
+[lints]
+workspace = true
