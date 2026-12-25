@@ -14,17 +14,18 @@ The screens ship with this parity table (current app → new app).
 
 | Item | Current app | New app | Difference |
 |---|---|---|---|
-| R1 open a member's conversation | click on the member | same | none |
-| R2 reply and copy a message | message menu | same, from MOE-1103: the quote is composed by the client and sent with `send`, which the Host routes to the group | `reply_in_group` is not used, because it takes no attachments |
-| R3 call a bot | an entry per bot in menus | "Falar com um bot..." in the new menu opens a dialog with one chip per bot and a message field | a dialog instead of an entry per bot |
-| R4 new app from an idea | idea, plan, confirmation | same, over `plan_project` and `create_project` | the default parent folder is shown with the plan (the protocol gives it only there); before that only a chosen folder is shown |
-| R5 what is left to the person | setup steps, "run for me" runs in the terminal | same steps over `get_project_setup`; "run for me" is off and says why, "copy the command" works | open: no terminal in this app until MOE-1220 |
+| R1 talk in a group, call a project or a bot | type and send; "@" calls one in | same composer and "@" menu, over `send`; a call that opens a chat uses `start_chat`; participants answer on the Host (`chat_reply`) | none |
+| R2 reply to a group message, copy it | message menu | same, from MOE-1103: the quote is composed by the client and sent with `send`, which the Host routes to the group | `reply_in_group` is not used, because it takes no attachments |
+| R3 see the members, open one's session | column on the right, click a member | same, over `get_group` | see the members panel row |
+| R4 talk to a bot in a new conversation | an entry per bot in menus | "Falar com um bot..." in the new menu opens a dialog with one chip per bot and a message field, over `start_chat` | a dialog instead of an entry per bot |
+| R5 new app from an idea | idea, plan, confirmation | same, over `plan_project` and `create_project` | the default parent folder is shown with the plan (the protocol gives it only there); before that only a chosen folder is shown |
+| R5 the steps left to the person | setup steps, "run for me" runs in the terminal | same steps over `get_project_setup`; "run for me" is off and says why, "copy the command" works | open: no terminal in this app until MOE-1220 |
 | Typing line | under the composer | same words, with the breathing working dot | none intended |
 | Members panel | column on the right | same column; in a narrow window it opens as a dialog; the header button counts the members | dialog in a narrow window |
 | Participant | mascot or avatar | initial or project icon (ADR 0164) | decided |
 | Only on the Moe computer (plan, create, setup) | not applicable | off, with the reason written | new |
 
-Reference images are drawn from made-up data by the `every_state_is_drawn` test of moe-rune, each state in light and in dark: group, group-turned, group-waits, group-failed, group-offline, bot (and waits, failed, offline), new-menu-remote, idea (and plan, waits, failed, offline, making, refused), setup (and waits, failed). The screen rules (`moe_kit::check`) run on each in the normal window in light and in the smallest window in dark, as for every other screen. They are build output and are not committed.
+Reference images are drawn from made-up data by the `every_state_is_drawn` test of moe-rune, each state in light and in dark: group, group-turned, group-waits, group-failed, group-alone, group-offline, bot (and waits, failed, empty, offline), new-menu-remote, idea (and plan, waits, failed, again-failed, offline, making, refused), setup (and waits, failed, offline). The screen rules (`moe_kit::check`) run on each of these in the normal and in the smallest window, in both themes. They are build output and are not committed.
 
 ## Options considered
 

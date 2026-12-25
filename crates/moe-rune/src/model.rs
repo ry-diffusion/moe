@@ -2234,8 +2234,8 @@ impl Model {
     /// Shows the board of this project in the place of the conversation, which is then the one to go back to.
     fn show_board(&mut self, now: f64, project: String) -> Effects<Effect> {
         self.put_away();
+        self.leave_create();
         self.board = Some(project.clone());
-        self.create.shown = false;
         self.settings = Fetch::default();
         self.ask(now, Read::Board(project))
     }
@@ -2255,7 +2255,7 @@ impl Model {
         self.finished.remove(&id);
         self.leave_talk();
         self.board = None;
-        self.create.shown = false;
+        self.leave_create();
         self.open = Some(id.clone());
         // Its box is there from now on, empty or as it was left.
         self.draft_mut();

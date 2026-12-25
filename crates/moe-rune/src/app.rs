@@ -771,12 +771,16 @@ pub fn app(state: State) -> App<State> {
             ("group-failed", |s| {
                 fixture::talk(s, Scenario::GroupFails, |_, _| ());
             }),
+            ("group-alone", |s| {
+                fixture::talk(s, Scenario::GroupAlone, |_, _| ());
+            }),
             ("group-offline", |s| {
                 fixture::talk(s, Scenario::Group, fixture::drops);
             }),
             ("bot", |s| fixture::bot(s, Scenario::Group)),
             ("bot-waits", |s| fixture::bot(s, Scenario::GroupNoAnswer)),
             ("bot-failed", |s| fixture::bot(s, Scenario::GroupFails)),
+            ("bot-empty", |s| fixture::bot(s, Scenario::NoBots)),
             ("bot-offline", |s| {
                 fixture::talk(s, Scenario::Group, |s, now| {
                     fixture::drops(s, now);
@@ -800,6 +804,9 @@ pub fn app(state: State) -> App<State> {
             ("idea-failed", |s| {
                 fixture::new_app(s, Scenario::PlanFails, fixture::planned);
             }),
+            ("idea-again-failed", |s| {
+                fixture::new_app(s, Scenario::Ready, fixture::plan_again_failed);
+            }),
             ("idea-offline", |s| {
                 fixture::new_app(s, Scenario::Ready, |s, now| {
                     fixture::drops(s, now);
@@ -820,6 +827,12 @@ pub fn app(state: State) -> App<State> {
             }),
             ("setup-failed", |s| {
                 fixture::new_app(s, Scenario::SetupFails, fixture::made);
+            }),
+            ("setup-offline", |s| {
+                fixture::new_app(s, Scenario::Ready, |s, now| {
+                    fixture::made(s, now);
+                    fixture::drops(s, now);
+                });
             }),
             ("permission", |s| {
                 fixture::talk(s, Scenario::Permission, |_, _| ());

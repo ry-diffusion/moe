@@ -27,6 +27,8 @@ pub struct Create {
     pub(crate) setup_at: Option<f64>,
     /// The steps the person said they did: Moe cannot see them.
     pub confirmed: HashSet<String>,
+    /// The steps of the last app were left, so what was typed for it goes too.
+    pub(crate) over: bool,
 }
 
 /// What the person typed.
@@ -53,6 +55,9 @@ impl Create {
 pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     s.surface = None;
     s.send(tx.clock(), Event::Create);
+    if std::mem::take(&mut s.model.create.over) {
+        s.create = Form::default();
+    }
 }
 
 /// Fills the box with the start of a sentence for the person to finish.
@@ -129,6 +134,17 @@ impl Model {
             self.create.setup_at = Some(0.0);
         }
         Effects::one(Effect::Redraw)
+    }
+
+    /// Something else takes its place. Once an app was made and its steps were on screen, the next visit starts from an empty idea, as today.
+    pub(crate) fn leave_create(&mut self) {
+        if self.create.shown && self.create.done.is_some() {
+            self.create = Create {
+                over: true,
+                ..Create::default()
+            };
+        }
+        self.create.shown = false;
     }
 
     pub(crate) fn begin_plan(&mut self, idea: &str, attempt: Attempt, now: f64) {

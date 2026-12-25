@@ -181,7 +181,7 @@ fn bots(s: &State, k: &Kit) -> El {
     let fetch = &s.model.chat.bots;
     if let Some(all) = fetch.shown() {
         if all.is_empty() {
-            return words::said(k, s.i18n.t("bots-none"));
+            return words::said(k, s.i18n.t("bot-none"));
         }
         let chips = all.iter().enumerate().map(|(at, bot)| {
             let name = bot.name.clone();

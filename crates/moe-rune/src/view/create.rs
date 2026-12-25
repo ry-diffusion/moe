@@ -152,6 +152,14 @@ fn planned(s: &State, k: &Kit, plan: &ProjectPlan) -> Vec<El> {
     let edit = quiet(k, "idea-edit", i.t("create-edit"), |s, tx| {
         s.send(tx.clock(), Event::EditIdea);
     });
+    // A newer plan was refused: this one is of before.
+    if let Some(error) = s.model.create.plan.load.error()
+        && *error != LoadError::Offline
+    {
+        let read = Read::Plan(s.model.create.of.clone(), s.model.create.parent.clone());
+        let failed = failure(s, k, "plan-failed", "create-plan-failed", error, read);
+        parts.push(failed);
+    }
     parts.push(look::line(vec![button(k, "idea-go", go), edit]));
     parts.extend(offline(s, k));
     parts

@@ -156,3 +156,16 @@ fn the_bots_that_do_not_come_say_why() {
     w.wait(0.1);
     assert!(w.model.chat.bots.shown().is_some());
 }
+
+#[test]
+fn with_no_bot_the_list_is_empty_and_alone_there_is_no_project_among_the_members() {
+    let host = TestHost::new(Scenario::NoBots);
+    let mut w = open(&host);
+    w.act("chat-bot");
+    assert!(w.model.chat.bots.shown().is_some_and(|b| b.is_empty()));
+
+    let host = TestHost::new(Scenario::GroupAlone);
+    let w = open(&host);
+    let all = [("Eu", false), ("Fujoshi", false)];
+    assert_eq!(names(&w), all.map(|(n, on)| (n.to_string(), on)));
+}

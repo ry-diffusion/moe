@@ -125,3 +125,61 @@ fn the_plan_waits_fails_and_comes_back_with_the_connection() {
     w.see_plan(IDEA);
     assert!(w.model.create.plan.shown().is_some());
 }
+
+#[test]
+fn after_leaving_the_steps_of_an_app_the_next_one_starts_from_an_empty_idea() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = open(&host);
+    w.create.idea = rune::TextEdit::new(IDEA);
+    w.see_plan(IDEA);
+    w.confirm_plan();
+    w.wait(0.1);
+    assert!(w.model.create.done.is_some());
+
+    w.send(Do::Open("s0".into()));
+    w.act("create-app");
+    assert!(w.model.create.shown && w.model.create.done.is_none());
+    assert!(w.model.create.plan.load.is_idle());
+    assert!(w.create.idea.text.is_empty());
+
+    w.see_plan("um site para a loja");
+    w.confirm_plan();
+    w.wait(0.1);
+    assert_eq!(host.wrote().len(), 2);
+    assert!(w.model.create.done.is_some());
+
+    // The board of what was made is a way out too.
+    w.send(Do::Board(MADE.into()));
+    w.act("create-app");
+    assert!(w.model.create.done.is_none());
+}
+
+#[test]
+fn the_steps_are_read_again_when_the_connection_comes_back() {
+    let host = TestHost::new(Scenario::SetupNoAnswer);
+    let mut w = open(&host);
+    w.see_plan(IDEA);
+    w.confirm_plan();
+    w.wait(0.1);
+    host.link(Link::Reconnecting {
+        attempt: 1,
+        reason: "gone".into(),
+    });
+    w.turn();
+    assert!(w.model.create.setup.load.is_offline());
+    host.set(Scenario::Ready);
+    host.link(Link::Connected { head_seq: 1 });
+    w.wait(0.1);
+    assert!(w.model.create.setup.shown().is_some());
+}
+
+#[test]
+fn a_new_plan_that_is_refused_keeps_the_one_of_before_and_says_why() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = open(&host);
+    w.see_plan(IDEA);
+    host.set(Scenario::PlanFails);
+    w.send(Do::CreateIn("/outra".into()));
+    assert!(w.model.create.plan.load.error().is_some());
+    assert_eq!(w.model.create.plan.shown().unwrap().parent, "/exemplo");
+}

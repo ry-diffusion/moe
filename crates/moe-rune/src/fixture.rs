@@ -78,6 +78,9 @@ pub enum Scenario {
     /// [`Scenario::Group`] where its members and the bots are refused, or never come.
     GroupFails,
     GroupNoAnswer,
+    /// [`Scenario::Group`] with no bot made yet, and with no project called in it.
+    NoBots,
+    GroupAlone,
     /// The plan of a new app is refused, or never comes; and the same for the steps left after it was made.
     PlanFails,
     PlanNoAnswer,
@@ -121,7 +124,11 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::Permission => [kinds::thinking(), vec![kinds::wants_to_run()]].concat(),
         Scenario::Form => [kinds::thinking(), vec![kinds::asks_a_form()]].concat(),
         Scenario::Starting => kinds::thinking().drain(..3).collect(),
-        Scenario::Group | Scenario::GroupFails | Scenario::GroupNoAnswer => kinds::group(),
+        Scenario::Group
+        | Scenario::GroupFails
+        | Scenario::GroupNoAnswer
+        | Scenario::NoBots
+        | Scenario::GroupAlone => kinds::group(),
         _ => (0..ITEMS).map(item).collect(),
     }
 }
@@ -263,7 +270,11 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
             sessions[0].place.get_or_insert_default().turn_started = Some(ago(61));
             (projects(), sessions)
         }
-        Scenario::Group | Scenario::GroupFails | Scenario::GroupNoAnswer => {
+        Scenario::Group
+        | Scenario::GroupFails
+        | Scenario::GroupNoAnswer
+        | Scenario::NoBots
+        | Scenario::GroupAlone => {
             let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
             sessions[0].place = Some(SessionPlace {
                 role: "chat".into(),
@@ -454,6 +465,16 @@ pub(crate) fn planned(s: &mut State, now: f64) {
     s.send(now, crate::model::Event::Create);
     let read = crate::model::Read::Plan(IDEA.into(), None);
     s.send(now, crate::model::Event::Again(read));
+}
+
+/// A plan is on screen and the one asked after it was refused.
+pub(crate) fn plan_again_failed(s: &mut State, now: f64) {
+    s.send(now, crate::model::Event::Create);
+    s.model.create.of = IDEA.into();
+    s.model.create.plan.load = crate::load::Load::Failed {
+        error: crate::load::LoadError::Refused("falha de exemplo".into()),
+        shown: Some(app::plan(IDEA, None)),
+    };
 }
 
 /// The plan was said yes to.
@@ -1334,7 +1355,13 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
         }
         .into()),
         (Command::ListProjects, _) => Ok(lists(scenario).0.into()),
+        (Command::GetGroup { .. }, Scenario::GroupAlone) => {
+            let mut group = app::group();
+            group.members.truncate(2);
+            Ok(group.into())
+        }
         (Command::GetGroup { .. }, _) => Ok(app::group().into()),
+        (Command::GetPreferences, Scenario::NoBots) => Ok(moe_proto::Preferences::default().into()),
         (Command::GetPreferences, _) => Ok(app::preferences().into()),
         (Command::PlanProject { idea, parent }, _) => Ok(app::plan(idea, parent.as_deref()).into()),
         (Command::GetProjectSetup { .. }, _) => Ok(app::setup().into()),
