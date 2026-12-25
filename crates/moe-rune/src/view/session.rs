@@ -4,7 +4,7 @@
 use moe_kit::button::{button, quiet_icon};
 use moe_kit::dialog::dialog;
 use moe_kit::tree::selection_bar;
-use moe_kit::{IC_SM, IC_XS, RENAME_W, SP_2, SP_5, icons};
+use moe_kit::{GLYPH_MD, IC_SM, IC_XS, RENAME_W, SP_2, SP_5, icons};
 use rune::{El, Icon, Key, KeyEvent, KeyPlatform, Tx, icon, row};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
@@ -28,7 +28,7 @@ pub(super) fn new_in(s: &State, k: &Kit, project: &str) -> Option<El> {
         .on_press(move |s: &mut State, tx: &mut Tx| {
             session::start(s, tx, Some(path.clone()));
         });
-    let button = quiet_icon(k, &format!("new-in-{project}"), look);
+    let button = quiet_icon(k, &format!("new-in-{project}"), look).size(GLYPH_MD, GLYPH_MD);
     Some(button.focus_group_item(false).help(s.i18n.t("new-session")))
 }
 

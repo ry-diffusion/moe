@@ -260,7 +260,8 @@ pub fn off_hover(e: El) -> El {
     e.group_opacity(1.0, 0.0)
 }
 
-/// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one. `fold` is a project's
+/// `list` names the tree, for the mark of the open row to slide. `end` goes after the words, a card's code for one; what can give
+/// way to the title is a part of its own there. `fold` is a project's
 /// [`caret_button`]. Add `on_press` to what this returns.
 pub fn tree_row(
     k: &Kit,
@@ -269,7 +270,7 @@ pub fn tree_row(
     r: &TreeRow,
     fold: Option<El>,
     image: Option<&Image>,
-    end: Option<El>,
+    end: Vec<El>,
 ) -> El {
     let section = r.of == Of::Section;
     let mark = (r.selected && !r.picked).then(|| {
@@ -373,7 +374,9 @@ pub fn tree_row(
             line()
                 .child(place.children(fold.or(r.folded.map(|f| caret(k, f)))))
                 .children(before)
-                .child(title.grow(1.0))
+                // The title counts with all its width, so what is after it gives way first. `grow` would count it as nothing.
+                .child(title)
+                .child(el().grow(1.0).ml(-SP_2))
                 .children(note)
                 .children(reset)
                 .children(failed)

@@ -144,6 +144,10 @@ pub const ROUNDING: f32 = 1.0;
 pub const DROP_LINE: f32 = z(2.0);
 /// The branch of the project under the pointer is cut at this width, so that the project's name keeps the larger part.
 pub const BRANCH_W: f32 = z(56.0);
+/// It gives way to the name down to this.
+pub const BRANCH_LEAST: f32 = GLYPH_MD;
+/// How much sooner than the words beside it something loses its width.
+pub const GIVES_WAY: f32 = 1000.0;
 /// The summary of a row, beside it.
 pub const SUMMARY_W: f32 = z(280.0);
 /// The pointer rests this long on a row before its summary shows, and is this long away before it goes.

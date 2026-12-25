@@ -231,6 +231,8 @@ pub struct State {
     pub sheets: sheets::Form,
     /// The project under the pointer or the keyboard, which shows its branch.
     pub(crate) over: Option<String>,
+    /// The keyboard is there, not the pointer.
+    pub(crate) over_by_keys: bool,
     /// The session whose title is being changed, and the new one so far.
     pub(crate) renaming: Option<(String, TextEdit)>,
     /// The form that was given the keyboard: its session and its place there.
@@ -352,6 +354,7 @@ impl State {
             create: create::Form::default(),
             sheets: sheets::Form::default(),
             over: None,
+            over_by_keys: false,
             renaming: None,
             form_seen: None,
             copying: None,

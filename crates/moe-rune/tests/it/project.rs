@@ -497,6 +497,39 @@ fn the_branch_shows_under_the_pointer_and_opens_the_choice() {
     assert_eq!(host.wrote().len(), 1);
 }
 
+/// The name in the row of the first project has all its letters.
+fn name_is_whole(rt: &Runtime<State>, when: &str) {
+    let [x, y, w, h] = get(rt, A).unwrap().rect;
+    let all = rt.elements();
+    let name = all.iter().find(|e| {
+        let [ex, ey, ..] = e.rect;
+        let inside = ex >= x && ex < x + w && ey >= y && ey < y + h;
+        inside && !e.exiting && e.text.as_deref() == Some("proj-a")
+    });
+    let name = name.unwrap_or_else(|| panic!("{when}: no name"));
+    assert!(!name.text_cut, "{when}: cut at {:?}", name.rect);
+}
+
+#[test]
+fn a_short_project_name_is_never_cut() {
+    let mut rt = open(&TestHost::new(Scenario::Ready));
+    name_is_whole(&rt, "at rest");
+    let (x, y) = middle(&rt, A);
+    rt.pointer_move(x, y);
+    run(&mut rt, 1.0);
+    name_is_whole(&rt, "under the pointer, with its branch and its buttons");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    run(&mut rt, 0.5);
+    name_is_whole(&rt, "pressed");
+    // Its menu gives the focus back to the row, and the pointer is somewhere else: nothing of what shows under the pointer takes room.
+    right_click(&mut rt, A);
+    rt.pointer_move(900.0, 700.0);
+    press(&mut rt, Key::Escape);
+    run(&mut rt, 1.0);
+    name_is_whole(&rt, "after its menu closed");
+}
+
 #[test]
 fn a_list_that_does_not_come_says_so_and_can_be_asked_for_again() {
     for (menu, item, read) in [
