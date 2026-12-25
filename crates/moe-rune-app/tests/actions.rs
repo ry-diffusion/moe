@@ -1,0 +1,591 @@
+//! Every action of the registry, once, over the real Host: in memory, with no window and no socket. The Host of `moe-rune`'s own tests is made up,
+//! so it says yes to what we think is right; this one is what says it. A new action that is not done here fails the test by its name.
+#![cfg(unix)]
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use moe_acp::AgentKind;
+use moe_core::Level;
+use moe_core::notice::{APP, Color, Notification, Progress};
+use moe_host::actor::HostActor;
+use moe_host::host::Host;
+use moe_host::hub::{Hub, Transport};
+use moe_i18n::Lang;
+use moe_proto::client::{Client, Link, Refusal};
+use moe_proto::{Command, Envelope, Reason, RequestId, Slot};
+use moe_rune::actions::ACTIONS;
+use moe_rune::app::{Connection, State, Surface};
+use moe_rune::bare::Bare;
+use moe_rune::model::Event;
+use moe_rune::tree::{Filter, Tab, project_key, running, session_key};
+use moe_rune::writes::End;
+use rune::{Key, Mods};
+
+mod common;
+
+/// The Host's own client, with a link that can be down, and what was sent.
+struct Wire {
+    client: Transport,
+    link: Arc<Mutex<Link>>,
+    sent: Arc<Mutex<Vec<Command>>>,
+}
+
+impl Client for Wire {
+    fn send(&mut self, cmd: Command) -> RequestId {
+        if self.link() != Some(UP) {
+            return RequestId(0);
+        }
+        self.sent.lock().unwrap().push(cmd.clone());
+        self.client.send(cmd)
+    }
+    fn poll(&mut self) -> Vec<Envelope> {
+        if self.link() != Some(UP) {
+            return Vec::new();
+        }
+        self.client.poll()
+    }
+    fn link(&self) -> Option<Link> {
+        Some(self.link.lock().unwrap().clone())
+    }
+}
+
+const UP: Link = Link::Connected { head_seq: 0 };
+
+struct Moe {
+    actor: HostActor,
+    hub: Hub,
+    link: Arc<Mutex<Link>>,
+    sent: Arc<Mutex<Vec<Command>>>,
+}
+
+impl Moe {
+    /// Two conversations, `Um` and `Dois`, in the first of these projects.
+    fn new(projects: &[&Path]) -> Self {
+        const { assert!(moe_host::IN_MEMORY_STORE, "never on moe.db") };
+        let mut host = Host::new();
+        host.headless = true;
+        for project in projects {
+            host.add_project(project.to_path_buf());
+        }
+        for title in ["Dois", "Um"] {
+            let (cwd, level) = (projects[0].to_path_buf(), Level::default());
+            let id = host.insert_session(AgentKind::Claude, cwd, None, None, level, "default");
+            host.session_mut(id).unwrap().title = title.into();
+        }
+        let actor = HostActor::start(host);
+        let (h, hub) = (actor.handle(), Hub::default());
+        let (served, shell) = (hub.clone(), Default::default());
+        h.set_hook(move |host| host.serve_hub_headless(&served, &shell));
+        let wake = h.clone();
+        hub.set_waker(move || wake.wake());
+        Self {
+            actor,
+            hub,
+            link: Arc::new(Mutex::new(UP)),
+            sent: Arc::default(),
+        }
+    }
+
+    fn connection(&self) -> Connection {
+        let (hub, link, sent) = (self.hub.clone(), self.link.clone(), self.sent.clone());
+        let opens = self.link.clone();
+        Connection {
+            name: "Este computador".into(),
+            connect: Box::new(move |_| {
+                let mut client = hub.connect();
+                client.follow_board();
+                client.follow_sessions();
+                let (link, sent) = (link.clone(), sent.clone());
+                Box::new(Wire { client, link, sent })
+            }),
+            open_host: Some(Box::new(move || *opens.lock().unwrap() = UP)),
+        }
+    }
+
+    fn host<R: Send + 'static>(&self, read: impl FnOnce(&Host) -> R + Send + 'static) -> R {
+        self.actor.handle().test_read("read", read).unwrap()
+    }
+
+    /// The key, the title, whether it is archived and the role of each session.
+    fn sessions(&self) -> Vec<(String, String, bool, String)> {
+        self.host(|h| {
+            let all = h.sessions.iter();
+            all.map(|s| (s.key.clone(), s.title.clone(), s.archived, s.role.clone()))
+                .collect()
+        })
+    }
+
+    fn archived(&self, key: &str) -> bool {
+        self.sessions().iter().any(|s| s.0 == key && s.2)
+    }
+
+    fn groups(&self) -> Vec<String> {
+        self.host(|h| {
+            let all = h.sidebar_layout.groups.iter();
+            all.map(|g| g.name.clone()).collect()
+        })
+    }
+
+    fn last_sent(&self) -> Command {
+        self.sent.lock().unwrap().last().unwrap().clone()
+    }
+
+    fn times_sent(&self, is: fn(&Command) -> bool) -> usize {
+        self.sent.lock().unwrap().iter().filter(|c| is(c)).count()
+    }
+}
+
+struct Person {
+    w: Bare,
+    did: HashSet<&'static str>,
+}
+
+impl Person {
+    #[track_caller]
+    fn until(&mut self, what: &str, so: impl Fn(&Bare) -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !so(&self.w) {
+            assert!(
+                Instant::now() < end,
+                "{what}: {:?} {:?}",
+                self.w.model.pending,
+                self.w.model.notices
+            );
+            std::thread::sleep(Duration::from_millis(2));
+            self.w.wait(0.002);
+        }
+    }
+
+    /// The Host answered all that was sent, and refused nothing.
+    #[track_caller]
+    fn taken(&mut self, what: &str) {
+        self.until(what, |w| w.model.pending.is_empty());
+        let done = |n: &moe_rune::writes::Notice| matches!(n.end, End::Done { .. });
+        let told = &self.w.model.notices;
+        assert!(told.iter().all(done), "{what}: {told:?}");
+    }
+
+    /// The Host answered with a refusal, which is read and closed.
+    #[track_caller]
+    fn refused(&mut self, what: &str) -> Option<Reason> {
+        self.until(what, |w| w.model.pending.is_empty());
+        let refusal = self.w.model.notices.iter().find_map(|n| match &n.end {
+            End::Refused(error) => Some((n.id, error.reason)),
+            _ => None,
+        });
+        let (id, reason) = refusal.unwrap_or_else(|| panic!("{what} was taken"));
+        self.w.send(Event::Dismiss(id));
+        reason
+    }
+
+    /// Does the action, with no answer waited for.
+    #[track_caller]
+    fn starts(&mut self, id: &'static str) {
+        self.did.insert(id);
+        self.w.act(id);
+    }
+
+    #[track_caller]
+    fn does(&mut self, id: &'static str) {
+        self.starts(id);
+        self.taken(id);
+    }
+
+    fn on(&mut self, row: &str) {
+        self.w.at_row = Some(row.into());
+    }
+}
+
+#[test]
+fn every_action_of_the_registry_is_taken_by_the_real_host() {
+    common::alone(
+        "every_action_of_the_registry_is_taken_by_the_real_host",
+        scenario,
+    );
+}
+
+/// A folder in the HOME of this test; with `git`, on the branch `main` and with another one.
+fn folder(name: &str, git: bool) -> PathBuf {
+    let dir = PathBuf::from(std::env::var_os("HOME").unwrap()).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let run = |args: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        git.arg("-C").arg(&dir);
+        git.args(["-c", "user.name=t", "-c", "user.email=t@example.com"]);
+        git.args(["-c", "commit.gpgsign=false"]).args(args);
+        assert!(git.status().unwrap().success(), "{args:?}");
+    };
+    if git {
+        run(&["init", "-q", "-b", "main"]);
+        run(&["commit", "-q", "--allow-empty", "-m", "um"]);
+        run(&["branch", "outra"]);
+    }
+    dir
+}
+
+fn scenario() {
+    let (a, b) = (folder("um", true), folder("dois", false));
+    let (path_a, path_b) = (a.display().to_string(), b.display().to_string());
+    let moe = Moe::new(&[&a, &b]);
+    *moe.link.lock().unwrap() = Link::Refused(Refusal::Token);
+    let state = State::new(Lang::PtBr, vec![moe.connection(), moe.connection()]);
+    let mut p = Person {
+        w: Bare::new(state),
+        did: HashSet::new(),
+    };
+
+    connections(&mut p, &moe);
+    let key = |title: &str| {
+        let all = moe.sessions();
+        all.iter().find(|s| s.1 == title).unwrap().0.clone()
+    };
+    let (one, two) = (key("Um"), key("Dois"));
+    looking(&mut p, &moe, &one, &two);
+    lists(&mut p, &moe, &path_a, &one);
+    starting(&mut p, &moe, &path_a, &path_b);
+    folders(&mut p, &moe, &one);
+    sessions(&mut p, &moe, &one, &two);
+    projects(&mut p, &moe, &path_a);
+    groups(&mut p, &moe, &path_a, &path_b);
+
+    let missing: Vec<_> = ACTIONS.iter().map(|a| a.id).collect();
+    let missing: Vec<_> = missing.iter().filter(|id| !p.did.contains(*id)).collect();
+    assert!(missing.is_empty(), "never done over the Host: {missing:?}");
+}
+
+fn connections(p: &mut Person, moe: &Moe) {
+    assert!(p.w.model.listed().is_empty());
+    *moe.link.lock().unwrap() = UP;
+    p.starts("connection-retry");
+    p.until("connected", |w| w.model.listed().len() == 2);
+    *moe.link.lock().unwrap() = Link::Absent;
+    p.until("closed", |w| w.model.link == Some(Link::Absent));
+    p.starts("host-open");
+    p.until("open again", |w| w.model.link == Some(UP));
+    p.starts("connection-pick");
+}
+
+/// What changes nothing in the Host, but is read from it.
+fn looking(p: &mut Person, moe: &Moe, one: &str, two: &str) {
+    p.starts("session-open");
+    let sessions = p.w.lines();
+    assert!(
+        sessions.len() == 2 && sessions.iter().all(|k| k.starts_with("session:")),
+        "{sessions:?}"
+    );
+    p.w.in_search(Key::Enter);
+    let first = p.w.model.open.clone();
+    assert!(first.is_some());
+    p.starts("search");
+    p.w.surface = None;
+    p.did.insert("help");
+    p.w.find_and_do("help");
+    assert_eq!(p.w.surface, Some(Surface::Help));
+    p.w.surface = None;
+    p.starts("sidebar");
+    assert!(p.w.sidebar_hidden);
+    p.starts("sidebar");
+
+    p.w.send(Event::Open(one.into()));
+    p.w.send(Event::Open(two.into()));
+    p.starts("nav-back");
+    assert_eq!(p.w.model.open.as_deref(), Some(one));
+    p.starts("nav-forward");
+    assert_eq!(p.w.model.open.as_deref(), Some(two));
+    p.w.send(Event::Open(one.into()));
+    let read = |w: &Bare| {
+        let open = w.model.conversation();
+        open.is_some_and(|(_, c)| c.load.shown().is_some())
+    };
+    p.until("the conversation", read);
+    let pages = || moe.times_sent(|c| matches!(c, Command::GetTranscriptPage { .. }));
+    let before = pages();
+    p.starts("conversation-reload");
+    assert_eq!(pages(), before + 1);
+    p.until("the conversation again", read);
+    p.w.at_end = false;
+    p.starts("conversation-latest");
+    p.starts("conversation-summary");
+    p.until("the summary", |w| {
+        let mut all = w.model.digests.values();
+        all.any(|d| d.shown().is_some())
+    });
+    p.starts("conversation-github");
+    p.until("the board on GitHub", |w| {
+        w.model.github.load.shown().is_some()
+    });
+    p.w.surface = None;
+
+    let told = |h: &mut Host| {
+        let notice = Notification {
+            title: "Aviso de exemplo".into(),
+            body: None,
+            color: Color::Amber,
+            progress: Progress::None,
+            sticky: true,
+            buttons: vec![],
+        };
+        h.notices_shown(vec![(APP.into(), "um".into(), notice)]);
+    };
+    moe.actor.handle().test_call("notice", told).unwrap();
+    p.starts("notices");
+    p.until("the notices", |w| {
+        w.model.told.load.shown().is_some_and(|n| n.len() == 1)
+    });
+    p.w.send(Event::Write(Command::DismissNotice {
+        owner: APP.into(),
+        id: "um".into(),
+    }));
+    p.taken("a notice is dismissed");
+    assert!(moe.host(|h| !h.notices[0].open));
+    p.w.surface = None;
+}
+
+fn lists(p: &mut Person, moe: &Moe, project: &str, one: &str) {
+    for (id, filter) in [
+        ("filter-waiting", Filter::Waiting),
+        ("filter-running", Filter::Running),
+        ("filter-idle", Filter::Idle),
+        ("filter-archived", Filter::Archived),
+        ("filter-all", Filter::All),
+    ] {
+        p.starts(id);
+        assert_eq!(p.w.model.filter, filter);
+    }
+    p.starts("tabs-switch");
+    assert_eq!(p.w.model.tab, Tab::Chats);
+    p.starts("tabs-switch");
+    let asked = || moe.times_sent(|c| matches!(c, Command::ListSessions { .. }));
+    let before = asked();
+    p.starts("sessions-reload");
+    assert_eq!(asked(), before + 1);
+
+    let layout = || moe.host(|h| h.sidebar_layout.clone());
+    let open = layout();
+    p.on(&project_key(project));
+    p.does("row-fold");
+    assert_ne!(layout(), open);
+    p.does("row-fold");
+    let order = || {
+        let all = moe.sessions().into_iter();
+        all.map(|s| s.0).collect::<Vec<_>>()
+    };
+    let before = order();
+    p.on(&session_key(one));
+    // The first of the two goes down, and back.
+    let (go, back) = if p.w.rows().last() == Some(&session_key(one)) {
+        ("row-up", "row-down")
+    } else {
+        ("row-down", "row-up")
+    };
+    p.does(go);
+    assert_ne!(order(), before);
+    p.does(back);
+    assert_eq!(order(), before);
+}
+
+/// The Host with no window takes no new conversation: the app that has the window starts it (`crates/moe/src/app/write.rs`). So what is proved
+/// here is what is asked, and that the refusal is said.
+fn starting(p: &mut Person, moe: &Moe, a: &str, b: &str) {
+    let folder = || match moe.last_sent() {
+        Command::NewSession { cwd, .. } => cwd,
+        other => panic!("{other:?}"),
+    };
+    p.starts("session-new");
+    assert_eq!(folder(), a, "where the open one is");
+    p.refused("session-new");
+    p.on(&project_key(b));
+    p.w.key(Key::Command('n'), Mods::CMD);
+    assert_eq!(folder(), b, "on a project's row it is in that project");
+    p.refused("session-new on a project's row");
+    assert_eq!(moe.sessions().len(), 2);
+    p.w.at_row = None;
+}
+
+fn folders(p: &mut Person, moe: &Moe, one: &str) {
+    let opens = |app: Option<&str>| Command::OpenFolder {
+        session_id: one.into(),
+        app: app.map(Into::into),
+    };
+    p.did.insert("folder-open");
+    let mods = Mods {
+        shift: true,
+        ..Mods::CMD
+    };
+    p.w.key(Key::Command('o'), mods);
+    assert_eq!(moe.last_sent(), opens(None));
+    p.taken("folder-open");
+    p.does("folder-files");
+    assert_eq!(moe.last_sent(), opens(None));
+    p.does("folder-terminal");
+    assert_eq!(moe.last_sent(), opens(Some("Terminal")));
+    for (id, app) in [
+        ("folder-zed", "Zed"),
+        ("folder-code", "Visual Studio Code"),
+        ("folder-cursor", "Cursor"),
+    ] {
+        p.starts(id);
+        assert_eq!(moe.last_sent(), opens(Some(app)));
+        // Taken where it is installed.
+        p.until(id, |w| w.model.pending.is_empty());
+        let mut told = p.w.model.notices.iter();
+        if told.any(|n| matches!(n.end, End::Refused(_))) {
+            assert_eq!(p.refused(id), Some(Reason::AppMissing));
+        }
+    }
+}
+
+fn sessions(p: &mut Person, moe: &Moe, one: &str, two: &str) {
+    p.starts("session-rename");
+    p.w.title(Some("Outro nome"));
+    p.taken("session-rename");
+    let named = |s: &(String, String, bool, String)| s.0 == one && s.1 == "Outro nome";
+    assert!(moe.sessions().iter().any(named));
+    let clipboard = rune::clipboard::memory();
+    p.w.runtime().use_clipboard(&clipboard);
+    p.does("session-copy");
+    p.w.turn();
+    assert!(clipboard.text().is_some());
+
+    let id = one.to_string();
+    let work = move |h: &mut Host| {
+        let s = h.sessions.iter_mut().find(|s| s.key == id);
+        s.unwrap().running = true;
+    };
+    moe.actor.handle().test_call("work", work).unwrap();
+    let key = one.to_string();
+    p.until("at work", move |w| {
+        w.model.session(&key).is_some_and(running)
+    });
+    p.does("session-stop");
+    let id = one.to_string();
+    let rest = move |h: &mut Host| {
+        let s = h.sessions.iter_mut().find(|s| s.key == id);
+        s.unwrap().running = false;
+    };
+    moe.actor.handle().test_call("rest", rest).unwrap();
+
+    p.starts("session-select");
+    assert_eq!(p.w.picked, [one]);
+    p.starts("selection-clear");
+    assert!(p.w.picked.is_empty());
+    p.does("session-archive");
+    assert!(moe.archived(one));
+    p.does("undo");
+    assert!(!moe.archived(one));
+    p.does("session-archive");
+    p.does("session-unarchive");
+    assert!(!moe.archived(one));
+    p.w.picked = vec![one.into(), two.into()];
+    p.does("session-archive");
+    assert!(moe.archived(one) && moe.archived(two));
+    p.does("undo");
+    assert!(!moe.archived(one) && !moe.archived(two));
+
+    p.does("session-fork");
+    assert_eq!(moe.sessions().len(), 3);
+    p.w.send(Event::Open(two.into()));
+    p.starts("session-delete");
+    assert_eq!(moe.sessions().len(), 3, "it asks first");
+    p.w.yes();
+    p.taken("session-delete");
+    assert!(moe.sessions().iter().all(|s| s.0 != two));
+    p.w.send(Event::Open(one.into()));
+    p.does("session-orchestrator");
+    let leads = |s: &(String, String, bool, String)| s.0 == one && s.3 == "coordinator";
+    assert!(moe.sessions().iter().any(leads));
+}
+
+fn projects(p: &mut Person, moe: &Moe, project: &str) {
+    let leader = || {
+        let project = PathBuf::from(project);
+        moe.host(move |h| h.coordinator(&project))
+    };
+    p.on(&project_key(project));
+    p.until("its orchestrator", |w| {
+        let stop = moe_rune::actions::find("project-stop").unwrap();
+        stop.blocked(w).is_none()
+    });
+    p.does("project-stop");
+    assert_eq!(leader(), None);
+    let stopped = |w: &Bare| {
+        let stop = moe_rune::actions::find("project-stop").unwrap();
+        stop.blocked(w).is_some()
+    };
+    p.until("no orchestrator", stopped);
+    p.does("project-orchestrator");
+    assert!(leader().is_some());
+
+    p.starts("project-branch");
+    let known = |w: &Bare| {
+        let mut all = w.model.branches.values();
+        all.any(|b| b.load.shown().is_some())
+    };
+    p.until("the branches", known);
+    p.w.switch("outra");
+    p.taken("project-branch");
+    let head = std::fs::read_to_string(Path::new(project).join(".git/HEAD")).unwrap();
+    assert!(head.contains("outra"), "{head}");
+
+    p.starts("project-edit");
+    p.w.name("Vitrine");
+    p.w.code("VIT");
+    p.w.yes();
+    p.taken("project-edit");
+    let project = project.to_string();
+    p.until("the new name and code", move |w| {
+        let of = w.model.grouped().unwrap();
+        of.names.get(&project).is_some_and(|n| n == "Vitrine")
+            && of.codes.get(&project).is_some_and(|c| c == "VIT")
+    });
+
+    for (id, name) in [("project-new", "novo"), ("project-add", "mais")] {
+        let dir = folder(name, false);
+        p.starts(id);
+        p.w.picked(dir.to_str());
+        p.taken(id);
+        let is_new = id == "project-new";
+        let there = moe.host(move |h| (h.projects.contains(&dir), h.coordinator(&dir).is_some()));
+        assert_eq!(there, (true, is_new), "{id}");
+    }
+}
+
+fn groups(p: &mut Person, moe: &Moe, a: &str, b: &str) {
+    for name in ["Loja", "Casa"] {
+        p.starts("group-new");
+        p.w.name(name);
+        p.w.yes();
+        p.taken("group-new");
+    }
+    assert_eq!(moe.groups(), ["Loja", "Casa"]);
+    p.on("section-0");
+    p.starts("group-rename");
+    p.w.name("Estudo");
+    p.w.yes();
+    p.taken("group-rename");
+    p.on("section-0");
+    p.does("group-down");
+    assert_eq!(moe.groups(), ["Casa", "Estudo"]);
+    p.on("section-1");
+    p.does("group-up");
+    assert_eq!(moe.groups(), ["Estudo", "Casa"]);
+    p.on(&project_key(a));
+    p.starts("project-move");
+    p.w.put(Slot::Group(0));
+    p.taken("project-move");
+    let inside = moe.host(|h| h.sidebar_layout.groups[0].projects.clone());
+    assert_eq!(inside, [a]);
+    p.on("section-0");
+    p.does("group-delete");
+    assert_eq!(moe.groups(), ["Casa"]);
+    p.on(&project_key(b));
+    p.starts("project-remove");
+    p.w.yes();
+    p.taken("project-remove");
+    let b = PathBuf::from(b);
+    assert!(moe.host(move |h| !h.projects.contains(&b)));
+}

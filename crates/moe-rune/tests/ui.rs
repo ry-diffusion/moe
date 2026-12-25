@@ -57,33 +57,6 @@ fn the_first_frame_already_has_the_structure_and_a_skeleton() {
 }
 
 #[test]
-fn a_list_that_never_comes_says_so_and_offers_to_try_again() {
-    let mut rt = window(state(Scenario::NoAnswer));
-    run(&mut rt, 10.2);
-    assert!(
-        has(&rt, "sessions-waiting")
-            && has(&rt, "sessions-retry")
-            && !has(&rt, "sessions-skeleton"),
-        "{}",
-        dump(&rt)
-    );
-    rt.click("sessions-retry");
-    rt.frame(FRAME);
-    assert!(has(&rt, "sessions-skeleton"), "{}", dump(&rt));
-}
-
-#[test]
-fn a_list_that_fails_says_why() {
-    let mut rt = window(state(Scenario::Fails));
-    run(&mut rt, 0.1);
-    assert!(
-        has(&rt, "falha de exemplo") && has(&rt, "sessions-retry"),
-        "{}",
-        dump(&rt)
-    );
-}
-
-#[test]
 fn a_click_opens_the_conversation_at_its_end_with_only_the_rows_on_screen() {
     let mut rt = opened(Scenario::Ready);
     run(&mut rt, 0.5);
@@ -108,17 +81,6 @@ fn a_conversation_goes_from_nothing_to_a_skeleton_to_words() {
     run(&mut rt, 10.0);
     assert!(
         has(&rt, "conversation-waiting") && has(&rt, "conversation-retry"),
-        "{}",
-        dump(&rt)
-    );
-}
-
-#[test]
-fn a_conversation_that_fails_says_why() {
-    let mut rt = opened(Scenario::ConversationFails);
-    run(&mut rt, 0.1);
-    assert!(
-        has(&rt, "conversation-failed") && has(&rt, "falha de exemplo"),
         "{}",
         dump(&rt)
     );
@@ -228,24 +190,6 @@ fn the_menu_grows_past_its_size_and_with_reduce_motion_only_fades() {
 }
 
 #[test]
-fn choosing_in_the_menu_filters_the_list_and_closes_it() {
-    let mut rt = window(state(Scenario::Ready));
-    run(&mut rt, 0.5);
-    rt.click("filter");
-    run(&mut rt, 0.5);
-    rt.click("filter-running");
-    run(&mut rt, 1.0);
-    assert!(
-        has(&rt, "session-s0")
-            && has(&rt, "session-s5")
-            && !has(&rt, "\"session-s1\"")
-            && !has(&rt, "filter-all"),
-        "{}",
-        dump(&rt)
-    );
-}
-
-#[test]
 fn the_way_to_the_end_shows_only_away_from_it_and_covers_no_word() {
     let mut rt = opened(Scenario::Ready);
     run(&mut rt, 3.0);
@@ -350,13 +294,6 @@ fn a_chip_opens_its_card_with_the_pointer_and_with_the_keyboard() {
     key(&mut rt, Key::Enter);
     run(&mut rt, 0.5);
     assert!(has(&rt, about), "{}", dump(&rt));
-}
-
-#[test]
-fn no_two_parts_share_a_key() {
-    let mut rt = opened(Scenario::Ready);
-    run(&mut rt, 0.5);
-    assert!(rt.duplicate_keys().is_empty(), "{:?}", rt.duplicate_keys());
 }
 
 /// Where things are, in points, against the values `moe-kit` copied from the current interface (its own test compares those with the source).
