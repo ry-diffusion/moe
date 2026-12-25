@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use super::consequences::DiffRevision;
+use super::hold::{Held, NotLanded};
 use super::{base_branch, git, run_integrate_gates, GateConfig, short, HOST_DOWN, NO_SPACE};
 
 pub const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recomputing the pre-integrate consequences report";
@@ -126,7 +127,9 @@ pub fn integrate_with(project: &Path, branch: &str, base: Option<String>, revisi
 /// [`integrate_with`], skipping the gates when the merge's tree is exactly `gated` and the card already contained the base (ADR 0043,
 /// amended: a result is tied to the tree it tested). Any other tree, or a base that moved since the card's gate, runs the gates as always.
 pub fn integrate_with_gated(project: &Path, branch: &str, base: Option<String>, revision: Option<&DiffRevision>, gated: Option<&GatedTree>, gates: impl FnOnce(&Path) -> (bool, String)) -> Result<String, String> {
-    let current = git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+    let Some(current) = super::hold::attached(project) else {
+        return Err("the project checkout is on no branch (detached HEAD), so Moe will not merge there: switch it back to the base branch (git switch <branch>), keeping first any commit made there".into());
+    };
     if let Some(base) = base
         && current != base
     {
@@ -150,36 +153,40 @@ pub fn integrate_with_gated(project: &Path, branch: &str, base: Option<String>, 
         return Err(format!("{branch} is already merged into {current}; gates not verified, check by hand"));
     }
     super::heavy::set_current_phase(super::heavy::Phase::Merging);
-    let merge = git(project, &["merge", "--no-ff", "--no-edit", target]);
+    // The base branch stays where it is until the gate passes (MOE-1180).
+    let mut held = Held::take(project, &current, &head)?;
+    let merge = held.merge(target);
     super::heavy::set_current_phase(super::heavy::Phase::Running { step: None });
     if let Err(e) = merge {
         let _ = git(project, &["merge", "--abort"]);
         return Err(format!("merge conflict: {e}"));
     }
-    let merged = git(project, &["rev-parse", "HEAD"])?;
     // Skip only on exact tree equality, and only if the base had not moved: the card branch already held the base HEAD (ADR 0043, amended by docs/adr/0094-a-gate-result-is-tied-to-the-tested-tree-and-an-integrate-whose-merge-has-that-tree-skips-its-gate-amends-adr-0043.md).
-    if let Some(g) = gated
+    let (ok, out) = if let Some(g) = gated
         && git(project, &["merge-base", "--is-ancestor", &head, target]).is_ok()
         && git(project, &["rev-parse", "HEAD^{tree}"]).is_ok_and(|t| t == g.tree)
     {
         let note = format!("gate do integrate pulada: árvore idêntica a {} que passou {}", g.tree, ago(crate::limits::now_secs() - g.at));
         crate::store::log_card("gate log", g.card, "gate", &note);
-        return Ok(note);
-    }
-    if let Some(why) = docs_only_merge(project, &head) {
-        return Ok(format!("{DOCS_ONLY_SKIP}: o merge só muda documentação ({why}); nada a compilar nem testar (ADR 0106)"));
-    }
-    let (ok, out) = gates(project);
+        (true, note)
+    } else if let Some(why) = docs_only_merge(project, &head) {
+        (true, format!("{DOCS_ONLY_SKIP}: o merge só muda documentação ({why}); nada a compilar nem testar (ADR 0106)"))
+    } else {
+        gates(project)
+    };
     if !ok {
-        // Gates run for minutes: undo only if the checkout is still exactly as the merge left
-        // it, and with --keep, which refuses to overwrite local edits.
-        let untouched = git(project, &["symbolic-ref", "--short", "HEAD"]).is_ok_and(|c| c == current) && git(project, &["rev-parse", "HEAD"]).is_ok_and(|h| h == merged);
-        return Err(match untouched.then(|| git(project, &["reset", "--keep", &head])) {
-            Some(Ok(_)) => format!("gates failed after the merge (merge undone):\n{out}"),
-            _ => format!("gates failed after the merge, but the checkout changed meanwhile so the merge {merged} was left in; undo it by hand (git reset --keep {head}):\n{out}"),
+        // Gates run for minutes: undone only if the checkout is still exactly as the merge left it, and never over local edits.
+        return Err(match held.undo() {
+            Ok(()) => format!("gates failed after the merge (merge undone):\n{out}"),
+            Err(why) => format!("gates failed after the merge, but {why}:\n{out}"),
         });
     }
-    Ok(out)
+    match held.land() {
+        Ok(()) => Ok(out),
+        // As when it moves before the merge: the card stays ready and is assessed against the new base.
+        Err(NotLanded::Moved) => Err(REFRESH_CONSEQUENCES.into()),
+        Err(NotLanded::Stuck(why)) => Err(format!("the gates passed, but {why}")),
+    }
 }
 
 /// What a merge that went through leads to (card #631). The merge took the commit the report assessed; the card may have been reopened
@@ -858,7 +865,51 @@ mod tests {
         assert!(e.contains("by hand"), "{e}");
         assert_eq!(sh(&d, &["log", "-1", "--format=%s"]), "adr", "the commit survives");
         assert!(d.join("b").exists(), "the merge was left in");
+        assert_eq!(sh(&d, &["log", "-1", "--format=%s", "main"]), "a", "and the base branch has neither");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// MOE-1180: what others do to the checkout or the base branch during a gate that passes is never overwritten nor dropped.
+    #[test]
+    fn a_passed_gate_never_overwrites_what_happened_meanwhile() {
+        let branch = |d: &Path| super::super::hold::attached(d);
+        let run = |d: &Path, during: &dyn Fn(&Path)| {
+            integrate_with(d, "feat", Some("main".into()), None, |p| {
+                during(p);
+                (true, "ok".into())
+            })
+        };
+        // The base branch moved: the checkout is on it, and the card is assessed again.
+        let d = repo("moved-in-gate");
+        let r = run(&d, &|p| {
+            let new = sh(p, &["commit-tree", "main^{tree}", "-p", "main", "-m", "theirs"]);
+            sh(p, &["update-ref", "refs/heads/main", &new]);
+        });
+        assert_eq!(r.unwrap_err(), REFRESH_CONSEQUENCES);
+        assert_eq!((branch(&d).as_deref(), sh(&d, &["log", "-1", "--format=%s"]).as_str()), (Some("main"), "theirs"));
+        assert!(!d.join("b").exists() && sh(&d, &["status", "--porcelain"]).is_empty());
+        // A commit on the detached HEAD: kept there, said, and not in the base branch; no other integrate starts on it.
+        let d = repo("commit-in-gate");
+        let base = sh(&d, &["rev-parse", "main"]);
+        let e = run(&d, &|p| drop(sh(p, &["commit", "--allow-empty", "-qm", "mine"]))).unwrap_err();
+        assert!(e.contains("the gates passed, but") && e.contains("git switch main"), "{e}");
+        assert_eq!((branch(&d), sh(&d, &["log", "-1", "--format=%s"]).as_str(), sh(&d, &["rev-parse", "main"])), (None, "mine", base));
+        assert!(run(&d, &|_| panic!("merged on a detached HEAD")).unwrap_err().contains("detached HEAD"));
+        // An edit that is not committed stays, and the merge lands.
+        let d = repo("edit-in-gate");
+        run(&d, &|p| std::fs::write(p.join("a"), "edited").unwrap()).unwrap();
+        assert_eq!((branch(&d).as_deref(), std::fs::read_to_string(d.join("a")).unwrap().as_str()), (Some("main"), "edited"));
+        assert_eq!(sh(&d, &["log", "-1", "--format=%s", "main"]), "Merge branch 'feat'", "the message it has on the branch");
+    }
+
+    /// A gate that dies leaves the checkout on its branch too.
+    #[test]
+    fn a_gate_that_panics_leaves_the_checkout_on_its_branch() {
+        let d = repo("panic");
+        let base = sh(&d, &["rev-parse", "main"]);
+        let dir = d.to_path_buf();
+        assert!(std::panic::catch_unwind(move || integrate_with(&dir, "feat", Some("main".into()), None, |_| panic!("the gate died"))).is_err());
+        assert_eq!((super::super::hold::checked_out(&d).as_deref(), sh(&d, &["rev-parse", "HEAD"])), (Some("main"), base));
     }
 
     #[test]

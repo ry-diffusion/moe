@@ -164,10 +164,11 @@ pub fn write_adr(root: &Path, n: u32, card: Option<i64>, a: &Value) -> Result<(P
 }
 
 
-/// Whether the checkout is on `base` (no base set: yes), the only place an ADR is committed. Runs git:
+/// Whether the checkout is on `base` (no base set: yes), the only place an ADR is committed. An integrate that holds the checkout counts as
+/// on it: the commit waits for its end ([`adr_decision`]). Runs git:
 /// call it off the main thread, with `base` read beforehand.
 pub fn adr_on_base(project: &Path, base: Option<&str>) -> bool {
-    base.is_none_or(|b| git(project, &["symbolic-ref", "--short", "HEAD"]).is_ok_and(|cur| cur == b))
+    base.is_none_or(|b| super::hold::checked_out(project).is_some_and(|cur| cur == b))
 }
 
 /// What to do with an ADR commit request: wait while an integrate holds the checkout.
@@ -197,6 +198,9 @@ pub fn commit_adr_retrying(project: &Path, c: &AdrCommit) -> Result<(), String> 
 /// Commits just the ADR files: never someone else's work. Blocking (git may wait on gpg's
 /// pinentry): call off the UI thread.
 pub fn commit_adr(project: &Path, c: &AdrCommit) -> Result<(), String> {
+    if super::hold::attached(project).is_none() {
+        return Err("the checkout is on no branch (detached HEAD), so the commit would be in none".into());
+    }
     let paths: Vec<String> = c.touched.iter().map(|p| p.display().to_string()).collect();
     let mut args = vec!["add", "--"];
     args.extend(paths.iter().map(String::as_str));
