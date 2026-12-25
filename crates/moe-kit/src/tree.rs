@@ -149,7 +149,7 @@ fn letters(size: f32, radius: f32, words: String, font: TextStyle, on: Color, fi
 pub fn logo(image: &Image, size: f32) -> El {
     el().size(size, size)
         .radius(size * 0.28)
-        .pixels_fit(image.pixels(), SurfaceFit::Fill)
+        .pixels_fit(image.pixels(), SurfaceFit::Fit)
         .a11y_hidden()
 }
 

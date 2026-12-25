@@ -557,6 +557,9 @@ fn draw(
             }
             said.push(words.clone());
             said.extend(card.as_ref().map(|c| c.0.clone()));
+            // The line has no room for it beside the words that call or the limit; the name read out keeps it.
+            let model = model.as_deref().map(moe_core::text::model_label);
+            said.extend(model.clone());
             if *archived {
                 said.push(i.t("rune-archived"));
             }
@@ -586,7 +589,7 @@ fn draw(
             TreeRow {
                 failed,
                 sign: sign.or(Some(Sign::Dot(still))),
-                model: model.as_deref().map(moe_core::text::model_label),
+                model,
                 reset: reset.clone(),
                 ago: ago.clone(),
                 calls,

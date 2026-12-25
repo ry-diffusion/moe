@@ -322,6 +322,12 @@ impl Host {
             let Some(changed) = changed else { continue };
             if read.get(&file).is_none_or(|l| l.changed != changed) {
                 let Ok(bytes) = std::fs::read(&file) else { continue };
+                // A client names the icon: without this, it could name any file and ask for its bytes (ADR 0102).
+                if !moe_core::icon::is_image_bytes(&bytes) {
+                    tracing::warn!(file = %file.display(), "a project icon that is no picture is not sent");
+                    read.remove(&file);
+                    continue;
+                }
                 let sha = Sha256::digest(&bytes).iter().fold(String::new(), |s, b| s + &format!("{b:02x}"));
                 read.insert(file.clone(), Logo { changed, sha, bytes: bytes.into() });
             }
@@ -498,6 +504,22 @@ mod tests {
         git(&["config", "user.email", "t@example.com"]);
         crate::checkpoint::capture(&dir, &crate::checkpoint::ref_name("k1", 0)).unwrap();
         assert_eq!(page(&h).checkpoints, [0]);
+    }
+
+    /// An icon is whatever file a client named: its bytes are sent only when they are a picture.
+    #[test]
+    fn a_file_that_is_no_picture_is_never_sent_as_a_logo() {
+        use sha2::{Digest as _, Sha256};
+        let tmp = moe_tmp::TempPath::dir("moe-icon-text-1179");
+        let dir = tmp.path().to_path_buf();
+        let secret = b"a private key, which quotes <svg in passing";
+        std::fs::write(dir.join("id_key"), secret).unwrap();
+        let sha = Sha256::digest(secret).iter().fold(String::new(), |s, b| s + &format!("{b:02x}"));
+        let mut h = Host::new();
+        h.projects = vec![dir.clone()];
+        h.set_project_icon(&dir, Some(dir.join("id_key")));
+        assert!(h.project_logos().is_empty());
+        assert!(h.get_blob(&sha).is_err());
     }
 
     #[test]
