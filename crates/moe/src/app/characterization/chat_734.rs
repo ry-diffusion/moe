@@ -79,7 +79,6 @@ pub(super) fn chat<'a>(cx: &'a mut gpui::TestAppContext, key: &str, items: Vec<I
     let key = key.to_string();
     let id = m.update(vcx, |m, _| {
         // The look under test, whatever the environment of the run says.
-        m.ui.chat_look = true;
         let id = m.with_host(|h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let mut s = Session::new(id, AgentKind::Claude, "/proj-a".into(), Level::default());
         s.key = format!("{key}-{id}");
@@ -307,10 +306,9 @@ fn the_composer_stays_whole_under_a_tall_question_and_the_form_is_compact(cx: &m
     }
 }
 
-/// No message draws an avatar or a character: the answer starts at the column's left edge and a bot's reply has only its name. The
-/// rollback switch brings the face back.
+/// No message draws an avatar or a character: the answer starts at the column's left edge and a bot's reply has only its name.
 #[gpui::test]
-fn no_message_draws_an_avatar_and_the_switch_brings_it_back(cx: &mut gpui::TestAppContext) {
+fn no_message_draws_an_avatar(cx: &mut gpui::TestAppContext) {
     let items = vec![
         user("oi"),
         Item::Tool(tool("execute", "ls", ToolStatus::Done)),
@@ -318,20 +316,10 @@ fn no_message_draws_an_avatar_and_the_switch_brings_it_back(cx: &mut gpui::TestA
         agent("Olá, sou a resposta."),
         Item::BotReply { bot: "custom".into(), name: "Loja".into(), avatar: Some("L".into()), text: "resposta do bot".into(), at: 0, tools: 0 },
     ];
-    let (m, vcx, _) = chat(cx, "c734-face", items, false, false, WIN, "bot-reply");
+    let (_, vcx, _) = chat(cx, "c734-face", items, false, false, WIN, "bot-reply");
     assert!(!drawn(vcx, "answer-face") && !drawn(vcx, "bot-face"), "no face beside an answer, no badge over a bot's reply");
     let (answer, line, bot) = (b(vcx, "answer"), b(vcx, "steps-line"), b(vcx, "bot-reply"));
     assert!(near(answer.left(), line.left()) && near(bot.left(), line.left()), "the answers start at the column's left edge: {answer:?} {bot:?} {line:?}");
-
-    m.update(vcx, |m, cx| {
-        m.ui.chat_look = false;
-        m.list.reset(0);
-        m.ui.list_key = None;
-        cx.notify();
-    });
-    frames(&m, vcx, 6);
-    assert!(drawn(vcx, "answer-face") && drawn(vcx, "bot-face"), "MOE_CHAT_LOOK=0 draws the transcript of before, faces included");
-    assert!(!drawn(vcx, "answer") && !drawn(vcx, "steps-line"));
 }
 
 /// A transcript written by older builds (presented files, a migration divider, an unknown item, an error, a note of Moe's) draws in the
@@ -346,6 +334,7 @@ fn old_kinds_of_item_still_draw(cx: &mut gpui::TestAppContext) {
         Item::Unknown,
         Item::User { text: "[moe] Since the last notice: #1 → done, #2 → ready\nsegunda linha".into(), images: vec![], files: vec![], at: 0, system: Some("note".into()) },
         Item::Error { text: "Connection lost · try again".into() },
+        Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: Some("F".into()), text: "resposta antiga".into(), at: 0, tools: 0 },
         agent("fim"),
     ];
     let (m, vcx, _) = chat(cx, "c734-old", items, false, false, WIN, "answer");
@@ -423,7 +412,6 @@ fn the_arrow_of_a_step_line_works_in_a_worker_session_opened_from_the_board(cx: 
     moe_host::store::with("test: lease", |db| db.lease(id, "c774-worker", None, None, Duration::from_secs(600))).unwrap();
     m.update(vcx, |m, _| {
         m.session_mut(w).unwrap().card_id = Some(id);
-        m.ui.chat_look = true;
         let mut s = m.session_mut(w).unwrap();
         s.transcript_loaded = true;
         s.t.items = vec![user("roda"), Item::Tool(tool("execute", "cargo test", ToolStatus::Done)), Item::Tool(tool("execute", "cargo fmt", ToolStatus::Done)), Item::Tool(tool("execute", "cargo clippy", ToolStatus::Done)), agent("Pronto.")].into();

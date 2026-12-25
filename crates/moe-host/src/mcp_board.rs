@@ -135,7 +135,7 @@ async fn board_list(h: &HostHandle, project: &std::path::Path, a: &Value) -> Ser
             cards: cards_view(&cards, &snap.sessions, &query),
         };
         let p = project.clone();
-        let reads = board_reads_job(recent_head, move || git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), move || list_adrs(&p))();
+        let reads = board_reads_job(recent_head, move || crate::orchestra::hold::checked_out(&project), move || list_adrs(&p))();
         board_list_body(&inputs, reads)
     })
     .await;

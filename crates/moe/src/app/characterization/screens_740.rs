@@ -290,7 +290,6 @@ fn the_welcome_has_one_action_and_shortcuts_and_no_character(cx: &mut gpui::Test
         assert!(drawn(vcx, "key-settings") && drawn(vcx, "key-folder"), "the shortcuts (dark={dark})");
         // The block is as tall as what it holds, not a screen of empty space.
         assert!(keys.bottom() - title.top() < gpui::px(360.), "dense: {title:?} .. {keys:?} (dark={dark})");
-        assert_eq!(m.read_with(vcx, |m, _| m.ui.avatars.slots()), vec![], "no character view (dark={dark})");
     }
     // The main action opens "create".
     click(vcx, "hero-create");
@@ -338,7 +337,6 @@ fn the_orchestrators_welcome_has_no_avatar_and_opens_the_board(cx: &mut gpui::Te
         assert!(title.top() < open.top() && open.top() < keys.top(), "title, action, shortcuts (dark={dark})");
         assert!(drawn(vcx, "orch-e-board") && drawn(vcx, "key-board"), "the board line and its shortcut (dark={dark})");
         assert!(keys.bottom() - title.top() < gpui::px(360.), "dense (dark={dark})");
-        assert_eq!(m.read_with(vcx, |m, _| m.ui.avatars.slots()), vec![], "no character view (dark={dark})");
     }
     click(vcx, "orch-open-board");
     settle(&m, vcx);
@@ -381,4 +379,19 @@ fn the_build_folders_load_in_the_background_and_show_a_row_each(cx: &mut gpui::T
     });
     frames(vcx, 3);
     assert!(drawn(vcx, "res-build-0") && drawn(vcx, "res-build-1"));
+}
+
+/// The sidebar's footer (card #732): the user's initials in a small square beside the name.
+#[gpui::test]
+fn the_footer_draws_initials(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = super::moe(cx);
+    m.update(vcx, |m, cx| {
+        m.sidebar_open = true;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let initials = b(vcx, "sb-account-avatar");
+    let side = moe_ui::theme::z(moe_ui::sidebar_footer::AVATAR);
+    assert!((initials.size.width - side).abs() <= gpui::px(1.) && (initials.size.height - side).abs() <= gpui::px(1.), "a small square: {initials:?}");
+    assert!(drawn(vcx, "sb-account-name"), "the name beside it");
 }

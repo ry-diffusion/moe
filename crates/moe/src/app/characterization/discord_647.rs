@@ -1,6 +1,6 @@
 //! Card #647, step 3: the group chat looks like a channel. Messages of one author less than five minutes apart run together (no repeated
-//! avatar or name), another author or a gap starts a new run, a message has its hover bar, and a quote reads back as a reply. The rows are
-//! measured by the selectors `gm-face-N` (the avatar), `gm-head-N` (name and hour), `gm-row-N` and `gm-bar-N`.
+//! initial or name), another author or a gap starts a new run, a message has its hover bar, and a quote reads back as a reply. The rows are
+//! measured by the selectors `gm-face-N` (the author's initial or icon), `gm-head-N` (name and hour), `gm-row-N` and `gm-bar-N`.
 
 use gpui::TestAppContext;
 use moe_core::Item;
@@ -50,7 +50,7 @@ fn messages_of_one_author_run_together_and_a_gap_or_another_author_starts_a_run(
         ],
     );
     let has = |vcx: &mut Vcx, sel: String| vcx.debug_bounds(Box::leak(sel.into_boxed_str())).is_some();
-    assert!(has(vcx, "gm-face-0".into()) && has(vcx, "gm-head-0".into()), "the first message has avatar and name");
+    assert!(has(vcx, "gm-face-0".into()) && has(vcx, "gm-head-0".into()), "the first message has its author's initial and name");
     assert!(!has(vcx, "gm-face-1".into()) && !has(vcx, "gm-head-1".into()), "the next one from the same author, a minute later, repeats neither");
     assert!(has(vcx, "gm-face-2".into()), "ten minutes later is a new run");
     assert!(has(vcx, "gm-face-3".into()), "another author starts a run");
@@ -71,7 +71,8 @@ fn a_project_reply_with_tools_folds_them_and_a_quote_reads_as_a_reply(cx: &mut T
     let id = moe_host::participants::participant_id(std::path::Path::new(path));
     let quote = moe_ui::group_chat::with_quote(&moe_ui::group_chat::Quote { name: "Projeto A".into(), snippet: "I changed the build".into() }, "thanks!");
     open(&m, vcx, "d647-quote", vec![user("@Projeto A fix the build", 100), reply(&id, "Projeto A", "I changed the build", 120, 5), user(&quote, 130)]);
-    assert!(vcx.debug_bounds("gm-face-1").is_some(), "the project has its avatar");
+    assert!(vcx.debug_bounds("gm-face-1").is_some(), "the project has its mark");
+    assert!(vcx.debug_bounds("face-icon").is_some(), "which is its icon");
     let (who, _) = m.update(vcx, |m, _| m.ui.who_of(m, &reply(&id, "Projeto A", "x", 1, 0)).expect("author"));
     assert_eq!(who.kind, moe_ui::group_chat::Kind::Project(path.into()));
     // The quote is split off the text, so the reply shows the thin line and then only what was written.
@@ -105,7 +106,7 @@ fn the_composer_says_where_you_are_talking_and_typing_shows_who_is_in_a_turn(cx:
 }
 
 /// Step 4: the members at the right (you, the Fujoshi, each project that joined, with a status dot), folded away by the inspector's toggle; and the
-/// Chat tab's sidebar as channels, each with the small avatars of its participants.
+/// Chat tab's sidebar as channels, each with the small initials and icons of its participants.
 #[gpui::test]
 fn the_members_list_and_the_channel_sidebar(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
@@ -125,6 +126,7 @@ fn the_members_list_and_the_channel_sidebar(cx: &mut TestAppContext) {
     assert_eq!(names[1], "Fujoshi");
     assert_eq!(names[2], "Projeto A");
     assert!(vcx.debug_bounds("members").is_some(), "the members list is at the right");
+    assert!(vcx.debug_bounds("face-F").is_some() && vcx.debug_bounds("face-icon").is_some(), "the Fujoshi is her initial, the project its icon");
     for n in 0..3 {
         let sel: &'static str = Box::leak(format!("member-dot-{n}").into_boxed_str());
         assert!(vcx.debug_bounds(sel).is_some(), "member {n} has its dot");

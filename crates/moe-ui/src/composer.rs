@@ -647,16 +647,17 @@ impl Ui {
         });
         // The composer is always whole (card #734): it never takes more than a share of the chat column, and when what is pinned over the
         // box is taller than what is left, the dock gives way (it scrolls inside), never the box or the chin.
-        let (look, style) = (self.chat_look, self.look());
+        let style = self.look();
         // How far the box reaches past the reading column on each side (card #756): the root grows by it and its gutter shrinks by it.
         let out = z(style.composer_out).min(gutter);
         let dock = dock.map(|d| {
-            div().id("composer-dock").debug_selector(|| "composer-dock".into()).w_full().mb(z(DOCK_GAP)).when(look, |el| el.flex_shrink(1.).min_h_0().overflow_y_scroll()).child(d)
+            div().id("composer-dock").debug_selector(|| "composer-dock".into()).w_full().mb(z(DOCK_GAP)).flex_shrink(1.).min_h_0().overflow_y_scroll().child(d)
         });
         v_flex()
             .debug_selector(|| "composer-root".into())
             .w_full()
-            .when(look, |d| d.flex_shrink_0().max_h(gpui::relative(crate::chat_look::COMPOSER_MAX_SHARE)))
+            .flex_shrink_0()
+            .max_h(gpui::relative(crate::chat_look::COMPOSER_MAX_SHARE))
             .when(!wide, |d| d.max_w(z(COLUMN) + gutter * 2.).mx_auto())
             .px(if wide { z(SP_4) } else { gutter - out })
             .pt(z(SP_2))

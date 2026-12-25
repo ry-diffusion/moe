@@ -27,6 +27,7 @@ pub mod gates;
 pub mod machine_wip;
 pub mod heavy;
 pub mod batch;
+pub mod hold;
 pub mod integrate;
 pub mod notices;
 pub mod personas;

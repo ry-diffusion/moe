@@ -23,3 +23,10 @@ for want in 5.0 6.0; do
   check "$(cut -d. -f3- "$tmp/VERSION")" "$want"
   check "$(g diff --name-only HEAD~1)" VERSION
 done
+
+# On a detached HEAD (Moe tests an integrate's merge on one, MOE-1180) it refuses and changes nothing.
+g checkout -q --detach
+before=$(g rev-parse HEAD)
+said=$(bash "$tmp/scripts/release.sh" patch --no-tag 2>&1 && echo "it did not refuse" || true)
+[[ $said == "HEAD is on no branch"* ]] || { echo "release.sh on a detached HEAD: $said" >&2; exit 1; }
+check "$(g rev-parse HEAD)$(g status --porcelain)" "$before"
