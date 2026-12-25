@@ -568,6 +568,35 @@ pub enum Command {
     },
     /// Writes the project's `.moe/tasks.toml` and commits it on the base branch, as [`Self::SetProjectRules`] does.
     SetProjectTasks { project: String, text: String },
+
+    // The changes of a session's checkout (card MOE-1105).
+    GetChanges { session_id: String },
+    /// `path` as `GetChanges` gives it.
+    GetFileDiff { session_id: String, path: String },
+    /// Puts files in the next commit, or takes them out of it; no path is all of them.
+    StageChanges {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<String>,
+        staged: bool,
+    },
+    /// Commits what is staged. On a base branch, `confirm` names the branch the user said yes to.
+    CommitChanges {
+        session_id: String,
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm: Option<String>,
+    },
+    /// Pushes the branch, never by force.
+    PushChanges { session_id: String },
+    /// The page that opens a pull request for the pushed branch: the client opens it in the browser of whoever asked.
+    GetPullRequestPage { session_id: String },
+    /// Sends the comments to the session's agent as one message.
+    ReviewChanges { session_id: String, comments: Vec<LineComment> },
+    /// What else the changes touch: who calls what changed, and what is risky in it.
+    GetBlastRadius { session_id: String },
+    /// Turns that analysis on or off (a setting).
+    SetBlastRadius { on: bool },
 }
 
 impl Command {
@@ -595,6 +624,7 @@ impl Command {
         "preview_github_board",
         "set_card_public",
         "list_term_tabs", "read_term", "open_task_terminal", "list_project_tasks", "run_task", "set_project_tasks",
+        "get_changes", "get_file_diff", "stage_changes", "commit_changes", "push_changes", "get_pull_request_page", "review_changes", "get_blast_radius", "set_blast_radius",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -723,6 +753,15 @@ impl Command {
             Command::ListProjectTasks { .. } => "list_project_tasks",
             Command::RunTask { .. } => "run_task",
             Command::SetProjectTasks { .. } => "set_project_tasks",
+            Command::GetChanges { .. } => "get_changes",
+            Command::GetFileDiff { .. } => "get_file_diff",
+            Command::StageChanges { .. } => "stage_changes",
+            Command::CommitChanges { .. } => "commit_changes",
+            Command::PushChanges { .. } => "push_changes",
+            Command::GetPullRequestPage { .. } => "get_pull_request_page",
+            Command::ReviewChanges { .. } => "review_changes",
+            Command::GetBlastRadius { .. } => "get_blast_radius",
+            Command::SetBlastRadius { .. } => "set_blast_radius",
         }
     }
 }

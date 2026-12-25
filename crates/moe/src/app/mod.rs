@@ -273,7 +273,8 @@ pub struct Moe {
     pub chat_find: Entity<gpui::component::input::InputState>,
     /// The find waits for the older pages of the mirror's window: it looks through the whole transcript, as it always did, so the pages come
     /// in (the chat asks for them each frame) and the matches are computed again when the window holds everything.
-    pub feat_blast_radius: bool,
+    /// The Host's own switch (card MOE-1105).
+    pub blast_radius: Arc<std::sync::atomic::AtomicBool>,
     pub start_figcraft: bool,
     /// Finished workers/reviewers archive themselves and come back when needed.
     pub auto_archive: bool,
@@ -365,7 +366,7 @@ impl Moe {
         let plugins = moe_plugins::Host::start(&builtin_dir, &user_dir, &s.plugins, &s.plugin_approved, lang.code());
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
         let h = moe_host::lifecycle::boot_host(&s, lang, plugins, boot);
-        let (done, terminals) = (h.done.clone(), h.terminals.clone());
+        let (done, terminals, blast_radius) = (h.done.clone(), h.terminals.clone(), h.blast_radius.clone());
         let host_actor = moe_host::actor::HostActor::start(h);
         // The in-process hub is served on the actor's thread after each message (card #502): a client's command wakes it.
         let (hub, hub_shell) = (crate::client::Hub::default(), Arc::new(std::sync::Mutex::new(Vec::new())));
@@ -478,7 +479,7 @@ impl Moe {
             sidebar_search: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(sb_search_ph)),
             chat_find: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(chat_find_ph)),
             sb_search: crate::search::SbSearch::default(),
-            feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
+            blast_radius,
             start_figcraft: s.start_figcraft.unwrap_or(false),
             auto_archive: s.auto_archive.unwrap_or(true),
             io_warning: s.io_warning.unwrap_or(false),

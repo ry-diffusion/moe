@@ -221,6 +221,8 @@ pub struct Host {
     pub council: crate::orchestra::state::Council,
     /// The Terminal tabs of the sessions, shared with the window (card MOE-1105).
     pub terminals: crate::terminals::Terminals,
+    /// The setting `feat_blast_radius`, shared with the window, which saves it with its own (card MOE-1105).
+    pub blast_radius: Arc<std::sync::atomic::AtomicBool>,
     // ---- plugins and permissions (card #449, stage 3) ----
     /// The plugin host (wasm components on their own thread, ADR 0005).
     pub plugins: moe_plugins::Host,
@@ -394,6 +396,7 @@ impl Host {
             consequences: crate::orchestra::state::Consequences::default(),
             council: crate::orchestra::state::Council::default(),
             terminals: crate::terminals::Terminals::default(),
+            blast_radius: Arc::new(true.into()),
             plugins,
             plugin_overrides: BTreeMap::new(),
             plugin_approved: BTreeMap::new(),

@@ -91,3 +91,66 @@ pub struct TaskStarted {
     /// Its id in `ListTasks`, `ReadTaskOutput`, `CancelTask` and `OpenTaskTerminal`.
     pub task: String,
 }
+
+/// One changed file of `GetChanges`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedFile {
+    /// From the top folder of the checkout.
+    pub path: String,
+    pub added: u64,
+    pub removed: u64,
+    pub staged: bool,
+    /// Git does not follow it yet.
+    pub untracked: bool,
+}
+
+/// `GetChanges`: what the session's checkout has that is not committed, and where its branch stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changes {
+    /// Empty: no branch is checked out, so there is nothing to push.
+    pub branch: String,
+    /// A commit here needs `CommitChanges.confirm` with this branch.
+    pub on_base: bool,
+    pub has_upstream: bool,
+    pub ahead: u64,
+    pub behind: u64,
+    /// The site of the repository takes pull requests (GitHub) or merge requests (GitLab): `github`, `gitlab`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+    pub files: Vec<ChangedFile>,
+    /// There are more files than these.
+    pub truncated: bool,
+    /// `GetBlastRadius` is on in the settings.
+    pub blast_radius: bool,
+}
+
+/// `GetFileDiff`: the changes of one file against the last commit, as `git diff` writes them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileDiff {
+    pub path: String,
+    pub text: String,
+    /// The diff is longer: this is only its start.
+    pub truncated: bool,
+}
+
+/// A comment on one line of a diff, for `ReviewChanges`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineComment {
+    pub path: String,
+    /// Its number in the new file, or in the old one when `removed`.
+    pub line: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+    /// The line itself, without the diff's sign.
+    pub text: String,
+    pub comment: String,
+}
+
+/// `GetPullRequestPage`: where the client opens the pull request, already filled with the branches.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestPage {
+    pub url: String,
+}
+
+/// `GetBlastRadius`, as `moe-core` works it out for the current app too.
+pub type BlastRadius = moe_core::blast_radius::BlastReport;

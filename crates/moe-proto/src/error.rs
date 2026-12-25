@@ -182,6 +182,21 @@ pub enum Reason {
     TaskNeedsApproval,
     /// The tasks file does not parse; what is wrong is in `message`.
     TasksInvalid,
+    /// The folder is not in a git repository.
+    NotARepository,
+    /// The file has no changes, or is not in the checkout.
+    FileUnchanged,
+    /// No file is staged.
+    NothingStaged,
+    EmptyMessage,
+    /// A commit on a base branch needs the user's yes for that branch.
+    ConfirmBase,
+    /// The branch was never pushed.
+    NotPushed,
+    /// The repository is not on a site Moe can open pull requests on.
+    SiteUnknown,
+    /// The blast radius is turned off in the settings.
+    BlastOff,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

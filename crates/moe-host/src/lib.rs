@@ -27,6 +27,7 @@ pub mod cargo_shim;
 pub mod checkpoint;
 pub mod check_watches;
 pub mod checks;
+pub mod changes;
 pub mod client_board;
 pub mod client_panels;
 pub mod client_talk;

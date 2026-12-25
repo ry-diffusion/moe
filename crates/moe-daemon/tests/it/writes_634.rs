@@ -521,6 +521,14 @@ fn panel_control(session: &str) -> Vec<Command> {
         Command::OpenTaskTerminal { session_id: id(), task: "none".into() },
         Command::ListProjectTasks { project: project() },
         Command::RunTask { session_id: id(), name: "test".into(), args: String::new(), on: None, approved: false },
+        Command::GetChanges { session_id: id() },
+        Command::GetFileDiff { session_id: id(), path: "a.rs".into() },
+        Command::StageChanges { session_id: id(), paths: vec![], staged: true },
+        Command::CommitChanges { session_id: id(), message: "m".into(), confirm: None },
+        Command::PushChanges { session_id: id() },
+        Command::GetPullRequestPage { session_id: id() },
+        Command::ReviewChanges { session_id: id(), comments: vec![moe_proto::LineComment { path: "a.rs".into(), line: 1, removed: false, text: "x".into(), comment: "y".into() }] },
+        Command::GetBlastRadius { session_id: id() },
     ]
 }
 
@@ -528,6 +536,7 @@ fn panel_control(session: &str) -> Vec<Command> {
 fn panel_local(project: &str) -> Vec<Command> {
     vec![
         Command::SetProjectTasks { project: project.into(), text: "# SECRET".into() },
+        Command::SetBlastRadius { on: false },
     ]
 }
 

@@ -235,6 +235,16 @@ impl crate::host::Host {
     }
 }
 
+/// Saves the setting of the blast radius alone, after every save queued before it, as [`crate::host::Host::save_projects`] does.
+pub fn save_blast_radius(on: bool) {
+    crate::store::send("save blast radius", move |db| {
+        let stored = db.setting("app")?.or_else(|| std::fs::read_to_string(data_dir().join("settings.json")).ok());
+        let mut v: serde_json::Value = stored.and_then(|t| serde_json::from_str(&t).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!(Settings::default()));
+        v["feat_blast_radius"] = on.into();
+        db.set_setting("app", &v.to_string())
+    });
+}
+
 /// The key of the remote-listener preference (ADR 0064 item 4: a setting opens nothing by itself).
 const REMOTE_KEY: &str = "remote.enabled";
 

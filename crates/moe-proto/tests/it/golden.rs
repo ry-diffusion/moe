@@ -258,6 +258,15 @@ fn commands() -> Vec<Command> {
         Command::ListProjectTasks { project: s("/work/demo") },
         Command::RunTask { session_id: s("a1b2c3"), name: s("test"), args: s("-p demo"), on: Some(s("builder")), approved: true },
         Command::SetProjectTasks { project: s("/work/demo"), text: s("[[task]]\nname = \"test\"\ncmd = \"make test\"\n") },
+        Command::GetChanges { session_id: s("a1b2c3") },
+        Command::GetFileDiff { session_id: s("a1b2c3"), path: s("src/a.rs") },
+        Command::StageChanges { session_id: s("a1b2c3"), paths: vec![s("src/a.rs")], staged: true },
+        Command::CommitChanges { session_id: s("a1b2c3"), message: s("Fix the parser"), confirm: Some(s("main")) },
+        Command::PushChanges { session_id: s("a1b2c3") },
+        Command::GetPullRequestPage { session_id: s("a1b2c3") },
+        Command::ReviewChanges { session_id: s("a1b2c3"), comments: vec![LineComment { path: s("src/a.rs"), line: 4, removed: true, text: s("let x = 1;"), comment: s("Why remove it?") }] },
+        Command::GetBlastRadius { session_id: s("a1b2c3") },
+        Command::SetBlastRadius { on: true },
     ]
 }
 
@@ -324,6 +333,10 @@ fn replies() -> Vec<Reply> {
         Reply::TermScreen(TermScreen { tab: s("3"), title: s("zsh"), running: true, revision: 41, rows: Some(vec![vec![TermRun { text: s("ok"), fg: Some(0x00b5_bd68), bold: true, ..TermRun::default() }, TermRun { text: s(" $"), ..TermRun::default() }]]), cursor: (0, 4), cursor_visible: true, app_cursor: false }),
         Reply::ProjectTasks(ProjectTasksReply { tasks: vec![ProjectTask { name: s("test"), cmd: s("make test"), kind: moe_core::tasks::Kind::Test, on: None, confirm: false }], text: s("[[task]]\nname = \"test\"\ncmd = \"make test\"\n"), error: None }),
         Reply::TaskStarted(TaskStarted { task: s("t-9") }),
+        Reply::Changes(Changes { branch: s("fix/parser"), on_base: false, has_upstream: true, ahead: 1, behind: 0, site: Some(s("github")), files: vec![ChangedFile { path: s("src/a.rs"), added: 4, removed: 1, staged: true, untracked: false }], truncated: false, blast_radius: true }),
+        Reply::FileDiff(FileDiff { path: s("src/a.rs"), text: s("@@ -1 +1 @@\n-a\n+b\n"), truncated: false }),
+        Reply::PullRequestPage(PullRequestPage { url: s("https://github.com/owner/repo/compare/main...fix/parser?expand=1") }),
+        Reply::BlastRadius(BlastRadius { nodes: vec![moe_core::blast_radius::ImpactNode { path: s("src/a.rs"), added: 4, removed: 1, symbols: vec![s("parse")], callers: vec![s("src/b.rs")], risks: vec![moe_core::blast_radius::RiskFlag::TestsWeakened] }], total_callers: 1, risk_level: moe_core::blast_radius::RiskLevel::Medium, summary_flags: vec![moe_core::blast_radius::RiskFlag::TestsWeakened] }),
         Reply::Unknown,
     ]
 }

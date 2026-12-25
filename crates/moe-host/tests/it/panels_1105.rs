@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use moe_core::tasks::record::State;
 use moe_host::run_task;
-use moe_proto::{Command, ErrorCode, ProjectTasksReply, Reason, Reply, TermScreen, TermTabView};
+use moe_proto::{Changes, Command, ErrorCode, LineComment, ProjectTasksReply, Reason, Reply, TermScreen, TermTabView};
 
 use crate::stage2_1124::{Rig, rig, s};
 
@@ -245,4 +245,130 @@ fn a_task_opens_in_one_tab_that_goes_when_it_ends() {
     run_task::write_record(&run).unwrap();
     run_task::poll(moe_db::now());
     assert_eq!(tabs(&mut r, key).iter().map(|t| t.tab.clone()).collect::<Vec<_>>(), [own], "the task ended: its shell goes, the user's stays");
+}
+
+fn changes(r: &mut Rig, key: &str) -> Changes {
+    match r.ask(Command::GetChanges { session_id: s(key) }) {
+        Ok(Reply::Changes(c)) => c,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn changes_are_seen_staged_and_committed() {
+    for window in [true, false] {
+        let name = if window { "1105-chg-w" } else { "1105-chg-d" };
+        let mut r = rig(name, window);
+        let key = format!("{name}-1");
+        let id = || key.clone();
+        r.refused(Command::GetChanges { session_id: id() }, ErrorCode::NotFound, Reason::NotARepository);
+        let dir = repo(&r);
+        git(&dir, &["checkout", "-q", "-b", "fix/parser"]);
+        std::fs::write(dir.join("a.txt"), "one\nTWO\n").unwrap();
+        std::fs::write(dir.join("não.txt"), "new\n").unwrap();
+
+        let c = changes(&mut r, &key);
+        assert_eq!((c.branch.as_str(), c.on_base, c.has_upstream, c.site), ("fix/parser", false, false, None));
+        assert_eq!(c.files.iter().map(|f| (f.path.as_str(), f.added, f.removed, f.staged, f.untracked)).collect::<Vec<_>>(), [("a.txt", 1, 1, false, false), ("não.txt", 0, 0, false, true)]);
+
+        for (path, line) in [("a.txt", "+TWO"), ("não.txt", "+new")] {
+            match r.ask(Command::GetFileDiff { session_id: id(), path: s(path) }) {
+                Ok(Reply::FileDiff(d)) => assert!(d.text.contains(line) && !d.truncated, "{path}: {}", d.text),
+                other => panic!("{other:?}"),
+            }
+        }
+        // Only what changed in this checkout has a name here.
+        for path in ["../../secret", "/etc/hosts", ".git/config", "b.txt"] {
+            r.refused(Command::GetFileDiff { session_id: id(), path: s(path) }, ErrorCode::NotFound, Reason::FileUnchanged);
+            r.refused(Command::StageChanges { session_id: id(), paths: vec![s(path)], staged: true }, ErrorCode::NotFound, Reason::FileUnchanged);
+        }
+
+        let commit = |message: &str, confirm: Option<&str>| Command::CommitChanges { session_id: format!("{name}-1"), message: s(message), confirm: confirm.map(s) };
+        r.refused(commit("m", None), ErrorCode::Conflict, Reason::NothingStaged);
+        let stage = |paths: &[&str], staged| Command::StageChanges { session_id: format!("{name}-1"), paths: paths.iter().map(|p| s(p)).collect(), staged };
+        r.ok(stage(&[], true));
+        assert!(changes(&mut r, &key).files.iter().all(|f| f.staged));
+        r.ok(stage(&["não.txt"], false));
+        assert_eq!(changes(&mut r, &key).files.iter().map(|f| f.staged).collect::<Vec<_>>(), [true, false]);
+        r.refused(commit("  ", None), ErrorCode::BadRequest, Reason::EmptyMessage);
+        assert!(matches!(r.ask(commit("Shout", None)), Ok(Reply::Message(m)) if m.message.contains("Shout")));
+        assert_eq!(git(&dir, &["log", "--format=%s"]), "Shout\nstart\n");
+        assert_eq!(changes(&mut r, &key).files.len(), 1, "what was not staged stays");
+
+        // On a base branch the yes is for that very branch.
+        git(&dir, &["checkout", "-q", "main"]);
+        r.ok(stage(&["não.txt"], true));
+        assert!(changes(&mut r, &key).on_base);
+        r.refused(commit("m", None), ErrorCode::Conflict, Reason::ConfirmBase);
+        r.refused(commit("m", Some("develop")), ErrorCode::Conflict, Reason::ConfirmBase);
+        r.host(|h| h.integrating = Some(1));
+        r.refused(commit("m", Some("main")), ErrorCode::Conflict, Reason::IntegrateBusy);
+        r.refused(stage(&[], false), ErrorCode::Conflict, Reason::IntegrateBusy);
+        r.host(|h| h.integrating = None);
+        assert_eq!(git(&dir, &["log", "--format=%s"]), "start\n", "a refusal commits nothing");
+        std::fs::write(dir.join(".git/index.lock"), "").unwrap();
+        r.refused(stage(&[], false), ErrorCode::Conflict, Reason::GitRefused);
+        std::fs::remove_file(dir.join(".git/index.lock")).unwrap();
+        assert!(matches!(r.ask(commit("m", Some("main"))), Ok(Reply::Message(_))));
+
+        for cmd in [Command::GetChanges { session_id: s("nobody") }, Command::GetFileDiff { session_id: s("nobody"), path: s("a.txt") }, Command::StageChanges { session_id: s("nobody"), paths: vec![], staged: true }, Command::CommitChanges { session_id: s("nobody"), message: s("m"), confirm: None }, Command::PushChanges { session_id: s("nobody") }, Command::GetPullRequestPage { session_id: s("nobody") }, Command::GetBlastRadius { session_id: s("nobody") }] {
+            r.refused(cmd, NOBODY.0, NOBODY.1);
+        }
+    }
+}
+
+#[test]
+fn a_branch_is_pushed_and_gets_the_page_of_its_pull_request() {
+    let mut r = rig("1105-push", false);
+    let dir = repo(&r);
+    let push = || Command::PushChanges { session_id: s("1105-push-1") };
+    let page = || Command::GetPullRequestPage { session_id: s("1105-push-1") };
+    git(&dir, &["checkout", "-q", "-b", "fix/parser"]);
+    r.refused(push(), ErrorCode::Conflict, Reason::GitRefused);
+    r.refused(page(), ErrorCode::NotAvailable, Reason::SiteUnknown);
+    let far = r.dir.join("far.git");
+    git(&r.dir, &["init", "-q", "--bare", far.to_str().unwrap()]);
+    git(&dir, &["remote", "add", "origin", "https://user:token@github.com/owner/repo.git"]);
+    r.refused(page(), ErrorCode::Conflict, Reason::NotPushed);
+    git(&dir, &["remote", "set-url", "--push", "origin", far.to_str().unwrap()]);
+    assert!(matches!(r.ask(push()), Ok(Reply::Message(_))));
+    assert_eq!(git(&far, &["log", "--format=%s", "fix/parser"]), "start\n");
+    let c = changes(&mut r, "1105-push-1");
+    assert_eq!((c.has_upstream, c.site.as_deref()), (true, Some("github")));
+    match r.ask(page()) {
+        Ok(Reply::PullRequestPage(p)) => assert!(p.url.starts_with("https://github.com/owner/repo/compare/") && p.url.ends_with("fix/parser?expand=1"), "{}", p.url),
+        other => panic!("{other:?}"),
+    }
+    git(&dir, &["checkout", "-q", "--detach"]);
+    r.refused(push(), ErrorCode::Conflict, Reason::NoBranch);
+    r.refused(page(), ErrorCode::Conflict, Reason::NoBranch);
+}
+
+#[test]
+fn a_review_goes_to_the_agent_and_the_blast_radius_has_a_switch() {
+    let mut r = rig("1105-rev", false);
+    let dir = repo(&r);
+    r.host(|h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2));
+    let note = |comment: &str| LineComment { path: s("a.txt"), line: 2, removed: true, text: s("two"), comment: s(comment) };
+    let review = |key: &str, comments| Command::ReviewChanges { session_id: s(key), comments };
+    r.refused(review("nobody", vec![note("why?")]), NOBODY.0, NOBODY.1);
+    r.refused(review("1105-rev-1", vec![]), ErrorCode::BadRequest, Reason::EmptyMessage);
+    r.refused(review("1105-rev-1", vec![note(" ")]), ErrorCode::BadRequest, Reason::EmptyMessage);
+    assert!(matches!(r.ask(review("1105-rev-1", vec![note("why?")])), Ok(Reply::Delivered(_))));
+    // The agent sleeps, so the message waits in the queue.
+    match r.ask(Command::GetComposer { session_id: s("1105-rev-1") }) {
+        Ok(Reply::Composer(c)) => assert!(c.queued[0].text.contains("a.txt:2 (removed line, old-file number)\n```\ntwo\n```\nwhy?"), "{}", c.queued[0].text),
+        other => panic!("{other:?}"),
+    }
+
+    std::fs::write(dir.join("a.rs"), "pub fn parse_it() {}\n").unwrap();
+    let blast = || Command::GetBlastRadius { session_id: s("1105-rev-1") };
+    match r.ask(blast()) {
+        Ok(Reply::BlastRadius(b)) => assert_eq!(b.nodes.iter().map(|n| (n.path.as_str(), n.symbols.clone())).collect::<Vec<_>>(), [("a.rs", vec![s("parse_it")])]),
+        other => panic!("{other:?}"),
+    }
+    r.ok(Command::SetBlastRadius { on: false });
+    r.refused(blast(), ErrorCode::NotAvailable, Reason::BlastOff);
+    assert!(!changes(&mut r, "1105-rev-1").blast_radius);
+    r.ok(Command::SetBlastRadius { on: true });
 }

@@ -50,7 +50,7 @@ pub mod board_view;
 pub mod autopilot_dialog;
 pub mod board_plain;
 pub mod changes;
-pub mod diff;
+pub use moe_core::diff;
 pub mod dock;
 pub mod chat;
 pub mod chat_look;

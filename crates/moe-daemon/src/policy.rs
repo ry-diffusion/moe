@@ -140,9 +140,17 @@ pub fn need(c: &Command) -> Need {
         | Command::ReadTerm { .. }
         | Command::OpenTaskTerminal { .. }
         | Command::ListProjectTasks { .. }
-        | Command::RunTask { .. } => Need::Control,
+        | Command::RunTask { .. }
+        | Command::GetChanges { .. }
+        | Command::GetFileDiff { .. }
+        | Command::StageChanges { .. }
+        | Command::CommitChanges { .. }
+        | Command::PushChanges { .. }
+        | Command::GetPullRequestPage { .. }
+        | Command::ReviewChanges { .. }
+        | Command::GetBlastRadius { .. } => Need::Control,
         // Card MOE-1105: the commands a project runs are its settings.
-        Command::SetProjectTasks { .. } => Need::LocalOnly,
+        Command::SetProjectTasks { .. } | Command::SetBlastRadius { .. } => Need::LocalOnly,
         // Settings writes (ADR 0049 section 7.12). `restart_app` and plugin management are not in the protocol at all.
         Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => Need::LocalOnly,
         // Card #1125: the same, for the queue, the limits and the team.
@@ -219,7 +227,15 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::MigrateSession { session_id, .. }
         | Command::TermOpen { session_id: Some(session_id), .. }
         | Command::ListTermTabs { session_id }
-        | Command::RunTask { session_id, .. } => Some(format!("session:{session_id}")),
+        | Command::RunTask { session_id, .. }
+        | Command::GetChanges { session_id }
+        | Command::GetFileDiff { session_id, .. }
+        | Command::StageChanges { session_id, .. }
+        | Command::CommitChanges { session_id, .. }
+        | Command::PushChanges { session_id }
+        | Command::GetPullRequestPage { session_id }
+        | Command::ReviewChanges { session_id, .. }
+        | Command::GetBlastRadius { session_id } => Some(format!("session:{session_id}")),
         Command::CancelTask { task, .. } | Command::ReadTaskOutput { task, .. } | Command::OpenTaskTerminal { task, .. } => Some(format!("task:{task}")),
         Command::ListDir { path } => Some(format!("cwd:{path}")),
         Command::DeleteSessions { session_ids } => Some(format!("session:{}", session_ids.join(","))),

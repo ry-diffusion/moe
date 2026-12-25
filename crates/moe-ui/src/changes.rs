@@ -3,7 +3,7 @@
 //! git or the agent (a refresh, a push, a commit, sending the review) is a [`ShellActions`] call. No process, file or clock here: the shell keeps
 //! them, so this compiles and runs on wasm32.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::component::button::{Button, ButtonVariants as _};
@@ -60,85 +60,7 @@ pub struct ChangesView {
     pub blast_enabled: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GitStatusInfo {
-    pub branch: String,
-    pub has_upstream: bool,
-    pub ahead: u64,
-    pub behind: u64,
-    pub remote_url: Option<String>,
-    pub staged: HashSet<String>,
-    pub untracked: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PrCli {
-    GitHub,
-    GitLab,
-}
-
-pub fn is_base_branch(branch: &str, configured_base: Option<&str>) -> bool {
-    if configured_base.is_some_and(|b| b == branch) {
-        return true;
-    }
-    matches!(branch, "main" | "master" | "develop")
-}
-
-pub fn pr_cli_for_remote(remote_url: &str) -> Option<PrCli> {
-    let lower = remote_url.to_ascii_lowercase();
-    if lower.contains("gitlab") {
-        Some(PrCli::GitLab)
-    } else if lower.contains("github") {
-        Some(PrCli::GitHub)
-    } else {
-        None
-    }
-}
-
-pub fn commit_args(message: &str) -> Vec<String> {
-    vec!["commit".into(), "-m".into(), message.to_string()]
-}
-
-/// Never force-pushes.
-pub fn push_args(branch: &str, has_upstream: bool) -> Vec<String> {
-    if has_upstream {
-        vec!["push".into()]
-    } else {
-        vec!["push".into(), "-u".into(), "origin".into(), branch.to_string()]
-    }
-}
-
-pub fn pr_command(remote_url: &str) -> Option<(&'static str, Vec<String>)> {
-    match pr_cli_for_remote(remote_url)? {
-        PrCli::GitHub => Some(("gh", vec!["pr".into(), "create".into(), "--fill".into(), "--web".into()])),
-        PrCli::GitLab => Some(("glab", vec!["mr".into(), "create".into(), "--fill".into(), "--web".into()])),
-    }
-}
-
-/// Why a commit click is refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Deny {
-    NoStaged,
-    NoMessage,
-    /// On a base branch without a confirmation for *this* branch yet.
-    ConfirmBase,
-}
-
-/// The commit rules, in order: staged files, a message, then a second click on a base branch.
-/// `confirmed_branch` is the branch the pending warning was shown for; it only counts when it is
-/// the branch we are on now.
-pub fn commit_gate(has_staged: bool, msg: &str, on_base: bool, confirmed_branch: Option<&str>, branch: &str) -> Result<(), Deny> {
-    if !has_staged {
-        return Err(Deny::NoStaged);
-    }
-    if msg.trim().is_empty() {
-        return Err(Deny::NoMessage);
-    }
-    if on_base && confirmed_branch != Some(branch) {
-        return Err(Deny::ConfirmBase);
-    }
-    Ok(())
-}
+pub use moe_core::changes::{Deny, GitStatusInfo, PrCli, commit_args, commit_gate, is_base_branch, pr_cli_for_remote, pr_command, push_args, stage_args, unstage_args};
 
 impl Ui {
     // ---- Alterações ----------------------------------------------------------------------
@@ -339,9 +261,9 @@ impl Ui {
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let args: Vec<String> = if all_staged {
-                                        vec!["reset".into(), "HEAD".into()]
+                                        unstage_args(None)
                                     } else {
-                                        vec!["add".into(), "-A".into()]
+                                        stage_args(None)
                                     };
                                     this.run_git_action(cwd_stage.clone(), "git", args, String::new(), false, window, cx);
                                 })),
@@ -424,9 +346,9 @@ impl Ui {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 let args: Vec<String> = if is_staged {
-                                    vec!["restore".into(), "--staged".into(), "--".into(), fp_stage.clone()]
+                                    unstage_args(Some(std::slice::from_ref(&fp_stage)))
                                 } else {
-                                    vec!["add".into(), "--".into(), fp_stage.clone()]
+                                    stage_args(Some(std::slice::from_ref(&fp_stage)))
                                 };
                                 this.run_git_action(cwd_file.clone(), "git", args, String::new(), false, window, cx);
                             })),
@@ -640,55 +562,4 @@ impl Ui {
             )
             .into_any_element()
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn git_and_pr_commands_never_force_push_and_match_remote() {
-        assert_eq!(commit_args("feat: x"), vec!["commit", "-m", "feat: x"]);
-        let p1 = push_args("feat/x", true);
-        let p2 = push_args("feat/x", false);
-        assert_eq!(p1, vec!["push"]);
-        assert_eq!(p2, vec!["push", "-u", "origin", "feat/x"]);
-        assert!(!p1.iter().any(|a| a.contains("force") || a == "-f"));
-        assert!(!p2.iter().any(|a| a.contains("force") || a == "-f"));
-
-        assert_eq!(pr_command("git@github.com:org/repo.git").map(|(b, _)| b), Some("gh"));
-        assert_eq!(pr_command("https://gitlab.example.com/org/repo.git").map(|(b, _)| b), Some("glab"));
-        assert_eq!(pr_command("https://git.internal.local/repo.git"), None);
-
-        assert!(is_base_branch("main", None));
-        assert!(is_base_branch("develop", None));
-        assert!(is_base_branch("trunk", Some("trunk")));
-        assert!(!is_base_branch("feat/abc", Some("develop")));
-    }
-
-    #[test]
-    fn commit_gate_needs_staged_then_message() {
-        assert_eq!(commit_gate(false, "m", false, None, "feat/x"), Err(Deny::NoStaged));
-        assert_eq!(commit_gate(true, "  ", false, None, "feat/x"), Err(Deny::NoMessage));
-        assert_eq!(commit_gate(true, "m", false, None, "feat/x"), Ok(()));
-    }
-
-    #[test]
-    fn commit_gate_base_branch_needs_a_second_click() {
-        assert_eq!(commit_gate(true, "m", true, None, "main"), Err(Deny::ConfirmBase));
-        assert_eq!(commit_gate(true, "m", true, Some("main"), "main"), Ok(()));
-    }
-
-    #[test]
-    fn commit_gate_confirmation_is_for_one_branch() {
-        // Warned on main, then a terminal switched to develop: the old confirmation must not count.
-        assert_eq!(commit_gate(true, "m", true, Some("main"), "develop"), Err(Deny::ConfirmBase));
-    }
-
-    #[test]
-    fn commit_gate_checks_staged_before_message_before_confirm() {
-        assert_eq!(commit_gate(false, "", true, None, "main"), Err(Deny::NoStaged));
-        assert_eq!(commit_gate(true, "", true, None, "main"), Err(Deny::NoMessage));
-    }
-
 }
