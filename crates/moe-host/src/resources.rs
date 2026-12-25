@@ -221,10 +221,16 @@ pub fn phys_footprint(_pid: u32) -> Option<u64> {
     None
 }
 
+/// The program it runs now. sysinfo reads its own `name` once and keeps it through an exec, so that is only for a program it cannot read.
+fn name_of(p: &sysinfo::Process) -> String {
+    p.exe().and_then(Path::file_name).unwrap_or_else(|| p.name()).to_string_lossy().into_owned()
+}
+
 /// One sample of the process table, grouped. `sys` keeps the previous sample: CPU % is the
 /// change since then, so the first sample after a pause reads low.
 pub fn sample(sys: &mut System, t: &Targets) -> Vec<Entry> {
-    let kind = ProcessRefreshKind::new().with_cpu().with_memory().with_cmd(UpdateKind::OnlyIfNotSet);
+    // Always: a process seen between its fork and its exec had the program and the arguments of its parent.
+    let kind = ProcessRefreshKind::new().with_cpu().with_memory().with_cmd(UpdateKind::Always).with_exe(UpdateKind::Always);
     sys.refresh_processes_specifics(ProcessesToUpdate::All, kind);
     let table: Vec<Proc> = sys
         .processes()
@@ -236,7 +242,7 @@ pub fn sample(sys: &mut System, t: &Targets) -> Vec<Entry> {
                 ppid: p.parent().map_or(0, sysinfo::Pid::as_u32),
                 cpu: p.cpu_usage(),
                 mem: p.memory(),
-                name: p.name().to_string_lossy().into_owned(),
+                name: name_of(p),
                 label: String::new(),
                 holder: holder_key(&argv).map(str::to_string),
                 argv,
@@ -251,11 +257,11 @@ pub fn sample(sys: &mut System, t: &Targets) -> Vec<Entry> {
 /// Kills the given processes, children first, skipping any whose pid now belongs to something
 /// else (same name required). Returns how many were signalled.
 pub fn kill_all(sys: &mut System, procs: &[(u32, String)]) -> usize {
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_exe(UpdateKind::Always));
     let mut n = 0;
     for (pid, name) in procs.iter().rev() {
         match sys.process(sysinfo::Pid::from_u32(*pid)) {
-            Some(p) if p.name().to_string_lossy() == name.as_str() => {
+            Some(p) if name_of(p) == *name => {
                 n += usize::from(p.kill());
             }
             _ => tracing::warn!(pid, name, "process gone or reused before kill"),
@@ -353,6 +359,27 @@ mod tests {
         // Under a session holder (as in a worker) it belongs to that session, otherwise to Moe.
         let me = std::process::id();
         assert!(es.iter().any(|e| e.mem > 0 && e.procs.iter().any(|(_, p)| p.pid == me)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_seen_before_its_exec_gets_the_name_of_its_program() {
+        use std::io::Write;
+        let mut child = std::process::Command::new("/bin/sh").args(["-c", "read x; exec sleep 60"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let (pid, mut sys) = (child.id(), System::new());
+        let name = |sys: &mut System| {
+            let es = sample(sys, &Targets { me: std::process::id(), terms: vec![(Owner::Term(1, 1), pid)], ..Targets::default() });
+            es.iter().flat_map(|e| &e.procs).find(|(_, p)| p.pid == pid).map(|(_, p)| (p.name.clone(), p.argv.clone())).unwrap()
+        };
+        assert_ne!(name(&mut sys).0, "sleep");
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while name(&mut sys) != ("sleep".into(), vec!["sleep".into(), "60".into()]) {
+            assert!(std::time::Instant::now() < end, "{:?}", name(&mut sys));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(kill_all(&mut sys, &[(pid, "sleep".into())]), 1);
+        child.wait().unwrap();
     }
 
     #[test]
