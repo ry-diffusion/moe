@@ -264,7 +264,7 @@ fn every_state_is_drawn() {
         (
             "sheet-autopilot",
             "3",
-            "autopilot-switch + gate-switch + council-switch",
+            "autopilot-switch + gate-switch + council-switch + Ligue o Autopilot também",
         ),
         ("sheet-autopilot-remote", "3", "only-here + gate-switch"),
         ("sheet-rules", "3", "rules-text + min_free_gb + rules-save"),

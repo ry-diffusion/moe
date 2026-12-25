@@ -973,13 +973,6 @@ pub fn app(state: State) -> App<State> {
             ("sheet-autopilot", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     fixture::board::sheet(s, now, Surface::Autopilot);
-                    s.send(
-                        now,
-                        Event::Write(moe_proto::Command::SetFsd {
-                            project: "/exemplo/proj-a".into(),
-                            on: true,
-                        }),
-                    );
                 });
             }),
             ("sheet-autopilot-remote", |s| {

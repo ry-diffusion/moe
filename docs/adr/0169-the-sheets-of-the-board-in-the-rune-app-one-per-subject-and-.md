@@ -22,7 +22,7 @@ ADR 0167 left the second half of stage 5 (docs/research/rune-migration-plan.md) 
 | F10 engine and model of the team | sheet Equipe | seen, off, with the reason | tested |
 | I2 Autopilot | sheet Autopilot, a switch | seen, off, with the reason | tested |
 | I3 consequences gate | sheet Autopilot, a switch; it says it is for every project | seen, off, with the reason | tested |
-| I4 the council decides | sheet Autopilot, a switch; it says when it needs the Autopilot | seen, off, with the reason | tested |
+| I4 the council decides | sheet Autopilot, a switch that is off, with the reason, while the Autopilot is off: the Host only says the council decides when both are on | seen, off, with the reason | tested |
 | I5 engine and model of the council | sheet Equipe, under the team | seen, off, with the reason | tested |
 | I6 decisions of the council, overturn | page Decisões | works | tested; overturning a real decision over the real Host only in the tests of moe-host |
 | I8 rules of the project | sheet Regras, the whole file | read, not written | tested |

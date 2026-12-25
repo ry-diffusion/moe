@@ -83,10 +83,38 @@ fn a_choice_that_was_refused_goes_back_and_says_why() {
     assert!(!w.model.board_settings().unwrap().autopilot);
     w.act("board-gate");
     assert!(w.model.board_settings().unwrap().gate);
-    w.act("board-council");
-    assert!(!w.model.board_settings().unwrap().fsd);
-    let title = w.i18n.t("write-council-failed");
+    let title = w.i18n.t("write-gate-failed");
     assert_eq!(w.told(&title), 1);
+}
+
+#[test]
+fn the_council_decides_only_with_the_autopilot() {
+    let (host, mut w) = board(Scenario::Board);
+    let why = w.i18n.t("fsd-toast-needs-autopilot");
+    assert_eq!(blocked(&w, "board-council"), Some(why.clone()));
+    w.act("board-autopilot-toggle");
+    w.act("board-council");
+    assert!(w.model.board_settings().unwrap().fsd);
+    w.act("board-autopilot-toggle");
+    let now = w.model.board_settings().unwrap();
+    assert!(!now.autopilot && !now.fsd);
+    assert_eq!(blocked(&w, "board-council"), Some(why));
+    // It is turned on elsewhere: the settings are read again.
+    host.write(&Command::SetAutopilot {
+        project: A.into(),
+        on: true,
+    });
+    host.write(&Command::SetFsd {
+        project: A.into(),
+        on: true,
+    });
+    let values = SettingsValues::autopilot(true);
+    host.emit(Wire::SettingsChanged {
+        project: Some(A.into()),
+        values,
+    });
+    w.turn();
+    assert!(w.model.board_settings().unwrap().fsd);
 }
 
 #[test]
@@ -244,6 +272,10 @@ fn a_decision_of_the_council_is_overturned_here_or_elsewhere() {
         all.iter().map(|d| (d.id, d.overturned)).collect::<Vec<_>>()
     };
     assert_eq!(over(&w), [(2, false), (1, true)], "the newest first");
+    host.write(&Command::SetAutopilot {
+        project: A.into(),
+        on: true,
+    });
     host.emit(Wire::SettingsChanged {
         project: Some(A.into()),
         values: SettingsValues {

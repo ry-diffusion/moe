@@ -229,8 +229,12 @@ pub(crate) fn apply(cmd: &Command, of: &str, to: &mut BoardSettings) -> bool {
         Command::SetGate { on } => to.gate = *on,
         Command::SetStartQueue { project, on } if project == of => to.queue = *on,
         Command::SetWorkerLimit { project, limit } if project == of => to.worker_limit = *limit,
-        Command::SetAutopilot { project, on } if project == of => to.autopilot = *on,
-        Command::SetFsd { project, on } if project == of => to.fsd = *on,
+        // Without the Autopilot the Host says that the council is off, whatever was picked.
+        Command::SetAutopilot { project, on } if project == of => {
+            to.autopilot = *on;
+            to.fsd &= *on;
+        }
+        Command::SetFsd { project, on } if project == of => to.fsd = *on && to.autopilot,
         Command::SetBaseBranch { project, branch } if project == of => {
             to.base = Some(branch.clone());
         }
@@ -344,7 +348,7 @@ impl Model {
             let was = b.clone();
             b.autopilot = to.autopilot.unwrap_or(b.autopilot);
             b.gate = to.gate.unwrap_or(b.gate);
-            b.fsd = to.fsd.unwrap_or(b.fsd);
+            b.fsd = to.fsd.unwrap_or(b.fsd) && b.autopilot;
             for (role, CouncilPick { agent, model }) in &to.council {
                 let (agent, model) = (agent.clone(), model.clone());
                 b.council.insert(role.clone(), TeamPick { agent, model });

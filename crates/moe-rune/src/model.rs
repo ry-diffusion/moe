@@ -2387,7 +2387,13 @@ impl Model {
                 effects
             }
             Wire::SettingsChanged { project, values } => {
-                redraw(self.settings_changed(project.as_deref(), &values))
+                let mut effects = redraw(self.settings_changed(project.as_deref(), &values));
+                // The council that was picked before comes back with the Autopilot, and only the settings say so.
+                let here = self.board.clone().filter(|b| Some(b) == project.as_ref());
+                if let Some(of) = here.filter(|_| values.autopilot.is_some()) {
+                    effects.extend(self.ask(now, Read::Board(of)));
+                }
+                effects
             }
             // The board's version, terminals and streams have no screen here yet; an unknown event comes from a newer Host.
             _ => Effects::none(),

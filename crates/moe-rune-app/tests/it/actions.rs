@@ -28,6 +28,7 @@ use moe_rune::acts::{Disk, Job};
 use moe_rune::app::{Connection, State, Surface};
 use moe_rune::bare::Bare;
 use moe_rune::cards;
+use moe_rune::load::Load;
 use moe_rune::model::Event;
 use moe_rune::tree::{Filter, Tab, project_key, running, session_key};
 use moe_rune::writes::End;
@@ -1135,19 +1136,32 @@ fn sheets(p: &mut Person, dir: &Path) {
             && w.model.sheets.machines.shown().unwrap()[0].limit == 9
     });
     assert_eq!(orchestra::wip_limit(dir), 7);
-    for id in [
-        "board-queue-toggle",
-        "board-autopilot-toggle",
-        "board-gate",
-        "board-council",
-    ] {
-        let of = |w: &Bare| settings(w).map(|b| (b.queue, b.autopilot, b.gate, b.fsd));
-        let before = of(&p.w);
+    // What the Host says when it is asked again, not what the screen shows meanwhile.
+    let of = |w: &Bare| match &w.model.settings.load {
+        Load::Ready(b) => Some((b.queue, b.autopilot, b.gate, b.fsd)),
+        _ => None,
+    };
+    let council = moe_rune::actions::find("board-council").unwrap();
+    assert!(council.blocked(&p.w).is_some(), "the Autopilot is off");
+    p.until("the settings again", |w| of(w).is_some());
+    let first = of(&p.w);
+    for id in ["board-queue-toggle", "board-gate"] {
         p.does(id);
-        p.until(id, |w| of(w) != before);
+        p.until(id, |w| of(w).is_some_and(|b| Some(b) != first));
         p.does(id);
-        p.until(id, |w| of(w) == before);
+        p.until(id, |w| of(w) == first);
     }
+    p.does("board-autopilot-toggle");
+    p.until("the Autopilot", |w| of(w).is_some_and(|b| b.1));
+    p.does("board-council");
+    p.until("the council", |w| of(w).is_some_and(|b| b.3));
+    p.does("board-autopilot-toggle");
+    p.until("no council either", |w| of(w) == first);
+    p.does("board-autopilot-toggle");
+    p.until("the council again", |w| of(w).is_some_and(|b| b.1 && b.3));
+    p.does("board-council");
+    p.does("board-autopilot-toggle");
+    p.until("as it was", |w| of(w) == first);
     p.starts("board-autopilot");
     assert_eq!(p.w.surface, Some(Surface::Autopilot));
 

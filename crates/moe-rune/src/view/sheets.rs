@@ -367,7 +367,7 @@ fn models(
 }
 
 fn autopilot(s: &State, k: &Kit, is: &BoardSettings) -> El {
-    let alone = is.fsd && !is.autopilot;
+    let alone = s.model.local && !is.autopilot;
     let alone = alone.then(|| s.i18n.t("fsd-toast-needs-autopilot"));
     let all = [
         switched(s, k, "board-autopilot-toggle", is.autopilot, None),

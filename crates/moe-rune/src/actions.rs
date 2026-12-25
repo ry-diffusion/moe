@@ -303,6 +303,11 @@ const SETTINGS: Need = Need {
     why: "act-no-settings",
     shown: true,
 };
+const AUTOPILOT_ON: Need = Need {
+    met: |s| is(s, |b| b.autopilot),
+    why: "fsd-toast-needs-autopilot",
+    shown: true,
+};
 const BOARD_ORCHESTRATED: Need = Need {
     met: |s| {
         let board = s.model.board.as_deref();
@@ -923,7 +928,7 @@ pub static ACTIONS: &[Action] = &[
         Group::Board,
         "",
         &["board-autopilot", "council-switch"],
-        &[BOARD, SETTINGS, THIS_COMPUTER],
+        &[BOARD, SETTINGS, THIS_COMPUTER, AUTOPILOT_ON],
         |s, tx| sheets::turn_council(s, tx.clock()),
     )
     .on(|s| is(s, |b| b.fsd)),
