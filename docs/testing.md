@@ -44,6 +44,13 @@ The same list drives the other steps: clippy runs `-p <affected>` with `--all-ta
 
 `sh scripts/gate-card.sh plan` prints what your branch would run. Tests of the selection: `python3 -I scripts/affected_test.py` and `sh scripts/gate-card.test.sh`.
 
+## Running some packages (`run_task`)
+
+The tasks `nextest`, `test`, `check` and `build` go through `scripts/cargo-task.sh` (ADR 0160): with `-p`, it also selects `moe-features`, a crate
+that is never compiled and makes cargo use the libraries the gates already built, whatever the set of `-p`. On the Linux build host `check` and
+the tests also compile Moe's crates incrementally. A new crate must be listed in `crates/moe-features/Cargo.toml` (a test of moe-core says so).
+Cargo's warning about `moe` missing a lib target is expected. Tests of the script: `sh scripts/cargo-task.test.sh`.
+
 ## Integration tests: one binary per crate (ADR 0118)
 
 Each `tests/*.rs` file is its own binary that links the whole crate (~60 MB in moe-host), so moe-host and moe-daemon keep their

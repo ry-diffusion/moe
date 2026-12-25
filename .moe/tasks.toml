@@ -1,3 +1,30 @@
+# The workers' cargo runs, with the libraries' features of the whole workspace: no set of -p compiles them again (ADR 0160).
+# The second entry of each name is the plain command, so Moe still refuses it when it is typed in the shell.
+[[task]]
+name = "nextest"
+cmd = "sh scripts/cargo-task.sh cargo nextest run ${args}"
+[[task]]
+name = "nextest"
+cmd = "cargo nextest run ${args}"
+[[task]]
+name = "test"
+cmd = "sh scripts/cargo-task.sh cargo test ${args}"
+[[task]]
+name = "test"
+cmd = "cargo test ${args}"
+[[task]]
+name = "check"
+cmd = "sh scripts/cargo-task.sh cargo check ${args}"
+[[task]]
+name = "check"
+cmd = "cargo check ${args}"
+[[task]]
+name = "build"
+cmd = "sh scripts/cargo-task.sh cargo build ${args}"
+[[task]]
+name = "build"
+cmd = "cargo build ${args}"
+
 # The nextest step of the gates with the memory of the tests that passed (ADR 0117, 0154); MOE_GATE_NO_CACHE=1 runs it uncached.
 [[task]]
 name = "test-cache"

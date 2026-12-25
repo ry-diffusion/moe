@@ -5772,6 +5772,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "moe-features"
+version = "0.0.0"
+dependencies = [
+ "moe",
+ "moe-acp",
+ "moe-adapters",
+ "moe-bench",
+ "moe-core",
+ "moe-daemon",
+ "moe-db",
+ "moe-figcraft",
+ "moe-host",
+ "moe-i18n",
+ "moe-kit",
+ "moe-mcp",
+ "moe-plugins",
+ "moe-proto",
+ "moe-rune",
+ "moe-rune-app",
+ "moe-snapshot",
+ "moe-term",
+ "moe-tmp",
+ "moe-ui",
+ "moe-web",
+ "moe-web-app",
+]
+
+[[package]]
 name = "moe-figcraft"
 version = "0.0.0"
 dependencies = [
