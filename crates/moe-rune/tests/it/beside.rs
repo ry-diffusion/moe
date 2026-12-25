@@ -569,6 +569,53 @@ fn a_server_that_runs_here_opens_with_one_press() {
     });
     w.turn();
     assert_eq!(w.model.ports, [(5173, "vite".to_string())]);
+    assert_eq!(w.told("localhost:5173 · vite"), 1);
+    // The link that comes back tells of it again.
+    vite(&host);
+    w.turn();
+    assert_eq!(w.model.notices.len(), 1);
+    w.wait(9.0);
+    assert!(w.model.notices.is_empty(), "it leaves by itself");
+}
+
+fn vite(host: &TestHost) {
+    host.emit(HostEvent::PortDetected {
+        port: 5173,
+        process: Some("vite".into()),
+        session: None,
+    });
+}
+
+#[test]
+fn the_notice_of_a_server_and_its_line_in_the_browser_open_its_page() {
+    for (key, in_list) in [("open-port-", false), ("web-port-5173", true)] {
+        for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+            let host = TestHost::new(Scenario::Beside).at_rest();
+            let mut state = window(vec![host.named("a")]);
+            let made = Rc::new(Made::default());
+            state.browser.opens = Some(pages(&made));
+            let mut rt = app(state).headless_runtime(size, Env::new(dark, 1.0));
+            run(&mut rt, 0.5);
+            rt.click("session-s0");
+            run(&mut rt, 0.5);
+            if in_list {
+                rt.update(|s, _| show(s, Pane::Browser));
+            }
+            vite(&host);
+            run(&mut rt, 0.5);
+            let found = broken(&rt, part);
+            assert!(found.is_empty(), "{key}, {size:?}: {found:#?}");
+            let all = rt.elements();
+            let at = |e: &&str| e.starts_with(key);
+            let at = all.iter().filter_map(|e| e.key.as_deref()).find(at);
+            let at = at.expect("nothing to press").to_string();
+            rt.click(&at);
+            run(&mut rt, 0.5);
+            assert!(is_visible(&rt.state, Pane::Browser));
+            let to = Go::To("http://localhost:5173".into());
+            assert_eq!(*made.went.borrow(), [to], "{key}, {size:?}");
+        }
+    }
 }
 
 #[test]

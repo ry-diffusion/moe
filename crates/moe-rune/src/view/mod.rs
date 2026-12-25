@@ -137,6 +137,10 @@ fn peek(s: &State, k: &Kit, layer: &mut Vec<El>) {
 pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<String>) {
     let i = &s.i18n;
     let (end, detail) = match &n.end {
+        End::Listens { port, program } => {
+            let at = crate::browser::name_of(*port, program);
+            return (i.t(n.what), Some(at));
+        }
         End::Done { .. } => (
             "done",
             n.count.map(|(done, of)| {
@@ -179,6 +183,7 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
             End::Done { .. } => Tone::Success,
             End::Refused(_) => Tone::Danger,
             End::NotSent | End::Unknown => Tone::Warning,
+            End::Listens { .. } => Tone::Accent,
         };
         let back = matches!(n.end, End::Done { undo: Some(_) });
         let undo = back.then(|| {
@@ -186,6 +191,11 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 move |s: &mut State, tx: &mut Tx| {
                     s.send(tx.clock(), Event::Undo(id));
                 },
+            )
+        });
+        let opens = matches!(n.end, End::Listens { .. }).then(|| {
+            notice_action(k, &format!("open-port-{id}"), i.t("port-open"), tone).on_press(
+                move |s: &mut State, tx: &mut Tx| crate::browser::open_found(s, tx.clock(), id),
             )
         });
         let close = notice_close(k, &format!("dismiss-{id}"), i.t("act-close")).on_press(
@@ -198,7 +208,7 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
             detail,
             tone,
         };
-        let body = notice_body(k, said, undo.into_iter().chain([close]));
+        let body = notice_body(k, said, undo.into_iter().chain(opens).chain([close]));
         let toast = Toast::custom(format!("notice-{id}"), body)
             .on_hover_change(|s: &mut State, over, tx: &mut Tx| {
                 s.send(tx.clock(), Event::Hold(over));

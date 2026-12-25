@@ -9,10 +9,10 @@ use rune::{NativeView, TextEdit, Tx, WakeKey, Waker};
 
 use crate::acts::Job;
 use crate::app::State;
-use crate::model::PLACE_AFTER;
-use crate::panel::is_visible;
+use crate::model::{Event, PLACE_AFTER};
+use crate::panel::{is_visible, show};
 use crate::view::composer::focus_box;
-use crate::writes::OPEN_FILE;
+use crate::writes::{End, OPEN_FILE};
 
 /// Beside the one of `app.rs`.
 const PLACE: WakeKey = WakeKey::new(2);
@@ -103,6 +103,32 @@ pub fn go(s: &mut State, now: f64) {
 pub fn go_to(s: &mut State, now: f64, address: &str) {
     s.browser.address.replace_text(address);
     go(s, now);
+}
+
+/// A server of this computer, as it is called on screen.
+pub(crate) fn name_of(port: u16, program: &str) -> String {
+    if program.is_empty() {
+        format!("localhost:{port}")
+    } else {
+        format!("localhost:{port} · {program}")
+    }
+}
+
+/// The button of the notice that a server was found: its page beside the conversation, or in the browser of the system with none on screen.
+pub fn open_found(s: &mut State, now: f64, notice: u64) {
+    let of = s.model.notices.iter().find(|n| n.id == notice);
+    let Some(End::Listens { port, .. }) = of.map(|n| &n.end) else {
+        return;
+    };
+    let at = format!("localhost:{port}");
+    s.send(now, Event::Dismiss(notice));
+    show(s, Pane::Browser);
+    if is_visible(s, Pane::Browser) {
+        go_to(s, now, &at);
+    } else {
+        s.browser.address.replace_text(at);
+        open_outside(s, now);
+    }
 }
 
 pub fn turn(s: &mut State, to: Go) {

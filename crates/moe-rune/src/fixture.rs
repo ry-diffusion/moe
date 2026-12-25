@@ -420,6 +420,16 @@ pub(crate) fn searches(s: &mut State, scenario: Scenario) {
 }
 
 /// Something was done to a session by the person, over an open conversation. On a remote Host when not `here`.
+/// What a Host tells every window.
+pub(crate) fn told(event: Event) -> Envelope {
+    Envelope {
+        v: PROTOCOL,
+        seq: 1,
+        ts: 0,
+        event,
+    }
+}
+
 pub(crate) fn act(s: &mut State, here: bool, then: fn(&mut State, f64)) {
     let host = TestHost::new(Scenario::Ready);
     host.with(|h| {
@@ -784,12 +794,7 @@ impl Inner {
     }
 
     fn push(&mut self, seq: u64, event: Event) {
-        self.out.push(Envelope {
-            v: PROTOCOL,
-            seq,
-            ts: 0,
-            event,
-        });
+        self.out.push(Envelope { seq, ..told(event) });
     }
 
     fn lose(&mut self, id: RequestId) {

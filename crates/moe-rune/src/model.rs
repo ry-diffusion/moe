@@ -1107,7 +1107,8 @@ impl Model {
         self.told = Fetch::default();
         self.unsure = false;
         // What was done there cannot be undone from here, and what was not answered never will be.
-        self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
+        let theirs = |n: &Notice| matches!(n.end, End::Done { .. } | End::Listens { .. });
+        self.notices.retain(|n| !theirs(n));
         for p in lost {
             self.tell(p.id, None, p.what, End::Unknown);
         }
@@ -2426,8 +2427,18 @@ impl Model {
                 effects
             }
             Wire::PortDetected { port, process, .. } => {
+                let program = process.unwrap_or_default();
+                let known = self.ports.contains(&(port, program.clone()));
                 self.ports.retain(|p| p.0 != port);
-                self.ports.push((port, process.unwrap_or_default()));
+                self.ports.push((port, program.clone()));
+                // After the link comes back the Host tells of all of them again.
+                if self.local && !known {
+                    // Many may be found at once: only the last is in the corner, and all are in the browser's list.
+                    let other = |n: &Notice| !matches!(n.end, End::Listens { .. });
+                    self.notices.retain(other);
+                    let end = End::Listens { port, program };
+                    self.tell(0, Some(now + UNDO_AFTER), writes::FOUND_PORT, end);
+                }
                 Effects::one(Effect::Redraw)
             }
             Wire::SettingsChanged { project, values } => {

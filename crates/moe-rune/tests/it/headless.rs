@@ -156,6 +156,7 @@ fn every_state_is_drawn() {
         ("plugin", "3", "Uma venda falhou + plugin-notice-0"),
         ("plugin-menu", "3", "plugin-does-0 + agent-band-0"),
         ("browser", "3", "web-port-5173"),
+        ("port-found", "3", "open-port- + localhost:5173 · vite"),
         ("browser-far", "3", "web-port-off"),
         ("artifact-switch", "3", "artifact-switch-0"),
         ("run-output", "3", "test vitrine + aqui está só o fim"),

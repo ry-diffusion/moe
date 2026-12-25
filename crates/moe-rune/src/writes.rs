@@ -53,9 +53,16 @@ pub enum End {
     NotSent,
     /// The connection fell before the answer: it may have been done or not. It is never sent again by itself.
     Unknown,
+    /// Nothing was asked: a server began to listen on this computer.
+    Listens {
+        port: u16,
+        program: String,
+    },
 }
 
 const UNARCHIVE: &str = "write-unarchive";
+/// A server that was found, which no command says either.
+pub(crate) const FOUND_PORT: &str = "port-found";
 pub(crate) const ADD_PROJECT: &str = "write-add-project";
 pub(crate) const NEW_PROJECT: &str = "write-new-project";
 /// These are done by this computer: no command says them.

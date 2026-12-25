@@ -1029,6 +1029,16 @@ pub fn app(state: State) -> App<State> {
                     s.model.ports = vec![(5173, "vite".into())];
                 });
             }),
+            ("port-found", |s| {
+                fixture::talk(s, Scenario::Beside, |s, now| {
+                    let event = Wire::PortDetected {
+                        port: 5173,
+                        process: Some("vite".into()),
+                        session: None,
+                    };
+                    s.send(now, Event::Arrived(fixture::told(event)));
+                });
+            }),
             ("browser-far", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| {
                     panel::show(s, Pane::Browser);

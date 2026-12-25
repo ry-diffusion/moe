@@ -96,11 +96,7 @@ fn start(s: &State, k: &Kit) -> El {
     }
     let ports = s.model.ports.iter().map(|(port, program)| {
         let at = format!("localhost:{port}");
-        let name = if program.is_empty() {
-            at.clone()
-        } else {
-            format!("{at} · {program}")
-        };
+        let name = act::name_of(*port, program);
         small(k, &format!("web-port-{port}"), name, |b| {
             b.disabled(!here)
                 .on_press(move |s: &mut State, tx: &mut Tx| act::go_to(s, tx.clock(), &at))
