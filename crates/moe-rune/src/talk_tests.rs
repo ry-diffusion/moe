@@ -349,6 +349,24 @@ fn the_word_for_thinking_changes_only_while_nothing_else_moves() {
 }
 
 #[test]
+fn an_agent_that_starts_says_so_and_nothing_already_said_is_live() {
+    let mut m = open(0, vec![ask("a"), think("hm")]);
+    run(&mut m, 1.0, status(SessionStatus::Connecting), 0);
+    assert!(m.starts() && !m.works_in_silence() && !m.running());
+    assert!(!m.is_thinking(1));
+    run(&mut m, 1.0, new(2, say("so")), 0);
+    assert!(m.starts(), "an answer from before does not say it");
+    run(&mut m, 2.0, status(SessionStatus::Running), 0);
+    assert!(!m.starts());
+
+    let mut m = open(0, Vec::new());
+    run(&mut m, 1.0, status(SessionStatus::Connecting), 0);
+    assert!(m.starts());
+    run(&mut m, 1.0, status(SessionStatus::Closed), 0);
+    assert!(!m.starts());
+}
+
+#[test]
 fn another_conversation_takes_nothing_of_the_one_before() {
     let mut m = open(0, vec![ask("a"), Item::Tool(fixture::run("r1"))]);
     (m.seen, m.near_top, m.at_end) = (0..2, true, false);

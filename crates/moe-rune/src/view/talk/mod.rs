@@ -14,7 +14,7 @@ use rune_kit::Kit;
 
 use crate::app::State;
 use crate::model::Event;
-use crate::talk::{Conversation, Mark};
+use crate::talk::{Conversation, Mark, agent_name};
 
 mod group;
 mod items;
@@ -153,13 +153,17 @@ pub(super) fn before_the_first(s: &State, k: &Kit, known: &Known) -> Option<El> 
     after(Talk::new(s, k, known)?)
 }
 
-/// Under the last item: the agent works and nothing else says so.
+/// Under the last item: the agent starts, or works and nothing else says so.
 fn thinking(t: Talk<'_>) -> Option<El> {
-    if !t.s.model.works_in_silence() {
-        return None;
-    }
     let k = t.k;
-    let said = text_of_verb(t);
+    let said = if t.s.model.starts() {
+        let agent = t.info.map_or("", |i| agent_name(&i.agent));
+        t.i().ta("connecting", &[("name", agent.into())])
+    } else if t.s.model.works_in_silence() {
+        text_of_verb(t)
+    } else {
+        return None;
+    };
     let line = row()
         .key("thinking")
         .role("status")

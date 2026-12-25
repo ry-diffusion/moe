@@ -452,8 +452,12 @@ impl Model {
 
     /// The agent of the open conversation is at work.
     pub fn running(&self) -> bool {
+        self.open_is(SessionStatus::Running)
+    }
+
+    fn open_is(&self, status: SessionStatus) -> bool {
         let open = self.open.as_deref().and_then(|id| self.session(id));
-        open.is_some_and(|s| s.status == SessionStatus::Running)
+        open.is_some_and(|s| s.status == status)
     }
 
     /// The thought at `at` is still being written.
@@ -466,6 +470,14 @@ impl Model {
     pub fn works_in_silence(&self) -> bool {
         let c = self.conversation().and_then(|(_, f)| f.load.shown());
         self.running() && c.and_then(|c| c.items.last()).is_some_and(talk::is_silent)
+    }
+
+    /// The agent of the open conversation is starting, which only this says: nothing in the conversation is being written yet.
+    pub fn starts(&self) -> bool {
+        let c = self.conversation().and_then(|(_, f)| f.load.shown());
+        let last = c.map(|c| c.items.last());
+        self.open_is(SessionStatus::Connecting)
+            && last.is_some_and(|last| last.is_none_or(talk::is_past))
     }
 
     /// True when the word for "thinking" changed.

@@ -151,10 +151,12 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
     };
     let (kit, known) = (k.clone(), Known::new(s, key));
     if c.items.is_empty() {
-        let empty = nothing(k, "conversation-empty", s.i18n.t("rune-empty"));
+        let empty = || nothing(k, "conversation-empty", s.i18n.t("rune-empty"));
+        // An agent that starts says so in its place.
+        let empty = (!s.model.starts()).then(empty);
         let waits = before_the_first(s, k, &known);
         let waits = waits.map(|e| row().w_full().justify_center().child(e.max_w(TALK_W)));
-        return col().w_full().child(empty).children(waits);
+        return col().w_full().children(empty).children(waits);
     }
     let rows = col().w_full();
     let rows = if s.model.session(key).is_some_and(is_group) {

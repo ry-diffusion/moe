@@ -477,6 +477,9 @@ pub fn app(state: State) -> App<State> {
             ("thinking", |s| {
                 fixture::talk(s, Scenario::Thinking, |_, _| ());
             }),
+            ("starting", |s| {
+                fixture::talk(s, Scenario::Starting, |_, _| ());
+            }),
             ("queue", |s| {
                 fixture::talk(s, Scenario::Queue, |_, _| ());
             }),

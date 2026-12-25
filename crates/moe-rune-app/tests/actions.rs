@@ -589,3 +589,10 @@ fn groups(p: &mut Person, moe: &Moe, a: &str, b: &str) {
     let b = PathBuf::from(b);
     assert!(moe.host(move |h| !h.projects.contains(&b)));
 }
+
+#[test]
+fn the_agents_have_the_names_the_host_gives_them() {
+    for agent in AgentKind::ALL {
+        assert_eq!(moe_rune::talk::agent_name(agent.code()), agent.name());
+    }
+}

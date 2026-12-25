@@ -309,6 +309,22 @@ pub fn is_silent(last: &Item) -> bool {
     }
 }
 
+/// The same while no turn goes on: the last thought and the last answer are over.
+pub fn is_past(last: &Item) -> bool {
+    matches!(last, Item::Thought { .. } | Item::Agent { .. }) || is_silent(last)
+}
+
+/// The name of an agent by its code, as `moe_acp::AgentKind` has it (a test of moe-rune-app compares them). One this version does not know is
+/// shown by its code.
+pub fn agent_name(code: &str) -> &str {
+    match code {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        "agy" => "Antigravity",
+        other => other,
+    }
+}
+
 /// It may start a run of `run_task`, or tell the end of one.
 pub fn is_about_a_run(item: &Item) -> bool {
     match item {

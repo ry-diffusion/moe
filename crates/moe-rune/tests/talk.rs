@@ -1,7 +1,7 @@
 //! What a conversation shows, each kind of item in its states, and that what is being read stays where it is. The words are the ones the
 //! current interface shows for the same items (`moe-ui`: `items.rs`, `tools.rs`, `task_card.rs`), written here so that neither can drift.
 
-use moe_proto::{Command, Event, Item, QueuedAction};
+use moe_proto::{Command, Event, Item, QueuedAction, SessionStatus};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, window as state_of};
 use rune::{Env, Runtime};
@@ -202,6 +202,31 @@ fn the_agent_at_work_says_so_and_with_reduce_motion_it_stands_still() {
         run(&mut rt, 1.0);
         says(&rt, &["Já vou"]);
         says_none(&rt, &["\"thinking\""]);
+    }
+}
+
+#[test]
+fn an_agent_that_starts_says_so_under_the_last_item_and_in_an_empty_conversation() {
+    const STARTS: &str = "Iniciando Claude Code…";
+    let status = |host: &TestHost, status| {
+        host.emit(Event::StatusChanged {
+            session_id: "s0".into(),
+            status,
+        });
+    };
+    for scenario in [Scenario::Starting, Scenario::ConversationEmpty] {
+        let host = TestHost::new(scenario);
+        let mut rt = opened(&host, ITEMS, 800.0);
+        for (now, starts) in [
+            (SessionStatus::Closed, false),
+            (SessionStatus::Connecting, true),
+            (SessionStatus::Closed, false),
+        ] {
+            status(&host, now);
+            run(&mut rt, 1.0);
+            let check = if starts { says } else { says_none };
+            check(&rt, &[STARTS, "\"thinking\""]);
+        }
     }
 }
 

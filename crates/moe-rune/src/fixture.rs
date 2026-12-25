@@ -52,7 +52,9 @@ pub enum Scenario {
     Cards,
     Things,
     Thinking,
-    /// The same, with messages that wait for the agent; and a chat with several participants.
+    /// The agent of a conversation that ended with an answer is starting again.
+    Starting,
+    /// The one where it was asked, with messages that wait for the agent; and a chat with several participants.
     Queue,
     Group,
     /// The page above the first one never comes, or is refused.
@@ -68,6 +70,7 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::Cards => kinds::cards(),
         Scenario::Things => kinds::things(),
         Scenario::Thinking | Scenario::Queue => kinds::thinking(),
+        Scenario::Starting => kinds::thinking().drain(..3).collect(),
         Scenario::Group => kinds::group(),
         _ => (0..ITEMS).map(item).collect(),
     }
@@ -170,6 +173,11 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
                 ..session(i)
             };
             (projects, (0..500).map(one).collect())
+        }
+        Scenario::Starting => {
+            let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
+            sessions[0].status = SessionStatus::Connecting;
+            (projects(), sessions)
         }
         Scenario::Group => {
             let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();

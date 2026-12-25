@@ -119,6 +119,7 @@ fn every_state_is_drawn() {
         ("things", "3", "item-18"),
         ("things-open", "3", "Compactando"),
         ("thinking", "3", "thinking"),
+        ("starting", "3", "Iniciando Claude Code…"),
         ("queue", "3", "Entrando no turno"),
         ("group", "3", "usou 3 ferramentas"),
         ("step-whole", "3", "whole-part-11-1"),
