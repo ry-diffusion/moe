@@ -23,7 +23,7 @@ use crate::model::{Effect, Event, Model, step};
 use crate::parts::part;
 use crate::project::{self, Asked};
 use crate::talk::Picture;
-use crate::view::{github::Form, talk_key, view};
+use crate::view::{github::Form, meet, talk_key, view};
 use crate::writes::OPEN_FILE;
 
 /// Makes a client. It is called on the interface's thread, so it must return at once: a connector starts its own thread and calls the waker when
@@ -144,6 +144,8 @@ pub struct State {
     pub(crate) over: Option<String>,
     /// The session whose title is being changed, and the new one so far.
     pub(crate) renaming: Option<(String, TextEdit)>,
+    /// The form that was given the keyboard: its session and its place there.
+    pub(crate) form_seen: Option<(String, usize)>,
     /// What goes to the clipboard on the next turn.
     copying: Option<String>,
     /// The session whose summary is shown, and the part it is beside.
@@ -212,6 +214,7 @@ impl State {
             asked: Asked::default(),
             over: None,
             renaming: None,
+            form_seen: None,
             copying: None,
             peek: None,
             drop: None,
@@ -429,6 +432,9 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if let Some(words) = s.copying.take() {
         tx.copy(words);
     }
+    if changed {
+        meet(s, tx);
+    }
     // Keyed, so an answer also cancels the wake its wait had asked for: "never" is infinity.
     tx.wake_at_key(PATIENCE, s.model.due().unwrap_or(f64::INFINITY));
     changed
@@ -622,6 +628,12 @@ pub fn app(state: State) -> App<State> {
             }),
             ("group", |s| {
                 fixture::talk(s, Scenario::Group, |_, _| ());
+            }),
+            ("permission", |s| {
+                fixture::talk(s, Scenario::Permission, |_, _| ());
+            }),
+            ("question", |s| {
+                fixture::talk(s, Scenario::Form, |_, _| ());
             }),
             ("step-whole", |s| {
                 fixture::talk(s, Scenario::Steps, |s, _| {

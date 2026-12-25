@@ -101,6 +101,40 @@ pub struct Question {
     pub previews: Vec<String>,
 }
 
+/// The kind of tool that asks, which picks the card's layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolKind {
+    /// A shell command.
+    Command,
+    /// A change to a file.
+    Edit,
+    /// A tool of an MCP server (`mcp__server__tool`).
+    Mcp,
+    /// Anything else (the old card).
+    Other,
+}
+
+/// The layout a request gets, from the tool the adapter named (and whether it carries a command).
+pub fn tool_kind(perm: &Permission) -> ToolKind {
+    let tool = perm.tool.as_deref().map(str::to_ascii_lowercase);
+    match tool.as_deref() {
+        Some(t) if t.starts_with("mcp__") => ToolKind::Mcp,
+        Some("bash" | "shell" | "execute" | "exec" | "terminal" | "run" | "powershell" | "cmd") => ToolKind::Command,
+        Some("edit" | "write" | "multiedit" | "notebookedit" | "applypatch" | "apply_patch" | "patch" | "create") => ToolKind::Edit,
+        _ if perm.tool.is_none() && perm.command.is_some() => ToolKind::Command,
+        _ => ToolKind::Other,
+    }
+}
+
+/// `mcp__github__create_issue` → (`github`, `create_issue`).
+pub fn mcp_parts(tool: &str) -> (String, String) {
+    let rest = tool.strip_prefix("mcp__").unwrap_or(tool);
+    match rest.split_once("__") {
+        Some((server, name)) => (server.to_string(), name.to_string()),
+        None => (String::new(), rest.to_string()),
+    }
+}
+
 /// The reserved `header` of a form question the orchestrator keeps for the user (ADR 0069), compared case-insensitively.
 pub const USER_HEADERS: [&str; 3] = ["user", "usuário", "usuario"];
 
@@ -116,6 +150,11 @@ impl Question {
 pub const NO_PREFERENCE: &str = "[No preference]";
 
 impl Permission {
+    /// A rule can be made of the answer: it names the tool, and the argument when that tool has one.
+    pub fn can_be_remembered(&self) -> bool {
+        self.tool.as_deref().is_some_and(|t| self.target.is_some() || !crate::permrules::takes_argument(t))
+    }
+
     fn fit(&mut self) {
         let n = self.questions.len();
         self.picked.resize(n, vec![]);
@@ -320,5 +359,32 @@ impl Transcript {
             cursor: 0,
             council: None,
         }));
+    }
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+
+    fn perm(tool: Option<&str>, command: Option<&str>) -> Permission {
+        serde_json::from_value(serde_json::json!({"rpc_id": 1, "title": "t", "command": command, "answer": null, "tool": tool, "options": []})).unwrap()
+    }
+
+    #[test]
+    fn the_tool_picks_the_layout() {
+        assert_eq!(tool_kind(&perm(Some("Bash"), Some("ls"))), ToolKind::Command);
+        assert_eq!(tool_kind(&perm(Some("Edit"), None)), ToolKind::Edit);
+        assert_eq!(tool_kind(&perm(Some("MultiEdit"), None)), ToolKind::Edit);
+        assert_eq!(tool_kind(&perm(Some("mcp__github__create_issue"), Some("{}"))), ToolKind::Mcp);
+        assert_eq!(tool_kind(&perm(None, Some("ls"))), ToolKind::Command, "an adapter that names no tool but sends a command");
+        assert_eq!(tool_kind(&perm(Some("WebFetch"), None)), ToolKind::Other);
+        assert_eq!(tool_kind(&perm(None, None)), ToolKind::Other);
+    }
+
+    #[test]
+    fn an_mcp_tool_name_splits_into_server_and_tool() {
+        assert_eq!(mcp_parts("mcp__github__create_issue"), ("github".into(), "create_issue".into()));
+        assert_eq!(mcp_parts("mcp__moe__board__move"), ("moe".into(), "board__move".into()));
+        assert_eq!(mcp_parts("mcp__lonely"), (String::new(), "lonely".into()));
     }
 }

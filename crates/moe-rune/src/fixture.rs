@@ -20,7 +20,7 @@ use crate::app::{Connection, State};
 use crate::talk::Mark;
 
 mod kinds;
-pub use kinds::{run, run_ended, tool};
+pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};
 
 /// The length of the made-up conversation, and what the scrolling is measured on.
 pub const ITEMS: usize = 5_000;
@@ -57,6 +57,9 @@ pub enum Scenario {
     /// The one where it was asked, with messages that wait for the agent; and a chat with several participants.
     Queue,
     Group,
+    /// The agent waits for a permission, or for the answers of a form.
+    Permission,
+    Form,
     /// The page above the first one never comes, or is refused.
     OlderNoAnswer,
     OlderFails,
@@ -70,6 +73,8 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::Cards => kinds::cards(),
         Scenario::Things => kinds::things(),
         Scenario::Thinking | Scenario::Queue => kinds::thinking(),
+        Scenario::Permission => [kinds::thinking(), vec![kinds::wants_to_run()]].concat(),
+        Scenario::Form => [kinds::thinking(), vec![kinds::asks_a_form()]].concat(),
         Scenario::Starting => kinds::thinking().drain(..3).collect(),
         Scenario::Group => kinds::group(),
         _ => (0..ITEMS).map(item).collect(),
@@ -368,6 +373,8 @@ struct Inner {
     queue: Vec<QueuedMessage>,
     /// The pull requests every session waits for.
     watches: Vec<Watch>,
+    /// The last thing an agent asked, and where.
+    asked: Option<(usize, Item)>,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
@@ -405,6 +412,7 @@ fn is_write(cmd: &Command) -> bool {
             | Command::CancelTask { .. }
             | Command::CancelWatch { .. }
             | Command::Send { .. }
+            | Command::AnswerPermission { .. }
             | Command::Cancel { .. }
     )
 }
@@ -430,6 +438,11 @@ impl TestHost {
                 }]
             } else {
                 Vec::new()
+            },
+            asked: {
+                let all = transcript(scenario).into_iter().enumerate();
+                all.filter(|(_, i)| matches!(i, Item::Permission(p) if p.answer.is_none()))
+                    .last()
             },
             wrote: Vec::new(),
             scenario,
@@ -514,7 +527,15 @@ impl TestHost {
 
     /// A live event.
     pub fn emit(&self, event: Event) {
-        self.with(|h| h.push(1, event));
+        self.with(|h| {
+            if let Event::ItemAppended { index, item, .. } | Event::ItemUpdated { index, item, .. } =
+                &event
+                && matches!(item, Item::Permission(_))
+            {
+                h.asked = Some((*index, item.clone()));
+            }
+            h.push(1, event);
+        });
     }
 
     pub fn connected(&self) -> usize {
@@ -771,6 +792,25 @@ impl Inner {
                     message: String::new(),
                 }
                 .into())
+            }
+            // The real one tells the answer before it says yes.
+            Command::AnswerPermission {
+                session_id, index, ..
+            } => {
+                let asked = self.asked.take_if(|(at, _)| at == index);
+                if let Some((index, Item::Permission(mut p))) = asked {
+                    p.answer = Some("Respondido".into());
+                    let (session_id, item) = (session_id.clone(), Item::Permission(p));
+                    self.push(
+                        1,
+                        Event::ItemUpdated {
+                            session_id,
+                            index,
+                            item,
+                        },
+                    );
+                }
+                Ok(Reply::Ack)
             }
             Command::Cancel { .. } => {
                 if let Some(at) = of {

@@ -129,6 +129,8 @@ fn every_state_is_drawn() {
         ("starting", "3", "Iniciando Claude Code…"),
         ("queue", "3", "Entrando no turno"),
         ("group", "3", "usou 3 ferramentas"),
+        ("permission", "3", "Permitir uma vez"),
+        ("question", "3", "Qual cor a loja usa?"),
         ("step-whole", "3", "whole-part-11-1"),
         ("older", "3", "conversation-older"),
         ("older-failed", "3", "older-failed"),

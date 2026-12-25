@@ -6,7 +6,7 @@ use moe_kit::icons;
 use rune::{El, Key, KeyEvent, Tx};
 use rune_kit::{Kit, TextArea};
 
-use super::talk::is_group;
+use super::talk::{Known, ask, is_group};
 use super::talk_key;
 use crate::app::State;
 use crate::composer::Draft;
@@ -61,7 +61,12 @@ pub(super) fn composer(s: &State, k: &Kit, id: &str) -> Option<El> {
     let many = draft.text.text.contains('\n');
     let after = stop.into_iter().chain(send).collect();
     let frame = look::frame(k, false, many, None, None, field, after).key("composer");
-    Some(look::place(wide, vec![frame]))
+    let asked = ask::asked(s, k, &Known::new(s, id));
+    let asked = asked.map(|card| look::above(card));
+    Some(look::place(
+        wide,
+        asked.into_iter().chain([frame]).collect(),
+    ))
 }
 
 fn placeholder(s: &State, id: &str, wide: bool) -> String {
@@ -73,6 +78,13 @@ fn placeholder(s: &State, id: &str, wide: bool) -> String {
             s.i18n.ta("group-placeholder", &[("name", name)])
         },
     )
+}
+
+/// The keyboard goes to the box of the open conversation.
+pub(crate) fn focus_box(s: &State, tx: &mut Tx) {
+    if let Some(id) = &s.model.open {
+        tx.focus_when_shown(format!("{FIELD}-{id}"), false);
+    }
 }
 
 pub(crate) fn submit(s: &mut State, tx: &mut Tx, later: bool) {

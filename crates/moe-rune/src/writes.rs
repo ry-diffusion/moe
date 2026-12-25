@@ -110,6 +110,7 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::SetGithubBoard { .. } => "write-github",
         Command::SendSuggestion { .. } => "write-suggestion",
         Command::Send { .. } => "write-send",
+        Command::AnswerPermission { .. } => "write-answer",
         Command::Cancel { .. } => "write-cancel",
         Command::ActOnQueued {
             action: QueuedAction::Edit,
@@ -163,6 +164,7 @@ pub const WHATS: &[&str] = &[
     "write-github",
     "write-suggestion",
     "write-send",
+    "write-answer",
     "write-cancel",
     "write-queue-edit",
     "write-queue-remove",
@@ -197,6 +199,7 @@ pub fn about(cmd: &Command) -> Vec<String> {
         | Command::SendSuggestion { session_id, .. }
         | Command::ActOnQueued { session_id, .. }
         | Command::Send { session_id, .. }
+        | Command::AnswerPermission { session_id, .. }
         | Command::Cancel { session_id }
         | Command::OpenFolder { session_id, .. } => vec![session_id.clone()],
         _ => Vec::new(),
@@ -452,7 +455,7 @@ pub fn is_about(cmd: &Command, row: &str) -> bool {
         | Command::RemoveProject { project }
         | Command::SwitchBranch { project, .. } => crate::tree::project_key(project) == row,
         // What is said to an agent shows in its conversation.
-        Command::Send { .. } | Command::Cancel { .. } => false,
+        Command::Send { .. } | Command::Cancel { .. } | Command::AnswerPermission { .. } => false,
         _ => {
             let id = row.strip_prefix(crate::tree::SESSION);
             id.is_some_and(|id| about(cmd).iter().any(|a| a == id))

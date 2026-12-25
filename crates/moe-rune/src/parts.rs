@@ -62,6 +62,14 @@ const OTHERS: &[Part] = &[
     Part::new("picture-next"),
     // The box where a message is written.
     Part::new("composer-send"),
+    // What the agent asks. The names of a permission's options are the agent's.
+    Part::new("perm-always-project"),
+    Part::new("perm-never"),
+    Part::new("ask-before"),
+    Part::new("ask-after"),
+    Part::new("ask-dismiss"),
+    Part::new("ask-skip"),
+    Part::new("ask-next"),
     Part::new("composer-stop"),
 ];
 
@@ -96,6 +104,8 @@ const MANY: &[Part] = &[
     Part::theirs("run-"),
     Part::new("more-"),
     Part::new("whole-"),
+    Part::theirs("perm-option-"),
+    Part::theirs("ask-option-"),
     Part::new("queue-edit-"),
     Part::new("queue-now-"),
     Part::new("queue-remove-"),
