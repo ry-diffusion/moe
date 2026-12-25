@@ -946,3 +946,45 @@ fn every_word_of_the_settings_is_written_in_both_languages() {
         }
     }
 }
+
+#[test]
+fn what_is_typed_while_a_save_is_on_its_way_stays_in_its_field() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host, Page::Machines);
+    host.set(Scenario::HoldsWrites);
+    w.settings(|s, now| {
+        s.settings.put("machine-/name", "sala");
+        s.settings.put("machine-/address", "bia@example.com");
+        form::save_machine(s, now, None);
+    });
+    w.settings(|s, _| s.settings.put("machine-/name", "sala de cima"));
+    host.set(Scenario::Ready);
+    host.release(false);
+    w.turn();
+    assert_eq!(w.settings.now("machine-/name", ""), "sala de cima");
+
+    let mut w = bare(&host, Page::Rules);
+    let had = w.model.set.rule.shown().and_then(|r| r.text.clone());
+    host.set(Scenario::HoldsWrites);
+    w.settings(|s, now| {
+        s.settings
+            .edit_file(RULES, had.as_deref())
+            .replace_text("um\n");
+        form::save_file(s, now, false);
+    });
+    w.settings(|s, _| {
+        s.settings.edit_file(RULES, None).replace_text("um\ndois\n");
+    });
+    host.set(Scenario::Ready);
+    host.release(false);
+    w.turn();
+    assert!(w.settings.is_changed(RULES, "um\n"), "not saved yet");
+    // The next save starts from what the last one wrote, so the Host does not see a change of somebody else.
+    w.settings(|s, now| form::save_file(s, now, false));
+    let last = host.wrote().pop();
+    assert!(
+        matches!(&last, Some(Command::SetRuleFile { opened: Some(o), text, .. }) if o == "um\n" && text == "um\ndois\n"),
+        "{last:?}"
+    );
+    assert!(!w.settings.is_changed(RULES, "um\ndois\n"));
+}
