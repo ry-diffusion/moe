@@ -24,7 +24,9 @@ mod card;
 mod chin;
 pub(crate) mod composer;
 mod conversation;
+mod create;
 pub mod github;
+mod group;
 mod project;
 mod session;
 mod settings;
@@ -63,11 +65,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(side)
         .child(if let Some(page) = page {
             settings::settings(s, &k, &mut layer, page)
+        } else if s.model.create.shown {
+            create::screen(s, &k, &mut layer)
         } else if s.model.board.is_some() {
             board::board(s, &k, &mut layer)
         } else {
             conversation::conversation(s, &k, &mut layer, glass)
-        });
+        })
+        .children(group::column(s, &k, cx.window_size()));
     peek(s, &k, &mut layer);
     card::over(s, &k, &mut layer, cx.window_size());
     sheets::over(s, &k, &mut layer, cx.window_size());
@@ -80,6 +85,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
     settings::question(s, &k, &mut layer, cx.window_size());
+    group::over_narrow(s, &k, &mut layer, cx.window_size());
+    group::ask(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
     root(base, layer)
 }
@@ -141,6 +148,11 @@ pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<Stri
         End::Done { .. } => ("done", None),
         End::Refused(e) if n.what == "write-watch" && e.reason == Some(Reason::TooMany) => {
             ("failed", Some(i.t("why-watch-many")))
+        }
+        End::Refused(e)
+            if n.what.starts_with("write-bot") && e.reason == Some(Reason::BotNotFound) =>
+        {
+            ("failed", Some(i.t("why-bot-gone")))
         }
         End::Refused(e) => ("failed", Some(refusal(s, e.reason, &e.message))),
         End::NotSent => ("failed", Some(i.t("write-not-sent"))),
@@ -222,6 +234,8 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::BranchNotFound) => s.i18n.t("why-branch-gone"),
         Some(Reason::NoticeGone) => s.i18n.t("why-notice-gone"),
         Some(Reason::NameTaken) => s.i18n.t("why-name-taken"),
+        Some(Reason::FolderExists) => s.i18n.t("why-folder-exists"),
+        Some(Reason::BotNotFound) => s.i18n.t("why-no-bot"),
         Some(Reason::CodeInvalid) => s.i18n.t("why-code-invalid"),
         Some(Reason::CodeTaken) => s.i18n.t("why-code-taken"),
         Some(Reason::IconMissing) => s.i18n.t("why-icon-gone"),
@@ -280,11 +294,9 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::LimitInvalid) => s.i18n.t("why-number"),
         Some(Reason::OneAccountOnly) => s.i18n.t("why-one-account"),
         Some(Reason::AccountNotFound) => s.i18n.t("why-account-gone"),
-        Some(Reason::BotNotFound) => s.i18n.t("why-bot-gone"),
         Some(Reason::NameInvalid) => s.i18n.t("why-name"),
         Some(Reason::TooMany) => s.i18n.t("why-too-many"),
         Some(Reason::PluginNotFound) => s.i18n.t("why-plugin-gone"),
-        Some(Reason::FolderExists) => s.i18n.t("why-folder-exists"),
         Some(Reason::RemoteUnavailable) => s.i18n.t("why-remote"),
         Some(Reason::NoDevicePaired) => s.i18n.t("set-remote-no-device"),
         Some(Reason::NotConfirmed) => s.i18n.t("set-remote-cancelled"),
@@ -385,6 +397,10 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Engines
         | Read::Frames(_)
         | Read::Map(_) => "read-retry",
+        Read::Group(_) => "group-retry",
+        Read::Bots => "bot-retry",
+        Read::Plan(..) => "idea-retry",
+        Read::Setup(_) => "setup-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
         Read::Settings(ask) => ask.retry(),

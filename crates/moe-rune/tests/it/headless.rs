@@ -33,9 +33,41 @@ fn said(program: &mut Command) -> String {
 
 const FRAME: f64 = 1.0 / 30.0;
 
+/// The screens of the group chat and of a new app, which are checked in every size and theme.
+const EVERY_WAY: &[&str] = &[
+    "group",
+    "group-turned",
+    "group-waits",
+    "group-failed",
+    "group-alone",
+    "group-offline",
+    "bot",
+    "bot-waits",
+    "bot-failed",
+    "bot-empty",
+    "bot-offline",
+    "new-menu-remote",
+    "idea",
+    "idea-plan",
+    "idea-waits",
+    "idea-failed",
+    "idea-again-failed",
+    "idea-offline",
+    "idea-making",
+    "idea-refused",
+    "setup",
+    "setup-waits",
+    "setup-failed",
+    "setup-offline",
+];
+
 /// The rules of every screen (`moe_kit::check`), in both themes; the smallest window is where things are cut and pushed out.
 fn keeps_the_rules(scene: &str, secs: f64) {
-    for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+    let mut ways = vec![(WINDOW, false), (WINDOW_MIN, true)];
+    if EVERY_WAY.contains(&scene) {
+        ways.extend([(WINDOW, true), (WINDOW_MIN, false)]);
+    }
+    for (size, dark) in ways {
         let scenes = app(state(Scenario::Ready)).spec.scenes;
         let mut state = state(Scenario::Ready);
         scenes.iter().find(|s| s.0 == scene).unwrap().1(&mut state);
@@ -154,7 +186,50 @@ fn every_state_is_drawn() {
         ("thinking-long", "3", "\"thinking\" + 1h01m"),
         ("starting", "3", "Iniciando Claude Code… + 1h01m"),
         ("queue", "3", "Entrando no turno"),
-        ("group", "3", "usou 3 ferramentas"),
+        (
+            "group",
+            "3",
+            "usou 3 ferramentas + who-2 + proj-a está digitando",
+        ),
+        ("group-turned", "3", "usou 3 ferramentas"),
+        ("group-waits", "1", "members-skeleton"),
+        ("group-waits", "11", "members-waiting"),
+        ("group-failed", "3", "members-failed + falha de exemplo"),
+        ("group-alone", "3", "members-alone"),
+        (
+            "group-offline",
+            "3",
+            "connection-trouble + members-skeleton",
+        ),
+        ("bot", "3", "bot-send + @Revisora"),
+        ("bot-waits", "1", "bots-skeleton"),
+        ("bot-waits", "11", "bots-waiting"),
+        ("bot-failed", "3", "bots-failed + falha de exemplo"),
+        ("bot-empty", "3", "Nenhum bot."),
+        ("bot-offline", "3", "Sem conexão"),
+        (
+            "new-menu-remote",
+            "3",
+            "Só dá para fazer no computador + new-idea",
+        ),
+        ("idea", "3", "idea-plan + Ou comece de um exemplo"),
+        ("idea-plan", "3", "jogo-de-ia + idea-go"),
+        ("idea-waits", "1", "plan-skeleton"),
+        ("idea-waits", "11", "plan-waiting"),
+        ("idea-failed", "3", "plan-failed + falha de exemplo"),
+        ("idea-again-failed", "3", "plan-failed + idea-go"),
+        ("idea-offline", "3", "jogo-de-ia + Sem conexão"),
+        ("idea-making", "3", "create-working"),
+        ("idea-refused", "3", "O projeto não foi criado"),
+        (
+            "setup",
+            "3",
+            "setup-run-2 + setup-copy-2 + setup-ok-3 + ainda não tem terminal",
+        ),
+        ("setup-waits", "1", "setup-skeleton"),
+        ("setup-waits", "11", "setup-waiting"),
+        ("setup-failed", "3", "setup-failed + falha de exemplo"),
+        ("setup-offline", "3", "setup-skeleton + Sem conexão"),
         ("permission", "3", "Permitir uma vez"),
         ("question", "3", "Qual cor a loja usa?"),
         ("model-menu", "3", "Modelo leve"),

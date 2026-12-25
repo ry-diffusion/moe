@@ -771,6 +771,19 @@ fn a_code_left_behind_with_no_connection_is_given_up_once() {
 }
 
 #[test]
+fn a_new_app_takes_the_place_of_the_settings() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host, Page::General);
+    for _ in 0..2 {
+        w.send(moe_rune::model::Event::Create);
+        assert!(w.settings.page.is_none() && w.model.create.shown);
+        // The settings over it, and back to it again.
+        w.settings(|s, now| form::open(s, now, None));
+        assert!(w.settings.page.is_some());
+    }
+}
+
+#[test]
 fn a_question_sends_nothing_until_the_person_is_sure() {
     let host = TestHost::new(Scenario::Ready);
     let mut w = bare(&host, Page::Remote);

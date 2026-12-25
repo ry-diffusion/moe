@@ -30,6 +30,7 @@ use crate::sheets;
 use crate::talk::Picture;
 use crate::view::{github::Form, meet, talk_key, view};
 use crate::writes::{self, OPEN_FILE};
+use crate::{create, group};
 
 /// Makes a client. It is called on the interface's thread, so it must return at once: a connector starts its own thread and calls the waker when
 /// something arrived or the link changed. It is called again each time the person comes back to the connection.
@@ -73,6 +74,8 @@ pub enum Surface {
     Mode,
     /// The menu of what can be started.
     New,
+    /// The dialog that starts a conversation by calling a bot.
+    Bot,
     /// The menu of the row that was right-clicked, or of the selected ones.
     Row,
     /// Where the folder of the open conversation can be opened.
@@ -150,6 +153,7 @@ impl Surface {
                 | Surface::Plan
                 | Surface::Picture
                 | Surface::Machine
+                | Surface::Bot
                 | Surface::Model
                 | Surface::Mode
                 | Surface::Map
@@ -181,6 +185,8 @@ pub struct State {
     /// The project or the group that what is open is about, and what was typed there.
     pub(crate) asked: Asked,
     pub board: board::Form,
+    pub bot: group::Form,
+    pub create: create::Form,
     pub sheets: sheets::Form,
     /// The project under the pointer or the keyboard, which shows its branch.
     pub(crate) over: Option<String>,
@@ -262,6 +268,8 @@ impl State {
             menu_at: (0.0, 0.0),
             asked: Asked::default(),
             board: board::Form::default(),
+            bot: group::Form::default(),
+            create: create::Form::default(),
             sheets: sheets::Form::default(),
             over: None,
             renaming: None,
@@ -321,6 +329,7 @@ impl State {
     pub(crate) fn send(&mut self, now: f64, event: Event) -> bool {
         let open = self.model.open.clone();
         let board = self.model.board.clone();
+        let create = matches!(event, Event::Create);
         // Its items have other places now.
         let reset = matches!(&event, Event::Arrived(env) if matches!(&env.event,
             Wire::TranscriptReset { session_id, .. } if Some(session_id) == open.as_ref()));
@@ -330,7 +339,7 @@ impl State {
         }
         // Somebody asked for something else than the settings, from the search or a notice.
         let other = |now: &Option<String>, was: &Option<String>| now.is_some() && now != was;
-        if other(&self.model.open, &open) || other(&self.model.board, &board) {
+        if other(&self.model.open, &open) || other(&self.model.board, &board) || create {
             settings::form::close(self);
         }
         let open = &self.model.open;
@@ -771,6 +780,78 @@ pub fn app(state: State) -> App<State> {
             }),
             ("group", |s| {
                 fixture::talk(s, Scenario::Group, |_, _| ());
+            }),
+            ("group-turned", |s| {
+                fixture::talk(s, Scenario::Group, |s, _| s.bot.turned = true);
+            }),
+            ("group-waits", |s| {
+                fixture::talk(s, Scenario::GroupNoAnswer, |_, _| ());
+            }),
+            ("group-failed", |s| {
+                fixture::talk(s, Scenario::GroupFails, |_, _| ());
+            }),
+            ("group-alone", |s| {
+                fixture::talk(s, Scenario::GroupAlone, |_, _| ());
+            }),
+            ("group-offline", |s| {
+                fixture::talk(s, Scenario::Group, fixture::drops);
+            }),
+            ("bot", |s| fixture::bot(s, Scenario::Group)),
+            ("bot-waits", |s| fixture::bot(s, Scenario::GroupNoAnswer)),
+            ("bot-failed", |s| fixture::bot(s, Scenario::GroupFails)),
+            ("bot-empty", |s| fixture::bot(s, Scenario::NoBots)),
+            ("bot-offline", |s| {
+                fixture::talk(s, Scenario::Group, |s, now| {
+                    fixture::drops(s, now);
+                    s.surface = Some(Surface::Bot);
+                });
+            }),
+            ("new-menu-remote", |s| {
+                fixture::act(s, false, |s, _| s.surface = Some(Surface::New));
+            }),
+            ("idea", |s| {
+                fixture::new_app(s, Scenario::Ready, |s, now| {
+                    s.send(now, Event::Create);
+                });
+            }),
+            ("idea-plan", |s| {
+                fixture::new_app(s, Scenario::Ready, fixture::planned);
+            }),
+            ("idea-waits", |s| {
+                fixture::new_app(s, Scenario::PlanNoAnswer, fixture::planned);
+            }),
+            ("idea-failed", |s| {
+                fixture::new_app(s, Scenario::PlanFails, fixture::planned);
+            }),
+            ("idea-again-failed", |s| {
+                fixture::new_app(s, Scenario::Ready, fixture::plan_again_failed);
+            }),
+            ("idea-offline", |s| {
+                fixture::new_app(s, Scenario::Ready, |s, now| {
+                    fixture::drops(s, now);
+                    fixture::planned(s, now);
+                });
+            }),
+            ("idea-making", |s| {
+                fixture::new_app(s, Scenario::HoldsWrites, fixture::confirmed);
+            }),
+            ("idea-refused", |s| {
+                fixture::new_app(s, Scenario::Refuses, fixture::confirmed);
+            }),
+            ("setup", |s| {
+                fixture::new_app(s, Scenario::Ready, fixture::made);
+            }),
+            ("setup-waits", |s| {
+                fixture::new_app(s, Scenario::SetupNoAnswer, fixture::made);
+            }),
+            ("setup-failed", |s| {
+                fixture::new_app(s, Scenario::SetupFails, fixture::made);
+            }),
+            ("setup-offline", |s| {
+                fixture::new_app(s, Scenario::SetupNoAnswer, |s, now| {
+                    fixture::made(s, now);
+                    fixture::drops(s, now);
+                });
             }),
             ("permission", |s| {
                 fixture::talk(s, Scenario::Permission, |_, _| ());

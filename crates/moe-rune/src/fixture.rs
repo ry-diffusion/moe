@@ -20,6 +20,7 @@ use rune::Waker;
 use crate::app::{Connection, State};
 use crate::talk::Mark;
 
+mod app;
 pub mod board;
 mod kinds;
 pub mod settings;
@@ -75,6 +76,17 @@ pub enum Scenario {
     /// The one where it was asked, with messages that wait for the agent; and a chat with several participants.
     Queue,
     Group,
+    /// [`Scenario::Group`] where its members and the bots are refused, or never come.
+    GroupFails,
+    GroupNoAnswer,
+    /// [`Scenario::Group`] with no bot made yet, and with no project called in it.
+    NoBots,
+    GroupAlone,
+    /// The plan of a new app is refused, or never comes; and the same for the steps left after it was made.
+    PlanFails,
+    PlanNoAnswer,
+    SetupFails,
+    SetupNoAnswer,
     /// The agent waits for a permission, or for the answers of a form.
     Permission,
     Form,
@@ -117,7 +129,11 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::Permission => [kinds::thinking(), vec![kinds::wants_to_run()]].concat(),
         Scenario::Form => [kinds::thinking(), vec![kinds::asks_a_form()]].concat(),
         Scenario::Starting => kinds::thinking().drain(..3).collect(),
-        Scenario::Group => kinds::group(),
+        Scenario::Group
+        | Scenario::GroupFails
+        | Scenario::GroupNoAnswer
+        | Scenario::NoBots
+        | Scenario::GroupAlone => kinds::group(),
         _ => (0..ITEMS).map(item).collect(),
     }
 }
@@ -259,7 +275,11 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
             sessions[0].place.get_or_insert_default().turn_started = Some(ago(61));
             (projects(), sessions)
         }
-        Scenario::Group => {
+        Scenario::Group
+        | Scenario::GroupFails
+        | Scenario::GroupNoAnswer
+        | Scenario::NoBots
+        | Scenario::GroupAlone => {
             let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
             sessions[0].place = Some(SessionPlace {
                 role: "chat".into(),
@@ -382,6 +402,11 @@ pub(crate) fn offline(s: &mut State) {
     scene_on(s, &host, true);
 }
 
+/// The connection falls after what was read.
+pub(crate) fn drops(s: &mut State, now: f64) {
+    s.send(now, crate::model::Event::Link(reconnecting()));
+}
+
 /// A project was moved to the group, and the Host did it or not.
 pub(crate) fn moves(s: &mut State, scenario: Scenario) {
     scene(s, scenario, true);
@@ -421,6 +446,60 @@ pub(crate) fn act(s: &mut State, here: bool, then: fn(&mut State, f64)) {
         s.connections[0].open_host = None;
     }
     s.once_listed = Some(then);
+}
+
+/// The dialog that calls a bot, over a group chat.
+pub(crate) fn bot(s: &mut State, scenario: Scenario) {
+    talk(s, scenario, |s, now| {
+        s.surface = Some(crate::app::Surface::Bot);
+        s.bot.message = rune::TextEdit::new("@Moe arrume a vitrine");
+        s.send(now, crate::model::Event::Again(crate::model::Read::Bots));
+    });
+}
+
+const IDEA: &str = "um jogo no Roblox onde se constrói uma IA";
+
+/// The screen of a new app, and then what is done there.
+pub(crate) fn new_app(s: &mut State, scenario: Scenario, then: fn(&mut State, f64)) {
+    scene(s, scenario, true);
+    s.create.idea = rune::TextEdit::new(IDEA);
+    s.once_listed = Some(then);
+}
+
+pub(crate) fn planned(s: &mut State, now: f64) {
+    s.send(now, crate::model::Event::Create);
+    let read = crate::model::Read::Plan(IDEA.into(), None);
+    s.send(now, crate::model::Event::Again(read));
+}
+
+/// A plan is on screen and the one asked after it was refused.
+pub(crate) fn plan_again_failed(s: &mut State, now: f64) {
+    s.send(now, crate::model::Event::Create);
+    s.model.create.of = IDEA.into();
+    s.model.create.plan.load = crate::load::Load::Failed {
+        error: crate::load::LoadError::Refused("falha de exemplo".into()),
+        shown: Some(app::plan(IDEA, None)),
+    };
+}
+
+/// The plan was said yes to.
+pub(crate) fn confirmed(s: &mut State, now: f64) {
+    planned(s, now);
+    let command = Command::CreateProject {
+        idea: IDEA.into(),
+        parent: "/exemplo".into(),
+        name: "jogo-de-ia".into(),
+    };
+    s.send(now, crate::model::Event::Write(command));
+}
+
+/// The project was made, and its steps are read.
+pub(crate) fn made(s: &mut State, now: f64) {
+    let project = "/exemplo/jogo-de-ia".to_string();
+    s.send(now, crate::model::Event::Create);
+    s.model.create.done = Some(app::created(project.clone()));
+    let read = crate::model::Read::Setup(project);
+    s.send(now, crate::model::Event::Again(read));
 }
 
 /// The words are searched for in the open conversation.
@@ -588,6 +667,8 @@ fn is_write(cmd: &Command) -> bool {
             | Command::CreateBundle { .. }
             | Command::EditBundle { .. }
             | Command::MigrateSessions { .. }
+            | Command::StartChat { .. }
+            | Command::CreateProject { .. }
     ) || board::is_setting(cmd)
         || crate::settings::what(cmd).is_some()
 }
@@ -870,6 +951,12 @@ impl Inner {
             _ if self.scenario == Scenario::SettingsFail && settings_read(self, cmd) => {
                 Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
             }
+            // The bots of the box, which these scenes are about.
+            Command::GetPreferences
+                if matches!(self.scenario, Scenario::NoBots | Scenario::GroupFails) =>
+            {
+                answer(cmd, self.scenario)
+            }
             _ => (self.kept.answer(cmd)).unwrap_or_else(|| answer(cmd, self.scenario)),
         };
         self.answer(id, done);
@@ -947,6 +1034,31 @@ impl Inner {
                     .into()),
                     _ => Err(refusal(cmd)),
                 }
+            }
+            Command::StartChat { project, message } => {
+                let mut new = session(self.sessions.len());
+                new.session_id = format!("new{}", self.sessions.len());
+                (new.status, new.turns) = (SessionStatus::Idle, 1);
+                new.title.clone_from(message);
+                new.cwd = project.clone().unwrap_or_default();
+                new.place = Some(SessionPlace {
+                    role: "chat".into(),
+                    in_chats: project.is_none(),
+                    ..SessionPlace::default()
+                });
+                self.sessions.push(new.clone());
+                let session_id = new.session_id.clone();
+                self.push(1, Event::SessionUpserted { session: new });
+                Ok(SessionStarted {
+                    session_id,
+                    status: "idle".into(),
+                }
+                .into())
+            }
+            Command::CreateProject { parent, name, .. } => {
+                let project = format!("{parent}/{name}");
+                self.projects.projects.push(project.clone());
+                Ok(app::created(project).into())
             }
             Command::CancelWatch { watch, .. } => {
                 self.watches.retain(|w| w.id != *watch);
@@ -1178,6 +1290,8 @@ fn refusal(cmd: &Command) -> ProtoError {
         }
         Command::StartCard { .. } => (ErrorCode::Conflict, Reason::LimitReached),
         Command::IntegrateCard { .. } => (ErrorCode::Conflict, Reason::CheckoutNotReady),
+        Command::StartChat { .. } => (ErrorCode::BadRequest, Reason::BotNotFound),
+        Command::CreateProject { .. } => (ErrorCode::Conflict, Reason::FolderExists),
         Command::WatchPr { .. } => (ErrorCode::BadRequest, Reason::PullRequestInvalid),
         Command::PauseWatcher { .. } | Command::RemoveWatcher { .. } => {
             (ErrorCode::NotFound, Reason::WatcherNotFound)
@@ -1228,6 +1342,12 @@ impl Client for TestClient {
                     | (Command::BoardSnapshot { .. }, Scenario::BoardNoAnswer)
                     | (Command::GetBlob { .. }, Scenario::PicturesNoAnswer)
                     | (
+                        Command::GetGroup { .. } | Command::GetPreferences,
+                        Scenario::GroupNoAnswer
+                    )
+                    | (Command::PlanProject { .. }, Scenario::PlanNoAnswer)
+                    | (Command::GetProjectSetup { .. }, Scenario::SetupNoAnswer)
+                    | (
                         Command::GetTranscriptPage {
                             before: Some(_),
                             ..
@@ -1270,7 +1390,10 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
         | (Command::SearchSessions { .. }, Scenario::SearchFails)
         | (Command::FindMentions { .. }, Scenario::NamesFail)
         | (Command::BoardSnapshot { .. }, Scenario::BoardFails)
-        | (Command::GetTranscriptPage { .. }, Scenario::ConversationFails) => {
+        | (Command::GetTranscriptPage { .. }, Scenario::ConversationFails)
+        | (Command::GetGroup { .. } | Command::GetPreferences, Scenario::GroupFails)
+        | (Command::PlanProject { .. }, Scenario::PlanFails)
+        | (Command::GetProjectSetup { .. }, Scenario::SetupFails) => {
             Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
         }
         (Command::ListSessions { .. }, _) => Ok(SessionsReply {
@@ -1279,6 +1402,16 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
         }
         .into()),
         (Command::ListProjects, _) => Ok(lists(scenario).0.into()),
+        (Command::GetGroup { .. }, Scenario::GroupAlone) => {
+            let mut group = app::group();
+            group.members.truncate(2);
+            Ok(group.into())
+        }
+        (Command::GetGroup { .. }, _) => Ok(app::group().into()),
+        (Command::GetPreferences, Scenario::NoBots) => Ok(moe_proto::Preferences::default().into()),
+        (Command::GetPreferences, _) => Ok(app::preferences().into()),
+        (Command::PlanProject { idea, parent }, _) => Ok(app::plan(idea, parent.as_deref()).into()),
+        (Command::GetProjectSetup { .. }, _) => Ok(app::setup().into()),
         (Command::GetSessionDigest { .. }, _) => Ok(SessionDigest {
             total: ITEMS,
             agent_tools: vec![],
