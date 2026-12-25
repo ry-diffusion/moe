@@ -1,9 +1,9 @@
 //! The screen without a window, over the fixture.
 
 use moe_kit::{
-    AVATAR, BAR_H, BAR_LEFT, FLOAT_STRIP, FOOTER_ROW_H, GLYPH, GLYPH_LG, GLYPH_MD, PAD_SESSION,
-    ROW_AGENT, ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SEG_H, SEG_ICON_W, SIDEBAR_W, SP_2,
-    TOAST_BOTTOM, TOAST_W,
+    AVATAR, BAR_H, BAR_LEFT, FOOTER_ROW_H, GLYPH, GLYPH_LG, GLYPH_MD, PAD_SESSION, ROW_AGENT,
+    ROW_GAP, ROW_LIST, ROW_MAIN, SECTION_H, SEG_H, SEG_ICON_W, SIDEBAR_W, SP_2, TOAST_BOTTOM,
+    TOAST_W,
 };
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, state};
@@ -205,7 +205,7 @@ fn the_menu_grows_past_its_size_and_with_reduce_motion_only_fades() {
 }
 
 #[test]
-fn the_way_to_the_end_shows_only_away_from_it_and_covers_no_word() {
+fn the_way_to_the_end_shows_only_away_from_it_and_moves_no_word() {
     let mut rt = opened(Scenario::Ready);
     run(&mut rt, 3.0);
     assert!(!has(&rt, "\"floating\""), "{}", dump(&rt));
@@ -219,12 +219,8 @@ fn the_way_to_the_end_shows_only_away_from_it_and_covers_no_word() {
     let talk = rect(&rt, "talk-s0");
     rt.wheel(talk[0] + talk[2] / 2.0, talk[1] + 100.0, 2000.0);
     run(&mut rt, 3.0);
-    let (floating, now) = (rect(&rt, "floating"), rect(&rt, "talk-s0"));
-    assert_eq!(talk, now, "the words changed place");
-    assert!(
-        floating[1] >= now[1] + now[3] && floating[3] <= FLOAT_STRIP,
-        "{floating:?} covers {now:?}"
-    );
+    assert!(has(&rt, "\"floating\""), "{}", dump(&rt));
+    assert_eq!(talk, rect(&rt, "talk-s0"), "the words changed place");
     // With the pointer: `Runtime::click` lands every motion first, and that alone takes the list back to its end.
     let [x, y, w, h] = rect(&rt, "latest");
     let (x, y) = (x + w / 2.0, y + h / 2.0);

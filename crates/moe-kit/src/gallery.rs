@@ -12,7 +12,7 @@ use crate::containers::{ListRow, card, empty, failure, header, list_row};
 use crate::controls::{Tone, field, icon_tabs, switch, tabs, tabs_in, tag, tooltip};
 use crate::dialog::{Notice, dialog, notice, notice_action, notice_body, notice_close};
 use crate::feedback::{loader, progress, skeleton};
-use crate::floating::{Glass, floating};
+use crate::floating::floating;
 use crate::menu::{Anchor, Choice, pick_one};
 use crate::motion::{Feel, Moves};
 use crate::tree::{Drop, Of, Sign, TreeRow, tree_note, tree_row};
@@ -306,7 +306,6 @@ impl Side<'_> {
             row().child(
                 floating(
                     k,
-                    Glass::Solid,
                     button(
                         k,
                         &self.key("floating-button"),

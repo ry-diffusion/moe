@@ -2,6 +2,7 @@
 //! menu has all that can be pressed, and over it what they want seen.
 
 use moe_kit::button::small;
+use moe_kit::floating::on_glass;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::{IC_SM, MENU_MACHINE_W, beside as look, composer, icons};
 use moe_proto::{PluginButton, PluginButtonStyle};
@@ -27,7 +28,7 @@ pub(super) fn button(k: &Kit, key: &str, plugin: &str, b: &PluginButton) -> El {
     })
 }
 
-/// The button under the row under the box: what is on and the numbers. `None` where no plugin has any.
+/// The button in the row under the box: what is on and the numbers. `None` where no plugin has any.
 pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let ui = plugins::ui(s)?;
     let mut all = Vec::new();
@@ -78,7 +79,7 @@ pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     });
     let (choices, acts): (Vec<_>, Vec<_>) = all.into_iter().unzip();
     Some(pick_one(
-        k,
+        &on_glass(k),
         layer,
         "plugins",
         Anchor::Above {

@@ -10,6 +10,7 @@ use moe_core::tiles::Layout;
 use moe_core::{say, sleep};
 use moe_kit::button::small;
 use moe_kit::composer as look;
+use moe_kit::floating::on_glass;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::talk::{Going, going};
 use moe_kit::{ASK_BUTTON_H, IC_SM, MENU_MACHINE_W, MENU_MODE_W, MENU_MODEL_W, SP_3, icons};
@@ -27,7 +28,14 @@ use crate::panel;
 use crate::settings::{Page, form};
 use crate::tree::folder;
 
-pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Option<El> {
+/// `last` is one more part of it, at the end of the first half.
+pub(super) fn chin(
+    s: &State,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    id: &str,
+    last: Option<El>,
+) -> Option<El> {
     let info = s.model.session(id)?;
     let of = s.model.offers();
     let here = folder(&info.cwd).to_string();
@@ -50,7 +58,7 @@ pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Option<
         let both = [model(s, k, layer, id, of), mode(s, k, layer, id, of)];
         both.into_iter().chain(ring).collect()
     });
-    Some(look::chin(left, right.unwrap_or_default()))
+    Some(look::chin(left, last, right.unwrap_or_default()))
 }
 
 /// How full the model's window is; more about it while the pointer or the keyboard is there, unless a menu is open.
@@ -64,7 +72,9 @@ fn context(s: &State, k: &Kit, layer: &mut Vec<El>, c: &ContextUse) -> El {
         }
     });
     if s.on_ring && s.surface.is_none() {
-        look::usage(k, layer, usage(s, c), |s: &mut State| s.on_ring = false);
+        look::usage(&on_glass(k), layer, usage(s, c), |s: &mut State| {
+            s.on_ring = false
+        });
     }
     ring
 }
@@ -141,7 +151,7 @@ fn menu(
 ) -> El {
     let (choices, acts): (Vec<_>, Vec<_>) = all.into_iter().unzip();
     pick_one(
-        k,
+        &on_glass(k),
         layer,
         key,
         Anchor::Above { trigger, end },

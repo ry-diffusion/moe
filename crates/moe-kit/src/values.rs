@@ -365,8 +365,6 @@ pub const RULES_LINES: usize = 18;
 
 /// A guess for a row not measured yet; Rune corrects it when the row is laid out.
 pub const MESSAGE_H: f32 = z(60.0);
-/// The strip kept free under a conversation, where the floating surface shows up without covering a word.
-pub const FLOAT_STRIP: f32 = ROW_LIST + 2.0 * SP_1 + 2.0 * SP_2;
 pub const DIALOG_W: f32 = z(400.0);
 /// The dialog of a project (`dialogs.rs`).
 pub const DIALOG_PROJECT_W: f32 = z(460.0);

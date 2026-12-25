@@ -783,9 +783,11 @@ fn the_consequences_of_the_open_card_are_reached_by_scrolling() {
     not(debug_assertions),
     ignore = "a release build has the headless flags only with the feature `rune/tooling`"
 )]
-fn glass_is_drawn_when_asked_for() {
+// It needs a graphics card, which the Linux machines of the gates do not have.
+#[cfg(target_os = "macos")]
+fn the_lens_is_drawn_when_asked_for() {
     let png = out("glass.png");
-    said(Command::new(PROGRAM).env("MOE_RUNE_LENS", "1").args([
+    said(Command::new(PROGRAM).env("MOE_RUNE_GLASS", "lens").args([
         "--scene",
         "conversation",
         "--at",
@@ -803,27 +805,26 @@ fn measure_the_scroll_of_5000_items() {
     let script = out("scroll.json");
     let steps = r#"[{"t":0.5,"type":"scroll","x":740,"y":400,"dy":60000,"dur":3.0},{"t":4.0,"type":"scroll","x":740,"y":400,"dy":-30000,"dur":3.0}]"#;
     std::fs::write(&script, steps).unwrap();
-    for _ in 0..3 {
+    // One after the other, so that a busy machine slows both.
+    for glass in ["solid", "frosted"].repeat(3) {
         let tree = out("scrolled.json");
-        println!(
-            "{}",
-            run(&[
-                "--scene",
-                "conversation",
-                "--script",
-                &script,
-                "--fps",
-                "120",
-                "--frames",
-                "900",
-                "--out",
-                &out("frames"),
-                "--every",
-                "900",
-                "--tree",
-                &tree
-            ])
-        );
+        let said = said(Command::new(PROGRAM).env("MOE_RUNE_GLASS", glass).args([
+            "--scene",
+            "conversation",
+            "--script",
+            &script,
+            "--fps",
+            "120",
+            "--frames",
+            "900",
+            "--out",
+            &out("frames"),
+            "--every",
+            "900",
+            "--tree",
+            &tree,
+        ]));
+        println!("{glass}: {said}");
         assert!(
             !std::fs::read_to_string(&tree)
                 .unwrap()

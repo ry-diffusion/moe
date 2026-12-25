@@ -269,8 +269,8 @@ pub struct State {
     pub feel: Feel,
     /// Forces Reduce Motion (the fixture and the tests); otherwise the system decides.
     pub reduce_motion: bool,
-    /// Draws the floating surface as glass. Off: it is solid until the user decides about glass, and the lens is here only to be measured.
-    pub lens: bool,
+    /// The surface of what floats over the conversation (ADR 0176). `Solid` here takes the glass out of the whole app.
+    pub glass: Glass,
     pub(crate) connections: Vec<Connection>,
     pub(crate) open_first: Option<String>,
     /// What a scene does as soon as the lists are there.
@@ -338,7 +338,7 @@ impl State {
             at_end: true,
             feel: Feel::default(),
             reduce_motion: false,
-            lens: false,
+            glass: Glass::Frosted,
             connections,
             open_first: None,
             once_listed: None,
@@ -1613,7 +1613,7 @@ pub fn app(state: State) -> App<State> {
         ..AppSpec::without_init("Moe", WINDOW, view)
     };
     // Only when it is used: with a compositor installed Rune needs a graphics card even to draw one image without a window.
-    let lens = Glass::pick(false, state.lens, cfg!(target_os = "macos")) == Glass::Lens;
+    let lens = state.glass == Glass::Lens;
     let app = spec.with_state(state).chrome(CHROME);
     let app = app.on_ime(term::composed).on_frame_drawn(watch(part));
     if lens {
