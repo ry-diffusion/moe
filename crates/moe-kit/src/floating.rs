@@ -1,6 +1,8 @@
 //! The one surface of what floats over the conversation (ADR 0176): it blurs what passes under it, or is solid. Which one it is travels in the
 //! [`Kit`], so the parts of the box take no argument for it.
 
+use std::sync::OnceLock;
+
 use rune::{BackdropBlur, Color, ColorMatrix, El, row};
 use rune_kit::{Kit, KitExt, PopupBackdrop, legible_on_all, over};
 
@@ -78,12 +80,10 @@ fn worst(k: &Kit) -> [Color; 2] {
     [plain, over(k.c.hover, plain)]
 }
 
-/// The kit of what is drawn on the surface: its words are readable whatever passes under it, and the menus and lists it opens are of the same
-/// surface.
-pub fn on_glass(k: &Kit) -> Kit {
-    if is_solid(k) {
-        return k.clone();
-    }
+/// The colours of [`on_glass`], for the two themes: finding them takes milliseconds, and a scroll asks for them in every frame.
+static HELD: [OnceLock<Kit>; 2] = [const { OnceLock::new() }; 2];
+
+fn held(k: &Kit) -> Kit {
     let worst = worst(k);
     let mut on = k.legible_text_on(&worst);
     let c = &mut on.c;
@@ -96,6 +96,18 @@ pub fn on_glass(k: &Kit) -> Kit {
     ] {
         *ink = legible_on_all(*ink, &worst, READABLE);
     }
+    on
+}
+
+/// The kit of what is drawn on the surface: its words are readable whatever passes under it, and the menus and lists it opens are of the same
+/// surface.
+pub fn on_glass(k: &Kit) -> Kit {
+    let mut on = k.clone();
+    if is_solid(k) {
+        return on;
+    }
+    let held = HELD[usize::from(k.dark)].get_or_init(|| held(k));
+    (on.c, on.roles) = (held.c, held.roles);
     on.metrics.popup_backdrop = Some(PopupBackdrop::tinted(BLUR, frosted(k)));
     on
 }
