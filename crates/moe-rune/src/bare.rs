@@ -142,6 +142,7 @@ impl Bare {
                 board::yes(s, tx.clock())
             }
             Some(Surface::Doubt) => crate::inside::yes(s, tx.clock()),
+            Some(Surface::Sure) => crate::settings::form::sure(s, tx),
             Some(Surface::CardEdit) => board::save(s, tx.clock()),
             Some(Surface::Rules) => sheets::save_rules(s, tx.clock()),
             Some(Surface::Watch) => sheets::watch(s, tx.clock()),
@@ -180,18 +181,28 @@ impl Bare {
 
     /// Writes this beside the open conversation and sends it.
     pub fn say_beside(&mut self, words: &str) {
-        self.0.update(|s, tx| {
+        self.write_beside(words);
+        self.0.update(|s, tx| side::send(s, tx.clock()));
+        self.turn();
+    }
+
+    pub fn write_beside(&mut self, words: &str) {
+        self.0.update(|s, _| {
             let edit = side::edit(s).expect("no conversation is open");
             edit.replace_text(words);
-            side::send(s, tx.clock());
         });
-        self.turn();
     }
 
     /// What is written there.
     pub fn beside(&mut self) -> String {
         let edit = side::edit(self);
         edit.map_or_else(String::new, |e| e.text.clone())
+    }
+
+    /// Does what a control of the settings does.
+    pub fn settings(&mut self, act: impl FnOnce(&mut State, f64)) {
+        self.0.update(|s, tx| act(s, tx.clock()));
+        self.turn();
     }
 
     /// Writes this in the box of the open conversation, in place of what is there.

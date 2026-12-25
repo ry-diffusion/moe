@@ -50,14 +50,19 @@ pub(crate) fn slug(pane: Pane) -> &'static str {
     entry(pane).map_or("", |m| m.1.trim_start_matches("panel-"))
 }
 
-/// The panes of the conversation on screen. There are none over the board.
+/// The board or the settings are in the place of the conversation and its panes.
+pub(crate) fn covered(s: &State) -> bool {
+    s.model.board.is_some() || s.settings.page.is_some()
+}
+
+/// The panes of the conversation on screen, when it is there.
 pub fn layout(s: &State) -> Option<&Layout> {
-    let open = s.model.open.as_ref().filter(|_| s.model.board.is_none())?;
+    let open = s.model.open.as_ref().filter(|_| !covered(s))?;
     s.panels.of.get(open)
 }
 
 pub fn layout_mut(s: &mut State) -> Option<&mut Layout> {
-    let open = s.model.open.clone().filter(|_| s.model.board.is_none())?;
+    let open = s.model.open.clone().filter(|_| !covered(s))?;
     Some(s.panels.of.entry(open).or_default())
 }
 

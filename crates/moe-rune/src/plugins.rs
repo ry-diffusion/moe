@@ -81,7 +81,12 @@ pub fn press(s: &mut State, now: f64, plugin: &str, handle: u64) {
 
 pub(crate) fn follow(s: &mut State, now: f64, asks: &mut Vec<Ask>) {
     let pane = is_visible(s, Pane::Plugin);
-    let of = s.model.open.as_deref().filter(|_| s.model.board.is_none());
+    if crate::panel::covered(s) {
+        // What draws may be another one after it: the settings turn plugins on and off.
+        s.inside.plugins.seen = None;
+        return;
+    }
+    let of = s.model.open.as_deref();
     let Some(info) = of
         .filter(|_| s.model.local)
         .and_then(|id| s.model.session(id))

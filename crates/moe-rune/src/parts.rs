@@ -148,6 +148,10 @@ const OTHERS: &[Part] = &[
 
 /// The same, one for each of many: how the key starts.
 const MANY: &[Part] = &[
+    // The settings: the fields of a project, a plugin, a bot or a rule are called by it, and the rest have words of ours.
+    Part::theirs("set-of-"),
+    Part::theirs("set-page-"),
+    Part::new("set-"),
     // The arrows on the row do the same.
     Part::small("fold-"),
     Part::new("project-more-"),

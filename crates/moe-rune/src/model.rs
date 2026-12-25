@@ -27,6 +27,7 @@ use crate::cards::{self, Cards};
 use crate::complete::Names;
 use crate::composer::Boxes;
 use crate::load::{Load, LoadError};
+use crate::settings;
 use crate::sheets::{self, Sheets};
 pub use crate::talk::Conversation;
 use crate::talk::{self, Mark, Picture, Put};
@@ -58,6 +59,8 @@ pub const USE_AFTER: f64 = 2.0;
 pub const DESIGN_AFTER: f64 = 5.0;
 /// The same while the only thing awaited is a pull request.
 pub const WATCH_AFTER: f64 = 30.0;
+/// While a pairing code waits for its device, the list of devices is read again this long after the last answer: no event tells of a new one.
+pub const DEVICES_AFTER: f64 = 2.0;
 /// How long one word for "thinking" stays.
 pub const VERB_AFTER: f64 = moe_i18n::THINKING_VERB_MS as f64 / 1000.0;
 /// The time of a turn is said in seconds.
@@ -139,6 +142,8 @@ pub enum Read {
     DryRun(String),
     /// What a panel beside the conversation shows.
     Beside(Ask),
+    /// What a page of the settings is made of.
+    Settings(settings::Ask),
     /// Who is in this group chat, and who is at work there.
     Group(String),
     /// The bots that "@" calls.
@@ -254,6 +259,7 @@ impl Read {
                 project: project.clone(),
             },
             Read::Beside(ask) => ask.command(),
+            Read::Settings(ask) => ask.command(),
             Read::Group(key) => Command::GetGroup {
                 session_id: key.clone(),
             },
@@ -501,6 +507,8 @@ pub struct Model {
     pub beside: Beside,
     /// The servers that run on the computer of the Host, as it told: the port and the program.
     pub ports: Vec<(u16, String)>,
+    /// What the pages of the settings read.
+    pub set: settings::Known,
     pub open: Option<String>,
     /// The session that was started from here and is not in the list yet: it is shown there when it comes.
     started: Option<String>,
@@ -588,6 +596,7 @@ impl Default for Model {
             dry_of: None,
             beside: Beside::default(),
             ports: Vec::new(),
+            set: settings::Known::default(),
             open: None,
             started: None,
             folder_app: None,
@@ -998,6 +1007,7 @@ impl Model {
             self.turn_at,
             self.clock_at,
             self.beside_due(),
+            self.set.due(),
         ];
         let branches = self.branches.values().map(Fetch::due);
         let writes = self.pending.iter().map(|p| due_at(p.patience, p.since));
@@ -1111,6 +1121,7 @@ impl Model {
                     return Effects::one(Effect::Ask { read, attempt });
                 }
             }
+            Read::Settings(ask) => self.set.begin(ask, attempt, now),
         }
         Effects::two(Effect::Ask { read, attempt }, Effect::Redraw)
     }
@@ -1170,6 +1181,7 @@ impl Model {
         self.forget_github();
         self.beside = Beside::default();
         self.ports.clear();
+        self.set = settings::Known::default();
         self.cards_rev += 1;
         self.asked.clear();
         let mut effects = Effects::one(Effect::Connect(to));
@@ -1472,6 +1484,9 @@ impl Model {
             let read = Read::Conversation(key.to_string());
             effects.extend(self.ask(now, read));
         }
+        for ask in self.set.lost() {
+            effects.extend(self.ask(now, Read::Settings(ask)));
+        }
         // These are asked for by the next tick, when what needs them is still on screen.
         self.older.retain(|_, o| !o.is_offline());
         self.pictures.retain(|_, p| !p.is_offline());
@@ -1736,6 +1751,7 @@ impl Model {
                 let run = answer.and_then(decode::<GithubPreview>);
                 self.dry_run.load.finish(attempt, run)
             }
+            Read::Settings(ask) => self.set.finish(now, ask, attempt, answer),
             Read::Cards => {
                 let cards = answer.and_then(decode::<BoardSnapshotReply>).map(|r| {
                     Arc::new(
@@ -1892,6 +1908,7 @@ impl Model {
                 undo.take_if(|u| writes::is_by_place(u));
             }
         }
+        self.set.leaves(&command);
         let uploads = self.uploads(&command, write);
         tracing::info!(
             kind = command.kind(),
@@ -2015,11 +2032,15 @@ impl Model {
                 self.boxes.kept = Some(*message);
             }
             self.tell(write, None, what, End::Refused(error));
+            if settings::changes_refused(&command) {
+                return self.ask_settings(now, settings::changes(&command, None));
+            }
         } else if !left || writes::leaves_no_trace(&command) {
             self.tell(write, None, what, End::NotSent);
         } else {
             // It may have arrived before the connection fell: only the lists can tell, and nothing sends it twice.
             self.unsure = true;
+            self.set.doubt(&command);
             if let Command::SwitchBranch { project, .. } = &command {
                 self.branches.remove(project);
             }
@@ -2056,6 +2077,8 @@ impl Model {
             }
         }
         self.chosen(&command);
+        let again = self.set.done(now, &command, &reply);
+        effects.extend(self.ask_settings(now, again));
         for read in self.sheets.done(&command) {
             effects.extend(self.ask(now, read));
         }
@@ -2177,6 +2200,14 @@ impl Model {
         let unseen = matches!(command, Command::Send { .. }) && self.board.is_some();
         if undo.is_some() || unseen || writes::is_told(&command) {
             self.tell(write, Some(now + UNDO_AFTER), what, End::Done { undo });
+        }
+        effects
+    }
+
+    fn ask_settings(&mut self, now: f64, all: Vec<settings::Ask>) -> Effects<Effect> {
+        let mut effects = Effects::one(Effect::Redraw);
+        for ask in all {
+            effects.extend(self.ask(now, Read::Settings(ask)));
         }
         effects
     }
@@ -2527,6 +2558,10 @@ impl Model {
             }
             Wire::SettingsChanged { project, values } => {
                 let mut effects = redraw(self.settings_changed(project.as_deref(), &values));
+                // Another window or an agent changed one.
+                if self.set.has_prefs() {
+                    effects.extend(self.ask_settings(now, vec![settings::Ask::Preferences]));
+                }
                 // The council that was picked before comes back with the Autopilot, and only the settings say so.
                 let here = self.board.clone().filter(|b| Some(b) == project.as_ref());
                 if let Some(of) = here.filter(|_| values.autopilot.is_some()) {
@@ -2848,6 +2883,8 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.github.tick(now) | m.dry_run.tick(now);
             changed |= m.cards.tick(now) && m.board.is_some();
             changed |= m.settings.tick(now) | m.sheets.tick(now);
+            let (moved, again) = m.set.tick(now, !m.cut_off());
+            changed |= moved;
             changed |= m.chat.bots.tick(now) | m.create.plan.tick(now) | m.create.setup.tick(now);
             changed |= m.chat.members.as_mut().is_some_and(|g| g.1.tick(now));
             changed |= m.frames.as_mut().is_some_and(|f| f.1.tick(now));
@@ -2883,6 +2920,9 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             effects.extend(m.ask_setup(now));
             if let Some(words) = words {
                 effects.extend(m.ask(now, Read::Search(words)));
+            }
+            for ask in again {
+                effects.extend(m.ask(now, Read::Settings(ask)));
             }
             if changed {
                 effects.push(Effect::Redraw);

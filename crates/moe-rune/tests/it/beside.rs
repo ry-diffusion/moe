@@ -253,6 +253,32 @@ fn what_the_host_refuses_stays_in_the_box() {
 }
 
 #[test]
+fn what_is_typed_after_sending_stays_when_the_host_takes_the_message() {
+    let (host, mut w) = opened(Scenario::Beside);
+    w.act("panel-side");
+    host.set(Scenario::HoldsWrites);
+    w.say_beside("Oi");
+    assert_eq!(w.beside(), "Oi", "it stays until it is taken");
+    w.write_beside("Oi, e mais isto");
+    host.release(false);
+    w.wait(0.5);
+    assert!(w.model.pending.is_empty());
+    assert_eq!(w.beside(), "Oi, e mais isto");
+}
+
+#[test]
+fn the_settings_cover_the_panes_and_give_them_back() {
+    let (_, mut w) = opened(Scenario::Beside);
+    w.act("panel-browser");
+    assert!(is_visible(&w, Pane::Browser));
+    w.act("settings");
+    assert!(w.settings.page.is_some());
+    assert!(!is_visible(&w, Pane::Browser), "the page is not over them");
+    w.settings(|s, _| moe_rune::settings::form::close(s));
+    assert!(is_visible(&w, Pane::Browser));
+}
+
+#[test]
 fn nothing_is_sent_beside_without_words() {
     let (host, mut w) = opened(Scenario::Beside);
     w.act("panel-side");

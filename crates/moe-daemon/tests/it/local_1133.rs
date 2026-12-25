@@ -136,6 +136,39 @@ fn the_app_connects_with_no_pairing_and_may_do_what_devices_may_not() {
     assert!(lines.iter().all(|l| l.2.as_deref() == Some("local app")), "{lines:?}");
 }
 
+/// Card MOE-1106: the daemon answers some commands itself, while the Host still has others, whose numbers there are not the client's.
+#[test]
+fn an_answer_goes_to_the_command_it_is_for() {
+    let dir = TempPath::dir("l1");
+    let moe = Moe::open(&dir);
+    // Another client moved the hub's numbers ahead of this one's.
+    let mut other = moe.hub.connect_in_process();
+    for _ in 0..3 {
+        other.send(Command::Ping);
+    }
+    moe.answer();
+    let mut app = app(&dir);
+    until("connected", || app.is_connected());
+    let ping = app.send(Command::Ping);
+    let here: Vec<_> = (0..8).map(|_| app.send(Command::ListDevices)).collect();
+    let mut got = Vec::new();
+    let mut take = |app: &mut WsClient| {
+        got.extend(app.poll().into_iter().filter_map(|e| match e.event {
+            Event::Reply { id, reply } => Some((id, matches!(reply, Reply::Pong))),
+            _ => None,
+        }));
+        got.clone()
+    };
+    until("the daemon's answers", || take(&mut app).len() == here.len());
+    until("the Host's answer", || {
+        moe.answer();
+        take(&mut app).len() == here.len() + 1
+    });
+    let mut want: Vec<_> = here.into_iter().map(|id| (id, false)).collect();
+    want.push((ping, true));
+    assert_eq!(got, want);
+}
+
 #[test]
 fn another_user_is_refused_before_a_byte_is_read() {
     let dir = TempPath::dir("l2");

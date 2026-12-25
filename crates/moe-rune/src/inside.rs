@@ -25,11 +25,12 @@ pub struct Inside {
     pub(crate) doubt: Option<Doubt>,
 }
 
-/// Words on their way to the Host. They stay in the field until it takes them, so a refusal loses nothing.
+/// Words on their way to the Host. They stay in the field until it takes them, so a refusal loses nothing, and what was typed meanwhile stays.
 #[derive(Default)]
 pub struct Words {
     pub edit: TextEdit,
-    sent: Option<u64>,
+    /// The write, and what the field had then.
+    sent: Option<(u64, String)>,
 }
 
 impl Words {
@@ -46,17 +47,17 @@ impl Words {
     }
 
     pub(crate) fn went(&mut self, write: u64) {
-        self.sent = Some(write);
+        self.sent = Some((write, self.edit.text.clone()));
     }
 
     /// True when the Host answered since the last turn.
     pub(crate) fn settle(&mut self, model: &Model) -> bool {
         let goes = |id: &u64| model.pending.iter().any(|p| p.id == *id);
-        let Some(write) = self.sent.take_if(|id| !goes(id)) else {
+        let Some((write, text)) = self.sent.take_if(|(id, _)| !goes(id)) else {
             return false;
         };
         let no = |n: &crate::writes::Notice| n.write == write && !matches!(n.end, End::Done { .. });
-        if !model.notices.iter().any(no) {
+        if self.edit.text == text && !model.notices.iter().any(no) {
             self.edit = TextEdit::default();
         }
         true

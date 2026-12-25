@@ -227,6 +227,18 @@ pub struct MachineWorkers {
     pub limit: u32,
     /// Workers building now.
     pub running: u32,
+    /// The tasks that run there, and then the ones that wait for it. Not told of the host's own computer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<MachineTask>,
+}
+
+/// A task on a machine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineTask {
+    /// Its name, with the code of its card.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
 }
 
 /// `ListMachineWorkers`: the host's own computer first, then the listed machines by name.

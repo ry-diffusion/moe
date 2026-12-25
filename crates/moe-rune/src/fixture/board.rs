@@ -4,8 +4,8 @@ use moe_core::consequences::{Affected, Axis, Report};
 use moe_proto::{
     AdrInfo, Adrs, Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command,
     CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
-    FrameRef, Lane, MachineWorkers, MachineWorkersList, Markdown, ModelOpt, PersonaRef,
-    ProjectRules, ProtoError, Reason, Reply, StartState, WatcherView, Watchers,
+    FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, ModelOpt,
+    PersonaRef, ProjectRules, ProtoError, Reason, Reply, StartState, WatcherView, Watchers,
 };
 
 use super::{PROJECTS, ago, cards};
@@ -235,6 +235,11 @@ impl Sheets {
             machine: name.into(),
             limit,
             running,
+            tasks: Vec::new(),
+        };
+        let task = |name: &str, waits| MachineTask {
+            name: name.into(),
+            waits,
         };
         let watcher = |id: &str, n: u32, state: &str, owner: &str| WatcherView {
             id: id.into(),
@@ -270,7 +275,13 @@ impl Sheets {
                 team: Default::default(),
                 council: Default::default(),
             },
-            machines: vec![machine("local", 4, 2), machine("oficina", 0, 0)],
+            machines: vec![
+                machine("local", 4, 2),
+                MachineWorkers {
+                    tasks: vec![task("test EXA-12", false), task("gate EXA-16", true)],
+                    ..machine("oficina", 0, 0)
+                },
+            ],
             watchers: vec![
                 watcher("w1", 7, "watching", "board"),
                 watcher("w2", 9, "paused", "session"),
@@ -304,6 +315,16 @@ impl Sheets {
             council: vec![],
             adrs: vec![],
             rules: String::new(),
+        }
+    }
+
+    pub(super) fn run(&mut self, all: &[(&str, bool)]) {
+        let task = |(name, waits): &(&str, bool)| MachineTask {
+            name: (*name).into(),
+            waits: *waits,
+        };
+        if let Some(m) = self.machines.last_mut() {
+            m.tasks = all.iter().map(task).collect();
         }
     }
 

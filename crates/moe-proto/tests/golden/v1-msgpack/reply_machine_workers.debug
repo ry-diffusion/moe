@@ -15,11 +15,13 @@ Envelope {
                         machine: "local",
                         limit: 0,
                         running: 1,
+                        tasks: [],
                     },
                     MachineWorkers {
                         machine: "devbox",
                         limit: 6,
                         running: 4,
+                        tasks: [],
                     },
                 ],
             },

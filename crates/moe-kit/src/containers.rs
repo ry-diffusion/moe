@@ -5,7 +5,9 @@ use rune_kit::{Kit, State};
 
 use crate::button::pressable;
 use crate::motion::{moves, shake};
-use crate::values::{DOT, GLYPH_LG, LINE, RAD_LG, RAD_ROW, ROW_LIST, ROW_TWO, SP_1, SP_2, SP_4};
+use crate::values::{
+    DOT, GLYPH_LG, IC_MD, LINE, RAD_LG, RAD_ROW, ROW_LIST, ROW_TWO, SP_1, SP_2, SP_4,
+};
 
 pub fn card(k: &Kit, content: El) -> El {
     col()
@@ -25,6 +27,7 @@ pub struct ListRow {
     pub title: String,
     pub detail: Option<String>,
     pub dot: Option<Color>,
+    pub icon: Option<&'static Icon>,
     pub selected: bool,
     /// Only the gallery forces one; the pointer and the keyboard decide otherwise.
     pub state: State,
@@ -88,6 +91,10 @@ pub fn list_row(k: &Kit, list: &str, key: &str, r: ListRow) -> El {
     let base = k.overlay_state(base, r.state, r.state == State::Hover, enabled);
     let base = base
         .children(mark)
+        .children(
+            r.icon
+                .map(|i| icon(i, IC_MD).color(k.c.icon_muted).a11y_hidden()),
+        )
         .children(r.dot.map(|c| el().size(DOT, DOT).radius(DOT / 2.0).fill(c)))
         .child(words);
     pressable(key, k.disabled_dim(base, !enabled))

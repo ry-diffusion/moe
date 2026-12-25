@@ -346,6 +346,19 @@ pub const PALETTE_H: f32 = z(420.0);
 /// What "/" and "@" list: ten lines, all that "/" gives.
 pub const OFFERED_H: f32 = 10.0 * ROW_LIST;
 
+/// The settings (`moe-ui`: `settings/nav.rs`, `settings/view.rs`): the menu, the widest a page gets, and the fields on its lines.
+pub const SET_NAV_W: f32 = z(200.0);
+pub const SET_PAGE_W: f32 = z(720.0);
+/// The words of a line are never narrower: what changes it goes under them instead.
+pub const SET_WORDS_MIN: f32 = z(200.0);
+pub const SET_NUMBER_W: f32 = z(72.0);
+/// The box of a file of rules, or of a bot's instructions, and the menu of a field at its smallest.
+pub const SET_TEXT_ROWS: [usize; 2] = [4, 16];
+pub const SET_MENU_W: f32 = z(200.0);
+/// One module of a pairing code's QR, and the quiet band around it, in modules.
+pub const QR_MODULE: f32 = 4.0;
+pub const QR_QUIET: f32 = 4.0;
+
 pub const WINDOW: (f32, f32) = (1200.0, 800.0);
 pub const WINDOW_MIN: (f32, f32) = (720.0, 480.0);
 

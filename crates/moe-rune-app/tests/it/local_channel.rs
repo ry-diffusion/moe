@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use moe_acp::AgentKind;
 use moe_core::Level;
 use moe_daemon::auth::{Auth, AuthConfig, system_clock};
-use moe_daemon::local::LocalServer;
+use moe_daemon::local::{LocalServer, open_with};
 use moe_daemon::ports::{Ports, of_host};
 use moe_daemon::remote::Remote;
 use moe_host::actor::HostActor;
@@ -120,9 +120,10 @@ fn network_sockets() -> Vec<String> {
     }
 }
 
-struct Moe {
+pub(super) struct Moe {
     _server: LocalServer,
     _owner: Ownership,
+    pub(super) remote: Arc<Remote>,
     actor: HostActor,
 }
 
@@ -130,10 +131,12 @@ fn moe(title: &str) -> Moe {
     moe_with(&[title])
 }
 
-fn moe_with(titles: &[&str]) -> Moe {
+pub(super) fn moe_with(titles: &[&str]) -> Moe {
     const { assert!(moe_host::IN_MEMORY_STORE, "never on moe.db") };
     let mut host = Host::new();
     host.headless = true;
+    // The window speaks the language of the Host of its computer.
+    host.set_lang(Lang::PtBr);
     for title in titles {
         let id = host.insert_session(
             AgentKind::Claude,
@@ -160,10 +163,11 @@ fn moe_with(titles: &[&str]) -> Moe {
     let owner = acquire(&moe_db::data_dir(), Owner::Desktop).unwrap();
     let remote = Remote::headless(auth, hub, Arc::new(Vec::new));
     let ports = Ports::announced(of_host(&actor.handle()));
-    let server = moe_daemon::local::open_with(&owner, &remote, ports).unwrap();
+    let server = open_with(&owner, &remote, ports).unwrap();
     Moe {
         _server: server,
         _owner: owner,
+        remote,
         actor,
     }
 }

@@ -32,6 +32,7 @@ pub mod parts;
 pub mod plugins;
 mod project;
 mod session;
+pub mod settings;
 pub mod sheets;
 mod side;
 pub mod talk;
