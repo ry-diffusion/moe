@@ -68,9 +68,6 @@ pub fn handle(h: &HostHandle, hub: &moe_host::hub::Hub, req: &moe_mcp::Request) 
     served.text
 }
 
-/// How long an answer has to leave before the restart it is about.
-const BEFORE_RESTART: Duration = Duration::from_millis(500);
-
 /// The tools a daemon refuses and an app serves, on the connection's own thread: a shell may have to start, or be waited for.
 fn app_tool(h: &HostHandle, app: &Arc<dyn App>, req: &moe_mcp::Request) -> Result<String, String> {
     tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
@@ -83,15 +80,7 @@ fn app_tool(h: &HostHandle, app: &Arc<dyn App>, req: &moe_mcp::Request) -> Resul
     prep.refused?;
     if req.tool == "restart_app" {
         tracing::info!(from = ?prep.auth.session, "restart requested by an agent");
-        let app = app.clone();
-        std::thread::Builder::new()
-            .name("moe-restart".into())
-            .spawn(move || {
-                std::thread::sleep(BEFORE_RESTART);
-                app.restart();
-            })
-            .map_err(|e| e.to_string())?;
-        return Ok("Moe restarts in a moment; you keep running and it reattaches.".into());
+        return crate::restart::ask(h, app, prep.auth.session);
     }
     let sid = prep.auth.session.ok_or(terminals::NO_SESSION)?;
     let (terms, cwd, title) = h

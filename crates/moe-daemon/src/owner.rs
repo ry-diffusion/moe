@@ -30,6 +30,10 @@ pub trait App: Send + Sync {
     fn lid(&self);
     /// An agent asked for a restart: saves, opens this program again and ends this one.
     fn restart(&self);
+    /// How long an agent's restart waits for a moment that interrupts nobody, before it is given up.
+    fn restart_waits(&self) -> std::time::Duration {
+        std::time::Duration::from_mins(10)
+    }
 }
 
 /// Who is starting.

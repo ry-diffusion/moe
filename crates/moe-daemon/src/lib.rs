@@ -28,6 +28,7 @@ pub mod ports;
 pub mod pump;
 pub mod release;
 pub mod remote;
+mod restart;
 pub mod secret;
 pub mod service;
 pub mod streams;

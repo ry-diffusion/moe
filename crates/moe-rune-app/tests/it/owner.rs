@@ -100,6 +100,9 @@ impl App for Restarts {
     fn restart(&self) {
         self.0.lock().unwrap().send(()).unwrap();
     }
+    fn restart_waits(&self) -> Duration {
+        Duration::from_secs(2)
+    }
 }
 
 pub struct Never;
@@ -168,8 +171,45 @@ fn in_process() {
         let text = call("read_terminal", json!({"wait_for_output_ms": 200}));
         text.ok().filter(|t| t.contains("feito-42"))
     });
+    // What the person wrote and did not send would be lost: the restart waits, and then the agent hears that there was none.
+    let host = moe.handle();
+    let writes = |typed_text| {
+        let quiet = moe_host::orchestra::state::WindowQuiet {
+            typed_text,
+            popup_open: false,
+        };
+        host.test_call("quiet", move |h| h.set_window_quiet(quiet));
+    };
+    // A turn is running, so what it is told waits in its queue and no agent is started.
+    let key = born.session_id.clone();
+    let of = move |h: &mut moe_host::host::Host| {
+        let at = h.sessions.iter().position(|s| s.key == key);
+        at.unwrap()
+    };
+    let at = host.test_call("place", of).unwrap();
+    host.test_call("runs", move |h| h.sessions[at].running = true);
+    writes(true);
     let said = call("restart_app", json!({})).unwrap();
-    assert!(said.contains("restarts"), "{said}");
+    assert!(said.contains("written something"), "{said}");
+    let again = call("restart_app", json!({})).unwrap();
+    assert!(again.contains("already asked"), "{again}");
+    until("the agent is told", || {
+        let told = host.test_call("told", move |h| {
+            use moe_proto::SessionRead as _;
+            let queued = h.sessions[at].queued();
+            let mut texts = queued.map(|q| q.text.to_string());
+            texts.any(|t| t.contains("was not restarted"))
+        });
+        told.unwrap().then_some(())
+    });
+    assert!(restarts.try_recv().is_err(), "it did not restart");
+    // It waits for the words to be sent, not for its time to pass.
+    let said = call("restart_app", json!({})).unwrap();
+    assert!(said.contains("written something"), "{said}");
+    writes(false);
+    restarts.recv_timeout(LONG).unwrap();
+    let said = call("restart_app", json!({})).unwrap();
+    assert!(said.contains("in a moment"), "{said}");
     restarts.recv_timeout(LONG).unwrap();
 
     // One owner until this one ends, and then the store is free at once.
