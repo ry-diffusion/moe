@@ -24,6 +24,8 @@ pub enum Pane {
     Resources,
     Artifact,
     Plugin,
+    /// What the session is doing. Only the Rune app has it as a pane; here it is the inspector.
+    Activity,
 }
 
 impl Pane {

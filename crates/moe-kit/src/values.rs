@@ -279,6 +279,15 @@ pub const PIN_LINE: f32 = z(2.0);
 pub const COMMENT_W: f32 = z(360.0);
 pub const STAT_W: f32 = z(90.0);
 
+// The panes beside a conversation: `dock.rs`.
+/// A pane, or the conversation beside it, is never narrower or lower than this; a window with no room for both shows the pane alone.
+pub const PANE_MIN: f32 = z(240.0);
+pub const PANE_H_MIN: f32 = z(100.0);
+/// How far from the line between two panes it can still be taken.
+pub const SPLIT_HIT: f32 = 10.0;
+/// The share of the conversation a pane opens with.
+pub const PANE_SHARE: f32 = 0.8;
+
 // The board: `board_view.rs` and `board.rs`.
 /// A lane is at least this wide, so that a title fits; the paused one folds to a strip.
 pub const LANE_W: f32 = z(224.0);

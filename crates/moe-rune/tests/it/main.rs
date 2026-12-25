@@ -7,6 +7,7 @@ mod boundary;
 mod composer;
 mod headless;
 mod loads;
+mod panel;
 mod project;
 mod session;
 mod sidebar;

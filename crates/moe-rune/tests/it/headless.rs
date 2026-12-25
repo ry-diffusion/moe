@@ -233,6 +233,13 @@ fn every_state_is_drawn() {
             "3",
             "O card não foi movido + A coluna em que o card está",
         ),
+        ("panels", "3", "panel-tab-terminal + panel-close-changes"),
+        (
+            "panels-apart",
+            "3",
+            "panel-close-terminal + panel-close-changes + panel-close-activity",
+        ),
+        ("panels-menu", "3", "Em coluna própria + panel-popup"),
     ];
     for (scene, _) in app(state(Scenario::Ready)).spec.scenes {
         assert!(states.iter().any(|s| s.0 == *scene), "{scene} is not here");

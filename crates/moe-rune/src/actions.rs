@@ -3,7 +3,9 @@
 //! language; `tests/it/actions.rs` refuses one without words, with a shortcut already taken, or that is not where its `path` says.
 
 use moe_core::say::TranscriptView;
+use moe_core::tiles::{Pane, Placement};
 use moe_i18n::I18n;
+use moe_kit::PANE_SHARE;
 use moe_proto::client::Link;
 use moe_proto::{Command, Lane, SessionInfo};
 use rune::{KeyPlatform, Keybind, Tx};
@@ -15,6 +17,7 @@ use crate::attach;
 use crate::board;
 use crate::cards::Card;
 use crate::model::{Event, Read};
+use crate::panel;
 use crate::project;
 use crate::session;
 use crate::tree::{Filter, Row, Tab, archived, project_of, running, step_to};
@@ -31,17 +34,20 @@ pub enum Group {
     /// The board, and what is done to a card: its ⋯, a right click on it and the open card have the same.
     Board,
     Conversation,
+    /// The panes beside the conversation.
+    Panel,
     Connection,
     Window,
 }
 
 impl Group {
-    pub const ALL: [Group; 7] = [
+    pub const ALL: [Group; 8] = [
         Group::Sessions,
         Group::Session,
         Group::Project,
         Group::Board,
         Group::Conversation,
+        Group::Panel,
         Group::Connection,
         Group::Window,
     ];
@@ -53,6 +59,7 @@ impl Group {
             Group::Project => "act-group-project",
             Group::Board => "act-group-board",
             Group::Conversation => "act-group-conversation",
+            Group::Panel => "act-group-panel",
             Group::Connection => "act-group-connection",
             Group::Window => "act-group-window",
         })
@@ -306,6 +313,28 @@ const BOARD_ORCHESTRATED: Need = Need {
     shown: true,
 };
 
+/// Its words are on screen, so there is a beside.
+const TALK: Need = Need {
+    met: |s| s.model.open.is_some() && s.model.board.is_none(),
+    why: "act-no-conversation",
+    shown: false,
+};
+const SIDE: Need = Need {
+    met: |s| panel::layout(s).is_some_and(|l| !l.side_panes().is_empty()),
+    why: "act-no-panel",
+    shown: false,
+};
+const PANEL: Need = Need {
+    met: |s| panel::subject(s).is_some(),
+    why: "act-no-panel",
+    shown: false,
+};
+const PANELS: Need = Need {
+    met: |s| panel::layout(s).is_some_and(|l| l.side_panes().len() > 1),
+    why: "act-one-panel",
+    shown: true,
+};
+
 const MESSAGE: Need = Need {
     met: |s| acts::message(s).is_some(),
     why: "act-no-message",
@@ -379,6 +408,13 @@ fn moved(s: &State, down: bool) -> Option<Command> {
 fn last_done(s: &State) -> Option<u64> {
     let done = |n: &&crate::writes::Notice| matches!(n.end, End::Done { undo: Some(_) });
     s.model.notices.iter().find(done).map(|n| n.id)
+}
+
+/// Puts the pane the action is about there.
+fn place(s: &mut State, to: Placement) {
+    if let Some(pane) = panel::subject(s) {
+        panel::place(s, pane, to);
+    }
 }
 
 /// The row goes, and stays in sight and under the keyboard.
@@ -1121,6 +1157,105 @@ pub static ACTIONS: &[Action] = &[
         },
     )
     .part(1),
+    act(
+        "panel-terminal",
+        Group::Panel,
+        "mod+j",
+        &["panels", "panel-terminal"],
+        &[TALK],
+        |s, _| panel::toggle(s, Pane::Terminal),
+    )
+    .on(|s| panel::is_visible(s, Pane::Terminal)),
+    act(
+        "panel-changes",
+        Group::Panel,
+        "mod+shift+d",
+        &["panels", "panel-changes"],
+        &[TALK],
+        |s, _| panel::toggle(s, Pane::Changes),
+    )
+    .on(|s| panel::is_visible(s, Pane::Changes)),
+    act(
+        "panel-tasks",
+        Group::Panel,
+        "",
+        &["panels", "panel-tasks"],
+        &[TALK],
+        |s, _| panel::toggle(s, Pane::Tasks),
+    )
+    .on(|s| panel::is_visible(s, Pane::Tasks)),
+    act(
+        "panel-activity",
+        Group::Panel,
+        "mod+alt+i",
+        &["panels", "panel-activity"],
+        &[TALK],
+        |s, _| panel::toggle(s, Pane::Activity),
+    )
+    .on(|s| panel::is_visible(s, Pane::Activity)),
+    act(
+        "panel-hide",
+        Group::Panel,
+        "",
+        &["panels", "panel-hide"],
+        &[TALK, SIDE],
+        |s, _| {
+            if let Some(l) = panel::layout_mut(s) {
+                l.toggle_side(PANE_SHARE);
+            }
+        },
+    )
+    .on(|s| panel::layout(s).is_some_and(|l| !l.side_open()))
+    .part(1),
+    act(
+        "panel-dock",
+        Group::Panel,
+        "",
+        &["panel-place", "panel-dock"],
+        &[TALK, PANEL],
+        |s, _| place(s, Placement::Dock),
+    )
+    .on(|s| panel::is_at(s, Placement::Dock)),
+    act(
+        "panel-tile",
+        Group::Panel,
+        "",
+        &["panel-place", "panel-tile"],
+        &[TALK, PANEL],
+        |s, _| place(s, Placement::Tile),
+    )
+    .on(|s| panel::is_at(s, Placement::Tile)),
+    act(
+        "panel-popup",
+        Group::Panel,
+        "",
+        &["panel-place", "panel-popup"],
+        &[TALK, PANEL],
+        |s, _| place(s, Placement::Popup),
+    )
+    .on(|s| panel::is_at(s, Placement::Popup)),
+    act(
+        "panel-split",
+        Group::Panel,
+        "",
+        &["panel-place", "panel-split"],
+        &[TALK, PANELS],
+        |s, _| {
+            if let Some(l) = panel::layout_mut(s) {
+                l.toggle_side_split();
+            }
+        },
+    )
+    .on(|s| panel::layout(s).is_some_and(|l| l.side_split))
+    .part(1),
+    act(
+        "panel-close",
+        Group::Panel,
+        "",
+        &["panel-close"],
+        &[TALK, PANEL],
+        |s, _| place(s, Placement::Closed),
+    ),
     act(
         "conversation-find",
         Group::Conversation,
