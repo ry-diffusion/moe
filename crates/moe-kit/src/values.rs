@@ -244,6 +244,11 @@ pub const SHIMMER: f64 = 3.0;
 pub const WORD_FADE: f32 = 0.15;
 /// Enough for a soft movement, and half the work of a screen's 60.
 pub const LOOP_RATE: f32 = 30.0;
+/// The most frames a second for what moves with nobody touching it, such as a reply that arrives and the list that follows it: Rune
+/// gives the screen's own rate again at once to a click, a key or a scroll.
+pub const AMBIENT_RATE: f32 = 60.0;
+/// The same while another window has the keyboard.
+pub const UNFOCUSED_RATE: f32 = 15.0;
 /// The page above is asked for this long before the first row shows.
 pub const NEAR_TOP: f32 = z(600.0);
 /// The search in a conversation, and how strong the colour of a row it found is: the one the person is at, and the others.

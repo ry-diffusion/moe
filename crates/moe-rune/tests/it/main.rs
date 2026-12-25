@@ -12,6 +12,7 @@ mod group;
 mod headless;
 mod loads;
 mod machines;
+mod pacing;
 mod panel;
 mod panes;
 mod project;

@@ -12,7 +12,10 @@ use moe_kit::lens::LensCompositor;
 use moe_kit::motion::Feel;
 use moe_kit::talk::outgrows;
 use moe_kit::tree::Drop as DropAt;
-use moe_kit::{CHROME, PICTURE_MOST, PICTURE_SHARP, PROJECT_ICON, WINDOW, WINDOW_MIN, icons};
+use moe_kit::{
+    AMBIENT_RATE, CHROME, PICTURE_MOST, PICTURE_SHARP, PROJECT_ICON, UNFOCUSED_RATE, WINDOW,
+    WINDOW_MIN, icons,
+};
 use moe_proto::Event as Wire;
 use moe_proto::client::Client;
 use moe_proto::{Command, Lane};
@@ -1742,11 +1745,24 @@ pub fn app(state: State) -> App<State> {
     let lens = state.glass == Glass::Lens;
     let app = spec.with_state(state).chrome(CHROME);
     let app = app.on_ime(term::composed).on_frame_drawn(watch(part));
+    let app = paced(app, std::env::var(RATE_OVERRIDE).ok().as_deref());
     if lens {
         app.effect_compositor(LensCompositor::default())
     } else {
         app
     }
+}
+
+/// Another number of frames a second in the place of [`AMBIENT_RATE`], to measure with; `0` draws everything at the screen's rate again.
+const RATE_OVERRIDE: &str = "MOE_AMBIENT_FPS";
+
+/// Caps what moves with nobody touching it. What the person moves stays at the screen's rate, and a covered or minimized window draws
+/// nothing at all: Rune does both by itself.
+pub fn paced(app: App<State>, rate: Option<&str>) -> App<State> {
+    let rate = rate.and_then(|r| r.parse().ok()).unwrap_or(AMBIENT_RATE);
+    // To Rune a rate of zero is no cap.
+    app.ambient_fps(rate)
+        .unfocused_fps(UNFOCUSED_RATE.min(rate))
 }
 
 /// Limits what the pictures take on the graphics card, for the person's window. Rune then never takes away one that is on screen, and one that

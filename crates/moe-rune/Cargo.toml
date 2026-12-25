@@ -18,6 +18,9 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+rune-present.workspace = true
+
 # Made-up data only: this binary cannot reach a Host. The one that can is crates/moe-rune-app.
 [[bin]]
 name = "moe-rune-fixture"
