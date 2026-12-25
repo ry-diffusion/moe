@@ -1323,9 +1323,35 @@ pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTr
     Ok(out)
 }
 
+/// Counts, for the tests, the sessions whose stored text a load holds: `(now, the most at once)` on this thread.
+#[cfg(test)]
+struct RawHeld(usize);
+
+#[cfg(test)]
+thread_local!(static RAW_HELD: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) });
+
+#[cfg(test)]
+impl RawHeld {
+    fn new(n: usize) -> Self {
+        let (now, most) = RAW_HELD.get();
+        RAW_HELD.set((now + n, most.max(now + n)));
+        Self(n)
+    }
+}
+
+#[cfg(test)]
+impl Drop for RawHeld {
+    fn drop(&mut self) {
+        let (now, most) = RAW_HELD.get();
+        RAW_HELD.set((now - self.0, most));
+    }
+}
+
 /// The transcript of `key`; none when there is no such session.
 fn load_transcript(db: &Db, key: &String) -> moe_db::Result<Vec<LoadedTranscript>> {
     let parts = db.transcript_parts(std::slice::from_ref(key))?;
+    #[cfg(test)]
+    let _held = RawHeld::new(parts.len());
     // Per key: the stored slice bodies, kept for the seed after the fix-ups below (card #336).
     let mut bodies: std::collections::HashMap<String, (bool, Vec<String>)> = std::collections::HashMap::new();
     let mut out: Vec<LoadedTranscript> = parts
@@ -1996,6 +2022,16 @@ mod tests {
         assert_eq!((shared_with_sent(s), items_in_sync(&s.key, &s.t)), (0, true));
         snapshot_for_test(&s.key, &s.t);
         assert_eq!(shared_with_sent(s), 3);
+    }
+
+    /// MOE-1215: the stored text of a session is let go before the next one is read.
+    #[test]
+    fn a_load_holds_the_stored_text_of_one_session_at_a_time() {
+        let (_p, path, loaded) = launch_db("one-at-a-time", 4, 0);
+        let db = Db::open(&path).unwrap();
+        RAW_HELD.set((0, 0));
+        assert_eq!(load_transcripts(&db, &loaded).unwrap().len(), 4);
+        assert_eq!(RAW_HELD.get(), (0, 1), "(held after the load, the most at once)");
     }
 
     /// MOE-1215: closing and opening again brings back every message, the ones changed or added after a load too.
