@@ -6,7 +6,7 @@ use std::path::Path;
 
 use moe_db::{Card, NewCard};
 use moe_host::store;
-use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardNote, CardStart, CardView, Command, CouncilDecisions, CouncilPick, DesignRef, ErrorCode, Lane, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, ProjectRules, Reason, Reply, StartState, TeamPick, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardNote, CardStart, CardView, Command, CouncilDecisions, CouncilPick, DesignRef, Engines, ErrorCode, Lane, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, ProjectRules, Reason, Reply, StartState, TeamPick, Watchers};
 
 use super::stage2_1124::{Rig, rig, s};
 
@@ -362,6 +362,16 @@ fn the_worker_limit_of_each_machine_is_read_and_set() {
         assert_eq!(settings(r, p).global_worker_limit, 6, "the limit of the project's machine");
         r.refused(set("box-1175", 65), ErrorCode::BadRequest, Reason::LimitInvalid);
         r.refused(set("nowhere", 2), ErrorCode::NotFound, Reason::MachineNotFound);
+    });
+}
+
+/// Card MOE-1219: the engines and their models are read with no session, and no account is told to who only reads.
+#[test]
+fn the_engines_and_their_models_are_read_with_no_session() {
+    both("engines", |r, _| {
+        let Ok(Reply::Engines(Engines { engines })) = r.ask(Command::ListEngines) else { panic!("no engines") };
+        assert_eq!(engines.iter().map(|e| e.agent.as_str()).collect::<Vec<_>>(), moe_acp::AgentKind::ALL.map(|a| a.code()));
+        assert!(engines.iter().all(|e| !e.name.is_empty() && e.accounts.is_empty()), "{engines:?}");
     });
 }
 

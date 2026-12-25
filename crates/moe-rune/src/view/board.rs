@@ -8,7 +8,7 @@ use moe_core::text::{clean_status_line, model_label};
 use moe_kit::board::{self as look, Lane as LaneLook};
 use moe_kit::button::{button, quiet, quiet_icon};
 use moe_kit::containers::empty;
-use moe_kit::controls::Tone;
+use moe_kit::controls::{Tone, tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::menu::Anchor;
 use moe_kit::motion::still;
@@ -58,7 +58,11 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .gap(SP_3)
         .scroll(ScrollSpec::default())
         .child(head(s, k, name))
-        .children(body(s, k));
+        .children(if s.sheets.decisions {
+            vec![orchestrator(s, k), super::sheets::decisions(s, k, &project)]
+        } else {
+            body(s, k)
+        });
     col()
         .key("board-page")
         .grow(1.0)
@@ -102,10 +106,30 @@ pub(super) fn board_in(s: &State, k: &Kit, project: &str) -> Option<El> {
     Some(button.help_keys(a.keycaps(KeyPlatform::current())))
 }
 
+/// The sheets, each about one subject.
+const SHEETS: [&str; 6] = [
+    "board-queue",
+    "board-team",
+    "board-autopilot",
+    "board-rules",
+    "board-base",
+    "board-watch",
+];
+
+/// The cards or the decisions.
+fn pages(s: &State, k: &Kit) -> El {
+    let decisions = actions::find("board-decisions").map(|a| a.name(&s.i18n));
+    let labels = [s.i18n.t("rune-board-cards"), decisions.unwrap_or_default()];
+    let on = usize::from(s.sheets.decisions);
+    tabs(k, "board-pages", &labels, on, |s: &mut State, at, tx| {
+        crate::sheets::turn(s, tx.clock(), at == 1);
+    })
+}
+
 fn head(s: &State, k: &Kit, name: String) -> El {
     let i = &s.i18n;
     let name = look::title(k, name);
-    let limits = s.model.settings.shown().filter(|_| s.board.details);
+    let limits = s.model.board_settings().filter(|_| s.board.details);
     let limits = limits.map(|of| {
         let cards = board::cards(s);
         let at_work = cards.iter().filter(|c| c.in_wip()).count();
@@ -127,15 +151,26 @@ fn head(s: &State, k: &Kit, name: String) -> El {
     } else {
         "plain-details"
     });
+    // With no room beside the name, they go to the next line together.
+    let sheets = SHEETS.iter().filter_map(|id| {
+        let words = actions::find(id)?.name(i);
+        worded(s, k, id, words)
+    });
+    let sheets = row()
+        .min_w(0.0)
+        .flex_wrap()
+        .items_center()
+        .children(sheets)
+        .children(worded(s, k, "board-details", details));
     row()
         .w_full()
         .flex_wrap()
         .gap(SP_2)
         .items_center()
         .child(name)
+        .child(pages(s, k))
         .children(limits)
-        .child(el().grow(1.0))
-        .children(worded(s, k, "board-details", details))
+        .child(sheets)
 }
 
 /// What is under the head: the lanes, or why there are none yet.

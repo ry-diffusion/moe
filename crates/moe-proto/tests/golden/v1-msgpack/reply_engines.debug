@@ -1,0 +1,30 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Engines(
+            Engines {
+                engines: [
+                    Engine {
+                        agent: "claude",
+                        name: "Claude Code",
+                        models: [
+                            ModelOpt {
+                                id: "some-model",
+                                name: "Some model",
+                                efforts: [],
+                            },
+                        ],
+                        accounts: [],
+                    },
+                ],
+            },
+        ),
+    },
+}

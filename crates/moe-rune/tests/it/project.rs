@@ -543,7 +543,12 @@ fn what_is_only_for_this_computer_is_off_on_a_remote_one_and_says_why() {
         ),
         (
             "project-more-/exemplo/proj-a",
-            &["project-move", "project-edit", "project-remove"],
+            &[
+                "project-move",
+                "project-edit",
+                "project-migrate",
+                "project-remove",
+            ],
             &["project-branch", "project-open", "project-stop"],
         ),
         (

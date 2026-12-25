@@ -56,6 +56,7 @@ phosphor! {
     PAPER_PLANE_TILT "paper-plane-tilt",
     PENCIL_SIMPLE "pencil-simple",
     PLAY "play",
+    MINUS "minus",
     PLUS "plus",
     SHIELD "shield",
     SIDEBAR_SIMPLE "sidebar-simple",
