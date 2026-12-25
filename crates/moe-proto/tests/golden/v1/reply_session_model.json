@@ -1,0 +1,38 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "session_upserted",
+  "data": {
+    "session": {
+      "session_id": "a1b2c3",
+      "title": "Fix the parser",
+      "agent": "claude",
+      "cwd": "/work/demo",
+      "status": "running",
+      "parent": "d4e5f6",
+      "plan": [
+        {
+          "content": "Read the tests",
+          "status": "done"
+        },
+        {
+          "content": "Fix it",
+          "status": "running"
+        }
+      ],
+      "last_message": "Working on it.",
+      "turns": 3,
+      "tokens": 12345,
+      "place": {
+        "role": "worker",
+        "card": null,
+        "project": null,
+        "archived": false,
+        "waiting": false,
+        "in_chats": false,
+        "model": "claude-sonnet-5"
+      }
+    }
+  }
+}

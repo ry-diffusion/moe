@@ -16,6 +16,8 @@ Envelope {
                 layout: None,
                 names: {},
                 codes: {},
+                person: None,
+                icons: {},
             },
         ),
     },

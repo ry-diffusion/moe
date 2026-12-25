@@ -18,6 +18,8 @@ Envelope {
                     "/work/demo": "Demo",
                 },
                 codes: {},
+                person: None,
+                icons: {},
             },
         ),
     },

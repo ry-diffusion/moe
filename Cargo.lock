@@ -5819,6 +5819,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "futures",
+ "imagesize 0.14.0",
  "jiff 1.0.3",
  "keyring",
  "libc",

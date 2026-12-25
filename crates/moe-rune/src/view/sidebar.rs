@@ -8,7 +8,8 @@ use moe_kit::controls::{Tone, icon_tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::motion::still;
 use moe_kit::tree::{
-    Drop, Of, Sign, TreeRow, caret, caret_button, dot, on_hover, tree_note, tree_row,
+    Drop, Of, Sign, TreeRow, caret, caret_button, off_hover, on_hover, tree_note, tree_row,
+    working_dot,
 };
 use moe_kit::{
     BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GLYPH_LG, GLYPH_MD, IC_MD, LEAD_MD, LINE, ROW_GAP,
@@ -30,7 +31,7 @@ use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::project;
 use crate::session;
-use crate::tree::{Filter, Mark, Row, Tab, drop_on, folder};
+use crate::tree::{Filter, Mark, Row, Tab, Times, drop_on, folder};
 
 const FILTER: &str = "filter";
 const TREE: &str = "sessions";
@@ -187,7 +188,7 @@ fn name(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         row()
             .gap(SP_1)
             .items_center()
-            .child(dot(k, Tone::Accent))
+            .child(working_dot(k))
             .child(words)
     });
     // The button has a space of its own around the words, so they start where the rows do.
@@ -342,6 +343,19 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
         Row::Project { path, .. } => branch_of(s, path),
         _ => None,
     };
+    // Said here, so a row is drawn again when the words for its time change.
+    let said = match line {
+        Row::Session { times, .. } | Row::Project { times, .. } => clock(*times, unix_now()),
+        _ => Default::default(),
+    };
+    let over = match line {
+        Row::Project { path, .. } => s.over.as_ref() == Some(path),
+        _ => false,
+    };
+    let logo = match line {
+        Row::Project { path, .. } => logo_of(s, path),
+        _ => None,
+    };
     let look = (
         line,
         shows.is_some() && s.model.open.as_ref() == shows,
@@ -353,11 +367,15 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
             && actions::find("session-new").is_some_and(|a| a.blocked(s).is_some()),
         more_of(s, line).is_some_and(|m| m.2),
         branch,
+        said.clone(),
+        over,
+        logo.is_some(),
     );
+    let (open_here, picked) = (look.1, look.4);
     let theme = (k.dark, s.feel, s.reduce_motion, s.i18n.lang.code());
     memo(format!("memo-{key}"), (look, theme), || {
         built();
-        let drawn = draw(s, k, line, (look.1, look.4), saving, drop);
+        let drawn = draw(s, k, line, (open_here, picked), saving, drop, &said, logo);
         match line {
             Row::Section { .. } => col().w_full().pt(SP_2).child(drawn),
             _ => drawn,
@@ -365,11 +383,37 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
     })
 }
 
+pub(super) fn unix_now() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// How long ago something happened in a row, and when its usage limit ends, as words.
+type Said = (Option<String>, Option<String>);
+
+fn clock(times: Times, now: i64) -> Said {
+    let ago = times
+        .last
+        .map(|at| moe_core::text::elapsed(u64::try_from(now - at).unwrap_or(0)));
+    let reset = times
+        .asleep_until
+        .filter(|&until| until > now)
+        .map(|until| moe_core::sleep::clock(until, None));
+    (ago, reset)
+}
+
+/// The logo of a project, once it was read and decoded.
+fn logo_of<'a>(s: &'a State, path: &str) -> Option<&'a rune::Image> {
+    let sha = s.model.grouped()?.icons.get(path)?;
+    let image = s.images.get(&crate::talk::Picture::Content(sha.clone()))?;
+    image.is_ready().then_some(image)
+}
+
 fn sign_of(mark: Mark) -> Option<Sign> {
     match mark {
         Mark::Quiet => None,
         Mark::Finished => Some(Sign::Check),
-        Mark::Working => Some(Sign::Dot(Tone::Accent)),
+        Mark::Working => Some(Sign::Working),
         Mark::Waiting => Some(Sign::Dot(Tone::Warning)),
     }
 }
@@ -381,6 +425,8 @@ fn draw(
     (selected, picked): (bool, bool),
     saving: bool,
     drop: Option<Drop>,
+    (ago, reset): &Said,
+    logo: Option<&rune::Image>,
 ) -> El {
     let i = &s.i18n;
     let key = line.key();
@@ -419,6 +465,7 @@ fn draw(
             folded,
             mark,
             own,
+            times,
             ..
         } => {
             said.extend(in_words(*mark));
@@ -431,7 +478,27 @@ fn draw(
                 more_button(s, k, line),
             ];
             let parts = parts.into_iter().flatten();
-            end = Some(row().items_center().children(parts));
+            // At work, its dot says so; at rest, the time does (`moe-ui`, `sidebar.rs`, `project_row`).
+            let ago = ago.clone().filter(|_| *own != Mark::Working).map(|words| {
+                let ago = text(words).font(k.ty.small).color(k.c.text_faint).nowrap();
+                // Under the pointer the buttons come in at the end and the time stays before them. Reached by the keyboard only, the
+                // buttons are over the time, which gives way.
+                if s.over.as_ref() == Some(path) {
+                    ago
+                } else {
+                    off_hover(ago)
+                }
+            });
+            let actions = row().items_center().children(parts);
+            end = Some(if s.over.as_ref() == Some(path) {
+                row().gap(SP_2).items_center().children(ago).child(actions)
+            } else {
+                row()
+                    .items_center()
+                    .justify_end()
+                    .children(ago)
+                    .child(actions.pin(None, Some(0.0), Some(0.0), Some(0.0)))
+            });
             let of = key.clone();
             let folds = i.t(if *folded {
                 "proj-expand"
@@ -444,6 +511,8 @@ fn draw(
                 s.send(tx.clock(), Event::Fold(of.clone()));
             }));
             TreeRow {
+                reset: reset.clone(),
+                failed: times.failed && *own != Mark::Working,
                 sign: shut(folded, mark).or(sign_of(*own)),
                 ..TreeRow::new(Of::Project(folder(path).into()), name.clone())
             }
@@ -472,6 +541,8 @@ fn draw(
             worker,
             agent,
             fresh,
+            model,
+            times,
             mark,
             archived,
             ..
@@ -486,6 +557,9 @@ fn draw(
             }
             said.push(words.clone());
             said.extend(card.as_ref().map(|c| c.0.clone()));
+            // The line has no room for it beside the words that call or the limit; the name read out keeps it.
+            let model = model.as_deref().map(moe_core::text::model_label);
+            said.extend(model.clone());
             if *archived {
                 said.push(i.t("rune-archived"));
             }
@@ -497,10 +571,28 @@ fn draw(
             let waits = *mark == Mark::Waiting;
             // One that is still says whether it has done anything, as in the current interface.
             let still = if *fresh { Tone::Neutral } else { Tone::Success };
+            if times.failed {
+                said.push(i.t("rune-failed-mark"));
+            }
+            // Red says more than the check of what finished; what waits for the person says more than red.
+            let sign = match mark {
+                Mark::Working | Mark::Waiting => sign_of(*mark),
+                _ if times.failed => Some(Sign::Dot(Tone::Danger)),
+                _ => sign_of(*mark),
+            };
+            // The second line of a card's agent writes only what asks for an action, as the current one does; the dot says the rest,
+            // and the name read out keeps the word.
+            let failed = *worker && times.failed && !matches!(mark, Mark::Working | Mark::Waiting);
+            let calls = waits
+                .then_some(words)
+                .or_else(|| failed.then(|| i.t("rune-failed-mark")));
             TreeRow {
-                sign: sign_of(*mark).or(Some(Sign::Dot(still))),
-                note: (*worker && !waits).then(|| words.clone()),
-                calls: waits.then_some(words),
+                failed,
+                sign: sign.or(Some(Sign::Dot(still))),
+                model,
+                reset: reset.clone(),
+                ago: ago.clone(),
+                calls,
                 ..TreeRow::new(of, title.clone())
             }
         }
@@ -527,7 +619,7 @@ fn draw(
         said: said.join(", "),
         ..look
     };
-    wired(tree_row(k, TREE, &key, &look, fold, end), line, key)
+    wired(tree_row(k, TREE, &key, &look, fold, logo, end), line, key)
 }
 
 /// What is carried while a row is dragged: its key.

@@ -105,6 +105,23 @@ pub const PAD_AGENT: f32 = z(26.0);
 pub const PAD_MORE: f32 = z(49.0);
 /// The dot at the end of a row.
 pub const DOT_ROW: f32 = SP_1;
+/// The clock before the time a usage limit ends.
+pub const RESET_ICON: f32 = z(11.0);
+/// How the dot of what is at work breathes (`sidebar_list.rs`, `pulse_animation`): gpui's `pulsating_between(0.4, 1.)` over a second, in
+/// eight steps. These are its values at each step, and the curve in between is never drawn.
+pub const PULSE_PERIOD: f32 = 1.0;
+pub const PULSE_STEPS: f32 = 8.0;
+pub const PULSE: [(f32, f32); 9] = [
+    (0.0, 0.7),
+    (0.125, 0.859),
+    (0.25, 1.0),
+    (0.375, 0.859),
+    (0.5, 0.7),
+    (0.625, 0.541),
+    (0.75, 0.4),
+    (0.875, 0.541),
+    (1.0, 0.7),
+];
 /// The icon of a chat, and the bar beside the open session.
 pub const CHAT_ICON: f32 = z(15.0);
 pub const MARK_LEFT: f32 = z(1.0);
@@ -707,6 +724,12 @@ mod tests {
         ),
         ("avatar", "sidebar_footer.rs", "AVATAR: f32 = ", AVATAR),
         (
+            "reset icon",
+            "sidebar.rs",
+            "icon(ph!(\"clock\"), ",
+            RESET_ICON,
+        ),
+        (
             "avatar radius",
             "sidebar_footer.rs",
             "AVATAR_RADIUS: f32 = ",
@@ -820,6 +843,29 @@ mod tests {
             assert!(
                 (points - ours).abs() < 0.001,
                 "{what}: {points}, not {ours}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_dot_breathes_as_the_current_one() {
+        let Some(list) = old("sidebar_list.rs") else {
+            return;
+        };
+        for said in [
+            "Duration::from_millis(1000)",
+            "pulsating_between(0.4, 1.)",
+            "with_steps(8)",
+        ] {
+            assert!(list.contains(said), "sidebar_list.rs no longer has {said}");
+        }
+        for (at, value) in PULSE {
+            let t = (at * std::f32::consts::TAU).sin();
+            let breath = (t * t * t + t) / 2.0;
+            let theirs = 0.4 + 0.6 * (breath + 1.0) / 2.0;
+            assert!(
+                (theirs - value).abs() < 0.001,
+                "{at}: {theirs}, not {value}"
             );
         }
     }

@@ -60,6 +60,7 @@ fn page(id: u64, base: usize, items: Vec<Item>) -> Event {
             total,
             has_more: base > 0,
             loaded: true,
+            ..TranscriptPage::default()
         },
     )
 }

@@ -101,7 +101,7 @@ impl Host {
     pub fn read_command(&self, cmd: &Command, caller: Option<u64>, board_version: u64) -> Result<Reply, Failure> {
         match cmd {
             Command::Ping => Ok(Reply::Pong),
-            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()), names: self.project_names.clone(), codes: self.project_codes() }.into()),
+            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect(), layout: (!self.sidebar_layout.is_default()).then(|| self.sidebar_layout.clone()), names: self.project_names.clone(), codes: self.project_codes(), person: person(), icons: self.project_logos() }.into()),
             Command::ListSessions { all, status, project, session_id } => {
                 let status = match status {
                     Some(s) => Some(status_code(*s).ok_or_else(|| ProtoError::new(ErrorCode::BadRequest, "unknown status"))?),
@@ -129,7 +129,8 @@ impl Host {
                 let end = before.unwrap_or(total).min(total);
                 let start = end.saturating_sub((*limit).min(PAGE_MAX));
                 let items: Vec<IndexedItem> = s.t.items.range(start..end).enumerate().map(|(i, item)| IndexedItem { index: start + i, item: item.clone() }).collect();
-                Ok(TranscriptPage { items, total, has_more: start > 0, loaded: s.transcript_loaded }.into())
+                let extras = page_extras(s, &items);
+                Ok(TranscriptPage { items, total, has_more: start > 0, loaded: s.transcript_loaded, ..extras }.into())
             }
             Command::GetSessionDigest { session_id } => {
                 let id = self.resolve_session(session_id, caller).map_err(not_found)?;
@@ -195,6 +196,45 @@ impl Host {
         let id = self.resolve_session(key, None).ok()?;
         self.sessions.iter().find(|s| s.id == id && !s.transcript_loaded).map(|s| s.id)
     }
+}
+
+/// The tests never ask the system who runs them.
+fn person() -> Option<String> {
+    (!cfg!(any(test, feature = "test-support"))).then(moe_core::person::of_this_computer).flatten()
+}
+
+/// What a page says of its items besides the items themselves (card MOE-1179).
+fn page_extras(s: &crate::session::Session, items: &[IndexedItem]) -> TranscriptPage {
+    let mut out = TranscriptPage::default();
+    let mut mine = Vec::new();
+    for IndexedItem { index, item } in items {
+        let pictures: &[moe_core::Img] = match item {
+            moe_core::Item::User { images, system, .. } => {
+                if system.is_none() {
+                    mine.push(*index);
+                }
+                images
+            }
+            moe_core::Item::Agent { images, .. } => images,
+            moe_core::Item::Tool(t) => &t.images,
+            moe_core::Item::Artifact { id, version } => {
+                out.artifacts.extend(s.t.artifacts.iter().find(|a| a.id == *id && a.version == *version).cloned());
+                &[]
+            }
+            _ => &[],
+        };
+        for img in pictures {
+            // A picture that was not read back from the store yet has no bytes to measure.
+            if let Ok(size) = imagesize::blob_size(&img.bytes) {
+                out.image_sizes.insert(img.sha256().to_string(), (size.width as u32, size.height as u32));
+            }
+        }
+    }
+    if !mine.is_empty() {
+        let kept = crate::checkpoint::indexes(&s.cwd, &s.key);
+        out.checkpoints = mine.into_iter().filter(|i| kept.contains(i)).collect();
+    }
+    out
 }
 
 #[cfg(test)]

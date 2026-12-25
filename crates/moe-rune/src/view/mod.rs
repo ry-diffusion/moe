@@ -318,6 +318,7 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Places(_)
         | Read::Notices
         | Read::Picture(_)
+        | Read::Logo(_)
         | Read::Tasks(_)
         | Read::Found(..)
         | Read::Output(..)

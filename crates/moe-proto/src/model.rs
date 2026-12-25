@@ -107,6 +107,25 @@ pub struct SessionPlace {
     pub waiting: bool,
     /// Its folder is the one of the chats, which is no project.
     pub in_chats: bool,
+    /// Unix seconds of the last thing that happened in it (card MOE-1179); `None` for one that was never used. This and what follows are
+    /// additive in v1 and left out when there is nothing to say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_activity: Option<i64>,
+    /// Unix seconds of when the account of its agent wakes, when the usage limit holds back work of this session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asleep_until: Option<i64>,
+    /// The model it runs on; `None` for the engine's own pick.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Its agent failed to start or to go on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    /// Why, in the words of the last error of the conversation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// Unix seconds of when the answer being written started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_started: Option<i64>,
 }
 
 /// The board's lanes (`board_move.lane`).

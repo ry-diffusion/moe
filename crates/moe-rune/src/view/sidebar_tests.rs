@@ -52,6 +52,70 @@ fn only_the_rows_that_change_are_drawn_again() {
     assert!((5..60).contains(&scrolled), "{scrolled} of {rows} rows");
 }
 
+/// The whole list of the made-up data, tall enough for every row of it.
+fn tall(reduce_motion: bool) -> Runtime<State> {
+    let host = TestHost::new(Scenario::Ready);
+    let mut state = window(vec![host.named("a")]);
+    state.reduce_motion = reduce_motion;
+    let mut rt = app(state).headless_runtime((1200.0, 2400.0), Env::new(false, 1.0));
+    run(&mut rt, 90);
+    rt
+}
+
+fn breathing(rt: &Runtime<State>) -> usize {
+    let all = rt.elements().into_iter();
+    all.filter(|e| !e.exiting && e.loop_phase.is_some()).count()
+}
+
+#[test]
+fn the_dots_of_what_is_at_work_breathe_and_hold_still_with_reduce_motion() {
+    assert!(breathing(&tall(false)) > 0);
+    assert_eq!(breathing(&tall(true)), 0);
+}
+
+/// The times the rows say grow old by themselves: with nothing happening the list is looked at again after half a minute.
+#[test]
+fn the_times_of_the_rows_are_said_again_every_half_minute() {
+    let mut rt = tall(true);
+    let before = rt.state.model.rows_rev;
+    run(&mut rt, 20 * 60);
+    assert_eq!(rt.state.model.rows_rev, before, "before its time");
+    run(&mut rt, 15 * 60);
+    assert_ne!(rt.state.model.rows_rev, before);
+}
+
+/// Card MOE-1179: what the Host says of a session, a project and the person is on the screen.
+#[test]
+fn the_rows_say_the_time_the_limit_the_model_the_failure_and_the_name() {
+    let rt = tall(false);
+    let said = |words: &str| {
+        rt.elements().iter().any(|e| {
+            e.text.as_deref() == Some(words)
+                || e.label.as_deref().is_some_and(|l| l.contains(words))
+        })
+    };
+    let limit = rt.state.model.listed()[5]
+        .place
+        .as_ref()
+        .and_then(|p| p.asleep_until)
+        .expect("made-up data");
+    for words in [
+        "2m",
+        "18m",
+        "Sonnet 5",
+        "Eu",
+        &moe_core::sleep::clock(limit, None),
+    ] {
+        assert!(said(words), "{words} is not on the screen");
+    }
+    let failed = rt.state.i18n.t("rune-failed-mark");
+    assert!(said(&failed), "no row says that it failed");
+    assert!(
+        rt.state.model.logos.values().any(|l| l.shown().is_some()),
+        "the logo of the first project did not come"
+    );
+}
+
 /// The task `nextest` with `--run-ignored only -E 'test(measure_the_sidebar)' --no-capture`.
 #[test]
 #[ignore = "a measurement, not a check"]

@@ -44,6 +44,7 @@ fn page(id: u64, text: &str) -> Event {
             total: 8,
             has_more: true,
             loaded: true,
+            ..TranscriptPage::default()
         }
         .into(),
     })

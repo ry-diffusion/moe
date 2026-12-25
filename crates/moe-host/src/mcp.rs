@@ -66,6 +66,17 @@ pub fn check_role(tool: &str, args: &Value, role: &str) -> Result<(), String> {
     crate::orchestra::cards::tool_allowed(role, tool, from_lane.as_deref(), args["lane"].as_str())
 }
 
+fn unix(t: std::time::SystemTime) -> i64 {
+    t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+fn last_error(s: &Session) -> Option<String> {
+    s.t.items.iter().rev().find_map(|it| match it {
+        moe_core::Item::Error { text } => Some(cut_text(text, crate::mcp_rules::LAST_MESSAGE_CUT)),
+        _ => None,
+    })
+}
+
 /// An agent asks for a session to talk to it: the place in the lists is only words it would pay for.
 fn for_agents(info: moe_proto::SessionInfo) -> moe_proto::SessionInfo {
     moe_proto::SessionInfo { place: None, ..info }
@@ -171,7 +182,39 @@ impl Host {
             archived: s.archived,
             waiting: s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none())),
             in_chats: s.cwd == crate::settings::data_dir().join("chats"),
+            // The same rows that say it in the current interface.
+            last_activity: s.has_activity().then(|| unix(s.last_activity)),
+            asleep_until: self.held_until(s),
+            model: s.model.clone(),
+            failed: s.failed,
+            failure: s.failed.then(|| last_error(s)).flatten(),
+            turn_started: s.turn_started.map(|t| moe_db::now() - t.elapsed().as_secs() as i64),
         }
+    }
+
+    /// When the account wakes, for a session with work that waits for it: a quota belongs to the whole account, so the rows with nothing
+    /// to do say nothing (`moe-ui`, `sidebar.rs`, `row_reset`).
+    pub(crate) fn held_until(&self, s: &Session) -> Option<i64> {
+        if self.sleeps.is_empty() || s.archived || !(s.working() || s.sleep_cut || moe_proto::SessionRead::has_unsent(s)) {
+            return None;
+        }
+        self.sleep_until_of(s).filter(|&until| until > moe_db::now())
+    }
+
+    /// Whether what a list shows of a session differs from what its followers were told. Read every step for every session, so it
+    /// copies nothing.
+    pub(crate) fn place_moved(&self, s: &Session, told: Option<&moe_proto::SessionPlace>) -> bool {
+        // `waiting` and `failure` move with the items; the card's project does not change.
+        told.is_none_or(|p| {
+            p.archived != s.archived
+                || p.card != s.card_id
+                || p.role != s.role
+                || p.model != s.model
+                || p.failed != s.failed
+                || p.last_activity.is_some_and(|at| at != unix(s.last_activity))
+                || p.turn_started.is_some() != s.turn_started.is_some()
+                || p.asleep_until != self.held_until(s)
+        })
     }
 
     pub fn session_json(&self, s: &Session, cut: Option<usize>) -> Value {
@@ -287,4 +330,48 @@ mod tests {
         assert_eq!(h.may_dismiss(None, 9).unwrap_err(), "no such session");
         assert_eq!(h.project_of(9), None);
     }
+    /// A host with one session that has something of each of what a list shows of it (card MOE-1179).
+    fn with_a_troubled_session(cwd: &std::path::Path) -> Host {
+        let mut h = Host::new();
+        let mut s = Session::new(1, moe_acp::AgentKind::Claude, cwd.to_path_buf(), moe_core::Level::default());
+        s.key = "k1".into();
+        s.role = "worker".into();
+        s.model = Some("claude-sonnet-5".into());
+        s.failed = true;
+        s.sleep_cut = true;
+        s.turn_started = Some(std::time::Instant::now());
+        s.t.items.push(moe_core::Item::User { text: "go".into(), images: vec![], files: vec![], at: 1, system: None });
+        s.t.items.push(moe_core::Item::Error { text: "no agent".into() });
+        h.sessions.push(s);
+        h
+    }
+
+    #[test]
+    fn a_list_is_told_of_the_time_the_model_and_the_trouble_and_an_agent_is_not() {
+        let mut h = with_a_troubled_session(&std::env::temp_dir());
+        let place = h.session_data(1).unwrap().place.unwrap();
+        assert!(place.last_activity.is_some() && place.turn_started.is_some());
+        assert_eq!((place.model.as_deref(), place.failed, place.failure.as_deref()), (Some("claude-sonnet-5"), true, Some("no agent")));
+        assert_eq!(place.asleep_until, None, "no limit is out");
+        assert!(!h.place_moved(&h.sessions[0], Some(&place)));
+        h.sessions[0].model = None;
+        assert!(h.place_moved(&h.sessions[0], Some(&place)), "another model is told");
+        let said = h.session_json(&h.sessions[0], None).to_string();
+        for field in ["place", "last_activity", "asleep_until", "\"model\"", "failed", "failure", "turn_started", "no agent"] {
+            assert!(!said.contains(field), "an agent reads {field}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_usage_limit_is_said_of_a_session_with_work_that_waits_for_it() {
+        let mut h = with_a_troubled_session(&std::env::temp_dir());
+        let key = moe_core::sleep::key(h.sessions[0].agent.code(), None);
+        let until = moe_db::now() + 3600;
+        h.sleeps = moe_core::sleep::Sleeps::from_json(&format!("{{{}:{until}}}", serde_json::to_string(&key).unwrap()));
+        assert_eq!(h.session_data(1).unwrap().place.unwrap().asleep_until, Some(until));
+        h.sessions[0].sleep_cut = false;
+        h.sessions[0].turn_started = None;
+        assert_eq!(h.session_data(1).unwrap().place.unwrap().asleep_until, None, "nothing of it waits");
+    }
+
 }

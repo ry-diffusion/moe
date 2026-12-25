@@ -18,6 +18,8 @@ Envelope {
                 codes: {
                     "/work/demo": "ZED",
                 },
+                person: None,
+                icons: {},
             },
         ),
     },

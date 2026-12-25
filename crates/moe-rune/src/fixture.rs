@@ -160,8 +160,17 @@ pub fn projects() -> ProjectsReply {
         codes: [(PROJECTS[0], "EXA"), (PROJECTS[1], "PRB")]
             .map(|(p, c)| (p.to_string(), c.to_string()))
             .into(),
+        person: Some("Eu".into()),
+        icons: [(
+            PROJECTS[0].to_string(),
+            crate::talk::drawing(LOGO).sha256().to_string(),
+        )]
+        .into(),
     }
 }
+
+/// The logo of the first project.
+const LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" fill="#2a753e"/><path d="M16 44 32 16 48 44Z" fill="#ffffff"/></svg>"##;
 
 /// What this Host has of projects and sessions.
 fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
@@ -172,6 +181,7 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
             let projects = ProjectsReply {
                 projects: (0..20).map(path).collect(),
                 layout: None,
+                icons: Default::default(),
                 ..projects()
             };
             let one = |i: usize| SessionInfo {
@@ -542,6 +552,17 @@ impl TestHost {
             connected: 0,
             opened: 0,
         })))
+    }
+
+    /// The same Host with nothing at work, so that no dot breathes.
+    pub fn at_rest(self) -> Self {
+        self.with(|h| {
+            for s in &mut h.sessions {
+                s.status = SessionStatus::Idle;
+                s.plan.clear();
+            }
+        });
+        self
     }
 
     pub fn named(&self, name: &str) -> Connection {
@@ -1115,12 +1136,23 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
                 total,
                 has_more: start > 0,
                 loaded: true,
+                ..TranscriptPage::default()
             }
             .into())
         }
         // The files the agent gave; one of them is gone.
         (Command::GetBlob { path: Some(p), .. }, _) if p.contains("sumiu") => {
             Err(ProtoError::new(ErrorCode::NotFound, "gone"))
+        }
+        (Command::GetBlob { sha256, .. }, _) if *sha256 == crate::talk::drawing(LOGO).sha256() => {
+            Ok(moe_proto::BlobData {
+                mime: "image/svg+xml".into(),
+                data: crate::talk::drawing(LOGO).to_block()["data"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+            }
+            .into())
         }
         (Command::GetBlob { .. }, _) => Ok(kinds::blob().into()),
         (Command::FindMentions { query, .. }, _) => Ok(Mentions {
@@ -1246,6 +1278,12 @@ pub fn cards() -> Vec<CardView> {
     ]
 }
 
+/// Unix seconds of this many minutes ago.
+fn ago(minutes: i64) -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0)) - minutes * 60
+}
+
 pub fn session(i: usize) -> SessionInfo {
     const TITLES: [&str; 6] = [
         "Revisar a navegação",
@@ -1286,6 +1324,13 @@ pub fn session(i: usize) -> SessionInfo {
             archived: i == 3,
             waiting: i == 2,
             in_chats: i == 4,
+            // Minutes, hours and days ago; one failed, one waits for its usage limit.
+            last_activity: Some(ago([2, 18, 45, 180, 660, 3000, 20, 90][i % 8])),
+            asleep_until: (i == 5).then(|| ago(-90)),
+            model: card.map(|_| "claude-sonnet-5".into()),
+            failed: i == 1,
+            failure: (i == 1).then(|| "O agente não respondeu.".into()),
+            turn_started: i.is_multiple_of(5).then(|| ago(1)),
         }),
     }
 }

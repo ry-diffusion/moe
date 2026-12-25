@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "transcript_page",
+    "data": {
+      "items": [
+        {
+          "index": 0,
+          "item": {
+            "Agent": {
+              "text": "Done.",
+              "images": []
+            }
+          }
+        }
+      ],
+      "total": 1,
+      "has_more": false,
+      "loaded": true,
+      "image_sizes": {
+        "0000000000000000000000000000000000000000000000000000000000000000": [
+          640,
+          480
+        ]
+      }
+    }
+  }
+}

@@ -263,10 +263,10 @@ fn github_board() -> GithubBoard {
 fn replies() -> Vec<Reply> {
     let item = || IndexedItem { index: 4, item: Item::Agent { text: s("Done."), images: vec![] } };
     vec![
-        Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names: Default::default(), codes: Default::default() }),
+        Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names: Default::default(), codes: Default::default(), person: None, icons: Default::default() }),
         Reply::Sessions(SessionsReply { note: Some(s("1 of 3 sessions shown")), sessions: vec![session()] }),
         Reply::Session(SessionReply { session: session(), items: vec![item()], loaded: true }),
-        Reply::TranscriptPage(TranscriptPage { items: vec![item()], total: 5, has_more: true, loaded: true }),
+        Reply::TranscriptPage(TranscriptPage { items: vec![item()], total: 5, has_more: true, loaded: true, ..Default::default() }),
         Reply::SessionDigest(SessionDigest {
             total: 120,
             agent_tools: vec![IndexedTool { index: 3, tool: moe_core::Tool { id: s("t1"), title: s("Agent: explore"), kind: s("other"), status: moe_core::ToolStatus::Done, command: None, output: s(""), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] } }],
@@ -445,7 +445,7 @@ fn the_project_codes_are_additive() {
     golden("command_edit_project_code", &cmd(Command::EditProject { project: s("/work/demo"), name: None, icon: None, code: Some(s("ZED")) }));
     golden("event_error_code_taken", &ev(Event::Error { id: Some(RequestId(1)), error: ProtoError::because(ErrorCode::Conflict, Reason::CodeTaken, "the code ZED already belongs to another project") }));
     let codes = [(s("/work/demo"), s("ZED"))].into_iter().collect();
-    golden("reply_projects_codes", &ev(Event::Reply { id: RequestId(1), reply: Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names: Default::default(), codes }) }));
+    golden("reply_projects_codes", &ev(Event::Reply { id: RequestId(1), reply: Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names: Default::default(), codes, person: None, icons: Default::default() }) }));
     golden("reply_card_code", &ev(Event::Reply { id: RequestId(1), reply: Reply::Card(Box::new(CardView { code: s("ZED-7"), ..old_card() })) }));
     let old = old_card();
     assert_eq!(old.code(), "#7", "a card from an older Host");
@@ -461,7 +461,7 @@ fn stage_2_commands_and_reasons_are_additive() {
     golden("command_edit_sidebar_toggle_fold", &cmd(Command::EditSidebar { edit: LayoutOp::ToggleFold(Slot::Pinned) }));
     golden("event_error_reason", &ev(Event::Error { id: Some(RequestId(1)), error: ProtoError::because(ErrorCode::Conflict, Reason::NameTaken, "there is a group with this name") }));
     let names = [(s("/work/demo"), s("Demo"))].into_iter().collect();
-    golden("reply_projects_names", &ev(Event::Reply { id: RequestId(1), reply: Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names, codes: Default::default() }) }));
+    golden("reply_projects_names", &ev(Event::Reply { id: RequestId(1), reply: Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")], layout: None, names, codes: Default::default(), person: None, icons: Default::default() }) }));
     let old: ProtoError = serde_json::from_str(r#"{"code":"not_found","message":"gone"}"#).unwrap();
     assert_eq!(old, ProtoError::new(ErrorCode::NotFound, "gone"));
     let newer: ProtoError = serde_json::from_str(r#"{"code":"conflict","message":"m","reason":"from_the_future"}"#).unwrap();
@@ -547,7 +547,8 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
 
     let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "reply_projects_layout",
         "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code",
-        "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored"].map(s).into();
+        "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
+        "reply_session_last_activity", "reply_session_asleep_until", "reply_session_model", "reply_session_failed", "reply_session_failure", "reply_session_turn_started", "reply_projects_person", "reply_projects_icons", "reply_transcript_page_artifacts", "reply_transcript_page_image_sizes", "reply_transcript_page_checkpoints"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
@@ -668,7 +669,7 @@ fn the_project_layout_is_additive_on_the_projects_reply() {
         ungrouped: vec![s("/work/proj-b")],
         ..SidebarLayout::default()
     };
-    let reply = Reply::Projects(ProjectsReply { projects: vec![s("/work/demo"), s("/work/proj-a"), s("/work/proj-b")], layout: Some(layout), names: Default::default(), codes: Default::default() });
+    let reply = Reply::Projects(ProjectsReply { projects: vec![s("/work/demo"), s("/work/proj-a"), s("/work/proj-b")], layout: Some(layout), names: Default::default(), codes: Default::default(), person: None, icons: Default::default() });
     golden("reply_projects_layout", &ev(Event::Reply { id: RequestId(1), reply }));
 }
 
@@ -680,10 +681,48 @@ fn the_place_of_a_session_is_additive() {
     let plain = serde_json::to_value(session()).unwrap();
     assert!(plain.get("place").is_none(), "none is not written");
     assert_eq!(serde_json::from_value::<SessionInfo>(plain).unwrap(), session());
-    let place = SessionPlace { role: s("worker"), card: Some(7), project: Some(s("/work/demo")), archived: true, waiting: true, in_chats: false };
+    let place = SessionPlace { role: s("worker"), card: Some(7), project: Some(s("/work/demo")), archived: true, waiting: true, in_chats: false, ..SessionPlace::default() };
     let placed = SessionInfo { place: Some(place), ..session() };
     assert_eq!(serde_json::from_value::<SessionInfo>(serde_json::to_value(&placed).unwrap()).unwrap(), placed);
     // A field this version does not know, and one it misses.
     let newer: SessionPlace = serde_json::from_str(r#"{"role":"chat","later":1}"#).unwrap();
     assert_eq!(newer, SessionPlace { role: s("chat"), ..SessionPlace::default() });
+}
+
+/// Card MOE-1179: what the sidebar and the conversation of the new app show besides what there already was. Each field has a fixture of its
+/// own, with nothing else of the new ones in it, and is not written when there is nothing to say.
+#[test]
+fn every_field_of_the_new_look_has_a_fixture_and_is_left_out_when_empty() {
+    let plain = SessionPlace { role: s("worker"), ..SessionPlace::default() };
+    let placed = |place: SessionPlace| ev(Event::SessionUpserted { session: SessionInfo { place: Some(place), ..session() } });
+    let written = serde_json::to_value(&plain).unwrap();
+    let with: [(&str, &str, SessionPlace); 6] = [
+        ("reply_session_last_activity", "last_activity", SessionPlace { last_activity: Some(1_780_000_000), ..plain.clone() }),
+        ("reply_session_asleep_until", "asleep_until", SessionPlace { asleep_until: Some(1_780_003_600), ..plain.clone() }),
+        ("reply_session_model", "model", SessionPlace { model: Some(s("claude-sonnet-5")), ..plain.clone() }),
+        ("reply_session_failed", "failed", SessionPlace { failed: true, ..plain.clone() }),
+        ("reply_session_failure", "failure", SessionPlace { failure: Some(s("The agent did not start.")), ..plain.clone() }),
+        ("reply_session_turn_started", "turn_started", SessionPlace { turn_started: Some(1_780_000_100), ..plain.clone() }),
+    ];
+    for (name, field, place) in with {
+        assert!(written.get(field).is_none(), "{field} is not written when empty");
+        golden(name, &placed(place));
+    }
+
+    let projects = || ProjectsReply { projects: vec![s("/work/demo")], ..ProjectsReply::default() };
+    let answer = |reply: Reply| ev(Event::Reply { id: RequestId(1), reply });
+    let written = serde_json::to_value(projects()).unwrap();
+    assert!(written.get("person").is_none() && written.get("icons").is_none());
+    golden("reply_projects_person", &answer(Reply::Projects(ProjectsReply { person: Some(s("Ada")), ..projects() })));
+    let icons = [(s("/work/demo"), "0".repeat(64))].into_iter().collect();
+    golden("reply_projects_icons", &answer(Reply::Projects(ProjectsReply { icons, ..projects() })));
+
+    let page = || TranscriptPage { items: vec![IndexedItem { index: 0, item: Item::Agent { text: s("Done."), images: vec![] } }], total: 1, loaded: true, ..TranscriptPage::default() };
+    let written = serde_json::to_value(page()).unwrap();
+    assert!(["artifacts", "image_sizes", "checkpoints"].iter().all(|f| written.get(f).is_none()));
+    let artifacts = vec![moe_core::Artifact { id: s("report"), kind: s("markdown"), title: s("Report"), content: s("# Done"), version: 2 }];
+    golden("reply_transcript_page_artifacts", &answer(Reply::TranscriptPage(TranscriptPage { artifacts, ..page() })));
+    let image_sizes = [("0".repeat(64), (640, 480))].into_iter().collect();
+    golden("reply_transcript_page_image_sizes", &answer(Reply::TranscriptPage(TranscriptPage { image_sizes, ..page() })));
+    golden("reply_transcript_page_checkpoints", &answer(Reply::TranscriptPage(TranscriptPage { checkpoints: vec![0], ..page() })));
 }

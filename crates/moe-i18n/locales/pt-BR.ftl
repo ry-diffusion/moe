@@ -1538,6 +1538,7 @@ rune-ungrouped = Sem grupo
 rune-elsewhere = Outras pastas
 rune-group-empty = Nenhum projeto neste grupo.
 rune-archived = arquivada
+rune-failed-mark = falhou
 rune-saving = salvando
 rune-mark-waiting = precisa de você
 rune-mark-working = trabalhando

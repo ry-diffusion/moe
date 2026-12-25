@@ -2,29 +2,15 @@
 //! half of its actions and the tests that need the whole `Moe`.
 
 use gpui::{Context, Window};
-use moe_ui::sidebar_footer::{account_name, gecos_name};
+use moe_ui::sidebar_footer::account_name;
 
 use crate::app::Moe;
-
-/// The system's full name for the current user, asked once: `id -F` on macOS (what `NSFullUserName` returns), the passwd GECOS on Linux.
-fn system_full_name(login: Option<&str>) -> Option<String> {
-    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    NAME.get_or_init(|| {
-        let run = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-        if cfg!(target_os = "macos") {
-            run("id", &["-F"]).filter(|n| !n.is_empty())
-        } else {
-            run("getent", &["passwd", login?]).and_then(|l| gecos_name(&l))
-        }
-    })
-    .clone()
-}
 
 impl Moe {
     /// The name the user's messages carry in a group chat: the footer's.
     pub(crate) fn user_first_name(&self) -> String {
         let login = std::env::var("USER").ok();
-        account_name(system_full_name(login.as_deref()).as_deref(), login.as_deref(), &self.i18n.t("sb-account-fallback"))
+        account_name(moe_core::person::system_full_name(login.as_deref()).as_deref(), login.as_deref(), &self.i18n.t("sb-account-fallback"))
     }
 
     /// A new chat whose composer starts with "@bot ".
