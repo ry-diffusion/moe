@@ -62,6 +62,8 @@ fn a_limit_nobody_uses_says_that_it_changes_nothing() {
         "Cheia: 7 workers, o limite é 6. Nenhum novo começa."
     ));
     assert!(says(&rt, "4 rodando, 13 na fila"));
+    // Nobody uses this Mac, so its list does not say that others do.
+    assert!(says(&rt, "Projetos em outra máquina ("));
     types(&mut rt, "workers-local/", "8");
     assert!(says(
         &rt,

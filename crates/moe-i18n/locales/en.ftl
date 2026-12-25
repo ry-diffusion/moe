@@ -2841,6 +2841,7 @@ machine-this-computer = this computer
 machine-waits = Waiting for a place: { $why }
 set-machines-holding = What holds now
 set-machines-others = Other projects ({ $n })
+set-machines-elsewhere = Projects on another machine ({ $n })
 set-machines-tasks = Builds and tests: { $line }
 set-machines-usage = Processor { $cpu }% · { $free } of { $total } GB of memory free
 set-machines-usage-disk = { $gb } GB free on the disk

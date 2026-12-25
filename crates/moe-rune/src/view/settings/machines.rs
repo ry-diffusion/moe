@@ -235,7 +235,14 @@ fn rest(s: &State, k: &Kit, layer: &mut Vec<El>, of: &Machines, m: &MachineWorke
         return None;
     }
     let args = [("n", all.len().into())];
-    let words = s.i18n.ta("set-machines-others", &args);
+    // "Others" of a machine nobody uses would say that somebody does.
+    let elsewhere = all.iter().all(|(path, _)| load(path).is_none());
+    let words = if elsewhere {
+        "set-machines-elsewhere"
+    } else {
+        "set-machines-others"
+    };
+    let words = s.i18n.ta(words, &args);
     let key = format!("set-others-{}", m.machine);
     let (open, head) = folds(s, k, &key, words);
     let each = all.iter().filter(|_| open).map(|(path, _)| {
