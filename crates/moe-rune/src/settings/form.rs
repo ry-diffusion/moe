@@ -212,7 +212,8 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     }
     // A code is worth something only while the person looks at it.
     let looked_at = s.settings.page == Some(Page::Remote);
-    if s.model.set.code.is_some() && !looked_at {
+    // It goes from here before the write, which leaves nothing changed with no connection: this runs on every frame.
+    if !looked_at && s.model.set.code.take().is_some() {
         write(s, now, Command::StopPairing);
         changed = true;
     }

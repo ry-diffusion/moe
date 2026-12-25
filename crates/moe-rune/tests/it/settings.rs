@@ -746,6 +746,31 @@ fn a_code_is_shown_only_while_it_is_worth_something() {
 }
 
 #[test]
+fn a_code_left_behind_with_no_connection_is_given_up_once() {
+    for page in [Some(Page::General), None] {
+        let host = TestHost::new(Scenario::Ready);
+        let mut w = bare(&host, Page::Remote);
+        pairs(&mut w);
+        host.link(Link::Reconnecting {
+            attempt: 1,
+            reason: "gone".into(),
+        });
+        w.turn();
+        assert!(w.model.set.code.is_some(), "it is still worth something");
+        let before = w.model.notices.len();
+        w.settings(|s, now| match page {
+            Some(page) => form::open(s, now, Some(page)),
+            None => form::close(s),
+        });
+        for _ in 0..5 {
+            w.turn();
+        }
+        assert!(w.model.set.code.is_none());
+        assert_eq!(w.model.notices.len(), before + 1, "{page:?}");
+    }
+}
+
+#[test]
 fn a_question_sends_nothing_until_the_person_is_sure() {
     let host = TestHost::new(Scenario::Ready);
     let mut w = bare(&host, Page::Remote);
