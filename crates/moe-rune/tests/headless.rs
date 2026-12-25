@@ -3,6 +3,13 @@
 use std::path::Path;
 use std::process::Command;
 
+use moe_kit::check::{Broken, Rule, broken};
+use moe_kit::{WINDOW, WINDOW_MIN};
+use moe_rune::app::app;
+use moe_rune::fixture::{Scenario, state};
+use moe_rune::parts::part;
+use rune::Env;
+
 const PROGRAM: &str = env!("CARGO_BIN_EXE_moe-rune-fixture");
 
 fn out(name: &str) -> String {
@@ -24,12 +31,39 @@ fn said(program: &mut Command) -> String {
     said
 }
 
+const FRAME: f64 = 1.0 / 30.0;
+
+/// MOE-1102: in the smallest window the bubble of the person's message goes past the left of the conversation. Its correction takes this away.
+fn known(size: (f32, f32), found: &Broken) -> bool {
+    size == WINDOW_MIN && found.rule == Rule::TextCut && format!("{found:?}").contains("\"Pedido ")
+}
+
+/// The rules of every screen (`moe_kit::check`), in both themes; the smallest window is where things are cut and pushed out.
+fn keeps_the_rules(scene: &str, secs: f64) {
+    for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+        let scenes = app(state(Scenario::Ready)).spec.scenes;
+        let mut state = state(Scenario::Ready);
+        scenes.iter().find(|s| s.0 == scene).unwrap().1(&mut state);
+        let mut rt = app(state).headless_runtime(size, Env::new(dark, 1.0));
+        for _ in 0..(secs / FRAME) as usize {
+            rt.frame(FRAME);
+        }
+        let mut found = broken(&rt, part);
+        found.retain(|b| !known(size, b));
+        assert!(
+            found.is_empty(),
+            "in {scene}, {size:?}, dark: {dark}: {found:#?}"
+        );
+    }
+}
+
 #[test]
 #[cfg_attr(
     not(debug_assertions),
     ignore = "a release build has the headless flags only with the feature `rune/tooling`"
 )]
 fn every_state_is_drawn() {
+    // What has to be there, with " + " between the parts: the words that only this scene shows are looked at nowhere else.
     let states = [
         ("ready", "3", "session-s0"),
         ("conversation", "3", "item-4999"),
@@ -52,7 +86,19 @@ fn every_state_is_drawn() {
         ("projects-failed", "3", "projects-failed"),
         ("hidden", "3", "sidebar-toggle"),
         ("summary", "3", "3 arquivos mudados"),
-        ("refused", "3", "O projeto não foi movido"),
+        ("search-talks", "3", "arquivada · trecho com guarda-chuva"),
+        ("search-waits", "1", "Buscando nas conversas"),
+        (
+            "search-failed",
+            "3",
+            "A busca nas conversas falhou + falha de exemplo",
+        ),
+        ("slow", "11", "O Moe ainda não confirmou + Mover o projeto."),
+        (
+            "refused",
+            "3",
+            "O projeto não foi movido + Esse projeto saiu da lista.",
+        ),
         ("moved", "3", "Projeto movido"),
         ("help", "3", "help-search"),
         ("more", "3", "more-reload"),
@@ -63,7 +109,11 @@ fn every_state_is_drawn() {
         ("open-in", "3", "open-in-zed"),
         ("delete", "3", "Não dá para desfazer"),
         ("delete-many", "3", "Apagar 2 sessões?"),
-        ("replace", "3", "Trocar o orquestrador?"),
+        (
+            "replace",
+            "3",
+            "Trocar o orquestrador? + vai para as arquivadas",
+        ),
         ("selection", "3", "2 selecionados"),
         ("renaming", "3", "rename"),
         ("archived", "3", "Arquivada"),
@@ -77,10 +127,15 @@ fn every_state_is_drawn() {
         ("project-remove", "3", "A pasta e as sessões continuam"),
         ("group-name", "3", "group-save"),
         ("notices", "3", "há 10 min · Falta pouco"),
+        ("github", "3", "github-form"),
     ];
+    for (scene, _) in app(state(Scenario::Ready)).spec.scenes {
+        assert!(states.iter().any(|s| s.0 == *scene), "{scene} is not here");
+    }
     // One program per scene and theme, four scenes at a time (`threads-required` in .config/nextest.toml).
     let next = std::sync::atomic::AtomicUsize::new(0);
     let draw = |(scene, at, expected): (&str, &str, &str)| {
+        keeps_the_rules(scene, at.parse().unwrap());
         let images = ["light", "dark"].map(|theme| {
             let name = format!("{scene}-{at}-{theme}");
             let (png, tree) = (out(&format!("{name}.png")), out(&format!("{name}.json")));
@@ -88,7 +143,9 @@ fn every_state_is_drawn() {
                 "--scene", scene, "--theme", theme, "--at", at, "--snap", &png, "--tree", &tree,
             ]);
             let tree = std::fs::read_to_string(&tree).unwrap();
-            assert!(tree.contains(expected), "{name} has no {expected}");
+            for part in expected.split(" + ") {
+                assert!(tree.contains(part), "{name} has no {part}");
+            }
             // An image of one flat colour packs into a few KB.
             let png = std::fs::read(&png).unwrap();
             assert!(png.len() > 10_000, "{name}: {} bytes", png.len());
@@ -99,7 +156,9 @@ fn every_state_is_drawn() {
     std::thread::scope(|s| {
         for _ in 0..4 {
             s.spawn(|| {
-                while let Some(state) = states.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                while let Some(state) =
+                    states.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
                     draw(*state);
                 }
             });

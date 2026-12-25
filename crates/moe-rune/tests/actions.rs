@@ -5,6 +5,7 @@ use moe_proto::client::{Link, Refusal};
 use moe_proto::{Command, GithubBoard};
 use moe_rune::actions::{ACTIONS, Group, find, search};
 use moe_rune::app::{State, Surface, app};
+use moe_rune::bare::Bare;
 use moe_rune::fixture::{Scenario, TestHost, state, window};
 use rune::{ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime};
 
@@ -384,34 +385,6 @@ fn the_help_has_every_action_under_its_group_with_its_shortcut() {
     assert!(rt.duplicate_keys().is_empty(), "{:?}", rt.duplicate_keys());
 }
 
-#[test]
-fn opening_a_session_starts_with_all_of_them_and_nothing_else() {
-    let mut rt = open(state(Scenario::Ready));
-    command(&mut rt, 'o');
-    let all = listed(&rt).0;
-    assert!(
-        all.len() > 5 && all.iter().all(|k| k.starts_with("session:")),
-        "{all:?}"
-    );
-    typed(&mut rt, "salvar 2");
-    press(&mut rt, Key::Enter);
-    run(&mut rt, 1.0);
-    assert_eq!(rt.state.model.open.as_deref(), Some("s1"));
-}
-
-#[test]
-fn a_refused_connection_is_asked_again_from_the_menu() {
-    let host = TestHost::new(Scenario::Ready);
-    host.link(Link::Refused(Refusal::Token));
-    let mut rt = open(window(vec![host.named("a")]));
-    let before = host.connected();
-    rt.click("more");
-    run(&mut rt, 0.5);
-    rt.click("more-connection-retry");
-    run(&mut rt, 0.5);
-    assert_eq!((host.connected(), rt.state.surface), (before + 1, None));
-}
-
 /// The scale and the opacity of a dialog, frame by frame, while it opens and then while it closes.
 fn moving(reduced: bool, c: char, dialog: &str) -> [Vec<(f32, f32)>; 2] {
     let mut s = state(Scenario::Ready);
@@ -498,4 +471,28 @@ fn a_board_goes_on_github_only_over_the_dry_run_of_the_same_choices() {
     rt.click("github-preview");
     run(&mut rt, 0.5);
     assert_eq!(host.wrote().len(), before);
+}
+
+#[test]
+fn opening_a_session_starts_with_all_of_them_and_nothing_else() {
+    let mut w = Bare::new(state(Scenario::Ready));
+    w.key(Key::Command('o'), Mods::CMD);
+    let all = w.lines();
+    assert!(
+        all.len() > 5 && all.iter().all(|k| k.starts_with("session:")),
+        "{all:?}"
+    );
+    w.look_for("salvar 2");
+    w.in_search(Key::Enter);
+    assert_eq!(w.model.open.as_deref(), Some("s1"));
+}
+
+#[test]
+fn a_refused_connection_is_asked_again_from_the_menu() {
+    let host = TestHost::new(Scenario::Ready);
+    host.link(Link::Refused(Refusal::Token));
+    let mut w = Bare::new(window(vec![host.named("a")]));
+    let before = host.connected();
+    w.act("connection-retry");
+    assert_eq!((host.connected(), w.surface), (before + 1, None));
 }

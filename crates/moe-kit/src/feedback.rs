@@ -23,7 +23,8 @@ pub fn skeleton(k: &Kit, lines: usize) -> El {
             bar.w_full()
         }
     });
-    col().w_full().gap(SP_2).a11y_hidden().children(bars)
+    let whole = col().w_full().gap(SP_2).a11y_hidden();
+    whole.trace_name(crate::check::SKELETON).children(bars)
 }
 
 fn shine(k: &Kit) -> Option<El> {

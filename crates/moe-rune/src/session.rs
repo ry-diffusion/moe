@@ -136,6 +136,12 @@ pub(crate) fn promote(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// What the question before it says yes to.
+pub(crate) fn replace(s: &mut State, tx: &mut Tx) {
+    promote(s, tx);
+    s.surface = None;
+}
+
 pub(crate) fn open_folder(s: &mut State, tx: &Tx, app: Option<String>) {
     if let Some(session_id) = s.model.open.clone() {
         write(s, tx, Command::OpenFolder { session_id, app });
