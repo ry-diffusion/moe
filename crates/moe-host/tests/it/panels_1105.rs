@@ -77,9 +77,20 @@ fn until(r: &mut Rig, tab: &str, what: &str) -> TermScreen {
     }
 }
 
+/// The terminals of the test run nobody's own shell: fish drops what is typed before its prompt.
+#[cfg(unix)]
+fn plain_shell() {
+    // SAFETY: nextest runs each test in its own process, and nothing else reads the environment yet.
+    #[allow(unsafe_code)]
+    unsafe {
+        std::env::set_var("SHELL", "/bin/sh");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_terminal_tab_opens_takes_keys_shows_its_screen_and_closes() {
+    plain_shell();
     for window in [true, false] {
         let name = if window { "1105-term-w" } else { "1105-term-d" };
         let mut r = rig(name, window);
@@ -384,6 +395,7 @@ fn machine(r: &mut Rig) -> MachineUse {
 #[cfg(unix)]
 #[test]
 fn a_process_is_ended_only_below_its_owner() {
+    plain_shell();
     let mut r = rig("1105-proc", false);
     let tab = open(&mut r, Command::TermOpen { session_id: Some(s("1105-proc-1")), cwd: None, title: None });
     r.ok(typed(&tab, "sleep 987 & echo up-$((40+2))\r"));
