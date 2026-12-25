@@ -102,7 +102,7 @@ pub(super) fn board_in(s: &State, k: &Kit, project: &str) -> Option<El> {
         .on_press(move |s: &mut State, tx: &mut Tx| {
             board::open(s, tx.clock(), path.clone());
         });
-    let button = quiet_icon(k, &format!("board-in-{project}"), look);
+    let button = quiet_icon(k, &format!("board-in-{project}"), look).size(GLYPH_MD, GLYPH_MD);
     let button = button.focus_group_item(false).help(name);
     Some(button.help_keys(a.keycaps(KeyPlatform::current())))
 }

@@ -371,7 +371,7 @@ fn large(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32), reduced: b
         act("picture-app", &icons::ARROW_SQUARE_OUT),
     ];
     let failed = s.model.pictures.get(of).and_then(Load::error).is_some();
-    let image = s.images.get(of);
+    let image = s.shown_large(of);
     let failed = failed || image.is_some_and(|i| i.error().is_some());
     let why = i.t(if failed {
         "image-failed"

@@ -3,19 +3,24 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use moe_core::Img;
 use moe_core::tiles::{Pane, Placement};
 use moe_i18n::{I18n, Lang};
 use moe_kit::check::watch;
 use moe_kit::floating::Glass;
 use moe_kit::lens::LensCompositor;
 use moe_kit::motion::Feel;
+use moe_kit::talk::outgrows;
 use moe_kit::tree::Drop as DropAt;
-use moe_kit::{CHROME, WINDOW, WINDOW_MIN, icons};
+use moe_kit::{CHROME, PICTURE_MOST, PICTURE_SHARP, PROJECT_ICON, WINDOW, WINDOW_MIN, icons};
 use moe_proto::Event as Wire;
 use moe_proto::client::Client;
 use moe_proto::{Command, Lane};
 use rune::machine::Effects;
-use rune::{App, AppSpec, Image, ImageCache, TextEdit, Tx, WakeKey, Waker};
+use rune::{
+    App, AppSpec, GpuBudget, Image, ImageCache, ImageLimits, SurfaceFit, TextEdit, Tx, WakeKey,
+    Waker,
+};
 use rune_kit::ImageZoom;
 
 use crate::acts::{self, Disk, Job, Thing, To};
@@ -229,6 +234,8 @@ pub struct State {
     pub sheets: sheets::Form,
     /// The project under the pointer or the keyboard, which shows its branch.
     pub(crate) over: Option<String>,
+    /// The keyboard is there, not the pointer.
+    pub(crate) over_by_keys: bool,
     /// The session whose title is being changed, and the new one so far.
     pub(crate) renaming: Option<(String, TextEdit)>,
     /// The form that was given the keyboard: its session and its place there.
@@ -276,13 +283,46 @@ pub struct State {
     /// What a scene does as soon as the lists are there.
     pub(crate) once_listed: Option<fn(&mut State, f64)>,
     /// The pictures of the open conversation, ready to be drawn or on their way there: they are decoded away from the interface's thread.
+    /// They are kept at the size they are drawn at: whole, the ones of one delivery do not fit together on the graphics card, and each one drawn
+    /// leaves the frame of another empty.
     pub(crate) images: HashMap<Picture, Image>,
+    /// The original of the large picture, only while it is large.
+    pub(crate) large: Option<Large>,
+    /// The original of a picture to be copied, once it is decoded.
+    pub(crate) copying_picture: Option<Image>,
     decoder: Option<ImageCache>,
     /// The ones still being decoded: the end of it changes the screen, and no event of the Host tells it.
-    decoding: Vec<Picture>,
+    pub(crate) decoding: Vec<Picture>,
     client: InUse,
     pub(crate) waker: Option<Waker>,
     started: bool,
+}
+
+/// The picture that is over the window, whole.
+pub(crate) struct Large {
+    of: Picture,
+    image: Image,
+    shown: bool,
+}
+
+/// The frames of an animation are all kept up to this, and beyond it decoded as they play.
+const FRAMES_KEPT: u64 = 16 * 1024 * 1024;
+
+fn is_drawing(img: &Img) -> bool {
+    img.mime == "image/svg+xml"
+}
+
+/// No larger than this many points, in its own shape. A photo is never made larger than it is.
+fn fit(decoder: &ImageCache, img: &Img, most: [f32; 2]) -> Image {
+    // With no limit for its frames a scaled animation would stand still.
+    let limits = ImageLimits::new().with_stream_animations_over(FRAMES_KEPT);
+    decoder.load_resized_with_limits(
+        img.bytes.clone(),
+        most,
+        PICTURE_SHARP,
+        SurfaceFit::Fit,
+        limits,
+    )
 }
 
 /// What was done, and why not.
@@ -317,6 +357,7 @@ impl State {
             create: create::Form::default(),
             sheets: sheets::Form::default(),
             over: None,
+            over_by_keys: false,
             renaming: None,
             form_seen: None,
             copying: None,
@@ -343,6 +384,8 @@ impl State {
             open_first: None,
             once_listed: None,
             images: HashMap::new(),
+            large: None,
+            copying_picture: None,
             decoder: None,
             decoding: Vec::new(),
             client: InUse(None),
@@ -427,12 +470,75 @@ impl State {
 
     /// True when a picture was decoded, or turned out not to be one, since the last call.
     fn decoded(&mut self) -> bool {
-        let (images, before) = (&self.images, self.decoding.len());
-        self.decoding.retain(|picture| {
-            let image = images.get(picture);
-            image.is_some_and(|i| !i.is_ready() && i.error().is_none())
-        });
+        let before = self.decoding.len();
+        for picture in std::mem::take(&mut self.decoding) {
+            let Some(image) = self.images.get(&picture) else {
+                continue;
+            };
+            if !image.is_ready() && image.error().is_none() {
+                self.decoding.push(picture);
+            } else if let Some(smaller) = self.fitted(&picture, image) {
+                self.images.insert(picture.clone(), smaller);
+                self.decoding.push(picture);
+            }
+        }
         self.decoding.len() != before
+    }
+
+    /// At the size it is drawn at.
+    fn decode(&self, picture: &Picture, img: &Img) -> Option<Image> {
+        let decoder = self.decoder.as_ref()?;
+        let logo = matches!(picture, Picture::Content(sha) if self.model.logos.contains_key(sha));
+        // The logo of a project may also be a picture of the conversation.
+        if logo && !self.model.pictures.contains_key(picture) {
+            return Some(fit(decoder, img, [PROJECT_ICON; 2]));
+        }
+        // The Host drew a frame of a design at the size it was asked for. A drawing would be made as large as the room it is given, so its own
+        // size is needed first (`fitted`).
+        if self.model.beside.has_picture(picture) || is_drawing(img) {
+            return Some(decoder.load(img.bytes.clone()));
+        }
+        Some(fit(decoder, img, PICTURE_MOST))
+    }
+
+    /// A drawing that came out larger than it is ever drawn, again at that size.
+    fn fitted(&self, picture: &Picture, image: &Image) -> Option<Image> {
+        let img = self.model.pictures.get(picture)?.shown()?;
+        if !outgrows(image.size()?) || !is_drawing(img) || self.model.beside.has_picture(picture) {
+            return None;
+        }
+        // Rounding may leave it a pixel over: once is enough.
+        let smaller = fit(self.decoder.as_ref()?, img, PICTURE_MOST);
+        (smaller.id() != image.id()).then_some(smaller)
+    }
+
+    /// The whole picture, as it was sent; on its way when it was not asked for before.
+    pub(crate) fn original(&self, picture: &Picture) -> Option<Image> {
+        let img = self.model.pictures.get(picture)?.shown()?;
+        Some(self.decoder.as_ref()?.load(img.bytes.clone()))
+    }
+
+    /// Keeps the original of the picture that is large, and of no other. True when it is there to be drawn.
+    fn look_large(&mut self) -> bool {
+        let open = self.surface == Some(Surface::Picture);
+        let of = self.viewing.clone().filter(|_| open);
+        self.large.take_if(|l| Some(&l.of) != of.as_ref());
+        if let (None, Some(of)) = (&self.large, of) {
+            self.large = self.original(&of).map(|image| Large {
+                of,
+                image,
+                shown: false,
+            });
+        }
+        let came = self.large.as_mut().filter(|l| l.image.is_ready());
+        came.is_some_and(|l| !std::mem::replace(&mut l.shown, true))
+    }
+
+    /// What is drawn over the window: the original, and until it is decoded the one of the conversation, in the same place.
+    pub(crate) fn shown_large(&self, picture: &Picture) -> Option<&Image> {
+        let whole = self.large.as_ref().filter(|l| l.of == *picture);
+        let whole = whole.map(|l| &l.image).filter(|i| i.is_ready());
+        whole.or_else(|| self.images.get(picture))
     }
 
     fn run(&mut self, now: f64, effects: Effects<Effect>) -> bool {
@@ -480,8 +586,7 @@ impl State {
                     }
                 }
                 Effect::Decode(picture, img) => {
-                    if let Some(decoder) = &self.decoder {
-                        let image = decoder.load(img.bytes.clone());
+                    if let Some(image) = self.decode(&picture, &img) {
                         self.images.insert(picture.clone(), image);
                         self.decoding.push(picture);
                     }
@@ -574,6 +679,11 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     if let Some(words) = s.copying.take() {
         tx.copy(words);
+    }
+    changed |= s.look_large();
+    let decoded = |i: &mut Image| i.is_ready() || i.error().is_some();
+    if let Some(image) = s.copying_picture.take_if(decoded) {
+        acts::copy_decoded(tx, &image);
     }
     if changed {
         meet(s, tx);
@@ -1621,4 +1731,16 @@ pub fn app(state: State) -> App<State> {
     } else {
         app
     }
+}
+
+/// Limits what the pictures take on the graphics card, for the person's window. Rune then never takes away one that is on screen, and one that
+/// comes back after others took its place is drawn small until it is whole, not as an empty frame.
+pub fn limit_pictures(app: App<State>) -> App<State> {
+    // Together they are what Rune keeps when nobody sets a limit.
+    let limit = GpuBudget {
+        resident: 64 * 1024 * 1024,
+        volatile: 32 * 1024 * 1024,
+    };
+    // With a limit and no graphics card no picture is ever ready, and only a Mac is sure to have one.
+    app.image_gpu_budget(cfg!(target_os = "macos").then_some(limit))
 }
