@@ -102,6 +102,10 @@ const MANY: &[Part] = &[
     Part::theirs("tasks-"),
     // What "/" and "@" list: the agent's commands, files and projects.
     Part::theirs("offered-option-"),
+    // What is attached: opening it, showing where it is and taking it out.
+    Part::theirs("attached-"),
+    Part::new("reveal-"),
+    Part::theirs("detach-"),
     Part::theirs("perm-option-"),
     Part::theirs("ask-option-"),
     Part::new("queue-edit-"),

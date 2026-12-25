@@ -1,7 +1,9 @@
 //! The box where a message is written, with the look of the current interface (`moe-ui`: `composer.rs`, `file_chip.rs`): what is over the box, the
 //! box and the row under it. The caller brings the words and what each part does.
 
-use rune::{El, Icon, PointerEvent, TextStyle, Tx, Vec2, col, icon, row, text};
+use rune::{
+    El, Icon, Image, PointerEvent, SurfaceFit, TextStyle, Tx, Vec2, col, el, icon, row, text,
+};
 use rune_kit::{
     Button, IconButton, IconButtonVariant, Kit, PopupItem, PopupList, ProgressCircle, TextArea,
     TextAreaMetrics,
@@ -137,6 +139,161 @@ pub fn frame(
         Some(s) => frame.shadow(s.y, s.blur, s.color),
         None => frame,
     }
+}
+
+/// What is attached, over the words: the pictures and then the files.
+pub fn attached(pieces: Vec<El>) -> El {
+    row()
+        .key("composer-attached")
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .gap(SP_2)
+        .items_center()
+        .children(pieces)
+}
+
+/// A round button of something attached. The one that takes a picture out is on its corner, and dark, to be seen over any picture.
+pub fn round(
+    k: &Kit,
+    key: &str,
+    drawn: &'static Icon,
+    name: String,
+    on_picture: bool,
+    act: impl FnOnce(IconButton) -> IconButton,
+) -> El {
+    let mut own = k.clone();
+    if let Some(m) = &mut own.metrics.icon_button {
+        for m in [
+            &mut m.mini,
+            &mut m.small,
+            &mut m.regular,
+            &mut m.large,
+            &mut m.extra_large,
+        ] {
+            (m.size, m.icon) = (GLYPH_MD, IC_XS);
+        }
+    }
+    let (words, page) = (k.c.text_base, k.c.bg_base);
+    let b = IconButton::new(drawn).label(name.clone());
+    let b = b.variant(IconButtonVariant::GhostMuted);
+    let b = if on_picture {
+        b.skin_with(move |mut s| {
+            (s.fill, s.icon, s.hover) = (words, page, page.alpha(SOLID_HOVER));
+            s
+        })
+    } else {
+        b
+    };
+    let half = GLYPH_MD / 2.0;
+    springy(k, key, act(b).build(&own), half, half).help(name)
+}
+
+/// How a piece comes in, and goes to where another one was.
+fn comes(k: &Kit, e: El) -> El {
+    e.motion(moves(k).fast())
+        .transition(grow(k, 0.9, Vec2::new(0.5, 1.0)))
+}
+
+/// A picture that is attached, whole; a square while it is not ready.
+pub fn picture(k: &Kit, key: &str, name: String, image: Option<&Image>, detach: El) -> El {
+    let ready = image.filter(|i| i.is_ready());
+    let size = ready.and_then(|i| {
+        i.intrinsic_size()
+            .or(i.size().map(|[w, h]| [w as f32, h as f32]))
+    });
+    let size = size.filter(|[w, h]| *w > 0.0 && *h > 0.0);
+    let [w, h] = size.unwrap_or([PIECE_H, PIECE_H]).map(|side| side * ZOOM);
+    let fit = (PIECE_H / w).min(PIECE_H / h).min(1.0);
+    // Never so small that the button covers it.
+    let cell = el()
+        .role("img")
+        .label(name)
+        .size((w * fit).max(GLYPH_LG), (h * fit).max(GLYPH_LG))
+        .radius(RAD_MD)
+        .border(LINE, k.c.border_base)
+        .fill(k.c.layer_03);
+    let cell = match ready {
+        Some(i) => cell.pixels_fit(i.pixels(), SurfaceFit::Fit),
+        None => cell,
+    };
+    let corner = (w * fit).max(GLYPH_LG) - GLYPH_MD + SP_2;
+    let piece = el().key(key).child(cell);
+    comes(k, piece.child(detach.absolute(corner, -SP_2)))
+}
+
+/// A file that is attached.
+pub struct Pill {
+    pub icon: &'static Icon,
+    pub name: String,
+    pub about: String,
+    /// All that the pointer on it says.
+    pub tip: String,
+    /// The agent may not reach it.
+    pub warns: bool,
+}
+
+/// `open` is what a press on it does, when it can be opened here; `after` are its buttons.
+pub fn pill(
+    k: &Kit,
+    key: &str,
+    p: Pill,
+    open: Option<impl FnOnce(Button) -> Button>,
+    after: Vec<El>,
+) -> El {
+    let c = &k.c;
+    let (ink, line) = if p.warns {
+        (c.warning.fg, c.warning.fg)
+    } else {
+        (c.text_faint, c.border_base)
+    };
+    let (drawn, warns) = (p.icon, p.warns);
+    let (words, faint, amber) = (c.text_base, c.text_faint, c.warning.fg);
+    let (small, tiny) = (k.ty.small, k.ty.text_small);
+    let name = p.name.clone();
+    let about = p.about;
+    let face = move || {
+        let lines = col()
+            .min_w(0.0)
+            .shrink()
+            .child(text(name.clone()).font(small).color(words).truncate())
+            .child(text(about.clone()).font(tiny).color(faint).truncate());
+        let warning = warns.then(|| icon(&icons::WARNING_CIRCLE, IC_MD).color(amber));
+        row()
+            .min_w(0.0)
+            .shrink()
+            .gap(SP_2)
+            .items_center()
+            .trace_name(CUT)
+            .child(icon(drawn, PILL_ICON).color(ink).a11y_hidden())
+            .child(lines)
+            .children(warning.map(El::a11y_hidden))
+    };
+    let face = match open {
+        Some(open) => {
+            let b = Button::new(p.name).label_with(move |_, _| face());
+            quiet(k, &format!("{key}-open"), open(b))
+                .h(LEAD_MD + LEAD_SM)
+                .px(0.0)
+                .min_w(0.0)
+                .shrink()
+        }
+        None => face(),
+    };
+    let pill = row()
+        .key(key)
+        .max_w(PILL_W)
+        .gap(SP_2)
+        .pl(SP_3)
+        .pr(SP_2)
+        .py(SP_2)
+        .items_center()
+        .radius((LEAD_MD + LEAD_SM) / 2.0 + SP_2)
+        .border(LINE, line)
+        .fill(c.hover.alpha(c.hover.a * PILL_FILL))
+        .child(face.help(p.tip))
+        .children(after);
+    comes(k, pill)
 }
 
 /// A line of what "/" or "@" lists: its name as it is written, and what it is.

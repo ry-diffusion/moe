@@ -1,24 +1,31 @@
 //! Under the conversation: the box where its next message is written (`moe-ui`: `composer.rs`). What becomes of the words is decided in
 //! [`crate::composer`].
 
+use std::path::PathBuf;
+
+use moe_core::FileRef;
+use moe_core::present;
 use moe_core::slash::{MoeCmd, moe_command};
 use moe_core::steps as said;
+use moe_core::text::fmt_bytes;
 use moe_kit::button::button;
-use moe_kit::composer::{self as look, Dress};
+use moe_kit::composer::{self as look, Dress, Pill};
 use moe_kit::dialog::dialog;
 use moe_kit::icons;
 use moe_kit::talk::{code, scroll_box};
 use moe_kit::{SP_2, SP_6, WHOLE_H, WHOLE_W};
 use moe_proto::Draft as Words;
-use rune::{El, Key, KeyEvent, Mods, Tx, row, text};
+use rune::{ClipboardContent, El, Key, KeyEvent, Mods, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea};
 
-use super::talk::{Known, ask, is_group};
+use super::talk::{Known, ask, file_size, is_group};
 use super::{failure, talk_key, waiting};
 use crate::app::{State, Surface};
+use crate::attach::{self, Piece, Source};
 use crate::composer::Draft;
 use crate::load::Load;
 use crate::model::{Event, Read};
+use crate::talk::Picture;
 
 pub(crate) const FIELD: &str = "composer-text";
 
@@ -32,7 +39,10 @@ pub(super) fn composer(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Opt
         .placeholder(placeholder(s, id, wide))
         .on_edit_opt(|s: &mut State| s.model.draft_mut().map(|d: &mut Draft| &mut d.text))
         .on_submit(|s: &mut State, tx: &mut Tx| submit(s, tx, false))
-        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| typed(s, ev, tx));
+        .on_key_preview(|s: &mut State, ev: &KeyEvent, tx: &mut Tx| typed(s, ev, tx))
+        .on_input_paste(|s: &mut State, copied: &ClipboardContent, tx: &mut Tx| {
+            attach::paste(s, copied, tx)
+        });
     // Each conversation has a box of its own: the caret and what can be undone stay with the words.
     let field = look::words(k, field).key(format!("{FIELD}-{id}"));
     let stop = running.then(|| {
@@ -52,6 +62,8 @@ pub(super) fn composer(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Opt
         .help(name)
     });
     let empty = draft.is_empty();
+    // It waits for what is being read, which its own piece says.
+    let off = empty || !draft.reading.is_empty();
     let send = (!running || !empty).then(|| {
         let name = i.t(if running { "queue-send" } else { "u-send" });
         let press = |s: &mut State, tx: &mut Tx| submit(s, tx, false);
@@ -61,14 +73,33 @@ pub(super) fn composer(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Opt
             &icons::ARROW_UP,
             name.clone(),
             Dress::Solid,
-            empty,
+            off,
             |b| b.on_press(press),
         )
         .help(name)
     });
     let many = draft.text.text.contains('\n');
     let after = stop.into_iter().chain(send).collect();
-    let frame = look::frame(k, false, many, None, None, field, after).key("composer");
+    let add = look::tool(
+        k,
+        "composer-attach",
+        &icons::PLUS,
+        i.t("act-attach"),
+        Dress::Quiet,
+        false,
+        |b| b.on_press(attach::pick),
+    )
+    .help(i.t("attach"));
+    let pieces = pieces(s, k, draft);
+    let attached = (!pieces.is_empty()).then(|| look::attached(pieces));
+    let frame = look::frame(k, s.over_box, many, attached, Some(add), field, after)
+        .key("composer")
+        .on_drop_hover(|s: &mut State, over, _| s.over_box = over)
+        .on_drop_files(|s: &mut State, paths: &[PathBuf], tx| {
+            s.over_box = false;
+            let all = paths.iter().cloned().map(Source::Path);
+            attach::attach(s, tx.clock(), all.collect());
+        });
     let asked = ask::asked(s, k, &Known::new(s, id));
     let asked = asked.map(|card| look::above(card));
     let sleeps = super::chin::sleeps(s, k, id);
@@ -76,6 +107,115 @@ pub(super) fn composer(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Opt
     let parts = asked.into_iter().chain(offered(s, k)).chain(sleeps);
     let parts = parts.chain([frame]).chain(chin.flatten()).collect();
     Some(look::place(wide, parts))
+}
+
+/// What is attached to the draft, each with its ×.
+fn pieces(s: &State, k: &Kit, draft: &Draft) -> Vec<El> {
+    let i = &s.i18n;
+    let detach = |key: &str, name: &str, on_picture: bool, piece: Piece| {
+        let label = i.ta("attach-remove", &[("name", name.into())]);
+        let key = format!("detach-{key}");
+        look::round(k, &key, &icons::X, label, on_picture, |b| {
+            b.on_press(move |s: &mut State, _: &mut Tx| s.model.detach(&piece))
+        })
+    };
+    let pictures = draft.images.iter().enumerate().map(|(n, image)| {
+        let of = Picture::Content(image.sha256.clone());
+        let key = format!("attached-{}", image.sha256);
+        let name = i.ta("rune-picture", &[("n", (n + 1).into())]);
+        let out = detach(
+            &n.to_string(),
+            &name,
+            true,
+            Piece::Image(image.sha256.clone()),
+        );
+        look::picture(k, &key, name, s.images.get(&of), out)
+    });
+    let pictures: Vec<El> = pictures.collect();
+    let from = draft.images.len();
+    let files = draft.files.iter().enumerate().map(|(n, f)| {
+        let key = format!("attached-{}", f.path);
+        let name = i.t("file-reveal");
+        let path = f.path.clone();
+        // Only here is the path the one of this computer.
+        let shows = s.model.local.then(|| {
+            let press = move |_: &mut State, tx: &mut Tx| {
+                if let Err(error) = tx.reveal_path(&path) {
+                    tracing::warn!(%error, "an attached file was not shown");
+                }
+            };
+            let key = format!("reveal-{}", from + n);
+            let icon = &icons::ARROW_SQUARE_OUT;
+            look::round(k, &key, icon, name, false, |b| b.on_press(press))
+        });
+        let path = f.path.clone();
+        let open = s.model.local.then_some(move |b: Button| {
+            b.on_press(move |_: &mut State, tx: &mut Tx| {
+                if let Err(error) = tx.open_path(&path) {
+                    tracing::warn!(%error, "an attached file was not opened");
+                }
+            })
+        });
+        let tip = if f.unreachable {
+            format!("{}\n{}", f.path, i.t("file-unreachable"))
+        } else {
+            f.path.clone()
+        };
+        let pill = Pill {
+            icon: icons::at(present::file_icon(f)),
+            name: f.name.clone(),
+            about: file_size(i, f),
+            tip,
+            warns: f.unreachable,
+        };
+        let out = Piece::File(f.path.clone());
+        let out = detach(&(from + n).to_string(), &f.name, false, out);
+        look::pill(
+            k,
+            &key,
+            pill,
+            open,
+            shows.into_iter().chain([out]).collect(),
+        )
+    });
+    let files: Vec<El> = files.collect();
+    let from = from + files.len();
+    let plain = |key: String, at: usize, name: &str, about: String, piece: Piece| {
+        let of = FileRef {
+            name: name.into(),
+            ..FileRef::default()
+        };
+        let pill = Pill {
+            icon: icons::at(present::file_icon(&of)),
+            name: name.into(),
+            about,
+            tip: name.into(),
+            warns: false,
+        };
+        let out = detach(&at.to_string(), name, false, piece);
+        look::pill(k, &key, pill, None::<fn(Button) -> Button>, vec![out])
+    };
+    let uploads = draft.uploads.iter().enumerate().filter_map(|(n, sha256)| {
+        let held = s.model.boxes.held.get(sha256)?;
+        let about = fmt_bytes(held.bytes.bytes.len() as u64);
+        let (key, name) = (format!("attached-{sha256}"), held.name.as_deref()?);
+        Some(plain(
+            key,
+            from + n,
+            name,
+            about,
+            Piece::Upload(sha256.clone()),
+        ))
+    });
+    let uploads: Vec<El> = uploads.collect();
+    let from = from + draft.uploads.len();
+    let reading = draft.reading.iter().enumerate().map(|(n, (id, name))| {
+        let (key, about) = (format!("attached-reading-{id}"), i.t("attach-reading"));
+        plain(key, from + n, name, about, Piece::Reading(*id))
+    });
+    let reading: Vec<El> = reading.collect();
+    let all = pictures.into_iter().chain(files).chain(uploads);
+    all.chain(reading).collect()
 }
 
 /// What "/" or "@" lists, or that it is still being looked for, or why it did not come.

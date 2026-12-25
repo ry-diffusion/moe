@@ -10,6 +10,7 @@ use rune::TextEdit;
 use rune::machine::Effects;
 
 use crate::ask::Form;
+use crate::attach::Held;
 use crate::complete::{Names, Pointed};
 use crate::model::{Effect, Fetch, Model, Read};
 
@@ -20,18 +21,30 @@ pub struct Draft {
     /// The Host has them; a `Send` names them.
     pub images: Vec<ImageRef>,
     pub files: Vec<FileRef>,
+    /// The files for a Host on another computer, by their hash: this window holds them.
+    pub uploads: Vec<String>,
+    /// What is still being read from the disk, and its name.
+    pub reading: Vec<(u64, String)>,
 }
 
 impl Draft {
     pub fn is_empty(&self) -> bool {
-        self.text.text.trim().is_empty() && self.images.is_empty() && self.files.is_empty()
+        self.text.text.trim().is_empty()
+            && self.images.is_empty()
+            && self.files.is_empty()
+            && self.uploads.is_empty()
+            && self.reading.is_empty()
     }
 }
 
 /// The drafts of this window. They are kept by connection too: two Hosts may have a session with the same key.
 #[derive(Debug, Default)]
 pub struct Boxes {
-    drafts: HashMap<(usize, String), Draft>,
+    pub(crate) drafts: HashMap<(usize, String), Draft>,
+    /// What is attached in them or on its way, by its hash.
+    pub(crate) held: HashMap<String, Held>,
+    /// How many things were read from the disk.
+    pub(crate) read: u64,
     /// The forms that are being filled, by connection, session and place in the conversation.
     pub(crate) forms: HashMap<(usize, String, usize), Form>,
     /// The last message of the queue that the agent did not give back: the next stop interrupts the turn instead of asking for it again.
@@ -47,6 +60,11 @@ impl Boxes {
     /// What `/map` found, or how far it is.
     pub fn map(&self) -> Option<&Fetch<String>> {
         Some(&self.map.as_ref()?.1)
+    }
+
+    /// Whether the bytes of this are here, to be sent again whatever becomes of the ones at the Host.
+    pub fn has(&self, sha256: &str) -> bool {
+        self.held.contains_key(sha256)
     }
 
     pub(crate) fn forget(&mut self, connection: usize, session: &str) {
@@ -89,12 +107,14 @@ impl Model {
         self.boxes.drafts.get(&key).is_some_and(|d| !d.is_empty())
     }
 
-    /// Whether what is in the box can leave now. A conversation that is still being read waits: what it is about is not on screen.
+    /// Whether what is in the box can leave now. A conversation that is still being read waits: what it is about is not on screen. So does a
+    /// message with something attached that is still being read.
     pub fn may_send(&self) -> bool {
         let read = self
             .conversation()
             .is_some_and(|(_, f)| f.load.shown().is_some());
-        read && self.draft().is_some_and(|d| !d.is_empty())
+        let ready = |d: &Draft| !d.is_empty() && d.reading.is_empty();
+        read && self.draft().is_some_and(ready)
     }
 
     /// Sends what is in the box. While the agent works it joins the turn, or waits for its end when `later`.
@@ -128,7 +148,7 @@ impl Model {
             priority,
             images: draft.images,
             files: draft.files,
-            uploads: vec![],
+            uploads: draft.uploads,
         };
         self.write(now, command, false)
     }
@@ -191,6 +211,7 @@ impl Model {
             message,
             images,
             files,
+            uploads,
             ..
         } = command
         else {
@@ -202,6 +223,10 @@ impl Model {
             files: files.clone(),
         };
         self.fill(session_id, draft);
+        let key = (self.connection, session_id.clone());
+        if let Some(draft) = self.boxes.drafts.get_mut(&key) {
+            draft.uploads.splice(0..0, uploads.iter().cloned());
+        }
     }
 }
 

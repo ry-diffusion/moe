@@ -135,7 +135,14 @@ fn ready_for(id: &str) -> Runtime<State> {
         _ => {}
     }
     let mut rt = open(window(vec![host.named("a"), host.named("b")]));
-    let of_open = ["conversation-", "nav-", "session-", "folder-", "selection-"];
+    let of_open = [
+        "attach",
+        "conversation-",
+        "nav-",
+        "session-",
+        "folder-",
+        "selection-",
+    ];
     if of_open.iter().any(|p| id.starts_with(p)) && id != "session-open" {
         rt.click("session-s0");
         run(&mut rt, 1.0);

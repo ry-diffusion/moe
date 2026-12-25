@@ -113,7 +113,7 @@ fn design(layer: Option<&str>, facts: &str) -> Img {
     img
 }
 
-fn picture() -> Img {
+pub(super) fn picture() -> Img {
     Img::new("image/svg+xml", DRAWING.as_bytes().to_vec())
 }
 
@@ -287,7 +287,7 @@ pub(super) fn runs() -> SessionTasks {
     }
 }
 
-fn file(name: &str, size: u64) -> FileRef {
+pub(super) fn file(name: &str, size: u64) -> FileRef {
     FileRef {
         path: format!("/exemplo/proj-a/{name}"),
         name: name.into(),

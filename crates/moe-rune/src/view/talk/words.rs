@@ -179,12 +179,17 @@ pub(super) fn answer(t: Talk<'_>, from: usize, said: &str, images: &[Img], live:
         .children(pictures(t, format!("pictures-{from}"), &named(t, images)))
 }
 
-pub(super) fn file_of(t: Talk<'_>, f: &FileRef) -> El {
-    let about = if f.kind == FileKind::Dir {
-        t.i().t("file-folder")
+/// How large it is, or that it is a folder.
+pub(in crate::view) fn file_size(i: &I18n, f: &FileRef) -> String {
+    if f.kind == FileKind::Dir {
+        i.t("file-folder")
     } else {
         moe_core::text::fmt_bytes(f.size)
-    };
+    }
+}
+
+pub(super) fn file_of(t: Talk<'_>, f: &FileRef) -> El {
+    let about = file_size(t.i(), f);
     look::file(t.k, icons::at(present::file_icon(f)), f.name.clone(), about)
 }
 

@@ -3,6 +3,7 @@
 
 pub mod ansi;
 pub mod artifact;
+pub mod attach;
 pub mod blast_radius;
 pub mod budget;
 pub mod bundle;

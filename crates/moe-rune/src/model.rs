@@ -241,6 +241,8 @@ pub struct Search {
 enum Asked {
     Read(Read, Attempt),
     Write(u64),
+    /// Something the message with this number carries.
+    Upload(u64),
 }
 
 #[derive(Debug)]
@@ -454,6 +456,11 @@ pub enum Event {
         id: RequestId,
         write: u64,
     },
+    /// Something the message `write` carries left with this id.
+    Uploads {
+        id: RequestId,
+        write: u64,
+    },
     Arrived(Envelope),
     /// Time passed.
     Tick,
@@ -469,6 +476,11 @@ pub enum Effect {
         attempt: Attempt,
     },
     Write {
+        write: u64,
+        command: Command,
+    },
+    /// Sends something that the message `write` carries, which goes after it.
+    Upload {
         write: u64,
         command: Command,
     },
@@ -993,7 +1005,12 @@ impl Model {
     ) -> Effects<Effect> {
         let (read, attempt) = match self.asked.remove(&id) {
             Some(Asked::Read(read, attempt)) => (read, attempt),
-            Some(Asked::Write(write)) => return self.written(now, write, seq, answer),
+            Some(Asked::Write(write)) => {
+                let mut effects = self.written(now, write, seq, answer);
+                effects.extend(self.release());
+                return effects;
+            }
+            Some(Asked::Upload(write)) => return self.uploaded(now, write, seq, answer),
             None => return Effects::none(),
         };
         let answer = answer.map_err(|e| refused(seq, e));
@@ -1203,16 +1220,68 @@ impl Model {
                 undo.take_if(|u| writes::is_by_place(u));
             }
         }
-        tracing::info!(kind = command.kind(), write, "a write leaves");
+        let uploads = self.uploads(&command, write);
+        tracing::info!(
+            kind = command.kind(),
+            write,
+            uploads = uploads.len(),
+            "a write leaves"
+        );
         self.pending.push(Pending {
             id: write,
-            command: command.clone(),
+            command,
             what,
             undo,
             since: now,
             patience: Patience::Quiet,
+            waits: uploads.len(),
+            left: false,
         });
-        Effects::two(Effect::Write { write, command }, Effect::Redraw)
+        let uploads = uploads.into_iter();
+        let mut effects = Effects::none();
+        for command in uploads {
+            effects.push(Effect::Upload { write, command });
+        }
+        effects.extend(self.release());
+        effects.push(Effect::Redraw);
+        effects
+    }
+
+    /// Sends the writes that wait for nothing more. A message also waits for the ones written before it in its conversation, which may still be
+    /// uploading what they carry.
+    fn release(&mut self) -> Effects<Effect> {
+        let (mut effects, mut held) = (Effects::none(), HashSet::new());
+        for p in self.pending.iter_mut().filter(|p| !p.left) {
+            if let Command::Send { session_id, .. } = &p.command
+                && (held.contains(session_id) || p.waits > 0)
+            {
+                held.insert(session_id.clone());
+                continue;
+            }
+            p.left = true;
+            let (write, command) = (p.id, p.command.clone());
+            effects.push(Effect::Write { write, command });
+        }
+        self.let_go();
+        effects
+    }
+
+    /// Something that a message carries arrived at the Host. One that did not stops the message, which comes back whole.
+    fn uploaded(
+        &mut self,
+        now: f64,
+        write: u64,
+        seq: u64,
+        answer: Result<Reply, ProtoError>,
+    ) -> Effects<Effect> {
+        let mut effects = Effects::none();
+        if let Err(error) = answer {
+            effects.extend(self.written(now, write, seq, Err(error)));
+        } else if let Some(p) = self.pending.iter_mut().find(|p| p.id == write) {
+            p.waits = p.waits.saturating_sub(1);
+        }
+        effects.extend(self.release());
+        effects
     }
 
     /// What only this window remembers of a write that was not done.
@@ -1242,6 +1311,7 @@ impl Model {
             command,
             what,
             undo,
+            left,
             ..
         } = pending;
         if matches!(
@@ -1273,7 +1343,7 @@ impl Model {
                 self.boxes.kept = Some(*message);
             }
             self.tell(None, what, End::Refused(error));
-        } else if writes::leaves_no_trace(&command) {
+        } else if !left || writes::leaves_no_trace(&command) {
             self.tell(None, what, End::NotSent);
         } else {
             // It may have arrived before the connection fell: only the lists can tell, and nothing sends it twice.
@@ -1850,6 +1920,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             m.asked.insert(id, Asked::Write(write));
             Effects::none()
         }
+        Event::Uploads { id, write } => {
+            m.asked.insert(id, Asked::Upload(write));
+            Effects::none()
+        }
         Event::Arrived(env) => m.arrived(now, env),
         Event::Tick => {
             let open = m
@@ -1889,6 +1963,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             // The conversation may have opened before the projects were known.
             effects.extend(m.look_at_places(now, false));
             effects.extend(m.look_for_names(now));
+            effects.extend(m.look_at_attached(now));
             if let Some(words) = words {
                 effects.extend(m.ask(now, Read::Search(words)));
             }

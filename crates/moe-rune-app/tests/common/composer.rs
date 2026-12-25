@@ -112,8 +112,43 @@ fn scenario() {
     p.w.send(Event::Halt);
     p.taken("the stop");
 
-    // "@" finds a file, `/map` the symbols, and `/remember` writes a rule.
+    // A picture and a file from the disk: the Host takes both, and gives them back whole, to be sent again.
     let at = moe.host(|h| h.sessions[0].cwd.clone());
+    let png = moe_core::Img::unavailable().bytes;
+    std::fs::write(at.join("foto.png"), &png).unwrap();
+    std::fs::write(at.join("nota.txt"), "olá").unwrap();
+    p.w.model
+        .draft_mut()
+        .unwrap()
+        .text
+        .replace_text("com anexos");
+    p.w.act("attach");
+    let picked = ["foto.png", "nota.txt"].map(|n| at.join(n)).into();
+    p.w.runtime()
+        .resolve_file_dialog_files(Some(picked))
+        .unwrap();
+    let pieces = |w: &Bare| {
+        let d = w.model.draft().unwrap();
+        (d.images.len(), d.files.len(), d.reading.len())
+    };
+    p.until("the attachments", |w| pieces(w) == (1, 1, 0));
+    for _ in 0..2 {
+        p.w.send(Event::Submit(true));
+        p.taken("a message with attachments");
+        assert_eq!((waits(), pieces(&p.w)), (1, (0, 0, 0)));
+        p.until("it in the queue", |w| queued(w).is_some());
+        p.w.send(Event::Halt);
+        p.taken("it taken back");
+        assert_eq!(pieces(&p.w), (1, 1, 0));
+        // Only the Host has the picture now: it is read from there.
+        let sha256 = p.w.model.draft().unwrap().images[0].sha256.clone();
+        p.until("the picture", |w| w.model.boxes.has(&sha256));
+        p.until("no queue", |w| queued(w).is_none());
+    }
+    let draft = p.w.model.draft_mut().unwrap();
+    (draft.images, draft.files) = (vec![], vec![]);
+
+    // "@" finds a file, `/map` the symbols, and `/remember` writes a rule.
     std::fs::write(at.join("lanterna.rs"), "pub fn acende() {}\n").unwrap();
     p.w.write("veja @lant");
     p.until("a file", |w| {

@@ -295,3 +295,54 @@ fn the_map_is_put_in_the_box() {
     assert!(text.starts_with("[Symbol Map]\nsrc/main.rs"), "{text}");
     assert!(part(&rt, "map-insert").is_none());
 }
+
+#[test]
+fn files_are_dropped_and_pasted_over_the_box_and_taken_out_again() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    let dir = scratch();
+    let paths = ["um.txt", "dois.txt"].map(|n| dir.join(n));
+    for path in &paths {
+        std::fs::write(path, "olá").unwrap();
+    }
+    let add = rect(&rt, "composer-attach");
+    assert!((add[2] - GLYPH_LG).abs() < 0.5 && (add[3] - GLYPH_LG).abs() < 0.5);
+    let empty = rect(&rt, "composer");
+    let [x, y, w, h] = empty;
+    rt.drag_files(vec![paths[0].clone()], Some((x + w / 2.0, y + h / 2.0)));
+    run(&mut rt, 0.2);
+    rt.drop_files(vec![paths[0].clone()], Some((x + w / 2.0, y + h / 2.0)));
+    let files = |rt: &Runtime<State>| rt.state.model.draft().unwrap().files.len();
+    let until = |rt: &mut Runtime<State>, n: usize| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while files(rt) != n || !rt.state.model.draft().unwrap().reading.is_empty() {
+            assert!(std::time::Instant::now() < end, "never {n} files");
+            rt.frame(FRAME);
+        }
+        run(rt, 0.5);
+    };
+    until(&mut rt, 1);
+    // The box grows by the row of what is attached, over the words.
+    assert!(rect(&rt, "composer")[3] > empty[3] + GLYPH_LG);
+    assert!(rect(&rt, "composer-attached")[1] < rect(&rt, "composer-attach")[1]);
+    // The files win over the text that comes with them.
+    rt.click("composer-text-s1");
+    let copied = rune::ClipboardContent::new("/um/caminho");
+    rt.paste_content(copied.with_files([paths[1].clone()]));
+    until(&mut rt, 2);
+    assert_eq!(rt.state.model.draft().unwrap().text.text, "");
+    rt.click("detach-0");
+    run(&mut rt, 0.5);
+    let left = &rt.state.model.draft().unwrap().files;
+    assert_eq!(
+        left.iter().map(|f| &*f.name).collect::<Vec<_>>(),
+        ["dois.txt"]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn scratch() -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("attached");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}

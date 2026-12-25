@@ -6,6 +6,7 @@
 pub mod actions;
 pub mod app;
 pub mod ask;
+mod attach;
 pub mod bare;
 pub mod cards;
 mod chin;

@@ -17,6 +17,9 @@ pub struct Pending {
     pub(crate) undo: Option<Command>,
     pub(crate) since: f64,
     pub patience: Patience,
+    /// How many uploads have to arrive before it leaves, and whether it did.
+    pub(crate) waits: usize,
+    pub(crate) left: bool,
 }
 
 /// Something the person is told about a write.
@@ -47,6 +50,7 @@ const UNARCHIVE: &str = "write-unarchive";
 pub(crate) const ADD_PROJECT: &str = "write-add-project";
 pub(crate) const NEW_PROJECT: &str = "write-new-project";
 pub(crate) const EDIT_PROJECT: &str = "write-edit-project";
+pub(crate) const ATTACH: &str = "write-attach";
 
 /// The name of its messages: `<name>-done`, `<name>-failed` and `<name>-doing`. `sessions` are the ones from before it: the same command
 /// archives and brings back.
@@ -152,6 +156,7 @@ pub const WHATS: &[&str] = &[
     "write-github",
     "write-suggestion",
     "write-send",
+    ATTACH,
     "write-answer",
     "write-cancel",
     "write-model",

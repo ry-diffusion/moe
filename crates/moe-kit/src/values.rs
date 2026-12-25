@@ -228,6 +228,11 @@ pub const PLACE_DOT: f32 = z(7.0);
 pub const LEAVING: f32 = 0.55;
 /// The accent over the box while files are dragged over it.
 pub const OVER_FILL: f32 = 0.06;
+/// A picture attached to a message, and the widest a file is (`file_chip.rs`).
+pub const PIECE_H: f32 = z(72.0);
+pub const PILL_W: f32 = z(300.0);
+pub const PILL_ICON: f32 = z(18.0);
+pub const PILL_FILL: f32 = 0.4;
 
 /// A guess for a row not measured yet; Rune corrects it when the row is laid out.
 pub const MESSAGE_H: f32 = z(60.0);

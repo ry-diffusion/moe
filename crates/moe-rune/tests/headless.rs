@@ -129,6 +129,11 @@ fn every_state_is_drawn() {
         ("machine-menu", "3", "oficina"),
         ("asleep", "3", "Acordar agora"),
         ("commands", "3", "/remember + Lê as mudanças"),
+        (
+            "attached",
+            "3",
+            "notas.md + Tirar planilha.csv + Lendo… + detach-0",
+        ),
         ("mentions", "3", "@src/main.rs + @docs/manual.md"),
         ("mentions-failed", "3", "A busca falhou: falha de exemplo"),
         ("mentions-group", "3", "@Fujoshi + Companhia do chat"),

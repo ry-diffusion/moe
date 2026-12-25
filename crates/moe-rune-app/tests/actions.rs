@@ -309,6 +309,9 @@ fn looking(p: &mut Person, moe: &Moe, one: &str, two: &str) {
     p.starts("conversation-reload");
     assert_eq!(pages(), before + 1);
     p.until("the conversation again", read);
+    // What is attached goes to the Host with its message (`common/composer.rs`).
+    p.starts("attach");
+    p.w.runtime().resolve_file_dialog_files(None).unwrap();
     p.w.at_end = false;
     p.starts("conversation-latest");
     p.starts("conversation-summary");

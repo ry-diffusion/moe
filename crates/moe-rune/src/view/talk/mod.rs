@@ -25,7 +25,7 @@ mod words;
 
 use steps::Goes;
 pub(super) use steps::whole;
-pub(super) use words::Known;
+pub(super) use words::{Known, file_size};
 
 /// What a row is drawn from.
 #[derive(Clone, Copy)]

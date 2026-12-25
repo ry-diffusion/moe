@@ -1,6 +1,7 @@
 //! The window: its state, the turn that moves messages between the Host and the [`model`](crate::model), and the Rune app around them.
 
 use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use moe_i18n::{I18n, Lang};
 use moe_kit::check::watch;
@@ -13,6 +14,7 @@ use moe_proto::client::Client;
 use rune::machine::Effects;
 use rune::{App, AppSpec, Image, ImageCache, TextEdit, Tx, WakeKey, Waker};
 
+use crate::attach::{self, Brought};
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, step};
@@ -125,6 +127,10 @@ pub struct State {
     pub(crate) form_seen: Option<(String, usize)>,
     /// What goes to the clipboard on the next turn.
     copying: Option<String>,
+    /// Files are being dragged over the box.
+    pub(crate) over_box: bool,
+    /// What was read from the disk to be attached.
+    pub(crate) brought: (Sender<Brought>, Receiver<Brought>),
     /// The session whose summary is shown, and the part it is beside.
     pub(crate) peek: Option<(String, String)>,
     /// The row under what is dragged, and where it would go.
@@ -149,7 +155,7 @@ pub struct State {
     /// The ones still being decoded: the end of it changes the screen, and no event of the Host tells it.
     decoding: Vec<Picture>,
     client: InUse,
-    waker: Option<Waker>,
+    pub(crate) waker: Option<Waker>,
     started: bool,
 }
 
@@ -175,6 +181,8 @@ impl State {
             renaming: None,
             form_seen: None,
             copying: None,
+            over_box: false,
+            brought: channel(),
             peek: None,
             drop: None,
             from_keys: false,
@@ -296,6 +304,13 @@ impl State {
                     let id = client.send(read.command(self.model.page));
                     step(&mut self.model, now, Event::Sent { id, read, attempt });
                 }
+                Effect::Upload { write, command } => {
+                    let Some(client) = self.client.0.as_mut() else {
+                        continue;
+                    };
+                    let id = client.send(command);
+                    step(&mut self.model, now, Event::Uploads { id, write });
+                }
                 Effect::Write { write, command } => {
                     let Some(client) = self.client.0.as_mut() else {
                         continue;
@@ -316,7 +331,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // The link is read before the envelopes and told after them: what it says is never newer than the failures already taken in.
     let link = s.client.0.as_ref().and_then(|c| c.link());
     let arrived = s.client.0.as_mut().map(|c| c.poll()).unwrap_or_default();
-    let mut changed = s.decoded();
+    let mut changed = s.decoded() | attach::arrived(s, now);
     for env in arrived {
         changed |= s.send(now, Event::Arrived(env));
     }
@@ -528,6 +543,9 @@ pub fn app(state: State) -> App<State> {
             }),
             ("commands", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| fixture::types(s, "/"));
+            }),
+            ("attached", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| fixture::attaches(s));
             }),
             ("mentions", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| fixture::types(s, "veja @ma"));

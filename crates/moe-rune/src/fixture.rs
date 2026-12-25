@@ -3,7 +3,8 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use moe_core::{Cmd, ToolStatus, mention};
+use moe_core::attach::Attached;
+use moe_core::{Cmd, FileRef, ToolStatus, mention};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
@@ -229,6 +230,31 @@ pub(crate) fn types(s: &mut State, words: &str) {
     }
 }
 
+/// A picture, a file, one the agent may not reach and one still being read, attached to the open conversation.
+pub(crate) fn attaches(s: &mut State) {
+    let Some(session) = s.model.open.clone() else {
+        return;
+    };
+    let of = (s.model.connection, session);
+    let far = FileRef {
+        unreachable: true,
+        ..kinds::file(
+            "um-nome-muito-comprido-que-nao-cabe-na-linha.pdf",
+            1_200_000,
+        )
+    };
+    let all = [
+        Attached::Image(kinds::picture()),
+        Attached::Path(kinds::file("notas.md", 2_048)),
+        Attached::Path(far),
+    ];
+    for one in all {
+        let id = s.model.wait_for(String::new()).unwrap_or_default();
+        let _ = s.model.attach(&of, id, Ok(one));
+    }
+    s.model.wait_for("planilha.csv".into());
+}
+
 /// What "@" finds, by the rules of the real Host.
 fn names(scenario: Scenario, query: &str) -> Vec<Cmd> {
     if scenario == Scenario::Group {
@@ -434,6 +460,10 @@ fn is_write(cmd: &Command) -> bool {
             | Command::WakeSession { .. }
             | Command::ClearSession { .. }
             | Command::RememberRule { .. }
+            | Command::UploadBlob { .. }
+            | Command::UploadFile { .. }
+            | Command::UploadChunk { .. }
+            | Command::UploadFinish { .. }
     )
 }
 

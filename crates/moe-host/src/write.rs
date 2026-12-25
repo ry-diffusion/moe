@@ -15,11 +15,11 @@ use crate::mcp_rules::{Delivery, delivery, may_stop};
 pub type Failure = ProtoError;
 
 /// Uploaded images the host keeps until a `Send` picks them up (a client uploads, then sends).
-const STASH_MAX: usize = 32;
+const STASH_MAX: usize = moe_core::attach::MESSAGE_IMAGES_MAX;
 
 /// The most bytes one uploaded or downloaded blob may hold (card #724). The daemon's own text frame cap (1 MiB, ADR 0064 item 6) is the tighter
 /// limit over the wire today; this one holds for every transport, and with the stash's count (`STASH_MAX`) bounds what a client can park here.
-pub const BLOB_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const BLOB_MAX_BYTES: usize = moe_core::attach::FILE_MAX_BYTES;
 
 /// How many presented-file blobs the host serves in [`FILE_BLOB_WINDOW`], across clients (card #727, ADR 0102).
 pub const FILE_BLOB_MAX_PER_WINDOW: usize = 40;
@@ -46,9 +46,7 @@ pub fn upload_image(mime: &str, data: &str) -> Result<Img, Failure> {
 
 /// The most bytes one uploaded file may hold, and what one message may carry in all (card #728, ADR 0103). The image limit above is untouched.
 pub const FILE_MAX_BYTES: usize = BLOB_MAX_BYTES;
-pub const MESSAGE_FILES_MAX_BYTES: usize = 2 * FILE_MAX_BYTES;
-/// Most uploaded files one message may name.
-pub const MESSAGE_FILES_MAX: usize = 8;
+pub use moe_core::attach::{MESSAGE_FILES_MAX, MESSAGE_FILES_MAX_BYTES};
 
 /// A file uploaded by a device, kept in memory until a `Send` names its hash; only then is it written to the session's folder.
 #[derive(Clone, Debug)]
