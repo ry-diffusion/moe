@@ -756,22 +756,22 @@ pub struct Db {
     blob_cursor: String,
 }
 
-/// Adds every run of exactly 64 lowercase hex digits in `text` to `out`.
+/// Adds every run of exactly 64 lowercase hex digits in `text` to `out`. All the history goes through here at every launch, so it looks at one
+/// byte in 64, which no such run gets past, and around it only when it is a digit.
 fn scan_hashes(text: &str, out: &mut std::collections::HashSet<String>) {
     let b = text.as_bytes();
-    let mut start = None;
-    for i in 0..=b.len() {
-        let hex = b.get(i).is_some_and(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
-        match (hex, start) {
-            (true, None) => start = Some(i),
-            (false, Some(st)) => {
-                if i - st == 64 {
-                    out.insert(text[st..i].to_string());
-                }
-                start = None;
+    let hex = |c: &u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+    let mut at = 63;
+    while let Some(c) = b.get(at) {
+        if hex(c) {
+            let start = b[..at].iter().rposition(|c| !hex(c)).map_or(0, |i| i + 1);
+            let end = b[at..].iter().position(|c| !hex(c)).map_or(b.len(), |i| at + i);
+            if end - start == 64 {
+                out.insert(text[start..end].to_string());
             }
-            _ => {}
+            at = end;
         }
+        at += 64;
     }
 }
 
@@ -3359,5 +3359,21 @@ mod tests {
         };
         println!("migration: {end:?} in {:?}, {steps} steps", t.elapsed());
         println!("after: db {} bytes, wal {} bytes, objects {} bytes", size(&path), size(&path.with_extension("db-wal")), db.objects.as_ref().unwrap().size());
+    }
+
+    #[test]
+    fn only_runs_of_64_hex_digits_are_hashes_wherever_they_are() {
+        let every_byte = |t: &str| -> std::collections::HashSet<String> { t.split(|c| !matches!(c, '0'..='9' | 'a'..='f')).filter(|r| r.len() == 64).map(String::from).collect() };
+        for before in 0..130 {
+            for run in [63, 64, 65, 128] {
+                for (gap, after) in [("-", 0), ("é", 64), ("G", 63), ("\"", 65)] {
+                    let digits = |n: usize, from: usize| (0..n).map(|i| char::from(b"0123456789abcdef"[(i * 7 + from) % 16])).collect::<String>();
+                    let text = format!("{}{gap}{}{gap}{}", "x".repeat(before), digits(run, 1), digits(after, 5));
+                    let mut found = std::collections::HashSet::new();
+                    scan_hashes(&text, &mut found);
+                    assert_eq!(found, every_byte(&text), "{text}");
+                }
+            }
+        }
     }
 }
