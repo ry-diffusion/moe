@@ -117,6 +117,7 @@ pub fn need(c: &Command) -> Need {
         | Command::ListDir { .. }
         | Command::GetComposer { .. }
         | Command::FindInSession { .. }
+        | Command::FindMentions { .. }
         | Command::ListTasks { .. }
         | Command::ReadTaskOutput { .. }
         | Command::ListPlaces { .. }
@@ -191,6 +192,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::OpenFolder { session_id, .. }
         | Command::GetComposer { session_id }
         | Command::FindInSession { session_id, .. }
+        | Command::FindMentions { session_id, .. }
         | Command::ListTasks { session_id }
         | Command::SymbolMap { session_id }
         | Command::ForkSessionAt { session_id, .. }

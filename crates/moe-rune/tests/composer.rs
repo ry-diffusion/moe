@@ -238,3 +238,60 @@ fn where_the_tasks_run_is_picked_in_two_clicks() {
     );
     assert!(says(&rt, "Tarefas em oficina"));
 }
+
+#[test]
+fn the_keys_go_to_the_list_over_the_box_while_it_is_open() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    write(&mut rt, "s1", "/");
+    run(&mut rt, 0.5);
+    let (list, frame) = (rect(&rt, "composer-offered"), rect(&rt, "composer"));
+    assert!((list[2] - frame[2]).abs() < 1.0, "{list:?} {frame:?}");
+    assert!((list[1] + list[3] + SP_2 - frame[1]).abs() < 1.5);
+    let written = |rt: &Runtime<State>| rt.state.model.draft().unwrap().text.text.clone();
+    rt.key(KeyEvent::from(Key::Down));
+    run(&mut rt, 0.2);
+    rt.key(KeyEvent::from(Key::Enter));
+    run(&mut rt, 0.5);
+    assert_eq!(written(&rt), "/remember ");
+    assert!(part(&rt, "composer-offered").is_none());
+    // The pointer picks too, and the box goes on having the keyboard.
+    write(&mut rt, "s1", "x @man");
+    run(&mut rt, 0.5);
+    rt.click("offered-option-0");
+    run(&mut rt, 0.5);
+    rt.key(KeyEvent::from(Key::Text("fim".into())));
+    run(&mut rt, 0.2);
+    assert_eq!(written(&rt), "/remember x @docs/manual.md fim");
+    // Escape closes it and does no more; so does a press elsewhere.
+    for shut in [true, false] {
+        write(&mut rt, "s1", " @man");
+        run(&mut rt, 0.5);
+        assert!(part(&rt, "composer-offered").is_some());
+        if shut {
+            rt.key(KeyEvent::from(Key::Escape));
+        } else {
+            rt.click("item-4999");
+        }
+        run(&mut rt, 0.5);
+        assert!(part(&rt, "composer-offered").is_none(), "{shut}");
+    }
+    assert_eq!(host.wrote(), []);
+}
+
+#[test]
+fn the_map_is_put_in_the_box() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = opened(&host, "s1");
+    write(&mut rt, "s1", "/map");
+    // The first Return picks the command, the second does it.
+    for _ in 0..2 {
+        rt.key(KeyEvent::from(Key::Enter));
+        run(&mut rt, 1.0);
+    }
+    rt.click("map-insert");
+    run(&mut rt, 0.5);
+    let text = &rt.state.model.draft().unwrap().text.text;
+    assert!(text.starts_with("[Symbol Map]\nsrc/main.rs"), "{text}");
+    assert!(part(&rt, "map-insert").is_none());
+}

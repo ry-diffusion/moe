@@ -15,6 +15,11 @@ pub fn list(dir: &Path) -> Vec<String> {
     git_files(dir).unwrap_or_else(|| walk(dir))
 }
 
+/// What "@" finds in `dir`: its files and the folders above them, the best matches for `query` first.
+pub fn mentions(dir: &Path, bots: &[&str], query: &str, badge: &str) -> Vec<moe_core::Cmd> {
+    moe_core::mention::items(bots, &moe_core::mention::with_dirs(list(dir)), query, badge)
+}
+
 /// `/map`: the symbols of the files of `dir`, short enough for a prompt.
 pub fn symbol_map(dir: &Path) -> String {
     let mut files = list(dir);

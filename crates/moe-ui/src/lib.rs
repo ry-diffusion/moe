@@ -83,7 +83,7 @@ pub mod splash;
 #[cfg(all(any(test, feature = "snapshot"), any(target_os = "macos", target_os = "linux")))]
 pub mod snapshot;
 pub mod status;
-pub mod suggest;
+pub use moe_core::suggest;
 pub mod task_card;
 pub mod taskmgr;
 pub mod tasks_chip;

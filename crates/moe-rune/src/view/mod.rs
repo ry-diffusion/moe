@@ -28,6 +28,7 @@ mod session;
 mod sidebar;
 mod talk;
 pub(crate) use talk::ask::meet;
+pub(crate) use talk::is_group;
 
 pub(crate) use conversation::talk_key;
 pub(crate) use sidebar::arrows;
@@ -62,6 +63,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
     talk::whole(s, &k, &mut layer, cx.window_size());
+    composer::map(s, &k, &mut layer, cx.window_size());
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
@@ -213,6 +215,8 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::QueuedGone) => s.i18n.t("why-queued-gone"),
         Some(Reason::AgentRefused) => s.i18n.t("why-agent-refused"),
         Some(Reason::SuggestionGone) => s.i18n.t("why-suggestion-gone"),
+        Some(Reason::EmptyRule) => s.i18n.t("mem-usage"),
+        Some(Reason::RuleExists) => s.i18n.t("mem-exists"),
         Some(Reason::CardWithPerson) => s.i18n.t("why-card-with-person"),
         _ => said.to_string(),
     }
@@ -302,7 +306,9 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Notices
         | Read::Picture(_)
         | Read::Tasks(_)
-        | Read::Queue(_) => "read-retry",
+        | Read::Queue(_)
+        | Read::Names(..)
+        | Read::Map(_) => "read-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
     }

@@ -112,6 +112,32 @@ fn scenario() {
     p.w.send(Event::Halt);
     p.taken("the stop");
 
+    // "@" finds a file, `/map` the symbols, and `/remember` writes a rule.
+    let at = moe.host(|h| h.sessions[0].cwd.clone());
+    std::fs::write(at.join("lanterna.rs"), "pub fn acende() {}\n").unwrap();
+    p.w.write("veja @lant");
+    p.until("a file", |w| {
+        w.model.offered().is_some_and(|o| !o.rows.is_empty())
+    });
+    p.w.model.pick(0);
+    assert_eq!(written(&p.w).as_deref(), Some("veja @lanterna.rs "));
+    p.w.write("/map");
+    p.w.send(Event::Submit(false));
+    let map = |w: &Bare| {
+        let map = w.model.boxes.map().and_then(|f| f.load.shown());
+        map.is_some_and(|m| m.contains("acende"))
+    };
+    p.until("the symbols", map);
+    p.w.write("/remember Use abas");
+    p.w.send(Event::Submit(false));
+    p.taken("a rule");
+    let memory = std::fs::read_to_string(at.join(".moe/memory.md")).unwrap();
+    assert!(memory.contains("Use abas"));
+    p.w.write("/remember use abas");
+    p.w.send(Event::Submit(false));
+    assert_eq!(p.refused("the same rule"), Some(Reason::RuleExists));
+    assert_eq!(written(&p.w).as_deref(), Some("/remember use abas"));
+
     // What runs it, and where.
     p.until("what it offers", |w| w.model.about.is_some());
     let about = p.w.model.about.clone().unwrap();
@@ -157,4 +183,13 @@ fn scenario() {
     };
     p.w.send(to(about.agent.clone()));
     assert_eq!(p.refused("the same engine"), Some(Reason::NothingToChange));
+
+    // Last, for nothing of the conversation stays.
+    p.w.write("/clear");
+    p.w.send(Event::Submit(false));
+    p.taken("the end of the conversation");
+    p.until("an empty conversation", |w| {
+        let c = w.model.conversation().and_then(|(_, f)| f.load.shown());
+        c.is_some_and(|c| c.end() == 0)
+    });
 }

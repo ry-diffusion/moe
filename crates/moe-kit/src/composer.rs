@@ -1,15 +1,16 @@
 //! The box where a message is written, with the look of the current interface (`moe-ui`: `composer.rs`, `file_chip.rs`): what is over the box, the
 //! box and the row under it. The caller brings the words and what each part does.
 
-use rune::{El, Icon, TextStyle, col, icon, row, text};
+use rune::{El, Icon, PointerEvent, TextStyle, Tx, Vec2, col, icon, row, text};
 use rune_kit::{
-    Button, IconButton, IconButtonVariant, Kit, ProgressCircle, TextArea, TextAreaMetrics,
+    Button, IconButton, IconButtonVariant, Kit, PopupItem, PopupList, ProgressCircle, TextArea,
+    TextAreaMetrics,
 };
 
 use crate::button::{quiet, springy};
 use crate::check::CUT;
 use crate::icons;
-use crate::motion::moves;
+use crate::motion::{grow, moves};
 use crate::values::*;
 
 /// How many lines the box shows before it scrolls.
@@ -136,6 +137,76 @@ pub fn frame(
         Some(s) => frame.shadow(s.y, s.blur, s.color),
         None => frame,
     }
+}
+
+/// A line of what "/" or "@" lists: its name as it is written, and what it is.
+pub struct Offer {
+    pub name: String,
+    pub about: String,
+}
+
+/// The list over the box, with the line `at` lit and kept in sight. The keyboard stays in the box, so the caller moves `at`. With no line it says
+/// `none`. A line is keyed `offered-option-<place>`; both `on_active` and `on_choose` get the place.
+pub fn offered<S: 'static>(
+    k: &Kit,
+    label: String,
+    none: String,
+    lines: Vec<Offer>,
+    at: usize,
+    on_active: impl Fn(&mut S, usize) + 'static,
+    on_choose: impl Fn(&mut S, usize, &mut Tx) + 'static,
+    on_close: impl Fn(&mut S) + 'static,
+) -> El {
+    let c = &k.c;
+    let lines = lines.into_iter().enumerate().map(|(n, line)| {
+        let name = text(line.name.clone()).font(k.ty.ui).color(c.text_base);
+        let about = text(line.about).font(k.ty.text_small).color(c.text_faint);
+        let drawn = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(SP_3)
+            .items_center()
+            .trace_name(CUT)
+            .child(row().shrink().min_w(0.0).child(name.truncate()))
+            .child(row().grow(1.0).min_w(0.0).child(about.truncate()));
+        PopupItem::new(n.to_string(), line.name)
+            .label_with(drawn)
+            .height(ROW_LIST)
+    });
+    let list = PopupList::new("offered", "")
+        .items(lines)
+        .active(Some(at))
+        .max_height(OFFERED_H)
+        .label(label)
+        .empty_message(none)
+        .on_active(on_active)
+        .on_choose(move |s: &mut S, id: &str, tx: &mut Tx| {
+            if let Ok(n) = id.parse() {
+                on_choose(s, n, tx);
+            }
+        })
+        .build_list(k);
+    let card = col()
+        .key("composer-offered")
+        .w_full()
+        .padding(SP_1)
+        .radius(RAD_LG)
+        .border(LINE, c.border_base)
+        .fill(c.layer_01)
+        .preserve_focus_on_press(true)
+        // A press anywhere else closes it, and does what it does there too.
+        .on_any_press(move |s: &mut S, _, p: PointerEvent, _: &mut Tx| {
+            if p.x < 0.0 || p.y < 0.0 || p.x > p.w || p.y > p.h {
+                on_close(s);
+            }
+        })
+        .child(list);
+    let card = match k.elevation.raised.first() {
+        Some(s) => card.shadow(s.y, s.blur, s.color),
+        None => card,
+    };
+    // It comes from the box under it.
+    above(card).transition(grow(k, 0.96, Vec2::new(0.5, 1.0)))
 }
 
 /// What is pinned over the box.

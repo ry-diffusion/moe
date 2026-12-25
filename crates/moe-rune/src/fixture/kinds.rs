@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
+use moe_core::slash::{own, with_builtin};
 use moe_core::tasks::Kind;
 use moe_core::tasks::record::{Progress, State, Why};
 use moe_core::tasks::view::{QueueSum, SessionTasks, TaskItem};
 use moe_core::{
-    Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId, Step, StepStatus,
-    SubagentStep, Tool, ToolInput, ToolStatus,
+    Cmd, Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId, Step,
+    StepStatus, SubagentStep, Tool, ToolInput, ToolStatus,
 };
 use moe_proto::{BlobData, Composer, ContextUse, Engine, Item, ModelOpt, QueuedMessage};
 use serde_json::json;
@@ -349,7 +350,14 @@ pub(super) fn composer(asleep: bool) -> Composer {
             ),
             engine("codex", "Codex", vec![model("outro", "Outro", some)]),
         ],
-        commands: vec![],
+        commands: with_builtin(
+            own(|key| moe_i18n::I18n::new(moe_i18n::Lang::PtBr).t(key)),
+            &[Cmd {
+                name: "revisar".into(),
+                description: "Lê as mudanças e aponta o que falta".into(),
+                hint: "[arquivo]".into(),
+            }],
+        ),
         suggestion: None,
         // Far away, so that it does not wake while a test looks.
         asleep_until: asleep.then_some(4_000_000_000),

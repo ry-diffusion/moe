@@ -240,6 +240,8 @@ pub const DIALOG_PROJECT_W: f32 = z(460.0);
 pub const PALETTE_W: f32 = z(520.0);
 /// Part of one more row shows at its end, so it is seen that the list goes on.
 pub const PALETTE_H: f32 = z(420.0);
+/// What "/" and "@" list: ten lines, all that "/" gives.
+pub const OFFERED_H: f32 = 10.0 * ROW_LIST;
 
 pub const WINDOW: (f32, f32) = (1200.0, 800.0);
 pub const WINDOW_MIN: (f32, f32) = (720.0, 480.0);

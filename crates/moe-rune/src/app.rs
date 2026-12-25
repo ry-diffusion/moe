@@ -91,6 +91,8 @@ pub enum Surface {
     Step(usize),
     /// The board of the project of the open conversation on GitHub.
     Github,
+    /// The symbols of the folder of the open conversation.
+    Map,
 }
 
 pub struct State {
@@ -260,6 +262,7 @@ impl State {
                                 | Surface::Machine
                                 | Surface::Model
                                 | Surface::Mode
+                                | Surface::Map
                         );
                         about || project::is_about(*open)
                     });
@@ -522,6 +525,25 @@ pub fn app(state: State) -> App<State> {
             }),
             ("asleep", |s| {
                 fixture::talk(s, Scenario::Asleep, |_, _| ());
+            }),
+            ("commands", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| fixture::types(s, "/"));
+            }),
+            ("mentions", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| fixture::types(s, "veja @ma"));
+            }),
+            ("mentions-failed", |s| {
+                fixture::talk(s, Scenario::NamesFail, |s, _| fixture::types(s, "@ma"));
+            }),
+            ("mentions-group", |s| {
+                fixture::talk(s, Scenario::Group, |s, _| fixture::types(s, "@"));
+            }),
+            ("map", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::types(s, "/map");
+                    s.surface = Some(Surface::Map);
+                    s.send(now, Event::Submit(false));
+                });
             }),
             ("step-whole", |s| {
                 fixture::talk(s, Scenario::Steps, |s, _| {

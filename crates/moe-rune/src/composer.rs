@@ -4,12 +4,14 @@
 use std::collections::HashMap;
 
 use moe_core::FileRef;
+use moe_core::slash::{MoeCmd, moe_command};
 use moe_proto::{Command, Delivery, ImageRef, QueuedAction, QueuedMessage};
 use rune::TextEdit;
 use rune::machine::Effects;
 
 use crate::ask::Form;
-use crate::model::{Effect, Model};
+use crate::complete::{Names, Pointed};
+use crate::model::{Effect, Fetch, Model, Read};
 
 /// What is in the box of one conversation.
 #[derive(Clone, Debug, Default)]
@@ -34,9 +36,19 @@ pub struct Boxes {
     pub(crate) forms: HashMap<(usize, String, usize), Form>,
     /// The last message of the queue that the agent did not give back: the next stop interrupts the turn instead of asking for it again.
     pub(crate) kept: Option<u64>,
+    /// The list that "/" or "@" opened in the open one.
+    pub(crate) pointed: Pointed,
+    pub(crate) names: Option<Names>,
+    /// The symbols of the folder of this session, which `/map` asks for.
+    pub(crate) map: Option<(String, Fetch<String>)>,
 }
 
 impl Boxes {
+    /// What `/map` found, or how far it is.
+    pub fn map(&self) -> Option<&Fetch<String>> {
+        Some(&self.map.as_ref()?.1)
+    }
+
     pub(crate) fn forget(&mut self, connection: usize, session: &str) {
         self.drafts.remove(&(connection, session.to_string()));
         self.forms
@@ -90,6 +102,20 @@ impl Model {
         let Some(session_id) = self.open.clone().filter(|_| self.may_send()) else {
             return Effects::none();
         };
+        let own = self.draft().and_then(|d| moe_command(d.text.text.trim()));
+        if let Some(own) = own {
+            // Its words are all of it: what is attached stays.
+            if let Some(draft) = self.draft_mut() {
+                draft.text.replace_text("");
+            }
+            return match own {
+                MoeCmd::Clear => self.write(now, Command::ClearSession { session_id }, false),
+                MoeCmd::Remember(rule) => {
+                    self.write(now, Command::RememberRule { session_id, rule }, false)
+                }
+                MoeCmd::Map => self.ask(now, Read::Map(session_id)),
+            };
+        }
         let priority = self.running().then_some(if later {
             Delivery::Later
         } else {
@@ -152,6 +178,14 @@ impl Model {
 
     /// A message was not sent, or nobody knows: it comes back to the box it left.
     pub(crate) fn give_back(&mut self, command: &Command) {
+        if let Command::RememberRule { session_id, rule } = command {
+            let draft = moe_proto::Draft {
+                text: format!("/remember {rule}"),
+                images: vec![],
+                files: vec![],
+            };
+            self.fill(session_id, draft);
+        }
         let Command::Send {
             session_id,
             message,

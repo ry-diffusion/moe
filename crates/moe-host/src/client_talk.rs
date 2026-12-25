@@ -8,15 +8,17 @@ use std::path::{Path, PathBuf};
 use moe_acp::AgentKind;
 use moe_core::permrules::MODES;
 use moe_core::tasks::view::TaskItem;
-use moe_proto::{Account, Command, Composer, ContextUse, DirListing, Draft, Engine, ErrorCode, FoundItems, Markdown, ModelOpt, Places, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, TaskOutput, Watch};
+use moe_proto::{Account, Command, Composer, ContextUse, DirListing, Draft, Engine, ErrorCode, FoundItems, Markdown, Mentions, ModelOpt, Places, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, TaskOutput, Watch};
 
 use crate::client_write::{Answer, refuse};
+use crate::bots;
 use crate::files::{self, DirRefusal};
 use crate::host::Host;
 use crate::hub::Hub;
+use crate::participants::{self, Mentionable};
 use crate::queue::{QueueAction, QueueDone};
 use crate::run_task::{self, remote, status};
-use crate::session::models_or;
+use crate::session::{Session, models_or};
 use crate::sessions::{RetryRefusal, RewindRefusal, UserMessage, user_message};
 use crate::watchers::Owner;
 
@@ -35,6 +37,7 @@ pub(crate) fn is_talk_command(cmd: &Command) -> bool {
         Command::ListDir { .. }
             | Command::GetComposer { .. }
             | Command::FindInSession { .. }
+            | Command::FindMentions { .. }
             | Command::ListTasks { .. }
             | Command::ReadTaskOutput { .. }
             | Command::ListPlaces { .. }
@@ -129,6 +132,20 @@ impl Host {
                         DirRefusal::Missing => refuse(ErrorCode::NotFound, Reason::FolderMissing, "no such folder"),
                     });
                     Box::new(move |_| r)
+                })
+            }
+            Command::FindMentions { session_id, query } => {
+                let (sid, dir, query) = (self.sid(session_id)?, self.cwd_of(session_id)?, query.clone());
+                if self.session(sid).is_some_and(|s| self.is_group_chat(s)) {
+                    let items = participants::matching(&self.mentionable(), &query, &self.i18n.t("group-badge-project"), &self.i18n.t("group-badge-fujoshi"));
+                    return Ok(Some(Box::new(move || Box::new(move |_| Ok(Mentions { items }.into())))));
+                }
+                let bots: Vec<String> = bots::matching(&bots::all(&self.bots), &query).into_iter().map(|b| b.name.clone()).collect();
+                let badge = self.i18n.t("bot-badge");
+                Box::new(move || {
+                    let bots: Vec<&str> = bots.iter().map(String::as_str).collect();
+                    let items = files::mentions(&dir, &bots, &query, &badge);
+                    Box::new(move |_| Ok(Mentions { items }.into()))
                 })
             }
             Command::SymbolMap { session_id } => {
@@ -291,6 +308,16 @@ impl Host {
             Command::MigrateSession { session_id, agent, account, model } => self.client_migrate(session_id, agent, account.as_ref(), model.as_ref()),
             other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a conversation command", other.kind()))),
         }
+    }
+
+    /// A chat of the Chat tab, where the user, the Fujoshi and the projects talk (card #647).
+    pub(crate) fn is_group_chat(&self, s: &Session) -> bool {
+        s.parent.is_none() && s.role == "chat" && s.cwd == crate::settings::data_dir().join("chats")
+    }
+
+    /// The projects a message in a group chat may call, by the name the sidebar shows.
+    pub fn mentionable(&self) -> Vec<Mentionable> {
+        self.projects.iter().map(|p| Mentionable { path: p.clone(), name: self.project_name(p) }).collect()
     }
 
     fn cwd_of(&self, key: &str) -> Result<PathBuf, ProtoError> {

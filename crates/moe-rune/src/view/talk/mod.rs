@@ -78,7 +78,7 @@ impl<'a> Talk<'a> {
 }
 
 /// A chat where projects and helpers may be called: its messages have rows of their own, over all the width.
-pub(super) fn is_group(info: &SessionInfo) -> bool {
+pub(crate) fn is_group(info: &SessionInfo) -> bool {
     let place = info.place.as_ref();
     info.parent.is_none() && place.is_some_and(|p| p.in_chats && p.role == "chat")
 }

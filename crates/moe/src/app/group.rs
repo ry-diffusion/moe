@@ -42,17 +42,7 @@ impl Moe {
 
     /// The popup's "@" in the Chat tab: the participants a message may call (the projects first, the Fujoshi last) whose name starts with `q`.
     pub(crate) fn group_items(&self, q: &str) -> Vec<moe_core::Cmd> {
-        let q = q.to_lowercase();
-        let mut out: Vec<moe_core::Cmd> = self
-            .mentionable()
-            .into_iter()
-            .filter(|m| m.name.to_lowercase().starts_with(&q))
-            .map(|m| moe_core::Cmd { name: m.name, description: self.i18n.t("group-badge-project"), hint: String::new() })
-            .collect();
-        if FUJOSHI_NAME.to_lowercase().starts_with(&q) {
-            out.push(moe_core::Cmd { name: FUJOSHI_NAME.into(), description: self.i18n.t("group-badge-fujoshi"), hint: String::new() });
-        }
-        out
+        moe_host::participants::matching(&self.mentionable(), q, &self.i18n.t("group-badge-project"), &self.i18n.t("group-badge-fujoshi"))
     }
 
     /// What the "@" popup is showing: its mark, the query and, in the Chat tab, where the "@" is (a name with spaces runs to the end of the text).

@@ -35,6 +35,12 @@ pub struct FoundItems {
     pub indexes: Vec<usize>,
 }
 
+/// `FindMentions`: each with the name that goes after the "@"; a folder ends in "/".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mentions {
+    pub items: Vec<Cmd>,
+}
+
 /// `ReadTaskOutput`: the end of the task's log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskOutput {

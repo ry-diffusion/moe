@@ -3,13 +3,13 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use moe_core::ToolStatus;
+use moe_core::{Cmd, ToolStatus, mention};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
     BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Delivered, Draft, Envelope,
     ErrorCode, Event, GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp,
-    Markdown, MessageReply, Notice, NoticesReply, PROTOCOL, Places, PlanStatus, PlanStep,
+    Markdown, Mentions, MessageReply, Notice, NoticesReply, PROTOCOL, Places, PlanStatus, PlanStep,
     ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile,
     SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus,
     SessionsReply, SidebarLayout, TranscriptPage,
@@ -45,6 +45,8 @@ pub enum Scenario {
     HoldsWrites,
     SearchNoAnswer,
     SearchFails,
+    /// What "@" may be is refused.
+    NamesFail,
     /// 500 sessions in 20 projects.
     Many,
     /// A short conversation with each kind of step, of card, and of everything else; and one where the agent has just been asked.
@@ -217,6 +219,38 @@ pub(crate) fn scene(s: &mut State, scenario: Scenario, open: bool) {
 pub(crate) fn talk(s: &mut State, scenario: Scenario, then: fn(&mut State, f64)) {
     scene(s, scenario, true);
     s.once_listed = Some(then);
+}
+
+/// Types this in the box of the open conversation.
+pub(crate) fn types(s: &mut State, words: &str) {
+    if let Some(draft) = s.model.draft_mut() {
+        draft.text.replace_text(words);
+        draft.text.set_caret(words.len());
+    }
+}
+
+/// What "@" finds, by the rules of the real Host.
+fn names(scenario: Scenario, query: &str) -> Vec<Cmd> {
+    if scenario == Scenario::Group {
+        let all = [
+            ("Loja", "Projeto"),
+            ("proj a", "Projeto"),
+            ("Fujoshi", "Companhia do chat"),
+        ];
+        let fit = all.iter().filter(|n| {
+            let name = n.0.to_lowercase();
+            name.starts_with(&query.to_lowercase())
+        });
+        let cmd = |n: &(&str, &str)| Cmd {
+            name: n.0.into(),
+            description: n.1.into(),
+            hint: String::new(),
+        };
+        return fit.map(cmd).collect();
+    }
+    let files = ["src/main.rs", "src/pedido/mapa.rs", "docs/manual.md"];
+    let files = mention::with_dirs(files.map(String::from).into());
+    mention::items(&[], &files, query, "Bot")
 }
 
 /// Opens every step and card of the conversation.
@@ -398,6 +432,8 @@ fn is_write(cmd: &Command) -> bool {
             | Command::MigrateSession { .. }
             | Command::SetTaskPlace { .. }
             | Command::WakeSession { .. }
+            | Command::ClearSession { .. }
+            | Command::RememberRule { .. }
     )
 }
 
@@ -784,6 +820,7 @@ impl Inner {
                 self.composer.asleep_until = None;
                 Ok(Reply::Ack)
             }
+            Command::ClearSession { .. } | Command::RememberRule { .. } => Ok(Reply::Ack),
             Command::Cancel { .. } => {
                 if let Some(at) = of {
                     self.sessions[at].status = SessionStatus::Idle;
@@ -934,6 +971,7 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
         (Command::ListSessions { .. }, Scenario::Fails)
         | (Command::ListProjects, Scenario::ProjectsFail)
         | (Command::SearchSessions { .. }, Scenario::SearchFails)
+        | (Command::FindMentions { .. }, Scenario::NamesFail)
         | (Command::GetTranscriptPage { .. }, Scenario::ConversationFails) => {
             Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
         }
@@ -981,6 +1019,14 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             Err(ProtoError::new(ErrorCode::NotFound, "gone"))
         }
         (Command::GetBlob { .. }, _) => Ok(kinds::blob().into()),
+        (Command::FindMentions { query, .. }, _) => Ok(Mentions {
+            items: names(scenario, query),
+        }
+        .into()),
+        (Command::SymbolMap { .. }, _) => Ok(Markdown {
+            markdown: "src/main.rs\n  fn main\n  struct Pedido\n".into(),
+        }
+        .into()),
         (Command::ListTasks { .. }, _) => Ok(kinds::runs().into()),
         (Command::BoardSnapshot { .. }, _) => Ok(BoardSnapshotReply {
             version: 1,

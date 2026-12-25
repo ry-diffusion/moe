@@ -107,6 +107,8 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::MigrateSession { .. } => "write-migrate",
         Command::SetTaskPlace { .. } => "write-places",
         Command::WakeSession { .. } => "write-wake",
+        Command::ClearSession { .. } => "write-clear",
+        Command::RememberRule { .. } => "write-remember",
         Command::ActOnQueued {
             action: QueuedAction::Edit,
             ..
@@ -157,6 +159,8 @@ pub const WHATS: &[&str] = &[
     "write-migrate",
     "write-places",
     "write-wake",
+    "write-clear",
+    "write-remember",
     "write-queue-edit",
     "write-queue-remove",
     "write-queue-now",
@@ -189,6 +193,8 @@ pub fn about(cmd: &Command) -> Vec<String> {
         | Command::SetPermMode { session_id, .. }
         | Command::MigrateSession { session_id, .. }
         | Command::WakeSession { session_id }
+        | Command::ClearSession { session_id }
+        | Command::RememberRule { session_id, .. }
         | Command::OpenFolder { session_id, .. } => vec![session_id.clone()],
         _ => Vec::new(),
     }
@@ -205,6 +211,7 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::AddProject { .. }
             | Command::RemoveProject { .. }
             | Command::SwitchBranch { .. }
+            | Command::RememberRule { .. }
             // It goes on for a while after the Host took it.
             | Command::MigrateSession { .. }
             | Command::EditSidebar {

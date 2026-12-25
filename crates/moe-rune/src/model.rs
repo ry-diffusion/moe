@@ -9,7 +9,7 @@ use moe_core::Img;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
     BlobData, BoardSnapshotReply, BranchesReply, Command, Composer, Draft, Envelope, ErrorCode,
-    Event as Wire, GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown,
+    Event as Wire, GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown, Mentions,
     Notice as HostNotice, NoticesReply, Places, ProjectsReply, ProtoError, QueuedAction,
     QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
     SessionStarted, SessionStatus, SessionsReply, TasksReply, TranscriptPage,
@@ -18,6 +18,7 @@ use rune::machine::{Attempt, Effects, Seq};
 
 use crate::ask;
 use crate::cards::Cards;
+use crate::complete::Names;
 use crate::composer::Boxes;
 use crate::load::{Load, LoadError};
 pub use crate::talk::Conversation;
@@ -71,6 +72,10 @@ pub enum Read {
     Branches(String),
     /// Where the tasks of this project may run.
     Places(String),
+    /// What "@" and these words may be, in this session.
+    Names(String, String),
+    /// The symbols of the folder of a session.
+    Map(String),
     /// What the Host told the person lately.
     Notices,
     /// Every card, for the codes in the words. Without them the words stay plain: no wait and no failure of theirs is shown.
@@ -96,6 +101,13 @@ impl Read {
             },
             Read::Places(project) => Command::ListPlaces {
                 project: project.clone(),
+            },
+            Read::Names(key, query) => Command::FindMentions {
+                session_id: key.clone(),
+                query: query.clone(),
+            },
+            Read::Map(key) => Command::SymbolMap {
+                session_id: key.clone(),
             },
             Read::Notices => Command::ListNotices,
             Read::Digest(key) => Command::GetSessionDigest {
@@ -195,21 +207,21 @@ impl<T> Default for Fetch<T> {
 }
 
 impl<T> Fetch<T> {
-    fn begin(&mut self, attempt: Attempt, now: f64, patience: Patience) {
+    pub(crate) fn begin(&mut self, attempt: Attempt, now: f64, patience: Patience) {
         self.load.begin(attempt);
         self.since = now;
         self.patience = patience;
     }
 
     /// Moves the patience on; true when the screen changes.
-    fn tick(&mut self, now: f64) -> bool {
+    pub(crate) fn tick(&mut self, now: f64) -> bool {
         if self.load.waiting_for().is_none() {
             return false;
         }
         grow(&mut self.patience, now - self.since)
     }
 
-    fn due(&self) -> Option<f64> {
+    pub(crate) fn due(&self) -> Option<f64> {
         self.load.waiting_for()?;
         due_at(self.patience, self.since)
     }
@@ -622,6 +634,8 @@ impl Model {
             self.told.due(),
             self.github.due(),
             self.dry_run.due(),
+            self.boxes.names.as_ref().and_then(Names::due),
+            self.boxes.map.as_ref().and_then(|m| m.1.due()),
             self.tasks_at.filter(|_| self.may_ask_tasks()),
             self.queue_at.filter(|_| self.may_ask_queue()),
             self.verb_at,
@@ -677,6 +691,15 @@ impl Model {
                 let of = self.places.entry(project.clone()).or_default();
                 of.begin(attempt, now, Patience::Quiet);
             }
+            Read::Names(key, query) => {
+                let of = Names::begin(&mut self.boxes.names, key, query);
+                of.begin(attempt, now, Patience::Quiet);
+            }
+            Read::Map(key) => {
+                let mut of = Fetch::default();
+                of.begin(attempt, now, Patience::Quiet);
+                self.boxes.map = Some((key.clone(), of));
+            }
             Read::Notices => self.told.begin(attempt, now, Patience::Quiet),
             Read::Cards => self.cards.begin(attempt),
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
@@ -714,6 +737,7 @@ impl Model {
         self.search = None;
         self.branches.clear();
         self.places.clear();
+        (self.boxes.names, self.boxes.map) = (None, None);
         self.told = Fetch::default();
         self.unsure = false;
         // What was done there cannot be undone from here, and what was not answered never will be.
@@ -1084,6 +1108,16 @@ impl Model {
                 let asked = self.places.get_mut(project);
                 asked.is_some_and(|f| f.load.finish(attempt, places))
             }
+            Read::Names(..) => {
+                let names = answer.and_then(decode::<Mentions>).map(|m| m.items);
+                let asked = self.boxes.names.as_mut();
+                asked.is_some_and(|n| n.finish(attempt, names))
+            }
+            Read::Map(_) => {
+                let map = answer.and_then(decode::<Markdown>).map(|m| m.markdown);
+                let asked = self.boxes.map.as_mut();
+                asked.is_some_and(|m| m.1.load.finish(attempt, map))
+            }
             Read::Notices => {
                 let told = answer.and_then(decode::<NoticesReply>).map(|r| r.notices);
                 self.told.load.finish(attempt, told)
@@ -1219,6 +1253,7 @@ impl Model {
                 | Command::SetPermMode { .. }
                 | Command::MigrateSession { .. }
                 | Command::WakeSession { .. }
+                | Command::ClearSession { .. }
         ) {
             self.look_at_queue(now);
         }
@@ -1833,6 +1868,8 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             for f in m.branches.values_mut() {
                 changed |= f.tick(now);
             }
+            changed |= m.boxes.names.as_mut().is_some_and(|n| n.tick(now));
+            changed |= m.boxes.map.as_mut().is_some_and(|f| f.1.tick(now));
             changed |= m.github.tick(now) | m.dry_run.tick(now);
             for p in &mut m.pending {
                 changed |= grow(&mut p.patience, now - p.since);
@@ -1851,6 +1888,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             let mut effects = m.ask_for_seen(now);
             // The conversation may have opened before the projects were known.
             effects.extend(m.look_at_places(now, false));
+            effects.extend(m.look_for_names(now));
             if let Some(words) = words {
                 effects.extend(m.ask(now, Read::Search(words)));
             }

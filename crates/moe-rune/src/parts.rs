@@ -60,6 +60,8 @@ const OTHERS: &[Part] = &[
     Part::new("ask-skip"),
     Part::new("ask-next"),
     Part::new("composer-stop"),
+    Part::new("map-copy"),
+    Part::new("map-insert"),
 ];
 
 /// The same, one for each of many: how the key starts.
@@ -98,6 +100,8 @@ const MANY: &[Part] = &[
     Part::theirs("effort-"),
     Part::theirs("machine-"),
     Part::theirs("tasks-"),
+    // What "/" and "@" list: the agent's commands, files and projects.
+    Part::theirs("offered-option-"),
     Part::theirs("perm-option-"),
     Part::theirs("ask-option-"),
     Part::new("queue-edit-"),

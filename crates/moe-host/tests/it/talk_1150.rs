@@ -307,6 +307,31 @@ fn moes_own_commands_are_listed_and_done() {
     assert!(matches!(r.ask(Command::SymbolMap { session_id: s("1150-cmd-1") }), Ok(Reply::Markdown(m)) if m.markdown.contains("lantern")));
     r.refused(Command::SymbolMap { session_id: s("nobody") }, NOBODY.0, NOBODY.1);
 
+    // "@" (MOE-1103): the bots and the files elsewhere, the participants in a group chat.
+    let find = |key: &str, q: &str| Command::FindMentions { session_id: s(key), query: s(q) };
+    let mut names = |cmd| match r.ask(cmd) {
+        Ok(Reply::Mentions(m)) => m.items.into_iter().map(|c| c.name).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/mold.rs"), "").unwrap();
+    assert_eq!(names(find("1150-cmd-1", "mo")), ["Moe", "src/mold.rs", ".moe/", ".moe/memory.md"]);
+    assert_eq!(names(find("1150-cmd-1", "zzz")), Vec::<String>::new());
+    r.refused(find("nobody", ""), NOBODY.0, NOBODY.1);
+    let was = r.host(|h| {
+        let chats = moe_host::settings::data_dir().join("chats");
+        let one = one(h);
+        (std::mem::replace(&mut one.cwd, chats), std::mem::replace(&mut one.role, "chat".into()))
+    });
+    let mut names = |cmd| match r.ask(cmd) {
+        Ok(Reply::Mentions(m)) => m.items.into_iter().map(|c| c.name).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    let all = names(find("1150-cmd-1", ""));
+    assert!(all.contains(&s("proj-a")) && all.last() == Some(&s("Fujoshi")), "{all:?}");
+    assert_eq!(names(find("1150-cmd-1", "FUJ")), ["Fujoshi"]);
+    r.host(|h| (one(h).cwd, one(h).role) = was);
+
     r.ok(Command::ClearSession { session_id: s("1150-cmd-1") });
     assert_eq!(talked(&r), 0);
     r.refused(Command::ClearSession { session_id: s("nobody") }, NOBODY.0, NOBODY.1);
