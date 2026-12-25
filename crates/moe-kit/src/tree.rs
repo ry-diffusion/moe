@@ -343,10 +343,8 @@ pub fn tree_row(
         k.c.text_faint
     };
     let ago = r.ago.as_ref().map(|s| small(s, faint));
-    let model = r
-        .model
-        .as_ref()
-        .map(|s| small(s, faint).truncate().min_w(0.0).shrink());
+    // The model is whole: on an agent's second line the words of its state give the room.
+    let model = r.model.as_ref().map(|s| small(s, faint));
     let reset = r.reset.as_ref().map(|s| {
         let clock = icon(&icons::CLOCK, RESET_ICON)
             .color(k.c.warning.fg)
@@ -383,8 +381,8 @@ pub fn tree_row(
                 .children(end)
                 .children(reset)
                 .child(el().grow(1.0))
-                .children(calls)
-                .children(note)
+                .children(calls.map(|words| words.truncate().min_w(0.0).shrink()))
+                .children(note.map(|words| words.truncate().min_w(0.0).shrink()))
                 .children(ago);
             let words = col()
                 .grow(1.0)

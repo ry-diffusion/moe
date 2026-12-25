@@ -277,6 +277,40 @@ impl Host {
         self.custom_icons.get(&project.display().to_string()).map(PathBuf::from).filter(|p| p.is_file()).or_else(|| self.project_icons.get(project).cloned().flatten())
     }
 
+    /// For a Host with no shell to do it (the daemon): takes in the icons that were found and looks, on a thread of its own, for the
+    /// ones nobody asked for yet. A client that lists the projects after that is told of them.
+    pub fn discover_icons(&mut self) {
+        self.discover_icons_with(resolve_icon);
+    }
+
+    fn discover_icons_with(&mut self, find: fn(&Path) -> Option<PathBuf>) {
+        let found = std::mem::take(&mut *self.icons_found.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        for (project, icon) in found {
+            self.icon_found(project, icon);
+        }
+        let mut wanted = Vec::new();
+        for i in 0..self.projects.len() {
+            if !self.project_icons.contains_key(&self.projects[i]) {
+                let project = self.projects[i].clone();
+                self.icon_begin(&project);
+                wanted.push(project);
+            }
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        let sink = self.icons_found.clone();
+        let spawned = std::thread::Builder::new().name("project-icons".into()).spawn(move || {
+            for project in wanted {
+                let icon = find(&project);
+                sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((project, icon));
+            }
+        });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "project icons not looked for");
+        }
+    }
+
     /// The logo of each project that has one, by the SHA-256 that `GetBlob` answers for. A file is read again only when it changed.
     pub fn project_logos(&self) -> std::collections::BTreeMap<String, String> {
         use sha2::{Digest as _, Sha256};
@@ -464,6 +498,24 @@ mod tests {
         git(&["config", "user.email", "t@example.com"]);
         crate::checkpoint::capture(&dir, &crate::checkpoint::ref_name("k1", 0)).unwrap();
         assert_eq!(page(&h).checkpoints, [0]);
+    }
+
+    #[test]
+    fn a_host_with_no_shell_finds_the_logos_itself() {
+        let tmp = moe_tmp::TempPath::dir("moe-icons-1179");
+        let dir = tmp.path().to_path_buf();
+        std::fs::write(dir.join("logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        let mut h = Host::new();
+        h.projects = vec![dir.clone()];
+        assert!(h.project_logos().is_empty());
+        for _ in 0..500 {
+            h.discover_icons_with(|project| Some(project.join("logo.svg")));
+            if !h.project_logos().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(h.project_logos().contains_key(&dir.display().to_string()));
     }
 
     #[test]

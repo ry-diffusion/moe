@@ -68,6 +68,7 @@ impl Host {
     /// answered here, then the sessions are diffed again so what a command changed reaches the followers in the same turn. The in-process
     /// client of the desktop and a WebSocket connection of the daemon are both clients of the same hub, so both get these answers.
     pub fn serve_hub_headless(&mut self, hub: &Hub, shell: &Shell) {
+        self.discover_icons();
         self.serve_hub(hub, shell);
         let queued = std::mem::take(&mut *shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         if queued.is_empty() {

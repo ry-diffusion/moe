@@ -155,6 +155,8 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     // be treated as untrusted. (The transcripts load after, in the background; the pump applies them.)
     handle.call("startup", moe_host::host::Host::startup).ok_or(DaemonError::Mcp("the Host actor did not start".into()))?;
 
+    // Before a client asks for the projects: their icons are looked for on a thread of their own (MOE-1179).
+    handle.post_named("discover_icons", moe_host::host::Host::discover_icons);
     // 5. The sessions MCP socket.
     mcp::listen(&sock, handle.clone(), hub.clone())?;
     // 5a. The local channel for the user's own apps on this computer (ADR 0139). Without it the daemon still does its work, so a failure is only told.
