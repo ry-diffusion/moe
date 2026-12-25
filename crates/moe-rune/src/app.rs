@@ -829,7 +829,7 @@ pub fn app(state: State) -> App<State> {
                 fixture::new_app(s, Scenario::SetupFails, fixture::made);
             }),
             ("setup-offline", |s| {
-                fixture::new_app(s, Scenario::Ready, |s, now| {
+                fixture::new_app(s, Scenario::SetupNoAnswer, |s, now| {
                     fixture::made(s, now);
                     fixture::drops(s, now);
                 });
