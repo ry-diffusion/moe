@@ -5869,6 +5869,7 @@ dependencies = [
  "rune-fx",
  "rune-kit",
  "tracing",
+ "unicode-width",
 ]
 
 [[package]]
@@ -5918,6 +5919,7 @@ dependencies = [
 name = "moe-rune"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "moe-core",
  "moe-i18n",
  "moe-kit",
@@ -5976,6 +5978,7 @@ version = "0.0.0"
 dependencies = [
  "alacritty_terminal",
  "libc",
+ "moe-core",
  "thiserror 2.0.21",
  "tracing",
 ]

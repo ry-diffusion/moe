@@ -22,6 +22,7 @@ use crate::acts::{self, Disk, Job, Thing, To};
 use crate::attach::{self, Brought};
 use crate::board;
 use crate::browser::Browser;
+use crate::changes;
 use crate::commands::on_key;
 use crate::design;
 use crate::fixture::{self, Scenario};
@@ -34,6 +35,8 @@ use crate::project::{self, Asked};
 use crate::settings::{self, Page};
 use crate::sheets;
 use crate::talk::Picture;
+use crate::tasks;
+use crate::term;
 use crate::view::{github::Form, meet, talk_key, view};
 use crate::writes::{self, OPEN_FILE};
 use crate::{create, group};
@@ -135,8 +138,6 @@ pub enum Surface {
     /// The menus of the pane of the artifacts: the others, and the versions of the one it shows.
     ArtifactSwitch,
     ArtifactVersion,
-    /// The end of the log of a run.
-    Output,
     /// The plan and the chapters of the open conversation.
     Plan,
     /// How much of the open conversation is drawn open.
@@ -146,6 +147,10 @@ pub enum Surface {
     /// The panes of the open conversation, and where one of them goes.
     Panels,
     PanelPlace(Pane),
+    /// The questions before a commit goes to a base branch, before a task that asks for a yes runs, and before a live terminal is closed.
+    CommitBase,
+    RunTask,
+    CloseTab,
     /// The question before a process, a session or a worktree of the manager ends.
     Doubt,
     /// What the plugins can be asked for.
@@ -164,9 +169,11 @@ impl Surface {
             self,
             Surface::Step(_)
                 | Surface::Rewind(_)
+                | Surface::CommitBase
+                | Surface::RunTask
+                | Surface::CloseTab
                 | Surface::ArtifactSwitch
                 | Surface::ArtifactVersion
-                | Surface::Output
                 | Surface::Plan
                 | Surface::Picture
                 | Surface::Machine
@@ -209,6 +216,9 @@ pub struct State {
     pub board: board::Form,
     /// The panes beside each conversation.
     pub panels: panel::Panels,
+    pub term: term::Term,
+    pub changes: changes::Form,
+    pub tasks: tasks::Form,
     /// What the person has in hand inside them.
     pub inside: Inside,
     pub bot: group::Form,
@@ -296,6 +306,9 @@ impl State {
             asked: Asked::default(),
             board: board::Form::default(),
             panels: panel::Panels::default(),
+            term: term::Term::default(),
+            changes: changes::Form::default(),
+            tasks: tasks::Form::default(),
             inside: Inside::default(),
             bot: group::Form::default(),
             create: create::Form::default(),
@@ -436,6 +449,8 @@ impl State {
                     self.over = None;
                     self.board = board::Form::default();
                     self.panels = panel::Panels::default();
+                    self.changes = changes::Form::default();
+                    self.tasks = tasks::Form::default();
                     self.inside = Inside::default();
                     // What was typed is for the other Host; the page stays, and is read again.
                     let page = self.settings.page;
@@ -541,10 +556,6 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 s.send(now, Event::Failed(what, why))
             }
         };
-    }
-    // However its window closed, nobody reads the log any more.
-    if s.surface != Some(Surface::Output) && s.model.output.is_some() {
-        changed |= s.send(now, Event::Output(None));
     }
     changed |= board::follow(s, now);
     changed |= panel::follow(s, now, tx);
@@ -791,8 +802,8 @@ pub fn app(state: State) -> App<State> {
             }),
             ("run-output", |s| {
                 fixture::talk(s, Scenario::Cards, |s, now| {
-                    s.surface = Some(Surface::Output);
-                    s.send(now, Event::Output(Some("r1".into())));
+                    panel::show(s, Pane::Tasks);
+                    crate::tasks::toggle(s, now, "r1".into());
                 });
             }),
             ("plan", |s| {
@@ -1076,6 +1087,125 @@ pub fn app(state: State) -> App<State> {
                     panel::show(s, Pane::Terminal);
                     s.surface = Some(Surface::PanelPlace(Pane::Terminal));
                 });
+            }),
+            ("terminal", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Terminal]);
+                });
+            }),
+            ("changes-open", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes]);
+                    fixture::reads_change(s);
+                });
+            }),
+            ("changes-long", |s| {
+                fixture::talk(s, Scenario::PanelsLong, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes]);
+                    fixture::reads_change(s);
+                });
+            }),
+            ("changes-blast", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes]);
+                    s.model.panes.blast_open = true;
+                });
+            }),
+            ("changes-base", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Changes]);
+                    s.surface = Some(Surface::CommitBase);
+                });
+            }),
+            ("tasks", |s| {
+                fixture::talk(s, Scenario::Cards, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Tasks]);
+                });
+            }),
+            ("tasks-ask", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Tasks]);
+                    s.tasks.picked = Some("publicar".into());
+                    s.surface = Some(Surface::RunTask);
+                });
+            }),
+            ("tasks-file", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Tasks]);
+                    fixture::writes_tasks(s);
+                });
+            }),
+            ("activity", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Activity]);
+                });
+            }),
+            ("terminal-close", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::shows_panes(s, now, &[Pane::Terminal]);
+                    s.term.closing = Some("t1".into());
+                    s.surface = Some(Surface::CloseTab);
+                });
+            }),
+            ("terminal-wait", |s| {
+                fixture::pane(s, Scenario::PanelsNoAnswer, Pane::Terminal)
+            }),
+            ("terminal-failed", |s| {
+                fixture::pane(s, Scenario::PanelsFail, Pane::Terminal)
+            }),
+            ("terminal-empty", |s| {
+                fixture::pane(s, Scenario::PanelsEmpty, Pane::Terminal)
+            }),
+            ("terminal-offline", |s| {
+                fixture::pane(s, Scenario::PanelsLoseLink, Pane::Terminal)
+            }),
+            ("terminal-never", |s| {
+                fixture::pane(s, Scenario::PanelsNeverUp, Pane::Terminal)
+            }),
+            ("changes-wait", |s| {
+                fixture::pane(s, Scenario::PanelsNoAnswer, Pane::Changes)
+            }),
+            ("changes-failed", |s| {
+                fixture::pane(s, Scenario::PanelsFail, Pane::Changes)
+            }),
+            ("changes-empty", |s| {
+                fixture::pane(s, Scenario::PanelsEmpty, Pane::Changes)
+            }),
+            ("changes-offline", |s| {
+                fixture::pane(s, Scenario::PanelsLoseLink, Pane::Changes)
+            }),
+            ("changes-never", |s| {
+                fixture::pane(s, Scenario::PanelsNeverUp, Pane::Changes)
+            }),
+            ("tasks-wait", |s| {
+                fixture::pane(s, Scenario::PanelsNoAnswer, Pane::Tasks)
+            }),
+            ("tasks-failed", |s| {
+                fixture::pane(s, Scenario::PanelsFail, Pane::Tasks)
+            }),
+            ("tasks-empty", |s| {
+                fixture::pane(s, Scenario::PanelsEmpty, Pane::Tasks)
+            }),
+            ("tasks-offline", |s| {
+                fixture::pane(s, Scenario::PanelsLoseLink, Pane::Tasks)
+            }),
+            ("tasks-never", |s| {
+                fixture::pane(s, Scenario::PanelsNeverUp, Pane::Tasks)
+            }),
+            ("activity-wait", |s| {
+                fixture::pane(s, Scenario::PanelsNoAnswer, Pane::Activity)
+            }),
+            ("activity-failed", |s| {
+                fixture::pane(s, Scenario::PanelsFail, Pane::Activity)
+            }),
+            ("activity-empty", |s| {
+                fixture::pane(s, Scenario::PanelsEmpty, Pane::Activity)
+            }),
+            ("activity-offline", |s| {
+                fixture::pane(s, Scenario::PanelsLoseLink, Pane::Activity)
+            }),
+            ("activity-never", |s| {
+                fixture::pane(s, Scenario::PanelsNeverUp, Pane::Activity)
             }),
             ("side", |s| {
                 fixture::talk(s, Scenario::Beside, |s, _| {
@@ -1439,7 +1569,7 @@ pub fn app(state: State) -> App<State> {
     // Only when it is used: with a compositor installed Rune needs a graphics card even to draw one image without a window.
     let lens = Glass::pick(false, state.lens, cfg!(target_os = "macos")) == Glass::Lens;
     let app = spec.with_state(state).chrome(CHROME);
-    let app = app.on_frame_drawn(watch(part));
+    let app = app.on_ime(term::composed).on_frame_drawn(watch(part));
     if lens {
         app.effect_compositor(LensCompositor::default())
     } else {

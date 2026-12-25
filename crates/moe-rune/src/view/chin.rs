@@ -3,20 +3,27 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use moe_core::tasks::card::kind_name;
+use moe_core::tasks::record::{State as Stage, duration};
+use moe_core::tasks::view::QueueSum;
+use moe_core::tiles::Layout;
 use moe_core::{say, sleep};
 use moe_kit::button::small;
 use moe_kit::composer as look;
 use moe_kit::menu::{Anchor, Choice, pick_one};
+use moe_kit::talk::{Going, going};
 use moe_kit::{ASK_BUTTON_H, IC_SM, MENU_MACHINE_W, MENU_MODE_W, MENU_MODEL_W, SP_3, icons};
 use moe_proto::client::Link;
 use moe_proto::{Command, Composer, ContextPart, ContextUse, PlanWindow};
 use rune::{El, Tx, icon};
 use rune_kit::{ButtonVariant, Kit};
 
+use crate::actions;
 use crate::app::{State, Surface};
 use crate::chin::in_use;
 use crate::connection::why;
 use crate::model::Event;
+use crate::panel;
 use crate::settings::{Page, form};
 use crate::tree::folder;
 
@@ -24,11 +31,16 @@ pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Option<
     let info = s.model.session(id)?;
     let of = s.model.offers();
     let here = folder(&info.cwd).to_string();
-    let here = look::fact(k, "composer-folder", &icons::FOLDER_SIMPLE, here, false);
+    // With a pane beside there is no room for these words and the ones of the tasks.
+    let short = panel::layout(s).is_some_and(Layout::side_open);
+    let is = (false, short);
+    let here = look::fact(k, "composer-folder", &icons::FOLDER_SIMPLE, here, is);
     let branch = of.as_ref().and_then(|of| of.branch.clone());
-    let branch = branch.map(|b| look::fact(k, "composer-branch", &icons::GIT_BRANCH, b, true));
+    let branch =
+        branch.map(|b| look::fact(k, "composer-branch", &icons::GIT_BRANCH, b, (true, short)));
     let left = [here].into_iter().chain(branch);
-    let left = left.chain([machine(s, k, layer)]).collect();
+    let left = left.chain([machine(s, k, layer)]);
+    let left = left.chain(tasks(s, k)).collect();
     // Until the Host says what it offers there is nothing to pick from.
     let right = of.as_ref().map(|of| {
         let ring = of.context.as_ref().map(|c| context(s, k, layer, c));
@@ -42,15 +54,22 @@ pub(super) fn chin(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Option<
 fn context(s: &State, k: &Kit, layer: &mut Vec<El>, c: &ContextUse) -> El {
     let i = &s.i18n;
     let used = i.ta("ctx-used", &[("pct", c.percent().into())]);
-    let ring = look::ring(k, used.clone(), c.share(), |s: &mut State, on, tx| {
+    let ring = look::ring(k, used, c.share(), |s: &mut State, on, tx| {
         s.on_ring = on;
         if on {
             s.send(tx.clock(), Event::Context);
         }
     });
-    if !s.on_ring || s.surface.is_some() {
-        return ring;
+    if s.on_ring && s.surface.is_none() {
+        look::usage(k, layer, usage(s, c), |s: &mut State| s.on_ring = false);
     }
+    ring
+}
+
+/// What fills the model's window, the limits of the plan and the session so far.
+pub(super) fn usage(s: &State, c: &ContextUse) -> look::Usage {
+    let i = &s.i18n;
+    let used = i.ta("ctx-used", &[("pct", c.percent().into())]);
     let now = SystemTime::now();
     let secs = now.duration_since(UNIX_EPOCH).unwrap_or_default();
     let secs = i64::try_from(secs.as_secs()).unwrap_or(i64::MAX);
@@ -72,7 +91,7 @@ fn context(s: &State, k: &Kit, layer: &mut Vec<El>, c: &ContextUse) -> El {
         say::tokens_text(c.size)
     );
     let idle = c.idle.and_then(|state| say::idle_compact(i, state, now));
-    let of = look::Usage {
+    look::Usage {
         title: i.t("ctx-window"),
         full: c.share(),
         used: if c.size > 0 {
@@ -85,9 +104,7 @@ fn context(s: &State, k: &Kit, layer: &mut Vec<El>, c: &ContextUse) -> El {
         limits_title: i.t("limits-title"),
         limits: c.limits.iter().map(limit).collect(),
         stats: say::session_stats(i, c.cost.as_ref(), c.tokens, c.turns, c.secs),
-    };
-    look::usage(k, layer, of, |s: &mut State| s.on_ring = false);
-    ring
+    }
 }
 
 /// Opens or closes a menu of this row.
@@ -420,6 +437,41 @@ fn machine(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     // In a narrow conversation it gives way to what is on the other side.
     let menu = menu(k, layer, s, of, (button, false), all);
     menu.min_w(0.0).shrink()
+}
+
+/// The run that goes on, waits or ended last, or the queue that is taken; a press opens the pane of the tasks. With nothing to tell it is not there.
+fn tasks(s: &State, k: &Kit) -> Option<El> {
+    let i = &s.i18n;
+    let a = actions::find("panel-tasks")?;
+    let all = s.model.tasks.shown()?;
+    let waits = |n: usize| i.ta("tasks-waiting", &[("n", n.into())]);
+    let (is, words) = if let Some(t) = all.lead() {
+        let queue = all.queues.iter().find(|q| q.kind == t.kind);
+        let (is, more) = match t.state {
+            Stage::Running => (Going::Running, Some(duration(t.secs))),
+            Stage::Queued => (Going::Queued, queue.map(|q| waits(q.waiting.max(1)))),
+            Stage::Done => (Going::Done, None),
+            Stage::Failed => (Going::Failed, None),
+            Stage::Cancelled => (Going::Stopped, None),
+        };
+        let name = kind_name(i, t.kind);
+        (
+            is,
+            more.map_or(name.clone(), |more| format!("{name}  {more}")),
+        )
+    } else {
+        let taken = |q: &&QueueSum| q.waiting + q.running > 0;
+        let q = all.queues.iter().find(taken)?;
+        let name = kind_name(i, q.kind);
+        if q.waiting > 0 {
+            (Going::Queued, format!("{name}  {}", waits(q.waiting)))
+        } else {
+            (Going::Running, name)
+        }
+    };
+    let name = format!("{}: {words}", a.name(i));
+    let chip = look::chip(k, "composer-tasks", name, going(k, is, IC_SM), words);
+    Some(chip.on_press(|s: &mut State, tx: &mut Tx| a.press(s, tx)))
 }
 
 /// Over the box while the agent's account sleeps.

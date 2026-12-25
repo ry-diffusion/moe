@@ -154,8 +154,9 @@ pub(super) fn conversation(
         .child(words)
         .children(super::composer::composer(s, k, layer, key))
         .children(super::group::typing(s, k));
-    let (wide, high) = crate::panel::area(s, window);
-    let room = (wide - super::group::column_w(s, window), high);
+    // The members of a group chat keep their column, and the panes share what is left.
+    let (w, h) = crate::panel::area(s, window);
+    let room = (w - super::group::column_w(s, window), h);
     let beside = super::panel::beside(s, k, layer, key, room, talk);
     area.child(row().w_full().grow(1.0).shrink().min_h(0.0).child(beside))
         .children(super::panel::floating(s, k, layer, key, room))

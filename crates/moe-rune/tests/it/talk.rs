@@ -500,11 +500,7 @@ fn keeps_a_margin(rt: &Runtime<State>, dialog: &str, part: &str) {
 }
 
 #[test]
-fn the_log_of_a_run_and_the_plan_keep_a_margin_in_their_dialogs() {
-    let mut rt = whole(Scenario::Cards);
-    rt.click("run-output-4");
-    run(&mut rt, 1.0);
-    keeps_a_margin(&rt, "output-dialog", "output-text");
+fn the_plan_keeps_a_margin_in_its_dialog() {
     let mut rt = whole(Scenario::Things);
     rt.click("conversation-plan");
     run(&mut rt, 1.0);

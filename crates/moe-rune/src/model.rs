@@ -13,10 +13,10 @@ use moe_proto::{
     Command, Composer, DesignFrames, Draft, Envelope, ErrorCode, Event as Wire, FoundItems,
     GithubBoard, GithubPreview, GithubStatus, Group, Item, LayoutOp, Markdown, Mentions,
     Notice as HostNotice, NoticesReply, Places, PluginEffect, Preferences, ProcessEnded,
-    ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply, ProtoError, QueuedAction,
-    QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
-    SessionStarted, SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply,
-    TranscriptPage, Watch,
+    ProjectCreated, ProjectPlan, ProjectSetup, ProjectsReply, ProtoError, PullRequestPage,
+    QueuedAction, QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest,
+    SessionInfo, SessionStarted, SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply,
+    TermOpened, TranscriptPage, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -27,6 +27,7 @@ use crate::cards::{self, Cards};
 use crate::complete::Names;
 use crate::composer::Boxes;
 use crate::load::{Load, LoadError};
+use crate::panes::{self, Panes};
 use crate::settings;
 use crate::sheets::{self, Sheets};
 pub use crate::talk::Conversation;
@@ -52,6 +53,12 @@ pub const SEARCH_AFTER: f64 = 0.2;
 pub const UNDO_AFTER: f64 = 8.0;
 /// The runs of the open conversation are asked for again this long after the last answer, while one of them goes on. No event tells them.
 pub const TASKS_AFTER: f64 = 2.0;
+/// A tab the agent opened, and the end of one that only follows a task, show after this long.
+pub const TABS_AFTER: f64 = 3.0;
+/// The changes and the file of the tasks are looked at again this often while they are in sight.
+pub const CHANGES_AFTER: f64 = 5.0;
+/// The same while none goes on: one may start that the conversation does not tell of.
+pub const CHIP_AFTER: f64 = 15.0;
 /// The same for the messages that wait for its agent.
 pub const QUEUE_AFTER: f64 = 2.0;
 /// The pace of the current interface for the manager and what plugins draw, and for a design.
@@ -140,6 +147,8 @@ pub enum Read {
     Github(String),
     /// What would go there and come back, with the choices as they are saved.
     DryRun(String),
+    /// What a pane beside the open conversation shows.
+    Panel(panes::Ask),
     /// What a panel beside the conversation shows.
     Beside(Ask),
     /// What a page of the settings is made of.
@@ -164,6 +173,7 @@ impl Read {
                 session_id: None,
             },
             Read::Projects => Command::ListProjects,
+            Read::Panel(ask) => ask.command(),
             Read::Branches(project) => Command::ListBranches {
                 project: project.clone(),
             },
@@ -460,6 +470,7 @@ pub struct Model {
     seek: Option<usize>,
     /// The end of the log of the run whose id is here.
     pub output: Option<(String, Fetch<TaskOutput>)>,
+    pub panes: Panes,
     /// When to read it again, while the run goes on.
     output_at: Option<f64>,
     /// For every conversation, until the window closes, as in the current interface.
@@ -569,6 +580,7 @@ impl Default for Model {
             found: None,
             seek: None,
             output: None,
+            panes: Panes::default(),
             output_at: None,
             view: TranscriptView::default(),
             about: None,
@@ -1003,6 +1015,7 @@ impl Model {
             self.found.as_ref().and_then(|f| f.at.or(f.hits.due())),
             self.output.as_ref().and_then(|(_, o)| o.due()),
             self.output_at.filter(|_| !self.cut_off()),
+            self.panes.due().filter(|_| !self.cut_off()),
             self.verb_at,
             self.turn_at,
             self.clock_at,
@@ -1062,9 +1075,22 @@ impl Model {
                 }
                 _ => return Effects::none(),
             },
+            Read::Panel(of) => {
+                let new = self.panes.begin(of, attempt, now);
+                let ask = Effect::Ask { read, attempt };
+                return if new {
+                    Effects::two(ask, Effect::Redraw)
+                } else {
+                    Effects::one(ask)
+                };
+            }
             Read::Tasks(_) => {
                 self.tasks_at = None;
+                let again = self.tasks.shown().is_some();
                 self.tasks.begin(attempt);
+                if again {
+                    return Effects::one(Effect::Ask { read, attempt });
+                }
             }
             // Nobody waits for it: it is read again and again, and only what it brings changes the screen.
             Read::Queue(_) => {
@@ -1154,6 +1180,7 @@ impl Model {
         self.folds.clear();
         self.finished.clear();
         self.digests.clear();
+        self.panes = Panes::default();
         self.search = None;
         self.branches.clear();
         self.places.clear();
@@ -1209,8 +1236,9 @@ impl Model {
     /// A run started, or the conversation was read again: the runs are asked for when there is one whose end it does not tell.
     fn look_at_tasks(&mut self, now: f64) {
         let open = self.conversation().and_then(|(_, f)| f.load.shown());
-        let goes_on = open.is_some_and(|c| !c.runs().is_empty());
-        self.tasks_at = goes_on.then_some(now);
+        // The chip under the box of the conversation on screen tells of runs too.
+        let asks = |c: &Conversation| !c.runs().is_empty() || self.panes.need.session.is_some();
+        self.tasks_at = open.is_some_and(asks).then_some(now);
     }
 
     fn may_ask_queue(&self) -> bool {
@@ -1269,7 +1297,17 @@ impl Model {
             let mut mine = tasks.mine.iter();
             mine.any(|t| t.id == run.id && !t.state.ended())
         };
-        self.tasks_at = c.runs().iter().any(live).then_some(now + TASKS_AFTER);
+        // The pane of the tasks and the chip under the box have runs the words do not tell of.
+        let need = &self.panes.need;
+        let mine = || tasks.mine.iter().any(|t| !t.state.ended());
+        let after = if c.runs().iter().any(live) || need.runs {
+            Some(TASKS_AFTER)
+        } else if need.session.is_some() {
+            Some(if mine() { TASKS_AFTER } else { CHIP_AFTER })
+        } else {
+            None
+        };
+        self.tasks_at = after.map(|after| now + after);
     }
 
     /// Whether the rows on screen need something nobody asked for yet.
@@ -1424,6 +1462,7 @@ impl Model {
             effects.push(Effect::Redraw);
         }
         if !up {
+            self.panes.cut();
             return effects;
         }
         self.opening = None;
@@ -1691,13 +1730,26 @@ impl Model {
                 }
                 taken
             }
+            Read::Panel(ask) => {
+                let changed = self.panes.finish(now, ask, attempt, answer);
+                return if changed {
+                    Effects::one(Effect::Redraw)
+                } else {
+                    Effects::none()
+                };
+            }
             Read::Tasks(_) => {
+                let was = self.tasks.shown().cloned();
                 let taken = self
                     .tasks
                     .finish(attempt, answer.and_then(decode::<TasksReply>));
                 if taken {
                     // Refused, their cards say only what the conversation does.
                     self.tasks_came(now);
+                }
+                let same = was.is_some() && was.as_ref() == self.tasks.shown();
+                if same && self.tasks.error().is_none() {
+                    return Effects::none();
                 }
                 taken
             }
@@ -1805,6 +1857,22 @@ impl Model {
         // The cards come after the list, the first thing a person waits for, and again whenever it is read again.
         if read == Read::Sessions && matches!(self.sessions.load, Load::Ready(_)) {
             effects.extend(self.ask(now, Read::Cards));
+        }
+        effects
+    }
+
+    /// What the panes in sight lack.
+    fn ask_for_panes(&mut self, now: f64) -> Effects<Effect> {
+        let mut effects = Effects::none();
+        if self.cut_off() {
+            return effects;
+        }
+        let (asks, does) = self.panes.next(now, &self.pending);
+        for ask in asks {
+            effects.extend(self.ask(now, Read::Panel(ask)));
+        }
+        for command in does {
+            effects.extend(self.write(now, command, false));
         }
         effects
     }
@@ -2077,6 +2145,15 @@ impl Model {
             }
         }
         self.chosen(&command);
+        let form = matches!(
+            command,
+            Command::CommitChanges { .. }
+                | Command::ReviewChanges { .. }
+                | Command::SetProjectTasks { .. }
+        );
+        if form {
+            self.panes.done.push(command.clone());
+        }
         let again = self.set.done(now, &command, &reply);
         effects.extend(self.ask_settings(now, again));
         for read in self.sheets.done(&command) {
@@ -2183,6 +2260,32 @@ impl Model {
             Command::DismissNotice { .. } | Command::ActNotice { .. } => {
                 effects.extend(self.ask(now, Read::Notices));
             }
+            Command::TermOpen {
+                session_id: Some(ref session_id),
+                ..
+            }
+            | Command::OpenTaskTerminal { ref session_id, .. } => {
+                self.panes.look_at_tabs(now);
+                match decode::<TermOpened>(reply) {
+                    Ok(new) => self.panes.pick(session_id.clone(), new.tab),
+                    Err(error) => tracing::warn!(?error, "a tab opened without its name"),
+                }
+                return effects;
+            }
+            Command::TermClose { .. } => self.panes.look_at_tabs(now),
+            Command::GetPullRequestPage { .. } => {
+                match decode::<PullRequestPage>(reply) {
+                    Ok(page) => self.panes.page = Some(page.url),
+                    Err(error) => tracing::warn!(?error, "a page came back unreadable"),
+                }
+                return effects;
+            }
+            Command::StageChanges { .. }
+            | Command::CommitChanges { .. }
+            | Command::PushChanges { .. }
+            | Command::SetBlastRadius { .. } => self.panes.look_at_changes(now),
+            Command::SetProjectTasks { .. } => self.panes.look_at_tasks(now),
+            Command::RunTask { .. } => self.tasks_at = Some(now),
             // How many of them ended is only in the answer.
             Command::EndProcess { .. } => {
                 let ended = decode::<ProcessEnded>(reply).ok();
@@ -2909,8 +3012,9 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.tick_beside(now);
             changed |= m.next_verb(now);
             changed |= m.next_turn_time(now);
-            changed |= m.clock(now);
+            changed |= m.clock(now) | m.panes.tick(now);
             let mut effects = m.ask_for_seen(now);
+            effects.extend(m.ask_for_panes(now));
             effects.extend(m.look_beside(now));
             // The conversation may have opened before the projects were known.
             effects.extend(m.look_at_places(now, false));

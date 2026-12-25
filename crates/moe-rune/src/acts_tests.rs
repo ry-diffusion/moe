@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use moe_core::say::TranscriptView;
+use moe_core::tiles::Pane;
 use moe_proto::Command;
 use rune::{Key, Mods, Tx};
 
@@ -188,7 +189,7 @@ fn what_cannot_be_done_says_why() {
 }
 
 #[test]
-fn a_run_is_cancelled_and_the_end_of_its_log_is_read_while_it_is_open() {
+fn a_run_is_cancelled_followed_in_the_terminal_and_read_while_it_is_open() {
     let (mut w, host, _) = local(Scenario::Cards);
     // The items: a message, two of the board, a note, and then the runs r1 to r5; r4 and r5 ended.
     let r1 = || Thing::Item(4);
@@ -200,17 +201,26 @@ fn a_run_is_cancelled_and_the_end_of_its_log_is_read_while_it_is_open() {
         task: "r1".into(),
     };
     assert_eq!(host.wrote(), [cancel]);
+    // Its press follows it in the terminal beside the conversation.
     press(&mut w, "run-output", r1());
-    assert_eq!(w.surface, Some(Surface::Output));
+    let follow = Command::OpenTaskTerminal {
+        session_id: S.into(),
+        task: "r1".into(),
+    };
+    assert!(host.wrote().contains(&follow));
+    assert!(crate::panel::is_visible(&w, Pane::Terminal));
+    let tab = w.model.panes.tab().and_then(|t| t.task.clone());
+    assert_eq!(tab.as_deref(), Some("r1"));
+    // In the pane of the tasks the end of its log is read while it is open there.
+    w.act("panel-tasks");
+    w.log("r1");
     let read = |w: &Bare| {
         let (run, log) = w.model.output.as_ref()?;
         Some((run.clone(), log.load.shown()?.truncated))
     };
     assert_eq!(read(&w), Some(("r1".into(), true)));
-    // However it is closed, it is not read any more.
-    w.surface = None;
-    w.turn();
-    assert!(w.model.output.is_none());
+    w.act("panel-tasks");
+    assert!(w.model.output.is_none(), "nobody reads it");
 }
 
 #[test]

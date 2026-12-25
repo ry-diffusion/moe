@@ -219,15 +219,6 @@ pub(crate) fn run(s: &State, live: bool) -> Option<Run> {
     })
 }
 
-/// The run whose log is open.
-pub(crate) fn run_called(s: &State, id: &str) -> Option<Run> {
-    let mut all = open(s)?.items.iter().rev();
-    all.find_map(|item| match item {
-        Item::Tool(tool) => run_of(tool).filter(|r| r.id == id),
-        _ => None,
-    })
-}
-
 pub(crate) fn cancel_command(session_id: String, task: String) -> Command {
     Command::CancelTask { session_id, task }
 }
@@ -238,10 +229,10 @@ pub(crate) fn cancel_run(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// Follows it in a tab of the terminal beside the conversation.
 pub(crate) fn read_run(s: &mut State, tx: &mut Tx) {
     if let Some(run) = run(s, false) {
-        s.surface = Some(Surface::Output);
-        s.send(tx.clock(), Event::Output(Some(run.id)));
+        crate::term::follow_task(s, tx, run.id);
     }
 }
 

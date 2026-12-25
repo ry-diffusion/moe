@@ -40,6 +40,13 @@ fn run(rt: &mut Runtime<State>, secs: f64) {
     }
 }
 
+const EVERY_WAY: [((f32, f32), bool); 4] = [
+    (WINDOW, false),
+    (WINDOW_MIN, true),
+    (WINDOW, true),
+    (WINDOW_MIN, false),
+];
+
 /// This panel over this Host, in both windows and both themes: after `secs` each of `parts` is there and no rule of the screens is broken.
 #[track_caller]
 fn drawn(pane: Pane, scenario: Scenario, secs: f64, then: fn(&mut State), parts: &[&str]) {
@@ -55,7 +62,7 @@ fn looked(
     then: fn(&mut State),
     parts: &[&str],
 ) {
-    for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+    for (size, dark) in EVERY_WAY {
         let host = TestHost::new(scenario).at_rest();
         let mut rt = app(window(vec![host.named("a")])).headless_runtime(size, Env::new(dark, 1.0));
         run(&mut rt, 0.5);
@@ -69,7 +76,7 @@ fn looked(
             then(s);
         });
         run(&mut rt, secs);
-        let at = format!("{pane:?} in {scenario:?}, {size:?}");
+        let at = format!("{pane:?} in {scenario:?}, {size:?}, dark: {dark}");
         let has = |p: &str| {
             let all = rt.elements();
             all.iter().any(|e| {
@@ -475,7 +482,7 @@ fn press_down_at(rt: &mut Runtime<State>, middle: (f32, f32), start: &str, last:
 
 #[test]
 fn a_design_in_the_conversation_opens_its_frame_and_its_layer() {
-    for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+    for (size, dark) in EVERY_WAY {
         for (last, layer) in [("-0", Some(22)), ("-1", None)] {
             let host = TestHost::new(Scenario::Artifacts).at_rest();
             let mut rt =
@@ -508,7 +515,7 @@ fn a_design_in_the_conversation_opens_its_frame_and_its_layer() {
 fn a_card_of_the_board_is_compared_with_its_frame() {
     // By the action, and by the name of the frame in the open card.
     for by_name in [false, true] {
-        for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+        for (size, dark) in EVERY_WAY {
             let host = TestHost::new(Scenario::Board);
             let mut rt =
                 app(window(vec![host.named("a")])).headless_runtime(size, Env::new(dark, 1.0));
@@ -714,7 +721,7 @@ fn vite(host: &TestHost) {
 #[test]
 fn the_notice_of_a_server_and_its_line_in_the_browser_open_its_page() {
     for (key, in_list) in [("open-port-", false), ("web-port-5173", true)] {
-        for (size, dark) in [(WINDOW, false), (WINDOW_MIN, true)] {
+        for (size, dark) in EVERY_WAY {
             let host = TestHost::new(Scenario::Beside).at_rest();
             let mut state = window(vec![host.named("a")]);
             let made = Rc::new(Made::default());

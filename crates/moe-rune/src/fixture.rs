@@ -24,6 +24,7 @@ mod app;
 pub mod beside;
 pub mod board;
 mod kinds;
+mod panels;
 pub mod settings;
 pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};
 
@@ -102,6 +103,14 @@ pub enum Scenario {
     BoardEmpty,
     BoardNoAnswer,
     BoardFails,
+    /// What the panes beside a conversation read does not come, fails, is nothing, or is long.
+    PanelsNoAnswer,
+    PanelsFail,
+    PanelsEmpty,
+    PanelsLong,
+    /// The connection falls after the pane was read, or before.
+    PanelsLoseLink,
+    PanelsNeverUp,
     /// The panels beside the conversation, with a plugin that draws; with nothing in them; and when they never come or fail.
     Beside,
     BesideEmpty,
@@ -545,6 +554,53 @@ pub(crate) fn shows_picture(s: &mut State, now: f64) {
     }
 }
 
+/// These panes one over the other beside the conversation. What each reads is its own.
+pub(crate) fn shows_panes(s: &mut State, _: f64, panes: &[moe_core::tiles::Pane]) {
+    for pane in panes {
+        crate::panel::show(s, *pane);
+    }
+    let l = crate::panel::layout_mut(s).filter(|_| panes.len() > 1);
+    if let Some(l) = l {
+        l.toggle_side_split();
+    }
+}
+
+/// One pane beside the conversation, with a Host of this kind.
+pub(crate) fn pane(s: &mut State, scenario: Scenario, pane: moe_core::tiles::Pane) {
+    use moe_core::tiles::Pane;
+    talk(
+        s,
+        scenario,
+        match pane {
+            Pane::Changes => |s, now| shows_panes(s, now, &[Pane::Changes]),
+            Pane::Tasks => |s, now| shows_panes(s, now, &[Pane::Tasks]),
+            Pane::Activity => |s, now| shows_panes(s, now, &[Pane::Activity]),
+            _ => |s, now| shows_panes(s, now, &[Pane::Terminal]),
+        },
+    );
+}
+
+/// The lines of the first changed file, with a comment on one of them.
+pub(crate) fn reads_change(s: &mut State) {
+    const PATH: &str = "src/loja/vitrine.rs";
+    crate::changes::open_file(s, Some(PATH.into()));
+    let comment = moe_core::diff::Comment {
+        file: PATH.into(),
+        kind: moe_core::diff::Kind::Add,
+        no: 2,
+        line: "let item_0 = vitrine.item(0);".into(),
+        body: "Falta tratar a vitrine vazia.".into(),
+    };
+    crate::changes::draft_mut(s).comments.push(comment);
+}
+
+/// The file of the tasks with something written in it, which somebody else changed meanwhile.
+pub(crate) fn writes_tasks(s: &mut State) {
+    let draft = s.tasks.files.entry(PROJECTS[0].into()).or_default();
+    draft.text.replace_text("[[task]]\nname = \"loja\"\n");
+    draft.was = "antes".into();
+}
+
 /// The menu of the project or the group on this row.
 pub(crate) fn menu_of(s: &mut State, row: &str) {
     crate::project::ask(s, row, None);
@@ -627,6 +683,9 @@ struct Inner {
     /// The last thing an agent asked, and where.
     asked: Option<(usize, Item)>,
     cards: Vec<CardView>,
+    side: panels::Side,
+    /// How many times the window looked for answers since a pane was read.
+    looks: Option<u32>,
     beside: beside::Held,
     kept: settings::Kept,
     sheets: board::Sheets,
@@ -635,70 +694,72 @@ struct Inner {
 }
 
 fn is_write(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::EditSidebar { .. }
-            | Command::MoveSession { .. }
-            | Command::NewSession { .. }
-            | Command::ForkSession { .. }
-            | Command::ExportSession { .. }
-            | Command::RenameSession { .. }
-            | Command::Archive { .. }
-            | Command::DeleteSessions { .. }
-            | Command::PromoteOrchestrator { .. }
-            | Command::Stop { .. }
-            | Command::OpenFolder { .. }
-            | Command::AddProject { .. }
-            | Command::NewProject { .. }
-            | Command::StartOrchestrator { .. }
-            | Command::EditProject { .. }
-            | Command::RemoveProject { .. }
-            | Command::SwitchBranch { .. }
-            | Command::DismissNotice { .. }
-            | Command::ActNotice { .. }
-            | Command::SetGithubBoard { .. }
-            | Command::SendSuggestion { .. }
-            | Command::ActOnQueued { .. }
-            | Command::ForkSessionAt { .. }
-            | Command::RewindSession { .. }
-            | Command::RetryMessage { .. }
-            | Command::EditMessage { .. }
-            | Command::OpenArtifact { .. }
-            | Command::CancelTask { .. }
-            | Command::CancelWatch { .. }
-            | Command::Send { .. }
-            | Command::AnswerPermission { .. }
-            | Command::Cancel { .. }
-            | Command::SetSessionModel { .. }
-            | Command::SetPermMode { .. }
-            | Command::MigrateSession { .. }
-            | Command::SetTaskPlace { .. }
-            | Command::WakeSession { .. }
-            | Command::ClearSession { .. }
-            | Command::RememberRule { .. }
-            | Command::UploadBlob { .. }
-            | Command::UploadFile { .. }
-            | Command::UploadChunk { .. }
-            | Command::UploadFinish { .. }
-            | Command::MoveCard { .. }
-            | Command::StartCard { .. }
-            | Command::QueueCard { .. }
-            | Command::StopCard { .. }
-            | Command::EditCard { .. }
-            | Command::DecideCard { .. }
-            | Command::AcknowledgeConsequences { .. }
-            | Command::IntegrateCard { .. }
-            | Command::SetCardPublic { .. }
-            | Command::LinkDesign { .. }
-            | Command::MarkDesignSeen { .. }
-            | Command::CreateBundle { .. }
-            | Command::EditBundle { .. }
-            | Command::MigrateSessions { .. }
-            | Command::StartChat { .. }
-            | Command::CreateProject { .. }
-    ) || board::is_setting(cmd)
+    panels::is_write(cmd)
+        || board::is_setting(cmd)
         || beside::is_write(cmd)
         || crate::settings::what(cmd).is_some()
+        || matches!(
+            cmd,
+            Command::EditSidebar { .. }
+                | Command::MoveSession { .. }
+                | Command::NewSession { .. }
+                | Command::ForkSession { .. }
+                | Command::ExportSession { .. }
+                | Command::RenameSession { .. }
+                | Command::Archive { .. }
+                | Command::DeleteSessions { .. }
+                | Command::PromoteOrchestrator { .. }
+                | Command::Stop { .. }
+                | Command::OpenFolder { .. }
+                | Command::AddProject { .. }
+                | Command::NewProject { .. }
+                | Command::StartOrchestrator { .. }
+                | Command::EditProject { .. }
+                | Command::RemoveProject { .. }
+                | Command::SwitchBranch { .. }
+                | Command::DismissNotice { .. }
+                | Command::ActNotice { .. }
+                | Command::SetGithubBoard { .. }
+                | Command::SendSuggestion { .. }
+                | Command::ActOnQueued { .. }
+                | Command::ForkSessionAt { .. }
+                | Command::RewindSession { .. }
+                | Command::RetryMessage { .. }
+                | Command::EditMessage { .. }
+                | Command::OpenArtifact { .. }
+                | Command::CancelTask { .. }
+                | Command::CancelWatch { .. }
+                | Command::Send { .. }
+                | Command::AnswerPermission { .. }
+                | Command::Cancel { .. }
+                | Command::SetSessionModel { .. }
+                | Command::SetPermMode { .. }
+                | Command::MigrateSession { .. }
+                | Command::SetTaskPlace { .. }
+                | Command::WakeSession { .. }
+                | Command::ClearSession { .. }
+                | Command::RememberRule { .. }
+                | Command::UploadBlob { .. }
+                | Command::UploadFile { .. }
+                | Command::UploadChunk { .. }
+                | Command::UploadFinish { .. }
+                | Command::MoveCard { .. }
+                | Command::StartCard { .. }
+                | Command::QueueCard { .. }
+                | Command::StopCard { .. }
+                | Command::EditCard { .. }
+                | Command::DecideCard { .. }
+                | Command::AcknowledgeConsequences { .. }
+                | Command::IntegrateCard { .. }
+                | Command::SetCardPublic { .. }
+                | Command::LinkDesign { .. }
+                | Command::MarkDesignSeen { .. }
+                | Command::CreateBundle { .. }
+                | Command::EditBundle { .. }
+                | Command::MigrateSessions { .. }
+                | Command::StartChat { .. }
+                | Command::CreateProject { .. }
+        )
 }
 
 impl TestHost {
@@ -739,6 +800,8 @@ impl TestHost {
                 Scenario::BoardEmpty => Vec::new(),
                 _ => cards(),
             },
+            side: panels::Side::new(scenario),
+            looks: None,
             beside: beside::Held::new(
                 scenario == Scenario::BesideEmpty,
                 scenario == Scenario::Beside,
@@ -825,6 +888,40 @@ impl TestHost {
         debug_assert!(done.is_ok(), "{cmd:?}");
     }
 
+    /// The shell of this tab says one more line, or ends.
+    pub fn says(&self, tab: &str, line: &str) {
+        self.with(|h| {
+            h.side.says(tab, line.into());
+            h.tell_screens();
+        });
+    }
+
+    pub fn ends(&self, tab: &str) {
+        self.with(|h| {
+            h.side.ends(tab);
+            h.tell_screens();
+        });
+    }
+
+    /// The agent rewrites the lines it had added, as many as they were.
+    pub fn rewrites(&self, calls: &str) {
+        self.with(|h| h.side.calls(calls));
+    }
+
+    /// Somebody else writes the file of the tasks.
+    pub fn writes_tasks(&self, text: &str) {
+        let project = PROJECTS[0].into();
+        let text = text.into();
+        let write = Command::SetProjectTasks { project, text };
+        self.with(|h| h.side.write(&write).unwrap().unwrap());
+    }
+
+    /// The folder of every session is on its base branch.
+    pub fn on_base(self) -> Self {
+        self.with(|h| h.side.on_base());
+        self
+    }
+
     /// The writes that arrived, in order.
     pub fn wrote(&self) -> Vec<Command> {
         self.with(|h| h.wrote.clone())
@@ -894,6 +991,17 @@ impl TestHost {
 }
 
 impl Inner {
+    /// Something may have changed on a screen somebody waits for.
+    fn tell_screens(&mut self) {
+        let screen = |c: &Command| matches!(c, Command::ReadTerm { .. });
+        let side = &self.side;
+        let ready = |(_, c): &mut (RequestId, Command)| screen(c) && !side.waits(c);
+        let ready: Vec<_> = self.held.extract_if(.., ready).collect();
+        for (id, cmd) in ready {
+            self.reply(id, &cmd);
+        }
+    }
+
     fn down(&self) -> bool {
         matches!(
             self.link,
@@ -994,12 +1102,20 @@ impl Inner {
             {
                 answer(cmd, self.scenario)
             }
-            _ => (self.kept.answer(cmd)).unwrap_or_else(|| answer(cmd, self.scenario)),
+            _ => {
+                let of_panes = self.side.answer(cmd, self.scenario);
+                let known = of_panes.or_else(|| self.kept.answer(cmd));
+                known.unwrap_or_else(|| answer(cmd, self.scenario))
+            }
         };
         self.answer(id, done);
     }
 
     fn write(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
+        // Both have it: the page of the settings and the pane of the changes.
+        if let Command::SetBlastRadius { .. } = cmd {
+            self.side.write(cmd);
+        }
         if let Some(done) = self.kept.write(cmd) {
             return done;
         }
@@ -1023,6 +1139,9 @@ impl Inner {
                 self.push(1, Event::CardChanged { card });
             }
             return Ok(reply);
+        }
+        if let Some(done) = self.side.write(cmd) {
+            return done;
         }
         if board::is_setting(cmd) {
             return self.sheets.write(cmd);
@@ -1354,6 +1473,7 @@ fn refusal(cmd: &Command) -> ProtoError {
         Command::MigrateSessions { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
         _ if board::is_setting(cmd) => (ErrorCode::NotFound, Reason::ProjectNotFound),
         _ if crate::writes::card_of(cmd).is_some() => (ErrorCode::NotFound, Reason::CardNotFound),
+        _ if let Some(reason) = panels::refusal(cmd) => (ErrorCode::Conflict, reason),
         _ => match settings::refusal(cmd) {
             Some(reason) => (ErrorCode::Conflict, reason),
             None => (ErrorCode::NotFound, Reason::SessionNotFound),
@@ -1362,6 +1482,8 @@ fn refusal(cmd: &Command) -> ProtoError {
     ProtoError::because(code, reason, "refused by the made-up Host")
 }
 
+/// All that a pane shows was read by then: about a second of frames.
+const READ_BY: u32 = 30;
 /// A whole short conversation.
 fn page(all: Vec<Item>) -> TranscriptPage {
     let total = all.len();
@@ -1413,15 +1535,24 @@ impl Client for TestClient {
                         Scenario::OlderNoAnswer
                     )
             ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd))
+                || (h.scenario == Scenario::PanelsNoAnswer && panels::is_read(&cmd))
+                || h.side.waits(&cmd)
                 || (h.scenario == Scenario::BesideNoAnswer && beside::is_read(&cmd))
                 || (h.scenario == Scenario::SettingsNoAnswer && settings_read(h, &cmd))
                 || (h.scenario == Scenario::SheetsNoAnswer && board::is_of_sheets(&cmd));
+            if panels::is_of_pane(&cmd) {
+                h.looks.get_or_insert(0);
+                if h.scenario == Scenario::PanelsNeverUp {
+                    h.link = Some(reconnecting());
+                }
+            }
             if h.down() {
                 h.lose(id);
             } else if holds {
                 h.held.push((id, cmd));
             } else {
                 h.reply(id, &cmd);
+                h.tell_screens();
                 if h.scenario == Scenario::LosesLink
                     && matches!(cmd, Command::GetTranscriptPage { .. })
                 {
@@ -1433,7 +1564,15 @@ impl Client for TestClient {
     }
 
     fn poll(&mut self) -> Vec<Envelope> {
-        self.host.with(|h| std::mem::take(&mut h.out))
+        self.host.with(|h| {
+            if let Some(looks) = &mut h.looks {
+                *looks += 1;
+                if h.scenario == Scenario::PanelsLoseLink && *looks == READ_BY {
+                    h.link = Some(reconnecting());
+                }
+            }
+            std::mem::take(&mut h.out)
+        })
     }
 
     fn link(&self) -> Option<Link> {
@@ -1475,6 +1614,8 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             total: ITEMS,
             agent_tools: vec![],
             review_files: ["um.rs", "dois.rs", "tres.rs"].map(file).into(),
+            connectors: vec![],
+            artifacts: vec![],
         }
         .into()),
         // One of them has the words in its name too.
@@ -1550,7 +1691,8 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             truncated: true,
         }
         .into()),
-        (Command::ListTasks { .. }, _) => Ok(kinds::runs().into()),
+        (Command::ListTasks { .. }, Scenario::Cards) => Ok(kinds::runs().into()),
+        (Command::ListTasks { .. }, _) => Ok(moe_core::tasks::view::SessionTasks::default().into()),
         (Command::BoardSnapshot { .. }, _) => Ok(BoardSnapshotReply {
             version: 1,
             cards: cards(),

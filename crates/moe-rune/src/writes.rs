@@ -166,6 +166,19 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
         Command::MarkDesignSeen { .. } => "write-card-design-seen",
         Command::CreateBundle { .. } => "write-bundle-new",
         Command::EditBundle { .. } => "write-bundle-edit",
+        Command::TermOpen { .. } => "write-term-open",
+        Command::OpenTaskTerminal { .. } => "write-term-task",
+        Command::TermInput { .. } => "write-term-input",
+        Command::TermResize { .. } => "write-term-size",
+        Command::TermClose { .. } => "write-term-close",
+        Command::RunTask { .. } => "write-task-run",
+        Command::SetProjectTasks { .. } => "write-tasks-file",
+        Command::StageChanges { .. } => "write-stage",
+        Command::CommitChanges { .. } => "write-commit",
+        Command::PushChanges { .. } => "write-git-push",
+        Command::ReviewChanges { .. } => "write-review",
+        Command::GetPullRequestPage { .. } => "write-pr",
+        Command::SetBlastRadius { .. } => "write-blast",
         Command::EndProcess { .. } => "write-process-end",
         Command::RemoveWorktree { .. } => "write-worktree",
         Command::SendSideChat { .. } => "write-side",
@@ -262,6 +275,19 @@ pub const WHATS: &[&str] = &[
     "write-card-design-seen",
     "write-bundle-new",
     "write-bundle-edit",
+    "write-term-open",
+    "write-term-task",
+    "write-term-input",
+    "write-term-size",
+    "write-term-close",
+    "write-task-run",
+    "write-tasks-file",
+    "write-stage",
+    "write-commit",
+    "write-git-push",
+    "write-review",
+    "write-pr",
+    "write-blast",
     "write-process-end",
     "write-worktree",
     "write-side",
@@ -323,6 +349,13 @@ pub fn about(cmd: &Command) -> Vec<String> {
         | Command::WakeSession { session_id }
         | Command::ClearSession { session_id }
         | Command::RememberRule { session_id, .. }
+        | Command::OpenTaskTerminal { session_id, .. }
+        | Command::RunTask { session_id, .. }
+        | Command::StageChanges { session_id, .. }
+        | Command::CommitChanges { session_id, .. }
+        | Command::PushChanges { session_id }
+        | Command::GetPullRequestPage { session_id }
+        | Command::ReviewChanges { session_id, .. }
         | Command::SendSideChat { session_id, .. }
         | Command::PressAgentBand { session_id, .. }
         | Command::OpenFolder { session_id, .. } => vec![session_id.clone()],
@@ -359,6 +392,11 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::CouncilOverturn { .. }
             // It goes on for a while after the Host took it.
             | Command::MigrateSession { .. }
+            | Command::RunTask { .. }
+            | Command::SetProjectTasks { .. }
+            | Command::CommitChanges { .. }
+            | Command::PushChanges { .. }
+            | Command::ReviewChanges { .. }
             | Command::RemoveWorktree { .. }
             | Command::PreviewDesign { .. }
             // The current interface says nothing of it, even when it fails.
@@ -380,6 +418,10 @@ pub fn leaves_no_trace(cmd: &Command) -> bool {
                 | Command::OpenFolder { .. }
                 | Command::OpenArtifact { .. }
                 | Command::EditMessage { .. }
+                | Command::TermInput { .. }
+                | Command::TermResize { .. }
+                | Command::StageChanges { .. }
+                | Command::GetPullRequestPage { .. }
                 | Command::PreviewDesign { .. }
         )
 }

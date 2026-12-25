@@ -206,7 +206,7 @@ impl Moe {
             let id = t.send(moe_proto::Command::GetSessionDigest { session_id: s.key().to_string() });
             e.asked = Some((id, rev));
         }
-        e.have.as_ref().map_or_else(|| std::rc::Rc::new(moe_proto::SessionDigest { total: 0, agent_tools: vec![], review_files: vec![] }), |(_, d)| d.clone())
+        e.have.as_ref().map_or_else(|| std::rc::Rc::new(moe_proto::SessionDigest { total: 0, agent_tools: vec![], review_files: vec![], connectors: vec![], artifacts: vec![] }), |(_, d)| d.clone())
     }
 }
 

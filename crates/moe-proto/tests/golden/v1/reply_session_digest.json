@@ -16,6 +16,20 @@
           }
         }
       ],
+      "artifacts": [
+        {
+          "index": 7,
+          "kind": "markdown",
+          "title": "Plan"
+        }
+      ],
+      "connectors": [
+        {
+          "error": null,
+          "name": "linear",
+          "status": "needs-auth"
+        }
+      ],
       "review_files": [
         {
           "added": 4,

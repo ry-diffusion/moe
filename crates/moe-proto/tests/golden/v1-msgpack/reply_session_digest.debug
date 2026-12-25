@@ -38,6 +38,20 @@ Envelope {
                         removed: 1,
                     },
                 ],
+                connectors: [
+                    McpServer {
+                        name: "linear",
+                        status: "needs-auth",
+                        error: None,
+                    },
+                ],
+                artifacts: [
+                    ArtifactAt {
+                        index: 7,
+                        title: "Plan",
+                        kind: "markdown",
+                    },
+                ],
             },
         ),
     },

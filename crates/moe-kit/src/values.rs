@@ -305,6 +305,24 @@ pub const SPLIT_HIT: f32 = 10.0;
 /// The share of the conversation a pane opens with.
 pub const PANE_SHARE: f32 = 0.8;
 
+// The changes: `changes.rs`.
+/// The colour behind a line that came or left, and behind words that say what is missing.
+pub const ACT_LINE: f32 = 0.08;
+pub const TINT: f32 = 0.10;
+
+// The terminal: `terminal.rs`. It is dark in both themes, as the programs in it expect.
+pub const TERM_TEXT: f32 = SP_3;
+pub const TERM_LINE: f32 = 1.35 * TERM_TEXT;
+pub const TERM_FILL: u32 = 0x0011_1111;
+pub const TERM_INK: u32 = 0x00E6_E6E6;
+pub const TERM_FAINT: u32 = 0x0099_9999;
+pub const TERM_PICKED: u32 = 0x003A_5A80;
+pub const TERM_CURSOR: f32 = 0.75;
+/// A screen is never told to be smaller than this.
+pub const TERM_LEAST: (u16, u16) = (20, 5);
+pub const TERM_MOST: (u16, u16) = (600, 300);
+pub const TERM_TAB_W: f32 = z(180.0);
+
 // The board: `board_view.rs` and `board.rs`.
 /// A lane is at least this wide, so that a title fits; the paused one folds to a strip.
 pub const LANE_W: f32 = z(224.0);

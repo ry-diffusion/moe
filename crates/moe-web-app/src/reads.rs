@@ -107,7 +107,7 @@ impl ShellReads for WebShell {
     fn board_lanes_scroll(&self) -> &gpui::ScrollHandle { &self.scroll }
     fn inspector_open(&self) -> bool { false }
     fn inspector_anim(&self) -> u64 { 0 }
-    fn digest(&self, s: &dyn SessionRead) -> std::rc::Rc<moe_proto::SessionDigest> { std::rc::Rc::new(moe_proto::SessionDigest { total: 0, agent_tools: vec![], review_files: vec![] }) }
+    fn digest(&self, s: &dyn SessionRead) -> std::rc::Rc<moe_proto::SessionDigest> { std::rc::Rc::new(moe_proto::SessionDigest { total: 0, agent_tools: vec![], review_files: vec![], connectors: vec![], artifacts: vec![] }) }
     fn inspector_panels(&self) -> Vec<moe_ui::inspector::PluginPanel> { vec![] }
     fn plugin_mcp_names(&self) -> Vec<String> { vec![] }
     fn git_changes_of(&self, dir: &Path) -> Option<(u64, u64, usize)> { None }

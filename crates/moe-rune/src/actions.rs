@@ -17,12 +17,15 @@ use crate::artifacts;
 use crate::attach;
 use crate::board;
 use crate::cards::Card;
+use crate::changes;
 use crate::model::{Event, Read};
 use crate::panel;
 use crate::project;
 use crate::session;
 use crate::settings::{Page, form};
 use crate::sheets;
+use crate::tasks;
+use crate::term;
 use crate::tree::{Filter, Row, Tab, archived, project_of, running, step_to};
 use crate::view::talk_key;
 use crate::writes::{self, End};
@@ -350,6 +353,62 @@ const PANEL: Need = Need {
     met: |s| panel::subject(s).is_some(),
     why: "act-no-panel",
     shown: false,
+};
+const TERMINAL: Need = Need {
+    met: |s| panel::is_visible(s, Pane::Terminal) && s.model.panes.tab().is_some(),
+    why: "act-no-terminal",
+    shown: false,
+};
+const TERM_WORDS: Need = Need {
+    met: |s| term::text(s).is_some(),
+    why: "act-no-term-words",
+    shown: false,
+};
+const CHANGES: Need = Need {
+    met: |s| panel::is_visible(s, Pane::Changes) && changes::shown(s).is_some(),
+    why: "act-no-changes-pane",
+    shown: false,
+};
+const CHANGED: Need = Need {
+    met: |s| !changes::files(s).is_empty(),
+    why: "changes-none",
+    shown: false,
+};
+const GIT_FREE: Need = Need {
+    met: |s| !changes::busy(s),
+    why: "act-changes-busy",
+    shown: false,
+};
+const ON_BRANCH: Need = Need {
+    met: |s| changes::shown(s).is_some_and(|c| !c.branch.is_empty()),
+    why: "act-no-git-branch",
+    shown: false,
+};
+const HAS_SITE: Need = Need {
+    met: |s| changes::shown(s).is_some_and(|c| c.site.is_some()),
+    why: "act-no-git-site",
+    shown: false,
+};
+const DIFF: Need = Need {
+    met: |s| s.model.panes.diff.shown().is_some(),
+    why: "act-no-diff",
+    shown: false,
+};
+const BLAST: Need = Need {
+    met: |s| s.model.panes.blast_open && s.model.panes.blast.shown().is_some(),
+    why: "act-no-blast",
+    shown: false,
+};
+const PROJECT_TASKS: Need = Need {
+    met: |s| panel::is_visible(s, Pane::Tasks) && s.model.panes.tasks.shown().is_some(),
+    why: "act-no-project-tasks",
+    shown: false,
+};
+/// What only the person at the computer of Moe changes.
+const ONLY_HERE: Need = Need {
+    met: |s| s.model.local,
+    why: "act-only-here",
+    shown: true,
 };
 const PANELS: Need = Need {
     met: |s| panel::layout(s).is_some_and(|l| l.side_panes().len() > 1),
@@ -1476,6 +1535,124 @@ pub static ACTIONS: &[Action] = &[
         &["panel-close"],
         &[TALK, PANEL],
         |s, _| place(s, Placement::Closed),
+    ),
+    act(
+        "term-new",
+        Group::Panel,
+        "",
+        &["term-new"],
+        &[TALK],
+        term::new,
+    ),
+    act(
+        "term-close",
+        Group::Panel,
+        "",
+        &["term-close"],
+        &[TALK, TERMINAL],
+        term::close,
+    ),
+    act(
+        "term-copy",
+        Group::Panel,
+        "",
+        &["term-copy"],
+        &[TALK, TERMINAL, TERM_WORDS],
+        term::copy,
+    ),
+    act(
+        "changes-commit",
+        Group::Panel,
+        "",
+        &["changes-commit"],
+        &[TALK, CHANGES, CHANGED, GIT_FREE],
+        changes::commit,
+    ),
+    act(
+        "changes-suggest",
+        Group::Panel,
+        "",
+        &["changes-suggest"],
+        &[TALK, CHANGES, CHANGED],
+        changes::suggest,
+    ),
+    act(
+        "changes-stage-all",
+        Group::Panel,
+        "",
+        &["changes-stage-all"],
+        &[TALK, CHANGES, CHANGED],
+        changes::stage_all,
+    )
+    .on(|s| !changes::files(s).is_empty() && changes::all_staged(s)),
+    act(
+        "changes-push",
+        Group::Panel,
+        "",
+        &["changes-push"],
+        &[TALK, CHANGES, ON_BRANCH, GIT_FREE],
+        changes::push,
+    ),
+    act(
+        "changes-pr",
+        Group::Panel,
+        "",
+        &["changes-pr"],
+        &[TALK, CHANGES, ON_BRANCH, HAS_SITE],
+        changes::pull_request,
+    ),
+    act(
+        "changes-select",
+        Group::Panel,
+        "",
+        &["changes-select"],
+        &[TALK, CHANGES, DIFF],
+        |s, _| {
+            s.changes.plain = !s.changes.plain;
+            s.changes.editing = None;
+        },
+    )
+    .on(|s| s.changes.plain),
+    act(
+        "changes-copy",
+        Group::Panel,
+        "",
+        &["changes-copy"],
+        &[TALK, CHANGES, DIFF],
+        changes::copy,
+    ),
+    act(
+        "changes-blast",
+        Group::Panel,
+        "",
+        &["changes-blast"],
+        &[TALK, CHANGES],
+        |s, _| changes::blast(s),
+    )
+    .on(|s| s.model.panes.blast_open),
+    act(
+        "changes-blast-on",
+        Group::Panel,
+        "",
+        &["changes-blast-on"],
+        &[TALK, CHANGES, ONLY_HERE],
+        changes::turn_blast_on,
+    ),
+    act(
+        "changes-audit",
+        Group::Panel,
+        "",
+        &["changes-audit"],
+        &[TALK, CHANGES, BLAST],
+        changes::audit,
+    ),
+    act(
+        "tasks-edit",
+        Group::Panel,
+        "",
+        &["tasks-edit"],
+        &[TALK, PROJECT_TASKS, ONLY_HERE],
+        tasks::edit,
     ),
     act(
         "conversation-find",

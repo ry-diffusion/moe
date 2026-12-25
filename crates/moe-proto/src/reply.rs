@@ -455,6 +455,21 @@ pub struct SessionDigest {
     pub agent_tools: Vec<IndexedTool>,
     /// The files the diffs touched, in the order they first appear.
     pub review_files: Vec<ReviewFile>,
+    /// The connectors (MCP servers) the agent said it has, and how each one is. Additive in v1 (card MOE-1220), as is what follows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connectors: Vec<moe_core::McpServer>,
+    /// The last version of each artifact, the newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<ArtifactAt>,
+}
+
+/// An artifact of a transcript and where it is there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactAt {
+    pub index: usize,
+    pub title: String,
+    /// markdown, chart, svg, diff, code, html, mermaid.
+    pub kind: String,
 }
 
 /// One session the sidebar search matched.

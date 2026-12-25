@@ -496,3 +496,20 @@ fn the_composer_tells_what_the_panel_of_the_ring_shows() {
     assert_eq!(c.parts.iter().map(|p| (p.name.as_str(), p.tokens, p.kind.as_str())).collect::<Vec<_>>(), [("Messages", 50, "used")]);
     assert_eq!(c.limits.iter().map(|l| (l.window.as_str(), l.share, l.resets_at)).collect::<Vec<_>>(), [("5h", 0.5, Some(1_780_000_000))], "a model's own window shows once it is used");
 }
+
+/// Card MOE-1220: what the pane of the activity shows and the client has no other way to know.
+#[test]
+fn the_digest_tells_the_connectors_and_the_last_version_of_each_artifact() {
+    let mut r = rig("1220-dig", false);
+    first(&r, |s| {
+        s.t.mcp = vec![moe_core::McpServer { name: "linear".into(), status: "needs-auth".into(), error: None }];
+        for (id, version) in [("page", 1), ("notes", 1), ("page", 2)] {
+            s.t.artifacts.push(Artifact { id: id.into(), kind: "html".into(), title: format!("{id} {version}"), content: String::new(), version });
+            s.t.items.push(Item::Artifact { id: id.into(), version });
+        }
+    });
+    let Ok(Reply::SessionDigest(d)) = r.ask(Command::GetSessionDigest { session_id: s("1220-dig-1") }) else { panic!("no digest") };
+    assert_eq!(d.connectors.iter().map(|m| (m.name.as_str(), m.status.as_str())).collect::<Vec<_>>(), [("linear", "needs-auth")]);
+    assert_eq!(d.artifacts.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["page 2", "notes 1"]);
+    assert_eq!(d.artifacts[0].index + 1, d.total, "where it is in the conversation");
+}

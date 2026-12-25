@@ -37,6 +37,8 @@ use rune::{Key, Mods};
 
 #[path = "common/composer.rs"]
 mod composer;
+#[path = "common/panels.rs"]
+mod panels;
 
 /// The Host's own client, with a link that can be down, and what was sent.
 struct Wire {
@@ -273,6 +275,7 @@ fn scenario() {
     let (one, two) = (key("Um"), key("Dois"));
     looking(&mut p, &moe, &one, &two);
     talking(&mut p, &moe, &a, &one);
+    panels::panels(&mut p, &moe, &a, &one);
     lists(&mut p, &moe, &path_a, &one);
     starting(&mut p, &moe, &path_a, &path_b);
     folders(&mut p, &moe, &one);
@@ -612,11 +615,19 @@ fn a_run_ends(p: &mut Person, run: &Record) {
     };
     p.until("its run", can("run-output"));
     p.starts("run-output");
+    let id = run.id.clone();
+    p.until("the run in a tab of the terminal", move |w| {
+        let tab = w.model.panes.tab();
+        tab.is_some_and(|t| t.task.as_deref() == Some(id.as_str()))
+    });
+    p.starts("panel-close");
+    p.starts("panel-tasks");
+    p.w.log(&run.id);
     p.until("the end of the log", |w| {
         let log = w.model.output.as_ref().and_then(|(_, o)| o.load.shown());
         log.is_some_and(|o| o.text.contains("última linha"))
     });
-    p.w.surface = None;
+    p.starts("panel-close");
     assert!(!run_task::cancel_path(run).exists());
     p.does("run-cancel");
     assert!(run_task::cancel_path(run).exists(), "the runner is told");
@@ -1331,7 +1342,7 @@ fn bundles(p: &mut Person, moe: &Moe, dir: &Path) {
     seen(p, moe, c, "still in it", |c| c.pack_id == Some(pack));
 }
 
-/// Each pane opens beside the conversation and hears from the Host, and one goes everywhere a pane can.
+/// Each of these panes opens beside the conversation and hears from the Host. The others, and where a pane can go, are in `common/panels.rs`.
 fn panels(p: &mut Person, one: &str) {
     p.starts("panel-artifact");
     let made = moe_rune::artifacts::shown(&p.w).map(|(_, a)| a.title.clone());
@@ -1356,22 +1367,6 @@ fn panels(p: &mut Person, one: &str) {
         answered(w, &Ask::Design(of, None))
     });
     p.starts("panel-browser");
-    let rest = [
-        "panel-terminal",
-        "panel-changes",
-        "panel-tasks",
-        "panel-activity",
-        "panel-tile",
-        "panel-popup",
-        "panel-dock",
-        "panel-split",
-        "panel-hide",
-    ];
-    for id in rest {
-        p.starts(id);
-    }
-    // Shown again, there is one to close.
-    p.starts("panel-hide");
     p.starts("panel-close");
 }
 

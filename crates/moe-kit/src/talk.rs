@@ -866,13 +866,18 @@ pub fn run_waits(k: &Kit, why: String, queues: Vec<El>) -> El {
         .children(queues)
 }
 
-/// The first lines of what went wrong in a run.
-pub fn run_errors(k: &Kit, lines: Vec<String>, more: Option<String>) -> El {
-    let mono = TextStyle {
+/// The fixed-width letters of small lines.
+pub(crate) fn mono_small(k: &Kit) -> TextStyle {
+    TextStyle {
         size: TXT_SM,
         line_height: LEAD_SM,
         ..k.ty.mono
-    };
+    }
+}
+
+/// The first lines of what went wrong in a run.
+pub fn run_errors(k: &Kit, lines: Vec<String>, more: Option<String>) -> El {
+    let mono = mono_small(k);
     let line = |s, ink| text(s).font(mono).color(ink).truncate();
     col()
         .w_full()

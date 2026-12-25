@@ -28,6 +28,7 @@ tracing-error = "0.2"
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+unicode-width = "0.2"
 # The wire encoding (ADR 0063): MessagePack with named fields. Pure Rust, no I/O, builds for wasm32.
 rmp-serde = "1"
 # The daemon's WebSocket server (card #488): sync, no runtime, one thread per connection.

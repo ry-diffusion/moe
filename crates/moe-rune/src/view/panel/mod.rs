@@ -8,19 +8,31 @@ mod plugin;
 mod side;
 
 use moe_core::tiles::{Layout, Node, Pane};
-use moe_kit::button::quiet_icon;
+use moe_kit::button::{quiet_icon, small};
+use moe_kit::feedback::skeleton;
 use moe_kit::{BAR_H, icons, panel as look};
 use rune::{El, Key, KeyEvent, Tx, el};
-use rune_kit::{IconButton, Kit};
+use rune_kit::{ButtonVariant, IconButton, Kit};
 
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::commands::action_menu;
+use crate::load::LoadError;
+use crate::model::{Fetch, Patience, Read};
 use crate::panel::{self, slug};
+
+mod activity;
+mod changes;
+mod tasks;
+mod terminal;
 
 /// What the pane shows. `key` is the session's.
 fn body(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
     match pane {
+        Pane::Terminal => terminal::body(s, k, key),
+        Pane::Changes => changes::body(s, k, key),
+        Pane::Tasks => tasks::body(s, k, key),
+        Pane::Activity => activity::body(s, k, key),
         Pane::Side => side::body(s, k, layer, key),
         Pane::Artifact => crate::view::talk::artifact::pane(s, k, layer, key),
         Pane::Browser => browser::body(s, k, layer, key),
@@ -29,6 +41,57 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, key: &str, pane: Pane) -> El {
         Pane::Resources => manager::body(s, k, layer, key),
         _ => el(),
     }
+}
+
+/// The questions the panes ask.
+pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    changes::ask(s, k, layer, window);
+    tasks::ask(s, k, layer, window);
+    terminal::ask(s, k, layer, window);
+}
+
+/// What is there instead of what a pane reads: it waits, it takes long, or it did not come. Over what is there already only the last one shows.
+fn lacks<T>(
+    s: &State,
+    k: &Kit,
+    f: &Fetch<T>,
+    (failed, wait): (&str, &str),
+    read: Read,
+) -> Option<El> {
+    let there = f.shown().is_some();
+    let key = format!("lacks-{failed}");
+    match f.load.error() {
+        Some(LoadError::Offline) if there => None,
+        // It comes with the connection, of which the window already tells.
+        Some(LoadError::Offline) => Some(skeleton(k, 3).key(key)),
+        Some(error) => Some(super::failure(s, k, "pane-failed", failed, error, read).key(key)),
+        None if there => None,
+        None => match f.patience {
+            Patience::Quiet => None,
+            Patience::Waiting => Some(skeleton(k, 3).key(key)),
+            Patience::Slow => Some(super::waiting(s, k, "pane-waits", wait, read).key(key)),
+        },
+    }
+}
+
+/// An action of the registry with its name, in a pane. While it cannot be done it is there, off and with the reason.
+fn act(s: &State, k: &Kit, id: &str, strong: bool) -> Option<El> {
+    let a = actions::find(id)?;
+    let off = a.blocked(s);
+    let button = small(k, a.path.last()?, a.name(&s.i18n), |b| {
+        let is = if strong {
+            ButtonVariant::Submit
+        } else {
+            ButtonVariant::Neutral
+        };
+        b.variant(is)
+            .disabled(off.is_some())
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.from_keys = false;
+                a.press(s, tx);
+            })
+    });
+    Some(button.help(off.unwrap_or_else(|| a.help(&s.i18n))))
 }
 
 /// The conversation with the panes that have room beside it; or, in a window with no room for both, only the pane in use.
