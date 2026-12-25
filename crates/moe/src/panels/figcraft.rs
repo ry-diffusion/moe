@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Window};
 use moe_core::DesignMeta;
 use moe_ui::tiles::Pane;
-use moe_core::design::{CommentOp, DesignFail, DesignRead};
+use moe_core::design::{CommentOp, DesignFail};
 use moe_figcraft::{Error, Source};
 use moe_ui::design::{Key, LayerKey};
 use moe_ui::ui::Ui;
@@ -42,11 +42,8 @@ impl Moe {
                         Some(s) => s,
                         None => Arc::new(Source::detect(&root)?),
                     };
-                    let docs = source.docs()?;
-                    let doc = want.filter(|w| docs.iter().any(|x| &x.id == w)).or_else(|| docs.iter().find(|x| x.active).or(docs.first()).map(|x| x.id.clone())).ok_or(Error::NoFigcraft)?;
-                    let outline = source.outline(&doc)?;
-                    let comments = source.comments(&doc).unwrap_or_default();
-                    Ok::<_, Error>((source, docs, doc, outline, comments))
+                    let read = source.read(want.as_deref())?;
+                    Ok::<_, Error>((source, read))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -54,10 +51,9 @@ impl Moe {
                     return;
                 }
                 let res = match res {
-                    Ok((source, docs, doc, outline, comments)) => {
-                        let is_app = source.is_app();
+                    Ok((source, read)) => {
                         this.panels.design_source = Some(source);
-                        Ok(DesignRead { docs, doc, outline, comments, is_app })
+                        Ok(read)
                     }
                     Err(e) => {
                         this.panels.design_source = None;
@@ -111,14 +107,7 @@ impl Moe {
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_executor()
-                .spawn(async move {
-                    match &op {
-                        CommentOp::Reply { id, text } => source.reply_comment(&doc, *id, text, None)?,
-                        CommentOp::Resolve { id, resolved } => source.resolve_comment(&doc, *id, *resolved, None)?,
-                        CommentOp::Add { page, frame, x, y, text } => source.add_comment(&doc, *page, *frame, *x, *y, text, None)?,
-                    }
-                    source.comments(&doc)
-                })
+                .spawn(async move { source.comment(&doc, &op) })
                 .await;
             let _ = this.update(cx, |this, cx| Ui::design_commented(this, epoch, res.map_err(|e| fail(&e)), cx));
         })

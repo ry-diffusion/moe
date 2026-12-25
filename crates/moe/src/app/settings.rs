@@ -15,7 +15,7 @@ impl Moe {
         let (lang, agent, cwd, level) = (self.i18n.lang.code().to_string(), self.agent.code().to_string(), self.cwd.clone(), self.level.code().to_string());
         let (thinking, perm_mode) = (self.thinking_expanded, self.new_perm_mode.clone());
         let (inspector, sidebar, notifications) = (self.inspector_open, self.sidebar_open, self.notifications);
-        let (feat_blast_radius, start_figcraft, design_thumb_h) = (self.feat_blast_radius, self.start_figcraft, self.design_thumb_h);
+        let (feat_blast_radius, start_figcraft, design_thumb_h) = (self.blast_radius.load(std::sync::atomic::Ordering::Relaxed), self.start_figcraft, self.design_thumb_h);
         let (auto_archive, io_warning, progress_in_header) = (self.auto_archive, self.io_warning, self.toasts.header());
         self.door_set_auto_archive(auto_archive);
         let (appearance, push_url) = (self.appearance.clone(), self.push_url.clone());

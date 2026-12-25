@@ -183,7 +183,7 @@ fn commands() -> Vec<Command> {
         Command::SetFsd { project: s("/work/demo"), on: true },
         Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: Some(s("codex")), model: Some(s("some-model")) },
         Command::CouncilOverturn { decision: 12 },
-        Command::TermOpen { cwd: Some(s("/work/demo")), title: Some(s("dev server")) },
+        Command::TermOpen { session_id: None, cwd: Some(s("/work/demo")), title: Some(s("dev server")) },
         Command::TermInput { tab: s("t-1"), data: s("bHMK") },
         Command::TermResize { tab: s("t-1"), cols: 120, rows: 40 },
         Command::TermClose { tab: s("t-1") },
@@ -252,7 +252,52 @@ fn commands() -> Vec<Command> {
         Command::SetGithubBoard { project: s("/work/demo"), board: github_board() },
         Command::PreviewGithubBoard { project: s("/work/demo") },
         Command::SetCardPublic { card: 7, public: true },
+        Command::ListTermTabs { session_id: s("a1b2c3") },
+        Command::ReadTerm { tab: s("3"), since: Some(41), wait_ms: Some(2000) },
+        Command::OpenTaskTerminal { session_id: s("a1b2c3"), task: s("t-9") },
+        Command::ListProjectTasks { project: s("/work/demo") },
+        Command::RunTask { session_id: s("a1b2c3"), name: s("test"), args: s("-p demo"), on: Some(s("builder")), approved: true },
+        Command::SetProjectTasks { project: s("/work/demo"), text: s("[[task]]\nname = \"test\"\ncmd = \"make test\"\n") },
+        Command::GetChanges { session_id: s("a1b2c3") },
+        Command::GetFileDiff { session_id: s("a1b2c3"), path: s("src/a.rs") },
+        Command::StageChanges { session_id: s("a1b2c3"), paths: vec![s("src/a.rs")], staged: true },
+        Command::CommitChanges { session_id: s("a1b2c3"), message: s("Fix the parser"), confirm: Some(s("main")) },
+        Command::PushChanges { session_id: s("a1b2c3") },
+        Command::GetPullRequestPage { session_id: s("a1b2c3") },
+        Command::ReviewChanges { session_id: s("a1b2c3"), comments: vec![LineComment { path: s("src/a.rs"), line: 4, removed: true, text: s("let x = 1;"), comment: s("Why remove it?") }] },
+        Command::GetBlastRadius { session_id: s("a1b2c3") },
+        Command::SetBlastRadius { on: true },
+        Command::GetMachineUse,
+        Command::MeasureDisk,
+        Command::EndProcess { pid: 4242, name: s("node") },
+        Command::RemoveWorktree { card: 7 },
+        Command::GetDesign { project: s("/work/demo"), doc: Some(s("3")) },
+        Command::RenderDesign { project: s("/work/demo"), doc: s("3"), frame: 12, scale: 0.5 },
+        Command::GetDesignLayers { project: s("/work/demo"), doc: s("3"), frame: 12 },
+        Command::PickDesignLayer { project: s("/work/demo"), doc: s("3"), layer: 14 },
+        Command::AddDesignComment { project: s("/work/demo"), doc: s("3"), page: 1, frame: 12, x: 40.5, y: 8.0, text: s("Bigger") },
+        Command::ReplyDesignComment { project: s("/work/demo"), doc: s("3"), comment: 5, text: s("Done") },
+        Command::ResolveDesignComment { project: s("/work/demo"), doc: s("3"), comment: 5, resolved: true },
+        Command::PreviewDesign { project: s("/work/demo"), doc: s("3") },
+        Command::GetPluginUi { session_id: Some(s("a1b2c3")) },
+        Command::GetPluginView { plugin: s("deploys"), id: s("main") },
+        Command::RunPluginAction { session_id: Some(s("a1b2c3")), plugin: s("deploys"), action: s("refresh") },
+        Command::PressAgentBand { session_id: s("a1b2c3"), plugin: s("stats"), handle: 7 },
+        Command::GetSideChat { session_id: s("a1b2c3") },
+        Command::SendSideChat { session_id: s("a1b2c3"), message: s("What is this?") },
     ]
+}
+
+fn design_comment() -> DesignComment {
+    DesignComment { id: 5, author: s("Ana"), text: s("Bigger"), created: 1_700_000_000, resolved: false, frame: Some(12), at: Some((40.5, 8.0)), replies: vec![DesignReply { author: s("Moe"), text: s("Done"), created: 1_700_000_100 }] }
+}
+
+fn plugin_button() -> PluginButton {
+    PluginButton { label: s("Refresh"), action: s("refresh"), style: PluginButtonStyle::Primary, icon: Some(s("arrow-clockwise")), disabled: false }
+}
+
+fn plugin_view_info() -> PluginViewInfo {
+    PluginViewInfo { plugin: s("deploys"), id: s("main"), title: s("Deploys"), icon: Some(s("lightning")), badge: Some(PluginBadge { text: s("live"), color: PluginColor::Green }) }
 }
 
 fn github_board() -> GithubBoard {
@@ -314,6 +359,52 @@ fn replies() -> Vec<Reply> {
         Reply::TaskOutput(TaskOutput { text: s("12 passed\n"), truncated: false }),
         Reply::Places(Places { system: s("linux"), machines: vec![s("builder")], task_machine: Some(s("builder")) }),
         Reply::Draft(Draft { text: s("Fix the parser"), images: vec![ImageRef { mime: s("image/png"), sha256: s("0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100") }], files: vec![] }),
+        Reply::TermTabs(TermTabs { tabs: vec![TermTabView { tab: s("3"), title: s("test · t-9"), cwd: s("/work/demo"), running: true, by_agent: true, task: Some(s("t-9")) }] }),
+        Reply::TermScreen(TermScreen { tab: s("3"), title: s("zsh"), running: true, revision: 41, rows: Some(vec![vec![TermRun { text: s("ok"), fg: Some(0x00b5_bd68), bold: true, ..TermRun::default() }, TermRun { text: s(" $"), ..TermRun::default() }]]), cursor: (0, 4), cursor_visible: true, app_cursor: false }),
+        Reply::ProjectTasks(ProjectTasksReply { tasks: vec![ProjectTask { name: s("test"), cmd: s("make test"), kind: moe_core::tasks::Kind::Test, on: None, confirm: false }], text: s("[[task]]\nname = \"test\"\ncmd = \"make test\"\n"), error: None }),
+        Reply::TaskStarted(TaskStarted { task: s("t-9") }),
+        Reply::Changes(Changes { branch: s("fix/parser"), on_base: false, has_upstream: true, ahead: 1, behind: 0, site: Some(s("github")), files: vec![ChangedFile { path: s("src/a.rs"), added: 4, removed: 1, staged: true, untracked: false }], truncated: false, blast_radius: true }),
+        Reply::FileDiff(FileDiff { path: s("src/a.rs"), text: s("@@ -1 +1 @@\n-a\n+b\n"), truncated: false }),
+        Reply::PullRequestPage(PullRequestPage { url: s("https://github.com/owner/repo/compare/main...fix/parser?expand=1") }),
+        Reply::BlastRadius(BlastRadius { nodes: vec![moe_core::blast_radius::ImpactNode { path: s("src/a.rs"), added: 4, removed: 1, symbols: vec![s("parse")], callers: vec![s("src/b.rs")], risks: vec![moe_core::blast_radius::RiskFlag::TestsWeakened] }], total_callers: 1, risk_level: moe_core::blast_radius::RiskLevel::Medium, summary_flags: vec![moe_core::blast_radius::RiskFlag::TestsWeakened] }),
+        Reply::MachineUse(MachineUse { owners: vec![OwnerUse { kind: OwnerKind::Session, name: s("Fix auth"), session_id: Some(s("a1b2c3")), tab: None, project: Some(s("/work/demo")), cpu: 12.5, mem: 1_048_576, processes: vec![ProcessUse { pid: 4242, depth: 1, name: s("node"), label: s("node …/server.js"), cpu: 12.5, mem: 1_048_576, can_end: true }] }], worktrees: vec![WorktreeInfo { card: 7, code: s("DEMO-7"), project: s("/work/demo"), branch: s("moe/DEMO-7"), done: true }] }),
+        Reply::DiskSizes(DiskSizes { worktrees: vec![WorktreeSize { card: 7, bytes: 1_048_576 }], builds: vec![BuildSize { dir: s("/work/demo/target"), project: s("/work/demo"), card: None, kind: s("project"), occupied: 2_097_152, freed: 1_048_576 }], builds_total: 2_097_152 }),
+        Reply::ProcessEnded(ProcessEnded { ended: 2, of: 2 }),
+        Reply::Design(Design { docs: vec![DesignDoc { id: s("3"), name: s("App"), active: true }], doc: s("3"), revision: 99, current_page: Some(1), pages: vec![DesignPage { id: 1, name: s("Screens"), frames: vec![DesignPageFrame { id: 12, name: s("Home"), width: 390.0, height: 844.0 }] }], comments: vec![design_comment()], live: true }),
+        Reply::DesignImage(DesignImage { data: s("iVBORw0KGgo="), scale: 0.5 }),
+        Reply::DesignLayers(DesignLayers { layers: vec![DesignLayer { id: 12, name: s("Home"), kind: s("FRAME"), x: 0.0, y: 0.0, w: 390.0, h: 844.0 }], truncated: false }),
+        Reply::DesignComments(DesignComments { comments: vec![design_comment()] }),
+        Reply::PluginUi(PluginUi {
+            revision: 4,
+            bands: vec![PluginBand { plugin: s("stats"), id: s("b"), chips: vec![PluginChip { label: s("Lite"), on: true, action: s("lite") }], buttons: vec![plugin_button()], metrics: vec![PluginStat { label: s("cost"), value: s("0.50"), sub: Some(s("2 turns")), color: None }], notice: Some(PluginNotice { text: s("New"), buttons: vec![] }) }],
+            panels: vec![PluginPanel { plugin: s("stats"), id: s("p"), title: s("Stats"), items: vec![PluginItem { text: s("ok"), color: PluginColor::Green, action: None }], action: Some(s("open")) }],
+            views: vec![plugin_view_info()],
+            busy: vec![s("deploys")],
+            agent_band: Some(s(r#"{"type":"Text","props":{"text":"hi"}}"#)),
+        }),
+        Reply::PluginView(PluginView {
+            info: plugin_view_info(),
+            subtitle: Some(s("demo")),
+            header_actions: vec![plugin_button()],
+            sections: vec![PluginSection {
+                title: Some(s("Now")),
+                meta: None,
+                blocks: vec![
+                    PluginBlock::Chips(vec![PluginChip { label: s("prod"), on: false, action: s("env") }]),
+                    PluginBlock::Banner { title: s("Protected"), detail: None, color: PluginColor::Amber, buttons: vec![] },
+                    PluginBlock::Stats(vec![PluginStat { label: s("pods"), value: s("3"), sub: None, color: Some(PluginColor::Red) }]),
+                    PluginBlock::Actions(vec![plugin_button()]),
+                    PluginBlock::Rows(vec![PluginRow { title: s("api"), subtitle: None, meta: Some(s("1 min")), badge: Some(PluginBadge { text: s("up"), color: PluginColor::Green }), dot: Some(PluginColor::Accent), selected: true, action: Some(s("pick")), actions: vec![] }]),
+                    PluginBlock::Facts(vec![PluginFact { key: s("sha"), value: s("abc"), mono: true }]),
+                    PluginBlock::Code { title: Some(s("log")), text: s("started") },
+                    PluginBlock::Text(s("text")),
+                    PluginBlock::Empty { icon: None, title: s("Nothing"), body: None, status: None, actions: vec![] },
+                ],
+            }],
+            truncated: false,
+        }),
+        Reply::PluginActed(PluginActed { effects: vec![PluginEffect::Copy { text: s("abc") }, PluginEffect::Open { target: s("https://example.com") }, PluginEffect::ShowView { plugin: s("deploys"), id: s("main") }] }),
+        Reply::SideChat(SideChat { session_id: Some(s("d4e5f6")) }),
         Reply::Unknown,
     ]
 }
@@ -357,6 +448,15 @@ fn session_tasks() -> TasksReply {
         heavy: (1, 2, 0),
         remotes: vec![],
     }
+}
+
+/// Card MOE-1105: `term_open` in a session, a run with nothing but its name, a screen that did not change and a refusal of the new reasons.
+#[test]
+fn the_short_forms_of_the_panel_commands_match_their_fixtures() {
+    golden("command_term_open_session", &cmd(Command::TermOpen { session_id: Some(s("a1b2c3")), cwd: None, title: None }));
+    golden("command_run_task_plain", &cmd(Command::RunTask { session_id: s("a1b2c3"), name: s("test"), args: String::new(), on: None, approved: false }));
+    golden("reply_term_screen_same", &ev(Event::Reply { id: RequestId(1), reply: Reply::TermScreen(TermScreen { tab: s("3"), title: s("zsh"), running: true, revision: 41, rows: None, cursor: (0, 4), cursor_visible: true, app_cursor: false }) }));
+    golden("event_error_task_needs_approval", &ev(Event::Error { id: Some(RequestId(1)), error: ProtoError::because(ErrorCode::Conflict, Reason::TaskNeedsApproval, "`ship` is a deploy") }));
 }
 
 /// Card #1150: the short forms, where what is not given is not on the wire, and a refusal of the new reasons.
@@ -548,6 +648,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "reply_projects_layout",
         "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code",
         "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
+        "command_term_open_session", "command_run_task_plain", "reply_term_screen_same", "event_error_task_needs_approval",
         "reply_session_last_activity", "reply_session_asleep_until", "reply_session_model", "reply_session_failed", "reply_session_failure", "reply_session_turn_started", "reply_projects_person", "reply_projects_icons", "reply_transcript_page_artifacts", "reply_transcript_page_image_sizes", "reply_transcript_page_checkpoints"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));

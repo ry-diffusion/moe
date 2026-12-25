@@ -219,6 +219,14 @@ pub struct Host {
     pub autopilot: crate::orchestra::state::Autopilot,
     pub consequences: crate::orchestra::state::Consequences,
     pub council: crate::orchestra::state::Council,
+    /// The Terminal tabs of the sessions, shared with the window (card MOE-1105).
+    pub terminals: crate::terminals::Terminals,
+    /// Main session → its side chat, the same for the window and the clients.
+    pub sides: Arc<std::sync::Mutex<HashMap<u64, u64>>>,
+    /// The task manager's sampler (a processor share is the change since the last look) and the sizes already read, for its commands.
+    pub meter: Arc<crate::client_panels::Meter>,
+    /// The setting `feat_blast_radius`, shared with the window, which saves it with its own (card MOE-1105).
+    pub blast_radius: Arc<std::sync::atomic::AtomicBool>,
     // ---- plugins and permissions (card #449, stage 3) ----
     /// The plugin host (wasm components on their own thread, ADR 0005).
     pub plugins: moe_plugins::Host,
@@ -391,6 +399,10 @@ impl Host {
             autopilot: crate::orchestra::state::Autopilot::default(),
             consequences: crate::orchestra::state::Consequences::default(),
             council: crate::orchestra::state::Council::default(),
+            terminals: crate::terminals::Terminals::default(),
+            sides: Arc::default(),
+            meter: Arc::default(),
+            blast_radius: Arc::new(true.into()),
             plugins,
             plugin_overrides: BTreeMap::new(),
             plugin_approved: BTreeMap::new(),

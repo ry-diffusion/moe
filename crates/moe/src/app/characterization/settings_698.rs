@@ -81,7 +81,7 @@ fn every_switch_of_the_general_and_work_pages_sets_its_field(cx: &mut gpui::Test
         ("switch-set-notifications", "set-notifications", |m| m.notifications),
         ("switch-set-progress-in-header", "set-progress-in-header", |m| m.toasts.header()),
         ("switch-set-thinking", "set-thinking", |m| m.thinking_expanded),
-        ("switch-set-blast-radius", "set-blast-radius", |m| m.feat_blast_radius),
+        ("switch-set-blast-radius", "set-blast-radius", |m| m.blast_radius.load(std::sync::atomic::Ordering::Relaxed)),
         ("switch-set-auto-archive", "set-auto-archive", |m| m.auto_archive),
         ("switch-set-io-warning", "set-io-warning", |m| m.io_warning),
         ("switch-set-auto-continue", "set-auto-continue", |m| m.door_auto_continue()),

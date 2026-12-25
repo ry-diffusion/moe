@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "machine_use",
+    "data": {
+      "owners": [
+        {
+          "kind": "session",
+          "name": "Fix auth",
+          "session_id": "a1b2c3",
+          "project": "/work/demo",
+          "cpu": 12.5,
+          "mem": 1048576,
+          "processes": [
+            {
+              "pid": 4242,
+              "depth": 1,
+              "name": "node",
+              "label": "node …/server.js",
+              "cpu": 12.5,
+              "mem": 1048576,
+              "can_end": true
+            }
+          ]
+        }
+      ],
+      "worktrees": [
+        {
+          "card": 7,
+          "code": "DEMO-7",
+          "project": "/work/demo",
+          "branch": "moe/DEMO-7",
+          "done": true
+        }
+      ]
+    }
+  }
+}

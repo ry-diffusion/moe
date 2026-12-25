@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "pick_design_layer",
+  "data": {
+    "project": "/work/demo",
+    "doc": "3",
+    "layer": 14
+  }
+}

@@ -1,0 +1,17 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: ReadTerm {
+        tab: "3",
+        since: Some(
+            41,
+        ),
+        wait_ms: Some(
+            2000,
+        ),
+    },
+}

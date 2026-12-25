@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "add_design_comment",
+  "data": {
+    "project": "/work/demo",
+    "doc": "3",
+    "page": 1,
+    "frame": 12,
+    "x": 40.5,
+    "y": 8.0,
+    "text": "Bigger"
+  }
+}

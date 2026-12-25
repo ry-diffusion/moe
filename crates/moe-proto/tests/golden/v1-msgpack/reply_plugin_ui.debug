@@ -1,0 +1,96 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: PluginUi(
+            PluginUi {
+                revision: 4,
+                bands: [
+                    PluginBand {
+                        plugin: "stats",
+                        id: "b",
+                        chips: [
+                            PluginChip {
+                                label: "Lite",
+                                on: true,
+                                action: "lite",
+                            },
+                        ],
+                        buttons: [
+                            PluginButton {
+                                label: "Refresh",
+                                action: "refresh",
+                                style: Primary,
+                                icon: Some(
+                                    "arrow-clockwise",
+                                ),
+                                disabled: false,
+                            },
+                        ],
+                        metrics: [
+                            PluginStat {
+                                label: "cost",
+                                value: "0.50",
+                                sub: Some(
+                                    "2 turns",
+                                ),
+                                color: None,
+                            },
+                        ],
+                        notice: Some(
+                            PluginNotice {
+                                text: "New",
+                                buttons: [],
+                            },
+                        ),
+                    },
+                ],
+                panels: [
+                    PluginPanel {
+                        plugin: "stats",
+                        id: "p",
+                        title: "Stats",
+                        items: [
+                            PluginItem {
+                                text: "ok",
+                                color: Green,
+                                action: None,
+                            },
+                        ],
+                        action: Some(
+                            "open",
+                        ),
+                    },
+                ],
+                views: [
+                    PluginViewInfo {
+                        plugin: "deploys",
+                        id: "main",
+                        title: "Deploys",
+                        icon: Some(
+                            "lightning",
+                        ),
+                        badge: Some(
+                            PluginBadge {
+                                text: "live",
+                                color: Green,
+                            },
+                        ),
+                    },
+                ],
+                busy: [
+                    "deploys",
+                ],
+                agent_band: Some(
+                    "{\"type\":\"Text\",\"props\":{\"text\":\"hi\"}}",
+                ),
+            },
+        ),
+    },
+}

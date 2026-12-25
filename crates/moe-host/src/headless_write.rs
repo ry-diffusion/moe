@@ -51,7 +51,7 @@ impl Host {
 
     /// `Send` and `Steer`: the Host plans how the message goes (a turn, the queue, a steer into the running turn, an interrupt) and
     /// `deliver_planned` does it, the one function the desktop and `send_message` use.
-    fn headless_deliver(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
+    pub(crate) fn headless_deliver(&mut self, cmd: &Command) -> Result<Reply, ProtoError> {
         let WritePlan::Deliver { id, how, sender, images, uploaded } = self.plan_write(cmd, None)? else { return Err(ProtoError::new(ErrorCode::Internal, "not a delivery plan")) };
         let (msg, files, priority) = match cmd {
             Command::Send { message, priority, files, .. } => (message.clone(), files.iter().cloned().chain(uploaded).collect(), priority_code(*priority)),

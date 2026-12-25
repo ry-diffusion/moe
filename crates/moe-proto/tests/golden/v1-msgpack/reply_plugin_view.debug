@@ -1,0 +1,145 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: PluginView(
+            PluginView {
+                info: PluginViewInfo {
+                    plugin: "deploys",
+                    id: "main",
+                    title: "Deploys",
+                    icon: Some(
+                        "lightning",
+                    ),
+                    badge: Some(
+                        PluginBadge {
+                            text: "live",
+                            color: Green,
+                        },
+                    ),
+                },
+                subtitle: Some(
+                    "demo",
+                ),
+                header_actions: [
+                    PluginButton {
+                        label: "Refresh",
+                        action: "refresh",
+                        style: Primary,
+                        icon: Some(
+                            "arrow-clockwise",
+                        ),
+                        disabled: false,
+                    },
+                ],
+                sections: [
+                    PluginSection {
+                        title: Some(
+                            "Now",
+                        ),
+                        meta: None,
+                        blocks: [
+                            Chips(
+                                [
+                                    PluginChip {
+                                        label: "prod",
+                                        on: false,
+                                        action: "env",
+                                    },
+                                ],
+                            ),
+                            Banner {
+                                title: "Protected",
+                                detail: None,
+                                color: Amber,
+                                buttons: [],
+                            },
+                            Stats(
+                                [
+                                    PluginStat {
+                                        label: "pods",
+                                        value: "3",
+                                        sub: None,
+                                        color: Some(
+                                            Red,
+                                        ),
+                                    },
+                                ],
+                            ),
+                            Actions(
+                                [
+                                    PluginButton {
+                                        label: "Refresh",
+                                        action: "refresh",
+                                        style: Primary,
+                                        icon: Some(
+                                            "arrow-clockwise",
+                                        ),
+                                        disabled: false,
+                                    },
+                                ],
+                            ),
+                            Rows(
+                                [
+                                    PluginRow {
+                                        title: "api",
+                                        subtitle: None,
+                                        meta: Some(
+                                            "1 min",
+                                        ),
+                                        badge: Some(
+                                            PluginBadge {
+                                                text: "up",
+                                                color: Green,
+                                            },
+                                        ),
+                                        dot: Some(
+                                            Accent,
+                                        ),
+                                        selected: true,
+                                        action: Some(
+                                            "pick",
+                                        ),
+                                        actions: [],
+                                    },
+                                ],
+                            ),
+                            Facts(
+                                [
+                                    PluginFact {
+                                        key: "sha",
+                                        value: "abc",
+                                        mono: true,
+                                    },
+                                ],
+                            ),
+                            Code {
+                                title: Some(
+                                    "log",
+                                ),
+                                text: "started",
+                            },
+                            Text(
+                                "text",
+                            ),
+                            Empty {
+                                icon: None,
+                                title: "Nothing",
+                                body: None,
+                                status: None,
+                                actions: [],
+                            },
+                        ],
+                    },
+                ],
+                truncated: false,
+            },
+        ),
+    },
+}

@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, GithubPreview, GithubStatus, MachineWorkersList, Migrating, ProjectRules, Watchers};
+use crate::panels::{BlastRadius, Changes, Design, DesignComments, DesignImage, DesignLayers, DiskSizes, FileDiff, MachineUse, PluginActed, PluginUi, PluginView, ProcessEnded, ProjectTasksReply, PullRequestPage, SideChat, TaskStarted, TermScreen, TermTabs};
 use crate::{CardView, Composer, Draft, FoundItems, Item, Lane, Mentions, Places, ProtoError, SessionInfo, SettingsValues, TaskOutput, TasksReply};
 
 /// What a command answers with. `kind` is the answer's shape, not the command's name: `send` and `steer`
@@ -62,6 +63,25 @@ pub enum Reply {
     TaskOutput(TaskOutput),
     Places(Places),
     Draft(Draft),
+    TermTabs(TermTabs),
+    TermScreen(TermScreen),
+    ProjectTasks(ProjectTasksReply),
+    TaskStarted(TaskStarted),
+    Changes(Changes),
+    FileDiff(FileDiff),
+    PullRequestPage(PullRequestPage),
+    BlastRadius(BlastRadius),
+    MachineUse(MachineUse),
+    DiskSizes(DiskSizes),
+    ProcessEnded(ProcessEnded),
+    Design(Design),
+    DesignImage(DesignImage),
+    DesignLayers(DesignLayers),
+    DesignComments(DesignComments),
+    PluginUi(PluginUi),
+    PluginView(PluginView),
+    PluginActed(PluginActed),
+    SideChat(SideChat),
     /// An answer shape from a newer daemon, or a `result` from before replies were typed.
     #[serde(other)]
     Unknown,
@@ -73,7 +93,7 @@ impl Reply {
         "projects", "sessions", "session", "transcript_page", "session_digest", "search_hits", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
         "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices",
         "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "github_status", "github_preview", "machine_workers", "ack", "pong",
-        "composer", "found_items", "mentions", "session_tasks", "task_output", "places", "draft", "unknown",
+        "composer", "found_items", "mentions", "session_tasks", "task_output", "places", "draft", "term_tabs", "term_screen", "project_tasks", "task_started", "changes", "file_diff", "pull_request_page", "blast_radius", "machine_use", "disk_sizes", "process_ended", "design", "design_image", "design_layers", "design_comments", "plugin_ui", "plugin_view", "plugin_acted", "side_chat", "unknown",
     ];
 
     /// The wire `kind`. No wildcard: a new variant fails to compile until it is named here and in [`Self::KINDS`].
@@ -126,6 +146,25 @@ impl Reply {
             Reply::TaskOutput(_) => "task_output",
             Reply::Places(_) => "places",
             Reply::Draft(_) => "draft",
+            Reply::TermTabs(_) => "term_tabs",
+            Reply::TermScreen(_) => "term_screen",
+            Reply::ProjectTasks(_) => "project_tasks",
+            Reply::TaskStarted(_) => "task_started",
+            Reply::Changes(_) => "changes",
+            Reply::FileDiff(_) => "file_diff",
+            Reply::PullRequestPage(_) => "pull_request_page",
+            Reply::BlastRadius(_) => "blast_radius",
+            Reply::MachineUse(_) => "machine_use",
+            Reply::DiskSizes(_) => "disk_sizes",
+            Reply::ProcessEnded(_) => "process_ended",
+            Reply::Design(_) => "design",
+            Reply::DesignImage(_) => "design_image",
+            Reply::DesignLayers(_) => "design_layers",
+            Reply::DesignComments(_) => "design_comments",
+            Reply::PluginUi(_) => "plugin_ui",
+            Reply::PluginView(_) => "plugin_view",
+            Reply::PluginActed(_) => "plugin_acted",
+            Reply::SideChat(_) => "side_chat",
             Reply::Unknown => "unknown",
         }
     }
@@ -208,6 +247,25 @@ responses! {
     Draft(Draft) = "draft",
     GithubStatus(GithubStatus) = "github_status",
     GithubPreview(GithubPreview) = "github_preview",
+    TermTabs(TermTabs) = "term_tabs",
+    TermScreen(TermScreen) = "term_screen",
+    ProjectTasks(ProjectTasksReply) = "project_tasks",
+    TaskStarted(TaskStarted) = "task_started",
+    Changes(Changes) = "changes",
+    FileDiff(FileDiff) = "file_diff",
+    PullRequestPage(PullRequestPage) = "pull_request_page",
+    BlastRadius(BlastRadius) = "blast_radius",
+    MachineUse(MachineUse) = "machine_use",
+    DiskSizes(DiskSizes) = "disk_sizes",
+    ProcessEnded(ProcessEnded) = "process_ended",
+    Design(Design) = "design",
+    DesignImage(DesignImage) = "design_image",
+    DesignLayers(DesignLayers) = "design_layers",
+    DesignComments(DesignComments) = "design_comments",
+    PluginUi(PluginUi) = "plugin_ui",
+    PluginView(PluginView) = "plugin_view",
+    PluginActed(PluginActed) = "plugin_acted",
+    SideChat(SideChat) = "side_chat",
 }
 
 impl Response for CardView {

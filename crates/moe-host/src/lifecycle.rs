@@ -184,6 +184,7 @@ pub fn boot_host(s: &Settings, lang: moe_i18n::Lang, plugins: moe_plugins::Host,
     h.keep_awake_mode = s.keep_awake.unwrap_or_default();
     h.sleeps = crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
     h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
+    h.blast_radius = std::sync::Arc::new(s.feat_blast_radius.unwrap_or(true).into());
     h.auto_continue = s.auto_continue.unwrap_or(false);
     h.idle_compaction_enabled = crate::session::idle_compaction_enabled();
     h.agent_profiles = crate::accounts::load_profiles();

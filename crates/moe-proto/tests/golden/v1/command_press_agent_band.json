@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "press_agent_band",
+  "data": {
+    "session_id": "a1b2c3",
+    "plugin": "stats",
+    "handle": 7
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "plugin_ui",
+    "data": {
+      "revision": 4,
+      "bands": [
+        {
+          "plugin": "stats",
+          "id": "b",
+          "chips": [
+            {
+              "label": "Lite",
+              "on": true,
+              "action": "lite"
+            }
+          ],
+          "buttons": [
+            {
+              "label": "Refresh",
+              "action": "refresh",
+              "style": "primary",
+              "icon": "arrow-clockwise",
+              "disabled": false
+            }
+          ],
+          "metrics": [
+            {
+              "label": "cost",
+              "value": "0.50",
+              "sub": "2 turns"
+            }
+          ],
+          "notice": {
+            "text": "New",
+            "buttons": []
+          }
+        }
+      ],
+      "panels": [
+        {
+          "plugin": "stats",
+          "id": "p",
+          "title": "Stats",
+          "items": [
+            {
+              "text": "ok",
+              "color": "green"
+            }
+          ],
+          "action": "open"
+        }
+      ],
+      "views": [
+        {
+          "plugin": "deploys",
+          "id": "main",
+          "title": "Deploys",
+          "icon": "lightning",
+          "badge": {
+            "text": "live",
+            "color": "green"
+          }
+        }
+      ],
+      "busy": [
+        "deploys"
+      ],
+      "agent_band": "{\"type\":\"Text\",\"props\":{\"text\":\"hi\"}}"
+    }
+  }
+}

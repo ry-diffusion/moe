@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "term_tabs",
+    "data": {
+      "tabs": [
+        {
+          "tab": "3",
+          "title": "test · t-9",
+          "cwd": "/work/demo",
+          "running": true,
+          "by_agent": true,
+          "task": "t-9"
+        }
+      ]
+    }
+  }
+}

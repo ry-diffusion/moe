@@ -84,6 +84,12 @@ pub fn subtree(e: &Entry, i: usize) -> Vec<(u32, String)> {
     e.procs[i..=i].iter().chain(below).map(|(_, p)| (p.pid, p.name.clone())).collect()
 }
 
+/// Whether the process at `i` may be ended by hand: never an owner's own root (Moe, a session's agent, a tab's shell end their own way),
+/// unless it is a `stray`, an agent no session claims any more.
+pub fn may_end(e: &Entry, i: usize, stray: bool) -> bool {
+    e.procs.get(i).is_some_and(|(depth, _)| *depth > 0 || (stray && i == 0))
+}
+
 pub fn totals(entries: &[Entry]) -> (f32, u64) {
     entries.iter().fold((0., 0), |(c, m), e| (c + e.cpu, m + e.mem))
 }

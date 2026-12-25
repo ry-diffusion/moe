@@ -94,11 +94,11 @@ fn the_sections_of_settings_are_navigated_and_the_advanced_switches_moved_to_the
         }
     }
     // A switch on the Advanced page still writes the field it always wrote.
-    let before = m.read_with(vcx, |m, _| m.feat_blast_radius);
+    let before = m.read_with(vcx, |m, _| m.blast_radius.load(std::sync::atomic::Ordering::Relaxed));
     click(vcx, "switch-set-blast-radius");
-    assert_eq!(m.read_with(vcx, |m, _| m.feat_blast_radius), !before);
+    assert_eq!(m.read_with(vcx, |m, _| m.blast_radius.load(std::sync::atomic::Ordering::Relaxed)), !before);
     click(vcx, "switch-set-blast-radius");
-    assert_eq!(m.read_with(vcx, |m, _| m.feat_blast_radius), before);
+    assert_eq!(m.read_with(vcx, |m, _| m.blast_radius.load(std::sync::atomic::Ordering::Relaxed)), before);
     // The words exist in both languages, and no row's label shows a level code or an internal name.
     for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
         let i = moe_i18n::I18n::new(lang);

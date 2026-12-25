@@ -6,6 +6,7 @@ CommandFrame {
         1,
     ),
     command: TermOpen {
+        session_id: None,
         cwd: Some(
             "/work/demo",
         ),

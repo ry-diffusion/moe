@@ -1,0 +1,51 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: MachineUse(
+            MachineUse {
+                owners: [
+                    OwnerUse {
+                        kind: Session,
+                        name: "Fix auth",
+                        session_id: Some(
+                            "a1b2c3",
+                        ),
+                        tab: None,
+                        project: Some(
+                            "/work/demo",
+                        ),
+                        cpu: 12.5,
+                        mem: 1048576,
+                        processes: [
+                            ProcessUse {
+                                pid: 4242,
+                                depth: 1,
+                                name: "node",
+                                label: "node …/server.js",
+                                cpu: 12.5,
+                                mem: 1048576,
+                                can_end: true,
+                            },
+                        ],
+                    },
+                ],
+                worktrees: [
+                    WorktreeInfo {
+                        card: 7,
+                        code: "DEMO-7",
+                        project: "/work/demo",
+                        branch: "moe/DEMO-7",
+                        done: true,
+                    },
+                ],
+            },
+        ),
+    },
+}

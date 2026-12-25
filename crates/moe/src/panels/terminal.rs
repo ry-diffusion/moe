@@ -4,19 +4,7 @@ use gpui::{Context, KeyDownEvent, Window};
 
 use crate::app::Moe;
 use crate::tiles::Pane;
-
-/// One tab of a session's Terminal pane, after Claude's (the agent can open, type into,
-/// read and stop tabs; the user sees and controls the same tabs).
-pub struct TermTab {
-    pub id: u32,
-    pub title: String,
-    pub cwd: std::path::PathBuf,
-    pub term: moe_term::Term,
-    pub by_agent: bool,
-    /// The `run_task` run this tab only follows: the tab goes when the run ends (card #1198). `None` once somebody typed in it.
-    pub run: Option<String>,
-    size: (u16, u16),
-}
+use moe_host::terminals::{self, NewTab, OpenError};
 
 impl Moe {
     // ---- Terminal -----------------------------------------------------------------------
@@ -24,15 +12,12 @@ impl Moe {
     /// The pane is drawn at `rows` × `cols`: opens the user's shell when the session has none, sizes the one on screen, keeps the redraw ticking.
     pub(crate) fn local_term_prepare(&mut self, sid: u64, rows: u16, cols: u16, cx: &mut Context<Self>) -> Result<(), String> {
         let cwd = self.sessions().get(sid).map_or_else(|| self.cwd.clone(), |s| s.cwd().to_path_buf());
-        if self.panels.terms.get(&sid).is_none_or(Vec::is_empty) {
+        let empty = self.panels.terms.lock().of.get(&sid).is_none_or(Vec::is_empty);
+        if empty {
             self.open_term_tab(sid, &cwd, None, false, rows, cols).map_err(|e| e.to_string())?;
         }
-        let active = self.panels.term_tab.get(&sid).copied();
-        let tabs = self.panels.terms.get_mut(&sid).expect("opened above");
-        let idx = tabs.iter().position(|t| Some(t.id) == active).unwrap_or(0);
-        if tabs[idx].size != (rows, cols) {
-            tabs[idx].term.resize(rows, cols);
-            tabs[idx].size = (rows, cols);
+        if let Some(t) = self.panels.terms.lock().active(sid) {
+            t.resize(rows, cols);
         }
         self.ensure_term_ticking(cx);
         Ok(())
@@ -41,13 +26,14 @@ impl Moe {
     /// What the Terminal pane draws for `sid`: the tabs and the screen of the one on show.
     pub(crate) fn local_term_view(&self, sid: u64) -> Option<moe_ui::terminal::TermView> {
         use moe_ui::terminal::{TermCell, TermGrid, TermRgb, TermTabView, TermView};
-        let tabs = self.panels.terms.get(&sid).filter(|t| !t.is_empty())?;
-        let active = self.panels.term_tab.get(&sid).copied();
+        let all = self.panels.terms.lock();
+        let tabs = all.of.get(&sid).filter(|t| !t.is_empty())?;
+        let active = all.shown.get(&sid).copied();
         let idx = tabs.iter().position(|t| Some(t.id) == active).unwrap_or(0);
         let grid = tabs[idx].term.snapshot();
         let c = |c: moe_term::Rgb| TermRgb { r: c.r, g: c.g, b: c.b };
         Some(TermView {
-            tabs: tabs.iter().map(|t| TermTabView { id: t.id, title: t.term.title().unwrap_or_else(|| t.title.clone()), dead: t.term.exited() }).collect(),
+            tabs: tabs.iter().map(|t| TermTabView { id: t.id, title: t.name(), dead: t.term.exited() }).collect(),
             active: tabs[idx].id,
             exited: tabs[idx].term.exited(),
             grid: TermGrid {
@@ -60,44 +46,24 @@ impl Moe {
 
     /// A click on tab `id`: show it and give it the keyboard.
     pub(crate) fn local_term_select(&mut self, sid: u64, id: u32, window: &mut Window, cx: &mut Context<Self>) {
-        self.panels.term_tab.insert(sid, id);
+        self.panels.terms.lock().shown.insert(sid, id);
         window.focus(&self.panels.term_focus, cx);
     }
 
     /// Opens a Terminal tab for `sid` running the user's login shell in `cwd`.
-    pub fn open_term_tab(&mut self, sid: u64, cwd: &std::path::Path, title: Option<String>, by_agent: bool, rows: u16, cols: u16) -> moe_term::Result<u32> {
-        let term = moe_term::Term::spawn(cwd, rows, cols)?;
-        let id = self.panels.next_tab;
-        self.panels.next_tab += 1;
-        tracing::info!(sid, id, cwd = %cwd.display(), by_agent, rows, cols, "terminal tab opened");
+    pub fn open_term_tab(&mut self, sid: u64, cwd: &std::path::Path, title: Option<String>, by_agent: bool, rows: u16, cols: u16) -> Result<u32, OpenError> {
         let title = title.unwrap_or_else(|| self.i18n.t("panel-terminal"));
-        self.panels.terms.entry(sid).or_default().push(TermTab { id, title, cwd: cwd.to_path_buf(), term, by_agent, run: None, size: (rows, cols) });
-        // The user's own shell stays on screen; an agent's first tab shows when there is none.
-        if !by_agent || !self.panels.term_tab.contains_key(&sid) {
-            self.panels.term_tab.insert(sid, id);
-        }
-        Ok(id)
+        terminals::open(&self.panels.terms, sid, NewTab { cwd, title, by_agent, rows, cols })
     }
 
     /// The tab on screen for `sid`.
-    pub fn active_term(&self, sid: u64) -> Option<&moe_term::Term> {
-        let tabs = self.panels.terms.get(&sid)?;
-        let active = self.panels.term_tab.get(&sid);
-        tabs.iter().find(|t| Some(&t.id) == active).or(tabs.first()).map(|t| &t.term)
-    }
-
-    /// A session's tab by id; none or "0" is the one on screen (Claude's primary tab).
-    fn term_tab_for(&self, sid: u64, tab: Option<&str>) -> Option<&TermTab> {
-        let tabs = self.panels.terms.get(&sid)?;
-        if let Some(t) = tab.filter(|t| !t.is_empty() && *t != "0") { tabs.iter().find(|x| x.id.to_string() == t) } else {
-            let active = self.panels.term_tab.get(&sid);
-            tabs.iter().find(|t| Some(&t.id) == active).or(tabs.first())
-        }
+    pub fn active_term(&self, sid: u64) -> Option<std::sync::Arc<moe_term::Term>> {
+        self.panels.terms.lock().active(sid).map(|t| t.term.clone())
     }
 
     /// Text `read_terminal` would see, to tell when new output arrived.
     pub fn term_probe(&self, sid: Option<u64>, tab: Option<&str>) -> Option<String> {
-        self.term_tab_for(sid?, tab).map(|t| t.term.tail(50))
+        self.panels.terms.lock().find(sid?, tab).map(|t| t.term.tail(50))
     }
 
     /// The agent's Terminal tools (Claude Desktop's `run_in_terminal`, `read_terminal`,
@@ -108,14 +74,15 @@ impl Moe {
         let tab = a["tab_id"].as_str().map(str::to_string).or_else(|| a["tab_id"].as_u64().map(|n| n.to_string()));
         let result = match tool {
             "list_terminal_tabs" => {
-                let tabs: Vec<serde_json::Value> = self.panels.terms.get(&sid).map_or_default(|v| {
-                    v.iter().map(|t| json!({"tab_id": t.id.to_string(), "title": t.term.title().unwrap_or_else(|| t.title.clone()), "cwd": t.cwd, "running": !t.term.exited(), "opened_by_you": t.by_agent})).collect()
+                let tabs: Vec<serde_json::Value> = self.panels.terms.lock().of.get(&sid).map_or_default(|v| {
+                    v.iter().map(|t| json!({"tab_id": t.id.to_string(), "title": t.name(), "cwd": t.cwd, "running": !t.term.exited(), "opened_by_you": t.by_agent})).collect()
                 });
                 Ok(if tabs.is_empty() { "No Terminal tabs in this session.".into() } else { serde_json::to_string_pretty(&tabs).unwrap_or_default() })
             }
             "read_terminal" => {
                 let lines = a["lines"].as_u64().unwrap_or(200).clamp(1, 1000) as usize;
-                let t = self.term_tab_for(sid, tab.as_deref()).ok_or("No such Terminal tab (list_terminal_tabs shows them; the user has not opened one yet if there is none).")?;
+                let mut tabs = self.panels.terms.lock();
+                let t = tabs.find(sid, tab.as_deref()).ok_or("No such Terminal tab (list_terminal_tabs shows them; the user has not opened one yet if there is none).")?;
                 Ok(format!("[tab {} · {} · {}]\n{}", t.id, t.cwd.display(), if t.term.exited() { "shell ended" } else { "running" }, t.term.tail(lines)))
             }
             "run_in_terminal" | "open_terminal_tab" => {
@@ -127,7 +94,7 @@ impl Moe {
                     return Err("command must be one line".into());
                 }
                 let existing = tab.as_deref().filter(|_| tool == "run_in_terminal").map(|t| {
-                    self.term_tab_for(sid, Some(t)).filter(|x| !x.term.exited()).map(|x| x.id).ok_or_else(|| format!("No running tab \"{t}\"; omit tab_id to open a new one."))
+                    self.panels.terms.lock().find(sid, Some(t)).filter(|x| !x.term.exited()).map(|x| x.id).ok_or_else(|| format!("No running tab \"{t}\"; omit tab_id to open a new one."))
                 });
                 let id = if let Some(r) = existing { r? } else {
                     let cwd = a["cwd"].as_str().map(std::path::PathBuf::from).filter(|p| p.is_absolute() && p.is_dir())
@@ -135,18 +102,19 @@ impl Moe {
                         .unwrap_or_else(|| self.cwd.clone());
                     self.open_term_tab(sid, &cwd, a["title"].as_str().map(str::to_string), true, 30, 110).map_err(|e| e.to_string())?
                 };
-                let t = self.panels.terms.get_mut(&sid).and_then(|v| v.iter_mut().find(|t| t.id == id)).expect("tab just found or opened");
+                let mut tabs = self.panels.terms.lock();
+                let t = tabs.find(sid, Some(&id.to_string())).ok_or("The tab was closed.")?;
                 if let Some(c) = command {
-                    t.run = None;
                     tracing::info!(sid, tab = id, command = c, "agent typed into a terminal tab");
-                    t.term.write(format!("{c}\r").as_bytes());
+                    t.type_in(format!("{c}\r").as_bytes());
                 }
                 let info = json!({"tab_id": id.to_string(), "cwd": t.cwd}).to_string();
                 Ok(format!("{info}\nRead its output with read_terminal {{\"tab_id\": \"{id}\", \"wait_for_output_ms\": 2000}}; stop it with stop_terminal_tab {{\"tab_id\": \"{id}\"}} (the user can too, with Ctrl-C in that tab)."))
             }
             "stop_terminal_tab" => {
                 let t = tab.ok_or("tab_id is required")?;
-                let tabs = self.panels.terms.get_mut(&sid).ok_or("No Terminal tabs in this session.")?;
+                let mut all = self.panels.terms.lock();
+                let tabs = all.of.get_mut(&sid).ok_or("No Terminal tabs in this session.")?;
                 let i = tabs.iter().position(|x| x.id.to_string() == t).ok_or_else(|| format!("No tab \"{t}\"."))?;
                 if !tabs[i].by_agent {
                     return Err("That is the user's tab: you can only stop tabs you opened.".into());
@@ -168,14 +136,11 @@ impl Moe {
 
     pub(crate) fn local_term_key(&mut self, sid: u64, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         // The shell ended (exit, ^D): any key opens a new one.
-        if self.active_term(sid).is_some_and(moe_term::Term::exited) {
-            let active = self.panels.term_tab.remove(&sid);
-            if let Some(tabs) = self.panels.terms.get_mut(&sid) {
-                tabs.retain(|t| Some(t.id) != active || !t.term.exited());
-                if let Some(first) = tabs.first() {
-                    self.panels.term_tab.insert(sid, first.id);
-                }
-            }
+        if self.active_term(sid).is_some_and(|t| t.exited()) {
+            let mut tabs = self.panels.terms.lock();
+            let dead = tabs.active(sid).map(|t| t.id);
+            tabs.close(|_, t| Some(t.id) == dead);
+            drop(tabs);
             tracing::info!(sid, "dead terminal tab closed");
             cx.stop_propagation();
             cx.notify();
@@ -191,13 +156,8 @@ impl Moe {
             _ => moe_term::key_bytes_mode(&ev.keystroke.key, m.control, m.alt, m.shift, term.app_cursor()),
         };
         if !bytes.is_empty() {
-            term.write(&bytes);
-            // The shell is the user's from here on: it stays when the run it followed ends.
-            let active = self.panels.term_tab.get(&sid).copied();
-            if let Some(tabs) = self.panels.terms.get_mut(&sid)
-                && let Some(i) = tabs.iter().position(|t| Some(t.id) == active).or((!tabs.is_empty()).then_some(0))
-            {
-                tabs[i].run = None;
+            if let Some(t) = self.panels.terms.lock().active(sid) {
+                t.type_in(&bytes);
             }
             cx.stop_propagation();
         }
@@ -218,7 +178,7 @@ impl Moe {
                         this.panels.ticking = false;
                         return false;
                     }
-                    if this.current_id().and_then(|s| this.active_term(s)).is_some_and(moe_term::Term::changed) {
+                    if this.current_id().and_then(|s| this.active_term(s)).is_some_and(|t| t.changed()) {
                         cx.notify();
                     }
                     true

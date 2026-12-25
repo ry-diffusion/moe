@@ -110,7 +110,7 @@ fn the_app_connects_with_no_pairing_and_may_do_what_devices_may_not() {
     for cmd in [
         Command::SetGate { on: true },
         Command::SetAutopilot { project: "/exemplo".into(), on: false },
-        Command::TermOpen { cwd: Some("/fora/de/todo/projeto".into()), title: None },
+        Command::TermOpen { session_id: None, cwd: Some("/fora/de/todo/projeto".into()), title: None },
     ] {
         let (answer, reached) = ask(&moe, &mut app, cmd.clone());
         assert!(matches!(answer, Event::Reply { .. }), "{cmd:?}: {answer:?}");

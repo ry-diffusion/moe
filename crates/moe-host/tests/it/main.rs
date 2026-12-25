@@ -19,6 +19,7 @@ mod machine_wip_1175;
 mod move_exec_559;
 mod no_gpui;
 mod orchestra_511;
+mod panels_1105;
 mod participants_647;
 mod permission_537;
 mod persist_536;

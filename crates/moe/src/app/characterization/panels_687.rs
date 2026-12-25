@@ -94,7 +94,7 @@ fn the_side_pane_draws_in_light_and_dark_empty_and_with_a_conversation(cx: &mut 
     for mode in ["light", "dark"] {
         m.update_in(vcx, |m, window, cx| {
             moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
-            m.panels.side.remove(&main);
+            m.panels.sides().remove(&main);
             if !m.layout_mut(main).has(Pane::Side) {
                 m.toggle_pane(Pane::Side, window, cx);
             }
@@ -111,7 +111,7 @@ fn the_side_pane_draws_in_light_and_dark_empty_and_with_a_conversation(cx: &mut 
                     s.t.push_user("what is this?".into(), vec![]);
                 }
             });
-            m.panels.side.insert(main, side);
+            m.panels.sides().insert(main, side);
             cx.notify();
         });
         vcx.run_until_parked();

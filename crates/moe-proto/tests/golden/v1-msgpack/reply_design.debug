@@ -1,0 +1,68 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Design(
+            Design {
+                docs: [
+                    DesignDoc {
+                        id: "3",
+                        name: "App",
+                        active: true,
+                    },
+                ],
+                doc: "3",
+                revision: 99,
+                current_page: Some(
+                    1,
+                ),
+                pages: [
+                    DesignPage {
+                        id: 1,
+                        name: "Screens",
+                        frames: [
+                            DesignPageFrame {
+                                id: 12,
+                                name: "Home",
+                                width: 390.0,
+                                height: 844.0,
+                            },
+                        ],
+                    },
+                ],
+                comments: [
+                    DesignComment {
+                        id: 5,
+                        author: "Ana",
+                        text: "Bigger",
+                        created: 1700000000,
+                        resolved: false,
+                        frame: Some(
+                            12,
+                        ),
+                        at: Some(
+                            (
+                                40.5,
+                                8.0,
+                            ),
+                        ),
+                        replies: [
+                            DesignReply {
+                                author: "Moe",
+                                text: "Done",
+                                created: 1700000100,
+                            },
+                        ],
+                    },
+                ],
+                live: true,
+            },
+        ),
+    },
+}

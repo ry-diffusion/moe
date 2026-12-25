@@ -170,6 +170,55 @@ pub enum Reason {
     GithubFailed,
     /// A person does this card: no worker starts on it.
     CardWithPerson,
+    /// No such Terminal tab: it was closed, or its task ended.
+    TabNotFound,
+    /// The shell of the tab ended.
+    TabEnded,
+    /// The project has no task of this name.
+    TaskUnknown,
+    /// Tasks are turned off in the settings.
+    TasksOff,
+    /// The task runs only with the user's yes.
+    TaskNeedsApproval,
+    /// The tasks file does not parse; what is wrong is in `message`.
+    TasksInvalid,
+    /// The folder is not in a git repository.
+    NotARepository,
+    /// The file has no changes, or is not in the checkout.
+    FileUnchanged,
+    /// No file is staged.
+    NothingStaged,
+    EmptyMessage,
+    /// A commit on a base branch needs the user's yes for that branch.
+    ConfirmBase,
+    /// The branch was never pushed.
+    NotPushed,
+    /// The repository is not on a site Moe can open pull requests on.
+    SiteUnknown,
+    /// The blast radius is turned off in the settings.
+    BlastOff,
+    /// The process ended already, or its pid is another program's now.
+    ProcessGone,
+    /// The process is not one of Moe's to end, or ends in another way (its session, its tab).
+    ProcessNotOurs,
+    /// The card has no checkout on this computer.
+    WorktreeMissing,
+    /// The card is not done yet.
+    CardNotDone,
+    /// The checkout has changes that are not committed.
+    WorktreeDirty,
+    /// The document is not one of those open in the design tool.
+    DocumentNotFound,
+    /// The plugin is off, or it stopped after an error.
+    PluginStopped,
+    /// What was pressed is not on the screen any more.
+    PluginActionGone,
+    /// No plugin draws this screen now.
+    ViewNotFound,
+    /// The agent of the session is not running.
+    AgentStopped,
+    /// The side chat is still answering.
+    SideChatBusy,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

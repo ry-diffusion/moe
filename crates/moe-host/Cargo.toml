@@ -36,6 +36,8 @@ moe-mcp.workspace = true
 moe-snapshot = { path = "../moe-snapshot" }
 moe-plugins.workspace = true
 moe-db.workspace = true
+# Card MOE-1105: the Terminal tabs live here.
+moe-term.workspace = true
 # Card #604: the native client's WebSocket transport (ADR 0063).
 tungstenite.workspace = true
 # Card #542: the device token lives in the OS keychain (ADR 0049 section 7.5). Optional: the daemon-only build does not link it.

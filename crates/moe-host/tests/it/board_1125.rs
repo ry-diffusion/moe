@@ -20,7 +20,7 @@ pub(super) fn db_card(id: i64) -> Card {
     store::with("test: card", |db| db.card(id)).unwrap()
 }
 
-fn to_lane(id: i64, lane: &'static str) {
+pub(super) fn to_lane(id: i64, lane: &'static str) {
     store::with("test: lane", move |db| db.move_card(id, lane, None, None)).unwrap();
 }
 

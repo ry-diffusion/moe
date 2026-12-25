@@ -1,0 +1,12 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: PreviewDesign {
+        project: "/work/demo",
+        doc: "3",
+    },
+}

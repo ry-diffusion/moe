@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "task_started",
+    "data": {
+      "task": "t-9"
+    }
+  }
+}
