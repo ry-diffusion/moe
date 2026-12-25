@@ -185,7 +185,7 @@ fn the_files_are_staged_and_committed_and_the_words_go_with_them() {
 fn the_list_of_changes_is_read_again_when_the_pane_comes_back() {
     let (mut b, host) = on(Scenario::Ready, "panel-changes");
     let files = |b: &Bare| b.model.panes.changes.shown().unwrap().files.len();
-    assert!(files(&b) > 0);
+    let before = files(&b);
     b.act("panel-close");
     // Somebody else commits while nobody looks, well inside the pace of the reads.
     host.write(&Command::CommitChanges {
@@ -195,7 +195,8 @@ fn the_list_of_changes_is_read_again_when_the_pane_comes_back() {
     });
     b.act("panel-changes");
     b.turn();
-    assert_eq!(files(&b), 0);
+    // The one that was staged went with that commit.
+    assert_eq!(files(&b), before - 1);
 }
 
 #[test]
