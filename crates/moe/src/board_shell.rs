@@ -9,7 +9,8 @@ use moe_acp::AgentKind;
 use moe_core::Item;
 use moe_proto::CardView as Card;
 use moe_ui::autopilot_dialog::{AutopilotModel, CouncilDecisionView, CouncilSeat};
-use moe_ui::board::{BoardAct, MenuEntry, OrchStatus, clean_status_line};
+use moe_core::text::clean_status_line;
+use moe_ui::board::{BoardAct, MenuEntry, OrchStatus};
 use moe_ui::board_view::{BoardHead, DesignPickItem, Picker, PickerView, WatcherRowView, WorkerFooter};
 
 use crate::app::Moe;
@@ -446,10 +447,10 @@ impl Moe {
     /// A bundle gesture of the board (the menu, a drop on a bundle, a member dragged out): the same function the MCP's `board_bundle` calls
     /// writes it (card #697), then the Host re-reads the board so every client sees the new membership. A refusal changes nothing and is
     /// said to the person in a toast, in their language (card #719); an accepted gesture shows nothing.
-    pub(crate) fn run_bundle_op(&mut self, project: &Path, op: moe_ui::board::BundleOp, cx: &mut Context<Self>) {
+    pub(crate) fn run_bundle_op(&mut self, project: &Path, op: moe_proto::lanes::BundleOp, cx: &mut Context<Self>) {
         use moe_core::bundle::{JoinRefusal, join_check};
         use moe_host::orchestra::bundle::{BundleEdit, apply_edit};
-        use moe_ui::board::BundleOp;
+        use moe_proto::lanes::BundleOp;
         let key = moe_host::orchestra::project_key(project);
         let edit = match op {
             BundleOp::Create { title, cards } => BundleEdit::Create { title, spec: String::new(), cards },

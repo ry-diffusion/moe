@@ -10,7 +10,7 @@ use crate::app::{State, Surface, app};
 use crate::commands;
 use crate::model::{Event, SEARCH_AFTER};
 use crate::view::{arrows, said, typed};
-use crate::{project, session};
+use crate::{board, project, session};
 use moe_proto::Slot;
 
 pub struct Bare(Runtime<State>);
@@ -138,6 +138,10 @@ impl Bare {
             Some(Surface::RemoveProject) => project::remove(s, tx.clock()),
             Some(Surface::EditProject) => project::save(s, tx.clock()),
             Some(Surface::NameGroup) => project::save_group(s, tx.clock()),
+            Some(Surface::CardAccept | Surface::CardStop | Surface::CardIntegrate) => {
+                board::yes(s, tx.clock())
+            }
+            Some(Surface::CardEdit) => board::save(s, tx.clock()),
             other => panic!("{other:?} asks nothing"),
         });
         self.turn();
@@ -218,6 +222,49 @@ impl Bare {
     pub fn picked(&mut self, path: Option<&str>) {
         let answered = self.0.resolve_file_dialog(path.map(Into::into));
         answered.expect("the system was not asked for a file");
+        self.turn();
+    }
+
+    /// Records what is written in the box of the open card.
+    pub fn decide(&mut self) {
+        self.0.update(board::decide);
+        self.turn();
+    }
+
+    /// The button of a lane in the open card, or a card dropped there.
+    pub fn go(&mut self, lane: moe_proto::Lane) {
+        self.0.update(|s, tx| board::go(s, tx.clock(), lane));
+        self.turn();
+    }
+
+    /// A card dragged to a lane, or over another card.
+    pub fn drop_on_lane(&mut self, id: i64, lane: moe_proto::Lane) {
+        self.0.update(|s, tx| {
+            let over = board::over_lane(s, id, lane);
+            board::let_go(s, tx.clock(), id, over);
+        });
+        self.turn();
+    }
+
+    /// Whether the card it is let go over takes it; when it does not, its lane does.
+    pub fn drop_on_card(&mut self, id: i64, target: i64) -> bool {
+        let takes = board::card_takes(self, id, target);
+        if takes {
+            self.0.update(|s, tx| {
+                let over = board::over_card(s, id, target);
+                board::let_go(s, tx.clock(), id, over);
+            });
+            self.turn();
+        }
+        takes
+    }
+
+    /// Picks this frame for the card whose frames are open.
+    pub fn link(&mut self, doc: &str, frame: i64) {
+        let doc = doc.to_string();
+        self.0.update(|s, tx| {
+            board::link(s, tx.clock(), moe_proto::DesignRef { doc, frame });
+        });
         self.turn();
     }
 

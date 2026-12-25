@@ -3,7 +3,7 @@
 use moe_kit::button::button;
 use moe_kit::containers::failure as failed;
 use moe_kit::controls::Tone;
-use moe_kit::dialog::{Notice, dialog, notice_action, notice_body, notice_close, notices};
+use moe_kit::dialog::{Notice, notice_action, notice_body, notice_close, notices};
 use moe_kit::floating::Glass;
 use moe_kit::motion::Moves;
 use moe_kit::tree::summary;
@@ -12,13 +12,15 @@ use moe_proto::{PlanStatus, Reason, SessionInfo};
 use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
 
-use crate::app::{State, Surface};
+use crate::app::State;
 use crate::commands::{dialogs, row_menu};
 use crate::load::LoadError;
 use crate::model::{Event, Patience, Read};
-use crate::tree::{Mark, card_of, folder, mark, project_name, project_of};
+use crate::tree::{Mark, card_of, mark, project_name, project_of};
 use crate::writes::End;
 
+mod board;
+mod card;
 mod chin;
 pub(crate) mod composer;
 mod conversation;
@@ -56,9 +58,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(k.c.bg_base)
         .children(side)
-        .child(conversation::conversation(s, &k, &mut layer, glass));
+        .child(if s.model.board.is_some() {
+            board::board(s, &k, &mut layer)
+        } else {
+            conversation::conversation(s, &k, &mut layer, glass)
+        });
     peek(s, &k, &mut layer);
-    card_dialog(s, &k, &mut layer, cx.window_size());
+    card::over(s, &k, &mut layer, cx.window_size());
     github::github(s, &k, &mut layer, cx.window_size());
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
@@ -231,35 +237,31 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::TaskNotFound) => s.i18n.t("why-task-gone"),
         Some(Reason::TaskNotCancellable) => s.i18n.t("why-task-over"),
         Some(Reason::WatcherNotFound) => s.i18n.t("why-watch-gone"),
+        Some(Reason::CardNotFound) => s.i18n.t("why-card-gone"),
+        Some(Reason::CardWrongLane) => s.i18n.t("why-card-lane"),
+        Some(Reason::CardInBundle) => s.i18n.t("why-card-bundled"),
+        Some(Reason::DependencyInvalid) => s.i18n.t("why-card-deps"),
+        Some(Reason::ReportPending) => s.i18n.t("why-report-pending"),
+        Some(Reason::OrchestratorOnly) => s.i18n.t("why-orchestrator-only"),
+        Some(Reason::EngineUnknown) => s.i18n.t("why-engine-unknown"),
+        Some(Reason::NothingToChange) => s.i18n.t("why-nothing-changed"),
+        Some(Reason::NoDesign) => s.i18n.t("why-no-design"),
+        Some(Reason::BundleRefused) => s.i18n.t("why-bundle"),
+        Some(Reason::DesignUnavailable) => s.i18n.t("why-design-closed"),
+        Some(Reason::CardBlocked) => s.i18n.t("why-card-blocked"),
+        Some(Reason::CardHasWorker) => s.i18n.t("why-card-has-worker"),
+        Some(Reason::CardNoWorker) => s.i18n.t("why-card-no-worker"),
+        Some(Reason::LimitReached) => s.i18n.t("why-no-room"),
+        Some(Reason::DiskLow) => s.i18n.t("why-disk-low"),
+        Some(Reason::NoBaseBranch) => s.i18n.t("why-no-base"),
+        Some(Reason::QueueOff) => s.i18n.t("why-queue-off"),
+        Some(Reason::ModelNeedsEngine) => s.i18n.t("why-model-engine"),
+        Some(Reason::IntegrateBusy) => s.i18n.t("why-integrating"),
+        Some(Reason::NoBranch) => s.i18n.t("why-no-branch"),
+        Some(Reason::NeedsRead) => s.i18n.t("why-needs-read"),
+        Some(Reason::CheckoutNotReady) => s.i18n.t("why-checkout"),
         _ => said.to_string(),
     }
-}
-
-/// The card whose code was clicked: its title, its code, its state and its project.
-fn card_dialog(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
-    let card = match s.surface {
-        Some(Surface::Card(id)) => s.model.cards.shown().and_then(|c| c.get(&id)),
-        _ => None,
-    };
-    let title = card.map_or("", |c| c.title.as_str());
-    dialog(k, layer, window, "card", title, card.is_some(), |d| {
-        let about = card.map(|c| {
-            let lane = s.i18n.t(&format!("lane-{}", c.lane.code()));
-            let who = c.person.as_deref().map(|who| {
-                let who = s.i18n.ta("card-person", &[("who", who.into())]);
-                format!(" · {who}")
-            });
-            let who = who.unwrap_or_default();
-            format!("{} · {lane}{who} · {}", c.code, folder(&c.project))
-        });
-        let shut = |s: &mut State| s.surface = None;
-        let shut_label = s.i18n.t("act-close");
-        let close = Button::new(shut_label.clone()).on_press(shut);
-        d.description(about.unwrap_or_default())
-            .footer(button(k, "card-close", close))
-            .close_label(shut_label)
-            .on_close(shut)
-    });
 }
 
 fn again(s: &State, k: &Kit, key: &'static str, read: Read) -> El {
@@ -312,6 +314,8 @@ fn retry_key(read: &Read) -> &'static str {
         Read::Conversation(_) => "conversation-retry",
         Read::Older(..) => "older-retry",
         Read::Cards => "cards-retry",
+        Read::Card(_) => "card-retry",
+        Read::CardLog(_) => "card-log-retry",
         Read::Details(..)
         | Read::Digest(_)
         | Read::Search(_)
@@ -326,6 +330,8 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::File(_)
         | Read::Queue(_)
         | Read::Names(..)
+        | Read::Board(_)
+        | Read::Frames(_)
         | Read::Map(_) => "read-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",

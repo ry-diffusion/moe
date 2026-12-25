@@ -1,39 +1,16 @@
 //! The project's default view in plain words (card #624, moved here by card #701): what is being done, what is ready to test and what needs
-//! the user, by card title. Lanes, gates, workers and branches stay behind "Details". `summary` is plain data; `plain_strip` draws it with
+//! the user, by card title. Lanes, gates, workers and branches stay behind "Details". `moe_proto::lanes::summary` is plain data; `plain_strip` draws it with
 //! the "Details" switch, whose state comes through [`ShellReads::board_details`] and flips through [`ShellActions::toggle_board_details`].
 
 use gpui::component::{h_flex, v_flex};
 use gpui::{div, prelude::*, AnyElement, Context, Hsla};
 use moe_i18n::I18n;
-use moe_proto::{CardView, Lane};
+use moe_proto::lanes::Summary;
 
 use crate::shell::{ShellActions, ShellReads};
 use crate::theme::{z, Pal};
 use crate::theme::{RAD_MD, SP_1, SP_3, TXT_BASE, TXT_MD};
 use crate::ui::Ui;
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Summary {
-    pub doing: Vec<String>,
-    pub ready: Vec<String>,
-    pub need_you: Vec<String>,
-    pub done: usize,
-}
-
-pub fn summary(cards: &[CardView]) -> Summary {
-    let mut s = Summary::default();
-    for c in cards {
-        let t = c.title.trim().to_string();
-        match c.lane {
-            Lane::Building | Lane::Validating => s.doing.push(t),
-            Lane::Ready => s.ready.push(t),
-            Lane::NeedsYou => s.need_you.push(t),
-            Lane::Done => s.done += 1,
-            Lane::Inbox | Lane::Paused => {}
-        }
-    }
-    s
-}
 
 impl Ui {
     /// The plain-words strip of the board and its "Details" switch.
@@ -77,20 +54,5 @@ impl Ui {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_board_details(cx))),
             )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn card(title: &str, lane: Lane) -> CardView {
-        serde_json::from_value(serde_json::json!({"id": 1, "title": title, "lane": lane})).unwrap()
-    }
-
-    #[test]
-    fn lanes_become_plain_groups() {
-        let s = summary(&[card("a loja", Lane::Building), card("o placar", Lane::Validating), card("o menu", Lane::Ready), card("abrir o Studio", Lane::NeedsYou), card("x", Lane::Done), card("depois", Lane::Inbox)]);
-        assert_eq!(s, Summary { doing: vec!["a loja".into(), "o placar".into()], ready: vec!["o menu".into()], need_you: vec!["abrir o Studio".into()], done: 1 });
     }
 }

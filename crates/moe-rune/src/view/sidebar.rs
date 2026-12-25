@@ -21,6 +21,7 @@ use rune::{
 };
 use rune_kit::{Button, Kit};
 
+use super::board::board_in;
 use super::project::{branch_button, branch_of, more_button, more_of};
 use super::session::{new_button, new_in, selection};
 use super::{failure, mark_name, waiting};
@@ -469,6 +470,7 @@ fn draw(
             said.extend(branch.map(String::from));
             let parts = [
                 branch.map(|b| on_hover(branch_button(s, k, path, b))),
+                board_in(s, k, path).map(on_hover),
                 new_in(s, k, path).map(on_hover),
                 more_button(s, k, line),
             ];

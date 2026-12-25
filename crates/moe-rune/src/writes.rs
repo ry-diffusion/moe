@@ -2,8 +2,13 @@
 //! and what is said about it. The [`model`](crate::model) keeps what is on its way as a layer over what the Host confirmed, so a refusal takes
 //! the change back by dropping the layer. A new write is an arm in each function here and its two messages.
 
-use moe_proto::{Command, LayoutOp, ProjectsReply, ProtoError, QueuedAction, SessionInfo, Slot};
+use std::collections::HashMap;
 
+use moe_proto::{
+    Command, Lane, LayoutOp, ProjectsReply, ProtoError, QueuedAction, SessionInfo, Slot,
+};
+
+use crate::cards::Card;
 use crate::model::Patience;
 use crate::tree::archived;
 
@@ -26,6 +31,8 @@ pub struct Pending {
 #[derive(Debug)]
 pub struct Notice {
     pub id: u64,
+    /// The [`Pending::id`] it had; 0 for what was not a write.
+    pub(crate) write: u64,
     /// The write it is about, for its messages ([`what`]).
     pub what: &'static str,
     pub end: End,
@@ -55,6 +62,9 @@ pub(crate) const SAVE_FILE: &str = "write-file-save";
 pub(crate) const COPY_PICTURE: &str = "write-picture-copy";
 pub(crate) const EDIT_PROJECT: &str = "write-edit-project";
 pub(crate) const ATTACH: &str = "write-attach";
+/// How a start may end without a worker.
+pub(crate) const CARD_HELD: &str = "write-card-held";
+pub(crate) const CARD_QUEUED: &str = "write-card-queued";
 
 /// The name of its messages: `<name>-done`, `<name>-failed` and `<name>-doing`. `sessions` are the ones from before it: the same command
 /// archives and brings back.
@@ -132,6 +142,19 @@ pub fn what(cmd: &Command, sessions: &[SessionInfo]) -> &'static str {
             ..
         } => "write-queue-remove",
         Command::ActOnQueued { .. } => "write-queue-now",
+        Command::MoveCard { .. } => "write-card-move",
+        Command::StartCard { .. } => "write-card-start",
+        Command::QueueCard { .. } => "write-card-queue",
+        Command::StopCard { .. } => "write-card-stop",
+        Command::EditCard { .. } => "write-card-edit",
+        Command::DecideCard { .. } => "write-card-decide",
+        Command::AcknowledgeConsequences { .. } => "write-card-accept",
+        Command::IntegrateCard { .. } => "write-card-integrate",
+        Command::SetCardPublic { .. } => "write-card-public",
+        Command::LinkDesign { .. } => "write-card-design",
+        Command::MarkDesignSeen { .. } => "write-card-design-seen",
+        Command::CreateBundle { .. } => "write-bundle-new",
+        Command::EditBundle { .. } => "write-bundle-edit",
         _ => "write-other",
     }
 }
@@ -188,6 +211,21 @@ pub const WHATS: &[&str] = &[
     "write-queue-edit",
     "write-queue-remove",
     "write-queue-now",
+    "write-card-move",
+    "write-card-start",
+    CARD_HELD,
+    CARD_QUEUED,
+    "write-card-queue",
+    "write-card-stop",
+    "write-card-edit",
+    "write-card-decide",
+    "write-card-accept",
+    "write-card-integrate",
+    "write-card-public",
+    "write-card-design",
+    "write-card-design-seen",
+    "write-bundle-new",
+    "write-bundle-edit",
     "write-other",
 ];
 
@@ -244,6 +282,14 @@ pub fn is_told(cmd: &Command) -> bool {
             | Command::RemoveProject { .. }
             | Command::SwitchBranch { .. }
             | Command::RememberRule { .. }
+            | Command::StopCard { .. }
+            | Command::DecideCard { .. }
+            | Command::AcknowledgeConsequences { .. }
+            // Its lane tells how it ends, some minutes later.
+            | Command::IntegrateCard { .. }
+            | Command::LinkDesign { .. }
+            | Command::MarkDesignSeen { .. }
+            | Command::CreateBundle { .. }
             // It goes on for a while after the Host took it.
             | Command::MigrateSession { .. }
             | Command::EditSidebar {
@@ -360,6 +406,219 @@ pub fn apply(
             from != to
         }
         _ => false,
+    }
+}
+
+/// The card it changes.
+pub fn card_of(cmd: &Command) -> Option<i64> {
+    match cmd {
+        Command::MoveCard { card, .. }
+        | Command::EditCard { card, .. }
+        | Command::DecideCard { card, .. }
+        | Command::AcknowledgeConsequences { card, .. }
+        | Command::StartCard { card }
+        | Command::QueueCard { card, .. }
+        | Command::StopCard { card, .. }
+        | Command::IntegrateCard { card }
+        | Command::SetCardPublic { card, .. }
+        | Command::LinkDesign { card, .. }
+        | Command::MarkDesignSeen { card } => Some(*card),
+        Command::EditBundle { bundle, .. } => Some(*bundle),
+        _ => None,
+    }
+}
+
+/// Does to the cards what the Host will do, as [`apply`] does to the lists.
+pub fn apply_card(cmd: &Command, cards: &mut HashMap<i64, Card>) {
+    if let Command::EditBundle {
+        bundle,
+        add,
+        remove,
+        ..
+    } = cmd
+    {
+        for (ids, pack) in [(add, Some(*bundle)), (remove, None)] {
+            for id in ids {
+                if let Some(c) = cards.get_mut(id) {
+                    c.pack_id = pack;
+                }
+            }
+        }
+        return;
+    }
+    if let Command::QueueCard { card, position } = cmd {
+        return put_in_line(cards, *card, *position);
+    }
+    let Some(c) = card_of(cmd).and_then(|id| cards.get_mut(&id)) else {
+        return;
+    };
+    match cmd {
+        Command::MoveCard {
+            lane,
+            note,
+            depends_on,
+            ..
+        } => {
+            go(c, *lane);
+            if let Some(note) = note {
+                c.note.clone_from(note);
+            }
+            if let Some(on) = depends_on {
+                c.depends_on.clone_from(on);
+            }
+        }
+        Command::StopCard { .. } => go(c, Lane::Inbox),
+        Command::EditCard {
+            title,
+            spec,
+            urgent,
+            depends_on,
+            model,
+            agent,
+            ..
+        } => {
+            // An empty one is none.
+            let some = |s: &String| Some(s.clone()).filter(|s| !s.is_empty());
+            c.title = title.clone().unwrap_or(std::mem::take(&mut c.title));
+            c.spec = spec.clone().unwrap_or(std::mem::take(&mut c.spec));
+            c.urgent = urgent.unwrap_or(c.urgent);
+            if let Some(on) = depends_on {
+                c.depends_on.clone_from(on);
+            }
+            if let Some(model) = model {
+                c.model = some(model);
+            }
+            if let Some(agent) = agent {
+                c.agent = some(agent);
+            }
+        }
+        Command::SetCardPublic { public, .. } => c.public_spec = *public,
+        _ => {}
+    }
+}
+
+/// Back in the first lane or put aside, its worker lets go of it (`moe_db::ends_lease_on_move`).
+pub fn lets_go(to: Lane) -> bool {
+    matches!(to, Lane::Inbox | Lane::Paused)
+}
+
+fn go(c: &mut Card, to: Lane) {
+    if c.lane != to && lets_go(to) {
+        c.worker = None;
+    }
+    c.lane = to;
+    if to != Lane::Inbox {
+        c.queue_place = None;
+    }
+}
+
+/// The cards in line of the project of this one, the first to start first.
+pub fn in_line(cards: &HashMap<i64, Card>, project: &str) -> Vec<i64> {
+    let placed = |c: &&Card| c.project == project && c.lane == Lane::Inbox && c.pack_id.is_none();
+    let mut line: Vec<_> = cards
+        .values()
+        .filter(placed)
+        .filter_map(|c| Some((c.queue_place?, c.id)))
+        .collect();
+    line.sort_unstable();
+    line.into_iter().map(|(_, id)| id).collect()
+}
+
+fn put_in_line(cards: &mut HashMap<i64, Card>, card: i64, position: Option<u32>) {
+    let Some(project) = cards.get(&card).map(|c| c.project.clone()) else {
+        return;
+    };
+    let mut line = in_line(cards, &project);
+    line.retain(|id| *id != card);
+    let at = position.map_or(line.len(), |p| p.saturating_sub(1) as usize);
+    line.insert(at.min(line.len()), card);
+    for (place, id) in (1..).zip(line) {
+        if let Some(c) = cards.get_mut(&id) {
+            c.queue_place = Some(place);
+        }
+    }
+}
+
+/// What takes it back, from the cards as they are before it. `full` is the open card with all of its words: the others have only their start.
+pub fn undo_card(
+    cmd: &Command,
+    cards: &HashMap<i64, Card>,
+    full: Option<&Card>,
+) -> Option<Command> {
+    let id = card_of(cmd)?;
+    let c = cards.get(&id)?;
+    match cmd {
+        // Only between lanes where nothing starts by itself: a check that ran and a worker that left do not come back with the card.
+        Command::MoveCard { lane, .. } => {
+            let still = |l| matches!(l, Lane::Inbox | Lane::Paused | Lane::NeedsYou | Lane::Ready);
+            let back = c.worker.is_none() && still(c.lane) && still(*lane);
+            back.then(|| move_card(id, c.lane))
+        }
+        Command::EditCard {
+            title,
+            spec,
+            urgent,
+            depends_on,
+            model,
+            agent,
+            ..
+        } => {
+            let full = full.filter(|f| f.id == id);
+            if spec.is_some() && full.is_none() {
+                return None;
+            }
+            Some(Command::EditCard {
+                card: id,
+                title: title.as_ref().map(|_| c.title.clone()),
+                spec: spec.as_ref().and(full).map(|f| f.spec.clone()),
+                urgent: urgent.map(|_| c.urgent),
+                depends_on: depends_on.as_ref().map(|_| c.depends_on.clone()),
+                model: model.as_ref().map(|_| c.model.clone().unwrap_or_default()),
+                agent: agent.as_ref().map(|_| c.agent.clone().unwrap_or_default()),
+            })
+        }
+        Command::QueueCard { .. } => Some(Command::QueueCard {
+            card: id,
+            position: Some(c.queue_place?),
+        }),
+        Command::SetCardPublic { .. } => Some(Command::SetCardPublic {
+            card: id,
+            public: c.public_spec,
+        }),
+        Command::EditBundle {
+            bundle,
+            add,
+            remove,
+            ..
+        } => Some(Command::EditBundle {
+            bundle: *bundle,
+            add: remove.clone(),
+            remove: add.clone(),
+            note: None,
+        }),
+        _ => None,
+    }
+}
+
+pub fn urgent(card: i64, urgent: bool) -> Command {
+    Command::EditCard {
+        card,
+        title: None,
+        spec: None,
+        urgent: Some(urgent),
+        depends_on: None,
+        model: None,
+        agent: None,
+    }
+}
+
+pub fn move_card(card: i64, lane: Lane) -> Command {
+    Command::MoveCard {
+        card,
+        lane,
+        note: None,
+        depends_on: None,
+        project: None,
     }
 }
 

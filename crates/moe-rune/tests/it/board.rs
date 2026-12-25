@@ -1,0 +1,590 @@
+//! The board of a project and the open card: what each lane has, what a card is read with, and that only what is in sight is drawn.
+
+use moe_proto::client::Link;
+use moe_proto::lanes::DONE_LANE_MAX;
+use moe_proto::{CardView, Command, Event as Wire, Lane};
+use moe_rune::app::{State, Surface, app};
+use moe_rune::bare::Bare;
+use moe_rune::fixture::{Scenario, TestHost, board, window};
+use moe_rune::load::Load;
+use rune::{Env, Runtime};
+
+const A: &str = "project-/exemplo/proj-a";
+const FRAME: f64 = 1.0 / 60.0;
+
+fn run(rt: &mut Runtime<State>, secs: f64) {
+    for _ in 0..(secs / FRAME) as usize {
+        rt.frame(FRAME);
+    }
+}
+
+fn on_board(scenario: Scenario) -> (TestHost, Bare) {
+    let host = TestHost::new(scenario);
+    let mut w = Bare::new(window(vec![host.named("a")]));
+    w.at_row = Some(A.into());
+    w.act("board-open");
+    (host, w)
+}
+
+/// The cards of this lane, as they are drawn.
+fn lane(w: &Bare, lane: Lane) -> Vec<i64> {
+    let of = w.model.lanes.iter().find(|l| l.lane == lane);
+    of.map(|l| l.cards.clone()).unwrap_or_default()
+}
+
+fn card(id: i64) -> CardView {
+    let mut all = board::all(false).into_iter();
+    all.find(|c| c.id == id).unwrap()
+}
+
+#[test]
+fn the_board_takes_the_place_of_the_conversation_and_back_returns_to_it() {
+    let host = TestHost::new(Scenario::Board);
+    let mut w = Bare::new(window(vec![host.named("a")]));
+    w.send(moe_rune::model::Event::Open("s0".into()));
+    w.act("board-open");
+    assert_eq!(w.model.board.as_deref(), Some("/exemplo/proj-a"));
+    assert_eq!(w.model.open, None);
+    w.act("nav-back");
+    assert_eq!(w.model.board, None);
+    assert_eq!(w.model.open.as_deref(), Some("s0"));
+}
+
+#[test]
+fn each_lane_has_the_cards_of_this_project_only_in_the_order_they_go() {
+    let (_, w) = on_board(Scenario::Board);
+    let lanes: Vec<_> = w.model.lanes.iter().map(|l| l.lane).collect();
+    assert_eq!(lanes, Lane::ALL);
+    assert_eq!(lane(&w, Lane::Inbox), [40, 41, 42], "as the line goes");
+    // The members of a bundle are in its card, whatever lane they are in.
+    assert_eq!(lane(&w, Lane::Building), [12, 50]);
+    assert_eq!(lane(&w, Lane::Ready), [16]);
+    assert_eq!(lane(&w, Lane::Done), [17], "no card of the other project");
+}
+
+#[test]
+fn a_long_lane_says_how_many_it_has_and_keeps_only_the_newest() {
+    let (_, w) = on_board(Scenario::BoardLong);
+    let done = w.model.lanes.iter().find(|l| l.lane == Lane::Done).unwrap();
+    assert_eq!((done.count, done.cards.len()), (401, DONE_LANE_MAX));
+    assert_eq!(done.cards[0], 1_399);
+}
+
+#[test]
+fn a_card_that_moves_elsewhere_moves_here() {
+    let (host, mut w) = on_board(Scenario::Board);
+    let mut moved = card(16);
+    moved.lane = Lane::Done;
+    host.emit(Wire::CardChanged { card: moved });
+    w.turn();
+    assert!(lane(&w, Lane::Ready).is_empty());
+    assert_eq!(lane(&w, Lane::Done), [17, 16]);
+}
+
+#[test]
+fn an_open_card_is_read_with_its_log_and_again_when_it_changes() {
+    let (host, mut w) = on_board(Scenario::Board);
+    w.board.at = Some(13);
+    w.act("card-open");
+    assert_eq!(w.surface, Some(Surface::Card(13)));
+    let open = w.model.card.as_ref().unwrap();
+    assert!(open.full.shown().is_some());
+    let log = open.log.shown().unwrap();
+    assert!(log.iter().any(|e| e.kind == "gate"));
+    let mut other = card(13);
+    other.title = "Outro nome".into();
+    host.emit(Wire::CardChanged { card: other });
+    w.turn();
+    assert_eq!(w.model.card_of(13).unwrap().title, "Outro nome");
+    // However it closes, it is forgotten.
+    w.surface = None;
+    w.turn();
+    assert!(w.model.card.is_none());
+}
+
+#[test]
+fn the_session_of_a_card_opens_from_the_card_and_closes_it() {
+    let (_, mut w) = on_board(Scenario::Board);
+    w.surface = Some(Surface::Card(12));
+    w.turn();
+    w.act("card-session");
+    assert_eq!((w.surface, w.model.board.clone()), (None, None));
+    assert_eq!(w.model.open.as_deref(), Some("s0"));
+}
+
+#[test]
+fn what_did_not_come_is_asked_again_when_the_link_is_back() {
+    let host = TestHost::new(Scenario::Board);
+    host.link(Link::Absent);
+    let mut w = Bare::new(window(vec![host.named("a")]));
+    w.send(moe_rune::model::Event::Board("/exemplo/proj-a".into()));
+    assert!(w.model.lanes.iter().all(|l| l.cards.is_empty()));
+    host.link(Link::Connected { head_seq: 1 });
+    w.turn();
+    w.wait(1.0);
+    assert_eq!(lane(&w, Lane::Inbox), [40, 41, 42]);
+    assert!(matches!(w.model.settings.load, Load::Ready(_)));
+}
+
+#[test]
+fn of_hundreds_of_cards_only_the_ones_in_sight_are_drawn() {
+    let host = TestHost::new(Scenario::BoardLong);
+    let mut rt: Runtime<State> =
+        app(window(vec![host.named("a")])).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    rt.click("board-in-/exemplo/proj-a");
+    run(&mut rt, 1.0);
+    let all = rt.elements();
+    let is = |k: &str| k.starts_with("card-at-1");
+    let drawn = all.iter().filter(|e| e.key.as_deref().is_some_and(is));
+    assert!((1..30).contains(&drawn.count()));
+}
+
+const HOUR: f64 = 3_600.0;
+
+fn at(w: &mut Bare, id: i64, action: &str) {
+    w.board.at = Some(id);
+    w.act(action);
+}
+
+fn wrote(host: &TestHost) -> Command {
+    host.wrote().pop().expect("nothing was sent")
+}
+
+#[test]
+fn a_card_starts_waits_in_line_or_is_held_and_each_end_is_told() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 41, "card-start");
+    assert_eq!(wrote(&host), Command::StartCard { card: 41 });
+    assert_eq!(lane(&w, Lane::Building), [12, 41, 50]);
+    w.wait(HOUR);
+    // This one's consequences are high, so it waits for the person.
+    at(&mut w, 14, "card-start");
+    assert_eq!(w.told("espera você aceitar"), 1);
+    at(&mut w, 42, "card-last");
+    assert_eq!(
+        wrote(&host),
+        Command::QueueCard {
+            card: 42,
+            position: None
+        }
+    );
+    assert_eq!(lane(&w, Lane::Inbox), [40, 42]);
+    at(&mut w, 42, "card-next");
+    assert_eq!(lane(&w, Lane::Inbox), [42, 40]);
+    w.act("undo");
+    assert_eq!(lane(&w, Lane::Inbox), [40, 42], "where it was in line");
+}
+
+#[test]
+fn accepting_stopping_and_integrating_ask_first_and_go_back_to_the_open_card() {
+    let cases = [
+        (14, "card-accept", Surface::CardAccept, Lane::Inbox),
+        (12, "card-stop", Surface::CardStop, Lane::Inbox),
+        (
+            16,
+            "card-integrate",
+            Surface::CardIntegrate,
+            Lane::Validating,
+        ),
+    ];
+    for (id, action, question, ends) in cases {
+        let (host, mut w) = on_board(Scenario::Board);
+        w.surface = Some(Surface::Card(id));
+        w.turn();
+        w.act(action);
+        assert_eq!(w.surface, Some(question), "{action}");
+        assert!(host.wrote().is_empty(), "{action} was done with no answer");
+        w.yes();
+        assert_eq!(w.surface, Some(Surface::Card(id)), "{action}");
+        assert_eq!(host.wrote().len(), 1);
+        assert_eq!(w.model.card_of(id).unwrap().lane, ends, "{action}");
+    }
+}
+
+#[test]
+fn a_move_is_seen_at_once_undone_and_asks_only_when_a_worker_stops() {
+    let (host, mut w) = on_board(Scenario::Board);
+    w.surface = Some(Surface::Card(41));
+    w.turn();
+    w.go(Lane::Paused);
+    assert_eq!(lane(&w, Lane::Paused), [15, 41]);
+    w.act("undo");
+    assert_eq!(lane(&w, Lane::Paused), [15]);
+    let before = host.wrote().len();
+    w.surface = Some(Surface::Card(12));
+    w.turn();
+    w.go(Lane::Paused);
+    assert_eq!(w.surface, Some(Surface::CardStop));
+    assert_eq!(host.wrote().len(), before);
+    w.yes();
+    let c = w.model.card_of(12).unwrap();
+    assert_eq!((c.lane, c.worker.as_deref()), (Lane::Paused, None));
+}
+
+#[test]
+fn what_the_host_refuses_goes_back_and_says_why_in_our_words() {
+    let cases = [
+        (41, "card-start", "Todas as vagas de worker estão ocupadas."),
+        (41, "card-urgent", "A coluna em que o card está"),
+        (
+            16,
+            "card-integrate",
+            "A pasta do projeto está em outro branch",
+        ),
+        (13, "card-stop", ""),
+    ];
+    for (id, action, why) in cases {
+        let (host, mut w) = on_board(Scenario::Board);
+        if why.is_empty() {
+            w.board.at = Some(id);
+            let stop = moe_rune::actions::find(action).unwrap();
+            assert!(stop.blocked(&w).is_some(), "it has no worker");
+            continue;
+        }
+        let was = w.model.lanes.clone();
+        host.set(Scenario::Refuses);
+        at(&mut w, id, action);
+        if w.surface.is_some() {
+            w.yes();
+        }
+        assert_eq!(w.told(why), 1, "{action}: {:?}", w.model.notices);
+        assert_eq!(w.model.lanes, was, "{action}");
+        assert!(!w.model.card_of(id).unwrap().urgent);
+    }
+}
+
+#[test]
+fn an_answer_lost_with_the_connection_is_said_and_never_sent_again() {
+    let (host, mut w) = on_board(Scenario::Board);
+    host.set(Scenario::HoldsWrites);
+    at(&mut w, 41, "card-start");
+    host.link(Link::Absent);
+    w.turn();
+    assert_eq!(w.model.notices.len(), 1);
+    host.set(Scenario::Board);
+    host.link(Link::Connected { head_seq: 1 });
+    w.turn();
+    assert!(host.wrote().is_empty());
+}
+
+#[test]
+fn the_form_sends_only_what_changed_and_keeps_what_was_refused() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 41, "card-edit");
+    assert!(w.board.edit.spec.text.starts_with("Guardar o carrinho"));
+    w.board.edit.title.replace_text("Guardar o carrinho");
+    w.board.edit.on.replace_text("EXA-40 #42");
+    host.set(Scenario::Refuses);
+    w.yes();
+    assert_eq!(w.surface, None);
+    let Command::EditCard {
+        title,
+        spec,
+        depends_on,
+        model,
+        ..
+    } = wrote(&host)
+    else {
+        panic!("{:?}", host.wrote());
+    };
+    assert_eq!(title.as_deref(), Some("Guardar o carrinho"));
+    assert_eq!((spec, depends_on, model), (None, Some(vec![40, 42]), None));
+    host.set(Scenario::Board);
+    at(&mut w, 41, "card-edit");
+    assert_eq!(w.board.edit.title.text, "Guardar o carrinho");
+    w.yes();
+    assert_eq!(w.model.card_of(41).unwrap().title, "Guardar o carrinho");
+    // Itself, a card that does not exist and one of another project.
+    for bad in ["EXA-41", "EXA-99", "PRB-31", "qualquer"] {
+        at(&mut w, 41, "card-edit");
+        w.board.edit.on.replace_text(bad);
+        let before = host.wrote().len();
+        w.yes();
+        assert_eq!(w.surface, Some(Surface::CardEdit), "{bad}");
+        assert_eq!(host.wrote().len(), before, "{bad}");
+        w.surface = None;
+        w.turn();
+    }
+}
+
+#[test]
+fn what_an_agent_changes_under_the_open_form_is_not_undone_by_it() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 41, "card-edit");
+    w.board.edit.title.replace_text("Outro título");
+    host.write(&Command::EditCard {
+        card: 41,
+        title: None,
+        spec: Some("Outro pedido".into()),
+        urgent: None,
+        depends_on: Some(vec![42]),
+        model: Some("sonnet".into()),
+        agent: Some("claude".into()),
+    });
+    w.turn();
+    let full = w.model.card.as_ref().unwrap().full.shown().unwrap();
+    assert_eq!(full.spec, "Outro pedido", "the change arrived");
+    w.yes();
+    assert_eq!(
+        wrote(&host),
+        Command::EditCard {
+            card: 41,
+            title: Some("Outro título".into()),
+            spec: None,
+            urgent: None,
+            depends_on: None,
+            model: None,
+            agent: None,
+        }
+    );
+    let c = w.model.card_of(41).unwrap();
+    assert_eq!((&*c.title, &*c.spec), ("Outro título", "Outro pedido"));
+    assert_eq!(c.depends_on, [42]);
+}
+
+#[test]
+fn a_worker_reads_the_same_request_while_it_works() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 12, "card-edit");
+    w.board.edit.title.replace_text("Outro");
+    w.board.edit.on.replace_text("EXA-40");
+    w.yes();
+    let sent = wrote(&host);
+    assert!(
+        matches!(&sent, Command::EditCard { title: None, depends_on: Some(on), .. } if on == &[40]),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_decision_is_written_in_the_open_card_and_stays_there_when_refused() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 14, "card-decide");
+    assert_eq!(w.surface, Some(Surface::Card(14)));
+    assert!(host.wrote().is_empty(), "there is nothing written yet");
+    w.board.decision.replace_text("Pode ir para o alto.");
+    host.set(Scenario::Refuses);
+    w.decide();
+    assert_eq!(w.board.decision.text, "Pode ir para o alto.");
+    // The notice of the refusal is still there, and says nothing about the next one.
+    host.set(Scenario::Board);
+    w.decide();
+    assert_eq!(w.model.notices.len(), 2);
+    assert_eq!(w.board.decision.text, "");
+    assert_eq!(w.told("Decisão registrada"), 1);
+    let sent = host.wrote().len();
+    w.decide();
+    assert_eq!(host.wrote().len(), sent, "it is not recorded twice");
+}
+
+#[test]
+fn a_form_that_was_taken_is_read_again_whatever_was_refused_before() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 41, "card-edit");
+    w.board.edit.title.replace_text("Outro título");
+    host.set(Scenario::Refuses);
+    w.yes();
+    host.set(Scenario::Board);
+    at(&mut w, 41, "card-edit");
+    assert_eq!(w.board.edit.title.text, "Outro título", "it is kept");
+    w.yes();
+    // The same kind of write, about the same card, is refused after it.
+    host.set(Scenario::Refuses);
+    at(&mut w, 41, "card-urgent");
+    host.set(Scenario::Board);
+    host.write(&Command::EditCard {
+        card: 41,
+        title: Some("O do agente".into()),
+        spec: None,
+        urgent: None,
+        depends_on: None,
+        model: None,
+        agent: None,
+    });
+    w.turn();
+    at(&mut w, 41, "card-edit");
+    assert_eq!(w.board.edit.title.text, "O do agente");
+    let sent = host.wrote().len();
+    w.yes();
+    assert_eq!(host.wrote().len(), sent, "nothing was changed");
+}
+
+#[test]
+fn a_decision_on_its_way_is_not_in_the_box_of_another_card() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 14, "card-decide");
+    w.board.decision.replace_text("Pode ir para o alto.");
+    host.set(Scenario::HoldsWrites);
+    w.decide();
+    w.surface = None;
+    w.turn();
+    w.surface = Some(Surface::Card(12));
+    w.turn();
+    assert_eq!(w.board.decision.text, "");
+    // Nor does its end take what is written there meanwhile.
+    w.board.decision.replace_text("Outra coisa.");
+    host.set(Scenario::Board);
+    host.release(false);
+    w.turn();
+    assert_eq!(w.told("Decisão registrada"), 1);
+    assert_eq!(w.board.decision.text, "Outra coisa.");
+}
+
+#[test]
+fn work_is_asked_for_from_the_board() {
+    let (host, mut w) = on_board(Scenario::Board);
+    let ask = moe_rune::actions::find("board-ask").unwrap();
+    assert!(ask.blocked(&w).is_some(), "no orchestrator is on");
+    w.act("board-orchestrator");
+    w.at_row = Some(A.into());
+    w.act("board-open");
+    w.board.ask.replace_text(" Um filtro por preço ");
+    w.act("board-ask");
+    let sent = wrote(&host);
+    assert!(
+        matches!(&sent, Command::Send { message, .. } if message == "Um filtro por preço"),
+        "{sent:?}"
+    );
+    assert_eq!(w.board.ask.text, "");
+    assert_eq!(w.told("Mensagem enviada"), 1);
+}
+
+#[test]
+fn from_another_computer_integrating_is_there_and_says_why_it_is_off() {
+    let host = TestHost::new(Scenario::Board);
+    let mut there = host.named("a");
+    there.open_host = None;
+    let mut w = Bare::new(window(vec![there]));
+    w.at_row = Some(A.into());
+    w.act("board-open");
+    w.board.at = Some(16);
+    let a = moe_rune::actions::find("card-integrate").unwrap();
+    assert!(a.is_listed(&w));
+    let why = a.blocked(&w).unwrap();
+    assert!(why.contains("computador"), "{why}");
+}
+
+#[test]
+fn a_card_let_go_over_a_lane_goes_there_and_one_with_a_worker_asks_first() {
+    let (host, mut w) = on_board(Scenario::Board);
+    w.drop_on_lane(41, Lane::Paused);
+    assert_eq!(lane(&w, Lane::Paused), [15, 41]);
+    w.drop_on_lane(12, Lane::Inbox);
+    assert_eq!(w.surface, Some(Surface::CardStop));
+    let before = host.wrote().len();
+    w.surface = None;
+    w.drop_on_lane(16, Lane::Ready);
+    assert_eq!(host.wrote().len(), before, "it is there already");
+}
+
+#[test]
+fn a_card_goes_before_another_in_the_line_and_one_let_go_where_it_was_stays() {
+    let (host, mut w) = on_board(Scenario::Board);
+    assert!(w.drop_on_card(41, 40));
+    assert_eq!(lane(&w, Lane::Inbox), [41, 40, 42]);
+    let before = host.wrote().len();
+    assert!(w.drop_on_card(41, 41) && w.drop_on_card(41, 40));
+    assert_eq!(host.wrote().len(), before);
+    // 42 waits for another card, so it has no place in the line: the lane is what takes it.
+    assert!(!w.drop_on_card(42, 40));
+    w.drop_on_lane(41, Lane::Inbox);
+    assert_eq!(lane(&w, Lane::Inbox), [40, 41, 42], "the end of the line");
+}
+
+#[test]
+fn a_member_let_go_over_the_wrong_lane_says_why_and_over_the_first_leaves_the_bundle() {
+    let (host, mut w) = on_board(Scenario::Board);
+    w.drop_on_lane(51, Lane::Ready);
+    assert_eq!(w.told("Quem anda é o pacote"), 1, "{:?}", w.model.notices);
+    assert_eq!(w.model.card_of(51).unwrap().lane, Lane::Building);
+    w.drop_on_lane(51, Lane::Inbox);
+    assert!(matches!(
+        wrote(&host),
+        Command::EditBundle { bundle: 50, remove, .. } if remove == [51]
+    ));
+    assert_eq!(w.model.card_of(51).unwrap().pack_id, None);
+    w.act("undo");
+    assert_eq!(w.model.card_of(51).unwrap().pack_id, Some(50));
+}
+
+#[test]
+fn picked_cards_go_in_a_new_bundle_or_in_one_that_waits_and_come_out() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 12, "card-open");
+    w.surface = None;
+    let pick = moe_rune::actions::find("card-pick").unwrap();
+    assert!(pick.blocked(&w).is_some(), "it has a worker");
+    at(&mut w, 40, "card-pick");
+    at(&mut w, 41, "card-bundle");
+    let Command::CreateBundle { title, cards, .. } = wrote(&host) else {
+        panic!("{:?}", host.wrote());
+    };
+    assert_eq!(cards, [40, 41]);
+    assert_eq!(title, "Pacote: Mostrar o frete antes do pagamento +1");
+    assert!(w.board.picked.is_empty());
+    assert!(!lane(&w, Lane::Inbox).contains(&40), "it is in the bundle");
+
+    at(&mut w, 42, "card-pick");
+    at(&mut w, board::BUNDLE, "card-join");
+    assert_eq!(w.model.card_of(42).unwrap().pack_id, Some(board::BUNDLE));
+    at(&mut w, 42, "card-take-out");
+    assert_eq!(w.model.card_of(42).unwrap().pack_id, None);
+    assert!(w.drop_on_card(42, board::BUNDLE));
+    assert_eq!(w.model.card_of(42).unwrap().pack_id, Some(board::BUNDLE));
+    // One of another bundle is refused, and the reason is said.
+    assert!(w.drop_on_card(51, board::BUNDLE));
+    assert_eq!(w.told("fora de outro pacote"), 1);
+    assert_eq!(w.model.card_of(51).unwrap().pack_id, Some(50));
+}
+
+#[test]
+fn a_frame_of_the_open_design_is_linked_to_the_card() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 41, "card-design");
+    let (_, frames) = w.model.frames.as_ref().unwrap();
+    assert_eq!(frames.load.shown().unwrap().frames.len(), 3);
+    w.link("loja", 9);
+    assert!(matches!(wrote(&host), Command::LinkDesign { card: 41, .. }));
+    assert_eq!(w.surface, None);
+    assert_eq!(w.model.card_of(41).unwrap().frames[0].frame, 9);
+    at(&mut w, 41, "card-design-seen");
+    assert_eq!(wrote(&host), Command::MarkDesignSeen { card: 41 });
+}
+
+#[test]
+fn a_card_is_dragged_with_the_pointer_to_the_lane_beside() {
+    let host = TestHost::new(Scenario::Board);
+    let mut rt: Runtime<State> =
+        app(window(vec![host.named("a")])).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+    run(&mut rt, 1.0);
+    rt.click("board-in-/exemplo/proj-a");
+    run(&mut rt, 1.0);
+    let middle = |rt: &Runtime<State>, key: &str| {
+        let all = rt.elements();
+        let e = all.iter().find(|e| e.key.as_deref() == Some(key));
+        let [x, y, w, h] = e.unwrap_or_else(|| panic!("no {key}")).visible;
+        (x + w / 2.0, y + h / 2.0)
+    };
+    let from = middle(&rt, "card-at-41");
+    let to = middle(&rt, "lane-validating");
+    rt.pointer_move(from.0, from.1);
+    rt.pointer_down(from.0, from.1);
+    for step in 1..=10 {
+        let part = step as f32 / 10.0;
+        let (x, y) = (to.0 - from.0, to.1 - from.1);
+        rt.pointer_move(from.0 + x * part, from.1 + y * part);
+        rt.frame(FRAME);
+    }
+    rt.pointer_up(to.0, to.1);
+    run(&mut rt, 0.5);
+    let moved = Command::MoveCard {
+        card: 41,
+        lane: Lane::Validating,
+        note: None,
+        depends_on: None,
+        project: None,
+    };
+    assert_eq!(host.wrote(), [moved]);
+    assert_eq!(rt.state.surface, None, "it was not a click");
+}

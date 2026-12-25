@@ -49,15 +49,26 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 })
         })
     });
+    let said = project
+        .into_iter()
+        .flatten()
+        .chain(title)
+        .chain(talk_menu(s, k, layer))
+        .collect();
+    let ends = ways(s, k, layer).into_iter();
+    let ends = ends.chain(super::session::folder(s, k, layer)).collect();
+    bar_of(s, k, layer, said, ends)
+}
+
+/// The bar over what is in the middle of the window: what it says, and what is at its end.
+pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, ends: Vec<El>) -> El {
     let said = row()
         .grow(1.0)
         .min_w(0.0)
         .px(SP_3)
         .gap(SP_2)
         .items_center()
-        .children(project.into_iter().flatten())
-        .children(title)
-        .children(talk_menu(s, k, layer));
+        .children(said);
     row()
         .key("bar")
         .w_full()
@@ -70,8 +81,7 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .then(|| super::sidebar::controls(s, k, layer)),
         )
         .child(said)
-        .children(ways(s, k, layer))
-        .children(super::session::folder(s, k, layer))
+        .children(ends)
 }
 
 /// The search, the plan and how much is drawn open.

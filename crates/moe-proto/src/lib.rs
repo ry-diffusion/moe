@@ -24,6 +24,7 @@ mod command;
 mod envelope;
 mod error;
 mod event;
+pub mod lanes;
 mod model;
 pub mod client;
 #[cfg(not(target_arch = "wasm32"))]

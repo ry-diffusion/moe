@@ -9,16 +9,19 @@ use moe_core::Img;
 use moe_core::say::TranscriptView;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
-    BlobData, BoardSnapshotReply, BranchesReply, Command, Composer, Draft, Envelope, ErrorCode,
-    Event as Wire, FoundItems, GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown,
-    Mentions, Notice as HostNotice, NoticesReply, Places, ProjectsReply, ProtoError, QueuedAction,
+    BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardView,
+    Command, Composer, DesignFrames, Draft, Envelope, ErrorCode, Event as Wire, FoundItems,
+    GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown, Mentions,
+    Notice as HostNotice, NoticesReply, Places, ProjectsReply, ProtoError, QueuedAction,
     QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
-    SessionStarted, SessionStatus, SessionsReply, TaskOutput, TasksReply, TranscriptPage, Watch,
+    SessionStarted, SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply,
+    TranscriptPage, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
 use crate::ask;
-use crate::cards::Cards;
+use crate::board::{self, Lanes, OpenCard};
+use crate::cards::{self, Cards};
 use crate::complete::Names;
 use crate::composer::Boxes;
 use crate::load::{Load, LoadError};
@@ -96,8 +99,16 @@ pub enum Read {
     Map(String),
     /// What the Host told the person lately.
     Notices,
-    /// Every card, for the codes in the words. Without them the words stay plain: no wait and no failure of theirs is shown.
+    /// Every card, for the board and for the codes in the words. Without them the words stay plain, and only the board says why.
     Cards,
+    /// A card with all of its words: the list of them has only their start.
+    Card(i64),
+    /// What happened to a card.
+    CardLog(i64),
+    /// The limits and the switches of the board of this project.
+    Board(String),
+    /// The frames of the design that is open in the program of designs, for a card of this project.
+    Frames(String),
     /// How the board of this project goes to GitHub.
     Github(String),
     /// What would go there and come back, with the choices as they are saved.
@@ -115,6 +126,9 @@ impl Read {
             },
             Read::Projects => Command::ListProjects,
             Read::Branches(project) => Command::ListBranches {
+                project: project.clone(),
+            },
+            Read::Frames(project) => Command::ListDesignFrames {
                 project: project.clone(),
             },
             Read::Places(project) => Command::ListPlaces {
@@ -172,6 +186,14 @@ impl Read {
                 card: None,
                 lanes: vec![],
                 all: Some(true),
+            },
+            Read::Card(card) => Command::GetCard {
+                card: *card,
+                project: None,
+            },
+            Read::CardLog(card) => Command::GetCardLog { card: *card },
+            Read::Board(project) => Command::GetBoardSettings {
+                project: project.clone(),
             },
             Read::Github(project) => Command::GetGithubBoard {
                 project: project.clone(),
@@ -252,6 +274,10 @@ impl<T> Default for Fetch<T> {
 }
 
 impl<T> Fetch<T> {
+    pub fn shown(&self) -> Option<&T> {
+        self.load.shown()
+    }
+
     pub(crate) fn begin(&mut self, attempt: Attempt, now: f64, patience: Patience) {
         self.load.begin(attempt);
         self.since = now;
@@ -382,7 +408,19 @@ pub struct Model {
     pub near_top: bool,
     /// The open conversation shows its end: what is new pushes the rest up, and nobody is reading further back.
     pub at_end: bool,
-    pub cards: Load<Cards>,
+    pub cards: Fetch<Cards>,
+    /// The same with the writes that were not answered yet. Only while there is one about a card.
+    cards_ahead: Option<Cards>,
+    /// The project whose board is on the screen, in the place of a conversation.
+    pub board: Option<String>,
+    /// What each of its lanes has, in the order it is drawn. The same `Arc` while nothing in them changes.
+    pub lanes: Arc<Lanes>,
+    pub lanes_rev: u64,
+    pub settings: Fetch<BoardSettings>,
+    /// The frames a card can be linked to, of the project they were asked for.
+    pub frames: Option<(String, Fetch<DesignFrames>)>,
+    /// The card that is open, over the board or over a conversation.
+    pub card: Option<OpenCard>,
     /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
     pub cards_rev: u64,
     /// Of the project asked for last ([`Event::Github`]).
@@ -412,6 +450,8 @@ pub struct Model {
     seq: Seq,
     asked: HashMap<RequestId, Asked>,
     count: u64,
+    /// The [`Pending::id`] of the last write that was asked for, also when it did not leave.
+    pub(crate) last_write: u64,
 }
 
 impl Default for Model {
@@ -458,7 +498,14 @@ impl Default for Model {
             seen: 0..0,
             near_top: false,
             at_end: true,
-            cards: Load::default(),
+            cards: Fetch::default(),
+            cards_ahead: None,
+            board: None,
+            lanes: Arc::default(),
+            lanes_rev: 0,
+            settings: Fetch::default(),
+            frames: None,
+            card: None,
             cards_rev: 0,
             github: Fetch::default(),
             dry_run: Fetch::default(),
@@ -478,6 +525,7 @@ impl Default for Model {
             seq: Seq::new(),
             asked: HashMap::new(),
             count: 0,
+            last_write: 0,
         }
     }
 }
@@ -526,6 +574,10 @@ pub enum Event {
     Failed(&'static str, String),
     /// The board of this project on GitHub is about to be read.
     Github(String),
+    /// Shows the board of this project.
+    Board(String),
+    /// This card is about to be read in full; `None` when it closes.
+    Card(Option<i64>),
     /// Sends what is in the box of the open conversation, to wait for the end of the turn when `true`.
     Submit(bool),
     /// Answers what the agent of the open conversation asks, or fills its form.
@@ -784,6 +836,7 @@ impl Model {
             }
             self.ahead = Some((projects, sessions));
         }
+        self.refresh_board();
         let look = self.look();
         let rows = tree::build(&look);
         let waiting = [Tab::Chats, Tab::Code].map(|tab| tree::waiting(&look, tab));
@@ -793,6 +846,37 @@ impl Model {
             self.rows = Arc::new(rows);
             self.rows_rev += 1;
         }
+    }
+
+    /// The cards as the person sees them: with what is on its way to the Host.
+    pub fn board_cards(&self) -> Option<&Cards> {
+        self.cards_ahead.as_ref().or(self.cards.shown())
+    }
+
+    pub fn card_of(&self, id: i64) -> Option<&cards::Card> {
+        self.board_cards()?.get(&id)
+    }
+
+    fn refresh_board(&mut self) {
+        self.cards_ahead = None;
+        let about = |p: &&Pending| writes::card_of(&p.command).is_some();
+        if let Some(cards) = self.cards.shown()
+            && self.pending.iter().any(|p| about(&p))
+        {
+            let mut ahead = cards.clone();
+            for p in self.pending.iter().filter(about) {
+                writes::apply_card(&p.command, Arc::make_mut(&mut ahead));
+            }
+            self.cards_ahead = Some(ahead);
+        }
+        let of = self.board.as_deref().zip(self.board_cards());
+        let lanes = of.map(|(project, cards)| board::lanes(project, cards));
+        let lanes = lanes.unwrap_or_default();
+        if *self.lanes != lanes {
+            self.lanes = Arc::new(lanes);
+        }
+        // A card may say something else in the same place, and a session at work moves its plan.
+        self.lanes_rev += 1;
     }
 
     /// When the screen has to look at the clock again. `None` when nothing is awaited, so a still window asks for no frame.
@@ -809,6 +893,11 @@ impl Model {
             self.told.due(),
             self.github.due(),
             self.dry_run.due(),
+            self.cards.due().filter(|_| self.board.is_some()),
+            self.settings.due(),
+            self.frames.as_ref().and_then(|f| f.1.due()),
+            self.card.as_ref().and_then(|c| c.full.due()),
+            self.card.as_ref().and_then(|c| c.log.due()),
             self.boxes.names.as_ref().and_then(Names::due),
             self.boxes.map.as_ref().and_then(|m| m.1.due()),
             self.tasks_at.filter(|_| self.may_ask_tasks()),
@@ -898,7 +987,22 @@ impl Model {
                 self.boxes.map = Some((key.clone(), of));
             }
             Read::Notices => self.told.begin(attempt, now, Patience::Quiet),
-            Read::Cards => self.cards.begin(attempt),
+            Read::Cards => self.cards.begin(attempt, now, Patience::Quiet),
+            Read::Card(id) => match self.card.as_mut().filter(|c| c.id == *id) {
+                Some(c) => c.full.begin(attempt, now, Patience::Quiet),
+                None => return Effects::none(),
+            },
+            Read::CardLog(id) => match self.card.as_mut().filter(|c| c.id == *id) {
+                Some(c) => c.log.begin(attempt, now, Patience::Quiet),
+                None => return Effects::none(),
+            },
+            Read::Board(_) => self.settings.begin(attempt, now, Patience::Quiet),
+            Read::Frames(project) => {
+                let mut of = self.frames.take().filter(|f| f.0 == *project);
+                let (_, frames) = of.get_or_insert_with(|| (project.clone(), Fetch::default()));
+                frames.begin(attempt, now, Patience::Quiet);
+                self.frames = of;
+            }
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
             Read::DryRun(_) => self.dry_run.begin(attempt, now, Patience::Waiting),
         }
@@ -940,7 +1044,7 @@ impl Model {
         // What was done there cannot be undone from here, and what was not answered never will be.
         self.notices.retain(|n| !matches!(n.end, End::Done { .. }));
         for p in lost {
-            self.tell(None, p.what, End::Unknown);
+            self.tell(p.id, None, p.what, End::Unknown);
         }
         self.projects = Fetch::default();
         self.sessions = Fetch::default();
@@ -948,7 +1052,11 @@ impl Model {
         self.older.clear();
         self.marks.clear();
         self.leave_talk();
-        self.cards = Load::default();
+        self.cards = Fetch::default();
+        self.board = None;
+        self.settings = Fetch::default();
+        self.frames = None;
+        self.card = None;
         self.forget_github();
         self.cards_rev += 1;
         self.asked.clear();
@@ -1201,7 +1309,7 @@ impl Model {
         }
         if self.sessions.load.is_offline() {
             effects.extend(self.ask(now, Read::Sessions));
-        } else if self.cards.is_offline() {
+        } else if self.cards.load.is_offline() {
             effects.extend(self.ask(now, Read::Cards));
         }
         if self.projects.load.is_offline() {
@@ -1209,6 +1317,26 @@ impl Model {
         }
         if self.told.load.is_offline() {
             effects.extend(self.ask(now, Read::Notices));
+        }
+        if let Some(project) = self
+            .board
+            .clone()
+            .filter(|_| self.settings.load.is_offline())
+        {
+            effects.extend(self.ask(now, Read::Board(project)));
+        }
+        let lost = self.frames.as_ref().filter(|f| f.1.load.is_offline());
+        if let Some(project) = lost.map(|f| f.0.clone()) {
+            effects.extend(self.ask(now, Read::Frames(project)));
+        }
+        if let Some(c) = &self.card {
+            let (id, full, log) = (c.id, c.full.load.is_offline(), c.log.load.is_offline());
+            if full {
+                effects.extend(self.ask(now, Read::Card(id)));
+            }
+            if log {
+                effects.extend(self.ask(now, Read::CardLog(id)));
+            }
         }
         let lost = self.branches.iter().filter(|(_, f)| f.load.is_offline());
         for project in lost.map(|(p, _)| p.clone()).collect::<Vec<_>>() {
@@ -1476,14 +1604,38 @@ impl Model {
                 self.dry_run.load.finish(attempt, run)
             }
             Read::Cards => {
-                let cards = answer
-                    .and_then(decode::<BoardSnapshotReply>)
-                    .map(|r| Arc::new(r.cards.into_iter().map(|c| (c.id, c.into())).collect()));
+                let cards = answer.and_then(decode::<BoardSnapshotReply>).map(|r| {
+                    Arc::new(
+                        r.cards
+                            .into_iter()
+                            .map(|c| (c.id, cards::known(c)))
+                            .collect(),
+                    )
+                });
                 if let Err(error) = &cards {
                     tracing::info!(?error, "no cards: their codes stay plain words");
                 }
                 self.cards_rev += 1;
-                self.cards.finish(attempt, cards)
+                self.cards.load.finish(attempt, cards)
+            }
+            Read::Card(id) => {
+                let card = answer.and_then(decode::<CardView>).map(cards::known);
+                let open = self.card.as_mut().filter(|c| c.id == *id);
+                open.is_some_and(|c| c.full.load.finish(attempt, card))
+            }
+            Read::CardLog(id) => {
+                let log = answer.and_then(decode::<CardLog>).map(|l| l.entries);
+                let open = self.card.as_mut().filter(|c| c.id == *id);
+                open.is_some_and(|c| c.log.load.finish(attempt, log))
+            }
+            Read::Board(_) => {
+                let settings = answer.and_then(decode::<BoardSettings>);
+                self.settings.load.finish(attempt, settings)
+            }
+            Read::Frames(project) => {
+                let frames = answer.and_then(decode::<DesignFrames>);
+                let of = self.frames.as_mut().filter(|f| f.0 == *project);
+                of.is_some_and(|f| f.1.load.finish(attempt, frames))
             }
         };
         if !taken {
@@ -1541,7 +1693,7 @@ impl Model {
         due
     }
 
-    fn tell(&mut self, until: Option<f64>, what: &'static str, end: End) {
+    fn tell(&mut self, write: u64, until: Option<f64>, what: &'static str, end: End) {
         self.count += 1;
         // One thing at a time can be undone: the last. What cannot be undone does not take that away.
         if let End::Done { undo } = &end {
@@ -1553,6 +1705,7 @@ impl Model {
         }
         self.notices.push(Notice {
             id: self.count,
+            write,
             what,
             end,
             until,
@@ -1567,15 +1720,21 @@ impl Model {
     /// `back`: whether it can be undone.
     pub(crate) fn write(&mut self, now: f64, command: Command, back: bool) -> Effects<Effect> {
         let what = writes::what(&command, self.listed());
+        self.count += 1;
+        let write = self.count;
+        self.last_write = write;
         if self.cut_off() {
             self.refuse(&command);
-            self.tell(None, what, End::NotSent);
+            self.tell(write, None, what, End::NotSent);
             return Effects::one(Effect::Redraw);
         }
         let grouped = self.grouped().unwrap_or(&NOTHING);
-        let undo = writes::undo(&command, grouped, self.listed()).filter(|_| back);
-        self.count += 1;
-        let write = self.count;
+        let undo = writes::undo(&command, grouped, self.listed())
+            .or_else(|| {
+                let full = self.card.as_ref().and_then(|c| c.full.shown());
+                writes::undo_card(&command, self.board_cards()?, full)
+            })
+            .filter(|_| back);
         if let Command::EditSidebar {
             edit: LayoutOp::MoveGroup(..) | LayoutOp::DeleteGroup(_),
         } = &command
@@ -1699,7 +1858,7 @@ impl Model {
             _ => {}
         }
         let error = match answer {
-            Ok(reply) => return self.done(now, command, what, undo, reply),
+            Ok(reply) => return self.done(now, write, command, what, undo, reply),
             Err(error) => error,
         };
         tracing::info!(write, ?error, "a write was not done");
@@ -1713,16 +1872,16 @@ impl Model {
             {
                 self.boxes.kept = Some(*message);
             }
-            self.tell(None, what, End::Refused(error));
+            self.tell(write, None, what, End::Refused(error));
         } else if !left || writes::leaves_no_trace(&command) {
-            self.tell(None, what, End::NotSent);
+            self.tell(write, None, what, End::NotSent);
         } else {
             // It may have arrived before the connection fell: only the lists can tell, and nothing sends it twice.
             self.unsure = true;
             if let Command::SwitchBranch { project, .. } = &command {
                 self.branches.remove(project);
             }
-            self.tell(None, what, End::Unknown);
+            self.tell(write, None, what, End::Unknown);
         }
         Effects::one(Effect::Redraw)
     }
@@ -1730,6 +1889,7 @@ impl Model {
     fn done(
         &mut self,
         now: f64,
+        write: u64,
         command: Command,
         what: &'static str,
         undo: Option<Command>,
@@ -1743,6 +1903,16 @@ impl Model {
         let projects = self.projects.load.shown_mut().unwrap_or(&mut nothing);
         writes::apply(&command, what, projects, sessions);
         let mut effects = Effects::one(Effect::Redraw);
+        if let Some(id) = writes::card_of(&command) {
+            // The Host tells the change as well, before or after this.
+            if let Some(cards) = self.cards.load.shown_mut() {
+                writes::apply_card(&command, Arc::make_mut(cards));
+                self.cards_rev += 1;
+            }
+            if self.card.as_ref().is_some_and(|c| c.id == id) {
+                effects.extend(self.ask_card(now, id));
+            }
+        }
         self.chosen(&command);
         match command {
             Command::NewSession { .. }
@@ -1764,7 +1934,7 @@ impl Model {
                 Err(error) => {
                     tracing::warn!(?error, "a conversation came back unreadable");
                     let error = ProtoError::new(ErrorCode::Internal, "unreadable answer");
-                    self.tell(None, what, End::Refused(error));
+                    self.tell(write, None, what, End::Refused(error));
                     return effects;
                 }
             },
@@ -1774,6 +1944,24 @@ impl Model {
                 Err(error) => tracing::warn!(?error, "a message came back unreadable"),
             },
             Command::DeleteSessions { ref session_ids } => self.forget(session_ids),
+            // Where it ended is only in the answer: it may wait in line, or for somebody to accept the consequences.
+            Command::StartCard { .. } | Command::QueueCard { .. } => {
+                let state = decode::<CardStart>(reply).map(|c| c.state);
+                let said = match state {
+                    Ok(StartState::Held) => Some(writes::CARD_HELD),
+                    Ok(StartState::Queued) if undo.is_none() => Some(writes::CARD_QUEUED),
+                    _ => None,
+                };
+                if let Some(what) = said {
+                    self.tell(
+                        write,
+                        Some(now + UNDO_AFTER),
+                        what,
+                        End::Done { undo: None },
+                    );
+                    return effects;
+                }
+            }
             // What was saved is what the next answers are about.
             Command::SetGithubBoard {
                 ref project,
@@ -1815,8 +2003,10 @@ impl Model {
             }
             _ => {}
         }
-        if undo.is_some() || writes::is_told(&command) {
-            self.tell(Some(now + UNDO_AFTER), what, End::Done { undo });
+        // Sent from the board: no conversation on the screen shows it.
+        let unseen = matches!(command, Command::Send { .. }) && self.board.is_some();
+        if undo.is_some() || unseen || writes::is_told(&command) {
+            self.tell(write, Some(now + UNDO_AFTER), what, End::Done { undo });
         }
         effects
     }
@@ -1906,10 +2096,29 @@ impl Model {
         }
     }
 
+    fn ask_card(&mut self, now: f64, id: i64) -> Effects<Effect> {
+        let mut effects = self.ask(now, Read::Card(id));
+        effects.extend(self.ask(now, Read::CardLog(id)));
+        effects
+    }
+
+    /// Shows the board of this project in the place of the conversation, which is then the one to go back to.
+    fn show_board(&mut self, now: f64, project: String) -> Effects<Effect> {
+        if let Some(left) = self.open.take() {
+            self.back.push(left);
+            self.forward.clear();
+            self.leave_talk();
+        }
+        self.board = Some(project.clone());
+        self.settings = Fetch::default();
+        self.ask(now, Read::Board(project))
+    }
+
     /// Shows this conversation, without a word about how it was reached.
     fn show(&mut self, now: f64, id: String) -> Effects<Effect> {
         self.finished.remove(&id);
         self.leave_talk();
+        self.board = None;
         self.open = Some(id.clone());
         // Its box is there from now on, empty or as it was left.
         self.draft_mut();
@@ -2087,15 +2296,20 @@ impl Model {
                 self.ask(now, Read::Conversation(session_id))
             }
             Wire::CardChanged { card } => {
-                let (id, card) = (card.id, card.into());
+                let (id, card) = (card.id, cards::known(card));
                 let new = self
                     .cards
+                    .load
                     .shown_mut()
                     .filter(|cards| cards.get(&id) != Some(&card));
                 let changed = new.is_some();
                 if let Some(cards) = new {
                     Arc::make_mut(cards).insert(id, card);
                     self.cards_rev += 1;
+                }
+                // What it says in full, and what happened to it, are others now.
+                if changed && self.card.as_ref().is_some_and(|c| c.id == id) {
+                    return self.ask_card(now, id);
                 }
                 redraw(changed)
             }
@@ -2299,7 +2513,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             Effects::one(Effect::Redraw)
         }
         Event::Did(what) => {
-            m.tell(Some(now + UNDO_AFTER), what, End::Done { undo: None });
+            m.tell(0, Some(now + UNDO_AFTER), what, End::Done { undo: None });
             Effects::one(Effect::Redraw)
         }
         Event::Peek(id) => {
@@ -2317,12 +2531,26 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
         }
         Event::Failed(what, why) => {
             let error = ProtoError::new(ErrorCode::Internal, why);
-            m.tell(None, what, End::Refused(error));
+            m.tell(0, None, what, End::Refused(error));
             Effects::one(Effect::Redraw)
         }
         Event::Github(project) => {
             m.forget_github();
             m.ask(now, Read::Github(project))
+        }
+        Event::Board(project) => {
+            if m.board.as_ref() == Some(&project) {
+                return Effects::none();
+            }
+            m.show_board(now, project)
+        }
+        Event::Card(None) => {
+            m.card = None;
+            Effects::one(Effect::Redraw)
+        }
+        Event::Card(Some(id)) => {
+            m.card = Some(OpenCard::new(id));
+            m.ask_card(now, id)
         }
         Event::Submit(later) => m.submit(now, later),
         Event::Halt => m.halt(now),
@@ -2401,6 +2629,12 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.boxes.names.as_mut().is_some_and(|n| n.tick(now));
             changed |= m.boxes.map.as_mut().is_some_and(|f| f.1.tick(now));
             changed |= m.github.tick(now) | m.dry_run.tick(now);
+            changed |= m.cards.tick(now) && m.board.is_some();
+            changed |= m.settings.tick(now);
+            changed |= m.frames.as_mut().is_some_and(|f| f.1.tick(now));
+            if let Some(c) = &mut m.card {
+                changed |= c.full.tick(now) | c.log.tick(now);
+            }
             for p in &mut m.pending {
                 changed |= grow(&mut p.patience, now - p.since);
             }

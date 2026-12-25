@@ -141,6 +141,8 @@ pub(super) struct Ask {
     pub lost: String,
     pub yes: String,
     pub act: fn(&mut State, &mut Tx),
+    /// It ends something that does not come back.
+    pub danger: bool,
 }
 
 pub(super) fn questions(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
@@ -161,6 +163,7 @@ pub(super) fn questions(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f
             lost: i.ta("ask-delete-lost", &[("n", these.len().into())]),
             yes: i.t("act-session-delete"),
             act: |s, tx| session::delete(s, tx),
+            danger: true,
         },
         Ask {
             surface: Surface::Replace,
@@ -172,6 +175,7 @@ pub(super) fn questions(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f
             ),
             yes: i.t("ask-replace-yes"),
             act: session::replace,
+            danger: true,
         },
     ];
     for ask in all {
@@ -192,12 +196,15 @@ pub(super) fn question(
 ) {
     let i = &s.i18n;
     let open = s.surface == Some(ask.surface) && about;
-    let shut = |s: &mut State| s.surface = None;
+    let shut = |s: &mut State| crate::board::shut(s);
+    let look = if ask.danger {
+        ButtonVariant::Danger
+    } else {
+        ButtonVariant::Submit
+    };
     dialog(k, layer, window, ask.key, &ask.title, open, |d| {
         let no = Button::new(i.t("ask-cancel")).on_press(shut);
-        let yes = Button::new(ask.yes)
-            .variant(ButtonVariant::Danger)
-            .on_press(ask.act);
+        let yes = Button::new(ask.yes).variant(look).on_press(ask.act);
         let ends = row()
             .gap(SP_2)
             .child(button(k, &format!("{}-no", ask.key), no).press_on_return())

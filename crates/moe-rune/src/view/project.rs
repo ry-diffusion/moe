@@ -144,6 +144,7 @@ pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         lost: s.i18n.t("ask-remove-project-lost"),
         yes: s.i18n.t("act-project-remove"),
         act: |s, tx| project::remove(s, tx.clock()),
+        danger: true,
     };
     question(
         s,
@@ -216,7 +217,7 @@ fn places(s: &State, k: &Kit) -> El {
 }
 
 /// What a sheet has of `read`: what it shows, or why there is nothing yet. An older answer stays under any trouble with a newer one.
-fn of_read<T>(
+pub(super) fn of_read<T>(
     s: &State,
     k: &Kit,
     asked: Option<&Fetch<T>>,
@@ -333,7 +334,7 @@ const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
 /// How long ago this was, in the words of the current interface.
-fn ago(s: &State, at: i64) -> String {
+pub(super) fn ago(s: &State, at: i64) -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(at, |d| i64::try_from(d.as_secs()).unwrap_or(at));
     let past = (now - at).max(0);
@@ -348,11 +349,11 @@ fn ago(s: &State, at: i64) -> String {
 }
 
 fn shut(s: &mut State) {
-    s.surface = None;
+    crate::board::shut(s);
 }
 
 /// Cancel and the button that saves, which is off while there is a reason not to.
-fn ends(s: &State, k: &Kit, of: &str, off: bool, save: fn(&mut State, &mut Tx)) -> El {
+pub(super) fn ends(s: &State, k: &Kit, of: &str, off: bool, save: fn(&mut State, &mut Tx)) -> El {
     let no = Button::new(s.i18n.t("proj-cancel"))
         .variant(ButtonVariant::Ghost)
         .on_press(shut);

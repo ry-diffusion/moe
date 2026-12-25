@@ -295,7 +295,7 @@ fn a_member_whose_bundle_is_not_drawn_stays_in_its_lane(cx: &mut TestAppContext)
     let project = "/nonexistent/697-undrawn";
     let (pack, members, _) = bundle_of(&m, vcx, project, 1, 0);
     put_in_lane(&m, vcx, pack, "done");
-    for i in 0..moe_ui::board::DONE_LANE_MAX {
+    for i in 0..moe_proto::lanes::DONE_LANE_MAX {
         let id = new_card(project, &format!("old {i}"));
         put_in_lane(&m, vcx, id, "done");
     }
@@ -316,7 +316,7 @@ fn taking_a_member_out_while_the_bundle_builds_is_what_the_mcp_does(cx: &mut Tes
     // The MCP's way, on the first member.
     let said = moe_host::store::with("test: mcp remove", |db| Ok(moe_host::orchestra::bundle::apply_edit(db, &moe_host::orchestra::project_key(std::path::Path::new(project)), &moe_host::orchestra::bundle::BundleEdit::Change { pack, add: vec![], remove: vec![members[0]], note: None }))).unwrap();
     // The board's, on the second.
-    m.update(vcx, |m, cx| m.run_board_act(std::path::Path::new(project), moe_ui::board::BoardAct::Bundle(moe_ui::board::BundleOp::Remove { pack, card: members[1] }), cx));
+    m.update(vcx, |m, cx| m.run_board_act(std::path::Path::new(project), moe_ui::board::BoardAct::Bundle(moe_proto::lanes::BundleOp::Remove { pack, card: members[1] }), cx));
     settle(&m, vcx);
     moe_host::store::flush();
     assert_eq!(said.is_ok(), pack_of(members[0]).is_none(), "the MCP: {said:?}");

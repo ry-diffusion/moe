@@ -7,21 +7,27 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use moe_acp::AgentKind;
+use moe_core::consequences::Report;
 use moe_core::notice::{APP, Color, Notification, Progress};
 use moe_core::tasks::record::Record;
 use moe_core::{Artifact, FileKind, FileRef, Img, Item, Level, ToolStatus};
+use moe_db::{Card, NewCard};
 use moe_host::actor::HostActor;
+use moe_host::board::build_board_snapshot;
 use moe_host::host::Host;
 use moe_host::hub::{Hub, Transport};
+use moe_host::orchestra::state::DiffRevision;
+use moe_host::orchestra::{self, Shown};
 use moe_host::session::Session;
-use moe_host::{checkpoint, run_task};
+use moe_host::{checkpoint, run_task, store};
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link, Refusal};
-use moe_proto::{Command, Envelope, Reason, RequestId, Slot};
+use moe_proto::{Command, Envelope, Lane, Reason, RequestId, Slot};
 use moe_rune::actions::ACTIONS;
 use moe_rune::acts::{Disk, Job};
 use moe_rune::app::{Connection, State, Surface};
 use moe_rune::bare::Bare;
+use moe_rune::cards;
 use moe_rune::model::Event;
 use moe_rune::tree::{Filter, Tab, project_key, running, session_key};
 use moe_rune::writes::End;
@@ -131,6 +137,19 @@ impl Moe {
             let all = h.sidebar_layout.groups.iter();
             all.map(|g| g.name.clone()).collect()
         })
+    }
+
+    /// Reads the board again and tells who follows it, as the program around the Host does after a change.
+    fn board(&self) {
+        store::flush();
+        let snap = store::with("test: board", |db| build_board_snapshot(db)).unwrap();
+        let hub = self.hub.clone();
+        let tell = move |h: &mut Host| {
+            for card in h.apply_board_snapshot(snap, false).cards {
+                hub.card_changed(h.card_view(&card, &Shown::Lean));
+            }
+        };
+        self.actor.handle().test_call("board", tell).unwrap();
     }
 
     fn last_sent(&self) -> Command {
@@ -256,6 +275,7 @@ fn scenario() {
     sessions(&mut p, &moe, &one, &two);
     projects(&mut p, &moe, &path_a);
     groups(&mut p, &moe, &path_a, &path_b);
+    boards(&mut p, &moe, &a);
 
     let missing: Vec<_> = ACTIONS.iter().map(|a| a.id).collect();
     let missing: Vec<_> = missing.iter().filter(|id| !p.did.contains(*id)).collect();
@@ -872,6 +892,296 @@ fn groups(p: &mut Person, moe: &Moe, a: &str, b: &str) {
     p.taken("project-remove");
     let b = PathBuf::from(b);
     assert!(moe.host(move |h| !h.projects.contains(&b)));
+}
+
+/// A card in the first lane of this project, with its report on file: nothing is left to compute before it starts.
+fn a_card(dir: &Path, title: &str, report: &Report) -> i64 {
+    let new = NewCard {
+        project: dir.display().to_string(),
+        title: title.into(),
+        spec: "O que se pede".into(),
+        ..NewCard::default()
+    };
+    let id = store::with("test: add card", move |db| db.add_card(&new)).unwrap();
+    reported(id, report);
+    id
+}
+
+/// The report is of the card's words: new words ask for a new one.
+fn reported(id: i64, report: &Report) {
+    let json = serde_json::to_string(report).unwrap();
+    let put = move |db: &mut moe_db::Db| {
+        let rev = orchestra::consequences::spec_key(&db.card(id)?);
+        db.set_consequences(id, "spec", &rev, &json)
+    };
+    store::with("test: report", put).unwrap();
+}
+
+fn stored(id: i64) -> Card {
+    store::flush();
+    store::with("test: card", move |db| db.card(id)).unwrap()
+}
+
+/// Its log. The Host answers a write before the line about it is there.
+fn logged(id: i64) -> Vec<moe_db::CardEvent> {
+    store::flush();
+    store::with("test: log", move |db| db.events(id)).unwrap()
+}
+
+/// The card is as told on the screen.
+#[track_caller]
+fn seen(p: &mut Person, moe: &Moe, id: i64, what: &str, so: impl Fn(&cards::Card) -> bool) {
+    moe.board();
+    p.until(what, |w| w.model.card_of(id).is_some_and(&so));
+}
+
+/// The board of a project whose base is the branch it is on. What starts has no agent to run: the card, its branch and its session are what
+/// is looked at.
+fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
+    let git = |args: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        assert!(
+            git.arg("-C")
+                .arg(dir)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    std::fs::create_dir_all(dir.join(".moe")).unwrap();
+    let rules = "gates = \"true\"\nmin_free_gb = 0\n";
+    std::fs::write(dir.join(".moe/worktree.toml"), rules).unwrap();
+    git(&["config", "commit.gpgsign", "false"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "rules"]);
+    orchestra::set_base_branch(dir, "outra");
+    orchestra::queue::set_queue_enabled(dir, true);
+
+    let calm = Report::default();
+    let grave = Report {
+        irreversible: true,
+        ..Report::default()
+    };
+    let one = a_card(dir, "Primeiro", &calm);
+    let last = a_card(dir, "Segundo", &calm);
+    let waits = a_card(dir, "Terceiro", &grave);
+    let project = dir.display().to_string();
+    p.w.surface = None;
+    p.on(&project_key(&project));
+    p.starts("board-open");
+    assert_eq!(p.w.model.board.as_deref(), Some(project.as_str()));
+    p.w.at_row = None;
+    seen(p, moe, waits, "the cards", |_| true);
+    p.starts("board-details");
+    assert!(p.w.board.details);
+    p.starts("board-paused");
+    assert!(p.w.board.paused_open);
+
+    p.w.board.at = Some(one);
+    p.starts("card-open");
+    assert_eq!(p.w.surface, Some(Surface::Card(one)));
+    p.until("the whole card", |w| {
+        let open = w.model.card.as_ref();
+        open.is_some_and(|c| c.full.shown().is_some() && c.log.shown().is_some())
+    });
+    p.w.surface = None;
+    p.starts("card-decide");
+    assert_eq!(p.w.surface, Some(Surface::Card(one)));
+    p.w.board.decision.replace_text("Sem biblioteca nova");
+    p.w.decide();
+    p.taken("card-decide");
+    let log = logged(one);
+    let decided = |e: &moe_db::CardEvent| e.kind == "decision" && e.text == "Sem biblioteca nova";
+    assert!(log.iter().any(decided), "{log:?}");
+    p.does("card-urgent");
+    assert!(stored(one).urgent);
+    p.starts("card-edit");
+    p.until("what the card says", |w| {
+        !w.board.edit.title.text.is_empty()
+    });
+    p.w.board.edit.title.replace_text("Outro título");
+    p.w.yes();
+    p.taken("card-edit");
+    assert_eq!(stored(one).title, "Outro título");
+    reported(one, &calm);
+    p.w.surface = None;
+    p.w.turn();
+
+    p.w.board.at = Some(last);
+    p.starts("card-move");
+    assert_eq!(p.w.surface, Some(Surface::Card(last)));
+    p.w.go(Lane::Paused);
+    p.taken("card-move");
+    assert_eq!(stored(last).lane, "paused");
+    p.w.go(Lane::Inbox);
+    p.taken("back in the first lane");
+    p.w.surface = None;
+    p.w.turn();
+    p.w.board.at = Some(last);
+    p.does("card-last");
+    seen(p, moe, last, "the end of the line", |c| {
+        c.queue_place == Some(3)
+    });
+    p.does("card-next");
+    seen(p, moe, last, "the next one", |c| c.queue_place == Some(1));
+
+    let issue = move |db: &mut moe_db::Db| db.set_github_seen(last, Some(7), "{}");
+    store::with("test: issue", issue).unwrap();
+    seen(p, moe, last, "its issue", |c| c.issue == Some(7));
+    let public = stored(last).public_spec;
+    p.does("card-public");
+    assert_ne!(stored(last).public_spec, public);
+
+    bundles(p, moe, dir);
+    designs(p, moe, last);
+
+    p.w.board.at = Some(waits);
+    p.starts("card-accept");
+    p.w.yes();
+    p.taken("card-accept");
+    let ends = logged(waits);
+    assert!(ends.len() > 1, "it is in its log: {ends:?}");
+
+    p.w.board.at = Some(one);
+    p.does("card-start");
+    seen(p, moe, one, "a worker", |c| c.worker.is_some());
+    p.w.board.at = Some(one);
+    let can = moe_rune::actions::find("card-session").unwrap();
+    p.until("its session", |w| can.blocked(w).is_none());
+    p.starts("card-session");
+    assert_eq!(p.w.model.open, stored(one).session_key);
+    p.w.send(Event::Board(project.clone()));
+    p.w.board.at = Some(one);
+    p.starts("card-stop");
+    assert_eq!(p.w.surface, Some(Surface::CardStop));
+    p.w.yes();
+    p.taken("card-stop");
+    let stopped = stored(one);
+    assert_eq!(
+        (stopped.lane.as_str(), stopped.session_key),
+        ("inbox", None)
+    );
+
+    // Its branch is there, so it can be checked.
+    let ask = move |db: &mut moe_db::Db| db.move_card(one, "needs_you", None, None);
+    store::with("test: asks", ask).unwrap();
+    seen(p, moe, one, "it asks", |c| {
+        c.lane == Lane::NeedsYou && c.branch.is_some()
+    });
+    p.w.board.at = Some(one);
+    p.does("card-retry");
+    let log = logged(one);
+    assert!(log.iter().any(|e| e.text.contains("validating")), "{log:?}");
+
+    git(&["checkout", "-qb", "feat"]);
+    std::fs::write(dir.join("novo.txt"), "novo").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "novo"]);
+    git(&["checkout", "-q", "outra"]);
+    let ready = is_ready(p, moe, dir);
+    p.w.board.at = Some(ready);
+    p.starts("card-integrate");
+    p.w.yes();
+    p.taken("card-integrate");
+    let there = dir.join("novo.txt");
+    p.until("the branch on the base", |_| there.is_file());
+
+    p.w.surface = None;
+    p.until("its orchestrator", |w| {
+        let ask = moe_rune::actions::find("board-ask").unwrap();
+        ask.blocked(w).is_none()
+    });
+    p.w.board.ask.replace_text("Um filtro por preço");
+    p.does("board-ask");
+    let words = |c: &Command| matches!(c, Command::Send { message, .. } if message == "Um filtro por preço");
+    assert_eq!(moe.times_sent(words), 1);
+    p.does("board-orchestrator");
+    assert!(p.w.model.open.is_some() && p.w.model.board.is_none());
+}
+
+/// Two cards are put together, a third joins and leaves.
+fn bundles(p: &mut Person, moe: &Moe, dir: &Path) {
+    let calm = Report::default();
+    let [a, b, c] = ["Um", "Outro", "Mais um"].map(|t| a_card(dir, t, &calm));
+    seen(p, moe, c, "the new cards", |_| true);
+    p.w.board.at = Some(a);
+    p.starts("card-pick");
+    p.w.board.at = Some(b);
+    p.does("card-bundle");
+    let pack = stored(a).pack_id.unwrap();
+    assert_eq!(stored(b).pack_id, Some(pack));
+    seen(p, moe, pack, "the bundle", |c| c.bundle);
+    p.w.board.at = Some(c);
+    p.w.act("card-pick");
+    p.w.board.at = Some(pack);
+    p.does("card-join");
+    seen(p, moe, c, "in the bundle", |c| c.pack_id == Some(pack));
+    p.w.board.at = Some(c);
+    p.does("card-take-out");
+    assert_eq!(stored(c).pack_id, None);
+    seen(p, moe, c, "out of it", |c| c.pack_id.is_none());
+    // A member goes nowhere alone, and the Host says so.
+    p.w.drop_on_lane(a, Lane::Ready);
+    assert_eq!(
+        p.refused("a member on another lane"),
+        Some(Reason::CardInBundle)
+    );
+    seen(p, moe, a, "where it was", |c| c.lane == Lane::Inbox);
+    p.w.drop_on_card(c, pack);
+    p.taken("a card on the bundle");
+    assert_eq!(stored(c).pack_id, Some(pack));
+    p.w.drop_on_card(c, pack);
+    assert_eq!(p.refused("the same again"), Some(Reason::BundleRefused));
+    seen(p, moe, c, "still in it", |c| c.pack_id == Some(pack));
+}
+
+/// There may be no program of designs here: the frames are read or the reason is said, and one is linked by its number.
+fn designs(p: &mut Person, moe: &Moe, card: i64) {
+    p.w.board.at = Some(card);
+    p.starts("card-design");
+    assert_eq!(p.w.surface, Some(Surface::CardDesign));
+    p.until("the frames, or why not", |w| {
+        let asked = w.model.frames.as_ref();
+        asked.is_some_and(|(_, f)| f.load.shown().is_some() || f.load.error().is_some())
+    });
+    p.w.link("loja", 12);
+    p.taken("card-design");
+    seen(p, moe, card, "its frame", |c| c.frames.len() == 1);
+    p.w.board.at = Some(card);
+    p.does("card-design-seen");
+}
+
+/// A card that is ready on the branch `feat`, with what it changes already read.
+fn is_ready(p: &mut Person, moe: &Moe, dir: &Path) -> i64 {
+    let report = Report {
+        sensitive: Some(false),
+        ..Report::default()
+    };
+    let id = a_card(dir, "Pronto", &report);
+    let rev = DiffRevision::for_branches(dir, "outra", "feat").unwrap();
+    let (key, json) = (rev.key(), serde_json::to_string(&report).unwrap());
+    let put = move |db: &mut moe_db::Db| {
+        db.move_card(id, "ready", None, None)?;
+        db.set_consequences(id, "diff", &key, &json)
+    };
+    store::with("test: ready", put).unwrap();
+    moe.board();
+    let card = Card {
+        branch: Some("feat".into()),
+        ..stored(id)
+    };
+    let hub = moe.hub.clone();
+    let tell = move |h: &mut Host| {
+        h.put_card_in_cache(&card);
+        h.consequences.resolved.insert(id, rev);
+        hub.card_changed(h.card_view(&card, &Shown::Lean));
+    };
+    moe.actor.handle().test_call("ready", tell).unwrap();
+    p.until("it is ready", |w| {
+        w.model.card_of(id).is_some_and(|c| c.lane == Lane::Ready)
+    });
+    id
 }
 
 #[test]

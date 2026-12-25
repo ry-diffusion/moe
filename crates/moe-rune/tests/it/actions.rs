@@ -134,6 +134,7 @@ fn ready_for(id: &str) -> Runtime<State> {
     let host = TestHost::new(match id.split('-').next() {
         Some("run" | "watch") => Scenario::Cards,
         Some("artifact" | "file" | "files" | "picture") => Scenario::Things,
+        Some("board" | "card") => Scenario::Board,
         _ => Scenario::Ready,
     });
     match id {
@@ -182,6 +183,39 @@ fn ready_for(id: &str) -> Runtime<State> {
             rt.state.at_row = Some("project-/exemplo/proj-b".into());
         }
         "project-new" | "project-add" | "group-new" => {}
+        "board-open" => rt.state.at_row = Some("project-/exemplo/proj-a".into()),
+        _ if id.starts_with("board-") || id.starts_with("card-") => {
+            if id == "board-ask" {
+                leads(&host, &mut rt);
+            }
+            if id == "card-join" {
+                host.write(&Command::CreateBundle {
+                    project: "/exemplo/proj-a".into(),
+                    title: "Um pacote".into(),
+                    spec: String::new(),
+                    cards: vec![40],
+                });
+            }
+            rt.click("board-in-/exemplo/proj-a");
+            run(&mut rt, 1.0);
+            rt.state.board.at = Some(match id {
+                "card-start" | "card-next" | "card-last" | "card-public" | "card-design"
+                | "card-pick" | "card-bundle" => 41,
+                "card-take-out" => 51,
+                "card-join" => moe_rune::fixture::board::BUNDLE,
+                "card-accept" => 14,
+                "card-integrate" => 16,
+                _ => 12,
+            });
+            // All the lanes do not fit.
+            match id {
+                "card-join" => rt.state.board.picked = [41].into(),
+                "board-paused" => rt.click("sidebar-toggle"),
+                "card-integrate" | "card-accept" => rt.wheel_xy(700.0, 600.0, -2000.0, 0.0),
+                _ => {}
+            }
+            run(&mut rt, 0.5);
+        }
         "group-up" | "group-down" => {
             for name in ["Um", "Dois"] {
                 let edit = moe_proto::LayoutOp::CreateGroup(name.into());
@@ -198,11 +232,7 @@ fn ready_for(id: &str) -> Runtime<State> {
         }
         _ if id.starts_with("group-") => rt.state.at_row = Some("section-0".into()),
         _ if id.starts_with("project-") => {
-            // This one has its orchestrator.
-            let mut session = moe_rune::fixture::session(1);
-            session.place.as_mut().unwrap().role = "coordinator".into();
-            host.emit(moe_proto::Event::SessionUpserted { session });
-            run(&mut rt, 0.2);
+            leads(&host, &mut rt);
             rt.state.at_row = Some("project-/exemplo/proj-a".into());
         }
         "session-unarchive" => {
@@ -229,8 +259,19 @@ fn ready_for(id: &str) -> Runtime<State> {
     rt
 }
 
+/// The first project has its orchestrator.
+fn leads(host: &TestHost, rt: &mut Runtime<State>) {
+    let mut session = moe_rune::fixture::session(1);
+    session.place.as_mut().unwrap().role = "coordinator".into();
+    host.emit(moe_proto::Event::SessionUpserted { session });
+    run(rt, 0.2);
+}
+
 /// The key of a menu that each row has, on the row the action is about.
 fn row_menu(rt: &Runtime<State>, menu: &str) -> Option<String> {
+    if menu == "card-more" {
+        return Some(format!("{menu}-{}", rt.state.board.at?));
+    }
     let row = rt.state.at_row.as_deref()?;
     match menu {
         "project-more" => Some(format!("{menu}-{}", row.strip_prefix("project-")?)),
@@ -248,6 +289,10 @@ fn in_sight(rt: &mut Runtime<State>, key: &str) -> Option<String> {
         "artifact",
         "file",
         "picture-open",
+        "board-in",
+        "card-at",
+        "card-start",
+        "card-integrate",
     ];
     if !of_items.iter().any(|p| key.starts_with(p)) {
         return Some(key.into());
@@ -292,13 +337,17 @@ fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
         }
         let last = in_sight(&mut rt, last).unwrap_or_else(|| panic!("{} is not on any item", a.id));
         let last = last.as_str();
-        let place = get(&rt, last).unwrap_or_else(|| panic!("{} is not at {:?}", a.id, a.path));
+        let place = get(&rt, last).unwrap_or_else(|| {
+            let (open, at) = (&rt.state.surface, rt.state.board.at);
+            panic!("{} is not at {:?}: {open:?} of {at:?}", a.id, a.path)
+        });
         let [_, _, w, h] = place.visible;
         assert!(w > 1.0 && h > 1.0, "{} is out of sight", a.id);
         // A list is the place of what is done to its rows, and has a name of its own.
-        // So has a picture, which is its own button.
+        // So have a picture, a card and the head of a lane, which are their own buttons.
         let named = ["list", "tree", "tablist"].contains(&&*place.role);
-        if !named && a.id != "picture-open" {
+        let own = ["picture-open", "card-open", "board-paused"].contains(&a.id);
+        if !named && !own {
             let name = a.name(&rt.state.i18n);
             assert!(says(&rt, last, &name), "{last} does not say {name}");
         }

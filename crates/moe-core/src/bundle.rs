@@ -4,6 +4,8 @@
 
 use std::collections::HashSet;
 
+use moe_i18n::I18n;
+
 /// The most members a bundle holds, so one review can read it.
 pub const MAX_MEMBERS: usize = 6;
 
@@ -124,6 +126,16 @@ pub fn member_state(member_lane: &str, pack_lane: &str) -> MemberState {
         MemberState::Back
     } else {
         MemberState::Todo
+    }
+}
+
+/// The title a bundle made from the board gets: the first card's, with how many more joined.
+pub fn default_bundle_title(i: &I18n, titles: &[&str]) -> String {
+    let first = titles.first().copied().unwrap_or_default();
+    let title = i.ta("bundle-default-title", &[("first", first.into())]);
+    match titles.len() {
+        0 | 1 => title,
+        n => i.ta("bundle-default-more", &[("title", title.into()), ("n", (n - 1).into())]),
     }
 }
 

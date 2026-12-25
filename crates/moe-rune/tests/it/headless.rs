@@ -191,6 +191,48 @@ fn every_state_is_drawn() {
         ("group-name", "3", "group-save"),
         ("notices", "3", "há 10 min · Falta pouco"),
         ("github", "3", "github-form"),
+        (
+            "board",
+            "3",
+            "Entrada + card-at-40 + Espera EXA-40 + Pacote + member-51 + paused-lane",
+        ),
+        ("board-long", "3", "401 + card-at-1399"),
+        ("board-empty", "3", "Nada no quadro ainda"),
+        ("board-no-answer", "1", "board-skeleton"),
+        ("board-no-answer", "11", "cards-waiting"),
+        ("board-failed", "3", "cards-failed + falha de exemplo"),
+        (
+            "board-card",
+            "3",
+            "EXA-13 · Verificando · proj-a + 1 teste não passou",
+        ),
+        (
+            "board-consequences",
+            "3",
+            "Quem é afetado + o carrinho muda de lugar + 4/5",
+        ),
+        (
+            "board-design",
+            "3",
+            "Ligar um frame ao EXA-12 + frame-9 + Carrinho",
+        ),
+        ("board-drag", "3", "card-at-40 + drop"),
+        ("board-menu", "3", "card-session + Parar e devolver"),
+        (
+            "board-edit",
+            "3",
+            "Espera por + agent-codex + card-edit-save",
+        ),
+        (
+            "board-accept",
+            "3",
+            "Aceitar as consequências do EXA-14? + card-accept-yes",
+        ),
+        (
+            "board-refused",
+            "3",
+            "O card não foi movido + A coluna em que o card está",
+        ),
     ];
     for (scene, _) in app(state(Scenario::Ready)).spec.scenes {
         assert!(states.iter().any(|s| s.0 == *scene), "{scene} is not here");
@@ -255,6 +297,48 @@ fn the_plus_of_a_project_is_drawn_under_the_pointer() {
         });
         assert_ne!(images[0], images[1], "{theme}: nothing shows");
     }
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build has the headless flags only with the feature `rune/tooling`"
+)]
+fn the_consequences_of_the_open_card_are_reached_by_scrolling() {
+    let script = out("to-consequences.json");
+    std::fs::write(
+        &script,
+        r#"[{"t":2.0,"type":"wheel","x":600,"y":400,"dy":-420}]"#,
+    )
+    .unwrap();
+    let images = ["light", "dark"].map(|theme| {
+        let png = out(&format!("board-consequences-end-{theme}.png"));
+        run(&[
+            "--scene",
+            "board-consequences",
+            "--theme",
+            theme,
+            "--at",
+            "4",
+            "--snap",
+            &png,
+            "--script",
+            &script,
+        ]);
+        let still = out(&format!("board-consequences-top-{theme}.png"));
+        run(&[
+            "--scene",
+            "board-consequences",
+            "--theme",
+            theme,
+            "--at",
+            "4",
+            "--snap",
+            &still,
+        ]);
+        (std::fs::read(&png).unwrap(), std::fs::read(&still).unwrap())
+    });
+    assert!(images.iter().all(|(end, top)| end != top), "nothing moved");
 }
 
 #[test]

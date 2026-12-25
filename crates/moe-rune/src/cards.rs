@@ -4,34 +4,18 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use moe_core::code;
-use moe_proto::{CardView, Lane, SessionInfo};
+use moe_proto::{CardView, SessionInfo};
 use rune_kit::TextLink;
 
 const SCHEME: &str = "card:";
 
-/// What this interface shows of a card.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Card {
-    pub code: String,
-    pub title: String,
-    pub lane: Lane,
-    /// The project's folder.
-    pub project: String,
-    /// Who took it on GitHub: no worker starts on it.
-    pub person: Option<String>,
-    worker: Option<String>,
-}
+/// What the Host says of a card, always with the code it is written by: a Host older than the codes sends none.
+pub type Card = CardView;
 
-impl From<CardView> for Card {
-    fn from(c: CardView) -> Self {
-        Self {
-            code: c.code(),
-            title: c.title,
-            lane: c.lane,
-            project: c.project,
-            person: c.person,
-            worker: c.worker,
-        }
+pub fn known(c: CardView) -> Card {
+    Card {
+        code: c.code(),
+        ..c
     }
 }
 
@@ -100,7 +84,7 @@ mod tests {
         Arc::new(
             fixture::cards()
                 .into_iter()
-                .map(|c| (c.id, c.into()))
+                .map(|c| (c.id, known(c)))
                 .collect(),
         )
     }

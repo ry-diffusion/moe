@@ -5,6 +5,7 @@
 //! and that motion lives inside the part.
 
 pub mod ask;
+pub mod board;
 pub mod button;
 pub mod check;
 pub mod commands;
