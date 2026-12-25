@@ -421,16 +421,22 @@ pub fn attach_main(args: &[String]) -> i32 {
     unsafe {
         libc::signal(libc::SIGINT, on_sigint as *const () as libc::sighandler_t);
     }
-    let mut out = std::io::stdout();
+    follow(&path, &mut std::io::stdout())
+}
+
+/// Writes the run of this record to `out` until it ends; its exit code.
+pub(super) fn follow(path: &std::path::Path, out: &mut impl std::io::Write) -> i32 {
+    let mut titled = false;
     let mut offset = 0u64;
     let mut asked = false;
     let mut shown_why: Option<String> = None;
     loop {
-        let Some(r) = read_record(&path) else {
+        let Some(r) = read_record(path) else {
             eprintln!("moe: no task at {}", path.display());
             return 1;
         };
-        if offset == 0 {
+        // Once: a run waits in the queue for hours with no log yet (MOE-1218).
+        if !std::mem::replace(&mut titled, true) {
             let _ = writeln!(out, "\x1b[2mmoe · run_task {} `{}` · {}\x1b[0m", r.id, r.name, r.cmd);
         }
         if r.state == State::Queued

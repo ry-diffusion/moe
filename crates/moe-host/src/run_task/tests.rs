@@ -164,6 +164,40 @@ fn an_end_moe_did_not_tell_before_a_restart_is_told_after_it() {
     assert_eq!(told, [State::Done]);
 }
 
+/// MOE-1218: ten such runs stayed "queued" for a day, each with a terminal tab.
+#[test]
+fn a_run_whose_runner_never_started_fails_after_a_minute() {
+    let p = project("never", "[[task]]\nname = \"lint\"\ncmd = \"true\"\nqueue = \"lint\"\n");
+    let r = prepare(&ask(&p, "lint", ""), &[]).unwrap();
+    write_record(&r).unwrap();
+    track(record_path(&r), r.clone(), false);
+    poll(r.created + NEVER_STARTED_SECS);
+    assert_eq!(read_record(&record_path(&r)).unwrap().state, State::Queued, "the runner may still be starting");
+    poll(r.created + NEVER_STARTED_SECS + 1);
+    let ended = read_record(&record_path(&r)).unwrap();
+    assert_eq!((ended.state, ended.errors), (State::Failed, vec!["the task's runner process never started".to_string()]));
+}
+
+/// MOE-1218: the title was written five times a second while the run waited, until the tab's scrollback was full.
+#[test]
+fn a_tab_writes_the_title_of_a_waiting_run_once() {
+    let p = project("title", "[[task]]\nname = \"lint\"\ncmd = \"true\"\nqueue = \"lint\"\n");
+    let mut r = prepare(&ask(&p, "lint", ""), &[]).unwrap();
+    write_record(&r).unwrap();
+    let path = record_path(&r);
+    let tab = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        runner::follow(&path, &mut out);
+        String::from_utf8(out).unwrap()
+    });
+    std::thread::sleep(Duration::from_millis(700));
+    r.state = State::Cancelled;
+    r.ended = Some(r.created);
+    write_record(&r).unwrap();
+    let shown = tab.join().unwrap();
+    assert_eq!(shown.matches("run_task").count(), 1, "{shown}");
+}
+
 #[test]
 fn a_run_survives_its_agent_and_becomes_a_terminal_tab_and_cancel_stops_it() {
     let p = project("survive", "[[task]]\nname = \"long\"\ncmd = \"echo started; sleep 30\"\nqueue = \"other\"\n");
