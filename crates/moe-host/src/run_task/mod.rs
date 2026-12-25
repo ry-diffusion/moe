@@ -99,6 +99,9 @@ pub struct Ask {
     pub on: Option<String>,
 }
 
+/// The `perm_mode` of an [`Ask`] the user said yes to: a task that asks for approval runs, and nothing else changes.
+pub const APPROVED: &str = "approved";
+
 /// Why a run was not started.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum StartError {
@@ -110,6 +113,9 @@ pub enum StartError {
     Multiline,
     #[error("{0}")]
     Refused(String),
+    /// The task runs only with the user's yes.
+    #[error("{0}")]
+    NeedsApproval(String),
     #[error("could not start the task: {0}")]
     Io(String),
 }
@@ -216,8 +222,8 @@ fn prepare_one(ask: &Ask, rules: &[moe_core::permrules::PermRule], env: Option<S
     }
     if def.needs_confirm() {
         let allowed = moe_core::permrules::decide(rules, &project, &ask.cwd.display().to_string(), "Bash", Some(&cmd)).is_some_and(|r| r.verdict == moe_core::permrules::Verdict::Allow);
-        if ask.perm_mode != "bypassPermissions" && !allowed {
-            return Err(StartError::Refused(format!(
+        if ask.perm_mode != "bypassPermissions" && ask.perm_mode != APPROVED && !allowed {
+            return Err(StartError::NeedsApproval(format!(
                 "`{}` is a {} and needs the user's approval: ask the user to approve it (a Bash({cmd}) allow rule, or bypass mode for this session) and call run_task again",
                 def.name,
                 kind.queue()

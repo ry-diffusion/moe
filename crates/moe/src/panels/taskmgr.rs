@@ -40,7 +40,7 @@ impl Moe {
         }
         let mut t = Targets { me: std::process::id(), ..Targets::default() };
         let mut terms = vec![];
-        for (sid, tabs) in &self.panels.terms {
+        for (sid, tabs) in &self.panels.terms.lock().of {
             let title = self.sessions().get(*sid).map_or("", |s| s.display_title());
             for tab in tabs {
                 if let Some(pid) = tab.term.pid() {

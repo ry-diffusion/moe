@@ -32,6 +32,7 @@ impl Host {
 
     /// The monitor saw changes: each run's session gets its message, and sessions in a project whose tasks changed get the new list.
     pub fn run_task_events(&mut self, events: Vec<Event>) {
+        self.close_ended_tabs();
         for e in events {
             match e {
                 Event::State { record, message } => {

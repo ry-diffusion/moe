@@ -193,6 +193,7 @@ impl Host {
         let gone: HashSet<u64> = ids.into_iter().collect();
         let keys = self.sessions.iter().filter(|s| gone.contains(&s.id)).map(|s| s.key.clone()).collect();
         self.sessions.retain(|s| !gone.contains(&s.id));
+        self.terminals.lock().close(|sid, _| gone.contains(&sid));
         self.coord_queue.retain(|id, _| !gone.contains(id));
         self.coord_later.retain(|id, _| !gone.contains(id));
         self.persist_pending();

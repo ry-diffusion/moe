@@ -46,6 +46,8 @@ impl Host {
                 self.serve_board_command(hub, cid, id, cmd);
             } else if crate::client_talk::is_talk_command(&cmd) {
                 self.serve_talk_command(hub, cid, id, cmd);
+            } else if crate::client_panels::is_panel_command(&cmd) {
+                self.serve_panel_command(hub, cid, id, cmd);
             } else if is_shell_command(&cmd) {
                 shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((cid, id, cmd));
                 to_shell = true;

@@ -219,6 +219,8 @@ pub struct Host {
     pub autopilot: crate::orchestra::state::Autopilot,
     pub consequences: crate::orchestra::state::Consequences,
     pub council: crate::orchestra::state::Council,
+    /// The Terminal tabs of the sessions, shared with the window (card MOE-1105).
+    pub terminals: crate::terminals::Terminals,
     // ---- plugins and permissions (card #449, stage 3) ----
     /// The plugin host (wasm components on their own thread, ADR 0005).
     pub plugins: moe_plugins::Host,
@@ -391,6 +393,7 @@ impl Host {
             autopilot: crate::orchestra::state::Autopilot::default(),
             consequences: crate::orchestra::state::Consequences::default(),
             council: crate::orchestra::state::Council::default(),
+            terminals: crate::terminals::Terminals::default(),
             plugins,
             plugin_overrides: BTreeMap::new(),
             plugin_approved: BTreeMap::new(),

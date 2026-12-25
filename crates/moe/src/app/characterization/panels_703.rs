@@ -34,8 +34,7 @@ fn the_terminal_draws_in_light_and_dark_switches_tabs_and_types_into_the_shell(c
     for mode in ["light", "dark"] {
         m.update_in(vcx, |m, window, cx| {
             moe_ui::theme::apply_theme_with(Some(mode), Some(window), cx);
-            m.panels.terms.remove(&sid);
-            m.panels.term_tab.remove(&sid);
+            m.panels.terms.lock().close(|s, _| s == sid);
             if !m.layout_mut(sid).has(Pane::Terminal) {
                 m.toggle_pane(Pane::Terminal, window, cx);
             }
@@ -43,26 +42,26 @@ fn the_terminal_draws_in_light_and_dark_switches_tabs_and_types_into_the_shell(c
         });
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("term-area").is_some(), "{mode}: the terminal draws");
-        assert_eq!(m.update(vcx, |m, _| m.panels.terms.get(&sid).map(Vec::len)), Some(1), "{mode}: drawing opens the user's shell");
+        assert_eq!(m.update(vcx, |m, _| m.panels.terms.lock().of.get(&sid).map(Vec::len)), Some(1), "{mode}: drawing opens the user's shell");
         assert!(vcx.debug_bounds("term-tab-1").is_none() && vcx.debug_bounds("term-tab-2").is_none(), "{mode}: one tab shows no strip");
         // A second tab (the agent's) shows the strip; the user's stays on screen.
         let (first, second) = m.update(vcx, |m, cx| {
-            let first = m.panels.term_tab[&sid];
+            let first = m.panels.terms.lock().shown[&sid];
             let second = m.open_term_tab(sid, std::path::Path::new(cwd), Some("agent".into()), true, 30, 110).expect("second tab");
             cx.notify();
             (first, second)
         });
         vcx.run_until_parked();
-        assert_eq!(m.update(vcx, |m, _| m.panels.term_tab[&sid]), first, "{mode}: the agent's tab does not take the screen");
+        assert_eq!(m.update(vcx, |m, _| m.panels.terms.lock().shown[&sid]), first, "{mode}: the agent's tab does not take the screen");
         for id in [first, second] {
             assert!(vcx.debug_bounds(format!("term-tab-{id}").leak()).is_some(), "{mode}: tab {id} is in the strip");
         }
         click(vcx, format!("term-tab-{second}").leak());
         vcx.run_until_parked();
-        assert_eq!(m.update(vcx, |m, _| m.panels.term_tab[&sid]), second, "{mode}: a click picks the tab");
+        assert_eq!(m.update(vcx, |m, _| m.panels.terms.lock().shown[&sid]), second, "{mode}: a click picks the tab");
         click(vcx, format!("term-tab-{first}").leak());
         vcx.run_until_parked();
-        assert_eq!(m.update(vcx, |m, _| m.panels.term_tab[&sid]), first, "{mode}: and back");
+        assert_eq!(m.update(vcx, |m, _| m.panels.terms.lock().shown[&sid]), first, "{mode}: and back");
         // Keys reach the shell of the tab on screen.
         click(vcx, "term-area");
         vcx.simulate_keystrokes("e c h o space c 7 0 3 - o k enter");

@@ -398,7 +398,7 @@ impl Host {
     }
 
     /// A run of this very session (never another one's: a client names the session it sees).
-    fn run_of(&self, sid: u64, task: &str) -> Option<moe_core::tasks::record::Record> {
+    pub(crate) fn run_of(&self, sid: u64, task: &str) -> Option<moe_core::tasks::record::Record> {
         let key = &self.session(sid)?.key;
         run_task::tracked().into_iter().find(|r| r.id == task && r.session.as_ref() == Some(key))
     }

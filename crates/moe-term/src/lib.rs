@@ -10,7 +10,7 @@ pub use keys::{key_bytes, key_bytes_mode};
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
@@ -37,7 +37,8 @@ pub struct Rgb {
     pub b: u8,
 }
 
-const DEFAULT_FG: Rgb = Rgb { r: 0xe6, g: 0xe6, b: 0xe6 };
+/// The colour of a cell with none of its own.
+pub const DEFAULT_FG: Rgb = Rgb { r: 0xe6, g: 0xe6, b: 0xe6 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
@@ -75,23 +76,31 @@ impl Grid {
 #[derive(Clone)]
 struct Listener {
     changed: Arc<AtomicBool>,
+    revision: Arc<AtomicU64>,
     exited: Arc<AtomicBool>,
     title: Arc<Mutex<Option<String>>>,
+}
+
+impl Listener {
+    fn touch(&self) {
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.changed.store(true, Ordering::Release);
+    }
 }
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         match event {
-            Event::Wakeup | Event::Bell => self.changed.store(true, Ordering::Release),
+            Event::Wakeup | Event::Bell => self.touch(),
             Event::Title(t) => {
                 *self.title.lock().unwrap() = Some(t);
-                self.changed.store(true, Ordering::Release);
+                self.touch();
             }
             Event::ResetTitle => *self.title.lock().unwrap() = None,
             Event::Exit | Event::ChildExit(_) => {
                 tracing::debug!("terminal child exited");
                 self.exited.store(true, Ordering::Release);
-                self.changed.store(true, Ordering::Release);
+                self.touch();
             }
             _ => {}
         }
@@ -160,6 +169,7 @@ impl Term {
         let (rows, cols) = (rows.max(1), cols.max(1));
         let listener = Listener {
             changed: Arc::default(),
+            revision: Arc::default(),
             exited: Arc::default(),
             title: Arc::default(),
         };
@@ -204,12 +214,17 @@ impl Term {
         let (rows, cols) = (rows.max(1), cols.max(1));
         self.term.lock().resize(Size { rows, cols });
         let _ = self.notifier.0.send(Msg::Resize(window_size(rows, cols)));
-        self.listener.changed.store(true, Ordering::Release);
+        self.listener.touch();
     }
 
     /// True once if the screen may differ since the last call.
     pub fn changed(&self) -> bool {
         self.listener.changed.swap(false, Ordering::AcqRel)
+    }
+
+    /// Grows whenever the screen may differ: for readers that each keep their own place, unlike [`Self::changed`].
+    pub fn revision(&self) -> u64 {
+        self.listener.revision.load(Ordering::Acquire)
     }
 
     pub fn title(&self) -> Option<String> {
@@ -364,6 +379,9 @@ mod tests {
         let t = run("[Console]::Write('hello')");
         assert!(t.exited());
         assert!(t.changed());
+        let seen = t.revision();
+        assert!(seen > 0 && !t.changed());
+        assert_eq!(t.revision(), seen, "nothing more was written");
         assert!(t.snapshot().text().contains("hello"), "{:?}", t.snapshot().text());
     }
 

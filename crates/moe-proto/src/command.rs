@@ -287,8 +287,12 @@ pub enum Command {
     /// Refused with `not_found` when there is no such decision and `conflict` when it was overturned already.
     CouncilOverturn { decision: i64 },
 
-    // Terminal.
+    // Terminal. The tabs are the Host's (card MOE-1105); the `term` stream kind of ADR 0081 is a shell of the connection alone.
+    /// A new tab of the session with the user's shell. `cwd` is a folder inside the session's own, which is also the default.
     TermOpen {
+        /// Without it the command is refused. Additive in v1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -532,6 +536,38 @@ pub enum Command {
     PreviewGithubBoard { project: String },
     /// Says that the card's spec may be shown on GitHub, or not any more.
     SetCardPublic { card: i64, public: bool },
+
+    // The side panels (card MOE-1105, stage 6 of the Rune app). Terminal and tasks.
+    /// The Terminal tabs of a session, the agent's too.
+    ListTermTabs { session_id: String },
+    /// The screen of a tab. With `since`, waits up to `wait_ms` (5 seconds at most) for the screen to change.
+    ReadTerm {
+        tab: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait_ms: Option<u32>,
+    },
+    /// A tab that follows one of the session's tasks: the one it has, or a new one. Answers `TermOpened`.
+    OpenTaskTerminal { session_id: String, task: String },
+    /// The tasks a project has, and the text of its `.moe/tasks.toml`.
+    ListProjectTasks { project: String },
+    /// MCP `run_task`, asked for by the user in this session.
+    RunTask {
+        session_id: String,
+        name: String,
+        /// Plain words, never shell.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        args: String,
+        /// The machine: a name of `ListPlaces`, or `local`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<String>,
+        /// The user said yes to a task that asks for it (a deploy).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        approved: bool,
+    },
+    /// Writes the project's `.moe/tasks.toml` and commits it on the base branch, as [`Self::SetProjectRules`] does.
+    SetProjectTasks { project: String, text: String },
 }
 
 impl Command {
@@ -558,6 +594,7 @@ impl Command {
         "set_github_board",
         "preview_github_board",
         "set_card_public",
+        "list_term_tabs", "read_term", "open_task_terminal", "list_project_tasks", "run_task", "set_project_tasks",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -680,6 +717,12 @@ impl Command {
             Command::SetGithubBoard { .. } => "set_github_board",
             Command::PreviewGithubBoard { .. } => "preview_github_board",
             Command::SetCardPublic { .. } => "set_card_public",
+            Command::ListTermTabs { .. } => "list_term_tabs",
+            Command::ReadTerm { .. } => "read_term",
+            Command::OpenTaskTerminal { .. } => "open_task_terminal",
+            Command::ListProjectTasks { .. } => "list_project_tasks",
+            Command::RunTask { .. } => "run_task",
+            Command::SetProjectTasks { .. } => "set_project_tasks",
         }
     }
 }

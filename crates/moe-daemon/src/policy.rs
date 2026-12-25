@@ -134,7 +134,15 @@ pub fn need(c: &Command) -> Need {
         | Command::ClearSession { .. }
         | Command::SendSuggestion { .. }
         | Command::WakeSession { .. }
-        | Command::MigrateSession { .. } => Need::Control,
+        | Command::MigrateSession { .. }
+        // Card MOE-1105: the side panels, reads too, for the same reason: they show screens, commands, files and processes.
+        | Command::ListTermTabs { .. }
+        | Command::ReadTerm { .. }
+        | Command::OpenTaskTerminal { .. }
+        | Command::ListProjectTasks { .. }
+        | Command::RunTask { .. } => Need::Control,
+        // Card MOE-1105: the commands a project runs are its settings.
+        Command::SetProjectTasks { .. } => Need::LocalOnly,
         // Settings writes (ADR 0049 section 7.12). `restart_app` and plugin management are not in the protocol at all.
         Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => Need::LocalOnly,
         // Card #1125: the same, for the queue, the limits and the team.
@@ -208,8 +216,11 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::RememberRule { session_id, .. }
         | Command::SendSuggestion { session_id, .. }
         | Command::WakeSession { session_id }
-        | Command::MigrateSession { session_id, .. } => Some(format!("session:{session_id}")),
-        Command::CancelTask { task, .. } | Command::ReadTaskOutput { task, .. } => Some(format!("task:{task}")),
+        | Command::MigrateSession { session_id, .. }
+        | Command::TermOpen { session_id: Some(session_id), .. }
+        | Command::ListTermTabs { session_id }
+        | Command::RunTask { session_id, .. } => Some(format!("session:{session_id}")),
+        Command::CancelTask { task, .. } | Command::ReadTaskOutput { task, .. } | Command::OpenTaskTerminal { task, .. } => Some(format!("task:{task}")),
         Command::ListDir { path } => Some(format!("cwd:{path}")),
         Command::DeleteSessions { session_ids } => Some(format!("session:{}", session_ids.join(","))),
         Command::AddProject { path: project }
@@ -238,7 +249,9 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::MigrateSessions { project, .. }
         | Command::GetGithubBoard { project }
         | Command::SetGithubBoard { project, .. }
-        | Command::PreviewGithubBoard { project } => Some(format!("project:{project}")),
+        | Command::PreviewGithubBoard { project }
+        | Command::ListProjectTasks { project }
+        | Command::SetProjectTasks { project, .. } => Some(format!("project:{project}")),
         Command::SetMachineWorkerLimit { machine, .. } => Some(format!("machine:{machine}")),
         Command::DismissNotice { owner, id } | Command::ActNotice { owner, id, .. } => Some(format!("notice:{owner}/{id}")),
         Command::GetCard { card, .. }
@@ -258,7 +271,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
         Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
         Command::CloseStream { stream } | Command::StreamCredit { stream, .. } => Some(format!("stream:{stream}")),
-        Command::TermInput { tab, .. } | Command::TermResize { tab, .. } | Command::TermClose { tab } => Some(format!("tab:{tab}")),
+        Command::TermInput { tab, .. } | Command::TermResize { tab, .. } | Command::TermClose { tab } | Command::ReadTerm { tab, .. } => Some(format!("tab:{tab}")),
         Command::RevokeDevice { device_id } | Command::GrantScope { device_id, .. } => Some(format!("device:{device_id}")),
         Command::NewSession { cwd, .. } => Some(format!("cwd:{cwd}")),
         Command::TermOpen { cwd, .. } => cwd.as_ref().map(|c| format!("cwd:{c}")),
@@ -284,7 +297,7 @@ mod tests {
         for t in [Command::UploadBlob { mime: "image/png".into(), data: "aGk=".into() }, Command::UploadFile { name: "a".into(), mime: "x/y".into(), data: "aGk=".into() }, Command::UploadChunk { upload_id: "u".into(), index: 0, data: "aGk=".into() }, Command::UploadFinish { upload_id: "u".into(), name: "a".into(), mime: "x/y".into(), chunks: 1, size: 2, sha256: "0".repeat(64), image: false }, Command::GetBlob { sha256: "0".repeat(64), session_id: None, path: None }, Command::GetBlob { sha256: String::new(), session_id: Some("k".into()), path: Some("a.3mf".into()) }] {
             assert!(refusal(Scope::Read, &t).is_some() && refusal(Scope::Control, &t).is_none(), "blobs in both directions need control: {t:?}");
         }
-        for t in [Command::TermOpen { cwd: None, title: None }, Command::ForwardPort { port: 3000 }, Command::OpenStream { port: 1, kind: None }] {
+        for t in [Command::TermOpen { session_id: None, cwd: None, title: None }, Command::ForwardPort { port: 3000 }, Command::OpenStream { port: 1, kind: None }] {
             assert!(refusal(Scope::Read, &t).is_some(), "terminals and ports need control: {t:?}");
         }
     }

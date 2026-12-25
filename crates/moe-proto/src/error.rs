@@ -170,6 +170,18 @@ pub enum Reason {
     GithubFailed,
     /// A person does this card: no worker starts on it.
     CardWithPerson,
+    /// No such Terminal tab: it was closed, or its task ended.
+    TabNotFound,
+    /// The shell of the tab ended.
+    TabEnded,
+    /// The project has no task of this name.
+    TaskUnknown,
+    /// Tasks are turned off in the settings.
+    TasksOff,
+    /// The task runs only with the user's yes.
+    TaskNeedsApproval,
+    /// The tasks file does not parse; what is wrong is in `message`.
+    TasksInvalid,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

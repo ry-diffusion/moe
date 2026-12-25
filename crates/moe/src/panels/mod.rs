@@ -30,23 +30,17 @@ mod terminal;
 #[cfg(test)]
 pub(crate) use figcraft::SeedDoc;
 pub use plugin::*;
-pub use terminal::*;
 
 
 /// State the panes keep across renders.
 pub struct Panels {
     /// Session → its Terminal tabs (the user's and the ones its agent opened).
-    pub terms: HashMap<u64, Vec<TermTab>>,
-    /// Session → the tab on screen.
-    pub term_tab: HashMap<u64, u32>,
-    next_tab: u32,
+    pub terms: moe_host::terminals::Terminals,
     /// The focus a popup takes (Esc closes it while it has it).
     pub(crate) popup_focus: FocusHandle,
     pub term_focus: FocusHandle,
     pub term_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub ticking: bool,
-    /// The `run_task` runs that already got a Terminal tab (card #824).
-    pub task_tabs: crate::app::run_tasks::TaskTabs,
     pub web: Option<Rc<moe_web::Web>>,
     pub web_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub web_url: gpui::Entity<InputState>,
@@ -76,16 +70,13 @@ pub struct Panels {
 }
 
 impl Panels {
-    pub fn new(window: &mut Window, cx: &mut Context<Moe>, placeholder: String) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Moe>, placeholder: String, terms: moe_host::terminals::Terminals) -> Self {
         Panels {
-            terms: HashMap::new(),
-            term_tab: HashMap::new(),
-            next_tab: 1,
+            terms,
             popup_focus: cx.focus_handle(),
             term_focus: cx.focus_handle(),
             term_bounds: Rc::new(Cell::new(Bounds::default())),
             ticking: false,
-            task_tabs: std::collections::HashSet::default(),
             web: None,
             web_bounds: Rc::new(Cell::new(Bounds::default())),
             web_url: cx.new(|cx| InputState::new(window, cx).placeholder("localhost:3000")),
