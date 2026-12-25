@@ -22,7 +22,6 @@ use rune::{
 use rune_kit::{Button, IconButton, Kit, TextInput};
 
 use super::conversation::bar_of;
-use super::sidebar::unix_now;
 use super::{failure, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
@@ -32,7 +31,7 @@ use crate::commands::menu_at;
 use crate::load::{Load, LoadError};
 use crate::model::{Patience, Read};
 use crate::project;
-use crate::tree::running;
+use crate::tree::{running, unix_now};
 
 pub(super) const MORE: &str = "card-more";
 
