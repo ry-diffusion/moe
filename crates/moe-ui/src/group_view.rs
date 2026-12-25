@@ -19,6 +19,8 @@ use crate::ui::Ui;
 
 /// Size of the author's initial beside a message, in points.
 const FACE: f32 = ROW_MAIN;
+/// Size of the quoted author's initial, in the line above a reply.
+const QUOTE_FACE: f32 = 16.;
 /// Width of the members list at the right of a chat.
 pub const MEMBERS_W: f32 = 200.;
 /// Width of the left gutter that holds the author's initial (or the hour of a continued message).
@@ -185,7 +187,7 @@ impl Ui {
             .text_size(z(TXT_MD))
             .text_color(p.subtle)
             .child(div().w(z(SP_4)).h(z(SP_3)).flex_none().border_l_2().border_t_2().border_color(p.line).rounded_tl(z(RAD_SM)))
-            .child(self.face(shell, &who, 16., p))
+            .child(self.face(shell, &who, QUOTE_FACE, p))
             .child(div().flex_none().font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(who.name.clone()))
             .child(div().flex_1().min_w_0().truncate().child(q.snippet.clone()))
             .into_any_element()
