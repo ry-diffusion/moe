@@ -455,3 +455,140 @@ fn the_level_of_detail_opens_thoughts_and_then_steps() {
         assert_eq!((thought(&w), steps(&w)), open, "{id}");
     }
 }
+
+/// What Rune keeps on the graphics card when nobody sets a limit (`DEFAULT_MAX_RESIDENT_BYTES` in its `upload/worker.rs`). Over it, each
+/// picture that is drawn takes the place of another one on screen, which is then an empty frame.
+const CARD: usize = 96 * 1024 * 1024;
+
+fn drawing_of(w: usize, h: usize) -> Img {
+    crate::talk::drawing(&format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'><rect width='{w}' height='{h}' fill='#369'/></svg>"
+    ))
+}
+
+/// A PNG of one bit per pixel, not compressed.
+fn png_of(w: u32, h: u32, ink: u8) -> Img {
+    let row = w.div_ceil(8) as usize;
+    let mut raw = Vec::new();
+    for _ in 0..h {
+        raw.push(0);
+        raw.resize(raw.len() + row, ink);
+    }
+    let mut packed = vec![0x78, 0x01];
+    let mut parts = raw.chunks(0xffff).peekable();
+    while let Some(part) = parts.next() {
+        let len = part.len() as u16;
+        packed.push(u8::from(parts.peek().is_none()));
+        packed.extend(len.to_le_bytes());
+        packed.extend((!len).to_le_bytes());
+        packed.extend(part);
+    }
+    let (a, b) = raw.iter().fold((1u32, 0u32), |(a, b), x| {
+        let a = (a + u32::from(*x)) % 65521;
+        (a, (b + a) % 65521)
+    });
+    packed.extend(((b << 16) | a).to_be_bytes());
+    let mut head = [w.to_be_bytes(), h.to_be_bytes()].concat();
+    head.extend([1, 0, 0, 0, 0]);
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    for (kind, data) in [(b"IHDR", head), (b"IDAT", packed), (b"IEND", vec![])] {
+        png.extend((data.len() as u32).to_be_bytes());
+        let body = [&kind[..], &data].concat();
+        let crc = body.iter().fold(!0u32, |crc, x| {
+            (0..8).fold(crc ^ u32::from(*x), |c, _| {
+                (c >> 1) ^ (0xedb8_8320 & (c & 1).wrapping_neg())
+            })
+        });
+        png.extend(body);
+        png.extend((!crc).to_be_bytes());
+    }
+    Img::new("image/png", png)
+}
+
+/// Pictures of 2400 x 4000 and 2400 x 1600, as the ones of a delivery. One is a drawing, which is decoded at twice its size.
+fn screens() -> Vec<Img> {
+    vec![
+        png_of(2400, 4000, 0x0f),
+        png_of(2400, 4000, 0x33),
+        drawing_of(1200, 2000),
+        png_of(2400, 1600, 0x55),
+    ]
+}
+
+/// `s1` with pictures at its end, all of them on screen and decoded.
+fn with_screens() -> (Bare, TestHost, Vec<Picture>) {
+    let (mut w, host, _) = local(Scenario::Ready);
+    let images = screens();
+    let all = images.iter().map(Picture::of).collect::<Vec<_>>();
+    let text = "Prontas.".to_string();
+    host.emit(moe_proto::Event::ItemAppended {
+        session_id: S.into(),
+        index: ITEMS,
+        item: Item::Agent { text, images },
+    });
+    w.wait(0.1);
+    let last = open(&w).unwrap().rows().len();
+    w.model.seen = last - 1..last;
+    w.wait(0.1);
+    until(&mut w, |w| all.iter().all(|p| is_there(w, p)));
+    (w, host, all)
+}
+
+/// Ready to be drawn, and nothing about it is still on its way.
+fn is_there(w: &Bare, picture: &Picture) -> bool {
+    w.images.get(picture).is_some_and(|i| i.is_ready()) && !w.decoding.contains(picture)
+}
+
+#[test]
+fn the_pictures_on_screen_fit_together_on_the_graphics_card() {
+    let (w, _, all) = with_screens();
+    let held: usize = all.iter().map(|p| w.images[p].decoded_bytes()).sum();
+    assert!(held < CARD / 4, "{} MB", held >> 20);
+    // Their place is the one of the whole picture.
+    assert_eq!(w.images[&all[0]].intrinsic_size(), Some([2400.0, 4000.0]));
+}
+
+#[test]
+fn a_picture_that_was_seen_stays_through_updates_and_scrolling() {
+    let (mut w, host, all) = with_screens();
+    let ids: Vec<_> = all.iter().map(|p| w.images[p].id()).collect();
+    let last = open(&w).unwrap().rows().len();
+    for n in 0..30 {
+        host.emit(moe_proto::Event::ItemAppended {
+            session_id: S.into(),
+            index: ITEMS + 1 + n,
+            item: Item::Agent {
+                text: format!("Passo {n}"),
+                images: vec![],
+            },
+        });
+        // To the start of what is here, and back.
+        w.model.seen = if n % 2 == 0 { 0..3 } else { last - 1..last };
+        w.wait(0.1);
+        for (p, id) in all.iter().zip(&ids) {
+            assert!(is_there(&w, p), "{p:?} is empty after {n}");
+            assert_eq!(w.images[p].id(), *id, "{p:?} was decoded again");
+        }
+    }
+}
+
+#[test]
+fn the_large_picture_and_its_copy_are_the_original() {
+    let (mut w, _, all) = with_screens();
+    let clipboard = rune::clipboard::memory();
+    w.runtime().use_clipboard(&clipboard);
+    // Copied from its button, with nothing large.
+    press(&mut w, "picture-copy", Thing::Picture(all[3].clone()));
+    until(&mut w, |w| w.told("Imagem copiada") == 1);
+    let size = |c: &rune::clipboard::MemoryClipboard| c.content().unwrap().image().unwrap().size();
+    assert_eq!(size(&clipboard), (2400, 1600));
+    press(&mut w, "picture-open", Thing::Picture(all[0].clone()));
+    until(&mut w, |w| {
+        w.shown_large(&all[0]).and_then(|i| i.size()) == Some([2400, 4000])
+    });
+    // Only while it is large.
+    w.surface = None;
+    w.wait(0.1);
+    assert!(w.large.is_none());
+    assert!(is_there(&w, &all[0]));
+}

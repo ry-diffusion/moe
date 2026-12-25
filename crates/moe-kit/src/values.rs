@@ -166,6 +166,10 @@ pub const THOUGHT_H: f32 = z(260.0);
 /// The tallest picture, alone and in a strip, and the room of one that is not here yet.
 pub const IMAGE_H: f32 = z(448.0);
 pub const STRIP_H: f32 = z(240.0);
+/// No picture of a conversation is drawn larger than this, so none is kept larger. The large one is another copy.
+pub const PICTURE_MOST: [f32; 2] = [TALK_W, IMAGE_H];
+/// Device pixels per point of what is decoded: a window that goes to a sharper screen needs nothing decoded again.
+pub const PICTURE_SHARP: f32 = 2.0;
 pub const PICTURE_W: f32 = z(240.0);
 pub const PICTURE_H: f32 = z(160.0);
 /// A drawing the agent wrote.
