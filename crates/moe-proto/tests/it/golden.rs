@@ -296,11 +296,25 @@ fn commands() -> Vec<Command> {
         Command::ListRuleFiles,
         Command::GetRuleFile { path: s("/work/demo/CLAUDE.md") },
         Command::SetRuleFile { path: s("/work/demo/CLAUDE.md"), text: s("Use tabs.\n"), opened: Some(s("Use spaces.\n")), force: true },
+        Command::GetRemoteAccess,
+        Command::SetRemoteAccess { on: true },
+        Command::PairDevice { scope: s("read") },
+        Command::StopPairing,
+        Command::RevokeAllDevices,
+        Command::ListDeviceHistory { limit: Some(50) },
+        Command::SetWebAccess { access: web_access() },
+        Command::ListConnections,
+        Command::EditConnections { edit: ConnectionEdit::Save { address: s("moe.example.com:443"), token: SecretText(s("a-made-up-token")) } },
+        Command::TestConnection { address: s("moe.example.com:443") },
     ]
 }
 
 fn bot() -> BotView {
     BotView { id: s("ana"), name: s("Ana"), avatar: s("A"), agent: Some(s("claude")), account: Some(s("claude-2")), instructions: s("Be brief."), board: true, builtin: false }
+}
+
+fn web_access() -> WebAccess {
+    WebAccess { enabled: true, origins: vec![s("https://moe.example.com")], hosts: vec![s("moe.example.com:443")] }
 }
 
 fn perm_rule(verdict: Verdict) -> PermRule {
@@ -339,6 +353,7 @@ fn preferences() -> Preferences {
         blast_radius: true,
         unbatched_projects: vec![s("/work/demo")],
         notice_minutes: 30,
+        push: true,
         permissions: vec![perm_rule(Verdict::Allow)],
         bots: vec![bot()],
     }
@@ -352,6 +367,8 @@ fn the_short_forms_of_the_settings_commands_match_their_fixtures() {
     set("command_set_preference_role_cleared", Preference::RoleAgent { role: s("worker"), agent: None });
     set("command_set_preference_signature_follow", Preference::Signature { project: Some(s("/work/demo")), mode: None });
     set("command_set_preference_batch", Preference::BatchNotices { project: s("/work/demo"), on: false });
+    set("command_set_preference_push_off", Preference::PushAddress(None));
+    golden("command_edit_connections_remove", &cmd(Command::EditConnections { edit: ConnectionEdit::Remove { address: s("moe.example.com:443") } }));
     golden("command_edit_bots_delete", &cmd(Command::EditBots { edit: BotEdit::Delete { id: s("ana") } }));
     golden("command_edit_accounts_sign_in", &cmd(Command::EditAccounts { edit: AccountEdit::SignIn { id: s("claude-2") } }));
 }
@@ -402,7 +419,7 @@ fn replies() -> Vec<Reply> {
         Reply::Overturned(Overturned { decision: 12, overturned: true }),
         Reply::TermOpened(TermOpened { tab: s("t-1") }),
         Reply::StreamOpened(StreamOpened { stream: 1, window: Some(65_536) }),
-        Reply::Devices(DevicesReply { devices: vec![DeviceInfo { device_id: s("d-1"), scope: s("read-only") }] }),
+        Reply::Devices(DevicesReply { devices: vec![DeviceInfo { device_id: s("d-1"), scope: s("read-only"), name: None, paired_at: None, last_seen: None, last_address: None }] }),
         Reply::Markdown(Markdown { markdown: s("# Fix the parser\n\n**You:** Go on.\n\n") }),
         Reply::Branches(BranchesReply { current: Some(s("main")), branches: vec![s("main"), s("fix/parser")] }),
         Reply::Notices(NoticesReply { notices: vec![notice()] }),
@@ -477,6 +494,18 @@ fn replies() -> Vec<Reply> {
         Reply::Accounts(Accounts { engines: vec![EngineAccounts { agent: s("claude"), name: s("Claude Code"), path: Some(s("/usr/local/bin/claude")), signed_in: Some(s("ana@example.com")), limits: vec![plan_window()], many: true, signs: true, accounts: vec![AccountInfo { id: s("claude-2"), label: s("Work"), signed_in: None, limits: vec![] }] }] }),
         Reply::RuleFiles(RuleFiles { files: vec![RuleFileInfo { path: s("/work/demo/CLAUDE.md"), project: Some(s("/work/demo")), exists: true }] }),
         Reply::RuleFile(RuleFileText { path: s("/work/demo/CLAUDE.md"), text: Some(s("Use tabs.\n")) }),
+        Reply::RemoteAccess(RemoteAccess {
+            available: true,
+            address: Some(s("127.0.0.1:47421")),
+            idle_days: 30,
+            pairing: Some(PairingState { address: s("127.0.0.1:50000"), scope: s("read"), expires_at: 1_780_000_120 }),
+            web: web_access(),
+            fixed_origins: vec![s("https://other.example.com")],
+            fixed_hosts: vec![s("other.example.com")],
+        }),
+        Reply::PairingCode(PairingCode { code: s("AAAAA-BBBBB"), uri: s("moe-pair://127.0.0.1:50000/#AAAAA-BBBBB"), address: s("127.0.0.1:50000"), scope: s("read"), expires_at: 1_780_000_120 }),
+        Reply::DeviceHistory(DeviceHistory { actions: vec![DeviceAction { at: 1_780_000_000, action: s("send"), result: s("ok"), device_id: Some(s("d-1")), device: Some(s("Phone")), target: Some(s("session:a1b2c3")) }] }),
+        Reply::Connections(Connections { connections: vec![ConnectionInfo { address: s("moe.example.com:443"), token: true }] }),
         Reply::Unknown,
     ]
 }
@@ -721,7 +750,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
         "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code",
         "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
         "command_term_open_session", "command_run_task_plain", "reply_term_screen_same", "event_error_task_needs_approval",
-        "command_set_preference_flag", "command_set_preference_role_cleared", "command_set_preference_signature_follow", "command_set_preference_batch", "command_edit_bots_delete", "command_edit_accounts_sign_in",
+        "command_set_preference_flag", "command_set_preference_role_cleared", "command_set_preference_signature_follow", "command_set_preference_batch", "command_set_preference_push_off", "command_edit_connections_remove", "reply_devices_full", "command_edit_bots_delete", "command_edit_accounts_sign_in",
         "reply_session_last_activity", "reply_session_asleep_until", "reply_session_model", "reply_session_failed", "reply_session_failure", "reply_session_turn_started", "reply_projects_person", "reply_projects_icons", "reply_transcript_page_artifacts", "reply_transcript_page_image_sizes", "reply_transcript_page_checkpoints"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
@@ -899,4 +928,30 @@ fn every_field_of_the_new_look_has_a_fixture_and_is_left_out_when_empty() {
     let image_sizes = [("0".repeat(64), (640, 480))].into_iter().collect();
     golden("reply_transcript_page_image_sizes", &answer(Reply::TranscriptPage(TranscriptPage { image_sizes, ..page() })));
     golden("reply_transcript_page_checkpoints", &answer(Reply::TranscriptPage(TranscriptPage { checkpoints: vec![0], ..page() })));
+}
+
+/// Card MOE-1224: a client from before the settings, the devices and what came with them reads a new answer as `Unknown`, a new reason as
+/// `Unknown` with its message, and a device with more fields as it did.
+#[test]
+fn a_client_from_before_the_settings_commands_goes_on() {
+    for r in replies().into_iter().skip_while(|r| r.kind() != "preferences").filter(|r| *r != Reply::Unknown) {
+        let mut v = serde_json::to_value(ev(Event::Reply { id: RequestId(1), reply: r.clone() })).unwrap();
+        v["data"]["kind"] = "from_the_future".into();
+        let e: Envelope = serde_json::from_value(v).unwrap();
+        assert_eq!(e.event, Event::Reply { id: RequestId(1), reply: Reply::Unknown }, "{}", r.kind());
+    }
+    let error: ProtoError = serde_json::from_str(r#"{"code":"bad_request","message":"no","reason":"from_the_future"}"#).unwrap();
+    assert_eq!((error.reason, error.message.as_str()), (Some(Reason::Unknown), "no"));
+
+    let device = DeviceInfo { device_id: s("d-1"), scope: s("control"), name: Some(s("Phone")), paired_at: Some(1_780_000_000), last_seen: Some(1_780_000_100), last_address: Some(s("127.0.0.1")) };
+    golden("reply_devices_full", &ev(Event::Reply { id: RequestId(1), reply: Reply::Devices(DevicesReply { devices: vec![device.clone()] }) }));
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    struct Before {
+        device_id: String,
+        scope: String,
+    }
+    assert_eq!(serde_json::from_value::<Before>(serde_json::to_value(device).unwrap()).unwrap(), Before { device_id: s("d-1"), scope: s("control") });
+    // An older Moe answers with fewer settings: they read as not set.
+    let p: Preferences = serde_json::from_str(r#"{"language":"en","from_the_future":1}"#).unwrap();
+    assert_eq!(p, Preferences { language: s("en"), ..Preferences::default() });
 }

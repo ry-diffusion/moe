@@ -123,8 +123,8 @@ pub struct Moe {
     pub push_url: Option<String>,
     /// Serves the user's other Moe windows on this computer (ADR 0139), for as long as this one lives.
     _local_channel: crate::local_channel::LocalChannel,
-    /// The embedded daemon's listener controller (card #546), made the first time Settings needs it. Off at every start.
-    pub(crate) remote: std::cell::OnceCell<Result<Arc<moe_daemon::remote::Remote>, String>>,
+    /// The embedded daemon's listener controller (card #546), shared with the local channel. Off at every start.
+    pub(crate) remote: crate::local_channel::SharedRemote,
     /// Claude's --thinking-display: summarized, highlights or omitted.
     /// Permission mode for the next new session.
     pub new_perm_mode: String,
@@ -376,7 +376,8 @@ impl Moe {
             let (serve_hub, serve_shell) = (hub.clone(), hub_shell.clone());
             host_actor.handle().set_hook(move |host| host.serve_hub(&serve_hub, &serve_shell));
         }
-        let local_channel = crate::local_channel::LocalChannel::start(hub.clone(), moe_daemon::remote::roots_of(&host_actor.handle()));
+        let remote = crate::local_channel::SharedRemote::default();
+        let local_channel = crate::local_channel::LocalChannel::start(hub.clone(), moe_daemon::remote::roots_of(&host_actor.handle()), remote.clone());
         let mut me = Moe {
             i18n,
             host: host_actor.handle(),
@@ -405,9 +406,9 @@ impl Moe {
             settings_shell: settings_shell::SettingsShell::default(),
             thinking_expanded: s.thinking.unwrap_or(false),
             notifications: s.notifications.unwrap_or(true),
-            push_url: s.push_url.clone().filter(|u| crate::push::valid_url(u).is_ok()),
+            push_url: s.push_url.clone().filter(|u| moe_host::push_url::valid_url(u).is_ok()),
             _local_channel: local_channel,
-            remote: std::cell::OnceCell::new(),
+            remote,
             new_model: None,
             new_perm_mode: s.perm_mode.clone().unwrap_or_else(|| "default".into()),
             window_quiet_sent: None,

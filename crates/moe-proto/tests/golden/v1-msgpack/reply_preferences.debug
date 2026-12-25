@@ -49,6 +49,7 @@ Envelope {
                     "/work/demo",
                 ],
                 notice_minutes: 30,
+                push: true,
                 permissions: [
                     PermRule {
                         verdict: Allow,

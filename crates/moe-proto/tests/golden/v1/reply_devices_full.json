@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "devices",
+    "data": {
+      "devices": [
+        {
+          "device_id": "d-1",
+          "scope": "control",
+          "name": "Phone",
+          "paired_at": 1780000000,
+          "last_seen": 1780000100,
+          "last_address": "127.0.0.1"
+        }
+      ]
+    }
+  }
+}

@@ -376,6 +376,12 @@ impl Moe {
             P::ChatStyle(v) => return self.ss_set_text(&SettingKey::ChatStyle, v, cx),
             P::OrchestratorLevel(v) => return self.ss_set_text(&SettingKey::Orchestrator, v, cx),
             P::DefaultAgent(v) => return self.ss_set_text(&SettingKey::DefaultEngine, v, cx),
+            P::PushAddress(v) => {
+                self.push_url = v.map(|v| v.0.trim().to_string()).filter(|u| !u.is_empty());
+                self.settings_shell.push_ui = Default::default();
+                self.save_settings();
+                return cx.notify();
+            }
             P::RoleAgent { .. } | P::RoleModel { .. } => {
                 self.ss_probe(cx);
                 return self.board_changed(cx);

@@ -1,0 +1,118 @@
+//! The devices and the connections (card MOE-1224, stage 7 of the Rune app): remote access, pairing, the devices' history, the addresses
+//! that may open the web client, and the other Moes this one connects to. A secret goes one way: the pairing code is in the answer of the
+//! command that makes it and nowhere else, and a token or a push address only comes in.
+
+use serde::{Deserialize, Serialize};
+
+/// A text that is only ever sent to the host. Its `Debug` says nothing.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretText(pub String);
+
+impl std::fmt::Debug for SecretText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// How other devices reach this Moe (`GetRemoteAccess`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteAccess {
+    /// Whether a client can turn it on here. A Moe with no window opens it only when it is started with `--listen`.
+    pub available: bool,
+    /// Where it listens; absent when it is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// How many days a device may stay unused before it is taken off.
+    pub idle_days: u32,
+    /// The pairing that is open, without its code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<PairingState>,
+    pub web: WebAccess,
+    /// The addresses the environment of the host allows as well: they are not changed here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixed_origins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixed_hosts: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingState {
+    pub address: String,
+    pub scope: String,
+    pub expires_at: i64,
+}
+
+/// Who may open the web client: the pages (`https://moe.example.com`) and the names they reach this Moe by (`moe.example.com:443`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebAccess {
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub origins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+}
+
+/// The answer of `PairDevice`: the code works once, until `expires_at`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingCode {
+    /// What the person types on the device.
+    pub code: String,
+    /// What the QR carries.
+    pub uri: String,
+    pub address: String,
+    pub scope: String,
+    pub expires_at: i64,
+}
+
+impl std::fmt::Debug for PairingCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingCode").field("address", &self.address).field("scope", &self.scope).field("expires_at", &self.expires_at).finish_non_exhaustive()
+    }
+}
+
+/// `ListDeviceHistory`: the newest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceHistory {
+    pub actions: Vec<DeviceAction>,
+}
+
+/// One thing a device did, or was refused. What it was about is named (`card:12`), never its text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceAction {
+    pub at: i64,
+    /// The command.
+    pub action: String,
+    /// `ok`, `denied`, `error`, ...
+    pub result: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+/// `ListConnections`: the other Moes this computer has a token for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Connections {
+    pub connections: Vec<ConnectionInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectionInfo {
+    /// `host:port`.
+    pub address: String,
+    /// Whether the token is still kept; without it the device has to pair again.
+    pub token: bool,
+}
+
+/// One change to the connections (`EditConnections`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ConnectionEdit {
+    /// Keeps the token of the Moe at `address`, over the one it had.
+    Save { address: String, token: SecretText },
+    /// Forgets the address and its token.
+    Remove { address: String },
+}

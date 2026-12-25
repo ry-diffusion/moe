@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use moe_core::permrules::PermRule;
 use serde::{Deserialize, Serialize};
 
-use crate::{PlanWindow, TeamPick};
+use crate::{PlanWindow, SecretText, TeamPick};
 
 /// One setting and its new value: what `SetPreference` writes. A choice is the code [`Preferences`] reads back; the Host refuses one it does
 /// not know and writes nothing.
@@ -67,6 +67,9 @@ pub enum Preference {
     BatchNotices { project: String, on: bool },
     /// How long they may wait, from 1 to 1440.
     NoticeMinutes(u32),
+    /// Where the notices for the phone go: the address of a topic (ntfy), or none to turn them off. Whoever has it reads them, so it is
+    /// never read back.
+    PushAddress(Option<SecretText>),
 }
 
 /// `GetPreferences`: every setting as it is in force. The choices are the codes of [`Preference`].
@@ -103,6 +106,8 @@ pub struct Preferences {
     /// The projects whose notices go one by one.
     pub unbatched_projects: Vec<String>,
     pub notice_minutes: u32,
+    /// Whether the phone gets notices.
+    pub push: bool,
     pub permissions: Vec<PermRule>,
     /// The two built-in ones first.
     pub bots: Vec<BotView>,

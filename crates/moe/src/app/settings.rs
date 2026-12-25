@@ -218,19 +218,9 @@ impl Moe {
 }
 
 impl Moe {
-    /// The listener controller of this app: the store's devices, the in-process hub every client shares, the real macOS prompt, and the
-    /// default port. `Err` when the device store did not open (the section then says so and offers nothing).
+    /// The listener controller of this app. `Err` when the device store did not open (the section then says so and offers nothing).
     pub(crate) fn remote(&self) -> Result<Arc<moe_daemon::remote::Remote>, String> {
-        self.remote
-            .get_or_init(|| {
-                let db = moe_db::Db::open_default().map_err(|e| format!("the device store did not open: {e}"))?;
-                let auth = moe_daemon::auth::Auth::new(db, moe_daemon::auth::system_clock(), moe_daemon::auth::AuthConfig::default(), Some(moe_daemon::cli::audit_file(&moe_db::data_dir())));
-                let host = self.host_handle();
-                let roots = moe_daemon::remote::roots_of(&host);
-                // Available in release too: the token lives in the Keychain (#542, ADR 0091) and the browser path is closed by default (#543, ADR 0101).
-                Ok(moe_daemon::remote::Remote::new(auth, self.hub.clone(), roots, moe_daemon::service::DEFAULT_LISTEN_PORT, Arc::new(crate::local_auth::NativeAuth), true))
-            })
-            .clone()
+        self.remote.get_or_init(|| crate::local_channel::make_remote(&self.hub, moe_daemon::remote::roots_of(&self.host_handle()))).clone()
     }
 }
 

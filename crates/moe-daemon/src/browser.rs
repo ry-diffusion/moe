@@ -87,6 +87,52 @@ impl WebPolicy {
     }
 }
 
+/// What `web.conf` in `data_dir` says, alone.
+pub fn file(data_dir: &std::path::Path) -> WebPolicy {
+    WebPolicy::read(None, None, std::fs::read_to_string(data_dir.join("web.conf")).ok().as_deref())
+}
+
+/// Writes the lists and the switch in `web.conf` (card MOE-1224). The comments and what this version does not know stay; the next browser
+/// request reads it. The caller checked the addresses.
+pub fn save(data_dir: &std::path::Path, access: &moe_proto::WebAccess) -> std::io::Result<()> {
+    let path = data_dir.join("web.conf");
+    let old = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let ours = |l: &&str| l.split_once('=').is_some_and(|(k, _)| ["origin", "host", "enabled"].contains(&k.trim()));
+    let mut lines: Vec<String> = old.lines().filter(|l| !ours(l)).map(str::to_string).collect();
+    if !access.enabled {
+        lines.push("enabled=false".into());
+    }
+    lines.extend(access.origins.iter().map(|o| format!("origin={}", norm(o))));
+    lines.extend(access.hosts.iter().map(|h| format!("host={}", norm(h))));
+    std::fs::create_dir_all(data_dir)?;
+    let tmp = data_dir.join("web.conf.tmp");
+    std::fs::write(&tmp, lines.join("\n") + "\n")?;
+    std::fs::rename(&tmp, &path)
+}
+
+/// A host's name or address: nothing a URL, a list or a command line reads as something else.
+pub fn is_name(s: &str) -> bool {
+    let inner = s.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
+    match inner {
+        Some(v6) => v6.parse::<std::net::Ipv6Addr>().is_ok(),
+        None => !s.is_empty() && s.len() <= 253 && !s.starts_with(['-', '.']) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'),
+    }
+}
+
+/// `name` or `name:port`.
+pub fn is_host(s: &str) -> bool {
+    is_name(s) || s.rsplit_once(':').is_some_and(|(name, port)| is_name(name) && port.parse::<u16>().is_ok_and(|p| p > 0))
+}
+
+/// `https://host`, or `http://` as for a page on this computer; nothing after the host.
+pub fn is_origin(s: &str) -> bool {
+    s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).is_some_and(is_host)
+}
+
 /// The policy of the environment only: what a server built by a test or by a plain `Config::new` has. Empty when the variables are unset.
 pub fn from_env() -> PolicyFn {
     Arc::new(|| WebPolicy::read(std::env::var("MOE_WEB_ORIGINS").ok().as_deref(), std::env::var("MOE_WEB_HOSTS").ok().as_deref(), None))
@@ -190,6 +236,30 @@ mod tests {
     fn the_switch_closes_everything() {
         let p = WebPolicy::read(Some("https://moe.test"), Some("moe.test"), Some("enabled=false"));
         assert!(!p.allows_origin("https://moe.test") && !p.allows_host("moe.test", None) && !p.allows_host("127.0.0.1:7", Some("127.0.0.1:7".parse().unwrap())));
+    }
+
+    #[test]
+    fn the_file_is_written_with_what_is_allowed_and_keeps_the_rest() {
+        let d = moe_tmp::TempPath::new("moe-1224-web", "");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("web.conf"), "# mine\norigin=https://old.test\nlater=1\nenabled=false\n").unwrap();
+        let access = moe_proto::WebAccess { enabled: true, origins: vec!["https://Moe.test".into()], hosts: vec!["moe.test:443".into()] };
+        save(&d, &access).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("web.conf")).unwrap(), "# mine\nlater=1\norigin=https://moe.test\nhost=moe.test:443\n");
+        assert_eq!(file(&d), WebPolicy { origins: vec!["https://moe.test".into()], hosts: vec!["moe.test:443".into()], disabled: false });
+        save(&d, &moe_proto::WebAccess { enabled: false, ..access }).unwrap();
+        assert!(file(&d).disabled);
+    }
+
+    #[test]
+    fn only_an_origin_and_a_host_are_taken() {
+        for ok in ["https://moe.test", "http://127.0.0.1:8080", "https://[::1]:1"] {
+            assert!(is_origin(ok), "{ok}");
+        }
+        for bad in ["", "*", "null", "moe.test", "https://", "https://moe.test/", "https://moe.test/x", "https://a@moe.test", "https://moe.test\nenabled=true", "ftp://moe.test", "https://*.moe.test"] {
+            assert!(!is_origin(bad), "{bad:?}");
+        }
+        assert!(is_host("moe.test") && is_host("moe.test:443") && !is_host("moe.test:0") && !is_host("moe.test,evil.test") && !is_host("-x"));
     }
 
     #[test]

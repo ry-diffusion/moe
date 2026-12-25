@@ -629,3 +629,29 @@ fn the_settings_are_read_with_control_and_written_on_the_host_itself() {
     only_here(&rig, settings_control(), settings_local(&dir));
     assert!(!rig.fake.dir.join("CLAUDE.md").exists(), "nothing ran");
 }
+
+/// Card MOE-1224: opening the door to other devices, and the tokens of the other Moes.
+fn devices_local() -> Vec<Command> {
+    use moe_proto::{ConnectionEdit, SecretText, WebAccess};
+    vec![
+        Command::SetRemoteAccess { on: false },
+        Command::PairDevice { scope: "control".into() },
+        Command::StopPairing,
+        Command::RevokeAllDevices,
+        Command::SetWebAccess { access: WebAccess { enabled: true, origins: vec!["https://evil.example.com".into()], hosts: vec![] } },
+        Command::EditConnections { edit: ConnectionEdit::Save { address: "box.example.com:1".into(), token: SecretText("SECRET".into()) } },
+        Command::TestConnection { address: "box.example.com:1".into() },
+    ]
+}
+
+#[test]
+fn a_device_reads_the_connections_with_control_and_never_opens_the_door() {
+    let rig = Rig::new("moe-1224-devices");
+    only_here(&rig, vec![Command::GetRemoteAccess, Command::ListDeviceHistory { limit: None }, Command::ListConnections], devices_local());
+    assert_eq!(rig.auth.device_count(), 2, "nobody was taken off");
+    // Who only watches is told no name and no address of the others.
+    for (scope, name, told) in [(Scope::Read, "eyes", false), (Scope::Control, "hands", true)] {
+        let Ok(Reply::Devices(d)) = rig.pair(scope, name).ask(Command::ListDevices) else { panic!("the devices") };
+        assert!(d.devices.len() >= 3 && d.devices.iter().all(|d| d.name.is_some() == told && d.last_seen.is_some() == told && (told || d.last_address.is_none())), "{d:?}");
+    }
+}

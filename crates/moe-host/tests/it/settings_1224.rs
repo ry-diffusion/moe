@@ -4,7 +4,7 @@
 
 use moe_host::agent_event::UiEffect;
 use moe_host::settings::{Settings, home_dir};
-use moe_proto::{AccountEdit, Accounts, BotEdit, BotView, Command, ErrorCode, PermRule, Preference, Preferences, Reason, Reply, RuleFileText, Verdict};
+use moe_proto::{AccountEdit, Accounts, BotEdit, BotView, Command, ErrorCode, PermRule, Preference, Preferences, Reason, Reply, RuleFileText, SecretText, Verdict};
 
 use crate::stage2_1124::{Rig, rig, s};
 
@@ -64,6 +64,7 @@ fn changes(project: &str) -> Vec<Preference> {
         Preference::StartDesignTool(true),
         Preference::BatchNotices { project: s(project), on: false },
         Preference::NoticeMinutes(7),
+        Preference::PushAddress(Some(SecretText(s("https://ntfy.example.com/a-topic")))),
     ]
 }
 
@@ -78,7 +79,7 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
         let p = prefs(&mut r);
         let texts = [&p.language, &p.appearance, &p.chat_style, &p.keep_awake, &p.thinking_display, &p.orchestrator_level, &p.default_agent, &p.limit_mode, &p.signature, &p.signature_commit, &p.signature_pr].map(String::as_str);
         assert_eq!(texts, ["pt-BR", "dark", "antigravity", "off", "omitted", "ultra", "codex", "migrate", "custom", "Signed-off", "Made with care"]);
-        assert_eq!([p.group_column, p.thinking, p.tasks_full, p.auto_continue, p.io_warning, p.start_design_tool], [true; 6]);
+        assert_eq!([p.group_column, p.thinking, p.tasks_full, p.auto_continue, p.io_warning, p.start_design_tool, p.push], [true; 7]);
         assert_eq!([p.progress_in_header, p.auto_archive, p.notifications, p.run_task], [false; 4]);
         let worker = &p.roles["worker"];
         assert_eq!((worker.agent.as_deref(), worker.model.as_deref()), (Some("claude"), Some("some-model")));
@@ -90,8 +91,9 @@ fn every_setting_is_read_and_written_in_the_window_and_in_the_daemon() {
         r.ok(set(Preference::Signature { project: Some(project.clone()), mode: None }));
         r.ok(set(Preference::BatchNotices { project: project.clone(), on: true }));
         r.ok(set(Preference::RoleAgent { role: s("worker"), agent: None }));
+        r.ok(set(Preference::PushAddress(None)));
         let p = prefs(&mut r);
-        assert!(p.project_signatures.is_empty() && p.unbatched_projects.is_empty() && p.roles["worker"].agent.is_none(), "{p:?}");
+        assert!(p.project_signatures.is_empty() && p.unbatched_projects.is_empty() && !p.push && p.roles["worker"].agent.is_none(), "{p:?}");
     }
 }
 
@@ -114,6 +116,9 @@ fn a_value_a_setting_does_not_take_is_refused_and_nothing_is_written() {
         r.refused(set(p), BAD, Reason::ValueInvalid);
     }
     let role = |role: &str, agent: &str| Preference::RoleAgent { role: s(role), agent: Some(s(agent)) };
+    for bad in ["ntfy.example.com/t", "https://ntfy.example.com", "http://ntfy.example.com/t"] {
+        r.refused(set(Preference::PushAddress(Some(SecretText(s(bad))))), BAD, Reason::AddressInvalid);
+    }
     r.refused(set(Preference::DefaultAgent(s("nobody"))), BAD, Reason::EngineUnknown);
     r.refused(set(role("worker", "nobody")), BAD, Reason::EngineUnknown);
     r.refused(set(role("reviewer", "claude")), BAD, Reason::RoleUnknown);
@@ -139,7 +144,7 @@ fn no_secret_leaves_with_the_settings() {
     std::fs::write(home.join(".claude.json"), format!(r#"{{"oauthAccount":{{"emailAddress":"ana@example.com"}},"primaryApiKey":"{SECRET}"}}"#)).unwrap();
     std::fs::write(home.join(".codex/auth.json"), format!(r#"{{"OPENAI_API_KEY":"{SECRET}"}}"#)).unwrap();
     r.ok(set(Preference::Thinking(true)));
-    for cmd in [Command::GetPreferences, Command::ListAccounts, Command::ListRuleFiles, set(Preference::Appearance(s("pink"))), Command::GetRuleFile { path: home.join(".codex/auth.json").display().to_string() }] {
+    for cmd in [Command::GetPreferences, Command::ListAccounts, Command::ListRuleFiles, set(Preference::Appearance(s("pink"))), set(Preference::PushAddress(Some(SecretText(format!("not a url {SECRET}"))))), Command::GetRuleFile { path: home.join(".codex/auth.json").display().to_string() }] {
         let answer = r.ask(cmd.clone());
         let wire = answer.as_ref().map(|a| serde_json::to_string(a).unwrap()).unwrap_or_default();
         assert!(!format!("{answer:?}{wire}").contains(SECRET), "{}", cmd.kind());

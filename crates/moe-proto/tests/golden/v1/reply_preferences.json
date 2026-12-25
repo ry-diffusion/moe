@@ -42,6 +42,7 @@
         "/work/demo"
       ],
       "notice_minutes": 30,
+      "push": true,
       "permissions": [
         {
           "verdict": "allow",

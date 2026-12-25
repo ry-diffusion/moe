@@ -1,19 +1,23 @@
 //! The one owner of the protocol listener, for the headless daemon and for the desktop app (card #546, ADR 0064 item 4).
 //!
-//! [`open_listener`] is the only place that checks "a device is paired", builds the [`net::Config`] and calls [`net::start`] (loopback only:
-//! [`net::start`] has no address parameter). `moe-daemon run --listen` calls it at start; the desktop's Settings action calls it through
-//! [`Remote::enable`], after the macOS prompt. [`Remote`] adds what only a person at the keyboard needs: an off-by-default switch whose state
+//! `open_listener` is the only place that checks "a device is paired", builds the [`net::Config`] and calls [`net::start`] (loopback only:
+//! [`net::start`] has no address parameter). `moe-daemon run --listen` calls it at start through [`Remote::listen`]; the desktop's Settings
+//! action through [`Remote::enable`], after the macOS prompt. [`Remote`] adds what only a person at the keyboard needs: an off-by-default switch whose state
 //! is in memory (it is off at every start, whatever the stored preference says), a local-authentication step that comes *before* anything
 //! binds, and revoke that closes the revoked device's sockets in the same step as it deletes its hash.
 
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use moe_host::hub::Hub;
+use moe_host::token_store::TokenStore;
 
 use crate::ask::Ask as _;
 use crate::audit::{AuditEntry, AuditResult};
 use crate::auth::{Actor, AdminError, Auth, DeviceView};
+use crate::cli::PairingWindow;
 use crate::net::{self, Config, Role, RootsFn, Server};
 use crate::policy::Scope;
 
@@ -34,27 +38,20 @@ impl std::fmt::Display for Refusal {
     }
 }
 
-/// Opens the `/v1` server on `127.0.0.1:port` (0 = a free port), only when at least one device is paired.
-pub fn open_listener(hub: &Hub, roots: RootsFn, port: u16, auth: &Arc<Auth>) -> Result<Server, Refusal> {
-    open_listener_with(hub, roots, port, auth, crate::streams::StreamsConfig::default())
-}
-
-/// [`open_listener`] with the streams the server serves (the daemon's `--forward-ports` passes forwarded ports here).
-pub fn open_listener_with(hub: &Hub, roots: RootsFn, port: u16, auth: &Arc<Auth>, streams: crate::streams::StreamsConfig) -> Result<Server, Refusal> {
-    open_listener_web(hub, roots, port, auth, streams, None)
-}
-
-/// [`open_listener_with`] plus the web app's verified bundle (card #723): with `None` every static path is a 404.
-pub fn open_listener_web(hub: &Hub, roots: RootsFn, port: u16, auth: &Arc<Auth>, streams: crate::streams::StreamsConfig, bundle: Option<Arc<crate::web::Bundle>>) -> Result<Server, Refusal> {
-    if auth.device_count() == 0 {
+/// Opens the `/v1` server on `127.0.0.1:port` (0 = a free port), only when at least one device is paired. `streams` is what the server
+/// serves (the daemon's `--forward-ports` passes forwarded ports here); with no `bundle` of the web app (card #723) every static path is a
+/// 404. The commands about devices are answered by `remote`.
+fn open_listener(remote: &Arc<Remote>, port: u16, streams: crate::streams::StreamsConfig, bundle: Option<Arc<crate::web::Bundle>>) -> Result<Server, Refusal> {
+    if remote.auth.device_count() == 0 {
         return Err(Refusal::NoDevice);
     }
-    let mut cfg = Config::new(auth.clone(), Role::Main);
+    let mut cfg = Config::new(remote.auth.clone(), Role::Main);
     cfg.streams = streams;
-    cfg.project_roots = Some(roots);
+    cfg.project_roots = Some(remote.roots.clone());
     cfg.bundle = bundle;
-    cfg.web = crate::browser::configured(moe_db::data_dir());
-    net::start(hub.clone(), port, cfg).map_err(|e| Refusal::Bind(e.to_string()))
+    cfg.web = crate::browser::configured(remote.data_dir.clone());
+    cfg.remote = Arc::downgrade(remote);
+    net::start(remote.hub.clone(), port, cfg).map_err(|e| Refusal::Bind(e.to_string()))
 }
 
 /// The project folders of the Host, asked on the Host's thread each time a remote command names a working directory (ADR 0064 item 2). It
@@ -103,13 +100,63 @@ pub struct Remote {
     enabling: Mutex<()>,
     /// The running server. Held only for an instant, never across the prompt: the screen reads `addr` while the prompt is up.
     server: Mutex<Option<Server>>,
+    /// The pairing a client opened (`PairDevice`), with the devices there were before it. The screen of the current app holds its own.
+    pairing: Mutex<Option<(PairingWindow, Vec<String>)>>,
+    data_dir: PathBuf,
 }
 
 impl Remote {
     /// `available` is whether this build may open the listener at all: the desktop passes `true` since the token is kept in the
     /// Keychain (#542) and the browser path is closed by default (#543). `port` 0 picks a free one.
     pub fn new(auth: Arc<Auth>, hub: Hub, roots: RootsFn, port: u16, local: Arc<dyn LocalAuth>, available: bool) -> Arc<Self> {
-        Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None) })
+        let data_dir = moe_host::settings::data_dir();
+        Arc::new(Self { auth, hub, roots, port, local, available, enabling: Mutex::new(()), server: Mutex::new(None), pairing: Mutex::new(None), data_dir })
+    }
+
+    /// The one of a Moe with no window: the prompt is of the desktop, so only [`Remote::listen`] opens the listener (ADR 0049 section 7.1).
+    pub fn headless(auth: Arc<Auth>, hub: Hub, roots: RootsFn) -> Arc<Self> {
+        struct NoPrompt;
+        impl LocalAuth for NoPrompt {
+            fn confirm(&self, _: &str) -> LocalAuthResult {
+                LocalAuthResult::Failed("no one to ask".into())
+            }
+        }
+        Self::new(auth, hub, roots, 0, Arc::new(NoPrompt), false)
+    }
+
+    /// Opens the listener at the start of a daemon that was asked to (`--listen`): the command line is the person's word.
+    pub fn listen(self: &Arc<Self>, port: u16, streams: crate::streams::StreamsConfig, bundle: Option<Arc<crate::web::Bundle>>) -> Result<SocketAddr, Refusal> {
+        let server = open_listener(self, port, streams, bundle)?;
+        let addr = server.addr();
+        *self.slot() = Some(server);
+        Ok(addr)
+    }
+
+    /// Closes the listener because the process ends: nobody turned it off.
+    pub fn stop(&self) {
+        let server = self.slot().take();
+        drop(server);
+    }
+
+    pub fn auth(&self) -> &Arc<Auth> {
+        &self.auth
+    }
+
+    pub(crate) fn hub(&self) -> &Hub {
+        &self.hub
+    }
+
+    pub(crate) fn roots(&self) -> &RootsFn {
+        &self.roots
+    }
+
+    pub(crate) fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    /// Where the tokens of the other Moes are kept; the tests' store is a file of their own, never the user's keychain.
+    pub(crate) fn tokens(&self) -> TokenStore {
+        if moe_host::IN_MEMORY_STORE { TokenStore::file_only(self.data_dir.join("secrets")) } else { TokenStore::system(&self.data_dir) }
     }
 
     fn slot(&self) -> std::sync::MutexGuard<'_, Option<Server>> {
@@ -139,7 +186,7 @@ impl Remote {
 
     /// Turns the listener on: available build, a device paired, the local prompt approved (in that order, and the prompt only when the rest can
     /// succeed), then the bind. A cancelled or failed prompt binds nothing. Blocks while the prompt is up.
-    pub fn enable(&self) -> Result<SocketAddr, EnableError> {
+    pub fn enable(self: &Arc<Self>) -> Result<SocketAddr, EnableError> {
         let _one_at_a_time = self.enabling.try_lock().map_err(|_| EnableError::AlreadyOn)?;
         if !self.available {
             tracing::info!("remote listener refused: not available in this build");
@@ -168,10 +215,8 @@ impl Remote {
             }
         }
         // `open_listener` checks the devices again: the prompt can take a while and a device may have been revoked meanwhile.
-        match open_listener(&self.hub, self.roots.clone(), self.port, &self.auth) {
-            Ok(server) => {
-                let addr = server.addr();
-                *self.slot() = Some(server);
+        match self.listen(self.port, crate::streams::StreamsConfig::default(), None) {
+            Ok(addr) => {
                 tracing::info!(%addr, "remote listener on (loopback only)");
                 self.audit("remote_enable", AuditResult::Ok, Some(addr.to_string()));
                 Ok(addr)
@@ -198,13 +243,28 @@ impl Remote {
     /// Revokes a device (id, prefix or name): its hash is deleted from the store and its open sockets close in the same step. When it was the
     /// last device the listener is closed too, since a listener needs a paired device.
     pub fn revoke(&self, reference: &str) -> Result<DeviceView, AdminError> {
-        let d = self.auth.revoke(reference, &Actor::Host)?;
+        self.revoke_by(reference, &Actor::Host)
+    }
+
+    pub(crate) fn revoke_by(&self, reference: &str, by: &Actor) -> Result<DeviceView, AdminError> {
+        let d = self.auth.revoke(reference, by)?;
         tracing::info!(device = %d.id, "device revoked from the app");
+        self.close_without_devices();
+        Ok(d)
+    }
+
+    /// Takes every device off, and closes the listener nobody can use any more.
+    pub(crate) fn revoke_all(&self, by: &Actor) {
+        let n = self.auth.revoke_all(by);
+        tracing::info!(devices = n, "every device revoked from the app");
+        self.close_without_devices();
+    }
+
+    fn close_without_devices(&self) {
         if self.auth.device_count() == 0 && self.addr().is_some() {
             tracing::info!("the last device was revoked; closing the remote listener");
             self.disable();
         }
-        Ok(d)
     }
 
     /// Changes a paired device's scope as the host (`moe-daemon grant`, ADR 0064): audited by [`Auth::grant`], and a live session of the
@@ -216,8 +276,46 @@ impl Remote {
     }
 
     /// Opens a pairing window (card #749): the same code and loopback listener as `moe-daemon pair`, open until the window is dropped.
-    pub fn open_pairing(&self, scope: Scope) -> Result<crate::cli::PairingWindow, String> {
-        crate::cli::PairingWindow::open(&self.auth, scope, 0)
+    pub fn open_pairing(&self, scope: Scope) -> Result<PairingWindow, String> {
+        PairingWindow::open(&self.auth, scope, 0)
+    }
+
+    fn pairing_slot(&self) -> std::sync::MutexGuard<'_, Option<(PairingWindow, Vec<String>)>> {
+        self.pairing.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Opens the pairing of a client, in place of the one that was open. It closes by itself once a device paired or the code expired.
+    pub(crate) fn pair(self: &Arc<Self>, scope: Scope) -> Result<PairingCodeView, String> {
+        let known = self.devices().into_iter().map(|d| d.id).collect();
+        let window = self.open_pairing(scope)?;
+        let view = PairingCodeView { code: window.code().to_string(), uri: window.uri(), addr: window.addr(), expires_at_ms: window.expires_at_ms() };
+        let old = self.pairing_slot().replace((window, known));
+        drop(old);
+        let (remote, addr) = (Arc::downgrade(self), view.addr);
+        std::thread::Builder::new()
+            .name("moe-pairing".into())
+            .spawn(move || while remote.upgrade().is_some_and(|r| r.pairing().is_some_and(|p| p.address == addr.to_string())) { std::thread::sleep(Duration::from_millis(500)) })
+            .map_err(|e| e.to_string())?;
+        Ok(view)
+    }
+
+    /// The client's pairing while its code still works.
+    pub(crate) fn pairing(&self) -> Option<moe_proto::PairingState> {
+        let devices = self.devices();
+        let mut slot = self.pairing_slot();
+        let over = |(w, known): &(PairingWindow, Vec<String>)| self.now_ms() >= w.expires_at_ms() || devices.iter().any(|d| !known.contains(&d.id));
+        if slot.as_ref().is_some_and(over) {
+            let old = slot.take();
+            drop(slot);
+            drop(old);
+            return None;
+        }
+        slot.as_ref().map(|(w, _)| moe_proto::PairingState { address: w.addr().to_string(), scope: w.scope().as_str().into(), expires_at: i64::try_from(w.expires_at_ms() / 1000).unwrap_or(i64::MAX) })
+    }
+
+    pub(crate) fn stop_pairing(&self) {
+        let old = self.pairing_slot().take();
+        drop(old);
     }
 
     /// The [`Auth`] clock, in ms: what a pairing window's expiry is measured against.
@@ -230,3 +328,14 @@ impl Remote {
         self.auth.config().idle_ms / (24 * 60 * 60 * 1000)
     }
 }
+
+/// What the client that opened a pairing is told, once.
+pub(crate) struct PairingCodeView {
+    pub(crate) code: String,
+    pub(crate) uri: String,
+    pub(crate) addr: SocketAddr,
+    pub(crate) expires_at_ms: u64,
+}
+
+/// How a [`Config`] reaches the [`Remote`] that owns its server, without keeping it alive.
+pub type RemoteRef = Weak<Remote>;

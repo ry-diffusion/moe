@@ -234,6 +234,19 @@ pub enum Reason {
     FileChanged,
     /// The file is too big to edit here.
     FileTooLarge,
+    /// This Moe cannot turn it on: it has no window to ask in, or this version does not have it.
+    RemoteUnavailable,
+    /// Remote access needs a paired device.
+    NoDevicePaired,
+    /// The person at the host's computer did not confirm.
+    NotConfirmed,
+    /// Not the address of a page, a host or a machine.
+    AddressInvalid,
+    ConnectionNotFound,
+    /// The other Moe does not know this device's token any more: pair again.
+    TokenRefused,
+    /// Nobody answered at the address.
+    Unreachable,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

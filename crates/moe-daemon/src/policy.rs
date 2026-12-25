@@ -2,7 +2,7 @@
 //!
 //! The match on [`Command`] has no wildcard: a new command does not compile until someone decides what it needs.
 
-use moe_proto::Command;
+use moe_proto::{Command, ConnectionEdit};
 
 /// A device's scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,9 +166,15 @@ pub fn need(c: &Command) -> Need {
         | Command::GetPreferences
         | Command::ListAccounts
         | Command::ListRuleFiles
-        | Command::GetRuleFile { .. } => Need::Control,
+        | Command::GetRuleFile { .. }
+        // Card MOE-1224: they name the devices, the addresses and the other computers.
+        | Command::GetRemoteAccess
+        | Command::ListDeviceHistory { .. }
+        | Command::ListConnections => Need::Control,
         // Card MOE-1224: writing them (ADR 0049 section 7.12).
         Command::SetPreference { .. } | Command::EditAccounts { .. } | Command::EditBots { .. } | Command::EditPermissions { .. } | Command::SetRuleFile { .. } => Need::LocalOnly,
+        // Card MOE-1224: opening the door, and who may come in. A device still takes another off, or itself, with `RevokeDevice` (ADR 0064).
+        Command::SetRemoteAccess { .. } | Command::PairDevice { .. } | Command::StopPairing | Command::RevokeAllDevices | Command::SetWebAccess { .. } | Command::EditConnections { .. } | Command::TestConnection { .. } => Need::LocalOnly,
         // Card MOE-1105: the prototype opens on the host's own screen, and what plugins draw is not for other devices yet (ADR 0049 section 2).
         Command::PreviewDesign { .. } | Command::GetPluginUi { .. } | Command::GetPluginView { .. } | Command::RunPluginAction { .. } | Command::PressAgentBand { .. } => Need::LocalOnly,
         // Card MOE-1105: the commands a project runs are its settings.
@@ -328,6 +334,9 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::CouncilOverturn { decision } => Some(format!("decision:{decision}")),
         Command::GetPluginView { plugin, .. } | Command::RunPluginAction { plugin, .. } => Some(format!("plugin:{plugin}")),
         Command::GetRuleFile { path } | Command::SetRuleFile { path, .. } => Some(format!("file:{path}")),
+        Command::PairDevice { scope } => Some(format!("scope:{scope}")),
+        Command::SetRemoteAccess { on } => Some(format!("on:{on}")),
+        Command::EditConnections { edit: ConnectionEdit::Save { address, .. } | ConnectionEdit::Remove { address } } | Command::TestConnection { address } => Some(format!("connection:{address}")),
         Command::EndProcess { pid, .. } => Some(format!("process:{pid}")),
         Command::PauseWatcher { id, .. } | Command::RemoveWatcher { id } => Some(format!("watcher:{id}")),
         Command::UploadChunk { upload_id, .. } | Command::UploadFinish { upload_id, .. } => Some(format!("upload:{upload_id}")),

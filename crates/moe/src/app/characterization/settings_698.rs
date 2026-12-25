@@ -146,7 +146,7 @@ fn opening_settings_leaves_the_listener_off(cx: &mut gpui::TestAppContext) {
     let remote = Remote::new(auth, moe_host::hub::Hub::default(), Arc::new(Vec::new), 0, prompt.clone(), true);
     let (m, vcx) = moe_rooted(cx);
     m.update(vcx, |m, _| {
-        m.remote = std::cell::OnceCell::new();
+        m.remote = crate::local_channel::SharedRemote::default();
         let _ = m.remote.set(Ok(remote.clone()));
     });
     moe_host::settings::set_remote_enabled(true);

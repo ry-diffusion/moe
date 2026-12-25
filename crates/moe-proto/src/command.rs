@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use moe_core::permrules::PermRule;
 
+use crate::devices::{ConnectionEdit, WebAccess};
 use crate::prefs::{AccountEdit, BotEdit, Preference};
 use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, LineComment, MigrateScope, QueuedAction, Remember, SessionStatus};
 
@@ -678,6 +679,29 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         force: bool,
     },
+
+    // The devices and the connections (card MOE-1224). The daemon answers them, not the Host.
+    /// Whether other devices reach this Moe, where, and who may open the web client.
+    GetRemoteAccess,
+    /// On asks the person at the host's computer to confirm. Off closes every connection.
+    SetRemoteAccess { on: bool },
+    /// Opens a pairing for one device, in place of the one that was open. `scope` is `read` or `control`.
+    PairDevice { scope: String },
+    StopPairing,
+    /// Takes every device off and closes their connections.
+    RevokeAllDevices,
+    /// What the devices did, the newest first; 100 lines without `limit`, at most 500.
+    ListDeviceHistory {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    /// Who may open the web client, whole.
+    SetWebAccess { access: WebAccess },
+    /// The other Moes this computer has a token for.
+    ListConnections,
+    EditConnections { edit: ConnectionEdit },
+    /// Connects to one of them and hangs up; a token it refuses is forgotten.
+    TestConnection { address: String },
 }
 
 impl Command {
@@ -709,6 +733,7 @@ impl Command {
         "get_machine_use", "measure_disk", "end_process", "remove_worktree",
         "get_design", "render_design", "get_design_layers", "pick_design_layer", "add_design_comment", "reply_design_comment", "resolve_design_comment", "preview_design", "get_plugin_ui", "get_plugin_view", "run_plugin_action", "press_agent_band", "get_side_chat", "send_side_chat",
         "get_preferences", "set_preference", "list_accounts", "edit_accounts", "edit_bots", "edit_permissions", "list_rule_files", "get_rule_file", "set_rule_file",
+        "get_remote_access", "set_remote_access", "pair_device", "stop_pairing", "revoke_all_devices", "list_device_history", "set_web_access", "list_connections", "edit_connections", "test_connection",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -873,6 +898,16 @@ impl Command {
             Command::ListRuleFiles => "list_rule_files",
             Command::GetRuleFile { .. } => "get_rule_file",
             Command::SetRuleFile { .. } => "set_rule_file",
+            Command::GetRemoteAccess => "get_remote_access",
+            Command::SetRemoteAccess { .. } => "set_remote_access",
+            Command::PairDevice { .. } => "pair_device",
+            Command::StopPairing => "stop_pairing",
+            Command::RevokeAllDevices => "revoke_all_devices",
+            Command::ListDeviceHistory { .. } => "list_device_history",
+            Command::SetWebAccess { .. } => "set_web_access",
+            Command::ListConnections => "list_connections",
+            Command::EditConnections { .. } => "edit_connections",
+            Command::TestConnection { .. } => "test_connection",
         }
     }
 }
