@@ -7,13 +7,17 @@ use moe_core::{
     Decision, FileRef, Next, Permission, Step, StepStatus, one_line, ph, present, say,
     text as words_of,
 };
+use moe_kit::button::small;
 use moe_kit::talk::{self as look, Going, Word};
 use moe_kit::{LINE, RULE, SP_1, SP_2, icons};
-use moe_proto::Item;
-use rune::{El, col, el, row, text};
+use moe_proto::{Command, Item};
+use rune::{El, Tx, col, el, row, text};
+use rune_kit::ButtonVariant;
 
 use super::words::{Sent, copy, file_of, markdown, pictures, sent};
 use super::{Talk, going_of, plain, steps, thought, turn};
+use crate::app::State;
+use crate::model::Event;
 use crate::talk::{Mark, Picture};
 
 pub(super) fn item(t: Talk<'_>, at: usize, item: &Item) -> El {
@@ -47,7 +51,7 @@ pub(super) fn item(t: Talk<'_>, at: usize, item: &Item) -> El {
         Item::Thought { text, ms, .. } => thought(t, at, item, text, *ms),
         Item::Plan(steps) => plan(t, at, steps),
         Item::Permission(p) => permission(t, p),
-        Item::Orchestrator { decision, .. } => decided(t, decision),
+        Item::Orchestrator { decision, sent } => decided(t, at, decision, *sent),
         // Its title and its kind are not in the protocol yet.
         Item::Artifact { id, version } => {
             look::file(k, &icons::FILE_TEXT, id.clone(), format!("v{version}"))
@@ -152,6 +156,12 @@ fn told(t: Talk<'_>, at: usize, kind: &str, said: &str) -> El {
     col().w_full().child(line).children(body)
 }
 
+/// Only the newest plan is being worked on.
+fn is_newest(t: Talk<'_>, at: usize) -> bool {
+    let mut after = t.c.window().range(at + 1..t.c.end());
+    !after.any(|item| matches!(item, Item::Plan(_)))
+}
+
 fn plan(t: Talk<'_>, at: usize, steps: &[Step]) -> El {
     let (k, i, mark) = (t.k, t.i(), Mark::Item(at));
     let done = steps
@@ -172,6 +182,7 @@ fn plan(t: Talk<'_>, at: usize, steps: &[Step]) -> El {
         now.unwrap_or_else(|| i.t("plan")),
         count,
         (done, steps.len()),
+        t.s.model.running() && done < steps.len() && is_newest(t, at),
     );
     let list = open.then(|| {
         let steps = steps.iter().map(|s| {
@@ -220,8 +231,9 @@ fn permission(t: Talk<'_>, p: &Permission) -> El {
     }
 }
 
-fn decided(t: Talk<'_>, decision: &Decision) -> El {
-    let k = t.k;
+/// What the orchestrator decided. What it did not tell the agent yet can be sent from here.
+fn decided(t: Talk<'_>, at: usize, decision: &Decision, sent: bool) -> El {
+    let (k, i) = (t.k, t.i());
     let ink = match decision {
         Decision::Done => return el(),
         Decision::Continue(Next::FixNow { .. }) => k.c.danger.fg,
@@ -229,8 +241,22 @@ fn decided(t: Talk<'_>, decision: &Decision) -> El {
         Decision::Continue(_) => k.c.text_accent,
         Decision::Stop { .. } => k.c.text_faint,
     };
-    let icon = look::ink_icon(&icons::TREE_STRUCTURE, ink);
-    look::remark(k, Some(icon), say::decision_text(t.i(), decision), ink)
+    let send = (matches!(decision, Decision::Continue(_)) && !sent).then(|| {
+        let session_id = t.key.to_string();
+        small(k, &format!("orch-send-{at}"), i.t("orch-send"), |b| {
+            b.variant(ButtonVariant::Submit)
+                .disabled(t.s.model.sending(at))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    let command = Command::SendSuggestion {
+                        session_id: session_id.clone(),
+                        index: at,
+                    };
+                    s.send(tx.clock(), Event::Write(command));
+                })
+        })
+    });
+    let said = say::decision_text(i, decision);
+    look::suggestion(k, &icons::TREE_STRUCTURE, said, ink, send)
 }
 
 pub(super) fn trouble(t: Talk<'_>, at: usize, said: &str) -> El {

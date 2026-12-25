@@ -1,7 +1,7 @@
 //! What a conversation shows, each kind of item in its states, and that what is being read stays where it is. The words are the ones the
 //! current interface shows for the same items (`moe-ui`: `items.rs`, `tools.rs`, `task_card.rs`), written here so that neither can drift.
 
-use moe_proto::{Event, Item};
+use moe_proto::{Command, Event, Item, QueuedAction};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, window as state_of};
 use rune::{Env, Runtime};
@@ -137,6 +137,11 @@ fn everything_else_says_what_it_says_today() {
         &rt,
         &[
             "arquivos mudaram sem checagem",
+            "Botão",
+            "Vitrine › Botão",
+            "Detalhes indisponíveis, só a prévia",
+            "Visitas, seg: 3, ter: 9, qua: 5",
+            "Origem, busca: 60, rede: 30, outros: 10",
             "painel",
             "As telas",
             "nota.pdf",
@@ -348,4 +353,105 @@ fn a_picture_shows_when_it_is_decoded_with_nothing_else_changing() {
         std::thread::sleep(std::time::Duration::from_millis(10));
         rt.frame(FRAME);
     }
+}
+
+/// Presses it where it is, without ending every movement first as `click` does.
+fn press(rt: &mut Runtime<State>, key: &str) {
+    let [x, y, w, h] = rect(rt, key);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    run(rt, 0.5);
+}
+
+#[test]
+fn what_the_orchestrator_suggests_is_sent_from_its_row_and_only_once() {
+    let host = TestHost::new(Scenario::Things);
+    let mut rt = opened(&host, ITEMS, 6000.0);
+    let there = |rt: &Runtime<State>| dump(rt).contains("orch-send-");
+    assert!(there(&rt), "{}", dump(&rt));
+    press(&mut rt, "orch-send-10");
+    let sent = Command::SendSuggestion {
+        session_id: "s0".into(),
+        index: 10,
+    };
+    assert_eq!(host.wrote(), [sent]);
+    // The other one was sent already, so it never had the button.
+    assert!(!there(&rt), "{}", dump(&rt));
+}
+
+#[test]
+fn what_waits_for_the_agent_is_under_the_last_item_and_can_be_sent_or_deleted() {
+    let host = TestHost::new(Scenario::Queue);
+    let mut rt = opened(&host, ITEMS, 800.0);
+    says(&rt, &["Use a cor nova.", "Entrando no turno", "Na fila"]);
+    says(
+        &rt,
+        &["[Imagem]", "[2 arquivos]", "Depois confira a vitrine."],
+    );
+    // The agent has the first one already; what Moe wrote is not shown.
+    says_none(&rt, &["queue-now-7", "nota interna"]);
+    assert!(rect(&rt, "queued-7")[1] > rect(&rt, "thinking")[1]);
+    press(&mut rt, "queue-now-8");
+    says_none(&rt, &["queue-now-8", "Na fila"]);
+    press(&mut rt, "queue-remove-8");
+    says_none(&rt, &["Depois confira"]);
+    let done: Vec<_> = (host.wrote().into_iter())
+        .map(|c| match c {
+            Command::ActOnQueued {
+                message, action, ..
+            } => (message, action),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        done,
+        [(8, QueuedAction::SendNow), (8, QueuedAction::Remove)]
+    );
+}
+
+#[test]
+fn a_group_chat_says_who_wrote_each_message_once_for_each_run() {
+    let host = TestHost::new(Scenario::Group);
+    let state = state_of(vec![host.named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((1200.0, 1200.0), Env::new(false, 1.0));
+    run(&mut rt, 0.1);
+    // It is in the list of chats: the first half of the switch.
+    let [x, y, w, h] = rect(&rt, "tabs");
+    rt.pointer_down(x + w / 4.0, y + h / 2.0);
+    rt.pointer_up(x + w / 4.0, y + h / 2.0);
+    run(&mut rt, 0.5);
+    rt.click("session-s0");
+    run(&mut rt, 1.0);
+    let there = dump(&rt);
+    let named = |name: &str| there.matches(&format!("Some(\"{name}\")")).count();
+    // Two in a row are one run; five minutes later it is another. The quote says whom it answers.
+    assert_eq!(
+        (named("Você") >= 2, named("Fujoshi"), named("Ana")),
+        (true, 1, 1),
+        "{there}"
+    );
+    assert_eq!(named("proj-a"), 2, "{there}");
+    says(&rt, &["Pode manter.", "usou 3 ferramentas", "proj-z"]);
+    says_none(&rt, &["↪"]);
+    // The second message of the run touches the first.
+    let (one, two) = (rect(&rt, "group-0"), rect(&rt, "group-1"));
+    assert!((one[1] + one[3] - two[1]).abs() < 0.5, "{one:?} {two:?}");
+    press(&mut rt, "group-tools-3");
+    assert_eq!(rt.state.model.open.as_deref(), Some("s1"));
+}
+
+#[test]
+fn a_step_can_be_seen_whole_in_a_dialog() {
+    let mut rt = whole(Scenario::Steps);
+    rt.click("tool-11");
+    run(&mut rt, 0.5);
+    rt.click("whole-11");
+    run(&mut rt, 0.5);
+    says(
+        &rt,
+        &["whole-part-11-0", "whole-part-11-1", "whole-copy-11-1"],
+    );
+    rt.key(rune::KeyEvent::from(rune::Key::Escape));
+    run(&mut rt, 1.0);
+    says_none(&rt, &["whole-part-11-0"]);
 }

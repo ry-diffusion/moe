@@ -7,11 +7,12 @@ use moe_core::ToolStatus;
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
-    BoardSnapshotReply, BranchesReply, CardView, Command, Envelope, ErrorCode, Event, GithubBoard,
-    GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp, Markdown, Notice, NoticesReply,
-    PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, Reason, Reply, RequestId,
-    ReviewFile, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted,
-    SessionStatus, SessionsReply, SidebarLayout, TranscriptPage,
+    BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Envelope, ErrorCode, Event,
+    GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp, Markdown, Notice,
+    NoticesReply, PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, QueuedAction,
+    QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest,
+    SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply, SidebarLayout,
+    TranscriptPage,
 };
 use rune::Waker;
 
@@ -51,6 +52,9 @@ pub enum Scenario {
     Cards,
     Things,
     Thinking,
+    /// The same, with messages that wait for the agent; and a chat with several participants.
+    Queue,
+    Group,
     /// The page above the first one never comes, or is refused.
     OlderNoAnswer,
     OlderFails,
@@ -63,7 +67,8 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::Steps => kinds::steps(),
         Scenario::Cards => kinds::cards(),
         Scenario::Things => kinds::things(),
-        Scenario::Thinking => kinds::thinking(),
+        Scenario::Thinking | Scenario::Queue => kinds::thinking(),
+        Scenario::Group => kinds::group(),
         _ => (0..ITEMS).map(item).collect(),
     }
 }
@@ -165,6 +170,21 @@ fn lists(scenario: Scenario) -> (ProjectsReply, Vec<SessionInfo>) {
                 ..session(i)
             };
             (projects, (0..500).map(one).collect())
+        }
+        Scenario::Group => {
+            let mut sessions: Vec<_> = (0..SESSIONS).map(session).collect();
+            sessions[0].place = Some(SessionPlace {
+                role: "chat".into(),
+                in_chats: true,
+                ..SessionPlace::default()
+            });
+            sessions[0].status = SessionStatus::Idle;
+            // The orchestrator of the project that takes part.
+            sessions[1].place = Some(SessionPlace {
+                role: "coordinator".into(),
+                ..SessionPlace::default()
+            });
+            (projects(), sessions)
         }
         _ => (projects(), (0..SESSIONS).map(session).collect()),
     }
@@ -308,6 +328,8 @@ struct Inner {
     /// The branch every folder is on.
     branch: String,
     notices: Vec<Notice>,
+    /// What waits for the agent of every session.
+    queue: Vec<QueuedMessage>,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
@@ -335,6 +357,8 @@ fn is_write(cmd: &Command) -> bool {
             | Command::DismissNotice { .. }
             | Command::ActNotice { .. }
             | Command::SetGithubBoard { .. }
+            | Command::SendSuggestion { .. }
+            | Command::ActOnQueued { .. }
     )
 }
 
@@ -346,6 +370,11 @@ impl TestHost {
             sessions,
             branch: BRANCHES[0].into(),
             notices: notices(),
+            queue: if scenario == Scenario::Queue {
+                kinds::queue()
+            } else {
+                Vec::new()
+            },
             wrote: Vec::new(),
             scenario,
             waker: None,
@@ -517,6 +546,22 @@ impl Inner {
                 notices: self.notices.clone(),
             }
             .into()),
+            Command::GetComposer { .. } => Ok(Composer {
+                agent: "claude".into(),
+                account: None,
+                model: None,
+                effort: None,
+                perm_mode: "default".into(),
+                perm_modes: vec![],
+                unstarted: false,
+                engines: vec![],
+                commands: vec![],
+                suggestion: None,
+                asleep_until: None,
+                queued: self.queue.clone(),
+                watches: vec![],
+            }
+            .into()),
             _ => answer(cmd, self.scenario),
         };
         self.answer(id, done);
@@ -582,6 +627,41 @@ impl Inner {
                 told.for_each(|n| n.open = false);
                 Ok(Reply::Ack)
             }
+            Command::ActOnQueued {
+                message, action, ..
+            } => {
+                match action {
+                    QueuedAction::SendNow => {
+                        let mut all = self.queue.iter_mut();
+                        if let Some(m) = all.find(|m| m.id == *message) {
+                            m.steering = true;
+                        }
+                    }
+                    QueuedAction::Edit | QueuedAction::Remove => {
+                        self.queue.retain(|m| m.id != *message);
+                    }
+                }
+                Ok(Reply::Ack)
+            }
+            Command::SendSuggestion { session_id, index } => {
+                if let Some(Item::Orchestrator { decision, .. }) =
+                    transcript(self.scenario).into_iter().nth(*index)
+                {
+                    let item = Item::Orchestrator {
+                        decision,
+                        sent: true,
+                    };
+                    self.push(
+                        1,
+                        Event::ItemUpdated {
+                            session_id: session_id.clone(),
+                            index: *index,
+                            item,
+                        },
+                    );
+                }
+                Ok(Reply::Ack)
+            }
             // The real one tells what it did to a session before it answers.
             Command::Stop { .. } | Command::Archive { .. } | Command::RenameSession { .. } => {
                 if let Some(at) = of {
@@ -632,6 +712,8 @@ fn refusal(cmd: &Command) -> ProtoError {
         Command::EditSidebar { .. }
         | Command::MoveSession { .. }
         | Command::SetGithubBoard { .. } => (ErrorCode::NotFound, Reason::ProjectNotFound),
+        Command::ActOnQueued { .. } => (ErrorCode::Conflict, Reason::QueuedGone),
+        Command::SendSuggestion { .. } => (ErrorCode::NotFound, Reason::SuggestionGone),
         Command::NewSession { .. } => (ErrorCode::BadRequest, Reason::FolderMissing),
         Command::PromoteOrchestrator { .. } => (ErrorCode::Conflict, Reason::OrchestratorExists),
         Command::OpenFolder { .. } => (ErrorCode::NotFound, Reason::AppMissing),

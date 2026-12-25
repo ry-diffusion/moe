@@ -4,13 +4,17 @@ use moe_core::ansi::strip_ansi;
 use moe_core::moe_cards::{Lookup, MoeCard, Target, card_of};
 use moe_core::steps as said;
 use moe_core::tasks::card::{Body, Slots, Square, TaskCard, card_for, run_of};
-use moe_core::{Diff, Img, Tool, ToolStatus, code, say};
+use moe_core::{Diff, Img, Tool, ToolStatus, code, one_line, say};
+use moe_i18n::I18n;
+use moe_kit::button::quiet_icon;
+use moe_kit::dialog::dialog;
 use moe_kit::talk::{self as look, Going, Place, Word};
-use moe_kit::{LINE, OUTPUT_H, SP_1, SP_2, SP_3, STEPS_H, icons};
+use moe_kit::{LINE, OUTPUT_H, SP_1, SP_2, SP_3, SP_5, SP_6, STEPS_H, WHOLE_W, icons};
 use moe_proto::Item;
 use rune::{El, Tx, col, row, text};
+use rune_kit::{IconButton, Kit};
 
-use super::words::{named, pictures};
+use super::words::{copy_words, named, pictures};
 use super::{Talk, turn};
 use crate::app::{State, Surface};
 use crate::model::Event;
@@ -145,9 +149,76 @@ fn tool_line(t: Talk<'_>, at: usize, open: bool, tool: &Tool) -> El {
         .on_press(turn(Mark::Item(at)))
 }
 
+/// All that went in and all that came out, as the transcript keeps it: the name of each, the words and their language.
+fn in_full(i: &I18n, tool: &Tool) -> Vec<(String, String, String)> {
+    let input = said::input_text(tool).map(|said| ("tool-input", said, true));
+    let output = (!tool.output.is_empty()).then(|| ("tool-output", tool.output.clone(), false));
+    let both = input.into_iter().chain(output);
+    both.map(|(name, words, goes_in)| {
+        let is = said::lang_for(tool, &words, goes_in);
+        (i.t(name), words, is)
+    })
+    .collect()
+}
+
+/// The name of a part, and with `whole` the button that shows all of the step.
+fn part_head(t: Talk<'_>, name: String, whole: Option<usize>) -> El {
+    let button = whole.map(|at| {
+        let tip = t.i().t("tool-expand");
+        let open = IconButton::new(&icons::ARROWS_OUT)
+            .label(tip.clone())
+            .on_press(move |s: &mut State| s.surface = Some(Surface::Step(at)));
+        quiet_icon(t.k, &format!("whole-{at}"), open)
+            .size(SP_5, SP_5)
+            .help(tip)
+    });
+    let head = row().w_full().justify_between().items_center();
+    head.child(look::part_name(t.k, name)).children(button)
+}
+
+/// A step of the open conversation with the room for all of it.
+pub(in crate::view) fn whole(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let tool = match s.surface {
+        Some(Surface::Step(at)) => {
+            let open = s.model.conversation();
+            let c = open.and_then(|(_, f)| f.load.shown());
+            match c.and_then(|c| c.window().get(at)) {
+                Some(Item::Tool(tool)) => Some((at, tool)),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let folder = || {
+        let info = s.model.open.as_deref().and_then(|key| s.model.session(key));
+        info.map(|i| format!("{}/", i.cwd)).unwrap_or_default()
+    };
+    let title = tool.map(|(_, t)| one_line(&t.title.replace(&folder(), "")));
+    let title = title.unwrap_or_default();
+    dialog(k, layer, window, "step", &title, tool.is_some(), |d| {
+        let shut = |s: &mut State| s.surface = None;
+        let parts = tool.into_iter().flat_map(|(at, tool)| {
+            let parts = in_full(&s.i18n, tool).into_iter().enumerate();
+            parts.map(move |(n, (name, words, is))| {
+                let key = format!("whole-copy-{at}-{n}");
+                let copy = copy_words(&s.i18n, k, &key, "act-copy-content", words.as_str().into());
+                let fenced = said::fence(&strip_ansi(&words), &is);
+                look::whole_part(k, format!("whole-part-{at}-{n}"), name, copy, &fenced)
+            })
+        });
+        d.width(WHOLE_W.min(window.0 - SP_6 - SP_6))
+            .body_scrollable(true)
+            .child(col().w_full().gap(SP_3).children(parts))
+            .close_label(s.i18n.t("act-close"))
+            .on_close(shut)
+    });
+}
+
 /// Under an open step.
 fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
     let (k, i, base) = (t.k, t.i(), t.folder());
+    // In the first of the two that is there.
+    let mut whole = (!in_full(t.i(), tool).is_empty()).then_some(at);
     let mut parts = Vec::new();
     if !tool.subagent_steps.is_empty() {
         let count = tool.subagent_steps.len();
@@ -178,11 +249,11 @@ fn inside(t: Talk<'_>, at: usize, tool: &Tool) -> El {
             (Some(_), Some(s)) => format!("~/…/{} $ {shown}", crate::tree::folder(&s.cwd)),
             _ => shown,
         };
-        parts.push(look::part_name(k, i.t("tool-input")));
+        parts.push(part_head(t, i.t("tool-input"), whole.take()));
         let is = said::lang_for(tool, &input, true);
         parts.push(look::input_box(k, &said::fence(&shown, &is)));
     }
-    parts.push(look::part_name(k, i.t("tool-output")));
+    parts.push(part_head(t, i.t("tool-output"), whole.take()));
     let output = strip_ansi(&said::output_tail(tool));
     let nothing = output.is_empty() && tool.diffs.is_empty() && tool.images.is_empty();
     if nothing {
@@ -299,13 +370,14 @@ pub(super) fn moe_card(t: Talk<'_>, key: String, mark: Mark, open: bool, c: MoeC
     look::card_box(k).child(head).children(detail)
 }
 
-enum Goes {
+#[derive(Clone)]
+pub(super) enum Goes {
     Card(i64),
     Session(String),
 }
 
 impl Goes {
-    fn go(&self, s: &mut State, tx: &Tx) {
+    pub(super) fn go(&self, s: &mut State, tx: &Tx) {
         match self {
             Goes::Card(n) => s.surface = Some(Surface::Card(*n)),
             Goes::Session(id) => {

@@ -4,11 +4,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rune::{Beat, El, LoopSpec, Sequence, Transition, el, runtime_slot};
+use rune::{Beat, El, LoopSpec, Sequence, Transition, el, runtime_slot, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::motion::moves;
-use crate::values::{RAD_LG, RAD_SM};
+use crate::values::{GLYPH_MD, RAD_LG, RAD_SM, SP_2};
 
 const SHRINK: f32 = 0.96;
 /// How much of the ink the ripple is at its start.
@@ -126,6 +126,15 @@ fn ripple(k: &Kit, key: &str, radius: f32) -> Option<El> {
 pub fn button(k: &Kit, key: &str, b: Button) -> El {
     let look = b.control_size(ControlSize::Regular).build(k);
     springy(k, key, look, RAD_LG, RAD_SM)
+}
+
+/// A small button at the end of a line or under a message: `rune-kit` has one size of button here, so its words and its height are its own.
+pub fn small(k: &Kit, key: &str, name: String, dress: impl FnOnce(Button) -> Button) -> El {
+    let font = k.ty.small_medium;
+    let words = name.clone();
+    let b = Button::new(name).label_with(move |_, ink| text(words.clone()).font(font).color(ink));
+    let b = dress(b).control_size(ControlSize::Regular).build(k);
+    springy(k, key, b.h(GLYPH_MD).px(SP_2), RAD_SM, RAD_SM / 2.0)
 }
 
 /// Its corners are the ones of the current interface's quiet buttons (`kit.rs`, `cds_icon_btn`).

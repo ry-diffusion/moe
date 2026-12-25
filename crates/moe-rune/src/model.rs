@@ -8,11 +8,11 @@ use std::sync::Arc;
 use moe_core::Img;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
-    BlobData, BoardSnapshotReply, BranchesReply, Command, Envelope, ErrorCode, Event as Wire,
-    GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown, Notice as HostNotice,
-    NoticesReply, ProjectsReply, ProtoError, Reply, RequestId, Response, SearchHit, SearchHits,
-    SessionDigest, SessionInfo, SessionStarted, SessionStatus, SessionsReply, TasksReply,
-    TranscriptPage,
+    BlobData, BoardSnapshotReply, BranchesReply, Command, Composer, Envelope, ErrorCode,
+    Event as Wire, GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown,
+    Notice as HostNotice, NoticesReply, ProjectsReply, ProtoError, QueuedMessage, Reply, RequestId,
+    Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus,
+    SessionsReply, TasksReply, TranscriptPage,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -35,6 +35,8 @@ pub const SEARCH_AFTER: f64 = 0.2;
 pub const UNDO_AFTER: f64 = 8.0;
 /// The runs of the open conversation are asked for again this long after the last answer, while one of them goes on. No event tells them.
 pub const TASKS_AFTER: f64 = 2.0;
+/// The same for the messages that wait for its agent.
+pub const QUEUE_AFTER: f64 = 2.0;
 /// How long one word for "thinking" stays.
 pub const VERB_AFTER: f64 = moe_i18n::THINKING_VERB_MS as f64 / 1000.0;
 /// The most a Host returns in one page.
@@ -57,6 +59,8 @@ pub enum Read {
     Picture(Picture),
     /// The runs of `run_task` of a session and the queues they are in.
     Tasks(String),
+    /// The messages of a session that wait for its agent.
+    Queue(String),
     /// What a whole conversation did, for its summary.
     Digest(String),
     /// The conversations with these words.
@@ -107,6 +111,9 @@ impl Read {
             },
             Read::Picture(picture) => picture.command(),
             Read::Tasks(key) => Command::ListTasks {
+                session_id: key.clone(),
+            },
+            Read::Queue(key) => Command::GetComposer {
                 session_id: key.clone(),
             },
             Read::Cards => Command::BoardSnapshot {
@@ -259,6 +266,10 @@ pub struct Model {
     pub tasks: Load<TasksReply>,
     /// When to ask for the runs. `None` while no run of the open conversation goes on.
     tasks_at: Option<f64>,
+    /// The person's messages that wait for the agent of the open conversation. No event tells of them, so they are read again when the session
+    /// changes and, while there are some, every [`QUEUE_AFTER`].
+    pub queue: Load<Vec<QueuedMessage>>,
+    queue_at: Option<f64>,
     /// How many words for "thinking" were shown, and when the next one is due while nothing else says that the agent works.
     pub verb: u64,
     verb_at: Option<f64>,
@@ -325,6 +336,8 @@ impl Default for Model {
             pictures: HashMap::new(),
             tasks: Load::default(),
             tasks_at: None,
+            queue: Load::default(),
+            queue_at: None,
             verb: 0,
             verb_at: None,
             seen: 0..0,
@@ -574,6 +587,7 @@ impl Model {
             self.github.due(),
             self.dry_run.due(),
             self.tasks_at.filter(|_| self.may_ask_tasks()),
+            self.queue_at.filter(|_| self.may_ask_queue()),
             self.verb_at,
         ];
         let branches = self.branches.values().map(Fetch::due);
@@ -611,6 +625,12 @@ impl Model {
             Read::Tasks(_) => {
                 self.tasks_at = None;
                 self.tasks.begin(attempt);
+            }
+            // Nobody waits for it: it is read again and again, and only what it brings changes the screen.
+            Read::Queue(_) => {
+                self.queue_at = None;
+                self.queue.begin(attempt);
+                return Effects::one(Effect::Ask { read, attempt });
             }
             Read::Branches(project) => self.branches.entry(project.clone()).or_default().begin(
                 attempt,
@@ -675,6 +695,8 @@ impl Model {
         self.pictures.clear();
         self.tasks = Load::default();
         self.tasks_at = None;
+        self.queue = Load::default();
+        self.queue_at = None;
         (self.seen, self.near_top, self.at_end) = (0..0, false, true);
     }
 
@@ -687,6 +709,49 @@ impl Model {
         let open = self.conversation().and_then(|(_, f)| f.load.shown());
         let goes_on = open.is_some_and(|c| !c.runs().is_empty());
         self.tasks_at = goes_on.then_some(now);
+    }
+
+    fn may_ask_queue(&self) -> bool {
+        !self.cut_off() && self.queue.waiting_for().is_none()
+    }
+
+    /// Something happened to the open session: its queue may be another. A Host that refused it is not asked again: this device only reads.
+    fn look_at_queue(&mut self, now: f64) {
+        let refused = self.queue.error().is_some() && !self.queue.is_offline();
+        if self.open.is_some() && !refused {
+            self.queue_at = Some(now);
+        }
+    }
+
+    /// The queue came: whether it is another one.
+    fn queue_came(
+        &mut self,
+        now: f64,
+        attempt: Attempt,
+        queue: Result<Vec<QueuedMessage>, LoadError>,
+    ) -> bool {
+        let before = self.queue.shown().cloned().unwrap_or_default();
+        if !self.queue.finish(attempt, queue) {
+            return false;
+        }
+        let some = self.queue.shown().is_some_and(|q| !q.is_empty());
+        // What asked for it while it was on its way still counts.
+        if self.queue.error().is_none() && some {
+            self.queue_at.get_or_insert(now + QUEUE_AFTER);
+        }
+        self.queue.shown().map_or(&[][..], Vec::as_slice) != before
+    }
+
+    /// The person asked for something to be done to this message of the queue, and it was not answered yet.
+    pub fn acting_on(&self, message: u64) -> bool {
+        let mut all = self.pending.iter();
+        all.any(|p| matches!(p.command, Command::ActOnQueued { message: m, .. } if m == message))
+    }
+
+    /// The suggestion at this place is on its way to the agent.
+    pub fn sending(&self, at: usize) -> bool {
+        let mut all = self.pending.iter();
+        all.any(|p| matches!(p.command, Command::SendSuggestion { index, .. } if index == at))
     }
 
     /// The runs came. They are asked for again only while one of this conversation goes on.
@@ -734,6 +799,9 @@ impl Model {
         };
         if self.tasks_at.is_some_and(|at| now >= at) && self.may_ask_tasks() {
             effects.extend(self.ask(now, Read::Tasks(key.clone())));
+        }
+        if self.queue_at.is_some_and(|at| now >= at) && self.may_ask_queue() {
+            effects.extend(self.ask(now, Read::Queue(key.clone())));
         }
         let Some(c) = self.conversations.get(&key).and_then(|f| f.load.shown()) else {
             return effects;
@@ -835,6 +903,9 @@ impl Model {
             self.tasks = Load::default();
             self.look_at_tasks(now);
         }
+        if self.queue.is_offline() {
+            self.look_at_queue(now);
+        }
         effects
     }
 
@@ -883,6 +954,7 @@ impl Model {
                 });
                 if taken && self.open.as_ref() == Some(key) {
                     self.look_at_tasks(now);
+                    self.look_at_queue(now);
                 }
                 taken
             }
@@ -932,6 +1004,17 @@ impl Model {
                     self.tasks_came(now);
                 }
                 taken
+            }
+            Read::Queue(_) => {
+                let queue = answer.and_then(decode::<Composer>).map(|c| {
+                    let mine = c.queued.into_iter().filter(|m| m.system.is_none());
+                    mine.collect()
+                });
+                return if self.queue_came(now, attempt, queue) {
+                    Effects::one(Effect::Redraw)
+                } else {
+                    Effects::none()
+                };
             }
             Read::Branches(project) => {
                 let branches = answer.and_then(decode::<BranchesReply>);
@@ -1063,6 +1146,9 @@ impl Model {
             undo,
             ..
         } = pending;
+        if matches!(command, Command::ActOnQueued { .. }) {
+            self.look_at_queue(now);
+        }
         let error = match answer {
             Ok(reply) => return self.done(now, command, what, undo, reply),
             Err(error) => error,
@@ -1306,6 +1392,10 @@ impl Model {
         if about_a_run {
             self.look_at_tasks(now);
         }
+        // A message of the queue that was sent is an item now.
+        if open && appended {
+            self.look_at_queue(now);
+        }
         Effects::one(Effect::Redraw)
     }
 
@@ -1332,6 +1422,9 @@ impl Model {
             };
             let was = std::mem::replace(old, session).status;
             self.status(&id, was, is);
+            if self.open.as_ref() == Some(&id) {
+                self.look_at_queue(now);
+            }
             return Effects::one(Effect::Redraw);
         }
         // No event says that there is a new project. The first session of one does.
@@ -1377,6 +1470,9 @@ impl Model {
                 let was = s.map(|s| std::mem::replace(&mut s.status, status));
                 if let Some(was) = was {
                     self.status(&session_id, was, status);
+                    if self.open.as_ref() == Some(&session_id) {
+                        self.look_at_queue(now);
+                    }
                 }
                 redraw(was.is_some_and(|was| was != status))
             }

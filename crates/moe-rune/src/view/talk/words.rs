@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use moe_core::steps::fence;
 use moe_core::{ChartKind, FileKind, FileRef, Img, Segment, code, present, say, segments};
+use moe_i18n::I18n;
 use moe_kit::button::quiet_icon;
-use moe_kit::talk as look;
+use moe_kit::talk::{self as look, Plot};
 use moe_kit::{DRAWING_H, IMAGE_H, SP_1, SP_2, SP_5, STRIP_H, code_pill, icons};
 use rune::{El, Link, PillStyle, Tx, col, row, text};
 use rune_kit::{IconButton, Kit, Markdown};
@@ -54,10 +55,14 @@ fn follow(s: &mut State, target: &str, tx: &mut Tx) {
 
 /// A button that copies `said`.
 pub(super) fn copy(t: Talk<'_>, key: &str, name: &str, said: Rc<str>) -> El {
+    copy_words(t.i(), t.k, key, name, said)
+}
+
+pub(super) fn copy_words(i: &I18n, k: &Kit, key: &str, name: &str, said: Rc<str>) -> El {
     let button = IconButton::new(&icons::COPY_SIMPLE)
-        .label(t.i().t(name))
+        .label(i.t(name))
         .on_press(move |_: &mut State, tx: &mut Tx| tx.copy(said.to_string()));
-    quiet_icon(t.k, key, button).size(SP_5, SP_5)
+    quiet_icon(k, key, button).size(SP_5, SP_5)
 }
 
 /// An agent's words. A card's code is a link drawn as a chip; Rune leaves code and written links alone.
@@ -94,7 +99,7 @@ pub(super) fn markdown(t: Talk<'_>, k: &Kit, key: String, said: &str, live: bool
 }
 
 /// A person's words, as they were typed, with the same chips.
-fn typed(k: &Kit, known: &Known, said: &str) -> El {
+pub(super) fn typed(k: &Kit, known: &Known, said: &str) -> El {
     let named = cards::links(&known.cards, known.project.as_deref(), said);
     let words = text(said.to_string()).selectable(true);
     let words = named.into_iter().fold(words, |words, (at, id)| {
@@ -156,8 +161,13 @@ pub(super) fn answer(t: Talk<'_>, from: usize, said: &str, images: &[Img], live:
             }
             Segment::Mermaid(source) => look::source_box(t.k, "mermaid", &fence(&source, "")),
             Segment::Chart(chart) => {
-                let line = matches!(chart.kind, ChartKind::Line | ChartKind::Area);
-                look::chart(t.k, key, chart.title, &chart.points, line)
+                let plot = match chart.kind {
+                    ChartKind::Bar => Plot::Bars,
+                    ChartKind::Line => Plot::Line,
+                    ChartKind::Area => Plot::Area,
+                    ChartKind::Pie => Plot::Pie,
+                };
+                look::chart(t.k, key, chart.title, &chart.points, plot)
             }
         }
     });
@@ -186,6 +196,30 @@ pub(super) struct Sent<'a> {
     pub at: u64,
 }
 
+/// What came with it: its pictures, the pieces of a design and the files.
+pub(super) fn with_sent(t: Talk<'_>, at: usize, m: &Sent<'_>) -> Vec<El> {
+    let (designs, images): (Vec<_>, Vec<_>) =
+        (m.images.iter().cloned()).partition(|i| i.design.is_some());
+    let designs = designs.iter().enumerate().filter_map(|(n, i)| {
+        let d = i.design.as_ref()?;
+        let path = match &d.layer {
+            Some((_, layer)) => format!("{} › {layer}", d.frame_name),
+            None => d.frame_name.clone(),
+        };
+        let bare = d.facts.is_empty();
+        let note = bare.then(|| t.i().t("design-chip-unavailable"));
+        let image = t.s.images.get(&Picture::of(i));
+        let key = format!("design-{at}-{n}");
+        Some(look::design(t.k, key, image, d.name().into(), path, note))
+    });
+    let pictures = pictures(t, format!("pictures-{at}"), &named(t, &images));
+    pictures
+        .into_iter()
+        .chain(designs)
+        .chain(m.files.iter().map(|f| file_of(t, f)))
+        .collect()
+}
+
 pub(super) fn sent(t: Talk<'_>, at: usize, m: Sent<'_>) -> El {
     let (k, i, mark) = (t.k, t.i(), Mark::Item(at));
     let long = say::is_long(m.text);
@@ -196,19 +230,6 @@ pub(super) fn sent(t: Talk<'_>, at: usize, m: Sent<'_>) -> El {
     });
     let bubble =
         (!m.text.is_empty()).then(|| look::bubble(k, typed(k, t.known, m.text), cut, more));
-    // A piece of a design came with its picture; its name says more than the picture alone.
-    let (designs, images): (Vec<_>, Vec<_>) =
-        (m.images.iter().cloned()).partition(|i| i.design.is_some());
-    let designs = designs.iter().filter_map(|i| {
-        let d = i.design.as_ref()?;
-        let name = d.name().to_string();
-        Some(look::file(
-            k,
-            &icons::BOOKMARK_SIMPLE,
-            name,
-            d.doc_name.clone(),
-        ))
-    });
     let date = say::sent_now(i, m.at).map(|d| {
         let date = text(d).font(k.ty.text_small).color(k.c.text_faint);
         date.pr(SP_2)
@@ -224,9 +245,7 @@ pub(super) fn sent(t: Talk<'_>, at: usize, m: Sent<'_>) -> El {
         .items_end()
         .gap(SP_1)
         .hover_group()
-        .children(pictures(t, format!("pictures-{at}"), &named(t, &images)))
-        .children(designs)
-        .children(m.files.iter().map(|f| file_of(t, f)))
+        .children(with_sent(t, at, &m))
         .children(bubble)
         .child(look::on_hover(actions))
 }

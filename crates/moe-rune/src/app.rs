@@ -81,6 +81,8 @@ pub enum Surface {
     Help,
     /// The card whose code was clicked in the words. A board screen, when there is one, takes its place.
     Card(i64),
+    /// The step at this place of the open conversation, with all that went in and came out.
+    Step(usize),
     /// The board of the project of the open conversation on GitHub.
     Github,
 }
@@ -464,6 +466,17 @@ pub fn app(state: State) -> App<State> {
             }),
             ("thinking", |s| {
                 fixture::talk(s, Scenario::Thinking, |_, _| ());
+            }),
+            ("queue", |s| {
+                fixture::talk(s, Scenario::Queue, |_, _| ());
+            }),
+            ("group", |s| {
+                fixture::talk(s, Scenario::Group, |_, _| ());
+            }),
+            ("step-whole", |s| {
+                fixture::talk(s, Scenario::Steps, |s, _| {
+                    s.surface = Some(Surface::Step(11));
+                });
             }),
             ("older", |s| {
                 fixture::from_the_middle(s, Scenario::OlderNoAnswer);

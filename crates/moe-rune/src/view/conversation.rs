@@ -13,7 +13,7 @@ use moe_kit::{
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, Kit};
 
-use super::talk::{Known, row_of};
+use super::talk::{Known, before_the_first, is_group, row_of};
 use super::{failure, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
@@ -149,13 +149,20 @@ fn transcript(s: &State, k: &Kit, key: &str) -> El {
     let Some(c) = s.model.conversation().and_then(|(_, f)| f.load.shown()) else {
         return el();
     };
-    if c.items.is_empty() {
-        return nothing(k, "conversation-empty", s.i18n.t("rune-empty"));
-    }
     let (kit, known) = (k.clone(), Known::new(s, key));
-    let rows = col()
-        .w_full()
-        .max_w(TALK_W)
+    if c.items.is_empty() {
+        let empty = nothing(k, "conversation-empty", s.i18n.t("rune-empty"));
+        let waits = before_the_first(s, k, &known);
+        let waits = waits.map(|e| row().w_full().justify_center().child(e.max_w(TALK_W)));
+        return col().w_full().child(empty).children(waits);
+    }
+    let rows = col().w_full();
+    let rows = if s.model.session(key).is_some_and(is_group) {
+        rows
+    } else {
+        rows.max_w(TALK_W)
+    };
+    let rows = rows
         .growth(GrowthSpec::default())
         .virtual_rows(
             c.rows().len(),

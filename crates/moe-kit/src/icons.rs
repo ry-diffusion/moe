@@ -21,6 +21,7 @@ phosphor! {
     ARROW_DOWN "arrow-down",
     ARROW_SQUARE_OUT "arrow-square-out",
     ARROWS_LEFT_RIGHT "arrows-left-right",
+    ARROWS_OUT "arrows-out",
     BOOKMARK_SIMPLE "bookmark-simple",
     CARET_DOWN "caret-down",
     CARET_LEFT "caret-left",

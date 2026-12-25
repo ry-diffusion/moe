@@ -1,13 +1,15 @@
 //! Made-up items of every kind a conversation has, for the tests and the images.
 
+use std::sync::Arc;
+
 use moe_core::tasks::Kind;
 use moe_core::tasks::record::{Progress, State, Why};
 use moe_core::tasks::view::{QueueSum, SessionTasks, TaskItem};
 use moe_core::{
-    Decision, Diff, FileKind, FileRef, Img, Next, Permission, RpcId, Step, StepStatus,
+    Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId, Step, StepStatus,
     SubagentStep, Tool, ToolInput, ToolStatus,
 };
-use moe_proto::{BlobData, Item};
+use moe_proto::{BlobData, Item, QueuedMessage};
 use serde_json::json;
 
 const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#d97757"/><circle cx="160" cy="90" r="54" fill="#faf9f5"/></svg>"##;
@@ -92,6 +94,22 @@ fn said(text: &str) -> Item {
         text: text.into(),
         images: vec![],
     }
+}
+
+/// A piece of a design, with its details or only its picture.
+fn design(layer: Option<&str>, facts: &str) -> Img {
+    let meta = DesignMeta {
+        doc: "loja".into(),
+        doc_name: "Loja".into(),
+        frame: 1,
+        frame_name: "Vitrine".into(),
+        layer: layer.map(|l| (2, l.into())),
+        facts: facts.into(),
+        context: String::new(),
+    };
+    let mut img = picture();
+    img.design = Some(Arc::new(meta));
+    img
 }
 
 fn picture() -> Img {
@@ -318,7 +336,11 @@ pub(super) fn things() -> Vec<Item> {
         system("orchestrator", "Siga o plano do card.\n\nCom calma."),
         Item::User {
             text: "Uma linha do pedido.\n".repeat(20),
-            images: vec![picture()],
+            images: vec![
+                picture(),
+                design(Some("Botão"), "120 × 40"),
+                design(None, ""),
+            ],
             files: vec![file("dados.csv", 2_048)],
             at: 1_700_000_000,
             system: None,
@@ -334,8 +356,10 @@ pub(super) fn things() -> Vec<Item> {
             step("Conferir tudo", StepStatus::Pending),
         ]),
         said(&format!(
-            "Veja:\n\n```svg\n{DRAWING}\n```\n\n```chart\n{}\n```\n\n```mermaid\ngraph TD; a-->b\n```\n\nFim.",
-            r#"{"type":"bar","title":"Vendas","data":[{"label":"a","value":3},{"label":"b","value":5}]}"#
+            "Veja:\n\n```svg\n{DRAWING}\n```\n\n```chart\n{}\n```\n\n```chart\n{}\n```\n\n```chart\n{}\n```\n\n```mermaid\ngraph TD; a-->b\n```\n\nFim.",
+            r#"{"type":"bar","title":"Vendas","data":[{"label":"a","value":3},{"label":"b","value":5}]}"#,
+            r#"{"type":"area","title":"Visitas","data":[{"label":"seg","value":3},{"label":"ter","value":9},{"label":"qua","value":5}]}"#,
+            r#"{"type":"pie","title":"Origem","data":[{"label":"busca","value":60},{"label":"rede","value":30},{"label":"outros","value":10}]}"#
         )),
         permission(vec![], Some("Permitir")),
         permission(vec![question.clone()], Some("Azul")),
@@ -343,6 +367,10 @@ pub(super) fn things() -> Vec<Item> {
         Item::Orchestrator {
             decision: Decision::Continue(Next::Verify),
             sent: true,
+        },
+        Item::Orchestrator {
+            decision: Decision::Continue(Next::Resume),
+            sent: false,
         },
         Item::Artifact {
             id: "painel".into(),
@@ -401,5 +429,71 @@ pub(super) fn thinking() -> Vec<Item> {
         },
         said("Olá!"),
         asked("Arrume a loja"),
+    ]
+}
+
+/// Two messages wait for the agent: one it will read in this turn, and one with a picture and no hurry.
+pub(super) fn queue() -> Vec<QueuedMessage> {
+    let one = |id: u64, text: &str, steering| QueuedMessage {
+        id,
+        text: text.into(),
+        images: 0,
+        files: 0,
+        system: None,
+        steering,
+        changing: false,
+    };
+    vec![
+        one(7, "Use a cor nova.", true),
+        QueuedMessage {
+            images: 1,
+            files: 2,
+            ..one(8, "Depois confira a vitrine.", false)
+        },
+        // What Moe wrote itself is not shown.
+        QueuedMessage {
+            system: Some("note".into()),
+            ..one(9, "[moe] nota interna", false)
+        },
+    ]
+}
+
+/// A chat with the companion and a project: who goes on, who answers whom, and who failed.
+pub(super) fn group() -> Vec<Item> {
+    let asked = |text: &str, at| Item::User {
+        text: text.into(),
+        images: vec![],
+        files: vec![],
+        at,
+        system: None,
+    };
+    let replied = |bot: &str, name: &str, text: &str, at, tools| Item::BotReply {
+        bot: bot.into(),
+        name: name.into(),
+        avatar: None,
+        text: text.into(),
+        at,
+        tools,
+    };
+    let start = 1_700_000_000;
+    vec![
+        asked("Alguém mexeu na vitrine?", start),
+        asked("Ela abriu diferente hoje.", start + 60),
+        replied("fujoshi", "Fujoshi", "Eu **não** fui.", start + 90, 0),
+        replied(
+            "project:/exemplo/proj-a",
+            "proj-a",
+            "Fui eu: troquei a cor do botão.",
+            start + 120,
+            3,
+        ),
+        asked(
+            "> ↪ proj-a: Fui eu: troquei a cor do botão.\nPode manter.",
+            start + 900,
+        ),
+        Item::Error {
+            text: "Não há projeto chamado \"proj-z\" aqui.".into(),
+        },
+        replied("ana", "Ana", "Gostei também.", start + 960, 0),
     ]
 }

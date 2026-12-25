@@ -87,8 +87,19 @@ fn status(status: SessionStatus) -> Event {
     })
 }
 
-/// A running session with these items, the first of them at `base`.
+/// A running session with these items, the first of them at `base`, on a Host that does not tell this device what waits for the agent: only the
+/// tests of the queue ask for it.
 fn open(base: usize, items: Vec<Item>) -> Model {
+    let mut m = with_queue(base, items);
+    m.queue = Load::Failed {
+        error: refused(1, ProtoError::new(ErrorCode::Forbidden, "read only")),
+        shown: None,
+    };
+    m.queue_at = None;
+    m
+}
+
+fn with_queue(base: usize, items: Vec<Item>) -> Model {
     let mut m = Model::default();
     run(&mut m, 0.0, Event::Connect(0), 1);
     let sessions = vec![fixture::session(0)];
@@ -350,4 +361,111 @@ fn another_conversation_takes_nothing_of_the_one_before() {
         m.tasks.shown().is_none(),
         "a late answer is not for this one"
     );
+}
+
+fn queue(ids: &[u64]) -> Composer {
+    let one = |id: &u64| QueuedMessage {
+        id: *id,
+        text: format!("m{id}"),
+        images: 0,
+        files: 0,
+        // The last one is Moe's own.
+        system: (*id == 9).then(|| "note".into()),
+        steering: false,
+        changing: false,
+    };
+    Composer {
+        agent: "claude".into(),
+        account: None,
+        model: None,
+        effort: None,
+        perm_mode: "default".into(),
+        perm_modes: vec![],
+        unstarted: false,
+        engines: vec![],
+        commands: vec![],
+        suggestion: None,
+        asleep_until: None,
+        queued: ids.iter().map(one).collect(),
+        watches: vec![],
+    }
+}
+
+fn waits(m: &Model) -> Vec<u64> {
+    let all = m.queue.shown().map_or(&[][..], Vec::as_slice);
+    all.iter().map(|m| m.id).collect()
+}
+
+#[test]
+fn what_waits_for_the_agent_is_read_again_only_while_there_may_be_some() {
+    let read = || Read::Queue(KEY.into());
+    let mut m = with_queue(0, vec![ask("a"), say("b")]);
+    run(&mut m, 1.0, Event::Tick, 50);
+    assert_eq!(m.queue.waiting_for().is_some(), true);
+    run(&mut m, 1.0, reply(50, queue(&[7, 9])), 0);
+    assert_eq!(waits(&m), [7], "what Moe wrote is not the person's");
+    assert_eq!(asked(step(&mut m, 1.5, Event::Tick)), []);
+    assert_eq!(
+        asked(step(&mut m, 1.0 + QUEUE_AFTER, Event::Tick)),
+        [read()]
+    );
+    // Nothing waits: only a change of the session asks again.
+    let mut m = with_queue(0, vec![ask("a"), say("b")]);
+    run(&mut m, 1.0, Event::Tick, 50);
+    run(&mut m, 1.0, reply(50, queue(&[])), 0);
+    assert_eq!(
+        (m.queue_at, asked(step(&mut m, 60.0, Event::Tick))),
+        (None, vec![])
+    );
+    run(&mut m, 61.0, grown(1, say("bc")), 0);
+    assert_eq!(
+        asked(step(&mut m, 61.0, Event::Tick)),
+        [],
+        "words that grow change nothing of it"
+    );
+    run(&mut m, 62.0, status(SessionStatus::Idle), 0);
+    assert_eq!(asked(step(&mut m, 62.0, Event::Tick)), [read()]);
+}
+
+#[test]
+fn a_host_that_keeps_its_queue_to_itself_is_asked_once() {
+    let mut m = with_queue(0, vec![ask("a"), say("b")]);
+    run(&mut m, 1.0, Event::Tick, 50);
+    let error = ProtoError::new(ErrorCode::Forbidden, "read only");
+    let no = Wire::Error {
+        id: Some(RequestId(50)),
+        error,
+    };
+    run(&mut m, 1.0, arrived(no), 0);
+    run(&mut m, 2.0, new(2, ask("c")), 0);
+    assert_eq!(
+        (waits(&m), asked(step(&mut m, 9.0, Event::Tick))),
+        (vec![], vec![])
+    );
+}
+
+#[test]
+fn what_is_done_to_a_message_that_waits_is_seen_and_then_read_again() {
+    let mut m = with_queue(0, vec![ask("a"), say("b")]);
+    run(&mut m, 1.0, Event::Tick, 50);
+    run(&mut m, 1.0, reply(50, queue(&[7, 8])), 0);
+    let command = Command::ActOnQueued {
+        session_id: KEY.into(),
+        message: 7,
+        action: moe_proto::QueuedAction::Remove,
+    };
+    let effects = step(&mut m, 1.1, Event::Write(command));
+    let write = effects.into_iter().find_map(|e| match e {
+        Effect::Write { write, .. } => Some(write),
+        _ => None,
+    });
+    let write = write.expect("it leaves");
+    assert!(m.acting_on(7) && !m.acting_on(8));
+    let id = RequestId(70);
+    step(&mut m, 1.1, Event::Wrote { id, write });
+    run(&mut m, 1.2, reply(70, Reply::Ack), 0);
+    assert!(!m.acting_on(7));
+    run(&mut m, 1.2, Event::Tick, 80);
+    run(&mut m, 1.3, reply(80, queue(&[8])), 0);
+    assert_eq!(waits(&m), [8]);
 }

@@ -5,11 +5,16 @@ use rune::{
     Align, Beat, Color, Easing, El, Icon, Image, LoopSpec, ScrollSpec, Sequence, Span, SurfaceFit,
     TextStyle, col, el, icon, row, text,
 };
-use rune_kit::{BarChart, Kit, LineChart, Markdown, MarkdownStyle};
+use rune_kit::{Kit, Markdown, MarkdownStyle};
 
 use crate::icons;
 use crate::motion::{fade, moves};
 use crate::values::*;
+
+mod chart;
+pub mod group;
+
+pub use chart::{Plot, chart};
 
 /// The look of an agent's words: the sizes and the room around them are the ones of `gpui-base` 0.13 (`text/node.rs`), which the current
 /// interface draws them with.
@@ -846,7 +851,7 @@ pub fn run_errors(k: &Kit, lines: Vec<String>, more: Option<String>) -> El {
 }
 
 /// Where the agent is in its plan.
-/// `done` is how many steps are and how many there are.
+/// `done` is how many steps are and how many there are. While it is `worked` on, a light crosses the bar.
 pub fn plan_line(
     k: &Kit,
     key: String,
@@ -854,7 +859,21 @@ pub fn plan_line(
     now: String,
     count: String,
     done: (usize, usize),
+    worked: bool,
 ) -> El {
+    // Its own width is the unit: it starts one before the bar and ends where the bar does.
+    let band = (worked && !moves(k).reduced).then(|| {
+        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+            .w_frac(PIECE)
+            .radius(SP_1 / 2.0)
+            .fill(k.c.text_accent.alpha(BAND_INK))
+            .a11y_hidden()
+            .looping(
+                LoopSpec::slide(BAND, [-1.0, 0.0], [1.0 / PIECE, 0.0])
+                    .easing(Easing::EASE_IN_OUT)
+                    .fps(LOOP_RATE),
+            )
+    });
     let done = done.0 as f32 / done.1.max(1) as f32;
     let track = row()
         .w(PLAN_W)
@@ -867,7 +886,8 @@ pub fn plan_line(
                 .w_frac(done.clamp(0.0, 1.0))
                 .fill(k.c.success.fg)
                 .motion(moves(k).base()),
-        );
+        )
+        .children(band);
     let line = row()
         .key(key)
         .w_full()
@@ -1030,40 +1050,100 @@ pub fn file(k: &Kit, i: &'static Icon, name: String, about: String) -> El {
         )
 }
 
-/// Bars, or a line when the order says something.
-pub fn chart(
+/// A piece of a design: its picture, its name, where it is in the document, and what there is to say of it.
+pub fn design(
     k: &Kit,
     key: String,
-    title: Option<String>,
-    points: &[(String, f64)],
-    line: bool,
+    image: Option<&Image>,
+    name: String,
+    path: String,
+    note: Option<String>,
 ) -> El {
-    let named = title.clone().unwrap_or_default();
-    let ink = k.c.text_accent;
-    let drawn = if line {
-        let values: Vec<f32> = points.iter().map(|p| p.1 as f32).collect();
-        LineChart::new(key)
-            .label(named.clone())
-            .labels(points.iter().map(|p| p.0.clone()))
-            .series_colored(named, values, ink)
-            .height(CHART_H)
-            .build(k)
-    } else {
-        BarChart::new(key)
-            .label(named)
-            .bars(points.iter().map(|(name, v)| (name.clone(), *v as f32)))
-            .color(ink)
-            .height(CHART_H)
-            .build(k)
+    let preview = el()
+        .size(DESIGN_ICON, DESIGN_ICON)
+        .radius(RAD_MD)
+        .clip_rounded(RAD_MD)
+        .fill(k.c.hover)
+        .a11y_hidden();
+    let preview = match image.filter(|i| i.is_ready()) {
+        Some(i) => preview.pixels_fit(i.pixels(), SurfaceFit::Fit),
+        None => preview,
     };
-    let title = title.map(|t| text(t).font(k.ty.ui_medium).color(k.c.text_base).wrap());
-    boxed(k)
-        .padding(SP_4)
+    let line = |said: String, font, ink| text(said).font(font).color(ink).truncate();
+    row()
+        .key(key)
+        .max_w(DESIGN_W)
+        .min_w(0.0)
+        .shrink()
+        .gap(SP_3)
+        .padding(SP_2)
+        .items_center()
+        .radius(RAD_MD)
+        .border(LINE, k.c.border_base)
+        .fill(k.c.hover.alpha(k.c.hover.a * DESIGN_FILL))
+        .child(preview)
+        .child(
+            col()
+                .min_w(0.0)
+                .shrink()
+                .gap(SP_1)
+                .child(line(name, k.ty.text_small, k.c.text_base))
+                .child(line(path, k.ty.small, k.c.text_muted))
+                .children(note.map(|n| line(n, k.ty.small, k.c.text_faint))),
+        )
+}
+
+/// What Moe thinks the agent should do next, with the button that tells it so.
+pub fn suggestion(k: &Kit, i: &'static Icon, said: String, ink: Color, send: Option<El>) -> El {
+    let words = text(said)
+        .font(k.ty.text_small)
+        .color(ink)
+        .wrap()
+        .grow(1.0)
+        .min_w(0.0)
+        .shrink();
+    row()
+        .w_full()
         .gap(SP_2)
-        .radius(RAD_LG)
-        .fill(k.c.layer_01)
-        .children(title)
-        .child(drawn)
+        .items_center()
+        .child(ink_icon(i, ink))
+        .child(words)
+        .children(send)
+}
+
+/// A message that waits for the agent, where it will land: your bubble, fainter, with what can be done under it. Those show under the pointer
+/// or the keyboard; `label` always.
+pub fn queued(k: &Kit, key: String, bubble: El, acts: Vec<El>, label: String) -> El {
+    let label = text(label).font(k.ty.small).color(k.c.text_muted).pl(SP_1);
+    let line = row()
+        .gap(SP_1)
+        .items_center()
+        .child(on_hover(row().gap(SP_1).items_center().children(acts)))
+        .child(label);
+    col()
+        .key(key)
+        .w_full()
+        .hover_group()
+        .items_end()
+        .gap(SP_1)
+        .child(bubble.opacity(QUEUED_INK))
+        .child(line)
+}
+
+/// One part of a call in full, in the dialog that has the room for it.
+pub fn whole_part(k: &Kit, key: String, name: String, copy: El, fenced: &str) -> El {
+    let head = row()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .child(text(name).font(k.ty.ui).color(k.c.text_base))
+        .child(copy);
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(SP_2)
+        .child(head)
+        .child(scroll_box(k, key, WHOLE_H, code(k, fenced)))
 }
 
 /// A drawing in a language nothing here draws: its source, under the name of the language.

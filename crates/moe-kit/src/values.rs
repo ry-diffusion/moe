@@ -154,6 +154,23 @@ pub const THUMB_W: f32 = z(40.0);
 pub const FILE_W: f32 = z(440.0);
 pub const FILE_ICON: f32 = z(36.0);
 pub const PLAN_W: f32 = z(56.0);
+/// The light over the bar of a plan that is worked on: how strong it is, and the seconds it takes to cross.
+pub const BAND_INK: f32 = 0.75;
+pub const BAND: f64 = 1.6;
+/// A pie's names are this far from it, and at most this wide.
+pub const PIE_GAP: f32 = 15.0;
+pub const PIE_NAME_W: f32 = z(120.0);
+/// A piece of a design (`design_chip.rs`).
+pub const DESIGN_W: f32 = 380.0;
+pub const DESIGN_ICON: f32 = z(56.0);
+pub const DESIGN_FILL: f32 = 0.4;
+/// A message that waits in the queue is this faint.
+pub const QUEUED_INK: f32 = 0.60;
+/// The author's initial beside a quote (`group_view.rs`).
+pub const QUOTE_FACE: f32 = z(16.0);
+/// The dialog with all of what went in a step and came out (`iobox.rs`), and how much of each shows before it scrolls.
+pub const WHOLE_W: f32 = z(900.0);
+pub const WHOLE_H: f32 = z(360.0);
 /// The bar of a run, and the piece that crosses it when nobody knows how far it is.
 pub const BAR: f32 = z(2.0);
 pub const PIECE: f32 = 0.3;
@@ -242,7 +259,7 @@ pub(crate) fn initial_fill(dark: bool, folder: &str) -> Color {
 }
 
 /// Every part from 0 to 1, as GPUI's `hsla`.
-fn hsl(h: f32, s: f32, l: f32) -> Color {
+pub(crate) fn hsl(h: f32, s: f32, l: f32) -> Color {
     let a = s * l.min(1.0 - l);
     let part = |n: f32| {
         let k = (n + h * 12.0) % 12.0;
@@ -710,6 +727,20 @@ mod tests {
             "items.rs",
             "\"plan-track\".into()).relative().overflow_hidden().w(z(",
             PLAN_W,
+        ),
+        ("design", "design_chip.rs", ".size(z(", DESIGN_ICON),
+        ("quote face", "group_view.rs", "false, &who, ", QUOTE_FACE),
+        (
+            "whole step",
+            "iobox.rs",
+            "open_dialog(window, cx, title, ",
+            WHOLE_W,
+        ),
+        (
+            "whole step, high",
+            "iobox.rs",
+            "format!(\"io-dlg-{k}-{n}\"), ",
+            WHOLE_H,
         ),
         ("queue place", "tasks_chip.rs", "SQ: f32 = ", SQUARE),
         ("run icon", "task_card.rs", "const IC: f32 = ", GLYPH),

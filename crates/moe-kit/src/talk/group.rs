@@ -1,0 +1,195 @@
+//! The messages of a group chat (`group_view.rs`): all of them on the left, with who wrote each one beside it and no bubble.
+
+use rune::{Color, El, TextStyle, col, el, icon, row, text};
+use rune_kit::Kit;
+
+use super::{on_hover, small_icon};
+use crate::icons;
+use crate::values::*;
+
+/// Who wrote a message, as far as it changes how the name and the letter look.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Voice {
+    You,
+    Fujoshi,
+    /// The folder of the project.
+    Project(String),
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Author {
+    pub name: String,
+    pub voice: Voice,
+    /// The hue that is always theirs. You and the Fujoshi have a colour of their own.
+    pub hue: f32,
+}
+
+fn ink(k: &Kit, a: &Author) -> Color {
+    match a.voice {
+        Voice::You => k.c.text_accent,
+        Voice::Fujoshi => hsl(0.93, 0.62, if k.dark { 0.72 } else { 0.45 }),
+        _ => hsl(a.hue, 0.55, if k.dark { 0.70 } else { 0.40 }),
+    }
+}
+
+/// The initial of the author: on a square for a project, as in the sidebar, and in a circle for a person.
+fn face(k: &Kit, a: &Author, size: f32) -> El {
+    if let Voice::Project(folder) = &a.voice {
+        return crate::tree::initial(k, folder, size);
+    }
+    let first = a.name.chars().next();
+    let first = first.map(|c| c.to_uppercase().to_string());
+    row()
+        .size(size, size)
+        .center()
+        .radius(size / 2.0)
+        .fill(k.c.layer_01)
+        .border(LINE, k.c.border_base)
+        .child(
+            text(first.unwrap_or_default())
+                .font(TextStyle::new(size * 0.4, 600.0).lh(size))
+                .color(ink(k, a))
+                .nowrap(),
+        )
+        .a11y_hidden()
+}
+
+fn name(k: &Kit, a: &Author, font: TextStyle, weight: f32) -> El {
+    text(a.name.clone())
+        .font(TextStyle { weight, ..font })
+        .color(ink(k, a))
+        .nowrap()
+}
+
+/// The thin line over a reply: who is answered, and how what they said begins.
+pub fn quote(k: &Kit, a: &Author, begins: String) -> El {
+    let elbow = el()
+        .size(SP_4, SP_3)
+        .border_sides([RULE, 0.0, 0.0, RULE], k.c.border_muted)
+        .a11y_hidden();
+    row()
+        .w_full()
+        .min_w(0.0)
+        .gap(SP_2)
+        .items_center()
+        .child(elbow)
+        .child(face(k, a, QUOTE_FACE))
+        .child(name(k, a, k.ty.text_small, 600.0))
+        .child(
+            text(begins)
+                .font(k.ty.text_small)
+                .color(k.c.text_faint)
+                .truncate()
+                .min_w(0.0)
+                .shrink(),
+        )
+}
+
+/// How many tools an answer used. With `goes` it is a way to somewhere: add `on_press`.
+pub fn used(k: &Kit, key: String, said: String, goes: bool) -> El {
+    let words = text(said).font(k.ty.text_small).color(k.c.text_faint);
+    if !goes {
+        return row().child(words);
+    }
+    let link = row()
+        .key(key)
+        .role("button")
+        .hover_group()
+        .focusable(true)
+        .press_on_return()
+        .gap(SP_1)
+        .items_center()
+        .child(words.group_color(k.c.text_base))
+        .child(small_icon(k, &icons::CARET_RIGHT));
+    k.focus_ring(link.self_start(), LINE, 0.0)
+}
+
+/// A message. One that continues the author's run repeats neither the face nor the name, and its hour shows under the pointer. `bar` is what
+/// can be done with it.
+pub fn message(
+    k: &Kit,
+    key: String,
+    a: &Author,
+    hour: Option<String>,
+    continues: bool,
+    parts: Vec<El>,
+    bar: Vec<El>,
+) -> El {
+    let hour = |font| {
+        let hour = hour.clone().unwrap_or_default();
+        text(hour).font(font).color(k.c.text_faint).nowrap()
+    };
+    let gutter = if continues {
+        on_hover(
+            row()
+                .w(ROW_MAIN)
+                .pt(SP_1)
+                .justify_end()
+                .child(hour(k.ty.small)),
+        )
+    } else {
+        face(k, a, ROW_MAIN)
+    };
+    let head = (!continues).then(|| {
+        row()
+            .gap(SP_2)
+            .items_center()
+            .child(name(k, a, k.ty.ui, 700.0))
+            .child(hour(k.ty.small))
+    });
+    let bar = row()
+        .padding(SP_1)
+        .gap(SP_1)
+        .radius(RAD_MD)
+        .fill(k.c.layer_01)
+        .border(LINE, k.c.border_base)
+        .children(bar);
+    row()
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .hover_group()
+        .px(SP_4)
+        .py(SP_1)
+        .gap(SP_3)
+        .items_start()
+        .radius(RAD_SM)
+        .hover_fill(k.c.hover)
+        .child(gutter)
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink()
+                .gap(SP_1)
+                .children(head)
+                .children(parts),
+        )
+        .child(on_hover(bar.pin(None, Some(-SP_4), Some(SP_4), None)))
+}
+
+/// A participant failed, or nobody has that name: a quiet line, not a message.
+pub fn failed(k: &Kit, said: String) -> El {
+    let ink = k.c.danger.fg;
+    let mark = row()
+        .w(ROW_MAIN)
+        .justify_end()
+        .child(icon(&icons::WARNING_CIRCLE, IC_SM).color(ink).a11y_hidden());
+    row()
+        .w_full()
+        .min_w(0.0)
+        .px(SP_4)
+        .gap(SP_2)
+        .items_center()
+        .child(mark)
+        .child(
+            text(said)
+                .font(k.ty.text_small)
+                .color(ink)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0)
+                .shrink(),
+        )
+}
