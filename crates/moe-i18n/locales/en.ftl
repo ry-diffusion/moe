@@ -2659,7 +2659,6 @@ group-members-alone = Call a project with @ to bring it in.
 create-planning = Making the plan…
 create-plan-failed = The plan did not come
 setup-failed = The steps did not come
-setup-run-later = This app has no terminal yet: copy the command and run it in the project's folder.
 create-made = { $name } was created
 create-offline = No connection: Moe goes on when it is back.
 # The sheets of the board in the new app (MOE-1219)
@@ -2692,7 +2691,7 @@ rune-board-cards = Cards
 rune-settings-wait = Reading the settings of the board.
 rune-settings-failed = The settings of the board were not read
 rune-machines = Workers on each machine
-rune-machines-later = Over every project that runs on the machine. This moves to Settings when this app has them.
+rune-machines-later = Over every project that runs on the machine.
 rune-machines-wait = Reading the limits of the machines.
 rune-machines-failed = The limits of the machines were not read
 rune-machine-less = One worker less on { $machine }

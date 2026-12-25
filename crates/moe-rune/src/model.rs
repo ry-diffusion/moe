@@ -2266,8 +2266,17 @@ impl Model {
             }
             | Command::OpenTaskTerminal { ref session_id, .. } => {
                 self.panes.look_at_tabs(now);
+                let title = match &command {
+                    Command::TermOpen { title, .. } => title.as_deref(),
+                    _ => None,
+                };
                 match decode::<TermOpened>(reply) {
-                    Ok(new) => self.panes.pick(session_id.clone(), new.tab),
+                    Ok(new) => {
+                        if let Some(command) = self.step_opened(title, &new.tab) {
+                            effects.extend(self.write(now, command, false));
+                        }
+                        self.panes.pick(session_id.clone(), new.tab);
+                    }
                     Err(error) => tracing::warn!(?error, "a tab opened without its name"),
                 }
                 return effects;

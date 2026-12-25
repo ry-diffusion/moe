@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use base64::Engine as _;
 use moe_proto::{Command, ProjectCreated, ProjectPlan, ProjectSetup, ProjectStep};
 use rune::machine::{Attempt, Effects};
 use rune::{FileDialogOptions, TextEdit, Tx};
@@ -25,10 +26,20 @@ pub struct Create {
     pub done: Option<ProjectCreated>,
     pub setup: Fetch<ProjectSetup>,
     pub(crate) setup_at: Option<f64>,
+    /// The command of a step that Moe runs for the person, in a tab of the terminal of the project's orchestrator.
+    pub run: Option<Run>,
     /// The steps the person said they did: Moe cannot see them.
     pub confirmed: HashSet<String>,
     /// The steps of the last app were left, so what was typed for it goes too.
     pub(crate) over: bool,
+}
+
+#[derive(Debug)]
+pub struct Run {
+    pub step: String,
+    command: String,
+    /// The tab it was typed in, once the Host opened it.
+    pub tab: Option<String>,
 }
 
 /// What the person typed.
@@ -120,6 +131,45 @@ pub(crate) fn change_folder(s: &mut State, tx: &mut Tx) {
     });
 }
 
+/// The shell is asked for; the command is typed in it when it comes.
+pub(crate) fn run(s: &mut State, tx: &mut Tx, step: &str, command: String) {
+    let Some(made) = s.model.create.done.as_ref() else {
+        return;
+    };
+    let session_id = Some(made.session_id.clone());
+    s.model.create.run = Some(Run {
+        step: step.into(),
+        command: command.clone(),
+        tab: None,
+    });
+    let open = Command::TermOpen {
+        session_id,
+        cwd: None,
+        title: Some(command),
+    };
+    s.send(tx.clock(), Event::Write(open));
+}
+
+/// Ctrl-C in the tab the command runs in.
+pub(crate) fn stop(s: &mut State, tx: &mut Tx) {
+    if let Some(tab) = s.model.create.run.take().and_then(|r| r.tab) {
+        s.send(tx.clock(), Event::Write(typed(tab, b"\x03")));
+    }
+}
+
+/// Its tab was asked for and did not come yet.
+pub(crate) fn starting(s: &State) -> bool {
+    let opens = |p: &crate::writes::Pending| matches!(p.command, Command::TermOpen { .. });
+    s.model.create.run.as_ref().is_some_and(|r| r.tab.is_none()) && s.model.pending.iter().any(opens)
+}
+
+fn typed(tab: String, bytes: &[u8]) -> Command {
+    Command::TermInput {
+        tab,
+        data: base64::engine::general_purpose::STANDARD.encode(bytes),
+    }
+}
+
 pub(crate) fn copy(s: &mut State, tx: &mut Tx, step: &str, command: String) {
     s.create.copied = Some(step.to_string());
     tx.copy(command);
@@ -171,9 +221,20 @@ impl Model {
         self.create.done = Some(made);
         self.create.plan = Fetch::default();
         self.create.confirmed.clear();
+        self.create.run = None;
         let mut effects = self.ask(now, Read::Projects);
         effects.extend(self.ask(now, Read::Setup(project)));
         effects
+    }
+
+    /// The tab of the step that runs came: its command is typed there.
+    pub(crate) fn step_opened(&mut self, title: Option<&str>, tab: &str) -> Option<Command> {
+        let run = self.create.run.as_mut()?;
+        if run.tab.is_some() || title != Some(run.command.as_str()) {
+            return None;
+        }
+        run.tab = Some(tab.into());
+        Some(typed(tab.into(), format!("{}\r", run.command).as_bytes()))
     }
 
     pub(crate) fn begin_setup(&mut self, attempt: Attempt, now: f64) {

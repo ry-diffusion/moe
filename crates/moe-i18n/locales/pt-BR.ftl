@@ -2659,7 +2659,6 @@ group-members-alone = Chame um projeto com @ para ele entrar.
 create-planning = Montando o plano…
 create-plan-failed = O plano não veio
 setup-failed = Os passos não vieram
-setup-run-later = Este app ainda não tem terminal: copie o comando e rode na pasta do projeto.
 create-made = { $name } foi criado
 create-offline = Sem conexão: o Moe continua quando ela voltar.
 # As folhas do quadro no app novo (MOE-1219)
@@ -2692,7 +2691,7 @@ rune-board-cards = Cards
 rune-settings-wait = Lendo as configurações do quadro.
 rune-settings-failed = As configurações do quadro não foram lidas
 rune-machines = Workers em cada máquina
-rune-machines-later = Soma todos os projetos que rodam na máquina. Isto muda para os Ajustes quando eles chegarem a este app.
+rune-machines-later = Soma todos os projetos que rodam na máquina.
 rune-machines-wait = Lendo os limites das máquinas.
 rune-machines-failed = Os limites das máquinas não foram lidos
 rune-machine-less = Um worker a menos em { $machine }

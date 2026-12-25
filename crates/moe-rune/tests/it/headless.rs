@@ -292,7 +292,7 @@ fn every_state_is_drawn() {
         (
             "setup",
             "3",
-            "setup-run-2 + setup-copy-2 + setup-ok-3 + ainda não tem terminal",
+            "setup-run-2 + setup-copy-2 + setup-ok-3",
         ),
         ("setup-waits", "1", "setup-skeleton"),
         ("setup-waits", "11", "setup-waiting"),
