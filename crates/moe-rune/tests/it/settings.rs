@@ -3,11 +3,13 @@
 
 use moe_core::permrules::{PermRule, Verdict};
 use moe_core::say::TranscriptView;
+use moe_core::sidebar_layout::GroupFilter;
 use moe_i18n::{I18n, Lang};
+use moe_kit::IC_SM;
 use moe_proto::client::Link;
 use moe_proto::{
-    AccountEdit, BotEdit, BotView, Command, ConnectionEdit, MachineAddress, MachineEdit,
-    Preference, SecretText, WebAccess,
+    AccountEdit, BotEdit, BotView, Command, ConnectionEdit, LayoutOp, MachineAddress, MachineEdit,
+    Preference, SecretText, Slot, WebAccess,
 };
 use moe_rune::app::{Connection, State, Surface, app};
 use moe_rune::bare::Bare;
@@ -953,4 +955,132 @@ fn every_word_of_the_settings_is_written_in_both_languages() {
             }
         }
     }
+}
+
+#[test]
+fn what_is_typed_while_a_save_is_on_its_way_stays_in_its_field() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut w = bare(&host, Page::Machines);
+    host.set(Scenario::HoldsWrites);
+    w.settings(|s, now| {
+        s.settings.put("machine-/name", "sala");
+        s.settings.put("machine-/address", "bia@example.com");
+        form::save_machine(s, now, None);
+    });
+    w.settings(|s, _| s.settings.put("machine-/name", "sala de cima"));
+    host.set(Scenario::Ready);
+    host.release(false);
+    w.turn();
+    assert_eq!(w.settings.now("machine-/name", ""), "sala de cima");
+
+    let mut w = bare(&host, Page::Rules);
+    let had = w.model.set.rule.shown().and_then(|r| r.text.clone());
+    host.set(Scenario::HoldsWrites);
+    w.settings(|s, now| {
+        s.settings
+            .edit_file(RULES, had.as_deref())
+            .replace_text("um\n");
+        form::save_file(s, now, false);
+    });
+    w.settings(|s, _| {
+        s.settings.edit_file(RULES, None).replace_text("um\ndois\n");
+    });
+    host.set(Scenario::Ready);
+    host.release(false);
+    w.turn();
+    assert!(w.settings.is_changed(RULES, "um\n"), "not saved yet");
+    // The next save starts from what the last one wrote, so the Host does not see a change of somebody else.
+    w.settings(|s, now| form::save_file(s, now, false));
+    let last = host.wrote().pop();
+    assert!(
+        matches!(&last, Some(Command::SetRuleFile { opened: Some(o), text, .. }) if o == "um\n" && text == "um\ndois\n"),
+        "{last:?}"
+    );
+    assert!(!w.settings.is_changed(RULES, "um\ndois\n"));
+}
+
+/// The window on a conversation, with something that reports its progress.
+fn talking(host: &TestHost) -> Runtime<State> {
+    host.tells("Traduzindo", "0.5");
+    let mut rt = open_in(host.named("a"));
+    click(&mut rt, "session-s0");
+    run(&mut rt, 4.0);
+    rt
+}
+
+/// Writes it as its page does, and lets the window follow.
+fn written(rt: &mut Runtime<State>, preference: Preference) {
+    rt.update(|s, tx| form::write(s, tx.clock(), set(preference)));
+    run(rt, 4.0);
+}
+
+#[test]
+fn the_group_column_comes_and_goes_with_its_setting() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = talking(&host);
+    assert!(get(&rt, "gcol-all").is_none());
+    written(&mut rt, Preference::GroupColumn(true));
+    assert!(get(&rt, "gcol-all").is_some());
+    click(&mut rt, "gcol-pinned");
+    assert_eq!(rt.state.model.group_filter(), GroupFilter::Pinned);
+    let why = I18n::new(Lang::PtBr).t("gcol-no-pinned");
+    assert!(!says(&rt, &why), "a project is pinned");
+    // Nothing pinned, the common case: the sessions are there, so the list says why it shows none.
+    rt.update(|s, tx| {
+        let edit = LayoutOp::MoveProject {
+            project: PROJECT.into(),
+            to: Slot::Ungrouped,
+            before: None,
+        };
+        form::write(s, tx.clock(), Command::EditSidebar { edit });
+    });
+    run(&mut rt, 0.5);
+    assert!(says(&rt, &why));
+    written(&mut rt, Preference::GroupColumn(false));
+    assert!(get(&rt, "gcol-all").is_none());
+    assert_eq!(rt.state.model.group_filter(), GroupFilter::All);
+}
+
+#[test]
+fn the_tasks_line_is_whole_with_its_setting() {
+    let host = TestHost::new(Scenario::Cards);
+    let mut rt = talking(&host);
+    let line = |rt: &Runtime<State>| get(rt, "composer-tasks").and_then(|e| e.label);
+    let short = line(&rt).expect("no tasks chip");
+    written(&mut rt, Preference::TasksFull(true));
+    assert_ne!(line(&rt).expect("no tasks line"), short);
+    // The line takes the room: folder and branch are only their signs, and no letter of theirs is cut.
+    for key in ["composer-folder", "composer-branch"] {
+        let it = get(&rt, key).expect(key);
+        assert!(it.rect[2] < 2.0 * IC_SM, "{key} is {} wide", it.rect[2]);
+    }
+}
+
+#[test]
+fn progress_is_on_the_title_bar_only_with_its_setting() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = talking(&host);
+    assert!(get(&rt, "tb-progress").is_some());
+    written(&mut rt, Preference::ProgressInHeader(false));
+    assert!(get(&rt, "tb-progress").is_none());
+    written(&mut rt, Preference::ProgressInHeader(true));
+    assert!(get(&rt, "tb-progress").is_some());
+}
+
+#[test]
+fn the_chat_takes_the_picked_style_at_once() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = talking(&host);
+    // The sizes of the words of the conversation: the style writes them with its own letters.
+    let words = |rt: &Runtime<State>| {
+        let column = get(rt, "talk-column").expect("no conversation").rect;
+        let inside = |e: &ElementInfo| e.rect[0] >= column[0] && e.rect[1] >= column[1];
+        let all = rt.elements().into_iter().filter(inside);
+        all.filter_map(|e| e.text_size).collect::<Vec<_>>()
+    };
+    let before = words(&rt);
+    written(&mut rt, Preference::ChatStyle("antigravity".into()));
+    assert_ne!(words(&rt), before, "the words keep the old letters");
+    written(&mut rt, Preference::ChatStyle("claude".into()));
+    assert_eq!(words(&rt), before);
 }

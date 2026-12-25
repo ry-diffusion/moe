@@ -288,6 +288,10 @@ const MANY: &[Part] = &[
     Part::new("idea-example-"),
     Part::new("setup-page-"),
     Part::new("setup-run-"),
+    Part::new("setup-stop-"),
+    Part::new("gcol-"),
+    Part::new("tb-progress"),
+    Part::theirs("tb-progress-x-"),
     Part::new("setup-copy-"),
     Part::new("setup-ok-"),
 ];

@@ -645,6 +645,53 @@ fn scene_on(s: &mut State, host: &TestHost, open: bool) {
     s.open_first = open.then(|| session_key(0));
 }
 
+/// The names of a person and of a project that are longer than the sidebar.
+pub(crate) fn long_names(s: &mut State) {
+    let host = TestHost::new(Scenario::Ready);
+    host.with(|h| {
+        h.projects.person = Some("Maria Eduarda Albuquerque de Vasconcelos Figueiredo".into());
+        let long = "Plataforma de atendimento e cobrança recorrente".to_string();
+        h.projects.names.insert(PROJECTS[0].to_string(), long);
+    });
+    scene_on(s, &host, true);
+}
+
+/// A conversation with these settings on.
+fn set_to(s: &mut State, scenario: Scenario, set: impl FnOnce(&mut Inner)) {
+    let host = TestHost::new(scenario);
+    host.with(set);
+    scene_on(s, &host, true);
+}
+
+pub(crate) fn group_column(s: &mut State) {
+    set_to(s, Scenario::Ready, |h| h.kept.prefs.group_column = true);
+}
+
+pub(crate) fn tasks_full(s: &mut State) {
+    set_to(s, Scenario::Cards, |h| h.kept.prefs.tasks_full = true);
+}
+
+/// Two works that report how far they got, and their list open under the chip.
+pub(crate) fn progress(s: &mut State) {
+    let host = TestHost::new(Scenario::Ready);
+    host.tells("Traduzindo a documentação para o inglês", "0.4");
+    host.tells("Baixando o modelo", "0.8");
+    scene_on(s, &host, true);
+    s.once_listed = Some(|s, _| s.surface = Some(crate::app::Surface::Progress));
+}
+
+pub(crate) fn antigravity(s: &mut State) {
+    set_to(s, Scenario::Steps, |h| {
+        h.kept.prefs.chat_style = "antigravity".into();
+    });
+}
+
+pub(crate) fn antigravity_asks(s: &mut State) {
+    set_to(s, Scenario::Form, |h| {
+        h.kept.prefs.chat_style = "antigravity".into();
+    });
+}
+
 pub fn state(scenario: Scenario) -> State {
     window(vec![TestHost::new(scenario).named("Exemplo")])
 }
@@ -954,6 +1001,20 @@ impl TestHost {
     /// These are the tasks on the other machine now: the name of each, and whether it waits.
     pub fn tasks(&self, all: &[(&str, bool)]) {
         self.with(|h| h.sheets.run(all));
+    }
+
+    /// Something reports how far it got: a notice with a bar and no buttons.
+    pub fn tells(&self, title: &str, done: &str) {
+        self.with(|h| {
+            let mut told = notices().swap_remove(0);
+            told.id = title.into();
+            told.notice.title = title.into();
+            told.notice.progress =
+                moe_core::notice::Progress::Fraction(done.parse().unwrap_or_default());
+            told.notice.buttons = Vec::new();
+            told.open = true;
+            h.notices.push(told);
+        });
     }
 
     /// Somebody else changes the first file of rules.

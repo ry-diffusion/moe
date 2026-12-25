@@ -19,7 +19,7 @@ use crate::tree::unix_now;
 pub const CODE: &str = "EXEM-PLO1-2345";
 
 pub(super) struct Kept {
-    prefs: Preferences,
+    pub(super) prefs: Preferences,
     accounts: Accounts,
     files: BTreeMap<String, (Option<String>, Option<String>)>,
     plugins: Vec<PluginInfo>,

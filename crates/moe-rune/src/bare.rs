@@ -264,6 +264,18 @@ impl Bare {
     }
 
     /// Writes the idea of a new app, and asks to see the plan.
+    /// Presses "run for me" of a step of a new app.
+    pub fn run_step(&mut self, step: &str, command: &str) {
+        let command = command.to_string();
+        self.0.update(|s, tx| create::run(s, tx, step, command));
+        self.turn();
+    }
+
+    pub fn stop_step(&mut self) {
+        self.0.update(create::stop);
+        self.turn();
+    }
+
     pub fn see_plan(&mut self, idea: &str) {
         self.0.state.create.idea.replace_text(idea);
         self.0.update(create::see_plan);
