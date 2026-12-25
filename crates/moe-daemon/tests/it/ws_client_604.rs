@@ -290,7 +290,7 @@ done"#,
     hub.set_waker(move || waker.wake());
 
     // The daemon's pump applies the agent's event streams to the sessions (without it the fake agent's text never reaches a transcript).
-    let pump = moe_daemon::pump::start(&h, hub.clone());
+    let pump = moe_daemon::pump::start(&h, hub.clone(), None);
 
     let now = Arc::new(AtomicU64::new(1_800_000_000_000));
     let clock: Clock = Arc::new(move || now.load(Ordering::SeqCst));

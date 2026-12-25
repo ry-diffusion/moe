@@ -280,14 +280,21 @@ fn past(s: &State, k: &Kit) -> El {
         }
         let mut all: Vec<_> = all.iter().collect();
         all.sort_by_key(|n| std::cmp::Reverse(n.at));
-        col()
-            .w_full()
-            .gap(SP_3)
-            .children(all.into_iter().map(|n| past_one(s, k, n)))
+        col().w_full().gap(SP_3).children(
+            all.into_iter()
+                .map(|n| of_host(s, k, n, "told", Some(ago(s, n.at)))),
+        )
     })
 }
 
-fn past_one(s: &State, k: &Kit, n: &moe_proto::Notice) -> El {
+/// A notice of the Host. `at` is the first part of its keys: the same one may be in the list and in the corner.
+pub(super) fn of_host(
+    s: &State,
+    k: &Kit,
+    n: &moe_proto::Notice,
+    at: &str,
+    when: Option<String>,
+) -> El {
     let i = &s.i18n;
     let Notification {
         title,
@@ -303,10 +310,10 @@ fn past_one(s: &State, k: &Kit, n: &moe_proto::Notice) -> El {
         Ink::Green => Tone::Success,
         Ink::Muted => Tone::Neutral,
     };
-    let detail = [Some(ago(s, n.at)), body.clone()];
+    let detail: Vec<String> = [when, body.clone()].into_iter().flatten().collect();
     let said = Notice {
         title: title.clone(),
-        detail: Some(detail.into_iter().flatten().collect::<Vec<_>>().join(" · ")),
+        detail: (!detail.is_empty()).then(|| detail.join(" · ")),
         tone,
     };
     let key = format!("{}-{}", n.owner, n.id);
@@ -321,17 +328,17 @@ fn past_one(s: &State, k: &Kit, n: &moe_proto::Notice) -> El {
             id: n.id.clone(),
             action: b.action.clone(),
         };
-        let part = format!("told-{}-{key}", b.action);
+        let part = format!("{at}-{}-{key}", b.action);
         notice_action(k, &part, b.label.clone(), tone).on_press(send(act))
     });
     let dismiss = Command::DismissNotice {
         owner: n.owner.clone(),
         id: n.id.clone(),
     };
-    let close = notice_close(k, &format!("told-close-{key}"), i.t("rune-notice-close"));
+    let close = notice_close(k, &format!("{at}-close-{key}"), i.t("rune-notice-close"));
     let ends = acts.chain([close.on_press(send(dismiss))]);
     let ends = ends.filter(|_| n.open).collect::<Vec<_>>();
-    notice_body(k, said, ends).key(format!("told-{key}"))
+    notice_body(k, said, ends).key(format!("{at}-{key}"))
 }
 
 const MINUTE: i64 = 60;

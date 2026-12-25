@@ -43,4 +43,5 @@ pub mod tasks;
 pub mod term;
 pub mod tree;
 mod view;
+pub mod watch;
 pub mod writes;

@@ -21,24 +21,24 @@ pub mod machines_file;
 pub mod local;
 pub mod mcp;
 pub mod net;
+pub mod owner;
 pub mod platform;
 pub mod policy;
 pub mod ports;
 pub mod pump;
 pub mod release;
 pub mod remote;
+mod restart;
 pub mod secret;
 pub mod service;
 pub mod streams;
 pub mod term_stream;
 pub mod uploads;
 pub mod web;
+pub mod window;
 
 use std::path::PathBuf;
 
-use ask::Ask as _;
-
-use moe_host::actor::HostActor;
 use moe_host::ownership::{self, Owner};
 
 /// What the command line gives `run`.
@@ -117,85 +117,23 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     }
     // 2. SIGTERM, SIGINT and SIGHUP are caught from here on and read by this thread at the end; the default action (dying unsaved) is gone.
     let mut signals = stop::StopSignals::install().map_err(DaemonError::Signals)?;
-    // 3. One owner of the store; and nobody else on the sessions socket.
+    // 3. One owner of the store.
     let owner = ownership::acquire(&data_dir, Owner::Daemon).map_err(DaemonError::Ownership)?;
-    let sock = moe_mcp::socket_path();
-    if moe_mcp::socket_answers(&sock) {
-        return Err(DaemonError::SocketInUse(sock));
-    }
-    tracing::info!(version = moe_core::version::full(), data_dir = %data_dir.display(), "moe-daemon starting");
-
-    // 4. The Host, booted as the desktop boots it.
-    moe_host::store::prefill_settings();
-    let settings = moe_host::settings::Settings::load();
-    let lang = settings.lang.as_deref().and_then(moe_i18n::Lang::from_code).unwrap_or(moe_i18n::Lang::En);
-    let plugins = moe_plugins::Host::start(&moe_host::plugin_glue::builtin_plugins_dir(), &moe_plugins::plugins_dir(), &settings.plugins, &settings.plugin_approved, lang.code());
-    let mut host = moe_host::lifecycle::boot_host(&settings, lang, plugins, moe_host::board::load_board_snapshot());
-    // No window and no person watching: Autopilot starts workers only where a project turned it on by name (ADR 0062, card #559).
-    host.headless = true;
-    let default_cwd = settings.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
-    host.new_session.cwd.clone_from(&default_cwd);
-    // Autopilot is off unless a project's explicit setting says `1`: say which ones, so nobody finds a worker they did not expect.
-    let on: Vec<String> = host.projects.iter().filter(|p| host.autopilot_on(p)).map(|p| p.display().to_string()).collect();
-    tracing::info!(autopilot_projects = ?on, "Autopilot is on only for the projects listed (explicit setting; off by default)");
-    let actor = HostActor::start(host);
-    let handle = actor.handle();
-    // The hub: the one handler of the protocol. The Host serves it on its own thread after every message; a WebSocket connection is a client of it.
-    let hub = moe_host::hub::Hub::default();
-    let shell = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    {
-        let (hub, shell) = (hub.clone(), shell.clone());
-        handle.set_hook(move |host| host.serve_hub_headless(&hub, &shell));
-    }
-    let waker = handle.clone();
-    hub.set_waker(move || waker.wake());
-    let pump = pump::start(&handle, hub.clone());
-    // The GitHub watchers (ADR 0022) are polled by the Host's own timer, as in the app (card #562).
-    handle.post_named("start_check_timer", |host| host.start_check_timer());
-    // Card #824: the run_task monitor, as in the app.
-    handle.post_named("start_run_tasks", |host| host.start_run_tasks());
-    // The saved sessions are in the Host before the socket opens: a caller's proof is checked against them, so a call that came first would
-    // be treated as untrusted. (The transcripts load after, in the background; the pump applies them.)
-    handle.call("startup", moe_host::host::Host::startup).ok_or(DaemonError::Mcp("the Host actor did not start".into()))?;
-
-    // Before a client asks for the projects: their icons are looked for on a thread of their own (MOE-1179).
-    handle.post_named("discover_icons", moe_host::host::Host::discover_icons);
-    // 5. The sessions MCP socket.
-    mcp::listen(&sock, handle.clone(), hub.clone())?;
-    // 5a. The local channel for the user's own apps on this computer (ADR 0139). Without it the daemon still does its work, so a failure is only told.
-    let auth = moe_db::Db::open_default()
-        .map(|db| auth::Auth::new(db, auth::system_clock(), auth::AuthConfig::default(), Some(cli::audit_file(&data_dir))))
-        .map_err(|e| format!("the device store did not open: {e}"));
-    let remote = auth.map(|auth| remote::Remote::headless(auth, hub.clone(), remote::roots_of(&handle)));
-    #[cfg(unix)]
-    let local = remote.clone().and_then(|remote| local::open_with(&owner, &remote, ports::Ports::announced(ports::of_host(&handle))).map_err(|e| e.to_string())).inspect_err(|why| tracing::warn!(%why, "the local channel is not open")).ok();
-    #[cfg(unix)]
-    let local_socket = local.as_ref().map(|l| l.path().to_path_buf());
-    #[cfg(not(unix))]
-    let local_socket = None::<PathBuf>;
-    // 5b. The network server: only when asked for with `--listen`, only on loopback, and only when a device is paired (ADR 0049 section 7.1).
+    // 4. The Host, the sessions MCP socket and the local channel.
+    let running = owner::start(owner, owner::As::Daemon)?;
+    let remote = running.remote().clone();
+    // 5. The network server: only when asked for with `--listen`, only on loopback, and only when a device is paired (ADR 0049 section 7.1).
     let (addr, refused) = match opts.listen {
         None => (None, None),
         Some(port) => start_server(remote.clone(), port, opts.forward_ports, opts.web_bundle.as_deref()),
     };
-    println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "local_socket": local_socket, "remote_enabled": addr.is_some(), "remote_addr": addr, "remote_refused": refused}));
+    println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": running.socket(), "local_socket": running.local_socket(), "remote_enabled": addr.is_some(), "remote_addr": addr, "remote_refused": refused}));
 
     // 6. Until a signal.
     let signal = signals.wait();
     tracing::info!(?signal, "stop requested; saving");
-    if let Ok(remote) = &remote {
-        remote.stop();
-    }
-    #[cfg(unix)]
-    drop(local);
-    pump.stop();
-    let (stats, took) = moe_host::lifecycle::quit_save(&handle);
-    tracing::info!(ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX), ?stats, "quit save done");
+    let (_, took) = running.stop();
     println!("{}", serde_json::json!({"event": "stopped", "save_ms": u64::try_from(took.as_millis()).unwrap_or(u64::MAX)}));
-    let _ = std::fs::remove_file(&sock);
-    // The Host's thread and the plugin host stop with the actor; holders are not touched.
-    drop(actor);
-    drop(owner);
     Ok(())
 }
 

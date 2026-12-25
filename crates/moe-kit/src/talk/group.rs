@@ -97,8 +97,6 @@ pub fn replying(k: &Kit, label: String, a: &Author, begins: String, out: El) -> 
         .py(SP_2)
         .gap(SP_2)
         .items_center()
-        .corners([RAD_MD, RAD_MD, 0.0, 0.0])
-        .fill(k.c.layer_03)
         .child(quiet(label).nowrap())
         .child(name(k, a, k.ty.text_small, 600.0))
         .child(quiet(begins).truncate().grow(1.0).min_w(0.0).shrink())

@@ -7,6 +7,7 @@ mod board;
 mod boundary;
 mod composer;
 mod create;
+mod glass;
 mod group;
 mod headless;
 mod loads;

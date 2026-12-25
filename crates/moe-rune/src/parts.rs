@@ -255,6 +255,7 @@ const MANY: &[Part] = &[
     // Its lines that open; their words are of who wrote or did it.
     Part::theirs("chapter-"),
     Part::theirs("told-"),
+    Part::theirs("said-"),
     Part::theirs("tool-"),
     Part::theirs("steps-"),
     Part::theirs("thought-"),

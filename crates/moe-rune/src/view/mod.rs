@@ -4,7 +4,6 @@ use moe_kit::button::button;
 use moe_kit::containers::failure as failed;
 use moe_kit::controls::Tone;
 use moe_kit::dialog::{Notice, notice_action, notice_body, notice_close, notices};
-use moe_kit::floating::Glass;
 use moe_kit::motion::Moves;
 use moe_kit::tree::summary;
 use moe_kit::{SP_2, SP_4};
@@ -53,11 +52,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         reduced: s.reduce_motion || cx.is_reduced_motion(),
     };
     let k = moe_kit::kit(settings::dark(s, cx.system_dark()), moves);
-    let glass = Glass::pick(
-        cx.system_reduced_transparency(),
-        s.lens,
-        cfg!(target_os = "macos"),
-    );
+    let high = |key| cx.layout_size(key).map_or(0.0, |[_, h]| h);
+    let float = conversation::Float {
+        glass: s.glass.pick(cx.system_reduced_transparency()),
+        high: high(conversation::OVER),
+        under: high(moe_kit::composer::UNDER),
+    };
     cx.help_look(TooltipStyle::from_kit(&k, TooltipAppearance::default()).help_look());
     let mut layer = Vec::new();
     let page = s.settings.page;
@@ -80,7 +80,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         } else if s.model.board.is_some() {
             board::board(s, &k, &mut layer)
         } else {
-            conversation::conversation(s, &k, &mut layer, glass, cx.window_size())
+            conversation::conversation(s, &k, &mut layer, float, cx.window_size())
         })
         .children(group::column(s, &k, cx.window_size()));
     peek(s, &k, &mut layer);
@@ -252,6 +252,13 @@ fn told(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 s.send(tx.clock(), Event::Hold(there));
             });
         all.push(toast);
+    }
+    for n in s.model.in_the_corner() {
+        let body = project::of_host(s, k, n, "said", None);
+        all.push(Toast::custom(
+            format!("said-toast-{}-{}", n.owner, n.id),
+            body,
+        ));
     }
     notices(k, layer, all);
 }

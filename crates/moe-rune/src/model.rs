@@ -453,6 +453,8 @@ pub struct Model {
     pub places: HashMap<String, Fetch<Places>>,
     /// The notices of the Host, the last one first. Read each time the list of them opens: no event tells of one.
     pub told: Fetch<Vec<HostNotice>>,
+    /// The ones that show in the corner: only the program that owns the Host says which ([`State::shows`](crate::app::State::shows)).
+    pub of_host: Vec<HostNotice>,
     /// The notices as last read for the title bar, when they may be read again, and whether the Host said anything since.
     progress: Fetch<Vec<HostNotice>>,
     progress_at: Option<f64>,
@@ -580,6 +582,7 @@ impl Default for Model {
             branches: HashMap::new(),
             places: HashMap::new(),
             told: Fetch::default(),
+            of_host: Vec::new(),
             progress: Fetch::default(),
             progress_at: None,
             progress_news: true,
@@ -1286,6 +1289,15 @@ impl Model {
             n.open && n.notice.progress != Progress::None && n.notice.buttons.is_empty()
         };
         all.filter(runs).collect()
+    }
+
+    /// The ones for the corner: all but those that go to the title bar.
+    pub fn in_the_corner(&self) -> impl Iterator<Item = &HostNotice> {
+        let bar = self.own().is_some_and(|p| p.progress_in_header);
+        let runs =
+            |n: &HostNotice| n.notice.progress != Progress::None && n.notice.buttons.is_empty();
+        let all = self.of_host.iter().filter(move |n| !(bar && runs(n)));
+        all.rev().take(NOTICES)
     }
 
     fn progress_due(&self) -> Option<f64> {

@@ -70,8 +70,6 @@ fn the_box_is_where_and_as_large_as_in_the_current_interface() {
         (right - SP_3).abs() < 1.0 && (send[2] - GLYPH_LG).abs() < 0.5,
         "{send:?}"
     );
-    let talk = rect(&rt, "talk-s1");
-    assert!(talk[1] + talk[3] + SP_2 <= frame[1] + 1.0);
     // It grows with the words, upwards.
     write(&mut rt, "s1", "uma\nduas\ntrês");
     run(&mut rt, 1.0);
@@ -427,8 +425,9 @@ fn answering_a_message_of_a_group_shows_what_is_answered_over_the_box() {
     rt.click("session-s0");
     run(&mut rt, 1.0);
     answer(&mut rt, 3);
-    let (bar, frame) = (rect(&rt, "reply-bar"), rect(&rt, "composer"));
-    assert!((bar[1] + bar[3] - frame[1]).abs() < 1.0 && (bar[2] - frame[2]).abs() < 1.0);
+    let (bar, frame) = (rect(&rt, "composer-strip"), rect(&rt, "composer"));
+    assert!(part(&rt, "reply-bar").is_some());
+    assert!((bar[1] + bar[3] + SP_2 - frame[1]).abs() < 1.0 && (bar[2] - frame[2]).abs() < 1.0);
     // The keyboard is in the box already.
     rt.key(KeyEvent::from(Key::Text("ok".into())));
     rt.key(KeyEvent::from(Key::Enter));

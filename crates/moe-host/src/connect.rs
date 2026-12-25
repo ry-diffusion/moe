@@ -23,6 +23,23 @@ pub fn connect_timeout(agent: AgentKind) -> std::time::Duration {
     if agent == AgentKind::Agy { CONNECT_TIMEOUT_AUTH } else { CONNECT_TIMEOUT }
 }
 
+/// The most events handed to the Host in one message.
+const BATCH: usize = 256;
+
+/// The events already waiting in `rx`, after `first`, in order (card #650). A batch ends after a permission request (the council reads the
+/// transcript's last item right after it) and after the agent's exit.
+pub fn drain_batch(first: Event, rx: &mut futures::channel::mpsc::UnboundedReceiver<Event>) -> Vec<Event> {
+    let ends = |ev: &Event| matches!(ev, Event::Permission { .. } | Event::Exited(_));
+    let mut batch = vec![first];
+    while batch.len() < BATCH && !ends(&batch[batch.len() - 1]) {
+        match rx.try_recv() {
+            Ok(ev) => batch.push(ev),
+            Err(_) => break,
+        }
+    }
+    batch
+}
+
 pub fn is_current_connection(sessions: &[Session], sid: u64, generation: u64) -> bool {
     sessions.iter().any(|s| s.id == sid && s.connection.is_current(generation))
 }
@@ -757,5 +774,37 @@ mod tests {
         assert_eq!(got, Applied::OrphanTurnEnd(json!({"stopReason": "end_turn"})));
         h.sessions[0].running = false;
         assert_eq!(h.apply_agent_event(1, Event::Orphan(json!({"result": {"stopReason": "end_turn"}})), |_, _| false), Applied::Taken { retry_connect: false });
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    use futures::channel::mpsc;
+
+    fn chunk(i: usize) -> Event {
+        Event::Update(serde_json::json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": i.to_string()}}}))
+    }
+
+    /// Card #650: 500 chunks already queued reach the Host in a few messages, in order, and a permission request ends its batch.
+    #[test]
+    fn queued_chunks_are_drained_in_few_ordered_batches() {
+        let (tx, mut rx) = mpsc::unbounded();
+        for i in 0..500 {
+            tx.unbounded_send(chunk(i)).unwrap();
+        }
+        tx.unbounded_send(Event::Permission { id: serde_json::json!(1), params: serde_json::json!({}) }).unwrap();
+        tx.unbounded_send(chunk(501)).unwrap();
+        let (mut batches, mut seen) = (0, Vec::new());
+        while let Ok(first) = rx.try_recv() {
+            let batch = drain_batch(first, &mut rx);
+            assert!(batch.len() <= BATCH);
+            batches += 1;
+            seen.extend(batch);
+        }
+        assert!(batches <= 4, "{batches} messages");
+        assert_eq!(seen.len(), 502);
+        assert!(matches!(seen[500], Event::Permission { .. }));
+        assert!(matches!(&seen[501], Event::Update(p) if p["update"]["content"]["text"] == "501"));
     }
 }

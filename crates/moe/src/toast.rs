@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use gpui::Context;
-use moe_core::notice::{NoteOp, Notification, Progress};
+use moe_core::notice::{NoteOp, Notification};
 
 pub use moe_ui::toast::*;
 
@@ -41,9 +41,8 @@ impl Moe {
         }
         // A queued write that failed: the cache shows the new value, so tell the user it is not on disk.
         for (what, error) in moe_host::store::take_failed_writes() {
-            let body = self.i18n.ta("write-failed-body", &[("what", what.into()), ("error", error.as_str().into())]);
-            let n = Notification { title: self.i18n.t("write-failed"), body: Some(body), color: moe_core::notice::Color::Red, progress: Progress::None, sticky: true, buttons: vec![] };
-            self.notify(&format!("write-failed-{what}"), n);
+            let (id, n) = moe_app::notices::write_failed(&self.i18n, what, &error);
+            self.notify(&id, n);
             changed = true;
         }
         // The title bar's "Slow I/O" indicator (card #302) reads iostats on this tick; repaint when it flips.

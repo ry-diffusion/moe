@@ -62,13 +62,11 @@ pub fn installed_editors() -> Vec<&'static str> {
     }
 }
 
-pub fn relaunch(exe: &Path) -> io::Result<()> {
+/// Opens this program again with `args`, about a second from now and whatever happens to this process.
+pub fn relaunch(exe: &Path, args: &[&str]) -> io::Result<()> {
     // …/Moe.app/Contents/MacOS/moe → …/Moe.app; outside a bundle, run the binary again.
     let bundle = exe.ancestors().nth(3).filter(|b| b.extension().is_some_and(|e| e == "app")).map(Path::to_path_buf);
-    let cmd = match &bundle {
-        Some(b) => format!("sleep 1; /usr/bin/open -n {}", shell_quote(&b.display().to_string())),
-        None => format!("sleep 1; {} >/dev/null 2>&1 &", shell_quote(&exe.display().to_string())),
-    };
+    let cmd = relaunch_command(bundle.as_deref(), exe, args);
     tracing::info!(%cmd, "restarting Moe");
     // In a bundle on macOS the relauncher is a launchd job, so the new Moe is not in the old app's
     // coalition (a child of the old Moe keeps its Dock icon alive as a ghost; ADR 0038).
@@ -93,6 +91,15 @@ pub fn relaunch(exe: &Path) -> io::Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
+}
+
+fn relaunch_command(bundle: Option<&Path>, exe: &Path, args: &[&str]) -> String {
+    let args: String = args.iter().map(|a| format!(" {}", shell_quote(a))).collect();
+    match bundle {
+        Some(b) if args.is_empty() => format!("sleep 1; /usr/bin/open -n {}", shell_quote(&b.display().to_string())),
+        Some(b) => format!("sleep 1; /usr/bin/open -n {} --args{args}", shell_quote(&b.display().to_string())),
+        None => format!("sleep 1; {}{args} >/dev/null 2>&1 &", shell_quote(&exe.display().to_string())),
+    }
 }
 
 fn shell_quote(s: &str) -> String {
@@ -395,6 +402,14 @@ pub fn raise_nofile() -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relaunch_carries_its_arguments_in_a_bundle_and_out_of_it() {
+        let (app, exe) = (Path::new("/A b/Moe.app"), Path::new("/x/moe-rune"));
+        assert_eq!(relaunch_command(Some(app), exe, &[]), "sleep 1; /usr/bin/open -n '/A b/Moe.app'");
+        assert_eq!(relaunch_command(Some(app), exe, &["--owner"]), "sleep 1; /usr/bin/open -n '/A b/Moe.app' --args '--owner'");
+        assert_eq!(relaunch_command(None, exe, &["--owner"]), "sleep 1; '/x/moe-rune' '--owner' >/dev/null 2>&1 &");
+    }
 
     #[test]
     #[allow(unsafe_code)]

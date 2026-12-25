@@ -6,6 +6,7 @@ use rune::{
 use rune_kit::Kit;
 
 use crate::check::CUT;
+use crate::floating::surface;
 use crate::icons;
 use crate::motion::moves;
 use crate::values::*;
@@ -76,7 +77,7 @@ pub fn permission(
             .scroll_fade(ScrollFade::strength(ASK_FADE))
             .child(col().w_full().px(SP_3).py(SP_2).child(words))
     });
-    col()
+    let card = col()
         .key(key)
         .role("group")
         .label(heading)
@@ -84,11 +85,11 @@ pub fn permission(
         .gap(SP_2)
         .padding(SP_4)
         .radius(RAD_LG)
-        .fill(c.layer_01)
         .child(head)
         .children(body)
         .child(row().w_full().flex_wrap().gap(SP_2).children(buttons))
-        .child(waits(k))
+        .child(waits(k));
+    surface(k, card)
 }
 
 /// A row of a question: its key, its name and what it means, or the field when it is "Other" and picked.
@@ -238,7 +239,6 @@ pub fn form(
         .w_full()
         .radius(chat_look(k).ask_radius)
         .border(LINE, c.border_base)
-        .fill(c.layer_01)
         .child(head.px(chat_look(k).ask_pad).pt(SP_3).pb(SP_2))
         .child(
             col()
@@ -250,7 +250,7 @@ pub fn form(
                 .child(rows),
         )
         .child(foot);
-    k.focus_ring(card.focusable(true), LINE, 0.0)
+    k.focus_ring(surface(k, card).focusable(true), LINE, 0.0)
 }
 
 /// What an option would look like, under it.

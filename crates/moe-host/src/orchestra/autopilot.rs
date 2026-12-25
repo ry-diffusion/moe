@@ -113,6 +113,20 @@ pub enum NotYet {
     Validating,
 }
 
+impl NotYet {
+    /// What the restart waits for, for the agent that asked for it.
+    pub fn reason(self) -> &'static str {
+        match self {
+            NotYet::Active => "the user is typing",
+            NotYet::TypedText => "the user has written something and not sent it",
+            NotYet::Popup => "the user has something open over the window",
+            NotYet::FreshAgent => "a worker or reviewer has just started",
+            NotYet::Integrating => "an integrate is running",
+            NotYet::Validating => "a card is being validated",
+        }
+    }
+}
+
 pub fn restart_guard(q: &Quiet) -> Result<(), NotYet> {
     if q.idle < IDLE_BEFORE_RESTART {
         Err(NotYet::Active)
@@ -869,17 +883,27 @@ impl Host {
     }
 }
 
+/// Whether the program at `exe` is in a bundle where Moe is the new interface (ADR 0177).
+pub fn in_rune_bundle(exe: &Path) -> bool {
+    exe.parent().and_then(Path::parent).is_some_and(|contents| contents.join("Resources/rune-owner").is_file())
+}
+
+/// The argument of the bundle script, for the app it builds to be of the same kind as the one that runs.
+fn bundle_args() -> &'static str {
+    if std::env::current_exe().is_ok_and(|exe| in_rune_bundle(&exe)) { "rune" } else { "" }
+}
+
 /// The real build of Moe's rebuild (ADR 0150): the project's `bundle` task, through the `run_task` queues, so it shows in the status, can
 /// be cancelled and compiles where the user set the project to run (`env:<project>`). With `run_task` off, or in a project without that
 /// task, the script here. `Err` says why, with the log.
-pub fn run_bundle(project: &Path) -> Result<(), String> {
+pub fn run_bundle(project: &Path, args: &str) -> Result<(), String> {
     let has_task = moe_core::tasks::load::project_tasks(project).tasks.iter().any(|t| t.name == "bundle");
     if !has_task || !crate::run_task::enabled() {
         tracing::info!(has_task, "autopilot: bundling here, outside run_task");
-        return run_bundle_sh(project);
+        return run_bundle_sh(project, args);
     }
     // No session and no card: it is nobody's, so every tasks item lists it.
-    let ask = crate::run_task::Ask { name: "bundle".into(), args: String::new(), cwd: project.to_path_buf(), session: None, card: None, perm_mode: "default".into(), on: None };
+    let ask = crate::run_task::Ask { name: "bundle".into(), args: args.into(), cwd: project.to_path_buf(), session: None, card: None, perm_mode: "default".into(), on: None };
     let run = crate::run_task::start(&ask, &[]).map_err(|e| e.to_string())?;
     let record = crate::run_task::record_path(&run);
     loop {
@@ -894,15 +918,15 @@ pub fn run_bundle(project: &Path) -> Result<(), String> {
     }
 }
 
-fn run_bundle_sh(project: &Path) -> Result<(), String> {
+fn run_bundle_sh(project: &Path, args: &str) -> Result<(), String> {
     // Card #822: it compiles the app, a heavy task: it waits for a slot of the machine, at integrate priority.
     let _slot = super::heavy::acquire(super::heavy::HeavyTask::new(crate::task_queue::Priority::Integrate, None, "bundle"));
-    std::process::Command::new("./bundle.sh").current_dir(project).envs(super::heavy::task_env()).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(super::short(&String::from_utf8_lossy(&o.stderr), 400)) })
+    std::process::Command::new("./bundle.sh").args(args.split_whitespace()).current_dir(project).envs(super::heavy::task_env()).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(super::short(&String::from_utf8_lossy(&o.stderr), 400)) })
 }
 
 impl Host {
     fn restart_hooks(&self) -> crate::orchestra::state::RestartHooks {
-        self.autopilot.hooks.clone().unwrap_or_else(|| crate::orchestra::state::RestartHooks { bundle: std::sync::Arc::new(run_bundle), announce: ANNOUNCE })
+        self.autopilot.hooks.clone().unwrap_or_else(|| crate::orchestra::state::RestartHooks { bundle: std::sync::Arc::new(|project| run_bundle(project, bundle_args())), announce: ANNOUNCE })
     }
 
     /// The window's half of being quiet, posted by the shell when a composer or a popup changes (card #533).
@@ -913,6 +937,11 @@ impl Host {
     fn quiet_now(&self, fresh_board: bool) -> Quiet {
         let w = self.autopilot.window;
         Quiet { typed_text: w.typed_text, popup_open: w.popup_open, ..self.quiet_base(fresh_board) }
+    }
+
+    /// Whether an agent's `restart_app` may go now, by the rule of Autopilot's own restart (ADR 0177).
+    pub fn may_restart(&self) -> Result<(), NotYet> {
+        restart_guard(&self.quiet_now(true))
     }
 
     /// The end of a tick, whole on the actor (card #533): the batch toast, `bundle.sh` on the runtime and the guarded, announced restart.
@@ -1538,15 +1567,28 @@ mod host_tests {
         let moe = temp_project("bundle-task");
         std::fs::create_dir_all(moe.join(".git")).unwrap();
         std::fs::create_dir_all(moe.join(".moe")).unwrap();
-        std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle\"\nqueue = \"other\"\non = \"local\"\ncmd = \"touch built\"\n").unwrap();
-        run_bundle(&moe).unwrap();
-        assert!(moe.join("built").is_file());
+        std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle\"\nqueue = \"other\"\non = \"local\"\ncmd = \"touch built ${args}\"\n").unwrap();
+        run_bundle(&moe, "rune").unwrap();
+        assert!(moe.join("built").is_file() && moe.join("rune").is_file(), "with its argument");
         let listed = crate::run_task::tracked().into_iter().find(|r| r.name == "bundle" && r.project == moe.display().to_string()).expect("the status knows the run");
         assert_eq!((listed.session, listed.card), (None, None));
 
         std::fs::write(moe.join(".moe/tasks.toml"), "[[task]]\nname = \"bundle\"\nqueue = \"other\"\ncmd = \"echo boom; exit 1\"\n").unwrap();
-        let e = run_bundle(&moe).unwrap_err();
+        let e = run_bundle(&moe, "").unwrap_err();
         assert!(e.starts_with("bundle failed:"), "{e}");
+    }
+
+    #[test]
+    fn only_the_program_of_a_bundle_with_the_new_interface_is_one() {
+        let app = temp_project("rune-bundle").join("Moe.app/Contents");
+        for dir in ["MacOS", "Resources"] {
+            std::fs::create_dir_all(app.join(dir)).unwrap();
+        }
+        let exe = app.join("MacOS/Moe");
+        assert!(!in_rune_bundle(&exe));
+        std::fs::write(app.join("Resources/rune-owner"), "").unwrap();
+        assert!(in_rune_bundle(&exe) && in_rune_bundle(&app.join("MacOS/Moe-classic")));
+        assert!(!in_rune_bundle(Path::new("moe-rune")));
     }
 
     /// Card #1164: a bundle.sh that fails at any step, compiled here or elsewhere, leaves the app that was in dist as it was.

@@ -21,6 +21,7 @@ required-features = ["never"]
 moe = { path = "../moe" } # a program with no library: cargo warns, and still counts its features
 moe-acp = { path = "../moe-acp" }
 moe-adapters = { path = "../moe-adapters" }
+moe-app = { path = "../moe-app" }
 moe-bench = { path = "../moe-bench" }
 moe-core = { path = "../moe-core" }
 moe-daemon = { path = "../moe-daemon" }

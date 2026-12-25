@@ -7,7 +7,7 @@
 //! `move_card_planned`, `decide_card`, `acknowledge_card`. Who may send which command is the daemon's `policy` (ADR 0064), checked once
 //! before dispatch, default-deny; a command that gets here is the user's own, as on the desktop (no caller session, no lease).
 
-use moe_proto::{Answered, Archived, BlobStored, CardNote, Command, Delivered as DeliveredReply, ErrorCode, Lane, MessageReply, Moved, Overturned, ProtoError, Reason, Reply, SettingsValues};
+use moe_proto::{Answered, Archived, BlobStored, CardNote, Command, Delivered as DeliveredReply, ErrorCode, Lane, MessageReply, Moved, Overturned, ProtoError, Reason, Reply, RequestId, SessionStarted, SettingsValues};
 
 use crate::host::Host;
 use crate::hub::Hub;
@@ -47,6 +47,47 @@ impl Host {
             }),
             _ => return None,
         })
+    }
+
+    /// `NewSession`, for an app whose window is only a client (ADR 0177): `branch` is what git said of the folder.
+    fn new_session(&mut self, cmd: &Command, branch: Option<String>) -> Result<Reply, ProtoError> {
+        let Command::NewSession { title, prompt, agent, cwd, model, effort, perm_mode } = cmd else {
+            return Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not NewSession", cmd.kind())));
+        };
+        // Before `start_target`, which takes the default folder for one that is gone: work must not start in a folder nobody asked for.
+        if !cwd.is_empty() && !std::path::Path::new(cwd).is_dir() {
+            return Err(ProtoError::because(ErrorCode::NotFound, Reason::FolderMissing, "no such folder on this computer"));
+        }
+        let (agent, cwd) = self.start_target(None, agent.as_deref(), Some(cwd.into()), self.new_session.agent, &self.new_session.cwd.clone());
+        let id = self.create_background_session(agent, cwd, None, branch);
+        self.name_new_session(id, title.as_deref(), prompt.as_deref());
+        let key = self.session(id).map(|s| s.key.clone()).ok_or_else(|| ProtoError::new(ErrorCode::Internal, "the session was not created"))?;
+        self.apply_new_session_choices(&key, model, effort, perm_mode);
+        self.save(id);
+        if let Some(prompt) = prompt {
+            self.send_prompt(id, prompt.clone(), vec![], vec![], None);
+        }
+        Ok(SessionStarted { session_id: key, status: "started".into() }.into())
+    }
+
+    /// Answers `NewSession` once git, which runs off the actor's thread, has told the folder's branch.
+    pub(crate) fn serve_new_session(&mut self, hub: &Hub, cid: u64, id: RequestId, cmd: Command) {
+        let Command::NewSession { cwd, .. } = &cmd else { return };
+        let (hub, dir) = (hub.clone(), std::path::PathBuf::from(cwd));
+        let land = move |h: &mut Host, branch| {
+            let r = h.new_session(&cmd, branch);
+            if let Err(e) = &r {
+                tracing::info!(%id, code = ?e.code, message = %e.message, "new session refused");
+            }
+            hub.reply(cid, id, r, u64::try_from(moe_db::now()).unwrap_or(0) * 1000);
+        };
+        let Some(me) = self.mailbox.clone() else { return land(self, None) };
+        self.runtime
+            .spawn(async move {
+                let branch = smol::unblock(move || crate::session::git_branch(&dir)).await;
+                me.post_named("new_session", move |h| land(h, branch));
+            })
+            .detach();
     }
 
     /// `Send` and `Steer`: the Host plans how the message goes (a turn, the queue, a steer into the running turn, an interrupt) and

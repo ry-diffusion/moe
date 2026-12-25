@@ -233,14 +233,6 @@ impl Moe {
 
 impl Moe {
     // ---- migrate (ADR 0017/0018) ----
-    pub(crate) fn door_limit_mode(&self) -> moe_core::sleep::LimitMode {
-        self.snap.limit_mode
-    }
-
-    pub(crate) fn door_agent_profiles(&self) -> Vec<moe_host::accounts::AgentProfile> {
-        self.snap.agent_profiles.clone()
-    }
-
     /// Every bot, the built-in ones first (card #616): what the "@" popup lists and Settings shows.
     pub(crate) fn door_bots(&self) -> &[moe_host::bots::Bot] {
         &self.snap.bots
@@ -517,16 +509,7 @@ impl Moe {
     /// A worker's tool-permission prompt goes to the council (card #537): posted. The Host decides on its own sessions whether the prompt is the
     /// council's to answer (see `Host::permission_question`), and starts the council; the shell waits for nothing.
     pub(crate) fn door_council_permission(&self, project: std::path::PathBuf, sid: u64, idx: usize) {
-        self.hpost("door_council_permission", move |host| {
-            use moe_host::orchestra::council::Subject;
-            if let Some((question, options)) = host.form_question(sid, idx) {
-                host.council_start(&project, None, Subject::Form { sid, idx, options }, question);
-                return;
-            }
-            let Some((question, card_id)) = host.permission_question(sid, idx) else { return };
-            let card = card_id.and_then(|id| host.cached_card(id));
-            host.council_start(&project, card, Subject::Permission { sid, idx }, question);
-        });
+        self.hpost("door_council_permission", move |host| host.council_on_prompt(&project, sid, idx));
     }
 
     // leases (#314: the check-and-set stays in moe-host's lease_tick_job)
@@ -594,11 +577,6 @@ impl Moe {
         self.hpost("door_autopilot_tick", moe_host::host::Host::autopilot_tick);
     }
 
-    pub(crate) fn door_autopilot_postpone(&self) {
-        self.hpost("door_autopilot_postpone", move |host| {
-        host.autopilot_postpone();
-        });
-    }
 
 }
 
@@ -1037,10 +1015,6 @@ impl Moe {
 
     pub(crate) fn door_council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
         self.snap.council_cache.get(project).cloned().unwrap_or_default()
-    }
-
-    pub(crate) fn door_profile_label(&self, agent: moe_acp::AgentKind, profile_id: &str) -> Option<String> {
-        self.snap.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).map(|p| p.label.clone())
     }
 
     pub(crate) fn door_limits_for(&self, agent: moe_acp::AgentKind, profile_id: Option<&str>) -> Option<moe_host::limits::PlanLimits> {
