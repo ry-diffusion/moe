@@ -48,13 +48,7 @@ pub(crate) fn opens() -> Opens {
             return Ok(None);
         }
         // Rune makes it as large as its place.
-        let small = Rect {
-            x: 0.0,
-            y: 0.0,
-            w: 1.0,
-            h: 1.0,
-        };
-        let web = Web::telling(place, small, url, move || waker());
+        let web = Web::telling(place, Rect::SMALL, url, move || waker());
         let web = web.map_err(|e| e.to_string())?;
         Ok(Some(Box::new(Shown(web)) as Box<dyn Page>))
     })

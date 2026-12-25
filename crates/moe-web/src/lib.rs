@@ -145,6 +145,11 @@ pub struct Rect {
     pub h: f64,
 }
 
+impl Rect {
+    /// For a page whose window makes it as large as its place.
+    pub const SMALL: Self = Self { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
+}
+
 impl From<Rect> for wry::Rect {
     fn from(r: Rect) -> Self {
         wry::Rect {
