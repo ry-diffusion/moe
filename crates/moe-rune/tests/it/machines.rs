@@ -1,0 +1,143 @@
+//! The page of the machines and the card that waits for a place (card MOE-1233): what is said is what `moe_core::machines` says, and the person
+//! changes it from where it is said.
+
+use moe_proto::Command;
+use moe_rune::app::{State, app};
+use moe_rune::fixture::{Scenario, TestHost, window};
+use moe_rune::settings::Page;
+use rune::{ElementInfo, Env, Runtime};
+
+const FRAME: f64 = 1.0 / 60.0;
+const A: &str = "/exemplo/proj-a";
+
+fn run(rt: &mut Runtime<State>, secs: f64) {
+    for _ in 0..(secs / FRAME).ceil() as usize {
+        rt.frame(FRAME);
+    }
+}
+
+fn opened(scenario: Scenario) -> (TestHost, Runtime<State>) {
+    let host = TestHost::new(scenario);
+    let state = window(vec![host.named("a")]);
+    let mut rt = app(state).headless_runtime((1200.0, 5000.0), Env::new(false, 1.0));
+    run(&mut rt, 0.5);
+    (host, rt)
+}
+
+fn on_page(scenario: Scenario) -> (TestHost, Runtime<State>) {
+    let (host, mut rt) = opened(scenario);
+    click(&mut rt, "settings-open");
+    click(&mut rt, Page::Machines.key());
+    (host, rt)
+}
+
+fn get(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
+    let there = |e: &ElementInfo| !e.exiting && e.key.as_deref() == Some(key);
+    rt.elements().into_iter().find(there)
+}
+
+#[track_caller]
+fn click(rt: &mut Runtime<State>, key: &str) {
+    assert!(get(rt, key).is_some(), "no {key}");
+    rt.click(key);
+    run(rt, 0.5);
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    let is = |t: &Option<_>| t.as_deref().is_some_and(|t: &str| t.contains(words));
+    rt.elements().iter().any(|e| is(&e.text) || is(&e.label))
+}
+
+fn types(rt: &mut Runtime<State>, field: &str, words: &str) {
+    rt.update(|s, _| s.settings.put(field, words));
+    run(rt, 0.1);
+}
+
+#[test]
+fn a_limit_nobody_uses_says_that_it_changes_nothing() {
+    let (host, mut rt) = on_page(Scenario::MachinesFull);
+    assert!(says(&rt, "Livre: nenhum projeto usa este Mac."));
+    assert!(says(
+        &rt,
+        "Cheia: 7 workers, o limite é 6. Nenhum novo começa."
+    ));
+    assert!(says(&rt, "4 rodando, 13 na fila"));
+    types(&mut rt, "workers-local/", "8");
+    assert!(says(
+        &rt,
+        "Não muda nada agora: nenhum projeto usa este Mac."
+    ));
+    types(&mut rt, "workers-oficina/", "8");
+    assert!(says(&rt, "Começa mais 1 worker."));
+    types(&mut rt, "limit-/exemplo/proj-a/", "6");
+    assert!(says(
+        &rt,
+        "Não muda nada agora: oficina está no limite, 7 de 6."
+    ));
+    assert_eq!(host.wrote(), [], "saying it changes nothing");
+}
+
+#[test]
+fn a_project_with_nothing_going_on_is_folded() {
+    let (_, mut rt) = on_page(Scenario::MachinesFull);
+    let there = |rt: &Runtime<State>, p: &str| {
+        get(rt, &format!("set-project-oficina-/exemplo/{p}")).is_some()
+    };
+    assert!(there(&rt, "proj-a") && there(&rt, "proj-b"));
+    assert!(!there(&rt, "proj-c") && !there(&rt, "proj-d"));
+    click(&mut rt, "set-others-oficina");
+    assert!(there(&rt, "proj-c") && there(&rt, "proj-d"));
+}
+
+#[test]
+fn a_project_changes_machine_in_two_clicks_and_asks_when_workers_are_at_work() {
+    let (host, mut rt) = on_page(Scenario::MachinesFull);
+    let place = |p: &str| format!("set-of-place-oficina-/exemplo/{p}");
+    // The first of the menu is this computer.
+    click(&mut rt, &place("proj-a"));
+    click(&mut rt, "set-pick-0");
+    assert_eq!(host.wrote(), [], "it asks first");
+    assert!(says(&rt, "4 workers estão trabalhando. Eles não param"));
+    click(&mut rt, "set-sure-yes");
+    let home = |project: &str| Command::SetTaskPlace {
+        project: project.into(),
+        machine: None,
+    };
+    assert_eq!(host.wrote(), [home(A)]);
+    assert!(get(&rt, "set-project-local-/exemplo/proj-a").is_some());
+    assert!(says(&rt, "Com vaga: 3 workers, o limite é 6."));
+
+    click(&mut rt, "set-others-oficina");
+    click(&mut rt, &place("proj-c"));
+    click(&mut rt, "set-pick-0");
+    let wrote = host.wrote();
+    assert_eq!(wrote.last(), Some(&home("/exemplo/proj-c")), "nobody works");
+}
+
+#[test]
+fn a_card_that_waits_says_which_limit_holds_it_and_leads_there() {
+    let (_, mut rt) = opened(Scenario::MachinesFull);
+    click(&mut rt, "board-in-/exemplo/proj-a");
+    assert!(says(
+        &rt,
+        "Espera vaga: o proj-a está no limite dele, 4 de 4"
+    ));
+    click(&mut rt, "card-limit-40");
+    run(&mut rt, 0.5);
+    assert_eq!(rt.state.settings.page, Some(Page::Machines));
+    let all = rt.elements();
+    let on: Vec<_> = all.iter().filter(|e| e.focused).map(|e| &*e.path).collect();
+    let field = "set-in-limit-%2Fexemplo%2Fproj-a%2F/";
+    assert!(
+        on.iter().any(|p| p.contains(field)),
+        "under the keyboard: {on:?}"
+    );
+}
+
+#[test]
+fn a_card_with_room_says_nothing_of_a_limit() {
+    let (_, mut rt) = opened(Scenario::MachinesFree);
+    click(&mut rt, "board-in-/exemplo/proj-a");
+    assert!(get(&rt, "card-at-40").is_some());
+    assert!(!says(&rt, "Espera vaga"));
+}

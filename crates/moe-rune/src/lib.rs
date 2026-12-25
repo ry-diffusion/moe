@@ -26,6 +26,7 @@ pub mod fixture;
 pub mod group;
 pub mod inside;
 pub mod load;
+mod machines;
 pub mod manager;
 pub mod model;
 pub mod panel;

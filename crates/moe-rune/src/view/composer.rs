@@ -116,7 +116,7 @@ pub(super) fn composer(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Opt
         .chain(chin.flatten())
         .chain(plugins)
         .collect();
-    Some(look::place(wide, parts))
+    Some(look::place(k, wide, parts))
 }
 
 /// What is attached to the draft, each with its ×.

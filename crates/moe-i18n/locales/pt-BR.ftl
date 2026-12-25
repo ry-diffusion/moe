@@ -2507,11 +2507,11 @@ set-web-fixed = Sempre permitidos pela configuração deste computador: { $all }
 set-history = Histórico
 set-history-hint = O que os aparelhos fizeram aqui, do mais novo ao mais antigo.
 set-history-none = Nenhum aparelho fez nada ainda.
-set-workers-hint = Quantos workers esta máquina roda ao mesmo tempo. 0 é sem limite.
-set-workers = Workers ao mesmo tempo
+set-workers-hint = Cada worker é um agente que cuida de um card nesta máquina. 0 é sem limite.
+set-workers = Agentes trabalhando ao mesmo tempo
 set-cores = { $n } núcleos
-set-heavy-slots = Tarefas pesadas ao mesmo tempo
-set-heavy-slots-hint = Builds, testes e outros comandos pesados de todos os projetos.
+set-heavy-slots = Compilações e testes ao mesmo tempo
+set-heavy-slots-hint = O que os agentes mandam compilar e testar. É outra fila: esperar nela não impede um worker de começar.
 set-gate-slots = Checagens ao mesmo tempo
 set-gate-slots-hint = As checagens por que um card passa antes de ficar pronto.
 set-build-cores = Núcleos para builds
@@ -2659,7 +2659,6 @@ group-members-alone = Chame um projeto com @ para ele entrar.
 create-planning = Montando o plano…
 create-plan-failed = O plano não veio
 setup-failed = Os passos não vieram
-setup-run-later = Este app ainda não tem terminal: copie o comando e rode na pasta do projeto.
 create-made = { $name } foi criado
 create-offline = Sem conexão: o Moe continua quando ela voltar.
 # As folhas do quadro no app novo (MOE-1219)
@@ -2692,7 +2691,7 @@ rune-board-cards = Cards
 rune-settings-wait = Lendo as configurações do quadro.
 rune-settings-failed = As configurações do quadro não foram lidas
 rune-machines = Workers em cada máquina
-rune-machines-later = Soma todos os projetos que rodam na máquina. Isto muda para os Ajustes quando eles chegarem a este app.
+rune-machines-later = Soma todos os projetos que rodam na máquina.
 rune-machines-wait = Lendo os limites das máquinas.
 rune-machines-failed = Os limites das máquinas não foram lidos
 rune-machine-less = Um worker a menos em { $machine }
@@ -2784,3 +2783,89 @@ write-overturn-doing = Reverter a decisão.
 write-migrate-all-done = Migração começou
 write-migrate-all-failed = As sessões não migraram
 write-migrate-all-doing = Migrar as sessões.
+
+# What holds a worker back, said by moe-core (card MOE-1233)
+machine-state-unused = Livre: nenhum projeto usa { $machine }.
+machine-state-idle = { $limit ->
+    [0] Livre: nenhum worker agora, sem limite.
+   *[other] Livre: nenhum worker agora, o limite é { $limit }.
+}
+machine-state-full = { $n ->
+    [one] Cheia: { $n } worker, o limite é { $limit }. Nenhum novo começa.
+   *[other] Cheia: { $n } workers, o limite é { $limit }. Nenhum novo começa.
+}
+machine-state-cpu = Processador no máximo: mais workers só aumentam a fila.
+machine-state-project = Tem vaga, mas { $why }.
+machine-state-room = { $n ->
+    [one] Com vaga: { $n } worker, { $limit ->
+        [0] sem limite.
+       *[other] o limite é { $limit }.
+    }
+   *[other] Com vaga: { $n } workers, { $limit ->
+        [0] sem limite.
+       *[other] o limite é { $limit }.
+    }
+}
+machine-hold-project = o { $project } está no limite dele, { $n } de { $limit }
+machine-hold-machine = { $machine } está no limite, { $n } de { $limit }
+machine-effect-starts = { $n ->
+    [one] Começa mais { $n } worker.
+   *[other] Começam mais { $n } workers.
+}
+machine-effect-over = { $n ->
+    [one] Nenhum novo começa: já é { $n } worker, e o limite fica em { $limit }. O que roda continua.
+   *[other] Nenhum novo começa: já são { $n } workers, e o limite fica em { $limit }. Os que rodam continuam.
+}
+machine-effect-none = Não muda nada agora: { $why }.
+machine-effect-unused = nenhum projeto usa { $machine }
+machine-effect-nobody = nenhum card espera vaga
+machine-tasks-line = { $n ->
+    [0] { $waiting ->
+        [0] Nada rodando
+       *[other] Nada rodando, { $waiting } na fila
+    }
+   *[other] { $waiting ->
+        [0] { $n } rodando
+       *[other] { $n } rodando, { $waiting } na fila
+    }
+}
+machine-wait-tasks = Esperam o limite de compilações e testes.
+machine-wait-checks = Esperam o limite de checagens dos cards.
+machine-wait-processor = Esperam o processador baixar.
+machine-wait-memory = Esperam sobrar memória.
+machine-wait-disk = Esperam sobrar espaço no disco.
+machine-wait-card = Esperam outra tarefa do mesmo card.
+machine-wait-approval = Esperam você aprovar.
+machine-this-mac = este Mac
+machine-this-computer = este computador
+machine-waits = Espera vaga: { $why }
+set-machines-holding = O que segura agora
+set-machines-others = Outros projetos ({ $n })
+set-machines-tasks = Compilações e testes: { $line }
+set-machines-usage = Processador { $cpu }% · { $free } de { $total } GB de memória livres
+set-machines-usage-disk = { $gb } GB livres no disco
+set-machines-unmeasured = O Moe só mede o uso do computador em que ele roda.
+set-project-workers = { $n } de { $limit } workers{ $waiting ->
+    [0] {""}
+    [one] , { $waiting } card espera
+   *[other] , { $waiting } cards esperam
+}
+set-project-place = Onde o { $project } roda
+set-project-limit = Limite de workers do { $project }
+set-project-limit-hint = Quantos agentes trabalham neste projeto ao mesmo tempo, na máquina que for.
+set-ask-place = Mudar onde o { $name } roda?
+set-ask-place-lost = { $n ->
+    [one] { $n } worker está trabalhando. Ele não para, mas passa a contar no novo lugar: { $machine }. As próximas compilações e testes dele rodam lá.
+   *[other] { $n } workers estão trabalhando. Eles não param, mas passam a contar no novo lugar: { $machine }. As próximas compilações e testes deles rodam lá.
+}
+set-ask-place-yes = Mudar
+act-card-limit = Ver o limite
+act-card-limit-help = Abre os Ajustes no limite que segura este card.
+act-card-not-held = Nenhum limite segura este card.
+set-project-slots = Compilações e testes ao mesmo tempo: { $project }
+machine-tasks-starts = { $n ->
+    [one] Começa mais { $n } agora.
+   *[other] Começam mais { $n } agora.
+}
+machine-tasks-fewer = O que roda continua; o limite vale para as próximas.
+machine-tasks-nobody = nada espera por este limite

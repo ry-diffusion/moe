@@ -10,6 +10,7 @@
 use gpui::component::v_flex;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, svg};
 use moe_core::ph;
+pub use moe_core::sidebar_layout::{Activity, GroupFilter, initial};
 use moe_core::sidebar_layout::{LayoutOp, Section, SidebarLayout, Slot};
 
 use crate::chrome::BAR_H;
@@ -27,118 +28,11 @@ pub const TILE_GAP: f32 = 5.;
 pub const DOT: f32 = 6.7;
 const DOT_RING: f32 = 10.;
 
-/// What the sidebar lists.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum GroupFilter {
-    /// Everything, as with the column off.
-    #[default]
-    All,
-    /// Only the Pinned section.
-    Pinned,
-    /// Only the group at this position (card #735 names groups by position).
-    Group(usize),
-}
-
-impl GroupFilter {
-    /// The filter that can be shown over `layout`: a group that is no longer there (deleted here or by another client) is All.
-    pub fn resolve(self, layout: &SidebarLayout) -> Self {
-        match self {
-            Self::Group(i) if i >= layout.groups.len() => Self::All,
-            other => other,
-        }
+fn color(a: Activity, p: Pal) -> gpui::Hsla {
+    match a {
+        Activity::Working => p.acc,
+        Activity::Waiting => p.amber,
     }
-
-    /// Whether a section is listed. All keeps every section, No group included; a filter keeps only its own.
-    pub fn keeps(self, slot: Slot) -> bool {
-        match self {
-            Self::All => true,
-            Self::Pinned => slot == Slot::Pinned,
-            Self::Group(i) => slot == Slot::Group(i),
-        }
-    }
-
-    /// A click on an icon: it becomes the filter, and a click on the one in use goes back to All.
-    pub fn clicked(self, icon: Self) -> Self {
-        if self == icon { Self::All } else { icon }
-    }
-
-    /// The filter after an edit of the groups, so it stays on the same group: a rename keeps the position, a move follows the
-    /// group, and deleting the filtered group goes back to All. `layout` is the layout before the edit.
-    pub fn after(self, op: &LayoutOp, layout: &SidebarLayout) -> Self {
-        let Self::Group(at) = self else { return self };
-        let mut next = layout.clone();
-        if !op.apply(&mut next) {
-            return self;
-        }
-        match *op {
-            LayoutOp::DeleteGroup(i) if i == at => Self::All,
-            LayoutOp::DeleteGroup(i) if i < at => Self::Group(at - 1),
-            LayoutOp::MoveGroup(i, d) => {
-                let to = i.saturating_add_signed(d);
-                if i == at {
-                    Self::Group(to)
-                } else if to == at {
-                    Self::Group(i)
-                } else {
-                    self
-                }
-            }
-            _ => self,
-        }
-    }
-
-    /// The suffix of the icon's debug selector.
-    fn code(self) -> String {
-        match self {
-            Self::All => "all".into(),
-            Self::Pinned => "pinned".into(),
-            Self::Group(i) => i.to_string(),
-        }
-    }
-}
-
-/// What a group's dot says. Waiting wins: it is the one that needs the user.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Activity {
-    /// A session of the group is working.
-    Working,
-    /// A card of the group is in "needs you".
-    Waiting,
-}
-
-impl Activity {
-    /// From what the sidebar already knows of a group's sessions: `(working, its card waits for the user)` of each.
-    pub fn of(sessions: impl IntoIterator<Item = (bool, bool)>) -> Option<Self> {
-        let mut out = None;
-        for (working, waiting) in sessions {
-            if waiting {
-                return Some(Self::Waiting);
-            }
-            if working {
-                out = Some(Self::Working);
-            }
-        }
-        out
-    }
-
-    fn color(self, p: Pal) -> gpui::Hsla {
-        match self {
-            Self::Working => p.acc,
-            Self::Waiting => p.amber,
-        }
-    }
-
-    fn code(self) -> &'static str {
-        match self {
-            Self::Working => "working",
-            Self::Waiting => "waiting",
-        }
-    }
-}
-
-/// The letter a group's icon shows: the first letter or digit of its name, in upper case ("?" when it has none).
-pub fn initial(name: &str) -> String {
-    name.chars().find(|c| c.is_alphanumeric()).map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect())
 }
 
 /// One icon of the column.
@@ -216,7 +110,7 @@ fn tile<S: ShellActions + ShellReads>(n: usize, e: Entry, now: Option<GroupFilte
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(div().debug_selector(move || format!("gcol-dot-{code}-{}", a.code())).size(z(DOT)).rounded_full().bg(a.color(p))),
+                    .child(div().debug_selector(move || format!("gcol-dot-{code}-{}", a.code())).size(z(DOT)).rounded_full().bg(color(a, p))),
             )
         })
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -320,8 +214,8 @@ mod tests {
         assert_eq!(Activity::of([(true, false), (false, false)]), Some(Activity::Working));
         assert_eq!(Activity::of([(true, false), (false, true)]), Some(Activity::Waiting));
         let p = Pal::new(true);
-        assert_eq!(Activity::Working.color(p), p.acc);
-        assert_eq!(Activity::Waiting.color(p), p.amber);
+        assert_eq!(color(Activity::Working, p), p.acc);
+        assert_eq!(color(Activity::Waiting, p), p.amber);
     }
 
     #[test]

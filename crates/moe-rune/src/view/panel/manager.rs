@@ -1,7 +1,7 @@
 //! The task manager: what Moe, its agents and the terminals cost this computer now, and the folders they leave on the disk.
 
 use moe_core::resources::is_hot;
-use moe_core::text::fmt_bytes;
+use moe_core::text::fmt_bytes_in;
 use moe_i18n::I18n;
 use moe_kit::beside::{self as look, Cell, Column, UseRow, note, share, size, use_row};
 use moe_kit::button::quiet_icon;
@@ -79,6 +79,10 @@ struct Table<'a> {
 }
 
 impl<'a> Table<'a> {
+    fn bytes(&self, b: u64) -> String {
+        fmt_bytes_in(b, self.s.i18n.lang)
+    }
+
     fn size_of(&self, card: i64) -> Option<u64> {
         let all = &self.disk?.worktrees;
         all.iter().find(|w| w.card == card).map(|w| w.bytes)
@@ -153,7 +157,7 @@ impl<'a> Table<'a> {
                 ),
                 cell(
                     Column::Mem,
-                    fmt_bytes(o.mem),
+                    self.bytes(o.mem),
                     Some(share(size(o.mem), self.all.1)),
                 ),
                 cell(Column::Disk, String::new(), None),
@@ -200,7 +204,7 @@ impl<'a> Table<'a> {
                 small: true,
                 cells: vec![
                     cell(Column::Cpu, percent(p.cpu), None),
-                    cell(Column::Mem, fmt_bytes(p.mem), None),
+                    cell(Column::Mem, self.bytes(p.mem), None),
                     cell(Column::Disk, String::new(), None),
                 ],
                 help: Some(format!("{} · pid {}", p.name, p.pid)),
@@ -257,7 +261,9 @@ impl<'a> Table<'a> {
                 .disabled(!w.done)
                 .on_press(move |s: &mut State| manager::remove(s, &of));
             let remove = quiet_icon(k, &format!("use-remove-{}", w.card), remove).help(why);
-            let bytes = self.size_of(w.card).map_or_else(String::new, fmt_bytes);
+            let bytes = self
+                .size_of(w.card)
+                .map_or_else(String::new, |b| self.bytes(b));
             let line = UseRow {
                 name: name(w),
                 cells: vec![cell(Column::Disk, bytes, None)],
@@ -316,7 +322,7 @@ impl<'a> Table<'a> {
         for (n, (name, b)) in all.into_iter().enumerate() {
             let line = UseRow {
                 help: Some(b.dir.clone()),
-                ..line(name, fmt_bytes(b.occupied), fmt_bytes(b.freed))
+                ..line(name, self.bytes(b.occupied), self.bytes(b.freed))
             };
             to.push(use_row(k, format!("build-{n}"), line));
         }
@@ -324,7 +330,7 @@ impl<'a> Table<'a> {
             strong: true,
             ..line(
                 i.t("res-builds-total"),
-                fmt_bytes(disk.builds_total),
+                self.bytes(disk.builds_total),
                 String::new(),
             )
         };
@@ -343,12 +349,12 @@ impl<'a> Table<'a> {
                 cell(Column::Cpu, percent(sum(|o| o.cpu)), None),
                 cell(
                     Column::Mem,
-                    fmt_bytes(self.used.owners.iter().map(|o| o.mem).sum()),
+                    self.bytes(self.used.owners.iter().map(|o| o.mem).sum()),
                     None,
                 ),
                 cell(
                     Column::Disk,
-                    sizes.map_or_else(String::new, fmt_bytes),
+                    sizes.map_or_else(String::new, |b| self.bytes(b)),
                     None,
                 ),
             ],

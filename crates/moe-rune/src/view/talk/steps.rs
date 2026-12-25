@@ -9,7 +9,7 @@ use moe_i18n::I18n;
 use moe_kit::button::quiet_icon;
 use moe_kit::dialog::dialog;
 use moe_kit::talk::{self as look, Going, Place, Word};
-use moe_kit::{LINE, OUTPUT_H, SP_1, SP_2, SP_3, SP_5, SP_6, STEPS_H, WHOLE_W, icons};
+use moe_kit::{OUTPUT_H, SP_1, SP_2, SP_3, SP_5, SP_6, STEPS_H, WHOLE_W, icons};
 use moe_proto::Item;
 use rune::{El, Tx, col, row, text};
 use rune_kit::{IconButton, Kit};
@@ -102,22 +102,22 @@ pub(super) fn group(t: Talk<'_>, from: usize, to: usize) -> El {
     let thumbs = (!open)
         .then(|| thumbs(t, &said::group_images(&only)))
         .flatten();
-    let line = look::line(
-        k,
-        format!("steps-{from}"),
-        Some(open),
-        None,
-        [words].into_iter().chain(time),
-        thumbs,
-    );
+    let line = look::pilled(k, |k| {
+        look::line(
+            k,
+            format!("steps-{from}"),
+            Some(open),
+            None,
+            [words].into_iter().chain(time),
+            thumbs,
+        )
+        .on_press(turn(mark))
+    });
     let list = open.then(|| {
         let steps = tools.iter().map(|(at, tool)| step(t, *at, tool));
-        look::under(k, LINE, col().w_full().gap(SP_1).children(steps))
+        look::steps_under(k, col().w_full().gap(SP_1).children(steps))
     });
-    col()
-        .w_full()
-        .child(line.on_press(turn(mark)))
-        .children(list)
+    col().w_full().child(line).children(list)
 }
 
 /// One tool: its line or its card and, open, what went in and what came out.
@@ -152,8 +152,10 @@ fn tool_line(t: Talk<'_>, at: usize, open: bool, tool: &Tool) -> El {
     }
     let images: Vec<&Img> = tool.images.iter().collect();
     let thumbs = (!open).then(|| thumbs(t, &images)).flatten();
-    look::line(t.k, format!("tool-{at}"), Some(open), None, words, thumbs)
-        .on_press(turn(Mark::Item(at)))
+    look::pilled(t.k, |k| {
+        look::line(k, format!("tool-{at}"), Some(open), None, words, thumbs)
+            .on_press(turn(Mark::Item(at)))
+    })
 }
 
 /// All that went in and all that came out, as the transcript keeps it: the name of each, the words and their language.

@@ -454,6 +454,16 @@ pub fn machine() -> Machine {
     }
 }
 
+/// How busy the machine is, by the reading and the limit [`admit_load`] goes by. The disk is the caller's to read.
+pub fn usage() -> moe_core::machines::Usage {
+    let m = machine();
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let total = sys.total_memory();
+    let cpu = (m.load / m.cores.max(1) as f64 * 100.0).clamp(0.0, 100.0).round() as u32;
+    moe_core::machines::Usage { cpu, cpu_full: m.load > m.cores as f64 * LOAD_PER_CORE, memory_free: m.free_ram.min(total), memory_total: total, disk_free: None }
+}
+
 /// Memory a new task can get. On macOS, sysinfo 0.31 subtracts the compressor's pages from free + inactive + purgeable, which saturates
 /// to 0 under ordinary compression (card #840: a gate waited 1 h on "0,0 GB" with 46 % free), so it reads the kernel's own free percentage
 /// (`kern.memorystatus_level`, what `memory_pressure` prints) instead.

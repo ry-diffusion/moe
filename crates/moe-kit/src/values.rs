@@ -4,7 +4,7 @@
 use rune::{Color, PillStyle, Shadow, TextStyle};
 use rune_kit::{
     BadgeMetrics, ButtonMetrics, BySize, DialogMetrics, FieldMetrics, IconButtonMetrics,
-    KeybindMetrics, Kit, PopoverMetrics, PopupRowMetrics, ProgressMetrics, SegmentedLook,
+    KeybindMetrics, Kit, KitExt, PopoverMetrics, PopupRowMetrics, ProgressMetrics, SegmentedLook,
     SegmentedMetrics, StateColors, SwitchLook, SwitchMetrics, over,
 };
 
@@ -79,6 +79,19 @@ pub const CHROME: rune::Chrome = rune::Chrome {
     drag_regions: true,
 };
 pub const BAR_GAP: f32 = z(2.0);
+/// The chip of what is in progress and its list: `progress_chip.rs`.
+pub const PROGRESS_CHIP_W: f32 = z(180.0);
+pub const PROGRESS_LIST_W: f32 = z(300.0);
+/// Widest the full line of the tasks under the box gets: `tasks_chip.rs`.
+pub const TASKS_FULL_W: f32 = z(320.0);
+// The group column at the left of the sidebar: `group_column.rs`.
+pub const GCOL_W: f32 = z(44.0);
+pub const GCOL_TILE: f32 = z(30.0);
+pub const GCOL_GAP: f32 = z(5.0);
+pub const GCOL_DOT: f32 = z(6.7);
+pub const GCOL_RING: f32 = z(10.0);
+pub const GCOL_GLYPH: f32 = z(15.0);
+pub const GCOL_RULE: f32 = z(17.0);
 /// The project's name in the bar is cut at this width; the title has the rest.
 pub const BAR_PROJECT_W: f32 = z(140.0);
 /// The field the title becomes while it is being changed.
@@ -466,9 +479,161 @@ pub fn code_pill(dark: bool, i: usize) -> PillStyle {
         .pad_x(SP_1)
 }
 
+/// A line of tools drawn as a pill: its height, its sides, its text and how much of the text colour fills it (dark, light).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pill {
+    pub h: f32,
+    pub px: f32,
+    pub txt: f32,
+    pub fill: (f32, f32),
+}
+
+/// A list drawn as a card with a thin outline, in place of the rule at its left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outlined {
+    pub radius: f32,
+    pub pad: f32,
+}
+
+/// What a style of the chat changes (`chat_look.rs`, `Look`), in points. The default is the look of the Rune app as it was before styles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChatLook {
+    pub row_gap: f32,
+    pub bubble_radius: f32,
+    pub bubble_px: f32,
+    pub bubble_py: f32,
+    pub tool_pill: Option<Pill>,
+    pub steps_card: Option<Outlined>,
+    pub plan_card: Option<Outlined>,
+    pub thumb_radius: f32,
+    pub ask_radius: f32,
+    pub ask_pad: f32,
+    pub ask_option_radius: f32,
+    pub ask_option_gap: f32,
+    pub ask_key_radius: f32,
+    pub composer_radius: f32,
+    /// How far the box reaches past the reading column on each side.
+    pub composer_out: f32,
+    /// The box's own surface; none is the card of the palette.
+    pub composer_fill: Option<Color>,
+    /// The box's own shadow: its drop, its blur and the opacity of black.
+    pub composer_shadow: Option<(f32, f32, f32)>,
+}
+
+impl Default for ChatLook {
+    fn default() -> Self {
+        Self {
+            row_gap: TALK_GAP,
+            bubble_radius: RAD_LG,
+            bubble_px: SP_4,
+            bubble_py: SP_3,
+            tool_pill: None,
+            steps_card: None,
+            plan_card: None,
+            thumb_radius: SP_1,
+            ask_radius: RAD_LG,
+            ask_pad: SP_4,
+            ask_option_radius: RAD_MD,
+            ask_option_gap: LINE * 2.0,
+            ask_key_radius: RAD_SM,
+            composer_radius: RAD_LG,
+            composer_out: 0.0,
+            composer_fill: None,
+            composer_shadow: None,
+        }
+    }
+}
+
+impl KitExt for ChatLook {
+    fn derive(_: &Kit) -> Self {
+        Self::default()
+    }
+}
+
+pub fn chat_look(k: &Kit) -> ChatLook {
+    *k.ext::<ChatLook>()
+}
+
+/// The kit the conversation is drawn with, in the style the person picked (Settings, `chat_style`). Everything outside the chat keeps `k`. A
+/// style this version does not know is the default.
+pub fn chat_kit(k: &Kit, style: &str) -> Kit {
+    if style != "antigravity" {
+        return k.clone();
+    }
+    let dark = k.dark;
+    // The greys are the proposal's (`Look::ANTIGRAVITY`); the light theme keeps the palette's accent and status colours (ADR 0111).
+    let base = colours(dark);
+    let c = |d: u32, l: u32| Color::srgb(if dark { d } else { l });
+    let text = c(0xF5F5F5, 0x1A1A1A);
+    let secondary = c(0x9B9B9B, 0x6B6B6B);
+    let surface = c(0x202020, 0xF0F0F0);
+    let mut p = Colours {
+        content: c(0x161616, 0xFAFAFA),
+        card: surface,
+        bubble: surface,
+        text,
+        muted: secondary,
+        subtle: secondary,
+        ..base
+    };
+    if dark {
+        (p.acc, p.green) = (Color::srgb(0x6293EA), Color::srgb(0x5EBE6F));
+        (p.red, p.amber) = (Color::srgb(0xE26A60), Color::srgb(0xDCA23E));
+    }
+    let mut chat = painted(p, dark, *k.ext::<Moves>());
+    let (quiet, selected) = if dark { (0.06, 0.10) } else { (0.05, 0.09) };
+    chat.c.hover = text.alpha(quiet);
+    (chat.c.surface_hover, chat.c.surface_raised_hover) = (chat.c.hover, chat.c.hover);
+    chat.c.layer_03 = text.alpha(selected);
+    let base = TextStyle::new(z(16.4 / 1.2), 400.0).lh(z(24.25 / 1.2));
+    let medium = TextStyle {
+        weight: 500.0,
+        ..base
+    };
+    (chat.ty.ui, chat.ty.body) = (base, base);
+    (chat.ty.ui_medium, chat.ty.body_medium) = (medium, medium);
+    // Its buttons are pills.
+    (chat.radius.xs, chat.radius.sm) = (ROW_LIST, ROW_LIST);
+    (chat.radius.md, chat.radius.lg) = (ROW_LIST, ROW_LIST);
+    chat.set_ext(ChatLook {
+        row_gap: z(15.0),
+        bubble_radius: z(22.0 / 1.2),
+        bubble_px: z(22.0 / 1.2),
+        bubble_py: z(12.5),
+        tool_pill: Some(Pill {
+            h: z(34.0 / 1.2),
+            px: z(14.0 / 1.2),
+            txt: z(15.3 / 1.2),
+            fill: (0.06, 0.05),
+        }),
+        steps_card: Some(Outlined {
+            radius: z(16.0 / 1.2),
+            pad: z(16.0 / 1.2),
+        }),
+        plan_card: Some(Outlined {
+            radius: z(15.0),
+            pad: z(16.0 / 1.2),
+        }),
+        thumb_radius: z(8.0 / 1.2),
+        ask_radius: z(20.0 / 1.2),
+        ask_pad: z(15.0),
+        ask_option_radius: z(10.0),
+        ask_option_gap: z(4.0 / 1.2),
+        ask_key_radius: z(7.0 / 1.2),
+        composer_radius: z(20.0),
+        composer_out: z(19.0 / 1.2),
+        composer_fill: Some(c(0x262626, 0xFFFFFF)),
+        composer_shadow: Some((z(8.0 / 1.2), z(20.0), if dark { 0.28 } else { 0.10 })),
+    });
+    chat
+}
+
 /// `rune-kit`'s values, all replaced by ours.
 pub fn kit(dark: bool, moves: Moves) -> Kit {
-    let p = colours(dark);
+    painted(colours(dark), dark, moves)
+}
+
+fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
     let a = |d: f32, l: f32| if dark { d } else { l };
     let border = p.ink.alpha(a(0.12, 0.16));
     // Today's border is a hint; around a button it is the only thing that says "button", so it keeps 3:1 with the surface (WCAG 1.4.11).
@@ -730,6 +895,39 @@ mod tests {
         ("bar height", "chrome.rs", "BAR_H: f32 = ", BAR_H),
         ("sidebar width", "chrome.rs", "SIDEBAR_W: f32 = ", SIDEBAR_W),
         (
+            "progress chip",
+            "progress_chip.rs",
+            "max_w(z(",
+            PROGRESS_CHIP_W,
+        ),
+        (
+            "progress list",
+            "progress_chip.rs",
+            "v_flex()\n            .w(z(",
+            PROGRESS_LIST_W,
+        ),
+        (
+            "tasks line",
+            "tasks_chip.rs",
+            "let mut line = h_flex().min_w_0().max_w(z(",
+            TASKS_FULL_W,
+        ),
+        ("group column", "group_column.rs", "COL_W: f32 = ", GCOL_W),
+        ("group tile", "group_column.rs", "TILE: f32 = ", GCOL_TILE),
+        ("group gap", "group_column.rs", "TILE_GAP: f32 = ", GCOL_GAP),
+        (
+            "group dot",
+            "group_column.rs",
+            "const DOT: f32 = ",
+            GCOL_DOT,
+        ),
+        (
+            "group ring",
+            "group_column.rs",
+            "DOT_RING: f32 = ",
+            GCOL_RING,
+        ),
+        (
             "bar start",
             "chrome.rs",
             if cfg!(target_os = "macos") {
@@ -975,6 +1173,55 @@ mod tests {
                 (points - ours).abs() < 0.001,
                 "{what}: {points}, not {ours}"
             );
+        }
+    }
+
+    #[test]
+    fn the_chat_style_has_the_numbers_of_the_current_interface() {
+        let Some(look) = old("chat_look.rs") else {
+            return;
+        };
+        for said in [
+            "row_gap: 15.,",
+            "txt: 16.4 / 1.2,",
+            "lead: 24.25 / 1.2,",
+            "bubble_radius: 22. / 1.2,",
+            "bubble_px: 22. / 1.2,",
+            "bubble_py: 12.5,",
+            "tool_pill: Some(Pill { h: 34. / 1.2, px: 14. / 1.2, txt: 15.3 / 1.2, fill: (0.06, 0.05) }),",
+            "steps_card: Some(Card { radius: 16. / 1.2, pad: 16. / 1.2 }),",
+            "plan_card: Some(Card { radius: 15., pad: 16. / 1.2 }),",
+            "thumb_radius: 8. / 1.2,",
+            "ask_radius: 20. / 1.2,",
+            "ask_pad: 15.,",
+            "ask_option_radius: 10.,",
+            "ask_option_gap: 4. / 1.2,",
+            "ask_key_radius: 7. / 1.2,",
+            "composer_radius: 20.,",
+            "composer_out: 19. / 1.2,",
+            "Shadow { y: 8. / 1.2, blur: 20., alpha: (0.28, 0.10) }",
+            "Tones { bg: 0x161616, surface: 0x202020, raised: 0x262626, text: 0xF5F5F5, secondary: 0x9B9B9B, status: Some([0x6293EA, 0x5EBE6F, 0xE26A60, 0xDCA23E]), quiet: 0.06, selected: 0.10 }",
+            "Tones { bg: 0xFAFAFA, surface: 0xF0F0F0, raised: 0xFFFFFF, text: 0x1A1A1A, secondary: 0x6B6B6B, status: None, quiet: 0.05, selected: 0.09 }",
+        ] {
+            assert!(look.contains(said), "chat_look.rs no longer has {said}");
+        }
+        for dark in [false, true] {
+            let k = kit(dark, Moves::default());
+            assert_eq!(chat_kit(&k, "claude").c.bg_base, k.c.bg_base);
+            assert_eq!(
+                chat_look(&chat_kit(&k, "experimental")),
+                ChatLook::default()
+            );
+            let chat = chat_kit(&k, "antigravity");
+            for surface in [
+                chat.c.bg_base,
+                chat.c.layer_02,
+                chat_look(&chat).composer_fill.unwrap(),
+            ] {
+                for ink in [chat.c.text_base, chat.c.text_muted] {
+                    assert!(contrast(ink, surface) >= 4.5, "dark {dark}");
+                }
+            }
         }
     }
 

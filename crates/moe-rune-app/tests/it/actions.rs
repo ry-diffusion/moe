@@ -1131,6 +1131,18 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     p.does("card-start");
     seen(p, moe, one, "a worker", |c| c.worker.is_some());
     p.w.board.at = Some(one);
+    // With one place in the project, taken, the other card waits for its limit, and one press leads there.
+    p.w.limit(None, 1);
+    p.taken("one place");
+    p.w.board.at = Some(last);
+    let held = moe_rune::actions::find("card-limit").unwrap();
+    p.until("what holds it", |w| held.blocked(w).is_none());
+    p.starts("card-limit");
+    assert_eq!(p.w.settings.page, Some(moe_rune::settings::Page::Machines));
+    p.w.settings(|s, _| moe_rune::settings::form::close(s));
+    p.w.limit(None, 3);
+    p.taken("three places");
+    p.w.board.at = Some(one);
     let can = moe_rune::actions::find("card-session").unwrap();
     p.until("its session", |w| can.blocked(w).is_none());
     p.starts("card-session");

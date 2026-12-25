@@ -1,7 +1,7 @@
 //! What the person does in the settings: the page that is open, what is typed and not saved yet, the menu and the question that are open.
 //!
 //! A field has a text of its own only from the first change on; until then it shows what the Host has. It goes when it was saved, and stays
-//! when it was refused, so nothing typed is lost.
+//! when it was refused or when more was typed while it was on its way, so nothing typed is lost.
 
 use std::collections::HashMap;
 
@@ -36,12 +36,20 @@ pub struct Form {
     opened: HashMap<String, Option<String>>,
     /// The file somebody else changed meanwhile.
     pub(crate) conflict: Option<String>,
-    /// What was sent, and the start of the names of its fields.
-    sent: Vec<(u64, String)>,
+    /// The saves on their way.
+    sent: Vec<Sent>,
     /// Whether the thoughts stay open by the setting, as it was followed last: what the person picks in a conversation is not undone.
     thinking: bool,
     /// What the question that is open is about to send.
     pub(crate) doubt: Option<Command>,
+    pub machines: crate::machines::Lists,
+}
+
+/// A save on its way: the write, the start of the names of its fields, and what they had then.
+struct Sent {
+    write: u64,
+    start: String,
+    had: HashMap<String, String>,
 }
 
 impl Form {
@@ -81,6 +89,23 @@ impl Form {
     /// Whether this file was changed here and not saved.
     pub fn is_changed(&self, path: &str, had: &str) -> bool {
         self.typed(&file(path), had).is_some()
+    }
+
+    fn texts_under(&self, start: &str) -> HashMap<String, String> {
+        let all = self.texts.iter();
+        let under = all.filter(|(field, _)| field.starts_with(start));
+        under.map(|(f, t)| (f.clone(), t.text.clone())).collect()
+    }
+
+    /// The Host took them. What was typed meanwhile stays, and a file of rules now starts from what was saved.
+    fn saved(&mut self, start: &str, mut had: HashMap<String, String>) {
+        if self.texts_under(start) == had {
+            self.give_up(start);
+        } else if let Some(path) = start.strip_prefix(FILE)
+            && let Some(sent) = had.remove(start)
+        {
+            self.opened.insert(path.to_string(), Some(sent));
+        }
     }
 
     fn drop_texts(&mut self, start: &str) {
@@ -152,10 +177,15 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
     let ended = |id: u64, s: &State| !s.model.pending.iter().any(|p| p.id == id);
     let (over, sent) = std::mem::take(&mut s.settings.sent)
         .into_iter()
-        .partition(|(id, _)| ended(*id, s));
+        .partition(|sent: &Sent| ended(sent.write, s));
     s.settings.sent = sent;
-    let over: Vec<(u64, String)> = over;
-    for (id, start) in over {
+    let over: Vec<Sent> = over;
+    for Sent {
+        write: id,
+        start,
+        had,
+    } in over
+    {
         changed = true;
         let mut told = s.model.notices.iter().filter(|n| n.write == id);
         let failed = told.find(|n| !matches!(n.end, End::Done { .. }));
@@ -164,7 +194,7 @@ pub(crate) fn follow(s: &mut State, now: f64) -> bool {
             _ => None,
         });
         match (reason, start.strip_prefix(FILE)) {
-            (None, _) => s.settings.give_up(&start),
+            (None, _) => s.settings.saved(&start, had),
             (Some(Some(Reason::FileChanged)), Some(path)) => {
                 s.settings.conflict = Some(path.to_string());
             }
@@ -227,8 +257,13 @@ pub fn write(s: &mut State, now: f64, command: Command) {
 
 /// Sends what was typed in the fields whose names start with `start`.
 pub fn save(s: &mut State, now: f64, start: &str, command: Command) {
+    let had = s.settings.texts_under(start);
     write(s, now, command);
-    s.settings.sent.push((s.model.last_write, start.into()));
+    s.settings.sent.push(Sent {
+        write: s.model.last_write,
+        start: start.into(),
+        had,
+    });
 }
 
 /// Saves the address the notices of the phone go to; `None` turns them off.
@@ -376,6 +411,10 @@ pub(crate) fn asks(command: &Command) -> Option<([&'static str; 3], &str)> {
                 "set-machines-remove",
             ],
             &machine.name,
+        ),
+        Command::SetTaskPlace { project, .. } => (
+            ["set-ask-place", "set-ask-place-lost", "set-ask-place-yes"],
+            project,
         ),
         Command::EditConnections {
             edit: ConnectionEdit::Remove { address },

@@ -172,15 +172,18 @@ fn plan(t: Talk<'_>, at: usize, steps: &[Step]) -> El {
         &[("done", done.into()), ("total", steps.len().into())],
     );
     let open = t.is_open(mark, None);
-    let line = look::plan_line(
-        k,
-        format!("plan-{at}"),
-        open,
-        now.unwrap_or_else(|| i.t("plan")),
-        count,
-        (done, steps.len()),
-        t.s.model.running() && done < steps.len() && is_newest(t, at),
-    );
+    let line = look::pilled(k, |k| {
+        look::plan_line(
+            k,
+            format!("plan-{at}"),
+            open,
+            now.unwrap_or_else(|| i.t("plan")),
+            count,
+            (done, steps.len()),
+            t.s.model.running() && done < steps.len() && is_newest(t, at),
+        )
+        .on_press(turn(mark))
+    });
     let list = open.then(|| {
         let steps = steps.iter().map(|s| {
             let is = match s.status {
@@ -190,12 +193,9 @@ fn plan(t: Talk<'_>, at: usize, steps: &[Step]) -> El {
             };
             look::plan_step(k, is, s.content.clone())
         });
-        look::under(k, LINE, col().w_full().gap(SP_1).children(steps))
+        look::plan_under(k, LINE, col().w_full().gap(SP_1).children(steps))
     });
-    col()
-        .w_full()
-        .child(line.on_press(turn(mark)))
-        .children(list)
+    col().w_full().child(line).children(list)
 }
 
 /// Where the agent asked something. It is answered in the composer; here stays that it waits, or what was answered.

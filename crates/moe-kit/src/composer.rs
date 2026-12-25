@@ -2,7 +2,8 @@
 //! box and the row under it. The caller brings the words and what each part does.
 
 use rune::{
-    Color, El, Icon, Image, PointerEvent, SurfaceFit, TextStyle, Tx, Vec2, col, el, icon, row, text,
+    Color, El, Icon, Image, PointerEvent, Shadow, SurfaceFit, TextStyle, Tx, Vec2, col, el, icon,
+    row, text,
 };
 use rune_kit::{
     Button, HoverCard, IconButton, IconButtonVariant, Kit, Placement, PopupItem, PopupList,
@@ -118,18 +119,29 @@ pub fn frame(
     } else {
         line.items_center()
     };
+    let look = chat_look(k);
+    let base = look.composer_fill.unwrap_or(c.layer_01);
     let (ink, fill) = if over {
         (
             c.text_accent,
-            rune_kit::over(c.text_accent.alpha(OVER_FILL), c.layer_01),
+            rune_kit::over(c.text_accent.alpha(OVER_FILL), base),
         )
     } else {
-        (c.border_base, c.layer_01)
+        (c.border_base, base)
     };
     let drop = k.elevation.raised.first().copied();
+    let drop = drop.map(|s| match look.composer_shadow {
+        Some((y, blur, alpha)) => Shadow {
+            y,
+            blur,
+            color: Color::srgb(0x000000).alpha(alpha),
+            ..s
+        },
+        None => s,
+    });
     let frame = col()
         .w_full()
-        .radius(RAD_LG)
+        .radius(look.composer_radius)
         .border(LINE, ink)
         .fill(fill)
         .motion(moves(k).fast())
@@ -518,6 +530,39 @@ pub fn chip(k: &Kit, key: &str, name: String, lead: El, words: String) -> El {
     pressable(key, k.focus_ring(look, LINE, 0.0))
 }
 
+/// The tasks of the conversation on one line (`tasks_chip.rs`, the setting "Linha completa"): each piece after its sign, a dot between. It is cut
+/// when there is no room. Add `on_press` to what this returns.
+pub fn full_line(k: &Kit, key: &str, name: String, parts: Vec<(Option<El>, String)>) -> El {
+    let c = &k.c;
+    let ink = |words: String, ink| text(words).font(k.ty.text_small).color(ink);
+    let pieces = parts
+        .into_iter()
+        .enumerate()
+        .flat_map(|(n, (lead, words))| {
+            let dot = (n > 0).then(|| ink("·".into(), c.text_faint));
+            let words = ink(words, c.text_muted).truncate().min_w(0.0).shrink();
+            [dot, lead, Some(words)]
+        });
+    let look = row()
+        .h(ASK_BUTTON_H)
+        .min_w(GLYPH_LG)
+        .max_w(TASKS_FULL_W)
+        .shrink()
+        .px(SP_2)
+        .gap(SP_1)
+        .items_center()
+        .radius(RAD_SM)
+        .hover_fill(c.hover)
+        .role("button")
+        .label(name.clone())
+        .focusable(true)
+        .press_on_return()
+        .trace_name(CUT)
+        .children(pieces.flatten())
+        .help(name);
+    pressable(key, k.focus_ring(look, LINE, 0.0))
+}
+
 /// The colour of a share that is used: the ring, its panel and the limits of the plan.
 fn use_ink(k: &Kit, share: f32) -> Color {
     let c = &k.c;
@@ -732,10 +777,17 @@ pub fn sleeps(k: &Kit, words: String, wake: El) -> El {
         .child(wake)
 }
 
+/// A thin bar of how much of a work is done, from 0 to 1.
+pub fn share(k: &Kit, done: f64, ink: Color) -> El {
+    let fill = el().w_frac(done.clamp(0.0, 1.0) as f32).h_full().fill(ink);
+    row().w_full().h(LINE * 2.0).fill(k.c.layer_03).child(fill)
+}
+
 /// The whole of it, under the conversation: as wide as the column of the words, or as the window for a `wide` chat.
-pub fn place(wide: bool, parts: Vec<El>) -> El {
+pub fn place(k: &Kit, wide: bool, parts: Vec<El>) -> El {
     let inner = col().w_full().children(parts);
-    let inner = if wide { inner } else { inner.max_w(TALK_W) };
+    let reach = TALK_W + 2.0 * chat_look(k).composer_out;
+    let inner = if wide { inner } else { inner.max_w(reach) };
     row()
         .w_full()
         .justify_center()

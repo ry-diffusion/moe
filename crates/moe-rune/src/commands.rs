@@ -1,6 +1,7 @@
 //! What draws the registry of [`actions`](crate::actions): its buttons, its menus, the search and the help.
 
 use moe_kit::button::{quiet, quiet_icon};
+use moe_kit::check::CUT;
 use moe_kit::commands::{Command, Line, command_list, described, section};
 use moe_kit::dialog::{dialog, from_the_middle};
 use moe_kit::menu::{Anchor, Choice, pick_one};
@@ -169,6 +170,10 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .filter(|o| !in_chats(o))
         .map(|o| project_name(&project_of(o, of), of));
     let (small, faded, kit) = (k.ty.text_small, k.c.text_muted, k.clone());
+    // Both names are the person's and can be longer than the sidebar: each ends in an ellipsis, and the tip says them whole.
+    let whole = [Some(name.as_str()), project.as_deref()];
+    let whole = whole.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let tip = format!("{}: {whole}", i.t("act-more"));
     let look = Button::new(i.t("act-more"))
         .label_with(move |font, _| {
             let word = |s: String, font, ink| text(s).font(font).color(ink);
@@ -181,7 +186,12 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .min_w(0.0)
                 .gap(SP_1)
                 .items_center()
-                .child(word(name.clone(), font, kit.c.text_base))
+                .trace_name(CUT)
+                .child(
+                    word(name.clone(), font, kit.c.text_base)
+                        .truncate()
+                        .shrink(),
+                )
                 .children(context.into_iter().flatten());
             row()
                 .grow(1.0)
@@ -194,15 +204,7 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         })
         .on_press(|s: &mut State| s.toggle(Surface::More));
     let button = quiet(k, "more", look).w_full().h(FOOTER_ROW_H).px(SP_2);
-    action_menu(
-        s,
-        k,
-        layer,
-        Surface::More,
-        "more",
-        button.help(i.t("act-more")),
-    )
-    .w_full()
+    action_menu(s, k, layer, Surface::More, "more", button.help(tip)).w_full()
 }
 
 pub(crate) fn dialogs(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
