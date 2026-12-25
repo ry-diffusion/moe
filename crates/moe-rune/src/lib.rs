@@ -19,6 +19,7 @@ mod connection;
 pub mod fixture;
 pub mod load;
 pub mod model;
+pub mod panel;
 pub mod parts;
 mod project;
 mod session;

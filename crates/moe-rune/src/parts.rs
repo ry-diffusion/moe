@@ -103,6 +103,7 @@ const MANY: &[Part] = &[
     Part::theirs("member-"),
     Part::new("open-"),
     Part::new("lane-to-"),
+    Part::new("panel-tab-"),
     // The names of the frames are of the design.
     Part::theirs("frame-"),
     Part::new("agent-"),

@@ -172,7 +172,7 @@ o lugar novo a no máximo dois cliques e a etapa que entrega. Tudo aqui saiu da 
 
 | Id | Operação | App hoje | Web | Protocolo / agente | Código | App novo | Etapa |
 |---|---|---|---|---|---|---|---|
-| N1 | Abrir, mover e fechar painel | 2 | mudo (menos recursos) | não precisa | `ui/tiles.rs`, `ui/dock.rs` | botões no cabeçalho, 1 a 2 | 6 |
+| N1 | Abrir, mover e fechar painel | 2 | mudo (menos recursos) | não precisa | `core/tiles.rs`, `ui/dock.rs` | botões no cabeçalho, 1 a 2 | 6 |
 | N2 | Terminal: usar e copiar | 2 | mudo | `read_term`, `term_input`, `term_resize`; no app atual, de longe: `open_stream`, `close_stream`, `stream_credit`; `mcp:run_in_terminal`, `mcp:read_terminal` | `app/panels/terminal.rs`, `daemon/net.rs` | 1 | 6 |
 | N3 | Terminal: abrir, fechar e trocar de aba | só trocar; **abrir e fechar só agente** | não | `term_open`, `list_term_tabs`, `term_close`, `open_task_terminal`; `mcp:open_terminal_tab`, `mcp:list_terminal_tabs`, `mcp:stop_terminal_tab` | `app/panels/terminal.rs` | "+" e "x" nas abas, 1 | 6 |
 | N4 | Mudanças: ver, preparar, commit, enviar, abrir PR | 1 a 2 | mudo | `get_changes`, `get_file_diff`, `stage_changes`, `commit_changes`, `push_changes`, `get_pull_request_page` | `ui/changes.rs` | 1 a 2 | 6 |

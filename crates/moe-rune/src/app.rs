@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use moe_core::tiles::{Pane, Placement};
 use moe_i18n::{I18n, Lang};
 use moe_kit::check::watch;
 use moe_kit::floating::Glass;
@@ -23,6 +24,7 @@ use crate::board;
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, Read, step};
+use crate::panel;
 use crate::parts::part;
 use crate::project::{self, Asked};
 use crate::talk::Picture;
@@ -121,6 +123,9 @@ pub enum Surface {
     Detail,
     /// A picture over the whole window.
     Picture,
+    /// The panes of the open conversation, and where one of them goes.
+    Panels,
+    PanelPlace(Pane),
 }
 
 impl Surface {
@@ -138,6 +143,8 @@ impl Surface {
                 | Surface::Model
                 | Surface::Mode
                 | Surface::Map
+                | Surface::Panels
+                | Surface::PanelPlace(_)
         )
     }
 }
@@ -165,6 +172,8 @@ pub struct State {
     /// The project or the group that what is open is about, and what was typed there.
     pub(crate) asked: Asked,
     pub board: board::Form,
+    /// The panes beside each conversation.
+    pub panels: panel::Panels,
     /// The project under the pointer or the keyboard, which shows its branch.
     pub(crate) over: Option<String>,
     /// The session whose title is being changed, and the new one so far.
@@ -244,6 +253,7 @@ impl State {
             menu_at: (0.0, 0.0),
             asked: Asked::default(),
             board: board::Form::default(),
+            panels: panel::Panels::default(),
             over: None,
             renaming: None,
             form_seen: None,
@@ -370,6 +380,7 @@ impl State {
                     // A question about the sessions of the other one is not for this one.
                     self.over = None;
                     self.board = board::Form::default();
+                    self.panels = panel::Panels::default();
                     self.surface.take_if(|open| {
                         let about =
                             matches!(open, Surface::Row | Surface::Delete | Surface::Replace);
@@ -472,6 +483,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= s.send(now, Event::Output(None));
     }
     changed |= board::follow(s, now);
+    changed |= panel::follow(s, now, tx);
     changed |= s.send(now, Event::Tick);
     if let (Some(row), Some(key)) = (s.reach.take(), &s.model.open) {
         tx.scroll_center_in(talk_key(key), format!("item-{row}"));
@@ -903,6 +915,28 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Board, |s, now| {
                     fixture::board::opens(s, now);
                     board::ask(s, 12, None);
+                });
+            }),
+            ("panels", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| {
+                    panel::show(s, Pane::Terminal);
+                    panel::show(s, Pane::Changes);
+                });
+            }),
+            ("panels-apart", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| {
+                    panel::show(s, Pane::Terminal);
+                    panel::show(s, Pane::Changes);
+                    panel::place(s, Pane::Activity, Placement::Popup);
+                    if let Some(l) = panel::layout_mut(s) {
+                        l.toggle_side_split();
+                    }
+                });
+            }),
+            ("panels-menu", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| {
+                    panel::show(s, Pane::Terminal);
+                    s.surface = Some(Surface::PanelPlace(Pane::Terminal));
                 });
             }),
             ("reduced", |s| {

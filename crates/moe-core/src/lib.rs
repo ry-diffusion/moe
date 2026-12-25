@@ -39,6 +39,7 @@ pub mod steps;
 pub mod suggest;
 pub mod tasks;
 pub mod text;
+pub mod tiles;
 pub mod transcript;
 pub mod version;
 

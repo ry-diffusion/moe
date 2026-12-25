@@ -25,6 +25,7 @@ mod chin;
 pub(crate) mod composer;
 mod conversation;
 pub mod github;
+mod panel;
 mod project;
 mod session;
 mod sidebar;
@@ -61,7 +62,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(if s.model.board.is_some() {
             board::board(s, &k, &mut layer)
         } else {
-            conversation::conversation(s, &k, &mut layer, glass)
+            conversation::conversation(s, &k, &mut layer, glass, cx.window_size())
         });
     peek(s, &k, &mut layer);
     card::over(s, &k, &mut layer, cx.window_size());

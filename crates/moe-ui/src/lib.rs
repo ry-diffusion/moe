@@ -88,7 +88,7 @@ pub mod tasks;
 pub mod terminal;
 pub mod tab;
 pub mod theme;
-pub mod tiles;
+pub use moe_core::tiles;
 pub mod link_chip;
 pub mod owner;
 pub mod toast;
