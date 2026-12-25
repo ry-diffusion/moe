@@ -430,21 +430,15 @@ impl Known {
             again.push(Ask::Workers);
         }
         // Without a connection both are read when it is back.
-        again.retain(|_| up);
+        if !up {
+            self.unsure.append(&mut again);
+        }
         (changed, again)
     }
 
     /// What to ask again now that the connection is back.
     pub(crate) fn lost(&mut self) -> Vec<Ask> {
         let mut all = std::mem::take(&mut self.unsure);
-        for (waits, ask) in [
-            (self.code.is_some(), Ask::Devices),
-            (self.watches, Ask::Workers),
-        ] {
-            if waits && !all.contains(&ask) {
-                all.push(ask);
-            }
-        }
         each!(
             &mut *self,
             |is, of| if of.load.is_offline() && !all.contains(&is) {
@@ -532,7 +526,8 @@ impl Known {
 
     /// The connection fell with this on its way.
     pub(crate) fn doubt(&mut self, command: &Command) {
-        self.unsure = changes(command, self.rule_of.as_deref());
+        self.unsure
+            .extend(changes(command, self.rule_of.as_deref()));
     }
 }
 

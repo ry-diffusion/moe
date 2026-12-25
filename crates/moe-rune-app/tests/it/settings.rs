@@ -27,8 +27,15 @@ fn the_settings_are_read_from_a_real_host_and_written_there() {
 fn until(w: &mut Bare, what: &str, so: impl Fn(&State) -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     while !so(w) {
-        let (pending, notices) = (&w.model.pending, &w.model.notices);
-        assert!(Instant::now() < end, "{what}: {pending:?} {notices:?}");
+        let (m, set) = (&w.model, &w.model.set);
+        // Which of the reads did not come, and whether the Moe is still there.
+        assert!(
+            Instant::now() < end,
+            "{what}: {:?} {:?} {:?} {set:?}",
+            m.link,
+            m.pending,
+            m.notices
+        );
         std::thread::sleep(Duration::from_millis(5));
         w.wait(0.005);
     }

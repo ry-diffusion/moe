@@ -438,6 +438,13 @@ impl InProcess {
         self.cid
     }
 
+    /// An id no command of this hub has, for one that is answered without reaching the Host.
+    pub fn spare_id(&self) -> RequestId {
+        let mut s = self.hub.lock();
+        s.next_id += 1;
+        RequestId(s.next_id)
+    }
+
     /// Starts recording board changes for this client. Idempotent.
     pub fn follow_board(&mut self) {
         if !self.board {
