@@ -68,7 +68,7 @@ pub fn retry_connect_after_exit(was_connecting: bool, has_buffered: bool, alread
 }
 
 pub fn retry_after_exit(s: &Session, was_connecting: bool) -> bool {
-    retry_connect_after_exit(was_connecting, !s.queue.is_empty(), s.connect_retried, s.failed)
+    retry_connect_after_exit(was_connecting, !s.queue.is_empty() || s.compact_on_wake, s.connect_retried, s.failed)
 }
 
 /// What a reattach needs to attach: the holder's socket, where to replay from, and the connection it belongs to.

@@ -38,7 +38,7 @@ struct Fake {
 }
 
 impl Fake {
-    /// An agent that writes every prompt line to `prompts.txt` and ends the turn.
+    /// An agent that writes every prompt line to `prompts.txt` and ends the turn; with a file `refuse` in its folder it answers `/compact` with an error.
     fn start(name: &str) -> Self {
         let dir = moe_tmp::TempPath::new(name, "");
         let _ = std::fs::remove_dir_all(&dir);
@@ -48,6 +48,9 @@ read l; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
 n=3
 while read l; do
   echo "$l" >> prompts.txt
+  case "$l" in
+    */compact*) if [ -e refuse ]; then echo '{"jsonrpc":"2.0","id":'$n',"error":{"code":-32000,"message":"no"}}'; n=$((n+1)); continue; fi;;
+  esac
   echo '{"jsonrpc":"2.0","id":'$n',"result":{"stopReason":"end_turn"}}'
   n=$((n+1))
 done"#;
@@ -274,6 +277,8 @@ fn sleep_scenario(door: Door) -> Slept {
     let project = coordinator.dir.to_path_buf();
     let mut host = Host::new();
     let mut c = connected(1, "c-563s", "coordinator", None, &coordinator);
+    // On another account, so it is awake to hear of the sleep.
+    c.profile_id = Some("other".into());
     c.cwd.clone_from(&project);
     // The cut session is a worker of a card of that project: that is how the sleep finds the orchestrator to tell.
     let card = moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.display().to_string(), title: "card".into(), ..Default::default() })).expect("card added");
@@ -322,12 +327,63 @@ fn the_app_and_the_daemon_tell_the_orchestrator_once_and_wake_the_same_sessions(
     assert_eq!(app, daemon, "the daemon reaches the app's state");
 }
 
+/// Wakes a session of `tokens` context whose turn the limit cut, and returns what its agent was sent. `refuse`: its `/compact` fails.
+/// `away`: the agent is still being reattached at the wake and lands after it.
+fn wake_scenario(tokens: u64, enabled: bool, refuse: bool, away: bool) -> Vec<String> {
+    let fake = Fake::start("moe-1229-wake");
+    if refuse {
+        std::fs::write(fake.dir.join("refuse"), "").unwrap();
+    }
+    let mut host = Host::new();
+    host.idle_compaction_enabled = enabled;
+    let mut s = connected(1, "wake-1229", "chat", None, &fake);
+    s.t.usage.ctx_used = tokens;
+    if away {
+        s.client = None;
+        s.reattaching = true;
+    }
+    host.sessions.push(s);
+    let actor = start(host);
+    let h = actor.handle();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    h.test_call("limit", |host| {
+        host.turn_failed(1, "You've hit your usage limit", None, NOW);
+        host.wake_now(1);
+    })
+    .unwrap();
+    if away {
+        assert_eq!(fake.prompts(), "", "nothing goes out before the agent is back");
+        let client = fake.client.clone();
+        h.test_call("landed", move |host| {
+            let generation = host.session(1).unwrap().connection.generation();
+            assert!(host.reattached(1, generation, client));
+            host.send_queued(1);
+        })
+        .unwrap();
+    }
+    wait_idle(&h, &mut changes, 1);
+    assert!(h.test_read("queue", |host| host.session(1).unwrap().queued.is_empty()).unwrap());
+    let sent = fake.prompts().lines().map(|l| if l.contains("/compact") { "compact" } else if l.contains("continue") { "continue" } else { "other" }.to_string()).collect();
+    drop(actor);
+    sent
+}
+
+#[test]
+fn a_big_conversation_compacts_before_the_message_that_wakes_it_and_a_small_one_does_not() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(wake_scenario(150_000, true, false, false), ["compact", "continue"]);
+    assert_eq!(wake_scenario(150_000, true, false, true), ["compact", "continue"], "also when its agent lands after the wake");
+    assert_eq!(wake_scenario(150_000, true, true, false), ["compact", "continue"], "a failed compaction still delivers the message");
+    assert_eq!(wake_scenario(50_000, true, false, false), ["continue"]);
+    assert_eq!(wake_scenario(150_000, false, false, false), ["continue"], "compaction is off in Claude's settings");
+}
+
 fn fetch(claude: Option<moe_host::limits::PlanLimits>) -> moe_host::board::LimitsFetch {
     moe_host::board::LimitsFetch { claude, codex: None, agy: None, extra: vec![] }
 }
 
-/// A limits poll that finds the Claude 5h window used up puts the account to sleep until the window's reset and tells the orchestrator of
-/// the cut worker's project, once; the second poll of the same window changes nothing. The poll's answer is handed in (no network, no HOME).
+/// A limits poll that finds the Claude 5h window used up puts the account to sleep until the window's reset. The orchestrator of
+/// the worker's project sleeps on the same account, so nothing waits in its queue; the second poll of the same window changes nothing. The poll's answer is handed in (no network, no HOME).
 fn limits_scenario(door: Door) -> (String, Option<i64>, bool) {
     let (coordinator, worker) = (Fake::start("moe-563-limits-c"), Fake::start("moe-563-limits-w"));
     let project = coordinator.dir.to_path_buf();
@@ -350,7 +406,6 @@ fn limits_scenario(door: Door) -> (String, Option<i64>, bool) {
     barrier(&h);
     let until = h.test_read("until", |host| host.sleeps.until("claude")).unwrap();
     let flag = h.test_read("flag", |host| host.idle_compaction_enabled).unwrap();
-    // The orchestrator sleeps with the account: its note is held in its queue until the wake, as any message to a sleeping session.
     let held = h.test_read("held", |host| host.session(1).unwrap().queued.iter().map(|m| m.text.clone()).collect::<Vec<_>>().join("\n")).unwrap();
     let out = (held, until, flag);
     drop(actor);
@@ -358,12 +413,11 @@ fn limits_scenario(door: Door) -> (String, Option<i64>, bool) {
 }
 
 #[test]
-fn the_app_and_the_daemon_sleep_the_account_on_a_poll_that_hit_the_cap_and_tell_the_orchestrator_once() {
+fn the_app_and_the_daemon_sleep_the_account_on_a_poll_that_hit_the_cap_and_leave_its_sleeping_orchestrator_alone() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let app = limits_scenario(Door::App);
     let daemon = limits_scenario(Door::Daemon);
-    assert_eq!(app.0.lines().count(), 1, "one note: {}", app.0);
-    assert!(app.0.contains("is out of quota until"), "{}", app.0);
+    assert_eq!(app.0, "", "it would wake at the reset only to read that it slept");
     assert_eq!(app.1, Some(NOW + 3600), "asleep until the window resets");
     assert!(app.2, "the poll's idle-compaction flag is on the Host");
     assert_eq!(app, daemon);
