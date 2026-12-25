@@ -463,3 +463,11 @@ pub(super) fn refusal(cmd: &Command) -> Option<Reason> {
 pub(crate) fn opens(s: &mut State, now: f64, page: Page) {
     form::open(s, now, Some(page));
 }
+
+/// Opened while the connection is down.
+pub(crate) fn offline(s: &mut State) {
+    let host = super::TestHost::new(super::Scenario::Ready);
+    host.link(super::reconnecting());
+    super::scene_on(s, &host, false);
+    s.settings.page = Some(Page::General);
+}

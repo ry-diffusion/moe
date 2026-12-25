@@ -1070,8 +1070,7 @@ pub fn app(state: State) -> App<State> {
                 });
             }),
             ("settings-offline", |s| {
-                fixture::offline(s);
-                s.settings.page = Some(Page::General);
+                fixture::settings::offline(s);
             }),
             ("reduced", |s| {
                 fixture::scene(s, Scenario::Ready, true);
