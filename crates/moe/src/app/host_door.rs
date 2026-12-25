@@ -251,14 +251,13 @@ impl Moe {
         self.hpost("door_bot_ask", move |host| host.bot_ask(sid, &bot, shown, ask));
     }
 
-    /// Posted (card #647): a project joins the group chat `sid` and is asked. `shown` is the user's message, put in the chat once.
-    pub(crate) fn door_project_ask(&self, sid: u64, project: std::path::PathBuf, name: String, shown: Option<String>, ask: String) {
-        self.hpost("door_project_ask", move |host| host.project_ask(sid, project, name, shown, ask));
-    }
-
-    /// Posted (card #647): the user's message and a note, with nobody asked (an unknown name, an empty ask).
-    pub(crate) fn door_group_note(&self, sid: u64, shown: String, note: String) {
-        self.hpost("door_group_note", move |host| host.group_note(sid, shown, note));
+    /// Posted (card #647): the user's message in group chat `sid`, for the Host to give to who it calls.
+    pub(crate) fn door_group_send(&self, sid: u64, text: String) {
+        self.hpost("door_group_send", move |host| {
+            if let Err(error) = host.group_send(sid, &text) {
+                tracing::warn!(sid, %error, "group message not taken");
+            }
+        });
     }
 
     /// Settings: the user's bots replaced by `list` (checked by the Host: unique names, the cap). The answer is the refusal, if any.

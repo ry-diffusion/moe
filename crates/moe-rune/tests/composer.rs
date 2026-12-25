@@ -346,3 +346,53 @@ fn scratch() -> std::path::PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+/// Presses "Reply" on this message as a person does: over the message, which shows its bar, and up to the button, whose upper half is outside
+/// of the message.
+fn answer(rt: &mut Runtime<State>, at: usize) {
+    let middle = |[x, y, w, h]: [f32; 4]| (x + w / 2.0, y + h / 2.0);
+    let from = middle(rect(rt, &format!("group-{at}")));
+    let to = middle(rect(rt, &format!("group-reply-{at}")));
+    let to = (to.0, to.1 - 8.0);
+    for step in 0..=10 {
+        let part = step as f32 / 10.0;
+        rt.pointer_move(
+            from.0 + (to.0 - from.0) * part,
+            from.1 + (to.1 - from.1) * part,
+        );
+        run(rt, 0.05);
+    }
+    rt.pointer_down(to.0, to.1);
+    rt.pointer_up(to.0, to.1);
+    run(rt, 0.5);
+}
+
+#[test]
+fn answering_a_message_of_a_group_shows_what_is_answered_over_the_box() {
+    let host = TestHost::new(Scenario::Group);
+    let state = window(vec![host.named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+    run(&mut rt, 0.1);
+    // It is in the list of chats: the first half of the switch.
+    let [x, y, w, h] = rect(&rt, "tabs");
+    rt.pointer_down(x + w / 4.0, y + h / 2.0);
+    rt.pointer_up(x + w / 4.0, y + h / 2.0);
+    run(&mut rt, 0.5);
+    rt.click("session-s0");
+    run(&mut rt, 1.0);
+    answer(&mut rt, 3);
+    let (bar, frame) = (rect(&rt, "reply-bar"), rect(&rt, "composer"));
+    assert!((bar[1] + bar[3] - frame[1]).abs() < 1.0 && (bar[2] - frame[2]).abs() < 1.0);
+    // The keyboard is in the box already.
+    rt.key(KeyEvent::from(Key::Text("ok".into())));
+    rt.key(KeyEvent::from(Key::Enter));
+    run(&mut rt, 1.0);
+    let message = "> ↪ proj-a: Fui eu: troquei a cor do botão.\nok";
+    assert_eq!(sent(&host).pop().unwrap().0, message);
+    assert!(part(&rt, "reply-bar").is_none());
+    answer(&mut rt, 2);
+    assert!(part(&rt, "reply-bar").is_some());
+    rt.click("reply-cancel");
+    run(&mut rt, 0.5);
+    assert!(part(&rt, "reply-bar").is_none());
+}

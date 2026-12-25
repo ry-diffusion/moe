@@ -418,3 +418,25 @@ fn the_fujoshi_may_call_a_project_in() {
     assert_eq!(coordinators(&h).iter().filter(|c| c.1 == a).count(), 1);
     assert!(fake.prompts().contains("Fujoshi asks you: confere isso"), "{}", fake.prompts());
 }
+
+/// MOE-1103: what the user wrote is never dropped in silence. A participant that cannot take it leaves the words in the chat with the note, and
+/// a chat that is not in memory refuses them.
+#[test]
+fn words_nobody_can_take_stay_in_the_chat_or_are_refused() {
+    let fake = Fake::new("moe-1103-words");
+    std::fs::write(fake.dir.join("hold"), "").unwrap();
+    let (_actor, h) = start(&fake);
+    let say = |text: &'static str| h.test_call("say", move |host| host.group_send(1, text).map(|d| d.kind)).unwrap();
+    assert_eq!(say("oi"), Ok("sent"));
+    let busy = |host: &mut Host| host.bot_helpers.iter().any(|b| host.session(b.sid).is_some_and(|s| s.running));
+    wait_for("the Fujoshi is at work", || {
+        pump(&h);
+        h.test_call("busy", busy).unwrap()
+    });
+    assert_eq!(say("mais uma coisa"), Ok("sent"));
+    let all = items(&h);
+    assert!(matches!(&all[all.len() - 2..], [Item::User { text, .. }, Item::Error { .. }] if text == "mais uma coisa"), "{all:?}");
+    h.test_call("unload", |host| host.session_mut(1).unwrap().transcript_loaded = false).unwrap();
+    assert!(say("perdida?").is_err());
+    std::fs::remove_file(fake.dir.join("hold")).unwrap();
+}

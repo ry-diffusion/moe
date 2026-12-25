@@ -2,6 +2,7 @@
 
 use moe_core::Img;
 use moe_core::attach::{Attached, FILE_MAX_BYTES, MESSAGE_IMAGES_MAX, Refusal};
+use moe_core::group_chat::Quote;
 use moe_proto::client::Link;
 use moe_proto::{Command, Delivery, Draft, QueuedAction};
 
@@ -325,4 +326,28 @@ fn what_is_read_goes_to_the_draft_that_waits_for_it_and_only_there() {
     attach(&mut w, large(1)).unwrap();
     attach(&mut w, large(2)).unwrap();
     assert_eq!(attach(&mut w, large(3)), Err(Refusal::Full));
+}
+
+#[test]
+fn an_answer_goes_with_what_it_answers_and_comes_back_as_an_answer() {
+    let host = TestHost::new(Scenario::Group);
+    let mut w = on(&host, "s0");
+    let quote = Quote {
+        name: "proj-a".into(),
+        snippet: "Fui eu".into(),
+    };
+    w.model.draft_mut().unwrap().quote = Some(quote.clone());
+    assert!(!w.model.may_send(), "a quote alone says nothing");
+    w.write("pode manter");
+    w.send(Event::Submit(false));
+    let message = "> ↪ proj-a: Fui eu\npode manter";
+    assert!(matches!(host.wrote().pop(), Some(Command::Send { message: m, .. }) if m == message));
+    let answers = |w: &Bare| w.model.draft().and_then(|d| d.quote.clone());
+    assert_eq!((answers(&w), words(&w)), (None, ""));
+    w.model.fill("s0", text(message));
+    assert_eq!((answers(&w), words(&w)), (Some(quote), "pode manter"));
+    // Of another conversation the first line is only words.
+    w.model.fill("s1", text(message));
+    w.send(Event::Open("s1".into()));
+    assert_eq!((answers(&w), words(&w)), (None, message));
 }

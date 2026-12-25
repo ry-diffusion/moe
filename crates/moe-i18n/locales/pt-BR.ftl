@@ -1288,6 +1288,7 @@ group-new-chat = um novo chat
 group-copy = Copiar
 group-reply = Responder
 group-open-code = Abrir no Code
+rune-reply-drop = Cancelar a resposta
 group-replying = Respondendo a
 group-tools = { $n ->
     [one] usou 1 ferramenta

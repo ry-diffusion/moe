@@ -1,5 +1,6 @@
 //! What the box of a conversation asks of the Host, once each, over the real one (part of `actions.rs`).
 
+use moe_core::group_chat::{Quote, participant_id};
 use moe_core::{Item, Permission};
 use moe_host::host::Host;
 use moe_i18n::Lang;
@@ -227,4 +228,88 @@ fn scenario() {
         let c = w.model.conversation().and_then(|(_, f)| f.load.shown());
         c.is_some_and(|c| c.end() == 0)
     });
+}
+
+#[test]
+fn a_message_of_a_group_chat_goes_to_who_it_calls_or_answers() {
+    common::alone(
+        "composer::a_message_of_a_group_chat_goes_to_who_it_calls_or_answers",
+        group,
+    );
+}
+
+fn group() {
+    let project = folder("um", false);
+    let moe = Moe::new(&[&project]);
+    let mut p = Person {
+        w: Bare::new(State::new(Lang::PtBr, vec![moe.connection()])),
+        did: HashSet::new(),
+    };
+    p.until("the list", |w| w.model.listed().len() == 2);
+    let chat = moe.sessions()[0].0.clone();
+    let key = chat.clone();
+    let name = moe.host(|h| h.project_name(&h.projects[0]));
+    let said = Item::BotReply {
+        bot: participant_id(&project),
+        name: name.clone(),
+        avatar: None,
+        text: "Fui eu".into(),
+        at: 1,
+        tools: 0,
+    };
+    let work = move |h: &mut Host| {
+        // An agent that ends at once: who is asked is what is looked at.
+        h.agent_command = Some(moe_host::host::AgentCommand {
+            bin: "/bin/sh".into(),
+            args: vec!["-c".into(), "exit 0".into()],
+        });
+        let s = h.sessions.iter_mut().find(|s| s.key == key).unwrap();
+        s.cwd = moe_host::settings::data_dir().join("chats");
+        s.role = "chat".into();
+        s.transcript_loaded = true;
+        s.t.items = vec![said].into();
+    };
+    moe.actor.handle().test_call("a chat", work).unwrap();
+    moe.actor.handle().wake();
+    p.w.send(Event::Open(chat.clone()));
+    p.until("the chat", |w| {
+        let c = w.model.conversation().and_then(|(_, f)| f.load.shown());
+        c.is_some_and(|c| c.end() == 1)
+    });
+    // The messages of the person, the orchestrators and the helpers.
+    let seen = || {
+        let key = chat.clone();
+        moe.host(move |h| {
+            let s = h.sessions.iter().find(|s| s.key == key).unwrap();
+            let said = s.t.items.iter().filter_map(|i| match i {
+                Item::User { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+            let orchestrators = h.sessions.iter().filter(|s| s.role == "coordinator");
+            (
+                said.collect::<Vec<_>>(),
+                orchestrators.count(),
+                h.bot_helpers.len(),
+            )
+        })
+    };
+    p.w.model.draft_mut().unwrap().quote = Some(Quote {
+        name: name.clone(),
+        snippet: "Fui eu".into(),
+    });
+    p.w.write("pode manter");
+    p.w.send(Event::Submit(false));
+    p.taken("an answer to the project");
+    let answer = format!("> ↪ {name}: Fui eu\npode manter");
+    assert_eq!(seen(), (vec![answer], 1, 0));
+    p.w.write("@Ninguém oi");
+    p.w.send(Event::Submit(false));
+    p.taken("a call to nobody");
+    let (said, orchestrators, helpers) = seen();
+    assert_eq!((said.len(), orchestrators, helpers), (2, 1, 0));
+    p.w.write("oi");
+    p.w.send(Event::Submit(false));
+    p.taken("a message to the Fujoshi");
+    let (said, orchestrators, helpers) = seen();
+    assert_eq!((said.len(), orchestrators, helpers), (3, 1, 1));
 }

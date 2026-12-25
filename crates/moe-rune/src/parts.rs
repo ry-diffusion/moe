@@ -46,6 +46,7 @@ const OTHERS: &[Part] = &[
     Part::new("latest"),
     // The box where a message is written.
     Part::new("composer-send"),
+    Part::new("reply-cancel"),
     // Under it.
     Part::theirs("composer-machine"),
     Part::theirs("composer-model"),
@@ -82,6 +83,7 @@ const MANY: &[Part] = &[
     Part::new("answer-"),
     Part::new("group-md-"),
     Part::new("group-copy-"),
+    Part::new("group-reply-"),
     Part::new("told-md-"),
     Part::new("thought-md-"),
     Part::new("whole-copy-"),

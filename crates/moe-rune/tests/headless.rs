@@ -134,6 +134,7 @@ fn every_state_is_drawn() {
             "3",
             "notas.md + Tirar planilha.csv + Lendo… + detach-0",
         ),
+        ("reply", "3", "Respondendo a + reply-cancel"),
         ("mentions", "3", "@src/main.rs + @docs/manual.md"),
         ("mentions-failed", "3", "A busca falhou: falha de exemplo"),
         ("mentions-group", "3", "@Fujoshi + Companhia do chat"),

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use moe_core::FileRef;
+use moe_core::group_chat::{Quote, split_quote, with_quote};
 use moe_core::slash::{MoeCmd, moe_command};
 use moe_proto::{Command, Delivery, ImageRef, QueuedAction, QueuedMessage};
 use rune::TextEdit;
@@ -13,11 +14,14 @@ use crate::ask::Form;
 use crate::attach::Held;
 use crate::complete::{Names, Pointed};
 use crate::model::{Effect, Fetch, Model, Read};
+use crate::view::is_group;
 
 /// What is in the box of one conversation.
 #[derive(Clone, Debug, Default)]
 pub struct Draft {
     pub text: TextEdit,
+    /// What it answers, in a chat with several participants. It goes at the top of the message.
+    pub quote: Option<Quote>,
     /// The Host has them; a `Send` names them.
     pub images: Vec<ImageRef>,
     pub files: Vec<FileRef>,
@@ -89,9 +93,18 @@ impl Model {
     /// Puts this in the box of a conversation, before what is being written there, with the caret at the end. The one way in for whatever gives
     /// words back or proposes them: a message being changed, one taken from the queue, one that was not sent.
     pub fn fill(&mut self, session: &str, with: moe_proto::Draft) {
+        let group = self.session(session).is_some_and(is_group);
         let key = (self.connection, session.to_string());
         let draft = self.boxes.drafts.entry(key).or_default();
-        let both = [with.text.as_str(), draft.text.text.as_str()];
+        // A reply that comes back is a reply again; when another is being written, its quote stays in the words.
+        let words = match split_quote(&with.text) {
+            (Some(quote), said) if group && draft.quote.is_none() => {
+                draft.quote = Some(quote);
+                said
+            }
+            _ => with.text.as_str(),
+        };
+        let both = [words, draft.text.text.as_str()];
         let both: Vec<&str> = both.into_iter().filter(|t| !t.is_empty()).collect();
         let text = both.join("\n\n");
         let end = text.len();
@@ -142,9 +155,12 @@ impl Model {
             Delivery::Next
         });
         let draft = self.draft_mut().map(std::mem::take).unwrap_or_default();
+        let said = draft.text.text.trim();
+        let message = draft.quote.as_ref();
+        let message = message.map_or_else(|| said.to_string(), |q| with_quote(q, said));
         let command = Command::Send {
             session_id,
-            message: draft.text.text.trim().to_string(),
+            message,
             priority,
             images: draft.images,
             files: draft.files,

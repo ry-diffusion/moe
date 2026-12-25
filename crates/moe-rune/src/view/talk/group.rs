@@ -1,18 +1,22 @@
 //! The messages of a chat with several participants (`moe-ui`: `group_view.rs`). Who wrote each, and which ones run together, is decided in
 //! `moe_core::group_chat`, for both interfaces.
 
-use moe_core::group_chat::{Kind, Who, continues, hue_of, named, split_quote, who_of};
+use moe_core::group_chat::{
+    Kind, Quote, Who, continues, hue_of, named, snippet, split_quote, who_of,
+};
 use moe_core::say;
 use moe_kit::button::quiet_icon;
+use moe_kit::composer::round;
 use moe_kit::talk::group::{self as look, Author, Voice};
 use moe_kit::{SP_5, icons};
 use moe_proto::Item;
 use rune::{El, Tx, el};
-use rune_kit::IconButton;
+use rune_kit::{IconButton, Kit};
 
 use super::words::{Sent, copy, markdown, with_sent};
 use super::{Goes, Talk};
 use crate::app::State;
+use crate::view::composer::focus_box;
 
 fn you(t: Talk<'_>) -> String {
     t.i().t("sb-account-fallback")
@@ -31,6 +35,30 @@ fn author(who: &Who) -> Author {
         },
         hue: hue_of(&who.id),
     }
+}
+
+/// What the message being written answers, over the box, with the × that drops it.
+pub(in crate::view) fn replying(s: &State, k: &Kit, quote: &Quote) -> El {
+    let i = &s.i18n;
+    let talk = s.model.conversation().and_then(|(_, f)| f.load.shown());
+    let items = talk.into_iter().flat_map(|c| c.items.iter());
+    let who = named(&quote.name, &i.t("sb-account-fallback"), items);
+    let out = round(
+        k,
+        "reply-cancel",
+        &icons::X,
+        i.t("rune-reply-drop"),
+        false,
+        |b| {
+            b.on_press(|s: &mut State, _: &mut Tx| {
+                if let Some(draft) = s.model.draft_mut() {
+                    draft.quote = None;
+                }
+            })
+        },
+    );
+    let label = i.t("group-replying");
+    look::replying(k, label, &author(&who), quote.snippet.clone(), out)
 }
 
 /// Whether the message at `at` goes on with what the one before it was saying.
@@ -93,13 +121,27 @@ pub(super) fn message(t: Talk<'_>, at: usize, item: &Item) -> El {
             None => line,
         });
     }
-    // Answering one fills the composer, so it comes with it (MOE-1103).
     let mut bar = vec![copy(
         t,
         &format!("group-copy-{at}"),
         "group-copy",
         said.into(),
     )];
+    let quote = Quote {
+        name: who.name.clone(),
+        snippet: snippet(said),
+    };
+    let name = i.t("group-reply");
+    let reply = IconButton::new(&icons::CHAT_CIRCLE)
+        .label(name.clone())
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if let Some(draft) = s.model.draft_mut() {
+                draft.quote = Some(quote.clone());
+            }
+            focus_box(s, tx);
+        });
+    let reply = quiet_icon(k, &format!("group-reply-{at}"), reply);
+    bar.push(reply.size(SP_5, SP_5).help(name));
     bar.extend(goes.map(|goes| {
         let name = i.t("group-open-code");
         let open = IconButton::new(&icons::ARROW_SQUARE_OUT)

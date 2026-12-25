@@ -1,10 +1,10 @@
 //! The group chat of the Chat tab (card #647). A message written there goes to a participant: the **Fujoshi** when nobody is called,
 //! the **project** when "@Projeto A ..." names one (it joins this same chat; its agent is a session in its folder linked to the chat),
-//! or nowhere, with a note in the chat, when the "@name" is no one's. The routing is `moe_host::participants::route`; the sessions
-//! behind the participants are the Host's (`bot_reply.rs`, the path of #616 with the chat's participants instead of fixed bots).
+//! or nowhere, with a note in the chat, when the "@name" is no one's. The routing and the sessions
+//! behind the participants are the Host's (`Host::group_send` in `bot_reply.rs`, the path of #616 with the chat's participants instead of fixed bots).
 
 use gpui::Context;
-use moe_host::participants::{FUJOSHI_NAME, Mentionable, Route, route};
+use moe_host::participants::{FUJOSHI_NAME, Mentionable};
 
 use super::*;
 
@@ -61,18 +61,8 @@ impl Moe {
 
     /// Sends `text` to the participant(s) it calls. The chat is the one on screen; from the empty chat it is started first (in the chats home).
     pub(crate) fn send_to_group(&mut self, text: String, cx: &mut Context<Self>) {
-        // A reply that quotes a message: the quote rides at the top of the text; the routing reads what was written, and a reply to a
-        // project with no "@" of its own goes to that project.
+        // A reply that quotes a message: the quote rides at the top of the text, where the Host reads it.
         let reply = self.reply_to.take();
-        let ments = self.mentionable();
-        let mut route = route(&text, &ments);
-        if let (Route::Fujoshi(ask), Some(r)) = (&route, &reply)
-            && let Some(path) = moe_host::participants::project_of(&r.author)
-            && !text.trim_start().starts_with('@')
-            && let Some(m) = ments.iter().find(|m| m.path == path)
-        {
-            route = Route::Projects(vec![moe_host::participants::ProjectAsk { path: m.path.clone(), name: m.name.clone(), ask: ask.clone() }]);
-        }
         let text = match &reply {
             Some(r) => moe_ui::group_chat::with_quote(&moe_ui::group_chat::Quote { name: r.name.clone(), snippet: r.snippet.clone() }, &text),
             None => text,
@@ -85,34 +75,8 @@ impl Moe {
             let Some(id) = self.sessions().by_key(&started.session_id).map(moe_proto::SessionRead::id) else { return };
             id
         };
-        tracing::info!(sid, route = ?route_kind(&route), "group message");
-        match route {
-            Route::Fujoshi(ask) => self.door_bot_ask(sid, moe_host::bots::FUJOSHI.to_string(), text, ask),
-            Route::Unknown(name) => {
-                let note = self.i18n.ta("group-unknown", &[("name", name.into())]);
-                self.door_group_note(sid, text, note);
-            }
-            Route::Projects(asks) => {
-                if let Some(empty) = asks.iter().find(|a| a.ask.is_empty()) {
-                    let note = self.i18n.ta("group-empty-ask", &[("name", empty.name.clone().into())]);
-                    self.door_group_note(sid, text, note);
-                } else {
-                    let mut shown = Some(text);
-                    for a in asks {
-                        self.door_project_ask(sid, a.path, a.name, shown.take(), a.ask);
-                    }
-                }
-            }
-        }
+        self.door_group_send(sid, text);
         self.jump_to_latest(cx);
         cx.notify();
-    }
-}
-
-fn route_kind(r: &Route) -> &'static str {
-    match r {
-        Route::Fujoshi(_) => "fujoshi",
-        Route::Projects(_) => "projects",
-        Route::Unknown(_) => "unknown",
     }
 }

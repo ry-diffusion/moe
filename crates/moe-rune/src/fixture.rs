@@ -230,6 +230,17 @@ pub(crate) fn types(s: &mut State, words: &str) {
     }
 }
 
+/// An answer to what a project said, being written.
+pub(crate) fn replies(s: &mut State) {
+    types(s, "Pode manter.");
+    if let Some(draft) = s.model.draft_mut() {
+        draft.quote = Some(moe_core::group_chat::Quote {
+            name: "proj-a".into(),
+            snippet: "Fui eu: troquei a cor do botão.".into(),
+        });
+    }
+}
+
 /// A picture, a file, one the agent may not reach and one still being read, attached to the open conversation.
 pub(crate) fn attaches(s: &mut State) {
     let Some(session) = s.model.open.clone() else {

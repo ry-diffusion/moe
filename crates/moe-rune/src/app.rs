@@ -547,6 +547,9 @@ pub fn app(state: State) -> App<State> {
             ("attached", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| fixture::attaches(s));
             }),
+            ("reply", |s| {
+                fixture::talk(s, Scenario::Group, |s, _| fixture::replies(s));
+            }),
             ("mentions", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| fixture::types(s, "veja @ma"));
             }),

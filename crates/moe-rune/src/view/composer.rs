@@ -18,7 +18,7 @@ use moe_proto::Draft as Words;
 use rune::{ClipboardContent, El, Key, KeyEvent, Mods, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea};
 
-use super::talk::{Known, ask, file_size, is_group};
+use super::talk::{Known, ask, file_size, group, is_group};
 use super::{failure, talk_key, waiting};
 use crate::app::{State, Surface};
 use crate::attach::{self, Piece, Source};
@@ -104,7 +104,10 @@ pub(super) fn composer(s: &State, k: &Kit, layer: &mut Vec<El>, id: &str) -> Opt
     let asked = asked.map(|card| look::above(card));
     let sleeps = super::chin::sleeps(s, k, id);
     let chin = (!wide).then(|| super::chin::chin(s, k, layer, id));
-    let parts = asked.into_iter().chain(offered(s, k)).chain(sleeps);
+    let replying = draft.quote.as_ref().filter(|_| wide);
+    let replying = replying.map(|quote| group::replying(s, k, quote));
+    let asked = replying.into_iter().chain(asked);
+    let parts = asked.chain(offered(s, k)).chain(sleeps);
     let parts = parts.chain([frame]).chain(chin.flatten()).collect();
     Some(look::place(wide, parts))
 }

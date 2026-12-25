@@ -17,7 +17,7 @@ use crate::model::Event;
 use crate::talk::{Conversation, Mark, agent_name};
 
 pub(super) mod ask;
-mod group;
+pub(super) mod group;
 mod items;
 mod queue;
 mod steps;

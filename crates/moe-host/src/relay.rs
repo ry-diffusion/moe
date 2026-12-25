@@ -76,6 +76,13 @@ impl Host {
         if wake {
             self.auto_unarchive(id);
         }
+        if user
+            && images.is_empty()
+            && files.is_empty()
+            && let Some(asked) = self.to_participants(id, &msg)
+        {
+            return asked;
+        }
         let (text, system) = if user {
             (msg, None)
         } else {

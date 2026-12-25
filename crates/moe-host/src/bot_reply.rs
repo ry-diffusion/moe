@@ -4,12 +4,14 @@
 //! come back to the conversation as an `Item::BotReply`. One helper lives per conversation and bot; it is reused while it stays idle.
 
 use moe_acp::AgentKind;
+use moe_core::group_chat::{Kind, named, split_quote};
 use moe_core::{Item, Level};
 
 use crate::bots::{Bot, BotTools};
 use crate::edit::{Assign, SessionEdit};
 use crate::host::Host;
-use crate::participants::{Mentionable, ProjectAsk, Route, participant_id, route};
+use crate::participants::{FUJOSHI_NAME, ProjectAsk, Route, participant_id, route};
+use crate::relay::Delivered;
 use crate::sessions::{CONTEXT_CHARS, items_markdown, transcript_context};
 
 /// How long after the end of a bot's turn its answer is read: a late chunk still counts.
@@ -38,6 +40,10 @@ pub fn catch_up(missed: &str) -> String {
     let skip = missed.chars().count().saturating_sub(CONTEXT_CHARS);
     let missed: String = missed.chars().skip(skip).collect();
     format!("[Since your last answer the conversation continued:]\n\n{missed}\n[The new request:]\n")
+}
+
+fn asked(who: &str) -> Delivered {
+    Delivered { kind: "sent", text: format!("sent: {who} was asked") }
 }
 
 impl Host {
@@ -72,7 +78,8 @@ impl Host {
             return;
         };
         if self.bot_helpers.iter().any(|h| h.main == main && h.bot == bot.id && self.session(h.sid).is_some_and(|s| s.running)) {
-            self.push_item(main, Item::Error { text: self.i18n.ta("bot-still-answering", &[("name", bot.name.clone().into())]) });
+            let note = self.i18n.ta("bot-still-answering", &[("name", bot.name.clone().into())]);
+            self.group_note(main, shown, note);
             return;
         }
         let agent = bot.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(m.agent);
@@ -185,7 +192,7 @@ impl Host {
 
     /// The first line of `reply` that starts with a project's name (not the participant `from` itself).
     fn project_handover(&self, from_id: &str, reply: &str) -> Option<ProjectAsk> {
-        let ments: Vec<Mentionable> = self.projects.iter().map(|p| Mentionable { path: p.clone(), name: self.project_name(p) }).collect();
+        let ments = self.mentionable();
         reply.lines().filter(|l| l.trim_start().starts_with('@')).find_map(|l| match route(l, &ments) {
             Route::Projects(v) => v.into_iter().find(|a| participant_id(&a.path) != from_id && !a.ask.is_empty()),
             _ => None,
@@ -217,10 +224,74 @@ impl Host {
 }
 
 impl Host {
-    /// Puts the user's message and a note in chat `main`, with nobody asked: an unknown name, an empty ask.
-    pub fn group_note(&mut self, main: u64, shown: String, note: String) {
+    /// The user's message, when it is for a participant and not for the conversation's own agent: everything written in a group chat (card #647),
+    /// and "@Bot text" anywhere else (card #616). `None` when it is for the agent. Only a message with nothing attached is asked about: what
+    /// is attached stays with the agent, so it is not dropped.
+    pub(crate) fn to_participants(&mut self, sid: u64, text: &str) -> Option<Result<Delivered, String>> {
+        if self.session(sid).is_some_and(|s| self.is_group_chat(s)) {
+            return Some(self.group_send(sid, text));
+        }
+        let bots = self.all_bots();
+        let (bot, ask) = crate::bots::parse_mention(text, &bots)?;
+        Some(self.takes_asks(sid).map(|()| {
+            self.bot_ask(sid, &bot.id, text.to_string(), ask.to_string());
+            asked(&bot.name)
+        }))
+    }
+
+    /// A conversation that is not in memory has no place for the message: it is refused, not dropped.
+    fn takes_asks(&self, sid: u64) -> Result<(), String> {
+        let loaded = self.session(sid).ok_or("no such session")?.transcript_loaded;
+        if loaded { Ok(()) } else { Err("the conversation is still being loaded; send it again in a moment".into()) }
+    }
+
+    /// Gives a message of group chat `sid` to who it calls: the projects, or the Fujoshi. The quote of a reply (`with_quote`) is shown and not
+    /// routed; a reply to a project with no "@" of its own goes to that project.
+    pub fn group_send(&mut self, sid: u64, text: &str) -> Result<Delivered, String> {
+        self.takes_asks(sid)?;
+        let (quote, said) = split_quote(text);
+        let projects = self.mentionable();
+        let mut to = route(said, &projects);
+        if let (Route::Fujoshi(ask), Some(quote), Some(s)) = (&to, quote, self.session(sid))
+            && !said.trim_start().starts_with('@')
+            && let Kind::Project(path) = named(&quote.name, "", s.t.items.iter()).kind
+            && let Some(m) = projects.into_iter().find(|m| m.path == path)
+        {
+            to = Route::Projects(vec![ProjectAsk { path, name: m.name, ask: ask.clone() }]);
+        }
+        let shown = text.to_string();
+        let (who, note) = match to {
+            Route::Fujoshi(ask) => {
+                self.bot_ask(sid, crate::bots::FUJOSHI, shown, ask);
+                return Ok(asked(FUJOSHI_NAME));
+            }
+            Route::Unknown(name) => (name, "group-unknown"),
+            Route::Projects(asks) => {
+                if let Some(empty) = asks.iter().find(|a| a.ask.is_empty()) {
+                    (empty.name.clone(), "group-empty-ask")
+                } else {
+                    let names: Vec<_> = asks.iter().map(|a| a.name.clone()).collect();
+                    let mut shown = Some(shown);
+                    for a in asks {
+                        self.project_ask(sid, a.path, a.name, shown.take(), a.ask);
+                    }
+                    return Ok(asked(&names.join(", ")));
+                }
+            }
+        };
+        tracing::info!(sid, note, "group message for nobody");
+        let note = self.i18n.ta(note, &[("name", who.into())]);
+        self.group_note(sid, Some(shown), note);
+        Ok(Delivered { kind: "sent", text: "sent: nobody was asked, the chat says why".into() })
+    }
+
+    /// Puts the user's message (`None`: it is there already) and a note in chat `main`, with nobody asked: an unknown name, an empty ask, a
+    /// participant that cannot take it now.
+    pub(crate) fn group_note(&mut self, main: u64, shown: Option<String>, note: String) {
         let now = u64::try_from(crate::retry_host::now_secs()).unwrap_or(0);
-        self.push_item(main, Item::User { text: shown, images: vec![], files: vec![], at: now, system: None });
+        if let Some(text) = shown {
+            self.push_item(main, Item::User { text, images: vec![], files: vec![], at: now, system: None });
+        }
         self.push_item(main, Item::Error { text: note });
         self.changes.notify(crate::host::Change::Sessions);
     }
