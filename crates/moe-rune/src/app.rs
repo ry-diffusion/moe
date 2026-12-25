@@ -11,8 +11,8 @@ use moe_kit::motion::Feel;
 use moe_kit::tree::Drop as DropAt;
 use moe_kit::{CHROME, WINDOW, WINDOW_MIN, icons};
 use moe_proto::Event as Wire;
-use moe_proto::Lane;
 use moe_proto::client::Client;
+use moe_proto::{Command, Lane};
 use rune::machine::Effects;
 use rune::{App, AppSpec, Image, ImageCache, TextEdit, Tx, WakeKey, Waker};
 use rune_kit::ImageZoom;
@@ -25,6 +25,7 @@ use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, Read, step};
 use crate::parts::part;
 use crate::project::{self, Asked};
+use crate::settings::{self, Page};
 use crate::sheets;
 use crate::talk::Picture;
 use crate::view::{github::Form, meet, talk_key, view};
@@ -135,6 +136,9 @@ pub enum Surface {
     Detail,
     /// A picture over the whole window.
     Picture,
+    /// The menu of a field of the settings, and the question before one of them is sent.
+    Choose,
+    Sure,
 }
 
 impl Surface {
@@ -164,6 +168,7 @@ pub struct State {
     /// What is typed in the search of commands.
     pub query: TextEdit,
     pub github: Form,
+    pub settings: settings::form::Form,
     /// The search was opened to open a session, so it starts with all of them.
     pub(crate) only_sessions: bool,
     /// What the keyboard or the pointer is on there, by its key.
@@ -252,6 +257,7 @@ impl State {
             surface: None,
             query: TextEdit::default(),
             github: Form::default(),
+            settings: settings::form::Form::default(),
             only_sessions: false,
             pointed: None,
             sidebar_hidden: false,
@@ -322,12 +328,19 @@ impl State {
     /// Steps the model and carries out what it asks for. True when the screen changed.
     pub(crate) fn send(&mut self, now: f64, event: Event) -> bool {
         let open = self.model.open.clone();
+        let board = self.model.board.clone();
+        let create = matches!(event, Event::Create);
         // Its items have other places now.
         let reset = matches!(&event, Event::Arrived(env) if matches!(&env.event,
             Wire::TranscriptReset { session_id, .. } if Some(session_id) == open.as_ref()));
         let effects = step(&mut self.model, now, event);
         if reset || self.model.open != open {
             self.surface.take_if(|s| s.is_of_talk());
+        }
+        // Somebody asked for something else than the settings, from the search or a notice.
+        let other = |now: &Option<String>, was: &Option<String>| now.is_some() && now != was;
+        if other(&self.model.open, &open) || other(&self.model.board, &board) || create {
+            settings::form::close(self);
         }
         let open = &self.model.open;
         self.finding.take_if(|(of, _)| Some(&*of) != open.as_ref());
@@ -391,6 +404,10 @@ impl State {
                     // A question about the sessions of the other one is not for this one.
                     self.over = None;
                     self.board = board::Form::default();
+                    // What was typed is for the other Host; the page stays, and is read again.
+                    let page = self.settings.page;
+                    self.settings = settings::form::Form::default();
+                    self.settings.page = page;
                     self.sheets = sheets::Form::default();
                     self.surface.take_if(|open| {
                         let about =
@@ -399,6 +416,7 @@ impl State {
                             || open.is_of_talk()
                             || project::is_about(*open)
                             || board::is_about(*open)
+                            || settings::form::is_about(*open)
                             || sheets::is_about(*open)
                     });
                     // Only a connection to this computer can open its Host.
@@ -495,6 +513,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= s.send(now, Event::Output(None));
     }
     changed |= board::follow(s, now);
+    changed |= settings::form::follow(s, now);
     changed |= sheets::follow(s);
     changed |= s.send(now, Event::Tick);
     if let (Some(row), Some(key)) = (s.reach.take(), &s.model.open) {
@@ -1000,6 +1019,155 @@ pub fn app(state: State) -> App<State> {
                     fixture::board::opens(s, now);
                     board::ask(s, 12, None);
                 });
+            }),
+            ("settings-general", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::General);
+                });
+            }),
+            ("settings-work", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Work);
+                });
+            }),
+            ("settings-engines", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Engines);
+                });
+            }),
+            ("settings-bots", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Bots);
+                });
+            }),
+            ("settings-rules", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Rules);
+                });
+            }),
+            ("settings-plugins", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Plugins);
+                });
+            }),
+            ("settings-remote", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Remote);
+                });
+            }),
+            ("settings-connections", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Connections);
+                });
+            }),
+            ("settings-machines", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Machines);
+                });
+            }),
+            ("settings-permissions", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Permissions);
+                });
+            }),
+            ("settings-advanced", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Advanced);
+                });
+            }),
+            ("settings-empty-rules", |s| {
+                fixture::talk(s, Scenario::SettingsEmpty, |s, now| {
+                    fixture::settings::opens(s, now, Page::Rules);
+                });
+            }),
+            ("settings-empty-plugins", |s| {
+                fixture::talk(s, Scenario::SettingsEmpty, |s, now| {
+                    fixture::settings::opens(s, now, Page::Plugins);
+                });
+            }),
+            ("settings-empty-remote", |s| {
+                fixture::talk(s, Scenario::SettingsEmpty, |s, now| {
+                    fixture::settings::opens(s, now, Page::Remote);
+                });
+            }),
+            ("settings-empty-machines", |s| {
+                fixture::talk(s, Scenario::SettingsEmpty, |s, now| {
+                    fixture::settings::opens(s, now, Page::Machines);
+                });
+            }),
+            ("settings-empty-permissions", |s| {
+                fixture::talk(s, Scenario::SettingsEmpty, |s, now| {
+                    fixture::settings::opens(s, now, Page::Permissions);
+                });
+            }),
+            ("settings-no-answer", |s| {
+                fixture::talk(s, Scenario::SettingsNoAnswer, |s, now| {
+                    fixture::settings::opens(s, now, Page::General);
+                });
+            }),
+            ("settings-failed", |s| {
+                fixture::talk(s, Scenario::SettingsFail, |s, now| {
+                    fixture::settings::opens(s, now, Page::Machines);
+                });
+            }),
+            ("settings-refused", |s| {
+                fixture::talk(s, Scenario::Refuses, |s, now| {
+                    fixture::settings::opens(s, now, Page::General);
+                    let on = false;
+                    let preference = moe_proto::Preference::Notifications(on);
+                    settings::form::write(s, now, Command::SetPreference { preference });
+                });
+            }),
+            ("settings-menu", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::General);
+                    s.settings.picking = Some("set-keep-awake".into());
+                    s.surface = Some(Surface::Choose);
+                });
+            }),
+            ("settings-pairing", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Remote);
+                    let scope = "control".into();
+                    settings::form::write(s, now, Command::PairDevice { scope });
+                });
+            }),
+            ("settings-revoke", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Remote);
+                    let device_id = "d1".into();
+                    settings::form::doubt(s, Command::RevokeDevice { device_id });
+                });
+            }),
+            ("settings-machine-ready", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Machines);
+                    let machine = || "oficina".to_string();
+                    let test = Command::TestMachine { machine: machine() };
+                    settings::form::write(s, now, test);
+                    let setup = Command::GetMachineSetup { machine: machine() };
+                    settings::form::write(s, now, setup);
+                });
+            }),
+            ("settings-machine-new", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Machines);
+                    s.settings.open = Some(settings::form::machine(None));
+                });
+            }),
+            ("settings-rule-edit", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::Permissions);
+                    s.settings.open = Some("rule-0/".into());
+                });
+            }),
+            ("settings-remote-host", |s| {
+                fixture::act(s, false, |s, now| {
+                    fixture::settings::opens(s, now, Page::Machines);
+                });
+            }),
+            ("settings-offline", |s| {
+                fixture::settings::offline(s);
             }),
             ("sheet-queue", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {

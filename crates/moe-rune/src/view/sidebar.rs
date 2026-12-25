@@ -70,6 +70,8 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .items_center()
         .border_sides([LINE, 0.0, 0.0, 0.0], k.c.border_muted)
         .child(row().grow(1.0).min_w(0.0).child(account(s, k, layer)))
+        .children(action_button(s, k, "devices", &icons::LAPTOP))
+        .children(action_button(s, k, "settings", &icons::GEAR_SIX))
         .children(help(s, k));
     col()
         .key("sidebar")

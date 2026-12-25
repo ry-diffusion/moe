@@ -346,7 +346,7 @@ fn the_worker_limit_of_each_machine_is_read_and_set() {
     std::fs::write(data.join("task-hosts.toml"), "box-1175 = \"user@example.com\"\n").unwrap();
     both("machines", |r, p| {
         let list = |r: &mut Rig| match r.ask(Command::ListMachineWorkers) {
-            Ok(Reply::MachineWorkers(MachineWorkersList { machines })) => machines.into_iter().map(|MachineWorkers { machine, limit, running }| (machine, limit, running)).collect::<Vec<_>>(),
+            Ok(Reply::MachineWorkers(MachineWorkersList { machines })) => machines.into_iter().map(|MachineWorkers { machine, limit, running, .. }| (machine, limit, running)).collect::<Vec<_>>(),
             other => panic!("{other:?}"),
         };
         let set = |machine: &str, limit| Command::SetMachineWorkerLimit { machine: s(machine), limit };
@@ -362,6 +362,38 @@ fn the_worker_limit_of_each_machine_is_read_and_set() {
         assert_eq!(settings(r, p).global_worker_limit, 6, "the limit of the project's machine");
         r.refused(set("box-1175", 65), ErrorCode::BadRequest, Reason::LimitInvalid);
         r.refused(set("nowhere", 2), ErrorCode::NotFound, Reason::MachineNotFound);
+    });
+}
+
+/// Card MOE-1106: the tasks of each machine, the one that runs before the one that waits, and none of another machine.
+#[test]
+fn the_tasks_of_each_machine_are_told_with_their_card() {
+    use moe_core::tasks::record::State;
+    use moe_host::run_task;
+    let data = moe_host::settings::data_dir();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("task-hosts.toml"), "box-1106 = \"user@example.com\"\nroom-1106 = \"user@example.com\"\n").unwrap();
+    both("tasks", |r, p| {
+        let card = add(p, "a");
+        load(r, p);
+        // A task goes to another machine by git.
+        assert!(std::process::Command::new("git").args(["init", "-q", p]).status().unwrap().success());
+        std::fs::create_dir_all(Path::new(p).join(".moe")).unwrap();
+        std::fs::write(Path::new(p).join(".moe/tasks.toml"), "[[task]]\nname = \"greet\"\ncmd = \"echo hi\"\nqueue = \"test\"\n").unwrap();
+        for (state, card) in [(State::Queued, None), (State::Running, Some(card))] {
+            let ask = run_task::Ask { name: s("greet"), args: s("--secret"), cwd: p.into(), session: None, card, perm_mode: s("default"), on: Some(s("box-1106")) };
+            let mut run = run_task::prepare(&ask, &[]).unwrap();
+            run.state = state;
+            run_task::write_record(&run).unwrap();
+        }
+        run_task::adopt_from_disk(moe_db::now());
+        run_task::status::refresh(moe_db::now(), false);
+        let Ok(Reply::MachineWorkers(MachineWorkersList { machines })) = r.ask(Command::ListMachineWorkers) else { panic!("no machines") };
+        let of = |name: &str| machines.iter().find(|m| m.machine == name).unwrap().tasks.iter().map(|t| (t.name.clone(), t.waits)).collect::<Vec<_>>();
+        let told = of("box-1106");
+        assert!(told.contains(&(format!("greet {}", store::code_of(card)), false)), "{told:?}");
+        assert!(told.contains(&(s("greet"), true)) && told.is_sorted_by_key(|t| t.1), "{told:?}");
+        assert!(of("local").is_empty() && of("room-1106").is_empty());
     });
 }
 

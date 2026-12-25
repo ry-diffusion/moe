@@ -11,6 +11,8 @@ rune.workspace = true
 rune-fx.workspace = true
 rune-kit.workspace = true
 tracing.workspace = true
+# The pairing code of a device, drawn as squares.
+qrcode = { version = "0.14", default-features = false }
 
 # Every part in every state, light beside dark, with Rune's headless flags (`--scene`, `--tree`, `--snap`).
 [[bin]]

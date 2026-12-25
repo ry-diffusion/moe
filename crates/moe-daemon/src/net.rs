@@ -670,14 +670,22 @@ mod server {
         }
     }
 
-    /// A command sent to the Host whose answer is still to come: what the audit line will say.
+    /// A command whose answer is still to come: whose id it is given back with, and what the audit line will say.
     struct Pending {
         theirs: RequestId,
         kind: &'static str,
         target: Option<String>,
         digest: String,
-        /// A read on the local channel: not audited (ADR 0139 item 7).
+        /// Not audited when it is answered: a read on the local channel (ADR 0139 item 7), or one answered here, audited there and then.
         quiet: bool,
+    }
+
+    /// The id a command is answered with here, put back as the client's own (`theirs`) like the Host's answers are. With the client's id in
+    /// its place, the answer would be taken for the one of a Host's command that happens to have the same number (card MOE-1106).
+    fn answered_here(asked: &mut HashMap<RequestId, Pending>, client: &moe_host::hub::InProcess, theirs: RequestId) -> RequestId {
+        let id = client.spare_id();
+        asked.insert(id, Pending { theirs, kind: "", target: None, digest: String::new(), quiet: true });
+        id
     }
 
     fn serve_device(mut ws: Ws, session: Session, hub: &Hub, cfg: &Config, stop: &AtomicBool, registry: &Arc<Registry>) {
@@ -720,7 +728,7 @@ mod server {
             return;
         }
 
-        // Hub ids are the hub's; the client's are its own, put back in the answer.
+        // Hub ids are the hub's; the client's are its own, put back in the answer. Everything told with an id goes through here.
         let mut asked: HashMap<RequestId, Pending> = HashMap::new();
         let mut looked = Instant::now();
         let mut mux = Mux::new(&session.device_id, cfg.streams.clone(), registry.clone()).with_roots(cfg.project_roots.clone());
@@ -854,8 +862,10 @@ mod server {
                             }
                         }
                         Ok(Frame::Message(_)) => match CommandFrame::from_wire(&b) {
-                            Ok(frame) if frame.v != version => refused(&client, Some(frame.id), ProtoError::new(ErrorCode::UnsupportedProtocol, format!("this connection speaks protocol {}", version.0))),
-                            Ok(frame) => {
+                            Ok(frame) if frame.v != version => refused(&client, Some(answered_here(&mut asked, &client, frame.id)), ProtoError::new(ErrorCode::UnsupportedProtocol, format!("this connection speaks protocol {}", version.0))),
+                            Ok(mut frame) => {
+                                let theirs = frame.id;
+                                frame.id = answered_here(&mut asked, &client, theirs);
                                 let (kind, target) = (frame.command.kind(), policy::target_of(&frame.command));
                                 let deny = |code: ErrorCode, result: AuditResult, message: String| {
                                     auth.audit_for(&session, kind, result, target.clone(), Some(digest.clone()));
@@ -879,8 +889,9 @@ mod server {
                                     // `UploadFinish` is the one that reaches the Host: the whole, as the one-frame upload it stands for.
                                     match answer {
                                         Ok(Some(whole)) => {
+                                            asked.remove(&frame.id);
                                             let ours = client.send(whole);
-                                            asked.insert(ours, Pending { theirs: frame.id, kind, target, digest, quiet: false });
+                                            asked.insert(ours, Pending { theirs, kind, target, digest, quiet: false });
                                         }
                                         Ok(None) => {
                                             auth.audit_for(&session, kind, result, target, Some(digest));
@@ -907,6 +918,8 @@ mod server {
                                             auth.audit_for(&session, kind, AuditResult::Ok, target, Some(digest));
                                             if let Some(reply) = reply {
                                                 tell(&client, Event::Reply { id: frame.id, reply });
+                                            } else {
+                                                asked.remove(&frame.id);
                                             }
                                         }
                                         Err(Answer::Refused(error)) => {
@@ -931,11 +944,12 @@ mod server {
                                     });
                                 } else {
                                     let quiet = session.is_local() && policy::need(&frame.command) == policy::Need::Read;
+                                    asked.remove(&frame.id);
                                     let ours = client.send(frame.command);
-                                    asked.insert(ours, Pending { theirs: frame.id, kind, target, digest, quiet });
+                                    asked.insert(ours, Pending { theirs, kind, target, digest, quiet });
                                 }
                             }
-                            Err((id, error)) => refused(&client, id, error),
+                            Err((id, error)) => refused(&client, id.map(|id| answered_here(&mut asked, &client, id)), error),
                         },
                         Err(e) => refused(&client, None, ProtoError::new(ErrorCode::BadRequest, e.to_string())),
                     }

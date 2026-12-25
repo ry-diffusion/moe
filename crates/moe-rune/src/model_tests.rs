@@ -1,7 +1,8 @@
-use moe_proto::{ErrorCode, PROTOCOL, ProtoError};
+use moe_proto::{ErrorCode, MachineWorkersList, PROTOCOL, ProtoError};
 
 use super::*;
 use crate::fixture;
+use crate::settings::Ask;
 
 /// Steps, and gives each request an id the way `app` does.
 /// The requests this makes are sent with `id`, `id + 500` and so on.
@@ -194,6 +195,37 @@ fn a_gap_seen_while_the_page_is_on_its_way_does_not_ask_again() {
     );
 }
 
+/// The link is told on every frame, so what is read by the clock must not be read by it.
+#[test]
+fn the_tasks_of_the_machines_are_read_every_two_seconds_and_not_on_every_frame() {
+    let workers = || Read::Settings(Ask::Workers);
+    let mut m = Model::default();
+    run(&mut m, 0.0, up(), 0);
+    m.set.watches = true;
+    run(&mut m, 0.0, Event::Again(workers()), 1);
+    let answer = arrived(Wire::Reply {
+        id: RequestId(1),
+        reply: MachineWorkersList { machines: vec![] }.into(),
+    });
+    run(&mut m, 0.0, answer, 0);
+    let mut frame = |now, link: Link| {
+        let mut all = asked(step(&mut m, now, Event::Link(link)));
+        all.extend(asked(step(&mut m, now, Event::Tick)));
+        all
+    };
+    let there = || Link::Connected { head_seq: 1 };
+    let down = || Link::Reconnecting {
+        attempt: 1,
+        reason: "gone".into(),
+    };
+    assert_eq!(frame(0.1, there()), []);
+    assert_eq!(frame(1.9, there()), []);
+    // Its time comes with no connection: it is read once when that is back.
+    assert_eq!(frame(2.1, down()), []);
+    assert_eq!(frame(3.0, there()), [workers()]);
+    assert_eq!(frame(3.1, there()), []);
+}
+
 #[test]
 fn what_failed_with_the_link_is_asked_again_when_it_is_up_and_only_then() {
     let mut m = Model::default();
@@ -346,7 +378,7 @@ fn what_is_said_of_a_write_has_words_in_both_languages() {
     use moe_i18n::{I18n, Lang};
     for lang in [Lang::PtBr, Lang::En] {
         let i = I18n::new(lang);
-        for what in crate::writes::WHATS {
+        for what in crate::writes::WHATS.iter().chain(crate::settings::WHATS) {
             for end in ["done", "failed", "doing"] {
                 let id = format!("{what}-{end}");
                 assert_ne!(i.t(&id), id, "{lang:?}");

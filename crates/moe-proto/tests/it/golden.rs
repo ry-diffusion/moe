@@ -462,7 +462,7 @@ fn replies() -> Vec<Reply> {
         Reply::GithubStatus(GithubStatus { board: github_board(), synced_at: Some(1_780_000_000), problem: Some(s("no network")) }),
         Reply::GithubPreview(GithubPreview { out: vec![s("create the issue DEMO-7 Add the thing")], back: vec![s("DEMO-8: lane → done, by @ana")], held: vec![s("DEMO-9: it has a word of the private list")] }),
         Reply::Engines(Engines { engines: vec![Engine { agent: s("claude"), name: s("Claude Code"), models: vec![ModelOpt { id: s("some-model"), name: s("Some model"), efforts: vec![] }], accounts: vec![] }] }),
-        Reply::MachineWorkers(MachineWorkersList { machines: vec![MachineWorkers { machine: s("local"), limit: 0, running: 1 }, MachineWorkers { machine: s("devbox"), limit: 6, running: 4 }] }),
+        Reply::MachineWorkers(MachineWorkersList { machines: vec![MachineWorkers { machine: s("local"), limit: 0, running: 1, tasks: vec![] }, MachineWorkers { machine: s("devbox"), limit: 6, running: 4, tasks: vec![] }] }),
         Reply::Ack,
         Reply::Pong,
         Reply::Composer(composer()),
