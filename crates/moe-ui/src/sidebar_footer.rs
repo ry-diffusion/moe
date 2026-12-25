@@ -33,23 +33,12 @@ pub fn initials(name: &str) -> String {
     letters.to_uppercase()
 }
 
-/// The name shown in the footer: the first name of the system's full user name, else the login with a capital, else `fallback`.
+/// The name shown in the footer: [`moe_core::person::first_name`], else `fallback`.
 pub fn account_name(full: Option<&str>, login: Option<&str>, fallback: &str) -> String {
-    let first = full.and_then(|f| f.split_whitespace().next()).filter(|f| !f.is_empty());
-    if let Some(f) = first {
-        return f.to_string();
-    }
-    let login = login.map(str::trim).filter(|l| !l.is_empty() && *l != "root");
-    let Some(l) = login else { return fallback.to_string() };
-    let mut c = l.chars();
-    c.next().map_or_else(|| fallback.to_string(), |f| f.to_uppercase().chain(c).collect())
+    moe_core::person::first_name(full, login).unwrap_or_else(|| fallback.to_string())
 }
 
-/// The full name in a passwd line (`login:x:uid:gid:GECOS:home:shell`): the GECOS field up to its first comma.
-pub fn gecos_name(line: &str) -> Option<String> {
-    let g = line.trim().split(':').nth(4)?.split(',').next()?.trim();
-    (!g.is_empty()).then(|| g.to_string())
-}
+pub use moe_core::person::gecos_name;
 
 /// What the footer's menu does when an item is chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]

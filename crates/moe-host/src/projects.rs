@@ -14,6 +14,16 @@ pub struct Worktree {
 }
 
 
+/// Larger than any icon that is worth drawing in a row.
+const LOGO_MAX: u64 = 512 * 1024;
+
+/// A logo that was read, and when its file had last changed.
+pub struct Logo {
+    changed: std::time::SystemTime,
+    sha: String,
+    bytes: std::sync::Arc<[u8]>,
+}
+
 /// A project's icon as a local file (blocking).
 pub fn resolve_icon(project: &std::path::Path) -> Option<PathBuf> {
     // The tests' `Moe` starts in the home directory (its saved cwd) and the icon walk of a home with a slow folder
@@ -267,6 +277,71 @@ impl Host {
         self.custom_icons.get(&project.display().to_string()).map(PathBuf::from).filter(|p| p.is_file()).or_else(|| self.project_icons.get(project).cloned().flatten())
     }
 
+    /// For a Host with no shell to do it (the daemon): takes in the icons that were found and looks, on a thread of its own, for the
+    /// ones nobody asked for yet. A client that lists the projects after that is told of them.
+    pub fn discover_icons(&mut self) {
+        self.discover_icons_with(resolve_icon);
+    }
+
+    fn discover_icons_with(&mut self, find: fn(&Path) -> Option<PathBuf>) {
+        let found = std::mem::take(&mut *self.icons_found.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        for (project, icon) in found {
+            self.icon_found(project, icon);
+        }
+        let mut wanted = Vec::new();
+        for i in 0..self.projects.len() {
+            if !self.project_icons.contains_key(&self.projects[i]) {
+                let project = self.projects[i].clone();
+                self.icon_begin(&project);
+                wanted.push(project);
+            }
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        let sink = self.icons_found.clone();
+        let spawned = std::thread::Builder::new().name("project-icons".into()).spawn(move || {
+            for project in wanted {
+                let icon = find(&project);
+                sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((project, icon));
+            }
+        });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "project icons not looked for");
+        }
+    }
+
+    /// The logo of each project that has one, by the SHA-256 that `GetBlob` answers for. A file is read again only when it changed.
+    pub fn project_logos(&self) -> std::collections::BTreeMap<String, String> {
+        use sha2::{Digest as _, Sha256};
+        let mut read = self.logos.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut out = std::collections::BTreeMap::new();
+        for project in &self.projects {
+            let Some(file) = self.project_icon_file(project) else { continue };
+            let changed = std::fs::metadata(&file).ok().filter(|m| m.len() <= LOGO_MAX).and_then(|m| m.modified().ok());
+            let Some(changed) = changed else { continue };
+            if read.get(&file).is_none_or(|l| l.changed != changed) {
+                let Ok(bytes) = std::fs::read(&file) else { continue };
+                // A client names the icon: without this, it could name any file and ask for its bytes (ADR 0102).
+                if !moe_core::icon::is_image_bytes(&bytes) {
+                    tracing::warn!(file = %file.display(), "a project icon that is no picture is not sent");
+                    read.remove(&file);
+                    continue;
+                }
+                let sha = Sha256::digest(&bytes).iter().fold(String::new(), |s, b| s + &format!("{b:02x}"));
+                read.insert(file.clone(), Logo { changed, sha, bytes: bytes.into() });
+            }
+            out.extend(read.get(&file).map(|l| (project.display().to_string(), l.sha.clone())));
+        }
+        out
+    }
+
+    /// The bytes of a logo that [`Host::project_logos`] named.
+    pub(crate) fn logo(&self, sha256: &str) -> Option<Vec<u8>> {
+        let read = self.logos.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        read.values().find(|l| l.sha == sha256).map(|l| l.bytes.to_vec())
+    }
+
     /// Editar projeto: a name equal to the folder's (or empty) clears the user's name.
     pub fn rename_project(&mut self, project: &Path, name: &str) {
         let key = project.display().to_string();
@@ -389,6 +464,80 @@ mod tests {
         assert_eq!(reply(&h).layout.map(|l| l.groups[0].projects.clone()), Some(vec!["/p/a".to_string()]));
         h.remove_project(Path::new("/p/a"));
         assert_eq!(h.sidebar_layout.groups[0].projects, Vec::<String>::new());
+    }
+
+    /// Card MOE-1179: a client asks for a logo by the hash the list names, and a page says what its items do not.
+    #[test]
+    fn a_client_is_told_of_the_logos_and_of_what_a_page_is_about() {
+        let tmp = moe_tmp::TempPath::dir("moe-logos-1179");
+        let dir = tmp.path().to_path_buf();
+        std::fs::write(dir.join("logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        // A 3 by 2 picture, as far as its header says.
+        let png: Vec<u8> = [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x03\0\0\0\x02"[..], &[8, 6, 0, 0, 0, 0, 0, 0, 0]].concat();
+        let mut h = Host::new();
+        h.projects = vec![dir.to_path_buf(), dir.join("none")];
+        h.set_project_icon(&dir, Some(dir.join("logo.svg")));
+        let logos = h.project_logos();
+        let sha = logos.get(&dir.display().to_string()).expect("the project with a logo");
+        assert_eq!((logos.len(), h.get_blob(sha).unwrap().data.is_empty()), (1, false));
+
+        let mut s = crate::session::Session::new(1, moe_acp::AgentKind::Claude, dir.to_path_buf(), moe_core::Level::default());
+        s.key = "k1".into();
+        let picture = moe_core::Img::new("image/png", png);
+        let sha = picture.sha256().to_string();
+        s.t.items.push(moe_core::Item::User { text: "a".into(), images: vec![picture], files: vec![], at: 1, system: None });
+        s.t.publish(None, "markdown", "Report", "# Done".into());
+        h.sessions.push(s);
+        let page = |h: &Host| match h.read_command(&moe_proto::Command::GetTranscriptPage { session_id: "k1".into(), before: None, limit: 10 }, None, 0) {
+            Ok(moe_proto::Reply::TranscriptPage(p)) => p,
+            other => panic!("{other:?}"),
+        };
+        let first = page(&h);
+        assert_eq!(first.image_sizes.get(&sha), Some(&(3, 2)));
+        assert_eq!(first.artifacts.iter().map(|a| (a.title.as_str(), a.content.as_str())).collect::<Vec<_>>(), [("Report", "# Done")]);
+        assert_eq!(first.checkpoints, Vec::<usize>::new(), "no git folder, no copy");
+
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(&dir).status().unwrap().success());
+        git(&["init", "-q"]);
+        // A machine with no identity of its own cannot write the copy.
+        git(&["config", "user.name", "t"]);
+        git(&["config", "user.email", "t@example.com"]);
+        crate::checkpoint::capture(&dir, &crate::checkpoint::ref_name("k1", 0)).unwrap();
+        assert_eq!(page(&h).checkpoints, [0]);
+    }
+
+    /// An icon is whatever file a client named: its bytes are sent only when they are a picture.
+    #[test]
+    fn a_file_that_is_no_picture_is_never_sent_as_a_logo() {
+        use sha2::{Digest as _, Sha256};
+        let tmp = moe_tmp::TempPath::dir("moe-icon-text-1179");
+        let dir = tmp.path().to_path_buf();
+        let secret = b"a private key, which quotes <svg in passing";
+        std::fs::write(dir.join("id_key"), secret).unwrap();
+        let sha = Sha256::digest(secret).iter().fold(String::new(), |s, b| s + &format!("{b:02x}"));
+        let mut h = Host::new();
+        h.projects = vec![dir.clone()];
+        h.set_project_icon(&dir, Some(dir.join("id_key")));
+        assert!(h.project_logos().is_empty());
+        assert!(h.get_blob(&sha).is_err());
+    }
+
+    #[test]
+    fn a_host_with_no_shell_finds_the_logos_itself() {
+        let tmp = moe_tmp::TempPath::dir("moe-icons-1179");
+        let dir = tmp.path().to_path_buf();
+        std::fs::write(dir.join("logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        let mut h = Host::new();
+        h.projects = vec![dir.clone()];
+        assert!(h.project_logos().is_empty());
+        for _ in 0..500 {
+            h.discover_icons_with(|project| Some(project.join("logo.svg")));
+            if !h.project_logos().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(h.project_logos().contains_key(&dir.display().to_string()));
     }
 
     #[test]

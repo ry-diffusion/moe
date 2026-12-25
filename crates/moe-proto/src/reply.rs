@@ -258,6 +258,12 @@ pub struct ProjectsReply {
     /// The letters of each project's card codes, by project (card #1123).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub codes: std::collections::BTreeMap<String, String>,
+    /// The person's first name, as the foot of the sidebar shows it (card MOE-1179). Additive in v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// The logo of each project that has one, by project: the SHA-256 that `GetBlob` answers for (card MOE-1179). Additive in v1.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub icons: std::collections::BTreeMap<String, String>,
 }
 
 /// `ListSessions`.
@@ -286,13 +292,22 @@ pub struct SessionReply {
 }
 
 /// `GetTranscriptPage`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptPage {
     pub items: Vec<IndexedItem>,
     pub total: usize,
     /// Older items exist before the first one returned.
     pub has_more: bool,
     pub loaded: bool,
+    /// The artifacts the items of this page are cards of (card MOE-1179). This and what follows are additive in v1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<moe_core::Artifact>,
+    /// Width and height of the pictures of this page, by SHA-256, so room is made for one before it comes.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub image_sizes: std::collections::BTreeMap<String, (u32, u32)>,
+    /// The indexes of the person's messages in this page that have a copy of the files to go back to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checkpoints: Vec<usize>,
 }
 
 /// One subagent tool call of a transcript, with its index in the whole transcript.

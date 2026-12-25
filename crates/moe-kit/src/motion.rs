@@ -4,6 +4,9 @@
 use rune::{Beat, El, LoopSpec, Sequence, Spring, SpringPair, Transition, Vec2};
 use rune_kit::{Kit, KitExt};
 
+/// The time a row says is looked at again this often.
+pub const CLOCK_EVERY: f64 = 30.0;
+
 /// The Appearance setting for motion.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Feel {

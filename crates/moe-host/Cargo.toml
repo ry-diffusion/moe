@@ -21,6 +21,7 @@ thiserror.workspace = true
 jiff.workspace = true
 sha2.workspace = true
 base64.workspace = true
+imagesize = "0.14" # reads an image's size from its header
 futures.workspace = true
 smol = "2"
 toml = "0.8"

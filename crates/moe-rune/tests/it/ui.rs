@@ -6,7 +6,7 @@ use moe_kit::{
     TOAST_BOTTOM, TOAST_W,
 };
 use moe_rune::app::{State, app};
-use moe_rune::fixture::{ITEMS, Scenario, state};
+use moe_rune::fixture::{ITEMS, Scenario, TestHost, state};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -86,14 +86,29 @@ fn a_conversation_goes_from_nothing_to_a_skeleton_to_words() {
     );
 }
 
-/// How many frames the window asks for, or changes something in, during `secs`.
+/// How many frames the window asks for, or changes something in, during `secs`. A wake counts when it comes due: the clock of the
+/// rows waits half a minute, and until then it draws nothing.
 fn frames(rt: &mut Runtime<State>, secs: f64) -> usize {
     (0..(secs / FRAME) as usize)
         .filter(|_| {
-            let asked = rt.animating() || rt.wake_deadline().is_some();
+            let due = rt
+                .wake_deadline()
+                .is_some_and(|at| at - rt.clock() <= FRAME);
+            let asked = rt.animating() || due;
             rt.frame(FRAME) || asked
         })
         .count()
+}
+
+/// With nothing at work a window is still. With sessions that run it is only with reduce motion, for their dots breathe.
+fn still(scenario: Scenario, reduce_motion: bool) -> State {
+    let mut host = TestHost::new(scenario);
+    if !reduce_motion {
+        host = host.at_rest();
+    }
+    let mut s = moe_rune::fixture::window(vec![host.named("Exemplo")]);
+    s.reduce_motion = reduce_motion;
+    s
 }
 
 #[test]
@@ -106,13 +121,15 @@ fn a_still_window_asks_for_no_frame_in_any_state() {
         Scenario::ConversationEmpty,
         Scenario::LosesLink,
     ] {
-        let mut rt = window(state(scenario));
-        run(&mut rt, 0.1);
-        if has(&rt, "session-s0") {
-            rt.click("session-s0");
+        for reduced in [false, true] {
+            let mut rt = window(still(scenario, reduced));
+            run(&mut rt, 0.1);
+            if has(&rt, "session-s0") {
+                rt.click("session-s0");
+            }
+            run(&mut rt, 3.0);
+            assert_eq!(frames(&mut rt, 11.0), 0, "{scenario:?} reduced {reduced}");
         }
-        run(&mut rt, 3.0);
-        assert_eq!(frames(&mut rt, 11.0), 0, "{scenario:?}");
     }
 }
 
@@ -120,9 +137,7 @@ fn a_still_window_asks_for_no_frame_in_any_state() {
 fn a_skeleton_asks_for_frames_only_while_it_is_there_and_none_with_reduce_motion() {
     for scenario in [Scenario::NoAnswer, Scenario::ConversationNoAnswer] {
         for reduced in [false, true] {
-            let mut s = state(scenario);
-            s.reduce_motion = reduced;
-            let mut rt = window(s);
+            let mut rt = window(still(scenario, reduced));
             run(&mut rt, 0.1);
             if scenario == Scenario::ConversationNoAnswer {
                 rt.click("session-s0");

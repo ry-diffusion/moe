@@ -68,3 +68,28 @@ mod tests {
         assert_eq!(ellipsize("é".repeat(30).as_str(), 24).chars().count(), 24);
     }
 }
+
+/// "<1m", "18m", "11h", "3d": how long ago `seconds` is (no ticking seconds, so it is not read as a running timer). Both interfaces say it.
+pub fn elapsed(seconds: u64) -> String {
+    match seconds {
+        0..60 => "<1m".into(),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86_400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86_400),
+    }
+}
+
+/// The model's short name for a chip (card #745): "claude-opus-5-5" → "Opus 5.5", "opus" → "Opus", "sonnet[1m]" → "Sonnet (1M)"; an id of another
+/// engine (`gpt-5`) is shown as it is.
+pub fn model_label(id: &str) -> String {
+    let (base, ctx) = id.split_once('[').map_or((id, None), |(b, r)| (b, Some(r.trim_end_matches(']').to_uppercase())));
+    let Some(base) = base.strip_prefix("claude-").or_else(|| matches!(base, "opus" | "sonnet" | "haiku" | "fable").then_some(base)) else { return id.to_string() };
+    let mut parts = base.split('-');
+    let family = parts.next().unwrap_or(base);
+    let version: Vec<&str> = parts.take_while(|p| p.chars().all(|c| c.is_ascii_digit()) && p.len() <= 2).collect();
+    let mut name = family.chars().next().map_or_default(|c| c.to_uppercase().collect::<String>() + &family[c.len_utf8()..]);
+    if !version.is_empty() && family != "fable" {
+        name = format!("{name} {}", version.join("."));
+    }
+    ctx.map_or(name.clone(), |c| format!("{name} ({c})"))
+}

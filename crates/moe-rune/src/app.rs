@@ -282,8 +282,11 @@ impl State {
         }
         let redraw = self.run(now, effects);
         // Another conversation, or another Host: its pictures go with it.
-        let held = &self.model.pictures;
-        self.images.retain(|picture, _| held.contains_key(picture));
+        let (held, logos) = (&self.model.pictures, &self.model.logos);
+        self.images.retain(|picture, _| {
+            let logo = matches!(picture, Picture::Content(sha) if logos.contains_key(sha));
+            logo || held.contains_key(picture)
+        });
         redraw
     }
 

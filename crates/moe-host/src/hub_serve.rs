@@ -68,6 +68,7 @@ impl Host {
     /// answered here, then the sessions are diffed again so what a command changed reaches the followers in the same turn. The in-process
     /// client of the desktop and a WebSocket connection of the daemon are both clients of the same hub, so both get these answers.
     pub fn serve_hub_headless(&mut self, hub: &Hub, shell: &Shell) {
+        self.discover_icons();
         self.serve_hub(hub, shell);
         let queued = std::mem::take(&mut *shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         if queued.is_empty() {
@@ -151,8 +152,7 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
             && old.info.turns == s.t.usage.turns
             && old.info.tokens == s.t.usage.tokens
             && status_of(s.status()) == old.info.status
-            // `waiting` moves with the items; the card's project does not change.
-            && old.info.place.as_ref().is_some_and(|p| p.archived == s.archived && p.card == s.card_id && p.role == s.role)
+            && !host.place_moved(s, old.info.place.as_ref())
         {
             continue;
         }
@@ -361,7 +361,12 @@ mod cost_tests {
         assert!(!evs.iter().any(|e| matches!(e, moe_proto::Event::ItemAppended { .. })), "no flood of appends: followers fetch the page");
         user(&mut h, "new");
         let evs = diff_sessions(&h, &mut seen);
-        assert!(matches!(evs.as_slice(), [moe_proto::Event::ItemAppended { index: 1, .. }]), "{evs:?}");
+        // With its first message the session has a time for a list to say (MOE-1179).
+        assert!(
+            matches!(evs.as_slice(), [moe_proto::Event::SessionUpserted { session }, moe_proto::Event::ItemAppended { index: 1, .. }]
+                if session.place.as_ref().is_some_and(|p| p.last_activity.is_some())),
+            "{evs:?}"
+        );
         let evs = diff_sessions(&h, &mut seen);
         assert!(evs.is_empty(), "{evs:?}");
     }

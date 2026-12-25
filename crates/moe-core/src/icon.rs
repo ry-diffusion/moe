@@ -45,14 +45,26 @@ fn is_image(path: &Path) -> bool {
     if !meta.is_file() || meta.len() > MAX_ICON_BYTES {
         return false;
     }
-    let Ok(bytes) = std::fs::read(path) else { return false };
+    std::fs::read(path).is_ok_and(|bytes| is_image_bytes(&bytes))
+}
+
+/// Whether these bytes begin as a picture of one of [`EXTENSIONS`] does. What is read to be sent to a client is asked this about
+/// the bytes themselves: the file may be any one a client named, or another one by now.
+pub fn is_image_bytes(bytes: &[u8]) -> bool {
     let head = &bytes[..bytes.len().min(1024)];
     head.starts_with(b"\x89PNG\r\n\x1a\n")
         || head.starts_with(&[0xFF, 0xD8, 0xFF])
         || head.starts_with(b"GIF8")
         || head.starts_with(&[0, 0, 1, 0])
         || (head.len() > 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP")
-        || String::from_utf8_lossy(head).contains("<svg")
+        || is_svg(head)
+}
+
+/// Markup from its first mark on, so a file of text that only quotes a tag is not one.
+fn is_svg(head: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(head);
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    text.starts_with('<') && text.contains("<svg")
 }
 
 fn conventional_file(dir: &Path) -> Option<PathBuf> {

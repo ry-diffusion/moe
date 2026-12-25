@@ -3,3 +3,4 @@
 mod check;
 mod gallery;
 mod talk;
+mod tree;

@@ -40,6 +40,8 @@ Envelope {
                 ),
                 names: {},
                 codes: {},
+                person: None,
+                icons: {},
             },
         ),
     },

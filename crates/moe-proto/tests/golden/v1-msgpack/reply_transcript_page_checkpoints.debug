@@ -1,0 +1,33 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: TranscriptPage(
+            TranscriptPage {
+                items: [
+                    IndexedItem {
+                        index: 0,
+                        item: Agent {
+                            text: "Done.",
+                            images: [],
+                        },
+                    },
+                ],
+                total: 1,
+                has_more: false,
+                loaded: true,
+                artifacts: [],
+                image_sizes: {},
+                checkpoints: [
+                    0,
+                ],
+            },
+        ),
+    },
+}

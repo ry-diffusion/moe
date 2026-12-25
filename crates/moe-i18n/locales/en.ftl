@@ -1537,6 +1537,7 @@ rune-ungrouped = No group
 rune-elsewhere = Other folders
 rune-group-empty = No project in this group.
 rune-archived = archived
+rune-failed-mark = failed
 rune-saving = saving
 rune-mark-waiting = needs you
 rune-mark-working = working

@@ -68,20 +68,7 @@ pub fn badge_element(reads: &impl crate::shell::ShellReads, card_id: i64, role: 
     )
 }
 
-/// The model's short name for a chip (card #745): "claude-opus-5-5" → "Opus 5.5", "opus" → "Opus", "sonnet[1m]" → "Sonnet (1M)"; an id of another
-/// engine (`gpt-5`) is shown as it is.
-pub fn model_label(id: &str) -> String {
-    let (base, ctx) = id.split_once('[').map_or((id, None), |(b, r)| (b, Some(r.trim_end_matches(']').to_uppercase())));
-    let Some(base) = base.strip_prefix("claude-").or_else(|| matches!(base, "opus" | "sonnet" | "haiku" | "fable").then_some(base)) else { return id.to_string() };
-    let mut parts = base.split('-');
-    let family = parts.next().unwrap_or(base);
-    let version: Vec<&str> = parts.take_while(|p| p.chars().all(|c| c.is_ascii_digit()) && p.len() <= 2).collect();
-    let mut name = family.chars().next().map_or_default(|c| c.to_uppercase().collect::<String>() + &family[c.len_utf8()..]);
-    if !version.is_empty() && family != "fable" {
-        name = format!("{name} {}", version.join("."));
-    }
-    ctx.map_or(name.clone(), |c| format!("{name} ({c})"))
-}
+pub use moe_core::text::model_label;
 
 /// The small chip with the model a worker runs on, in the sidebar row; `None` while the session has no model of its own.
 pub fn model_chip(model: Option<&str>, p: &crate::theme::Pal) -> Option<gpui::AnyElement> {

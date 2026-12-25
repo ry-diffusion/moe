@@ -52,7 +52,7 @@ impl Client for Daemon {
                 note: None,
                 sessions: vec![serde_json::from_value(serde_json::json!({"session_id": KEY, "title": "Hello web", "agent": "claude", "cwd": "/work/moe", "status": if self.running { "running" } else { "idle" }, "plan": [], "turns": 2, "tokens": 10})).unwrap()],
             })),
-            Command::GetTranscriptPage { .. } => Ok(Reply::TranscriptPage(moe_proto::TranscriptPage { items: vec![], total: 0, has_more: false, loaded: true })),
+            Command::GetTranscriptPage { .. } => Ok(Reply::TranscriptPage(moe_proto::TranscriptPage { items: vec![], total: 0, has_more: false, loaded: true, ..Default::default() })),
             Command::UploadBlob { .. } | Command::UploadFile { .. } | Command::UploadChunk { .. } | Command::UploadFinish { .. } | Command::GetBlob { .. } | Command::Send { .. } | Command::Steer { .. } | Command::MoveCard { .. } if read_only => forbidden(),
             Command::UploadBlob { .. } | Command::UploadFile { .. } | Command::UploadFinish { .. } => Ok(Reply::BlobStored(BlobStored { sha256: SHA.into() })),
             Command::GetBlob { .. } => Ok(Reply::Blob(BlobData { mime: "image/png".into(), data: "iVBORw0BAgM=".into() })),
