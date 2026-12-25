@@ -472,6 +472,7 @@ pub fn sub_step(k: &Kit, is: Going, name: String, detail: Option<String>) -> El 
 }
 
 /// A person's words. The caller gives the words with their links; `more` is the way to the rest of a long message, and `cut` hides it.
+/// Give it to [`yours`], which puts it on its side.
 pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
     let said = said.font(k.ty.ui).color(k.c.text_base).wrap();
     let said = if cut {
@@ -485,18 +486,26 @@ pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
     } else {
         said
     };
-    let bubble = col()
+    col()
         .max_w(BUBBLE_W)
-        .min_w(0.0)
-        .shrink()
         .px(SP_4)
         .py(SP_3)
         .radius(RAD_LG)
         .fill(k.c.layer_02)
         .child(said)
-        .children(more.map(|m| m.pt(SP_3)));
+        .children(more.map(|m| m.pt(SP_3)))
+}
+
+/// Something of the person's, at the right. `beside` is at its left, so what only shows under the pointer keeps no line of its own.
+pub fn yours(it: El, beside: Option<El>) -> El {
     // Only a row shrinks it when the window is narrower than it.
-    row().w_full().justify_end().child(bubble)
+    row()
+        .w_full()
+        .gap(SP_2)
+        .justify_end()
+        .items_end()
+        .children(beside)
+        .child(it.min_w(0.0).shrink())
 }
 
 /// Seen while the pointer or the keyboard is on the group; the room is always there, so nothing moves.
@@ -1141,7 +1150,7 @@ pub fn queued(k: &Kit, key: String, bubble: El, acts: Vec<El>, label: String) ->
         .hover_group()
         .items_end()
         .gap(SP_1)
-        .child(bubble.opacity(QUEUED_INK))
+        .child(yours(bubble.opacity(QUEUED_INK), None))
         .child(line)
 }
 
