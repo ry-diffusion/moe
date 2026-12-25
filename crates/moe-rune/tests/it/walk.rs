@@ -78,6 +78,18 @@ fn the_menus_and_dialogs_open_and_close_and_keep_the_rules_of_the_screen() {
                     stop(&mut rt, &format!("{at}, closed"));
                     assert!(!is_open(&rt), "{at} stays open");
                 }
+                for path in [
+                    ["settings-open", "set-keep-awake"],
+                    ["set-page-remote", "set-revoke-d1"],
+                ] {
+                    let at = format!("{path:?}, dark: {dark}");
+                    path.map(|key| click(&mut rt, key, &at));
+                    assert!(is_open(&rt), "{at} opened nothing");
+                    rt.key(KeyEvent::from(Key::Escape));
+                    stop(&mut rt, &format!("{at}, closed"));
+                    assert!(!is_open(&rt), "{at} stays open");
+                }
+                click(&mut rt, "set-back", "the settings, closed");
                 click(&mut rt, "filter", "the filter");
                 click(&mut rt, "filter-running", "a filtered list");
                 assert!(!is_open(&rt), "a choice closes the menu");

@@ -9,6 +9,7 @@ mod headless;
 mod loads;
 mod project;
 mod session;
+mod settings;
 mod sidebar;
 mod talk;
 mod ui;
