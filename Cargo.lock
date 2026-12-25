@@ -5864,6 +5864,7 @@ dependencies = [
  "rune",
  "rune-fx",
  "rune-kit",
+ "tracing",
 ]
 
 [[package]]
