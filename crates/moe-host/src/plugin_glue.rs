@@ -108,7 +108,7 @@ impl Host {
         if on && let Some(m) = self.plugins.plugins().into_iter().find(|m| m.name == name) {
             self.plugin_approved.insert(name.to_string(), m.permissions);
         }
-        self.plugins = moe_plugins::Host::start(&builtin_plugins_dir(), &moe_plugins::plugins_dir(), &self.plugin_overrides, &self.plugin_approved, lang);
+        self.plugins = moe_plugins::Host::start(&builtin_plugins_dir(), &crate::client_plugin_admin::folder(), &self.plugin_overrides, &self.plugin_approved, lang);
         self.plugin_version = u64::MAX;
         self.plugin_cards_version = u64::MAX;
     }

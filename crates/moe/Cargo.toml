@@ -22,7 +22,6 @@ serde_json.workspace = true
 serde.workspace = true
 toml = "0.8"
 # Card #917: edits the machines file and keeps its comments. The version `toml` already builds.
-toml_edit = "0.22"
 # Already in the lockfile through GPUI; only the process table is needed here.
 sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 # `web-threads` is gpui-kit's native default; the workspace entry leaves it off so moe-ui builds for wasm32.

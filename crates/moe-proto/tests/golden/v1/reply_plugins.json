@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "plugins",
+    "data": {
+      "plugins": [
+        {
+          "name": "hello",
+          "version": "0.1.0",
+          "description": "Says hello",
+          "builtin": true,
+          "enabled": false,
+          "error": "no plugin.wasm",
+          "permissions": [
+            "read:/work"
+          ],
+          "icon": "hand-waving"
+        }
+      ],
+      "folder": "/data/plugins"
+    }
+  }
+}

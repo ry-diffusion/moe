@@ -6,7 +6,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, GithubPreview, GithubStatus, MachineWorkersList, Migrating, ProjectRules, Watchers};
+use crate::devices::{Connections, DeviceHistory, PairingCode, RemoteAccess};
+use crate::group::{Group, ProjectCreated, ProjectPlan, ProjectSetup};
+use crate::machines::{MachineSetup, MachineTest, Machines, PluginCreated, Plugins};
 use crate::panels::{BlastRadius, Changes, Design, DesignComments, DesignImage, DesignLayers, DiskSizes, FileDiff, MachineUse, PluginActed, PluginUi, PluginView, ProcessEnded, ProjectTasksReply, PullRequestPage, SideChat, TaskStarted, TermScreen, TermTabs};
+use crate::prefs::{Accounts, Preferences, RuleFileText, RuleFiles};
 use crate::{CardView, Composer, Draft, FoundItems, Item, Lane, Mentions, Places, ProtoError, SessionInfo, SettingsValues, TaskOutput, TasksReply};
 
 /// What a command answers with. `kind` is the answer's shape, not the command's name: `send` and `steer`
@@ -82,6 +86,23 @@ pub enum Reply {
     PluginView(PluginView),
     PluginActed(PluginActed),
     SideChat(SideChat),
+    Preferences(Preferences),
+    Accounts(Accounts),
+    RuleFiles(RuleFiles),
+    RuleFile(RuleFileText),
+    RemoteAccess(RemoteAccess),
+    PairingCode(PairingCode),
+    DeviceHistory(DeviceHistory),
+    Connections(Connections),
+    Machines(Machines),
+    MachineTest(MachineTest),
+    MachineSetup(MachineSetup),
+    Plugins(Plugins),
+    PluginCreated(PluginCreated),
+    Group(Group),
+    ProjectPlan(ProjectPlan),
+    ProjectCreated(ProjectCreated),
+    ProjectSetup(ProjectSetup),
     /// An answer shape from a newer daemon, or a `result` from before replies were typed.
     #[serde(other)]
     Unknown,
@@ -93,7 +114,8 @@ impl Reply {
         "projects", "sessions", "session", "transcript_page", "session_digest", "search_hits", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
         "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices",
         "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "github_status", "github_preview", "machine_workers", "ack", "pong",
-        "composer", "found_items", "mentions", "session_tasks", "task_output", "places", "draft", "term_tabs", "term_screen", "project_tasks", "task_started", "changes", "file_diff", "pull_request_page", "blast_radius", "machine_use", "disk_sizes", "process_ended", "design", "design_image", "design_layers", "design_comments", "plugin_ui", "plugin_view", "plugin_acted", "side_chat", "unknown",
+        "composer", "found_items", "mentions", "session_tasks", "task_output", "places", "draft", "term_tabs", "term_screen", "project_tasks", "task_started", "changes", "file_diff", "pull_request_page", "blast_radius", "machine_use", "disk_sizes", "process_ended", "design", "design_image", "design_layers", "design_comments", "plugin_ui", "plugin_view", "plugin_acted", "side_chat",
+        "preferences", "accounts", "rule_files", "rule_file", "remote_access", "pairing_code", "device_history", "connections", "machines", "machine_test", "machine_setup", "plugins", "plugin_created", "group", "project_plan", "project_created", "project_setup", "unknown",
     ];
 
     /// The wire `kind`. No wildcard: a new variant fails to compile until it is named here and in [`Self::KINDS`].
@@ -165,6 +187,23 @@ impl Reply {
             Reply::PluginView(_) => "plugin_view",
             Reply::PluginActed(_) => "plugin_acted",
             Reply::SideChat(_) => "side_chat",
+            Reply::Preferences(_) => "preferences",
+            Reply::Accounts(_) => "accounts",
+            Reply::RuleFiles(_) => "rule_files",
+            Reply::RuleFile(_) => "rule_file",
+            Reply::RemoteAccess(_) => "remote_access",
+            Reply::PairingCode(_) => "pairing_code",
+            Reply::DeviceHistory(_) => "device_history",
+            Reply::Connections(_) => "connections",
+            Reply::Machines(_) => "machines",
+            Reply::MachineTest(_) => "machine_test",
+            Reply::MachineSetup(_) => "machine_setup",
+            Reply::Plugins(_) => "plugins",
+            Reply::PluginCreated(_) => "plugin_created",
+            Reply::Group(_) => "group",
+            Reply::ProjectPlan(_) => "project_plan",
+            Reply::ProjectCreated(_) => "project_created",
+            Reply::ProjectSetup(_) => "project_setup",
             Reply::Unknown => "unknown",
         }
     }
@@ -266,6 +305,23 @@ responses! {
     PluginView(PluginView) = "plugin_view",
     PluginActed(PluginActed) = "plugin_acted",
     SideChat(SideChat) = "side_chat",
+    Preferences(Preferences) = "preferences",
+    Accounts(Accounts) = "accounts",
+    RuleFiles(RuleFiles) = "rule_files",
+    RuleFile(RuleFileText) = "rule_file",
+    RemoteAccess(RemoteAccess) = "remote_access",
+    PairingCode(PairingCode) = "pairing_code",
+    DeviceHistory(DeviceHistory) = "device_history",
+    Connections(Connections) = "connections",
+    Machines(Machines) = "machines",
+    MachineTest(MachineTest) = "machine_test",
+    MachineSetup(MachineSetup) = "machine_setup",
+    Plugins(Plugins) = "plugins",
+    PluginCreated(PluginCreated) = "plugin_created",
+    Group(Group) = "group",
+    ProjectPlan(ProjectPlan) = "project_plan",
+    ProjectCreated(ProjectCreated) = "project_created",
+    ProjectSetup(ProjectSetup) = "project_setup",
 }
 
 impl Response for CardView {
@@ -523,6 +579,15 @@ pub struct StreamOpened {
 pub struct DeviceInfo {
     pub device_id: String,
     pub scope: String,
+    /// This and what follows are only told to who controls the host (card MOE-1224).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_address: Option<String>,
 }
 
 /// `ListDevices`.

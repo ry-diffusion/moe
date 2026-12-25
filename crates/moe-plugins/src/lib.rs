@@ -1040,6 +1040,11 @@ impl Host {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner).plugins.clone()
     }
 
+    /// The folders were read: [`Host::plugins`] has them all, though some may still be starting.
+    pub fn listed(&self) -> bool {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).version > 0
+    }
+
     pub fn ready(&self) -> bool {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner).ready
     }

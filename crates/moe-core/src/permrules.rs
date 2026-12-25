@@ -27,6 +27,13 @@ pub struct PermRule {
 }
 
 impl PermRule {
+    /// The rule as it is kept: no spaces around, and an empty pattern is the whole tool. `None` without a tool: a rule needs one.
+    pub fn cleaned(self) -> Option<Self> {
+        let tool = self.tool.trim().to_string();
+        let pattern = self.pattern.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+        (!tool.is_empty()).then_some(Self { tool, pattern, ..self })
+    }
+
     /// `Bash(git status*)`, or `Bash` without a pattern.
     pub fn label(&self) -> String {
         match &self.pattern {

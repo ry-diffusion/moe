@@ -1,0 +1,32 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Group(
+            Group {
+                members: [
+                    GroupMember {
+                        id: "you",
+                        name: "Ana",
+                        working: false,
+                        session_id: None,
+                    },
+                    GroupMember {
+                        id: "project:/work/demo",
+                        name: "demo",
+                        working: true,
+                        session_id: Some(
+                            "a1b2c3",
+                        ),
+                    },
+                ],
+            },
+        ),
+    },
+}

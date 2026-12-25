@@ -1,0 +1,43 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: RemoteAccess(
+            RemoteAccess {
+                available: true,
+                address: Some(
+                    "127.0.0.1:47421",
+                ),
+                idle_days: 30,
+                pairing: Some(
+                    PairingState {
+                        address: "127.0.0.1:50000",
+                        scope: "read",
+                        expires_at: 1780000120,
+                    },
+                ),
+                web: WebAccess {
+                    enabled: true,
+                    origins: [
+                        "https://moe.example.com",
+                    ],
+                    hosts: [
+                        "moe.example.com:443",
+                    ],
+                },
+                fixed_origins: [
+                    "https://other.example.com",
+                ],
+                fixed_hosts: [
+                    "other.example.com",
+                ],
+            },
+        ),
+    },
+}

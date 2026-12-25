@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use moe_acp::AgentKind;
 use moe_core::permrules::MODES;
 use moe_core::tasks::view::TaskItem;
-use moe_proto::{Account, Command, Composer, ContextPart, ContextUse, DirListing, Draft, Engine, ErrorCode, FoundItems, IdleCompactState, Markdown, Mentions, ModelOpt, Places, PlanWindow, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, TaskOutput, Watch};
+use moe_proto::{Account, Command, Composer, ContextPart, ContextUse, DirListing, Draft, Engine, ErrorCode, FoundItems, IdleCompactState, Markdown, Mentions, ModelOpt, Places, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, TaskOutput, Watch};
 
 use crate::client_write::{Answer, refuse};
 use crate::bots;
@@ -340,7 +340,7 @@ impl Host {
             size,
             parts: s.t.context.iter().flat_map(|c| &c.categories).map(|(name, tokens, kind)| ContextPart { name: name.clone(), tokens: *tokens, kind: kind.clone() }).collect(),
             idle: Some(idle).filter(|i| *i != IdleCompactState::Inactive),
-            limits: limits.into_iter().flat_map(crate::limits::PlanLimits::shown).map(|(window, w)| PlanWindow { window: window.into(), share: w.utilization.clamp(0., 1.), resets_at: w.resets_at }).collect(),
+            limits: limits.into_iter().flat_map(crate::limits::PlanLimits::windows).collect(),
             cost: u.cost.clone(),
             tokens: u.tokens,
             turns: u.turns,

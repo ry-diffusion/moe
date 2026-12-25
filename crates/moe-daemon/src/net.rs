@@ -134,11 +134,13 @@ pub struct Config {
     pub bundle: Option<Arc<crate::web::Bundle>>,
     /// The browser's allowlists, asked at every browser request (card #543, ADR 0064 item 11). The default allows nothing.
     pub web: crate::browser::PolicyFn,
+    /// Who answers the commands about devices and connections (card MOE-1224). Empty: they are refused.
+    pub remote: crate::remote::RemoteRef,
 }
 
 impl Config {
     pub fn new(auth: Arc<Auth>, role: Role) -> Self {
-        Self { auth, role, ring: DEFAULT_RING, streams: crate::streams::StreamsConfig::default(), project_roots: None, uploads: Arc::default(), revalidate: Duration::from_secs(1), bundle: None, web: crate::browser::from_env() }
+        Self { auth, role, ring: DEFAULT_RING, streams: crate::streams::StreamsConfig::default(), project_roots: None, uploads: Arc::default(), revalidate: Duration::from_secs(1), bundle: None, web: crate::browser::from_env(), remote: crate::remote::RemoteRef::new() }
     }
 }
 
@@ -163,7 +165,7 @@ mod server {
     use super::{Access, BindError, Config, MAX_CONNECTIONS, MAX_FRAME, ROUTES, Role, ensure_loopback};
     use crate::audit::{AuditEntry, AuditResult};
     use crate::ports::{Dropped, Ports};
-    use crate::auth::{AdminError, Auth, AuthError, PairError, Session};
+    use crate::auth::{Auth, AuthError, PairError, Session};
     use crate::policy::{self, Scope};
     use crate::secret::sha256_hex;
     use crate::streams::{Fault, MAX_STRAY_FRAMES, Mux, Registry, ResizeError};
@@ -918,6 +920,8 @@ mod server {
                                         close(&mut ws, CloseCode::Policy, "too_many_unknown_streams");
                                         break;
                                     }
+                                } else if crate::admin::is_admin_command(&frame.command) || (session.is_local() && matches!(frame.command, Command::RevokeDevice { .. }) && cfg.remote.strong_count() > 0) {
+                                    administer(cfg, &session, hub, client.client_id(), frame, target, digest);
                                 } else if let Some(reply) = device_admin(&auth, &session, &frame.command) {
                                     let result = if reply.is_ok() { AuditResult::Ok } else { AuditResult::Denied };
                                     auth.audit_for(&session, kind, result, target, Some(digest));
@@ -1054,17 +1058,49 @@ mod server {
         cfg.project_roots.as_ref().is_some_and(|roots| roots().iter().any(|r| path.starts_with(r)))
     }
 
+    /// Answers a command of [`crate::admin`] from a thread of its own: it may wait for the person, the network or a server's threads.
+    fn administer(cfg: &Config, session: &Session, hub: &Hub, cid: u64, frame: CommandFrame, target: Option<String>, digest: String) {
+        let (id, kind) = (frame.id, frame.command.kind());
+        let (auth, by, out, remote) = (cfg.auth.clone(), session.actor(), hub.clone(), cfg.remote.clone());
+        let work = move || {
+            let answer = match remote.upgrade() {
+                Some(remote) => crate::admin::answer(&remote, &by, &frame.command),
+                None => Err(ProtoError::new(ErrorCode::NotAvailable, "this Moe does not answer for its devices here")),
+            };
+            // The person's own look at the page is no news in the history the page shows.
+            let quiet = matches!(by, crate::auth::Actor::Local) && matches!(frame.command, Command::GetRemoteAccess | Command::ListDeviceHistory { .. } | Command::ListConnections | Command::ListMachines);
+            if !quiet {
+                auth.audit_by(&by, kind, if answer.is_ok() { AuditResult::Ok } else { AuditResult::Error }, target, Some(digest));
+            }
+            let event = match answer {
+                Ok(reply) => Event::Reply { id, reply },
+                Err(error) => {
+                    tracing::info!(%id, kind, code = ?error.code, reason = ?error.reason, "command about devices refused");
+                    Event::Error { id: Some(id), error }
+                }
+            };
+            out.tell(cid, event, now_ms());
+        };
+        if let Err(e) = std::thread::Builder::new().name("moe-devices".into()).spawn(work) {
+            hub.tell(cid, Event::Error { id: Some(id), error: ProtoError::new(ErrorCode::Internal, e.to_string()) }, now_ms());
+        }
+    }
+
     /// The commands about devices, answered here (the Host knows nothing of them). `None` for every other command.
     fn device_admin(auth: &Auth, session: &Session, cmd: &Command) -> Option<Result<Reply, ProtoError>> {
-        let failed = |e: AdminError| match e {
-            AdminError::NotFound => ProtoError::new(ErrorCode::NotFound, "no such device"),
-            AdminError::Ambiguous => ProtoError::new(ErrorCode::BadRequest, "more than one device fits"),
-            AdminError::SelfGrant => ProtoError::new(ErrorCode::Forbidden, "a device cannot change its own scope"),
-            AdminError::BadScope => ProtoError::new(ErrorCode::BadRequest, "the scope is read or control"),
-            AdminError::Internal => ProtoError::new(ErrorCode::Internal, "the device store failed"),
+        let failed = crate::admin::admin_error;
+        // The names and the addresses of the devices are for who controls this Moe (ADR 0143).
+        let full = session.scope_now().is_ok_and(|s| s == Scope::Control);
+        let info = |d: crate::auth::DeviceView| DeviceInfo {
+            device_id: d.id,
+            scope: d.scope.as_str().into(),
+            name: full.then_some(d.name),
+            paired_at: full.then_some(d.created_at),
+            last_seen: full.then_some(d.last_seen),
+            last_address: d.last_addr.filter(|_| full),
         };
         match cmd {
-            Command::ListDevices => Some(Ok(Reply::Devices(DevicesReply { devices: auth.devices().into_iter().map(|d| DeviceInfo { device_id: d.id, scope: d.scope.as_str().into() }).collect() }))),
+            Command::ListDevices => Some(Ok(Reply::Devices(DevicesReply { devices: auth.devices().into_iter().map(info).collect() }))),
             Command::RevokeDevice { device_id } => Some(auth.revoke(device_id, &session.actor()).map(|_| Reply::Ack).map_err(failed)),
             Command::GrantScope { device_id, scope } => Some(auth.grant(device_id, scope, &session.actor()).map(|_| Reply::Ack).map_err(failed)),
             _ => None,

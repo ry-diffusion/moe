@@ -26,11 +26,15 @@ pub fn default_tokens(cores: usize) -> usize {
     cores.saturating_sub(2).max(1)
 }
 
+/// The setting with how many cores the builds share.
+pub const TOKENS_KEY: &str = "jobserver_tokens";
+pub const MAX_TOKENS: usize = 1024;
+
 /// Tokens from the `jobserver_tokens` setting: unset is the default, `0` turns the jobserver off.
 pub fn tokens_from(setting: Option<&str>, cores: usize) -> Option<usize> {
     match setting.and_then(|v| v.trim().parse::<usize>().ok()) {
         Some(0) => None,
-        Some(n) => Some(n.min(1024)),
+        Some(n) => Some(n.min(MAX_TOKENS)),
         None => Some(default_tokens(cores)),
     }
 }
@@ -120,7 +124,7 @@ pub fn ensure() -> Option<String> {
     if let Some((_, flags)) = g.as_ref() {
         return Some(flags.clone());
     }
-    let tokens = tokens_from(crate::store::setting("jobserver_tokens").as_deref(), crate::task_queue::cores())?;
+    let tokens = tokens_from(crate::store::setting(TOKENS_KEY).as_deref(), crate::task_queue::cores())?;
     match open_at(&fifo_path(), tokens) {
         Ok((file, flags)) => {
             tracing::info!(tokens, path = %fifo_path().display(), "machine jobserver ready");

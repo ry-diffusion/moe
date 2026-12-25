@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "project_setup",
+    "data": {
+      "steps": [
+        {
+          "step": "rojo",
+          "title": "Install Rojo",
+          "body": "It joins the two",
+          "state": "todo",
+          "page": "https://example.com/rojo",
+          "command": "rojo serve"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,24 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: MachineSetup(
+            MachineSetup {
+                system: "Linux x86_64",
+                steps: [
+                    SetupStep {
+                        step: "install",
+                        done: true,
+                        command: "moe-daemon devbox add ana@example.com",
+                    },
+                ],
+            },
+        ),
+    },
+}

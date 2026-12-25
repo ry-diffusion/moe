@@ -2,14 +2,8 @@
 //! optional override per project. Reading and writing go through the Host (`moe_host::attribution`, ADR 0053); this file is the
 //! shell's half (the page is `moe_ui::settings::engines`), so a headless test can drive it without a window.
 
-use std::path::Path;
-
-use moe_acp::Attribution;
-use moe_host::attribution as host;
+use moe_host::attribution::FOLLOW;
 use moe_i18n::I18n;
-
-/// The project row's value when the project has no override of its own.
-pub(crate) const FOLLOW: &str = "follow";
 
 pub(crate) fn options(i: &I18n, with_follow: bool) -> Vec<(String, String)> {
     let mut v = Vec::new();
@@ -20,28 +14,13 @@ pub(crate) fn options(i: &I18n, with_follow: bool) -> Vec<(String, String)> {
     v
 }
 
-/// The mode shown for a project (or the global one with `None`): a mode code, or `FOLLOW`.
-pub(crate) fn mode_of(project: Option<&Path>) -> &'static str {
-    match project {
-        None => host::global().code(),
-        Some(p) => host::project_override(p).map_or(FOLLOW, |a| a.code()),
-    }
-}
-
-/// A pick in the dropdown: writes through the Host.
-pub(crate) fn pick_mode(project: Option<&Path>, code: &str) {
-    match project {
-        None => {
-            let (commit, pr) = host::global_texts();
-            host::set_global(&Attribution::from_parts(Some(code), &commit, &pr));
-        }
-        // Custom on a project starts from the global texts (an empty pair means "the global ones").
-        Some(p) => host::set_project(p, (code != FOLLOW).then(|| Attribution::from_parts(Some(code), "", "")).as_ref()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use moe_acp::Attribution;
+    use moe_host::attribution::{self as host, mode_of, pick_mode};
+
     use super::*;
     use moe_i18n::Lang;
 

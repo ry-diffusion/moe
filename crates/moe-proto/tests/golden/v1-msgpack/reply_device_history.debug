@@ -1,0 +1,32 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: DeviceHistory(
+            DeviceHistory {
+                actions: [
+                    DeviceAction {
+                        at: 1780000000,
+                        action: "send",
+                        result: "ok",
+                        device_id: Some(
+                            "d-1",
+                        ),
+                        device: Some(
+                            "Phone",
+                        ),
+                        target: Some(
+                            "session:a1b2c3",
+                        ),
+                    },
+                ],
+            },
+        ),
+    },
+}

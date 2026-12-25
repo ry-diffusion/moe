@@ -1,0 +1,34 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: EditPermissions {
+        remove: Some(
+            PermRule {
+                verdict: Deny,
+                tool: "Bash",
+                pattern: Some(
+                    "cargo test*",
+                ),
+                project: Some(
+                    "/work/demo",
+                ),
+            },
+        ),
+        add: Some(
+            PermRule {
+                verdict: Allow,
+                tool: "Bash",
+                pattern: Some(
+                    "cargo test*",
+                ),
+                project: Some(
+                    "/work/demo",
+                ),
+            },
+        ),
+    },
+}

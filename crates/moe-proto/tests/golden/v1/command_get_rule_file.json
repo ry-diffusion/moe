@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "get_rule_file",
+  "data": {
+    "path": "/work/demo/CLAUDE.md"
+  }
+}

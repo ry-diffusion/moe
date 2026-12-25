@@ -95,12 +95,19 @@ impl Moe {
         };
         let lang = self.i18n.lang;
         tracing::info!(idea = %plan.idea, folder = %plan.folder().display(), "create confirmed");
-        let reply = {
+        let making = {
             let plan = plan.clone();
-            self.hcall_async("door_create_project", move |host| host.create_project(&plan, lang))
+            cx.background_executor().spawn(async move { starter::create_project(&plan, lang) })
         };
         cx.spawn(async move |this, cx| {
-            let made = reply.await;
+            let made = match making.await {
+                Ok(made) => {
+                    let folder = made.folder.clone();
+                    let Ok(listed) = this.update(cx, |this, _| this.hcall_async("door_add_created", move |host| host.add_project(folder))) else { return };
+                    listed.await.map(|_| Ok(made))
+                }
+                Err(e) => Some(Err(e)),
+            };
             this.update(cx, |this, cx| this.create_done(plan, made, cx)).ok();
         })
         .detach();

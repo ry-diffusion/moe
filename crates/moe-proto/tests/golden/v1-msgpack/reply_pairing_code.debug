@@ -1,0 +1,20 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: PairingCode(
+            PairingCode {
+                address: "127.0.0.1:50000",
+                scope: "read",
+                expires_at: 1780000120,
+                ..
+            },
+        ),
+    },
+}

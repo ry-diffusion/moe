@@ -8,7 +8,7 @@ use gpui::component::setting::SettingItem;
 use gpui::component::{Sizable as _, h_flex, v_flex};
 use moe_i18n::I18n;
 
-use crate::push::{UrlError, valid_url};
+use moe_host::push_url::{UrlError, valid_url};
 use crate::app::Moe;
 use crate::theme::Pal;
 

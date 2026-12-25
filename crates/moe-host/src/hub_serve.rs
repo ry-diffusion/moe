@@ -48,6 +48,12 @@ impl Host {
                 self.serve_talk_command(hub, cid, id, cmd);
             } else if crate::client_panels::is_panel_command(&cmd) {
                 self.serve_panel_command(hub, cid, id, cmd);
+            } else if crate::client_settings::is_settings_command(&cmd) {
+                self.serve_settings_command(hub, cid, id, cmd);
+            } else if crate::client_plugin_admin::is_plugin_command(&cmd) {
+                self.serve_plugin_command(hub, cid, id, cmd);
+            } else if crate::client_group::is_group_command(&cmd) {
+                self.serve_group_command(hub, cid, id, cmd);
             } else if is_shell_command(&cmd) {
                 shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((cid, id, cmd));
                 to_shell = true;

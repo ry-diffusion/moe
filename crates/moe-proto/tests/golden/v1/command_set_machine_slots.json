@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "set_machine_slots",
+  "data": {
+    "project": "/work/demo",
+    "machine": "box",
+    "slots": 2
+  }
+}

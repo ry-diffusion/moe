@@ -47,18 +47,37 @@ pub fn route(delay: Option<Duration>, full: String) -> Result<Duration, String> 
     delay.ok_or(full)
 }
 
+/// The longest a digest may be set to wait: a day.
+pub const MAX_BATCH_MINUTES: u64 = 1440;
+
+const MINUTES: &str = "role:notice_minutes";
+
+/// How long a project that joins its notices waits, in minutes.
+pub fn batch_minutes() -> u64 {
+    minutes_from(store::setting(MINUTES).and_then(|v| v.parse().ok()))
+}
+
+pub fn set_batch_minutes(minutes: u64) {
+    tracing::info!(minutes, "notice interval set");
+    store::set_setting("notice minutes", MINUTES, &minutes.clamp(1, MAX_BATCH_MINUTES).to_string());
+}
+
+fn minutes_from(stored: Option<u64>) -> u64 {
+    stored.filter(|m| *m > 0).unwrap_or(DEFAULT_BATCH_MINUTES)
+}
+
 fn batch_setting(project: &Path) -> Option<String> {
     store::setting(&format!("notice_batch:{}", project_key(project)))
 }
 
 /// How long routine notices of the project may wait; `None` = send everything at once.
 pub fn batch_delay(project: &Path) -> Option<Duration> {
-    let mins = store::read("notice minutes", |db| db.setting("role:notice_minutes")).flatten().and_then(|v| v.parse().ok());
+    let mins = store::read("notice minutes", |db| db.setting(MINUTES)).flatten().and_then(|v| v.parse().ok());
     delay_from(batch_setting(project).as_deref(), mins)
 }
 
 fn delay_from(stored: Option<&str>, minutes: Option<u64>) -> Option<Duration> {
-    (stored != Some("0")).then(|| Duration::from_secs(60 * minutes.filter(|m| *m > 0).unwrap_or(DEFAULT_BATCH_MINUTES)))
+    (stored != Some("0")).then(|| Duration::from_secs(60 * minutes_from(minutes)))
 }
 
 pub fn batching_enabled(project: &Path) -> bool {

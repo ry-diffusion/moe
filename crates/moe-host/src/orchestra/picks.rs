@@ -45,6 +45,20 @@ pub fn role_pick_state(raw: RawPicks<'_>, default_agent: AgentKind, first_by_age
     RoleState { orch_agent, orch_model: raw.orch_model.map(str::to_string), worker_agent, worker_same_agent, worker_model }
 }
 
+/// Picks the engine a role has where a project says nothing (`role` is `orch` or `worker`; `None` is the default) and the model that goes
+/// with it: the old one was of another engine. Returns that model.
+pub fn set_role_agent(role: &str, agent: Option<AgentKind>, default_agent: AgentKind, first_by_agent: &HashMap<AgentKind, String>) -> Option<String> {
+    let model = if role == "worker" {
+        let orch = super::global_pick("orch_agent").as_deref().and_then(AgentKind::from_code).unwrap_or(default_agent);
+        worker_default_model(orch, agent, first_by_agent)
+    } else {
+        None
+    };
+    super::set_global_pick(&format!("{role}_agent"), agent.map(AgentKind::code));
+    super::set_global_pick(&format!("{role}_model"), model.as_deref());
+    model
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

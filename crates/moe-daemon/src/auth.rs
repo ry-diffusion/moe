@@ -502,8 +502,12 @@ impl Auth {
     }
 
     pub fn audit_for(&self, s: &Session, kind: &str, result: AuditResult, target: Option<String>, digest: Option<String>) {
+        self.audit_by(&s.actor(), kind, result, target, digest);
+    }
+
+    pub(crate) fn audit_by(&self, by: &Actor, kind: &str, result: AuditResult, target: Option<String>, digest: Option<String>) {
         let mut e = AuditEntry::new(kind, result);
-        s.actor().stamp(&mut e);
+        by.stamp(&mut e);
         e.target = target;
         e.digest = digest;
         self.audit(e);

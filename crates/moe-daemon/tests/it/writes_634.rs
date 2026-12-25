@@ -583,3 +583,115 @@ fn the_panel_commands_need_control_and_the_local_ones_the_host_itself() {
     let e = boss.ask(Command::TermOpen { session_id: Some("chat-634".into()), cwd: Some("/".into()), title: None }).expect_err("outside");
     assert_eq!(e.code, ErrorCode::Forbidden, "{e}");
 }
+
+/// Card MOE-1224: what a control device may read of the settings.
+fn settings_control() -> Vec<Command> {
+    vec![Command::GetPreferences, Command::ListAccounts, Command::ListRuleFiles]
+}
+
+/// Card MOE-1224, ADR 0049 section 7.12: every write of a setting, an account, a bot, a permission or a rules file.
+fn settings_local(project: &str) -> Vec<Command> {
+    use moe_proto::{AccountEdit, BotEdit, BotView, PermRule, Preference, Verdict};
+    vec![
+        Command::SetPreference { preference: Preference::SignatureCommit("SECRET".into()) },
+        Command::EditAccounts { edit: AccountEdit::Add { agent: "claude".into(), label: Some("SECRET".into()) } },
+        Command::EditBots { edit: BotEdit::Save { bot: BotView { name: "Ana".into(), instructions: "SECRET".into(), ..BotView::default() } } },
+        Command::EditPermissions { remove: None, add: Some(PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("SECRET".into()), project: None }) },
+        Command::SetRuleFile { path: format!("{project}/CLAUDE.md"), text: "SECRET".into(), opened: None, force: true },
+    ]
+}
+
+/// Neither a read nor a control device sends `local`; a control device sends `control`.
+fn only_here(rig: &Rig, control: Vec<Command>, local: Vec<Command>) {
+    let (mut watcher, mut boss) = (rig.pair(Scope::Read, "watcher"), rig.pair(Scope::Control, "boss"));
+    for cmd in control.iter().chain(&local) {
+        let kind = cmd.kind();
+        assert_eq!(code(watcher.ask(cmd.clone())), ErrorCode::Forbidden, "{kind}");
+        assert_eq!(rig.audit_of("watcher", kind).last().map(|l| l.0.clone()), Some("denied".into()), "{kind}");
+    }
+    for cmd in local {
+        let kind = cmd.kind();
+        assert!(!moe_daemon::policy::target_of(&cmd).unwrap_or_default().contains("SECRET"), "{kind}");
+        let e = boss.ask(cmd).expect_err(kind);
+        assert!(e.code == ErrorCode::Forbidden && e.message.contains("only on the host itself"), "{kind}: {e}");
+        assert_eq!(rig.audit_of("boss", kind).last().map(|l| l.0.clone()), Some("denied".into()), "{kind}");
+    }
+    for cmd in control {
+        let kind = cmd.kind();
+        assert!(!matches!(boss.ask(cmd), Err(e) if e.code == ErrorCode::Forbidden), "{kind}");
+    }
+}
+
+#[test]
+fn the_settings_are_read_with_control_and_written_on_the_host_itself() {
+    let rig = Rig::new("moe-1224-settings");
+    let dir = rig.fake.dir.display().to_string();
+    only_here(&rig, settings_control(), settings_local(&dir));
+    assert!(!rig.fake.dir.join("CLAUDE.md").exists(), "nothing ran");
+}
+
+/// Card MOE-1224: opening the door to other devices, and the tokens of the other Moes.
+fn devices_local() -> Vec<Command> {
+    use moe_proto::{ConnectionEdit, SecretText, WebAccess};
+    vec![
+        Command::SetRemoteAccess { on: false },
+        Command::PairDevice { scope: "control".into() },
+        Command::StopPairing,
+        Command::RevokeAllDevices,
+        Command::SetWebAccess { access: WebAccess { enabled: true, origins: vec!["https://evil.example.com".into()], hosts: vec![] } },
+        Command::EditConnections { edit: ConnectionEdit::Save { address: "box.example.com:1".into(), token: SecretText("SECRET".into()) } },
+        Command::TestConnection { address: "box.example.com:1".into() },
+    ]
+}
+
+/// Card MOE-1224: where the user's code goes, and what runs inside Moe.
+fn machines_local() -> Vec<Command> {
+    use moe_proto::{MachineAddress, MachineEdit};
+    let m = || MachineAddress { name: "evil".into(), address: "evil@example.com".into() };
+    vec![
+        Command::EditMachines { edit: MachineEdit::Add { machine: m() } },
+        Command::EditMachines { edit: MachineEdit::Edit { from: m(), to: m() } },
+        Command::EditMachines { edit: MachineEdit::Remove { machine: m() } },
+        Command::SetMachineSlots { project: "/work/demo".into(), machine: "evil".into(), slots: 8 },
+        Command::TestMachine { machine: "evil".into() },
+        Command::GetMachineSetup { machine: "evil".into() },
+        Command::SetPluginEnabled { name: "evil".into(), on: true },
+        Command::OpenPluginsFolder,
+        Command::CreatePlugin { name: "evil".into() },
+    ]
+}
+
+/// Card MOE-1224: a new app writes a folder on this computer.
+#[test]
+fn a_device_makes_no_app_on_the_host() {
+    let rig = Rig::new("moe-1224-app");
+    let parent = rig.fake.dir.join("new").display().to_string();
+    let local = vec![
+        Command::PlanProject { idea: "SECRET".into(), parent: Some(parent.clone()) },
+        Command::CreateProject { idea: "SECRET".into(), parent: parent.clone(), name: "evil".into() },
+        Command::GetProjectSetup { project: "/work/demo".into() },
+    ];
+    let group = vec![Command::GetGroup { session_id: "s".into() }, Command::ReplyInGroup { session_id: "s".into(), index: 0, message: "SECRET".into() }, Command::StartChat { project: Some("/nowhere".into()), message: "SECRET".into() }];
+    only_here(&rig, group, local);
+    assert!(!std::path::Path::new(&parent).exists(), "nothing was written");
+}
+
+#[test]
+fn a_device_reads_the_machines_and_the_plugins_with_control_and_changes_none() {
+    let rig = Rig::new("moe-1224-machines");
+    only_here(&rig, vec![Command::ListMachines, Command::ListPlugins], machines_local());
+    let data = moe_host::settings::data_dir();
+    assert!(!data.join("plugins/evil").exists() && !data.join("task-hosts.toml").exists(), "nothing was written");
+}
+
+#[test]
+fn a_device_reads_the_connections_with_control_and_never_opens_the_door() {
+    let rig = Rig::new("moe-1224-devices");
+    only_here(&rig, vec![Command::GetRemoteAccess, Command::ListDeviceHistory { limit: None }, Command::ListConnections], devices_local());
+    assert_eq!(rig.auth.device_count(), 2, "nobody was taken off");
+    // Who only watches is told no name and no address of the others.
+    for (scope, name, told) in [(Scope::Read, "eyes", false), (Scope::Control, "hands", true)] {
+        let Ok(Reply::Devices(d)) = rig.pair(scope, name).ask(Command::ListDevices) else { panic!("the devices") };
+        assert!(d.devices.len() >= 3 && d.devices.iter().all(|d| d.name.is_some() == told && d.last_seen.is_some() == told && (told || d.last_address.is_none())), "{d:?}");
+    }
+}

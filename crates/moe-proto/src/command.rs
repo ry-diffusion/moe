@@ -1,5 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+use moe_core::permrules::PermRule;
+
+use crate::devices::{ConnectionEdit, WebAccess};
+use crate::machines::MachineEdit;
+use crate::prefs::{AccountEdit, BotEdit, Preference};
 use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, LineComment, MigrateScope, QueuedAction, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
@@ -645,6 +650,101 @@ pub enum Command {
     GetSideChat { session_id: String },
     /// Starts it on the first message, with the conversation so far as its context.
     SendSideChat { session_id: String, message: String },
+
+    // The settings (card MOE-1224, stage 7 of the Rune app).
+    /// Every setting, the bots and the permission rules. A secret is only said to be set or not.
+    GetPreferences,
+    /// Writes one setting.
+    SetPreference { preference: Preference },
+    /// The engines on the host's computer, their accounts and what is left of each one's plan.
+    ListAccounts,
+    EditAccounts { edit: AccountEdit },
+    EditBots { edit: BotEdit },
+    /// Takes `remove` off the list and puts `add` in its place (at the end without it), in one step.
+    EditPermissions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remove: Option<PermRule>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        add: Option<PermRule>,
+    },
+    /// The files with the rules and the memory of the agents: the global ones and each project's.
+    ListRuleFiles,
+    /// `path` as `ListRuleFiles` gives it.
+    GetRuleFile { path: String },
+    /// `opened` is the text the edit started from; when the file has another one by now it is refused, unless `force`.
+    SetRuleFile {
+        path: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opened: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force: bool,
+    },
+
+    // The devices and the connections (card MOE-1224). The daemon answers them, not the Host.
+    /// Whether other devices reach this Moe, where, and who may open the web client.
+    GetRemoteAccess,
+    /// On asks the person at the host's computer to confirm. Off closes every connection.
+    SetRemoteAccess { on: bool },
+    /// Opens a pairing for one device, in place of the one that was open. `scope` is `read` or `control`.
+    PairDevice { scope: String },
+    StopPairing,
+    /// Takes every device off and closes their connections.
+    RevokeAllDevices,
+    /// What the devices did, the newest first; 100 lines without `limit`, at most 500.
+    ListDeviceHistory {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    /// Who may open the web client, whole.
+    SetWebAccess { access: WebAccess },
+    /// The other Moes this computer has a token for.
+    ListConnections,
+    EditConnections { edit: ConnectionEdit },
+    /// Connects to one of them and hangs up; a token it refuses is forgotten.
+    TestConnection { address: String },
+
+    // The machines that run tasks, and the plugins (card MOE-1224). The daemon answers for the machines, the Host for the plugins.
+    /// The user's list, how many tasks a project may have on each, and what this computer runs at once.
+    ListMachines,
+    EditMachines { edit: MachineEdit },
+    /// How many tasks and checks of a project run at once on a machine, from 1 to `Machines.max_slots`.
+    SetMachineSlots { project: String, machine: String, slots: u32 },
+    /// Connects once to a machine of the list, asking for no password, and says what it has.
+    TestMachine { machine: String },
+    /// What is missing to have a Moe running there, with the commands. Nothing is installed.
+    GetMachineSetup { machine: String },
+    ListPlugins,
+    /// Turning one on approves the permissions `ListPlugins` shows for it.
+    SetPluginEnabled { name: String, on: bool },
+    /// Opens the folder of the user's plugins on the host's screen.
+    OpenPluginsFolder,
+    /// The source of a new plugin, in that folder. It loads after it is built.
+    CreatePlugin { name: String },
+
+    // The group chat, and an app made from an idea (card MOE-1224).
+    /// Who is in a group chat, and who is at work there.
+    GetGroup { session_id: String },
+    /// A message that answers item `index` of a group chat: it goes with a quote of it, and to the project that wrote it when it calls nobody.
+    ReplyInGroup { session_id: String, index: usize, message: String },
+    /// A new conversation that starts by calling someone, answered with `SessionStarted`: a bot, in a project's folder ("@Moe ..."), or,
+    /// without a project, a group chat, whose message goes to who it calls.
+    StartChat {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        message: String,
+    },
+    /// What Moe would make of an idea. Nothing is written. Without `parent`, the folder of the last one.
+    PlanProject {
+        idea: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    /// The person said yes to a plan: makes the folder `parent`/`name` with its repository and its cards, and starts its orchestrator. A
+    /// folder that is there is refused.
+    CreateProject { idea: String, parent: String, name: String },
+    /// What is left for the person to do outside Moe, looked at now.
+    GetProjectSetup { project: String },
 }
 
 impl Command {
@@ -675,6 +775,10 @@ impl Command {
         "get_changes", "get_file_diff", "stage_changes", "commit_changes", "push_changes", "get_pull_request_page", "review_changes", "get_blast_radius", "set_blast_radius",
         "get_machine_use", "measure_disk", "end_process", "remove_worktree",
         "get_design", "render_design", "get_design_layers", "pick_design_layer", "add_design_comment", "reply_design_comment", "resolve_design_comment", "preview_design", "get_plugin_ui", "get_plugin_view", "run_plugin_action", "press_agent_band", "get_side_chat", "send_side_chat",
+        "get_preferences", "set_preference", "list_accounts", "edit_accounts", "edit_bots", "edit_permissions", "list_rule_files", "get_rule_file", "set_rule_file",
+        "get_remote_access", "set_remote_access", "pair_device", "stop_pairing", "revoke_all_devices", "list_device_history", "set_web_access", "list_connections", "edit_connections", "test_connection",
+        "list_machines", "edit_machines", "set_machine_slots", "test_machine", "get_machine_setup", "list_plugins", "set_plugin_enabled", "open_plugins_folder", "create_plugin",
+        "get_group", "reply_in_group", "start_chat", "plan_project", "create_project", "get_project_setup",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -830,6 +934,40 @@ impl Command {
             Command::PressAgentBand { .. } => "press_agent_band",
             Command::GetSideChat { .. } => "get_side_chat",
             Command::SendSideChat { .. } => "send_side_chat",
+            Command::GetPreferences => "get_preferences",
+            Command::SetPreference { .. } => "set_preference",
+            Command::ListAccounts => "list_accounts",
+            Command::EditAccounts { .. } => "edit_accounts",
+            Command::EditBots { .. } => "edit_bots",
+            Command::EditPermissions { .. } => "edit_permissions",
+            Command::ListRuleFiles => "list_rule_files",
+            Command::GetRuleFile { .. } => "get_rule_file",
+            Command::SetRuleFile { .. } => "set_rule_file",
+            Command::GetRemoteAccess => "get_remote_access",
+            Command::SetRemoteAccess { .. } => "set_remote_access",
+            Command::PairDevice { .. } => "pair_device",
+            Command::StopPairing => "stop_pairing",
+            Command::RevokeAllDevices => "revoke_all_devices",
+            Command::ListDeviceHistory { .. } => "list_device_history",
+            Command::SetWebAccess { .. } => "set_web_access",
+            Command::ListConnections => "list_connections",
+            Command::EditConnections { .. } => "edit_connections",
+            Command::TestConnection { .. } => "test_connection",
+            Command::ListMachines => "list_machines",
+            Command::EditMachines { .. } => "edit_machines",
+            Command::SetMachineSlots { .. } => "set_machine_slots",
+            Command::TestMachine { .. } => "test_machine",
+            Command::GetMachineSetup { .. } => "get_machine_setup",
+            Command::ListPlugins => "list_plugins",
+            Command::SetPluginEnabled { .. } => "set_plugin_enabled",
+            Command::OpenPluginsFolder => "open_plugins_folder",
+            Command::CreatePlugin { .. } => "create_plugin",
+            Command::GetGroup { .. } => "get_group",
+            Command::ReplyInGroup { .. } => "reply_in_group",
+            Command::StartChat { .. } => "start_chat",
+            Command::PlanProject { .. } => "plan_project",
+            Command::CreateProject { .. } => "create_project",
+            Command::GetProjectSetup { .. } => "get_project_setup",
         }
     }
 }

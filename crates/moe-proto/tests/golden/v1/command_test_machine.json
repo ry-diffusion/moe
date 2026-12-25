@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "test_machine",
+  "data": {
+    "machine": "box"
+  }
+}
