@@ -23,10 +23,6 @@ const EXAMPLES: [&str; 3] = [
     "create-example-app",
 ];
 
-fn action(k: &Kit, key: &str, words: String, run: fn(&mut State, &mut Tx)) -> El {
-    button(k, key, Button::new(words).on_press(run))
-}
-
 fn quiet(k: &Kit, key: &str, words: String, run: fn(&mut State, &mut Tx)) -> El {
     let b = Button::new(words).variant(ButtonVariant::GhostMuted);
     button(k, key, b.on_press(run))
