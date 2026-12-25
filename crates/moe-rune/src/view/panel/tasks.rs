@@ -303,11 +303,12 @@ fn editor(s: &State, k: &Kit, file: &rune::TextEdit) -> El {
             b.on_press(does::take_theirs)
         });
         let said = look::hint(k, i.t("tasks-file-differ"), true);
-        col()
-            .w_full()
-            .child(said)
-            .child(look::line_of(vec![theirs]))
+        [said, look::line_of(vec![theirs])]
     });
-    let all = differ.into_iter().chain([area, said]).chain(wrong);
+    let all = differ
+        .into_iter()
+        .flatten()
+        .chain([area, said])
+        .chain(wrong);
     look::boxed(k, all.chain([look::line_of(ends)]).collect())
 }

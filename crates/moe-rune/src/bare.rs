@@ -10,7 +10,7 @@ use crate::app::{State, Surface, app};
 use crate::commands;
 use crate::model::{Event, SEARCH_AFTER};
 use crate::view::{arrows, said, typed};
-use crate::{board, changes, project, session, sheets, tasks, term};
+use crate::{board, changes, create, group, project, session, sheets, tasks, term};
 use moe_proto::{MigrateScope, Slot};
 
 pub struct Bare(Runtime<State>);
@@ -184,6 +184,39 @@ impl Bare {
         self.0.update(|s, tx| {
             typed(s, &KeyEvent { key, mods }, tx);
         });
+        self.turn();
+    }
+
+    /// Picks this bot in the dialog that calls one, and writes after its name.
+    pub fn call(&mut self, bot: &str, words: &str) {
+        group::call(&mut self.0.state, bot);
+        let text = format!("{}{words}", self.0.state.bot.message.text);
+        self.0.state.bot.message.replace_text(text);
+    }
+
+    /// Return in that dialog, and its button.
+    pub fn start_chat(&mut self) {
+        self.0.update(group::start);
+        self.turn();
+    }
+
+    /// Presses a member of the group chat that has a conversation.
+    pub fn open_member(&mut self, session: &str) {
+        let id = session.to_string();
+        self.0.update(|s, tx| group::open_member(s, tx, id));
+        self.turn();
+    }
+
+    /// Writes the idea of a new app, and asks to see the plan.
+    pub fn see_plan(&mut self, idea: &str) {
+        self.0.state.create.idea.replace_text(idea);
+        self.0.update(create::see_plan);
+        self.turn();
+    }
+
+    /// Says yes to the plan.
+    pub fn confirm_plan(&mut self) {
+        self.0.update(create::confirm);
         self.turn();
     }
 

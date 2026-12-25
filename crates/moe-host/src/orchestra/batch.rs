@@ -859,29 +859,23 @@ mod tests {
         host
     }
 
-    /// Starts a batch with the first card while the only gate slot is taken, makes the others ready, frees the slot and waits for the end.
+    /// Starts a batch with the first card, makes the others ready and waits for the end. Both in one message: the tests have a second gate
+    /// slot, so the batch may win it at once, and what it asks then ([`Host::batch_join`]) is a message that comes after this one.
     fn join_while_waiting(d: &Path, cards: &[(Card, DiffRevision)], gate: BatchGate) -> HostActor {
-        let (free, held) = std::sync::mpsc::channel::<()>();
-        let (in_slot, taken) = std::sync::mpsc::channel::<()>();
-        let _other = super::super::run_in_gate_slot(|| {}, move || {
-            let _ = in_slot.send(());
-            let _ = held.recv();
-        });
-        taken.recv().unwrap();
         let actor = HostActor::start(host_with(&cards[..1]));
         let h = actor.handle();
         let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
         let (lead, project) = (cards[0].0.id, d.to_path_buf());
-        assert!(h.test_call("batch", move |host| host.integrate_batch_start(lead, &[lead], &project, 4, Some(gate))).unwrap().is_some());
         let late = cards[1..].to_vec();
-        h.test_call("late", move |host| {
+        let started = h.test_call("batch", move |host| {
+            let started = host.integrate_batch_start(lead, &[lead], &project, 4, Some(gate));
             for (card, rev) in late {
                 host.consequences.resolved.insert(card.id, rev);
                 host.put_card_in_cache(&card);
             }
-        })
-        .unwrap();
-        free.send(()).unwrap();
+            started
+        });
+        assert!(started.unwrap().is_some());
         while !h.test_read("over", |host| host.batch.is_none()).unwrap() {
             use futures::StreamExt as _;
             let _ = futures::executor::block_on(changes.next());

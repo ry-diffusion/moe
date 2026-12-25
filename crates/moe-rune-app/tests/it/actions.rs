@@ -280,10 +280,39 @@ fn scenario() {
     projects(&mut p, &moe, &path_a);
     groups(&mut p, &moe, &path_a, &path_b);
     boards(&mut p, &moe, &a);
+    a_group_and_a_new_app(&mut p, &moe);
 
     let missing: Vec<_> = ACTIONS.iter().map(|a| a.id).collect();
     let missing: Vec<_> = missing.iter().filter(|id| !p.did.contains(*id)).collect();
     assert!(missing.is_empty(), "never done over the Host: {missing:?}");
+}
+
+/// A bot that nobody is, so that no agent starts: the Host opens the group chat all the same, and says in it that there is no such name.
+fn a_group_and_a_new_app(p: &mut Person, moe: &Moe) {
+    p.w.send(Event::Tab(Tab::Chats));
+    p.starts("chat-bot");
+    p.until("the bots", |w| w.model.chat.bots.shown().is_some());
+    p.w.call("ninguem", "oi");
+    p.w.start_chat();
+    p.taken("chat-bot");
+    p.until("the members of the new chat", |w| {
+        let members = w.model.members().and_then(|f| f.shown());
+        members.is_some_and(|g| g.members.len() >= 2)
+    });
+    p.does("group-members");
+    p.does("group-members");
+
+    p.starts("create-app");
+    p.w.see_plan("um site para a padaria");
+    p.until("the plan", |w| w.model.create.plan.shown().is_some());
+    p.w.confirm_plan();
+    p.until("the project and its steps", |w| {
+        w.model.create.done.is_some() && w.model.create.setup.shown().is_some()
+    });
+    let made = p.w.model.create.done.as_ref().unwrap().project.clone();
+    assert!(Path::new(&made).join(".git").is_dir(), "{made}");
+    let listed = moe.host(move |h| h.projects.iter().any(|p| p.display().to_string() == made));
+    assert!(listed);
 }
 
 fn connections(p: &mut Person, moe: &Moe) {
@@ -501,6 +530,11 @@ fn talking(p: &mut Person, moe: &Moe, dir: &Path, one: &str) {
     p.does("message-fork");
     let fork = p.w.model.open.clone().unwrap();
     assert!(fork != one && moe.sessions().len() == before + 1);
+    // The list has it a moment after the answer does.
+    let listed = fork.clone();
+    p.until("the fork in the list", move |w| {
+        w.model.session(&listed).is_some()
+    });
     p.does("session-archive");
     let gone = move |h: &mut Host| h.sessions.retain(|s| s.key != fork);
     moe.actor.handle().test_call("gone", gone).unwrap();

@@ -86,8 +86,19 @@ fn get(rt: &Runtime<State>, key: &str) -> Option<ElementInfo> {
 }
 
 fn drawn(size: (f32, f32), then: impl Fn(&mut State)) -> Runtime<State> {
-    let mut rt = app(state(Scenario::Ready)).headless_runtime(size, Env::new(false, 1.0));
+    drawn_in(Scenario::Ready, size, then)
+}
+
+fn drawn_in(of: Scenario, size: (f32, f32), then: impl Fn(&mut State)) -> Runtime<State> {
+    let mut rt = app(state(of)).headless_runtime(size, Env::new(false, 1.0));
     run(&mut rt);
+    if of == Scenario::Group {
+        // It is in the list of chats: the first half of the switch.
+        let [x, y, w, h] = get(&rt, "tabs").expect("the switch").rect;
+        rt.pointer_down(x + w / 4.0, y + h / 2.0);
+        rt.pointer_up(x + w / 4.0, y + h / 2.0);
+        run(&mut rt);
+    }
     rt.click("session-s0");
     run(&mut rt);
     rt.update(|s, _| then(s));
@@ -111,6 +122,19 @@ fn the_box_of_the_message_is_there_with_a_pane_beside_it_and_gives_way_in_the_sm
     rt.click("panel-close-terminal");
     run(&mut rt);
     assert!(get(&rt, "composer").is_some());
+}
+
+#[test]
+fn a_pane_and_the_members_of_a_group_chat_do_not_share_a_place() {
+    let rt = drawn_in(Scenario::Group, WINDOW, |s| show(s, Pane::Terminal));
+    let members = get(&rt, "members").expect("the members").rect;
+    let pane = get(&rt, "panel-terminal-s0").expect("the pane").rect;
+    assert!(
+        pane[0] + pane[2] <= members[0] + 1.0,
+        "{pane:?} {members:?}"
+    );
+    assert!(members[0] + members[2] <= WINDOW.0 + 1.0, "{members:?}");
+    assert!(get(&rt, "panel-close-terminal").is_some());
 }
 
 #[test]

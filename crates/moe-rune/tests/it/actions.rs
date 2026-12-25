@@ -134,6 +134,7 @@ fn ready_for(id: &str) -> Runtime<State> {
     let of_item = ["message-", "run-", "watch-", "artifact", "file", "picture-"];
     let of_item = of_item.iter().any(|p| id.starts_with(p));
     let host = TestHost::new(match id.split('-').next() {
+        _ if id == "group-members" => Scenario::Group,
         Some("run" | "watch") => Scenario::Cards,
         Some("artifact" | "file" | "files" | "picture") => Scenario::Things,
         Some("board" | "card") => Scenario::Board,
@@ -167,7 +168,16 @@ fn ready_for(id: &str) -> Runtime<State> {
         rt.click("session-s0");
         run(&mut rt, 1.0);
     }
-    if id.starts_with("group-") && id != "group-new" {
+    if id == "group-members" {
+        // It is in the list of chats: the first half of the switch.
+        let [x, y, w, h] = get(&rt, "tabs").expect("the switch").rect;
+        rt.pointer_down(x + w / 4.0, y + h / 2.0);
+        rt.pointer_up(x + w / 4.0, y + h / 2.0);
+        run(&mut rt, 0.5);
+        rt.click("session-s0");
+        run(&mut rt, 1.0);
+    }
+    if id.starts_with("group-") && !matches!(id, "group-new" | "group-members") {
         // Closed, so the groups are on screen.
         rt.click("fold-/exemplo/proj-a");
         run(&mut rt, 1.0);
@@ -394,7 +404,12 @@ fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
         let named = ["list", "tree", "tablist"].contains(&&*place.role);
         let own = ["picture-open", "card-open", "board-paused"].contains(&a.id);
         if !named && !own {
-            let name = a.name(&rt.state.i18n);
+            let i = &rt.state.i18n;
+            // The button of the members counts them, as today.
+            let name = match a.id {
+                "group-members" => i.ta("group-members", &[("n", 3_u64.into())]),
+                _ => a.name(i),
+            };
             assert!(says(&rt, last, &name), "{last} does not say {name}");
         }
     }
