@@ -77,7 +77,7 @@ fn until(r: &mut Rig, tab: &str, what: &str) -> TermScreen {
     }
 }
 
-/// The terminals of the test run nobody's own shell: fish drops what is typed before its prompt.
+/// The terminals of the test run nobody's own shell: what they are given is not all valid in fish.
 #[cfg(unix)]
 fn plain_shell() {
     // SAFETY: nextest runs each test in its own process, and nothing else reads the environment yet.
