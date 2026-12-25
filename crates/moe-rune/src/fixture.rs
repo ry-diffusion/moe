@@ -640,6 +640,17 @@ fn scene_on(s: &mut State, host: &TestHost, open: bool) {
     s.open_first = open.then(|| session_key(0));
 }
 
+/// The names of a person and of a project that are longer than the sidebar.
+pub(crate) fn long_names(s: &mut State) {
+    let host = TestHost::new(Scenario::Ready);
+    host.with(|h| {
+        h.projects.person = Some("Maria Eduarda Albuquerque de Vasconcelos Figueiredo".into());
+        let long = "Plataforma de atendimento e cobrança recorrente".to_string();
+        h.projects.names.insert(PROJECTS[0].to_string(), long);
+    });
+    scene_on(s, &host, true);
+}
+
 pub fn state(scenario: Scenario) -> State {
     window(vec![TestHost::new(scenario).named("Exemplo")])
 }

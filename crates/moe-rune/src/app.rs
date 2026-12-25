@@ -663,6 +663,7 @@ pub fn app(state: State) -> App<State> {
             ("slow", |s| fixture::moves(s, Scenario::HoldsWrites)),
             ("refused", |s| fixture::moves(s, Scenario::Refuses)),
             ("moved", |s| fixture::moves(s, Scenario::Ready)),
+            ("long-names", fixture::long_names),
             ("more", |s| {
                 fixture::scene(s, Scenario::Ready, true);
                 s.surface = Some(Surface::More);
