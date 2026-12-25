@@ -136,6 +136,11 @@ pub fn cache_key(doc: &str, node: i64, revision: u64, scale: f32) -> (String, i6
     (doc.to_string(), node, revision, (scale * 100.).round() as u32)
 }
 
+/// The scale a cache key names.
+pub fn keyed_scale(hundredths: u32) -> f32 {
+    hundredths as f32 / 100.
+}
+
 // ---- What crosses between the pane and whoever talks to `FigCraft` (the shell's socket client, later the daemon). ----
 
 /// Why `FigCraft` could not answer. The pane words it ([`Display`](std::fmt::Display) is the plain English the log keeps).

@@ -12,14 +12,15 @@ use moe_proto::{
     BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardView,
     Command, Composer, DesignFrames, Draft, Envelope, ErrorCode, Event as Wire, FoundItems,
     GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown, Mentions,
-    Notice as HostNotice, NoticesReply, Places, ProjectsReply, ProtoError, QueuedAction,
-    QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
-    SessionStarted, SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply,
-    TranscriptPage, Watch,
+    Notice as HostNotice, NoticesReply, Places, PluginEffect, ProcessEnded, ProjectsReply,
+    ProtoError, QueuedAction, QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits,
+    SessionDigest, SessionInfo, SessionStarted, SessionStatus, SessionsReply, StartState,
+    TaskOutput, TasksReply, TranscriptPage, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
 use crate::ask;
+use crate::beside::{Ask, Beside};
 use crate::board::{self, Lanes, OpenCard};
 use crate::cards::{self, Cards};
 use crate::complete::Names;
@@ -44,6 +45,9 @@ pub const UNDO_AFTER: f64 = 8.0;
 pub const TASKS_AFTER: f64 = 2.0;
 /// The same for the messages that wait for its agent.
 pub const QUEUE_AFTER: f64 = 2.0;
+/// The pace of the current interface for the manager and what plugins draw, and for a design.
+pub const USE_AFTER: f64 = 2.0;
+pub const DESIGN_AFTER: f64 = 5.0;
 /// The same while the only thing awaited is a pull request.
 pub const WATCH_AFTER: f64 = 30.0;
 /// How long one word for "thinking" stays.
@@ -113,6 +117,8 @@ pub enum Read {
     Github(String),
     /// What would go there and come back, with the choices as they are saved.
     DryRun(String),
+    /// What a panel beside the conversation shows.
+    Beside(Ask),
 }
 
 impl Read {
@@ -201,6 +207,7 @@ impl Read {
             Read::DryRun(project) => Command::PreviewGithubBoard {
                 project: project.clone(),
             },
+            Read::Beside(ask) => ask.command(),
         }
     }
 }
@@ -428,6 +435,7 @@ pub struct Model {
     pub dry_run: Fetch<GithubPreview>,
     /// The choices the dry run was made of.
     pub dry_of: Option<GithubBoard>,
+    pub beside: Beside,
     pub open: Option<String>,
     /// The session that was started from here and is not in the list yet: it is shown there when it comes.
     started: Option<String>,
@@ -510,6 +518,7 @@ impl Default for Model {
             github: Fetch::default(),
             dry_run: Fetch::default(),
             dry_of: None,
+            beside: Beside::default(),
             open: None,
             started: None,
             folder_app: None,
@@ -646,6 +655,8 @@ pub enum Effect {
     Reach(usize),
     /// The delivered file came, or why it did not.
     Keep(Picture, Result<Vec<u8>, String>),
+    /// What a plugin asks this window for, after one of its buttons.
+    Plugin(PluginEffect),
     /// What is on screen changed.
     Redraw,
 }
@@ -908,6 +919,7 @@ impl Model {
             self.verb_at,
             self.turn_at,
             self.clock_at,
+            self.beside_due(),
         ];
         let branches = self.branches.values().map(Fetch::due);
         let writes = self.pending.iter().map(|p| due_at(p.patience, p.since));
@@ -1005,6 +1017,11 @@ impl Model {
             }
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
             Read::DryRun(_) => self.dry_run.begin(attempt, now, Patience::Waiting),
+            Read::Beside(ask) => {
+                if !self.beside.begin(now, ask, attempt) {
+                    return Effects::one(Effect::Ask { read, attempt });
+                }
+            }
         }
         Effects::two(Effect::Ask { read, attempt }, Effect::Redraw)
     }
@@ -1058,6 +1075,7 @@ impl Model {
         self.frames = None;
         self.card = None;
         self.forget_github();
+        self.beside = Beside::default();
         self.cards_rev += 1;
         self.asked.clear();
         let mut effects = Effects::one(Effect::Connect(to));
@@ -1303,6 +1321,7 @@ impl Model {
             return effects;
         }
         self.opening = None;
+        self.beside.linked(now);
         // Only reads are asked again by themselves (ADR 0138 item 6).
         if self.unsure {
             effects.extend(self.ask_lists(now));
@@ -1402,6 +1421,7 @@ impl Model {
         };
         let answer = answer.map_err(|e| refused(seq, e));
         let taken = match &read {
+            Read::Beside(ask) => return self.beside_came(now, ask, attempt, answer),
             Read::Sessions => {
                 let list = answer.and_then(decode::<SessionsReply>).map(|r| r.sessions);
                 self.sessions.load.finish(attempt, list)
@@ -1709,6 +1729,7 @@ impl Model {
             what,
             end,
             until,
+            count: None,
         });
         if self.notices.len() > NOTICES {
             let undoes = |n: &Notice| matches!(n.end, End::Done { undo: Some(_) });
@@ -2001,7 +2022,18 @@ impl Model {
             Command::DismissNotice { .. } | Command::ActNotice { .. } => {
                 effects.extend(self.ask(now, Read::Notices));
             }
-            _ => {}
+            // How many of them ended is only in the answer.
+            Command::EndProcess { .. } => {
+                let ended = decode::<ProcessEnded>(reply).ok();
+                self.beside_did(now, &command, Reply::Ack);
+                let end = End::Done { undo: None };
+                self.tell(write, Some(now + UNDO_AFTER), what, end);
+                if let Some(n) = self.notices.last_mut() {
+                    n.count = ended.map(|e| (e.ended, e.of));
+                }
+                return effects;
+            }
+            _ => effects.extend(self.beside_did(now, &command, reply)),
         }
         // Sent from the board: no conversation on the screen shows it.
         let unseen = matches!(command, Command::Send { .. }) && self.board.is_some();
@@ -2342,7 +2374,7 @@ fn refused(seq: u64, error: ProtoError) -> LoadError {
     }
 }
 
-fn decode<T: Response>(reply: Reply) -> Result<T, LoadError> {
+pub(crate) fn decode<T: Response>(reply: Reply) -> Result<T, LoadError> {
     reply
         .into_response()
         .map_err(|e| LoadError::Unreadable(e.message))
@@ -2650,10 +2682,12 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             }
             changed |= m.found.as_mut().is_some_and(|f| f.hits.tick(now));
             changed |= m.output.as_mut().is_some_and(|(_, o)| o.tick(now));
+            changed |= m.tick_beside(now);
             changed |= m.next_verb(now);
             changed |= m.next_turn_time(now);
             changed |= m.clock(now);
             let mut effects = m.ask_for_seen(now);
+            effects.extend(m.look_beside(now));
             // The conversation may have opened before the projects were known.
             effects.extend(m.look_at_places(now, false));
             effects.extend(m.look_for_names(now));

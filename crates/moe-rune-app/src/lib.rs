@@ -89,6 +89,7 @@ pub fn disk(open: fn(&Path) -> std::io::Result<()>) -> Disk {
             let (real, _) = check(&root, &path).map_err(|e| e.to_string())?;
             open(&real).map_err(said)
         }
+        Job::OpenAt(target) => open(Path::new(&target)).map_err(said),
         Job::Show { name, bytes } => {
             let dir = std::env::temp_dir().join("moe-images");
             std::fs::create_dir_all(&dir).map_err(said)?;

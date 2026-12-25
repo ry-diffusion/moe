@@ -20,6 +20,7 @@ use rune::Waker;
 use crate::app::{Connection, State};
 use crate::talk::Mark;
 
+pub mod beside;
 pub mod board;
 mod kinds;
 pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};
@@ -88,6 +89,11 @@ pub enum Scenario {
     BoardEmpty,
     BoardNoAnswer,
     BoardFails,
+    /// The panels beside the conversation, with a plugin that draws; with nothing in them; and when they never come or fail.
+    Beside,
+    BesideEmpty,
+    BesideNoAnswer,
+    BesideFails,
 }
 
 /// The conversation of a scenario.
@@ -513,6 +519,7 @@ struct Inner {
     /// The last thing an agent asked, and where.
     asked: Option<(usize, Item)>,
     cards: Vec<CardView>,
+    beside: beside::Held,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
@@ -576,7 +583,7 @@ fn is_write(cmd: &Command) -> bool {
             | Command::MarkDesignSeen { .. }
             | Command::CreateBundle { .. }
             | Command::EditBundle { .. }
-    )
+    ) || beside::is_write(cmd)
 }
 
 impl TestHost {
@@ -615,6 +622,10 @@ impl TestHost {
                 Scenario::BoardEmpty => Vec::new(),
                 _ => cards(),
             },
+            beside: beside::Held::new(
+                scenario == Scenario::BesideEmpty,
+                scenario == Scenario::Beside,
+            ),
             wrote: Vec::new(),
             scenario,
             waker: None,
@@ -828,6 +839,16 @@ impl Inner {
                 task_machine: self.machine.clone(),
             }
             .into()),
+            _ if beside::is_read(cmd) => {
+                if self.scenario == Scenario::BesideFails {
+                    Err(beside::refusal(cmd))
+                } else {
+                    beside::answer(cmd, &mut self.beside)
+                }
+            }
+            Command::GetTranscriptPage { session_id, .. } if session_id == beside::SIDE => {
+                Ok(page(beside::talk()).into())
+            }
             _ => answer(cmd, self.scenario),
         };
         self.answer(id, done);
@@ -839,6 +860,9 @@ impl Inner {
         let known = |id: &String| self.sessions.iter().any(|s| s.session_id == *id);
         if !about.iter().all(known) {
             return Err(refusal(cmd));
+        }
+        if beside::is_write(cmd) {
+            return beside::answer(cmd, &mut self.beside);
         }
         let what = crate::writes::what(cmd, &self.sessions);
         crate::writes::apply(cmd, what, &mut self.projects, &mut self.sessions);
@@ -1126,10 +1150,25 @@ fn refusal(cmd: &Command) -> ProtoError {
         }
         Command::StartCard { .. } => (ErrorCode::Conflict, Reason::LimitReached),
         Command::IntegrateCard { .. } => (ErrorCode::Conflict, Reason::CheckoutNotReady),
+        _ if beside::is_write(cmd) => return beside::refusal(cmd),
         _ if crate::writes::card_of(cmd).is_some() => (ErrorCode::NotFound, Reason::CardNotFound),
         _ => (ErrorCode::NotFound, Reason::SessionNotFound),
     };
     ProtoError::because(code, reason, "refused by the made-up Host")
+}
+
+/// A whole short conversation.
+fn page(all: Vec<Item>) -> TranscriptPage {
+    let total = all.len();
+    let items = all.into_iter().enumerate();
+    TranscriptPage {
+        items: items
+            .map(|(index, item)| IndexedItem { index, item })
+            .collect(),
+        total,
+        loaded: true,
+        ..TranscriptPage::default()
+    }
 }
 
 struct TestClient {
@@ -1162,7 +1201,8 @@ impl Client for TestClient {
                         },
                         Scenario::OlderNoAnswer
                     )
-            ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd));
+            ) || (h.scenario == Scenario::HoldsWrites && is_write(&cmd))
+                || (h.scenario == Scenario::BesideNoAnswer && beside::is_read(&cmd));
             if h.down() {
                 h.lose(id);
             } else if holds {

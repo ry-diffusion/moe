@@ -48,6 +48,7 @@ const OTHERS: &[Part] = &[
     Part::new("read-retry"),
     Part::new("older-retry"),
     Part::new("github-retry"),
+    Part::new("beside-retry"),
     Part::new("dry-run-retry"),
     // An action of the registry in another place.
     Part::new("connection-retry"),

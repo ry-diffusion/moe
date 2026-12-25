@@ -24,6 +24,7 @@ use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
 use crate::model::{Effect, Event, Model, Read, step};
 use crate::parts::part;
+use crate::plugins;
 use crate::project::{self, Asked};
 use crate::talk::Picture;
 use crate::view::{github::Form, meet, talk_key, view};
@@ -172,7 +173,7 @@ pub struct State {
     /// The form that was given the keyboard: its session and its place there.
     pub(crate) form_seen: Option<(String, usize)>,
     /// What goes to the clipboard on the next turn.
-    copying: Option<String>,
+    pub(crate) copying: Option<String>,
     /// Files are being dragged over the box.
     pub(crate) over_box: bool,
     /// What was read from the disk to be attached.
@@ -318,9 +319,10 @@ impl State {
         let redraw = self.run(now, effects);
         // Another conversation, or another Host: its pictures go with it.
         let (held, logos) = (&self.model.pictures, &self.model.logos);
+        let beside = &self.model.beside;
         self.images.retain(|picture, _| {
             let logo = matches!(picture, Picture::Content(sha) if logos.contains_key(sha));
-            logo || held.contains_key(picture)
+            logo || held.contains_key(picture) || beside.has_picture(picture)
         });
         redraw
     }
@@ -395,6 +397,7 @@ impl State {
                     }
                 }
                 Effect::Copy(words) => self.copying = Some(words),
+                Effect::Plugin(effect) => plugins::does(self, now, effect),
                 Effect::Reach(row) => self.reach = Some(row),
                 Effect::Keep(file, bytes) => acts::came(self, now, &file, bytes),
                 Effect::OpenHost => {

@@ -80,7 +80,7 @@ fn system(kind: &str, said: &str) -> Item {
     }
 }
 
-fn asked(said: &str) -> Item {
+pub(super) fn asked(said: &str) -> Item {
     Item::User {
         text: said.into(),
         images: vec![],
@@ -90,7 +90,7 @@ fn asked(said: &str) -> Item {
     }
 }
 
-fn said(text: &str) -> Item {
+pub(super) fn said(text: &str) -> Item {
     Item::Agent {
         text: text.into(),
         images: vec![],

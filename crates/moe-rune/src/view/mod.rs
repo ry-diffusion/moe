@@ -131,7 +131,15 @@ fn peek(s: &State, k: &Kit, layer: &mut Vec<El>) {
 pub(crate) fn said(s: &State, n: &crate::writes::Notice) -> (String, Option<String>) {
     let i = &s.i18n;
     let (end, detail) = match &n.end {
-        End::Done { .. } => ("done", None),
+        End::Done { .. } => (
+            "done",
+            n.count.map(|(done, of)| {
+                i.ta(
+                    "write-process-count",
+                    &[("done", done.into()), ("of", of.into())],
+                )
+            }),
+        ),
         End::Refused(e) => ("failed", Some(refusal(s, e.reason, &e.message))),
         End::NotSent => ("failed", Some(i.t("write-not-sent"))),
         End::Unknown => ("failed", Some(i.t("write-unknown"))),
@@ -260,6 +268,18 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::NoBranch) => s.i18n.t("why-no-branch"),
         Some(Reason::NeedsRead) => s.i18n.t("why-needs-read"),
         Some(Reason::CheckoutNotReady) => s.i18n.t("why-checkout"),
+        Some(Reason::ProcessGone) => s.i18n.t("why-process-gone"),
+        Some(Reason::ProcessNotOurs) => s.i18n.t("why-process-not-ours"),
+        Some(Reason::WorktreeMissing) => s.i18n.t("why-worktree-gone"),
+        Some(Reason::CardNotDone) => s.i18n.t("why-card-not-done"),
+        Some(Reason::WorktreeDirty) => s.i18n.t("why-worktree-dirty"),
+        Some(Reason::DocumentNotFound) => s.i18n.t("why-document-gone"),
+        Some(Reason::PluginStopped) => s.i18n.t("why-plugin-stopped"),
+        Some(Reason::PluginActionGone) => s.i18n.t("why-plugin-action-gone"),
+        Some(Reason::ViewNotFound) => s.i18n.t("why-view-gone"),
+        Some(Reason::AgentStopped) => s.i18n.t("why-agent-stopped"),
+        Some(Reason::SideChatBusy) => s.i18n.t("why-side-busy"),
+        Some(Reason::EmptyMessage) => s.i18n.t("why-empty-message"),
         _ => said.to_string(),
     }
 }
@@ -333,6 +353,7 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Board(_)
         | Read::Frames(_)
         | Read::Map(_) => "read-retry",
+        Read::Beside(_) => "beside-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",
     }

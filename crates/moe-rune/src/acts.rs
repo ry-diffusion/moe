@@ -53,6 +53,8 @@ pub enum Job {
         root: PathBuf,
         path: String,
     },
+    /// The same for what a plugin of this computer opens: the Host checked that it may.
+    OpenAt(String),
     /// The same for a picture that may be in no folder.
     Show {
         name: String,

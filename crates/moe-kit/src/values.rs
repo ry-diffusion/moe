@@ -262,6 +262,23 @@ pub const PILL_W: f32 = z(300.0);
 pub const PILL_ICON: f32 = z(18.0);
 pub const PILL_FILL: f32 = 0.4;
 
+/// The panes of card MOE-1221. The columns of the manager; the least of a bar that uses anything; how far in each step of a process is; the
+/// fill of a line that uses too much and of a plugin's banner.
+pub const USE_CPU_W: f32 = z(44.0);
+pub const USE_MEM_W: f32 = z(60.0);
+pub const USE_DISK_W: f32 = z(60.0);
+pub const BAR_MIN: f32 = 0.04;
+pub const INDENT: f32 = SP_3;
+pub const HOT_FILL: f32 = 0.10;
+/// A frame of a design in the grid: how tall it may be, the first height and one step of it; how narrow and how wide its shape may make it.
+pub const FRAME_H: (f32, f32) = (z(64.0), z(320.0));
+pub const FRAME_FIRST_H: f32 = z(96.0);
+pub const FRAME_STEP: f32 = 1.25;
+pub const THUMB_SHAPE: (f32, f32) = (0.5, 3.0);
+pub const PIN_LINE: f32 = z(2.0);
+pub const COMMENT_W: f32 = z(360.0);
+pub const STAT_W: f32 = z(90.0);
+
 // The board: `board_view.rs` and `board.rs`.
 /// A lane is at least this wide, so that a title fits; the paused one folds to a strip.
 pub const LANE_W: f32 = z(224.0);
