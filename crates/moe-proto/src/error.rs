@@ -197,6 +197,16 @@ pub enum Reason {
     SiteUnknown,
     /// The blast radius is turned off in the settings.
     BlastOff,
+    /// The process ended already, or its pid is another program's now.
+    ProcessGone,
+    /// The process is not one of Moe's to end, or ends in another way (its session, its tab).
+    ProcessNotOurs,
+    /// The card has no checkout on this computer.
+    WorktreeMissing,
+    /// The card is not done yet.
+    CardNotDone,
+    /// The checkout has changes that are not committed.
+    WorktreeDirty,
     /// A reason from a newer daemon.
     #[serde(other)]
     Unknown,

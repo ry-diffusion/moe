@@ -529,6 +529,8 @@ fn panel_control(session: &str) -> Vec<Command> {
         Command::GetPullRequestPage { session_id: id() },
         Command::ReviewChanges { session_id: id(), comments: vec![moe_proto::LineComment { path: "a.rs".into(), line: 1, removed: false, text: "x".into(), comment: "y".into() }] },
         Command::GetBlastRadius { session_id: id() },
+        Command::EndProcess { pid: 1, name: "init".into() },
+        Command::RemoveWorktree { card: -1 },
     ]
 }
 

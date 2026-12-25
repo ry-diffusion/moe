@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::board::{Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, GithubPreview, GithubStatus, MachineWorkersList, Migrating, ProjectRules, Watchers};
-use crate::panels::{BlastRadius, Changes, FileDiff, ProjectTasksReply, PullRequestPage, TaskStarted, TermScreen, TermTabs};
+use crate::panels::{BlastRadius, Changes, DiskSizes, FileDiff, MachineUse, ProcessEnded, ProjectTasksReply, PullRequestPage, TaskStarted, TermScreen, TermTabs};
 use crate::{CardView, Composer, Draft, FoundItems, Item, Lane, Mentions, Places, ProtoError, SessionInfo, SettingsValues, TaskOutput, TasksReply};
 
 /// What a command answers with. `kind` is the answer's shape, not the command's name: `send` and `steer`
@@ -71,6 +71,9 @@ pub enum Reply {
     FileDiff(FileDiff),
     PullRequestPage(PullRequestPage),
     BlastRadius(BlastRadius),
+    MachineUse(MachineUse),
+    DiskSizes(DiskSizes),
+    ProcessEnded(ProcessEnded),
     /// An answer shape from a newer daemon, or a `result` from before replies were typed.
     #[serde(other)]
     Unknown,
@@ -82,7 +85,7 @@ impl Reply {
         "projects", "sessions", "session", "transcript_page", "session_digest", "search_hits", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
         "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices",
         "markdown", "branches", "notices", "card_log", "design_frames", "watchers", "board_settings", "card_start", "council_decisions", "project_rules", "adrs", "migrating", "github_status", "github_preview", "machine_workers", "ack", "pong",
-        "composer", "found_items", "mentions", "session_tasks", "task_output", "places", "draft", "term_tabs", "term_screen", "project_tasks", "task_started", "changes", "file_diff", "pull_request_page", "blast_radius", "unknown",
+        "composer", "found_items", "mentions", "session_tasks", "task_output", "places", "draft", "term_tabs", "term_screen", "project_tasks", "task_started", "changes", "file_diff", "pull_request_page", "blast_radius", "machine_use", "disk_sizes", "process_ended", "unknown",
     ];
 
     /// The wire `kind`. No wildcard: a new variant fails to compile until it is named here and in [`Self::KINDS`].
@@ -143,6 +146,9 @@ impl Reply {
             Reply::FileDiff(_) => "file_diff",
             Reply::PullRequestPage(_) => "pull_request_page",
             Reply::BlastRadius(_) => "blast_radius",
+            Reply::MachineUse(_) => "machine_use",
+            Reply::DiskSizes(_) => "disk_sizes",
+            Reply::ProcessEnded(_) => "process_ended",
             Reply::Unknown => "unknown",
         }
     }
@@ -233,6 +239,9 @@ responses! {
     FileDiff(FileDiff) = "file_diff",
     PullRequestPage(PullRequestPage) = "pull_request_page",
     BlastRadius(BlastRadius) = "blast_radius",
+    MachineUse(MachineUse) = "machine_use",
+    DiskSizes(DiskSizes) = "disk_sizes",
+    ProcessEnded(ProcessEnded) = "process_ended",
 }
 
 impl Response for CardView {

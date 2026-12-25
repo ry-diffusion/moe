@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use moe_core::resources::Owner;
 use moe_core::tasks::record::Record;
 use moe_term::Term;
 
@@ -92,6 +93,11 @@ impl Tabs {
     /// A tab by id alone: ids are never reused while Moe runs.
     pub fn by_id(&mut self, tab: &str) -> Option<&mut TermTab> {
         self.of.values_mut().flatten().find(|t| t.id.to_string() == tab)
+    }
+
+    /// The shells, for the task manager: whose, its pid, and the title of its tab.
+    pub fn shells(&self) -> Vec<(Owner, u32, String)> {
+        self.of.iter().flat_map(|(sid, tabs)| tabs.iter().filter_map(|t| Some((Owner::Term(*sid, t.id), t.term.pid()?, t.title.clone())))).collect()
     }
 
     /// Takes the tabs `gone` names out; what was on show moves to the first one left. Answers how many went.

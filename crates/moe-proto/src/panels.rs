@@ -154,3 +154,113 @@ pub struct PullRequestPage {
 
 /// `GetBlastRadius`, as `moe-core` works it out for the current app too.
 pub type BlastRadius = moe_core::blast_radius::BlastReport;
+
+/// Who a row of the task manager is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnerKind {
+    /// The app itself.
+    Moe,
+    /// Its short work: builds, gates, programs of plugins.
+    Jobs,
+    Session,
+    /// The shell of a Terminal tab.
+    Terminal,
+    Figcraft,
+    /// An agent no session claims any more.
+    Stray,
+    /// A kind from a newer daemon.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One process of an owner, parents before their children.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProcessUse {
+    pub pid: u32,
+    /// How deep it is under the owner's first process.
+    pub depth: u32,
+    /// `EndProcess` takes it back with the pid.
+    pub name: String,
+    /// What it is, in a few words.
+    pub label: String,
+    /// Percent of one core: more than 100 is more than one.
+    pub cpu: f32,
+    /// Bytes.
+    pub mem: u64,
+    pub can_end: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnerUse {
+    pub kind: OwnerKind,
+    /// The session's title, or the tab's; empty where `kind` says it all.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    /// The project of the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    pub cpu: f32,
+    pub mem: u64,
+    pub processes: Vec<ProcessUse>,
+}
+
+/// A worker's checkout on disk.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeInfo {
+    pub card: i64,
+    pub code: String,
+    pub project: String,
+    pub branch: String,
+    /// The card is done: only then `RemoveWorktree` takes it.
+    pub done: bool,
+}
+
+/// `GetMachineUse`: what Moe and its agents cost the host's computer now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MachineUse {
+    pub owners: Vec<OwnerUse>,
+    pub worktrees: Vec<WorktreeInfo>,
+}
+
+/// The size of a worker's checkout, as its files say (copies that share blocks count whole).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeSize {
+    pub card: i64,
+    pub bytes: u64,
+}
+
+/// A folder of compiled files.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildSize {
+    pub dir: String,
+    pub project: String,
+    /// The worker's card, when the folder is of its checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<i64>,
+    /// `project`, `integrate`, `worktree` or `shared`.
+    pub kind: String,
+    pub occupied: u64,
+    /// What deleting it gives back: blocks no other of these folders holds.
+    pub freed: u64,
+}
+
+/// `MeasureDisk`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskSizes {
+    pub worktrees: Vec<WorktreeSize>,
+    pub builds: Vec<BuildSize>,
+    /// What the builds take together, each block once.
+    pub builds_total: u64,
+}
+
+/// `EndProcess`: how many ended, of the process and everything below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessEnded {
+    pub ended: usize,
+    pub of: usize,
+}

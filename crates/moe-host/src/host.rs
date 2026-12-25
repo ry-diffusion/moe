@@ -221,6 +221,8 @@ pub struct Host {
     pub council: crate::orchestra::state::Council,
     /// The Terminal tabs of the sessions, shared with the window (card MOE-1105).
     pub terminals: crate::terminals::Terminals,
+    /// The task manager's sampler (a processor share is the change since the last look) and the sizes already read, for its commands.
+    pub meter: Arc<crate::client_panels::Meter>,
     /// The setting `feat_blast_radius`, shared with the window, which saves it with its own (card MOE-1105).
     pub blast_radius: Arc<std::sync::atomic::AtomicBool>,
     // ---- plugins and permissions (card #449, stage 3) ----
@@ -396,6 +398,7 @@ impl Host {
             consequences: crate::orchestra::state::Consequences::default(),
             council: crate::orchestra::state::Council::default(),
             terminals: crate::terminals::Terminals::default(),
+            meter: Arc::default(),
             blast_radius: Arc::new(true.into()),
             plugins,
             plugin_overrides: BTreeMap::new(),

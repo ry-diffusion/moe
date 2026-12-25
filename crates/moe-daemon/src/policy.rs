@@ -148,7 +148,11 @@ pub fn need(c: &Command) -> Need {
         | Command::PushChanges { .. }
         | Command::GetPullRequestPage { .. }
         | Command::ReviewChanges { .. }
-        | Command::GetBlastRadius { .. } => Need::Control,
+        | Command::GetBlastRadius { .. }
+        | Command::GetMachineUse
+        | Command::MeasureDisk
+        | Command::EndProcess { .. }
+        | Command::RemoveWorktree { .. } => Need::Control,
         // Card MOE-1105: the commands a project runs are its settings.
         Command::SetProjectTasks { .. } | Command::SetBlastRadius { .. } => Need::LocalOnly,
         // Settings writes (ADR 0049 section 7.12). `restart_app` and plugin management are not in the protocol at all.
@@ -283,7 +287,8 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::QueueCard { card, .. }
         | Command::StopCard { card, .. }
         | Command::IntegrateCard { card }
-        | Command::SetCardPublic { card, .. } => Some(format!("card:{card}")),
+        | Command::SetCardPublic { card, .. }
+        | Command::RemoveWorktree { card } => Some(format!("card:{card}")),
         Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
         Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
         Command::CloseStream { stream } | Command::StreamCredit { stream, .. } => Some(format!("stream:{stream}")),
@@ -292,6 +297,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         Command::NewSession { cwd, .. } => Some(format!("cwd:{cwd}")),
         Command::TermOpen { cwd, .. } => cwd.as_ref().map(|c| format!("cwd:{c}")),
         Command::CouncilOverturn { decision } => Some(format!("decision:{decision}")),
+        Command::EndProcess { pid, .. } => Some(format!("process:{pid}")),
         Command::PauseWatcher { id, .. } | Command::RemoveWatcher { id } => Some(format!("watcher:{id}")),
         Command::UploadChunk { upload_id, .. } | Command::UploadFinish { upload_id, .. } => Some(format!("upload:{upload_id}")),
         _ => None,

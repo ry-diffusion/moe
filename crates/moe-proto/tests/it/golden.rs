@@ -267,6 +267,10 @@ fn commands() -> Vec<Command> {
         Command::ReviewChanges { session_id: s("a1b2c3"), comments: vec![LineComment { path: s("src/a.rs"), line: 4, removed: true, text: s("let x = 1;"), comment: s("Why remove it?") }] },
         Command::GetBlastRadius { session_id: s("a1b2c3") },
         Command::SetBlastRadius { on: true },
+        Command::GetMachineUse,
+        Command::MeasureDisk,
+        Command::EndProcess { pid: 4242, name: s("node") },
+        Command::RemoveWorktree { card: 7 },
     ]
 }
 
@@ -337,6 +341,9 @@ fn replies() -> Vec<Reply> {
         Reply::FileDiff(FileDiff { path: s("src/a.rs"), text: s("@@ -1 +1 @@\n-a\n+b\n"), truncated: false }),
         Reply::PullRequestPage(PullRequestPage { url: s("https://github.com/owner/repo/compare/main...fix/parser?expand=1") }),
         Reply::BlastRadius(BlastRadius { nodes: vec![moe_core::blast_radius::ImpactNode { path: s("src/a.rs"), added: 4, removed: 1, symbols: vec![s("parse")], callers: vec![s("src/b.rs")], risks: vec![moe_core::blast_radius::RiskFlag::TestsWeakened] }], total_callers: 1, risk_level: moe_core::blast_radius::RiskLevel::Medium, summary_flags: vec![moe_core::blast_radius::RiskFlag::TestsWeakened] }),
+        Reply::MachineUse(MachineUse { owners: vec![OwnerUse { kind: OwnerKind::Session, name: s("Fix auth"), session_id: Some(s("a1b2c3")), tab: None, project: Some(s("/work/demo")), cpu: 12.5, mem: 1_048_576, processes: vec![ProcessUse { pid: 4242, depth: 1, name: s("node"), label: s("node …/server.js"), cpu: 12.5, mem: 1_048_576, can_end: true }] }], worktrees: vec![WorktreeInfo { card: 7, code: s("DEMO-7"), project: s("/work/demo"), branch: s("moe/DEMO-7"), done: true }] }),
+        Reply::DiskSizes(DiskSizes { worktrees: vec![WorktreeSize { card: 7, bytes: 1_048_576 }], builds: vec![BuildSize { dir: s("/work/demo/target"), project: s("/work/demo"), card: None, kind: s("project"), occupied: 2_097_152, freed: 1_048_576 }], builds_total: 2_097_152 }),
+        Reply::ProcessEnded(ProcessEnded { ended: 2, of: 2 }),
         Reply::Unknown,
     ]
 }

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, MigrateScope, QueuedAction, Remember, SessionStatus};
+use crate::{Answers, Delivery, DesignRef, GithubBoard, ImageRef, Lane, LineComment, MigrateScope, QueuedAction, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
@@ -597,6 +597,15 @@ pub enum Command {
     GetBlastRadius { session_id: String },
     /// Turns that analysis on or off (a setting).
     SetBlastRadius { on: bool },
+
+    // The task manager (card MOE-1105). `Stop` stops a session.
+    GetMachineUse,
+    /// Reads the disk: may take minutes.
+    MeasureDisk,
+    /// Ends a process of `GetMachineUse` that says `can_end`, with everything below it. Refused when the pid is another program's by now.
+    EndProcess { pid: u32, name: String },
+    /// Deletes the checkout of a done card. Refused while it has changes that are not committed.
+    RemoveWorktree { card: i64 },
 }
 
 impl Command {
@@ -625,6 +634,7 @@ impl Command {
         "set_card_public",
         "list_term_tabs", "read_term", "open_task_terminal", "list_project_tasks", "run_task", "set_project_tasks",
         "get_changes", "get_file_diff", "stage_changes", "commit_changes", "push_changes", "get_pull_request_page", "review_changes", "get_blast_radius", "set_blast_radius",
+        "get_machine_use", "measure_disk", "end_process", "remove_worktree",
     ];
 
     /// The wire `type` of this command (for logs and the audit trail). The match has no
@@ -762,6 +772,10 @@ impl Command {
             Command::ReviewChanges { .. } => "review_changes",
             Command::GetBlastRadius { .. } => "get_blast_radius",
             Command::SetBlastRadius { .. } => "set_blast_radius",
+            Command::GetMachineUse => "get_machine_use",
+            Command::MeasureDisk => "measure_disk",
+            Command::EndProcess { .. } => "end_process",
+            Command::RemoveWorktree { .. } => "remove_worktree",
         }
     }
 }

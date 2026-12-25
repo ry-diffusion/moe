@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use moe_core::tasks::record::State;
 use moe_host::run_task;
-use moe_proto::{Changes, Command, ErrorCode, LineComment, ProjectTasksReply, Reason, Reply, TermScreen, TermTabView};
+use moe_proto::{Changes, Command, ErrorCode, LineComment, MachineUse, OwnerKind, OwnerUse, ProjectTasksReply, Reason, Reply, TermScreen, TermTabView};
 
+use crate::board_1125::{add, load, to_lane};
 use crate::stage2_1124::{Rig, rig, s};
 
 const NOBODY: (ErrorCode, Reason) = (ErrorCode::NotFound, Reason::SessionNotFound);
@@ -371,4 +372,88 @@ fn a_review_goes_to_the_agent_and_the_blast_radius_has_a_switch() {
     r.refused(blast(), ErrorCode::NotAvailable, Reason::BlastOff);
     assert!(!changes(&mut r, "1105-rev-1").blast_radius);
     r.ok(Command::SetBlastRadius { on: true });
+}
+
+fn machine(r: &mut Rig) -> MachineUse {
+    match r.ask(Command::GetMachineUse) {
+        Ok(Reply::MachineUse(m)) => m,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_process_is_ended_only_below_its_owner() {
+    let mut r = rig("1105-proc", false);
+    let tab = open(&mut r, Command::TermOpen { session_id: Some(s("1105-proc-1")), cwd: None, title: None });
+    r.ok(typed(&tab, "sleep 987 & echo up-$((40+2))\r"));
+    until(&mut r, &tab, "up-42");
+    let end = Instant::now() + Duration::from_secs(20);
+    let shell: OwnerUse = loop {
+        let found = machine(&mut r).owners.into_iter().find(|o| o.kind == OwnerKind::Terminal && o.tab.as_deref() == Some(tab.as_str()));
+        if let Some(o) = found.filter(|o| o.processes.iter().any(|p| p.name == "sleep")) {
+            break o;
+        }
+        assert!(Instant::now() < end, "the tab's processes never showed");
+    };
+    assert_eq!(shell.session_id.as_deref(), Some("1105-proc-1"));
+    let root = &shell.processes[0];
+    let sleep = shell.processes.iter().find(|p| p.name == "sleep").unwrap();
+    assert_eq!((root.can_end, sleep.can_end), (false, true));
+
+    let ask = |pid, name: &str| Command::EndProcess { pid, name: s(name) };
+    r.refused(ask(root.pid, &root.name), ErrorCode::Forbidden, Reason::ProcessNotOurs);
+    r.refused(ask(sleep.pid, "another"), ErrorCode::NotFound, Reason::ProcessGone);
+    // A program of this computer that is not Moe's.
+    r.refused(ask(1, "launchd"), ErrorCode::NotFound, Reason::ProcessGone);
+    match r.ask(ask(sleep.pid, "sleep")) {
+        Ok(Reply::ProcessEnded(e)) => assert_eq!((e.ended, e.of), (1, 1)),
+        other => panic!("{other:?}"),
+    }
+    r.ok(typed(&tab, "echo still-$((40+2))\r"));
+    until(&mut r, &tab, "still-42");
+    r.ok(Command::TermClose { tab });
+}
+
+#[test]
+fn a_checkout_goes_only_when_its_card_is_done_and_nothing_is_unsaved() {
+    let mut r = rig("1105-tree", false);
+    let dir = repo(&r);
+    let p = r.path("proj-a");
+    let (card, bare) = (add(&p, "a"), add(&p, "b"));
+    let tree = r.dir.join("tree");
+    git(&dir, &["worktree", "add", "-q", "-b", "moe/a", tree.to_str().unwrap()]);
+    let t = tree.clone();
+    r.host(move |h| {
+        let s = h.sessions.iter_mut().find(|s| s.key == "1105-tree-1").unwrap();
+        (s.worktree, s.card_id) = (Some(t), Some(card));
+    });
+    load(&r, &p);
+    let remove = |card| Command::RemoveWorktree { card };
+    r.refused(remove(9_999_999), ErrorCode::NotFound, Reason::CardNotFound);
+    r.refused(remove(bare), ErrorCode::NotFound, Reason::WorktreeMissing);
+    r.refused(remove(card), ErrorCode::Conflict, Reason::CardNotDone);
+    to_lane(card, "done");
+    load(&r, &p);
+    let seen = machine(&mut r).worktrees;
+    assert_eq!((seen.len(), seen[0].card, seen[0].done), (1, card, true));
+
+    // An edit and a file git does not know: both are work nobody saved.
+    for f in ["a.txt", "new.txt"] {
+        std::fs::write(tree.join(f), "work\n").unwrap();
+        r.refused(remove(card), ErrorCode::Conflict, Reason::WorktreeDirty);
+        assert_eq!(std::fs::read_to_string(tree.join(f)).unwrap(), "work\n");
+        git(&tree, &["add", "-A"]);
+        git(&tree, &["commit", "-q", "-m", f]);
+    }
+    std::fs::create_dir_all(dir.join("target/debug")).unwrap();
+    std::fs::write(dir.join("target/CACHEDIR.TAG"), "x").unwrap();
+    match r.ask(Command::MeasureDisk) {
+        Ok(Reply::DiskSizes(d)) => assert!(d.worktrees.len() == 1 && d.worktrees[0].card == card && d.worktrees[0].bytes > 0, "{d:?}"),
+        other => panic!("{other:?}"),
+    }
+    r.ok(remove(card));
+    assert!(!tree.exists());
+    assert!(git(&dir, &["log", "--format=%s", "moe/a"]).contains("new.txt"), "the branch keeps the work");
+    r.refused(remove(card), ErrorCode::NotFound, Reason::WorktreeMissing);
 }

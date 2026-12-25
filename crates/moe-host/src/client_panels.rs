@@ -5,11 +5,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use moe_core::changes::{Deny, GitStatusInfo, PrCli, commit_args, commit_gate, is_base_branch, pr_cli_for_remote, pr_page, push_args, stage_args, unstage_args};
-use moe_proto::{ChangedFile, Changes, Command, ErrorCode, FileDiff, LineComment, MessageReply, ProjectTask, ProjectTasksReply, ProtoError, PullRequestPage, Reason, Reply, RequestId, TaskStarted, TermOpened, TermRun, TermScreen, TermTabView, TermTabs};
+use moe_core::resources::{BuildFolder, BuildKind, DiskUse, Entry, Owner, Proc};
+use moe_proto::{BuildSize, ChangedFile, Changes, Command, DiskSizes, ErrorCode, FileDiff, LineComment, MachineUse, MessageReply, OwnerKind, OwnerUse, ProcessEnded, ProcessUse, ProjectTask, ProjectTasksReply, ProtoError, PullRequestPage, Reason, Reply, RequestId, TaskStarted, TermOpened, TermRun, TermScreen, TermTabView, TermTabs, WorktreeInfo, WorktreeSize};
 
 use crate::actor::HostHandle;
 use crate::changes;
@@ -17,6 +19,8 @@ use crate::client_board::{closing, on, write_project_file};
 use crate::client_write::{Answer, refuse};
 use crate::host::Host;
 use crate::hub::Hub;
+use crate::orchestra::real_disk;
+use crate::resources;
 use crate::run_task::{self, StartError};
 use crate::terminals::{self, NewTab, OpenError, TermTab};
 
@@ -34,6 +38,8 @@ const RUNS_MAX: usize = 8_000;
 const FILES_MAX: usize = 3_000;
 const DIFF_MAX: usize = 512 * 1024;
 const NODES_MAX: usize = 500;
+/// Of each owner; its totals count all of them.
+const PROCESSES_MAX: usize = 300;
 
 /// The commands this module answers.
 pub(crate) fn is_panel_command(cmd: &Command) -> bool {
@@ -58,6 +64,10 @@ pub(crate) fn is_panel_command(cmd: &Command) -> bool {
             | Command::ReviewChanges { .. }
             | Command::GetBlastRadius { .. }
             | Command::SetBlastRadius { .. }
+            | Command::GetMachineUse
+            | Command::MeasureDisk
+            | Command::EndProcess { .. }
+            | Command::RemoveWorktree { .. }
     )
 }
 
@@ -310,6 +320,77 @@ pub async fn panel_command(h: &HostHandle, cmd: &Command) -> Answer {
             })
             .await
         }
+        Command::GetMachineUse => {
+            let (meter, mut names) = on(h, |h| Ok((h.meter.clone(), h.names()))).await?;
+            smol::unblock(move || {
+                let owners = meter.sample(names.shells()).into_iter().map(|e| names.owner(e)).collect();
+                names.worktrees.retain(|(dir, _)| dir.is_dir());
+                Ok(MachineUse { owners, worktrees: names.worktrees.into_iter().map(|(_, w)| w).collect() }.into())
+            })
+            .await
+        }
+        Command::MeasureDisk => {
+            let (meter, names, projects) = on(h, |h| Ok((h.meter.clone(), h.names(), h.projects.clone()))).await?;
+            smol::unblock(move || {
+                // One at a time: the second one waits, and finds most sizes read.
+                let mut cache = meter.disk.lock().unwrap_or_else(PoisonError::into_inner);
+                let folders = crate::orchestra::build_folders(&projects);
+                let dirs: Vec<PathBuf> = folders.iter().map(|f| f.dir.clone()).collect();
+                let (uses, builds_total) = real_disk::measure(&dirs, &mut cache);
+                let build = |(f, u): (BuildFolder, DiskUse)| {
+                    let (kind, card) = match f.kind {
+                        BuildKind::Project => ("project", None),
+                        BuildKind::Integrate => ("integrate", None),
+                        BuildKind::Worktree(card) => ("worktree", Some(card)),
+                        BuildKind::Shared => ("shared", None),
+                    };
+                    BuildSize { dir: f.dir.display().to_string(), project: f.project.display().to_string(), card, kind: kind.into(), occupied: u.occupied, freed: u.freed }
+                };
+                let worktrees = names.worktrees.iter().filter(|(dir, _)| dir.is_dir()).map(|(dir, w)| WorktreeSize { card: w.card, bytes: resources::dir_size(dir) }).collect();
+                Ok(DiskSizes { worktrees, builds: folders.into_iter().zip(uses).map(build).collect(), builds_total }.into())
+            })
+            .await
+        }
+        Command::EndProcess { pid, name } => {
+            let (meter, names) = on(h, |h| Ok((h.meter.clone(), h.names()))).await?;
+            smol::unblock(move || {
+                // Looked for again among what is Moe's: the client's word is only which one.
+                let found = meter.sample(names.shells()).into_iter().find_map(|e| e.procs.iter().position(|(_, p)| p.pid == pid).map(|i| (e, i)));
+                let Some((e, i)) = found.filter(|(e, i)| e.procs[*i].1.name == name) else {
+                    return Err(refuse(ErrorCode::NotFound, Reason::ProcessGone, "the process ended, or is not one of Moe's"));
+                };
+                if !resources::may_end(&e, i, names.stray(&e.owner)) {
+                    return Err(refuse(ErrorCode::Forbidden, Reason::ProcessNotOurs, "this process ends with its session, its tab or Moe itself"));
+                }
+                let procs = resources::subtree(&e, i);
+                tracing::info!(pid, name, owner = ?e.owner, of = procs.len(), "ending a process tree for a client");
+                let ended = resources::kill_all(&mut meter.sys.lock().unwrap_or_else(PoisonError::into_inner), &procs);
+                if ended == 0 { Err(refuse(ErrorCode::Conflict, Reason::ProcessGone, "nothing could be ended")) } else { Ok(ProcessEnded { ended, of: procs.len() }.into()) }
+            })
+            .await
+        }
+        Command::RemoveWorktree { card } => {
+            let (dir, c) = on(h, move |h| {
+                let c = h.cached_card(card).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::CardNotFound, "no such card"))?;
+                let dir = h.sessions.iter().find(|s| s.card_id == Some(card) && s.worktree.is_some()).and_then(|s| s.worktree.clone()).ok_or_else(no_worktree)?;
+                if c.lane != "done" {
+                    return Err(refuse(ErrorCode::Conflict, Reason::CardNotDone, "the card is not done"));
+                }
+                Ok((dir, c))
+            })
+            .await?;
+            smol::unblock(move || {
+                if !dir.is_dir() {
+                    return Err(no_worktree());
+                }
+                // Git refuses it too, but only after the project's archive script ran.
+                if !changes::read(&dir).0.is_empty() {
+                    return Err(refuse(ErrorCode::Conflict, Reason::WorktreeDirty, "the checkout has changes that are not committed"));
+                }
+                crate::orchestra::remove_worktree(Path::new(&c.project), &dir, &c.branch.unwrap_or_default(), card).map(|()| Reply::Ack).map_err(git_refused)
+            })
+            .await
+        }
         other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a panel command", other.kind()))),
     }
 }
@@ -378,6 +459,88 @@ fn no_branch() -> ProtoError {
 /// The first line of what git said, as the current app shows it.
 fn said(r: Result<String, String>) -> Answer {
     r.map(|out| MessageReply { message: out.lines().next().unwrap_or_default().to_string() }.into()).map_err(git_refused)
+}
+
+// ---- the task manager ----
+
+/// What the task manager's commands keep between two of them.
+#[derive(Default)]
+pub struct Meter {
+    sys: Mutex<sysinfo::System>,
+    disk: Mutex<real_disk::Cache>,
+}
+
+impl Meter {
+    fn sample(&self, shells: Vec<(Owner, u32)>) -> Vec<Entry> {
+        resources::sample(&mut self.sys.lock().unwrap_or_else(PoisonError::into_inner), &resources::Targets::with_shells(shells))
+    }
+}
+
+/// Who is who, taken from the Host in one go.
+struct Names {
+    /// Id, key, title and project of the sessions that are not archived.
+    sessions: Vec<(u64, String, String, String)>,
+    shells: Vec<(Owner, u32, String)>,
+    worktrees: Vec<(PathBuf, WorktreeInfo)>,
+}
+
+impl Host {
+    fn names(&self) -> Names {
+        let mut worktrees: Vec<(PathBuf, WorktreeInfo)> = vec![];
+        for s in &self.sessions {
+            if let (Some(dir), Some(card)) = (&s.worktree, s.card_id)
+                && !worktrees.iter().any(|(d, _)| d == dir)
+                && let Some(c) = self.cached_card(card)
+            {
+                worktrees.push((dir.clone(), WorktreeInfo { card, code: crate::store::code_of(card), project: c.project, branch: c.branch.unwrap_or_default(), done: c.lane == "done" }));
+            }
+        }
+        let session = |s: &crate::session::Session| (s.id, s.key.clone(), s.title.clone(), self.project_of(s.id).unwrap_or_else(|| s.cwd.clone()).display().to_string());
+        Names { sessions: self.sessions.iter().filter(|s| !s.archived).map(session).collect(), shells: self.terminals.lock().shells(), worktrees }
+    }
+}
+
+impl Names {
+    fn shells(&self) -> Vec<(Owner, u32)> {
+        self.shells.iter().map(|(o, pid, _)| (o.clone(), *pid)).collect()
+    }
+
+    fn stray(&self, o: &Owner) -> bool {
+        matches!(o, Owner::Session(k) if !self.sessions.iter().any(|(_, key, _, _)| key == k))
+    }
+
+    fn owner(&self, e: Entry) -> OwnerUse {
+        let stray = self.stray(&e.owner);
+        let session = self.sessions.iter().find(|(id, key, _, _)| match &e.owner {
+            Owner::Session(k) => key == k,
+            Owner::Term(sid, _) => id == sid,
+            _ => false,
+        });
+        let (kind, tab) = match &e.owner {
+            Owner::Moe => (OwnerKind::Moe, None),
+            Owner::Jobs => (OwnerKind::Jobs, None),
+            Owner::Session(_) if stray => (OwnerKind::Stray, None),
+            Owner::Session(_) => (OwnerKind::Session, None),
+            Owner::Term(_, tab) => (OwnerKind::Terminal, Some(tab.to_string())),
+            Owner::Figcraft => (OwnerKind::Figcraft, None),
+        };
+        let title = self.shells.iter().find(|(o, _, _)| *o == e.owner).map(|(_, _, t)| t.clone());
+        let process = |(i, (depth, p)): (usize, &(usize, Proc))| ProcessUse { pid: p.pid, depth: u32::try_from(*depth).unwrap_or(u32::MAX), name: p.name.clone(), label: p.label.clone(), cpu: p.cpu, mem: p.mem, can_end: resources::may_end(&e, i, stray) };
+        OwnerUse {
+            kind,
+            name: title.or_else(|| session.map(|s| s.2.clone())).unwrap_or_default(),
+            session_id: session.map(|s| s.1.clone()),
+            tab,
+            project: session.map(|s| s.3.clone()),
+            cpu: e.cpu,
+            mem: e.mem,
+            processes: e.procs.iter().enumerate().take(PROCESSES_MAX).map(process).collect(),
+        }
+    }
+}
+
+fn no_worktree() -> ProtoError {
+    refuse(ErrorCode::NotFound, Reason::WorktreeMissing, "the card has no checkout on this computer")
 }
 
 // ---- terminal ----

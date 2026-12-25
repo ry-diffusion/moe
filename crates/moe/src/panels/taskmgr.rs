@@ -38,20 +38,10 @@ impl Moe {
             self.panels.res.ticking = false;
             return None;
         }
-        let mut t = Targets { me: std::process::id(), ..Targets::default() };
-        let mut terms = vec![];
-        for (sid, tabs) in &self.panels.terms.lock().of {
-            let title = self.sessions().get(*sid).map_or("", |s| s.display_title());
-            for tab in tabs {
-                if let Some(pid) = tab.term.pid() {
-                    let owner = Owner::Term(*sid, tab.id);
-                    t.terms.push((owner.clone(), pid));
-                    terms.push((owner, format!("{title} · {}", tab.title)));
-                }
-            }
-        }
-        t.tags = moe_plugins::exec_live().into_iter().map(|(pid, plugin)| (pid, format!("Plugin exec: {plugin}"))).collect();
-        t.figcraft = moe_figcraft::control_dir().map_or_default(|d| moe_figcraft::control_pids(&d));
+        let shells = self.panels.terms.lock().shells();
+        let t = Targets::with_shells(shells.iter().map(|(o, pid, _)| (o.clone(), *pid)).collect());
+        let name = |o: &Owner| if let Owner::Term(sid, _) = o { self.sessions().get(*sid).map_or("", |s| s.display_title()) } else { "" };
+        let terms = shells.iter().map(|(o, _, title)| (o.clone(), format!("{} · {title}", name(o)))).collect();
         let sessions: Vec<ResSession> = self
             .sessions()
             .all()
