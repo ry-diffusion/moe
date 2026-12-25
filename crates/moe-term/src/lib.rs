@@ -283,9 +283,9 @@ impl Drop for Term {
         if let Some(pid) = self.pid {
             let pid = pid as i32;
             raw::freeze(pid, -1);
+            raw::kill_tree(pid);
             let tx = self.notifier.0.clone();
             let spawned = std::thread::Builder::new().name("moe-term-stop".into()).spawn(move || {
-                raw::kill_tree(pid);
                 let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
                 while !raw::gone(pid) && std::time::Instant::now() < end {
                     std::thread::sleep(std::time::Duration::from_millis(5));
@@ -443,6 +443,32 @@ mod tests {
         // SAFETY: signal 0 only probes.
         while unsafe { libc::kill(pid, 0) } == 0 {
             assert!(Instant::now() < end, "shell {pid} outlived the terminal");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Card #1250: nothing is left to a thread, which would not live to do it when Moe quits right then.
+    #[cfg(unix)]
+    #[allow(unsafe_code)] // a signal-0 probe
+    #[test]
+    fn the_shell_and_its_background_jobs_are_killed_before_the_wait() {
+        let shell = Shell::new("/bin/bash".into(), vec!["-c".into(), "set -m; (sleep 600 & sleep 600) & echo job-$!; wait".into()]);
+        let t = Term::spawn_cmd(&std::env::temp_dir(), 10, 40, shell).unwrap();
+        let pid = t.pid().unwrap() as i32;
+        let end = Instant::now() + Duration::from_secs(10);
+        let job: i32 = loop {
+            let text = t.snapshot().text();
+            if let Some(n) = text.split("job-").nth(1).and_then(|r| r.split_whitespace().next()?.parse().ok()) {
+                break n;
+            }
+            assert!(Instant::now() < end, "no job: {text}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        raw::freeze(pid, -1);
+        raw::kill_tree(pid);
+        // SAFETY: signal 0 only probes.
+        while !raw::gone(pid) || unsafe { libc::kill(job, 0) } == 0 {
+            assert!(Instant::now() < end + Duration::from_secs(5), "{pid} or its job {job} is left");
             std::thread::sleep(Duration::from_millis(20));
         }
     }

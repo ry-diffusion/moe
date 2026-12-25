@@ -146,12 +146,12 @@ mod imp {
             // SAFETY: the fd is the PTY master `pty` owns.
             let fg = unsafe { libc::tcgetpgrp(pty.file().as_raw_fd()) };
             freeze(pid, fg);
+            kill_tree(pid);
             let reaper = std::thread::Builder::new()
                 .name("moe-term-reaper".into())
                 .spawn(move || reap(pty, pid));
             if let Err(e) = reaper {
-                tracing::warn!(pid, error = %e, "no thread to reap the shell; killing it here");
-                kill_all(pid, -1);
+                tracing::warn!(pid, error = %e, "no thread to reap the shell");
             }
         }
     }
@@ -170,7 +170,7 @@ mod imp {
     }
 
     /// Stops the shell where it stands (it cannot start or hang up jobs now) and kills the foreground job's group: instant, no wait.
-    /// The reaper then finishes with [`kill_tree`]; nothing in between can run.
+    /// [`kill_tree`] then finishes; nothing in between can run.
     pub(crate) fn freeze(pid: i32, fg: i32) {
         // SAFETY: plain signals to our own child and a group of its session.
         unsafe {
@@ -181,37 +181,42 @@ mod imp {
         }
     }
 
+    /// The processes `pid` started and that are still its own.
+    #[cfg(target_os = "macos")]
+    fn children(pid: i32) -> Vec<i32> {
+        let mut found = [0i32; 1024];
+        // SAFETY: the kernel writes at most the given number of bytes, all in `found`.
+        unsafe { libc::proc_listchildpids(pid, found.as_mut_ptr().cast(), size_of_val(&found) as i32) };
+        found.into_iter().filter(|c| *c > 0).collect()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn children(pid: i32) -> Vec<i32> {
+        let threads = std::fs::read_dir(format!("/proc/{pid}/task"));
+        let lists = threads.into_iter().flatten().flatten().filter_map(|t| std::fs::read_to_string(t.path().join("children")).ok());
+        lists.flat_map(|l| l.split_whitespace().filter_map(|c| c.parse().ok()).collect::<Vec<_>>()).collect()
+    }
+
     /// SIGKILL to every descendant of the (frozen) shell, then to its group and the shell itself. Jobs a job-controlling shell put in
     /// groups of their own are in no group `kill_all` signals, and a killed shell cannot hang them up; they are found by parentage,
-    /// which only holds while the shell lives. Meant for a reaper thread: it runs `ps`.
+    /// which only holds while the shell lives. It waits for nothing, so the drop itself does it: left to a thread, a Moe that quits right
+    /// then leaves the shell frozen for good (card #1250).
     pub(crate) fn kill_tree(pid: i32) {
-        let out = std::process::Command::new("ps")
-            .args(["-axo", "pid=,ppid="])
-            .stderr(std::process::Stdio::null())
-            .output();
-        match out {
-            Ok(o) => {
-                let text = String::from_utf8_lossy(&o.stdout);
-                let pairs: Vec<(i32, i32)> = text
-                    .lines()
-                    .filter_map(|l| {
-                        let mut it = l.split_whitespace();
-                        Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
-                    })
-                    .collect();
-                let mut found = vec![pid];
-                let mut i = 0;
-                while i < found.len() {
-                    let parent = found[i];
-                    found.extend(pairs.iter().filter(|(_, pp)| *pp == parent).map(|(c, _)| *c));
-                    i += 1;
-                }
-                for p in found.into_iter().skip(1) {
-                    // SAFETY: SIGKILL to a descendant of our own child.
-                    unsafe { libc::kill(p, libc::SIGKILL) };
+        let mut found = vec![pid];
+        let mut i = 0;
+        while i < found.len() {
+            for c in children(found[i]) {
+                if !found.contains(&c) {
+                    // SAFETY: a descendant of our own child. Stopped first, so that it starts nothing after it is listed.
+                    unsafe { libc::kill(c, libc::SIGSTOP) };
+                    found.push(c);
                 }
             }
-            Err(e) => tracing::warn!(pid, error = %e, "ps failed; background jobs may outlive the terminal"),
+            i += 1;
+        }
+        for p in found.into_iter().skip(1) {
+            // SAFETY: SIGKILL to a descendant of our own child.
+            unsafe { libc::kill(p, libc::SIGKILL) };
         }
         kill_all(pid, -1);
     }
@@ -235,7 +240,6 @@ mod imp {
     /// Reads the master dry until the shell is gone, then drops the PTY (its `wait` returns).
     fn reap(pty: tty::Pty, pid: i32) {
         let mut buf = [0u8; 16 * 1024];
-        kill_tree(pid);
         loop {
             if gone(pid) {
                 break;
