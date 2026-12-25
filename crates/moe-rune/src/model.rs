@@ -10,11 +10,12 @@ use moe_core::say::TranscriptView;
 use moe_proto::client::{Link, OLDER_PAGE};
 use moe_proto::{
     BlobData, BoardSettings, BoardSnapshotReply, BranchesReply, CardLog, CardStart, CardView,
-    Command, Composer, Draft, Envelope, ErrorCode, Event as Wire, FoundItems, GithubBoard,
-    GithubPreview, GithubStatus, Item, LayoutOp, Markdown, Mentions, Notice as HostNotice,
-    NoticesReply, Places, ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reply, RequestId,
-    Response, SearchHit, SearchHits, SessionDigest, SessionInfo, SessionStarted, SessionStatus,
-    SessionsReply, StartState, TaskOutput, TasksReply, TranscriptPage, Watch,
+    Command, Composer, DesignFrames, Draft, Envelope, ErrorCode, Event as Wire, FoundItems,
+    GithubBoard, GithubPreview, GithubStatus, Item, LayoutOp, Markdown, Mentions,
+    Notice as HostNotice, NoticesReply, Places, ProjectsReply, ProtoError, QueuedAction,
+    QueuedMessage, Reply, RequestId, Response, SearchHit, SearchHits, SessionDigest, SessionInfo,
+    SessionStarted, SessionStatus, SessionsReply, StartState, TaskOutput, TasksReply,
+    TranscriptPage, Watch,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -100,6 +101,8 @@ pub enum Read {
     CardLog(i64),
     /// The limits and the switches of the board of this project.
     Board(String),
+    /// The frames of the design that is open in the program of designs, for a card of this project.
+    Frames(String),
     /// How the board of this project goes to GitHub.
     Github(String),
     /// What would go there and come back, with the choices as they are saved.
@@ -117,6 +120,9 @@ impl Read {
             },
             Read::Projects => Command::ListProjects,
             Read::Branches(project) => Command::ListBranches {
+                project: project.clone(),
+            },
+            Read::Frames(project) => Command::ListDesignFrames {
                 project: project.clone(),
             },
             Read::Places(project) => Command::ListPlaces {
@@ -387,6 +393,8 @@ pub struct Model {
     pub lanes: Arc<Lanes>,
     pub lanes_rev: u64,
     pub settings: Fetch<BoardSettings>,
+    /// The frames a card can be linked to, of the project they were asked for.
+    pub frames: Option<(String, Fetch<DesignFrames>)>,
     /// The card that is open, over the board or over a conversation.
     pub card: Option<OpenCard>,
     /// Moves on when [`Model::cards`] changes, and never back: what was drawn from them is kept under it.
@@ -469,6 +477,7 @@ impl Default for Model {
             lanes: Arc::default(),
             lanes_rev: 0,
             settings: Fetch::default(),
+            frames: None,
             card: None,
             cards_rev: 0,
             github: Fetch::default(),
@@ -802,6 +811,7 @@ impl Model {
             self.dry_run.due(),
             self.cards.due().filter(|_| self.board.is_some()),
             self.settings.due(),
+            self.frames.as_ref().and_then(|f| f.1.due()),
             self.card.as_ref().and_then(|c| c.full.due()),
             self.card.as_ref().and_then(|c| c.log.due()),
             self.boxes.names.as_ref().and_then(Names::due),
@@ -901,6 +911,12 @@ impl Model {
                 None => return Effects::none(),
             },
             Read::Board(_) => self.settings.begin(attempt, now, Patience::Quiet),
+            Read::Frames(project) => {
+                let mut of = self.frames.take().filter(|f| f.0 == *project);
+                let (_, frames) = of.get_or_insert_with(|| (project.clone(), Fetch::default()));
+                frames.begin(attempt, now, Patience::Quiet);
+                self.frames = of;
+            }
             Read::Github(_) => self.github.begin(attempt, now, Patience::Quiet),
             Read::DryRun(_) => self.dry_run.begin(attempt, now, Patience::Waiting),
         }
@@ -953,6 +969,7 @@ impl Model {
         self.cards = Fetch::default();
         self.board = None;
         self.settings = Fetch::default();
+        self.frames = None;
         self.card = None;
         self.forget_github();
         self.cards_rev += 1;
@@ -1221,6 +1238,10 @@ impl Model {
             .filter(|_| self.settings.load.is_offline())
         {
             effects.extend(self.ask(now, Read::Board(project)));
+        }
+        let lost = self.frames.as_ref().filter(|f| f.1.load.is_offline());
+        if let Some(project) = lost.map(|f| f.0.clone()) {
+            effects.extend(self.ask(now, Read::Frames(project)));
         }
         if let Some(c) = &self.card {
             let (id, full, log) = (c.id, c.full.load.is_offline(), c.log.load.is_offline());
@@ -1511,6 +1532,11 @@ impl Model {
             Read::Board(_) => {
                 let settings = answer.and_then(decode::<BoardSettings>);
                 self.settings.load.finish(attempt, settings)
+            }
+            Read::Frames(project) => {
+                let frames = answer.and_then(decode::<DesignFrames>);
+                let of = self.frames.as_mut().filter(|f| f.0 == *project);
+                of.is_some_and(|f| f.1.load.finish(attempt, frames))
             }
         };
         if !taken {
@@ -2494,6 +2520,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
             changed |= m.github.tick(now) | m.dry_run.tick(now);
             changed |= m.cards.tick(now) && m.board.is_some();
             changed |= m.settings.tick(now);
+            changed |= m.frames.as_mut().is_some_and(|f| f.1.tick(now));
             if let Some(c) = &mut m.card {
                 changed |= c.full.tick(now) | c.log.tick(now);
             }

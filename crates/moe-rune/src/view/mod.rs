@@ -246,6 +246,7 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::EngineUnknown) => s.i18n.t("why-engine-unknown"),
         Some(Reason::NothingToChange) => s.i18n.t("why-nothing-changed"),
         Some(Reason::NoDesign) => s.i18n.t("why-no-design"),
+        Some(Reason::BundleRefused) => s.i18n.t("why-bundle"),
         Some(Reason::DesignUnavailable) => s.i18n.t("why-design-closed"),
         Some(Reason::CardBlocked) => s.i18n.t("why-card-blocked"),
         Some(Reason::CardHasWorker) => s.i18n.t("why-card-has-worker"),
@@ -329,6 +330,7 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Queue(_)
         | Read::Names(..)
         | Read::Board(_)
+        | Read::Frames(_)
         | Read::Map(_) => "read-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",

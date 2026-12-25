@@ -15,7 +15,10 @@ use moe_kit::motion::still;
 use moe_kit::{CARD_H, GLYPH_MD, LANES_H, SP_1, SP_2, SP_3, SP_4, SP_5, icons};
 use moe_proto::lanes::{lane_older, summary};
 use moe_proto::{Lane, PlanStatus, SessionInfo};
-use rune::{El, GrowthSpec, KeyPlatform, ScrollSpec, Tx, col, el, row, text};
+use rune::{
+    DragPayload, El, GrowthSpec, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, row,
+    text,
+};
 use rune_kit::{Button, IconButton, Kit, TextInput};
 
 use super::conversation::bar_of;
@@ -23,7 +26,7 @@ use super::sidebar::unix_now;
 use super::{failure, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
-use crate::board::{self, LaneOf, key};
+use crate::board::{self, LaneOf, Over, key};
 use crate::cards::Card;
 use crate::commands::menu_at;
 use crate::load::{Load, LoadError};
@@ -285,7 +288,7 @@ fn lane(s: &State, k: &Kit, of: &LaneOf) -> El {
         lit: some && !quiet,
         ended: lane == Lane::Done,
         folded: folds.then_some(folded),
-        over: false,
+        over: s.board.over == Some(Over::Lane(lane)),
     };
     let fold = actions::find("board-paused").and_then(|a| a.path.last());
     let head = look::lane_head(k, fold.filter(|_| folds).unwrap_or(&"lane-head"), &l);
@@ -299,7 +302,9 @@ fn lane(s: &State, k: &Kit, of: &LaneOf) -> El {
         head.key(format!("lane-head-{code}"))
     };
     let body = (!folded).then(|| list(s, k, of));
-    look::lane(k, &format!("lane-{code}"), &l, head, body)
+    let to = move |s: &State, id| board::over_lane(s, id, lane);
+    let whole = look::lane(k, &format!("lane-{code}"), &l, head, body);
+    takes(whole, move |s, id| to(s, id).is_some(), to)
 }
 
 fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
@@ -341,6 +346,8 @@ fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
             s.model.lanes_rev,
             s.board.at,
             s.surface == Some(Surface::CardMenu),
+            dropped(s),
+            board::picked(s),
         ));
     area.child(cards)
 }
@@ -484,8 +491,9 @@ pub(super) fn members(s: &State, k: &Kit, pack: &Card) -> Vec<El> {
             title: m.title.clone(),
             state: s.i18n.t(&format!("bundle-state-{}", state.code())),
             tone,
+            more: more(s, k, m.id),
         };
-        wired(look::member(k, look), m.id)
+        wired(k, look::member(k, look), m)
     };
     board::members(s, pack.id).into_iter().map(line).collect()
 }
@@ -521,13 +529,21 @@ fn card(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
             Vec::new()
         },
         urgent: c.urgent,
+        picked: s.board.picked.contains(&c.id),
+        drop: dropped(s).filter(|(id, _)| *id == c.id).map(|d| d.1),
         saving,
         said: format!("{} {}, {}", c.code, c.title, lane_name(s, lane)),
         acts: acts(s, k, c),
         more: more(s, k, c.id),
         ..look::Card::default()
     };
-    wired(look::card(k, &key(c.id), tone(lane), look), c.id)
+    let id = c.id;
+    let whole = wired(k, look::card(k, &key(id), tone(lane), look), c);
+    takes(
+        whole,
+        move |s, from| board::card_takes(s, from, id),
+        move |s, from| board::over_card(s, from, id),
+    )
 }
 
 /// What a card can do at once.
@@ -580,26 +596,73 @@ fn menu(s: &State, k: &Kit, layer: &mut Vec<El>) {
         return;
     }
     let Some(id) = s.board.at else { return };
+    // Under a bundle it is a line, not a card.
+    let pack = s.model.card_of(id).and_then(|c| c.pack_id);
+    let part = match pack.and_then(|p| s.model.card_of(p)) {
+        Some(_) => format!("member-{id}"),
+        None => key(id),
+    };
     let from = match s.board.menu_at {
-        Some(at) => Anchor::Point(at, key(id)),
-        None => Anchor::Part(key(id)),
+        Some(at) => Anchor::Point(at, part),
+        None => Anchor::Part(part),
     };
     menu_at(s, k, layer, Surface::CardMenu, MORE, from);
 }
 
+/// The card that shows where the one that is dragged would go, and whether that is inside it.
+fn dropped(s: &State) -> Option<(i64, bool)> {
+    match s.board.over? {
+        Over::Before(id) => Some((id, false)),
+        Over::Into(id) => Some((id, true)),
+        Over::Lane(_) => None,
+    }
+}
+
+/// What is carried while a card is dragged: its number.
+struct Carried(i64);
+
+/// A place where a card can be let go: which ones it takes, and where each would go.
+fn takes(
+    e: El,
+    takes: impl Fn(&State, i64) -> bool + 'static,
+    to: impl Fn(&State, i64) -> Option<Over> + Copy + 'static,
+) -> El {
+    let which = |p: &DragPayload| p.downcast_ref::<Carried>().map(|c| c.0);
+    e.accepts_payload(move |s: &State, p: &DragPayload| which(p).is_some_and(|id| takes(s, id)))
+        .on_payload_hover(move |s: &mut State, h: &PayloadHover, _: &mut Tx| {
+            let id = h.downcast_ref::<Carried>().map(|c| c.0);
+            let over = id.and_then(|id| to(s, id));
+            if !h.left() {
+                s.board.over = over;
+            } else if s.board.over == over {
+                s.board.over = None;
+            }
+        })
+        .on_payload_drop_as(move |s: &mut State, c: &Carried, _, tx: &mut Tx| {
+            let over = to(s, c.0);
+            board::let_go(s, tx.clock(), c.0, over);
+        })
+}
+
 /// What a card does, in its lane or in a bundle.
-fn wired(e: El, id: i64) -> El {
-    e.on_focus_change(move |s: &mut State, there, _: &mut Tx| {
-        if there {
+fn wired(k: &Kit, e: El, c: &Card) -> El {
+    let (id, kit, code, title) = (c.id, k.clone(), c.code.clone(), c.title.clone());
+    e.on_drag_payload(move |_: &State| Some(DragPayload::new(Carried(id))))
+        .drag_preview(move |_: &State| look::carried(&kit, code.clone(), title.clone()))
+        .on_payload_drag_end(|s: &mut State, _, _: &mut Tx| s.board.over = None)
+        .on_press_with(Mods::CMD, move |s: &mut State| board::pick(s, id))
+        .on_focus_change(move |s: &mut State, there, _: &mut Tx| {
+            // It can come after the press on a line's ⋯, which gives the focus to the bundle around it.
+            if there && s.surface.is_none() {
+                s.board.at = Some(id);
+            }
+        })
+        .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+            board::ask(s, id, Some((at.x, at.y)));
+        })
+        .on_press(move |s: &mut State| {
             s.board.at = Some(id);
-        }
-    })
-    .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
-        board::ask(s, id, Some((at.x, at.y)));
-    })
-    .on_press(move |s: &mut State| {
-        s.board.at = Some(id);
-        s.from_keys = false;
-        s.surface = Some(Surface::Card(id));
-    })
+            s.from_keys = false;
+            s.surface = Some(Surface::Card(id));
+        })
 }

@@ -195,16 +195,28 @@ fn ready_for(id: &str) -> Runtime<State> {
             if id == "board-ask" {
                 leads(&host, &mut rt);
             }
+            if id == "card-join" {
+                host.write(&Command::CreateBundle {
+                    project: "/exemplo/proj-a".into(),
+                    title: "Um pacote".into(),
+                    spec: String::new(),
+                    cards: vec![40],
+                });
+            }
             rt.click("board-in-/exemplo/proj-a");
             run(&mut rt, 1.0);
             rt.state.board.at = Some(match id {
-                "card-start" | "card-next" | "card-last" | "card-public" => 41,
+                "card-start" | "card-next" | "card-last" | "card-public" | "card-design"
+                | "card-pick" | "card-bundle" => 41,
+                "card-take-out" => 51,
+                "card-join" => moe_rune::fixture::board::BUNDLE,
                 "card-accept" => 14,
                 "card-integrate" => 16,
                 _ => 12,
             });
             // All the lanes do not fit.
             match id {
+                "card-join" => rt.state.board.picked = [41].into(),
                 "board-paused" => rt.click("sidebar-toggle"),
                 "card-integrate" | "card-accept" => rt.wheel_xy(700.0, 600.0, -2000.0, 0.0),
                 _ => {}
@@ -332,7 +344,10 @@ fn every_action_is_where_it_says_at_most_two_clicks_away_with_its_own_name() {
         }
         let last = in_sight(&mut rt, last).unwrap_or_else(|| panic!("{} is not on any item", a.id));
         let last = last.as_str();
-        let place = get(&rt, last).unwrap_or_else(|| panic!("{} is not at {:?}", a.id, a.path));
+        let place = get(&rt, last).unwrap_or_else(|| {
+            let (open, at) = (&rt.state.surface, rt.state.board.at);
+            panic!("{} is not at {:?}: {open:?} of {at:?}", a.id, a.path)
+        });
         let [_, _, w, h] = place.visible;
         assert!(w > 1.0 && h > 1.0, "{} is out of sight", a.id);
         // A list is the place of what is done to its rows, and has a name of its own.

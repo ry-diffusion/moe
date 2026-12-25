@@ -2,17 +2,21 @@
 //! commands. The words, the shortcuts and the places of the actions are in [`actions`](crate::actions); what they look like is in
 //! `view/board.rs` and `view/card.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use moe_core::bundle::{MAX_MEMBERS, default_bundle_title};
 use moe_core::code;
 use moe_core::consequences::{GATE_AT, Report};
-use moe_proto::lanes::{DONE_LANE_MAX, drawn_bundles, lane_cards, queue_sorted};
-use moe_proto::{CardLogEntry, Command, Lane};
+use moe_proto::lanes::{
+    BundleOp, DONE_LANE_MAX, Dragged, drawn_bundles, drop_member_on_bundle, drop_on_bundle,
+    drop_out_on_lane, joinable_selection, lane_cards, queue_drop, queue_sorted,
+};
+use moe_proto::{CardLogEntry, Command, DesignRef, Lane};
 use rune::{TextEdit, Tx};
 
 use crate::app::{State, Surface};
 use crate::cards::Card;
-use crate::model::{Event, Fetch};
+use crate::model::{Event, Fetch, Read};
 use crate::project;
 use crate::writes::{self, End};
 
@@ -93,6 +97,20 @@ pub struct Form {
     /// The lane a card whose worker stops goes to.
     pub(crate) to: Option<Lane>,
     pub edit: Edit,
+    /// The cards that were picked to be put together.
+    pub picked: HashSet<i64>,
+    /// Where the card that is being dragged would go.
+    pub(crate) over: Option<Over>,
+}
+
+/// Where a card that is dragged would go if it were let go now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Over {
+    Lane(Lane),
+    /// In the line, before this card.
+    Before(i64),
+    /// In this bundle.
+    Into(i64),
 }
 
 /// The form of a card.
@@ -136,7 +154,11 @@ pub(crate) fn members<'a>(s: &'a State, pack: i64) -> Vec<&'a Card> {
 fn asks(open: Surface) -> bool {
     matches!(
         open,
-        Surface::CardEdit | Surface::CardAccept | Surface::CardStop | Surface::CardIntegrate
+        Surface::CardEdit
+            | Surface::CardDesign
+            | Surface::CardAccept
+            | Surface::CardStop
+            | Surface::CardIntegrate
     )
 }
 
@@ -473,4 +495,176 @@ pub(crate) fn save(s: &mut State, now: f64) {
 pub(crate) fn session(s: &State) -> Option<String> {
     let id = card(s)?.worker.as_deref()?;
     s.model.session(id).map(|i| i.session_id.clone())
+}
+
+/// Whether the card may be put in a bundle now.
+pub(crate) fn joins(c: &Card) -> bool {
+    Dragged::from(c).free
+}
+
+/// Picks the card to be put together with others, or leaves it.
+pub(crate) fn pick(s: &mut State, id: i64) {
+    if !s.board.picked.remove(&id) && s.model.card_of(id).is_some_and(joins) {
+        s.board.picked.insert(id);
+    }
+}
+
+/// The picked cards that still may be put together, and the one an action is about.
+fn together(s: &State) -> Vec<i64> {
+    let of = card(s);
+    of.map_or_else(Vec::new, |c| {
+        joinable_selection(&cards(s), &s.board.picked, c)
+    })
+}
+
+pub(crate) fn fits(s: &State) -> bool {
+    together(s).len() <= MAX_MEMBERS
+}
+
+/// The picked cards that may go in the bundle an action is about.
+pub(crate) fn picked(s: &State) -> Vec<i64> {
+    let joins = |id: &&i64| s.model.card_of(**id).is_some_and(joins);
+    let mut all: Vec<i64> = s.board.picked.iter().filter(joins).copied().collect();
+    all.sort_unstable();
+    all
+}
+
+/// Puts the picked cards and this one in a new bundle.
+pub(crate) fn bundle(s: &mut State, now: f64) {
+    let all = together(s);
+    let of: Vec<&Card> = all.iter().filter_map(|id| s.model.card_of(*id)).collect();
+    let Some(project) = of.first().map(|c| c.project.clone()) else {
+        return;
+    };
+    let titles: Vec<&str> = of.iter().map(|c| c.title.as_str()).collect();
+    let title = default_bundle_title(&s.i18n, &titles);
+    let command = Command::CreateBundle {
+        project,
+        title,
+        spec: String::new(),
+        cards: all,
+    };
+    s.board.picked.clear();
+    write(s, now, command);
+}
+
+/// Puts the picked cards in the bundle an action is about.
+pub(crate) fn join(s: &mut State, now: f64) {
+    let (cards, Some(pack)) = (picked(s), card(s).map(|c| c.id)) else {
+        return;
+    };
+    s.board.picked.clear();
+    write(s, now, change(BundleOp::Add { pack, cards }));
+}
+
+/// Takes the card out of its bundle.
+pub(crate) fn take_out(s: &mut State, now: f64) {
+    if let Some((card, pack)) = card(s).and_then(|c| Some((c.id, c.pack_id?))) {
+        write(s, now, change(BundleOp::Remove { pack, card }));
+    }
+}
+
+/// A change of a bundle that is there.
+fn change(op: BundleOp) -> Command {
+    let (bundle, add, remove) = match op {
+        BundleOp::Add { pack, cards } => (pack, cards, vec![]),
+        BundleOp::Remove { pack, card } => (pack, vec![], vec![card]),
+        BundleOp::Create { .. } => unreachable!("a new bundle is made by `bundle`"),
+    };
+    Command::EditBundle {
+        bundle,
+        add,
+        remove,
+        note: None,
+    }
+}
+
+/// The cards that wait in line, as they are drawn.
+fn line(s: &State) -> Vec<i64> {
+    let first = s.model.lanes.iter().find(|l| l.lane == Lane::Inbox);
+    let waits = |id: &i64| {
+        let c = s.model.card_of(*id);
+        c.is_some_and(|c| c.queue_place.is_some())
+    };
+    let all = first.into_iter().flat_map(|l| l.cards.iter().copied());
+    all.filter(waits).collect()
+}
+
+/// Whether what card `id` does when it is let go over this one is about this one. When it is not, the lane under it takes the card.
+pub(crate) fn card_takes(s: &State, id: i64, target: i64) -> bool {
+    let line = line(s);
+    let both = line.contains(&id) && line.contains(&target);
+    id == target || both || into(s, id, target).is_some()
+}
+
+fn into(s: &State, id: i64, target: i64) -> Option<BundleOp> {
+    let (from, pack) = (
+        Dragged::from(s.model.card_of(id)?),
+        s.model.card_of(target)?,
+    );
+    drop_on_bundle(pack, from).or_else(|| drop_member_on_bundle(pack, from))
+}
+
+/// Where the card would go over this one: `None` when nothing would change.
+pub(crate) fn over_card(s: &State, id: i64, target: i64) -> Option<Over> {
+    if into(s, id, target).is_some() {
+        return Some(Over::Into(target));
+    }
+    queue_drop(&line(s), id, Some(target)).map(|_| Over::Before(target))
+}
+
+/// The same over a lane.
+pub(crate) fn over_lane(s: &State, id: i64, lane: Lane) -> Option<Over> {
+    let c = s.model.card_of(id)?;
+    let member = is_inside(s, c) && lane == Lane::Inbox;
+    let last = c.lane == lane && queue_drop(&line(s), id, None).is_some();
+    (c.lane != lane || member || last).then_some(Over::Lane(lane))
+}
+
+/// Lets go of the card there. What cannot be is asked too, and the Host says why.
+pub(crate) fn let_go(s: &mut State, now: f64, id: i64, over: Option<Over>) {
+    s.board.over = None;
+    let Some(over) = over else { return };
+    (s.surface, s.board.at) = (None, Some(id));
+    let Some(c) = card(s) else { return };
+    let place = |target| {
+        let order = queue_drop(&line(s), id, target)?;
+        let at = order.iter().position(|c| *c == id)?;
+        u32::try_from(at + 1).ok()
+    };
+    let command = match over {
+        Over::Into(pack) => into(s, id, pack).map(change),
+        Over::Before(target) => place(Some(target)).map(|n| Command::QueueCard {
+            card: id,
+            position: Some(n),
+        }),
+        Over::Lane(lane) if is_inside(s, c) => Some(
+            drop_out_on_lane(Dragged::from(c), lane.code())
+                .map_or_else(|| writes::move_card(id, lane), change),
+        ),
+        Over::Lane(lane) if lane == c.lane => place(None).map(|_| Command::QueueCard {
+            card: id,
+            position: None,
+        }),
+        Over::Lane(lane) => return go(s, now, lane),
+    };
+    if let Some(command) = command {
+        write(s, now, command);
+    }
+}
+
+/// Opens the frames that can be linked to the card.
+pub(crate) fn design(s: &mut State, now: f64) {
+    if let Some(project) = card(s).map(|c| c.project.clone()) {
+        show(s, Surface::CardDesign);
+        s.send(now, Event::Again(Read::Frames(project)));
+    }
+}
+
+pub(crate) fn link(s: &mut State, now: f64, frame: DesignRef) {
+    write_one(s, now, |c| Command::LinkDesign {
+        card: c.id,
+        design: vec![frame],
+    });
+    shut(s);
 }

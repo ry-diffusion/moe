@@ -776,6 +776,7 @@ impl Inner {
             }
             Command::GetCard { .. }
             | Command::GetCardLog { .. }
+            | Command::ListDesignFrames { .. }
             | Command::GetBoardSettings { .. } => board::answer(cmd, &self.cards),
             Command::ListPlaces { .. } => Ok(Places {
                 system: "linux".into(),

@@ -185,6 +185,12 @@ fn every_state_is_drawn() {
             "3",
             "Quem é afetado + o carrinho muda de lugar + 4/5",
         ),
+        (
+            "board-design",
+            "3",
+            "Ligar um frame ao EXA-12 + frame-9 + Carrinho",
+        ),
+        ("board-drag", "3", "card-at-40 + drop"),
         ("board-menu", "3", "card-session + Parar e devolver"),
         (
             "board-edit",

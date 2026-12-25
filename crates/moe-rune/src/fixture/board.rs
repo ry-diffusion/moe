@@ -2,11 +2,14 @@
 
 use moe_core::consequences::{Affected, Axis, Report};
 use moe_proto::{
-    Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command, ErrorCode,
-    FrameRef, Lane, PersonaRef, ProtoError, Reason, Reply, StartState,
+    Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command, DesignFrame,
+    DesignFrames, ErrorCode, FrameRef, Lane, PersonaRef, ProtoError, Reason, Reply, StartState,
 };
 
 use super::{PROJECTS, ago, cards};
+
+/// The bundle that is made here.
+pub const BUNDLE: i64 = 60;
 
 /// This many cards are done where a board is long.
 const LONG: i64 = 400;
@@ -157,6 +160,23 @@ pub(super) fn answer(cmd: &Command, all: &[CardView]) -> Result<Reply, ProtoErro
             }
             .into())
         }
+        Command::ListDesignFrames { .. } => {
+            let frame = |(page, frame, name): (&str, i64, &str)| DesignFrame {
+                doc: "loja".into(),
+                page: page.into(),
+                frame,
+                name: name.into(),
+            };
+            let all = [
+                ("Início", 7, "Vitrine"),
+                ("Início", 8, "Busca"),
+                ("Compra", 9, "Carrinho"),
+            ];
+            Ok(DesignFrames {
+                frames: all.map(frame).into(),
+            }
+            .into())
+        }
         _ => Ok(BoardSettings {
             base: Some("main".into()),
             queue: true,
@@ -210,6 +230,54 @@ pub(super) fn write(
                 message: String::new(),
             }
             .into();
+        }
+        Command::LinkDesign { card, design } => {
+            if let Some(c) = cards.get_mut(card) {
+                c.frames.extend(design.iter().map(|d| FrameRef {
+                    doc: d.doc.clone(),
+                    frame: d.frame,
+                    name: format!("Frame {}", d.frame),
+                    page: "Início".into(),
+                    revision: 1,
+                }));
+            }
+        }
+        Command::CreateBundle {
+            title, cards: of, ..
+        } => {
+            let first = cards.get(&of[0]).cloned();
+            let new = first.ok_or_else(|| super::refusal(cmd))?;
+            for id in of {
+                if let Some(c) = cards.get_mut(id) {
+                    c.pack_id = Some(BUNDLE);
+                }
+            }
+            let new = CardView {
+                id: BUNDLE,
+                code: format!("EXA-{BUNDLE}"),
+                title: title.clone(),
+                bundle: true,
+                ..new
+            };
+            cards.insert(BUNDLE, new);
+        }
+        Command::EditBundle { add, .. }
+            if old
+                .iter()
+                .any(|c| add.contains(&c.id) && c.pack_id.is_some()) =>
+        {
+            *all = old;
+            let why = "it is already in a bundle";
+            let error = ProtoError::because(ErrorCode::Conflict, Reason::BundleRefused, why);
+            return Err(error);
+        }
+        Command::MoveCard { card, .. }
+            if old.iter().any(|c| c.id == *card && c.pack_id.is_some()) =>
+        {
+            *all = old;
+            let why = "it is a member of a bundle";
+            let error = ProtoError::because(ErrorCode::BadRequest, Reason::CardInBundle, why);
+            return Err(error);
         }
         Command::AcknowledgeConsequences { card, .. } => {
             if let Some(c) = cards.get_mut(card) {

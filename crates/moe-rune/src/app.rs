@@ -22,7 +22,7 @@ use crate::attach::{self, Brought};
 use crate::board;
 use crate::commands::on_key;
 use crate::fixture::{self, Scenario};
-use crate::model::{Effect, Event, Model, step};
+use crate::model::{Effect, Event, Model, Read, step};
 use crate::parts::part;
 use crate::project::{self, Asked};
 use crate::talk::Picture;
@@ -98,6 +98,8 @@ pub enum Surface {
     /// The menu of a card, its form, and the questions before its consequences are accepted, its worker stops and it is integrated.
     CardMenu,
     CardEdit,
+    /// The frames that can be linked to it.
+    CardDesign,
     CardAccept,
     CardStop,
     CardIntegrate,
@@ -820,6 +822,20 @@ pub fn app(state: State) -> App<State> {
                 fixture::talk(s, Scenario::Refuses, |s, now| {
                     fixture::board::opens(s, now);
                     s.send(now, Event::Write(writes::move_card(12, Lane::Ready)));
+                });
+            }),
+            ("board-design", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::asks(s, now, 12, Surface::CardDesign);
+                    let read = Read::Frames("/exemplo/proj-a".into());
+                    s.send(now, Event::Again(read));
+                });
+            }),
+            ("board-drag", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    fixture::board::opens(s, now);
+                    s.board.picked = [41, 42].into();
+                    s.board.over = Some(board::Over::Before(40));
                 });
             }),
             ("board-menu", |s| {

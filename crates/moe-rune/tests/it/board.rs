@@ -12,6 +12,12 @@ use rune::{Env, Runtime};
 const A: &str = "project-/exemplo/proj-a";
 const FRAME: f64 = 1.0 / 60.0;
 
+fn run(rt: &mut Runtime<State>, secs: f64) {
+    for _ in 0..(secs / FRAME) as usize {
+        rt.frame(FRAME);
+    }
+}
+
 fn on_board(scenario: Scenario) -> (TestHost, Bare) {
     let host = TestHost::new(scenario);
     let mut w = Bare::new(window(vec![host.named("a")]));
@@ -125,11 +131,6 @@ fn of_hundreds_of_cards_only_the_ones_in_sight_are_drawn() {
     let host = TestHost::new(Scenario::BoardLong);
     let mut rt: Runtime<State> =
         app(window(vec![host.named("a")])).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
-    let run = |rt: &mut Runtime<State>, secs: f64| {
-        for _ in 0..(secs / FRAME) as usize {
-            rt.frame(FRAME);
-        }
-    };
     run(&mut rt, 0.5);
     rt.click("board-in-/exemplo/proj-a");
     run(&mut rt, 1.0);
@@ -371,4 +372,128 @@ fn from_another_computer_integrating_is_there_and_says_why_it_is_off() {
     assert!(a.is_listed(&w));
     let why = a.blocked(&w).unwrap();
     assert!(why.contains("computador"), "{why}");
+}
+
+#[test]
+fn a_card_let_go_over_a_lane_goes_there_and_one_with_a_worker_asks_first() {
+    let (host, mut w) = on_board(Scenario::Board);
+    w.drop_on_lane(41, Lane::Paused);
+    assert_eq!(lane(&w, Lane::Paused), [15, 41]);
+    w.drop_on_lane(12, Lane::Inbox);
+    assert_eq!(w.surface, Some(Surface::CardStop));
+    let before = host.wrote().len();
+    w.surface = None;
+    w.drop_on_lane(16, Lane::Ready);
+    assert_eq!(host.wrote().len(), before, "it is there already");
+}
+
+#[test]
+fn a_card_goes_before_another_in_the_line_and_one_let_go_where_it_was_stays() {
+    let (host, mut w) = on_board(Scenario::Board);
+    assert!(w.drop_on_card(41, 40));
+    assert_eq!(lane(&w, Lane::Inbox), [41, 40, 42]);
+    let before = host.wrote().len();
+    assert!(w.drop_on_card(41, 41) && w.drop_on_card(41, 40));
+    assert_eq!(host.wrote().len(), before);
+    // 42 waits for another card, so it has no place in the line: the lane is what takes it.
+    assert!(!w.drop_on_card(42, 40));
+    w.drop_on_lane(41, Lane::Inbox);
+    assert_eq!(lane(&w, Lane::Inbox), [40, 41, 42], "the end of the line");
+}
+
+#[test]
+fn a_member_let_go_over_the_wrong_lane_says_why_and_over_the_first_leaves_the_bundle() {
+    let (host, mut w) = on_board(Scenario::Board);
+    w.drop_on_lane(51, Lane::Ready);
+    assert_eq!(w.told("Quem anda é o pacote"), 1, "{:?}", w.model.notices);
+    assert_eq!(w.model.card_of(51).unwrap().lane, Lane::Building);
+    w.drop_on_lane(51, Lane::Inbox);
+    assert!(matches!(
+        wrote(&host),
+        Command::EditBundle { bundle: 50, remove, .. } if remove == [51]
+    ));
+    assert_eq!(w.model.card_of(51).unwrap().pack_id, None);
+    w.act("undo");
+    assert_eq!(w.model.card_of(51).unwrap().pack_id, Some(50));
+}
+
+#[test]
+fn picked_cards_go_in_a_new_bundle_or_in_one_that_waits_and_come_out() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 12, "card-open");
+    w.surface = None;
+    let pick = moe_rune::actions::find("card-pick").unwrap();
+    assert!(pick.blocked(&w).is_some(), "it has a worker");
+    at(&mut w, 40, "card-pick");
+    at(&mut w, 41, "card-bundle");
+    let Command::CreateBundle { title, cards, .. } = wrote(&host) else {
+        panic!("{:?}", host.wrote());
+    };
+    assert_eq!(cards, [40, 41]);
+    assert_eq!(title, "Pacote: Mostrar o frete antes do pagamento +1");
+    assert!(w.board.picked.is_empty());
+    assert!(!lane(&w, Lane::Inbox).contains(&40), "it is in the bundle");
+
+    at(&mut w, 42, "card-pick");
+    at(&mut w, board::BUNDLE, "card-join");
+    assert_eq!(w.model.card_of(42).unwrap().pack_id, Some(board::BUNDLE));
+    at(&mut w, 42, "card-take-out");
+    assert_eq!(w.model.card_of(42).unwrap().pack_id, None);
+    assert!(w.drop_on_card(42, board::BUNDLE));
+    assert_eq!(w.model.card_of(42).unwrap().pack_id, Some(board::BUNDLE));
+    // One of another bundle is refused, and the reason is said.
+    assert!(w.drop_on_card(51, board::BUNDLE));
+    assert_eq!(w.told("fora de outro pacote"), 1);
+    assert_eq!(w.model.card_of(51).unwrap().pack_id, Some(50));
+}
+
+#[test]
+fn a_frame_of_the_open_design_is_linked_to_the_card() {
+    let (host, mut w) = on_board(Scenario::Board);
+    at(&mut w, 41, "card-design");
+    let (_, frames) = w.model.frames.as_ref().unwrap();
+    assert_eq!(frames.load.shown().unwrap().frames.len(), 3);
+    w.link("loja", 9);
+    assert!(matches!(wrote(&host), Command::LinkDesign { card: 41, .. }));
+    assert_eq!(w.surface, None);
+    assert_eq!(w.model.card_of(41).unwrap().frames[0].frame, 9);
+    at(&mut w, 41, "card-design-seen");
+    assert_eq!(wrote(&host), Command::MarkDesignSeen { card: 41 });
+}
+
+#[test]
+fn a_card_is_dragged_with_the_pointer_to_the_lane_beside() {
+    let host = TestHost::new(Scenario::Board);
+    let mut rt: Runtime<State> =
+        app(window(vec![host.named("a")])).headless_runtime((1200.0, 800.0), Env::new(false, 1.0));
+    run(&mut rt, 1.0);
+    rt.click("board-in-/exemplo/proj-a");
+    run(&mut rt, 1.0);
+    let middle = |rt: &Runtime<State>, key: &str| {
+        let all = rt.elements();
+        let e = all.iter().find(|e| e.key.as_deref() == Some(key));
+        let [x, y, w, h] = e.unwrap_or_else(|| panic!("no {key}")).visible;
+        (x + w / 2.0, y + h / 2.0)
+    };
+    let from = middle(&rt, "card-at-41");
+    let to = middle(&rt, "lane-validating");
+    rt.pointer_move(from.0, from.1);
+    rt.pointer_down(from.0, from.1);
+    for step in 1..=10 {
+        let part = step as f32 / 10.0;
+        let (x, y) = (to.0 - from.0, to.1 - from.1);
+        rt.pointer_move(from.0 + x * part, from.1 + y * part);
+        rt.frame(FRAME);
+    }
+    rt.pointer_up(to.0, to.1);
+    run(&mut rt, 0.5);
+    let moved = Command::MoveCard {
+        card: 41,
+        lane: Lane::Validating,
+        note: None,
+        depends_on: None,
+        project: None,
+    };
+    assert_eq!(host.wrote(), [moved]);
+    assert_eq!(rt.state.surface, None, "it was not a click");
 }

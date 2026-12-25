@@ -277,6 +277,21 @@ card_need!(CARD_INBOX, "act-card-not-inbox", |_, c| c.lane
     == Lane::Inbox
     && c.person.is_none());
 card_need!(CARD_ISSUE, "act-card-no-issue", |_, c| c.issue.is_some());
+card_need!(CARD_JOINS, "act-card-no-join", |_, c| board::joins(c));
+card_need!(CARD_TAKES, "act-card-no-bundle", |_, c| c.bundle
+    && c.lane == Lane::Inbox);
+card_need!(CARD_MEMBER, "act-card-no-member", board::is_inside);
+card_need!(CARD_FRAMED, "why-no-design", |_, c| !c.frames.is_empty());
+const CARDS_PICKED: Need = Need {
+    met: |s| !board::picked(s).is_empty(),
+    why: "act-card-none-picked",
+    shown: true,
+};
+const CARDS_FIT: Need = Need {
+    met: board::fits,
+    why: "act-card-bundle-full",
+    shown: true,
+};
 const QUEUE_ON: Need = Need {
     met: |s| s.model.settings.shown().is_none_or(|b| b.queue),
     why: "why-queue-off",
@@ -961,6 +976,65 @@ pub static ACTIONS: &[Action] = &[
     .on(|s| board::card(s).is_some_and(|c| c.public_spec))
     .part(1),
     act(
+        "card-design",
+        Group::Board,
+        "",
+        &["card-more", "card-design"],
+        &[CARD, CARD_OPEN],
+        |s, tx| board::design(s, tx.clock()),
+    )
+    .part(1),
+    act(
+        "card-design-seen",
+        Group::Board,
+        "",
+        &["card-more", "card-design-seen"],
+        &[CARD, CARD_OPEN, CARD_FRAMED],
+        |s, tx| board::write_one(s, tx.clock(), |c| Command::MarkDesignSeen { card: c.id }),
+    )
+    .part(1),
+    act(
+        "card-pick",
+        Group::Board,
+        "",
+        &["card-more", "card-pick"],
+        &[CARD, CARD_JOINS],
+        |s, _| {
+            if let Some(id) = board::card(s).map(|c| c.id) {
+                board::pick(s, id);
+            }
+        },
+    )
+    .on(|s| board::card(s).is_some_and(|c| s.board.picked.contains(&c.id)))
+    .part(2),
+    act(
+        "card-bundle",
+        Group::Board,
+        "",
+        &["card-more", "card-bundle"],
+        &[CARD, CARD_JOINS, CARDS_FIT],
+        |s, tx| board::bundle(s, tx.clock()),
+    )
+    .part(2),
+    act(
+        "card-join",
+        Group::Board,
+        "",
+        &["card-more", "card-join"],
+        &[CARD, CARD_TAKES, CARDS_PICKED],
+        |s, tx| board::join(s, tx.clock()),
+    )
+    .part(2),
+    act(
+        "card-take-out",
+        Group::Board,
+        "",
+        &["card-more", "card-take-out"],
+        &[CARD, CARD_MEMBER],
+        |s, tx| board::take_out(s, tx.clock()),
+    )
+    .part(2),
+    act(
         "card-accept",
         Group::Board,
         "",
@@ -968,7 +1042,7 @@ pub static ACTIONS: &[Action] = &[
         &[CARD, CARD_WAITS],
         |s, _| board::show(s, Surface::CardAccept),
     )
-    .part(2),
+    .part(3),
     act(
         "card-retry",
         Group::Board,
@@ -977,7 +1051,7 @@ pub static ACTIONS: &[Action] = &[
         &[CARD, CARD_RETRIES],
         |s, tx| board::write_one(s, tx.clock(), |c| writes::move_card(c.id, Lane::Validating)),
     )
-    .part(2),
+    .part(3),
     act(
         "card-stop",
         Group::Board,
@@ -986,7 +1060,7 @@ pub static ACTIONS: &[Action] = &[
         &[CARD, CARD_STOPS],
         |s, tx| board::go(s, tx.clock(), Lane::Inbox),
     )
-    .part(2),
+    .part(3),
     act(
         "attach",
         Group::Conversation,

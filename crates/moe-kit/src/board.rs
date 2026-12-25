@@ -220,6 +220,8 @@ pub struct Member {
     pub title: String,
     pub state: String,
     pub tone: Tone,
+    /// The ⋯, at its end.
+    pub more: Option<El>,
 }
 
 #[derive(Default)]
@@ -460,7 +462,8 @@ pub fn member(k: &Kit, m: Member) -> El {
         .press_on_return()
         .child(mark.a11y_hidden())
         .child(small(m.code, k.c.text_faint).nowrap())
-        .child(small(m.title, k.c.text_base).truncate().grow(1.0).shrink());
+        .child(small(m.title, k.c.text_base).truncate().grow(1.0).shrink())
+        .children(m.more);
     let base = k.focus_ring_state(base, 2.0, -2.0, false);
     pressable(&m.key, k.overlay_state(base, State::Rest, false, true))
 }

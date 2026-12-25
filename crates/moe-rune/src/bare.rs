@@ -237,6 +237,37 @@ impl Bare {
         self.turn();
     }
 
+    /// A card dragged to a lane, or over another card.
+    pub fn drop_on_lane(&mut self, id: i64, lane: moe_proto::Lane) {
+        self.0.update(|s, tx| {
+            let over = board::over_lane(s, id, lane);
+            board::let_go(s, tx.clock(), id, over);
+        });
+        self.turn();
+    }
+
+    /// Whether the card it is let go over takes it; when it does not, its lane does.
+    pub fn drop_on_card(&mut self, id: i64, target: i64) -> bool {
+        let takes = board::card_takes(self, id, target);
+        if takes {
+            self.0.update(|s, tx| {
+                let over = board::over_card(s, id, target);
+                board::let_go(s, tx.clock(), id, over);
+            });
+            self.turn();
+        }
+        takes
+    }
+
+    /// Picks this frame for the card whose frames are open.
+    pub fn link(&mut self, doc: &str, frame: i64) {
+        let doc = doc.to_string();
+        self.0.update(|s, tx| {
+            board::link(s, tx.clock(), moe_proto::DesignRef { doc, frame });
+        });
+        self.turn();
+    }
+
     /// How many notices have these words, in the title or under it.
     pub fn told(&self, words: &str) -> usize {
         let all = self.model.notices.iter().map(|n| said(self, n));

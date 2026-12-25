@@ -1028,6 +1028,9 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     p.does("card-public");
     assert_ne!(stored(last).public_spec, public);
 
+    bundles(p, moe, dir);
+    designs(p, moe, last);
+
     p.w.board.at = Some(waits);
     p.starts("card-accept");
     p.w.yes();
@@ -1090,6 +1093,58 @@ fn boards(p: &mut Person, moe: &Moe, dir: &Path) {
     assert_eq!(moe.times_sent(words), 1);
     p.does("board-orchestrator");
     assert!(p.w.model.open.is_some() && p.w.model.board.is_none());
+}
+
+/// Two cards are put together, a third joins and leaves.
+fn bundles(p: &mut Person, moe: &Moe, dir: &Path) {
+    let calm = Report::default();
+    let [a, b, c] = ["Um", "Outro", "Mais um"].map(|t| a_card(dir, t, &calm));
+    seen(p, moe, c, "the new cards", |_| true);
+    p.w.board.at = Some(a);
+    p.starts("card-pick");
+    p.w.board.at = Some(b);
+    p.does("card-bundle");
+    let pack = stored(a).pack_id.unwrap();
+    assert_eq!(stored(b).pack_id, Some(pack));
+    seen(p, moe, pack, "the bundle", |c| c.bundle);
+    p.w.board.at = Some(c);
+    p.w.act("card-pick");
+    p.w.board.at = Some(pack);
+    p.does("card-join");
+    seen(p, moe, c, "in the bundle", |c| c.pack_id == Some(pack));
+    p.w.board.at = Some(c);
+    p.does("card-take-out");
+    assert_eq!(stored(c).pack_id, None);
+    seen(p, moe, c, "out of it", |c| c.pack_id.is_none());
+    // A member goes nowhere alone, and the Host says so.
+    p.w.drop_on_lane(a, Lane::Ready);
+    assert_eq!(
+        p.refused("a member on another lane"),
+        Some(Reason::CardInBundle)
+    );
+    seen(p, moe, a, "where it was", |c| c.lane == Lane::Inbox);
+    p.w.drop_on_card(c, pack);
+    p.taken("a card on the bundle");
+    assert_eq!(stored(c).pack_id, Some(pack));
+    p.w.drop_on_card(c, pack);
+    assert_eq!(p.refused("the same again"), Some(Reason::BundleRefused));
+    seen(p, moe, c, "still in it", |c| c.pack_id == Some(pack));
+}
+
+/// There may be no program of designs here: the frames are read or the reason is said, and one is linked by its number.
+fn designs(p: &mut Person, moe: &Moe, card: i64) {
+    p.w.board.at = Some(card);
+    p.starts("card-design");
+    assert_eq!(p.w.surface, Some(Surface::CardDesign));
+    p.until("the frames, or why not", |w| {
+        let asked = w.model.frames.as_ref();
+        asked.is_some_and(|(_, f)| f.load.shown().is_some() || f.load.error().is_some())
+    });
+    p.w.link("loja", 12);
+    p.taken("card-design");
+    seen(p, moe, card, "its frame", |c| c.frames.len() == 1);
+    p.w.board.at = Some(card);
+    p.does("card-design-seen");
 }
 
 /// A card that is ready on the branch `feat`, with what it changes already read.

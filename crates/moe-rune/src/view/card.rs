@@ -9,12 +9,12 @@ use moe_kit::dialog::dialog;
 use moe_kit::feedback::skeleton;
 use moe_kit::talk::said;
 use moe_kit::{DECISION_LINES, DIALOG_CARD_W, SP_1, SP_2, SP_4, SPEC_LINES, icons};
-use moe_proto::{CardLogEntry, Lane};
+use moe_proto::{CardLogEntry, DesignRef, Lane};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextArea, TextInput};
 
 use super::board::{about, chips, lane_name, members, worker_of};
-use super::project::{ago, ends};
+use super::project::{ago, ends, of_read};
 use super::session::{Ask, question};
 use super::{failure, waiting};
 use crate::actions;
@@ -61,6 +61,7 @@ pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .on_close(shut)
     });
     edit(s, k, layer, window);
+    frames(s, k, layer, window);
     questions(s, k, layer, window);
 }
 
@@ -221,6 +222,50 @@ fn edit(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     });
 }
 
+/// The frames that can be linked to the card. The ones that are linked are marked.
+fn frames(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
+    let i = &s.i18n;
+    let card = crate::board::card(s);
+    let open = s.surface == Some(Surface::CardDesign) && card.is_some();
+    let code = card.map_or("", |c| c.code.as_str());
+    let title = i.ta("card-link-design-title", &[("id", code.into())]);
+    dialog(k, layer, window, "design-sheet", &title, open, |d| {
+        let asked = s.model.frames.as_ref();
+        let body = card.map(|c| {
+            let words = ("rune-frames-failed", "rune-frames-wait");
+            let read = Read::Frames(c.project.clone());
+            let of = asked.filter(|f| f.0 == c.project).map(|f| &f.1);
+            of_read(s, k, of, words, read, |all| {
+                let rows = all.frames.iter().map(|f| {
+                    let linked = |l: &moe_proto::FrameRef| l.doc == f.doc && l.frame == f.frame;
+                    let look = ListRow {
+                        title: f.name.clone(),
+                        detail: Some(f.page.clone()),
+                        selected: c.frames.iter().any(linked),
+                        ..ListRow::default()
+                    };
+                    let to = DesignRef {
+                        doc: f.doc.clone(),
+                        frame: f.frame,
+                    };
+                    list_row(k, "frames", &format!("frame-{}", f.frame), look).on_press(
+                        move |s: &mut State, tx: &mut Tx| {
+                            crate::board::link(s, tx.clock(), to.clone());
+                        },
+                    )
+                });
+                col().w_full().children(rows)
+            })
+        });
+        d.body_padded(true)
+            .body_scrollable(true)
+            .child(col().w_full().children(body))
+            .focus_return(back(s))
+            .close_label(i.t("act-close"))
+            .on_close(|s: &mut State| crate::board::shut(s))
+    });
+}
+
 /// Where the card can go: what dragging it does, without the pointer.
 fn lanes(s: &State, k: &Kit, c: &Card) -> El {
     let i = &s.i18n;
@@ -269,7 +314,7 @@ fn decision(s: &State, k: &Kit) -> El {
 }
 
 /// What the open card can do that has no part of its own.
-const ACTS: [&str; 9] = [
+const ACTS: [&str; 12] = [
     "card-session",
     "card-start",
     "card-integrate",
@@ -278,6 +323,9 @@ const ACTS: [&str; 9] = [
     "card-urgent",
     "card-edit",
     "card-public",
+    "card-bundle",
+    "card-join",
+    "card-take-out",
     "card-stop",
 ];
 
@@ -384,6 +432,14 @@ fn body(s: &State, k: &Kit, lean: &Card) -> Vec<El> {
     if lean.bundle {
         let all = members(s, k, lean);
         out.push(look::part(k, "card-members", i.t("bundle-label"), all));
+    }
+    let design = ["card-design", "card-design-seen"];
+    let design: Vec<El> = design.iter().filter_map(|id| act(s, k, id)).collect();
+    if !design.is_empty() {
+        let names = lean.frames.iter();
+        let names = names.map(|f| quiet(format!("{} · {}", f.page, f.name)));
+        let body = names.chain([row().w_full().flex_wrap().gap(SP_2).children(design)]);
+        out.push(look::part(k, "card-frames", i.t("panel-design"), body));
     }
     if let Some(r) = &lean.consequences {
         out.push(consequences(s, k, r));
