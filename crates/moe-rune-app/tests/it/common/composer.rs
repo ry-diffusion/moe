@@ -1,0 +1,115 @@
+//! What the box of a conversation asks of the Host, once each, over the real one (part of `actions.rs`).
+
+use moe_core::{Item, Permission};
+use moe_host::host::Host;
+use moe_i18n::Lang;
+use moe_proto::{QueuedAction, Remember};
+use moe_rune::app::State;
+use moe_rune::ask::Reply;
+use moe_rune::bare::Bare;
+use moe_rune::fixture::{asks_a_form, wants_to_run};
+use moe_rune::model::Event;
+
+use super::{HashSet, Moe, Person, folder};
+use crate::common;
+
+#[test]
+fn what_is_written_and_answered_is_taken_by_the_real_host() {
+    common::alone(
+        "actions::composer::what_is_written_and_answered_is_taken_by_the_real_host",
+        scenario,
+    );
+}
+
+fn scenario() {
+    let moe = Moe::new(&[&folder("um", false)]);
+    let mut p = Person {
+        w: Bare::new(State::new(Lang::PtBr, vec![moe.connection()])),
+        did: HashSet::new(),
+    };
+    p.until("the list", |w| w.model.listed().len() == 2);
+    let one = moe.sessions()[0].0.clone();
+    // At work, so that nothing here starts an agent: a message waits.
+    let key = one.clone();
+    let change = move |act: fn(&mut moe_host::session::Session)| {
+        let key = key.clone();
+        let work = move |h: &mut Host| act(h.sessions.iter_mut().find(|s| s.key == key).unwrap());
+        moe.actor.handle().test_call("change", work).unwrap();
+        moe.actor.handle().wake();
+        moe.host(|h| {
+            h.sessions
+                .iter()
+                .map(|s| (s.key.clone(), s.queued.len()))
+                .collect::<Vec<_>>()
+        })
+    };
+    change(|s| {
+        s.running = true;
+        s.transcript_loaded = true;
+        s.t.items = vec![wants_to_run(), asks_a_form(), wants_to_run()].into();
+    });
+    p.w.send(Event::Open(one.clone()));
+    p.until("the conversation at work", |w| {
+        w.model.running() && w.model.asks().is_some()
+    });
+    let waits = || {
+        let all = change(|_| ());
+        all.iter().find(|s| s.0 == one).unwrap().1
+    };
+
+    // Answers, the oldest first.
+    p.w.send(Event::Reply(Reply::Option(0)));
+    p.taken("a permission");
+    p.until("the form", |w| {
+        w.model.asks().is_some_and(|(at, _)| at == 1)
+    });
+    p.w.send(Event::Reply(Reply::Pick(1)));
+    p.w.send(Event::Reply(Reply::Next));
+    p.w.send(Event::Reply(Reply::Skip));
+    p.taken("a form");
+    p.until("the last", |w| {
+        w.model.asks().is_some_and(|(at, _)| at == 2)
+    });
+    p.w.send(Event::Reply(Reply::Remember(Remember::Never)));
+    p.taken("a rule");
+    p.until("nothing asked", |w| w.model.asks().is_none());
+    let answers = {
+        let (_, c) = p.w.model.conversation().unwrap();
+        let all = c.load.shown().unwrap().items.iter();
+        all.filter_map(|i| match i {
+            Item::Permission(Permission { answer, .. }) => answer.clone(),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(answers.len(), 3, "{answers:?}");
+    assert_eq!(answers[0], "Permitir uma vez");
+    // The Host tells them by the name of the question.
+    assert!(answers[1].ends_with(" · Verde"), "{answers:?}");
+
+    // A message waits, comes back to be changed, and the stop takes it back too.
+    p.w.write("olá, à ação");
+    p.w.send(Event::Submit(true));
+    p.taken("a message");
+    assert_eq!(waits(), 1);
+    let queued = |w: &Bare| w.model.queue.shown().and_then(|q| q.first()).map(|m| m.id);
+    p.until("the queue", |w| queued(w).is_some());
+    p.w.send(Event::Write(moe_proto::Command::ActOnQueued {
+        session_id: one.clone(),
+        message: queued(&p.w).unwrap(),
+        action: QueuedAction::Edit,
+    }));
+    p.taken("a message taken back");
+    let written = |w: &Bare| w.model.draft().map(|d| d.text.text.clone());
+    assert_eq!(written(&p.w).as_deref(), Some("olá, à ação"));
+    assert_eq!(waits(), 0);
+    p.w.send(Event::Submit(true));
+    p.taken("the message again");
+    p.until("the queue again", |w| queued(w).is_some());
+    p.w.send(Event::Halt);
+    p.taken("the stop, with a message that waits");
+    assert_eq!(written(&p.w).as_deref(), Some("olá, à ação"));
+    p.until("no queue", |w| queued(w).is_none());
+    p.w.send(Event::Halt);
+    p.taken("the stop");
+}

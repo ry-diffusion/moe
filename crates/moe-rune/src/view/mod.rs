@@ -19,15 +19,18 @@ use crate::model::{Event, Patience, Read};
 use crate::tree::{Mark, card_of, folder, mark, project_name, project_of};
 use crate::writes::End;
 
+pub(crate) mod composer;
 mod conversation;
 pub mod github;
 mod project;
 mod session;
 mod sidebar;
 mod talk;
+pub(crate) use talk::ask::meet;
 
 pub(crate) use conversation::talk_key;
 pub(crate) use sidebar::arrows;
+pub(crate) use talk::{is_group, typed};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.reduce_motion {
@@ -59,6 +62,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     dialogs(s, &k, &mut layer, cx.window_size());
     row_menu(s, &k, &mut layer);
     talk::whole(s, &k, &mut layer, cx.window_size());
+    talk::over(s, &k, &mut layer, cx.window_size(), moves.reduced);
     session::questions(s, &k, &mut layer, cx.window_size());
     project::over(s, &k, &mut layer, cx.window_size());
     told(s, &k, &mut layer);
@@ -211,6 +215,18 @@ fn refusal(s: &State, reason: Option<Reason>, said: &str) -> String {
         Some(Reason::AgentRefused) => s.i18n.t("why-agent-refused"),
         Some(Reason::SuggestionGone) => s.i18n.t("why-suggestion-gone"),
         Some(Reason::CardWithPerson) => s.i18n.t("why-card-with-person"),
+        Some(Reason::MessageNotFound) => s.i18n.t("why-message-gone"),
+        Some(Reason::TurnRunning) => s.i18n.t("why-turn-running"),
+        Some(Reason::CheckpointMissing) => s.i18n.t("why-no-checkpoint"),
+        // Which file and why is only in what the Host says.
+        Some(Reason::FilesNotRestored) => {
+            format!("{}. {said}", s.i18n.t("rewind-files-failed"))
+        }
+        Some(Reason::ArtifactNotFound) => s.i18n.t("why-artifact-gone"),
+        Some(Reason::ArtifactNotOpenable) => s.i18n.t("why-artifact-kind"),
+        Some(Reason::TaskNotFound) => s.i18n.t("why-task-gone"),
+        Some(Reason::TaskNotCancellable) => s.i18n.t("why-task-over"),
+        Some(Reason::WatcherNotFound) => s.i18n.t("why-watch-gone"),
         _ => said.to_string(),
     }
 }
@@ -299,6 +315,9 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Picture(_)
         | Read::Logo(_)
         | Read::Tasks(_)
+        | Read::Found(..)
+        | Read::Output(..)
+        | Read::File(_)
         | Read::Queue(_) => "read-retry",
         Read::Github(_) => "github-retry",
         Read::DryRun(_) => "dry-run-retry",

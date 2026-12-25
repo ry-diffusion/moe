@@ -577,13 +577,19 @@ fn draw(
                 _ if times.failed => Some(Sign::Dot(Tone::Danger)),
                 _ => sign_of(*mark),
             };
+            // The second line of a card's agent writes only what asks for an action, as the current one does; the dot says the rest,
+            // and the name read out keeps the word.
+            let failed = *worker && times.failed && !matches!(mark, Mark::Working | Mark::Waiting);
+            let calls = waits
+                .then_some(words)
+                .or_else(|| failed.then(|| i.t("rune-failed-mark")));
             TreeRow {
+                failed,
                 sign: sign.or(Some(Sign::Dot(still))),
                 model: model.as_deref().map(moe_core::text::model_label),
                 reset: reset.clone(),
                 ago: ago.clone(),
-                note: (*worker && !waits).then(|| words.clone()),
-                calls: waits.then_some(words),
+                calls,
                 ..TreeRow::new(of, title.clone())
             }
         }

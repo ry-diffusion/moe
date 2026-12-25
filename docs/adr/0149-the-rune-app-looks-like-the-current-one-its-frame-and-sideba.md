@@ -129,7 +129,7 @@ The places, measured in the drawn window by `the_frame_and_the_sidebar_have_the_
 
 ## Differences that stay
 
-- An agent's second line has the card's state in words, where the current one has the state's badge. An archived agent keeps its two lines.
+- An agent's second line has the card's code where the current one has the state's badge. As in the current one it writes no word for an ordinary state (the dot says it, and the name read out keeps it); only what asks for an action is written ("precisa de você", a failure). Nothing on that line is cut: the model leaves whole when those words or the usage limit are there, and the limit leaves when the words are. An archived agent keeps its two lines.
 - A session that finished and was not opened has a small check instead of the dot (from ADR 0145).
 - The reason in a notice wraps instead of being cut.
 - The sidebar is solid; the current one is slightly see-through on a Mac.

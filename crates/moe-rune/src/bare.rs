@@ -5,10 +5,11 @@ use moe_kit::WINDOW;
 use rune::{El, Env, Key, KeyEvent, Mods, Runtime, el};
 
 use crate::actions::{self, Action};
+use crate::acts;
 use crate::app::{State, Surface, app};
 use crate::commands;
-use crate::model::Event;
-use crate::view::{arrows, said};
+use crate::model::{Event, SEARCH_AFTER};
+use crate::view::{arrows, said, typed};
 use crate::{project, session};
 use moe_proto::Slot;
 
@@ -138,6 +139,41 @@ impl Bare {
             Some(Surface::EditProject) => project::save(s, tx.clock()),
             Some(Surface::NameGroup) => project::save_group(s, tx.clock()),
             other => panic!("{other:?} asks nothing"),
+        });
+        self.turn();
+    }
+
+    /// Writes this in the box of the open conversation, in place of what is there.
+    #[track_caller]
+    pub fn write(&mut self, words: &str) {
+        let draft = self.0.state.model.draft_mut();
+        let draft = draft.expect("no conversation is open");
+        draft.text.replace_text(words);
+    }
+
+    /// The answer of the question before a conversation goes back: with the files, or only what was said.
+    #[track_caller]
+    pub fn rewind(&mut self, files: bool) {
+        assert!(matches!(self.surface, Some(Surface::Rewind(_))));
+        self.0.update(|s, tx| acts::rewind(s, tx, files));
+        self.turn();
+    }
+
+    /// Types this in the search of the open conversation, and waits for what it has.
+    #[track_caller]
+    pub fn find_here(&mut self, words: &str) {
+        self.0.update(|s, tx| {
+            let (_, edit) = s.finding.as_mut().expect("the search is closed");
+            edit.replace_text(words);
+            acts::found_words(s, tx);
+        });
+        self.wait(SEARCH_AFTER);
+    }
+
+    /// A key while the search of the open conversation has the focus.
+    pub fn in_find(&mut self, key: Key, mods: Mods) {
+        self.0.update(|s, tx| {
+            typed(s, &KeyEvent { key, mods }, tx);
         });
         self.turn();
     }

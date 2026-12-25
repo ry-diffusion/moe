@@ -211,8 +211,28 @@ pub const WORD_FADE: f32 = 0.15;
 pub const LOOP_RATE: f32 = 30.0;
 /// The page above is asked for this long before the first row shows.
 pub const NEAR_TOP: f32 = z(600.0);
+/// The search in a conversation, and how strong the colour of a row it found is: the one the person is at, and the others.
+pub const FIND_W: f32 = z(310.0);
+pub const FOUND_FILL: [f32; 2] = [0.14, 0.06];
+pub const FOUND_LINE: [f32; 2] = [0.55, 0.22];
 /// Your message's bubble is at most this wide.
 pub const BUBBLE_W: f32 = z(512.0);
+// The box where a message is written: `composer.rs`.
+/// The send button with nothing to send, and the light over it under the pointer.
+pub const OFF_FILL: f32 = 0.5;
+pub const OFF_INK: f32 = 0.55;
+pub const SOLID_HOVER: f32 = 0.12;
+/// A permission shows this much of the command, a form this many rows, before they scroll (`ask.rs`, `chat_look.rs`).
+pub const ASK_BODY_H: f32 = z(240.0);
+pub const ASK_FADE: f32 = z(28.0);
+pub const ASK_ROWS_H: f32 = 6.5 * ROW_LIST;
+/// The name of an option has at most this share of its row.
+pub const ASK_NAME: f32 = 0.6;
+pub const ASK_RING: f32 = 0.60;
+pub const ASK_BUTTON_H: f32 = z(24.0);
+/// The accent over the box while files are dragged over it.
+pub const OVER_FILL: f32 = 0.06;
+
 /// A guess for a row not measured yet; Rune corrects it when the row is laid out.
 pub const MESSAGE_H: f32 = z(60.0);
 /// The strip kept free under a conversation, where the floating surface shows up without covering a word.
@@ -720,6 +740,12 @@ mod tests {
             "chat.rs",
             "-> f32 {\n    if first {\n        ",
             TALK_TOP,
+        ),
+        (
+            "find bar",
+            "chat.rs",
+            ".right(z(SP_4))\n                .w(z(",
+            FIND_W,
         ),
         ("bubble", "chat_look.rs", "USER_MAX_W: f32 = ", BUBBLE_W),
         (

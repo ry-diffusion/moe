@@ -449,6 +449,9 @@ pub fn alive(pid: u32) -> bool {
     }
 }
 
+/// A runner writes its pid the moment it starts; without one after this long there is none.
+const NEVER_STARTED_SECS: i64 = 60;
+
 /// One look at every tracked run: what changed since the last look. A runner that died without ending its run is marked failed here.
 pub fn poll(now: i64) -> Vec<Event> {
     let mut events = Vec::new();
@@ -456,11 +459,14 @@ pub fn poll(now: i64) -> Vec<Event> {
     with_tracked(|m| {
         for t in m.values_mut() {
             let Some(mut r) = read_record(&t.path) else { continue };
-            // A runner that is gone left its run unfinished: it failed (a reboot, a kill -9).
-            if !r.state.ended() && r.pid.is_some_and(|p| !alive(p)) && now - r.created > 2 {
+            // A runner that is gone left its run unfinished: it failed (a reboot, a kill -9). One that never started wrote no pid (MOE-1218).
+            let age = now - r.created;
+            let gone = r.pid.map_or(age > NEVER_STARTED_SECS, |p| age > 2 && !alive(p));
+            if !r.state.ended() && gone {
                 r.state = State::Failed;
                 r.ended = Some(now);
-                r.errors = vec!["the task's runner process ended without finishing it (killed?)".into()];
+                let how = if r.pid.is_some() { "ended without finishing it (killed?)" } else { "never started" };
+                r.errors = vec![format!("the task's runner process {how}")];
                 let _ = write_record(&r);
                 let _ = std::fs::write(Path::new(&r.summary), moe_core::tasks::record::summary_text(&r, now));
             }

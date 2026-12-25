@@ -334,7 +334,13 @@ pub fn tree_row(
         .group_color(lit)
         .truncate()
         .shrink();
-    let calls = r.calls.as_ref().map(|s| small(s, k.c.warning.fg));
+    // A card's agent that failed says so in the colour of its dot.
+    let called = if r.failed && matches!(r.of, Of::Agent(_)) {
+        k.c.danger.fg
+    } else {
+        k.c.warning.fg
+    };
+    let calls = r.calls.as_ref().map(|s| small(s, called));
     let note = r.note.as_ref().map(|s| small(s, k.c.text_faint));
     let sign = r.sign.map(|s| sign(k, s));
     let faint = if r.selected || r.picked {
@@ -343,7 +349,6 @@ pub fn tree_row(
         k.c.text_faint
     };
     let ago = r.ago.as_ref().map(|s| small(s, faint));
-    // The model is whole: on an agent's second line the words of its state give the room.
     let model = r.model.as_ref().map(|s| small(s, faint));
     let reset = r.reset.as_ref().map(|s| {
         let clock = icon(&icons::CLOCK, RESET_ICON)
@@ -376,14 +381,18 @@ pub fn tree_row(
                 .children(end)
         }
         Of::Agent(_) => {
-            let under = line()
+            // No word of this line is ever cut: what does not fit leaves whole. The model gives way to words that call and to the
+            // limit, and the limit gives way to the words.
+            let model = model.filter(|_| calls.is_none() && reset.is_none());
+            let reset = reset.filter(|_| calls.is_none());
+            let about = row()
+                .grow(1.0)
+                .gap(SP_2)
+                .items_center()
                 .children(model)
                 .children(end)
-                .children(reset)
-                .child(el().grow(1.0))
-                .children(calls.map(|words| words.truncate().min_w(0.0).shrink()))
-                .children(note.map(|words| words.truncate().min_w(0.0).shrink()))
-                .children(ago);
+                .children(reset);
+            let under = line().child(about).children(calls).children(ago);
             let words = col()
                 .grow(1.0)
                 .shrink()

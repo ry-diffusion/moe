@@ -5,7 +5,7 @@ use color_eyre::eyre::{Result, eyre};
 use moe_host::ws_client::WsConfig;
 use moe_i18n::{I18n, Lang};
 use moe_rune::app::{State, app};
-use moe_rune_app::{connection, pair_to_read, this_computer};
+use moe_rune_app::{connection, disk, open, pair_to_read, this_computer};
 
 const USAGE: &str = "usage: moe-rune [<listener address> <pairing address> <pairing code>]...
 With no arguments it connects to the Moe on this computer. Each group of three adds the Moe of another machine: there, Settings, Remote, Pair device (Read), then Accept connections. Each start pairs a new device; revoke it there afterwards.";
@@ -27,6 +27,8 @@ fn main() -> Result<()> {
         let cfg = WsConfig::new(&host[0], pair_to_read(&host[1], &host[2])?);
         connections.push(connection(cfg));
     }
-    app(State::new(lang, connections)).run();
+    let mut state = State::new(lang, connections);
+    state.disk = disk(open);
+    app(state).run();
     Ok(())
 }

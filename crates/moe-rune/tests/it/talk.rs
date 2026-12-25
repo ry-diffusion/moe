@@ -1,6 +1,7 @@
 //! What a conversation shows, each kind of item in its states, and that what is being read stays where it is. The words are the ones the
 //! current interface shows for the same items (`moe-ui`: `items.rs`, `tools.rs`, `task_card.rs`), written here so that neither can drift.
 
+use moe_kit::SP_3;
 use moe_proto::{Command, Event, Item, QueuedAction, SessionStatus};
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{ITEMS, Scenario, TestHost, window as state_of};
@@ -303,7 +304,10 @@ fn an_older_page_comes_in_above_without_moving_what_is_read() {
     host.set(Scenario::Ready);
     host.release(false);
     run(&mut rt, 1.0);
-    assert_eq!(rect(&rt, &row), was, "{row} moved");
+    // The layout rounds to 1/64 of a pixel.
+    let is = rect(&rt, &row);
+    let still = is.iter().zip(was).all(|(is, was)| (is - was).abs() < 0.05);
+    assert!(still, "{row} moved: {was:?} {is:?}");
     let above = |e: &rune::ElementInfo| {
         let n = e.key.as_deref().and_then(|k| k.strip_prefix("item-"));
         n.and_then(|n| n.parse::<usize>().ok())
@@ -476,9 +480,32 @@ fn a_step_can_be_seen_whole_in_a_dialog() {
         &rt,
         &["whole-part-11-0", "whole-part-11-1", "whole-copy-11-1"],
     );
+    keeps_a_margin(&rt, "step-dialog", "whole-part-11-0");
     rt.key(rune::KeyEvent::from(rune::Key::Escape));
     run(&mut rt, 1.0);
     says_none(&rt, &["whole-part-11-0"]);
+}
+
+/// The words of a dialog do not touch its sides.
+#[track_caller]
+fn keeps_a_margin(rt: &Runtime<State>, dialog: &str, part: &str) {
+    let ([x, _, w, _], [from, _, wide, _]) = (rect(rt, dialog), rect(rt, part));
+    assert!(
+        from >= x + SP_3 && from + wide <= x + w - SP_3,
+        "{part} at {from}, {wide} wide, in {dialog} at {x}, {w} wide"
+    );
+}
+
+#[test]
+fn the_log_of_a_run_and_the_plan_keep_a_margin_in_their_dialogs() {
+    let mut rt = whole(Scenario::Cards);
+    rt.click("run-output-4");
+    run(&mut rt, 1.0);
+    keeps_a_margin(&rt, "output-dialog", "output-text");
+    let mut rt = whole(Scenario::Things);
+    rt.click("conversation-plan");
+    run(&mut rt, 1.0);
+    keeps_a_margin(&rt, "plan-dialog", "chapter-0");
 }
 
 #[test]

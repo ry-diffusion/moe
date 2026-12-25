@@ -36,7 +36,7 @@ fn click(rt: &mut Runtime<State>, key: &str, at: &str) {
 #[test]
 fn the_menus_and_dialogs_open_and_close_and_keep_the_rules_of_the_screen() {
     let project = "project-more-/exemplo/proj-a";
-    let stops: [&[&str]; 18] = [
+    let stops: [&[&str]; 20] = [
         &["filter"],
         &["search"],
         &["help"],
@@ -45,6 +45,8 @@ fn the_menus_and_dialogs_open_and_close_and_keep_the_rules_of_the_screen() {
         &["new"],
         &["new", "new-group"],
         &["open-in"],
+        &["detail"],
+        &["conversation-plan"],
         &["talk-more"],
         &["talk-more", "talk-delete"],
         &["talk-more", "talk-github"],

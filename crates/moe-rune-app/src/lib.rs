@@ -4,13 +4,16 @@
 //! with a one-time code, so the device token stays in this process's memory: never on disk, in the environment or on screen.
 
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use color_eyre::eyre::{Result, WrapErr, bail};
+use moe_core::present::{check, copy_checked, free_name};
 use moe_host::ws_client::{Secret, WsClient, WsConfig};
 use moe_proto::pair::{PairFrame, PairRequest, PairedFrame};
+use moe_rune::acts::{Disk, Job, To};
 use moe_rune::app::Connection;
 use tungstenite::Message;
 
@@ -60,6 +63,60 @@ fn open_moe() {
         });
     if let Err(error) = started {
         tracing::warn!(%error, "no thread to open Moe on");
+    }
+}
+
+/// The system's own program for this file.
+pub fn open(path: &Path) -> std::io::Result<()> {
+    moe_host::platform::open_path(path.as_os_str())
+}
+
+/// What the window may do with files here. The paths come from what an agent wrote, so each one passes the rule of delivered files again
+/// (`moe_core::present`); a name is only ever a name.
+pub fn disk(open: fn(&Path) -> std::io::Result<()>) -> Disk {
+    let downloads = std::env::home_dir().map(|h| h.join("Downloads"));
+    let downloads = downloads
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    let under = downloads.clone();
+    let place = move |to: To| match to {
+        To::At(path) => path,
+        To::Downloads(name) => free_name(&under, only_name(&name)),
+    };
+    let said = |e: std::io::Error| e.to_string();
+    let does = move |job| match job {
+        Job::Open { root, path } => {
+            let (real, _) = check(&root, &path).map_err(|e| e.to_string())?;
+            open(&real).map_err(said)
+        }
+        Job::Show { name, bytes } => {
+            let dir = std::env::temp_dir().join("moe-images");
+            std::fs::create_dir_all(&dir).map_err(said)?;
+            let path = free_name(&dir, only_name(&name));
+            std::fs::write(&path, bytes).map_err(said)?;
+            open(&path).map_err(said)
+        }
+        Job::Copy { root, files } => {
+            for (path, to) in files {
+                copy_checked(&root, &path, &place(to))?;
+            }
+            Ok(())
+        }
+        Job::Write { bytes, to } => std::fs::write(place(to), bytes).map_err(said),
+    };
+    Disk {
+        downloads: Some(downloads),
+        does: Arc::new(does),
+    }
+}
+
+/// The last part of it, so it never leaves the folder it is put in.
+fn only_name(name: &str) -> &str {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    if matches!(last, "" | "." | "..") {
+        "moe"
+    } else {
+        last
     }
 }
 

@@ -7,12 +7,12 @@ use moe_core::ToolStatus;
 use moe_i18n::Lang;
 use moe_proto::client::{Client, Link};
 use moe_proto::{
-    BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Envelope, ErrorCode, Event,
-    GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item, Lane, LayoutOp, Markdown, Notice,
-    NoticesReply, PROTOCOL, PlanStatus, PlanStep, ProjectsReply, ProtoError, QueuedAction,
-    QueuedMessage, Reason, Reply, RequestId, ReviewFile, SearchHit, SearchHits, SessionDigest,
-    SessionInfo, SessionPlace, SessionStarted, SessionStatus, SessionsReply, SidebarLayout,
-    TranscriptPage,
+    BoardSnapshotReply, BranchesReply, CardView, Command, Composer, Delivered, Draft, Envelope,
+    ErrorCode, Event, FoundItems, GithubBoard, GithubPreview, GithubStatus, IndexedItem, Item,
+    Lane, LayoutOp, Markdown, MessageReply, Notice, NoticesReply, PROTOCOL, PlanStatus, PlanStep,
+    ProjectsReply, ProtoError, QueuedAction, QueuedMessage, Reason, Reply, RequestId, ReviewFile,
+    SearchHit, SearchHits, SessionDigest, SessionInfo, SessionPlace, SessionStarted, SessionStatus,
+    SessionsReply, SidebarLayout, TaskOutput, TranscriptPage, Watch,
 };
 use rune::Waker;
 
@@ -20,7 +20,7 @@ use crate::app::{Connection, State};
 use crate::talk::Mark;
 
 mod kinds;
-pub use kinds::{run, run_ended, tool};
+pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};
 
 /// The length of the made-up conversation, and what the scrolling is measured on.
 pub const ITEMS: usize = 5_000;
@@ -57,6 +57,9 @@ pub enum Scenario {
     /// The one where it was asked, with messages that wait for the agent; and a chat with several participants.
     Queue,
     Group,
+    /// The agent waits for a permission, or for the answers of a form.
+    Permission,
+    Form,
     /// The page above the first one never comes, or is refused.
     OlderNoAnswer,
     OlderFails,
@@ -70,6 +73,8 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::Cards => kinds::cards(),
         Scenario::Things => kinds::things(),
         Scenario::Thinking | Scenario::Queue => kinds::thinking(),
+        Scenario::Permission => [kinds::thinking(), vec![kinds::wants_to_run()]].concat(),
+        Scenario::Form => [kinds::thinking(), vec![kinds::asks_a_form()]].concat(),
         Scenario::Starting => kinds::thinking().drain(..3).collect(),
         Scenario::Group => kinds::group(),
         _ => (0..ITEMS).map(item).collect(),
@@ -285,6 +290,23 @@ pub(crate) fn act(s: &mut State, here: bool, then: fn(&mut State, f64)) {
     s.once_listed = Some(then);
 }
 
+/// The words are searched for in the open conversation.
+pub(crate) fn finds(s: &mut State, now: f64, words: &str) {
+    s.finding = Some((session_key(0), rune::TextEdit::new(words)));
+    s.send(now, crate::model::Event::FindHere(words.into()));
+}
+
+/// The picture the agent delivered is over the window.
+pub(crate) fn shows_picture(s: &mut State, now: f64) {
+    let all = crate::acts::gallery(s).into_iter();
+    let mut delivered = all.filter(|(_, name)| name.as_deref() == Some("tela.svg"));
+    if let Some((picture, _)) = delivered.next() {
+        s.viewing = Some(picture.clone());
+        s.surface = Some(crate::app::Surface::Picture);
+        s.send(now, crate::model::Event::Show(picture));
+    }
+}
+
 /// The menu of the project or the group on this row.
 pub(crate) fn menu_of(s: &mut State, row: &str) {
     crate::project::ask(s, row, None);
@@ -359,6 +381,10 @@ struct Inner {
     notices: Vec<Notice>,
     /// What waits for the agent of every session.
     queue: Vec<QueuedMessage>,
+    /// The pull requests every session waits for.
+    watches: Vec<Watch>,
+    /// The last thing an agent asked, and where.
+    asked: Option<(usize, Item)>,
     /// The writes that arrived.
     wrote: Vec<Command>,
 }
@@ -388,6 +414,16 @@ fn is_write(cmd: &Command) -> bool {
             | Command::SetGithubBoard { .. }
             | Command::SendSuggestion { .. }
             | Command::ActOnQueued { .. }
+            | Command::ForkSessionAt { .. }
+            | Command::RewindSession { .. }
+            | Command::RetryMessage { .. }
+            | Command::EditMessage { .. }
+            | Command::OpenArtifact { .. }
+            | Command::CancelTask { .. }
+            | Command::CancelWatch { .. }
+            | Command::Send { .. }
+            | Command::AnswerPermission { .. }
+            | Command::Cancel { .. }
     )
 }
 
@@ -403,6 +439,20 @@ impl TestHost {
                 kinds::queue()
             } else {
                 Vec::new()
+            },
+            watches: if scenario == Scenario::Cards {
+                vec![Watch {
+                    id: "w1".into(),
+                    target: "exemplo/proj-a#7".into(),
+                    state: "watching".into(),
+                }]
+            } else {
+                Vec::new()
+            },
+            asked: {
+                let all = transcript(scenario).into_iter().enumerate();
+                all.filter(|(_, i)| matches!(i, Item::Permission(p) if p.answer.is_none()))
+                    .last()
             },
             wrote: Vec::new(),
             scenario,
@@ -498,7 +548,15 @@ impl TestHost {
 
     /// A live event.
     pub fn emit(&self, event: Event) {
-        self.with(|h| h.push(1, event));
+        self.with(|h| {
+            if let Event::ItemAppended { index, item, .. } | Event::ItemUpdated { index, item, .. } =
+                &event
+                && matches!(item, Item::Permission(_))
+            {
+                h.asked = Some((*index, item.clone()));
+            }
+            h.push(1, event);
+        });
     }
 
     pub fn connected(&self) -> usize {
@@ -599,7 +657,7 @@ impl Inner {
                 suggestion: None,
                 asleep_until: None,
                 queued: self.queue.clone(),
-                watches: vec![],
+                watches: self.watches.clone(),
             }
             .into()),
             _ => answer(cmd, self.scenario),
@@ -623,6 +681,7 @@ impl Inner {
         match cmd {
             Command::NewSession { .. }
             | Command::ForkSession { .. }
+            | Command::ForkSessionAt { .. }
             | Command::NewProject { .. }
             | Command::StartOrchestrator { .. } => {
                 let old = of.map(|at| self.sessions[at].clone());
@@ -654,6 +713,22 @@ impl Inner {
                 }
                 .into())
             }
+            // The conversation of a scenario never changes; what the real Host does to it is tested over the real one.
+            Command::RewindSession { index, .. } | Command::EditMessage { index, .. } => {
+                match transcript(self.scenario).into_iter().nth(*index) {
+                    Some(Item::User { text, .. }) => Ok(Draft {
+                        text,
+                        images: vec![],
+                        files: vec![],
+                    }
+                    .into()),
+                    _ => Err(refusal(cmd)),
+                }
+            }
+            Command::CancelWatch { watch, .. } => {
+                self.watches.retain(|w| w.id != *watch);
+                Ok(Reply::Ack)
+            }
             Command::ExportSession { session_id } => Ok(Markdown {
                 markdown: format!("# {session_id}\n\nTexto de exemplo.\n"),
             }
@@ -670,18 +745,104 @@ impl Inner {
             Command::ActOnQueued {
                 message, action, ..
             } => {
+                let mut reply = Reply::Ack;
                 match action {
+                    QueuedAction::Edit => {
+                        let at = self.queue.iter().position(|m| m.id == *message);
+                        let taken = at.map(|at| self.queue.remove(at));
+                        reply = Draft {
+                            text: taken.map(|m| m.text).unwrap_or_default(),
+                            images: vec![],
+                            files: vec![],
+                        }
+                        .into();
+                    }
                     QueuedAction::SendNow => {
                         let mut all = self.queue.iter_mut();
                         if let Some(m) = all.find(|m| m.id == *message) {
                             m.steering = true;
                         }
                     }
-                    QueuedAction::Edit | QueuedAction::Remove => {
+                    QueuedAction::Remove => {
                         self.queue.retain(|m| m.id != *message);
                     }
                 }
+                Ok(reply)
+            }
+            // At work, the message waits; otherwise it is the next item.
+            Command::Send {
+                session_id,
+                message,
+                files,
+                images,
+                ..
+            } => {
+                let works = of.is_some_and(|at| self.sessions[at].status == SessionStatus::Running);
+                let delivery = if works { "queued" } else { "sent" };
+                if works {
+                    self.queue.push(QueuedMessage {
+                        id: 100 + self.queue.len() as u64,
+                        text: message.clone(),
+                        images: images.len(),
+                        files: files.len(),
+                        system: None,
+                        steering: false,
+                        changing: false,
+                    });
+                } else {
+                    let item = Item::User {
+                        text: message.clone(),
+                        images: vec![],
+                        files: files.clone(),
+                        at: 0,
+                        system: None,
+                    };
+                    let index = transcript(self.scenario).len();
+                    let session_id = session_id.clone();
+                    self.push(
+                        1,
+                        Event::ItemAppended {
+                            session_id,
+                            index,
+                            item,
+                        },
+                    );
+                }
+                Ok(Delivered {
+                    delivery: delivery.into(),
+                    message: String::new(),
+                }
+                .into())
+            }
+            // The real one tells the answer before it says yes.
+            Command::AnswerPermission {
+                session_id, index, ..
+            } => {
+                let asked = self.asked.take_if(|(at, _)| at == index);
+                if let Some((index, Item::Permission(mut p))) = asked {
+                    p.answer = Some("Respondido".into());
+                    let (session_id, item) = (session_id.clone(), Item::Permission(p));
+                    self.push(
+                        1,
+                        Event::ItemUpdated {
+                            session_id,
+                            index,
+                            item,
+                        },
+                    );
+                }
                 Ok(Reply::Ack)
+            }
+            Command::Cancel { .. } => {
+                if let Some(at) = of {
+                    self.sessions[at].status = SessionStatus::Idle;
+                    let session = self.sessions[at].clone();
+                    self.push(1, Event::SessionUpserted { session });
+                }
+                Ok(MessageReply {
+                    message: String::new(),
+                }
+                .into())
             }
             Command::SendSuggestion { session_id, index } => {
                 if let Some(Item::Orchestrator { decision, .. }) =
@@ -757,6 +918,16 @@ fn refusal(cmd: &Command) -> ProtoError {
         Command::NewSession { .. } => (ErrorCode::BadRequest, Reason::FolderMissing),
         Command::PromoteOrchestrator { .. } => (ErrorCode::Conflict, Reason::OrchestratorExists),
         Command::OpenFolder { .. } => (ErrorCode::NotFound, Reason::AppMissing),
+        Command::RewindSession { files: true, .. } => {
+            (ErrorCode::NotFound, Reason::CheckpointMissing)
+        }
+        Command::RetryMessage { .. } => (ErrorCode::Conflict, Reason::TurnRunning),
+        Command::ForkSessionAt { .. }
+        | Command::EditMessage { .. }
+        | Command::RewindSession { .. } => (ErrorCode::NotFound, Reason::MessageNotFound),
+        Command::OpenArtifact { .. } => (ErrorCode::BadRequest, Reason::ArtifactNotOpenable),
+        Command::CancelTask { .. } => (ErrorCode::Conflict, Reason::TaskNotCancellable),
+        Command::CancelWatch { .. } => (ErrorCode::NotFound, Reason::WatcherNotFound),
         _ => (ErrorCode::NotFound, Reason::SessionNotFound),
     };
     ProtoError::because(code, reason, "refused by the made-up Host")
@@ -880,6 +1051,25 @@ pub fn answer(cmd: &Command, scenario: Scenario) -> Result<Reply, ProtoError> {
             .into())
         }
         (Command::GetBlob { .. }, _) => Ok(kinds::blob().into()),
+        (Command::FindInSession { .. }, Scenario::SearchFails) => {
+            Err(ProtoError::new(ErrorCode::Internal, "falha de exemplo"))
+        }
+        (Command::FindInSession { query, .. }, _) => {
+            let has = |item: &Item| match item {
+                Item::User { text, .. } | Item::Agent { text, .. } => {
+                    text.to_lowercase().contains(&query.to_lowercase())
+                }
+                _ => false,
+            };
+            let all = transcript(scenario).into_iter().enumerate();
+            let indexes = all.filter(|(_, i)| has(i)).map(|(n, _)| n).collect();
+            Ok(FoundItems { indexes }.into())
+        }
+        (Command::ReadTaskOutput { .. }, _) => Ok(TaskOutput {
+            text: "   Compiling loja v0.1.0\n     Running tests\ntest vitrine ... ok\n".into(),
+            truncated: true,
+        }
+        .into()),
         (Command::ListTasks { .. }, _) => Ok(kinds::runs().into()),
         (Command::BoardSnapshot { .. }, _) => Ok(BoardSnapshotReply {
             version: 1,

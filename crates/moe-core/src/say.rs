@@ -19,6 +19,28 @@ pub fn legacy_error_text(text: &str) -> Option<&str> {
     (before == after && !after.is_empty()).then_some(after)
 }
 
+/// How much of the work the chat shows (Claude's "transcript view"). What the person opened or closed (`turned`) is the other way round from
+/// what the view does by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TranscriptView {
+    #[default]
+    Normal,
+    /// Thinking stays open.
+    Thinking,
+    /// Thinking and every step group stay open.
+    Verbose,
+}
+
+impl TranscriptView {
+    pub fn thought_is_open(self, writing: bool, turned: bool) -> bool {
+        (writing || self != Self::Normal) != turned
+    }
+
+    pub fn steps_are_open(self, turned: bool) -> bool {
+        (self == Self::Verbose) != turned
+    }
+}
+
 /// Lines of a message of yours that stay visible while it is cut.
 pub const CUT_LINES: f32 = 9.5;
 
