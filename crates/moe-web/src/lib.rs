@@ -136,6 +136,34 @@ const PICK_STOP_JS: &str = "if(window.__moePickStop){window.__moePickStop();}";
 pub enum Error {
     #[error("webview: {0}")]
     Wry(#[from] wry::Error),
+    #[error("not an address: {0}")]
+    Address(String),
+    #[error("the web view failed")]
+    Fell,
+}
+
+/// `wry` unwraps what the system gives it, and is called from callbacks of the system, where a panic ends the whole app. No page is worth that.
+fn held<T>(call: impl FnOnce() -> Result<T>) -> Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).unwrap_or(Err(Error::Fell))
+}
+
+/// The address, when the system takes it for one: for any other, `wry` panics.
+fn checked(url: String) -> Result<String> {
+    #[cfg(target_os = "macos")]
+    if objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(&url)).is_none() {
+        return Err(Error::Address(url));
+    }
+    Ok(url)
+}
+
+/// How far the page that was asked for is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Opening {
+    /// On its way: how much of it is here, from 0 to 1.
+    Goes(f32),
+    There,
+    /// Nobody answered, or what draws it died.
+    Failed,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -170,6 +198,11 @@ pub struct Web {
     picked: Arc<Mutex<Vec<PickedElement>>>,
     pick_cancelled: Arc<AtomicBool>,
     pick_active: Arc<AtomicBool>,
+    /// The last page that was asked for, and whether it ended loading.
+    asked: Mutex<String>,
+    ended: Arc<AtomicBool>,
+    /// The process that draws the page died.
+    died: Arc<AtomicBool>,
 }
 
 /// Handles one IPC message from the page. Pick messages are dropped unless pick mode is active:
@@ -195,6 +228,8 @@ impl Web {
 
     /// The same; `news` is called when the page changes and when an element is picked, so nobody has to ask over and over.
     pub fn telling(parent: &impl HasWindowHandle, bounds: Rect, url: &str, news: impl Fn() + Clone + 'static) -> Result<Web> {
+        #[cfg(target_os = "macos")]
+        let told = news.clone();
         let current = Arc::new(Mutex::new(None));
         let seen = current.clone();
         let picked = Arc::new(Mutex::new(Vec::new()));
@@ -203,13 +238,19 @@ impl Web {
         let cancel_tx = pick_cancelled.clone();
         let pick_active = Arc::new(AtomicBool::new(false));
         let active_rx = pick_active.clone();
-        let url = normalize_url(url);
+        let url = checked(normalize_url(url))?;
         tracing::debug!(%url, "opening embedded browser");
         let loaded = news.clone();
-        let view = WebViewBuilder::new()
+        let ended = Arc::new(AtomicBool::new(false));
+        let died = Arc::new(AtomicBool::new(false));
+        let ends = ended.clone();
+        let builder = WebViewBuilder::new()
             .with_bounds(bounds.into())
             .with_url(&url)
-            .with_on_page_load_handler(move |_, u| {
+            .with_on_page_load_handler(move |event, u| {
+                if matches!(event, wry::PageLoadEvent::Finished) {
+                    ends.store(true, Ordering::Relaxed);
+                }
                 if let Ok(mut g) = seen.lock() {
                     *g = Some(u);
                 }
@@ -218,9 +259,18 @@ impl Web {
             .with_ipc_handler(move |req| {
                 handle_ipc(req.body().as_str(), &active_rx, &cancel_tx, &picked_tx);
                 news();
+            });
+        #[cfg(target_os = "macos")]
+        let builder = {
+            use wry::WebViewBuilderExtDarwin;
+            let (dies, told) = (died.clone(), told);
+            builder.with_on_web_content_process_terminate_handler(move || {
+                dies.store(true, Ordering::Relaxed);
+                told();
             })
-            .build_as_child(parent)?;
-        Ok(Web { view, url: current, picked, pick_cancelled, pick_active })
+        };
+        let view = held(|| Ok(builder.build_as_child(parent)?))?;
+        Ok(Web { view, url: current, picked, pick_cancelled, pick_active, asked: Mutex::new(url), ended, died })
     }
 
     pub fn set_bounds(&self, bounds: Rect) {
@@ -229,11 +279,40 @@ impl Web {
         }
     }
 
-    pub fn load(&self, url: &str) {
-        let url = normalize_url(url);
-        if let Err(e) = self.view.load_url(&url) {
-            tracing::warn!(error = %e, %url, "load failed");
+    /// An error when it cannot even try.
+    pub fn load(&self, url: &str) -> Result<()> {
+        let url = checked(normalize_url(url))?;
+        self.ended.store(false, Ordering::Relaxed);
+        self.died.store(false, Ordering::Relaxed);
+        if let Ok(mut asked) = self.asked.lock() {
+            asked.clone_from(&url);
         }
+        held(|| Ok(self.view.load_url(&url)?))
+    }
+
+    /// How far the page last asked for is. Where the system does not say, it is there.
+    #[allow(unsafe_code)]
+    pub fn opening(&self) -> Opening {
+        if self.died.load(Ordering::Relaxed) {
+            return Opening::Failed;
+        }
+        #[cfg(target_os = "macos")]
+        if !self.ended.load(Ordering::Relaxed) {
+            use wry::WebViewExtMacOS;
+            let view = self.view.webview();
+            // SAFETY: a `Web` never leaves the main thread, and these only read.
+            let (loading, done, at) = unsafe { (view.isLoading(), view.estimatedProgress(), view.URL()) };
+            if loading {
+                return Opening::Goes(done as f32);
+            }
+            // Another part of the page that is open is a load that never ends.
+            let at = at.and_then(|at| at.absoluteString()).map(|at| at.to_string());
+            let same = |asked: &str| at.is_some_and(|at| at.trim_end_matches('/') == asked.trim_end_matches('/'));
+            if !self.asked.lock().is_ok_and(|asked| same(&asked)) {
+                return Opening::Failed;
+            }
+        }
+        Opening::There
     }
 
     pub fn back(&self) {
@@ -290,6 +369,18 @@ impl Web {
 
 #[cfg(test)]
 mod tests {
+    /// What crashed Moe on 2026-12-26: an address the system does not take.
+    #[test]
+    fn a_bad_address_is_an_error_and_never_a_panic() {
+        for bad in ["http://[", "https://a b:x/", "http://:::", "http://a:b:c", "https://%", "http://é\u{0}", "data:", "file:", "about:"] {
+            let _ = super::checked(super::normalize_url(bad));
+        }
+        #[cfg(target_os = "macos")]
+        assert!(matches!(super::checked("http://[".into()), Err(super::Error::Address(_))));
+        assert!(super::checked("https://example.com/a?b=c#d".into()).is_ok());
+        assert!(matches!(super::held::<()>(|| None.unwrap()), Err(super::Error::Fell)));
+    }
+
     #[test]
     fn parses_picked_payload_and_formats_for_composer() {
         assert_eq!(super::parse_picked_payload("other"), None);

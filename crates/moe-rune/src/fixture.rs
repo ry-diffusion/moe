@@ -154,6 +154,14 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         | Scenario::GroupNoAnswer
         | Scenario::NoBots
         | Scenario::GroupAlone => kinds::group(),
+        // As a Host leaves it: a turn that ended draws no row of its own.
+        Scenario::Asleep => {
+            let ended = Item::TurnEnd {
+                secs: 75,
+                stop: "end_turn".into(),
+            };
+            (0..ITEMS).map(item).chain([ended]).collect()
+        }
         _ => (0..ITEMS).map(item).collect(),
     }
 }
@@ -1364,7 +1372,7 @@ impl Inner {
                 }
                 Ok(reply)
             }
-            // At work, the message waits; otherwise it is the next item.
+            // At work or asleep, the message waits; otherwise it is the next item.
             Command::Send {
                 session_id,
                 message,
@@ -1373,8 +1381,10 @@ impl Inner {
                 ..
             } => {
                 let works = of.is_some_and(|at| self.sessions[at].status == SessionStatus::Running);
-                let delivery = if works { "queued" } else { "sent" };
-                if works {
+                // A Host holds what is sent while the account sleeps.
+                let waits = works || self.composer.asleep_until.is_some();
+                let delivery = if waits { "queued" } else { "sent" };
+                if waits {
                     self.queue.push(QueuedMessage {
                         id: 100 + self.queue.len() as u64,
                         text: message.clone(),

@@ -9,6 +9,7 @@ use rune_kit::{Kit, State};
 use crate::button::pressable;
 use crate::check::CUT;
 use crate::composer;
+use crate::motion::moves;
 use crate::talk::{code as talk_code, ink_icon, opened, scroll_box};
 use crate::tree::{caret, off_hover, on_hover};
 use crate::values::{
@@ -325,6 +326,24 @@ pub fn pick(k: &Kit, key: String, name: String, on: bool) -> El {
     };
     pressable(&key, k.focus_ring_state(look, 2.0, -2.0, false))
 }
+
+/// How much of a page on its way is here, in a line under the bar. Its room is always there, so the page never jumps.
+pub fn goes(k: &Kit, name: String, done: Option<f32>) -> El {
+    let line = done.map(|done| {
+        el().key("web-line")
+            .role("progressbar")
+            .label(name)
+            .h_full()
+            .w_frac(done.clamp(GOES_LEAST, 1.0))
+            .radius(SP_1 / 4.0)
+            .fill(k.c.text_accent)
+            .motion(moves(k).base())
+    });
+    row().w_full().h(SP_1 / 2.0).px(SP_2).children(line)
+}
+
+/// Of the line, so that a page that has just been asked for is seen on its way.
+const GOES_LEAST: f32 = 0.06;
 
 /// The page of a web view the program keeps, over all the room there is.
 pub fn page(slot: &NativeView) -> El {

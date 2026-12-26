@@ -19,7 +19,7 @@ use moe_i18n::Lang;
 use moe_proto::Command;
 use moe_rune::app::{State, app};
 use moe_rune::bare::Bare;
-use moe_rune::browser::{self, Go, Opens, Page, Picked};
+use moe_rune::browser::{self, Go, Opening, Opens, Page, Picked};
 use moe_rune::model::Event;
 use moe_rune::writes::End;
 use moe_rune_app::this_computer;
@@ -292,7 +292,12 @@ fn session_actions() {
 struct Blank;
 
 impl Page for Blank {
-    fn go(&self, _: Go) {}
+    fn go(&self, _: Go) -> Result<(), String> {
+        Ok(())
+    }
+    fn opening(&self) -> Opening {
+        Opening::There
+    }
     fn address(&self) -> Option<String> {
         None
     }

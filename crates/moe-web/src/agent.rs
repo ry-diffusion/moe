@@ -14,7 +14,7 @@ use objc2_web_kit::WKContentWorld;
 use raw_window_handle::HasWindowHandle;
 use wry::{NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder, WebViewExtMacOS};
 
-use crate::{Rect, Result};
+use crate::{Rect, Result, checked, held};
 
 const TOUCHED: &str = "moe-touch";
 /// Input of the person is `isTrusted`; what a script sends is not. A page can post this itself, which only holds the agent back.
@@ -86,7 +86,8 @@ impl AgentWeb {
         let taken = Arc::new(AtomicBool::new(false));
         let (touched, told) = (taken.clone(), news.clone());
         let (ended, no, heard) = (loaded.clone(), refused.clone(), log.clone());
-        let view = WebViewBuilder::new()
+        let url = checked(url.to_string())?;
+        let builder = WebViewBuilder::new()
             .with_bounds(Rect::SMALL.into())
             // Never the store of the person's pane.
             .with_incognito(true)
@@ -116,8 +117,8 @@ impl AgentWeb {
                     news();
                 }
             })
-            .with_url(url)
-            .build_as_child(parent)?;
+            .with_url(url);
+        let view = held(|| Ok(builder.build_as_child(parent)?))?;
         Ok(Self {
             view,
             loaded,
@@ -130,8 +131,10 @@ impl AgentWeb {
     pub fn load(&self, url: &str) {
         self.loaded.store(false, Ordering::Relaxed);
         *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        if let Err(e) = self.view.load_url(url) {
+        let went = checked(url.to_string()).and_then(|url| held(|| Ok(self.view.load_url(&url)?)));
+        if let Err(e) = went {
             tracing::warn!(error = %e, %url, "load failed");
+            *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(url.to_string());
         }
     }
 

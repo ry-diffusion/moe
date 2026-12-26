@@ -77,10 +77,10 @@ fn the_words_pass_under_the_box_and_end_right_above_it() {
             rows.count()
         };
         assert!(under(go) > 0 && under(frame) > 0, "{at}");
-        for key in ["floating", "composer"] {
-            let e = part(&rt, key).unwrap();
-            assert!(e.backdrop_blur > 0.0 && e.fill.a < 1.0, "{at}: {key}");
-        }
+        let [go, frame] = ["floating", "composer"].map(|key| part(&rt, key).unwrap());
+        assert!(frame.backdrop_blur > 0.0 && frame.fill.a < 1.0, "{at}");
+        // A button on the words is not made of what is under it.
+        assert!(go.backdrop_blur == 0.0 && go.fill.a == 1.0, "{at}");
     }
 }
 
@@ -96,17 +96,15 @@ fn the_box_blurs_in_the_antigravity_style_too() {
         assert!((-0.5..SP_5).contains(&gap(&rt)), "{at}: {}", gap(&rt));
         leave(&mut rt);
         let glass = |rt: &Runtime<State>| {
-            ["composer", "floating"].map(|key| {
-                let e = part(rt, key).unwrap_or_else(|| panic!("{at}: no {key}"));
-                (e.backdrop_blur > 0.0, e.fill.a < 1.0)
-            })
+            let e = part(rt, "composer").unwrap_or_else(|| panic!("{at}: no box"));
+            (e.backdrop_blur > 0.0, e.fill.a < 1.0)
         };
-        assert_eq!(glass(&rt), [(true, true); 2], "{at}");
+        assert_eq!(glass(&rt), (true, true), "{at}");
         let fill = |rt: &Runtime<State>, key| part(rt, key).unwrap().fill;
         assert_ne!(fill(&rt, "composer"), fill(&rt, "floating"), "{at}");
         rt.set_system_reduced_transparency(true);
         run(&mut rt, 1.0);
-        assert_eq!(glass(&rt), [(false, false); 2], "{at}");
+        assert_eq!(glass(&rt), (false, false), "{at}");
     }
 }
 
@@ -164,17 +162,17 @@ fn with_reduce_transparency_all_of_it_is_solid() {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     run(&mut rt, 1.0);
-    let keys = ["composer", "floating", "mode-menu"];
+    let keys = ["composer", "mode-menu"];
     let glass = |rt: &Runtime<State>| {
         keys.map(|key| {
             let e = part(rt, key).unwrap_or_else(|| panic!("no {key}"));
             (e.backdrop_blur > 0.0, e.fill.a < 1.0)
         })
     };
-    assert_eq!(glass(&rt), [(true, true); 3]);
+    assert_eq!(glass(&rt), [(true, true); 2]);
     rt.set_system_reduced_transparency(true);
     run(&mut rt, 1.0);
-    assert_eq!(glass(&rt), [(false, false); 3]);
+    assert_eq!(glass(&rt), [(false, false); 2]);
 }
 
 #[test]

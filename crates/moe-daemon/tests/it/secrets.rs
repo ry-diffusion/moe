@@ -46,7 +46,7 @@ fn secrets_never_appear_in_logs_or_in_debug_output() {
 
     // Pair over the socket with a real code.
     let (code, _) = auth.issue_code(Scope::Control).unwrap();
-    let code_text = code.expose();
+    let code_text = code.expose().to_string();
     let tcp = TcpStream::connect(pairing.addr()).unwrap();
     tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
     let (mut ws, _) = tungstenite::client(format!("ws://{}/v1/pair", pairing.addr()), tcp).unwrap();
@@ -59,7 +59,7 @@ fn secrets_never_appear_in_logs_or_in_debug_output() {
     // A wrong code, a wrong token, a right token, a token in a bad place.
     let tcp = TcpStream::connect(pairing.addr()).unwrap();
     let (mut bad, _) = tungstenite::client(format!("ws://{}/v1/pair", pairing.addr()), tcp).unwrap();
-    bad.send(tungstenite::Message::Binary(PairFrame { pair: PairRequest { code: "WRONGWRONGWRONGWRONGWRONG".into(), name: "x".into() } }.to_wire().unwrap().into())).unwrap();
+    bad.send(tungstenite::Message::Binary(PairFrame { pair: PairRequest { code: "WRNGWR".into(), name: "x".into() } }.to_wire().unwrap().into())).unwrap();
     let _ = bad.read();
     let wrong_token = "W".repeat(43);
     for token in [wrong_token.as_str(), paired.token.as_str()] {

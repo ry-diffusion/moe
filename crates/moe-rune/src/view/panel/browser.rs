@@ -3,6 +3,7 @@
 use moe_kit::beside as look;
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::check::CUT;
+use moe_kit::containers::empty;
 use moe_kit::floating::toolbar;
 use moe_kit::icons;
 use moe_kit::nav::tight;
@@ -11,7 +12,7 @@ use rune_kit::{IconButton, Kit, TextInput};
 
 use crate::agent_browser as agents;
 use crate::app::State;
-use crate::browser::{self as act, Go};
+use crate::browser::{self as act, Failed, Go};
 
 pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
     let i = &s.i18n;
@@ -126,19 +127,30 @@ pub(super) fn body(s: &State, k: &Kit, _: &mut Vec<El>, key: &str) -> El {
         Some(slot) => look::page(slot),
         None => look::scrolls(&format!("web-start-{key}"), start(s, k)),
     };
-    col().w_full().h_full().min_h(0.0).child(bar).child(under)
+    let goes = look::goes(k, i.t("web-opening"), b.goes.filter(|_| b.failed.is_none()));
+    let whole = col().w_full().h_full().min_h(0.0).child(bar);
+    whole.child(goes).child(under)
 }
 
 /// What there is before a page is open.
 fn start(s: &State, k: &Kit) -> El {
     let i = &s.i18n;
     let b = &s.browser;
-    let said = match (&b.failed, &b.opens) {
-        (Some(why), _) => i.ta("web-failed", &[("why", why.as_str().into())]),
-        (None, None) => i.t("web-none"),
-        (None, Some(_)) => i.t("web-start"),
+    let first = match (&b.failed, &b.opens) {
+        (Some(why), _) => {
+            let said = match why {
+                Failed::Silent(at) => i.ta("web-silent", &[("at", at.as_str().into())]),
+                Failed::Other(why) => i.ta("web-failed", &[("why", why.as_str().into())]),
+            };
+            let again = small(k, "web-again", i.t("web-again"), |b| {
+                b.on_press(|s: &mut State, tx: &mut Tx| act::go(s, tx.clock()))
+            });
+            empty(k, "web-failed", &icons::WARNING_CIRCLE, said, Some(again))
+        }
+        (None, None) => look::hint(k, i.t("web-none")),
+        (None, Some(_)) => look::hint(k, i.t("web-start")),
     };
-    let mut all = vec![look::hint(k, said), look::part(k, i.t("web-ports"), None)];
+    let mut all = vec![first, look::part(k, i.t("web-ports"), None)];
     let here = s.model.local;
     if here {
         all.push(look::note(k, i.t("web-ports-here")));

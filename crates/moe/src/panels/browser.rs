@@ -69,7 +69,9 @@ impl Moe {
                 w.stop_pick();
                 self.panels.web_picking = false;
             }
-            w.load(&url);
+            if let Err(error) = w.load(&url) {
+                tracing::warn!(%error, %url, "the page did not open");
+            }
         }
         cx.notify();
     }

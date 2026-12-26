@@ -105,7 +105,7 @@ impl Rig {
         cfg.bundle = bundle.map(|d| Arc::new(Bundle::load(&d.root()).expect("the bundle verifies")));
         let server = net::start(Hub::default(), 0, cfg).unwrap();
         let (code, _) = auth.issue_code(Scope::Control).unwrap();
-        let token = auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), &code.expose(), "t").unwrap().token.expose().to_string();
+        let token = auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), code.expose(), "t").unwrap().token.expose().to_string();
         Self { server, auth, token }
     }
 

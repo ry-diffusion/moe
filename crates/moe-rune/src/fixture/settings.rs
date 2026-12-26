@@ -16,7 +16,7 @@ use crate::settings::{Page, form};
 use crate::tree::unix_now;
 
 /// What a test looks for on the screen, where it must never be after it was sent.
-pub const CODE: &str = "EXEM-PLO1-2345";
+pub const CODE: &str = "EXEMPK";
 
 pub(super) struct Kept {
     pub(super) prefs: Preferences,

@@ -70,6 +70,11 @@ impl Moves {
         self.moving(380.0, 0.8)
     }
 
+    /// One thing that becomes another over a large part of the window: what is read is there in a sixth of a second, and nothing bounces.
+    pub fn swift(self) -> Spring {
+        spring(1400.0, 1.0)
+    }
+
     /// `mover_devagar`: a whole screen, a large window.
     pub fn slow(self) -> Spring {
         self.moving(200.0, 0.8)
@@ -97,7 +102,7 @@ pub fn colour_slow() -> Spring {
 }
 
 /// Comes and goes with nothing but transparency.
-pub(crate) fn fade() -> Transition {
+pub fn fade() -> Transition {
     Transition::opacity().springs(SpringPair::new(colour_fast(), colour_fast()))
 }
 
@@ -107,6 +112,16 @@ pub fn page(k: &Kit, e: El) -> El {
     let base = moves(k).base();
     let springs = SpringPair::new(base, colour_fast());
     e.transition(Transition::asymmetric(comes, Transition::opacity()).springs(springs))
+}
+
+/// A page that its line grows into: the line is its ground from the first frame, so the page itself has nothing to do.
+pub fn opens(e: El) -> El {
+    e.transition(Transition::asymmetric(Transition::none(), fade()))
+}
+
+/// What is read on that page comes when its title has arrived, or the title would fly over it.
+pub fn follows(e: El) -> El {
+    e.transition(fade()).enter_delay(0.08)
 }
 
 /// Grows from `anchor` (a fraction of its own size, which may be outside it) and goes back there.

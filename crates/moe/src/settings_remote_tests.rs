@@ -177,7 +177,7 @@ fn a_device_pairs_from_the_panel_and_its_scope_changes_and_it_is_revoked(cx: &mu
     let l = lines(vcx);
     assert!(has(&l, "Parear aparelho") && has(&l, "aguardando o código") && (has(&l, "expira em 2:00") || has(&l, "expira em 1:59")), "{l:?}");
     assert!(addr.ip().is_loopback(), "the pairing listener is loopback only: {addr}");
-    assert_eq!(code.len(), 31);
+    assert_eq!(code.len(), 6);
     // Picking Read makes a new code tied to that scope; the old listener closes.
     click(vcx, "pair-scope-read");
     let (code, new_addr, scope) = section.read_with(vcx, |s, _| s.pairing().map(|p| (p.code().to_string(), p.addr().unwrap(), p.scope))).unwrap();

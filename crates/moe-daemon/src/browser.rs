@@ -186,7 +186,7 @@ pub fn set_cookies(token: &str, plain: bool) -> [String; 2] {
 }
 
 /// The look of the pairing page. It has no script, and this is the only style its CSP lets in, by its hash.
-const PAIR_STYLE: &str = ":root{color-scheme:light dark;--s:#fff;--c:#eceff6;--t:#161616;--m:#4d5358;--p:#0353e9;--o:#fff;--e:#c92368}@media(prefers-color-scheme:dark){:root{--s:#161616;--c:#282828;--t:#f2f4f8;--m:#a2a9b0;--p:#78a9ff;--o:#161616;--e:#f2609f}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--s);color:var(--t);font:16px/24px system-ui,sans-serif}main{width:100%;max-width:400px;padding:32px 24px;border-radius:28px;background:var(--c)}h1{margin:0 0 8px;font-size:28px;line-height:36px;font-weight:500}p{margin:0 0 24px;color:var(--m)}label{display:block;margin-bottom:16px;font-size:14px;color:var(--m)}input{display:block;width:100%;height:56px;margin-top:4px;padding:0 16px;border:1px solid var(--m);border-radius:16px;background:var(--s);color:var(--t);font:inherit;font-size:16px}input:focus{outline:2px solid var(--p);outline-offset:-1px}button{width:100%;height:56px;margin-top:8px;border:0;border-radius:28px;background:var(--p);color:var(--o);font:inherit;font-weight:600;transition:border-radius .2s}button:active{border-radius:12px}.bad{color:var(--e)}";
+const PAIR_STYLE: &str = ":root{color-scheme:light dark;--s:#fff;--c:#f4f4f4;--t:#161616;--m:#525252;--p:#b83a0b;--o:#fff;--e:#c92368}@media(prefers-color-scheme:dark){:root{--s:#161616;--c:#262626;--t:#f4f4f4;--m:#a8a8a8;--p:#ff7b52;--o:#161616;--e:#f2609f}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--s);color:var(--t);font:16px/24px system-ui,sans-serif}main{width:100%;max-width:400px;padding:32px 24px;border-radius:28px;background:var(--c)}h1{margin:0 0 8px;font-size:28px;line-height:36px;font-weight:500}p{margin:0 0 24px;color:var(--m)}label{display:block;margin-bottom:16px;font-size:14px;color:var(--m)}input{display:block;width:100%;height:56px;margin-top:4px;padding:0 16px;border:1px solid var(--m);border-radius:16px;background:var(--s);color:var(--t);font:inherit;font-size:16px}input:focus{outline:2px solid var(--p);outline-offset:-1px}button{width:100%;height:56px;margin-top:8px;border:0;border-radius:28px;background:var(--p);color:var(--o);font:inherit;font-weight:600;transition:border-radius .2s}button:active{border-radius:12px}.bad{color:var(--e)}";
 
 fn pair_screen(body: &str) -> String {
     format!(
@@ -212,7 +212,7 @@ pub fn paired_page() -> String {
 }
 
 /// The CSP of the pairing answers: the page's own form and look, and nothing else.
-pub const PAIR_CSP: &str = "default-src 'none'; style-src 'sha256-989LitWXGbwX5TxRDEMY3LeFDXwsHFPUh/ta4HRRi3E='; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+pub const PAIR_CSP: &str = "default-src 'none'; style-src 'sha256-Y96eKUIzL6N86K5J1xuOuP7uOMBPEoZXEq6r5s9nQhc='; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 /// `application/x-www-form-urlencoded` into (key, value) pairs.
 pub fn parse_form(body: &str) -> Vec<(String, String)> {

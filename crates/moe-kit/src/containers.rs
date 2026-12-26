@@ -151,7 +151,7 @@ pub fn list_row(k: &Kit, list: &str, key: &str, r: ListRow) -> El {
         .children(mark)
         .children(r.icon.map(|i| {
             icon(i, IC_MD)
-                .color(crate::values::hue(k.dark, crate::values::Hue::Cyan))
+                .color(crate::values::hue(k.dark, crate::values::Hue::Red))
                 .a11y_hidden()
         }))
         .children(r.dot.map(|c| el().size(DOT, DOT).radius(DOT / 2.0).fill(c)))

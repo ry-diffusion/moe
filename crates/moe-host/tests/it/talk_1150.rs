@@ -526,3 +526,17 @@ fn the_digest_tells_the_connectors_and_the_last_version_of_each_artifact() {
     assert_eq!(d.artifacts.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["page 2", "notes 1"]);
     assert_eq!(d.artifacts[0].index + 1, d.total, "where it is in the conversation");
 }
+
+#[test]
+fn what_is_sent_to_a_sleeping_agent_is_in_the_composer_queue() {
+    let mut r = rig("1303-queue", false);
+    let key = "1303-queue-1";
+    sleep(&r);
+    let before = talked(&r);
+    let send = Command::Send { session_id: s(key), message: s("later"), priority: None, images: vec![], files: vec![], uploads: vec![] };
+    r.ask(send).unwrap();
+    let c = composer(&mut r, key);
+    assert_eq!(c.queued.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(), ["later"]);
+    assert!(c.asleep_until.is_some());
+    assert_eq!(talked(&r), before, "it is not in the conversation too");
+}

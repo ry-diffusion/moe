@@ -1,16 +1,17 @@
 //! What is attached to a message, from the disk or the clipboard to the Host. The bytes stay in this window until the message arrived: a Host
 //! gives what was uploaded to one message only, so one that failed uploads everything again. Paths are read on a thread of their own, by the
-//! rules of [`moe_core::attach`].
+//! rules of [`moe_core::attach`]. A browser has no paths: there a file is a handle, and it always goes as its bytes.
 
 use std::path::PathBuf;
 
 use moe_core::Img;
 use moe_core::attach::{
     Attached, MESSAGE_FILES_MAX, MESSAGE_FILES_MAX_BYTES, MESSAGE_IMAGES_MAX, Refusal, bring,
+    carried, fits,
 };
 use moe_proto::{Command, ImageRef};
 use rune::machine::Effects;
-use rune::{ClipboardContent, FileDialogOptions, Tx};
+use rune::{ClipboardContent, FileDialogOptions, FileHandle, Tx};
 
 use crate::app::State;
 use crate::model::{Effect, Event, Model, Read};
@@ -41,6 +42,8 @@ pub(crate) enum Piece {
 /// What is to be attached.
 pub(crate) enum Source {
     Path(PathBuf),
+    /// A file of a browser: a name and bytes to be asked for.
+    Handle(FileHandle),
     /// A picture that was copied.
     Image(Img),
 }
@@ -236,6 +239,7 @@ pub(crate) fn attach(s: &mut State, now: f64, all: Vec<Source>) {
     for source in all {
         let name = match &source {
             Source::Path(path) => path.file_name().unwrap_or(path.as_os_str()),
+            Source::Handle(file) => file.name().as_ref(),
             Source::Image(_) => "".as_ref(),
         };
         let name = match name.to_string_lossy() {
@@ -249,11 +253,14 @@ pub(crate) fn attach(s: &mut State, now: f64, all: Vec<Source>) {
     let (here, to, waker) = (s.model.local, s.brought.0.clone(), s.waker.clone());
     let ids: Vec<u64> = waited.iter().map(|w| w.0).collect();
     let whose = of.clone();
-    let reading = crate::away::spawn("moe-rune-attach", move || {
+    let reading = crate::away::later("moe-rune-attach", async move {
         for (id, name, source) in waited {
             let got = match source {
                 Source::Path(path) => bring(&path, here),
-                Source::Image(img) => Ok(Attached::Image(img)),
+                Source::Handle(file) => taken(&file).await,
+                Source::Image(img) => fits(img.bytes.len() as u64)
+                    .or_else(|no| if here { Ok(()) } else { Err(no) })
+                    .map(|()| Attached::Image(img)),
             };
             // Its hash is made here, not when it is drawn.
             if let Ok(Attached::Image(img) | Attached::File { bytes: img, .. }) = &got {
@@ -278,6 +285,19 @@ pub(crate) fn attach(s: &mut State, now: f64, all: Vec<Source>) {
     }
 }
 
+async fn taken(file: &FileHandle) -> Result<Attached, Refusal> {
+    file.size().map_or(Ok(()), fits)?;
+    #[cfg(target_family = "wasm")]
+    let read = file.read().await;
+    #[cfg(not(target_family = "wasm"))]
+    let read = file.read_bytes();
+    let bytes = read.map_err(|error| {
+        tracing::warn!(%error, "a picked file could not be read");
+        Refusal::Unreadable
+    })?;
+    carried(file.name(), bytes)
+}
+
 /// Before each frame: what was read goes to its draft, or the person is told why not. True when the screen changed.
 pub(crate) fn arrived(s: &mut State, now: f64) -> bool {
     let mut some = false;
@@ -298,7 +318,7 @@ pub(crate) fn arrived(s: &mut State, now: f64) -> bool {
     some
 }
 
-/// Asks the system for files and folders.
+/// Asks the system for files and folders, or the browser for files.
 pub(crate) fn pick(s: &mut State, tx: &mut Tx) {
     if !crate::acts::may_pick(s, tx.clock(), ATTACH) {
         return;
@@ -309,12 +329,23 @@ pub(crate) fn pick(s: &mut State, tx: &mut Tx) {
         ..FileDialogOptions::default()
     };
     let asked = s.model.open.clone();
+    // Another conversation may be open by the time of the answer, and they are not for that one.
+    if s.handles {
+        // It has to be asked inside the person's press, or a phone opens nothing.
+        tx.pick_files(options, move |s: &mut State, answer, tx| {
+            let files = crate::project::answered(s, tx.clock(), ATTACH, answer);
+            if s.model.open == asked {
+                let all = files.unwrap_or_default().into_iter().map(Source::Handle);
+                attach(s, tx.clock(), all.collect());
+            }
+        });
+        return;
+    }
     tx.open_files(options, move |s: &mut State, answer, tx| {
         let paths = crate::project::answered(s, tx.clock(), ATTACH, answer);
-        let paths = paths.unwrap_or_default();
-        // Another conversation may be open by now, and they are not for that one.
         if s.model.open == asked {
-            attach(s, tx.clock(), paths.into_iter().map(Source::Path).collect());
+            let all = paths.unwrap_or_default().into_iter().map(Source::Path);
+            attach(s, tx.clock(), all.collect());
         }
     });
 }

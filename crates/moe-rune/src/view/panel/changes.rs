@@ -93,10 +93,9 @@ fn all(s: &State, k: &Kit, key: &str, beside: bool) -> Vec<El> {
         return all;
     }
     all.push(commit(s, k));
-    all.extend(review(s, k));
     let many = i.ta("changes-many", &[("n", c.files.len().into())]);
-    let mark = act(s, k, "changes-stage-all", false);
-    all.push(look::part(k, many, mark.into_iter().collect()));
+    let mark = act(s, k, "changes-stage-all", false).into_iter();
+    all.push(look::part(k, many, mark.chain(review(s, k)).collect()));
     let count = if beside || panes.file.is_none() {
         c.files.len()
     } else {
@@ -125,7 +124,7 @@ fn review(s: &State, k: &Kit) -> Option<El> {
         let b = b.variant(ButtonVariant::Submit).disabled(off);
         b.on_press(does::review)
     });
-    (written > 0).then(|| look::line_of(vec![send]))
+    (written > 0).then_some(send)
 }
 
 /// What the last commit lacks.
@@ -160,11 +159,12 @@ fn commit(s: &State, k: &Kit) -> El {
         .on_edit(|s: &mut State| &mut does::draft_mut(s).message)
         .on_submit(does::commit);
     let ends = [
-        act(s, k, "changes-commit", true),
         act(s, k, "changes-suggest", false),
+        act(s, k, "changes-commit", true),
     ];
-    let ends = look::line_of(ends.into_iter().flatten().collect());
-    look::boxed(k, vec![area.build(k).key("changes-message").w_full(), ends])
+    let ends = std::iter::once(look::gap()).chain(ends.into_iter().flatten());
+    let area = area.plain().build(k).key("changes-message").w_full();
+    look::boxed(k, vec![area, look::line_of(ends.collect())])
 }
 
 enum Row {
@@ -351,8 +351,9 @@ fn editor(s: &State, k: &Kit) -> El {
         b.variant(ButtonVariant::GhostMuted)
             .on_press(|s: &mut State| s.changes.editing = None)
     });
-    let area = area.build(k).key(NOTE_FIELD).w_full();
-    look::boxed(k, vec![area, look::line_of(vec![save, cancel])])
+    let area = area.plain().build(k).key(NOTE_FIELD).w_full();
+    let ends = look::line_of(vec![look::gap(), cancel, save]);
+    look::boxed(k, vec![area, ends])
 }
 
 /// What else the changes touch, or the way to turn that on.

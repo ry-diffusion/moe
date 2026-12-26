@@ -39,6 +39,8 @@ use crate::{create, group};
 
 /// How long until the place of a web page is looked at again: it is in the window only after the first drawing.
 pub const PLACE_AFTER: f64 = 0.05;
+/// How often a page on its way is looked at.
+pub const LOOK_AFTER: f64 = 0.15;
 
 /// A skeleton shows only when the answer takes longer than this, so a fast one does not flash (plan: a first value, to tune in use).
 pub const SKELETON_AFTER: f64 = 0.12;

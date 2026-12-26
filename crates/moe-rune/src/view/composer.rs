@@ -16,7 +16,7 @@ use moe_kit::icons;
 use moe_kit::talk::{code, scroll_box};
 use moe_kit::{SP_2, SP_6, WHOLE_H, WHOLE_W, Width, width};
 use moe_proto::Draft as Words;
-use rune::{ClipboardContent, El, Key, KeyEvent, Mods, Tx, row, text};
+use rune::{ClipboardContent, El, FileHandle, Key, KeyEvent, Mods, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea};
 
 use super::talk::{Known, acts, ask, file_size, group, is_group};
@@ -113,14 +113,23 @@ pub(super) fn composer(
         after,
     )
     .key("composer")
-    .on_drop_hover(|s: &mut State, over, _| s.over_box = over)
-    .on_drop_files(|s: &mut State, paths: &[PathBuf], tx| {
-        s.over_box = false;
-        let all = paths.iter().cloned().map(Source::Path);
-        attach::attach(s, tx.clock(), all.collect());
-    });
+    .on_drop_hover(|s: &mut State, over, _| s.over_box = over);
+    // A desktop gives paths, and a folder can be one of them.
+    let frame = if s.handles {
+        frame.on_drop_file_handles(|s: &mut State, files: &[FileHandle], tx| {
+            s.over_box = false;
+            let all = files.iter().cloned().map(Source::Handle);
+            attach::attach(s, tx.clock(), all.collect());
+        })
+    } else {
+        frame.on_drop_files(|s: &mut State, paths: &[PathBuf], tx| {
+            s.over_box = false;
+            let all = paths.iter().cloned().map(Source::Path);
+            attach::attach(s, tx.clock(), all.collect());
+        })
+    };
     let asked = ask::asked(s, k, &Known::new(s, id));
-    let asked = asked.map(|card| look::above(card));
+    let asked = asked.map(|card| look::above(k, card));
     let sleeps = super::chin::sleeps(s, k, id);
     let chin = (!wide).then(|| {
         // A phone has no toolbar for them at the top.

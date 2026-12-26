@@ -113,7 +113,7 @@ impl Rig {
         let (code, _) = self.auth.issue_code(scope).unwrap();
         let p = self
             .auth
-            .pair(IpAddr::V4(Ipv4Addr::LOCALHOST), &code.expose(), name)
+            .pair(IpAddr::V4(Ipv4Addr::LOCALHOST), code.expose(), name)
             .unwrap();
         (p.device_id, p.token.expose().to_string())
     }

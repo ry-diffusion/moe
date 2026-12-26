@@ -4,10 +4,10 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Mutex, PoisonError};
 
-use rune::{BackdropBlur, Color, ColorMatrix, El, row};
+use rune::{BackdropBlur, Color, ColorMatrix, El, el, row};
 use rune_kit::{Kit, KitExt, PopupBackdrop, legible_on_all, over};
 
-use crate::values::{BAR_GAP, GLYPH_LG, LINE, RAD_LG, SP_1, chat_look, roles};
+use crate::values::{ASK_H, BAR_GAP, GLYPH_LG, LINE, RAD_LG, SP_1, chat_look, roles};
 use crate::{lens, motion};
 
 const BLUR: f32 = 14.0;
@@ -181,6 +181,19 @@ pub(crate) fn popup(k: &Kit, e: El) -> El {
     }
 }
 
+/// What passes under the bar of a page goes into the page's own colour on its way up, instead of being cut in the middle of a line by the pieces
+/// of the bar.
+pub fn edge(page: Color, bar: El) -> El {
+    bar.gradient(page, page.alpha(0.0))
+}
+
+/// The page under what floats at its foot, `foot` over the edge: up to the middle of it, so that no slice of a line is seen below.
+pub fn footed(k: &Kit, foot: f32) -> El {
+    el().pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .h(foot + ASK_H / 2.0)
+        .fill(k.c.bg_base)
+}
+
 /// What is pressed at the top of a page, together on one pill: the floating toolbar of Material 3 Expressive. The page passes under it.
 pub fn toolbar(k: &Kit, key: &str, name: String, all: Vec<El>) -> El {
     let high = GLYPH_LG + SP_1;
@@ -202,7 +215,8 @@ pub fn toolbar(k: &Kit, key: &str, name: String, all: Vec<El>) -> El {
     }
 }
 
-/// Something small that floats alone.
+/// Something small that floats alone over the words, as the extended button of Material 3: solid and in a colour of its own, with an edge and
+/// a shadow. On the glass it was taken for the words it covers (card MOE-1299).
 pub fn floating(k: &Kit, content: El) -> El {
     let base = row()
         .radius(RAD_LG + SP_1)
@@ -218,8 +232,11 @@ pub fn floating(k: &Kit, content: El) -> El {
             .effect_data([f32::from(u8::from(k.dark)), 0.0, 0.0, 0.0])
             .effect_fallback(k.c.layer_01)
             .effect_fallback_border(LINE, k.c.border_base),
-        Glass::Frosted => surface(k, base).border(LINE, k.c.border_base),
-        Glass::Solid => k.elevate(surface(k, base), &k.elevation.floating),
+        Glass::Frosted | Glass::Solid => {
+            let own = base.fill(roles(k).primary_container);
+            k.elevate(own, &k.elevation.floating)
+                .border(LINE, k.c.border_strong)
+        }
     };
     base.child(content)
 }
@@ -241,6 +258,20 @@ mod tests {
     fn contrast(a: Color, b: Color) -> f32 {
         let (a, b) = (a.luminance(), b.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Its edge is told from the page, and its words from it, also with the pointer on them.
+    #[test]
+    fn what_floats_alone_is_not_taken_for_the_page() {
+        for dark in [false, true] {
+            let k = crate::kit(dark, Moves::default());
+            let fill = roles(&k).primary_container;
+            let edge = over(k.c.border_strong, fill);
+            assert!(contrast(edge, k.c.bg_base) >= 3.0, "dark {dark}: the edge");
+            for under in [fill, over(k.c.hover, fill)] {
+                assert!(contrast(k.c.text_base, under) >= READABLE, "dark {dark}");
+            }
+        }
     }
 
     /// Whatever is under it (a picture, code, pale words) is between black and white, and a blur never leaves what it blurs.

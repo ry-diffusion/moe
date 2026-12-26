@@ -42,6 +42,23 @@ pub enum Refusal {
     Full,
 }
 
+/// Whether this many bytes can be uploaded. Where the size is known, ask before they are read.
+pub fn fits(size: u64) -> Result<(), Refusal> {
+    if size > FILE_MAX_BYTES as u64 { Err(Refusal::TooLarge) } else { Ok(()) }
+}
+
+/// What bytes that go to the Host become: a picture or a file, by the name.
+pub fn carried(name: &str, bytes: Vec<u8>) -> Result<Attached, Refusal> {
+    fits(bytes.len() as u64)?;
+    if bytes.is_empty() {
+        return Err(Refusal::Empty);
+    }
+    Ok(match Img::mime_for(Path::new(name)) {
+        Some(mime) => Attached::Image(Img::new(mime, bytes)),
+        None => Attached::File { name: name.to_string(), bytes: Img::new("application/octet-stream", bytes) },
+    })
+}
+
 /// Reads what is at `path` for a message. `here`: the Host is on this computer. It may take long: never call it on an interface's thread.
 pub fn bring(path: &Path, here: bool) -> Result<Attached, Refusal> {
     let unreadable = |error: io::Error| {
@@ -57,25 +74,23 @@ pub fn bring(path: &Path, here: bool) -> Result<Attached, Refusal> {
     if path.is_dir() {
         return Err(Refusal::Folder);
     }
-    if large {
-        return Err(Refusal::TooLarge);
-    }
+    fits(size)?;
     let bytes = std::fs::read(path).map_err(unreadable)?;
-    if bytes.is_empty() {
-        return Err(Refusal::Empty);
-    }
-    Ok(match Img::mime_for(path) {
-        Some(mime) => Attached::Image(Img::new(mime, bytes)),
-        None => Attached::File {
-            name: path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-            bytes: Img::new("application/octet-stream", bytes),
-        },
-    })
+    carried(&path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()), bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bytes_with_a_name_become_a_picture_or_a_file_within_the_limit() {
+        assert!(matches!(carried("a.JPG", vec![1]), Ok(Attached::Image(i)) if i.mime == "image/jpeg"));
+        assert!(matches!(carried("IMG_1.HEIC", vec![1]), Ok(Attached::File { name, .. }) if name == "IMG_1.HEIC"));
+        assert_eq!(carried("a.txt", vec![]).unwrap_err(), Refusal::Empty);
+        assert_eq!(carried("a.png", vec![0; FILE_MAX_BYTES + 1]).unwrap_err(), Refusal::TooLarge);
+        assert_eq!(fits(FILE_MAX_BYTES as u64 + 1), Err(Refusal::TooLarge));
+    }
 
     #[test]
     fn a_path_goes_as_it_is_here_and_as_its_bytes_to_another_computer() {

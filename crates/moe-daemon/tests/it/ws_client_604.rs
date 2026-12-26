@@ -296,7 +296,7 @@ done"#,
     let clock: Clock = Arc::new(move || now.load(Ordering::SeqCst));
     let auth = Auth::new(moe_db::Db::memory().unwrap(), clock, AuthConfig::default(), None);
     let (code, _) = auth.issue_code(Scope::Control).unwrap();
-    let token = auth.pair(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), &code.expose(), "native client test").unwrap().token.expose().to_string();
+    let token = auth.pair(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), code.expose(), "native client test").unwrap().token.expose().to_string();
     let mut netcfg = Config::new(auth.clone(), Role::Main);
     netcfg.ring = 1024;
     let server = net::start(hub.clone(), 0, netcfg).expect("the listener binds");

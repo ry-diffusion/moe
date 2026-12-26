@@ -104,7 +104,7 @@ impl Rig {
     /// A device paired straight at the store; its token.
     fn device(&self, name: &str) -> String {
         let (code, _) = self.auth.issue_code(Scope::Control).unwrap();
-        self.auth.pair(std::net::Ipv4Addr::LOCALHOST.into(), &code.expose(), name).unwrap().token.expose().to_string()
+        self.auth.pair(std::net::Ipv4Addr::LOCALHOST.into(), code.expose(), name).unwrap().token.expose().to_string()
     }
 
     fn connections(&mut self) -> Vec<ConnectionInfo> {

@@ -13,9 +13,9 @@ use crate::motion::{fade, grow_last, moves};
 use crate::values::{
     AVATAR, AVATAR_RADIUS, AVATAR_TEXT, CHAT_ICON, DOT_ROW, DROP_LINE, GCOL_DOT, GCOL_GLYPH,
     GCOL_LOGO, GCOL_RING, GCOL_TILE, GLYPH, GLYPH_MD, Hue, IC_CARET, IC_XS, LINE, PAD_AGENT,
-    PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON, PULSE, PULSE_PERIOD, PULSE_STEPS, RAD_BASE,
-    RAD_MD, RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY, ROW_AGENT, ROW_LIST, ROW_PLACE,
-    SECTION_H, SP_1, SP_2, SP_3, SP_4, SP_5, SUMMARY_W, hue, initial_fill, roles,
+    PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON, PULSE, PULSE_PERIOD, PULSE_STEPS, RAD_MD,
+    RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY, ROW_AGENT, ROW_LIST, ROW_PLACE, SECTION_H, SP_1,
+    SP_2, SP_3, SP_4, SP_5, SUMMARY_W, hue, initial_fill, roles,
 };
 
 /// What a row says at a glance. Only the dot of what is at work moves, so a still window asks for no frame.
@@ -278,13 +278,13 @@ fn of_icon(file: &str) -> Hue {
         "git-fork" => Hue::Teal,
         "terminal-window" => Hue::Green,
         "globe-simple" => Hue::Teal,
-        "laptop" => Hue::Blue,
+        "laptop" => Hue::Yellow,
         "tree-structure" | "code" | "arrows-left-right" => Hue::Purple,
         "bookmark-simple" => Hue::Pink,
-        "folder-simple" => Hue::Blue,
-        "lightning" => Hue::Orange,
-        "clock" | "archive" => Hue::Orange,
-        _ => Hue::Cyan,
+        "folder-simple" => Hue::Orange,
+        "lightning" => Hue::Yellow,
+        "clock" | "archive" => Hue::Purple,
+        _ => Hue::Red,
     }
 }
 
@@ -314,7 +314,7 @@ pub fn tree_row(
     // How it is at rest, and with the pointer on the row.
     let (font, rest, lit) = match r.of {
         Of::Section => {
-            let ink = hue(k.dark, Hue::Purple);
+            let ink = hue(k.dark, Hue::Orange);
             (k.ty.small_medium, ink, ink)
         }
         Of::Project(_) => (k.ty.ui, k.c.text_base, k.c.text_base),
@@ -581,11 +581,10 @@ pub enum Glyph<'a> {
 /// `press` puts on the tile what a press of it does: the dot beside it is not part of what is pressed.
 pub fn group_tile(k: &Kit, key: &str, t: Tile, press: impl FnOnce(El) -> El) -> El {
     let c = &k.c;
-    // The one in use is a colour and a squarer shape; the others are round.
-    let (ink, radius) = if t.on {
-        (roles(k).on_primary_container, RAD_BASE)
+    let ink = if t.on {
+        roles(k).on_primary_container
     } else {
-        (c.text_muted, GCOL_TILE / 2.0)
+        c.text_muted
     };
     let glyph = match t.glyph {
         Glyph::Icon(drawn) => icon(drawn, GCOL_GLYPH).color(ink).a11y_hidden(),
@@ -593,7 +592,7 @@ pub fn group_tile(k: &Kit, key: &str, t: Tile, press: impl FnOnce(El) -> El) -> 
     };
     let look = row()
         .size(GCOL_TILE, GCOL_TILE)
-        .radius(radius)
+        .radius(GCOL_TILE / 2.0)
         .motion(moves(k).fast())
         .items_center()
         .justify_center()
@@ -606,9 +605,7 @@ pub fn group_tile(k: &Kit, key: &str, t: Tile, press: impl FnOnce(El) -> El) -> 
     let look = if t.on {
         look.fill(roles(k).primary_container)
     } else {
-        look.fill(c.layer_03)
-            .hover_fill(c.pressed)
-            .hover_radius(RAD_BASE)
+        look.fill(c.layer_03).hover_fill(c.pressed)
     };
     let look = k.focus_ring(look, LINE, 0.0).help(t.name);
     let dot = t.waits.map(|waits| {

@@ -57,7 +57,7 @@ impl Rig {
     /// A paired device of `scope`: its token.
     fn pair(&self, scope: Scope, name: &str) -> String {
         let (code, _) = self.auth.issue_code(scope).unwrap();
-        self.auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), &code.expose(), name).unwrap().token.expose().to_string()
+        self.auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), code.expose(), name).unwrap().token.expose().to_string()
     }
 
     fn with(ring: usize, cfg: AuthConfig) -> Self {
@@ -564,12 +564,12 @@ fn pairing_over_the_websocket_gives_a_token_and_a_code_works_once() {
     // The token it got opens /v1.
     rig.connect_as(&paired.paired.token).hello_welcome();
     // Single use.
-    let again = pair(&code.expose(), "second").unwrap_err();
+    let again = pair(code.expose(), "second").unwrap_err();
     assert_eq!(again.code, ErrorCode::Unauthorized);
     assert_eq!(rig.auth.devices().len(), 2, "the rig's own device and the phone");
     // `--read` makes a read device.
     let (code, _) = rig.auth.issue_code(Scope::Read).unwrap();
-    assert_eq!(pair(&code.expose(), "tv").unwrap().paired.scope, "read");
+    assert_eq!(pair(code.expose(), "tv").unwrap().paired.scope, "read");
 }
 
 #[test]
@@ -586,7 +586,7 @@ fn an_expired_code_is_refused_over_the_websocket_and_attempts_are_rate_limited()
     };
     let (code, _) = rig.auth.issue_code(Scope::Control).unwrap();
     rig.now.fetch_add(2 * 60_000 + 1, Ordering::SeqCst);
-    let mut c = attempt(&code.expose()).unwrap();
+    let mut c = attempt(code.expose()).unwrap();
     assert_eq!(the_error(&mut c).code, ErrorCode::Unauthorized);
     // Four more wrong tries use the five a minute; the sixth is blocked at the upgrade.
     for _ in 0..4 {

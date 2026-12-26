@@ -53,7 +53,7 @@ impl Moe {
 
     fn pair(&self, scope: Scope, name: &str) -> String {
         let (code, _) = self.auth.issue_code(scope).unwrap();
-        self.auth.pair(std::net::Ipv4Addr::LOCALHOST.into(), &code.expose(), name).unwrap().token.expose().to_string()
+        self.auth.pair(std::net::Ipv4Addr::LOCALHOST.into(), code.expose(), name).unwrap().token.expose().to_string()
     }
 
     /// Puts this Moe on the line of `hub`, and waits until it is there. Its id among the peers.
@@ -332,6 +332,10 @@ fn a_real_machine_opens_this_computer_to_its_devices() {
         // The machine has devices and this Moe has none: the answer says which of the two gave it.
         assert!(matches!(through.ask(id, Command::ListDevices), Ok(Reply::Devices(d)) if d.devices.is_empty()));
         println!("answered through the machine in {:?}", sent.elapsed());
+    }
+    // Long enough for the person to open it from a phone too, when they ask for it.
+    if let Some(stay) = std::env::var("MOE_LINK_STAY").ok().and_then(|s| s.parse().ok()) {
+        std::thread::sleep(Duration::from_secs(stay));
     }
     // The other device is this computer's own at the hub: taking it off ends the line.
     let own = mine.iter().position(|id| *id == peer.id).unwrap();

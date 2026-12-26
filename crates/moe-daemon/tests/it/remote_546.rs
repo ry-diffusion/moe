@@ -73,7 +73,7 @@ fn pair(r: &Rig, name: &str) -> String {
 /// The token and the hash the store keeps for it.
 fn pair_with_hash(r: &Rig, name: &str) -> (String, String) {
     let (code, _) = r.auth.issue_code(Scope::Control).unwrap();
-    let p = r.auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), &code.expose(), name).unwrap();
+    let p = r.auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), code.expose(), name).unwrap();
     (p.token.expose().to_string(), p.token.hash().as_hex().to_string())
 }
 

@@ -99,6 +99,7 @@ const OTHERS: &[Part] = &[
     Part::new("web-pick"),
     Part::new("web-outside"),
     // The page of an agent.
+    Part::new("web-again"),
     Part::new("web-agent"),
     Part::new("web-give"),
     Part::new("web-close"),

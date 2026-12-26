@@ -48,7 +48,7 @@ pub fn nav_top(k: &Kit) -> El {
 pub fn nav_head(k: &Kit, words: String) -> El {
     let words = text(words)
         .font(k.ty.small_medium)
-        .color(crate::values::hue(k.dark, crate::values::Hue::Purple));
+        .color(crate::values::hue(k.dark, crate::values::Hue::Orange));
     row().w_full().px(SP_2).pt(SP_3).child(words.truncate())
 }
 

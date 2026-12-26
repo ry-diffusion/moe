@@ -537,7 +537,7 @@ fn the_pair_command_prints_a_code_and_a_device_pairs_over_the_websocket() {
         }
     }
     let (code, addr) = (code.unwrap(), addr.unwrap());
-    assert_eq!(code.replace('-', "").len(), 26, "128 bits in 26 base32 characters: {code}");
+    assert!(code.len() == 6 && code.bytes().all(|b| b.is_ascii_uppercase()), "six letters: {code}");
     assert!(addr.starts_with("127.0.0.1:"), "{addr}");
 
     let mut ws = upgrade(&addr, "/v1/pair", None).expect("the pairing route is open to the code holder");

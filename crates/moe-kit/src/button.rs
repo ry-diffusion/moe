@@ -87,6 +87,9 @@ pub(crate) fn pressable(key: &str, e: El) -> El {
         })
 }
 
+/// Half of the largest of these buttons: all of them are circles, also the ones a phone makes larger.
+pub(crate) const ROUND: f32 = ROW_MAIN / 2.0;
+
 /// Its corners are `rest`, and `held` while it is pressed.
 pub(crate) fn springy(k: &Kit, key: &str, e: El, rest: f32, held: f32) -> El {
     let fast = moves(k).fast();
@@ -144,7 +147,7 @@ pub fn small(k: &Kit, key: &str, name: String, dress: impl FnOnce(Button) -> But
 
 /// Its corners are the ones of the current interface's quiet buttons (`kit.rs`, `cds_icon_btn`).
 fn quiet_corners(k: &Kit, key: &str, e: El) -> El {
-    springy(k, key, e, ROW_LIST / 2.0, RAD_SM)
+    springy(k, key, e, ROUND, RAD_SM)
 }
 
 /// A button that is only its words until the pointer or the keyboard is on it.
@@ -159,8 +162,7 @@ pub fn quiet_icon(k: &Kit, key: &str, b: IconButton) -> El {
     icon_button(k, key, b.variant(IconButtonVariant::GhostMuted))
 }
 
-/// The one main action of a place (`FabBaselineTokens.kt`, androidx, no larger than the search beside it): a rounded square of the main
-/// container, rounder while it is held.
+/// The one main action of a place, no larger than the search beside it: a circle of the main container, squarer while it is held.
 pub fn fab(k: &Kit, key: &str, b: IconButton) -> El {
     let c = roles(k);
     let mut on = k.clone();
@@ -168,14 +170,14 @@ pub fn fab(k: &Kit, key: &str, b: IconButton) -> El {
     let look = b.variant(IconButtonVariant::GhostMuted);
     let look = look.control_size(ControlSize::Regular).build(&on);
     let look = look.size(ROW_MAIN, ROW_MAIN).fill(c.primary_container);
-    springy(k, key, look, RAD_MD, ROW_MAIN / 2.0)
+    springy(k, key, look, ROUND, RAD_MD)
 }
 
 /// The one that sends: a circle of the main colour, square while it is held.
 pub fn send(k: &Kit, key: &str, b: IconButton) -> El {
     let b = b.variant(IconButtonVariant::Submit);
     let look = b.control_size(ControlSize::Regular).build(k);
-    springy(k, key, look, GLYPH_LG / 2.0, RAD_SM)
+    springy(k, key, look, ROUND, RAD_SM)
 }
 
 /// Give it a `label`: it is the only name a screen reader has for it.

@@ -109,7 +109,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         let page = sheets::project_settings(s, &k, &mut layer, of, on);
         comes(page)
     } else if let Some(page) = card::page(s, &k, &mut layer, cx.window_size()) {
-        comes(page)
+        if by_hand { page } else { motion::opens(page) }
     } else if let Some(at) = s.model.focused().zip(s.files.shelf) {
         let page = files::page(s, &k, &mut layer, at, cx.window_size());
         comes(page)

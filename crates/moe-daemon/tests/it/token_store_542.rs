@@ -45,7 +45,7 @@ fn the_token_is_in_the_secret_store_only_and_revoking_deletes_it() {
     let auth = Auth::new(moe_db::Db::open(&db_path).unwrap(), system_clock(), AuthConfig::default(), None);
     let lo = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let (code, _) = auth.issue_code(Scope::Control).unwrap();
-    let paired = auth.pair(lo, code.expose().as_str(), "laptop").unwrap();
+    let paired = auth.pair(lo, code.expose(), "laptop").unwrap();
     let token = paired.token.expose().to_string();
 
     // The client keeps it.

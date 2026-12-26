@@ -9,6 +9,7 @@ use moe_kit::controls::{Tone, field};
 use moe_kit::dialog::dialog;
 use moe_kit::feedback::skeleton;
 use moe_kit::menu::{Anchor, Choice, pick_one};
+use moe_kit::motion;
 use moe_kit::settings::picker;
 use moe_kit::talk::said;
 use moe_kit::{
@@ -88,6 +89,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
     let title = look::title(k, c.title.clone()).wrap().w_full();
     let title = look::same(k, &crate::board::key(c.id), title);
     let (words, props) = body(s, k, layer, c);
+    // The title gets there first.
+    let words = words.into_iter().map(motion::follows);
     let main = col().w_full().max_w(TALK_W).gap(SP_4).child(title);
     let side = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
     let scrolls = |e: El| e.h_full().min_h(0.0).scroll(ScrollSpec::default());
@@ -104,7 +107,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
                 k,
                 col().w_full().gap(SP_4).children(props),
             ));
-        let props = scrolls(props.key("card-side"));
+        let props = motion::follows(scrolls(props.key("card-side")));
         let main = main.children(words);
         let main = col()
             .grow(1.0)
@@ -123,6 +126,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .child(scrolls(main.key("card-main")))
             .child(props)
     } else {
+        let props = props.into_iter().map(motion::follows);
         let main = main.children(props).children(words);
         let main = col()
             .w_full()
@@ -134,6 +138,13 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .child(main);
         scrolls(main.key("card-main")).grow(1.0)
     };
+    let ground = look::page_ground(k, &crate::board::key(c.id));
+    let inside = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(ground)
+        .child(inside);
     let page =
         framed(s, k, "card", bar, inside).on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
             if s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))

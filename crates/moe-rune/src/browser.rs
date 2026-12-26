@@ -4,12 +4,12 @@
 use std::rc::Rc;
 
 use moe_core::tiles::Pane;
-use moe_core::web::normalize_url;
+use moe_core::web::page_for;
 use rune::{NativeView, TextEdit, Tx, WakeKey, Waker};
 
 use crate::acts::Job;
 use crate::app::State;
-use crate::model::{Event, PLACE_AFTER};
+use crate::model::{Event, LOOK_AFTER, PLACE_AFTER};
 use crate::panel::{is_visible, show};
 use crate::view::composer::focus_box;
 use crate::writes::{End, OPEN_FILE};
@@ -33,9 +33,29 @@ pub enum Picked {
     Nothing,
 }
 
+/// How far the page that was asked for is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Opening {
+    /// On its way: how much of it is here, from 0 to 1.
+    Goes(f32),
+    There,
+    Failed,
+}
+
+/// Why there is no page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failed {
+    /// Nobody answered at this address.
+    Silent(String),
+    /// What the system said of it.
+    Other(String),
+}
+
 /// A page on screen. Dropping it closes it.
 pub trait Page {
-    fn go(&self, to: Go);
+    /// An error when it cannot even try.
+    fn go(&self, to: Go) -> Result<(), String>;
+    fn opening(&self) -> Opening;
     fn address(&self) -> Option<String>;
     fn pick(&self, on: bool);
     /// What was picked since the last call.
@@ -53,8 +73,9 @@ pub struct Browser {
     pub agent: crate::agent_browser::Agents,
     pub address: TextEdit,
     pub picking: bool,
-    /// Why there is no page.
-    pub failed: Option<String>,
+    pub failed: Option<Failed>,
+    /// How much of the page that is on its way is here.
+    pub(crate) goes: Option<f32>,
     slot: Option<NativeView>,
     page: Option<Box<dyn Page>>,
     /// The page to be made as soon as there is a place for it.
@@ -71,6 +92,11 @@ impl Browser {
 
     pub(crate) fn has_page(&self) -> bool {
         self.page.is_some()
+    }
+
+    fn fail(&mut self, why: Failed) {
+        tracing::warn!(?why, "the page did not open");
+        (self.failed, self.goes) = (Some(why), None);
     }
 
     fn stop(&mut self) {
@@ -91,11 +117,15 @@ pub fn go(s: &mut State, now: f64) {
     if b.address.text.trim().is_empty() {
         return;
     }
-    let url = normalize_url(&b.address.text);
+    let url = page_for(&b.address.text);
     b.stop();
     b.failed = None;
-    if let Some(page) = &b.page {
-        page.go(Go::To(url));
+    let went = b.page.as_ref().map(|page| page.go(Go::To(url.clone())));
+    if let Some(went) = went {
+        b.goes = Some(f32::default());
+        if let Err(why) = went {
+            b.fail(Failed::Other(why));
+        }
     } else {
         b.slot.get_or_insert_with(NativeView::new);
         b.wanted = Some(url);
@@ -134,8 +164,10 @@ pub fn open_found(s: &mut State, now: f64, notice: u64) {
 }
 
 pub fn turn(s: &mut State, to: Go) {
-    if let Some(page) = &s.browser.page {
-        page.go(to);
+    if let Some(page) = &s.browser.page
+        && let Err(why) = page.go(to)
+    {
+        s.browser.fail(Failed::Other(why));
     }
 }
 
@@ -154,7 +186,7 @@ pub fn pick(s: &mut State) {
 
 /// The address, when a browser outside can open it: only a page of the network.
 pub fn outside(s: &State) -> Option<String> {
-    let url = normalize_url(&s.browser.address.text);
+    let url = page_for(&s.browser.address.text);
     let lower = url.to_ascii_lowercase();
     (lower.starts_with("http://") || lower.starts_with("https://")).then_some(url)
 }
@@ -181,17 +213,33 @@ pub(crate) fn follow(s: &mut State, tx: &mut Tx) -> bool {
                 tx.wake_at_key(PLACE, tx.clock() + PLACE_AFTER);
                 return false;
             }
-            Ok(page) => b.page = page,
-            Err(why) => {
-                tracing::warn!(%why, "the page did not open");
-                b.failed = Some(why);
-            }
+            Ok(page) => (b.page, b.goes) = (page, Some(f32::default())),
+            Err(why) => b.fail(Failed::Other(why)),
         }
         b.wanted = None;
         return true;
     }
     let Some(page) = &b.page else { return false };
     let mut changed = false;
+    // Nobody tells of a page that does not come, so while one is on its way it is asked for.
+    if b.goes.is_some() || page.opening() == Opening::Failed {
+        let was = b.goes;
+        match page.opening() {
+            Opening::Goes(done) => {
+                b.goes = Some(done);
+                tx.wake_at_key(PLACE, tx.clock() + LOOK_AFTER);
+            }
+            Opening::There => b.goes = None,
+            Opening::Failed if b.failed.is_none() => {
+                let at = page_for(&b.address.text);
+                b.fail(Failed::Silent(at));
+                return true;
+            }
+            Opening::Failed => {}
+        }
+        changed = was != b.goes;
+    }
+    let Some(page) = &b.page else { return false };
     let at = page.address().filter(|a| a != "about:blank");
     if at.is_some() && at != b.at {
         b.address.replace_text(at.as_deref().unwrap_or_default());

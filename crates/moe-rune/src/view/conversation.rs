@@ -6,7 +6,7 @@ use moe_kit::button::{button, quiet};
 use moe_kit::chat_kit;
 use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
-use moe_kit::floating::{Glass, floating, floats, on_glass, over_page, toolbar};
+use moe_kit::floating::{Glass, edge, floating, floats, on_glass, over_page, toolbar};
 use moe_kit::motion::still;
 use moe_kit::nav::tight;
 use moe_kit::{
@@ -74,12 +74,16 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let ends = ends.chain(folder.flatten()).collect();
     let some = width(k) != Width::Compact;
     let plugins = some.then(|| super::plugins::tools(s, k, layer));
-    bar_with(s, k, layer, said, plugins.flatten(), ends)
+    let bar = bar_with(s, k, layer, said, plugins.flatten(), ends);
+    edge(chat_kit(k, &s.model.chat_style()).c.bg_base, bar)
 }
 
 /// The bar over a page of the app: what it says, and what is at its end.
 pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, ends: Vec<El>) -> El {
-    bar_with(s, &over_page(k), layer, said, None, ends)
+    edge(
+        k.c.bg_base,
+        bar_with(s, &over_page(k), layer, said, None, ends),
+    )
 }
 
 /// A page of the app. It is as the conversation is: what it shows passes under a bar that is only the pieces that float over it. What scrolls in
@@ -470,7 +474,6 @@ fn older(s: &State, k: &Kit, key: &str, there_are: bool) -> Option<El> {
 
 /// The way back to the end, only while the end is out of sight. The surface it is on has the only outline.
 fn to_latest(s: &State, k: &Kit) -> Option<El> {
-    let k = &on_glass(k);
     let a = actions::find("conversation-latest").filter(|a| a.blocked(s).is_none())?;
     let b = Button::new(a.name(&s.i18n))
         .icon(&icons::ARROW_DOWN)

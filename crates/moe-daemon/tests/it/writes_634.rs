@@ -106,7 +106,7 @@ impl Rig {
 
     fn pair(&self, scope: Scope, name: &str) -> Peer {
         let (code, _) = self.auth.issue_code(scope).unwrap();
-        let token = self.auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), &code.expose(), name).unwrap().token.expose().to_string();
+        let token = self.auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), code.expose(), name).unwrap().token.expose().to_string();
         let tcp = TcpStream::connect(self.server.addr()).unwrap();
         tcp.set_read_timeout(Some(WAIT)).unwrap();
         let mut req = format!("ws://{}/v1", self.server.addr()).into_client_request().unwrap();

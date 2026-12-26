@@ -52,7 +52,7 @@ impl PairingWindow {
         cfg.web = crate::browser::configured(moe_db::data_dir());
         let server = net::start(moe_host::hub::Hub::default(), port, cfg).map_err(|e| e.to_string())?;
         tracing::info!(addr = %server.addr(), scope = scope.as_str(), "pairing window open");
-        Ok(Self { server, code: code.expose(), expires_at_ms, scope })
+        Ok(Self { server, code: code.expose().to_string(), expires_at_ms, scope })
     }
 
     /// The code in groups of five, as the person types it on the device. Shown on the host's own screen only, never logged.

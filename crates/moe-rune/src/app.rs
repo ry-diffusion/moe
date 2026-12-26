@@ -293,6 +293,8 @@ pub struct State {
     pub swipe: crate::swipe::Swipe,
     /// Whether the system gives its panel to choose files, asked before each time. `None`: nobody has to ask.
     pub picker: Option<fn() -> bool>,
+    /// What is picked or dropped comes as handles, with no path: a browser.
+    pub handles: bool,
     /// When the last run ended by itself, until it is said.
     pub fell: Option<String>,
     /// The list came, once in this run.
@@ -425,6 +427,7 @@ impl State {
             hub: false,
             swipe: crate::swipe::Swipe::default(),
             picker: None,
+            handles: cfg!(target_family = "wasm"),
             fell: None,
             listed: false,
             list: false,

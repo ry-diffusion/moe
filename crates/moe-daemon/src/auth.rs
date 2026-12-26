@@ -34,7 +34,7 @@ pub struct AuthConfig {
     /// A device unused for this long is deleted at its next try (default 30 days).
     pub idle_ms: u64,
     pub max_connections_per_device: usize,
-    /// Pairing attempts per address per minute before the back-off starts.
+    /// Pairing attempts per address per minute before the back-off starts, and wrong codes from anywhere that a code outlives.
     pub pair_attempts: usize,
     /// Failed authentications per address per minute before the block.
     pub auth_failures: usize,
@@ -113,6 +113,8 @@ struct PendingCode {
     scope: Scope,
     expires_at: u64,
     used: bool,
+    /// How many wrong codes, from anywhere, this one still outlives. An address says nothing here: behind a tunnel all of them are the same.
+    tries: usize,
 }
 
 #[derive(Default)]
@@ -243,7 +245,7 @@ impl Auth {
             let now = self.now();
             let mut inner = self.inner();
             inner.codes.retain(|c| c.expires_at > now);
-            inner.codes.push(PendingCode { hash: code.hash(), scope, expires_at, used: false });
+            inner.codes.push(PendingCode { hash: code.hash(), scope, expires_at, used: false, tries: self.cfg.pair_attempts });
         }
         let mut e = AuditEntry::new("pair_code_issued", AuditResult::Ok);
         Actor::Host.stamp(&mut e);
@@ -287,7 +289,13 @@ impl Auth {
                 }
             }
             match found {
-                None => Err("unknown_code"),
+                None => {
+                    for c in &mut inner.codes {
+                        c.tries = c.tries.saturating_sub(1);
+                        c.used |= c.tries == 0;
+                    }
+                    Err("unknown_code")
+                }
                 Some(i) => {
                     let c = &mut inner.codes[i];
                     if c.used {
@@ -636,7 +644,7 @@ mod tests {
 
     pub(crate) fn pair(r: &Rig, scope: Scope, name: &str) -> Paired {
         let (code, _) = r.auth.issue_code(scope).unwrap();
-        r.auth.pair(IP, &code.expose(), name).unwrap()
+        r.auth.pair(IP, code.expose(), name).unwrap()
     }
 
     fn bearer(p: &Paired) -> String {
@@ -661,7 +669,7 @@ mod tests {
         let r = rig();
         let (code, _) = r.auth.issue_code(Scope::Control).unwrap();
         r.now.fetch_add(120_001, Ordering::SeqCst);
-        assert_eq!(r.auth.pair(IP, &code.expose(), "late").err(), Some(PairError::Refused));
+        assert_eq!(r.auth.pair(IP, code.expose(), "late").err(), Some(PairError::Refused));
         assert_eq!(r.auth.device_count(), 0);
         assert_eq!(r.auth.audit_lines(10).last().unwrap().target.as_deref(), Some("code_expired"));
     }
@@ -670,8 +678,8 @@ mod tests {
     fn a_code_works_once() {
         let r = rig();
         let (code, _) = r.auth.issue_code(Scope::Read).unwrap();
-        assert!(r.auth.pair(IP, &code.expose(), "a").is_ok());
-        assert_eq!(r.auth.pair(IP, &code.expose(), "b").err(), Some(PairError::Refused));
+        assert!(r.auth.pair(IP, code.expose(), "a").is_ok());
+        assert_eq!(r.auth.pair(IP, code.expose(), "b").err(), Some(PairError::Refused));
         assert_eq!(r.auth.device_count(), 1);
         assert_eq!(r.auth.audit_lines(10).last().unwrap().target.as_deref(), Some("code_reused"));
     }
@@ -681,13 +689,35 @@ mod tests {
         let r = rig();
         let (code, _) = r.auth.issue_code(Scope::Control).unwrap();
         for _ in 0..5 {
-            assert_eq!(r.auth.pair(IP, "AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-A", "x").err(), Some(PairError::Refused));
+            assert_eq!(r.auth.pair(IP, "nothing like a code", "x").err(), Some(PairError::Refused));
         }
         // The right code does not help while the address is blocked; another address is not blocked.
-        let Err(PairError::Blocked(ms)) = r.auth.pair(IP, &code.expose(), "x") else { panic!("blocked") };
+        let Err(PairError::Blocked(ms)) = r.auth.pair(IP, code.expose(), "x") else { panic!("blocked") };
         assert_eq!(ms, 60_000);
-        assert!(r.auth.pair(OTHER, &code.expose(), "x").is_ok());
+        assert!(r.auth.pair(OTHER, code.expose(), "x").is_ok());
         assert_eq!(r.auth.audit_lines(20).iter().filter(|l| l.result == "rate_limited").count(), 1);
+    }
+
+    /// Six letters are few: who has many addresses must not have many guesses (ADR 0193).
+    #[test]
+    fn five_wrong_codes_from_anywhere_end_the_code() {
+        let r = rig();
+        let from = |n: u8| IpAddr::V4(Ipv4Addr::new(127, 0, 1, n));
+        let wrong = |code: &PairingCode| if code.expose() == "AAAAAA" { "BBBBBB" } else { "AAAAAA" };
+        let (code, _) = r.auth.issue_code(Scope::Read).unwrap();
+        for n in 0..4 {
+            assert_eq!(r.auth.pair(from(n), wrong(&code), "x").err(), Some(PairError::Refused));
+        }
+        assert!(r.auth.pair(from(4), code.expose(), "a person who took a few tries").is_ok());
+
+        let (code, _) = r.auth.issue_code(Scope::Read).unwrap();
+        for n in 5..10 {
+            assert_eq!(r.auth.pair(from(n), wrong(&code), "x").err(), Some(PairError::Refused));
+        }
+        assert_eq!(r.auth.pair(from(10), code.expose(), "x").err(), Some(PairError::Refused));
+        // The next one is whole again.
+        let (code, _) = r.auth.issue_code(Scope::Read).unwrap();
+        assert!(r.auth.pair(from(10), code.expose(), "x").is_ok());
     }
 
     #[test]

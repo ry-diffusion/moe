@@ -354,8 +354,13 @@ pub fn open_tunnel(setup: &Setup, held: Option<&str>) -> Result<Tunnel, Error> {
 
 /// The name this Moe has among the devices of another one.
 fn this_computer() -> String {
-    let out = Command::new("hostname").stdin(Stdio::null()).stderr(Stdio::null()).output();
-    let name = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().trim_end_matches(".local").chars().take(60).collect::<String>()).unwrap_or_default();
+    // On macOS the host name is the computer's own with hyphens for spaces.
+    let mut asks = if cfg!(target_os = "macos") { Command::new("/usr/sbin/scutil") } else { Command::new("hostname") };
+    if cfg!(target_os = "macos") {
+        asks.args(["--get", "ComputerName"]);
+    }
+    let out = asks.stdin(Stdio::null()).stderr(Stdio::null()).output();
+    let name = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().chars().take(60).collect::<String>()).unwrap_or_default();
     if name.is_empty() { "Moe".into() } else { name }
 }
 

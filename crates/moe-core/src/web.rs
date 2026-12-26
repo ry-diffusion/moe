@@ -28,6 +28,24 @@ pub fn normalize_url(input: &str) -> String {
     format!("{}://{s}", if local { "http" } else { "https" })
 }
 
+/// The page for what a person typed: the address when it is one, else a search for the words, as any browser does.
+pub fn page_for(typed: &str) -> String {
+    let s = typed.trim();
+    // A port alone is of this computer.
+    if s.strip_prefix(':').is_some_and(|p| p.starts_with(|c: char| c.is_ascii_digit())) {
+        return page_for(&format!("localhost{s}"));
+    }
+    let scheme = ["http://", "https://", "about:", "file:", "data:"].iter().any(|p| s.to_ascii_lowercase().starts_with(p));
+    let host = s.split(['/', '?', '#']).next().unwrap_or("");
+    let port = host.rsplit_once(':').is_some_and(|(_, p)| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    let named = host == "localhost" || host.starts_with('[') || port || host.trim_matches('.').contains('.');
+    if s.is_empty() || scheme || (named && !s.contains(char::is_whitespace)) {
+        return normalize_url(s);
+    }
+    let words: String = s.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("https://www.google.com/search?q={words}")
+}
+
 /// The address an agent may open: a page of this computer and nothing else. Stricter than [`normalize_url`], which lets `file:` and
 /// `data:` through; credentials and backslashes are refused because engines read them differently from a person.
 pub fn agent_address(input: &str) -> Result<String, String> {
@@ -66,6 +84,18 @@ mod tests {
             "file:///etc/passwd", "data:text/html,x", "about:blank", "javascript:alert(1)", "ftp://localhost", "",
         ] {
             assert!(a(no).is_err(), "{no}");
+        }
+    }
+
+    #[test]
+    fn words_are_searched_and_addresses_are_opened() {
+        use super::page_for as p;
+        assert_eq!(p("link inválido"), "https://www.google.com/search?q=link%20inv%C3%A1lido");
+        assert_eq!(p("rust"), "https://www.google.com/search?q=rust");
+        assert_eq!(p("o que é a.b?"), "https://www.google.com/search?q=o%20que%20%C3%A9%20a%2Eb%3F");
+        assert_eq!(p("example.com/a b"), "https://www.google.com/search?q=example%2Ecom%2Fa%20b");
+        for (typed, page) in [("localhost", "http://localhost"), (":3000/a", "http://localhost:3000/a"), ("moe:3000/x", "https://moe:3000/x"), ("example.com", "https://example.com"), ("", "about:blank"), ("http://a b", "http://a b")] {
+            assert_eq!(p(typed), page);
         }
     }
 

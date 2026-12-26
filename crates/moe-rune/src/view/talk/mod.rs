@@ -153,7 +153,8 @@ pub(super) fn row_of(s: &State, k: &Kit, known: &Known, n: usize) -> El {
     if !group {
         row = row.px(SP_4);
     }
-    if to == t.c.end() {
+    // Not the last item: the end of a turn is one and has no row.
+    if n + 1 == t.c.rows().len() {
         // In the last row, not under the list: rows that grow would pass over what is beside them.
         row = row.pb(SP_4).children(after(t));
     }

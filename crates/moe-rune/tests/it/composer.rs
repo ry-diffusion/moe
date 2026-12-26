@@ -1,11 +1,12 @@
 //! The box where a message is written, on screen: what is there in each state, where it is, and the keys. What becomes of the words is in
 //! `src/composer_tests.rs`.
 
+use moe_core::attach::FILE_MAX_BYTES;
 use moe_kit::{GLYPH_LG, SP_2, SP_3, SP_4, TALK_W};
 use moe_proto::{Command, Delivery};
 use moe_rune::app::{State, Surface, app};
 use moe_rune::fixture::{Scenario, TestHost, window};
-use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
+use rune::{ElementInfo, Env, FileHandle, Key, KeyEvent, Mods, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
 
@@ -491,4 +492,77 @@ fn without_the_panel_of_the_system_it_says_so_and_asks_for_nothing() {
     rt.click("composer-attach");
     run(&mut rt, 0.3);
     assert!(says(&rt, "não abriu a janela de escolher arquivos"));
+}
+
+/// A browser's picker answers with handles. What is read comes back from a thread, so it is waited for.
+fn picked(rt: &mut Runtime<State>, files: Vec<FileHandle>, words: &str) {
+    rt.resolve_file_dialog_handles(Some(files)).unwrap();
+    for _ in 0..500 {
+        run(rt, FRAME);
+        if says(rt, words) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("never said {words}");
+}
+
+fn asking(host: &TestHost) -> Runtime<State> {
+    let mut rt = opened(host, "s1");
+    rt.update(|s, _| s.handles = true);
+    rt.click("composer-attach");
+    run(&mut rt, 0.1);
+    rt
+}
+
+#[test]
+fn a_picked_handle_is_attached_and_one_too_large_is_refused_in_words() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = asking(&host);
+    let small = FileHandle::from_bytes("nota.txt", b"oi".to_vec());
+    picked(&mut rt, vec![small], "nota.txt");
+    rt.click("composer-send");
+    run(&mut rt, 0.3);
+    let uploaded =
+        |c: &Command| matches!(c, Command::UploadFile { name, .. } if name == "nota.txt");
+    assert!(host.wrote().iter().any(uploaded));
+
+    rt.click("composer-attach");
+    run(&mut rt, 0.1);
+    let large = FileHandle::from_bytes("grande.bin", vec![0; FILE_MAX_BYTES + 1]);
+    picked(&mut rt, vec![large], "grande.bin: tem mais de 8 MB");
+}
+
+#[test]
+fn what_was_picked_for_one_conversation_does_not_go_to_another() {
+    let host = TestHost::new(Scenario::Ready);
+    let mut rt = asking(&host);
+    rt.click("session-s2");
+    run(&mut rt, 1.0);
+    let file = FileHandle::from_bytes("nota.txt", b"oi".to_vec());
+    rt.resolve_file_dialog_handles(Some(vec![file])).unwrap();
+    run(&mut rt, 0.3);
+    assert!(!says(&rt, "nota.txt"));
+    rt.click("session-s1");
+    run(&mut rt, 1.0);
+    assert!(!says(&rt, "nota.txt"));
+}
+
+#[test]
+fn what_is_sent_to_a_sleeping_agent_waits_in_the_conversation() {
+    let host = TestHost::new(Scenario::Asleep);
+    let mut rt = opened(&host, "s1");
+    write(&mut rt, "s1", "depois do limite");
+    rt.click("composer-send");
+    run(&mut rt, 1.0);
+    assert!(part(&rt, "queued-100").is_some(), "{:?}", rt.elements());
+    let all = rt.elements();
+    let says = |words: &str| {
+        all.iter()
+            .any(|e| format!("{:?} {:?}", e.label, e.text).contains(words))
+    };
+    assert!(says("Vai às ") && !says("Na fila"), "it says when it goes");
+    // There is nothing to send it into; it can still be changed or deleted.
+    assert!(part(&rt, "queue-now-100").is_none());
+    assert!(part(&rt, "queue-edit-100").is_some() && part(&rt, "queue-remove-100").is_some());
 }

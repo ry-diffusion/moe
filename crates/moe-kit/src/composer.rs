@@ -10,7 +10,7 @@ use rune_kit::{
     ProgressCircle, TextArea, TextAreaMetrics,
 };
 
-use crate::button::{pressable, quiet, springy};
+use crate::button::{ROUND, pressable, quiet, springy};
 use crate::check::CUT;
 use crate::floating::box_surface;
 use crate::icons;
@@ -84,7 +84,7 @@ pub fn tool(
         }),
     };
     let b = if off { b.aria_disabled(true) } else { act(b) };
-    springy(k, key, b.build(&own), RAD_MD, RAD_SM)
+    springy(k, key, b.build(&own), ROUND, RAD_SM)
 }
 
 /// The field itself: no box of its own, and as tall as its words up to [`LINES`].
@@ -432,12 +432,18 @@ pub fn offered<S: 'static>(
         None => card,
     };
     // It comes from the box under it.
-    above(card).transition(grow(k, 0.96, Vec2::new(0.5, 1.0)))
+    above(k, card).transition(grow(k, 0.96, Vec2::new(0.5, 1.0)))
 }
 
-/// What is pinned over the box.
-pub fn above(e: El) -> El {
-    col().w_full().pb(SP_2).child(e)
+/// What is pinned over the box. Between the two there is the page, and not the slice of a line that passes under them: up to behind the corners of
+/// both.
+pub fn above(k: &Kit, e: El) -> El {
+    let corner = chat_look(k).composer_radius;
+    let ground = el()
+        .pin(Some(0.0), None, Some(0.0), Some(-corner))
+        .h(RAD_LG + SP_2 + corner)
+        .fill(k.c.bg_base);
+    col().w_full().pb(SP_2).child(ground).child(e)
 }
 
 /// What has to be seen, in lines right over the box, on one surface: the conversation passes under it.
@@ -449,7 +455,7 @@ pub fn strip(k: &Kit, lines: Vec<El>) -> El {
         .radius(RAD_LG)
         .border(LINE, k.c.border_base)
         .children(lines);
-    above(box_surface(k, strip))
+    above(k, box_surface(k, strip))
 }
 
 /// The row under the box, always one line: the facts of where the conversation is, the buttons beside them, and at the end what runs it. What

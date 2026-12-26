@@ -4,18 +4,27 @@ use std::rc::Rc;
 
 #[cfg(target_os = "macos")]
 use moe_rune::agent_browser::{AgentOpens, AgentPage};
-use moe_rune::browser::{Go, Opens, Page, Picked};
+use moe_rune::browser::{Go, Opening, Opens, Page, Picked};
 use moe_web::{Rect, Web};
 
 struct Shown(Web);
 
 impl Page for Shown {
-    fn go(&self, to: Go) {
+    fn go(&self, to: Go) -> Result<(), String> {
         match to {
-            Go::To(url) => self.0.load(&url),
+            Go::To(url) => return self.0.load(&url).map_err(|e| e.to_string()),
             Go::Back => self.0.back(),
             Go::Forward => self.0.forward(),
             Go::Reload => self.0.reload(),
+        }
+        Ok(())
+    }
+
+    fn opening(&self) -> Opening {
+        match self.0.opening() {
+            moe_web::Opening::Goes(done) => Opening::Goes(done),
+            moe_web::Opening::There => Opening::There,
+            moe_web::Opening::Failed => Opening::Failed,
         }
     }
 

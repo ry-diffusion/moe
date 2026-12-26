@@ -33,7 +33,7 @@ fn start(auth: &Arc<Auth>) -> (JoinHandle<Option<DeviceView>>, String, String) {
     while !text.contains("ws://") || !text.contains('\n') || text.rfind("ws://").is_some_and(|i| !text[i..].contains('\n')) {
         text.push_str(&String::from_utf8_lossy(&rx.recv_timeout(Duration::from_secs(20)).expect("pair prints its code and address")));
     }
-    let code = text.lines().find_map(|l| l.strip_prefix("    ").filter(|c| c.trim().len() == 31)).unwrap().trim().to_string();
+    let code = text.lines().find_map(|l| l.strip_prefix("    ").filter(|c| c.trim().len() == 6)).unwrap().trim().to_string();
     let addr = text.split("ws://").nth(1).unwrap().split('/').next().unwrap().to_string();
     (t, code, addr)
 }

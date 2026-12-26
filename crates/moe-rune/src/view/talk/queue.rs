@@ -1,6 +1,7 @@
 //! What waits under the last item: the person's messages the agent did not get yet (`moe-ui`: `chat.rs`, `queued_bubble`).
 
 use moe_core::group_chat::split_quote;
+use moe_core::sleep;
 use moe_kit::SP_2;
 use moe_kit::button::small;
 use moe_kit::talk as look;
@@ -64,16 +65,18 @@ fn message(t: Talk<'_>, m: &QueuedMessage) -> El {
         button.help(i.t(&format!("{name}-tip")))
     };
     // What the agent is reading already has nothing left to send. The other two are the same there.
-    let now = (!m.steering).then(|| act("queue-now", QueuedAction::SendNow));
+    // Nothing is sent into a sleeping agent.
+    let asleep = t.s.model.about.as_ref().and_then(|a| a.asleep_until);
+    let now = (!m.steering && asleep.is_none()).then(|| act("queue-now", QueuedAction::SendNow));
     let edit = act("queue-edit", QueuedAction::Edit);
     let acts = now
         .into_iter()
         .chain([edit, act("queue-remove", QueuedAction::Remove)])
         .collect();
-    let label = i.t(if m.steering {
-        "queue-joining"
-    } else {
-        "queue-label"
-    });
+    let label = match asleep {
+        _ if m.steering => i.t("queue-joining"),
+        Some(until) => i.ta("queue-asleep", &[("at", sleep::clock(until, None).into())]),
+        None => i.t("queue-label"),
+    };
     look::queued(k, format!("queued-{id}"), bubble, acts, label)
 }

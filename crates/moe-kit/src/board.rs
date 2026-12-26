@@ -1,7 +1,7 @@
 //! The board (`moe-ui`, `board_view.rs`): its lanes, its cards, what a card says of itself and the report of the consequences. The caller brings
 //! the words and what a press does.
 
-use rune::{Color, El, Icon, TextStyle, col, el, icon, row, text};
+use rune::{Color, El, Icon, TextStyle, Transition, col, el, icon, row, text};
 use rune_kit::{Kit, State};
 
 use crate::button::pressable;
@@ -44,7 +44,23 @@ pub fn title(k: &Kit, said: String) -> El {
 pub fn same(k: &Kit, key: &str, title: El) -> El {
     title
         .matched(format!("title-{key}"))
-        .matched_motion(moves(k).base())
+        .matched_motion(moves(k).swift())
+}
+
+/// The surface of the card keyed `key`: its line grows into the ground of its page, and comes back from it.
+fn surfaced(k: &Kit, key: &str, e: El) -> El {
+    e.matched(format!("ground-{key}"))
+        .matched_motion(moves(k).swift())
+        .matched_crop()
+}
+
+/// The ground of the page of that card, under all that is on it.
+pub fn page_ground(k: &Kit, key: &str) -> El {
+    let ground = el().key("card-ground").fill(k.c.bg_base).a11y_hidden();
+    let ground = ground.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    surfaced(k, key, ground)
+        .matched_in_place()
+        .transition(Transition::none())
 }
 
 /// A round chip of a card: what it says and in which tone. [`Tone::Neutral`] is the quiet one.
@@ -358,10 +374,8 @@ pub fn card(k: &Kit, key: &str, tone: Tone, c: Card) -> El {
     };
     let base = k.focus_ring_state(base, 2.0, -2.0, false);
     let base = k.overlay_state(base, State::Rest, false, true);
-    pressable(
-        key,
-        base.child(k.disabled_dim(inside, c.saving)).children(over),
-    )
+    let base = base.child(k.disabled_dim(inside, c.saving)).children(over);
+    pressable(key, surfaced(k, key, base))
 }
 
 /// Where work is asked for: a pill with the words and the button that sends them (`SearchBarTokens.kt`, androidx).
@@ -597,17 +611,18 @@ fn line_of(
     let base = k.focus_ring_state(base, 2.0, -2.0, false);
     let base = k.overlay_state(base, State::Rest, false, true);
     let line = base.child(k.disabled_dim(inside, saving)).children(over);
-    pressable(key, line)
+    pressable(key, surfaced(k, key, line))
 }
 
-/// The cards of a bundle, under its line.
-pub fn issue_members(members: Vec<El>) -> El {
+/// The cards of a bundle, on the piece of the list under its line. `last`: nothing comes after it.
+pub fn issue_members(k: &Kit, last: bool, members: Vec<El>) -> El {
     col()
         .w_full()
-        .pl(SP_5 + SP_3)
-        .pr(SP_3)
-        .pb(SP_2)
-        .gap(SP_1)
+        .pl(SP_5 + SP_1)
+        .pr(SP_2)
+        .py(SP_1)
+        .corners(segment(false, last))
+        .fill(roles(k).container_low)
         .children(members)
 }
 
@@ -693,7 +708,6 @@ pub fn member(k: &Kit, m: Member) -> El {
         .gap(SP_2)
         .items_center()
         .radius(RAD_SM)
-        .fill(k.c.layer_03)
         .role("button")
         .label(format!("{} {}, {}", m.code, m.title, m.state))
         .focusable(true)

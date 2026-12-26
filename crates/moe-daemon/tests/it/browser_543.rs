@@ -61,7 +61,7 @@ impl Rig {
 
     fn pair_native(auth: &Arc<Auth>) -> String {
         let (code, _) = auth.issue_code(Scope::Control).unwrap();
-        auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), &code.expose(), "native").unwrap().token.expose().to_string()
+        auth.pair(IpAddr::V4(Ipv4Addr::LOCALHOST), code.expose(), "native").unwrap().token.expose().to_string()
     }
 
     /// An upgrade request to the main server; `headers` are (name, value) pairs added on top of nothing else but the upgrade itself.

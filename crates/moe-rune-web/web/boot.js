@@ -2,8 +2,20 @@
 // socket is the daemon's own /v1, and the device is known by the HttpOnly cookie of the pairing page (ADR 0101): there is no token here.
 // A device that is not paired has none of the two cookies, and the socket could only be refused: it is paired first. An app on the home screen of
 // an iPhone starts like this, since it does not share the cookies of Safari.
-if (!document.cookie.includes("moe_csrf=")) location.replace("/pair");
+if (!document.cookie.includes("moe_csrf=")) await pair();
 else await open();
+
+// The page of the code is only there while the owner has a pairing open (it is another server); any other time the address is an error of whatever
+// is in front of Moe. So this page says what to do, and goes on by itself when there is where to go.
+async function pair() {
+  const there = () => fetch("/pair", { cache: "no-store" }).then((r) => r.ok && !r.redirected, () => false);
+  while (!(await there())) {
+    document.getElementById("wait").hidden = true;
+    document.getElementById("unpaired").hidden = false;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  location.replace("/pair");
+}
 
 // An icon that was installed when the status bar was see-through keeps it, and then an iPhone gives the page the height of the screen without that
 // bar, while the page starts at the very top: a strip is left at the foot. The height is then the one of the screen.

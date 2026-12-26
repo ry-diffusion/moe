@@ -71,6 +71,8 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .children(body(s, k));
     let ask = row().w_full().max_w(TALK_W);
     let ask = ask.child(orchestrator(s, &over_page(k)));
+    // Under the box there is the page, not the slice of a line that passes behind it.
+    let ground = moe_kit::floating::footed(k, foot);
     let ask = row()
         .key("board-foot")
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
@@ -79,7 +81,8 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .justify_center()
         .wheel_scrolls("board")
         .child(ask);
-    let inside = col().w_full().grow(1.0).min_h(0.0).child(page).child(ask);
+    let inside = col().w_full().grow(1.0).min_h(0.0).child(page);
+    let inside = inside.child(ground).child(ask);
     framed(s, k, "board-page", bar, inside)
 }
 
@@ -333,11 +336,11 @@ fn tone(lane: Lane) -> Tone {
 /// Each state has a colour of its own, but for what was put aside.
 pub(super) fn hue(lane: Lane) -> Option<Hue> {
     Some(match lane {
-        Lane::Inbox => Hue::Cyan,
-        Lane::Building => Hue::Blue,
+        Lane::Inbox => Hue::Teal,
+        Lane::Building => Hue::Orange,
         Lane::Validating => Hue::Purple,
-        Lane::NeedsYou => Hue::Orange,
-        Lane::Ready => Hue::Teal,
+        Lane::NeedsYou => Hue::Yellow,
+        Lane::Ready => Hue::Green,
         Lane::Done => Hue::Green,
         Lane::Paused => return None,
     })
@@ -469,6 +472,8 @@ fn issues_of(s: &State, k: &Kit, of: &LaneOf) -> El {
         let rows = ids.len() + usize::from(older > 0);
         col()
             .key(format!("issues-of-{code}"))
+            // What comes after it takes its place at once, so it is not read through that.
+            .transition(moe_kit::motion::fade())
             .role("list")
             .label(lane_name(s, lane))
             .focus_group()
@@ -503,7 +508,7 @@ fn issue(s: &State, k: &Kit, (lane, first, last): (Lane, bool, bool), c: &Card) 
         k,
         &key_of(id),
         (hue(lane), lane == Lane::Done),
-        (first, last),
+        (first, last && members.is_empty()),
         look,
     );
     let line = takes(
@@ -511,8 +516,8 @@ fn issue(s: &State, k: &Kit, (lane, first, last): (Lane, bool, bool), c: &Card) 
         move |s, from| board::card_takes(s, from, id),
         move |s, from| board::over_card(s, from, id),
     );
-    let members = (!members.is_empty()).then(|| look::issue_members(members));
-    let line = col().w_full().pb(SEGMENT_GAP).child(line);
+    let members = (!members.is_empty()).then(|| look::issue_members(k, last, members));
+    let line = col().w_full().pb(SEGMENT_GAP).gap(SEGMENT_GAP).child(line);
     line.children(members)
 }
 

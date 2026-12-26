@@ -15,7 +15,7 @@ use moe_rune::app::{State, Surface, app};
 use moe_rune::artifacts;
 use moe_rune::bare::Bare;
 use moe_rune::beside::Ask;
-use moe_rune::browser::{self, Go, Opens, Page, Picked};
+use moe_rune::browser::{self, Failed, Go, Opening, Opens, Page, Picked};
 use moe_rune::design;
 use moe_rune::fixture::{Scenario, TestHost, window};
 use moe_rune::load::LoadError;
@@ -637,16 +637,25 @@ struct Made {
     address: RefCell<Option<String>>,
     picking: Cell<bool>,
     picked: RefCell<Option<Picked>>,
+    opening: Cell<Option<Opening>>,
+    refuses: Cell<bool>,
 }
 
 struct OnScreen(Rc<Made>);
 
 impl Page for OnScreen {
-    fn go(&self, to: Go) {
+    fn go(&self, to: Go) -> Result<(), String> {
+        if self.0.refuses.get() {
+            return Err("not an address".into());
+        }
         if let Go::To(url) = &to {
             *self.0.address.borrow_mut() = Some(url.clone());
         }
         self.0.went.borrow_mut().push(to);
+        Ok(())
+    }
+    fn opening(&self) -> Opening {
+        self.0.opening.get().unwrap_or(Opening::There)
     }
     fn address(&self) -> Option<String> {
         self.0.address.borrow().clone()
@@ -663,7 +672,7 @@ fn pages(made: &Rc<Made>) -> Opens {
     let made = made.clone();
     Rc::new(move |_, url, _| {
         let page = OnScreen(made.clone());
-        page.go(Go::To(url.into()));
+        page.go(Go::To(url.into()))?;
         Ok(Some(Box::new(page) as Box<dyn Page>))
     })
 }
@@ -681,6 +690,38 @@ fn a_page_opens_where_it_is_typed_and_moves() {
     *made.address.borrow_mut() = Some("http://localhost:3000/a".into());
     w.turn();
     assert_eq!(w.browser.address.text, "http://localhost:3000/a");
+}
+
+/// Card MOE-1300: a bad address took the whole app down.
+#[test]
+fn an_address_that_does_not_open_says_so_and_can_be_tried_again() {
+    let (_, mut w) = opened(Scenario::Beside);
+    let made = Rc::new(Made::default());
+    w.browser.opens = Some(pages(&made));
+    w.act("panel-browser");
+    // The first page and the next ones go different ways.
+    for _ in 0..2 {
+        made.refuses.set(true);
+        w.with(|s, tx| browser::go_to(s, tx.clock(), "http://["));
+        w.turn();
+        assert_eq!(
+            w.browser.failed,
+            Some(Failed::Other("not an address".into()))
+        );
+        made.refuses.set(false);
+        w.with(|s, tx| browser::go_to(s, tx.clock(), "localhost:3000"));
+        w.turn();
+        assert_eq!(w.browser.failed, None);
+    }
+    made.opening.set(Some(Opening::Failed));
+    w.with(|s, tx| browser::go(s, tx.clock()));
+    w.turn();
+    let silent = Failed::Silent("http://localhost:3000".into());
+    assert_eq!(w.browser.failed, Some(silent));
+    made.opening.set(None);
+    w.with(|s, tx| browser::go(s, tx.clock()));
+    w.turn();
+    assert_eq!(w.browser.failed, None);
 }
 
 #[test]

@@ -524,35 +524,35 @@ pub fn roles(k: &Kit) -> Roles {
 
 pub fn colours(dark: bool) -> Colours {
     let c = |d: u32, l: u32| Color::srgb(if dark { d } else { l });
-    // Oxocarbon (MIT, nyoom-engineering), which is IBM Carbon: greys with no tint, and what is picked is grey with teal words, as in the menus of
-    // that theme. Its blue is what is pressed, its pink what went wrong, its green what went well. The pink and the light inks are moved
-    // just enough to be read over their own tints.
+    // Oxocarbon (MIT, nyoom-engineering), which is IBM Carbon: greys with no tint at all, and one warm colour between its orange and its red for
+    // what is pressed, picked and going on. What went wrong is its pink, what went well its green and what waits for the person its yellow, so
+    // none of them is taken for the first. Blue is only one of the hues that tell things apart (card MOE-1302).
     Colours {
-        chrome: c(0x1F1F1F, 0xF2F4F8),
+        chrome: c(0x1F1F1F, 0xF4F4F4),
         content: c(0x161616, 0xFFFFFF),
-        card: c(0x262626, 0xF2F4F8),
-        text: c(0xF2F4F8, 0x161616),
-        muted: c(0xB0B5BB, 0x4D5358),
-        subtle: c(0xA2A9B0, 0x565C61),
-        acc: c(0x78A9FF, 0x0353E9),
+        card: c(0x262626, 0xF4F4F4),
+        text: c(0xF4F4F4, 0x161616),
+        muted: c(0xB8B8B8, 0x525252),
+        subtle: c(0xA8A8A8, 0x5C5C5C),
+        acc: c(0xFF7B52, 0xB83A0B),
         ink: c(0xFFFFFF, 0x000000),
         red: c(0xF2609F, 0xC92368),
-        amber: c(0xFF832B, 0xB34A00),
+        amber: c(0xF1C21B, 0x806000),
         green: c(0x42BE65, 0x177A35),
-        bubble: c(0x262626, 0xF2F4F8),
+        bubble: c(0x262626, 0xF4F4F4),
         button_ink: c(0x161616, 0xFFFFFF),
         m3: Roles {
-            container_low: c(0x1C1C1C, 0xF8F9FB),
-            container: c(0x1F1F1F, 0xF2F4F8),
-            container_high: c(0x262626, 0xEBEEF2),
-            container_highest: c(0x333333, 0xDDE1E6),
-            primary_container: c(0x354561, 0xD0E2FF),
-            on_primary_container: c(0xD0E2FF, 0x001D6C),
-            secondary_container: c(0x393939, 0xCFF3F3),
-            on_secondary_container: c(0x3DDBD9, 0x004F4F),
+            container_low: c(0x1C1C1C, 0xF9F9F9),
+            container: c(0x1F1F1F, 0xF4F4F4),
+            container_high: c(0x262626, 0xECECEC),
+            container_highest: c(0x333333, 0xE0E0E0),
+            primary_container: c(0x5C2413, 0xFFDBCF),
+            on_primary_container: c(0xFFDBCF, 0x3A0B00),
+            secondary_container: c(0x393939, 0xFFE4DB),
+            on_secondary_container: c(0xFFAB91, 0x7A2A10),
             tertiary_container: c(0x483C5C, 0xE8DAFF),
             on_tertiary_container: c(0xE8DAFF, 0x31135E),
-            said: c(0x283040, 0xE3EDFF),
+            said: c(0x33241F, 0xFFF0EA),
         },
     }
 }
@@ -584,7 +584,7 @@ pub(crate) fn hsl(h: f32, s: f32, l: f32) -> Color {
 
 /// The colours a project may have: the code of its cards is written in one. (dark, light)
 const INKS: [(u32, u32); PROJECT_INKS] = [
-    (0x78A9FF, 0x0043CE),
+    (0xF1C21B, 0x806000),
     (0x42BE65, 0x0E6027),
     (0xFF832B, 0x8A3800),
     (0xBE95FF, 0x6929C4),
@@ -598,7 +598,7 @@ pub const PROJECT_INKS: usize = 8;
 /// The same colours by name, for what tells one thing from another: the parts of a list, its icons and the states of a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hue {
-    Blue,
+    Yellow,
     Green,
     Orange,
     Purple,

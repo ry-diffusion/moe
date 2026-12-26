@@ -12,8 +12,8 @@ use subtle::ConstantTimeEq as _;
 
 /// Bytes of entropy in a token (256 bits).
 pub const TOKEN_BYTES: usize = 32;
-/// Bytes of entropy in a pairing code (128 bits).
-pub const CODE_BYTES: usize = 16;
+/// Letters in a pairing code. So few hold only because a handful of wrong ones ends the code (ADR 0193).
+pub const CODE_LETTERS: usize = 6;
 
 /// `n` bytes from the operating system's random source.
 pub fn random_bytes<const N: usize>() -> std::io::Result<[u8; N]> {
@@ -90,25 +90,21 @@ impl std::fmt::Debug for TokenHash {
     }
 }
 
-const B32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+/// None is taken for another, or for a digit.
+const LETTERS: &[u8; 23] = b"ABCDEFGHJKMNPQRSTUVWXYZ";
 
-/// A one-time pairing code: 128 random bits as 26 base32 characters, shown in groups (`ABCDE-FGHIJ-...`).
+/// A one-time pairing code, to be read on one screen and typed on another.
 pub struct PairingCode(String);
 
 impl PairingCode {
     pub fn generate() -> std::io::Result<Self> {
-        let bytes = random_bytes::<CODE_BYTES>()?;
-        let (mut out, mut acc, mut bits) = (String::new(), 0u32, 0u32);
-        for b in bytes {
-            acc = (acc << 8) | u32::from(b);
-            bits += 8;
-            while bits >= 5 {
-                bits -= 5;
-                out.push(char::from(B32[((acc >> bits) & 31) as usize]));
+        let mut out = String::with_capacity(CODE_LETTERS);
+        while out.len() < CODE_LETTERS {
+            let [b] = random_bytes::<1>()?;
+            // The last bytes of the range would make some letters come more often.
+            if usize::from(b) < 256 / LETTERS.len() * LETTERS.len() {
+                out.push(char::from(LETTERS[usize::from(b) % LETTERS.len()]));
             }
-        }
-        if bits > 0 {
-            out.push(char::from(B32[((acc << (5 - bits)) & 31) as usize]));
         }
         Ok(Self(out))
     }
@@ -116,12 +112,11 @@ impl PairingCode {
     /// A code as a person types it: case, spaces and dashes do not matter.
     pub fn parse(s: &str) -> Option<Self> {
         let n: String = s.chars().filter(|c| !c.is_whitespace() && *c != '-').map(|c| c.to_ascii_uppercase()).collect();
-        (n.len() == 26 && n.bytes().all(|c| B32.contains(&c))).then_some(Self(n))
+        (n.len() == CODE_LETTERS && n.bytes().all(|c| LETTERS.contains(&c))).then_some(Self(n))
     }
 
-    /// The code in groups of five, for the console.
-    pub fn expose(&self) -> String {
-        self.0.as_bytes().chunks(5).map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join("-")
+    pub fn expose(&self) -> &str {
+        &self.0
     }
 
     pub fn hash(&self) -> TokenHash {
@@ -149,13 +144,19 @@ mod tests {
     }
 
     #[test]
-    fn codes_have_128_bits_and_parse_as_typed() {
-        let c = PairingCode::generate().unwrap();
-        let shown = c.expose();
-        assert_eq!(shown.len(), 26 + 5, "26 characters in 6 groups: {}", shown.len());
-        let typed = shown.to_lowercase().replace('-', " ");
-        assert_eq!(PairingCode::parse(&typed).unwrap().hash(), c.hash());
-        assert!(PairingCode::parse("ABC").is_none() && PairingCode::parse(&"1".repeat(26)).is_none());
+    fn codes_are_six_letters_and_parse_as_typed() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..500 {
+            let c = PairingCode::generate().unwrap();
+            assert!(c.expose().len() == CODE_LETTERS && c.expose().bytes().all(|b| LETTERS.contains(&b)), "{}", c.expose());
+            let (a, b) = c.expose().split_at(3);
+            assert_eq!(PairingCode::parse(&format!(" {}-{b} ", a.to_lowercase())).unwrap().hash(), c.hash());
+            seen.extend(c.expose().bytes());
+        }
+        assert_eq!(seen.len(), LETTERS.len(), "every letter comes");
+        for no in ["ABC", "ABCDEFG", "ABCDE1", "ABCDEO", "ABCDEÇ"] {
+            assert!(PairingCode::parse(no).is_none(), "{no}");
+        }
     }
 
     #[test]
@@ -164,7 +165,7 @@ mod tests {
         let c = PairingCode::generate().unwrap();
         for s in [format!("{t:?}"), format!("{:?}", t.hash()), format!("{c:?}"), format!("{:?}", c.hash()), format!("{t:#?}")] {
             assert!(s.contains("redacted"), "{s}");
-            assert!(!s.contains(t.expose()) && !s.contains(&t.hash().as_hex()[..16]) && !s.contains(&c.expose()) && !s.contains(&c.hash().as_hex()[..16]), "{s}");
+            assert!(!s.contains(t.expose()) && !s.contains(&t.hash().as_hex()[..16]) && !s.contains(c.expose()) && !s.contains(&c.hash().as_hex()[..16]), "{s}");
         }
     }
 
