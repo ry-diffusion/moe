@@ -330,7 +330,7 @@ fn old_kinds_of_item_still_draw(cx: &mut gpui::TestAppContext) {
     let items = vec![
         user("abre a conversa antiga"),
         Item::Files { caption: "Arquivos".into(), files: vec![file] },
-        Item::Migrated { from: "agente-a".into(), to: "agente-b".into() },
+        Item::Migrated { from: "agente-a".into(), to: "agente-b".into(), left: None },
         Item::Unknown,
         Item::User { text: "[moe] Since the last notice: #1 → done, #2 → ready\nsegunda linha".into(), images: vec![], files: vec![], at: 0, system: Some("note".into()) },
         Item::Error { text: "Connection lost · try again".into() },

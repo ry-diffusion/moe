@@ -413,7 +413,7 @@ mod cost_tests {
         h.sessions[0].t.items.truncate(2);
         let evs = diff_sessions(&h, &mut seen);
         assert!(evs.contains(&moe_proto::Event::TranscriptReset { session_id: "k0".into(), total: 2 }), "{evs:?}");
-        h.sessions[0].t.items.push(Item::Compact { done: false, from: 0, to: None, idle: true });
+        h.sessions[0].t.items.push(Item::Compact { done: false, from: 0, to: None, idle: true, summary: None, leaving: None });
         diff_sessions(&h, &mut seen);
         h.sessions[0].t.items.retain(|it| !matches!(it, Item::Compact { .. }));
         let evs = diff_sessions(&h, &mut seen);

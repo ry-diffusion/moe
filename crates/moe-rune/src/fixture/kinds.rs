@@ -656,12 +656,15 @@ pub(super) fn things() -> Vec<Item> {
         Item::Migrated {
             from: "claude".into(),
             to: "codex".into(),
+            left: None,
         },
         Item::Compact {
             done: true,
             from: 150_000,
             to: Some(20_000),
             idle: false,
+            summary: None,
+            leaving: None,
         },
         Item::Error {
             text: "You've hit your limit · resets 9pm".into(),
@@ -675,6 +678,8 @@ pub(super) fn things() -> Vec<Item> {
             from: 0,
             to: None,
             idle: false,
+            summary: None,
+            leaving: Some("Codex".into()),
         },
     ]
 }

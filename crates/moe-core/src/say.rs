@@ -250,6 +250,14 @@ pub fn error_parts(text: &str) -> (&str, Vec<&str>) {
     }
 }
 
+/// The line while the context is compacted. `leaving`: who the conversation goes to then.
+pub fn compacting(i: &I18n, idle: bool, leaving: Option<&str>) -> String {
+    match leaving {
+        Some(to) => i.ta("compacting-leaving", &[("to", to.to_owned().into())]),
+        None => i.t(if idle { "compacting-idle" } else { "compacting" }),
+    }
+}
+
 /// The line that says the context was compacted, and how much that saved.
 pub fn compacted(i: &I18n, from: u64, to: Option<u64>, idle: bool) -> String {
     let saved = to.and_then(|t| (from > t).then_some(from - t));

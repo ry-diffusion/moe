@@ -220,6 +220,15 @@ fn percent(s: &str) -> String {
     out
 }
 
+/// An engine's own conversation, by the account it was made with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Left {
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    pub resume: String,
+}
+
 /// What a posted message of the Hub carries besides its words.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Post {
@@ -341,9 +350,21 @@ pub enum Item {
         to: Option<u64>,
         #[serde(default)]
         idle: bool,
+        /// All that the agent wrote down of the conversation, for who takes it over (ADR 0200).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        /// Who the conversation goes to as soon as this is done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leaving: Option<String>,
     },
     /// Session migrated from one model/engine to another without losing the visible transcript.
-    Migrated { from: String, to: String },
+    Migrated {
+        from: String,
+        to: String,
+        /// The conversation of its own that the agent of before has, to be taken up when it comes back (MOE-1334).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<Box<Left>>,
+    },
     TurnEnd { secs: u64, stop: String },
 }
 

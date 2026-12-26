@@ -230,12 +230,12 @@ impl Ui {
             // An item of a kind a newer build wrote: nothing to draw.
             // shortcut: this app is being replaced by moe-rune and draws no View.
             Item::Unknown | Item::View { .. } => div().into_any_element(),
-            Item::Compact { done: false, idle, .. } => h_flex()
+            Item::Compact { done: false, idle, leaving, .. } => h_flex()
                 .gap(z(SP_2))
                 .text_size(z(TXT_BASE))
                 .text_color(p.subtle)
                 .child(thinking_glyph(eid("cglyph", k), p.acc))
-                .child(ShimmerText::new(i.t(if *idle { "compacting-idle" } else { "compacting" })).id(eid("compact-sh", k)).highlight_color(p.text).duration(Duration::from_millis(3000)))
+                .child(ShimmerText::new(moe_core::say::compacting(i, *idle, leaving.as_deref())).id(eid("compact-sh", k)).highlight_color(p.text).duration(Duration::from_millis(3000)))
                 .into_any_element(),
             Item::Compact { from, to, idle, .. } => {
                 let label = moe_core::say::compacted(i, *from, *to, *idle);
@@ -247,7 +247,7 @@ impl Ui {
                     .child(div().flex_1().h(z(1.)).bg(p.line))
                     .into_any_element()
             }
-            Item::Migrated { from, to } => h_flex()
+            Item::Migrated { from, to, .. } => h_flex()
                 .gap(z(SP_2))
                 .py(z(SP_1))
                 .child(div().flex_1().h(z(1.)).bg(p.line))

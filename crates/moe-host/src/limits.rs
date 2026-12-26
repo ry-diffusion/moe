@@ -32,7 +32,16 @@ pub struct PlanLimits {
     pub live_codex: bool,
 }
 
+/// Where the 5h window counts as used up. What is left is for the agent to write down what it knows before another takes over (ADR 0200).
+pub const FULL_AT: f32 = 0.97;
+
 impl PlanLimits {
+    /// Whether the agent can still take one more turn: no window is spent, or was refused.
+    pub fn answers(&self) -> bool {
+        let spent = |w: &LimitWindow| w.utilization >= 1.0 || w.status.as_deref() == Some("rejected");
+        ![&self.five_hour, &self.seven_day, &self.seven_day_opus, &self.seven_day_sonnet].into_iter().flatten().any(spent)
+    }
+
     /// The windows a screen shows, by the name `moe_core::say::limit_name` puts in words. Those of one model only once they are used.
     pub fn shown(&self) -> impl Iterator<Item = (&'static str, &LimitWindow)> {
         let used = |w: &&LimitWindow| w.utilization > 0.0;
@@ -49,9 +58,9 @@ impl PlanLimits {
         self.five_hour.is_none() && self.seven_day.is_none() && self.seven_day_opus.is_none() && self.seven_day_sonnet.is_none()
     }
 
-    /// True when the 5h window is used up (>= 99%) or the API rejected it.
+    /// True when the 5h window reached [`FULL_AT`] or the API rejected it.
     pub fn five_hour_hit(&self) -> bool {
-        self.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"))
+        self.five_hour.as_ref().is_some_and(|w| w.utilization >= FULL_AT || w.status.as_deref() == Some("rejected"))
     }
 
     /// True when Claude's 5h or 7d quota is near or at the limit (mirrors Claude Code's `near_limit` guard for idle compaction).
@@ -67,7 +76,7 @@ impl PlanLimits {
         let wins = [&self.five_hour, &self.seven_day, &self.seven_day_opus, &self.seven_day_sonnet];
         let future = |w: &&LimitWindow| w.resets_at.filter(|t| *t > now);
         let rejected = wins.iter().copied().flatten().filter(|w| w.status.as_deref() == Some("rejected")).filter_map(|w| future(&w)).max();
-        rejected.or_else(|| self.five_hour.as_ref().filter(|w| w.utilization >= 0.99).and_then(|w| future(&w)))
+        rejected.or_else(|| self.five_hour.as_ref().filter(|w| w.utilization >= FULL_AT).and_then(|w| future(&w)))
     }
 
     /// True only when the snapshot carries the 5h window and nothing in it blocks. An empty or
@@ -78,8 +87,9 @@ impl PlanLimits {
 
     /// Structured Codex snapshots describe the actual, rounded account window percentages.
     pub fn codex_blocking_reset(&self, now: i64) -> Option<i64> {
-        [&self.five_hour, &self.seven_day].into_iter().flatten()
-            .filter(|w| w.utilization >= 1.0)
+        // Only the short window keeps something back: two days of a week are too much to give up for one summary.
+        [(&self.five_hour, FULL_AT), (&self.seven_day, 1.0)].into_iter()
+            .filter_map(|(w, full)| w.as_ref().filter(|w| w.utilization >= full))
             .filter_map(|w| w.resets_at.filter(|t| *t > now))
             .max()
     }
@@ -502,7 +512,11 @@ mod tests {
         assert_eq!(limits.codex_blocking_reset(100), Some(800));
         assert_eq!(limits.codex_blocking_reset(550), Some(800));
         assert_eq!(limits.codex_blocking_reset(800), None);
-        let sparse = parse_codex_rate_limits(&json!({"primary": {"usedPercent": 99, "resetsAt": 900}})).unwrap();
+        // The short window keeps 3% for the last turn (ADR 0200), the week nothing.
+        let at = |primary: u8, secondary: u8| parse_codex_rate_limits(&json!({"primary": {"usedPercent": primary, "resetsAt": 900}, "secondary": {"usedPercent": secondary, "resetsAt": 950}})).unwrap();
+        assert_eq!([at(97, 0), at(96, 99)].map(|l| l.codex_blocking_reset(100)), [Some(900), None]);
+        assert!(at(97, 99).answers() && !at(100, 0).answers() && !at(0, 100).answers());
+        let sparse = parse_codex_rate_limits(&json!({"primary": {"usedPercent": 96, "resetsAt": 900}})).unwrap();
         assert_eq!(sparse.codex_blocking_reset(100), None);
         limits.apply_live_codex(sparse);
         assert!(limits.live_codex);

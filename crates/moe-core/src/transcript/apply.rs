@@ -25,6 +25,9 @@ pub(super) fn command_of(raw: &Value) -> Option<String> {
     }
 }
 
+/// Of a summary, in characters: some 50 thousand tokens, far more than one takes.
+const SUMMARY_MOST: usize = 200_000;
+
 impl Transcript {
     /// Folds one `session/update` params object (`{sessionId, update}`).
     pub fn apply(&mut self, params: &Value) {
@@ -166,6 +169,13 @@ impl Transcript {
             "available_commands_update" => {
                 self.commands = merge_commands(&self.commands, &u["availableCommands"]).into();
             }
+            // What Claude goes on with after it compacted: it comes right after the end of it.
+            "compaction" if u["status"] == "summary" => {
+                let last = self.items.iter_mut().rev().find(|it| matches!(it, Item::Compact { done: true, .. }));
+                if let (Some(text), Some(Item::Compact { summary, .. })) = (u["text"].as_str(), last) {
+                    *summary = Some(crate::text::cut_chars(text, SUMMARY_MOST));
+                }
+            }
             // Moe's own adapters only (Claude's compact_boundary).
             "compaction" => {
                 let done = u["status"] == "completed";
@@ -173,7 +183,7 @@ impl Transcript {
                 let to = u["postTokens"].as_u64();
                 let idle = u["idle"].as_bool().unwrap_or(false);
                 match self.items.iter_mut().rev().find(|it| matches!(it, Item::Compact { done: false, .. })) {
-                    Some(Item::Compact { done: d, from: f, to: t, idle: was_idle }) => {
+                    Some(Item::Compact { done: d, from: f, to: t, idle: was_idle, .. }) => {
                         if done {
                             *d = true;
                             *f = from;
@@ -181,7 +191,7 @@ impl Transcript {
                             *was_idle = *was_idle || idle;
                         }
                     }
-                    _ => self.items.push(Item::Compact { done, from, to, idle }),
+                    _ => self.items.push(Item::Compact { done, from, to, idle, summary: None, leaving: None }),
                 }
             }
             "plugin_ui" => {

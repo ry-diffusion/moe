@@ -235,7 +235,7 @@ impl Host {
                 }
                 s.idle_compacted_at = Some(s.last_activity);
                 if !s.t.items.iter().rev().take(3).any(|it| matches!(it, Item::Compact { done: false, .. })) {
-                    s.t.items.push(Item::Compact { done: false, from: 0, to: None, idle: true });
+                    s.t.items.push(Item::Compact { done: false, from: 0, to: None, idle: true, summary: None, leaving: None });
                 }
                 Edited::Started(true)
             }

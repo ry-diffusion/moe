@@ -287,6 +287,13 @@ impl Host {
         s.halt_agent();
         s.t.resume = None;
         s.t.items.truncate(idx);
+        // What the engines of before still have goes further than here.
+        let known: Vec<usize> = s.t.items.iter().enumerate().filter(|(_, it)| matches!(it, moe_core::Item::Migrated { left: Some(_), .. })).map(|(at, _)| at).collect();
+        for at in known {
+            if let Some(moe_core::Item::Migrated { left, .. }) = s.t.items.get_mut(at) {
+                *left = None;
+            }
+        }
         s.fork_context = !s.t.items.is_empty();
         self.save(sid);
         Some(message)

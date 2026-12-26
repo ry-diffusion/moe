@@ -210,6 +210,7 @@ fn a_migration_decided_on_the_host_sends_its_handoff_first(cx: &mut TestAppConte
                 card_lane: None,
                 card_ctx: None,
                 cwd: "/tmp/mig".into(),
+                back: None,
             };
             h.finish_migration(cm, None);
         });
