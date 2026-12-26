@@ -52,6 +52,7 @@ outputs = ["target/mac-build"]
 name = "web-app"
 queue = "build"
 cmd = "env ${args} ./scripts/build-web-app.sh"
+outputs = ["target/web-app"]
 
 # dist/Moe.app: mac-build first, then assembled and signed here. Args: release, snapshot, rune (the new interface as the app, ADR 0177), classic (with rune: compile the current one again too).
 [[task]]
