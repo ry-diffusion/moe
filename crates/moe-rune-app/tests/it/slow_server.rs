@@ -213,6 +213,8 @@ fn a_server_that_never_answers_holds_no_frame_nor_the_change_to_another() {
         assert!(w.sees("sessions-skeleton"));
         w.frame(10.0);
         assert!(w.sees("sessions-waiting") && w.sees("sessions-retry"));
+        w.click("computers");
+        w.frame(0.3);
         w.click("connection-1");
         w.until("session-s0");
         let start = Instant::now();

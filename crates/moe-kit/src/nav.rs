@@ -7,7 +7,8 @@ use rune_kit::{Kit, KitExt};
 use crate::button::pressable;
 use crate::motion::moves;
 use crate::values::{
-    GLYPH_MD, LEAD_NAV, NAV_BAR_H, NAV_DOT, NAV_PILL, SP_1, TIGHT_W, TXT_NAV, WINDOW_MIN, roles,
+    BAR_H, GLYPH_MD, LEAD_NAV, NAV_BAR_H, NAV_DOT, NAV_PILL, SP_1, TIGHT_W, TXT_NAV, WINDOW_MIN,
+    roles,
 };
 
 /// It travels in the [`Kit`], so a part that changes with it takes no argument for it.
@@ -44,6 +45,26 @@ impl KitExt for Width {
 
 pub fn width(k: &Kit) -> Width {
     *k.ext::<Width>()
+}
+
+/// What the system keeps at the top of a phone, for its clock. A page goes all the way up: what it shows starts under the clock and passes
+/// behind it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Above(pub f32);
+
+impl KitExt for Above {
+    fn derive(_: &Kit) -> Self {
+        Self::default()
+    }
+}
+
+pub fn above(k: &Kit) -> f32 {
+    k.ext::<Above>().0
+}
+
+/// The room of the bar over a page, with what is above it.
+pub fn bar_h(k: &Kit) -> f32 {
+    BAR_H + above(k)
 }
 
 /// How wide the conversation is: a wide window with a list and a column beside it may leave it less than a tablet has.

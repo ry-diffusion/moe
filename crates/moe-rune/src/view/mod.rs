@@ -9,7 +9,7 @@ use moe_kit::motion::{self, Moves};
 use moe_kit::nav::Room;
 use moe_kit::swipe::EDGE;
 use moe_kit::tree::summary;
-use moe_kit::{KEYBOARD_MIN, SP_2, SP_4, Width, width};
+use moe_kit::{Above, KEYBOARD_MIN, SP_2, SP_4, Width, width};
 use moe_proto::{PlanStatus, Reason, SessionInfo};
 use rune::{Cx, El, SwipeEdge, Tx, col, el, row, text};
 use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
@@ -39,6 +39,7 @@ pub(crate) mod phone;
 mod plugins;
 mod progress;
 mod project;
+mod projects;
 mod session;
 mod settings;
 mod sheets;
@@ -55,7 +56,7 @@ pub(crate) use talk::{is_group, typed};
 
 /// Whether the page has no list beside it.
 fn alone(s: &State, k: &Kit) -> bool {
-    s.sidebar_hidden || width(k) != Width::Expanded
+    crate::hub::no_list(s) || width(k) != Width::Expanded
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -69,6 +70,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut k = moe_kit::kit(settings::dark(s, cx.system_dark()), moves);
     let wide = Width::of(cx.window_size().0);
     k.set_ext(wide);
+    s.phone.set(wide == Width::Compact);
     if let Some(tell) = &s.around {
         tell(k.dark);
     }
@@ -76,11 +78,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     k.set_ext(team::Fits(team::fits(s, window)));
     let room = crate::panel::area(s, window).0 - group::column_w(s, window);
     k.set_ext(Room(room));
-    // A finger is wider than a pointer.
+    let [above, _, under, _] = cx.safe_area();
+    // A finger is wider than a pointer, and a page goes up to the edge of the screen.
     if wide == Width::Compact {
         k = k.with_touch_controls(true);
+        k.set_ext(Above(above));
     }
-    let [above, _, under, _] = cx.safe_area();
     // What a keyboard of glass covers: all there is stands over it.
     let typing = cx.keyboard_inset();
     // An installed page on an iPhone always lacks as much as its clock takes (62 of 874): that is no keyboard, and taken for one it hid the
@@ -130,6 +133,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if let Some(of) = s.model.focused().filter(|_| s.inbox) {
         let page = inbox::page(s, &k, &mut layer, of);
         comes(page)
+    } else if list && wide == Width::Compact {
+        let page = projects::page(s, &k, &mut layer, s.within.as_deref());
+        comes(page)
     } else if list {
         let page = sidebar::sidebar(s, &k, &mut layer);
         comes(page)
@@ -173,17 +179,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
         .children(group::column(s, &k, cx.window_size()));
     let base = if wide == Width::Compact {
+        let places = (typing <= 0.0)
+            .then(|| phone::places(s, &k, under))
+            .flatten();
+        let foot = if places.is_none() { under } else { 0.0 };
         col()
             .w_full()
             .h_full()
-            .pt(above)
-            .fill(k.c.bg_deep)
+            .pb(foot)
+            .fill(k.c.bg_base)
             .child(base.grow(1.0).min_h(0.0))
-            .children(
-                (typing <= 0.0)
-                    .then(|| phone::places(s, &k, under))
-                    .flatten(),
-            )
+            .children(places)
             .on_edge_drag(SwipeEdge::Left, EDGE, crate::swipe::edge)
     } else {
         base
@@ -213,8 +219,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     crate::agent_browser::offstage(s, in_pane, &mut layer);
     let all = root(base, layer);
     let all = if typing > 0.0 {
-        let above = col().w_full().h_full().pb(typing).fill(k.c.bg_deep);
-        above.child(all.grow(1.0).min_h(0.0))
+        let ground = if wide == Width::Compact {
+            k.c.bg_base
+        } else {
+            k.c.bg_deep
+        };
+        let over = col().w_full().h_full().pb(typing).fill(ground);
+        over.child(all.grow(1.0).min_h(0.0))
     } else {
         all
     };

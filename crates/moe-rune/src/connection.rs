@@ -23,24 +23,21 @@ pub(crate) fn why(s: &State, error: &LoadError) -> String {
     }
 }
 
-/// Above the list: the computers, when there is more than one, and the trouble with the one in use.
-pub(crate) fn bar(s: &State, k: &Kit) -> Option<El> {
-    let all = [computers(s, k).map(|c| c.px(SP_4)), trouble(s, k)];
-    let mut all = all.into_iter().flatten().peekable();
-    all.peek()?;
-    Some(col().w_full().gap(SP_2).children(all))
-}
-
-/// The computers this window opens, side by side.
-pub(crate) fn computers(s: &State, k: &Kit) -> Option<El> {
-    if s.connections.len() < 2 {
-        return None;
-    }
+/// What each computer this window opens is called.
+pub(crate) fn names(s: &State) -> Vec<String> {
     let names = s.connections.iter().map(|c| match c.open_host {
         Some(_) => s.i18n.t("this-computer"),
         None => c.name.clone(),
     });
-    let names: Vec<String> = names.collect();
+    names.collect()
+}
+
+/// The computers this window opens, side by side: at the start of a phone.
+pub(crate) fn computers(s: &State, k: &Kit) -> Option<El> {
+    if s.connections.len() < 2 {
+        return None;
+    }
+    let names = names(s);
     let keys: Vec<String> = (0..names.len())
         .map(|n| format!("connection-{n}"))
         .collect();

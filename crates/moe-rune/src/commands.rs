@@ -7,10 +7,11 @@ use moe_kit::dialog::{dialog, from_the_middle};
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::tree::avatar;
 use moe_kit::{
-    FOOTER_ROW_H, IC_SM, MENU_NEW_W, MENU_SESSION_W, PALETTE_H, PALETTE_W, SP_2, SP_3, icons,
+    FOOTER_ROW_H, GLYPH_MD, IC_SM, MENU_NEW_W, MENU_SESSION_W, PALETTE_H, PALETTE_W, SP_2, SP_3,
+    icons,
 };
 use moe_proto::SessionInfo;
-use rune::{El, Icon, Key, KeyEvent, KeyPlatform, Tx, col, icon, row, text};
+use rune::{El, Icon, Key, KeyEvent, KeyPlatform, Tx, col, el, icon, row, text};
 use rune_kit::{Button, IconButton, Kit, TextInput};
 
 use crate::actions::{self, ACTIONS, Action, Group};
@@ -179,6 +180,8 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             let who = who.truncate().grow(1.0).shrink().min_w(0.0);
             let who = row().grow(1.0).min_w(0.0).trace_name(CUT).child(who);
             let up = icon(&icons::CARET_UP, IC_SM).color(kit.c.text_faint);
+            // The button of the computers lies over this.
+            let place = el().size(GLYPH_MD, GLYPH_MD);
             row()
                 .grow(1.0)
                 .min_w(0.0)
@@ -186,11 +189,66 @@ pub(crate) fn account(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .items_center()
                 .child(avatar(&kit, &name))
                 .child(who)
+                .child(place)
                 .child(up.a11y_hidden())
         })
         .on_press(|s: &mut State| s.toggle(Surface::More));
     let button = quiet(k, "more", look).w_full().h(FOOTER_ROW_H).px(SP_2);
-    action_menu(s, k, layer, Surface::More, "more", button.help(tip)).w_full()
+    let person = action_menu(s, k, layer, Surface::More, "more", button.help(tip)).w_full();
+    let end = SP_2 + IC_SM + SP_2;
+    let computers = computers(s, k, layer);
+    let computers = row()
+        .pin(None, Some(0.0), Some(end), Some(0.0))
+        .items_center()
+        .child(computers);
+    row().w_full().child(person).child(computers)
+}
+
+/// The computers this window opens, and the way to set them up, beside the person's name.
+fn computers(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let i = &s.i18n;
+    let name = i.t("computers-pick");
+    let look = IconButton::new(&icons::LAPTOP)
+        .label(name.clone())
+        .on_press(|s: &mut State| s.toggle(Surface::Computers));
+    let button = quiet_icon(k, "computers", look).help(name);
+    let on = s.model.connection;
+    let mut all: Vec<Choice> = crate::connection::names(s)
+        .into_iter()
+        .enumerate()
+        .map(|(n, label)| Choice {
+            key: format!("connection-{n}"),
+            label,
+            on: Some(n == on),
+            ..Choice::default()
+        })
+        .collect();
+    let many = all.len();
+    all.push(Choice {
+        key: "computers-set".into(),
+        label: i.t("computers-set"),
+        part: 1,
+        ..Choice::default()
+    });
+    pick_one(
+        k,
+        layer,
+        "computers-menu",
+        Anchor::Trigger(button),
+        0.0,
+        s.surface == Some(Surface::Computers),
+        all,
+        move |s: &mut State, n, tx: &mut Tx| {
+            if n < many {
+                s.send(tx.clock(), Event::Connect(n));
+            } else {
+                crate::settings::form::open(s, tx.clock(), Some(crate::settings::Page::Machines));
+            }
+        },
+        |s: &mut State| {
+            s.surface.take_if(|open| *open == Surface::Computers);
+        },
+    )
 }
 
 pub(crate) fn dialogs(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
@@ -487,7 +545,7 @@ fn choose(s: &mut State, key: &str, tx: &mut Tx) {
         tx.scroll_into_view(session_key(id));
     } else if let Some(path) = key.strip_prefix(PROJECT) {
         s.surface = None;
-        s.sidebar_hidden = false;
+        (s.sidebar_hidden, s.side_in_hub) = (false, true);
         s.send(now, Event::RevealProject(path.into()));
         tx.scroll_into_view(project_key(path));
         tx.focus(project_key(path), true);

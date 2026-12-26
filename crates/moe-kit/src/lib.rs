@@ -36,5 +36,5 @@ pub mod tree;
 pub mod values;
 pub mod viewer;
 
-pub use nav::{Width, width};
+pub use nav::{Above, Width, above, bar_h, width};
 pub use values::*;

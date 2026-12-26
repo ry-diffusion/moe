@@ -32,21 +32,11 @@ pub fn shell(k: &Kit, glass: bool) -> El {
     shell.system_material(SystemMaterial::Sidebar).child(film)
 }
 
-/// What lies on the [`shell`] has no colour of its own, or nothing would be seen through it. A phone has no shell.
-pub fn on_shell(k: &Kit, part: El) -> El {
-    if crate::nav::width(k) == crate::nav::Width::Compact {
-        part.fill(k.c.bg_deep)
-    } else {
-        part
-    }
-}
-
 /// The page: a sheet with large corners over the window's own colour. `alone`: there is nothing at its left.
 pub fn sheet(k: &Kit, alone: bool, page: El) -> El {
-    // A phone has no room around it: the window's own colour is only behind the clock, and the corners say where the page starts.
+    // On a phone the page is the whole screen, from edge to edge.
     if crate::nav::width(k) == crate::nav::Width::Compact {
         let sheet = row().key("sheet").w_full().grow(1.0).min_h(0.0);
-        let sheet = sheet.radius(RAD_LG).clip_rounded(RAD_LG);
         return sheet.fill(k.c.bg_base).child(page);
     }
     let page = row()

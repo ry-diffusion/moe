@@ -1,0 +1,205 @@
+//! The projects on a phone, where no list is beside the page: all of them, then one with what there is to do in it and its conversations
+//! (card MOE-1342).
+
+use moe_kit::board::part;
+use moe_kit::button::button;
+use moe_kit::containers::{ListRow, list_row};
+use moe_kit::home as look;
+use moe_kit::{RAD_MD, SP_1, SP_5, above, bar_h, icons};
+use moe_proto::{Lane, SessionInfo};
+use rune::{Color, El, Icon, ScrollSpec, Tx, col, text};
+use rune_kit::{Button, ButtonVariant, Kit};
+
+use super::conversation::{bar_of, framed};
+use crate::app::State;
+use crate::board;
+use crate::files::{self, Shelf};
+use crate::model::Event;
+use crate::project;
+use crate::tree::{Mark, archived, hidden, in_chats, mark, project_of, times_of};
+
+/// The conversations of a project, before the search has the rest.
+const TALKS: usize = 40;
+
+pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, within: Option<&str>) -> El {
+    match within {
+        Some(of) => one(s, k, layer, of),
+        None => all(s, k),
+    }
+}
+
+fn body(key: &'static str, top: f32, inside: El) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(SP_5)
+        .pt(top)
+        .pb(SP_5)
+        .items_center()
+        .scroll(ScrollSpec::default())
+        .child(inside)
+}
+
+fn all(s: &State, k: &Kit) -> El {
+    let i = &s.i18n;
+    let works = s.model.activity.values().filter(|(_, works)| *works);
+    let said = match s.model.grouped() {
+        Some(_) => i.ta("projects-now", &[("n", works.count().into())]),
+        None => i.t("home-looking"),
+    };
+    let head = look::hello(k, i.t("home-projects"), said, false);
+    let inside = look::column()
+        .child(head)
+        .children(super::home::cards(s, k, "projects-one"));
+    let inside = body("projects-body", above(k), inside);
+    framed(s, k, "projects", col(), inside)
+}
+
+fn one(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
+    let i = &s.i18n;
+    let name = project::name(s, of);
+    let said = text(name).font(k.ty.ui_medium).color(k.c.text_base);
+    let bar = bar_of(s, k, layer, vec![said.truncate()], Vec::new());
+    let path = of.to_string();
+    let new = Button::new(i.t("projects-new"))
+        .variant(ButtonVariant::Submit)
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            crate::session::start(s, tx, Some(path.clone()));
+        });
+    let inside = look::column()
+        .gap(SP_5)
+        .child(col().w_full().gap(SP_1).children(ways(s, k, of)))
+        .child(button(k, "projects-new", new).w_full())
+        .children(talks(s, k, of));
+    let inside = body("project-body", bar_h(k), inside);
+    framed(s, k, "project", bar, inside)
+}
+
+/// A line that a finger sees it can press.
+fn raised(k: &Kit, line: El) -> El {
+    line.fill(k.c.layer_01).radius(RAD_MD)
+}
+
+/// Who takes care of it, its issues, its documents and its settings.
+fn ways(s: &State, k: &Kit, of: &str) -> Vec<El> {
+    let i = &s.i18n;
+    let cards = s.model.cards.shown().into_iter().flat_map(|c| c.values());
+    let cards: Vec<_> = cards.filter(|c| c.project == of).collect();
+    let open = cards.iter().filter(|c| c.lane != Lane::Done).count();
+    let calls = cards.iter().filter(|c| c.lane == Lane::NeedsYou).count();
+    let issues = if calls > 0 {
+        i.ta(
+            "projects-issues-calls",
+            &[("n", open.into()), ("calls", calls.into())],
+        )
+    } else {
+        i.ta("home-open", &[("n", open.into())])
+    };
+    let boss = project::orchestrator(s, of);
+    let words = boss.map(|o| super::state_of(s, o));
+    let words = words.unwrap_or_else(|| i.t("projects-boss-none"));
+    let way = |key: &'static str, icon: &'static Icon, title: &str, detail: String| {
+        let row = ListRow {
+            title: i.t(title),
+            detail: Some(detail),
+            icon: Some(icon),
+            ..ListRow::default()
+        };
+        raised(k, list_row(k, "projects-ways", key, row))
+    };
+    let to = || of.to_string();
+    let (boss_of, issues_of, files_of, set_of) = (to(), to(), to(), to());
+    vec![
+        way("projects-boss", &icons::CHAT_CIRCLE, "projects-boss", words)
+            .on_press(move |s: &mut State, tx: &mut Tx| project::open(s, tx.clock(), &boss_of)),
+        way(
+            "projects-issues",
+            &icons::CHECK_CIRCLE,
+            "board-title",
+            issues,
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            board::open(s, tx.clock(), issues_of.clone());
+        }),
+        way(
+            "projects-docs",
+            &icons::FILE_TEXT,
+            "projects-docs",
+            i.t("projects-docs-about"),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.send(tx.clock(), Event::Focus(Some(files_of.clone())));
+            files::open(s, tx.clock(), Shelf::Decisions);
+            stays(s, &files_of);
+        }),
+        way(
+            "projects-settings",
+            &icons::GEAR_SIX,
+            "set-title",
+            i.t("projects-settings-about"),
+        )
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            board::set_up(s, tx.clock(), &set_of);
+            stays(s, &set_of);
+        }),
+    ]
+}
+
+/// What opened over the page of the project comes back to it.
+fn stays(s: &mut State, of: &str) {
+    (s.list, s.within) = (true, Some(of.to_string()));
+}
+
+fn dot(s: &State, k: &Kit, info: &SessionInfo) -> Option<Color> {
+    match mark(info, s.model.cards.shown(), &s.model.finished) {
+        Mark::Waiting => Some(k.c.warning.fg),
+        Mark::Working => Some(k.c.text_accent),
+        Mark::Finished => Some(k.c.success.fg),
+        Mark::Quiet => None,
+    }
+}
+
+/// Its conversations: the ones that wait for the person, the ones at work, and the rest by when something last happened.
+fn talks(s: &State, k: &Kit, of: &str) -> Option<El> {
+    let groups = s.model.grouped();
+    let boss = project::orchestrator(s, of).map(|o| o.session_id.as_str());
+    let here = |i: &&SessionInfo| {
+        let plain = !in_chats(i) && !hidden(i) && !archived(i);
+        plain && Some(i.session_id.as_str()) != boss && project_of(i, groups) == of
+    };
+    let mut all: Vec<&SessionInfo> = s.model.listed().iter().filter(here).collect();
+    let rank = |i: &SessionInfo| match mark(i, s.model.cards.shown(), &s.model.finished) {
+        Mark::Waiting => 0,
+        Mark::Working => 1,
+        Mark::Finished => 2,
+        Mark::Quiet => 3,
+    };
+    all.sort_by_key(|i| (rank(i), std::cmp::Reverse(times_of(i).last)));
+    let rows: Vec<El> = all
+        .into_iter()
+        .take(TALKS)
+        .map(|info| {
+            let id = info.session_id.clone();
+            let last = info.last_message.as_deref().unwrap_or_default();
+            let last = moe_core::text::clean_status_line(last).0;
+            let row = ListRow {
+                title: info.title.clone(),
+                detail: Some(if last.is_empty() {
+                    super::state_of(s, info)
+                } else {
+                    last
+                }),
+                dot: dot(s, k, info),
+                ..ListRow::default()
+            };
+            let row = list_row(k, "projects-talks", &format!("projects-talk-{id}"), row);
+            raised(k, row).on_press(move |s: &mut State, tx: &mut Tx| {
+                s.send(tx.clock(), Event::Open(id.clone()));
+            })
+        })
+        .collect();
+    let rows = (!rows.is_empty()).then(|| col().w_full().gap(SP_1).children(rows))?;
+    Some(part(k, "projects-talks", s.i18n.t("nav-list"), [rows]))
+}

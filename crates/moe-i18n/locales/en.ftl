@@ -3082,6 +3082,26 @@ home-calls = { $n ->
 
 # The places at the foot of a phone (MOE-1278).
 nav-list = Conversations
+projects-now = { $n ->
+    [0] No agent is working now.
+    [one] 1 project has agents working.
+   *[other] { $n } projects have agents working.
+}
+computers-pick = Computer
+computers-set = Set up computers
+projects-new = New conversation
+projects-boss = Orchestrator
+projects-boss-none = Press to start it and talk
+projects-issues-calls = { $n ->
+    [one] 1 open
+   *[other] { $n } open
+} · { $calls ->
+    [one] 1 waits for you
+   *[other] { $calls } wait for you
+}
+projects-docs = Documents
+projects-docs-about = Decisions, specs, plans and the logbook
+projects-settings-about = Agents, limits, rules and machine
 nav-search = Search
 nav-up = Back
 

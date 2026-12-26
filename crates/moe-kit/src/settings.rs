@@ -5,10 +5,10 @@ use rune::{Align, Color, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, Kit, SegmentedControl};
 
 use crate::button::button;
-use crate::containers::{ListRow, list_row, on_shell, segment};
+use crate::containers::{ListRow, list_row, segment};
 use crate::controls::tabs_width;
 use crate::icons;
-use crate::nav::{Width, width};
+use crate::nav::{Width, above, bar_h, width};
 use crate::values::{
     BAR_H, BAR_LEFT, GLYPH_MD, IC_CARET, QR_MODULE, QR_QUIET, RAD_SM, ROW_MAIN, SEGMENT_GAP,
     SET_LINE_H, SET_NAV_W, SET_PAGE_W, SET_WORDS_MIN, SP_1, SP_2, SP_3, SP_4, SP_5, roles,
@@ -34,13 +34,13 @@ pub fn nav(k: &Kit, label: String, head: El, body: Vec<El>) -> El {
         col().w(SET_NAV_W)
     };
     let whole = whole.key("set-nav").h_full();
-    on_shell(k, whole).child(head).child(list)
+    whole.child(head).child(list)
 }
 
 /// The room over the menu for the window's own buttons, which a phone has not.
 pub fn nav_top(k: &Kit) -> El {
     let phone = width(k) == Width::Compact;
-    let high = if phone { SP_2 } else { BAR_H };
+    let high = if phone { above(k) + SP_2 } else { BAR_H };
     row().w_full().h(high).pl(BAR_LEFT).window_drag()
 }
 
@@ -64,7 +64,7 @@ pub fn nav_row(k: &Kit, key: &str, drawn: &'static rune::Icon, name: String, on:
 }
 
 /// A page: what is on it, in one column that scrolls, with room on top for the bar that floats over it. Another page starts from its top.
-pub fn column(key: &str, body: Vec<El>) -> El {
+pub fn column(k: &Kit, key: &str, body: Vec<El>) -> El {
     let column = col().w_full().max_w(SET_PAGE_W).gap(SP_5).children(body);
     col()
         .key(format!("{key}-body"))
@@ -72,7 +72,7 @@ pub fn column(key: &str, body: Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .px(SP_5)
-        .pt(BAR_H + SP_3)
+        .pt(bar_h(k) + SP_3)
         .pb(SP_4)
         .items_center()
         .scroll(ScrollSpec::default())

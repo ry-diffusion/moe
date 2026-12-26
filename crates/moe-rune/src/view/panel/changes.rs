@@ -10,7 +10,7 @@ use moe_kit::button::{quiet_icon, small};
 use moe_kit::containers::empty;
 use moe_kit::controls::Tone;
 use moe_kit::diff::{self as look, Sort};
-use moe_kit::{BAR_H, DECISION_LINES, LEAD_SM, LIST_DETAIL_W, icons};
+use moe_kit::{DECISION_LINES, LEAD_SM, LIST_DETAIL_W, bar_h, icons};
 use moe_proto::{ChangedFile, Changes, Command};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col};
 use rune_kit::{ButtonVariant, IconButton, Kit, TextArea};
@@ -47,9 +47,9 @@ pub(super) fn body(s: &State, k: &Kit, key: &str) -> El {
 pub(super) fn page(s: &State, k: &Kit, key: &str, wide: f32) -> El {
     let some = s.model.panes.changes.shown();
     if wide < LIST_DETAIL_W || some.is_none_or(|c| c.files.is_empty()) {
-        return body(s, k, key).pt(BAR_H);
+        return body(s, k, key).pt(bar_h(k));
     }
-    let list = look::body(format!("changes-{key}"), all(s, k, key, true)).pt(BAR_H);
+    let list = look::body(format!("changes-{key}"), all(s, k, key, true)).pt(bar_h(k));
     let detail = match &s.model.panes.file {
         Some(path) => {
             let count = 1 + s.model.panes.lines.len();
@@ -63,7 +63,7 @@ pub(super) fn page(s: &State, k: &Kit, key: &str, wide: f32) -> El {
             empty(k, "changes-pick", &icons::FILE_TEXT, said, None)
         }
     };
-    look::list_and_detail(k, list, detail, BAR_H)
+    look::list_and_detail(k, list, detail, bar_h(k))
 }
 
 /// What is over the files and the files. `beside`: the lines of the open one are not under it.

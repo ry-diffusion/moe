@@ -10,7 +10,7 @@ mod side;
 use moe_core::tiles::{Layout, Node, Pane};
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::feedback::skeleton;
-use moe_kit::{BAR_H, icons, panel as look};
+use moe_kit::{BAR_H, bar_h, icons, panel as look};
 use rune::{El, Key, KeyEvent, Tx, col, el};
 use rune_kit::{ButtonVariant, IconButton, Kit};
 
@@ -118,7 +118,7 @@ pub(super) fn beside(
             Node::Stack { id, children, .. } => {
                 let panes = column(s, k, layer, key, l, *id, children);
                 // The bar of the window is over the conversation only.
-                Some(look::beside(BAR_H, panes))
+                Some(look::beside(bar_h(k), panes))
             }
         };
         parts.extend(part.map(|e| (children[*n].flex(), e)));
@@ -254,7 +254,7 @@ pub(super) fn page(
     let inside = match pane {
         Pane::Changes => changes::page(s, k, key, wide),
         // What scrolls passes under the bar; what does not starts below it.
-        _ => body(s, k, layer, key, pane).pt(BAR_H),
+        _ => body(s, k, layer, key, pane).pt(bar_h(k)),
     };
     col()
         .key(format!("page-{}-{key}", slug(pane)))

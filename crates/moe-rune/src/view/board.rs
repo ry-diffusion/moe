@@ -14,8 +14,8 @@ use moe_kit::floating::over_page;
 use moe_kit::menu::Anchor;
 use moe_kit::motion::still;
 use moe_kit::{
-    ASK_H, BAR_H, CARD_H, GLYPH_MD, Hue, ISSUE_H, LANES_H, SEGMENT_GAP, SET_MENU_W, SP_2, SP_3,
-    SP_4, SP_5, TALK_W, Width, icons, width,
+    ASK_H, CARD_H, GLYPH_MD, Hue, ISSUE_H, LANES_H, SEGMENT_GAP, SET_MENU_W, SP_2, SP_3, SP_4,
+    SP_5, TALK_W, Width, bar_h, icons, width,
 };
 use moe_proto::lanes::lane_older;
 use moe_proto::{Lane, PlanStatus, SessionInfo};
@@ -61,8 +61,8 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .px(side)
-        .pt(BAR_H + SP_2)
-        .scroll_margin(BAR_H)
+        .pt(bar_h(k) + SP_2)
+        .scroll_margin(bar_h(k))
         .pb(room)
         .gap(SP_3)
         .scroll(ScrollSpec::default())

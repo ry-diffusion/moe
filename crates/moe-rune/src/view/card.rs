@@ -13,8 +13,8 @@ use moe_kit::motion;
 use moe_kit::settings::picker;
 use moe_kit::talk::said;
 use moe_kit::{
-    BAR_H, DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LEAD_MD, PROP_W, ROW_LIST,
-    SET_MENU_W, SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, icons, width,
+    DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LEAD_MD, PROP_W, ROW_LIST, SET_MENU_W,
+    SP_1, SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, bar_h, icons, width,
 };
 use moe_proto::{CardLogEntry, DesignRef, Lane};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
@@ -98,8 +98,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         let props = col()
             .w(ISSUE_SIDE)
             .px(SP_4)
-            .pt(BAR_H + SP_2)
-            .scroll_margin(BAR_H)
+            .pt(bar_h(k) + SP_2)
+            .scroll_margin(bar_h(k))
             .pb(SP_4)
             .gap(SP_4)
             .child(moe_kit::talk::part_name(k, i.t("card-props")))
@@ -114,8 +114,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .shrink()
             .min_w(0.0)
             .px(SP_5)
-            .pt(BAR_H + SP_3)
-            .scroll_margin(BAR_H)
+            .pt(bar_h(k) + SP_3)
+            .scroll_margin(bar_h(k))
             .pb(SP_5)
             .items_center()
             .child(main);
@@ -131,8 +131,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         let main = col()
             .w_full()
             .px(SP_4)
-            .pt(BAR_H + SP_2)
-            .scroll_margin(BAR_H)
+            .pt(bar_h(k) + SP_2)
+            .scroll_margin(bar_h(k))
             .pb(SP_4)
             .items_center()
             .child(main);

@@ -376,9 +376,7 @@ pub const PANE_SHARE: f32 = 0.8;
 pub const LIST_W: f32 = z(360.0);
 /// How much sooner the folder of a file gives way than its name.
 pub const FOLDER_GIVES: f32 = 100.0;
-/// The least the name of a conversation keeps in the bar, and the width of a conversation under which the bar and the row under the box keep only
-/// what cannot be found elsewhere.
-pub const BAR_NAME_MIN: f32 = z(110.0);
+/// The width of a conversation under which the bar and the row under the box keep only what cannot be found elsewhere.
 pub const TIGHT_W: f32 = z(480.0);
 pub const LIST_DETAIL_W: f32 = z(800.0);
 /// The colour behind a line that came or left, and behind words that say what is missing.
@@ -1017,9 +1015,9 @@ fn every<T: Copy>(m: T) -> BySize<T> {
 /// A finger that went further than this on a live page is scrolling, not pressing.
 pub const TOUCH_SLOP: f32 = 6.0;
 
-/// The window's own colour as a page of the web writes it, for what is around the canvas: the strip of the clock of an iPhone.
+/// The colour of a page as the web writes it, for what is around the canvas: the strips of the clock and of the foot of an iPhone.
 pub fn ground(dark: bool) -> &'static str {
-    if dark { "#1f1f1f" } else { "#f4f4f4" }
+    if dark { "#161616" } else { "#ffffff" }
 }
 
 #[cfg(test)]
@@ -1138,10 +1136,10 @@ mod tests {
 
     /// The page of the web paints around the canvas before there is one.
     #[test]
-    fn the_ground_of_the_page_is_the_windows_own_colour() {
+    fn the_ground_of_the_web_is_the_colour_of_a_page() {
         for dark in [false, true] {
             let want = u32::from_str_radix(&ground(dark)[1..], 16).unwrap();
-            assert_eq!(colours(dark).chrome, Color::srgb(want));
+            assert_eq!(colours(dark).PAGE, Color::srgb(want));
         }
     }
 }

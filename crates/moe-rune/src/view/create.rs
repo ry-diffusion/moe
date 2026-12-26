@@ -5,7 +5,7 @@ use moe_kit::create as look;
 use moe_kit::feedback::{loader, skeleton};
 use moe_kit::motion::still;
 use moe_kit::settings::{group, line};
-use moe_kit::{BAR_H, IDEA_LINES};
+use moe_kit::{IDEA_LINES, bar_h};
 use moe_proto::{ProjectPlan, ProjectStep};
 use rune::{El, ScrollSpec, Tx, col};
 use rune_kit::{Button, ButtonVariant, Kit, TextArea};
@@ -64,8 +64,8 @@ pub(super) fn screen(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .pt(BAR_H)
-        .scroll_margin(BAR_H)
+        .pt(bar_h(k))
+        .scroll_margin(bar_h(k))
         .scroll(ScrollSpec::default())
         .child(look::page(k, s.i18n.t(title), parts).key(stage));
     framed(s, k, "create-page", bar, page)

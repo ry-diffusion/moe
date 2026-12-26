@@ -1101,20 +1101,26 @@ fn the_other_moes_on_the_line_of_the_first_are_opened_through_it() {
     }));
     let mut rt = app(state).headless_runtime((1200.0, 900.0), Env::new(false, 1.0));
     run(&mut rt, 0.5);
-    let named = |rt: &Runtime<State>, key: &str| get(rt, key).and_then(|e| e.label);
-    assert_eq!(named(&rt, "connection-1").as_deref(), Some("Notebook"));
+    // They are in the menu beside the person's name.
+    click(&mut rt, "computers");
+    run(&mut rt, 0.3);
+    assert!(get(&rt, "connection-1").is_some());
     assert_eq!(laptop.connected(), 0);
     click(&mut rt, "connection-1");
     assert_eq!((laptop.connected(), hub.connected()), (1, 1));
     // The one that was opened has a line of its own, or none: the way back stays.
     run(&mut rt, 25.0);
+    click(&mut rt, "computers");
+    run(&mut rt, 0.3);
     assert!(get(&rt, "connection-1").is_some());
     click(&mut rt, "connection-0");
     assert_eq!(hub.connected(), 2);
     // It went away: the list is asked for again.
     hub.on_the_line(&[]);
     run(&mut rt, 25.0);
-    assert!(get(&rt, "connection-1").is_none());
+    click(&mut rt, "computers");
+    run(&mut rt, 0.3);
+    assert!(get(&rt, "connection-0").is_some() && get(&rt, "connection-1").is_none());
 }
 
 #[test]
@@ -1223,7 +1229,10 @@ impl Engine for Kept {
 #[test]
 fn the_browser_engine_starts_on_and_downloads_only_when_pressed() {
     let host = TestHost::new(Scenario::Ready).at_rest();
-    let kept = Rc::new(Kept { on: Cell::new(true), ..Kept::default() });
+    let kept = Rc::new(Kept {
+        on: Cell::new(true),
+        ..Kept::default()
+    });
     let mut state = window(vec![host.named("a")]);
     state.browser.engine = Some(kept.clone());
     let mut rt = app(state).headless_runtime((moe_kit::WINDOW.0, 2400.0), Env::new(false, 1.0));

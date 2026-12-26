@@ -1986,7 +1986,7 @@ pub static ACTIONS: &[Action] = &[
         "",
         &["connections"],
         &[OTHERS],
-        |_, tx| tx.focus_next_in("connections", true),
+        |s, _| s.toggle(Surface::Computers),
     ),
     act(
         "connection-retry",
@@ -2024,7 +2024,7 @@ pub static ACTIONS: &[Action] = &[
         &[],
         |s, _| {
             s.peek = None;
-            s.sidebar_hidden = !s.sidebar_hidden;
+            crate::hub::turn_list(s);
         },
     ),
     act(

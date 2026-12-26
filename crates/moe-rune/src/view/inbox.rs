@@ -4,7 +4,7 @@
 use moe_kit::board::{chip, part};
 use moe_kit::containers::empty;
 use moe_kit::controls::Tone;
-use moe_kit::{BAR_H, SP_2, SP_4, SP_5, TALK_W, icons};
+use moe_kit::{SP_2, SP_4, SP_5, TALK_W, bar_h, icons};
 use moe_proto::{Lane, SessionInfo};
 use rune::{El, ScrollSpec, Tx, col, text};
 use rune_kit::Kit;
@@ -134,7 +134,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, of: &str) -> El {
         .grow(1.0)
         .min_h(0.0)
         .px(SP_5)
-        .pt(BAR_H + SP_2).scroll_margin(BAR_H)
+        .pt(bar_h(k) + SP_2)
+        .scroll_margin(bar_h(k))
         .pb(SP_4)
         .items_center()
         .scroll(ScrollSpec::default())

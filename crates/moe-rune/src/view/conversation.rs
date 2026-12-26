@@ -10,8 +10,8 @@ use moe_kit::floating::{Glass, edge, floating, floats, on_glass, over_page, tool
 use moe_kit::motion::still;
 use moe_kit::nav::tight;
 use moe_kit::{
-    BAR_H, BAR_NAME_MIN, BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, SP_5, TALK_W, Width,
-    icons, width,
+    BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, SP_5, TALK_W, Width, above, bar_h, icons,
+    width,
 };
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
@@ -138,7 +138,7 @@ fn bar_with(
     let name = some.then(|| {
         let named = s.i18n.t("bar-name");
         toolbar(k, "bar-name", named, vec![name])
-            .min_w(BAR_NAME_MIN)
+            .min_w(0.0)
             .shrink()
     });
     let up = up.map(|b| toolbar(k, "bar-up", s.i18n.t("nav-up"), vec![b]));
@@ -154,7 +154,8 @@ fn bar_with(
     row()
         .key("bar")
         .w_full()
-        .h(BAR_H)
+        .h(bar_h(k))
+        .pt(above(k))
         .gap(SP_2)
         .pr(SP_2)
         .items_center()
@@ -270,7 +271,7 @@ pub(super) fn conversation(
         .child(words)
         // Under the bar a group's words fade out instead of ending on a hard line.
         .children(s.model.session(key).is_some_and(is_group).then(|| {
-            let strip = el().pin(Some(0.0), Some(BAR_H), Some(0.0), None).h(SP_5);
+            let strip = el().pin(Some(0.0), Some(bar_h(k)), Some(0.0), None).h(SP_5);
             edge(chat.c.bg_base, strip)
         }))
         .child(over_talk(
@@ -336,7 +337,7 @@ fn words_of(s: &State, k: &Kit, end: f32, key: &str, fetch: &Fetch<Conversation>
     // Over the words, or where they will be.
     let column = |said: El| {
         let said = said.max_w(TALK_W);
-        row().w_full().pt(BAR_H).justify_center().child(said)
+        row().w_full().pt(bar_h(k)).justify_center().child(said)
     };
     let wait = |area: El| {
         area.child(column(waiting(
@@ -415,7 +416,7 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         let empty = (!s.model.starts()).then(empty);
         let waits = before_the_first(s, k, &known);
         let waits = waits.map(|e| row().w_full().justify_center().child(e.max_w(TALK_W)));
-        let area = col().w_full().grow(1.0).min_h(0.0).pt(BAR_H).pb(end);
+        let area = col().w_full().grow(1.0).min_h(0.0).pt(bar_h(k)).pb(end);
         return area.children(empty).children(waits);
     }
     let rows = col().w_full();
@@ -477,9 +478,9 @@ fn transcript(s: &State, k: &Kit, key: &str, end: f32) -> El {
         .pb(end);
     // A group's names are at the left, where the pieces of the bar float: its words end under the bar instead of passing behind them.
     if s.model.session(key).is_some_and(is_group) {
-        area.mt(BAR_H)
+        area.mt(bar_h(k))
     } else {
-        area.pt(BAR_H)
+        area.pt(bar_h(k))
     }
 }
 
@@ -552,7 +553,7 @@ fn skeleton_talk(k: &Kit) -> El {
         .max_w(TALK_W)
         .self_center()
         .padding(SP_4)
-        .pt(BAR_H + SP_4)
+        .pt(bar_h(k) + SP_4)
         .gap(SP_4)
         .children((0..5).map(|_| skeleton(k, 3)))
 }

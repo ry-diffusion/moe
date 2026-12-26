@@ -5,7 +5,7 @@ use moe_kit::board::{chip, notice, part};
 use moe_kit::button::{button, quiet, small};
 use moe_kit::controls::Tone;
 use moe_kit::home as look;
-use moe_kit::{BAR_H, SP_1, SP_2, SP_5, Width, icons, width};
+use moe_kit::{BAR_H, SP_1, SP_2, SP_5, Width, above, icons, width};
 use moe_proto::{Lane, SessionInfo};
 use rune::{El, ScrollSpec, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
@@ -63,12 +63,6 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let ways = ways
         .into_iter()
         .filter_map(|(id, main)| way(s, k, id, main));
-    // A phone has no list beside it, and its bar goes to the Hub: the conversations of the projects are from here.
-    let talks = (width(k) == Width::Compact).then(|| {
-        let look = Button::new(s.i18n.t("nav-list"))
-            .on_press(|s: &mut State| (s.home, s.list) = (false, true));
-        quiet(k, "home-list", look)
-    });
     let body = col()
         .key("home-body")
         .w_full()
@@ -76,7 +70,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .min_h(0.0)
         .px(SP_5)
         .pt(if width(k) == Width::Compact {
-            0.0
+            above(k)
         } else {
             BAR_H
         })
@@ -88,14 +82,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(row().w_full().items_start().child(hello).children(gear))
                 .children(computers)
                 .children(asks(s, k))
-                .child(
-                    row()
-                        .w_full()
-                        .flex_wrap()
-                        .gap(SP_2)
-                        .children(ways)
-                        .children(talks),
-                )
+                .child(row().w_full().flex_wrap().gap(SP_2).children(ways))
                 .children(calling(s, k, &all))
                 .children(projects(s, k))
                 .children(works(s, k, &all))
@@ -232,8 +219,13 @@ fn ended(s: &State, k: &Kit, all: &Waits) -> Option<El> {
     )
 }
 
-/// Each project as a card that goes to its issues.
 fn projects(s: &State, k: &Kit) -> Option<El> {
+    let all = cards(s, k, "home-project")?;
+    Some(part(k, "home-projects", s.i18n.t("home-projects"), [all]))
+}
+
+/// Each project as a card that goes to its issues, and on a phone to its page.
+pub(super) fn cards(s: &State, k: &Kit, key: &str) -> Option<El> {
     let of = s.model.grouped()?;
     let layout = of.layout.clone().unwrap_or_default();
     let sections = layout.sections(&of.projects);
@@ -255,20 +247,17 @@ fn projects(s: &State, k: &Kit) -> Option<El> {
             works,
         };
         let to = path.clone();
-        look::project(k, &format!("home-project-{path}"), look).on_press(
+        let phone = width(k) == Width::Compact;
+        look::project(k, &format!("{key}-{path}"), look).on_press(
             move |s: &mut State, tx: &mut Tx| {
+                if phone {
+                    return super::phone::enter(s, tx, to.clone());
+                }
                 s.send(tx.clock(), Event::Focus(Some(to.clone())));
                 crate::board::open(s, tx.clock(), to.clone());
             },
         )
     };
     let all: Vec<El> = paths.iter().map(one).collect();
-    (!all.is_empty()).then(|| {
-        part(
-            k,
-            "home-projects",
-            s.i18n.t("home-projects"),
-            [look::grid(all)],
-        )
-    })
+    (!all.is_empty()).then(|| look::grid(all))
 }

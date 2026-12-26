@@ -5,7 +5,7 @@ use moe_kit::beside as look;
 use moe_kit::button::{quiet_icon, small};
 use moe_kit::containers::{ListRow, empty, list_row};
 use moe_kit::icons;
-use moe_kit::{BAR_H, TOUCH_SLOP, Width, width};
+use moe_kit::{BAR_H, TOUCH_SLOP, Width, above, width};
 use moe_proto::{Command, ViewAct, ViewDriver, ViewInfo};
 use rune::{El, Icon, Key, Phase, PointerKind, SurfaceFit, Tx, col, el};
 use rune_kit::{IconButton, Kit, TextInput};
@@ -29,7 +29,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .pt(if width(k) == Width::Compact {
-            0.0
+            above(k)
         } else {
             BAR_H
         })
