@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// The system's screen and window capture: the `screencapture` tool, Core Graphics' window list and display images, `ScreenCaptureKit`
-/// and gpui's own `screen-capture` feature (which pulls `ScreenCaptureKit` in).
-const FORBIDDEN: [&str; 7] = ["screencapture", "CGWindowList", "CGDisplayCreateImage", "ScreenCaptureKit", "SCScreenshotManager", "screen-capture", "screen_capture"];
+/// The system's screen and window capture: the `screencapture` tool, Core Graphics' images of windows and displays, `ScreenCaptureKit`
+/// and gpui's own `screen-capture` feature (which pulls `ScreenCaptureKit` in). `CGWindowListCopyWindowInfo`, which only says who has a
+/// window and gives no pixel, is how a test sees that the browser engine opened none.
+const FORBIDDEN: [&str; 7] = ["screencapture", "CGWindowListCreateImage", "CGDisplayCreateImage", "ScreenCaptureKit", "SCScreenshotManager", "screen-capture", "screen_capture"];
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };

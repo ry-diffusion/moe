@@ -267,6 +267,8 @@ const MANY: &[Part] = &[
     // The names of these are of the plugin.
     Part::theirs("plugin-"),
     Part::theirs("agent-band-"),
+    // The views: one of the list, and what is done with the one that is open.
+    Part::theirs("view-"),
     // The names of the frames are of the design.
     Part::new("design-install"),
     Part::theirs("design-open-"),

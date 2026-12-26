@@ -1,5 +1,5 @@
 //! The tasks item of the composer's chin (card #824), on the line of the folder, the branch and "This computer": what the session's
-//! `run_task` runs and Moe's gates of its card are doing, why one has not started yet ("Waiting for disk… 14,6 / 18,4 GB"), and the
+//! `run_task` runs and Moe's gates of its card are doing, why one has not started yet ("Esperando espaço no disco… 14,6 de 18,4 GB livres"), and the
 //! state of the queues used in the last ten minutes. A click opens the list of every queue, with cancel and "open in terminal". With
 //! nothing recent the item is not drawn. It reads the Host's view ([`moe_core::tasks::view::TasksView`]) through the shell only.
 
@@ -534,12 +534,12 @@ mod tests {
     fn the_reasons_read_with_their_numbers() {
         let pt = I18n::new(moe_i18n::Lang::PtBr);
         assert_eq!(why_line(&pt, &Why::Disk { free: 15_676_630_630, need: 19_756_849_561 }), "Waiting for disk… 14,6 / 18,4 GB");
-        assert_eq!(why_line(&pt, &Why::Cpu { load: 31.0, max: 15.0 }), "Waiting for CPU… load 31");
-        assert_eq!(why_line(&pt, &Why::Ram { free: 1_288_490_189, min: 2 << 30 }), "Waiting for RAM… 1,2 / 2 GB");
+        assert_eq!(why_line(&pt, &Why::Cpu { load: 31.0, max: 15.0 }), "Esperando o processador desocupar… carga 31");
+        assert_eq!(why_line(&pt, &Why::Ram { free: 1_288_490_189, min: 2 << 30 }), "Esperando memória… 1,2 de 2 GB livres");
         assert_eq!(why_line(&pt, &Why::Behind { queue: "build".into(), place: 2, head: Some("ZED-749".into()), head_card: Some(749) }), "Na fila de Build: 2º (atrás do ZED-749)");
         assert_eq!(why_line(&pt, &Why::SameCard { card: 837 }), "Esperando outra tarefa desta issue");
-        assert_eq!(why_line(&pt, &Why::GateSlot { running: 2, cap: 2 }), "Waiting for gate slot…");
-        assert_eq!(why_line(&pt, &Why::Jobserver), "Waiting for jobserver…");
+        assert_eq!(why_line(&pt, &Why::GateSlot { running: 2, cap: 2 }), "Esperando vaga para a verificação…");
+        assert_eq!(why_line(&pt, &Why::Jobserver), "Esperando vaga para compilar…");
         let en = I18n::new(moe_i18n::Lang::En);
         assert_eq!(why_line(&en, &Why::Behind { queue: "build".into(), place: 2, head: Some("ZED-749".into()), head_card: Some(749) }), "In the Build queue: 2nd (behind ZED-749)");
     }

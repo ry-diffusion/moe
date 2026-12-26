@@ -260,21 +260,16 @@ fn views() -> Vec<ViewInfo> {
 pub fn looks(s: &mut State, open: Option<u16>) {
     (s.views.page, s.views.open) = (true, open);
     let Some(images) = &s.decoder else { return };
-    let (w, h) = (640_u32, 400_u32);
-    for (no, top) in [(1_u16, [0x2a, 0x75, 0x3e]), (2, [0xb8, 0x3a, 0x0b])] {
-        let pixels: Vec<u8> = (0..w * h)
-            .flat_map(|at| {
-                let (x, y) = (at % w, at / w);
-                let card = y > 90 && y % 150 > 20 && x % 210 > 20;
-                let [r, g, b] = match (y < 56, card) {
-                    (true, _) => top,
-                    (false, true) => [0xff; 3],
-                    _ => [0xe9, 0xe6, 0xdf],
-                };
-                [r, g, b, 0xff]
-            })
-            .collect();
-        let image = images.rgba(w, h, pixels);
+    for (no, top) in [(1_u16, "#2a753e"), (2, "#b83a0b")] {
+        let cards = (0..9).map(|n| {
+            let (x, y) = (40 + n % 3 * 420, 180 + n / 3 * 210);
+            format!(r##"<rect x="{x}" y="{y}" width="380" height="170" rx="12" fill="#ffffff"/>"##)
+        });
+        let cards: String = cards.collect();
+        let page = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"><rect width="1280" height="800" fill="#e9e6df"/><rect width="1280" height="112" fill="{top}"/>{cards}</svg>"##
+        );
+        let image = images.load(drawing(&page).bytes.to_vec());
         if open == Some(no) {
             let page = (1280, 800);
             let image = image.clone();
