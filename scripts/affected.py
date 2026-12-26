@@ -26,8 +26,14 @@ import sys
 DOC_DIRS = ("docs/", "design/")
 DOC_FILES = ("README.md", "CONTRIBUTING.md", "LICENSE", "VERSION")
 
+# Outside every crate too, but no compiler reads them: only the tests of this crate do, and it counts as touched (card MOE-1339). Not what
+# the gate itself is made of: a change there is proved by a whole run.
+READ_BY = "moe-host"
+READ = (".moe/tasks.toml", ".moe/memory.md", ".github/", "bundle.sh", "scripts/")
+OF_THE_GATE = tuple(f"scripts/{n}" for n in ("affected", "gate-card", "test-cache", "check-linux", "cargo-task", "build-plugins"))
+
 # What the wasm and linux checks cover (keep in step with .moe/worktree.toml and scripts/check-linux.sh).
-WASM_PACKAGES = ["moe-core", "moe-proto", "moe-i18n", "moe-ui", "moe-web-app"]
+WASM_PACKAGES = ["moe-core", "moe-proto", "moe-i18n", "moe-rune-web"]
 LINUX_PACKAGES = ["moe-host", "moe-daemon"]
 
 
@@ -102,6 +108,8 @@ def plan(files, meta):
             touched.add(c)
         elif is_doc(f):
             continue
+        elif f.startswith(READ) and not f.startswith(OF_THE_GATE) and READ_BY in crates:
+            touched.add(READ_BY)
         else:
             return {"mode": "full", "reason": f"{f} is outside every crate"}
     if not touched:

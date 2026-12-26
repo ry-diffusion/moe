@@ -21,20 +21,20 @@ def pkg(name, deps=()):
     }
 
 
-# core <- proto <- ui <- web-app ; core <- db <- host <- daemon ; host -> proto ; app -> ui, host
+# core <- proto <- rune <- rune-web ; core <- db <- host <- daemon ; host -> proto ; app -> rune, host
 META = {
     "workspace_root": ROOT,
-    "workspace_members": [pkg(n)["id"] for n in ("moe-core", "moe-proto", "moe-ui", "moe-web-app", "moe-db", "moe-host", "moe-daemon", "moe", "moe-i18n")],
+    "workspace_members": [pkg(n)["id"] for n in ("moe-core", "moe-proto", "moe-rune", "moe-rune-web", "moe-db", "moe-host", "moe-daemon", "moe-rune-app", "moe-i18n")],
     "packages": [
         pkg("moe-core"),
         pkg("moe-i18n"),
         pkg("moe-proto", ["moe-core"]),
-        pkg("moe-ui", ["moe-proto", "moe-core", "moe-i18n"]),
-        pkg("moe-web-app", ["moe-ui", "moe-proto", "moe-core", "moe-i18n"]),
+        pkg("moe-rune", ["moe-proto", "moe-core", "moe-i18n"]),
+        pkg("moe-rune-web", ["moe-rune", "moe-proto", "moe-core", "moe-i18n"]),
         pkg("moe-db", ["moe-core"]),
         pkg("moe-host", ["moe-db", "moe-proto", "moe-core"]),
         pkg("moe-daemon", ["moe-host"]),
-        pkg("moe", ["moe-ui", "moe-host"]),
+        pkg("moe-rune-app", ["moe-rune", "moe-host"]),
         {"id": "serde 1.0.0 (registry+x)", "name": "serde", "manifest_path": "/reg/serde/Cargo.toml", "dependencies": []},
     ],
 }
@@ -45,28 +45,33 @@ class Plan(unittest.TestCase):
         d = affected.plan(["crates/moe-proto/src/lib.rs"], META)
         self.assertEqual(d["mode"], "subset")
         self.assertEqual(d["touched"], ["moe-proto"])
-        self.assertEqual(d["affected"], ["moe", "moe-daemon", "moe-host", "moe-proto", "moe-ui", "moe-web-app"])
+        self.assertEqual(d["affected"], ["moe-daemon", "moe-host", "moe-proto", "moe-rune", "moe-rune-app", "moe-rune-web"])
 
     def test_a_leaf_crate_affects_only_itself(self):
-        d = affected.plan(["crates/moe-web-app/src/main.rs"], META)
-        self.assertEqual((d["touched"], d["affected"]), (["moe-web-app"], ["moe-web-app"]))
+        d = affected.plan(["crates/moe-rune-web/src/main.rs"], META)
+        self.assertEqual((d["touched"], d["affected"]), (["moe-rune-web"], ["moe-rune-web"]))
 
     def test_the_deepest_crate_wins_and_a_prefix_is_not_a_match(self):
-        crates = {"a": "crates/moe", "b": "crates/moe-ui"}
-        self.assertEqual(affected.crate_of("crates/moe-ui/src/x.rs", crates), "b")
+        crates = {"a": "crates/moe", "b": "crates/moe-rune"}
+        self.assertEqual(affected.crate_of("crates/moe-rune/src/x.rs", crates), "b")
         self.assertEqual(affected.crate_of("crates/moe/src/x.rs", crates), "a")
-        self.assertIsNone(affected.crate_of("crates/moe-uix/src/x.rs", crates))
+        self.assertIsNone(affected.crate_of("crates/moe-runex/src/x.rs", crates))
 
     def test_core_reaches_almost_everything(self):
         d = affected.plan(["crates/moe-core/src/lib.rs"], META)
         self.assertEqual(len(d["affected"]), 8)
 
     def test_files_outside_a_crate_run_everything(self):
-        for f in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".moe/worktree.toml", "scripts/gate-card.sh", ".github/workflows/ci.yml", ".config/nextest.toml", "wit/moe-plugin.wit", "assets/x.png"]:
+        for f in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".moe/worktree.toml", "scripts/gate-card.sh", "scripts/test-cache.py", ".config/nextest.toml", "wit/moe-plugin.wit", "assets/x.png"]:
             self.assertEqual(affected.plan([f], META)["mode"], "full", f)
 
+    def test_what_only_tests_read_touches_the_crate_that_reads_it(self):
+        for f in [".moe/tasks.toml", "bundle.sh", "scripts/release.sh", ".github/workflows/ci.yml"]:
+            self.assertEqual(affected.plan([f], META).get("touched"), ["moe-host"], f)
+        self.assertEqual(affected.plan([".moe/tasks.toml", "crates/moe-db/src/a.rs"], META)["touched"], ["moe-db", "moe-host"])
+
     def test_one_outside_file_beats_crate_files(self):
-        self.assertEqual(affected.plan(["crates/moe-ui/src/a.rs", "Cargo.lock"], META)["mode"], "full")
+        self.assertEqual(affected.plan(["crates/moe-rune/src/a.rs", "Cargo.lock"], META)["mode"], "full")
 
     def test_an_empty_diff_runs_everything(self):
         self.assertEqual(affected.plan([], META)["mode"], "full")
@@ -84,11 +89,11 @@ class Plan(unittest.TestCase):
         self.assertEqual(affected.plan(["docs/a.md", "crates/moe-db/src/lib.rs"], META)["touched"], ["moe-db"])
 
     def test_wasm_and_linux_follow_the_touched_crates_trees(self):
-        ui = affected.plan(["crates/moe-ui/src/a.rs"], META)
+        ui = affected.plan(["crates/moe-rune/src/a.rs"], META)
         self.assertEqual((ui["wasm"], ui["linux"]), (1, 0))
         db = affected.plan(["crates/moe-db/src/a.rs"], META)
         self.assertEqual((db["wasm"], db["linux"]), (0, 1))
-        app = affected.plan(["crates/moe/src/a.rs"], META)
+        app = affected.plan(["crates/moe-rune-app/src/a.rs"], META)
         self.assertEqual((app["wasm"], app["linux"]), (0, 0))
         core = affected.plan(["crates/moe-core/src/a.rs"], META)
         self.assertEqual((core["wasm"], core["linux"]), (1, 1))
@@ -107,8 +112,8 @@ class Cli(unittest.TestCase):
         self.git("init", "-q", "-b", "develop")
         self.git("config", "user.email", "t@example.com")
         self.git("config", "user.name", "t")
-        os.makedirs(os.path.join(self.dir, "crates/moe-ui"))
-        self.write("crates/moe-ui/a.rs", "1")
+        os.makedirs(os.path.join(self.dir, "crates/moe-rune"))
+        self.write("crates/moe-rune/a.rs", "1")
         self.git("add", ".")
         self.git("commit", "-q", "-m", "base")
         self.git("checkout", "-q", "-b", "card")
@@ -138,30 +143,30 @@ class Cli(unittest.TestCase):
     def test_a_crate_edit_gives_a_subset(self):
         import json
 
-        m = {"workspace_root": self.dir, "workspace_members": ["u"], "packages": [{"id": "u", "name": "moe-ui", "manifest_path": os.path.join(self.dir, "crates/moe-ui/Cargo.toml"), "dependencies": []}]}
+        m = {"workspace_root": self.dir, "workspace_members": ["u"], "packages": [{"id": "u", "name": "moe-rune", "manifest_path": os.path.join(self.dir, "crates/moe-rune/Cargo.toml"), "dependencies": []}]}
         self.meta_file(json.dumps(m))
-        self.write("crates/moe-ui/a.rs", "2")
+        self.write("crates/moe-rune/a.rs", "2")
         out = self.cli("--metadata", self.meta)
-        self.assertEqual((out["mode"], out["touched"], out["affected"]), ("subset", "moe-ui", "moe-ui"))
+        self.assertEqual((out["mode"], out["touched"], out["affected"]), ("subset", "moe-rune", "moe-rune"))
 
     def test_a_file_moved_or_deleted_out_of_a_crate_counts_for_the_crate(self):
         import json
 
-        m = {"workspace_root": self.dir, "workspace_members": ["u"], "packages": [{"id": "u", "name": "moe-ui", "manifest_path": os.path.join(self.dir, "crates/moe-ui/Cargo.toml"), "dependencies": []}]}
+        m = {"workspace_root": self.dir, "workspace_members": ["u"], "packages": [{"id": "u", "name": "moe-rune", "manifest_path": os.path.join(self.dir, "crates/moe-rune/Cargo.toml"), "dependencies": []}]}
         self.meta_file(json.dumps(m))
         os.makedirs(os.path.join(self.dir, "docs"))
-        self.git("mv", "crates/moe-ui/a.rs", "docs/a.md")
-        self.assertEqual(self.cli("--metadata", self.meta)["touched"], "moe-ui")
+        self.git("mv", "crates/moe-rune/a.rs", "docs/a.md")
+        self.assertEqual(self.cli("--metadata", self.meta)["touched"], "moe-rune")
         self.git("rm", "-q", "-f", "docs/a.md")
-        self.assertEqual(self.cli("--metadata", self.meta)["touched"], "moe-ui")
+        self.assertEqual(self.cli("--metadata", self.meta)["touched"], "moe-rune")
 
     def test_broken_metadata_runs_everything(self):
         self.meta_file("not json")
-        self.write("crates/moe-ui/a.rs", "2")
+        self.write("crates/moe-rune/a.rs", "2")
         self.assertEqual(self.cli("--metadata", self.meta)["mode"], "full")
 
     def test_a_missing_metadata_file_runs_everything(self):
-        self.write("crates/moe-ui/a.rs", "2")
+        self.write("crates/moe-rune/a.rs", "2")
         self.assertEqual(self.cli("--metadata", os.path.join(self.dir, "nope.json"))["mode"], "full")
 
     def test_no_base_ref_runs_everything(self):

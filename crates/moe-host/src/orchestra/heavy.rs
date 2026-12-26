@@ -50,11 +50,13 @@ pub struct HeavyTask {
     pub host: Option<(String, String)>,
     /// Asked on the task's thread: true when the work already runs, left by the last Moe; it is counted and never waits.
     pub take_up: Option<Box<dyn FnOnce() -> bool + Send>>,
+    /// Asked on the task's thread: true when nothing is left to run, only a merge: it takes no slot and waits for nobody.
+    pub proved: Option<Box<dyn FnOnce() -> bool + Send>>,
 }
 
 impl HeavyTask {
     pub fn new(priority: Priority, card: Option<i64>, label: impl Into<String>) -> Self {
-        Self { priority, card, label: label.into(), cancelled: None, host: None, take_up: None }
+        Self { priority, card, label: label.into(), cancelled: None, host: None, take_up: None, proved: None }
     }
 
     /// Goes to the machine the user chose for `project`, if any.
@@ -64,6 +66,12 @@ impl HeavyTask {
             crate::run_task::remote::publish_slots(project, &h);
             (h.clone(), crate::run_task::remote::queue_name(&h, project))
         });
+        self
+    }
+
+    #[must_use]
+    pub fn proved_when(mut self, f: impl FnOnce() -> bool + Send + 'static) -> Self {
+        self.proved = Some(Box::new(f));
         self
     }
 

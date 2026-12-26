@@ -5,8 +5,8 @@
 
 A test that passed at the first try is left out of the next runs while the key of its binary is the same. The key is made of what the binary
 is built from and reads, never of where it was built, so every checkout of the machine (both slots of a build host) shares the results: the
-sources of its crate and of the workspace crates it depends on, the data dirs in SHARED, the root manifests and lock, .config/nextest.toml,
-the toolchain, cargo's configuration and the build arguments. A binary whose sources reach a file outside that is keyed by the whole tree.
+sources of its crate and of the workspace crates it depends on, the data dirs in SHARED that these name, the root manifests and lock,
+.config/nextest.toml, the toolchain, cargo's configuration and the build arguments. A binary whose sources reach a file outside that is keyed by the whole tree.
 A test binary of modules (tests/it/main.rs with nothing but `mod` lines) has a key per module: editing one runs that one and those that use it.
 VERSION is not in the key of a crate that only gets it through a dependency: a bump after every landing would forget everything.
 Always run: a test that needed a retry, a binary that reads target/ of the workspace, and everything when anything here is in doubt (the
@@ -23,14 +23,18 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-FORMAT = "2"
+FORMAT = "3"
 MAX_ENTRIES = 3000
 # A command line argument on Linux is at most 128 KB; past this a binary runs whole instead of test by test.
 MAX_FILTER = 90_000
 MAX_AGE_DAYS = 30
-# Data dirs (relative to the workspace root) that tests read across crates. They go into every key.
+# Data dirs (relative to the workspace root) that tests read across crates. One goes into the key of a binary whose sources name it (card
+# MOE-1339: a line in .moe/tasks.toml made every test run again). What builds and runs them all goes into every key.
 SHARED = ("wit", "plugins", "assets", "scripts", "bench", ".config", ".moe")
 SHARED_FILES = ("bundle.sh", "Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")
+FOR_ALL = ("Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", ".config/nextest.toml")
+# `../../assets/x`, however the path is put together: in an include, a macro or a string.
+NAMES_SHARED = re.compile(rf"\.\./({'|'.join(re.escape(d) for d in (*SHARED, 'bundle.sh'))})(?![\w-])")
 
 
 def log(msg):
@@ -172,6 +176,19 @@ def test_files(ws_root, files):
             base = base if last in ("lib.rs", "main.rs", "mod.rs") else name.removesuffix(".rs")
             roots += [f"{base}/{m}" for m in TEST_FILE.findall(f.read())]
     return {n for n in files if any(n == f"{r}.rs" or n.startswith(r + "/") for r in roots)}
+
+
+def names_shared(ws_root, files, own):
+    """The shared dirs these sources name. A script reads the others (it builds, bundles, reads .moe), so naming scripts/ names them all."""
+    named = set()
+    skip = set() if own else test_files(ws_root, files)
+    for name in files:
+        if name in skip:
+            continue
+        with open(os.path.join(ws_root, name), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        named |= set(NAMES_SHARED.findall(text if own else TEST_MOD.sub("", text)))
+    return {*SHARED, *SHARED_FILES} if named & {"scripts", "bundle.sh"} else named
 
 
 def reaches(ws_root, files, crate_dir, own):
@@ -356,8 +373,8 @@ def binary_keys(ws_root, tree, metadata, binaries, common):
         d = os.path.relpath(os.path.dirname(p["manifest_path"]), ws_root).replace(os.sep, "/")
         packages[p["name"]] = {"dir": d, "id": p["id"], "tests": [t["name"] for t in p["targets"] if "test" in t["kind"]], "deps": [{"name": x["name"], "kind": x.get("kind")} for x in p["dependencies"] if x.get("path")]}
     names = {p["id"]: n for n, p in packages.items()}
-    shared, whole = digest(tree, is_shared), digest(tree, lambda n: True)
-    keys, notes, reached = {}, {}, {}
+    for_all, whole = digest(tree, lambda n: n in FOR_ALL), digest(tree, lambda n: True)
+    keys, notes, reached, shares = {}, {}, {}, {}
     for bid, b in binaries.items():
         name = names.get(b.get("package-id"))
         if name is None:
@@ -373,12 +390,14 @@ def binary_keys(ws_root, tree, metadata, binaries, common):
             def mine(n, own=own):
                 return built_from(n, home, own) or any(built_from(n, d) for d in deps)
 
-            outside = {}
+            outside, named = {}, set()
             for d in [home] + deps:
                 which = (d, unit if d == home else "")
                 if which not in reached:
                     sources = [n for n in tree if n.endswith(".rs") and (built_from(n, home, own) if d == home else built_from(n, d))]
                     reached[which] = reaches(ws_root, sources, d, d == home)
+                    shares[which] = names_shared(ws_root, sources, d == home)
+                named |= shares[which]
                 outside.update({p: f for p, f in reached[which].items() if not (is_shared(p) or mine(p) or p == "VERSION" and d != home)})
             if any(p.split("/")[0] == "target" for p in outside):
                 notes[unit] = "always runs: it reads target/"
@@ -387,7 +406,8 @@ def binary_keys(ws_root, tree, metadata, binaries, common):
                 p = min(outside)
                 notes[unit] = f"keyed by the whole tree: {outside[p]} reads {'files up from its crate' if p == '.' else p}"
             h = hashlib.sha256()
-            for part in (FORMAT, unit, whole if outside else digest(tree, mine), shared, common):
+            shared = digest(tree, lambda n, named=named: n in named or n.split("/")[0] in named)
+            for part in (FORMAT, unit, whole if outside else digest(tree, mine), shared, for_all, common):
                 h.update(part.encode() + b"\0")
             keys[unit] = h.hexdigest()
     return keys, notes

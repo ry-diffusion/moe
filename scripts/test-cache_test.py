@@ -95,8 +95,16 @@ class Workspace(Tree):
         self.assertEqual(self.changed_by("docs/a.md"), {"ui::far", "core"})
         self.assertEqual(self.changed_by("target/debug/x"), set(), "ignored files do not count")
 
-    def test_the_lock_the_nextest_file_a_shared_asset_and_the_build_change_everything(self):
-        for path in ("Cargo.lock", ".config/nextest.toml", "assets/x.svg"):
+    def test_a_shared_folder_changes_only_what_names_it(self):
+        everything = set(self.keys())
+        self.assertEqual(self.changed_by("assets/x.svg"), everything - {"other", "helper"})
+        self.assertEqual(self.changed_by(".moe/tasks.toml"), {"ui::far", "core"}, "a line for the tasks is no reason to test again")
+        write(f"{self.root}/crates/other/src/lib.rs", 'let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/a.sh");')
+        self.assertIn("other", self.changed_by(".moe/tasks.toml", "2"), "a script reads the other folders")
+        self.assertIn("other", self.changed_by("bundle.sh", "2"))
+
+    def test_the_lock_the_nextest_file_and_the_build_change_everything(self):
+        for path in ("Cargo.lock", ".config/nextest.toml"):
             self.assertEqual(self.changed_by(path), set(self.keys()), path)
         a, b = self.keys(), self.keys(common="another toolchain")
         self.assertFalse(set(a.values()) & set(b.values()))

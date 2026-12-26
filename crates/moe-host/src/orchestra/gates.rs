@@ -560,7 +560,8 @@ pub fn run_in_heavy_slot<T: Send + 'static>(mut task: super::heavy::HeavyTask, s
         // A gate left running by the last Moe is counted, never queued: it runs already.
         let taken = task.take_up.take().is_some_and(|f| f());
         let remote = task.host.is_some();
-        let slot = (!remote).then(|| {
+        let proved = task.proved.take().is_some_and(|f| f());
+        let slot = (!remote && !proved).then(|| {
             if taken {
                 gate_queue().take_up();
                 GateSlot
@@ -569,7 +570,11 @@ pub fn run_in_heavy_slot<T: Send + 'static>(mut task: super::heavy::HeavyTask, s
             }
         });
         // None: cancelled while it waited (the job sees its card left validating and ends at once).
-        let machine = if taken { Some(super::heavy::take_up(task)) } else { super::heavy::acquire(task) };
+        let machine = match (proved, taken) {
+            (true, _) => None,
+            (_, true) => Some(super::heavy::take_up(task)),
+            _ => super::heavy::acquire(task),
+        };
         if let Some(m) = machine.as_ref().filter(|_| remote) {
             super::gate_holder::keep_locks(m.fds());
         }
@@ -1206,6 +1211,37 @@ mod tests {
         }
         assert_eq!(peak.load(SeqCst), TEST_SLOTS, "never more than the cap, and it did overlap");
         assert!(waited.load(SeqCst) >= 1, "the third one was told it queued");
+    }
+
+    /// Card MOE-1339: a card already proved only merges, so it does not stand in line behind the tests of others.
+    #[test]
+    fn what_has_nothing_left_to_run_waits_for_no_slot() {
+        use crate::orchestra::heavy::HeavyTask;
+        let _q = queue_test_lock();
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let ended = std::sync::Arc::new(std::sync::Mutex::new(ended));
+        let busy: Vec<_> = (0..TEST_SLOTS)
+            .map(|_| {
+                let ended = ended.clone();
+                run_in_gate_slot(|| {}, move || {
+                    let _ = ended.lock().unwrap().recv_timeout(Duration::from_secs(20));
+                })
+            })
+            .collect();
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while gates_running() < TEST_SLOTS && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(gates_running(), TEST_SLOTS, "every slot is taken");
+        let task = HeavyTask::new(crate::task_queue::Priority::Integrate, None, "integrate").proved_when(|| true);
+        let running = futures::executor::block_on(run_in_heavy_slot(task, None, None, || panic!("it waited"), gates_running)).unwrap();
+        assert_eq!(running, TEST_SLOTS, "it ran while the others held every slot");
+        for _ in 0..TEST_SLOTS {
+            let _ = end.send(());
+        }
+        for rx in busy {
+            futures::executor::block_on(rx).unwrap();
+        }
     }
 
     /// A fake disk: the free bytes are an atomic the test moves.
