@@ -1139,7 +1139,7 @@ mod tests {
     fn the_ground_of_the_web_is_the_colour_of_a_page() {
         for dark in [false, true] {
             let want = u32::from_str_radix(&ground(dark)[1..], 16).unwrap();
-            assert_eq!(colours(dark).PAGE, Color::srgb(want));
+            assert_eq!(colours(dark).content, Color::srgb(want));
         }
     }
 }
