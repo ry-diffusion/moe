@@ -8,7 +8,7 @@ use moe_kit::feedback::skeleton;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::motion::still;
 use moe_kit::settings::{self as look, line};
-use moe_kit::{BAR_H, BAR_LEFT, SET_MENU_W, SET_NUMBER_W, SP_2, SP_3, SP_4, icons};
+use moe_kit::{SET_MENU_W, SET_NUMBER_W, SP_2, SP_3, SP_4, Width, icons, width};
 use moe_proto::Command;
 use rune::{El, Icon, Tx, col, el, icon, row, text};
 use rune_kit::{Button, Kit, Switch, TextInput};
@@ -76,16 +76,21 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>, page: Page) -> E
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .child(row().key("bar").w_full().h(BAR_H).window_drag())
+        .child(super::phone::head(s, k))
         .children(crate::connection::bar(s, k))
         .child(look::page(k, page.key(), title, body));
+    if width(k) == Width::Compact {
+        let nav = nav(s, k, page);
+        let whole = moe_kit::containers::sheet(k, false, side);
+        return if s.settings.inside { whole } else { nav };
+    }
     row()
         .key("settings")
         .w_full()
         .h_full()
         .min_w(0.0)
         .child(nav(s, k, page))
-        .child(side)
+        .child(moe_kit::containers::sheet(k, false, side))
 }
 
 fn nav(s: &State, k: &Kit, on: Page) -> El {
@@ -107,6 +112,7 @@ fn nav(s: &State, k: &Kit, on: Page) -> El {
             let row = look::nav_row(k, page.key(), drawn(page), i.t(page.name()), page == on);
             body.push(row.on_press(move |s: &mut State, tx: &mut Tx| {
                 open(s, tx.clock(), Some(page));
+                s.settings.inside = true;
             }));
         }
     }
@@ -128,7 +134,7 @@ fn nav(s: &State, k: &Kit, on: Page) -> El {
         .w_full()
         .gap(SP_2)
         .pb(SP_2)
-        .child(row().w_full().h(BAR_H).pl(BAR_LEFT).window_drag())
+        .child(look::nav_top(k))
         .child(row().px(SP_2).child(quiet(k, "set-back", back)))
         .child(row().key("set-search").w_full().px(SP_2).child(find));
     look::nav(k, i.t("set-title"), head, body)

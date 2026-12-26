@@ -533,9 +533,23 @@ fn a_card_with_a_worker_is_not_touched_and_the_request_is_written_down_once() {
     w.round();
     w.round();
     let (c, l) = (db_card(id), log(id));
-    assert_eq!((c.lane.as_str(), c.title.as_str(), c.person), ("building", "busy", None));
-    assert_eq!((l.matches("asked for").count(), l.matches("wants this card").count()), (2, 1), "{l}");
-    assert_eq!((w.see().issues[&n].closed, w.see().issues[&n].title.clone()), (false, format!("{code} busy")), "GitHub shows the card as it is");
+    assert_eq!(
+        (c.lane.as_str(), c.title.as_str(), c.person),
+        ("building", "busy", None)
+    );
+    assert_eq!(
+        (
+            l.matches("asked for").count(),
+            l.matches("wants this issue").count()
+        ),
+        (2, 1),
+        "{l}"
+    );
+    assert_eq!(
+        (w.see().issues[&n].closed, w.see().issues[&n].title.clone()),
+        (false, format!("{code} busy")),
+        "GitHub shows the card as it is"
+    );
     with_session(&w, id, None);
     w.round();
     assert_eq!(db_card(id).person.as_deref(), Some("ana"), "free now: it goes to who asked");

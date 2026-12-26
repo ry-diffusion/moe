@@ -8,6 +8,7 @@ use moe_core::tiles::Pane;
 use moe_proto::{Command, Lane, LayoutOp, ProjectsReply, SessionInfo, SessionStatus, Slot};
 
 use crate::cards::{Card, Cards, inside};
+use crate::files::Shelf;
 use crate::writes::orchestrates;
 
 /// What a person wants to know of a session without opening it. In order: of several, a closed row shows the last one.
@@ -44,10 +45,10 @@ pub enum Tab {
 /// What the list of one project is made of, besides its orchestrator and who works for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
-    /// What waits for the person.
-    Waiting,
     /// [`Tool::CODE`].
     Code,
+    /// [`Tool::DOCS`].
+    Docs,
     /// [`Tool::PROJECT`].
     Project,
     /// Who works for it, and its other conversations.
@@ -57,9 +58,12 @@ pub enum Part {
 /// What a person goes to from the list of one project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {
+    /// What waits for the person.
+    Inbox,
     Board,
     Team,
     Machines,
+    Shelf(Shelf),
     Pane(Pane),
 }
 
@@ -69,17 +73,28 @@ impl Tool {
         Tool::Board,
         Tool::Pane(Pane::Changes),
         Tool::Pane(Pane::Tasks),
+        Tool::Shelf(Shelf::Source),
         Tool::Pane(Pane::Terminal),
         Tool::Pane(Pane::Browser),
     ];
     /// Who works on it, and where.
-    pub const PROJECT: &[Tool] = &[Tool::Team, Tool::Machines];
+    pub const PROJECT: &[Tool] = &[Tool::Shelf(Shelf::Skills), Tool::Team, Tool::Machines];
+    /// What is written of it, by what it is.
+    pub const DOCS: &[Tool] = &[
+        Tool::Shelf(Shelf::Decisions),
+        Tool::Shelf(Shelf::Specs),
+        Tool::Shelf(Shelf::Plans),
+        Tool::Shelf(Shelf::Logbook),
+        Tool::Shelf(Shelf::Machines),
+    ];
 
     pub fn slug(self) -> &'static str {
         match self {
+            Tool::Inbox => "inbox",
             Tool::Board => "board",
             Tool::Team => "team",
             Tool::Machines => "machines",
+            Tool::Shelf(shelf) => shelf.slug(),
             Tool::Pane(pane) => crate::panel::slug(pane),
         }
     }
@@ -165,7 +180,7 @@ pub struct Times {
 
 /// Now, in the seconds a Host tells its times in.
 pub(crate) fn unix_now() -> i64 {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let since = moe_core::transcript::now().duration_since(std::time::UNIX_EPOCH);
     since.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
@@ -218,8 +233,8 @@ impl Row {
             Row::Workers { project, .. } => workers_key(project),
             Row::Nothing { of } => format!("nothing-{of}"),
             Row::Part { part, .. } => match part {
-                Part::Waiting => "part-waiting".into(),
                 Part::Code => "part-code".into(),
+                Part::Docs => "part-docs".into(),
                 Part::Project => "part-project".into(),
                 Part::Talks => "part-talks".into(),
             },
@@ -490,7 +505,9 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
             project: path.into(),
             folded: false,
         };
-        let is = everything && look.folds.get(&row.key()).copied().unwrap_or(false);
+        // Read now and then, and long: it opens when asked for.
+        let shut = matches!(part, Part::Docs | Part::Project);
+        let is = everything && look.folds.get(&row.key()).copied().unwrap_or(shut);
         if let Row::Part { folded, .. } = &mut row {
             *folded = is;
         }
@@ -519,15 +536,25 @@ fn one_project(look: &Look, path: &str, mut under: Under) -> Vec<Row> {
     let layout = look.projects.and_then(|p| p.layout.as_ref());
     let slot = layout.map_or(Slot::Ungrouped, |l| l.slot_of(path));
     let mut out = vec![project_row(look, Some(slot), path, &mut under, false, true)];
-    if !waiting.is_empty() && part(&mut out, Part::Waiting) {
-        out.extend(waiting);
-    }
     let calls = |c: &&Card| c.lane == Lane::NeedsYou && c.project == path;
     let cards = || {
         let all = look.cards.map(|all| all.values().filter(calls).count());
         all.unwrap_or_default()
     };
-    for (name, tools) in [(Part::Code, Tool::CODE), (Part::Project, Tool::PROJECT)] {
+    if everything {
+        out.push(Row::Tool {
+            tool: Tool::Inbox,
+            project: path.into(),
+            waits: waiting.len() + cards(),
+        });
+    }
+    // The ones that ask are right under it, a press from their question.
+    out.extend(waiting);
+    for (name, tools) in [
+        (Part::Code, Tool::CODE),
+        (Part::Docs, Tool::DOCS),
+        (Part::Project, Tool::PROJECT),
+    ] {
         if everything && part(&mut out, name) {
             out.extend(tools.iter().map(|tool| Row::Tool {
                 tool: *tool,

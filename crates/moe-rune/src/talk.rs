@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 
 use moe_core::moe_cards::{RUN_TASK, is_card};
 use moe_core::tasks::card::{Run, run_of};
-use moe_core::tasks::record::Note;
+use moe_core::tasks::record::{Note, notes};
 use moe_core::{Artifact, Decision, Img, Segment, present};
 use moe_proto::client::ItemWindow;
-use moe_proto::rows::{end_note, rows_in};
+use moe_proto::rows::{call_of, end_note, rows_in};
 use moe_proto::{Command, Item, TranscriptPage};
 
 /// What a person opens and closes in a conversation, by the place of its first item.
@@ -227,9 +227,30 @@ impl Conversation {
         self.cut_rows();
     }
 
+    /// Without what only says again how a run goes: its own card, further up, says it.
+    fn drawn(&self, mut rows: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+        rows.retain(|(at, _)| !self.repeats(*at));
+        rows
+    }
+
+    fn repeats(&self, at: usize) -> bool {
+        let Some(Item::User {
+            text,
+            system: Some(kind),
+            ..
+        }) = self.window().get(at)
+        else {
+            return false;
+        };
+        let notes = (kind == "note").then(|| notes(text)).flatten();
+        let known = |n: &Note| call_of(self.window(), at, &n.id).is_some();
+        notes.is_some_and(|all| !all.is_empty() && all.iter().all(known))
+    }
+
     fn cut_rows(&mut self) {
         let from = self.base + self.cut;
         let rows = rows_in(ItemWindow::tail(from, &self.items[self.cut..]), own_card);
+        let rows = self.drawn(rows);
         let old = std::mem::replace(&mut self.rows, rows);
         let same = old.len() <= self.rows.len()
             && old.iter().zip(&self.rows).all(|(old, new)| old.0 == new.0);
@@ -242,7 +263,8 @@ impl Conversation {
             return self.cut_rows();
         };
         let tail = ItemWindow::tail(from, &self.items[from - self.base..]);
-        self.rows.extend(rows_in(tail, own_card));
+        let rows = self.drawn(rows_in(tail, own_card));
+        self.rows.extend(rows);
     }
 
     /// Takes one item. A new one goes at the end; a changed one stays where it is.

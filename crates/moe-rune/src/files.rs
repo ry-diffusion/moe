@@ -1,0 +1,210 @@
+//! The files of a project on its pages: the documents by what they are, the skills and the source. Each is a shelf: a folder of the project
+//! that is walked, with one file open beside it. What they look like is in `view/files.rs`.
+
+use rune::TextEdit;
+
+use crate::app::State;
+use crate::model::{Event, Read};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Shelf {
+    Decisions,
+    Specs,
+    Plans,
+    Logbook,
+    Machines,
+    Source,
+    Skills,
+}
+
+impl Shelf {
+    pub const DOCS: &[Shelf] = &[
+        Shelf::Decisions,
+        Shelf::Specs,
+        Shelf::Plans,
+        Shelf::Logbook,
+        Shelf::Machines,
+    ];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Shelf::Decisions => "decisions",
+            Shelf::Specs => "specs",
+            Shelf::Plans => "plans",
+            Shelf::Logbook => "logbook",
+            Shelf::Machines => "state-machines",
+            Shelf::Source => "source",
+            Shelf::Skills => "skills",
+        }
+    }
+
+    /// The folder it is, inside the project.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Shelf::Decisions => "docs/adr/",
+            Shelf::Specs => "docs/specs/",
+            Shelf::Plans => "docs/plans/",
+            Shelf::Logbook => "docs/logbook/",
+            Shelf::Machines => "docs/state-machines/",
+            Shelf::Source => "",
+            Shelf::Skills => ".moe/skills/",
+        }
+    }
+
+    /// The last one written is the one that is looked for.
+    fn newest_first(self) -> bool {
+        matches!(self, Shelf::Decisions | Shelf::Logbook)
+    }
+}
+
+#[derive(Default)]
+pub struct Files {
+    /// The one in the place of what was on the screen.
+    pub shelf: Option<Shelf>,
+    /// The folder that is open, from the start of the project and with a `/` at its end.
+    pub folder: String,
+    /// The file that is open.
+    pub path: Option<String>,
+    pub query: TextEdit,
+}
+
+/// One line of a folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// Its name, and how many files are in it.
+    Folder(String, usize),
+    /// Its path.
+    File(String),
+}
+
+/// What is right inside `folder`: its folders and then its files. With words to look for, every file under it that has them all.
+pub fn lines(all: &[String], shelf: Shelf, folder: &str, query: &str) -> Vec<Line> {
+    let under = all.iter().filter(|f| f.starts_with(folder));
+    let mut files: Vec<Line> = Vec::new();
+    let mut folders: Vec<(String, usize)> = Vec::new();
+    let finds = crate::actions::has_words(query);
+    let looks = !query.trim().is_empty();
+    for f in under {
+        match f[folder.len()..].split_once('/') {
+            _ if looks => {
+                if finds(f) {
+                    files.push(Line::File(f.clone()));
+                }
+            }
+            // They are in order, so the ones of a folder are together.
+            Some((name, _)) => match folders.last_mut() {
+                Some((last, n)) if last == name => *n += 1,
+                _ => folders.push((name.to_string(), 1)),
+            },
+            None => files.push(Line::File(f.clone())),
+        }
+    }
+    if shelf.newest_first() {
+        files.reverse();
+    }
+    let folders = folders.into_iter().map(|(name, n)| Line::Folder(name, n));
+    folders.chain(files).collect()
+}
+
+/// A document's name as words: `0179-the-board-is-a-list.md` is "0179 · The board is a list".
+pub fn title(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let Some(name) = name.strip_suffix(".md") else {
+        return name.to_string();
+    };
+    let digits = name
+        .bytes()
+        .take_while(|b| b.is_ascii_digit() || *b == b'-');
+    let (mark, words) = name.split_at(digits.count());
+    let mark = mark.trim_end_matches('-');
+    let words = words.replace(['-', '_'], " ");
+    let mut letters = words.chars();
+    let words: String = letters
+        .next()
+        .map(|c| c.to_uppercase().chain(letters).collect())
+        .unwrap_or_default();
+    match (mark.is_empty(), words.is_empty()) {
+        (true, _) => words,
+        (_, true) => mark.to_string(),
+        _ => format!("{mark} · {words}"),
+    }
+}
+
+pub(crate) fn open(s: &mut State, now: f64, shelf: Shelf) {
+    let Some(project) = s.model.focused().map(String::from) else {
+        return;
+    };
+    crate::board::leave(s);
+    crate::settings::form::close(s);
+    s.inbox = false;
+    s.hub = false;
+    s.list = false;
+    s.files = Files {
+        shelf: Some(shelf),
+        folder: shelf.folder().into(),
+        ..Files::default()
+    };
+    s.send(now, Event::Again(Read::Files(project)));
+}
+
+pub(crate) fn enter(s: &mut State, folder: String) {
+    s.files.folder = folder;
+    s.files.query = TextEdit::default();
+}
+
+pub(crate) fn read(s: &mut State, now: f64, path: String) {
+    if let Some(project) = s.model.focused().map(String::from) {
+        s.files.path = Some(path.clone());
+        s.send(now, Event::Again(Read::Source(project, path)));
+    }
+}
+
+/// The file closes, or the shelf when none is open. Whether there was one.
+pub(crate) fn leave(s: &mut State) -> bool {
+    s.files.path.take().is_some() || s.files.shelf.take().is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_has_its_folders_first_and_its_newest_decision_on_top() {
+        let all: Vec<String> = [
+            "Cargo.toml",
+            "docs/adr/0001-a.md",
+            "docs/adr/0002-b.md",
+            "src/a/x.rs",
+            "src/a/y.rs",
+            "src/lib.rs",
+        ]
+        .map(String::from)
+        .into();
+        let file = |p: &str| Line::File(p.into());
+        let folder = |p: &str, n| Line::Folder(p.into(), n);
+        assert_eq!(
+            lines(&all, Shelf::Source, "", ""),
+            [folder("docs", 2), folder("src", 3), file("Cargo.toml")]
+        );
+        assert_eq!(
+            lines(&all, Shelf::Source, "src/", ""),
+            [folder("a", 2), file("src/lib.rs")]
+        );
+        assert_eq!(
+            lines(&all, Shelf::Decisions, "docs/adr/", ""),
+            [file("docs/adr/0002-b.md"), file("docs/adr/0001-a.md")]
+        );
+        assert_eq!(lines(&all, Shelf::Source, "", "a y"), [file("src/a/y.rs")]);
+    }
+
+    #[test]
+    fn the_name_of_a_document_is_words() {
+        assert_eq!(title("docs/adr/0179-the-board.md"), "0179 · The board");
+        assert_eq!(
+            title("docs/logbook/2026-12-26-noite.md"),
+            "2026-12-26 · Noite"
+        );
+        assert_eq!(title("docs/plans/plano.md"), "Plano");
+        assert_eq!(title("src/lib.rs"), "lib.rs");
+    }
+}

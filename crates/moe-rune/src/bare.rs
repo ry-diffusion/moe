@@ -526,13 +526,6 @@ impl Bare {
         self.turn();
     }
 
-    /// Opens this decision of the project.
-    pub fn adr(&mut self, number: u32) {
-        self.0
-            .update(|s, tx| sheets::show_adr(s, tx.clock(), number));
-        self.turn();
-    }
-
     /// What is chosen in the question of where the sessions go.
     pub fn migrates(&mut self, scope: MigrateScope, agent: &str, model: Option<&str>) {
         let to = &mut self.0.state.sheets.migrate;

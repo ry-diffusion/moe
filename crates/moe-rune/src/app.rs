@@ -70,9 +70,7 @@ struct InUse(Option<Box<dyn Client + Send>>);
 impl Drop for InUse {
     fn drop(&mut self) {
         if let Some(client) = self.0.take() {
-            let closing = std::thread::Builder::new()
-                .name("moe-rune-close".into())
-                .spawn(move || drop(client));
+            let closing = crate::away::spawn("moe-rune-close", move || drop(client));
             if let Err(error) = closing {
                 tracing::warn!(%error, "no thread to close the connection on; closed here");
             }
@@ -130,7 +128,6 @@ pub enum Surface {
     CardAccept,
     CardStop,
     CardIntegrate,
-    Adr(u32),
     /// Where all the sessions of a project go.
     Migrate,
     /// The step at this place of the open conversation, with all that went in and came out.
@@ -282,6 +279,15 @@ pub struct State {
     pub(crate) open_first: Option<String>,
     /// The column of who works on the project was turned away.
     pub team_hidden: bool,
+    /// What waits for the person is in the place of what was on the screen.
+    pub inbox: bool,
+    /// The start of the app is in the place of what was on the screen.
+    pub hub: bool,
+    /// The fingers that go back, or forward.
+    pub swipe: crate::swipe::Swipe,
+    /// Where the list is not beside the page, it is in its place.
+    pub list: bool,
+    pub files: crate::files::Files,
     /// What the last run left on the screen.
     pub back_to: Option<Place>,
     /// Where the open conversation is being read, this run and the last.
@@ -394,6 +400,11 @@ impl State {
             connections,
             open_first: None,
             team_hidden: false,
+            inbox: false,
+            hub: false,
+            swipe: crate::swipe::Swipe::default(),
+            list: false,
+            files: Default::default(),
             back_to: None,
             reading: Reading::default(),
             slowest: None,
@@ -451,6 +462,10 @@ impl State {
             )
         {
             board::leave(self);
+            self.inbox = false;
+            self.hub = false;
+            self.list = false;
+            self.files.shelf = None;
         }
         // Its items have other places now.
         let reset = matches!(&event, Event::Arrived(env) if matches!(&env.event,
@@ -486,15 +501,13 @@ impl State {
     pub(crate) fn job(&mut self, now: f64, what: &'static str, job: Job) {
         let (does, tell) = (self.disk.does.clone(), self.told.0.clone());
         let waker = self.waker.clone();
-        let started = std::thread::Builder::new()
-            .name("moe-rune-disk".into())
-            .spawn(move || {
-                // The window may be gone: nobody is left to tell.
-                let _ = tell.send((what, does(job)));
-                if let Some(wake) = waker {
-                    wake();
-                }
-            });
+        let started = crate::away::spawn("moe-rune-disk", move || {
+            // The window may be gone: nobody is left to tell.
+            let _ = tell.send((what, does(job)));
+            if let Some(wake) = waker {
+                wake();
+            }
+        });
         if let Err(error) = started {
             tracing::warn!(%error, what, "no thread for the disk");
             self.send(now, Event::Failed(what, error.to_string()));
@@ -607,7 +620,6 @@ impl State {
                             || project::is_about(*open)
                             || board::is_about(*open)
                             || settings::form::is_about(*open)
-                            || sheets::is_about(*open)
                     });
                     board::leave(self);
                     // Only a connection to this computer can open its Host.
@@ -1162,6 +1174,41 @@ pub fn app(state: State) -> App<State> {
             }),
             ("board", |s| {
                 fixture::talk(s, Scenario::Board, fixture::board::opens);
+            }),
+            ("list", |s| {
+                fixture::talk(s, Scenario::Ready, |s, _| s.list = true);
+            }),
+            ("settings-inside", |s| {
+                fixture::talk(s, Scenario::Ready, |s, now| {
+                    fixture::settings::opens(s, now, Page::General);
+                    s.settings.inside = true;
+                });
+            }),
+            ("docs", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Decisions);
+                    crate::files::read(s, now, "docs/adr/0002-precos.md".into());
+                });
+            }),
+            ("source", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Source);
+                    crate::files::read(s, now, "src/loja.rs".into());
+                });
+            }),
+            ("docs-empty", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Plans);
+                });
+            }),
+            ("inbox", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    s.inbox = true;
+                });
             }),
             ("board-columns", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {
@@ -1731,12 +1778,6 @@ pub fn app(state: State) -> App<State> {
             }),
             ("decisions-failed", |s| {
                 fixture::talk(s, Scenario::SheetsFail, fixture::board::decisions);
-            }),
-            ("decision", |s| {
-                fixture::talk(s, Scenario::Board, |s, now| {
-                    fixture::board::decisions(s, now);
-                    sheets::show_adr(s, now, 2);
-                });
             }),
             ("migrate", |s| {
                 fixture::talk(s, Scenario::Board, |s, now| {

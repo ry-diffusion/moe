@@ -6,7 +6,7 @@ use rune::{
 use rune_kit::Kit;
 
 use crate::check::CUT;
-use crate::floating::surface;
+use crate::floating::box_surface;
 use crate::icons;
 use crate::motion::moves;
 use crate::values::*;
@@ -89,7 +89,7 @@ pub fn permission(
         .children(body)
         .child(row().w_full().flex_wrap().gap(SP_2).children(buttons))
         .child(waits(k));
-    surface(k, card)
+    box_surface(k, card)
 }
 
 /// A row of a question: its key, its name and what it means, or the field when it is "Other" and picked.
@@ -250,7 +250,7 @@ pub fn form(
                 .child(rows),
         )
         .child(foot);
-    k.focus_ring(surface(k, card).focusable(true), LINE, 0.0)
+    k.focus_ring(box_surface(k, card).focusable(true), LINE, 0.0)
 }
 
 /// What an option would look like, under it.

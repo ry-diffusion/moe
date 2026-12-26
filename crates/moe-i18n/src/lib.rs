@@ -259,8 +259,18 @@ mod tests {
         let machine = |w: usize| I18n::new(Lang::PtBr).ta("board-machine", &[("n", 5.into()), ("max", 5.into()), ("waiting", w.into())]);
         assert_eq!(machine(0), "máquina 5/5");
         assert_eq!(machine(2), "máquina 5/5 · 2 na fila");
-        let workers = |w: usize| I18n::new(Lang::PtBr).ta("board-machine-workers", &[("machine", "devbox".into()), ("n", 6.into()), ("max", 6.into()), ("waiting", w.into())]);
-        assert_eq!(workers(0), "devbox 6/6 workers");
-        assert_eq!(workers(1), "devbox 6/6 workers · 1 esperando vaga");
+        let workers = |w: usize| {
+            I18n::new(Lang::PtBr).ta(
+                "board-machine-workers",
+                &[
+                    ("machine", "devbox".into()),
+                    ("n", 6.into()),
+                    ("max", 6.into()),
+                    ("waiting", w.into()),
+                ],
+            )
+        };
+        assert_eq!(workers(0), "devbox 6/6 agentes");
+        assert_eq!(workers(1), "devbox 6/6 agentes · 1 esperando vaga");
     }
 }

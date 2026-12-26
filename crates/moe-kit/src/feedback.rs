@@ -1,10 +1,14 @@
 //! Waiting: skeleton, progress and loader. These are the only parts that move without being touched, and only while something is going on.
 
+use std::fmt::Write as _;
+use std::sync::LazyLock;
+
 use rune::{Beat, Easing, El, Icon, LoopSpec, Sequence, col, el, icon, row, text};
 use rune_kit::{Kit, Progress};
 
+use crate::loader_shapes::SHAPES;
 use crate::motion::{fade, moves};
-use crate::values::{GLYPH_MD, LEAD_SM, LOOP_RATE, RAD_SM, SP_2, SP_3, TALK_W};
+use crate::values::{GLYPH_LG, LEAD_SM, LOOP_RATE, RAD_SM, SP_2, SP_3, TALK_W};
 
 /// `lines` bars where words will be, the last one shorter. A shine passes over them.
 pub fn skeleton(k: &Kit, lines: usize) -> El {
@@ -116,73 +120,88 @@ pub fn progress(k: &Kit, label: &str, value: Option<f32>) -> El {
         .child(bar.transition(fade()))
 }
 
-static ROUND: Icon = shape(
-    "moe-loader-round",
-    r#"<circle cx="20" cy="20" r="15" fill="currentColor"/>"#,
-);
-static SQUARE: Icon = shape(
-    "moe-loader-square",
-    r#"<rect x="6" y="6" width="28" height="28" rx="9" fill="currentColor"/>"#,
-);
-static CLOVER: Icon = shape(
-    "moe-loader-clover",
-    r#"<path d="M20 9A8.5 8.5 0 0 1 31 20A8.5 8.5 0 0 1 20 31A8.5 8.5 0 0 1 9 20A8.5 8.5 0 0 1 20 9Z" fill="currentColor"/>"#,
-);
+/// The steps of one change of shape, each as how far it is on its way: it passes the next shape a little and comes back, as the spring of
+/// `LoadingIndicator.kt` (androidx) does. The last one stays until the next change.
+const WAY: [f32; 6] = [0.12, 0.42, 0.78, 1.04, 1.02, 1.0];
+/// Seconds of one step, and of one change with its rest.
+const STEP: f64 = 0.05;
+const CHANGE: f64 = 0.65;
+/// Seconds of a whole turn.
+const TURN: f64 = 2.4;
 
-const fn shape(name: &'static str, body: &'static str) -> Icon {
-    Icon {
-        name,
-        view: 40.0,
-        body,
-    }
-}
-
-const fn there(at: f64) -> Beat {
-    Beat::new(at)
-}
-
-const fn away(at: f64) -> Beat {
-    Beat::new(at).opacity(0.0).scale(0.7)
-}
-
-/// Each shape in turn, while the one before it leaves.
-const TURNS: [(&Icon, &[Beat]); 3] = [
-    (
-        &ROUND,
-        &[there(0.0), there(0.6), away(0.8), away(2.2), there(2.4)],
-    ),
-    (
-        &SQUARE,
-        &[
-            away(0.0),
-            away(0.6),
-            there(0.8),
-            there(1.4),
-            away(1.6),
-            away(2.4),
-        ],
-    ),
-    (
-        &CLOVER,
-        &[away(0.0), away(1.4), there(1.6), there(2.2), away(2.4)],
-    ),
-];
+/// Every step of every change, made once.
+static STEPS: LazyLock<Vec<(Icon, Vec<Beat>)>> = LazyLock::new(|| {
+    let whole = CHANGE * SHAPES.len() as f64;
+    let step = |(n, w): (usize, usize)| {
+        let (from, to) = (&SHAPES[n], &SHAPES[(n + 1) % SHAPES.len()]);
+        let mut d = String::new();
+        for (i, (a, b)) in from.iter().zip(to).enumerate() {
+            let at = |c: usize| {
+                let (a, b) = (f32::from(a[c]), f32::from(b[c]));
+                (a + (b - a) * WAY[w]) / 10.0
+            };
+            let _ = write!(
+                d,
+                "{}{:.1} {:.1}",
+                if i == 0 { "M" } else { "L" },
+                at(0),
+                at(1)
+            );
+        }
+        let named = Icon {
+            name: Box::leak(format!("moe-loader-{n}-{w}").into_boxed_str()),
+            view: 48.0,
+            body: Box::leak(format!(r#"<path d="{d}Z" fill="currentColor"/>"#).into_boxed_str()),
+        };
+        let from = CHANGE * n as f64 + STEP * w as f64;
+        let to = if w + 1 == WAY.len() {
+            CHANGE * (n + 1) as f64
+        } else {
+            from + STEP
+        };
+        // It is there from one moment to the other, and nowhere else.
+        let mut beats = Vec::new();
+        if from > 0.0 {
+            beats.push(Beat::new(0.0).opacity(0.0));
+            beats.push(Beat::new(from - EDGE).opacity(0.0));
+        }
+        beats.push(Beat::new(from));
+        beats.push(Beat::new(to - EDGE));
+        if to < whole {
+            beats.push(Beat::new(to).opacity(0.0));
+            beats.push(Beat::new(whole).opacity(0.0));
+        }
+        (named, beats)
+    };
+    let all = (0..SHAPES.len()).flat_map(|n| (0..WAY.len()).map(move |w| (n, w)));
+    all.map(step).collect()
+});
+/// So short that no frame falls in it.
+const EDGE: f64 = 0.001;
 
 /// A shape that turns and becomes another. `label` says what is being waited for.
 pub fn loader(k: &Kit, label: &str) -> El {
-    let drawn = |i: &'static Icon| icon(i, GLYPH_MD).color(k.c.text_accent);
-    let shapes = if moves(k).reduced {
-        el().child(drawn(&ROUND))
-    } else {
-        el().children(TURNS.map(|(i, beats)| {
-            drawn(i)
-                .absolute(0.0, 0.0)
-                .looping(LoopSpec::sequence(Sequence::new(beats).repeating()).fps(LOOP_RATE))
-        }))
-        .looping(LoopSpec::rotation(4.8).fps(LOOP_RATE))
-    };
-    el().size(GLYPH_MD, GLYPH_MD)
+    let size = GLYPH_LG;
+    morphing(k, size, k.c.text_accent)
         .role("progressbar")
         .label(label.to_string())
-        .child(shapes.size(GLYPH_MD, GLYPH_MD).a11y_hidden())
+}
+
+/// The shape alone, for beside words that say what goes on.
+pub(crate) fn morphing(k: &Kit, size: f32, ink: rune::Color) -> El {
+    let shapes = if moves(k).reduced {
+        el().child(icon(&STEPS[WAY.len() - 1].0, size).color(ink))
+    } else {
+        let one = |(i, beats): &'static (Icon, Vec<Beat>)| {
+            let loops = LoopSpec::sequence(Sequence::new(beats).repeating());
+            icon(i, size)
+                .color(ink)
+                .absolute(0.0, 0.0)
+                .looping(loops.fps(LOOP_RATE))
+        };
+        el().children(STEPS.iter().map(one))
+            .looping(LoopSpec::rotation(TURN).fps(LOOP_RATE))
+    };
+    el().size(size, size)
+        .child(shapes.size(size, size).a11y_hidden())
 }

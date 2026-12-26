@@ -1,7 +1,7 @@
 //! The row under the box: the folder, the branch and the machine of the conversation, its model, its mode and how full its window is (`moe-ui`:
 //! `composer.rs`). What a choice does is in [`crate::chin`].
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use moe_core::tasks::card::{StateIcon, full_parts, kind_name};
 use moe_core::tasks::record::{State as Stage, duration};
@@ -13,7 +13,9 @@ use moe_kit::composer as look;
 use moe_kit::floating::on_glass;
 use moe_kit::menu::{Anchor, Choice, pick_one};
 use moe_kit::talk::{Going, going};
-use moe_kit::{ASK_BUTTON_H, IC_SM, MENU_MACHINE_W, MENU_MODE_W, MENU_MODEL_W, SP_3, icons};
+use moe_kit::{
+    ASK_BUTTON_H, IC_SM, MENU_MACHINE_W, MENU_MODE_W, MENU_MODEL_W, SP_3, Width, icons, width,
+};
 use moe_proto::client::Link;
 use moe_proto::{Command, Composer, ContextPart, ContextUse, PlanWindow};
 use rune::{El, Tx, icon};
@@ -49,8 +51,12 @@ pub(super) fn chin(
     let branch = of.as_ref().and_then(|of| of.branch.clone());
     let branch =
         branch.map(|b| look::fact(k, "composer-branch", &icons::GIT_BRANCH, b, (true, short)));
-    let facts = [here].into_iter().chain(branch).collect();
-    let buttons = [machine(s, k, layer, short)].into_iter().chain(tasks);
+    // A phone has room for what is changed there, not for where the work is.
+    let there = width(k) != Width::Compact;
+    let facts = [here].into_iter().chain(branch);
+    let facts = facts.filter(|_| there).collect();
+    let machine = there.then(|| machine(s, k, layer, short));
+    let buttons = machine.into_iter().chain(tasks);
     let buttons = buttons.chain(last).collect();
     // Until the Host says what it offers there is nothing to pick from.
     let right = of.as_ref().map(|of| {
@@ -83,7 +89,7 @@ fn context(s: &State, k: &Kit, layer: &mut Vec<El>, c: &ContextUse) -> El {
 pub(super) fn usage(s: &State, c: &ContextUse) -> look::Usage {
     let i = &s.i18n;
     let used = i.ta("ctx-used", &[("pct", c.percent().into())]);
-    let now = SystemTime::now();
+    let now = moe_core::transcript::now();
     let secs = now.duration_since(UNIX_EPOCH).unwrap_or_default();
     let secs = i64::try_from(secs.as_secs()).unwrap_or(i64::MAX);
     let part = |p: &ContextPart| look::UsePart {

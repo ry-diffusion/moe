@@ -37,6 +37,7 @@ PROFILE="${PROFILE:-debug}"
 # test-support, which the app itself never gets. MOE_BUNDLE_SNAPSHOT=1 or the argument "snapshot" puts it next to Moe, where snapshot_ui looks.
 # The new interface as the app, and the current one beside it as Moe-classic (ADR 0177), opened with: open -n dist/Moe.app --args --classic
 RUNE=
+CLASSIC=
 SNAPSHOT=
 [ "${MOE_BUNDLE_SNAPSHOT:-0}" != 1 ] || SNAPSHOT=snapshot
 for arg in "$@"; do
@@ -44,20 +45,27 @@ for arg in "$@"; do
     release | debug) PROFILE=$arg ;;
     snapshot) SNAPSHOT=snapshot ;;
     rune) RUNE=rune ;;
-    *) echo "bundle.sh: unknown argument '$arg' (release, snapshot, rune)" >&2; exit 2 ;;
+    # Compile the current interface again too; without it the one the app already has is kept.
+    classic) CLASSIC=classic ;;
+    *) echo "bundle.sh: unknown argument '$arg' (release, snapshot, rune, classic)" >&2; exit 2 ;;
   esac
 done
 # The binaries. As the task "bundle", the task "mac-build" already made them, here or on the project's machine (MOE_PREBUILT, ADR 0150);
 # run by hand, they are compiled here.
 BIN=target/mac-build/$PROFILE
-[ -n "${MOE_PREBUILT:-}" ] || ./scripts/mac-build.sh "$PROFILE" $SNAPSHOT $RUNE
+[ -n "${MOE_PREBUILT:-}" ] || ./scripts/mac-build.sh "$PROFILE" $SNAPSHOT $RUNE $CLASSIC
 # Built-in plugins (TypeScript → wasm); it builds only those whose content changed.
 ./scripts/build-plugins.sh
 
 mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources"
 if [ -n "$RUNE" ]; then
   cp "$BIN/moe-rune" "$NEW/Contents/MacOS/Moe"
-  cp "$BIN/moe" "$NEW/Contents/MacOS/Moe-classic"
+  classic="$BIN/moe"
+  [ -f "$classic" ] || classic="$APP/Contents/MacOS/Moe-classic"
+  # An app that is still the current interface is what will be beside the new one.
+  if [ ! -f "$classic" ] && [ ! -e "$APP/Contents/Resources/rune-owner" ]; then classic="$APP/Contents/MacOS/Moe"; fi
+  [ -f "$classic" ] || { echo "bundle.sh: the app has no current interface to keep: run it with the argument classic" >&2; exit 1; }
+  cp "$classic" "$NEW/Contents/MacOS/Moe-classic"
   # What tells the program that here it is Moe, and not a window of another one.
   echo "ADR 0177" > "$NEW/Contents/Resources/rune-owner"
 else

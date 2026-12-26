@@ -12,12 +12,15 @@ use moe_kit::controls::{Tone, tabs};
 use moe_kit::feedback::skeleton;
 use moe_kit::menu::Anchor;
 use moe_kit::motion::still;
-use moe_kit::{CARD_H, GLYPH_MD, Hue, ISSUE_H, LANE_W, LANES_H, SP_2, SP_3, SP_4, SP_5, icons};
+use moe_kit::{
+    CARD_H, GLYPH_MD, Hue, ISSUE_H, LANES_H, SEGMENT_GAP, SET_MENU_W, SP_2, SP_3, SP_4, SP_5,
+    Width, icons, width,
+};
 use moe_proto::lanes::lane_older;
 use moe_proto::{Lane, PlanStatus, SessionInfo};
 use rune::{
-    DragPayload, El, GrowthSpec, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, row,
-    text,
+    DragPayload, El, GrowthSpec, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col,
+    el, row, text,
 };
 use rune_kit::{Button, IconButton, Kit, TextInput};
 
@@ -25,7 +28,7 @@ use super::conversation::bar_of;
 use super::{failure, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
-use crate::board::{self, LaneOf, Over, key as key_of};
+use crate::board::{self, LaneOf, Only, Over, key as key_of};
 use crate::cards::Card;
 use crate::commands::menu_at;
 use crate::load::{Load, LoadError};
@@ -45,19 +48,21 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         words("/".into(), k.c.text_faint),
         words(s.i18n.t("board-title"), k.c.text_base),
     ];
-    let bar = bar_of(s, k, layer, said, Vec::new());
-    let trouble = s.sidebar_hidden.then(|| crate::connection::bar(s, k));
+    let bar = bar_of(s, k, layer, said, ends(s, k));
+    let trouble = super::alone(s, k).then(|| crate::connection::bar(s, k));
     let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     menu(s, k, layer);
+    let compact = width(k) == Width::Compact;
     let page = col()
         .key("board")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .px(SP_5)
-        .py(SP_4)
+        .px(if compact { SP_3 } else { SP_5 })
+        .py(if compact { SP_2 } else { SP_4 })
         .gap(SP_3)
         .scroll(ScrollSpec::default())
+        .children((!compact).then(|| orchestrator(s, k)))
         .child(head(s, k))
         .children(body(s, k));
     col()
@@ -70,6 +75,8 @@ pub(super) fn board(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(bar)
         .children(trouble)
         .child(page)
+        // Where the thumb is.
+        .children(compact.then(|| row().w_full().px(SP_3).pb(SP_2).child(orchestrator(s, k))))
 }
 
 /// A button that is its words, for an action of the registry. `None` when it does not fit what is on the screen.
@@ -103,13 +110,53 @@ pub(super) fn board_in(s: &State, k: &Kit, project: &str) -> Option<El> {
     Some(button.help_keys(a.keycaps(KeyPlatform::current())))
 }
 
-/// The cards in a list or in columns.
+/// The way to the other look of the cards: a list, or columns.
 fn pages(s: &State, k: &Kit) -> El {
-    let labels = [s.i18n.t("issues-list"), s.i18n.t("issues-columns")];
-    let on = usize::from(s.board.columns);
-    tabs(k, "board-pages", &labels, on, |s: &mut State, at, _| {
-        s.board.columns = at == 1;
-    })
+    let (icon, id) = if s.board.columns {
+        (&icons::LIST_CHECKS, "issues-list")
+    } else {
+        (&icons::COLUMNS, "issues-columns")
+    };
+    let name = s.i18n.t(id);
+    let look = IconButton::new(icon)
+        .label(name.clone())
+        .on_press(|s: &mut State| s.board.columns = !s.board.columns);
+    quiet_icon(k, "board-pages", look).help(name)
+}
+
+/// What the project is set to, by the sign it has everywhere.
+fn gear(s: &State, k: &Kit) -> Option<El> {
+    let a = actions::find("board-queue")?;
+    let name = a.name(&s.i18n);
+    let look = IconButton::new(&icons::GEAR_SIX)
+        .label(name.clone())
+        .disabled(a.blocked(s).is_some())
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.from_keys = false;
+            a.press(s, tx);
+        });
+    Some(quiet_icon(k, a.path.last()?, look).help(name))
+}
+
+/// Which of them are shown.
+fn only(s: &State, k: &Kit) -> El {
+    let names = [
+        "issues-all",
+        "issues-active",
+        "issues-waiting",
+        "issues-urgent",
+    ];
+    let labels = names.map(|id| s.i18n.t(id));
+    let on = Only::ALL.iter().position(|o| *o == s.board.only);
+    tabs(
+        k,
+        "issues-only",
+        &labels,
+        on.unwrap_or(0),
+        |s: &mut State, at, _| {
+            s.board.only = Only::ALL[at];
+        },
+    )
 }
 
 fn search(s: &State, k: &Kit) -> El {
@@ -117,7 +164,7 @@ fn search(s: &State, k: &Kit) -> El {
     let field = TextInput::new(&s.board.query)
         .label(words.clone())
         .placeholder(words)
-        .width(Some(LANE_W))
+        .width((width(k) != Width::Compact).then_some(SET_MENU_W))
         .on_edit(|s: &mut State| &mut s.board.query);
     field.build(k).key("issues-search")
 }
@@ -141,28 +188,37 @@ fn head(s: &State, k: &Kit) -> El {
         );
         look::chip(k, None, said, Tone::Neutral).key("board-limits")
     });
-    let details = i.t(if s.board.details {
-        "plain-hide-details"
-    } else {
-        "plain-details"
-    });
-    let ends = [
-        actions::find("board-queue").and_then(|a| worded(s, k, a.id, a.name(i))),
-        worded(s, k, "board-details", details),
-    ];
-    let ends = row()
-        .grow(1.0)
-        .justify_end()
-        .children(ends.into_iter().flatten());
     row()
         .w_full()
         .flex_wrap()
         .items_center()
         .gap(SP_2)
-        .child(pages(s, k))
-        .child(search(s, k))
+        // In the smallest window they are wider than it.
+        .child(row().shrink().min_w(0.0).scroll_x().child(only(s, k)))
         .children(limits)
-        .child(ends)
+        .child(el().grow(1.0))
+        .child(search(s, k))
+}
+
+/// What is done with the project as a whole, in the bar: the cards have the page.
+fn ends(s: &State, k: &Kit) -> Vec<El> {
+    let i = &s.i18n;
+    let details = i.t(if s.board.details {
+        "plain-hide-details"
+    } else {
+        "plain-details"
+    });
+    let named = |id: &str| worded(s, k, id, actions::find(id)?.name(i));
+    if width(k) == Width::Compact {
+        return gear(s, k).into_iter().collect();
+    }
+    let all = [
+        worded(s, k, "board-details", details),
+        named("board-orchestrator"),
+        Some(pages(s, k)),
+        gear(s, k),
+    ];
+    all.into_iter().flatten().collect()
 }
 
 /// What is under the head: the lanes, or why there are none yet.
@@ -200,7 +256,16 @@ fn body(s: &State, k: &Kit) -> Vec<El> {
         let words = s.i18n.t("board-empty");
         out.push(empty(k, "board-empty", &icons::COLUMNS, words, Some(hint)));
     }
-    out.push(orchestrator(s, k));
+    if board::is_splitting(s) {
+        let words = moe_kit::talk::shimmer(k, s.i18n.t("board-splitting"), k.ty.ui, k.c.text_muted);
+        out.push(
+            row()
+                .key("board-splitting")
+                .role("status")
+                .px(SP_3)
+                .child(words),
+        );
+    }
     out.push(if s.board.columns {
         lanes(s, k)
     } else {
@@ -236,17 +301,19 @@ fn orchestrator(s: &State, k: &Kit) -> El {
                 a.press(s, tx);
             }
         });
-    let field = field.build(k).key(board::ASK).grow(1.0).min_w(0.0);
-    let name = |id| actions::find(id).map(|a| a.name(&s.i18n));
-    let open = name("board-orchestrator").unwrap_or_default();
-    row()
-        .key("board-orchestrator-line")
-        .w_full()
-        .gap(SP_2)
-        .items_center()
-        .child(field)
-        .children(worded(s, k, "board-ask", ask))
-        .children(worded(s, k, "board-orchestrator", open))
+    let field = field.plain().build(k).key(board::ASK);
+    let send = actions::find("board-ask").and_then(|a| {
+        let look = IconButton::new(&icons::PAPER_PLANE_TILT)
+            .label(ask.clone())
+            .disabled(a.blocked(s).is_some())
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.from_keys = false;
+                a.press(s, tx);
+            });
+        let button = moe_kit::button::send(k, a.path.last()?, look);
+        Some(button.help(a.blocked(s).unwrap_or(ask)))
+    });
+    look::ask(k, "board-orchestrator-line", field, send)
 }
 
 fn tone(lane: Lane) -> Tone {
@@ -324,14 +391,44 @@ fn lane(s: &State, k: &Kit, of: &LaneOf) -> El {
 
 /// Every card in one list, under the name of its state.
 fn issues(s: &State, k: &Kit) -> El {
-    let parts = s.model.lanes.iter().map(|of| issues_of(s, k, of));
-    col().key("issues").w_full().gap(SP_2).children(parts)
+    let narrows = board::narrows(s);
+    let there = |of: &&LaneOf| !narrows || !board::found(s, of).is_empty();
+    let parts = s.model.lanes.iter().filter(there);
+    let parts: Vec<El> = parts.map(|of| issues_of(s, k, of)).collect();
+    let said = |id: &str| {
+        let words = text(s.i18n.t(id)).font(k.ty.small);
+        row()
+            .key(id.to_string())
+            .w_full()
+            .px(SP_3)
+            .child(words.color(k.c.text_faint).wrap().w_full())
+    };
+    // What hides them is said, and is one press from gone.
+    let none = parts.is_empty().then(|| {
+        let look = Button::new(s.i18n.t("issues-clear")).on_press(|s: &mut State| {
+            s.board.only = Only::All;
+            s.board.query = rune::TextEdit::default();
+        });
+        let clear = quiet(k, "issues-clear", look);
+        col()
+            .w_full()
+            .gap(SP_2)
+            .child(said("issues-none"))
+            .child(row().child(clear))
+    });
+    col()
+        .key("issues")
+        .w_full()
+        .gap(SP_2)
+        .children(parts)
+        .children(none)
+        .child(said("issues-keys"))
 }
 
 fn issues_of(s: &State, k: &Kit, of: &LaneOf) -> El {
     let (lane, code) = (of.lane, of.lane.code());
     let ids = board::found(s, of);
-    let looks = !s.board.query.text.trim().is_empty();
+    let looks = board::narrows(s);
     let count = if looks { ids.len() } else { of.count };
     // What is looked for is shown wherever it is.
     let folded = board::is_folded(s, lane) && !looks;
@@ -374,32 +471,39 @@ fn issues_of(s: &State, k: &Kit, of: &LaneOf) -> El {
                     Cow::Owned(keys.get(n).map_or("older".into(), |id| key_of(*id)))
                 },
                 move |s: &State, n| match ids.get(n).and_then(|id| s.model.card_of(*id)) {
-                    Some(c) => issue(s, &kit, lane, c),
+                    Some(c) => issue(s, &kit, (lane, n == 0, n + 1 == rows), c),
                     None => {
                         let said = s.i18n.ta("lane-older", &[("n", older.into())]);
                         look::lane_more(&kit, said)
                     }
                 },
             )
-            .virtual_rows_version((drawn_with(s), s.board.query.text.clone()))
+            .virtual_rows_version((drawn_with(s), s.board.query.text.clone(), s.board.only))
     });
     let to = move |s: &State, id| board::over_lane(s, id, lane);
     let whole = col().key(format!("lane-{code}")).w_full().child(head);
     takes(whole.children(body), move |s, id| to(s, id).is_some(), to)
 }
 
-fn issue(s: &State, k: &Kit, lane: Lane, c: &Card) -> El {
+fn issue(s: &State, k: &Kit, (lane, first, last): (Lane, bool, bool), c: &Card) -> El {
     let mut look = look_of(s, k, lane, c, true);
     let members = std::mem::take(&mut look.members);
     let id = c.id;
-    let line = look::issue(k, &key_of(id), (hue(lane), lane == Lane::Done), look);
+    let line = look::issue(
+        k,
+        &key_of(id),
+        (hue(lane), lane == Lane::Done),
+        (first, last),
+        look,
+    );
     let line = takes(
         wired(k, line, c),
         move |s, from| board::card_takes(s, from, id),
         move |s, from| board::over_card(s, from, id),
     );
     let members = (!members.is_empty()).then(|| look::issue_members(members));
-    col().w_full().child(line).children(members)
+    let line = col().w_full().pb(SEGMENT_GAP).child(line);
+    line.children(members)
 }
 
 fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
@@ -414,7 +518,7 @@ fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
         .min_h(0.0)
         .padding(SP_2)
         .scroll(ScrollSpec::default());
-    let looks = !s.board.query.text.trim().is_empty();
+    let looks = board::narrows(s);
     let ids = board::found(s, of);
     if ids.is_empty() && looks {
         return area;
@@ -442,7 +546,7 @@ fn list(s: &State, k: &Kit, of: &LaneOf) -> El {
                 }
             },
         )
-        .virtual_rows_version((drawn_with(s), s.board.query.text.clone()));
+        .virtual_rows_version((drawn_with(s), s.board.query.text.clone(), s.board.only));
     area.child(cards)
 }
 
@@ -462,6 +566,9 @@ pub(super) fn chips(s: &State, k: &Kit, c: &Card) -> Vec<El> {
     let i = &s.i18n;
     let mut out = Vec::new();
     let mut say = |icon, said: String, tone| out.push(look::chip(k, icon, said, tone));
+    if board::is_new(s, c) {
+        say(None, i.t("card-new"), Tone::Success);
+    }
     let warning = Some(&icons::WARNING_CIRCLE);
     if let Some(n) = c.issue {
         say(None, format!("GitHub #{n}"), Tone::Neutral);
@@ -780,7 +887,8 @@ fn takes(
 /// What a card does, in its lane or in a bundle.
 fn wired(k: &Kit, e: El, c: &Card) -> El {
     let (id, kit, code, title) = (c.id, k.clone(), c.code.clone(), c.title.clone());
-    e.on_drag_payload(move |_: &State| Some(DragPayload::new(Carried(id))))
+    e.on_key(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| board::keyed(s, tx, id, ev))
+        .on_drag_payload(move |_: &State| Some(DragPayload::new(Carried(id))))
         .drag_preview(move |_: &State| look::carried(&kit, code.clone(), title.clone()))
         .on_payload_drag_end(|s: &mut State, _, _: &mut Tx| s.board.over = None)
         .on_press_with(Mods::CMD, move |s: &mut State| board::pick(s, id))

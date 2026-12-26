@@ -30,7 +30,7 @@ pub(super) fn is_open_group(s: &State) -> bool {
 
 /// Whether the window has room for the column beside the conversation.
 pub(super) fn wide(s: &State, window: (f32, f32)) -> bool {
-    let side = crate::panel::side_width(s);
+    let side = crate::panel::side_width(s, window.0);
     window.0 - side - MEMBERS_W >= MEMBERS_LEAVE
 }
 

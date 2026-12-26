@@ -18,6 +18,10 @@ serde_json.workspace = true
 jiff.workspace = true
 toml = "0.8"
 
+# The clock and the timezone of the page.
+[target.'cfg(target_family = "wasm")'.dependencies]
+jiff = { workspace = true, features = ["js"] }
+
 [dev-dependencies]
 moe-tmp = { path = "../moe-tmp" }
 

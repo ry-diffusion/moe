@@ -40,7 +40,6 @@ pub fn head(k: &Kit, said: El, ends: impl IntoIterator<Item = El>) -> El {
         .gap(SP_1)
         .items_center()
         .fill(k.c.bg_deep)
-        .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted)
         .child(said.grow(1.0).shrink().min_w(0.0))
         .children(ends)
 }

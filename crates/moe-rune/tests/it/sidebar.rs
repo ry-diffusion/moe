@@ -301,7 +301,7 @@ fn the_summary_shows_when_the_pointer_rests_and_from_the_conversations_menu() {
 #[test]
 fn the_smallest_window_keeps_every_row_and_button_inside_and_the_sidebar_can_go() {
     let host = TestHost::new(Scenario::Ready);
-    let mut rt = open_in((720.0, 480.0), vec![host.named("a")]);
+    let mut rt = open_in(moe_kit::WINDOW_MIN, vec![host.named("a")]);
     let side = get(&rt, "sidebar").unwrap().rect;
     let parts = [
         "sidebar-toggle",
@@ -328,12 +328,12 @@ fn the_smallest_window_keeps_every_row_and_button_inside_and_the_sidebar_can_go(
         let [x, _, w, _] = get(&rt, "filter").unwrap().rect;
         assert!(x + w <= side[0] + side[2], "{f}: {x} {w}");
     }
-    assert!(get(&rt, "conversation").unwrap().rect[2] > 300.0);
-    let had = get(&rt, "conversation").unwrap().rect[2];
+    assert!(get(&rt, "hub").unwrap().rect[2] > 300.0);
+    let had = get(&rt, "hub").unwrap().rect[2];
     command(&mut rt, 'b');
     run(&mut rt, 1.0);
     assert!(get(&rt, "sidebar").is_none() && get(&rt, "search").is_some());
-    assert!(get(&rt, "conversation").unwrap().rect[2] > had);
+    assert!(get(&rt, "hub").unwrap().rect[2] > had);
     // What is said about the connection is still said.
     host.link(down());
     run(&mut rt, 0.2);

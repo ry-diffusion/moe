@@ -14,7 +14,7 @@ use moe_core::migrate::BatchScope;
 use moe_db::{Card, CardEdit};
 use moe_core::machines::ProjectLoad;
 use moe_core::tasks::view::OnMachine;
-use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, Engine, Engines, ErrorCode, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
+use moe_proto::{AdrInfo, Adrs, BoardSettings, CardLog, CardLogEntry, CardNote, CardStart, Command, CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, DesignRef, Engine, Engines, ErrorCode, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, Migrating, Moved, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, RequestId, StartState, TeamPick, WatcherView, Watchers};
 
 use crate::actor::HostHandle;
 use crate::client_write::{Answer, refuse};
@@ -66,6 +66,9 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::SetProjectRules { .. }
             | Command::ListAdrs { .. }
             | Command::GetAdr { .. }
+            | Command::ListProjectFiles { .. }
+            | Command::GetProjectFile { .. }
+            | Command::FindSymbols { .. }
             | Command::SetBaseBranch { .. }
             | Command::MigrateSessions { .. }
             | Command::GetGithubBoard { .. }
@@ -329,6 +332,25 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             let dir = on(h, move |h| h.listed(&project)).await?;
             let text = smol::unblock(move || list_adrs(&dir).into_iter().find(|(n, ..)| *n == number).and_then(|(_, _, _, file)| std::fs::read_to_string(file).ok())).await;
             text.map(|markdown| Markdown { markdown }.into()).ok_or_else(|| refuse(ErrorCode::NotFound, Reason::AdrNotFound, format!("the project has no ADR {number:04}")))
+        }
+        Command::ListProjectFiles { project } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let (files, more) = smol::unblock(move || crate::project_files::list(&dir)).await;
+            Ok(ProjectFiles { files, more }.into())
+        }
+        Command::FindSymbols { project, query } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            Ok(smol::unblock(move || crate::project_files::symbols(&dir, &query)).await.into())
+        }
+        Command::GetProjectFile { project, path } => {
+            use crate::project_files::NoFile;
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            let text = smol::unblock(move || crate::project_files::read(&dir, &path)).await;
+            text.map(|markdown| Markdown { markdown }.into()).map_err(|no| match no {
+                NoFile::NotListed => refuse(ErrorCode::NotFound, Reason::FileNotListed, "it is not a file of this project".to_string()),
+                NoFile::TooLarge => refuse(ErrorCode::BadRequest, Reason::FileTooLarge, "it is larger than 1 MB".to_string()),
+                NoFile::NotText => refuse(ErrorCode::BadRequest, Reason::FileUnreadable, "it is not text".to_string()),
+            })
         }
         Command::SetBaseBranch { project, branch } => {
             let dir = on(h, move |h| h.listed(&project)).await?;

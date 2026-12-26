@@ -3,22 +3,19 @@
 use moe_core::code;
 use moe_kit::board::{chip, part};
 use moe_kit::button::{button, quiet, small};
-use moe_kit::containers::{ListRow, card, list_row};
+use moe_kit::containers::{ListRow, card, list_row, sheet};
 use moe_kit::controls::{Tone, field, switch, tabs, tabs_off, tag};
 use moe_kit::dialog::dialog;
 use moe_kit::settings as look;
-use moe_kit::talk::said;
 use moe_kit::tree::tree_note;
 use moe_kit::{
-    BAR_H, DIALOG_CARD_W, IC_SM, LINE, PALETTE_W, RULES_LINES, SP_1, SP_2, SP_3, SP_4, SPEC_LINES,
-    icons,
+    IC_SM, LINE, PALETTE_W, RULES_LINES, SP_1, SP_2, SP_3, SP_4, SPEC_LINES, Width, icons, width,
 };
 use moe_proto::{
-    AdrInfo, BoardSettings, Command, CouncilDecisionView, Engine, MigrateScope, TeamPick,
-    WatcherView,
+    BoardSettings, Command, CouncilDecisionView, Engine, MigrateScope, TeamPick, WatcherView,
 };
 use rune::{El, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, Markdown, Switch, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Kit, Switch, TextArea, TextInput};
 
 use super::project::{ago, of_read};
 use crate::actions;
@@ -51,7 +48,6 @@ fn name(s: &State, id: &str) -> String {
 }
 
 pub(super) fn over(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
-    decision(s, k, layer, window);
     migrate(s, k, layer, window);
 }
 
@@ -128,6 +124,7 @@ pub(super) fn project_settings(
         look::nav_row(k, id, icon, named(id), on == to).on_press(
             move |s: &mut State, tx: &mut Tx| {
                 crate::board::turn_settings(s, tx.clock(), Some(to));
+                s.settings.inside = true;
             },
         )
     });
@@ -139,7 +136,7 @@ pub(super) fn project_settings(
         .w_full()
         .gap(SP_2)
         .pb(SP_2)
-        .child(row().w_full().h(BAR_H).window_drag())
+        .child(look::nav_top(k))
         .child(row().px(SP_2).child(quiet(k, "project-back", back)))
         .child(row().w_full().px(SP_3).child(name));
     let nav = look::nav(k, i.t("act-board-queue"), head, parts.collect());
@@ -159,16 +156,20 @@ pub(super) fn project_settings(
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .child(row().key("bar").w_full().h(BAR_H).window_drag())
+        .child(super::phone::head(s, k))
         .children(crate::connection::bar(s, k))
         .child(look::page(k, id, named(id), vec![body]));
+    if width(k) == Width::Compact {
+        let whole = sheet(k, false, side);
+        return if s.settings.inside { whole } else { nav };
+    }
     row()
         .key("project-settings")
         .grow(1.0)
         .h_full()
         .min_w(0.0)
         .child(nav)
-        .child(side)
+        .child(sheet(k, false, side))
 }
 
 const SECTIONS: [(Section, &str, &rune::Icon); 7] = [
@@ -637,7 +638,7 @@ fn migrate(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
     });
 }
 
-/// The tab of the decisions: what the council answered in the person's place, and what the project decided for good.
+/// What the council answered in the person's place, to undo it. What the project decided for good is in Docs.
 fn decisions(s: &State, k: &Kit, of: &str) -> El {
     let i = &s.i18n;
     let council = of_read(
@@ -654,47 +655,12 @@ fn decisions(s: &State, k: &Kit, of: &str) -> El {
             col().w_full().gap(SP_2).children(all)
         },
     );
-    let adrs = of_read(
-        s,
+    col().key("decisions").w_full().gap(SP_4).child(part(
         k,
-        Some(&s.model.sheets.adrs),
-        ("rune-adrs-failed", "rune-adrs-wait"),
-        Read::Adrs(of.into()),
-        |all| {
-            if all.is_empty() {
-                return faint(k, i.t("rune-adrs-none")).key("adrs-none");
-            }
-            let rows = all.iter().map(|a| {
-                let look = ListRow {
-                    title: titled(a),
-                    detail: Some(a.status.clone()),
-                    ..ListRow::default()
-                };
-                let number = a.number;
-                list_row(k, "adrs", &format!("adr-{number}"), look).on_press(
-                    move |s: &mut State, tx: &mut Tx| {
-                        sheets::show_adr(s, tx.clock(), number);
-                    },
-                )
-            });
-            col().w_full().children(rows)
-        },
-    );
-    col()
-        .key("decisions")
-        .w_full()
-        .gap(SP_4)
-        .child(part(k, "council-part", i.t("council-decisions"), [council]))
-        .child(part(
-            k,
-            "adrs-part",
-            i.t("rune-adrs"),
-            [faint(k, i.t("rune-adrs-hint")), adrs],
-        ))
-}
-
-fn titled(a: &AdrInfo) -> String {
-    format!("{:04} · {}", a.number, a.title)
+        "council-part",
+        i.t("council-decisions"),
+        [council],
+    ))
 }
 
 pub(super) fn decided(s: &State, k: &Kit, d: &CouncilDecisionView) -> El {
@@ -737,35 +703,4 @@ pub(super) fn decided(s: &State, k: &Kit, d: &CouncilDecisionView) -> El {
         .child(strong(k, d.choice.clone()).w_full())
         .children(record);
     card(k, body).key(format!("decision-{id}"))
-}
-
-/// A decision of the project, whole.
-fn decision(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
-    let number = match s.surface {
-        Some(Surface::Adr(number)) => s.model.board.as_ref().map(|of| (of, number)),
-        _ => None,
-    };
-    let known = s.model.sheets.adrs.shown().into_iter().flatten();
-    let mut known = known.filter(|a| number.is_some_and(|n| n.1 == a.number));
-    let about = known.next();
-    let title = about.map_or_else(|| s.i18n.t("rune-adrs"), titled);
-    dialog(k, layer, window, "adr", &title, number.is_some(), |d| {
-        let body = number.map(|(of, number)| {
-            let asked = s.model.sheets.adr.as_ref().filter(|a| a.0 == number);
-            let words = ("rune-adr-failed", "rune-adr-wait");
-            let read = Read::Adr(of.clone(), number);
-            of_read(s, k, asked.map(|a| &a.1), words, read, |text| {
-                said(k, Markdown::new(text.clone()), false)
-            })
-        });
-        let back = number.map_or_else(String::new, |n| format!("adr-{}", n.1));
-        d.width(DIALOG_CARD_W)
-            .description(about.map(|a| a.status.clone()).unwrap_or_default())
-            .body_padded(true)
-            .body_scrollable(true)
-            .child(col().w_full().children(body))
-            .focus_return(back)
-            .close_label(s.i18n.t("act-close"))
-            .on_close(|s: &mut State| s.surface = None)
-    });
 }

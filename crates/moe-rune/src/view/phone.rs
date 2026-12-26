@@ -1,0 +1,153 @@
+//! What only a phone has: the bar of the places at its foot, and the arrow that goes up from a page.
+
+use moe_kit::button::quiet_icon;
+use moe_kit::nav::{Place, nav_bar};
+use moe_kit::{BAR_H, SP_2, Width, icons, width};
+use rune::{El, Tx, row};
+use rune_kit::{IconButton, Kit};
+
+use crate::app::{State, Surface};
+use crate::board;
+use crate::model::Event;
+
+/// The places, in the order of the bar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum To {
+    Hub,
+    Issues,
+    List,
+    Search,
+}
+
+const ALL: [(To, &str, &str, &rune::Icon); 4] = [
+    (To::Hub, "nav-hub", "hub-hello", &icons::HOUSE),
+    (
+        To::Issues,
+        "nav-issues",
+        "board-title",
+        &icons::CHECK_CIRCLE,
+    ),
+    (To::List, "nav-talks", "nav-list", &icons::CHAT_CIRCLE),
+    (
+        To::Search,
+        "nav-search",
+        "nav-search",
+        &icons::MAGNIFYING_GLASS,
+    ),
+];
+
+/// The place on screen. `None` inside of something, which has the whole screen and an arrow to leave it.
+fn here(s: &State) -> Option<To> {
+    let inside = board::page(s).is_some() || s.files.shelf.is_some() || s.settings.page.is_some();
+    if inside || s.board.settings.is_some() || s.inbox {
+        return None;
+    }
+    if s.list {
+        Some(To::List)
+    } else if s.hub {
+        Some(To::Hub)
+    } else if s.model.create.shown {
+        None
+    } else if s.model.board.is_some() {
+        Some(To::Issues)
+    } else {
+        s.model.conversation().is_none().then_some(To::Hub)
+    }
+}
+
+/// The project of the issues: the one in use, or the first.
+fn project(s: &State) -> Option<String> {
+    let first = || {
+        let of = s.model.grouped()?;
+        let layout = of.layout.clone().unwrap_or_default();
+        let all = layout.sections(&of.projects);
+        all.into_iter().find_map(|s| s.projects.first().cloned())
+    };
+    s.model.focused().map(String::from).or_else(first)
+}
+
+fn go(s: &mut State, tx: &mut Tx, to: To) {
+    s.from_keys = false;
+    match to {
+        To::Hub => {
+            s.send(tx.clock(), Event::Focus(None));
+            s.hub = true;
+        }
+        To::Issues => {
+            if let Some(of) = project(s) {
+                s.send(tx.clock(), Event::Focus(Some(of.clone())));
+                board::open(s, tx.clock(), of);
+            }
+        }
+        To::List => (s.hub, s.list) = (false, true),
+        To::Search => s.surface = Some(Surface::Search),
+    }
+}
+
+pub(super) fn places(s: &State, k: &Kit, under: f32) -> Option<El> {
+    let on = here(s)?;
+    let [chats, code] = s.model.waiting;
+    let places = ALL.map(|(to, key, name, icon)| Place {
+        key,
+        name: s.i18n.t(name),
+        icon,
+        on: to == on,
+        waits: to == To::List && chats + code > 0,
+    });
+    Some(nav_bar(k, places.into(), under, |n, place| {
+        place.on_press(move |s: &mut State, tx: &mut Tx| go(s, tx, ALL[n].0))
+    }))
+}
+
+/// What a narrow window has before a title: the arrow of what is inside of something, or, where no bar is at the foot, the list.
+pub(super) fn lead(s: &State, k: &Kit) -> Option<El> {
+    let list = || {
+        let name = s.i18n.t("nav-list");
+        let look = IconButton::new(&icons::SIDEBAR_SIMPLE)
+            .label(name.clone())
+            .on_press(|s: &mut State| (s.hub, s.list) = (false, true));
+        quiet_icon(k, "nav-talks", look).help(name)
+    };
+    let list = || (width(k) == Width::Medium).then(list);
+    up(s, k).or_else(list)
+}
+
+/// The arrow of a page that is inside of another.
+pub(super) fn up(s: &State, k: &Kit) -> Option<El> {
+    if here(s).is_some() {
+        return None;
+    }
+    let name = s.i18n.t("nav-up");
+    let look = IconButton::new(&icons::CARET_LEFT)
+        .label(name.clone())
+        .on_press(leave);
+    Some(quiet_icon(k, "nav-up", look).help(name))
+}
+
+/// The top of a page of the settings: room for the window's own buttons, or the arrow of a phone.
+pub(super) fn head(s: &State, k: &Kit) -> El {
+    let up = (width(k) == Width::Compact).then(|| up(s, k));
+    row()
+        .key("bar")
+        .w_full()
+        .h(BAR_H)
+        .px(SP_2)
+        .items_center()
+        .window_drag()
+        .children(up.flatten())
+}
+
+/// To what this page is in: the issues for an issue, the list for a conversation, the start for the rest.
+fn leave(s: &mut State, tx: &mut Tx) {
+    if std::mem::take(&mut s.settings.inside) {
+    } else if s.settings.page.is_some() {
+        crate::settings::form::close(s);
+    } else if board::leave(s) || crate::files::leave(s) {
+    } else if s.board.settings.is_some() {
+        board::turn_settings(s, tx.clock(), None);
+    } else if std::mem::take(&mut s.inbox) || s.model.create.shown {
+        s.hub = true;
+    } else {
+        s.list = true;
+    }
+}

@@ -8,7 +8,9 @@ use moe_kit::containers::empty;
 use moe_kit::feedback::skeleton;
 use moe_kit::floating::{Glass, floating, floats, on_glass, surface};
 use moe_kit::motion::still;
-use moe_kit::{BAR_H, BAR_PROJECT_W, LINE, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, icons};
+use moe_kit::{
+    BAR_H, BAR_PROJECT_W, MESSAGE_H, NEAR_TOP, SP_2, SP_3, SP_4, TALK_W, Width, icons, width,
+};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
@@ -65,12 +67,19 @@ fn bar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .chain(talk_menu(s, k, layer))
         .collect();
     let ends = ways(s, k, layer).into_iter();
-    let ends = ends.chain(super::session::folder(s, k, layer)).collect();
+    let folder = (width(k) != Width::Compact).then(|| super::session::folder(s, k, layer));
+    let ends = ends.chain(folder.flatten()).collect();
     bar_of(s, k, layer, said, ends)
 }
 
 /// The bar over what is in the middle of the window: what it says, and what is at its end.
 pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, ends: Vec<El>) -> El {
+    let compact = width(k) == Width::Compact;
+    // A phone says where it is, not the way there: that is the arrow.
+    let way = if compact && said.len() > 2 { 2 } else { 0 };
+    let said = said.into_iter().skip(way);
+    let narrow = width(k) != Width::Expanded;
+    let up = narrow.then(|| super::phone::lead(s, k)).flatten();
     let said = row()
         .grow(1.0)
         .min_w(0.0)
@@ -84,11 +93,8 @@ pub(super) fn bar_of(s: &State, k: &Kit, layer: &mut Vec<El>, said: Vec<El>, end
         .h(BAR_H)
         .items_center()
         .window_drag()
-        .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted)
-        .children(
-            s.sidebar_hidden
-                .then(|| super::sidebar::controls(s, k, layer)),
-        )
+        .children((super::alone(s, k) && !narrow).then(|| super::sidebar::controls(s, k, layer)))
+        .children(up.map(|b| row().pl(SP_2).child(b)))
         .child(said)
         .children(super::progress::chip(s, k, layer))
         .children(super::slow_io::chip(s, k, layer))
@@ -102,6 +108,10 @@ fn ways(s: &State, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         return Vec::new();
     }
     let find = action_button(s, k, "conversation-find", &icons::MAGNIFYING_GLASS);
+    // The rest is in the menu of the title and in the search.
+    if width(k) == Width::Compact {
+        return find.into_iter().collect();
+    }
     let plan = actions::find("conversation-plan").and_then(|a| {
         let button = action_button(s, k, a.id, &icons::LIST_CHECKS)?;
         Some(match a.blocked(s) {
@@ -142,7 +152,7 @@ pub(super) fn conversation(
     window: (f32, f32),
 ) -> El {
     // With no sidebar to say it, the trouble with the connection is said here.
-    let trouble = s.sidebar_hidden.then(|| crate::connection::bar(s, k));
+    let trouble = super::alone(s, k).then(|| crate::connection::bar(s, k));
     let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     if let Some(pane) = crate::panel::page(s)
         && let Some((key, _)) = s.model.conversation()

@@ -5,11 +5,12 @@ use rune::{Align, Color, El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Button, Kit};
 
 use crate::button::button;
-use crate::containers::{ListRow, list_row};
+use crate::containers::{ListRow, list_row, segment};
 use crate::icons;
+use crate::nav::{Width, width};
 use crate::values::{
-    IC_CARET, LINE, QR_MODULE, QR_QUIET, RAD_LG, RAD_SM, ROW_MAIN, SET_NAV_W, SET_PAGE_W,
-    SET_WORDS_MIN, SP_1, SP_2, SP_3, SP_4, SP_5,
+    BAR_H, BAR_LEFT, IC_CARET, QR_MODULE, QR_QUIET, RAD_SM, ROW_MAIN, SEGMENT_GAP, SET_NAV_W,
+    SET_PAGE_W, SET_WORDS_MIN, SP_1, SP_2, SP_3, SP_4, SP_5,
 };
 
 /// The menu of the pages: `head` stays, and the rest scrolls when the window is low.
@@ -26,14 +27,24 @@ pub fn nav(k: &Kit, label: String, head: El, body: Vec<El>) -> El {
         .gap(SP_1)
         .scroll(ScrollSpec::default())
         .children(body);
-    col()
+    let whole = if width(k) == Width::Compact {
+        col().w_full()
+    } else {
+        col().w(SET_NAV_W)
+    };
+    whole
         .key("set-nav")
-        .w(SET_NAV_W)
         .h_full()
         .fill(k.c.bg_deep)
-        .border_sides([0.0, LINE, 0.0, 0.0], k.c.border_muted)
         .child(head)
         .child(list)
+}
+
+/// The room over the menu for the window's own buttons, which a phone has not.
+pub fn nav_top(k: &Kit) -> El {
+    let phone = width(k) == Width::Compact;
+    let high = if phone { SP_2 } else { BAR_H };
+    row().w_full().h(high).pl(BAR_LEFT).window_drag()
 }
 
 /// The name of a part of the menu.
@@ -75,26 +86,22 @@ pub fn page(k: &Kit, key: &str, title: String, body: Vec<El>) -> El {
         .child(column)
 }
 
-/// Lines under one title, in a box, with a line between two of them.
+/// Lines under one title, each a piece of one segmented list.
 pub fn group(k: &Kit, key: &str, title: String, hint: Option<String>, lines: Vec<El>) -> El {
     let head = text(title).font(k.ty.ui_medium).color(k.c.text_base);
     let head = head.wrap().wrap_anywhere().w_full();
     let hint = hint.map(|h| said(k, h, k.c.text_muted));
+    let last = lines.len().saturating_sub(1);
     let lines = lines.into_iter().enumerate().map(|(n, line)| {
-        let top = if n == 0 { 0.0 } else { LINE };
         row()
             .w_full()
             .px(SP_4)
             .py(SP_3)
-            .border_sides([top, 0.0, 0.0, 0.0], k.c.border_muted)
+            .corners(segment(n == 0, n == last))
+            .fill(k.c.layer_01)
             .child(line.w_full())
     });
-    let of = col()
-        .w_full()
-        .radius(RAD_LG)
-        .fill(k.c.layer_01)
-        .border(LINE, k.c.border_muted)
-        .children(lines);
+    let of = col().w_full().gap(SEGMENT_GAP).children(lines);
     col()
         .key(key.to_string())
         .w_full()

@@ -347,7 +347,7 @@ done"#,
         &hub,
         &moe_mcp::Request {
             tool: "board_move".into(),
-            args: json!({"card": id, "lane": "validating", "epoch": epoch, "note": "done"}),
+            args: json!({"card": id, "lane": "validating", "epoch": epoch, "note": "done, no decision"}),
             from: Some(key.clone()),
             token: Some(token),
         },

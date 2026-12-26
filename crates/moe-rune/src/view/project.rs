@@ -1,6 +1,6 @@
 //! What can be done to a project or a group, on screen: the ⋯ of a row and its menu, the branch, the sheets, the dialogs and the past notices.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use moe_core::notice::{Color as Ink, Notification};
 use moe_core::sidebar_layout::LayoutRefusal;
@@ -347,7 +347,7 @@ const DAY: i64 = 24 * HOUR;
 
 /// How long ago this was, in the words of the current interface.
 pub(super) fn ago(s: &State, at: i64) -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = moe_core::transcript::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(at, |d| i64::try_from(d.as_secs()).unwrap_or(at));
     let past = (now - at).max(0);
     let many = |id: &str, n: i64| s.i18n.ta(id, &[("n", n.into())]);

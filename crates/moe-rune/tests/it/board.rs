@@ -230,8 +230,8 @@ fn a_move_is_seen_at_once_undone_and_asks_only_when_a_worker_stops() {
 #[test]
 fn what_the_host_refuses_goes_back_and_says_why_in_our_words() {
     let cases = [
-        (41, "card-start", "Todas as vagas de worker estão ocupadas."),
-        (41, "card-urgent", "A coluna em que o card está"),
+        (41, "card-start", "Todas as vagas de agente estão ocupadas."),
+        (41, "card-urgent", "A coluna em que a issue está"),
         (
             16,
             "card-integrate",
@@ -453,6 +453,10 @@ fn work_is_asked_for_from_the_board() {
     );
     assert_eq!(w.board.ask.text, "");
     assert_eq!(w.told("Mensagem enviada"), 1);
+    assert!(
+        moe_rune::board::is_splitting(&w),
+        "until the orchestrator rests"
+    );
 }
 
 #[test]
@@ -596,6 +600,48 @@ fn a_card_is_dragged_with_the_pointer_to_the_lane_beside() {
 }
 
 #[test]
+fn the_keyboard_walks_the_list_and_changes_a_card() {
+    let host = TestHost::new(Scenario::Board);
+    let mut rt: Runtime<State> =
+        app(window(vec![host.named("a")])).headless_runtime((1200.0, 1600.0), Env::new(false, 1.0));
+    run(&mut rt, 1.0);
+    rt.click("board-in-/exemplo/proj-a");
+    run(&mut rt, 1.0);
+    let press = |rt: &mut Runtime<State>, c: &str| {
+        rt.key(rune::KeyEvent::from(rune::Key::Text(c.into())));
+        run(rt, 0.4);
+    };
+    rt.update(|_, tx| tx.focus("card-at-40", true));
+    run(&mut rt, 0.4);
+    press(&mut rt, "j");
+    assert_eq!(rt.state.board.at, Some(41));
+    press(&mut rt, "x");
+    assert!(rt.state.board.picked.contains(&41));
+    press(&mut rt, "u");
+    assert!(rt.state.model.card_of(41).unwrap().urgent);
+    press(&mut rt, "s");
+    assert_eq!(moe_rune::board::page(&rt.state), Some(41));
+    assert_eq!(rt.state.surface, Some(Surface::Choose));
+}
+
+#[test]
+fn a_filter_shows_only_what_waits_for_the_person() {
+    let host = TestHost::new(Scenario::Board);
+    let mut rt: Runtime<State> =
+        app(window(vec![host.named("a")])).headless_runtime((1200.0, 1600.0), Env::new(false, 1.0));
+    run(&mut rt, 1.0);
+    rt.click("board-in-/exemplo/proj-a");
+    rt.update(|s, _| s.board.only = moe_rune::board::Only::Waiting);
+    run(&mut rt, 1.0);
+    let there = |key: &str| {
+        let all = rt.elements();
+        all.iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+    };
+    assert!(there("card-at-14") && !there("card-at-41") && !there("issues-inbox"));
+}
+
+#[test]
 fn a_part_of_the_list_folds_and_a_search_finds_what_is_folded() {
     let host = TestHost::new(Scenario::Board);
     let mut rt: Runtime<State> =
@@ -616,4 +662,14 @@ fn a_part_of_the_list_folds_and_a_search_finds_what_is_folded() {
     rt.update(|s, _| s.board.query = rune::TextEdit::new(code));
     run(&mut rt, 0.5);
     assert!(there(&rt, "card-at-41") && !there(&rt, "card-at-12"));
+    // The name of who does it finds it too.
+    rt.update(|s, _| s.board.query = rune::TextEdit::new("lia"));
+    run(&mut rt, 0.5);
+    assert!(there(&rt, "card-at-12") && !there(&rt, "card-at-41"));
+    // Nothing found is no dead end.
+    rt.update(|s, _| s.board.query = rune::TextEdit::new("zzz"));
+    run(&mut rt, 0.5);
+    rt.click("issues-clear");
+    run(&mut rt, 0.5);
+    assert!(there(&rt, "card-at-12") && !there(&rt, "issues-clear"));
 }

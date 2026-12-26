@@ -50,6 +50,18 @@ impl BgTask {
     }
 }
 
+/// The same as the system tells it.
+pub fn now() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_millis(now_ms())
+}
+
+/// In a browser the clock of `std` panics, and jiff reads the page's.
+#[cfg(target_family = "wasm")]
+pub fn now_ms() -> u64 {
+    u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or(0)
+}
+
+#[cfg(not(target_family = "wasm"))]
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }

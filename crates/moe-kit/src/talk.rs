@@ -605,8 +605,14 @@ pub fn bubble(k: &Kit, said: El, cut: bool, more: Option<El>) -> El {
         .max_w(BUBBLE_W)
         .px(look.bubble_px)
         .py(look.bubble_py)
-        .radius(look.bubble_radius)
-        .fill(k.c.layer_02)
+        // The corner at its end is where it comes from.
+        .corners([
+            look.bubble_radius,
+            look.bubble_radius,
+            RAD_XS,
+            look.bubble_radius,
+        ])
+        .fill(roles(k).secondary_container)
         .child(said)
         .children(more.map(|m| m.pt(SP_3)))
 }
@@ -846,6 +852,11 @@ pub fn card_note(k: &Kit, said: String, lines: Option<usize>) -> El {
         None => note,
     };
     note.pl(GLYPH + SP_2)
+}
+
+/// Where the head of a run that ended is, with nothing around it.
+pub fn run_line() -> El {
+    col().w_full()
 }
 
 /// The head of a run: how it goes, its name, what it was asked and for how long.

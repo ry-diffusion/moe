@@ -507,7 +507,7 @@ impl crate::host::Host {
     pub fn set_session_agent(&mut self, sid: u64, agent: moe_acp::AgentKind, models: Vec<crate::session::ModelOpt>) -> Option<u64> {
         let s = self.session_mut(sid).filter(|s| s.unstarted())?;
         s.agent = agent;
-        s.models = models;
+        s.models = models.into();
         s.model = None;
         s.effort = None;
         Some(s.id)

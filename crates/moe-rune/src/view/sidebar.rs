@@ -13,8 +13,8 @@ use moe_kit::tree::{
 };
 use moe_kit::{
     BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_LG, GLYPH_MD, IC_MD,
-    LINE, PROJECT_ICON, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, code_pill,
-    icons,
+    LINE, PROJECT_ICON, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, Width,
+    code_pill, icons, width,
 };
 use rune::{
     El, GrowthSpec, Key, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, icon,
@@ -29,6 +29,7 @@ use super::{failure, mark_name, waiting};
 use crate::actions;
 use crate::app::{State, Surface};
 use crate::commands::{account, action_button, action_menu};
+use crate::files::Shelf;
 use crate::load::{Load, LoadError};
 use crate::model::{Event, Patience, Read};
 use crate::project;
@@ -41,9 +42,20 @@ const TREE: &str = "sessions";
 /// From the top: the window's bar, the search, the name of the list, the list and the person. The order, the parts and the measures are the
 /// ones of `moe-ui` (`chrome.rs`, `sidebar.rs`, `sidebar_footer.rs`).
 pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let bar = controls(s, k, layer)
-        .w_full()
-        .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted);
+    // In the place of the page there is nothing to hide or to go back to.
+    let bar = if super::alone(s, k) {
+        let name = text(s.i18n.t("nav-list")).font(k.ty.ui_medium);
+        row()
+            .h(BAR_H)
+            .px(SP_4)
+            .items_center()
+            .child(name.color(k.c.text_base))
+            .child(el().grow(1.0))
+            .child(lists(s, k))
+    } else {
+        controls(s, k, layer)
+    };
+    let bar = bar.w_full();
     let content = col()
         .w_full()
         .grow(1.0)
@@ -69,17 +81,20 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .px(SP_1)
         .gap(SP_1)
         .items_center()
-        .border_sides([LINE, 0.0, 0.0, 0.0], k.c.border_muted)
         .child(row().grow(1.0).min_w(0.0).child(account(s, k, layer)))
         .children(action_button(s, k, "devices", &icons::LAPTOP))
         .children(action_button(s, k, "settings", &icons::GEAR_SIX))
         .children(help(s, k));
-    col()
+    let whole = col();
+    let whole = if super::alone(s, k) {
+        whole.grow(1.0).min_w(0.0)
+    } else {
+        whole.w(SIDEBAR_W)
+    };
+    whole
         .key("sidebar")
-        .w(SIDEBAR_W)
         .h_full()
         .fill(k.c.bg_deep)
-        .border_sides([0.0, LINE, 0.0, 0.0], k.c.border_muted)
         .child(bar)
         .child(content)
         .child(row().w_full().px(SP_2).child(foot))
@@ -88,7 +103,7 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 /// The start of the window's bar: over the sidebar, or before the title when that is hidden. Then the search, which is in the sidebar, has a
 /// button here.
 pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let hidden = s.sidebar_hidden;
+    let hidden = super::alone(s, k);
     let search = hidden.then(|| action_button(s, k, "search", &icons::MAGNIFYING_GLASS));
     let new = hidden.then(|| new_button(s, k, layer)).flatten();
     let space = (!hidden).then(|| el().grow(1.0));
@@ -112,7 +127,8 @@ pub(super) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 /// The column of the projects at the left of the sidebar, under the window's bar: all of them, then each in the order of the list, with a rule
 /// between its sections, and the way to add one. A press narrows the list to that project.
 pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
-    if s.sidebar_hidden {
+    let compact = width(k) == Width::Compact;
+    if compact || (s.sidebar_hidden && width(k) == Width::Expanded) {
         return None;
     }
     let i = &s.i18n;
@@ -129,6 +145,7 @@ pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
     let mut tiles = vec![group_tile(k, "rail-home", home, |b| {
         b.on_press(|s: &mut State, tx: &mut Tx| {
             s.send(tx.clock(), Event::Focus(None));
+            s.hub = true;
         })
     })];
     let rule = || {
@@ -192,7 +209,6 @@ pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
         .py(SP_2)
         .gap(GCOL_GAP)
         .items_center()
-        .border_sides([0.0, LINE, 0.0, 0.0], k.c.border_muted)
         .scroll(ScrollSpec::default())
         .children(tiles);
     Some(
@@ -520,9 +536,11 @@ fn tree_line(s: &State, k: &Kit, line: &Row) -> El {
 
 fn tool_name(s: &State, tool: Tool) -> String {
     match tool {
+        Tool::Inbox => s.i18n.t("inbox"),
         Tool::Board => s.i18n.t("board-title"),
         Tool::Team => s.i18n.t("act-board-team"),
         Tool::Machines => s.i18n.t("set-machines-page"),
+        Tool::Shelf(shelf) => s.i18n.t(&format!("shelf-{}", shelf.slug())),
         Tool::Pane(pane) => {
             let name = crate::panel::about_pane(pane).map(|a| a.0.name(&s.i18n));
             name.unwrap_or_default()
@@ -532,9 +550,17 @@ fn tool_name(s: &State, tool: Tool) -> String {
 
 fn tool_icon(tool: Tool) -> &'static str {
     match tool {
+        Tool::Inbox => "archive",
         Tool::Board => "check-circle",
         Tool::Team => "tree-structure",
         Tool::Machines => "laptop",
+        Tool::Shelf(Shelf::Source) => "code",
+        Tool::Shelf(Shelf::Skills) => "lightning",
+        Tool::Shelf(Shelf::Decisions) => "bookmark-simple",
+        Tool::Shelf(Shelf::Specs) => "file-text",
+        Tool::Shelf(Shelf::Plans) => "pencil-simple",
+        Tool::Shelf(Shelf::Logbook) => "clock",
+        Tool::Shelf(Shelf::Machines) => "arrows-left-right",
         Tool::Pane(pane) => {
             let icon = crate::panel::about_pane(pane).map(|a| a.1);
             let mut all = icons::ALL.iter();
@@ -547,10 +573,12 @@ fn tool_icon(tool: Tool) -> &'static str {
 /// Whether what this row goes to is on screen.
 fn shows_tool(s: &State, tool: Tool) -> bool {
     match tool {
-        Tool::Board => s.model.board.is_some(),
+        Tool::Inbox => s.inbox,
+        Tool::Board => s.model.board.is_some() && !s.inbox && s.files.shelf.is_none(),
         // It is beside what is on screen, and one row is the one on screen.
         Tool::Team => false,
         Tool::Machines => false,
+        Tool::Shelf(shelf) => s.files.shelf == Some(shelf),
         Tool::Pane(pane) => crate::panel::is_visible(s, pane),
     }
 }
@@ -558,6 +586,17 @@ fn shows_tool(s: &State, tool: Tool) -> bool {
 /// Goes to a place of this project. A pane is beside a conversation: without one on screen, the orchestrator comes first.
 fn go_to(s: &mut State, tx: &mut Tx, tool: Tool, project: &str) {
     match tool {
+        Tool::Inbox => {
+            crate::board::leave(s);
+            crate::settings::form::close(s);
+            s.files.shelf = None;
+            s.inbox = !s.inbox;
+            s.hub = false;
+        }
+        Tool::Shelf(shelf) => crate::files::open(s, tx.clock(), shelf),
+        Tool::Board if s.inbox || s.files.shelf.is_some() => {
+            crate::board::open(s, tx.clock(), project.into())
+        }
         // Its card is over it.
         Tool::Board if s.model.board.is_some() && crate::board::leave(s) => {}
         Tool::Board if s.model.board.is_some() => {
@@ -595,7 +634,7 @@ fn clock(times: Times, now: i64) -> Said {
 }
 
 /// The logo of a project, once it was read and decoded.
-fn logo_of<'a>(s: &'a State, path: &str) -> Option<&'a rune::Image> {
+pub(super) fn logo_of<'a>(s: &'a State, path: &str) -> Option<&'a rune::Image> {
     let sha = s.model.grouped()?.icons.get(path)?;
     let image = s.images.get(&crate::talk::Picture::Content(sha.clone()))?;
     image.is_ready().then_some(image)
@@ -631,8 +670,8 @@ fn draw(
     let mut look = match line {
         Row::Part { part, project, .. } => {
             let words = match part {
-                Part::Waiting => "needs-you-toast",
                 Part::Code => "side-code",
+                Part::Docs => "side-docs",
                 Part::Project => "side-tools",
                 Part::Talks => "side-talks",
             };

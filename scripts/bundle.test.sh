@@ -82,9 +82,10 @@ done
 
 # With the new interface: it is the app, and the current one is beside it, signed as the same app before the bundle is.
 previous; rm -rf built signed target/mac-build
+cp dist/Moe.app/Contents/MacOS/Moe was-moe
 run none "" rune || die "a run with the new interface failed"
 cmp -s new-rune dist/Moe.app/Contents/MacOS/Moe || die "the new interface is not the app"
-cmp -s new-moe dist/Moe.app/Contents/MacOS/Moe-classic || die "the current app is not beside it"
+cmp -s was-moe dist/Moe.app/Contents/MacOS/Moe-classic || die "the app that was there is not beside it"
 [ -s dist/Moe.app/Contents/Resources/rune-owner ] || die "the new interface is not told that it is Moe"
 grep -q '<string>br.com.zesmoi.moe</string>' dist/Moe.app/Contents/Info.plist || die "another identifier"
 head -1 signed | grep -q -- '--identifier br.com.zesmoi.moe .*/Moe-classic$' || die "Moe-classic is not signed first, as Moe"

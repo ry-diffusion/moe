@@ -55,7 +55,8 @@ pub struct Session {
     /// Git branch at creation (sidebar groups by it), and whether cwd is the repo's main checkout.
     pub branch_name: Option<String>,
     /// Models the agent offers (from session/new).
-    pub models: Vec<ModelOpt>,
+    /// Shared, as the commands of the transcript are.
+    pub models: std::sync::Arc<Vec<ModelOpt>>,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// The model/effort changed since the last prompt: send it with the next one.
@@ -381,7 +382,7 @@ impl Session {
             queue: VecDeque::new(),
             parent: None,
             branch_name: None,
-            models: default_models(agent),
+            models: default_models(agent).into(),
             model: None,
             effort: None,
             choice_dirty: false,

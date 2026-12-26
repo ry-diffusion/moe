@@ -159,7 +159,7 @@ set-connections = Conexões
 set-grp-look = Aparência e idioma
 set-grp-system = Sistema
 set-grp-chat = Conversa
-set-grp-flow = Cards e piloto automático
+set-grp-flow = Issues e piloto automático
 set-general = Geral
 set-about = Sobre
 set-appearance = Aparência
@@ -181,7 +181,7 @@ set-thinking-hint = O raciocínio continua aberto depois que a resposta termina.
 set-notifications = Notificações
 set-notifications-hint = Uma notificação e um selo no Dock quando algo termina ou precisa de você.
 set-push = Push no celular (ntfy)
-set-push-hint = Desligado enquanto vazio. Envia só "MOE-7 título curto — precisa de você" (o código do card, com as letras do projeto, e o título, cortados em 60 caracteres) quando um card precisa de você, e uma linha por dia com quantos foram entregues; nunca spec, código ou notas.
+set-push-hint = Desligado enquanto vazio. Envia só "MOE-7 título curto — precisa de você" (o código da issue, com as letras do projeto, e o título, cortados em 60 caracteres) quando uma issue precisa de você, e uma linha por dia com quantos foram entregues; nunca spec, código ou notas.
 set-push-placeholder = https://ntfy.sh/seu-topico-longo-e-aleatorio
 set-push-warning = Quem souber o tópico de um ntfy.sh público consegue ler: use um tópico longo e aleatório ou o seu próprio servidor ntfy. Este endereço é guardado como segredo e nunca vai para o log.
 set-push-saved = Salvo.
@@ -369,7 +369,7 @@ board-machine = máquina { $n }/{ $max }{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } na fila
     }
-board-machine-workers = { $machine } { $n }/{ $max } workers{ $waiting ->
+board-machine-workers = { $machine } { $n }/{ $max } agentes{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } esperando vaga
     }
@@ -412,7 +412,7 @@ consequences-axis-review = Revisão
 consequences-axis-rollback = Reversão
 consequences-gate-on = Trava de consequências
 consequences-gate-off = Trava desligada
-consequences-gate-tip = Um card cujas consequências pontuam 4 ou 5 em algum eixo, ou que não dá para desfazer, espera em Precisa de você antes de um worker começar.
+consequences-gate-tip = Uma issue cujas consequências pontuam 4 ou 5 em algum eixo, ou que não dá para desfazer, espera em Precisa de você antes de um agente começar.
 card-move = Mover para
 card-click-open = Clique para abrir
 m-board = Quadro do Projeto
@@ -420,7 +420,7 @@ m-restart = Reiniciar o Moe
 sys-orchestrator = Instruções do orquestrador
 sys-worker = Briefing do card
 board-empty = Nada no quadro ainda
-board-empty-hint = Converse com o orquestrador (Orquestrador, logo abaixo do projeto). Ele decide os cards, divide o trabalho e põe workers em worktrees próprias; o que precisar de você aparece em "Precisa de você".
+board-empty-hint = Converse com o orquestrador (Orquestrador, logo abaixo do projeto). Ele decide as issues, divide o trabalho e põe agentes em worktrees próprias; o que precisar de você aparece em "Precisa de você".
 orch-off = Orquestrador desligado
 orch-off-hint = liga sozinho quando você pedir algo
 orch-starting = Ligando o orquestrador…
@@ -428,7 +428,7 @@ orch-working = Orquestrador trabalhando
 orch-idle = Orquestrador esperando
 orch-error = Erro no orquestrador
 lane-empty-inbox = O orquestrador põe aqui o que decidir fazer.
-lane-empty-building = Workers trabalhando aparecem aqui.
+lane-empty-building = Agentes trabalhando aparecem aqui.
 lane-empty-validating = O Moe roda os testes do projeto aqui.
 lane-empty-needs_you = Nada esperando por você.
 lane-empty-paused = Ponha aqui o que fica pra depois. Nada volta a andar sozinho.
@@ -442,8 +442,8 @@ proj-branch = Trocar de branch
 proj-remove = Remover da lista
 branch-switched = Agora em { $branch }
 orchestrator = Orquestrador
-orch-wip = Workers ao mesmo tempo
-orch-queue = Fila de início (ordem dos cards no inbox)
+orch-wip = Agentes ao mesmo tempo
+orch-queue = Fila de início (ordem das issues no inbox)
 orch-stop = Desligar orquestrador
 proj-edit = Editar projeto
 proj-edit-menu = Editar projeto…
@@ -454,7 +454,7 @@ proj-icon-auto = Usar o detectado
 proj-save = Salvar
 proj-cancel = Cancelar
 cmd-clear = Começar de novo: limpa a conversa e encerra o agente
-orch-empty-sub = Diga o que você quer neste projeto. Ele planeja o trabalho, divide em cards e põe agentes neles.
+orch-empty-sub = Diga o que você quer neste projeto. Ele planeja o trabalho, divide em issues e põe agentes nelas.
 orch-sug-state = Me mostra o estado do projeto
 orch-sug-fix = Tem algo quebrado? Verifica e conserta
 orch-sug-plan = Vamos planejar a próxima feature
@@ -535,12 +535,12 @@ term-exited = [o shell terminou: tecle algo para abrir outro]
 orch-agent = Agente principal
 orch-agent-next = Vale na próxima vez que o orquestrador ligar
 orch-restart = Reiniciar orquestrador agora
-orch-workers = Workers
+orch-workers = Agentes
 orch-workers-auto = Igual ao orquestrador
 orch-lean = Agentes enxutos (só os MCPs do Moe)
 orch-reviewers = Revisores
 orch-reviewers-auto = Mesmo engine, Sonnet no Claude
-role-worker = Worker
+role-worker = Agente
 role-reviewer = Revisor
 set-default-engine = Agente das novas conversas
 set-default-engine-hint = O agente com que uma conversa nova começa.
@@ -584,20 +584,20 @@ set-perm-exec = Executa programas como você (acesso total)
 owner-scm = Repositório
 toast-more = +{ $n } mais
 # Moe's own tools as cards in the conversation
-mc-board_add = Card {$n} criado
-mc-board_add-live = Criando card…
+mc-board_add = Issue {$n} criada
+mc-board_add-live = Criando issue…
 mc-board_move = {$n} movido
 mc-board_move-live = Movendo {$n}…
 mc-board_decide = Decisão em {$n}
 mc-board_decide-live = Registrando decisão em {$n}…
 mc-board_list = Board lido
 mc-board_list-live = Lendo o board…
-mc-board_list-card = Card {$n} lido
-mc-board_list-card-live = Lendo o card {$n}…
+mc-board_list-card = Issue {$n} lida
+mc-board_list-card-live = Lendo a issue {$n}…
 mc-board_list-all = Board inteiro lido
 mc-board_list-all-live = Lendo o board inteiro…
-mc-spawn_worker = Worker iniciado em {$what}
-mc-spawn_worker-live = Iniciando worker em {$what}…
+mc-spawn_worker = Agente iniciado em {$what}
+mc-spawn_worker-live = Iniciando agente em {$what}…
 mc-integrate = Integrado {$n}
 mc-integrate-live = Integrando {$n}…
 mc-send_message = Mensagem enviada para {$n} {$what}
@@ -617,11 +617,11 @@ mc-wrap_up = Turno encerrado
 mc-wrap_up-live = Encerrando turno…
 mc-update_plan = Plano atualizado · {$done}/{$total}
 mc-update_plan-live = Atualizando plano…
-mc-name-board_add = criar card
-mc-name-board_move = mover card
+mc-name-board_add = criar issue
+mc-name-board_move = mover issue
 mc-name-board_decide = registrar decisão
 mc-name-board_list = ler board
-mc-name-spawn_worker = iniciar worker
+mc-name-spawn_worker = iniciar agente
 mc-name-integrate = integrar
 mc-name-send_message = enviar mensagem
 mc-name-adr = escrever ADR
@@ -653,9 +653,9 @@ tray-open = Abrir o Moe
 tray-quit-all = Sair do Moe e de todos os agentes…
 tray-confirm-title = Sair do Moe e parar todos os agentes?
 tray-confirm-body = { $n ->
-    [one] 1 turno ou worker em andamento será interrompido.
-   *[other] { $n } turnos ou workers em andamento serão interrompidos.
-} Os cards ficam onde estão; os leases vão expirar.
+    [one] 1 turno ou agente em andamento será interrompido.
+   *[other] { $n } turnos ou agentes em andamento serão interrompidos.
+} As issues ficam onde estão; os leases vão expirar.
 tray-confirm-quit = Sair e parar os agentes
 tray-confirm-cancel = Cancelar
 
@@ -701,8 +701,8 @@ perm-session-always = Permitido nesta sessão
 m-migrate = Migrar para…
 m-make-orch = Tornar orquestrador
 m-migrate-orch = Só o orquestrador
-m-migrate-workers = Workers ativos
-m-migrate-preset-claude = Tudo para Claude: Opus no orquestrador, Sonnet nos workers
+m-migrate-workers = Agentes ativos
+m-migrate-preset-claude = Tudo para Claude: Opus no orquestrador, Sonnet nos agentes
 m-migrate-preset-codex = Tudo para Codex
 m-migrate-all = Todas as sessões do projeto
 migrated-divider = Migrado de { $from } pra { $to }
@@ -746,8 +746,8 @@ set-notices = Juntar os avisos de rotina do orquestrador
 set-notices-hint = Atualizações de rotina esperam e chegam juntas, e o orquestrador é acordado menos vezes.
 set-auto-archive = Arrumar agentes que terminaram
 set-auto-archive-hint = Agentes com o trabalho feito saem da lista e voltam quando precisar.
-br-btn = Blast Radius
-br-title = Blast Radius (varredura heurística)
+br-btn = Impacto
+br-title = Impacto (varredura heurística)
 br-risk-low = Risco baixo
 br-risk-med = Risco médio
 br-risk-high = Risco alto
@@ -867,10 +867,10 @@ autopilot-section-council = Conselho de agentes
 autopilot-extras = Conselho de agentes ou portão de consequências ligado
 autopilot-on = Autopilot
 autopilot-off = Autopilot desligado
-autopilot-tip = Autopilot: o Moe integra cards prontos, com a fila ligada, inicia o próximo card quando um worker fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Cards com muito atrito ou impacto irreversível esperam por você antes de um worker começar.
+autopilot-tip = Autopilot: o Moe integra issues prontas, com a fila ligada, inicia a próxima issue quando um agente fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Issues com muito atrito ou impacto irreversível esperam por você antes de um agente começar.
 autopilot-disk-low = Autopilot pausado: pouco disco
-autopilot-disk-low-body = Só { $gb } GB livres; nenhum worker começa e nada integra até haver { $need } GB.
-autopilot-disk-low-body-freed = Só { $gb } GB livres ({ $freed } GB de builds antigos acabaram de ser limpos); nenhum worker começa e nada integra até haver { $need } GB.
+autopilot-disk-low-body = Só { $gb } GB livres; nenhum agente começa e nada integra até haver { $need } GB.
+autopilot-disk-low-body-freed = Só { $gb } GB livres ({ $freed } GB de builds antigos acabaram de ser limpos); nenhum agente começa e nada integra até haver { $need } GB.
 autopilot-landed = { $n ->
     [one] 1 mudança entrou
    *[other] { $n } mudanças entraram
@@ -890,8 +890,8 @@ loop-blocked = [moe] Você enviou a mesma mensagem para { $to } 3 vezes e ela n�
 loop-needs-you = { $from } continua enviando a mesma mensagem para { $to }. Enviado: { $sent } Resposta: { $reply }
 limit-asks = { $title } parou no limite de rodadas e pergunta: { $question }
 needs-you-toast = Precisa de você
-integrate-landed = Card { $n } integrado
-integrate-failed = Card { $n } não foi integrado
+integrate-landed = Issue { $n } integrada
+integrate-failed = Issue { $n } não foi integrada
 
 council-form-decided = Decidido pelo conselho: { $choice } (placar { $score })
 council-form-overrule = Responder diferente
@@ -901,9 +901,9 @@ fsd-on = Conselho de agentes
 fsd-off = Conselho desligado
 fsd-tip = Conselho de agentes: três agentes (produto, engenharia, risco) responde às perguntas que esperariam por você. O limite é o do seu plano. Ações irreversíveis ou que atingem o mundo externo ficam sempre com você. Precisa do Autopilot.
 fsd-toast-on = Conselho de agentes ligado
-fsd-toast-on-body = A partir de agora o conselho responde às perguntas e pedidos de permissão dos workers, inclusive os que já estão rodando. O limite é o do uso do seu plano. Shell, rede, MCP e ações irreversíveis continuam com você.
+fsd-toast-on-body = A partir de agora o conselho responde às perguntas e pedidos de permissão dos agentes, inclusive os que já estão rodando. O limite é o do uso do seu plano. Shell, rede, MCP e ações irreversíveis continuam com você.
 fsd-toast-off = Conselho de agentes desligado
-fsd-toast-off-body = As perguntas e pedidos de permissão dos workers voltam a chegar para você.
+fsd-toast-off-body = As perguntas e pedidos de permissão dos agentes voltam a chegar para você.
 fsd-toast-needs-autopilot = Ligue o Autopilot também: o conselho de agentes só funciona com ele.
 council-decisions = Decisões do conselho
 council-overturn = Reverter
@@ -1051,7 +1051,7 @@ set-pair-again = Gerar outro código
 
 # Bots (card #616, ADR 0083)
 bot-badge = Bot
-bot-moe-about = Código e orquestrador: passa o "implementa isso" ao orquestrador do projeto, que cria o card
+bot-moe-about = Código e orquestrador: passa o "implementa isso" ao orquestrador do projeto, que cria a issue
 bot-fujoshi-about = Só conversa, sem as ferramentas do orquestrador
 set-bots-title = Bots
 set-bots-hint = Escreva @ e o nome de um bot no começo de uma mensagem em qualquer conversa e ele responde ali mesmo, com o que foi dito até agora. O Moe é o padrão.
@@ -1066,7 +1066,7 @@ set-bot-account = Conta
 set-bot-account-default = Conta padrão
 set-bot-instructions = Instruções
 set-bot-board = Acesso ao orquestrador
-set-bot-board-hint = Deixa o bot mandar pedidos ao orquestrador do projeto, que decide os cards. Desligado: ele só conversa.
+set-bot-board-hint = Deixa o bot mandar pedidos ao orquestrador do projeto, que decide as issues. Desligado: ele só conversa.
 set-bot-cost = Cada resposta usa { $engine }, { $account }: conta no plano dessa conta.
 set-bot-cost-own = Cada resposta usa a engine e a conta da conversa em que o bot é chamado: conta no plano dessa conta.
 set-bot-delete = Apagar bot
@@ -1142,18 +1142,18 @@ readme-generic = # { $name }
     Este projeto foi começado com o Moe.
 brief-roblox = Quero criar isto: { $idea }
 
-    O Moe já criou o projeto em { $folder }: um projeto Rojo para o Roblox Studio, com código Luau em src/ e um README que explica como abrir. É um repositório git na main com um commit, e estes primeiros cards já estão abertos no quadro:
+    O Moe já criou o projeto em { $folder }: um projeto Rojo para o Roblox Studio, com código Luau em src/ e um README que explica como abrir. É um repositório git na main com um commit, e estas primeiras issues já estão abertas no quadro:
 
     { $cards }
 
-    Continue daqui: comece pelo primeiro card. O usuário não sabe programar, então fale em palavras simples e, quando algo depender dele fora do Moe (instalar o Roblox Studio, ligar o plugin do Rojo, testar no jogo), diga exatamente onde clicar.
+    Continue daqui: comece pela primeira issue. O usuário não sabe programar, então fale em palavras simples e, quando algo depender dele fora do Moe (instalar o Roblox Studio, ligar o plugin do Rojo, testar no jogo), diga exatamente onde clicar.
 brief-generic = Quero criar isto: { $idea }
 
-    O Moe já criou o projeto em { $folder } como repositório git na main, e estes primeiros cards já estão abertos no quadro:
+    O Moe já criou o projeto em { $folder } como repositório git na main, e estas primeiras issues já estão abertas no quadro:
 
     { $cards }
 
-    Continue daqui: comece pelo primeiro card. O usuário não sabe programar, então fale em palavras simples.
+    Continue daqui: comece pela primeira issue. O usuário não sabe programar, então fale em palavras simples.
 setup-studio-title = Instalar o Roblox Studio
 setup-studio-body = O Roblox Studio é o programa onde você vê e joga o seu jogo. É grátis.
 setup-studio-button = Abrir a página de download
@@ -1263,7 +1263,7 @@ set-connect-sent = Mensagem enviada.
 set-connect-steered = Redirecionamento enviado.
 set-connect-unavailable = Ainda não dá para fazer isso remotamente.
 set-connect-forbidden = Este dispositivo só pode ler.
-set-connect-notfound = Essa sessão ou card não está no host.
+set-connect-notfound = Essa sessão ou issue não está no host.
 set-connect-failed = Não deu certo: { $why }
 set-connect-forget = Esquecer este dispositivo
 set-connect-saved-keychain = Token guardado no chaveiro do sistema.
@@ -1325,8 +1325,8 @@ bundle-state-done = Feito
 bundle-state-back = Voltou ao inbox
 bundle-take-out = Tirar do pacote
 bundle-join = Juntar num pacote
-bundle-join-n = Juntar { $n } cards num pacote
-bundle-join-max = Juntar num pacote (no máximo { $max } cards)
+bundle-join-n = Juntar { $n } issues num pacote
+bundle-join-max = Juntar num pacote (no máximo { $max } issues)
 bundle-default-title = Pacote: { $first }
 bundle-default-more = { $title } +{ $n }
 bundle-open = Detalhes
@@ -1337,7 +1337,7 @@ bundle-detail-spec = Spec
 bundle-detail-log = Log
 bundle-detail-loading = Carregando…
 bundle-detail-empty = Nada registrado ainda.
-bundle-select-tip = Ctrl/⌘ + clique seleciona cards para juntar
+bundle-select-tip = Ctrl/⌘ + clique seleciona issues para juntar
 # Arquivos que o agente apresenta no chat (card #699)
 present-open = Abrir
 present-download = Baixar
@@ -1350,13 +1350,13 @@ present-save-failed = Não foi possível salvar { $name }: { $why }
 present-open-failed = Não foi possível abrir { $name }: { $why }
 present-loading = Carregando…
 bundle-refused = Não foi possível mudar o pacote
-bundle-refused-other-bundle = O card { $id } já está no pacote { $other }; tire-o desse antes.
-bundle-refused-other-project = O card { $id } não pode entrar no pacote { $pack }: está em outro projeto.
-bundle-refused-is-bundle = O card { $id } não pode entrar no pacote { $pack }: ele mesmo é um pacote.
-bundle-refused-member = O card { $id } já é membro do pacote { $pack }.
-bundle-refused-not-free = O card { $id } não pode entrar no pacote { $pack }: só entram cards da caixa de entrada sem worker.
-bundle-refused-parked = O card { $id } não pode entrar no pacote { $pack }: ele espera em needs_you por algo além do portão de consequências; responda ou mova para a caixa de entrada antes.
-web-read-only = Este dispositivo só pode olhar. Peça o escopo de controle no host para enviar, anexar ou mover cards.
+bundle-refused-other-bundle = A issue { $id } já está no pacote { $other }; tire-a desse antes.
+bundle-refused-other-project = A issue { $id } não pode entrar no pacote { $pack }: está em outro projeto.
+bundle-refused-is-bundle = A issue { $id } não pode entrar no pacote { $pack }: ela mesma é um pacote.
+bundle-refused-member = A issue { $id } já é membro do pacote { $pack }.
+bundle-refused-not-free = A issue { $id } não pode entrar no pacote { $pack }: só entram issues da caixa de entrada sem agente.
+bundle-refused-parked = A issue { $id } não pode entrar no pacote { $pack }: ela espera em needs_you por algo além do portão de consequências; responda ou mova para a caixa de entrada antes.
+web-read-only = Este dispositivo só pode olhar. Peça o escopo de controle no host para enviar, anexar ou mover issues.
 web-too-many = Uma mensagem leva no máximo 8 imagens.
 web-bad-picture = Só dá para anexar imagens PNG, JPEG, GIF e WebP de até 8 MB.
 web-bad-file = Dá para anexar arquivos de até 8 MB cada e 16 MB no total; arquivos vazios não.
@@ -1424,7 +1424,7 @@ tasks-why-full = Esperando vaga de { $queue }… { $held }/{ $cap }
 tasks-why-cpu = Waiting for CPU… load { $load }
 tasks-why-ram = Waiting for RAM… { $free } / { $min } GB
 tasks-why-disk = Waiting for disk… { $free } / { $need } GB
-tasks-why-same-card = Esperando outra tarefa deste card
+tasks-why-same-card = Esperando outra tarefa desta issue
 tasks-why-gate-slot = Waiting for gate slot…
 tasks-why-disk-serial = Esperando outra gate (disco)…
 tasks-why-jobserver = Waiting for jobserver…
@@ -1455,7 +1455,7 @@ set-machines-testing = Testando a conexão…
 set-machines-running = Rodando agora: { $task }
 set-machines-queued = Esperando para rodar: { $task }
 set-machines-this-mac = Este Mac
-set-machines-workers = Workers ao mesmo tempo · { $n } rodando agora
+set-machines-workers = Agentes ao mesmo tempo · { $n } rodando agora
 set-machines-no-limit = sem limite
 set-machines-slots = Tarefas ao mesmo tempo: { $project }
 set-machines-ok = Funciona: conectou sem senha.
@@ -1704,8 +1704,8 @@ why-orchestrator = O projeto já tem um orquestrador.
 why-worktree = Essa é a pasta de trabalho de um agente, não um projeto.
 rune-more-actions = Mais ações
 rune-icon-hint = O ícone aparece no app atual. Aqui o projeto ainda mostra a inicial.
-proj-code = Código dos cards
-proj-code-hint = De 2 a 5 letras, como EXA em EXA-12. Os cards guardam o número.
+proj-code = Código das issues
+proj-code-hint = De 2 a 5 letras, como EXA em EXA-12. As issues guardam o número.
 rune-branches-wait = Lendo os branches da pasta.
 rune-branches-failed = Os branches não foram lidos
 rune-branches-none = Essa pasta não tem branches.
@@ -1721,7 +1721,7 @@ act-project-add-help = Põe uma pasta na lista, sem começar nada nela.
 act-project-move = Mover para grupo…
 act-project-move-help = Escolhe em que parte da lista o projeto fica, como ao arrastar.
 act-project-edit = Editar projeto…
-act-project-edit-help = Muda o nome, o ícone e o código dos cards.
+act-project-edit-help = Muda o nome, o ícone e o código das issues.
 act-project-branch = Trocar de branch…
 act-project-branch-help = Escolhe outro branch da pasta do projeto.
 act-project-orchestrator = Abrir orquestrador
@@ -1875,19 +1875,19 @@ queue-files = { $n ->
 gh-changed = do GitHub, @{ $who }: { $what }
 gh-comment = do GitHub, @{ $who } comentou: { $what }
 gh-comment-ignored = do GitHub: @{ $who } comentou, mas não está na lista de quem pode mexer neste quadro
-gh-stranger-issue = { $what }: @{ $who } não está na lista de quem pode mexer neste quadro, então não vira card
+gh-stranger-issue = { $what }: @{ $who } não está na lista de quem pode mexer neste quadro, então não vira issue
 gh-not-listed = do GitHub: ignorado, @{ $who } não está na lista de quem pode mexer neste quadro: { $what }
-gh-held = do GitHub: @{ $who } pediu { $what }, mas alguém está trabalhando neste card no Moe; nada mudou
-gh-waits = do GitHub, @{ $who }: { $what }. Alguém está trabalhando neste card no Moe; vale quando o card ficar livre
+gh-held = do GitHub: @{ $who } pediu { $what }, mas alguém está trabalhando nesta issue no Moe; nada mudou
+gh-waits = do GitHub, @{ $who }: { $what }. Alguém está trabalhando nesta issue no Moe; vale quando a issue ficar livre
 gh-both-moe = mudou dos dois lados: a do Moe é mais recente e fica; no GitHub, @{ $who } tinha posto { $what }
 gh-both-github = mudou dos dois lados: a do GitHub, de @{ $who }, é mais recente e fica; no Moe era { $what }
-gh-private-text = do GitHub: @{ $who } mudou o texto de lá; o spec deste card é privado e não mudou: { $what }
+gh-private-text = do GitHub: @{ $who } mudou o texto de lá; o spec desta issue é privado e não mudou: { $what }
 gh-private-title = nada foi para o GitHub: o título tem { $x }
 gh-private-spec = o spec não foi para o GitHub: ele tem { $x }
 gh-assign-ignored = do GitHub: a issue foi atribuída a @{ $who }, mas por ou para alguém que não pode mexer neste quadro; ignorado
-gh-person = com @{ $who }, que pegou o card no GitHub
+gh-person = com @{ $who }, que pegou a issue no GitHub
 gh-person-gone = devolvido: a issue não está mais com @{ $who }
-gh-person-waits = do GitHub: @{ $who } quer este card, mas alguém está trabalhando nele no Moe; vai para essa pessoa quando ficar livre
+gh-person-waits = do GitHub: @{ $who } quer esta issue, mas alguém está trabalhando nela no Moe; vai para essa pessoa quando ficar livre
 gh-not-planned = não planejada
 gh-pull = o pull request { $n } entrou
 gh-failed = não foi para o GitHub: { $error } (nova tentativa em { $wait } s)
@@ -1896,24 +1896,24 @@ gh-text = texto “{ $x }”
 gh-lane = coluna { $x }
 gh-urgent = urgente
 gh-not-urgent = não urgente
-gh-out-count = { $n } cards viram issues
+gh-out-count = { $n } issues vão para o GitHub
 gh-out-project = criar o GitHub Project com as colunas do Moe
 gh-out-create = criar a issue { $title } ({ $what })
 gh-out-change = { $title }: { $what }
 gh-out-spec = spec público
 gh-out-block = o bloco do Moe no texto
 gh-out-text = acertar o texto da issue
-gh-back-new = a issue { $n } vira card: { $title }
+gh-back-new = a issue { $n } do GitHub vem para cá: { $title }
 private-address = um endereço de rede privada
 private-machine = o nome de uma máquina privada
 private-email = um e-mail
 private-home = a pasta pessoal de alguém
 private-word = uma palavra da sua lista privada
 card-person = com { $who }
-card-person-tip = Essa pessoa pegou o card no GitHub. Nenhum worker começa nele.
+card-person-tip = Essa pessoa pegou a issue no GitHub. Nenhum agente começa nela.
 card-public-spec = Spec público (vai para a issue)
 gh-set-title = Quadro no GitHub
-gh-set-hint = Os cards viram issues e um GitHub Project mostra o quadro, nos dois sentidos. Vem desligado. Specs e notas ficam aqui, a não ser que você marque o spec de um card como público.
+gh-set-hint = As issues daqui viram issues do GitHub e um GitHub Project mostra o quadro, nos dois sentidos. Vem desligado. Specs e notas ficam aqui, a não ser que você marque o spec de uma issue como público.
 gh-set-setup = Configurar
 gh-set-repo = Repositório (dono/repo)
 gh-set-number = Número do GitHub Project (vazio: o Moe cria um)
@@ -1934,13 +1934,13 @@ gh-set-problem = Ligado, mas a última rodada falhou: { $error }
 why-repository = Escreva o repositório como dono/repo.
 why-person = Uma das pessoas não é um usuário do GitHub.
 why-private-list = Falta a lista de palavras privadas. Crie o arquivo private-words.txt na pasta de dados do Moe, uma palavra por linha, para nada privado sair.
-why-card-with-person = Alguém pegou este card no GitHub. Ele volta quando a issue não estiver mais com essa pessoa.
+why-card-with-person = Alguém pegou esta issue no GitHub. Ela volta quando a do GitHub não estiver mais com essa pessoa.
 gh-set-reading = Lendo como este quadro vai para o GitHub…
 gh-set-failed = O GitHub ou o Moe não respondeu.
 act-no-project = Abra uma conversa de um projeto primeiro.
 act-github-not-here = Isso só muda no computador onde o Moe roda.
 act-conversation-github = Quadro no GitHub
-act-conversation-github-help = Faz os cards deste projeto virarem issues de um repositório, e mostra antes o que iria.
+act-conversation-github-help = Leva as issues deste projeto para um repositório do GitHub, e mostra antes o que iria.
 write-github-done = Quadro no GitHub: salvo
 write-github-failed = O quadro no GitHub não foi salvo
 write-github-doing = As escolhas do GitHub foram enviadas.
@@ -2044,26 +2044,26 @@ zoom-in = Aumentar
 zoom-fit = Ajustar à janela
 act-group-board = Quadro
 act-no-board = Abra o quadro de um projeto primeiro.
-act-no-card = Escolha um card do quadro primeiro.
-act-card-no-session = Nenhuma sessão trabalha neste card.
+act-no-card = Escolha uma issue do quadro primeiro.
+act-card-no-session = Nenhuma sessão trabalha nesta issue.
 act-board-open = Abrir o quadro
-act-board-open-help = Mostra as colunas e os cards deste projeto.
+act-board-open-help = Mostra as colunas e as issues deste projeto.
 act-board-details = Detalhes
-act-board-details-help = Mostra ou esconde quantos workers trabalham, esperam e verificam.
+act-board-details-help = Mostra ou esconde quantos agentes trabalham, esperam e verificam.
 act-board-paused = Abrir ou dobrar o que está pausado
-act-board-paused-help = A coluna dos cards guardados para depois ocupa pouco espaço enquanto está dobrada.
-act-card-open = Abrir o card
+act-board-paused-help = A coluna das issues guardadas para depois ocupa pouco espaço enquanto está dobrada.
+act-card-open = Abrir a issue
 act-card-open-help = Mostra o pedido, as notas, as decisões, as consequências e a verificação.
 act-card-session = Abrir a sessão
-act-card-session-help = Vai para a conversa de quem trabalha neste card.
+act-card-session-help = Vai para a conversa de quem trabalha nesta issue.
 board-title = Issues
 board-limits = { $n }/{ $max } trabalhando · { $waiting } na fila · { $gates } verificando
-rune-wait-cards = Ainda esperando os cards.
-rune-failed-cards = Os cards não carregaram.
-rune-wait-card = Ainda esperando o resto deste card.
-rune-failed-card = O resto deste card não carregou.
-rune-wait-card-log = Ainda esperando o que aconteceu com este card.
-rune-failed-card-log = O que aconteceu com este card não carregou.
+rune-wait-cards = Ainda esperando as issues.
+rune-failed-cards = As issues não carregaram.
+rune-wait-card = Ainda esperando o resto desta issue.
+rune-failed-card = O resto desta issue não carregou.
+rune-wait-card-log = Ainda esperando o que aconteceu com esta issue.
+rune-failed-card-log = O que aconteceu com esta issue não carregou.
 card-spec = Pedido
 card-no-spec = Sem descrição.
 card-note = Nota
@@ -2082,27 +2082,27 @@ card-log-ack = Consequências aceitas
 card-log-move = Mudou de estado
 card-log-note = Nota
 card-log-wait = Espera
-write-card-move-done = Card movido
-write-card-move-failed = O card não foi movido
-write-card-move-doing = Mover o card.
-write-card-start-done = Worker começando
-write-card-start-failed = O card não começou
-write-card-start-doing = Começar o card.
-write-card-held-done = O card espera você aceitar as consequências
-write-card-held-failed = O card não começou
-write-card-held-doing = Começar o card.
-write-card-queued-done = Card na fila: começa quando houver vaga
-write-card-queued-failed = O card não entrou na fila
-write-card-queued-doing = Pôr o card na fila.
+write-card-move-done = Issue movida
+write-card-move-failed = A issue não foi movida
+write-card-move-doing = Mover a issue.
+write-card-start-done = Agente começando
+write-card-start-failed = A issue não começou
+write-card-start-doing = Começar a issue.
+write-card-held-done = A issue espera você aceitar as consequências
+write-card-held-failed = A issue não começou
+write-card-held-doing = Começar a issue.
+write-card-queued-done = Issue na fila: começa quando houver vaga
+write-card-queued-failed = A issue não entrou na fila
+write-card-queued-doing = Pôr a issue na fila.
 write-card-queue-done = Lugar na fila trocado
-write-card-queue-failed = O card ficou no mesmo lugar da fila
-write-card-queue-doing = Mudar o lugar do card na fila.
-write-card-stop-done = Worker parado, card de volta na Entrada
-write-card-stop-failed = O worker não foi parado
-write-card-stop-doing = Parar o worker e devolver o card.
-write-card-edit-done = Card salvo
-write-card-edit-failed = O card não foi salvo
-write-card-edit-doing = Salvar o card.
+write-card-queue-failed = A issue ficou no mesmo lugar da fila
+write-card-queue-doing = Mudar o lugar da issue na fila.
+write-card-stop-done = Agente parado, issue de volta na Entrada
+write-card-stop-failed = O agente não foi parado
+write-card-stop-doing = Parar o agente e devolver a issue.
+write-card-edit-done = Issue salva
+write-card-edit-failed = A issue não foi salva
+write-card-edit-doing = Salvar a issue.
 write-card-decide-done = Decisão registrada
 write-card-decide-failed = A decisão não foi registrada
 write-card-decide-doing = Registrar a decisão.
@@ -2110,113 +2110,113 @@ write-card-accept-done = Consequências aceitas
 write-card-accept-failed = As consequências não foram aceitas
 write-card-accept-doing = Aceitar as consequências.
 write-card-integrate-done = Integração começou
-write-card-integrate-failed = O card não foi integrado
-write-card-integrate-doing = Integrar o card.
-write-card-public-done = Card salvo
-write-card-public-failed = O card não foi salvo
+write-card-integrate-failed = A issue não foi integrada
+write-card-integrate-doing = Integrar a issue.
+write-card-public-done = Issue salva
+write-card-public-failed = A issue não foi salva
 write-card-public-doing = Mudar se o pedido aparece no GitHub.
-write-card-design-done = Design ligado ao card
-write-card-design-failed = O design não foi ligado ao card
-write-card-design-doing = Ligar o design ao card.
+write-card-design-done = Design ligado à issue
+write-card-design-failed = O design não foi ligado à issue
+write-card-design-doing = Ligar o design à issue.
 write-card-design-seen-done = Mudança do design tratada
 write-card-design-seen-failed = A mudança do design continua em aberto
 write-card-design-seen-doing = Marcar a mudança do design como tratada.
 write-bundle-new-done = Pacote criado
 write-bundle-new-failed = O pacote não foi criado
-write-bundle-new-doing = Juntar os cards num pacote.
+write-bundle-new-doing = Juntar as issues num pacote.
 write-bundle-edit-done = Pacote mudado
 write-bundle-edit-failed = O pacote não mudou
-write-bundle-edit-doing = Mudar os cards do pacote.
-why-card-gone = Esse card não existe mais.
-why-card-lane = A coluna em que o card está não permite isso.
-why-card-bundled = Este card está num pacote. Quem anda é o pacote.
-why-card-deps = Uma das dependências não existe, é o próprio card ou forma um círculo.
-why-report-pending = O Moe ainda calcula as consequências deste card. Tente de novo em instantes.
+write-bundle-edit-doing = Mudar as issues do pacote.
+why-card-gone = Essa issue não existe mais.
+why-card-lane = A coluna em que a issue está não permite isso.
+why-card-bundled = Esta issue está num pacote. Quem anda é o pacote.
+why-card-deps = Uma das dependências não existe, é a própria issue ou forma um círculo.
+why-report-pending = O Moe ainda calcula as consequências desta issue. Tente de novo em instantes.
 why-orchestrator-only = Só o orquestrador pode registrar isso.
 why-engine-unknown = Esse agente não existe neste Moe.
 why-nothing-changed = Nada mudou.
-why-no-design = O card não tem design ligado.
+why-no-design = A issue não tem design ligado.
 why-design-closed = O programa de design não está aberto ou não respondeu.
-why-card-blocked = Outro card precisa terminar antes.
-why-card-has-worker = O card já tem um worker.
-why-card-no-worker = O card não tem worker.
-why-no-room = Todas as vagas de worker estão ocupadas.
+why-card-blocked = Outra issue precisa terminar antes.
+why-card-has-worker = A issue já tem um agente.
+why-card-no-worker = A issue não tem agente.
+why-no-room = Todas as vagas de agente estão ocupadas.
 why-disk-low = O disco está quase cheio. Libere espaço e tente de novo.
 why-no-base = O projeto ainda não tem um branch de base. Fale com o orquestrador.
 why-queue-off = A fila deste projeto está desligada.
 why-model-engine = Escolha também o agente desse modelo.
-why-integrating = Outro card está sendo integrado. É um de cada vez.
-why-no-branch = O card não tem um branch para integrar.
-why-needs-read = Este card é sensível: o orquestrador precisa ler as mudanças antes.
+why-integrating = Outra issue está sendo integrada. É uma de cada vez.
+why-no-branch = A issue não tem um branch para integrar.
+why-needs-read = Esta issue é sensível: o orquestrador precisa ler as mudanças antes.
 why-checkout = A pasta do projeto está em outro branch ou tem mudanças sem commit.
 act-board-orchestrator = Abrir orquestrador
 act-board-orchestrator-help = Mostra a conversa de quem cuida deste quadro, e liga se estiver parada.
 act-board-ask = Pedir trabalho
-act-board-ask-help = Manda o que você escreveu para o orquestrador, que cria os cards.
-board-ask-hint = O que precisa ser feito?
+act-board-ask-help = Manda o que você escreveu para o orquestrador, que cria as issues.
+board-ask-hint = Peça do seu jeito: "deixa lindo", "o login está lento"…
 act-card-start = Começar
-act-card-start-help = Põe um worker neste card agora, ou na fila se não houver vaga.
+act-card-start-help = Põe um agente nesta issue agora, ou na fila se não houver vaga.
 act-card-integrate = Integrar
-act-card-integrate-help = Junta o trabalho deste card ao branch de base, depois das verificações.
+act-card-integrate-help = Junta o trabalho desta issue ao branch de base, depois das verificações.
 act-card-next = Próximo da fila
-act-card-next-help = Este card é o primeiro a começar quando houver vaga.
+act-card-next-help = Esta issue é a primeira a começar quando houver vaga.
 act-card-last = Fim da fila
-act-card-last-help = Põe este card na fila, depois dos outros.
+act-card-last-help = Põe esta issue na fila, depois das outras.
 act-card-urgent = Urgente
-act-card-urgent-help = Um card urgente fica no alto da coluna.
+act-card-urgent-help = Uma issue urgente fica no alto da coluna.
 act-card-edit = Editar…
 act-card-edit-help = Muda o título, o pedido, as dependências e o modelo.
 act-card-decide = Comentar
 act-card-decide-help = Escreve nesta issue. Quem trabalha nela lê, e vale como decisão sua.
 act-card-move = Mover para…
-act-card-move-help = Abre o card com um botão para cada coluna.
+act-card-move-help = Abre a issue com um botão para cada coluna.
 act-card-public = Pedido público no GitHub
-act-card-public-help = O pedido deste card vai para a issue dele.
+act-card-public-help = O pedido desta issue vai para a do GitHub.
 act-card-accept = Aceitar as consequências
-act-card-accept-help = O card deixa de esperar por você e pode começar.
-act-card-retry = Tentar de novo
-act-card-retry-help = Roda as verificações deste card outra vez.
+act-card-accept-help = A issue deixa de esperar por você e pode começar.
+act-card-retry = Rodar as verificações de novo
+act-card-retry-help = A última não passou. Roda todas outra vez sobre o mesmo trabalho.
 act-card-stop = Parar e devolver
-act-card-stop-help = Para o worker e devolve o card para a Entrada.
-act-card-no-start = Só começa um card na Entrada, Fazendo ou Precisa de você, sem worker e fora de um pacote.
-act-card-not-ready = O card não está pronto para integrar.
-act-card-no-retry = Não há trabalho deste card para verificar agora.
-act-card-accepted = Este card não espera por isso.
-act-card-done = O card já está feito.
-act-card-not-in-line = O card não está na fila, ou já é o primeiro.
-act-card-not-inbox = Só um card da Entrada entra na fila.
-act-card-no-issue = O card não tem uma issue no GitHub.
+act-card-stop-help = Para o agente e devolve a issue para a Entrada.
+act-card-no-start = Só começa uma issue na Entrada, Fazendo ou Precisa de você, sem agente e fora de um pacote.
+act-card-not-ready = A issue não está pronta para integrar.
+act-card-no-retry = Não há trabalho desta issue para verificar agora.
+act-card-accepted = Esta issue não espera por isso.
+act-card-done = A issue já está feita.
+act-card-not-in-line = A issue não está na fila, ou já é a primeira.
+act-card-not-inbox = Só uma issue da Entrada entra na fila.
+act-card-no-issue = Esta issue não tem uma no GitHub.
 ask-card-accept = Aceitar as consequências do { $code }?
-ask-card-accept-lost = O card deixa de esperar por você e pode começar. A sua aceitação fica registrada nele.
-ask-card-stop = Parar o worker do { $code }?
-ask-card-stop-lost = O que ele está fazendo para agora, e o card vai para { $lane }.
+ask-card-accept-lost = A issue deixa de esperar por você e pode começar. A sua aceitação fica registrada nela.
+ask-card-stop = Parar o agente do { $code }?
+ask-card-stop-lost = O que ele está fazendo para agora, e a issue vai para { $lane }.
 ask-card-integrate = Integrar o { $code }?
-ask-card-integrate-lost = O trabalho entra no branch de base depois das verificações. A coluna do card diz como terminou.
+ask-card-integrate-lost = O trabalho entra no branch de base depois das verificações. A coluna da issue diz como terminou.
 card-title = Título
 card-depends = Espera por
 card-agent = Agente
 card-model = Modelo
 card-default = O do projeto
-card-edit-fixed = O título e o pedido não mudam agora: um worker já os leu, ou o card já saiu da espera.
+card-edit-fixed = O título e o pedido não mudam agora: um agente já os leu, ou a issue já saiu da espera.
 card-decide-hint = Escreva um comentário ou uma decisão
 act-card-design = Ligar design…
-act-card-design-help = Escolhe um frame do design aberto para este card.
+act-card-design-help = Escolhe um frame do design aberto para esta issue.
 act-card-design-seen = Mudança de design tratada
-act-card-design-seen-help = Marca que o card já segue o design como ele está agora.
+act-card-design-seen-help = Marca que a issue já segue o design como ele está agora.
 act-card-pick = Selecionar
-act-card-pick-help = Escolhe este card para juntar com outros num pacote. Ctrl ou ⌘ e um clique fazem o mesmo.
+act-card-pick-help = Escolhe esta issue para juntar com outros num pacote. Ctrl ou ⌘ e um clique fazem o mesmo.
 act-card-bundle = Juntar num pacote
-act-card-bundle-help = Junta este card e os selecionados: um worker só faz todos.
+act-card-bundle-help = Junta esta issue e as selecionadas: um agente só faz todas.
 act-card-join = Juntar os selecionados
-act-card-join-help = Põe neste pacote os cards selecionados.
+act-card-join-help = Põe neste pacote as issues selecionadas.
 act-card-take-out = Tirar do pacote
-act-card-take-out-help = O card volta a andar sozinho, na Entrada.
-act-card-no-join = Só entra num pacote um card da Entrada, sem worker e fora de outro pacote.
-act-card-no-bundle = Só um pacote na Entrada recebe cards.
-act-card-no-member = O card não está num pacote.
-act-card-none-picked = Selecione antes os cards que entram.
-act-card-bundle-full = Um pacote tem no máximo 6 cards.
-why-bundle = Só entra num pacote da Entrada um card da Entrada, sem worker e fora de outro pacote. Um pacote tem no máximo 6 cards.
+act-card-take-out-help = A issue volta a andar sozinha, na Entrada.
+act-card-no-join = Só entra num pacote uma issue da Entrada, sem agente e fora de outro pacote.
+act-card-no-bundle = Só um pacote na Entrada recebe issues.
+act-card-no-member = A issue não está num pacote.
+act-card-none-picked = Selecione antes as issues que entram.
+act-card-bundle-full = Um pacote tem no máximo 6 issues.
+why-bundle = Só entra num pacote da Entrada uma issue da Entrada, sem agente e fora de outro pacote. Um pacote tem no máximo 6 issues.
 rune-frames-wait = Lendo os frames do programa de design.
 rune-frames-failed = O programa de design não está aberto ou não respondeu
 
@@ -2254,8 +2254,8 @@ write-port-close-doing = Fechar a porta.
 write-process-count = { $done } de { $of } encerrados
 why-process-gone = O processo já terminou.
 why-process-not-ours = Esse processo não é do Moe, ou termina de outro jeito: pare a sessão ou feche a aba dele.
-why-worktree-gone = O card não tem mais worktree neste computador.
-why-card-not-done = Só dá para apagar o worktree de um card concluído.
+why-worktree-gone = A issue não tem mais worktree neste computador.
+why-card-not-done = Só dá para apagar o worktree de uma issue concluída.
 why-worktree-dirty = O worktree tem mudanças sem commit.
 why-document-gone = Esse documento não está mais aberto no programa de design.
 why-plugin-stopped = O plugin está desligado ou parou depois de um erro.
@@ -2306,7 +2306,7 @@ changes-stage = Pôr { $path } no próximo commit
 changes-untracked = Arquivo novo, que o git ainda não segue
 ask-commit-base = Fazer o commit em { $branch }?
 ask-commit-base-lost = Esta é a branch base: o commit vai direto para ela, sem passar por revisão.
-br-off = O Blast Radius está desligado. Ligado, ele procura quem usa o que mudou.
+br-off = A análise de impacto está desligada. Ligada, ela procura quem usa o que mudou.
 br-failed = A varredura não veio
 br-wait = A varredura está demorando.
 ask-close-tab = Fechar { $name }?
@@ -2338,7 +2338,7 @@ act-changes-busy = O git ainda está fazendo o que você pediu.
 act-no-git-branch = Esta pasta não está em uma branch.
 act-no-git-site = Só um repositório do GitHub ou do GitLab tem essa página.
 act-no-diff = Abra um arquivo mudado primeiro.
-act-no-blast = Abra o Blast Radius primeiro.
+act-no-blast = Abra a análise de impacto primeiro.
 act-no-project-tasks = Abra as tarefas de um projeto primeiro.
 act-term-new = Nova aba do terminal
 act-term-new-help = Abre mais um terminal na pasta desta conversa.
@@ -2360,9 +2360,9 @@ act-changes-select = Selecionar texto
 act-changes-select-help = Deixa as linhas só para ler e selecionar. De novo, elas voltam a aceitar comentários.
 act-changes-copy = Copiar diff
 act-changes-copy-help = Copia as mudanças do arquivo aberto, como o git escreve.
-act-changes-blast = Blast Radius
+act-changes-blast = Impacto
 act-changes-blast-help = Mostra o que mais as alterações podem afetar.
-act-changes-blast-on = Ligar o Blast Radius
+act-changes-blast-on = Ligar a análise de impacto
 act-changes-blast-on-help = Liga a varredura que procura quem usa o que mudou.
 act-changes-audit = Pedir revisão ao agente
 act-changes-audit-help = Põe na caixa de mensagem um pedido para o agente conferir o que pode ser afetado.
@@ -2404,9 +2404,9 @@ write-review-doing = Enviar os comentários.
 write-pr-done = Página do PR aberta
 write-pr-failed = A página do PR não abriu
 write-pr-doing = Abrir a página do PR.
-write-blast-done = Blast Radius ligado
-write-blast-failed = O Blast Radius não mudou
-write-blast-doing = Ligar o Blast Radius.
+write-blast-done = Análise de impacto ligada
+write-blast-failed = O impacto não mudou
+write-blast-doing = Ligar a análise de impacto.
 why-tab-gone = Este terminal não existe mais.
 why-tab-ended = Este terminal já terminou.
 why-task-unknown = O projeto não tem mais essa tarefa.
@@ -2507,13 +2507,13 @@ set-web-fixed = Sempre permitidos pela configuração deste computador: { $all }
 set-history = Histórico
 set-history-hint = O que os aparelhos fizeram aqui, do mais novo ao mais antigo.
 set-history-none = Nenhum aparelho fez nada ainda.
-set-workers-hint = Cada worker é um agente que cuida de um card nesta máquina. 0 é sem limite.
+set-workers-hint = Cada agente cuida de uma issue nesta máquina. 0 é sem limite.
 set-workers = Agentes trabalhando ao mesmo tempo
 set-cores = { $n } núcleos
 set-heavy-slots = Compilações e testes ao mesmo tempo
-set-heavy-slots-hint = O que os agentes mandam compilar e testar. É outra fila: esperar nela não impede um worker de começar.
+set-heavy-slots-hint = O que os agentes mandam compilar e testar. É outra fila: esperar nela não impede um agente de começar.
 set-gate-slots = Checagens ao mesmo tempo
-set-gate-slots-hint = As checagens por que um card passa antes de ficar pronto.
+set-gate-slots-hint = As checagens por que uma issue passa antes de ficar pronta.
 set-build-cores = Núcleos para builds
 set-build-cores-hint = Quantos núcleos os builds dividem. 0 deixa o Moe escolher.
 set-setup = Preparar
@@ -2662,14 +2662,14 @@ setup-failed = Os passos não vieram
 create-made = { $name } foi criado
 create-offline = Sem conexão: o Moe continua quando ela voltar.
 # As folhas do quadro no app novo (MOE-1219)
-act-board-decisions = Decisões
+act-board-decisions = Conselho
 act-board-decisions-help = Tudo o que o conselho e o projeto decidiram. As de cada issue também estão nela.
 act-board-queue = Configurações
 act-board-queue-help = O que é deste projeto: começar sozinho, a máquina, os limites, a equipe e as regras.
 act-board-queue-toggle = Começar issues sozinho
-act-board-queue-toggle-help = Quando um worker fica livre, ele pega a primeira issue da fila. Desligado, só começa quando você ou o orquestrador manda.
+act-board-queue-toggle-help = Quando um agente fica livre, ele pega a primeira issue da fila. Desligado, só começa quando você ou o orquestrador manda.
 act-board-team = Equipe
-act-board-team-help = Escolhe o agente e o modelo do orquestrador, dos workers, dos revisores e do conselho.
+act-board-team-help = Escolhe o agente e o modelo do orquestrador, dos agentes, dos revisores e do conselho.
 act-board-autopilot = Autopilot
 act-board-autopilot-help = O que o Moe faz sozinho neste projeto e o que espera por você.
 act-board-autopilot-toggle = Autopilot
@@ -2697,18 +2697,65 @@ project-work = Trabalho
 project-about = Projeto
 card-props = Propriedades
 card-state = Estado
+card-who = Quem faz
+card-who-none = Ninguém ainda
+card-who-all = Ver tudo que é de { $name }
 project-machine = Máquina
-issues-list = Lista
-issues-columns = Colunas
-issues-search = Buscar issues
+issues-all = Todas
+issues-active = Em andamento
+issues-waiting = Esperando você
+issues-urgent = Urgentes
+issues-none = Nenhuma issue com esse filtro ou essa busca.
+issues-clear = Mostrar todas
+issues-keys = J e K andam · Enter abre · S muda o estado · U marca urgente · X seleciona · C pede algo novo
+card-before = Issue anterior (K)
+card-after = Próxima issue (J)
+card-new = Nova
+board-splitting = O orquestrador está dividindo o seu pedido em issues…
+inbox = Caixa de entrada
+inbox-asks = Agentes esperando você
+inbox-cards = Issues que precisam de você
+inbox-failed = Deu errado
+inbox-ended = Terminou e você ainda não leu
+inbox-answer = Responder
+inbox-read = Ler
+inbox-none = Nada espera por você
+inbox-none-hint = Perguntas dos agentes, issues paradas e erros deste projeto aparecem aqui.
+side-docs = Docs
+shelf-decisions = Decisões
+shelf-specs = Especificações
+shelf-plans = Planos
+shelf-logbook = Diário
+shelf-state-machines = Máquinas de estado
+shelf-source = Código-fonte
+shelf-skills = Skills
+shelf-decisions-about = O que vale para o projeto inteiro, em docs/adr. A mais nova vem primeiro.
+shelf-specs-about = O que vai ser feito e como deve ficar, em docs/specs.
+shelf-plans-about = O passo a passo de uma especificação, em docs/plans.
+shelf-logbook-about = O que aconteceu, dia a dia, em docs/logbook.
+shelf-state-machines-about = Os estados de cada parte do projeto, em docs/state-machines.
+shelf-source-about = Os arquivos que o git conhece. O que ele ignora não aparece.
+shelf-skills-about = O que os agentes sabem fazer neste projeto, em .moe/skills.
+files-pick = Escolha um arquivo
+files-search = Buscar arquivo
+files-none = Nenhum arquivo com essas palavras.
+files-empty = Ainda não há nada em { $folder }. O primeiro documento cria a pasta.
+files-failed = Os arquivos não vieram
+files-wait = Lendo os arquivos do projeto
+file-failed = O arquivo não abriu
+file-wait = Abrindo o arquivo
+file-cut = Só as primeiras { $n } linhas aparecem aqui.
+issues-list = Ver em lista
+issues-columns = Ver em colunas
+issues-search = Buscar issue ou quem faz
 rune-settings-wait = Lendo as configurações do quadro.
 rune-settings-failed = As configurações do quadro não foram lidas
-rune-machines = Workers em cada máquina
+rune-machines = Agentes em cada máquina
 rune-machines-later = Soma todos os projetos que rodam na máquina.
 rune-machines-wait = Lendo os limites das máquinas.
 rune-machines-failed = Os limites das máquinas não foram lidos
-rune-machine-less = Um worker a menos em { $machine }
-rune-machine-more = Um worker a mais em { $machine }
+rune-machine-less = Um agente a menos em { $machine }
+rune-machine-more = Um agente a mais em { $machine }
 rune-team-roles = Quem trabalha
 rune-team-default = Padrão
 rune-model-default = Modelo padrão
@@ -2720,7 +2767,7 @@ rune-rules-wait = Lendo as regras do projeto.
 rune-rules-failed = As regras não foram lidas
 rune-rules-differ = As regras do projeto mudaram enquanto você escrevia. Salvar troca as novas pelo que está aqui.
 rune-rules-theirs = Usar as do projeto
-rune-base-hint = O trabalho dos cards parte deste branch e volta para ele.
+rune-base-hint = O trabalho das issues parte deste branch e volta para ele.
 rune-base-none = Ninguém escolheu o branch base ainda.
 rune-watch-url = Pull request
 rune-watchers = PRs vigiados
@@ -2732,20 +2779,13 @@ rune-watch-session = Quem espera é uma sessão, não o quadro.
 rune-migrate-who = Quem muda
 rune-migrate-to = Para onde
 rune-migrate-all = Todos
-rune-migrate-follow = Cada sessão continua onde está, com o novo agente. Os próximos workers seguem a mesma escolha.
-rune-migrate-one = Só o orquestrador muda. Os próximos workers continuam como estão.
+rune-migrate-follow = Cada sessão continua onde está, com o novo agente. Os próximos agentes seguem a mesma escolha.
+rune-migrate-one = Só o orquestrador muda. Os próximos agentes continuam como estão.
 rune-migrate-yes = Migrar
 rune-council-wait = Lendo as decisões do conselho.
 rune-council-failed = As decisões do conselho não foram lidas
 rune-council-overturned = Revertida
-rune-council-overturn-help = A pergunta volta para você e o worker espera.
-rune-adrs = Decisões do projeto
-rune-adrs-hint = Para registrar uma nova, peça ao orquestrador.
-rune-adrs-none = O projeto ainda não registrou nenhuma decisão.
-rune-adrs-wait = Lendo as decisões do projeto.
-rune-adrs-failed = As decisões do projeto não foram lidas
-rune-adr-wait = Lendo a decisão.
-rune-adr-failed = A decisão não foi lida
+rune-council-overturn-help = A pergunta volta para você e o agente espera.
 why-watch-empty = Cole antes o endereço do PR.
 why-watch-trigger = Escolha pelo menos um motivo para avisar.
 why-watch-sending = O PR anterior ainda está sendo enviado.
@@ -2760,9 +2800,9 @@ why-rules = As regras têm um erro:
 write-start-queue-done = Início pela fila alterado
 write-start-queue-failed = O início pela fila não mudou
 write-start-queue-doing = Mudar o início pela fila.
-write-limit-done = Limite de workers alterado
-write-limit-failed = O limite de workers não mudou
-write-limit-doing = Mudar o limite de workers.
+write-limit-done = Limite de agentes alterado
+write-limit-failed = O limite de agentes não mudou
+write-limit-doing = Mudar o limite de agentes.
 write-team-done = Equipe alterada
 write-team-failed = A equipe não mudou
 write-team-doing = Mudar a equipe.
@@ -2800,21 +2840,21 @@ write-migrate-all-doing = Migrar as sessões.
 # What holds a worker back, said by moe-core (card MOE-1233)
 machine-state-unused = Livre: nenhum projeto usa { $machine }.
 machine-state-idle = { $limit ->
-    [0] Livre: nenhum worker agora, sem limite.
-   *[other] Livre: nenhum worker agora, o limite é { $limit }.
+    [0] Livre: nenhum agente agora, sem limite.
+   *[other] Livre: nenhum agente agora, o limite é { $limit }.
 }
 machine-state-full = { $n ->
-    [one] Cheia: { $n } worker, o limite é { $limit }. Nenhum novo começa.
-   *[other] Cheia: { $n } workers, o limite é { $limit }. Nenhum novo começa.
+    [one] Cheia: { $n } agente, o limite é { $limit }. Nenhum novo começa.
+   *[other] Cheia: { $n } agentes, o limite é { $limit }. Nenhum novo começa.
 }
-machine-state-cpu = Processador no máximo: mais workers só aumentam a fila.
+machine-state-cpu = Processador no máximo: mais agentes só aumentam a fila.
 machine-state-project = Tem vaga, mas { $why }.
 machine-state-room = { $n ->
-    [one] Com vaga: { $n } worker, { $limit ->
+    [one] Com vaga: { $n } agente, { $limit ->
         [0] sem limite.
        *[other] o limite é { $limit }.
     }
-   *[other] Com vaga: { $n } workers, { $limit ->
+   *[other] Com vaga: { $n } agentes, { $limit ->
         [0] sem limite.
        *[other] o limite é { $limit }.
     }
@@ -2822,16 +2862,16 @@ machine-state-room = { $n ->
 machine-hold-project = o { $project } está no limite dele, { $n } de { $limit }
 machine-hold-machine = { $machine } está no limite, { $n } de { $limit }
 machine-effect-starts = { $n ->
-    [one] Começa mais { $n } worker.
-   *[other] Começam mais { $n } workers.
+    [one] Começa mais { $n } agente.
+   *[other] Começam mais { $n } agentes.
 }
 machine-effect-over = { $n ->
-    [one] Nenhum novo começa: já é { $n } worker, e o limite fica em { $limit }. O que roda continua.
-   *[other] Nenhum novo começa: já são { $n } workers, e o limite fica em { $limit }. Os que rodam continuam.
+    [one] Nenhum novo começa: já é { $n } agente, e o limite fica em { $limit }. O que roda continua.
+   *[other] Nenhum novo começa: já são { $n } agentes, e o limite fica em { $limit }. Os que rodam continuam.
 }
 machine-effect-none = Não muda nada agora: { $why }.
 machine-effect-unused = nenhum projeto usa { $machine }
-machine-effect-nobody = nenhum card espera vaga
+machine-effect-nobody = nenhuma issue espera vaga
 machine-tasks-line = { $n ->
     [0] { $waiting ->
         [0] Nada rodando
@@ -2843,11 +2883,11 @@ machine-tasks-line = { $n ->
     }
 }
 machine-wait-tasks = Esperam o limite de compilações e testes.
-machine-wait-checks = Esperam o limite de checagens dos cards.
+machine-wait-checks = Esperam o limite de checagens das issues.
 machine-wait-processor = Esperam o processador baixar.
 machine-wait-memory = Esperam sobrar memória.
 machine-wait-disk = Esperam sobrar espaço no disco.
-machine-wait-card = Esperam outra tarefa do mesmo card.
+machine-wait-card = Esperam outra tarefa da mesma issue.
 machine-wait-approval = Esperam você aprovar.
 machine-this-mac = este Mac
 machine-this-computer = este computador
@@ -2859,21 +2899,21 @@ set-machines-tasks = Compilações e testes: { $line }
 set-machines-usage = Processador { $cpu }% · { $free } de { $total } GB de memória livres
 set-machines-usage-disk = { $gb } GB livres no disco
 set-machines-unmeasured = O Moe só mede o uso do computador em que ele roda.
-set-project-workers = { $n } de { $limit } workers{ $waiting ->
+set-project-workers = { $n } de { $limit } agentes{ $waiting ->
     [0] {""}
-    [one] , { $waiting } card espera
-   *[other] , { $waiting } cards esperam
+    [one] , { $waiting } issue espera
+   *[other] , { $waiting } issues esperam
 }
 set-project-limit-hint = Quantos agentes trabalham neste projeto ao mesmo tempo.
 set-ask-place = Mudar onde o { $name } roda?
 set-ask-place-lost = { $n ->
-    [one] { $n } worker está trabalhando. Ele não para, mas passa a contar no novo lugar: { $machine }. As próximas compilações e testes dele rodam lá.
-   *[other] { $n } workers estão trabalhando. Eles não param, mas passam a contar no novo lugar: { $machine }. As próximas compilações e testes deles rodam lá.
+    [one] { $n } agente está trabalhando. Ele não para, mas passa a contar no novo lugar: { $machine }. As próximas compilações e testes dele rodam lá.
+   *[other] { $n } agentes estão trabalhando. Eles não param, mas passam a contar no novo lugar: { $machine }. As próximas compilações e testes deles rodam lá.
 }
 set-ask-place-yes = Mudar
 act-card-limit = Ver o limite
-act-card-limit-help = Abre os Ajustes no limite que segura este card.
-act-card-not-held = Nenhum limite segura este card.
+act-card-limit-help = Abre os Ajustes no limite que segura esta issue.
+act-card-not-held = Nenhum limite segura esta issue.
 machine-tasks-starts = { $n ->
     [one] Começa mais { $n } agora.
    *[other] Começam mais { $n } agora.
@@ -2895,3 +2935,37 @@ team-tasks = { $n ->
        *[other] { $n } rodando · { $waiting } na fila
     }
 }
+
+# The start of the app (MOE-1273).
+hub-hello = Início
+hub-morning = Bom dia, { $name }
+hub-afternoon = Boa tarde, { $name }
+hub-evening = Boa noite, { $name }
+hub-now = { $waits ->
+    [0] Nada espera você
+    [one] 1 coisa espera você
+   *[other] { $waits } coisas esperam você
+} · { $works ->
+    [0] ninguém trabalhando agora
+    [one] 1 agente trabalhando
+   *[other] { $works } agentes trabalhando
+}
+hub-waits = Esperando você
+hub-works = Trabalhando agora
+hub-ended = Terminou
+hub-chats = Conversas recentes
+hub-projects = Projetos
+hub-open = { $n ->
+    [0] nenhuma issue aberta
+    [one] 1 issue aberta
+   *[other] { $n } issues abertas
+}
+hub-calls = { $n ->
+    [one] 1 espera você
+   *[other] { $n } esperam você
+}
+
+# The places at the foot of a phone (MOE-1278).
+nav-list = Conversas
+nav-search = Buscar
+nav-up = Voltar

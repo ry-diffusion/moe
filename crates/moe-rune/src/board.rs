@@ -12,7 +12,7 @@ use moe_proto::lanes::{
     drop_out_on_lane, joinable_selection, lane_cards, queue_drop, queue_sorted,
 };
 use moe_proto::{CardLogEntry, Command, DesignRef, Lane};
-use rune::{TextEdit, Tx};
+use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
 use crate::app::{State, Surface};
 use crate::cards::Card;
@@ -90,12 +90,16 @@ pub struct Form {
     pub columns: bool,
     /// The parts of the list that are not as they start: only what is done starts folded.
     turned: Vec<Lane>,
+    /// Which of the cards are shown.
+    pub only: Only,
     /// What is looked for in the cards.
     pub query: TextEdit,
     /// The card the keyboard was on last, or whose menu is open.
     pub at: Option<i64>,
     /// Where that menu is. `None`: under its button.
     pub(crate) menu_at: Option<(f32, f32)>,
+    /// What was asked of the orchestrator last, from here.
+    asked: Option<Asked>,
     /// What is typed for the orchestrator.
     pub ask: TextEdit,
     /// What is decided about the open card. Until it ends: the card it was sent for, and the write that has it.
@@ -149,6 +153,55 @@ pub fn is_folded(s: &State, lane: Lane) -> bool {
     }
 }
 
+/// A request that became, or is becoming, cards.
+#[derive(Clone, Copy, Debug)]
+struct Asked {
+    /// Unix seconds.
+    at: i64,
+    /// The orchestrator was seen at work since.
+    begun: bool,
+    /// And then at rest: what there is of it is on the board.
+    ended: bool,
+}
+
+/// The orchestrator is still turning the request into cards.
+pub fn is_splitting(s: &State) -> bool {
+    s.board.asked.is_some_and(|a| !a.ended)
+}
+
+/// Made since the last request of this window.
+pub(crate) fn is_new(s: &State, c: &Card) -> bool {
+    s.board.asked.is_some_and(|a| c.created_at >= a.at)
+}
+
+/// Which cards of the board are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Only {
+    #[default]
+    All,
+    /// Somebody works on it, or it waits for one step to be done.
+    Active,
+    /// It waits for the person.
+    Waiting,
+    Urgent,
+}
+
+impl Only {
+    pub const ALL: [Only; 4] = [Only::All, Only::Active, Only::Waiting, Only::Urgent];
+
+    fn has(self, c: &Card) -> bool {
+        match self {
+            Only::All => true,
+            Only::Active => matches!(
+                c.lane,
+                Lane::Building | Lane::Validating | Lane::NeedsYou | Lane::Ready
+            ),
+            Only::Waiting => c.lane == Lane::NeedsYou,
+            Only::Urgent => c.urgent && c.lane != Lane::Done,
+        }
+    }
+}
+
 /// The parts of what a project is set to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -189,21 +242,115 @@ pub(crate) fn fold(s: &mut State, lane: Lane) {
     }
 }
 
+/// Who does this card: a person, the orchestrator, or the agent at work on it, by its own name when it has one.
+pub(crate) fn who(s: &State, c: &Card) -> Option<String> {
+    if let Some(login) = &c.person {
+        return Some(format!("@{login}"));
+    }
+    if c.orchestrator {
+        return Some(s.i18n.t("orchestrator"));
+    }
+    let persona = c.persona.as_ref().map(|p| p.name.clone());
+    let engine = || {
+        let at_work = s.model.session(c.worker.as_deref()?)?;
+        Some(crate::talk::agent_name(&at_work.agent).to_string())
+    };
+    persona.or_else(engine)
+}
+
 /// The cards of a lane with every word that is looked for, in the order of the lane.
 pub(crate) fn found(s: &State, of: &LaneOf) -> Vec<i64> {
     let finds = crate::actions::has_words(&s.board.query.text);
-    let has = |c: &Card| finds(&format!("{} {}", c.code, c.title));
+    let has = |c: &Card| {
+        let by = who(s, c).unwrap_or_default();
+        finds(&format!("{} {} {by}", c.code, c.title))
+    };
     // A bundle is there for the ones in it.
     let is = |id: &i64| {
         let own = s.model.card_of(*id).is_some_and(&has);
         own || members(s, *id).into_iter().any(&has)
     };
-    let all = of.cards.iter().copied();
+    let only = |id: &i64| {
+        let own = s.model.card_of(*id).is_some_and(|c| s.board.only.has(c));
+        own || members(s, *id).into_iter().any(|c| s.board.only.has(c))
+    };
+    let all = of.cards.iter().copied().filter(only);
     if s.board.query.text.trim().is_empty() {
         return all.collect();
     }
     all.filter(|id| is(id)).collect()
 }
+
+/// Whether something narrows what is shown: then a part with nothing found is not there, and none is folded.
+pub fn narrows(s: &State) -> bool {
+    s.board.only != Only::All || !s.board.query.text.trim().is_empty()
+}
+
+/// The cards of the list in the order they are drawn.
+fn order(s: &State) -> Vec<i64> {
+    let lanes = s.model.lanes.iter();
+    let shown = lanes.filter(|of| narrows(s) || !is_folded(s, of.lane));
+    shown.flat_map(|of| found(s, of)).collect()
+}
+
+/// The card after this one in the list, or before it.
+pub(crate) fn next(s: &State, id: i64, down: bool) -> Option<i64> {
+    let all = order(s);
+    let at = all.iter().position(|i| *i == id)?;
+    let to = if down {
+        at.checked_add(1)
+    } else {
+        at.checked_sub(1)
+    };
+    all.get(to?).copied()
+}
+
+/// The page of the card after this one, or before it.
+pub(crate) fn turn_page(s: &mut State, down: bool) {
+    if let Some(to) = page(s).and_then(|id| next(s, id, down)) {
+        (s.board.page, s.surface, s.board.at) = (Some(to), None, Some(to));
+    }
+}
+
+/// The keys of the list, with one card under the keyboard. The arrows and Return are the list's own.
+pub(crate) fn keyed(s: &mut State, tx: &mut Tx, id: i64, ev: &KeyEvent) -> bool {
+    let Key::Text(c) = &ev.key else {
+        return false;
+    };
+    if ev.mods != Mods::NONE || s.surface.is_some() {
+        return false;
+    }
+    let does = |s: &mut State, tx: &mut Tx, id: &str| {
+        if let Some(a) = crate::actions::find(id) {
+            a.press(s, tx);
+        }
+    };
+    s.board.at = Some(id);
+    match c.to_lowercase().as_str() {
+        "j" | "k" => {
+            if let Some(to) = next(s, id, c.eq_ignore_ascii_case("j")) {
+                tx.scroll_into_view(key(to));
+                tx.focus(key(to), true);
+            }
+        }
+        "x" => pick(s, id),
+        "u" => does(s, tx, "card-urgent"),
+        "s" => state_menu(s, id),
+        "c" => tx.focus(ASK, true),
+        _ => return false,
+    }
+    true
+}
+
+/// The page of the card, with the menu of its state open.
+pub(crate) fn state_menu(s: &mut State, id: i64) {
+    s.board.page = Some(id);
+    s.settings.picking = Some(STATE.into());
+    s.surface = Some(Surface::Choose);
+}
+
+/// The key of the menu of the state of a card.
+pub(crate) const STATE: &str = "card-state";
 
 /// The cards of the project on the screen.
 pub(crate) fn cards(s: &State) -> Vec<Card> {
@@ -279,6 +426,7 @@ pub(crate) fn open(s: &mut State, now: f64, project: String) {
             details: s.board.details,
             paused_open: s.board.paused_open,
             columns: s.board.columns,
+            only: s.board.only,
             turned: std::mem::take(&mut s.board.turned),
             ..Form::default()
         };
@@ -293,6 +441,12 @@ pub(crate) fn open(s: &mut State, now: f64, project: String) {
 
 /// Asks for the card that is open and forgets the one that closed, whatever opened or closed it: the board, the words of a conversation, a key.
 pub(crate) fn follow(s: &mut State, now: f64) -> bool {
+    let of = s.model.board.clone();
+    let works = of.and_then(|of| project::orchestrator(s, &of).map(crate::tree::running));
+    if let (Some(a), Some(works)) = (&mut s.board.asked, works) {
+        a.ended |= a.begun && !works;
+        a.begun |= works;
+    }
     s.board.page = page(s);
     let is = match s.surface {
         Some(open) if asks(open) => s.board.at,
@@ -505,6 +659,11 @@ pub(crate) fn ask_orchestrator(s: &mut State, tx: &mut Tx) {
         uploads: vec![],
     };
     s.board.ask = TextEdit::default();
+    s.board.asked = Some(Asked {
+        at: crate::tree::unix_now(),
+        begun: false,
+        ended: false,
+    });
     s.send(tx.clock(), Event::Write(command));
 }
 

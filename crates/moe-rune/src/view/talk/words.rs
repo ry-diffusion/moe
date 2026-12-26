@@ -276,10 +276,12 @@ pub(super) fn sent(t: Talk<'_>, at: usize, m: Sent<'_>) -> El {
         .children(words);
     let mut parts = with_sent(t, at, &m);
     parts.extend(bubble);
+    // On a phone nothing is under a pointer, and the words need the room.
+    let beside = moe_kit::width(k) != moe_kit::Width::Compact;
     // Beside the last part, not under it: a line that only shows under the pointer would leave a hole.
     let last = parts
         .pop()
-        .map(|l| look::yours(l, Some(look::on_hover(actions))));
+        .map(|l| look::yours(l, beside.then(|| look::on_hover(actions))));
     col()
         .w_full()
         .items_end()

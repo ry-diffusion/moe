@@ -33,8 +33,8 @@ pub struct Transcript {
     pub usage: Usage,
     /// Title the agent gave the session, if any.
     pub title: Option<String>,
-    /// Slash commands the agent advertises.
-    pub commands: Vec<Cmd>,
+    /// Slash commands the agent advertises. Shared: every state the Host publishes has them, and they hardly change.
+    pub commands: Arc<Vec<Cmd>>,
     /// Token to resume the agent's own session later (Claude session id, Codex thread id).
     #[serde(default)]
     pub resume: Option<String>,

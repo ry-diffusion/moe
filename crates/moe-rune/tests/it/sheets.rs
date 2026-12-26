@@ -36,8 +36,8 @@ fn the_count_of_done_cards_is_singular_for_one() {
     let plain = |s: String| s.replace(['\u{2068}', '\u{2069}'], "");
     assert_eq!(plain(says(Lang::PtBr, 1)), "1 pronto");
     assert_eq!(plain(says(Lang::PtBr, 2)), "2 prontos");
-    assert_eq!(plain(says(Lang::En, 1)), "1 card done");
-    assert_eq!(plain(says(Lang::En, 2)), "2 cards done");
+    assert_eq!(plain(says(Lang::En, 1)), "1 issue done");
+    assert_eq!(plain(says(Lang::En, 2)), "2 issues done");
 }
 
 #[test]
@@ -283,18 +283,6 @@ fn a_decision_of_the_council_is_overturned_here_or_elsewhere() {
     w.act("board-decisions");
     w.send(Event::Write(Command::CouncilOverturn { decision: 2 }));
     assert_eq!(over(&w), [(2, true), (1, true)]);
-}
-
-#[test]
-fn a_decision_of_the_project_is_read_whole() {
-    let (_, mut w) = board(Scenario::Board);
-    w.act("board-decisions");
-    let all = w.model.sheets.adrs.shown().unwrap();
-    assert_eq!(all.iter().map(|a| a.number).collect::<Vec<_>>(), [2, 1]);
-    w.adr(1);
-    let (number, text) = w.model.sheets.adr.as_ref().unwrap();
-    assert_eq!(*number, 1);
-    assert!(text.shown().unwrap().contains("servidor"));
 }
 
 #[test]

@@ -249,27 +249,25 @@ pub(crate) fn attach(s: &mut State, now: f64, all: Vec<Source>) {
     let (here, to, waker) = (s.model.local, s.brought.0.clone(), s.waker.clone());
     let ids: Vec<u64> = waited.iter().map(|w| w.0).collect();
     let whose = of.clone();
-    let reading = std::thread::Builder::new()
-        .name("moe-rune-attach".into())
-        .spawn(move || {
-            for (id, name, source) in waited {
-                let got = match source {
-                    Source::Path(path) => bring(&path, here),
-                    Source::Image(img) => Ok(Attached::Image(img)),
-                };
-                // Its hash is made here, not when it is drawn.
-                if let Ok(Attached::Image(img) | Attached::File { bytes: img, .. }) = &got {
-                    img.sha256();
-                }
-                let of = whose.clone();
-                if to.send(Brought { of, id, name, got }).is_err() {
-                    return;
-                }
-                if let Some(waker) = &waker {
-                    waker();
-                }
+    let reading = crate::away::spawn("moe-rune-attach", move || {
+        for (id, name, source) in waited {
+            let got = match source {
+                Source::Path(path) => bring(&path, here),
+                Source::Image(img) => Ok(Attached::Image(img)),
+            };
+            // Its hash is made here, not when it is drawn.
+            if let Ok(Attached::Image(img) | Attached::File { bytes: img, .. }) = &got {
+                img.sha256();
             }
-        });
+            let of = whose.clone();
+            if to.send(Brought { of, id, name, got }).is_err() {
+                return;
+            }
+            if let Some(waker) = &waker {
+                waker();
+            }
+        }
+    });
     if let Err(error) = reading {
         tracing::warn!(%error, "no thread to read the attachments on");
         for id in ids {

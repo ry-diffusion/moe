@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use moe_core::tiles::{Frame, Layout, Node, Pane, Placement};
 use moe_kit::panel::{Place, fits};
-use moe_kit::{BAR_H, GCOL_W, PANE_SHARE, SIDEBAR_W, icons};
+use moe_kit::{BAR_H, GCOL_W, PANE_SHARE, SHEET_GAP, SIDEBAR_W, Width, icons};
 use moe_proto::Command;
 use rune::{Icon, Tx};
 
@@ -80,7 +80,12 @@ pub(crate) fn slug(pane: Pane) -> &'static str {
 
 /// The board or the settings are in the place of the conversation and its panes.
 pub(crate) fn covered(s: &State) -> bool {
-    s.model.board.is_some() || s.settings.page.is_some() || crate::board::page(s).is_some()
+    s.inbox
+        || s.hub
+        || s.files.shelf.is_some()
+        || s.model.board.is_some()
+        || s.settings.page.is_some()
+        || crate::board::page(s).is_some()
 }
 
 /// The panes of the conversation on screen, when it is there.
@@ -169,17 +174,22 @@ pub(crate) fn is_at(s: &State, to: Placement) -> bool {
 }
 
 /// What the sidebar takes of the window, the column of projects included.
-pub(crate) fn side_width(s: &State) -> f32 {
-    if s.sidebar_hidden {
-        0.0
-    } else {
-        SIDEBAR_W + GCOL_W
+pub(crate) fn side_width(s: &State, window: f32) -> f32 {
+    match Width::of(window) {
+        Width::Compact => 0.0,
+        Width::Medium => GCOL_W,
+        Width::Expanded if s.sidebar_hidden => 0.0,
+        Width::Expanded => SIDEBAR_W + GCOL_W,
     }
 }
 
 /// The room for the conversation and its panes in a window of this size.
 pub(crate) fn area(s: &State, (w, h): (f32, f32)) -> (f32, f32) {
-    (w - side_width(s), h - BAR_H)
+    let gap = match Width::of(w) {
+        Width::Compact => 0.0,
+        _ => SHEET_GAP,
+    };
+    (w - side_width(s, w) - gap, h - BAR_H - gap - gap)
 }
 
 /// The columns that have room, by their place in the tree: all of them, the conversation with the pane in use, or that pane alone.

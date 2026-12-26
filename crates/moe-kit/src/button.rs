@@ -8,7 +8,7 @@ use rune::{Beat, El, LoopSpec, Sequence, Transition, el, runtime_slot, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::motion::moves;
-use crate::values::{GLYPH_MD, RAD_LG, RAD_SM, SP_2};
+use crate::values::{GLYPH_LG, RAD_SM, ROW_LIST, SMALL_H, SP_3};
 
 const SHRINK: f32 = 0.96;
 /// How much of the ink the ripple is at its start.
@@ -125,7 +125,7 @@ fn ripple(k: &Kit, key: &str, radius: f32) -> Option<El> {
 
 pub fn button(k: &Kit, key: &str, b: Button) -> El {
     let look = b.control_size(ControlSize::Regular).build(k);
-    springy(k, key, look, RAD_LG, RAD_SM)
+    springy(k, key, look, ROW_LIST / 2.0, RAD_SM)
 }
 
 /// A small button at the end of a line or under a message: `rune-kit` has one size of button here, so its words and its height are its own.
@@ -134,23 +134,31 @@ pub fn small(k: &Kit, key: &str, name: String, dress: impl FnOnce(Button) -> But
     let words = name.clone();
     let b = Button::new(name).label_with(move |_, ink| text(words.clone()).font(font).color(ink));
     let b = dress(b).control_size(ControlSize::Regular).build(k);
-    springy(k, key, b.h(GLYPH_MD).px(SP_2), RAD_SM, RAD_SM / 2.0)
+    springy(k, key, b.h(SMALL_H).px(SP_3), SMALL_H / 2.0, RAD_SM)
 }
 
 /// Its corners are the ones of the current interface's quiet buttons (`kit.rs`, `cds_icon_btn`).
 fn quiet_corners(k: &Kit, key: &str, e: El) -> El {
-    springy(k, key, e, RAD_SM, RAD_SM / 2.0)
+    springy(k, key, e, ROW_LIST / 2.0, RAD_SM)
 }
 
 /// A button that is only its words until the pointer or the keyboard is on it.
 pub fn quiet(k: &Kit, key: &str, b: Button) -> El {
     let b = b.variant(ButtonVariant::GhostMuted);
-    quiet_corners(k, key, b.control_size(ControlSize::Regular).build(k))
+    let look = b.control_size(ControlSize::Regular).build(k);
+    quiet_corners(k, key, look.px(SP_3))
 }
 
 /// The same for an icon.
 pub fn quiet_icon(k: &Kit, key: &str, b: IconButton) -> El {
     icon_button(k, key, b.variant(IconButtonVariant::GhostMuted))
+}
+
+/// The one that sends: a circle of the main colour, square while it is held.
+pub fn send(k: &Kit, key: &str, b: IconButton) -> El {
+    let b = b.variant(IconButtonVariant::Submit);
+    let look = b.control_size(ControlSize::Regular).build(k);
+    springy(k, key, look, GLYPH_LG / 2.0, RAD_SM)
 }
 
 /// Give it a `label`: it is the only name a screen reader has for it.

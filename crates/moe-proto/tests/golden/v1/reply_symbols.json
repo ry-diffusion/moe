@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "symbols",
+    "data": {
+      "symbols": [
+        {
+          "path": "src/lib.rs",
+          "line": 12,
+          "text": "pub fn price() -> u64 {"
+        }
+      ],
+      "more": true
+    }
+  }
+}

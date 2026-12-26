@@ -344,12 +344,25 @@ mod tests {
         assert!(!here.asks());
         assert_eq!(does(&here.with_limit(8)), "Não muda nada agora: nenhum projeto usa este Mac.");
         let all = [on("/Vitrine", 4, 4, 2), on("/Loja", 3, 5, 3)];
-        let there = Machine { cpu_full: true, ..machine(7, 6, &all) };
-        assert_eq!(says(&there), ["Cheia: 7 workers, o limite é 6. Nenhum novo começa.", "Processador no máximo: mais workers só aumentam a fila."]);
+        let there = Machine {
+            cpu_full: true,
+            ..machine(7, 6, &all)
+        };
+        assert_eq!(
+            says(&there),
+            [
+                "Cheia: 7 agentes, o limite é 6. Nenhum novo começa.",
+                "Processador no máximo: mais agentes só aumentam a fila."
+            ]
+        );
         assert!(there.asks());
-        assert_eq!(does(&there.with_limit(8)), "Começa mais 1 worker.");
-        assert_eq!(does(&there.with_limit(20)), "Começam mais 2 workers.");
-        assert_eq!(does(&there.with_limit(0)), "Começam mais 2 workers.", "0 is no limit");
+        assert_eq!(does(&there.with_limit(8)), "Começa mais 1 agente.");
+        assert_eq!(does(&there.with_limit(20)), "Começam mais 2 agentes.");
+        assert_eq!(
+            does(&there.with_limit(0)),
+            "Começam mais 2 agentes.",
+            "0 is no limit"
+        );
     }
 
     #[test]
@@ -373,15 +386,39 @@ mod tests {
     fn a_limit_says_what_it_does_before_it_is_saved() {
         let shop = [on("/Vitrine", 4, 4, 2)];
         let m = machine(4, 4, &shop);
-        assert_eq!(does(&m.with_limit(8)), "Não muda nada agora: o Vitrine está no limite dele, 4 de 4.");
-        assert_eq!(does(&m.with_limit(2)), "Nenhum novo começa: já são 4 workers, e o limite fica em 2. Os que rodam continuam.");
-        assert_eq!(does(&m.with_project_limit("/Vitrine", 6)), "Não muda nada agora: este Mac está no limite, 4 de 4.");
+        assert_eq!(
+            does(&m.with_limit(8)),
+            "Não muda nada agora: o Vitrine está no limite dele, 4 de 4."
+        );
+        assert_eq!(
+            does(&m.with_limit(2)),
+            "Nenhum novo começa: já são 4 agentes, e o limite fica em 2. Os que rodam continuam."
+        );
+        assert_eq!(
+            does(&m.with_project_limit("/Vitrine", 6)),
+            "Não muda nada agora: este Mac está no limite, 4 de 4."
+        );
         let roomy = machine(4, 8, &shop);
-        assert_eq!(does(&roomy.with_project_limit("/Vitrine", 5)), "Começa mais 1 worker.");
-        assert!(matches!(roomy.with_project_limit("/Vitrine", 3), Effect::Over { running: 4, limit: 3 }));
+        assert_eq!(
+            does(&roomy.with_project_limit("/Vitrine", 5)),
+            "Começa mais 1 agente."
+        );
+        assert!(matches!(
+            roomy.with_project_limit("/Vitrine", 3),
+            Effect::Over {
+                running: 4,
+                limit: 3
+            }
+        ));
         let quiet = [on("/a", 1, 3, 0)];
-        assert_eq!(does(&machine(1, 4, &quiet).with_limit(6)), "Não muda nada agora: nenhum card espera vaga.");
-        assert_eq!(machine(1, 4, &quiet).with_project_limit("/a", 5), Effect::NobodyWaits);
+        assert_eq!(
+            does(&machine(1, 4, &quiet).with_limit(6)),
+            "Não muda nada agora: nenhuma issue espera vaga."
+        );
+        assert_eq!(
+            machine(1, 4, &quiet).with_project_limit("/a", 5),
+            Effect::NobodyWaits
+        );
         // The one that waits is held by its project, whatever another one does.
         let two = [on("/a", 2, 2, 1), on("/b", 1, 3, 0)];
         assert!(matches!(machine(3, 4, &two).with_limit(9), Effect::Held(Hold::Project { .. })));
@@ -390,15 +427,33 @@ mod tests {
     #[test]
     fn a_machine_with_room_says_how_much_and_warns_of_nothing() {
         let quiet = [on("/a", 2, 3, 0)];
-        assert_eq!(says(&machine(2, 4, &quiet)), ["Com vaga: 2 workers, o limite é 4."]);
-        assert_eq!(says(&machine(2, 0, &quiet)), ["Com vaga: 2 workers, sem limite."]);
-        assert_eq!(says(&machine(0, 4, &[on("/a", 0, 3, 0)])), ["Livre: nenhum worker agora, o limite é 4."]);
-        assert_eq!(says(&Machine { cpu_full: true, ..machine(2, 4, &quiet) }), ["Processador no máximo: mais workers só aumentam a fila."]);
+        assert_eq!(
+            says(&machine(2, 4, &quiet)),
+            ["Com vaga: 2 agentes, o limite é 4."]
+        );
+        assert_eq!(
+            says(&machine(2, 0, &quiet)),
+            ["Com vaga: 2 agentes, sem limite."]
+        );
+        assert_eq!(
+            says(&machine(0, 4, &[on("/a", 0, 3, 0)])),
+            ["Livre: nenhum agente agora, o limite é 4."]
+        );
+        assert_eq!(
+            says(&Machine {
+                cpu_full: true,
+                ..machine(2, 4, &quiet)
+            }),
+            ["Processador no máximo: mais agentes só aumentam a fila."]
+        );
         assert!(!machine(2, 4, &quiet).asks());
         assert!(!machine(4, 4, &[on("/a", 4, 4, 0)]).asks(), "full, and nobody waits");
         // An older Host does not say which projects there are: nothing is made up of it.
-        let old = Machine { projects: None, ..machine(0, 4, &[]) };
-        assert_eq!(says(&old), ["Livre: nenhum worker agora, o limite é 4."]);
+        let old = Machine {
+            projects: None,
+            ..machine(0, 4, &[])
+        };
+        assert_eq!(says(&old), ["Livre: nenhum agente agora, o limite é 4."]);
     }
 
     #[test]

@@ -3,10 +3,11 @@
 use moe_core::consequences::{Affected, Axis, Report};
 use moe_core::machines::{ProjectLoad, Usage};
 use moe_proto::{
-    AdrInfo, Adrs, Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command,
+    Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command,
     CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
     FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, ModelOpt,
-    PersonaRef, ProjectRules, ProtoError, Reason, Reply, StartState, WatcherView, Watchers,
+    PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, StartState, WatcherView,
+    Watchers,
 };
 
 use super::{PROJECTS, Scenario, ago, cards};
@@ -190,7 +191,6 @@ pub(super) struct Sheets {
     machines: Vec<MachineWorkers>,
     watchers: Vec<WatcherView>,
     council: Vec<CouncilDecisionView>,
-    adrs: Vec<AdrInfo>,
     rules: String,
 }
 
@@ -202,8 +202,8 @@ pub(super) fn is_of_sheets(cmd: &Command) -> bool {
             | Command::ListMachineWorkers
             | Command::ListWatchers { .. }
             | Command::ListCouncilDecisions { .. }
-            | Command::ListAdrs { .. }
-            | Command::GetAdr { .. }
+            | Command::ListProjectFiles { .. }
+            | Command::GetProjectFile { .. }
             | Command::GetProjectRules { .. }
             | Command::ListEngines
     )
@@ -250,11 +250,6 @@ impl Sheets {
             record: "O arquiteto e o cético concordaram; o operador pediu um aviso antes.".into(),
             overturned: id == 1,
         };
-        let adr = |number, title: &str| AdrInfo {
-            number,
-            title: title.into(),
-            status: "Accepted".into(),
-        };
         let sheets = Self {
             settings: BoardSettings {
                 base: Some("main".into()),
@@ -282,10 +277,6 @@ impl Sheets {
                 ),
                 decision(1, None, 300, "Usar uma biblioteca de datas?", "Não"),
             ],
-            adrs: vec![
-                adr(1, "O carrinho fica no servidor"),
-                adr(2, "Os preços são guardados em centavos"),
-            ],
             rules: "gates = \"cargo test\"\nmin_free_gb = 5\n".into(),
         };
         if !empty {
@@ -299,7 +290,6 @@ impl Sheets {
             machines: sheets.machines,
             watchers: vec![],
             council: vec![],
-            adrs: vec![],
             rules: String::new(),
         }
     }
@@ -324,20 +314,21 @@ impl Sheets {
                 decisions: self.council.clone(),
             }
             .into(),
-            Command::ListAdrs { .. } => Adrs {
-                adrs: self.adrs.clone(),
+            Command::ListProjectFiles { .. } => ProjectFiles {
+                files: FILES.map(String::from).into(),
+                more: false,
             }
             .into(),
-            Command::GetAdr { number, .. } => {
-                let one = self.adrs.iter().find(|a| a.number == *number);
-                let one = one.ok_or_else(|| {
-                    ProtoError::because(ErrorCode::NotFound, Reason::AdrNotFound, "no such ADR")
-                })?;
-                let markdown = format!(
-                    "## Contexto\n\nDuas telas mostravam totais diferentes.\n\n## Decisão\n\n{}.\n",
-                    one.title
-                );
-                Markdown { markdown }.into()
+            Command::GetProjectFile { path, .. } => {
+                let markdown = if path.ends_with(".md") {
+                    "# Os preços vêm do servidor\n\nDuas telas mostravam totais diferentes.\n\n## Decisão\n\nO servidor soma, e as telas só mostram.\n"
+                } else {
+                    "/// A loja.\npub fn total(itens: &[Item]) -> u64 {\n    itens.iter().map(|i| i.preco).sum()\n}\n"
+                };
+                Markdown {
+                    markdown: markdown.into(),
+                }
+                .into()
             }
             Command::GetProjectRules { .. } => ProjectRules {
                 text: self.rules.clone(),
@@ -649,3 +640,15 @@ pub(crate) fn section(s: &mut crate::app::State, now: f64, to: crate::board::Sec
     opens(s, now);
     crate::board::turn_settings(s, now, Some(to));
 }
+
+/// The files of the project of the example.
+const FILES: [&str; 8] = [
+    ".moe/skills/estilo.md",
+    "Cargo.toml",
+    "docs/adr/0001-uma-loja.md",
+    "docs/adr/0002-precos.md",
+    "docs/logbook/2026-12-26-noite.md",
+    "docs/specs/carrinho.md",
+    "src/loja.rs",
+    "src/loja/vitrine.rs",
+];

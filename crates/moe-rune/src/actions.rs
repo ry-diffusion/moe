@@ -111,7 +111,14 @@ const GITHUB_HERE: Need = Need {
     shown: true,
 };
 const BEFORE: Need = Need {
-    met: |s| !s.model.back.is_empty() || panel::page(s).is_some() || board::page(s).is_some(),
+    met: |s| {
+        !s.model.back.is_empty()
+            || s.inbox
+            || s.hub
+            || s.files.shelf.is_some()
+            || panel::page(s).is_some()
+            || board::page(s).is_some()
+    },
     why: "act-no-back",
     shown: false,
 };
@@ -1922,7 +1929,8 @@ pub static ACTIONS: &[Action] = &[
         &["back"],
         &[BEFORE],
         |s, tx| {
-            if !board::leave(s) && !panel::leave_page(s) {
+            let inbox = std::mem::take(&mut s.inbox) | std::mem::take(&mut s.hub);
+            if !board::leave(s) && !inbox && !crate::files::leave(s) && !panel::leave_page(s) {
                 s.send(tx.clock(), Event::Back);
             }
         },

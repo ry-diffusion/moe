@@ -164,7 +164,7 @@ impl Transcript {
                 }
             }
             "available_commands_update" => {
-                self.commands = merge_commands(&self.commands, &u["availableCommands"]);
+                self.commands = merge_commands(&self.commands, &u["availableCommands"]).into();
             }
             // Moe's own adapters only (Claude's compact_boundary).
             "compaction" => {

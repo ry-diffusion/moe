@@ -699,3 +699,26 @@ fn whether_the_files_can_go_back_is_what_the_host_says_last() {
     in_turn(&mut m, None);
     assert_eq!(m.copy_at(0), FilesCopy::Untold);
 }
+
+#[test]
+fn the_end_of_a_run_whose_card_is_here_has_no_row_of_its_own() {
+    use crate::fixture::kinds::{run as call, run_ended};
+    let mut m = with_queue(0, vec![ask("a"), Item::Tool(call("r1")), say("b")]);
+    let rows = |m: &Model| {
+        m.conversation()
+            .unwrap()
+            .1
+            .load
+            .shown()
+            .unwrap()
+            .rows()
+            .len()
+    };
+    assert_eq!(rows(&m), 3);
+    run(&mut m, 1.0, new(3, run_ended("r1")), 0);
+    assert_eq!(rows(&m), 3, "its card says it");
+    run(&mut m, 2.0, new(4, run_ended("r2")), 0);
+    assert_eq!(rows(&m), 4, "nothing else says it");
+    run(&mut m, 3.0, new(5, say("c")), 0);
+    assert_eq!(rows(&m), 5);
+}

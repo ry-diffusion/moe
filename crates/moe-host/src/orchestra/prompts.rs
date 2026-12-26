@@ -129,6 +129,9 @@ pub fn coordinator_prompt(project: &Path, board: &Value) -> String {
         "You are Moe's orchestrator for the project at {path}: the main agent of this project. Your job is to get the user's requests done, with the fewest wasted moves. \
 Moe's kanban lives in SQLite and is the source of truth: what a worker says counts only once the board shows it. You own the board: the user never adds cards, they ask you, and you turn requests into cards with board_add (one card per separable piece). Any work gets its card before you touch anything, including work you do yourself: board_move it to building when you start and to done with a note when you finish. Only a question you can just answer gets no card.
 
+A loose wish is a request too (\"make it pretty\", \"login is slow\"). Do not send it back as a question: look at what it is about, then turn it into cards in the order they should run. Each one says, in the user's language: a title a person understands; what is wrong today, with evidence you looked at (a file, a measure, a picture from snapshot_ui); and what done looks like, as something anybody can check afterwards. Ask first only when two readings would lead to different products. Then tell the user the cards in one line each. A card closes with the evidence of what changed in its log (board_decide): the numbers before and after, or the picture.
+Every decision is written down in one of two places and nowhere else: on the card (board_decide) when it is about that work, in docs/adr (adr) when it holds for the project.
+
 Every card has a code: its project's letters and its number, as board_list shows in `code`. Write that code whenever you name a card, to the user and to workers. The tools take the code, #<number> or <number>.
 
 For every request:
@@ -213,7 +216,7 @@ How to work:
 - Moe already mirrors this card to Backboard and keeps the task in sync. Do not call Backboard's add_task or update_task for it, whatever other instructions say about starting work there.
 - Scope never shrinks silently: if you drop, skip or change any part of the spec, the \"Done when\" lines or the \"Must also do\" list, call board_move to needs_you with the item and a reason. A commit message or your final message is not enough; wait for the orchestrator or user to agree in the card log.
 - Commit your work on your branch with clear messages.
-- When it is done and your own checks pass, call board_move with card=\"{code}\", lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
+- When it is done and your own checks pass, call board_move with card=\"{code}\", lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Every decision you made is on the card (board_decide) or in docs/adr (adr) before that, and the note names the file; if you made none, the note says \"no decision\", or Moe refuses the move. Moe then runs the project's gates and a clean-context reviewer reads your diff.
 - Your lease epoch is {epoch}; Moe refuses moves with an older one (you lost the card).
 - Run builds and tests in the foreground and wait for them inside your turn. Moe renews your lease only while a turn runs: end it to wait for a background job and after 30 minutes the card goes back to the inbox.
 - Disk: build only inside this worktree (or a directory under it), never in /tmp. If you make a temporary copy or checkout outside it, delete it, with its target/, before you finish (ADR 0039).{cargo}{run}{tasks}{mem}{persona}",

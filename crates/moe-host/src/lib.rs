@@ -72,6 +72,7 @@ pub mod queue;
 pub mod relay;
 pub mod read;
 pub mod platform;
+pub mod project_files;
 pub mod projects;
 pub mod plugin_glue;
 pub mod resources;

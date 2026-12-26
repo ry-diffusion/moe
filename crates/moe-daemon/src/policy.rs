@@ -64,6 +64,10 @@ pub fn need(c: &Command) -> Need {
         | Command::GetProjectRules { .. }
         | Command::ListAdrs { .. }
         | Command::GetAdr { .. }
+        // Card MOE-1263: what git ignores is neither listed nor read.
+        | Command::ListProjectFiles { .. }
+        | Command::GetProjectFile { .. }
+        | Command::FindSymbols { .. }
         | Command::GetGithubBoard { .. }
         // Card MOE-1175.
         | Command::ListMachineWorkers
@@ -307,6 +311,9 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::SetProjectRules { project, .. }
         | Command::ListAdrs { project }
         | Command::GetAdr { project, .. }
+        | Command::ListProjectFiles { project }
+        | Command::GetProjectFile { project, .. }
+        | Command::FindSymbols { project, .. }
         | Command::SetBaseBranch { project, .. }
         | Command::MigrateSessions { project, .. }
         | Command::GetGithubBoard { project }
@@ -397,6 +404,9 @@ mod tests {
             (Command::GetProjectRules { project: project() }, "project:/work/demo"),
             (Command::ListAdrs { project: project() }, "project:/work/demo"),
             (Command::GetAdr { project: project(), number: 7 }, "project:/work/demo"),
+            (Command::ListProjectFiles { project: project() }, "project:/work/demo"),
+            (Command::GetProjectFile { project: project(), path: "docs/plan.md".into() }, "project:/work/demo"),
+            (Command::FindSymbols { project: project(), query: "price".into() }, "project:/work/demo"),
             (Command::GetGithubBoard { project: project() }, "project:/work/demo"),
         ];
         let control = [

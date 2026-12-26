@@ -82,7 +82,7 @@ fn act(s: &State, k: &Kit, id: &str, strong: bool) -> Option<El> {
         let is = if strong {
             ButtonVariant::Submit
         } else {
-            ButtonVariant::Neutral
+            ButtonVariant::GhostMuted
         };
         b.variant(is)
             .disabled(off.is_some())

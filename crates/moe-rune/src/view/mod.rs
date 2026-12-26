@@ -4,9 +4,9 @@ use moe_kit::button::button;
 use moe_kit::containers::failure as failed;
 use moe_kit::controls::Tone;
 use moe_kit::dialog::{Notice, notice_action, notice_body, notice_close, notices};
-use moe_kit::motion::Moves;
+use moe_kit::motion::{self, Moves};
 use moe_kit::tree::summary;
-use moe_kit::{SP_2, SP_4};
+use moe_kit::{SP_2, SP_4, Width, width};
 use moe_proto::{PlanStatus, Reason, SessionInfo};
 use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
@@ -26,9 +26,13 @@ mod chin;
 pub(crate) mod composer;
 mod conversation;
 mod create;
+mod files;
 pub mod github;
 mod group;
+mod hub;
+mod inbox;
 mod panel;
+mod phone;
 mod plugins;
 mod progress;
 mod project;
@@ -45,6 +49,11 @@ pub(crate) use conversation::{rows_key, talk_key};
 pub(crate) use sidebar::arrows;
 pub(crate) use talk::{is_group, typed};
 
+/// Whether the page has no list beside it.
+fn alone(s: &State, k: &Kit) -> bool {
+    s.sidebar_hidden || width(k) != Width::Expanded
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.reduce_motion {
         cx.reduced_motion(true);
@@ -53,7 +62,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         feel: s.feel,
         reduced: s.reduce_motion || cx.is_reduced_motion(),
     };
-    let k = moe_kit::kit(settings::dark(s, cx.system_dark()), moves);
+    let mut k = moe_kit::kit(settings::dark(s, cx.system_dark()), moves);
+    let wide = Width::of(cx.window_size().0);
+    k.set_ext(wide);
+    let [above, _, under, _] = cx.safe_area();
     let high = |key| cx.layout_size(key).map_or(0.0, |[_, h]| h);
     let float = conversation::Float {
         glass: s.glass.pick(cx.system_reduced_transparency()),
@@ -65,30 +77,72 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let page = s.settings.page;
     let set = s.model.board.as_deref().zip(s.board.settings);
     let set = set.filter(|_| page.is_none() && crate::board::page(s).is_none());
-    let side = (!s.sidebar_hidden && page.is_none() && set.is_none())
+    let list = s.list && wide != Width::Expanded;
+    let side = (!alone(s, &k) && page.is_none() && set.is_none())
         .then(|| sidebar::sidebar(s, &k, &mut layer));
     let column = page.is_none().then(|| sidebar::rail(s, &k)).flatten();
+    let inside = if let Some(page) = page {
+        let page = settings::settings(s, &k, &mut layer, page);
+        motion::page(&k, page)
+    } else if let Some((of, on)) = set {
+        let page = sheets::project_settings(s, &k, &mut layer, of, on);
+        motion::page(&k, page)
+    } else if let Some(page) = card::page(s, &k, &mut layer, cx.window_size()) {
+        motion::page(&k, page)
+    } else if let Some(at) = s.model.focused().zip(s.files.shelf) {
+        let page = files::page(s, &k, &mut layer, at, cx.window_size());
+        motion::page(&k, page)
+    } else if let Some(of) = s.model.focused().filter(|_| s.inbox) {
+        let page = inbox::page(s, &k, &mut layer, of);
+        motion::page(&k, page)
+    } else if list {
+        let page = sidebar::sidebar(s, &k, &mut layer);
+        motion::page(&k, page)
+    } else if s.hub {
+        let page = hub::page(s, &k, &mut layer);
+        motion::page(&k, page)
+    } else if s.model.create.shown {
+        create::screen(s, &k, &mut layer)
+    } else if s.model.board.is_some() {
+        let page = board::board(s, &k, &mut layer);
+        motion::page(&k, page)
+    } else if s.model.conversation().is_none() {
+        let page = hub::page(s, &k, &mut layer);
+        motion::page(&k, page)
+    } else {
+        conversation::conversation(s, &k, &mut layer, float, cx.window_size())
+    };
+    // The settings have their own list beside their sheet.
+    let sheet = if page.is_some() || set.is_some() {
+        inside
+    } else {
+        moe_kit::containers::sheet(&k, column.is_none() && side.is_none(), inside)
+    };
     let base = row()
         .key("window")
         .w_full()
         .h_full()
-        .fill(k.c.bg_base)
+        .fill(k.c.bg_deep)
         .children(column)
         .children(side)
-        .child(if let Some(page) = page {
-            settings::settings(s, &k, &mut layer, page)
-        } else if let Some((of, on)) = set {
-            sheets::project_settings(s, &k, &mut layer, of, on)
-        } else if let Some(page) = card::page(s, &k, &mut layer, cx.window_size()) {
-            page
-        } else if s.model.create.shown {
-            create::screen(s, &k, &mut layer)
-        } else if s.model.board.is_some() {
-            board::board(s, &k, &mut layer)
-        } else {
-            conversation::conversation(s, &k, &mut layer, float, cx.window_size())
-        })
+        .child(
+            s.swipe
+                .page
+                .draw(&k, s.swipe.armed, sheet)
+                .on_wheel(crate::swipe::wheel),
+        )
         .children(group::column(s, &k, cx.window_size()));
+    let base = if wide == Width::Compact {
+        col()
+            .w_full()
+            .h_full()
+            .pt(above)
+            .fill(k.c.bg_base)
+            .child(base.grow(1.0).min_h(0.0))
+            .children(phone::places(s, &k, under))
+    } else {
+        base
+    };
     peek(s, &k, &mut layer);
     card::over(s, &k, &mut layer, cx.window_size());
     sheets::over(s, &k, &mut layer, cx.window_size());
@@ -467,8 +521,8 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Board(_)
         | Read::Watchers(_)
         | Read::Council(_)
-        | Read::Adrs(_)
-        | Read::Adr(..)
+        | Read::Files(_)
+        | Read::Source(..)
         | Read::Rules(_)
         | Read::Machines
         | Read::Engines

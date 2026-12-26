@@ -130,7 +130,13 @@ impl Host {
         {
             return m.clone();
         }
-        self.sessions.iter().find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models)).map_or_else(|| crate::session::default_models(agent), |s| s.models.clone())
+        self.sessions
+            .iter()
+            .find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models))
+            .map_or_else(
+                || crate::session::default_models(agent),
+                |s| s.models.to_vec(),
+            )
     }
 
     fn profile_label(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<String> {
@@ -272,7 +278,7 @@ impl Host {
             agent: s.agent,
             profile: s.profile_id.clone(),
             model: s.model.clone(),
-            models: s.models.clone(),
+            models: s.models.to_vec(),
             running: s.running,
             connecting: s.connecting,
             sleep_cut: s.sleep_cut,
@@ -334,7 +340,7 @@ impl Host {
         }
         s.agent = target_agent;
         s.profile_id = target_profile;
-        s.models = target_models;
+        s.models = target_models.into();
         s.model = target_model;
         s.effort = None;
         s.choice_dirty = false;

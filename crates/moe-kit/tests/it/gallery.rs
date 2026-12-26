@@ -5,7 +5,7 @@ use std::process::Command;
 
 use moe_kit::gallery::{Gallery, Overlay, Page, STATES, app};
 use moe_kit::motion::{Feel, Moves};
-use moe_kit::values::{IC_MD, LINE, RAD_LG, RAD_SM};
+use moe_kit::values::{IC_MD, LINE, RAD_SM, ROW_LIST, SP_3};
 use rune::{ElementInfo, Env, Runtime};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -408,7 +408,7 @@ fn a_press_leaves_a_ripple_where_it_was_and_none_with_reduce_motion() {
         }
         run(&mut rt, 2.0);
         assert!(!rt.animating(), "the ripple never ends");
-        assert!((get(&rt, "light-button-rest").radius - RAD_LG).abs() < 0.1);
+        assert!((get(&rt, "light-button-rest").radius - ROW_LIST / 2.0).abs() < 0.1);
     }
 }
 
@@ -439,7 +439,10 @@ fn the_wave_is_cut_by_the_round_corners_of_its_track() {
         .map(|i| f32::from_bits(i.fade[3]).abs())
         .collect();
     assert!(!radii.is_empty(), "no wave");
-    assert!(radii.iter().all(|r| (r - RAD_SM).abs() < 0.5), "{radii:?}");
+    assert!(
+        radii.iter().all(|r| (r - SP_3 / 2.0).abs() < 0.5),
+        "{radii:?}"
+    );
 }
 
 #[test]
@@ -525,7 +528,7 @@ fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() 
     assert!(
         (small.0 / rest.0 - 0.96).abs() < 0.005
             && (small.1 - RAD_SM).abs() < 0.5
-            && (rest.1 - RAD_LG).abs() < 0.5,
+            && (rest.1 - ROW_LIST / 2.0).abs() < 0.5,
         "it did not follow the press: {seen:?}"
     );
     // Past the value and back, on the way in and on the way out.
@@ -545,7 +548,7 @@ fn the_button_shrinks_and_springs_back_and_with_reduce_motion_does_not_travel() 
     assert!(
         !seen
             .iter()
-            .any(|s| s.1 > RAD_SM + 2.0 * LINE && s.1 < RAD_LG),
+            .any(|s| s.1 > RAD_SM + 2.0 * LINE && s.1 < ROW_LIST / 2.0),
         "the corners travelled: {seen:?}"
     );
 }

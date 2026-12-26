@@ -4,6 +4,8 @@
 use rune::{Beat, El, LoopSpec, Sequence, Spring, SpringPair, Transition, Vec2};
 use rune_kit::{Kit, KitExt};
 
+use crate::values::SP_2;
+
 /// The time a row says is looked at again this often.
 pub const CLOCK_EVERY: f64 = 30.0;
 
@@ -97,6 +99,14 @@ pub fn colour_slow() -> Spring {
 /// Comes and goes with nothing but transparency.
 pub(crate) fn fade() -> Transition {
     Transition::opacity().springs(SpringPair::new(colour_fast(), colour_fast()))
+}
+
+/// A page takes the place of another: it comes up a little, and the one that leaves only fades, so the eye goes to what is new.
+pub fn page(k: &Kit, e: El) -> El {
+    let comes = Transition::offset(0.0, SP_2).combined(Transition::opacity());
+    let base = moves(k).base();
+    let springs = SpringPair::new(base, colour_fast());
+    e.transition(Transition::asymmetric(comes, Transition::opacity()).springs(springs))
 }
 
 /// Grows from `anchor` (a fraction of its own size, which may be outside it) and goes back there.

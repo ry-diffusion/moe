@@ -139,8 +139,9 @@ pub enum Read {
     Watchers(String),
     /// What the council decided in this project, and the decisions it has on record.
     Council(String),
-    Adrs(String),
-    Adr(String, u32),
+    /// The files of this project, and the text of one of them.
+    Files(String),
+    Source(String, String),
     /// The rules of this project, as they are written.
     Rules(String),
     /// The workers of each machine.
@@ -256,12 +257,12 @@ impl Read {
             Read::Council(project) => Command::ListCouncilDecisions {
                 project: project.clone(),
             },
-            Read::Adrs(project) => Command::ListAdrs {
+            Read::Files(project) => Command::ListProjectFiles {
                 project: project.clone(),
             },
-            Read::Adr(project, number) => Command::GetAdr {
+            Read::Source(project, path) => Command::GetProjectFile {
                 project: project.clone(),
-                number: *number,
+                path: path.clone(),
             },
             Read::Rules(project) => Command::GetProjectRules {
                 project: project.clone(),
@@ -1225,8 +1226,8 @@ impl Model {
             }
             Read::Watchers(_)
             | Read::Council(_)
-            | Read::Adrs(_)
-            | Read::Adr(..)
+            | Read::Files(_)
+            | Read::Source(..)
             | Read::Rules(_)
             | Read::Machines
             | Read::Engines => self.sheets.begin(&read, attempt, now),
@@ -1970,8 +1971,8 @@ impl Model {
             }
             Read::Watchers(_)
             | Read::Council(_)
-            | Read::Adrs(_)
-            | Read::Adr(..)
+            | Read::Files(_)
+            | Read::Source(..)
             | Read::Rules(_)
             | Read::Machines
             | Read::Engines => self.sheets.finish(&read, attempt, answer),

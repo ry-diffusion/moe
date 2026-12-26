@@ -26,6 +26,8 @@ pub struct Form {
     /// `None` while the settings are closed.
     pub page: Option<Page>,
     last: Page,
+    /// On a phone: the page is on screen, and not the menu it is picked from.
+    pub(crate) inside: bool,
     pub find: TextEdit,
     /// The field whose menu is open, by its key.
     pub(crate) picking: Option<String>,

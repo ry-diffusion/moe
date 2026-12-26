@@ -6,8 +6,42 @@ use rune_kit::{Kit, State};
 use crate::button::pressable;
 use crate::motion::{moves, shake};
 use crate::values::{
-    DOT, GLYPH_LG, IC_MD, LINE, RAD_LG, RAD_ROW, ROW_LIST, ROW_TWO, SP_1, SP_2, SP_4,
+    DOT, GLYPH_LG, IC_MD, RAD_LG, RAD_MD, RAD_ROW, RAD_XS, ROW_LIST, ROW_TWO, SHEET_GAP, SP_1,
+    SP_2, SP_3, SP_4, roles,
 };
+
+/// The corners of one line of a segmented list: large at the two ends of it, small between two lines (`ListItem.kt`, androidx).
+pub fn segment(first: bool, last: bool) -> [f32; 4] {
+    let of = |end| if end { RAD_MD } else { RAD_XS };
+    [of(first), of(first), of(last), of(last)]
+}
+
+/// The page: a sheet with large corners over the window's own colour. `alone`: there is nothing at its left.
+pub fn sheet(k: &Kit, alone: bool, page: El) -> El {
+    // A phone has no room around it.
+    if crate::nav::width(k) == crate::nav::Width::Compact {
+        let sheet = row().key("sheet").w_full().grow(1.0).min_h(0.0);
+        return sheet.fill(k.c.bg_base).child(page);
+    }
+    let page = row()
+        .key("sheet")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .radius(RAD_LG)
+        .clip_rounded(RAD_LG)
+        .fill(k.c.bg_base)
+        .child(page);
+    col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .py(SHEET_GAP)
+        .pr(SHEET_GAP)
+        .pl(if alone { SHEET_GAP } else { 0.0 })
+        .child(page)
+}
 
 pub fn card(k: &Kit, content: El) -> El {
     col()
@@ -16,7 +50,6 @@ pub fn card(k: &Kit, content: El) -> El {
         .gap(SP_2)
         .radius(RAD_LG)
         .fill(k.c.layer_01)
-        .border(LINE, k.c.border_base)
         .motion(moves(k).base())
         .child(content)
 }
@@ -40,7 +73,7 @@ pub fn list_row(k: &Kit, list: &str, key: &str, r: ListRow) -> El {
         el().key("mark")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(RAD_ROW)
-            .fill(k.c.pressed)
+            .fill(roles(k).secondary_container)
             .matched(format!("{list}-mark"))
             .matched_in_place()
             .matched_motion(moves(k).fast())
@@ -72,8 +105,8 @@ pub fn list_row(k: &Kit, list: &str, key: &str, r: ListRow) -> El {
     let base = row()
         .w_full()
         .h(height)
-        .px(SP_2)
-        .gap(SP_2)
+        .px(SP_3)
+        .gap(SP_3)
         .items_center()
         .radius(RAD_ROW)
         .role("button")

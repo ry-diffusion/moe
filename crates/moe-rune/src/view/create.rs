@@ -41,7 +41,7 @@ pub(super) fn screen(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .truncate(),
     ];
     let bar = bar_of(s, k, layer, said, Vec::new());
-    let trouble = s.sidebar_hidden.then(|| crate::connection::bar(s, k));
+    let trouble = super::alone(s, k).then(|| crate::connection::bar(s, k));
     let trouble = trouble.flatten().map(|t| t.pt(SP_2));
     let c = &s.model.create;
     // Each stage is a column of its own, so no part of one is taken for a part of another.

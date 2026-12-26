@@ -422,7 +422,7 @@ fn is_locked(path: &Path) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Machine {
     pub cores: usize,
-    /// One-minute load average.
+    /// One-minute load average, or less when the processor has room (`pressure`).
     pub load: f64,
     /// Available RAM in bytes.
     pub free_ram: u64,
@@ -450,8 +450,51 @@ pub fn machine() -> Machine {
     {
         let mut sys = sysinfo::System::new();
         sys.refresh_memory();
-        Machine { cores: cores(), load: sysinfo::System::load_average().one, free_ram: available_ram(&sys) }
+        let load = pressure(sysinfo::System::load_average().one, in_use(), cores());
+        Machine {
+            cores: cores(),
+            load,
+            free_ram: available_ram(&sys),
+        }
     }
+}
+
+/// From this part of the processor in use on, it has nothing to give to one more task.
+const FULL: f64 = 0.85;
+
+/// The load average counts who waits for a disk too, and remembers a minute: it read 31 to 49 on ten cores with a quarter to half of them idle,
+/// and every heavy task waited for nothing. So it holds a task only while the processor is really in use; until that was measured, it is alone.
+#[cfg_attr(feature = "test-support", allow(dead_code))]
+fn pressure(load: f64, used: Option<f64>, cores: usize) -> f64 {
+    match used {
+        Some(used) if used < FULL => load.min(used * cores as f64),
+        _ => load,
+    }
+}
+
+/// The part of the processor in use in the last seconds. `None` until there are two readings.
+#[cfg(not(any(test, feature = "test-support")))]
+fn in_use() -> Option<f64> {
+    /// Shorter than this, the link at the end of a build would look like an idle machine.
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+    static LAST: std::sync::Mutex<Option<(sysinfo::System, std::time::Instant, Option<f64>)>> =
+        std::sync::Mutex::new(None);
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (sys, at, used) = last.get_or_insert_with(|| {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_cpu_usage();
+        (sys, std::time::Instant::now(), None)
+    });
+    if at.elapsed() >= WINDOW {
+        // What was read long ago says nothing of now: it only starts a new window.
+        let fresh = at.elapsed() < WINDOW * 6;
+        sys.refresh_cpu_usage();
+        *used = fresh.then(|| f64::from(sys.global_cpu_usage()) / 100.0);
+        *at = std::time::Instant::now();
+    }
+    *used
 }
 
 /// How busy the machine is, by the reading and the limit [`admit_load`] goes by. The disk is the caller's to read.
@@ -716,6 +759,14 @@ mod tests {
         assert_eq!(from_free_percent(16 << 30, 250), from_free_percent(16 << 30, 100), "clamped to 100");
         #[cfg(target_os = "macos")]
         assert!(crate::platform::memorystatus_level().is_some_and(|l| l <= 100), "the sysctl reads on this machine");
+    }
+
+    #[test]
+    fn a_high_load_with_an_idle_processor_holds_nothing() {
+        assert!(pressure(40.0, Some(0.6), 10) < 15.0, "four cores are idle");
+        assert_eq!(pressure(40.0, Some(0.95), 10), 40.0);
+        assert_eq!(pressure(40.0, None, 10), 40.0, "not measured yet");
+        assert_eq!(pressure(3.0, Some(0.6), 10), 3.0);
     }
 
     #[test]

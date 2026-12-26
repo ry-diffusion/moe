@@ -262,7 +262,7 @@ fn a_session_that_never_connected_picks_among_the_discovered_models() {
         h.discovered_models.insert(moe_acp::AgentKind::Codex, vec![found]);
         let s = one(h);
         s.agent = moe_acp::AgentKind::Codex;
-        s.models = moe_host::session::default_models(s.agent);
+        s.models = moe_host::session::default_models(s.agent).into();
     });
     let c = composer(&mut r, "1150-disc-1");
     let codex = c.engines.iter().find(|e| e.agent == "codex").unwrap();
@@ -290,7 +290,20 @@ fn a_session_migrates_only_to_what_exists() {
 fn moes_own_commands_are_listed_and_done() {
     let mut r = rig("1150-cmd", false);
     let dir = r.dir.join("proj-a");
-    first(&r, |s| s.t.commands = vec![moe_core::Cmd { name: "clear".into(), ..Default::default() }, moe_core::Cmd { name: "review".into(), description: "Reads the diff".into(), hint: String::new() }]);
+    first(&r, |s| {
+        s.t.commands = vec![
+            moe_core::Cmd {
+                name: "clear".into(),
+                ..Default::default()
+            },
+            moe_core::Cmd {
+                name: "review".into(),
+                description: "Reads the diff".into(),
+                hint: String::new(),
+            },
+        ]
+        .into()
+    });
     let c = composer(&mut r, "1150-cmd-1").commands;
     assert_eq!(c.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["clear", "remember", "map", "review"]);
     assert!(c.iter().all(|c| !c.description.is_empty() && !c.description.starts_with("cmd-")), "{c:?}");

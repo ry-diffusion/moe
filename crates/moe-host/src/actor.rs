@@ -238,8 +238,14 @@ impl Snapshot {
     }
 
     /// The models of the first live session of `agent` that has a real list.
-    pub fn session_models(&self, agent: moe_acp::AgentKind) -> Option<Vec<crate::session::ModelOpt>> {
-        self.sessions.iter().find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models)).map(|s| s.models.clone())
+    pub fn session_models(
+        &self,
+        agent: moe_acp::AgentKind,
+    ) -> Option<Vec<crate::session::ModelOpt>> {
+        self.sessions
+            .iter()
+            .find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models))
+            .map(|s| s.models.to_vec())
     }
 }
 

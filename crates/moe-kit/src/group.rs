@@ -18,7 +18,6 @@ pub fn members(k: &Kit, title: String, rows: Vec<El>) -> El {
         .pt(SP_3)
         .gap(SP_1)
         .fill(k.c.layer_01)
-        .border_sides([0.0, 0.0, 0.0, LINE], k.c.border_muted)
         .child(
             text(title)
                 .font(k.ty.text_small)

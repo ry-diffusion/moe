@@ -8,11 +8,11 @@ use moe_kit::controls::{Tone, field};
 use moe_kit::dialog::dialog;
 use moe_kit::feedback::skeleton;
 use moe_kit::menu::{Anchor, Choice, pick_one};
-use moe_kit::settings::{line, picker};
+use moe_kit::settings::picker;
 use moe_kit::talk::said;
 use moe_kit::{
-    DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, LINE, SET_MENU_W, SP_1, SP_2, SP_3,
-    SP_4, SP_5, SPEC_LINES, TALK_W, icons,
+    DECISION_LINES, DIALOG_CARD_W, ISSUE_SIDE, ISSUE_WORDS, PROP_W, ROW_LIST, SET_MENU_W, SP_1,
+    SP_2, SP_3, SP_4, SP_5, SPEC_LINES, TALK_W, Width, icons, width,
 };
 use moe_proto::{CardLogEntry, DesignRef, Lane};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
@@ -46,20 +46,45 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             }
         }
     });
-    let said = vec![
+    let compact = width(k) == Width::Compact;
+    let all = vec![
         words(project_name(s, &c.project), k.c.text_muted).shrink(),
         words("/".into(), k.c.text_faint),
         quiet(k, "card-issues", issues).px(SP_1),
         words("/".into(), k.c.text_faint),
         words(c.code.clone(), k.c.text_base),
     ];
+    // The arrow of a phone already goes to the issues.
+    let said = if compact {
+        all.into_iter().skip(4).collect()
+    } else {
+        all
+    };
     let name = i.t("act-close");
     let close = IconButton::new(&icons::X)
         .label(name.clone())
         .on_press(|s: &mut State| _ = crate::board::leave(s));
     let close = quiet_icon(k, "card-close", close).help(name);
-    let bar = bar_of(s, k, layer, said, vec![close]);
+    let turn = |key: &str, icon, name: &str, down| {
+        let name = i.t(name);
+        let there = crate::board::next(s, c.id, down).is_some();
+        let look = IconButton::new(icon)
+            .label(name.clone())
+            .disabled(!there)
+            .on_press(move |s: &mut State| crate::board::turn_page(s, down));
+        quiet_icon(k, key, look).help(name)
+    };
+    let ends = vec![
+        turn("card-before", &icons::CARET_UP, "card-before", false),
+        turn("card-after", &icons::CARET_DOWN, "card-after", true),
+    ];
+    let ends = ends
+        .into_iter()
+        .chain((!compact).then_some(close))
+        .collect();
+    let bar = bar_of(s, k, layer, said, ends);
     let title = look::title(k, c.title.clone()).wrap().w_full();
+    let title = look::same(k, &crate::board::key(c.id), title);
     let (words, props) = body(s, k, layer, c);
     let main = col().w_full().max_w(TALK_W).gap(SP_4).child(title);
     let side = crate::panel::area(s, window).0 >= ISSUE_SIDE + ISSUE_WORDS + ISSUE_WORDS;
@@ -72,7 +97,6 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
             .child(moe_kit::talk::part_name(k, i.t("card-props")))
             .children(props);
         let props = scrolls(props.key("card-side"));
-        let props = props.border_sides([0.0, 0.0, 0.0, LINE], k.c.border_muted);
         let main = main.children(words);
         let main = col()
             .grow(1.0)
@@ -92,7 +116,7 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         let main = col().w_full().padding(SP_4).items_center().child(main);
         scrolls(main.key("card-main")).grow(1.0)
     };
-    let trouble = s.sidebar_hidden.then(|| crate::connection::bar(s, k));
+    let trouble = super::alone(s, k).then(|| crate::connection::bar(s, k));
     let page = col()
         .key("card")
         .grow(1.0)
@@ -104,6 +128,13 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) 
         .children(trouble.flatten())
         .child(inside)
         .on_key(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
+            if s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))
+                && let Key::Text(c) = &ev.key
+                && ["j", "k"].contains(&c.as_str())
+            {
+                crate::board::turn_page(s, c.as_str() == "j");
+                return true;
+            }
             ev.key == Key::Escape
                 && s.surface.is_none_or(|o| matches!(o, Surface::Card(_)))
                 && crate::board::leave(s)
@@ -326,14 +357,20 @@ fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
     let title = i.t("card-state");
     let words = lane_name(s, c.lane);
     let inside = crate::board::is_inside(s, c);
-    let is_open =
-        s.surface == Some(Surface::Choose) && s.settings.picking.as_deref() == Some(STATE);
-    let trigger = picker(k, STATE, format!("{title}: {words}"), words, |b| {
-        b.disabled(inside).on_press(|s: &mut State| {
-            s.settings.picking = Some(STATE.into());
-            s.surface = Some(Surface::Choose);
-        })
-    });
+    let is_open = s.surface == Some(Surface::Choose)
+        && s.settings.picking.as_deref() == Some(crate::board::STATE);
+    let trigger = picker(
+        k,
+        crate::board::STATE,
+        format!("{title}: {words}"),
+        words,
+        |b| {
+            b.disabled(inside).on_press(|s: &mut State| {
+                s.settings.picking = Some(crate::board::STATE.into());
+                s.surface = Some(Surface::Choose);
+            })
+        },
+    );
     let choices = Lane::ALL.map(|lane| Choice {
         key: format!("lane-to-{}", lane.code()),
         label: lane_name(s, lane),
@@ -369,11 +406,44 @@ fn lanes(s: &State, k: &Kit, layer: &mut Vec<El>, c: &Card) -> El {
     col()
         .w_full()
         .gap(SP_1)
-        .child(line(k, title, None, Some(menu)))
+        .child(prop(k, title, menu))
         .children(why)
 }
 
-const STATE: &str = "card-state";
+/// Who does it. A press shows all that is theirs.
+fn who(s: &State, k: &Kit, c: &Card) -> El {
+    let i = &s.i18n;
+    let title = i.t("card-who");
+    let by = match crate::board::who(s, c) {
+        Some(name) => {
+            let look = Button::new(name.clone()).on_press({
+                let name = name.clone();
+                move |s: &mut State| {
+                    s.board.only = crate::board::Only::All;
+                    s.board.query = rune::TextEdit::new(&name);
+                    crate::board::leave(s);
+                }
+            });
+            quiet(k, "card-who", look).help(i.ta("card-who-all", &[("name", name.into())]))
+        }
+        None => text(i.t("card-who-none"))
+            .font(k.ty.ui)
+            .color(k.c.text_faint),
+    };
+    prop(k, title, by)
+}
+
+/// A property: its name, quiet, and beside it what it is.
+fn prop(k: &Kit, name: String, is: El) -> El {
+    let name = text(name).font(k.ty.small).color(k.c.text_faint);
+    row()
+        .w_full()
+        .min_h(ROW_LIST)
+        .gap(SP_2)
+        .items_center()
+        .child(name.truncate().w(PROP_W))
+        .child(row().grow(1.0).shrink().min_w(0.0).child(is))
+}
 
 /// The box of a decision.
 fn decision(s: &State, k: &Kit) -> El {
@@ -397,6 +467,9 @@ fn decision(s: &State, k: &Kit) -> El {
         .child(
             area.build(k)
                 .key(crate::board::DECISION)
+                // As tall as its button while it has one line.
+                .min_h(ROW_LIST)
+                .justify_center()
                 .grow(1.0)
                 .min_w(0.0),
         )
@@ -443,7 +516,15 @@ fn act(s: &State, k: &Kit, id: &'static str) -> Option<El> {
         .disabled(off.is_some())
         .on_press(press);
     let help = off.unwrap_or_else(|| a.help(&s.i18n));
-    Some(button(k, &format!("open-{id}"), look).help(help))
+    // One step is the next one; the others are there without calling.
+    let main = ["card-start", "card-integrate", "card-decide", "card-retry"];
+    let key = format!("open-{id}");
+    let drawn = if on || main.contains(&id) {
+        button(k, &key, look)
+    } else {
+        quiet(k, &key, look)
+    };
+    Some(drawn.help(help))
 }
 
 /// What there is to say about this read under what it shows: that it failed, or that it takes long.
@@ -483,7 +564,7 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
             .wrap()
             .w_full()
     };
-    let (mut out, mut props) = (Vec::new(), vec![lanes(s, k, layer, lean)]);
+    let (mut out, mut props) = (Vec::new(), vec![lanes(s, k, layer, lean), who(s, k, lean)]);
     let signs: Vec<El> = chips(s, k, lean)
         .into_iter()
         .chain(about(s, k, lean))
@@ -550,6 +631,12 @@ fn body(s: &State, k: &Kit, layer: &mut Vec<El>, lean: &Card) -> (Vec<El>, Vec<E
     if let Some(r) = &lean.consequences {
         out.push(consequences(s, k, r));
     }
+    // Only after a check that did not pass is there one to run again.
+    let log_of = open.and_then(|o| o.log.shown());
+    let last = log_of.and_then(|all| all.iter().rev().find(|e| is_check(e)));
+    if last.is_some_and(failed) {
+        props.extend(act(s, k, "card-retry").map(|b| row().child(b)));
+    }
     if let Some(open) = open {
         out.extend(log(s, k, lean.id, &open.log));
     }
@@ -592,8 +679,24 @@ fn moved(s: &State, e: &CardLogEntry) -> String {
         lane.map(|l| lane_name(s, l))
     };
     let both = e.text.split_once('→').filter(|_| e.kind == "move");
-    let both = both.and_then(|(from, to)| Some(format!("{} → {}", name(from)?, name(to)?)));
+    let both = both.and_then(|(from, to)| {
+        // Who moved it may have said why.
+        let (to, why) = to.split_once(':').unwrap_or((to, ""));
+        let moved = format!("{} → {}", name(from)?, name(to)?);
+        Some(match why.trim() {
+            "" => moved,
+            why => format!("{moved}. {why}"),
+        })
+    });
     both.unwrap_or_else(|| e.text.clone())
+}
+
+fn is_check(e: &CardLogEntry) -> bool {
+    matches!(e.kind.as_str(), "gate" | "pass" | "error")
+}
+
+fn failed(e: &CardLogEntry) -> bool {
+    is_check(e) && (e.kind == "error" || e.text.contains("failed"))
 }
 
 /// What somebody said, and not only what happened.
@@ -637,8 +740,8 @@ fn log(s: &State, k: &Kit, id: i64, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
     let whole = council.peek().is_some();
     let mut lines: Vec<El> = Vec::new();
     for e in all {
-        // The instructions a worker got are not something that happened to the card.
-        if e.kind == "brief" || (whole && e.kind == "council") {
+        // The instructions a worker got, and who holds the card inside Moe, are not something that happened to it.
+        if ["brief", "lease"].contains(&e.kind.as_str()) || (whole && e.kind == "council") {
             continue;
         }
         while let Some(d) = council.next_if(|d| d.at <= e.at) {
@@ -649,16 +752,12 @@ fn log(s: &State, k: &Kit, id: i64, of: &Fetch<Vec<CardLogEntry>>) -> Vec<El> {
             let words = said(k, Markdown::new(e.text.clone()), false);
             look::remark(k, when, kind(e), words)
         } else {
-            let checks = ["gate", "pass", "error"].contains(&e.kind.as_str());
-            let failed = checks && (e.kind == "error" || e.text.contains("failed"));
-            look::logged(k, when, kind(e), moved(s, e), failed)
+            look::logged(k, when, kind(e), moved(s, e), failed(e))
         });
     }
     lines.extend(council.map(|d| super::sheets::decided(s, k, d)));
-    let retry = act(s, k, "card-retry").map(|b| row().child(b));
     let part = look::part(k, "card-activity", i.t("card-activity"), lines)
         .gap(SP_3)
-        .children(retry)
         .child(decision(s, k));
     slow.into_iter().chain([part]).collect()
 }

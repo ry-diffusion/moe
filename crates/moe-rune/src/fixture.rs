@@ -23,7 +23,7 @@ use crate::talk::Mark;
 mod app;
 pub mod beside;
 pub mod board;
-mod kinds;
+pub(crate) mod kinds;
 mod panels;
 pub mod settings;
 pub use kinds::{asks_a_form, run, run_ended, tool, wants_to_run};
@@ -1891,7 +1891,7 @@ pub fn cards() -> Vec<CardView> {
 
 /// Unix seconds of this many minutes ago.
 fn ago(minutes: i64) -> i64 {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let since = moe_core::transcript::now().duration_since(std::time::UNIX_EPOCH);
     since.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0)) - minutes * 60
 }
 

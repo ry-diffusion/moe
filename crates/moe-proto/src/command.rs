@@ -438,6 +438,12 @@ pub enum Command {
     ListAdrs { project: String },
     /// One of them. Answered with `Markdown`.
     GetAdr { project: String, number: u32 },
+    /// The files of the project its repository knows (what git ignores is not there), as paths inside it.
+    ListProjectFiles { project: String },
+    /// The text of one of them. Answered with `Markdown`, whatever the text is.
+    GetProjectFile { project: String, path: String },
+    /// Where something with these letters in its name is declared in the source of the project.
+    FindSymbols { project: String, query: String },
 
     // The project as a whole (card #1125).
     /// The branch the project's work starts from and merges into: one git lists there.
@@ -766,7 +772,7 @@ impl Command {
         "list_devices", "revoke_device", "grant_scope", "ping",
         "get_card_log", "edit_card", "create_bundle", "edit_bundle", "list_design_frames", "link_design", "mark_design_seen", "list_watchers", "watch_pr", "pause_watcher", "remove_watcher",
         "get_board_settings", "start_card", "queue_card", "stop_card", "set_start_queue", "set_worker_limit", "set_global_worker_limit", "set_team_pick",
-        "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "set_base_branch", "migrate_sessions",
+        "integrate_card", "list_council_decisions", "get_project_rules", "set_project_rules", "list_adrs", "get_adr", "list_project_files", "get_project_file", "find_symbols", "set_base_branch", "migrate_sessions",
         "list_machine_workers", "set_machine_worker_limit", "list_engines",
         "get_composer", "find_in_session", "find_mentions", "list_tasks", "read_task_output", "list_places", "symbol_map", "fork_session_at", "rewind_session", "retry_message", "edit_message", "open_artifact",
         "cancel_task", "cancel_watch", "act_on_queued", "set_session_model", "set_perm_mode", "clear_session", "remember_rule", "set_task_place", "send_suggestion", "wake_session", "migrate_session",
@@ -873,6 +879,9 @@ impl Command {
             Command::SetProjectRules { .. } => "set_project_rules",
             Command::ListAdrs { .. } => "list_adrs",
             Command::GetAdr { .. } => "get_adr",
+            Command::ListProjectFiles { .. } => "list_project_files",
+            Command::GetProjectFile { .. } => "get_project_file",
+            Command::FindSymbols { .. } => "find_symbols",
             Command::SetBaseBranch { .. } => "set_base_branch",
             Command::MigrateSessions { .. } => "migrate_sessions",
             Command::ListMachineWorkers => "list_machine_workers",

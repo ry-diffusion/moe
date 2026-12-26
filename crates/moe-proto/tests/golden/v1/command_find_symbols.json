@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "find_symbols",
+  "data": {
+    "project": "/work/demo",
+    "query": "price"
+  }
+}

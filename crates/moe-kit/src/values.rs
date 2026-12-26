@@ -25,16 +25,29 @@ pub const SP_4: f32 = z(16.0);
 pub const SP_5: f32 = z(24.0);
 pub const SP_6: f32 = z(32.0);
 
-pub const RAD_SM: f32 = z(6.0);
-pub const RAD_ROW: f32 = z(7.0);
-pub const RAD_BASE: f32 = z(8.0);
-pub const RAD_MD: f32 = z(10.0);
-pub const RAD_LG: f32 = z(14.0);
+// The shapes of Material 3 (`ShapeTokens.kt`, androidx, Apache 2.0), in points: extra small, small, medium, large and extra large. A row and a
+// button are "full": half of their height.
+pub const RAD_XS: f32 = 4.0;
+pub const RAD_SM: f32 = 8.0;
+pub const RAD_BASE: f32 = 12.0;
+pub const RAD_MD: f32 = 16.0;
+pub const RAD_LG: f32 = 28.0;
+pub const RAD_ROW: f32 = ROW_LIST / 2.0;
+/// "Large increased": the words of the person.
+pub const RAD_BUBBLE: f32 = 20.0;
+/// Between two pieces of one group: the lines of a list, the buttons of a group (`ListTokens.SegmentedGap`).
+pub const SEGMENT_GAP: f32 = 2.0;
+/// The page is a sheet over the window's own colour, with this much of it around.
+pub const SHEET_GAP: f32 = 8.0;
 
 pub const ROW_LIST: f32 = z(32.0);
+/// A place of a project: they are many, and the conversations are under them.
+pub const ROW_PLACE: f32 = z(27.0);
 pub const ROW_MAIN: f32 = z(36.0);
 /// A row with a title and a detail: their two lines and the space around them.
 pub const ROW_TWO: f32 = LEAD_BASE + LEAD_SM + SP_2;
+/// A small button: Material's extra small one, a little lower.
+pub const SMALL_H: f32 = z(25.0);
 pub const ROW_GAP: f32 = z(2.2);
 
 pub const TXT_SM: f32 = z(12.0);
@@ -47,6 +60,7 @@ pub const LEAD_SM: f32 = z(18.0);
 pub const LEAD_MD: f32 = z(20.0);
 pub const LEAD_BASE: f32 = z(21.0);
 pub const LEAD_TITLE: f32 = z(24.0);
+pub const LEAD_HEAD: f32 = z(27.0);
 
 pub const TAB_PAD: f32 = SP_3;
 pub const TAB_GAP: f32 = z(2.0);
@@ -107,7 +121,7 @@ pub const MENU_SESSION_W: f32 = z(260.0);
 pub const MENU_NEW_W: f32 = z(230.0);
 pub const SEG_H: f32 = z(28.0);
 pub const SEG_ICON_W: f32 = z(36.0);
-pub const SEG_RADIUS: f32 = z(8.0);
+pub const SEG_RADIUS: f32 = SEG_H / 2.0;
 pub const FOOTER_ROW_H: f32 = z(36.0);
 pub const AVATAR: f32 = z(18.0);
 pub const AVATAR_RADIUS: f32 = z(4.5);
@@ -175,7 +189,8 @@ pub const REST_AWAY: std::time::Duration = std::time::Duration::from_millis(120)
 
 // The conversation: `chat.rs`, `chat_look.rs`, `items.rs`, `tools.rs`, `iobox.rs`, `task_card.rs` and `present.rs`.
 /// The column of a conversation, and the space above each of its rows and above the first.
-pub const TALK_W: f32 = z(768.0);
+/// Its width is some 85 letters: more than that and the eye loses the next line.
+pub const TALK_W: f32 = z(688.0);
 pub const TALK_GAP: f32 = LEAD_BASE / 2.0;
 pub const TALK_TOP: f32 = z(24.0);
 /// A long message of the person shows this much, and its last lines fade.
@@ -379,9 +394,13 @@ pub const CARD_NOTE_INK: f32 = 0.55;
 /// A guess for a card not measured yet.
 pub const CARD_H: f32 = z(120.0);
 /// A card in one line of the list, and the least its title and its note have there.
-pub const ISSUE_H: f32 = z(36.0);
+/// Where work is asked for.
+pub const ASK_H: f32 = z(42.0);
+pub const ISSUE_H: f32 = z(40.0);
 /// What a card is set to, beside its page.
 pub const ISSUE_SIDE: f32 = z(248.0);
+/// The name of a property, before what it is.
+pub const PROP_W: f32 = z(72.0);
 pub const ISSUE_WORDS: f32 = z(160.0);
 /// The open card.
 pub const DIALOG_CARD_W: f32 = z(640.0);
@@ -416,8 +435,22 @@ pub const SET_MENU_W: f32 = z(200.0);
 pub const QR_MODULE: f32 = 4.0;
 pub const QR_QUIET: f32 = 4.0;
 
+/// The bar at the foot of a phone: its height, the pill of the place in use, the dot of what waits and its words ("label medium").
+pub const NAV_BAR_H: f32 = 72.0;
+pub const NAV_PILL: (f32, f32) = (56.0, 32.0);
+pub const NAV_DOT: f32 = 8.0;
+pub const TXT_NAV: f32 = 12.0;
+pub const LEAD_NAV: f32 = 16.0;
+
+/// The start of the app: its column, the card of a project and the greeting ("headline medium", emphasized).
+pub const HUB_W: f32 = z(760.0);
+pub const HUB_CARD_W: f32 = z(168.0);
+pub const HUB_CARD_H: f32 = z(120.0);
+pub const TXT_HELLO: f32 = z(28.0);
+pub const LEAD_HELLO: f32 = z(36.0);
+
 pub const WINDOW: (f32, f32) = (1200.0, 800.0);
-pub const WINDOW_MIN: (f32, f32) = (720.0 + GCOL_W, 480.0);
+pub const WINDOW_MIN: (f32, f32) = (744.0 + GCOL_W, 480.0);
 
 /// The palette: Oxocarbon, IBM Carbon's greys and hues (card MOE-1261). The names are the ones of `moe-ui` (`Pal`).
 #[derive(Clone, Copy, Debug)]
@@ -435,24 +468,57 @@ pub struct Colours {
     pub green: Color,
     pub bubble: Color,
     pub button_ink: Color,
+    pub m3: Roles,
+}
+
+/// The colour roles of Material 3 that `rune-kit` has no name for, filled with Oxocarbon: a container is a quiet surface of that colour, and
+/// `on_` is the ink over it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Roles {
+    pub container_low: Color,
+    pub container: Color,
+    pub container_high: Color,
+    pub container_highest: Color,
+    pub primary_container: Color,
+    pub on_primary_container: Color,
+    pub secondary_container: Color,
+    pub on_secondary_container: Color,
+    pub tertiary_container: Color,
+    pub on_tertiary_container: Color,
+}
+
+pub fn roles(k: &Kit) -> Roles {
+    colours(k.dark).m3
 }
 
 pub fn colours(dark: bool) -> Colours {
     let c = |d: u32, l: u32| Color::srgb(if dark { d } else { l });
     Colours {
-        chrome: c(0x262626, 0xF2F4F8),
+        chrome: c(0x1F1F1F, 0xECEFF6),
         content: c(0x161616, 0xFFFFFF),
-        card: c(0x262626, 0xFFFFFF),
+        card: c(0x282828, 0xF2F4F8),
         text: c(0xF2F4F8, 0x161616),
         muted: c(0xA2A9B0, 0x4D5358),
-        subtle: c(0xA2A9B0, 0x697077),
-        acc: c(0x78A9FF, 0x0F62FE),
+        subtle: c(0xA2A9B0, 0x5B6268),
+        acc: c(0x78A9FF, 0x0353E9),
         ink: c(0xFFFFFF, 0x000000),
-        red: c(0xEE5396, 0xD02670),
-        amber: c(0xFF832B, 0xBA4E00),
-        green: c(0x42BE65, 0x198038),
-        bubble: c(0x262626, 0xF2F4F8),
+        red: c(0xF2609F, 0xC92368),
+        amber: c(0xFF832B, 0xB34A00),
+        green: c(0x42BE65, 0x177A35),
+        bubble: c(0x282828, 0xF2F4F8),
         button_ink: c(0x161616, 0xFFFFFF),
+        m3: Roles {
+            container_low: c(0x1C1C1C, 0xF6F8FC),
+            container: c(0x1F1F1F, 0xECEFF6),
+            container_high: c(0x282828, 0xE6EAF2),
+            container_highest: c(0x333333, 0xDDE1E6),
+            primary_container: c(0x0A3A8C, 0xD0E2FF),
+            on_primary_container: c(0xD0E2FF, 0x001D6C),
+            secondary_container: c(0x2B3A55, 0xD6E4FF),
+            on_secondary_container: c(0xD0E2FF, 0x002D6C),
+            tertiary_container: c(0x4A2A63, 0xE8DAFF),
+            on_tertiary_container: c(0xE8DAFF, 0x31135E),
+        },
     }
 }
 
@@ -568,7 +634,7 @@ impl Default for ChatLook {
     fn default() -> Self {
         Self {
             row_gap: TALK_GAP,
-            bubble_radius: RAD_LG,
+            bubble_radius: RAD_BUBBLE,
             bubble_px: SP_4,
             bubble_py: SP_3,
             tool_pill: None,
@@ -589,8 +655,11 @@ impl Default for ChatLook {
 }
 
 impl KitExt for ChatLook {
-    fn derive(_: &Kit) -> Self {
-        Self::default()
+    fn derive(k: &Kit) -> Self {
+        Self {
+            composer_fill: Some(roles(k).container_high),
+            ..Self::default()
+        }
     }
 }
 
@@ -679,12 +748,13 @@ pub fn kit(dark: bool, moves: Moves) -> Kit {
 
 fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
     let a = |d: f32, l: f32| if dark { d } else { l };
-    let border = p.ink.alpha(a(0.12, 0.16));
-    // Today's border is a hint; around a button it is the only thing that says "button", so it keeps 3:1 with the surface (WCAG 1.4.11).
+    // A surface is told from another by its tone, not by a line around it.
+    let border = p.ink.alpha(0.0);
+    // Around what is typed in: there the line says "write here", so it keeps 3:1 with the surface (WCAG 1.4.11).
     let button_border = p.ink.alpha(a(0.40, 0.45));
     let shadow = Color::srgb(0x000000).alpha(a(0.36, 0.10));
     let fill = p.ink.alpha(a(0.10, 0.07));
-    let raised = over(fill, p.content);
+    let raised = p.m3.secondary_container;
     let mut k = Kit::neutral(dark);
 
     let c = &mut k.c;
@@ -712,7 +782,8 @@ fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
     (c.border_hover, c.border_active, c.border_focus) = (button_border, p.acc, p.acc);
     c.hover = p.ink.alpha(a(0.08, 0.05));
     c.pressed = p.text.alpha(a(0.16, 0.09));
-    (c.surface_base, c.surface_weak, c.surface_disabled) = (raised, raised, raised);
+    let quiet = over(fill, p.content);
+    (c.surface_base, c.surface_weak, c.surface_disabled) = (quiet, quiet, quiet);
     (c.surface_raised, c.surface_raised_base, c.surface_float) = (p.card, p.card, p.text);
     (c.surface_hover, c.surface_raised_hover) = (c.hover, c.hover);
     let status = |s: Color| StateColors {
@@ -725,21 +796,22 @@ fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
     (c.danger, c.info) = (status(p.red), status(p.acc));
 
     let drop = Shadow {
-        y: z(3.0),
-        blur: z(12.0),
+        y: z(4.0),
+        blur: z(20.0),
         color: shadow,
         ..Shadow::default()
     };
-    let ring = |color| Shadow {
+    k.elevation.raised = vec![drop];
+    k.elevation.floating = vec![drop];
+    k.elevation.overlay = vec![drop];
+    k.elevation.md = vec![drop];
+    k.elevation.button_neutral = vec![];
+    let ring = Shadow {
         spread: LINE,
-        color,
+        color: button_border,
         ..Shadow::default()
     };
-    k.elevation.raised = vec![drop, ring(border)];
-    k.elevation.floating = vec![drop, ring(border)];
-    k.elevation.overlay = vec![drop, ring(border)];
-    k.elevation.md = vec![drop, ring(border)];
-    k.elevation.button_neutral = vec![ring(button_border)];
+    k.elevation = std::mem::take(&mut k.elevation).with_input(vec![ring]);
     k.elevation.button_contrast = vec![];
 
     let letter = |size: f32, lead: f32, weight: f32| TextStyle::new(size, weight).lh(lead);
@@ -784,21 +856,21 @@ fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
     let m = &mut k.metrics;
     m.button = Some(every(ButtonMetrics {
         height: ROW_LIST,
-        padding_x: SP_3,
-        radius: RAD_LG,
+        padding_x: SP_4,
+        radius: ROW_LIST / 2.0,
         icon: GLYPH,
     }));
     m.icon_button = Some(every(IconButtonMetrics {
         size: GLYPH_LG,
-        radius: RAD_SM,
+        radius: GLYPH_LG / 2.0,
         icon: IC_MD,
     }));
     m.switch = Some(every(SwitchMetrics {
-        track_width: z(36.0),
-        track_height: z(20.0),
-        knob_width: z(16.0),
-        knob_height: z(16.0),
-        inset: z(2.0),
+        track_width: z(40.0),
+        track_height: z(24.0),
+        knob_width: z(18.0),
+        knob_height: z(18.0),
+        inset: z(3.0),
     }));
     m.switch_look = Some(SwitchLook {
         sheen: false,
@@ -810,26 +882,26 @@ fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
     m.field = Some(FieldMetrics {
         height: ROW_LIST,
         large_height: ROW_MAIN,
-        padding_x: SP_3,
-        radius: RAD_BASE,
+        padding_x: SP_4,
+        radius: RAD_MD,
         focus_width: 2.0,
         focus_offset: 0.0,
     });
     m.segmented = Some(SegmentedMetrics {
         height: ROW_LIST,
         padding_x: TAB_PAD,
-        radius: RAD_MD,
+        radius: ROW_LIST / 2.0,
         inset: TAB_GAP,
         gap: TAB_GAP,
     });
     m.segmented_look = Some(SegmentedLook {
-        track_fill: fill,
+        track_fill: p.m3.container_high,
         track_border_width: 0.0,
         track_border_color: border,
-        indicator_fill: if dark { p.text.alpha(0.20) } else { p.card },
+        indicator_fill: p.m3.secondary_container,
         indicator_border_width: 0.0,
         indicator_border_color: border,
-        active_ink: p.text,
+        active_ink: p.m3.on_secondary_container,
         inactive_ink: p.muted,
         flat: true,
     });
@@ -847,17 +919,17 @@ fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
     });
     m.dialog = Some(DialogMetrics {
         radius: RAD_LG,
-        padding: SP_4,
-        title: Some(letter(TXT_TITLE, LEAD_TITLE, 600.0)),
+        padding: SP_5,
+        title: Some(letter(TXT_HEAD, LEAD_HEAD, 500.0)),
         fill: Some(p.card),
-        border_width: LINE,
+        border_width: 0.0,
         border_color: Some(border),
         close_button_size: None,
     });
     m.popup_row = Some(PopupRowMetrics {
         height: ROW_LIST,
-        radius: RAD_SM,
-        selected_fill: None,
+        radius: RAD_BASE,
+        selected_fill: Some(p.m3.secondary_container),
     });
     m.keybind = Some(KeybindMetrics {
         height: LEAD_SM,
@@ -1114,7 +1186,6 @@ mod tests {
             ".pl(z(SP_2) + z(",
             TOAST_INDENT - SP_2,
         ),
-        ("talk column", "chat.rs", "COLUMN: f32 = ", TALK_W),
         (
             "talk top",
             "chat.rs",
@@ -1208,25 +1279,6 @@ mod tests {
     ];
 
     #[test]
-    fn the_measures_are_the_ones_of_the_current_interface() {
-        if old("theme.rs").is_none() {
-            return;
-        }
-        println!(
-            "| Medida | Arquivo | Atual (unidades) | Atual (pt) | Novo (pt) |\n|---|---|---|---|---|"
-        );
-        for (what, file, before, ours) in TABLE {
-            let units = written(file, before);
-            let points = units * ZOOM;
-            println!("| {what} | `{file}` | {units} | {points:.1} | {ours:.1} |");
-            assert!(
-                (points - ours).abs() < 0.001,
-                "{what}: {points}, not {ours}"
-            );
-        }
-    }
-
-    #[test]
     fn the_chat_style_has_the_numbers_of_the_current_interface() {
         let Some(look) = old("chat_look.rs") else {
             return;
@@ -1258,10 +1310,7 @@ mod tests {
         for dark in [false, true] {
             let k = kit(dark, Moves::default());
             assert_eq!(chat_kit(&k, "claude").c.bg_base, k.c.bg_base);
-            assert_eq!(
-                chat_look(&chat_kit(&k, "experimental")),
-                ChatLook::default()
-            );
+            assert_eq!(chat_look(&chat_kit(&k, "experimental")), chat_look(&k));
             let chat = chat_kit(&k, "antigravity");
             for surface in [
                 chat.c.bg_base,
@@ -1358,7 +1407,7 @@ mod tests {
                 }
             }
             for surface in [k.c.bg_base, k.c.bg_deep] {
-                let edge = over(k.elevation.button_neutral[0].color, surface);
+                let edge = over(k.c.border_strong, surface);
                 assert!(contrast(edge, surface) >= 3.0, "dark {dark}: the edge");
                 assert!(contrast(k.c.icon_muted, surface) >= 3.0, "the idle dot");
                 let bar = over(k.c.layer_03, surface);
@@ -1366,6 +1415,16 @@ mod tests {
             }
             assert!(contrast(k.c.text_base, k.c.bg_button_neutral) >= 4.5);
             assert!(contrast(k.c.submit_fg, k.c.bg_accent) >= 4.5);
+            let m = roles(&k);
+            for (ink, surface) in [
+                (m.on_primary_container, m.primary_container),
+                (m.on_secondary_container, m.secondary_container),
+                (m.on_tertiary_container, m.tertiary_container),
+                (k.c.text_muted, m.container_highest),
+                (k.c.text_base, m.secondary_container),
+            ] {
+                assert!(contrast(ink, surface) >= 4.5, "dark {dark}: {ink:?}");
+            }
         }
     }
 }

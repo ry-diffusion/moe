@@ -12,10 +12,10 @@ use crate::icons;
 use crate::motion::{fade, grow_last, moves};
 use crate::values::{
     AVATAR, AVATAR_RADIUS, AVATAR_TEXT, CHAT_ICON, DOT_ROW, DROP_LINE, GCOL_DOT, GCOL_GLYPH,
-    GCOL_LOGO, GCOL_RING, GCOL_TILE, GLYPH, GLYPH_MD, Hue, IC_CARET, IC_XS, LINE, MARK_LEFT,
-    MARK_W, PAD_AGENT, PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON, PULSE, PULSE_PERIOD,
-    PULSE_STEPS, RAD_MD, RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY, ROW_AGENT, ROW_LIST,
-    SECTION_H, SP_1, SP_2, SP_3, SP_4, SP_5, SUMMARY_W, hue, initial_fill,
+    GCOL_LOGO, GCOL_RING, GCOL_TILE, GLYPH, GLYPH_MD, Hue, IC_CARET, IC_XS, LINE, PAD_AGENT,
+    PAD_MORE, PAD_SESSION, PICK_CHECK, PROJECT_ICON, PULSE, PULSE_PERIOD, PULSE_STEPS, RAD_BASE,
+    RAD_MD, RAD_ROW, RAD_SM, RESET_ICON, REST, REST_AWAY, ROW_AGENT, ROW_LIST, ROW_PLACE,
+    SECTION_H, SP_1, SP_2, SP_3, SP_4, SP_5, SUMMARY_W, hue, initial_fill, roles,
 };
 
 /// What a row says at a glance. Only the dot of what is at work moves, so a still window asks for no frame.
@@ -278,8 +278,11 @@ fn of_icon(file: &str) -> Hue {
         "terminal-window" => Hue::Green,
         "globe-simple" => Hue::Teal,
         "laptop" => Hue::Blue,
-        "tree-structure" => Hue::Purple,
-        "clock" => Hue::Orange,
+        "tree-structure" | "code" | "arrows-left-right" => Hue::Purple,
+        "bookmark-simple" => Hue::Pink,
+        "folder-simple" => Hue::Blue,
+        "lightning" => Hue::Orange,
+        "clock" | "archive" => Hue::Orange,
         _ => Hue::Cyan,
     }
 }
@@ -298,19 +301,13 @@ pub fn tree_row(
 ) -> El {
     let section = r.of == Of::Section;
     let mark = (r.selected && !r.picked).then(|| {
-        let bar = el()
-            .pin(Some(MARK_LEFT), Some(SP_2), None, Some(SP_2))
-            .w(MARK_W)
-            .radius(MARK_W / 2.0)
-            .fill(hue(k.dark, Hue::Pink));
         el().key("mark")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .radius(RAD_ROW)
-            .fill(k.c.pressed)
+            .fill(roles(k).secondary_container)
             .matched(format!("{list}-mark"))
             .matched_in_place()
             .matched_motion(moves(k).fast())
-            .child(bar)
             .a11y_hidden()
     });
     // How it is at rest, and with the pointer on the row.
@@ -321,7 +318,10 @@ pub fn tree_row(
         }
         Of::Project(_) => (k.ty.ui, k.c.text_base, k.c.text_base),
         Of::More => (k.ty.ui, k.c.text_faint, k.c.text_base),
-        _ if r.selected || r.picked => (k.ty.ui_medium, k.c.text_base, k.c.text_base),
+        _ if r.selected || r.picked => {
+            let on = roles(k).on_secondary_container;
+            (k.ty.ui_medium, on, on)
+        }
         _ => (k.ty.ui, k.c.text_muted, k.c.text_base),
     };
     let slot = |e: El| row().size(GLYPH_MD, GLYPH_MD).center().child(e);
@@ -354,7 +354,7 @@ pub fn tree_row(
                     .color(hue(k.dark, of_icon(file)))
                     .a11y_hidden()
             });
-            (ROW_LIST, SP_2, drawn.map(slot))
+            (ROW_PLACE, SP_2, drawn.map(slot))
         }
     };
     let before = if r.picked {
@@ -497,7 +497,7 @@ pub fn tree_row(
         k.overlay_state(base, State::Rest, false, true)
     };
     let base = if r.picked {
-        base.fill(k.c.pressed)
+        base.fill(roles(k).secondary_container)
             .border(LINE, k.c.text_accent.alpha(0.45))
     } else {
         base
@@ -580,14 +580,20 @@ pub enum Glyph<'a> {
 /// `press` puts on the tile what a press of it does: the dot beside it is not part of what is pressed.
 pub fn group_tile(k: &Kit, key: &str, t: Tile, press: impl FnOnce(El) -> El) -> El {
     let c = &k.c;
-    let ink = if t.on { c.bg_base } else { c.text_muted };
+    // The one in use is a colour and a squarer shape; the others are round.
+    let (ink, radius) = if t.on {
+        (roles(k).on_primary_container, RAD_BASE)
+    } else {
+        (c.text_muted, GCOL_TILE / 2.0)
+    };
     let glyph = match t.glyph {
         Glyph::Icon(drawn) => icon(drawn, GCOL_GLYPH).color(ink).a11y_hidden(),
         Glyph::Project(folder, image) => project_mark(k, folder, image, GCOL_LOGO),
     };
     let look = row()
         .size(GCOL_TILE, GCOL_TILE)
-        .radius(RAD_MD)
+        .radius(radius)
+        .motion(moves(k).fast())
         .items_center()
         .justify_center()
         .role("button")
@@ -597,9 +603,11 @@ pub fn group_tile(k: &Kit, key: &str, t: Tile, press: impl FnOnce(El) -> El) -> 
         .press_on_return()
         .child(glyph);
     let look = if t.on {
-        look.fill(c.text_base)
+        look.fill(roles(k).primary_container)
     } else {
-        look.fill(c.layer_03).hover_fill(c.pressed)
+        look.fill(c.layer_03)
+            .hover_fill(c.pressed)
+            .hover_radius(RAD_BASE)
     };
     let look = k.focus_ring(look, LINE, 0.0).help(t.name);
     let dot = t.waits.map(|waits| {

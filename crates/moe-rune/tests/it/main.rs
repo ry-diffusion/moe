@@ -20,6 +20,7 @@ mod session;
 mod settings;
 mod sheets;
 mod sidebar;
+mod swipe;
 mod talk;
 mod ui;
 mod values;

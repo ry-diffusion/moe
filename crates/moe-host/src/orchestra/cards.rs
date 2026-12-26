@@ -59,6 +59,20 @@ pub fn move_precheck(role: &str, caller_card: Option<i64>, id: i64, epoch: Optio
     Ok(())
 }
 
+/// Whether nobody said what was decided in this work: a decision is on the card or in `docs/`, and "none was made" is said too (ADR 0181).
+fn undecided(events: &[moe_db::CardEvent], note: Option<&str>) -> bool {
+    let said = note.unwrap_or_default().to_lowercase();
+    let in_note = ["docs/", "adr ", "no decision", "sem decis", "nenhuma decis"]
+        .iter()
+        .any(|w| said.contains(w));
+    !in_note
+        && !events
+            .iter()
+            .any(|e| e.kind == "decision" && !super::autopilot::is_bookkeeping_decision(&e.text))
+}
+
+const UNDECIDED: &str = "say what was decided first: board_decide on this card when it is about this work, or the adr tool when it holds for the project (then name the file in the note). If nothing was decided, write \"no decision\" in the note";
+
 /// The fenced write of a board move, one job on moe-io: the dependencies (when asked) after the lease check, then the move. Returns the card
 /// before and after.
 pub fn move_write(db: &mut moe_db::Db, role: &str, args: &MoveArgs) -> Result<Result<(Card, Card), String>, moe_db::DbError> {
@@ -75,7 +89,18 @@ pub fn move_write(db: &mut moe_db::Db, role: &str, args: &MoveArgs) -> Result<Re
     {
         return Ok(Err(e));
     }
-    let Ok(card) = db.move_card(args.id, &args.lane, args.epoch, args.note.as_deref()) else { return Ok(Err("move refused (stale lease epoch or bad lane)".to_string())) };
+    if role == "worker"
+        && args.lane == "validating"
+        && before.lane != "validating"
+        && undecided(&db.events(args.id)?, args.note.as_deref())
+    {
+        return Ok(Err(UNDECIDED.into()));
+    }
+    let Ok(card) = db.move_card(args.id, &args.lane, args.epoch, args.note.as_deref()) else {
+        return Ok(Err(
+            "move refused (stale lease epoch or bad lane)".to_string()
+        ));
+    };
     // Card #567: the orchestrator puts a card in building with no worker to do the work itself: it holds the card, so the lease tick leaves it alone.
     let card = if role == "coordinator" && args.lane == "building" && before.lane != "building" && db.hold_for_coordinator(args.id)?.is_some() { db.card(args.id)? } else { card };
     Ok(Ok((before, card)))
@@ -403,6 +428,59 @@ mod tests {
         assert!(super::wip_refusal(db.wip("p").unwrap(), 3, 0, 1).is_some());
         db.move_card(ids[0].0, "validating", Some(ids[0].1), None).unwrap();
         assert!(super::wip_refusal(db.wip("p").unwrap(), 3, 0, 1).is_none(), "a validating card frees its slot");
+    }
+
+    #[test]
+    fn a_worker_says_what_was_decided_before_the_checks() {
+        use super::{MoveArgs, UNDECIDED, move_write};
+        let mut db = moe_db::Db::memory().unwrap();
+        let mut said = |decision: Option<&str>, note: &str| {
+            let id = db
+                .add_card(&moe_db::NewCard {
+                    project: "p".into(),
+                    title: "c".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            let epoch = Some(
+                db.lease(
+                    id,
+                    &format!("s{id}"),
+                    None,
+                    None,
+                    std::time::Duration::from_secs(60),
+                )
+                .unwrap(),
+            );
+            decision
+                .into_iter()
+                .for_each(|d| db.log(id, "decision", d).unwrap());
+            let args = MoveArgs {
+                id,
+                lane: "validating".into(),
+                epoch,
+                note: Some(note.into()),
+                deps: None,
+            };
+            move_write(&mut db, "worker", &args)
+                .unwrap()
+                .map(|(_, c)| c.lane)
+        };
+        assert_eq!(said(None, "done").unwrap_err(), UNDECIDED);
+        assert_eq!(
+            said(Some("consequences acknowledged abc"), "done").unwrap_err(),
+            UNDECIDED,
+            "what Moe writes by itself is no decision"
+        );
+        assert_eq!(
+            said(Some("the list keeps its order"), "done").unwrap(),
+            "validating"
+        );
+        assert_eq!(said(None, "done. No decision.").unwrap(), "validating");
+        assert_eq!(
+            said(None, "done, see docs/adr/0002-x.md").unwrap(),
+            "validating"
+        );
     }
 
     #[test]

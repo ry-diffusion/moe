@@ -47,7 +47,7 @@ queue = "build"
 cmd = "./scripts/mac-build.sh ${args}"
 outputs = ["target/mac-build"]
 
-# dist/Moe.app: mac-build first, then assembled and signed here. Args: release, snapshot, rune (the new interface as the app, ADR 0177).
+# dist/Moe.app: mac-build first, then assembled and signed here. Args: release, snapshot, rune (the new interface as the app, ADR 0177), classic (with rune: compile the current one again too).
 [[task]]
 name = "bundle"
 # Not the bundle queue: that one holds a heavy slot of this Mac (ADR 0114), and assembling is light; compiling is mac-build's.

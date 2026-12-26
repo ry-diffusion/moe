@@ -430,7 +430,18 @@ pub(in crate::view) fn run_body(
         Body::Failed { .. } => Going::Failed,
         Body::Cancelled => Going::Stopped,
     };
-    let head = look::run_head(k, is, run.name, run.args, run.time).children(ends);
+    // One that ended well is one line: what matters is that it did, and what came of it.
+    let (result, ended) = match &run.body {
+        Body::Done { result } => (result.clone(), true),
+        Body::Cancelled => (Some(i.t("tasks-cancelled")), true),
+        _ => (None, false),
+    };
+    let time = [result, run.time].into_iter().flatten();
+    let time = Some(time.collect::<Vec<_>>().join(" · ")).filter(|t| !t.is_empty());
+    let head = look::run_head(k, is, run.name, run.args, time).children(ends);
+    if ended {
+        return look::run_line().key(key).child(head);
+    }
     let queue = |s: Option<Slots>| slots_of(k, &s?);
     let body = match run.body {
         Body::Running {
@@ -446,12 +457,11 @@ pub(in crate::view) fn run_body(
             let queues = [queue(own), queue(machine)].into_iter().flatten();
             Some(look::run_waits(k, why, queues.collect()))
         }
-        Body::Done { result } => result.map(|r| look::card_note(k, r, Some(1))),
+        Body::Done { .. } | Body::Cancelled => None,
         Body::Failed { errors, more } => (!errors.is_empty()).then(|| {
             let more = (more > 0).then(|| i.ta("task-card-more", &[("n", more.into())]));
             look::run_errors(k, errors, more)
         }),
-        Body::Cancelled => Some(look::card_note(k, i.t("tasks-cancelled"), Some(1))),
     };
     look::card_box(k).key(key).child(head).children(body)
 }

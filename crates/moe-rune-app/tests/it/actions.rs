@@ -30,7 +30,7 @@ use moe_rune::bare::Bare;
 use moe_rune::beside::Ask;
 use moe_rune::cards;
 use moe_rune::load::Load;
-use moe_rune::model::Event;
+use moe_rune::model::{Event, Read};
 use moe_rune::tree::{Filter, Tab, project_key, running, session_key};
 use moe_rune::writes::End;
 use rune::{Key, Mods};
@@ -1310,13 +1310,24 @@ fn sheets(p: &mut Person, dir: &Path) {
 
     p.starts("board-decisions");
     p.until("the decisions", |w| {
-        w.model.sheets.adrs.shown().is_some_and(|a| a.len() == 1)
-            && w.model.sheets.council.shown().is_some()
+        w.model.sheets.council.shown().is_some()
     });
-    p.w.adr(1);
+    // What the project decided is one of its files.
+    let of = p.w.model.board.clone().unwrap();
+    p.w.send(Event::Again(Read::Files(of.clone())));
+    let adr = |w: &Bare| {
+        let all = w.model.sheets.files.shown()?;
+        all.files
+            .iter()
+            .find(|f| f.starts_with("docs/adr/"))
+            .cloned()
+    };
+    p.until("the files", |w| adr(w).is_some());
+    let path = adr(&p.w).unwrap();
+    p.w.send(Event::Again(Read::Source(of, path)));
     p.until("one of them, whole", |w| {
-        let adr = w.model.sheets.adr.as_ref();
-        adr.is_some_and(|a| a.1.shown().is_some_and(|t| t.contains("No servidor")))
+        let file = w.model.sheets.file.as_ref();
+        file.is_some_and(|f| f.1.shown().is_some_and(|t| t.contains("No servidor")))
     });
     let decision = Command::CouncilOverturn { decision: 99 };
     p.w.send(Event::Write(decision));

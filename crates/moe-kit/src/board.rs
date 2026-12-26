@@ -1,21 +1,22 @@
 //! The board (`moe-ui`, `board_view.rs`): its lanes, its cards, what a card says of itself and the report of the consequences. The caller brings
 //! the words and what a press does.
 
-use rune::{El, Icon, TextStyle, col, el, icon, row, text};
+use rune::{Color, El, Icon, TextStyle, col, el, icon, row, text};
 use rune_kit::{Kit, State};
 
 use crate::button::pressable;
 use crate::check::LINE_OF_LIST;
+use crate::containers::segment;
 use crate::controls::{Tone, ink};
 use crate::icons;
 use crate::motion::{fade, moves};
 use crate::talk::part_name;
-use crate::tree::caret;
+use crate::tree::{caret, on_hover};
 use crate::values::{
-    BUNDLE_EDGE, CARD_NOTE_INK, DOT, DRAG_W, DROP_LINE, EMPTY_LINE, GLYPH, GLYPH_LG, HEAD_FILL,
-    Hue, IC_CARET, IC_SM, ISSUE_H, ISSUE_WORDS, LANE_FILL, LANE_W, LEAD_SM, LINE, PAUSED_W,
-    PICKED_FILL, RAD_LG, RAD_MD, RAD_SM, RESET_ICON, ROW_MAIN, RULE, SP_1, SP_2, SP_3, SP_4, SP_5,
-    TINT_LINE, TXT_HEAD, URGENT_LINE, hue,
+    ASK_H, BUNDLE_EDGE, CARD_NOTE_INK, DOT, DRAG_W, DROP_LINE, EMPTY_LINE, GLYPH, GLYPH_LG,
+    HEAD_FILL, Hue, IC_CARET, IC_SM, ISSUE_H, ISSUE_WORDS, LANE_FILL, LANE_W, LEAD_SM, LINE,
+    PAUSED_W, PICKED_FILL, RAD_BASE, RAD_LG, RAD_MD, RAD_SM, RESET_ICON, ROW_MAIN, RULE, SP_1,
+    SP_2, SP_3, SP_4, SP_5, TINT_LINE, TXT_HEAD, URGENT_LINE, hue, roles,
 };
 
 fn strong(font: TextStyle) -> TextStyle {
@@ -36,6 +37,13 @@ pub fn title(k: &Kit, said: String) -> El {
         .color(k.c.text_base)
         .truncate()
         .shrink()
+}
+
+/// The title of the card keyed `key`, wherever it is drawn: from its line to its page and back it is one thing that moves, and not another.
+pub fn same(k: &Kit, key: &str, title: El) -> El {
+    title
+        .matched(format!("title-{key}"))
+        .matched_motion(moves(k).base())
 }
 
 /// A round chip of a card: what it says and in which tone. [`Tone::Neutral`] is the quiet one.
@@ -117,12 +125,7 @@ pub fn lane_head(k: &Kit, key: &str, l: &Lane) -> El {
     let base = if strip {
         col().w_full().h_full().py(SP_3).px(SP_1).child(mark)
     } else {
-        row()
-            .w_full()
-            .h(ROW_MAIN)
-            .px(SP_3)
-            .border_sides([0.0, 0.0, LINE, 0.0], k.c.border_muted)
-            .child(mark)
+        row().w_full().h(ROW_MAIN).px(SP_3).child(mark)
     };
     let base = base
         .key(key.to_string())
@@ -130,7 +133,7 @@ pub fn lane_head(k: &Kit, key: &str, l: &Lane) -> El {
         .items_center()
         .children(l.folded.map(|f| caret(k, f)));
     let base = if l.calls {
-        base.fill(k.c.warning.fg.alpha(HEAD_FILL))
+        base.fill(k.c.warning.fg.alpha(HEAD_FILL)).radius(RAD_MD)
     } else {
         base
     };
@@ -302,6 +305,7 @@ pub fn card(k: &Kit, key: &str, tone: Tone, c: Card) -> El {
         .wrap()
         .max_lines(3)
         .w_full();
+    let title = same(k, key, title);
     let note = c.note.map(|n| {
         let words = small(n, k.c.text_muted).wrap().max_lines(2).w_full();
         row()
@@ -382,7 +386,30 @@ pub fn card(k: &Kit, key: &str, tone: Tone, c: Card) -> El {
 }
 
 /// A card in one line of a list; the ones of a bundle go under it. What the line has no room for is in the open card. Add `on_press`.
-pub fn issue(k: &Kit, key: &str, (mark, ended): (Option<Hue>, bool), c: Card) -> El {
+/// Where work is asked for: a pill with the words and the button that sends them (`SearchBarTokens.kt`, androidx).
+pub fn ask(k: &Kit, key: &str, field: El, send: Option<El>) -> El {
+    row()
+        .key(key.to_string())
+        .w_full()
+        .h(ASK_H)
+        .pl(SP_2)
+        .pr((ASK_H - GLYPH_LG) / 2.0)
+        .gap(SP_2)
+        .items_center()
+        .radius(ASK_H / 2.0)
+        .fill(roles(k).container_high)
+        .child(field.grow(1.0).min_w(0.0))
+        .children(send)
+}
+
+/// `ends`: it is the first of its list, and the last.
+pub fn issue(
+    k: &Kit,
+    key: &str,
+    (mark, ended): (Option<Hue>, bool),
+    ends_of: (bool, bool),
+    c: Card,
+) -> El {
     let small = |said: String, ink| text(said).font(k.ty.small).color(ink);
     let state = row()
         .w(IC_SM)
@@ -398,6 +425,7 @@ pub fn issue(k: &Kit, key: &str, (mark, ended): (Option<Hue>, bool), c: Card) ->
         .truncate()
         .min_w(ISSUE_WORDS / 2.0)
         .shrink();
+    let title = same(k, key, title);
     let note = c.note.map(|n| small(n, k.c.text_faint).truncate());
     let chips = bundle.into_iter().chain(c.chips);
     let chips = row()
@@ -422,6 +450,56 @@ pub fn issue(k: &Kit, key: &str, (mark, ended): (Option<Hue>, bool), c: Card) ->
             .children(engine)
             .child(small(w.state, ink).truncate().shrink())
     });
+    let fill = if c.picked {
+        roles(k).secondary_container
+    } else {
+        roles(k).container_low
+    };
+    let over = c.drop.map(|into| {
+        let line = el().key("drop").a11y_hidden();
+        let line = line.pin(Some(0.0), Some(0.0), Some(0.0), into.then_some(0.0));
+        if into {
+            line.radius(RAD_SM).border(DROP_LINE, k.c.text_accent)
+        } else {
+            line.h(DROP_LINE).fill(k.c.text_accent)
+        }
+    });
+    if crate::nav::width(k) == crate::nav::Width::Compact {
+        // A finger has nothing to rest on a line, and there is room for two: what it is, and what is said of it.
+        let title = title.max_lines(2);
+        let about = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(SP_2)
+            .items_center()
+            .child(small(c.code, k.c.text_faint).nowrap())
+            .child(chips)
+            .children(worker);
+        let words = col()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .gap(SP_1)
+            .child(title.w_full())
+            .child(about);
+        let inside = row()
+            .w_full()
+            .py(SP_3)
+            .gap(SP_3)
+            .items_center()
+            .child(state)
+            .child(words)
+            .children(c.more);
+        return line_of(
+            k,
+            key,
+            inside,
+            fill,
+            over,
+            ends_of,
+            (c.said, c.picked, c.saving),
+        );
+    }
     // Its own width is the least it has: with less than that beside it, what can be done goes to a line under it.
     let words = row()
         .w(ISSUE_WORDS)
@@ -437,22 +515,9 @@ pub fn issue(k: &Kit, key: &str, (mark, ended): (Option<Hue>, bool), c: Card) ->
     let ends = row()
         .gap(SP_1)
         .items_center()
-        .children(c.acts)
+        // The same words on every line are noise: they come with the pointer or the keyboard.
+        .children(c.acts.into_iter().map(on_hover))
         .children(c.more);
-    let fill = if c.picked {
-        k.c.text_accent.alpha(PICKED_FILL)
-    } else {
-        k.c.layer_01.alpha(0.0)
-    };
-    let over = c.drop.map(|into| {
-        let line = el().key("drop").a11y_hidden();
-        let line = line.pin(Some(0.0), Some(0.0), Some(0.0), into.then_some(0.0));
-        if into {
-            line.radius(RAD_SM).border(DROP_LINE, k.c.text_accent)
-        } else {
-            line.h(DROP_LINE).fill(k.c.text_accent)
-        }
-    });
     let inside = row()
         .w_full()
         .flex_wrap()
@@ -463,23 +528,47 @@ pub fn issue(k: &Kit, key: &str, (mark, ended): (Option<Hue>, bool), c: Card) ->
         .child(small(c.code, k.c.text_faint).nowrap())
         .child(words)
         .child(ends);
+    line_of(
+        k,
+        key,
+        inside,
+        fill,
+        over,
+        ends_of,
+        (c.said, c.picked, c.saving),
+    )
+}
+
+/// The piece of the list `inside` is on.
+fn line_of(
+    k: &Kit,
+    key: &str,
+    inside: El,
+    fill: Color,
+    over: Option<El>,
+    ends_of: (bool, bool),
+    (said, picked, saving): (String, bool, bool),
+) -> El {
     let base = row()
         .w_full()
         .min_h(ISSUE_H)
-        .px(SP_3)
+        .px(SP_4)
         .items_center()
-        .radius(RAD_SM)
+        .corners(segment(ends_of.0, ends_of.1))
+        .hover_radius(RAD_BASE)
+        .motion(moves(k).fast())
         .fill(fill)
         .role("button")
         .trace_name(LINE_OF_LIST)
-        .label(c.said)
-        .a11y_selected(c.picked)
-        .busy(c.saving)
+        .label(said)
+        .a11y_selected(picked)
+        .busy(saving)
         .focusable(true)
+        .hover_group()
         .press_on_return();
     let base = k.focus_ring_state(base, 2.0, -2.0, false);
     let base = k.overlay_state(base, State::Rest, false, true);
-    let line = base.child(k.disabled_dim(inside, c.saving)).children(over);
+    let line = base.child(k.disabled_dim(inside, saving)).children(over);
     pressable(key, line)
 }
 
@@ -643,6 +732,40 @@ pub fn axis(k: &Kit, name: String, level: u8, why: String) -> El {
         .wrap()
         .w_full();
     col().w_full().child(head).child(why)
+}
+
+/// Something that waits for the person: what it is, the last words of it and why it waits. Add `on_press`.
+pub fn notice(k: &Kit, key: &str, title: String, last: String, why: El) -> El {
+    let label = format!("{title}, {last}");
+    let title = text(title).font(k.ty.ui_medium).color(k.c.text_base);
+    let last = (!last.is_empty()).then(|| {
+        let words = text(last).font(k.ty.small).color(k.c.text_muted);
+        words.wrap().max_lines(2).w_full()
+    });
+    let words = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .gap(SP_1)
+        .child(title.truncate().w_full())
+        .children(last);
+    let line = row()
+        .w_full()
+        .px(SP_3)
+        .py(SP_2)
+        .gap(SP_3)
+        .items_center()
+        .radius(RAD_MD)
+        .fill(k.c.layer_01)
+        .role("button")
+        .trace_name(LINE_OF_LIST)
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .child(words)
+        .child(why);
+    let line = k.focus_ring_state(line, 2.0, -2.0, false);
+    pressable(key, k.overlay_state(line, State::Rest, false, true))
 }
 
 /// Something that was said of a card, whole.

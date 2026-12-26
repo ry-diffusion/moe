@@ -143,7 +143,7 @@ impl Host {
             self.discovered_models.entry(agent).or_insert_with(|| models.clone());
             for s in &mut self.sessions {
                 if s.agent == agent && is_placeholder_models(&s.models) {
-                    s.models.clone_from(&models);
+                    s.models = models.clone().into();
                 }
             }
         }
@@ -437,7 +437,7 @@ impl Host {
                 let (models, current) = parse_models(&result);
                 let agent = s.agent;
                 if !models.is_empty() {
-                    s.models.clone_from(&models);
+                    s.models = models.clone().into();
                 }
                 if agent == AgentKind::Agy {
                     s.choice_dirty = s.model.is_some() && s.model != current;

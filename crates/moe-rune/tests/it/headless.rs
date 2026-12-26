@@ -130,11 +130,29 @@ const EVERY_WAY: &[&str] = &[
     "board-columns",
 ];
 
+/// What a phone and a tablet upright have to show whole (MOE-1278).
+const PHONE: &[&str] = &[
+    "ready",
+    "list",
+    "board",
+    "card",
+    "conversation",
+    "question",
+    "permission",
+    "inbox",
+    "docs",
+    "settings-general",
+    "settings-inside",
+];
+
 /// The rules of every screen (`moe_kit::check`), in both themes; the smallest window is where things are cut and pushed out.
 fn keeps_the_rules(scene: &str, secs: f64) {
     let mut ways = vec![(WINDOW, false), (WINDOW_MIN, true)];
     if EVERY_WAY.contains(&scene) {
         ways.extend([(WINDOW, true), (WINDOW_MIN, false)]);
+    }
+    if PHONE.contains(&scene) {
+        ways.extend([((390.0, 844.0), true), ((744.0, 1024.0), false)]);
     }
     for (size, dark) in ways {
         let scenes = app(state(Scenario::Ready)).spec.scenes;
@@ -155,7 +173,15 @@ fn keeps_the_rules(scene: &str, secs: f64) {
 /// The screens in four parts, each a test: they run at once, and what changed can be drawn alone.
 fn part_of(scene: &str) -> &'static str {
     let starts = |all: &[&str]| all.iter().any(|w| scene.starts_with(w));
-    if starts(&["board", "sheet", "decision", "migrate", "one-project"]) {
+    if starts(&[
+        "board",
+        "inbox",
+        "docs",
+        "source",
+        "sheet",
+        "migrate",
+        "one-project",
+    ]) {
         "board"
     } else if starts(&["settings", "machines"]) {
         "settings"
@@ -407,6 +433,16 @@ fn every_state_is_drawn(of: &str) {
             "Entrada + card-at-40 + Espera EXA-40 + member-51 + paused-lane",
         ),
         (
+            "docs",
+            "3",
+            "file-in-docs/adr/0002-precos.md + O servidor soma",
+        ),
+        ("source", "3", "folder-in-docs + files-search"),
+        ("docs-empty", "3", "files-pick + docs/plans"),
+        ("list", "3", "session-s0"),
+        ("settings-inside", "3", "set-side"),
+        ("inbox", "3", "inbox-body + EXA-14 + inbox-asks"),
+        (
             "board-columns",
             "3",
             "Entrada + card-at-40 + Espera EXA-40 + Pacote + member-51 + paused-lane",
@@ -446,7 +482,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "board-refused",
             "3",
-            "O card não foi movido + A coluna em que o card está",
+            "A issue não foi movida + A coluna em que a issue está",
         ),
         ("panels", "3", "panel-tab-side + panel-close-activity"),
         (
@@ -610,12 +646,12 @@ fn every_state_is_drawn(of: &str) {
         (
             "machines-free",
             "3",
-            "Livre: nenhum worker agora, o limite é 4 + Processador 12% + Outros projetos (4)",
+            "Livre: nenhum agente agora, o limite é 4 + Processador 12% + Outros projetos (4)",
         ),
         (
             "machines-full",
             "3",
-            "Livre: nenhum projeto usa este Mac + Cheia: 7 workers, o limite é 6 + 4 rodando, 13 na fila + O que segura agora",
+            "Livre: nenhum projeto usa este Mac + Cheia: 7 agentes, o limite é 6 + 4 rodando, 13 na fila + O que segura agora",
         ),
         (
             "machines-full-open",
@@ -635,7 +671,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "machines-move",
             "3",
-            "set-sure-yes + 4 workers estão trabalhando",
+            "set-sure-yes + 4 agentes estão trabalhando",
         ),
         ("machines-offline", "3", "connection-trouble + set-skeleton"),
         (
@@ -691,19 +727,14 @@ fn every_state_is_drawn(of: &str) {
         ),
         ("sheet-watch-empty", "3", "watchers-none"),
         ("sheet-watch-no-answer", "11", "Lendo os PRs vigiados"),
-        (
-            "decisions",
-            "3",
-            "decision-2 + overturn-2 + Revertida + adr-1",
-        ),
-        ("decisions-empty", "3", "council-none + adrs-none"),
+        ("decisions", "3", "decision-2 + overturn-2 + Revertida"),
+        ("decisions-empty", "3", "council-none"),
         ("decisions-no-answer", "11", "Lendo as decisões do conselho"),
         (
             "decisions-failed",
             "3",
             "As decisões do conselho não foram lidas",
         ),
-        ("decision", "3", "0002 · Os preços + Duas telas mostravam"),
         (
             "migrate",
             "3",

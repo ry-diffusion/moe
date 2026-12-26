@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "project_files",
+    "data": {
+      "files": [
+        "docs/plan.md",
+        "src/lib.rs"
+      ],
+      "more": true
+    }
+  }
+}

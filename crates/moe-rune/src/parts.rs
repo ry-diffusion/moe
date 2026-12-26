@@ -10,6 +10,18 @@ const OTHERS: &[Part] = &[
     Part::new("card-close"),
     Part::new("card-issues"),
     Part::new("card-state"),
+    Part::new("board-pages"),
+    Part::new("nav-hub"),
+    Part::new("nav-issues"),
+    Part::new("nav-talks"),
+    Part::new("nav-search"),
+    Part::new("nav-up"),
+    Part::new("issues-clear"),
+    Part::new("card-who"),
+    Part::new("files-up"),
+    Part::new("files-close"),
+    Part::new("card-before"),
+    Part::new("card-after"),
     // The X of every dialog.
     Part::new("close"),
     // The questions and the dialogs.
@@ -178,6 +190,12 @@ const OTHERS: &[Part] = &[
 
 /// The same, one for each of many: how the key starts.
 const MANY: &[Part] = &[
+    // The start of the app: a conversation, a card or a project, and what can be begun there.
+    Part::theirs("hub-talk-"),
+    Part::theirs("hub-card-"),
+    Part::theirs("hub-chat-"),
+    Part::theirs("hub-project-"),
+    Part::new("hub-"),
     // The settings: the fields of a project, a plugin, a bot or a rule are called by it, and the rest have words of ours.
     Part::theirs("set-of-"),
     Part::theirs("set-page-"),
@@ -244,7 +262,6 @@ const MANY: &[Part] = &[
     // The sheets of the board and its decisions. The models have the names of their engines.
     Part::theirs("base-"),
     Part::theirs("pick-"),
-    Part::theirs("adr-"),
     Part::new("migrate-to-"),
     Part::new("overturn-"),
     Part::new("watcher-pause-"),
@@ -307,6 +324,11 @@ const MANY: &[Part] = &[
     Part::theirs("rail-"),
     Part::new("go-"),
     Part::theirs("team-"),
+    // What waits and what is read, by the names people gave.
+    Part::theirs("inbox-talk-"),
+    Part::theirs("inbox-card-"),
+    Part::theirs("file-in-"),
+    Part::theirs("folder-in-"),
     Part::new("tb-progress"),
     Part::theirs("tb-progress-x-"),
     Part::new("setup-copy-"),

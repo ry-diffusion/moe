@@ -59,7 +59,7 @@ fn a_limit_nobody_uses_says_that_it_changes_nothing() {
     assert!(says(&rt, "Livre: nenhum projeto usa este Mac."));
     assert!(says(
         &rt,
-        "Cheia: 7 workers, o limite é 6. Nenhum novo começa."
+        "Cheia: 7 agentes, o limite é 6. Nenhum novo começa."
     ));
     assert!(says(&rt, "4 rodando, 13 na fila"));
     // Nobody uses this Mac, so its list does not say that others do.
@@ -70,7 +70,7 @@ fn a_limit_nobody_uses_says_that_it_changes_nothing() {
         "Não muda nada agora: nenhum projeto usa este Mac."
     ));
     types(&mut rt, "workers-oficina/", "8");
-    assert!(says(&rt, "Começa mais 1 worker."));
+    assert!(says(&rt, "Começa mais 1 agente."));
     click(&mut rt, "set-open-oficina-/exemplo/proj-a");
     assert_eq!(rt.state.settings.page, None, "it is of the project");
     types(&mut rt, "limit-/exemplo/proj-a/", "6");
@@ -102,7 +102,7 @@ fn a_project_changes_machine_on_its_own_settings_and_asks_when_workers_are_at_wo
     click(&mut rt, &place("proj-a"));
     click(&mut rt, "set-pick-0");
     assert_eq!(host.wrote(), [], "it asks first");
-    assert!(says(&rt, "4 workers estão trabalhando. Eles não param"));
+    assert!(says(&rt, "4 agentes estão trabalhando. Eles não param"));
     click(&mut rt, "set-sure-yes");
     let home = |project: &str| Command::SetTaskPlace {
         project: project.into(),
@@ -113,7 +113,7 @@ fn a_project_changes_machine_on_its_own_settings_and_asks_when_workers_are_at_wo
     click(&mut rt, "settings-open");
     click(&mut rt, Page::Machines.key());
     assert!(get(&rt, "set-project-local-/exemplo/proj-a").is_some());
-    assert!(says(&rt, "Com vaga: 3 workers, o limite é 6."));
+    assert!(says(&rt, "Com vaga: 3 agentes, o limite é 6."));
 
     click(&mut rt, "set-others-oficina");
     click(&mut rt, "set-open-oficina-/exemplo/proj-c");

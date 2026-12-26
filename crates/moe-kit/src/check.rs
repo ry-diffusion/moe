@@ -169,7 +169,10 @@ impl<'a> Screen<'a> {
 
     /// Whether it is, on this axis, in something that scrolls.
     fn scrolls(&self, e: &'a ElementInfo, axis: usize) -> bool {
-        self.up(e).skip(1).any(|up| up.scroll_axes[axis])
+        self.up(e)
+            .skip(1)
+            // A conversation scrolls by its own rows.
+            .any(|up| up.scroll_axes[axis] || (axis == 1 && up.role == "log"))
     }
 
     fn text(&mut self, e: &'a ElementInfo) {

@@ -166,6 +166,34 @@ pub struct Adrs {
     pub adrs: Vec<AdrInfo>,
 }
 
+/// `ListProjectFiles`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectFiles {
+    pub files: Vec<String>,
+    /// There are more than were listed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
+/// `FindSymbols`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Symbols {
+    pub symbols: Vec<SymbolAt>,
+    /// There are more than were listed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
+/// One declaration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SymbolAt {
+    pub path: String,
+    /// From 1.
+    pub line: u32,
+    /// The line it is declared in, as it is written.
+    pub text: String,
+}
+
 /// Which sessions of the project `MigrateSessions` moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

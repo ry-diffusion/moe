@@ -98,7 +98,7 @@ fn runs_and_what_was_done_on_the_board_are_cards() {
         &rt,
         &["EXA-12 movido", "Medir a rolagem da lista", "Verificando"],
     );
-    says(&rt, &["Não deu pra mover card", "Movendo EXA-12…"]);
+    says(&rt, &["Não deu pra mover issue", "Movendo EXA-12…"]);
     says(&rt, &["Fazendo", "Pronto pra integrar", "conferido"]);
     says(
         &rt,

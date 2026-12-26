@@ -5,9 +5,9 @@
 use std::collections::BTreeMap;
 
 use moe_proto::{
-    AdrInfo, Adrs, BoardSettings, Command, CouncilDecisionView, CouncilDecisions, CouncilPick,
-    Engine, Engines, MachineWorkers, MachineWorkersList, Markdown, MigrateScope, ProjectRules,
-    Reply, SettingsValues, TeamPick, WatcherView, Watchers,
+    BoardSettings, Command, CouncilDecisionView, CouncilDecisions, CouncilPick, Engine, Engines,
+    MachineWorkers, MachineWorkersList, Markdown, MigrateScope, ProjectFiles, ProjectRules, Reply,
+    SettingsValues, TeamPick, WatcherView, Watchers,
 };
 use rune::TextEdit;
 use rune::machine::Attempt;
@@ -35,8 +35,8 @@ pub struct Sheets {
     pub watchers: Fetch<Vec<WatcherView>>,
     pub council: Fetch<Vec<CouncilDecisionView>>,
     pub rules: Fetch<String>,
-    pub adrs: Fetch<Vec<AdrInfo>>,
-    pub adr: Option<(u32, Fetch<String>)>,
+    pub files: Fetch<ProjectFiles>,
+    pub file: Option<(String, Fetch<String>)>,
     /// These two are of the Host, whatever the project.
     pub machines: Fetch<Vec<MachineWorkers>>,
     pub engines: Fetch<Vec<Engine>>,
@@ -72,14 +72,15 @@ impl Sheets {
                 self.about(p);
                 self.rules.begin(attempt, now, quiet);
             }
-            Read::Adrs(p) => {
+            Read::Files(p) => {
                 self.about(p);
-                self.adrs.begin(attempt, now, quiet);
+                self.files.begin(attempt, now, quiet);
             }
-            Read::Adr(p, number) => {
+            Read::Source(p, path) => {
                 self.about(p);
-                let same = self.adr.take().filter(|a| a.0 == *number);
-                let (_, text) = self.adr.insert(same.unwrap_or((*number, Fetch::default())));
+                let same = self.file.take().filter(|f| f.0 == *path);
+                let new = || (path.clone(), Fetch::default());
+                let (_, text) = self.file.insert(same.unwrap_or_else(new));
                 text.begin(attempt, now, quiet);
             }
             _ => {}
@@ -119,18 +120,14 @@ impl Sheets {
                 let text = answer.and_then(decode::<ProjectRules>).map(|r| r.text);
                 self.rules.load.finish(attempt, text)
             }
-            Read::Adrs(_) => {
-                let all = answer.and_then(decode::<Adrs>).map(|a| {
-                    let mut all = a.adrs;
-                    all.sort_by_key(|a| std::cmp::Reverse(a.number));
-                    all
-                });
-                self.adrs.load.finish(attempt, all)
+            Read::Files(_) => {
+                let all = answer.and_then(decode::<ProjectFiles>);
+                self.files.load.finish(attempt, all)
             }
-            Read::Adr(..) => {
+            Read::Source(..) => {
                 let text = answer.and_then(decode::<Markdown>).map(|m| m.markdown);
-                let adr = self.adr.as_mut();
-                adr.is_some_and(|a| a.1.load.finish(attempt, text))
+                let file = self.file.as_mut();
+                file.is_some_and(|f| f.1.load.finish(attempt, text))
             }
             _ => false,
         }
@@ -138,8 +135,8 @@ impl Sheets {
 
     pub(crate) fn tick(&mut self, now: f64) -> bool {
         let project = self.watchers.tick(now) | self.council.tick(now) | self.rules.tick(now);
-        let adrs = self.adrs.tick(now) | self.adr.as_mut().is_some_and(|a| a.1.tick(now));
-        project | adrs | self.machines.tick(now) | self.engines.tick(now)
+        let files = self.files.tick(now) | self.file.as_mut().is_some_and(|f| f.1.tick(now));
+        project | files | self.machines.tick(now) | self.engines.tick(now)
     }
 
     pub(crate) fn due(&self) -> Option<f64> {
@@ -147,8 +144,8 @@ impl Sheets {
             self.watchers.due(),
             self.council.due(),
             self.rules.due(),
-            self.adrs.due(),
-            self.adr.as_ref().and_then(|a| a.1.due()),
+            self.files.due(),
+            self.file.as_ref().and_then(|f| f.1.due()),
             self.machines.due(),
             self.engines.due(),
         ];
@@ -158,21 +155,18 @@ impl Sheets {
     /// What did not come because there was no connection.
     pub(crate) fn lost(&self) -> Vec<Read> {
         let of = self.of.clone().unwrap_or_default();
-        let adr = self.adr.as_ref();
+        let file = self.file.as_ref().filter(|f| f.1.load.is_offline());
+        let file = file.map(|f| Read::Source(of.clone(), f.0.clone()));
         let all = [
+            (self.files.load.is_offline(), Read::Files(of.clone())),
             (self.machines.load.is_offline(), Read::Machines),
             (self.engines.load.is_offline(), Read::Engines),
             (self.watchers.load.is_offline(), Read::Watchers(of.clone())),
             (self.council.load.is_offline(), Read::Council(of.clone())),
-            (self.rules.load.is_offline(), Read::Rules(of.clone())),
-            (self.adrs.load.is_offline(), Read::Adrs(of.clone())),
-            (
-                adr.is_some_and(|a| a.1.load.is_offline()),
-                Read::Adr(of, adr.map_or(0, |a| a.0)),
-            ),
+            (self.rules.load.is_offline(), Read::Rules(of)),
         ];
         let lost = all.into_iter().filter(|(lost, _)| *lost);
-        lost.map(|(_, read)| read).collect()
+        lost.map(|(_, read)| read).chain(file).collect()
     }
 
     /// What the Host did, from its answer to the command.
@@ -425,11 +419,6 @@ impl Default for Migrate {
     }
 }
 
-/// Whether it is about the board of the connection in use.
-pub(crate) fn is_about(open: Surface) -> bool {
-    matches!(open, Surface::Adr(_))
-}
-
 /// Reads again what this part of the settings of the project shows.
 pub(crate) fn read(s: &mut State, now: f64, of: Section) {
     let Some(project) = s.model.board.clone() else {
@@ -453,19 +442,11 @@ pub(crate) fn read(s: &mut State, now: f64, of: Section) {
         Section::Base => vec![settings, Read::Branches(project)],
         Section::Rules => vec![Read::Rules(project)],
         Section::Watch => vec![Read::Watchers(project)],
-        Section::Decisions => vec![Read::Council(project.clone()), Read::Adrs(project)],
+        Section::Decisions => vec![Read::Council(project)],
         Section::About => vec![],
     };
     for read in all {
         s.send(now, Event::Again(read));
-    }
-}
-
-/// A decision of the project, whole.
-pub(crate) fn show_adr(s: &mut State, now: f64, number: u32) {
-    s.surface = Some(Surface::Adr(number));
-    if let Some(of) = s.model.board.clone() {
-        s.send(now, Event::Again(Read::Adr(of, number)));
     }
 }
 

@@ -12,7 +12,7 @@ use rune_kit::{
 
 use crate::button::{pressable, quiet, springy};
 use crate::check::CUT;
-use crate::floating::{box_surface, surface};
+use crate::floating::box_surface;
 use crate::icons;
 use crate::motion::{grow, grow_last, moves};
 use crate::values::*;
@@ -374,7 +374,7 @@ pub fn offered<S: 'static>(
             }
         })
         .child(list);
-    let card = surface(k, card);
+    let card = box_surface(k, card);
     let card = match k.elevation.raised.first() {
         Some(s) => card.shadow(s.y, s.blur, s.color),
         None => card,
@@ -397,7 +397,7 @@ pub fn strip(k: &Kit, lines: Vec<El>) -> El {
         .radius(RAD_LG)
         .border(LINE, k.c.border_base)
         .children(lines);
-    above(surface(k, strip))
+    above(box_surface(k, strip))
 }
 
 /// The row under the box, always one line: the facts of where the conversation is, the buttons beside them, and at the end what runs it. What
