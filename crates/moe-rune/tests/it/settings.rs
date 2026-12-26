@@ -330,6 +330,21 @@ fn all(page: Page) -> Vec<One> {
                 },
             ),
             (
+                &[("web/phone", "Mac.example.ts.net/")],
+                &["set-phone-save"],
+                Command::SetWebAccess {
+                    access: WebAccess {
+                        enabled: true,
+                        origins: vec![
+                            "https://mac.example.ts.net".into(),
+                            "https://example.com".into(),
+                            "https://b.example.com".into(),
+                        ],
+                        hosts: vec!["mac.example.ts.net".into()],
+                    },
+                },
+            ),
+            (
                 &[],
                 &["set-remote-accept", "set-sure-yes"],
                 Command::SetRemoteAccess { on: false },
@@ -576,12 +591,13 @@ fn on_another_computer_everything_is_there_and_off_with_one_reason() {
         let on: Vec<_> = controls(&there)
             .into_iter()
             .filter(|e| !e.disabled && (e.role != "textbox" || e.focusable))
-            // A list that opens is read, and changes nothing.
+            // A list that opens is read, and what is copied is too: neither changes anything.
             .filter(|e| {
                 let key = e.key.as_deref().unwrap_or_default();
                 !key.starts_with("set-others-")
                     && !key.starts_with("set-tasks-")
                     && !key.starts_with("set-open-")
+                    && key != "set-phone-copy"
             })
             .collect();
         assert!(on.is_empty(), "{page:?}: {on:#?}");

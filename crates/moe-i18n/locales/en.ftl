@@ -419,8 +419,8 @@ m-board = Project Board
 m-restart = Restart Moe
 sys-orchestrator = Orchestrator instructions
 sys-worker = Card brief
-board-empty = Nothing on the board yet
-board-empty-hint = Talk to the orchestrator (Orchestrator, right under the project). It decides the issues, splits the work and puts workers on it in their own worktrees; whatever needs you shows up in "Needs you".
+board-empty = No issues yet
+board-empty-hint = Ask in your own words, in the bar of this page. The orchestrator makes issues of it, puts agents to work and calls you only when it must.
 orch-off = Orchestrator off
 orch-off-hint = starts by itself when you ask for something
 orch-starting = Starting the orchestrator…
@@ -985,8 +985,8 @@ watcher-state-paused = paused
 watcher-state-ended = ended
 
 # Settings → Remote access (card #546, ADR 0064)
-set-remote = Remote
-set-remote-page = Remote
+set-remote = Remote access
+set-remote-page = Remote access
 set-remote-hint = Lets paired devices reach this Moe through a port on this machine only (127.0.0.1): use an SSH tunnel or Tailscale. It is off every time Moe starts and turns on only after Touch ID or your password.
 set-remote-warning = A device with the Control scope can run commands on this machine. Pair only devices you trust.
 set-remote-pair = Pair device…
@@ -1036,6 +1036,14 @@ set-pair-control = Control
 set-pair-control-d = chats, sends files and runs commands on this machine
 set-pair-read = Read
 set-pair-read-d = only follows the sessions and the board
+set-pair-open = Point the phone's camera, or open the address, and type the code
+set-phone-title = On a phone
+set-phone-hint = It needs Tailscale, with the same account, on this computer and on the phone. Nobody outside of your network gets here.
+set-phone-1 = 1. In this computer's Terminal, only once:
+set-phone-2 = 2. Paste the https address it showed:
+set-phone-3 = 3. Pair a device, up here, and turn on "Accept connections". On the phone's page, "Add to Home Screen" makes Moe an app.
+set-phone-at = Address of this Moe on the phone
+set-phone-use = Use this address
 set-pair-point = On the device, point the camera or type the code
 set-pair-copy = Copy the code
 set-pair-expires = expires in { $left }
@@ -2736,6 +2744,7 @@ shelf-logbook-about = What happened, day by day, in docs/logbook.
 shelf-state-machines-about = The states of each part of the project, in docs/state-machines.
 shelf-source-about = The files git knows. What it ignores is not here.
 shelf-skills-about = What agents know how to do in this project, in .moe/skills.
+files-nothing = Nothing here yet
 files-pick = Pick a file
 files-search = Find a file
 files-none = No file with these words.
@@ -2941,6 +2950,7 @@ hub-hello = Home
 hub-morning = Good morning, { $name }
 hub-afternoon = Good afternoon, { $name }
 hub-evening = Good evening, { $name }
+hub-looking = Looking for what waits for you…
 hub-now = { $waits ->
     [0] Nothing waits for you
     [one] 1 thing waits for you
@@ -2969,3 +2979,21 @@ hub-calls = { $n ->
 nav-list = Conversations
 nav-search = Search
 nav-up = Back
+
+# The code in the search (MOE-1277).
+rune-symbols = Code
+file-from = From line { $n } · see it from the start
+hub-ask = Ask for work
+
+# The copies of a project (MOE-1264).
+shelf-worktrees = Worktrees
+shelf-worktrees-about = The copies of the project where each agent works.
+trees-failed = The copies of the project were not read
+tree-main = project
+tree-loose = no issue
+shelf-mcp = MCP servers
+shelf-mcp-about = The outside tools the agents use here. They show after an agent starts to work.
+servers-none = No MCP servers here
+servers-failed = How the servers are was not read
+servers-from = As they were in "{ $title }", the last conversation that used them.
+mcp-connected = connected

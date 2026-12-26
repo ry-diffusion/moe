@@ -5820,6 +5820,7 @@ dependencies = [
  "moe-proto",
  "moe-rune",
  "moe-rune-app",
+ "moe-rune-web",
  "moe-snapshot",
  "moe-term",
  "moe-tmp",
@@ -5985,6 +5986,20 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tungstenite",
+]
+
+[[package]]
+name = "moe-rune-web"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "moe-i18n",
+ "moe-proto",
+ "moe-rune",
+ "rune",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

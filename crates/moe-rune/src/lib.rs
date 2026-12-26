@@ -27,6 +27,7 @@ pub mod files;
 pub mod fixture;
 pub mod group;
 pub mod inside;
+pub mod kept;
 pub mod load;
 mod machines;
 pub mod manager;

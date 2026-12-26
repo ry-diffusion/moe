@@ -1,7 +1,7 @@
 //! The actions of a conversation on screen: the buttons of its items, the search in it, and what opens over it. What they do is in
 //! [`crate::acts`].
 
-use moe_kit::button::{button, quiet_icon, small};
+use moe_kit::button::{button, danger, quiet_icon, small};
 use moe_kit::containers::failure;
 use moe_kit::dialog::dialog;
 use moe_kit::talk::{self as look, Going};
@@ -251,10 +251,9 @@ fn rewind(s: &State, k: &Kit, layer: &mut Vec<El>, window: (f32, f32)) {
         // Until the Host says there is a copy the button is there and off, so that no other one comes under the pointer.
         let both = (copy != FilesCopy::Missing).then(|| {
             let b = Button::new(i.t("rewind-both"))
-                .variant(ButtonVariant::Danger)
                 .disabled(copy == FilesCopy::Asked)
                 .on_press(|s: &mut State, tx: &mut Tx| acts::rewind(s, tx, true));
-            button(k, "rewind-both", b).press_on_return()
+            danger(k, "rewind-both", b).press_on_return()
         });
         let ends = row()
             .gap(SP_2)

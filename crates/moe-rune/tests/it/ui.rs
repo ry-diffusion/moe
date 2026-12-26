@@ -46,7 +46,7 @@ fn opened(scenario: Scenario) -> Runtime<State> {
 #[test]
 fn the_first_frame_already_has_the_structure_and_a_skeleton() {
     let rt = window(state(Scenario::NoAnswer));
-    for part in ["sidebar", "sessions-skeleton", "hub", "Busca e comandos"] {
+    for part in ["sidebar", "sessions-skeleton", "hub", "search"] {
         assert!(has(&rt, part), "{part} missing:\n{}", dump(&rt));
     }
 }

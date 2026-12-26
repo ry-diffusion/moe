@@ -394,6 +394,9 @@ fn issues(s: &State, k: &Kit) -> El {
     let narrows = board::narrows(s);
     let there = |of: &&LaneOf| !narrows || !board::found(s, of).is_empty();
     let parts = s.model.lanes.iter().filter(there);
+    // With no issue at all, empty states would say nothing under the words that say it.
+    let some = narrows || s.model.lanes.iter().any(|of| of.count > 0);
+    let parts = parts.filter(|_| some);
     let parts: Vec<El> = parts.map(|of| issues_of(s, k, of)).collect();
     let said = |id: &str| {
         let words = text(s.i18n.t(id)).font(k.ty.small);
@@ -404,7 +407,7 @@ fn issues(s: &State, k: &Kit) -> El {
             .child(words.color(k.c.text_faint).wrap().w_full())
     };
     // What hides them is said, and is one press from gone.
-    let none = parts.is_empty().then(|| {
+    let none = (parts.is_empty() && some).then(|| {
         let look = Button::new(s.i18n.t("issues-clear")).on_press(|s: &mut State| {
             s.board.only = Only::All;
             s.board.query = rune::TextEdit::default();
@@ -422,7 +425,7 @@ fn issues(s: &State, k: &Kit) -> El {
         .gap(SP_2)
         .children(parts)
         .children(none)
-        .child(said("issues-keys"))
+        .children((some && width(k) != Width::Compact).then(|| said("issues-keys")))
 }
 
 fn issues_of(s: &State, k: &Kit, of: &LaneOf) -> El {

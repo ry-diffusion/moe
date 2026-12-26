@@ -249,6 +249,10 @@ const USEFUL: usize = 5;
 const SESSION: &str = "session:";
 const PROJECT: &str = "project:";
 const RETRY: &str = "retry";
+/// Then its path, a `:` and its line.
+const SYMBOL: &str = "symbol:";
+/// The declarations that are listed.
+const SYMBOLS: usize = 12;
 
 /// What the search shows: sessions, projects, actions and then the conversations with those words.
 fn lines(s: &State) -> Vec<Line> {
@@ -298,8 +302,24 @@ fn lines(s: &State) -> Vec<Line> {
             found.into_iter().map(|a| action_line(s, a)).collect(),
         );
     }
+    add("rune-symbols", symbols(s));
     add("rune-in-talks", in_talks(s, &named));
     out
+}
+
+/// What the source of the project declares with those letters.
+fn symbols(s: &State) -> Vec<Command> {
+    let code = s.model.search.as_ref().and_then(|f| f.code.as_ref());
+    let found = code.and_then(|c| c.1.shown());
+    let found = found.into_iter().flat_map(|f| &f.symbols).take(SYMBOLS);
+    let line = |at: &moe_proto::SymbolAt| Command {
+        key: format!("{SYMBOL}{}:{}", at.path, at.line),
+        title: at.text.trim_end_matches([' ', '{', '(']).to_string(),
+        detail: format!("{}:{}", at.path, at.line),
+        keys: Vec::new(),
+        off: false,
+    };
+    found.map(line).collect()
 }
 
 /// By name, the ones with the words in the name itself first. Before anything is typed: what waits for the person, then where they were.
@@ -485,6 +505,16 @@ fn choose(s: &mut State, key: &str, tx: &mut Tx) {
         s.send(now, Event::RevealProject(path.into()));
         tx.scroll_into_view(project_key(path));
         tx.focus(project_key(path), true);
+    } else if let Some((path, line)) = key.strip_prefix(SYMBOL).and_then(|k| k.rsplit_once(':')) {
+        let code = s.model.search.as_ref().and_then(|f| f.code.as_ref());
+        let of = code.map(|c| c.0.clone());
+        s.surface = None;
+        if s.model.focused() != of.as_deref() {
+            s.send(now, Event::Focus(of));
+        }
+        crate::files::open(s, now, crate::files::Shelf::Source);
+        crate::files::read(s, now, path.into());
+        s.files.line = line.parse().ok();
     } else if key == RETRY {
         if let Some(words) = s.model.search.as_ref().map(|f| f.words.clone()) {
             s.send(now, Event::Again(Read::Search(words)));

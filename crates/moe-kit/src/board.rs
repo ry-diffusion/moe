@@ -432,6 +432,9 @@ pub fn issue(
         .shrink()
         .min_w(0.0)
         .gap(SP_1)
+        // One that does not fit goes to a line that is not seen, so none is cut in its middle.
+        .flex_wrap()
+        .h(LEAD_SM + SP_1)
         .clip_rounded(RAD_SM)
         .children(chips);
     let worker = c.worker.map(|w| {
@@ -512,11 +515,14 @@ pub fn issue(
         .children(note.map(|n| n.shrink().grow(1.0).w(0.0)))
         .child(chips)
         .children(worker);
+    // Where the words are short of room, what can be done is in the menu.
+    let acts = Some(c.acts).filter(|_| crate::nav::width(k) == crate::nav::Width::Expanded);
+    let acts = acts.unwrap_or_default();
     let ends = row()
         .gap(SP_1)
         .items_center()
         // The same words on every line are noise: they come with the pointer or the keyboard.
-        .children(c.acts.into_iter().map(on_hover))
+        .children(acts.into_iter().map(on_hover))
         .children(c.more);
     let inside = row()
         .w_full()

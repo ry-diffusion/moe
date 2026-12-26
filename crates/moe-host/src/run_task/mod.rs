@@ -413,6 +413,11 @@ pub fn adopt_from_disk(now: i64) {
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
+            // Its end was told, and not lately: nothing in it is of now. Reading every old one held the window for two seconds (MOE-1274).
+            let told = std::fs::metadata(path.with_extension("delivered")).and_then(|m| m.modified()).ok();
+            if told.and_then(|t| t.elapsed().ok()).is_some_and(|ago| ago.as_secs() > RECENT_SECS as u64) {
+                continue;
+            }
             let Some(r) = read_record(&path) else { continue };
             let recent = r.ended.is_some_and(|e| now - e <= RECENT_SECS);
             if !r.state.ended() || recent {

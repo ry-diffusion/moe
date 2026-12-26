@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- The page of moe-rune-web. The daemon serves it under a CSP with no inline script or style, so both are files of their own;
+     scripts/build-web-app.sh replaces the placeholders with their hashed names under /assets/. -->
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Moe</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#161616" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/assets/__APP__" crossorigin="use-credentials">
+  <link rel="icon" href="/assets/__ICON__">
+  <link rel="apple-touch-icon" href="/assets/__ICON__">
+  <link rel="stylesheet" href="/assets/__CSS__">
+</head>
+<body>
+<div id="wait" role="status" aria-label="Moe"><span></span></div>
+<script type="module" src="/assets/__BOOT__"></script>
+</body>
+</html>

@@ -73,6 +73,10 @@ else
 fi
 [ -z "$SNAPSHOT" ] || cp "$BIN/moe-snapshot" "$NEW/Contents/MacOS/moe-snapshot"
 cp assets/icons/phosphor/LICENSE "$NEW/Contents/Resources/Phosphor-LICENSE.txt"
+# The pages a phone opens (ADR 0185): the ones built last, or the ones the app has. They take minutes to build (the task web-app), so not here.
+web=target/web-app/bundle
+[ -f "$web/manifest.json" ] || web="$APP/Contents/Resources/web"
+[ ! -f "$web/manifest.json" ] || cp -R "$web" "$NEW/Contents/Resources/web"
 mkdir -p "$NEW/Contents/Resources/plugins"
 cp assets/plugins/*.wasm assets/plugins/*.json "$NEW/Contents/Resources/plugins/"
 for d in assets/plugins/*.locales; do [ -d "$d" ] && cp -R "$d" "$NEW/Contents/Resources/plugins/"; done

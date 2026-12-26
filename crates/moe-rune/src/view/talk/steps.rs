@@ -3,7 +3,7 @@
 use moe_core::ansi::strip_ansi;
 use moe_core::moe_cards::{Lookup, MoeCard, Target, card_of};
 use moe_core::steps as said;
-use moe_core::tasks::card::{Body, Slots, Square, TaskCard, card_for, run_of};
+use moe_core::tasks::card::{Body, Slots, Square, TaskCard, card_for, in_words, run_of};
 use moe_core::{Diff, Img, Tool, ToolStatus, code, one_line, say};
 use moe_i18n::I18n;
 use moe_kit::button::quiet_icon;
@@ -432,7 +432,7 @@ pub(in crate::view) fn run_body(
     };
     // One that ended well is one line: what matters is that it did, and what came of it.
     let (result, ended) = match &run.body {
-        Body::Done { result } => (result.clone(), true),
+        Body::Done { result } => (result.as_ref().map(|r| in_words(i, r)), true),
         Body::Cancelled => (Some(i.t("tasks-cancelled")), true),
         _ => (None, false),
     };
@@ -448,7 +448,7 @@ pub(in crate::view) fn run_body(
             phase,
             count,
             fraction,
-        } => Some(look::run_progress(k, phase, count, fraction)),
+        } => Some(look::run_progress(k, in_words(i, &phase), count, fraction)),
         Body::Queued {
             why,
             queue: own,

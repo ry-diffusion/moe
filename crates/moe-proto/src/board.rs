@@ -175,6 +175,27 @@ pub struct ProjectFiles {
     pub more: bool,
 }
 
+/// `ListWorktrees`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worktrees {
+    pub worktrees: Vec<Worktree>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worktree {
+    /// The name of its folder: where it is on the disk is nobody else's.
+    pub name: String,
+    /// `None`: it is on no branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The last commit there: its first line, and when (Unix seconds).
+    pub said: String,
+    pub at: i64,
+    /// It is the project itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub main: bool,
+}
+
 /// `FindSymbols`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Symbols {

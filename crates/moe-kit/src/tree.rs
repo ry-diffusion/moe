@@ -275,6 +275,7 @@ pub fn off_hover(e: El) -> El {
 fn of_icon(file: &str) -> Hue {
     match file {
         "git-branch" => Hue::Pink,
+        "git-fork" => Hue::Teal,
         "terminal-window" => Hue::Green,
         "globe-simple" => Hue::Teal,
         "laptop" => Hue::Blue,

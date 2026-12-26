@@ -44,6 +44,7 @@ use crate::project::{self, Asked};
 use crate::reading::{self, Reading};
 use crate::settings::{self, Page};
 use crate::sheets;
+use crate::swipe;
 use crate::talk::Picture;
 use crate::tasks;
 use crate::term;
@@ -285,8 +286,12 @@ pub struct State {
     pub hub: bool,
     /// The fingers that go back, or forward.
     pub swipe: crate::swipe::Swipe,
+    /// The list came, once in this run.
+    pub(crate) listed: bool,
     /// Where the list is not beside the page, it is in its place.
     pub list: bool,
+    /// The page each project was left on, by its path.
+    pub pages: std::collections::BTreeMap<String, crate::kept::Page>,
     pub files: crate::files::Files,
     /// What the last run left on the screen.
     pub back_to: Option<Place>,
@@ -403,7 +408,9 @@ impl State {
             inbox: false,
             hub: false,
             swipe: crate::swipe::Swipe::default(),
+            listed: false,
             list: false,
+            pages: Default::default(),
             files: Default::default(),
             back_to: None,
             reading: Reading::default(),
@@ -602,7 +609,7 @@ impl State {
                     self.saving.clear();
                     // A question about the sessions of the other one is not for this one.
                     self.over = None;
-                    self.board = board::Form::default();
+                    self.board = self.board.of_another();
                     self.panels = panel::Panels::default();
                     self.changes = changes::Form::default();
                     self.tasks = tasks::Form::default();
@@ -737,6 +744,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         meet(s, tx);
     }
     s.tell();
+    swipe::follow(s, tx);
     // Keyed, so an answer also cancels the wake its wait had asked for: "never" is infinity.
     tx.wake_at_key(PATIENCE, s.model.due().unwrap_or(f64::INFINITY));
     changed
@@ -1196,6 +1204,18 @@ pub fn app(state: State) -> App<State> {
                     s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
                     crate::files::open(s, now, crate::files::Shelf::Source);
                     crate::files::read(s, now, "src/loja.rs".into());
+                });
+            }),
+            ("worktrees", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Trees);
+                });
+            }),
+            ("servers", |s| {
+                fixture::talk(s, Scenario::Board, |s, now| {
+                    s.send(now, Event::Focus(Some("/exemplo/proj-a".into())));
+                    crate::files::open(s, now, crate::files::Shelf::Servers);
                 });
             }),
             ("docs-empty", |s| {
@@ -1799,7 +1819,10 @@ pub fn app(state: State) -> App<State> {
     // Only when it is used: with a compositor installed Rune needs a graphics card even to draw one image without a window.
     let lens = state.glass == Glass::Lens;
     let app = spec.with_state(state).chrome(CHROME);
-    let app = app.on_ime(term::composed).on_frame_drawn(watch(part));
+    let app = app
+        .on_url_change(swipe::moved)
+        .on_ime(term::composed)
+        .on_frame_drawn(watch(part));
     let app = paced(app, std::env::var(RATE_OVERRIDE).ok().as_deref());
     if lens {
         app.effect_compositor(LensCompositor::default())

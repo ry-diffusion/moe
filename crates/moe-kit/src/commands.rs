@@ -4,10 +4,13 @@ use rune::{El, Tx, col, row, text};
 use rune_kit::{Keybind, Kit, PopupItem, PopupList};
 
 use crate::values::{PALETTE_H, ROW_TWO, SP_1, SP_2, SP_4};
+use crate::{Width, width};
 
 /// Nothing when there is no shortcut.
+/// A phone has no keys to press.
 pub fn keycaps(k: &Kit, keys: &[String]) -> Option<El> {
-    (!keys.is_empty()).then(|| Keybind::new(keys).build(k))
+    let shows = !keys.is_empty() && width(k) != Width::Compact;
+    shows.then(|| Keybind::new(keys).build(k))
 }
 
 /// One line of the list.

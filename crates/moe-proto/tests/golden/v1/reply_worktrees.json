@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "data": {
+    "id": "c-1",
+    "kind": "worktrees",
+    "data": {
+      "worktrees": [
+        {
+          "name": "card-7",
+          "branch": "cards/7",
+          "said": "Add a flag",
+          "at": 1780000000
+        }
+      ]
+    }
+  }
+}

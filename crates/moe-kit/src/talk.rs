@@ -741,7 +741,7 @@ pub fn trouble(
 /// The box of a run or of something done to a card: a line and what goes under it.
 pub fn card_box(k: &Kit) -> El {
     boxed(k)
-        .border(LINE, k.c.border_muted)
+        .fill(roles(k).container_low)
         .gap(SP_1)
         .px(SP_3)
         .py(SP_2)
@@ -1263,7 +1263,6 @@ pub fn file(k: &Kit, i: &'static Icon, name: String, about: String, acts: Vec<El
         .py(SP_2)
         .items_center()
         .radius(RAD_MD)
-        .border(LINE, k.c.border_muted)
         .fill(k.c.layer_01)
         .child(slot)
         .child(

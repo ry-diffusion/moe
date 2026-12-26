@@ -141,7 +141,11 @@ pub enum Read {
     Council(String),
     /// The files of this project, and the text of one of them.
     Files(String),
+    /// The copies of it where work goes on.
+    Trees(String),
     Source(String, String),
+    /// What is declared in the source of this project with these letters.
+    Symbols(String, String),
     /// The rules of this project, as they are written.
     Rules(String),
     /// The workers of each machine.
@@ -260,9 +264,16 @@ impl Read {
             Read::Files(project) => Command::ListProjectFiles {
                 project: project.clone(),
             },
+            Read::Trees(project) => Command::ListWorktrees {
+                project: project.clone(),
+            },
             Read::Source(project, path) => Command::GetProjectFile {
                 project: project.clone(),
                 path: path.clone(),
+            },
+            Read::Symbols(project, query) => Command::FindSymbols {
+                project: project.clone(),
+                query: query.clone(),
             },
             Read::Rules(project) => Command::GetProjectRules {
                 project: project.clone(),
@@ -392,6 +403,8 @@ pub struct Search {
     /// When to ask for them; `None` once that was done.
     at: Option<f64>,
     pub hits: Fetch<Vec<SearchHit>>,
+    /// The project whose source is looked in too, and what is declared there with those letters.
+    pub code: Option<(String, Fetch<moe_proto::Symbols>)>,
 }
 
 /// The items of the open conversation with the words that were typed.
@@ -1136,6 +1149,10 @@ impl Model {
                 }
                 _ => return Effects::none(),
             },
+            Read::Symbols(of, words) => match self.code_of(of, words) {
+                Some(code) => code.begin(attempt, now, Patience::Quiet),
+                None => return Effects::none(),
+            },
             Read::Conversation(key) => self.conversations.entry(key.clone()).or_default().begin(
                 attempt,
                 now,
@@ -1227,6 +1244,7 @@ impl Model {
             Read::Watchers(_)
             | Read::Council(_)
             | Read::Files(_)
+            | Read::Trees(_)
             | Read::Source(..)
             | Read::Rules(_)
             | Read::Machines
@@ -1268,7 +1286,7 @@ impl Model {
         self.create = create::Create::default();
         self.back.clear();
         self.forward.clear();
-        self.folds.clear();
+        // What is folded stays: the first connection of a run comes after what the last one kept was read.
         self.finished.clear();
         self.digests.clear();
         self.panes = Panes::default();
@@ -1736,6 +1754,11 @@ impl Model {
                 let search = self.search.as_mut().filter(|s| s.words == *words);
                 search.is_some_and(|s| s.hits.load.finish(attempt, hits))
             }
+            Read::Symbols(of, words) => {
+                let found = answer.and_then(decode::<moe_proto::Symbols>);
+                let code = self.code_of(of, words);
+                code.is_some_and(|c| c.load.finish(attempt, found))
+            }
             Read::Conversation(key) => {
                 let page = answer
                     .and_then(decode::<TranscriptPage>)
@@ -1972,6 +1995,7 @@ impl Model {
             Read::Watchers(_)
             | Read::Council(_)
             | Read::Files(_)
+            | Read::Trees(_)
             | Read::Source(..)
             | Read::Rules(_)
             | Read::Machines
@@ -2496,6 +2520,31 @@ impl Model {
         }
     }
 
+    /// What is folded or opened in the list, by the key of its row.
+    pub(crate) fn folds(&self) -> std::collections::BTreeMap<&String, &bool> {
+        self.folds.iter().collect()
+    }
+
+    pub(crate) fn fold_as(&mut self, folds: HashMap<String, bool>) {
+        self.folds = folds;
+    }
+
+    /// The project the search looks for code in: the one of the list, of the board or of the open conversation.
+    fn of_code(&self) -> Option<String> {
+        let open = || {
+            let open = self.session(self.open.as_deref()?)?;
+            (!tree::in_chats(open)).then(|| tree::project_of(open, self.grouped()))
+        };
+        let board = self.board.clone();
+        self.focused().map(String::from).or(board).or_else(open)
+    }
+
+    fn code_of(&mut self, of: &str, words: &str) -> Option<&mut Fetch<moe_proto::Symbols>> {
+        let search = self.search.as_mut().filter(|s| s.words == words)?;
+        let code = search.code.as_mut().filter(|c| c.0 == of)?;
+        Some(&mut code.1)
+    }
+
     fn fold(&mut self, now: f64, key: String) -> Effects<Effect> {
         let row = self.rows.iter().find(|r| r.key() == key).cloned();
         let Some((row, folded)) = row.and_then(|r| r.folded().map(|f| (r, f))) else {
@@ -2984,6 +3033,7 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 words,
                 at: Some(now + SEARCH_AFTER),
                 hits: Fetch::default(),
+                code: m.of_code().map(|of| (of, Fetch::default())),
             });
             Effects::one(Effect::Redraw)
         }
@@ -3221,6 +3271,10 @@ fn turn(m: &mut Model, now: f64, event: Event) -> Effects<Effect> {
                 effects.extend(m.ask(now, Read::Machines));
             }
             if let Some(words) = words {
+                let code = m.search.as_ref().and_then(|s| s.code.as_ref());
+                if let Some(of) = code.map(|c| c.0.clone()) {
+                    effects.extend(m.ask(now, Read::Symbols(of, words.clone())));
+                }
                 effects.extend(m.ask(now, Read::Search(words)));
             }
             for ask in again {

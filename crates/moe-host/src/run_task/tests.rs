@@ -164,6 +164,23 @@ fn an_end_moe_did_not_tell_before_a_restart_is_told_after_it() {
     assert_eq!(told, [State::Done]);
 }
 
+/// MOE-1274: a start read four thousand of them.
+#[test]
+fn a_run_whose_end_was_told_long_ago_is_not_even_read_at_the_start() {
+    let p = project("told", "[[task]]\nname = \"lint\"\ncmd = \"true\"\nqueue = \"lint\"\n");
+    let r = start(&ask(&p, "lint", ""), &[]).unwrap();
+    wait_for(&r, "the end", |x| x.state.ended());
+    let told = std::fs::File::create(delivered_path(&r)).unwrap();
+    let there = || {
+        with_tracked(HashMap::clear);
+        adopt_from_disk(moe_db::now());
+        tracked().iter().any(|t| t.id == r.id)
+    };
+    assert!(there(), "it ended just now");
+    told.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+    assert!(!there());
+}
+
 /// MOE-1218: ten such runs stayed "queued" for a day, each with a terminal tab.
 #[test]
 fn a_run_whose_runner_never_started_fails_after_a_minute() {

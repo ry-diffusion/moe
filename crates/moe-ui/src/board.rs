@@ -388,14 +388,14 @@ mod bundle_tests {
         let none = HashSet::new();
         // One card: the plain item, in both languages.
         let one = join_menu(&en, &all, &none, &all[0]);
-        assert_eq!(one, vec![MenuEntry::item("Bundle selected cards", false, BoardAct::Bundle(BundleOp::Create { title: "Bundle: card 3".into(), cards: vec![3] }))]);
+        assert_eq!(one, vec![MenuEntry::item("Bundle selected issues", false, BoardAct::Bundle(BundleOp::Create { title: "Bundle: card 3".into(), cards: vec![3] }))]);
         assert!(matches!(&join_menu(&pt, &all, &none, &all[0])[0], MenuEntry::Item { label, .. } if label == "Juntar num pacote"));
         // Picked cards join, sorted by id; a picked card that is in building (it moved since) is left out.
         let picked: HashSet<i64> = [1, 9].into();
         let many = join_menu(&pt, &all, &picked, &all[0]);
         assert_eq!(many.len(), 1);
         let MenuEntry::Item { label, act: Some(BoardAct::Bundle(BundleOp::Create { title, cards })), .. } = &many[0] else { panic!("one create item: {many:?}") };
-        assert_eq!((label.as_str(), title.as_str(), cards.as_slice()), ("Juntar 2 cards num pacote", "Pacote: card 1 +1", &[1, 3][..]));
+        assert_eq!((label.as_str(), title.as_str(), cards.as_slice()), ("Juntar 2 issues num pacote", "Pacote: card 1 +1", &[1, 3][..]));
     }
 
     #[test]
@@ -404,7 +404,7 @@ mod bundle_tests {
         let all: Vec<CardView> = (1..=8).map(|i| card(i, Lane::Inbox)).collect();
         let picked: HashSet<i64> = (1..=8).collect();
         let over = join_menu(&en, &all, &picked, &all[0]);
-        assert!(matches!(&over[..], [MenuEntry::Item { disabled: true, act: None, label, .. }] if label == &format!("Bundle (up to {MAX_MEMBERS} cards)")), "{over:?}");
+        assert!(matches!(&over[..], [MenuEntry::Item { disabled: true, act: None, label, .. }] if label == &format!("Bundle (up to {MAX_MEMBERS} issues)")), "{over:?}");
         let picked6: HashSet<i64> = (1..=6).collect();
         assert!(matches!(&join_menu(&en, &all, &picked6, &all[0])[..], [MenuEntry::Item { disabled: false, act: Some(_), .. }]), "six is allowed");
         for blocked in [card(1, Lane::Building), pack(1, Lane::Inbox), member(1, 5, Lane::Inbox)] {

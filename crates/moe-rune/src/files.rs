@@ -15,6 +15,10 @@ pub enum Shelf {
     Machines,
     Source,
     Skills,
+    /// The copies of the project, and who works in each.
+    Trees,
+    /// The MCP servers, as the last conversation of the project has them.
+    Servers,
 }
 
 impl Shelf {
@@ -35,7 +39,16 @@ impl Shelf {
             Shelf::Machines => "state-machines",
             Shelf::Source => "source",
             Shelf::Skills => "skills",
+            Shelf::Trees => "worktrees",
+            Shelf::Servers => "mcp",
         }
+    }
+
+    /// The one with this slug.
+    pub fn of(slug: &str) -> Option<Self> {
+        let others = [Shelf::Source, Shelf::Skills, Shelf::Trees, Shelf::Servers];
+        let mut all = Shelf::DOCS.iter().copied().chain(others);
+        all.find(|s| s.slug() == slug)
     }
 
     /// The folder it is, inside the project.
@@ -46,7 +59,7 @@ impl Shelf {
             Shelf::Plans => "docs/plans/",
             Shelf::Logbook => "docs/logbook/",
             Shelf::Machines => "docs/state-machines/",
-            Shelf::Source => "",
+            Shelf::Source | Shelf::Trees | Shelf::Servers => "",
             Shelf::Skills => ".moe/skills/",
         }
     }
@@ -65,6 +78,8 @@ pub struct Files {
     pub folder: String,
     /// The file that is open.
     pub path: Option<String>,
+    /// The line of it that was looked for, from 1: it is drawn from a little before it.
+    pub line: Option<usize>,
     pub query: TextEdit,
 }
 
@@ -144,7 +159,23 @@ pub(crate) fn open(s: &mut State, now: f64, shelf: Shelf) {
         folder: shelf.folder().into(),
         ..Files::default()
     };
-    s.send(now, Event::Again(Read::Files(project)));
+    let read = match shelf {
+        Shelf::Trees => Read::Trees(project),
+        Shelf::Servers => match last_talk(s, &project) {
+            Some(talk) => Read::Digest(talk.session_id.clone()),
+            None => return,
+        },
+        _ => Read::Files(project),
+    };
+    s.send(now, Event::Again(read));
+}
+
+/// The conversation of the project where something happened last: what its agent says of the servers is the newest there is.
+pub(crate) fn last_talk<'a>(s: &'a State, project: &str) -> Option<&'a moe_proto::SessionInfo> {
+    let of = s.model.grouped();
+    let all = s.model.listed().iter();
+    let here = all.filter(|i| crate::tree::project_of(i, of) == project);
+    here.max_by_key(|i| crate::tree::times_of(i).last)
 }
 
 pub(crate) fn enter(s: &mut State, folder: String) {
@@ -154,7 +185,7 @@ pub(crate) fn enter(s: &mut State, folder: String) {
 
 pub(crate) fn read(s: &mut State, now: f64, path: String) {
     if let Some(project) = s.model.focused().map(String::from) {
-        s.files.path = Some(path.clone());
+        (s.files.path, s.files.line) = (Some(path.clone()), None);
         s.send(now, Event::Again(Read::Source(project, path)));
     }
 }

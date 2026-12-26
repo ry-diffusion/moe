@@ -223,6 +223,8 @@ fn cookies(h: &[(String, String)]) -> Vec<String> {
 fn the_pairing_page_is_a_scriptless_form() {
     let rig = Rig::new();
     let (status, h, body) = http(rig.pairing.addr(), "GET /pair HTTP/1.1\r\nHost: moe.test\r\n\r\n");
+    let policy = |name: &str| h.iter().filter(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone()).collect::<Vec<_>>();
+    assert_eq!(policy("referrer-policy"), ["same-origin"], "with none at all the form comes with `Origin: null`, which is refused");
     assert_eq!(status, 200);
     assert!(body.contains("<form") && !body.contains("<script"));
     let csp = &h.iter().find(|(n, _)| n == "content-security-policy").unwrap().1;

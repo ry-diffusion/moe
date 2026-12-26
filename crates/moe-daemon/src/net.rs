@@ -587,6 +587,10 @@ mod server {
         let page = |status: u16, text: &str| {
             let mut r = base(status, "no-store");
             r.headers[0] = ("Content-Security-Policy", b::PAIR_CSP.into());
+            // With no referrer at all a browser sends the form with `Origin: null`, which is refused: no phone could pair.
+            for (_, is) in r.headers.iter_mut().filter(|(name, _)| *name == "Referrer-Policy") {
+                *is = "same-origin".into();
+            }
             r.headers.push(("Content-Type", "text/html; charset=utf-8".into()));
             r.body = text.as_bytes().to_vec();
             r
@@ -595,12 +599,12 @@ mod server {
             return base(404, "no-store");
         }
         match head.method.as_str() {
-            "GET" | "HEAD" => page(200, b::PAIR_PAGE),
+            "GET" | "HEAD" => page(200, &b::pair_page(None)),
             "POST" => {
                 let policy = (cfg.web)();
                 if !head.origin.as_deref().is_some_and(|o| policy.allows_origin(o)) || !head.host.as_deref().is_some_and(|h| policy.allows_host(h, stream.local_addr().ok())) {
                     tracing::info!(%peer, "browser pairing refused: origin or host is not allowed");
-                    return page(403, "Forbidden");
+                    return page(403, &b::pair_page(Some("Este endereço não está na lista do Moe. Inclua-o em Configurações, Acesso remoto.")));
                 }
                 if head.content_length > b::MAX_FORM {
                     return page(413, "Too large");
@@ -614,20 +618,20 @@ mod server {
                 let field = |k: &str| form.iter().find(|(n, _)| n == k).map_or("", |(_, v)| v.as_str());
                 match cfg.auth.pair(peer, field("code"), field("name")) {
                     Ok(p) => {
-                        let mut r = page(200, "<!doctype html><title>Paired</title><p>Paired. Close this tab and open Moe.</p>");
+                        let mut r = page(200, &b::paired_page());
                         for c in b::set_cookies(p.token.expose()) {
                             r.headers.push(("Set-Cookie", c));
                         }
                         r
                     }
                     Err(PairError::Blocked(ms)) => {
-                        let mut r = page(429, "Too many attempts");
+                        let mut r = page(429, &b::pair_page(Some("Muitas tentativas. Espere um pouco e tente de novo.")));
                         r.headers.push(("Retry-After", ms.div_ceil(1000).to_string()));
                         r
                     }
-                    Err(PairError::Refused) => page(401, "The code is not valid: wrong, expired or already used."),
-                    Err(PairError::BadName) => page(400, "The device name must be 1 to 64 characters."),
-                    Err(PairError::Internal) => page(500, "Pairing failed on the host."),
+                    Err(PairError::Refused) => page(401, &b::pair_page(Some("O código não vale: está errado, venceu ou já foi usado."))),
+                    Err(PairError::BadName) => page(400, &b::pair_page(Some("O nome do aparelho vai de 1 a 64 letras."))),
+                    Err(PairError::Internal) => page(500, &b::pair_page(Some("O Moe não conseguiu conectar este aparelho. Tente de novo."))),
                 }
             }
             _ => {

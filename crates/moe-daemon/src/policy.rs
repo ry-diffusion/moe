@@ -68,6 +68,7 @@ pub fn need(c: &Command) -> Need {
         | Command::ListProjectFiles { .. }
         | Command::GetProjectFile { .. }
         | Command::FindSymbols { .. }
+        | Command::ListWorktrees { .. }
         | Command::GetGithubBoard { .. }
         // Card MOE-1175.
         | Command::ListMachineWorkers
@@ -314,6 +315,7 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::ListProjectFiles { project }
         | Command::GetProjectFile { project, .. }
         | Command::FindSymbols { project, .. }
+        | Command::ListWorktrees { project }
         | Command::SetBaseBranch { project, .. }
         | Command::MigrateSessions { project, .. }
         | Command::GetGithubBoard { project }
@@ -407,6 +409,7 @@ mod tests {
             (Command::ListProjectFiles { project: project() }, "project:/work/demo"),
             (Command::GetProjectFile { project: project(), path: "docs/plan.md".into() }, "project:/work/demo"),
             (Command::FindSymbols { project: project(), query: "price".into() }, "project:/work/demo"),
+            (Command::ListWorktrees { project: project() }, "project:/work/demo"),
             (Command::GetGithubBoard { project: project() }, "project:/work/demo"),
         ];
         let control = [

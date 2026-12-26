@@ -8,7 +8,7 @@ use rune::{Beat, El, LoopSpec, Sequence, Transition, el, runtime_slot, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::motion::moves;
-use crate::values::{GLYPH_LG, RAD_SM, ROW_LIST, SMALL_H, SP_3};
+use crate::values::{GLYPH_LG, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SMALL_H, SP_3, roles};
 
 const SHRINK: f32 = 0.96;
 /// How much of the ink the ripple is at its start.
@@ -128,6 +128,11 @@ pub fn button(k: &Kit, key: &str, b: Button) -> El {
     springy(k, key, look, ROW_LIST / 2.0, RAD_SM)
 }
 
+/// The one that cannot be undone: in the container of the errors, not in the one of every other button.
+pub fn danger(k: &Kit, key: &str, b: Button) -> El {
+    button(k, key, b.variant(ButtonVariant::Danger)).fill(k.c.danger.bg)
+}
+
 /// A small button at the end of a line or under a message: `rune-kit` has one size of button here, so its words and its height are its own.
 pub fn small(k: &Kit, key: &str, name: String, dress: impl FnOnce(Button) -> Button) -> El {
     let font = k.ty.small_medium;
@@ -152,6 +157,18 @@ pub fn quiet(k: &Kit, key: &str, b: Button) -> El {
 /// The same for an icon.
 pub fn quiet_icon(k: &Kit, key: &str, b: IconButton) -> El {
     icon_button(k, key, b.variant(IconButtonVariant::GhostMuted))
+}
+
+/// The one main action of a place (`FabBaselineTokens.kt`, androidx, no larger than the search beside it): a rounded square of the main
+/// container, rounder while it is held.
+pub fn fab(k: &Kit, key: &str, b: IconButton) -> El {
+    let c = roles(k);
+    let mut on = k.clone();
+    (on.c.icon_base, on.c.icon_muted) = (c.on_primary_container, c.on_primary_container);
+    let look = b.variant(IconButtonVariant::GhostMuted);
+    let look = look.control_size(ControlSize::Regular).build(&on);
+    let look = look.size(ROW_MAIN, ROW_MAIN).fill(c.primary_container);
+    springy(k, key, look, RAD_MD, ROW_MAIN / 2.0)
 }
 
 /// The one that sends: a circle of the main colour, square while it is held.

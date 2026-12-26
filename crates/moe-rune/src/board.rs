@@ -89,7 +89,7 @@ pub struct Form {
     /// The cards are in columns, not in a list.
     pub columns: bool,
     /// The parts of the list that are not as they start: only what is done starts folded.
-    turned: Vec<Lane>,
+    pub(crate) turned: Vec<Lane>,
     /// Which of the cards are shown.
     pub only: Only,
     /// What is looked for in the cards.
@@ -102,6 +102,8 @@ pub struct Form {
     asked: Option<Asked>,
     /// What is typed for the orchestrator.
     pub ask: TextEdit,
+    /// The project what is asked for at the start of the app goes to, when it was picked.
+    pub hub_to: Option<String>,
     /// What is decided about the open card. Until it ends: the card it was sent for, and the write that has it.
     pub decision: TextEdit,
     decided: Option<(i64, u64)>,
@@ -116,6 +118,20 @@ pub struct Form {
     pub picked: HashSet<i64>,
     /// Where the card that is being dragged would go.
     pub(crate) over: Option<Over>,
+}
+
+impl Form {
+    /// Of another project or Host: how the issues are shown stays, what was being done to them does not.
+    pub(crate) fn of_another(&mut self) -> Self {
+        Self {
+            details: self.details,
+            paused_open: self.paused_open,
+            columns: self.columns,
+            only: self.only,
+            turned: std::mem::take(&mut self.turned),
+            ..Self::default()
+        }
+    }
 }
 
 /// Where a card that is dragged would go if it were let go now.
@@ -422,14 +438,7 @@ pub(crate) fn open(s: &mut State, now: f64, project: String) {
     s.surface = None;
     s.peek = None;
     if s.model.board.as_ref() != Some(&project) {
-        s.board = Form {
-            details: s.board.details,
-            paused_open: s.board.paused_open,
-            columns: s.board.columns,
-            only: s.board.only,
-            turned: std::mem::take(&mut s.board.turned),
-            ..Form::default()
-        };
+        s.board = s.board.of_another();
         // Rules that were being written wait for their own project.
         s.sheets = sheets::Form {
             rules: std::mem::take(&mut s.sheets.rules),
@@ -665,6 +674,37 @@ pub(crate) fn ask_orchestrator(s: &mut State, tx: &mut Tx) {
         ended: false,
     });
     s.send(tx.clock(), Event::Write(command));
+}
+
+/// The projects with an orchestrator to ask, in the order of the list.
+pub(crate) fn asked_projects(s: &State) -> Vec<String> {
+    let Some(of) = s.model.grouped() else {
+        return Vec::new();
+    };
+    let layout = of.layout.clone().unwrap_or_default();
+    let all = layout.sections(&of.projects).into_iter();
+    all.flat_map(|s| s.projects)
+        .filter(|p| project::orchestrator(s, p).is_some())
+        .collect()
+}
+
+/// The one that what is asked at the start goes to: the one picked, or the first.
+pub(crate) fn asks_of(s: &State) -> Option<String> {
+    let all = asked_projects(s);
+    let picked = s.board.hub_to.clone().filter(|p| all.contains(p));
+    picked.or_else(|| all.into_iter().next())
+}
+
+/// Sends it to the orchestrator of that project, and goes to the issues, where what comes of it shows.
+pub(crate) fn ask_from_hub(s: &mut State, tx: &mut Tx) {
+    if s.board.ask.text.trim().is_empty() {
+        return;
+    }
+    if let Some(to) = asks_of(s) {
+        s.send(tx.clock(), Event::Focus(Some(to.clone())));
+        open(s, tx.clock(), to);
+        ask_orchestrator(s, tx);
+    }
 }
 
 fn fill(s: &mut State) -> bool {

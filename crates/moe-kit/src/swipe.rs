@@ -14,6 +14,8 @@ const GO: f32 = 0.45;
 /// How far the page follows, and how small it gets.
 const SHIFT: f32 = 48.0;
 const SMALL: f32 = 0.92;
+/// How near the side of the screen a finger has to land.
+pub const EDGE: f32 = 20.0;
 const MARK: f32 = 44.0;
 /// The fingers have to go this far before it is known where they go, and this many times more to the side than up.
 const SURE: f32 = 8.0;

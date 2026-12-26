@@ -242,7 +242,7 @@ fn the_bundle_menu_joins_the_picked_cards(cx: &mut TestAppContext) {
     let card = cards.iter().find(|c| c.id == ids[2]).unwrap().clone();
     let entries = moe_ui::board::join_menu(&moe_i18n::I18n::new(moe_i18n::Lang::PtBr), &cards, &picked, &card);
     let [moe_ui::board::MenuEntry::Item { label, act: Some(act), disabled: false, .. }] = &entries[..] else { panic!("one entry: {entries:?}") };
-    assert_eq!(label, "Juntar 3 cards num pacote");
+    assert_eq!(label, "Juntar 3 issues num pacote");
     m.update(vcx, |m, cx| m.run_board_act(std::path::Path::new(project), act.clone(), cx));
     settle(&m, vcx);
     moe_host::store::flush();
@@ -358,7 +358,7 @@ fn a_refused_bundle_drop_says_why_in_a_toast_and_changes_nothing(cx: &mut TestAp
     assert_eq!(shown.len(), 1, "the refusal is a toast: {shown:?}");
     let (title, body) = &shown[0];
     assert_eq!(title, "Could not change the bundle");
-    assert_eq!(body, &format!("Card {moved_code} is already in bundle {a_code}; take it out of that one first.", moved_code = moe_host::store::code_of(moved), a_code = moe_host::store::code_of(a)));
+    assert_eq!(body, &format!("Issue {moved_code} is already in bundle {a_code}; take it out of that one first.", moved_code = moe_host::store::code_of(moved), a_code = moe_host::store::code_of(a)));
     assert_eq!((pack_of(moved), pack_of(b_members[0])), (before_a, before_b), "nothing changed");
     assert_eq!(pack_of(moved), Some(a));
     assert_eq!(pack_of(loose), Some(b));

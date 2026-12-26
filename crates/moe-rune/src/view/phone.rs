@@ -87,15 +87,22 @@ fn go(s: &mut State, tx: &mut Tx, to: To) {
 pub(super) fn places(s: &State, k: &Kit, under: f32) -> Option<El> {
     let on = here(s)?;
     let [chats, code] = s.model.waiting;
-    let places = ALL.map(|(to, key, name, icon)| Place {
+    // With no project there are no issues to go to.
+    let none = s.model.grouped().is_some() && project(s).is_none();
+    let all: Vec<_> = ALL
+        .into_iter()
+        .filter(|p| p.0 != To::Issues || !none)
+        .collect();
+    let places = all.iter().map(|&(to, key, name, icon)| Place {
         key,
         name: s.i18n.t(name),
         icon,
         on: to == on,
         waits: to == To::List && chats + code > 0,
     });
-    Some(nav_bar(k, places.into(), under, |n, place| {
-        place.on_press(move |s: &mut State, tx: &mut Tx| go(s, tx, ALL[n].0))
+    Some(nav_bar(k, places.collect(), under, |n, place| {
+        let to = all[n].0;
+        place.on_press(move |s: &mut State, tx: &mut Tx| go(s, tx, to))
     }))
 }
 
@@ -135,6 +142,46 @@ pub(super) fn head(s: &State, k: &Kit) -> El {
         .items_center()
         .window_drag()
         .children(up.flatten())
+}
+
+/// Whether it is over the page. An issue is a page itself.
+fn is_over(open: Surface) -> bool {
+    !matches!(open, Surface::Card(_))
+}
+
+/// One step out of what is on screen, as the back of a phone does it: what is over the page closes, then the page, then its place. False at the
+/// start, where there is nothing to leave.
+pub(crate) fn back(s: &mut State, tx: &mut Tx) -> bool {
+    if s.surface.take_if(|open| is_over(*open)).is_some() {
+        return true;
+    }
+    match here(s) {
+        None => leave(s, tx),
+        Some(To::Hub) => return false,
+        Some(_) => go(s, tx, To::Hub),
+    }
+    true
+}
+
+/// How many times [`back`] can be done.
+pub(crate) fn depth(s: &State) -> usize {
+    let place = if s.hub {
+        0
+    } else if s.list || s.inbox || s.model.create.shown || s.model.board.is_some() {
+        1
+    } else {
+        2 * usize::from(s.model.conversation().is_some())
+    };
+    let over = [
+        s.surface.is_some_and(is_over),
+        s.settings.page.is_some(),
+        s.settings.page.is_some() && s.settings.inside,
+        board::page(s).is_some(),
+        s.files.shelf.is_some(),
+        s.files.path.is_some(),
+        s.board.settings.is_some(),
+    ];
+    place + over.into_iter().filter(|is| *is).count()
 }
 
 /// To what this page is in: the issues for an issue, the list for a conversation, the start for the rest.

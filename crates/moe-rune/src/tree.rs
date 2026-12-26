@@ -74,11 +74,17 @@ impl Tool {
         Tool::Pane(Pane::Changes),
         Tool::Pane(Pane::Tasks),
         Tool::Shelf(Shelf::Source),
+        Tool::Shelf(Shelf::Trees),
         Tool::Pane(Pane::Terminal),
         Tool::Pane(Pane::Browser),
     ];
     /// Who works on it, and where.
-    pub const PROJECT: &[Tool] = &[Tool::Shelf(Shelf::Skills), Tool::Team, Tool::Machines];
+    pub const PROJECT: &[Tool] = &[
+        Tool::Shelf(Shelf::Skills),
+        Tool::Shelf(Shelf::Servers),
+        Tool::Team,
+        Tool::Machines,
+    ];
     /// What is written of it, by what it is.
     pub const DOCS: &[Tool] = &[
         Tool::Shelf(Shelf::Decisions),

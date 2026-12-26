@@ -2,7 +2,7 @@
 
 use moe_rune::app::{State, app};
 use moe_rune::fixture::{Scenario, TestHost, window};
-use rune::{Env, GesturePhase, Runtime, WheelEvent};
+use rune::{Env, GesturePhase, Runtime, TouchPhase, WheelEvent};
 
 const FRAME: f64 = 1.0 / 60.0;
 
@@ -79,4 +79,69 @@ fn a_phone_goes_to_its_places_and_an_arrow_leaves_what_is_inside_of_one() {
     rt.click("nav-hub");
     run(&mut rt, 0.8);
     assert!(there(&rt, "hub"));
+}
+
+#[test]
+fn a_finger_from_the_side_of_a_phone_goes_back() {
+    let mut rt = opened((390.0, 844.0));
+    rt.click("nav-issues");
+    run(&mut rt, 0.8);
+    rt.click("card-at-12");
+    run(&mut rt, 0.8);
+    let mut at = 0.0;
+    let mut finger = |from: f32, far: f32| {
+        at += 1.0;
+        rt.touch(1, TouchPhase::Started, from, 400.0, at);
+        for n in 1..=10_u8 {
+            let x = from + far * f32::from(n) / 10.0;
+            rt.touch(1, TouchPhase::Moved, x, 400.0, at + f64::from(n) * FRAME);
+            rt.frame(FRAME);
+        }
+        rt.touch(1, TouchPhase::Ended, from + far, 400.0, at + 0.5);
+        run(&mut rt, 0.8);
+        assert!(rt.state.swipe.page.is_at_rest());
+        there(&rt, "card")
+    };
+    assert!(finger(5.0, 50.0), "it was not far enough");
+    assert!(finger(200.0, 150.0), "it was not from the side");
+    assert!(!finger(5.0, 150.0));
+}
+
+#[test]
+fn the_back_of_the_browser_is_ours_until_the_start() {
+    let mut rt = opened((390.0, 844.0));
+    assert!(
+        rt.take_history_requests().is_empty(),
+        "nothing to leave at the start"
+    );
+    rt.click("nav-issues");
+    run(&mut rt, 0.8);
+    rt.click("card-at-12");
+    run(&mut rt, 0.8);
+    assert_eq!(rt.take_history_requests().len(), 2);
+    rt.notify_popstate("https://moe.example/#1");
+    run(&mut rt, 0.8);
+    assert!(there(&rt, "board") && !there(&rt, "card"));
+    // The arrow leaves the entry too.
+    rt.click("card-at-12");
+    run(&mut rt, 0.8);
+    rt.click("nav-up");
+    run(&mut rt, 0.8);
+    assert_eq!(rt.take_history_requests().len(), 1);
+    assert_eq!(rt.take_history_back_requests(), 1);
+    rt.notify_popstate("https://moe.example/#1");
+    run(&mut rt, 0.8);
+    assert!(there(&rt, "board"), "that was the arrow's own");
+    rt.notify_popstate("https://moe.example/");
+    run(&mut rt, 0.8);
+    assert!(there(&rt, "hub"));
+    assert!(rt.take_history_requests().is_empty() && rt.take_history_back_requests() == 0);
+}
+
+#[test]
+fn with_no_project_a_phone_has_no_way_to_the_issues_of_one() {
+    let state = window(vec![TestHost::new(Scenario::Empty).named("Exemplo")]);
+    let mut rt = app(state).headless_runtime((390.0, 844.0), Env::new(true, 1.0));
+    run(&mut rt, 0.8);
+    assert!(there(&rt, "nav-bar") && there(&rt, "nav-talks") && !there(&rt, "nav-issues"));
 }

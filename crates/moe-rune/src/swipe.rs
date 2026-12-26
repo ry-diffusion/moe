@@ -1,9 +1,10 @@
-//! Going back and forward with two fingers on the trackpad. What the page does meanwhile is in `moe-kit` (`swipe.rs`).
+//! Going back: with two fingers on the trackpad (and forward), with a finger from the edge of a phone, and with the back of its browser. What the page does meanwhile is in `moe-kit` (`swipe.rs`).
 
 use moe_kit::swipe::{Page, Way, way};
-use rune::{GesturePhase, Tx, WheelEvent};
+use rune::{Drag, GesturePhase, Phase, Tx, WheelEvent};
 
 use crate::app::State;
+use crate::view::phone;
 use crate::{actions, panel};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -24,6 +25,8 @@ pub struct Swipe {
     pub page: Page,
     /// Letting go now goes there.
     pub armed: bool,
+    /// The entries of ours in the history of the browser. The address has the number of each.
+    entries: usize,
 }
 
 impl Swipe {
@@ -35,6 +38,47 @@ impl Swipe {
 
 fn action(back: bool) -> Option<&'static actions::Action> {
     actions::find(if back { "nav-back" } else { "nav-forward" })
+}
+
+/// A finger from the side of the screen: the page goes with it, and letting go far enough leaves what is on screen.
+pub(crate) fn edge(s: &mut State, d: &mut Drag, tx: &mut Tx) {
+    if phone::depth(s) == 0 {
+        return;
+    }
+    if d.phase != Phase::Up {
+        s.swipe.armed = s.swipe.page.follow(d.dx);
+        return;
+    }
+    let goes = s.swipe.armed && !d.cancelled();
+    s.swipe.rest();
+    if goes {
+        s.from_keys = false;
+        phone::back(s, tx);
+    }
+}
+
+/// The browser went to another entry of its history. Fewer of ours than there were is the back of the phone, that many times.
+pub(crate) fn moved(s: &mut State, url: &str, tx: &mut Tx) {
+    let at = url.rsplit_once('#').and_then(|(_, n)| n.parse().ok());
+    let at = at.unwrap_or_default();
+    for _ in at..s.swipe.entries {
+        phone::back(s, tx);
+    }
+    s.swipe.entries = s.swipe.entries.min(at);
+}
+
+/// Has as many entries in the history of the browser as there are steps to go back, so its back is ours until the start. Nothing in a window.
+pub(crate) fn follow(s: &mut State, tx: &mut Tx) {
+    let depth = phone::depth(s);
+    for n in s.swipe.entries..depth {
+        if let Err(why) = tx.push_url(&format!("#{}", n + 1)) {
+            tracing::warn!(%why, "the browser's back is not ours");
+        }
+    }
+    for _ in depth..s.swipe.entries {
+        tx.history_back();
+    }
+    s.swipe.entries = depth;
 }
 
 /// Whether something on screen has to be scrolled to the side, so the fingers are for it.

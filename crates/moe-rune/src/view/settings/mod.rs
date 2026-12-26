@@ -101,6 +101,8 @@ fn nav(s: &State, k: &Kit, on: Page) -> El {
         let all = std::iter::once(p.name()).chain(p.words().iter().copied());
         finds(&all.map(|id| i.t(id)).collect::<Vec<_>>().join(" "))
     };
+    // On a phone none is open while the list is there.
+    let lit = |page| page == on && width(k) != Width::Compact;
     let mut body = Vec::new();
     for (head, pages) in Page::PARTS {
         let pages: Vec<Page> = pages.iter().copied().filter(|p| is(*p)).collect();
@@ -109,7 +111,7 @@ fn nav(s: &State, k: &Kit, on: Page) -> El {
         }
         body.push(look::nav_head(k, i.t(head)));
         for page in pages {
-            let row = look::nav_row(k, page.key(), drawn(page), i.t(page.name()), page == on);
+            let row = look::nav_row(k, page.key(), drawn(page), i.t(page.name()), lit(page));
             body.push(row.on_press(move |s: &mut State, tx: &mut Tx| {
                 open(s, tx.clock(), Some(page));
                 s.settings.inside = true;

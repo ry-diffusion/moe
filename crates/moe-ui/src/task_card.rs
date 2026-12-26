@@ -11,7 +11,7 @@ use std::time::Duration;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui::{
-    Animation, AnimationExt as _, App, ElementId, FontWeight, SharedString, Window, div,
+    AnimationExt as _, App, ElementId, FontWeight, SharedString, Window, div,
     prelude::*, relative,
 };
 use moe_core::ph;
@@ -49,7 +49,7 @@ fn moving_bar(id: ElementId, p: &Pal) -> gpui::Div {
         .child(
             piece.with_animation(
                 id,
-                Animation::new(Duration::from_secs(2))
+                crate::motion::timed(Duration::from_secs(2))
                     .repeat_synced()
                     .with_max_fps(60.),
                 |el, v| el.left(relative(v * 1.3 - 0.3)),

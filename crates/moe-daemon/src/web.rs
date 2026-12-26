@@ -24,7 +24,7 @@ use crate::secret::sha256_hex;
 
 /// The content security policy of every answer. No inline script or style (`script-src 'self'`; `'wasm-unsafe-eval'` is what lets the
 /// browser compile the wasm), connections only to the page's own origin, nothing framed, no plugins, no `<base>`, no forms.
-pub const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; \
+pub const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
                        base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'";
 /// The largest request head read; a bigger one is closed without an answer.
 pub const MAX_HEAD: usize = 8 * 1024;
@@ -77,10 +77,10 @@ pub struct Bundle {
     files: HashMap<String, Asset>,
 }
 
-/// A manifest path: one to four segments of `[A-Za-z0-9._-]`, none empty, none `.` or `..`, none starting with a dot.
+/// A manifest path: one to ten segments (Rune's own scripts are as deep as in its repository) of `[A-Za-z0-9._-]`, none empty, none `.` or `..`, none starting with a dot.
 fn plain_name(p: &str) -> bool {
     let segs: Vec<&str> = p.split('/').collect();
-    (1..=4).contains(&segs.len()) && segs.iter().all(|s| !s.is_empty() && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')))
+    (1..=10).contains(&segs.len()) && segs.iter().all(|s| !s.is_empty() && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')))
 }
 
 fn content_type(path: &str) -> &'static str {
@@ -169,6 +169,17 @@ impl Bundle {
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
+}
+
+/// The pages the Mac's app carries for a phone (ADR 0185), beside its program: `Contents/Resources/web`. Verified as any other; without them
+/// the listener serves the protocol and no page.
+pub fn of_this_app() -> Option<std::sync::Arc<Bundle>> {
+    let exe = std::env::current_exe().and_then(std::fs::canonicalize).ok()?;
+    let dir = exe.parent()?.parent()?.join("Resources/web");
+    if !dir.is_dir() {
+        return None;
+    }
+    Bundle::load(&dir).inspect_err(|e| tracing::warn!(error = %e, "the app's own pages are not served")).ok().map(std::sync::Arc::new)
 }
 
 /// The parts of a request head that the static side reads.
@@ -338,10 +349,10 @@ mod tests {
 
     #[test]
     fn names_are_plain() {
-        for ok in ["index.html", "assets/a-0123456789abcdef.js", "icons/phosphor/x.svg"] {
+        for ok in ["assets/snippets/rune-0a/src/platform/web/islands/bridge.js", "index.html", "assets/a-0123456789abcdef.js", "icons/phosphor/x.svg"] {
             assert!(plain_name(ok), "{ok}");
         }
-        for bad in ["", "/index.html", "../x", "a/../b", "a//b", ".hidden", "a/.b", "a b", "a%2e", "a\\b", "a/b/c/d/e", "é.js"] {
+        for bad in ["", "/index.html", "../x", "a/../b", "a//b", ".hidden", "a/.b", "a b", "a%2e", "a\\b", "a/b/c/d/e/f/g/h/i/j/k", "é.js"] {
             assert!(!plain_name(bad), "{bad:?}");
         }
     }

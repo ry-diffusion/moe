@@ -440,6 +440,8 @@ fn every_state_is_drawn(of: &str) {
         ("source", "3", "folder-in-docs + files-search"),
         ("docs-empty", "3", "files-pick + docs/plans"),
         ("list", "3", "session-s0"),
+        ("worktrees", "3", "tree-card-12 + EXA-12 + tree-proj-a"),
+        ("servers", "3", "server-moe + conectado"),
         ("settings-inside", "3", "set-side"),
         ("inbox", "3", "inbox-body + EXA-14 + inbox-asks"),
         (
@@ -448,7 +450,7 @@ fn every_state_is_drawn(of: &str) {
             "Entrada + card-at-40 + Espera EXA-40 + Pacote + member-51 + paused-lane",
         ),
         ("board-long", "3", "401 + issues-done"),
-        ("board-empty", "3", "Nada no quadro ainda"),
+        ("board-empty", "3", "Nenhuma issue ainda"),
         ("board-no-answer", "1", "board-skeleton"),
         ("board-no-answer", "11", "cards-waiting"),
         ("board-failed", "3", "cards-failed + falha de exemplo"),
@@ -688,11 +690,11 @@ fn every_state_is_drawn(of: &str) {
             "queue-switch + autopilot-switch + council-switch + Ligue o Autopilot também + set-in-limit- + board-team",
         ),
         ("sheet-queue-remote", "3", "only-here + gate-switch"),
-        ("sheet-no-answer", "11", "Lendo as configurações do quadro"),
+        ("sheet-no-answer", "11", "Lendo as configurações do projeto"),
         (
             "sheet-failed",
             "3",
-            "As configurações do quadro não foram lidas + falha de exemplo",
+            "As configurações do projeto não foram lidas + falha de exemplo",
         ),
         ("sheet-offline", "3", "project-settings + Sem conexão"),
         (
@@ -704,7 +706,7 @@ fn every_state_is_drawn(of: &str) {
         (
             "sheet-team-failed",
             "3",
-            "As configurações do quadro não foram lidas",
+            "As configurações do projeto não foram lidas",
         ),
         ("sheet-rules", "3", "rules-text + min_free_gb + rules-save"),
         (

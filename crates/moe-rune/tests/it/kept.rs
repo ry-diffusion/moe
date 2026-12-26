@@ -1,0 +1,86 @@
+//! Coming back to a page as it was left (MOE-1274), and the code in the search (MOE-1277).
+
+use moe_rune::app::{State, app};
+use moe_rune::board::Only;
+use moe_rune::files::Shelf;
+use moe_rune::fixture::{Scenario, TestHost, window};
+use moe_rune::kept;
+use rune::{Env, Key, KeyEvent, Runtime};
+
+const FRAME: f64 = 1.0 / 60.0;
+const A: &str = "/exemplo/proj-a";
+const B: &str = "/exemplo/proj-b";
+
+fn run(rt: &mut Runtime<State>, secs: f64) {
+    for _ in 0..(secs / FRAME).ceil() as usize {
+        rt.frame(FRAME);
+    }
+}
+
+fn opened(set: impl FnOnce(&mut State)) -> Runtime<State> {
+    let mut state = window(vec![TestHost::new(Scenario::Board).named("Exemplo")]);
+    set(&mut state);
+    let mut rt = app(state).headless_runtime((1200.0, 800.0), Env::new(true, 1.0));
+    run(&mut rt, 0.5);
+    rt
+}
+
+fn click(rt: &mut Runtime<State>, key: &str) {
+    rt.click(key);
+    run(rt, 0.5);
+}
+
+fn key_of(rt: &Runtime<State>, starts: &str) -> String {
+    let all = rt.elements();
+    let mut keys = all.iter().filter_map(|e| e.key.clone());
+    keys.find(|k| k.starts_with(starts))
+        .unwrap_or_else(|| panic!("no {starts}"))
+}
+
+#[test]
+fn each_project_comes_back_to_the_page_it_was_left_on_and_so_does_the_next_run() {
+    let mut rt = opened(|_| ());
+    click(&mut rt, &format!("rail-{A}"));
+    click(&mut rt, "go-inbox");
+    click(&mut rt, &format!("rail-{B}"));
+    let part = key_of(&rt, "part-docs");
+    click(&mut rt, &part);
+    click(&mut rt, "go-decisions");
+    assert_eq!(rt.state.files.shelf, Some(Shelf::Decisions));
+    click(&mut rt, &format!("rail-{A}"));
+    assert!(rt.state.inbox && rt.state.files.shelf.is_none());
+    click(&mut rt, &format!("rail-{B}"));
+    assert_eq!(rt.state.files.shelf, Some(Shelf::Decisions));
+    rt.update(|s, _| (s.board.columns, s.board.only) = (true, Only::Urgent));
+    run(&mut rt, 0.1);
+    let left = rt.state.seen().pages.expect("the list is there");
+
+    let mut rt = opened(|s| kept::read(s, &left));
+    assert!(rt.state.board.columns && rt.state.board.only == Only::Urgent);
+    click(&mut rt, &format!("rail-{B}"));
+    assert_eq!(rt.state.files.shelf, Some(Shelf::Decisions));
+    assert!(
+        key_of(&rt, "go-plans").contains("plans"),
+        "the part is still open"
+    );
+    // What another version wrote, or nobody, is as the first time.
+    for broken in ["", "{", "[]", r#"{"pages":{"x":{"on":"moon"}},"only":99}"#] {
+        let rt = opened(|s| kept::read(s, broken));
+        assert!(rt.state.pages.is_empty() && !rt.state.board.columns);
+    }
+}
+
+#[test]
+fn a_function_is_found_by_its_name_and_opens_at_its_line() {
+    let mut rt = opened(|_| ());
+    click(&mut rt, &format!("rail-{A}"));
+    click(&mut rt, "search");
+    rt.key(KeyEvent::from(Key::Text("soma".into())));
+    run(&mut rt, 1.5);
+    let at = key_of(&rt, "commands-option-symbol:");
+    assert_eq!(at, "commands-option-symbol:src/loja.rs:12");
+    click(&mut rt, &at);
+    assert_eq!(rt.state.files.shelf, Some(Shelf::Source));
+    assert_eq!(rt.state.files.path.as_deref(), Some("src/loja.rs"));
+    assert_eq!(rt.state.files.line, Some(12));
+}

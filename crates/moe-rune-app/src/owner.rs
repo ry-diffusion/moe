@@ -77,6 +77,8 @@ impl Face for Nobody {
 
 /// The setting with what was on the screen, in the words the current app writes and reads.
 const LAST_VIEW: &str = "last_view";
+/// The one with how its pages were left. The current app has none of them, so it is not in the words above.
+const PAGES: &str = "rune_pages";
 
 fn place_of(saved: &str) -> Option<Place> {
     match saved.lines().next()?.split_once('\t')? {
@@ -122,6 +124,11 @@ pub fn accompany(state: &mut State, host: HostHandle, looks: Arc<Looks>) {
     }
     state.model.focus = last.as_deref().and_then(focus_of);
     state.model.narrow = true;
+    let pages = store::setting(PAGES);
+    if let Some(pages) = &pages {
+        moe_rune::kept::read(state, pages);
+    }
+    let pages = RefCell::new(pages);
     let kept = RefCell::new(None);
     state.watch = Some(Box::new(move |seen: &Seen| {
         looks.at(seen.place.as_ref());
@@ -130,6 +137,11 @@ pub fn accompany(state: &mut State, host: HostHandle, looks: Arc<Looks>) {
             popup_open: seen.busy,
         };
         host.post_named("window_quiet", move |h| h.set_window_quiet(quiet));
+        if let Some(now) = &seen.pages
+            && pages.replace(Some(now.clone())).as_ref() != Some(now)
+        {
+            store::set_setting("the pages", PAGES, now);
+        }
         if let Some(place) = &seen.place {
             let now = saved(place, seen.scroll.as_ref(), seen.focus.as_deref());
             if kept.replace(Some(now.clone())).as_ref() != Some(&now) {

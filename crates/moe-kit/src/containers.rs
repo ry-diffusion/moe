@@ -6,7 +6,7 @@ use rune_kit::{Kit, State};
 use crate::button::pressable;
 use crate::motion::{moves, shake};
 use crate::values::{
-    DOT, GLYPH_LG, IC_MD, RAD_LG, RAD_MD, RAD_ROW, RAD_XS, ROW_LIST, ROW_TWO, SHEET_GAP, SP_1,
+    DOT, EMPTY_SHAPE, GLYPH_LG, IC_MD, RAD_LG, RAD_MD, RAD_ROW, RAD_XS, ROW_LIST, ROW_TWO, SHEET_GAP, SP_1,
     SP_2, SP_3, SP_4, roles,
 };
 
@@ -160,7 +160,18 @@ pub fn empty(k: &Kit, key: &str, i: &'static Icon, words: String, action: Option
         .padding(SP_4)
         .gap(SP_2)
         .items_center()
-        .child(icon(i, GLYPH_LG).color(k.c.icon_muted).a11y_hidden())
+        .child(
+            row()
+                .size(EMPTY_SHAPE, EMPTY_SHAPE)
+                .center()
+                .a11y_hidden()
+                .child(
+                    icon(crate::feedback::shape_of(key), EMPTY_SHAPE)
+                        .color(roles(k).secondary_container)
+                        .absolute(0.0, 0.0),
+                )
+                .child(icon(i, GLYPH_LG).color(roles(k).on_secondary_container)),
+        )
         .child(
             text(words)
                 .font(k.ty.ui)

@@ -1,3 +1,5 @@
+use moe_i18n::{I18n, Lang};
+
 use super::progress::{Parser, Throttle};
 use super::record::{Progress, Record, State, Why, duration, gb, queued_message, state_message, summary_text, why_text};
 use super::*;
@@ -291,6 +293,14 @@ fn the_reply_and_the_state_messages_read_back() {
     assert_eq!(notes(&format!("{two}\n[moe] card #7 moved building → validating")), None);
     assert_eq!(note("[moe] .moe/tasks.toml changed."), None);
     assert_eq!(note("[moe] task t1 `x` exploded"), None);
+}
+
+#[test]
+fn a_run_speaks_the_persons_language_and_keeps_what_it_does_not_know() {
+    let pt = I18n::new(Lang::PtBr);
+    assert_eq!(card::in_words(&pt, "2212 passed, 20 skipped"), "2212 passaram, 20 pulados");
+    assert_eq!(card::in_words(&pt, "Building moe-host"), "Compilando moe-host");
+    assert_eq!(card::in_words(&I18n::new(Lang::En), "Building moe-host"), "Building moe-host");
 }
 
 #[test]

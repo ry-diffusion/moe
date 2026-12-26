@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use moe_proto::{
     BoardSettings, Command, CouncilDecisionView, CouncilDecisions, CouncilPick, Engine, Engines,
     MachineWorkers, MachineWorkersList, Markdown, MigrateScope, ProjectFiles, ProjectRules, Reply,
-    SettingsValues, TeamPick, WatcherView, Watchers,
+    SettingsValues, TeamPick, WatcherView, Watchers, Worktrees,
 };
 use rune::TextEdit;
 use rune::machine::Attempt;
@@ -36,6 +36,7 @@ pub struct Sheets {
     pub council: Fetch<Vec<CouncilDecisionView>>,
     pub rules: Fetch<String>,
     pub files: Fetch<ProjectFiles>,
+    pub trees: Fetch<Worktrees>,
     pub file: Option<(String, Fetch<String>)>,
     /// These two are of the Host, whatever the project.
     pub machines: Fetch<Vec<MachineWorkers>>,
@@ -71,6 +72,10 @@ impl Sheets {
             Read::Rules(p) => {
                 self.about(p);
                 self.rules.begin(attempt, now, quiet);
+            }
+            Read::Trees(p) => {
+                self.about(p);
+                self.trees.begin(attempt, now, quiet);
             }
             Read::Files(p) => {
                 self.about(p);
@@ -120,6 +125,10 @@ impl Sheets {
                 let text = answer.and_then(decode::<ProjectRules>).map(|r| r.text);
                 self.rules.load.finish(attempt, text)
             }
+            Read::Trees(_) => {
+                let all = answer.and_then(decode::<Worktrees>);
+                self.trees.load.finish(attempt, all)
+            }
             Read::Files(_) => {
                 let all = answer.and_then(decode::<ProjectFiles>);
                 self.files.load.finish(attempt, all)
@@ -135,7 +144,9 @@ impl Sheets {
 
     pub(crate) fn tick(&mut self, now: f64) -> bool {
         let project = self.watchers.tick(now) | self.council.tick(now) | self.rules.tick(now);
-        let files = self.files.tick(now) | self.file.as_mut().is_some_and(|f| f.1.tick(now));
+        let files = self.files.tick(now)
+            | self.trees.tick(now)
+            | self.file.as_mut().is_some_and(|f| f.1.tick(now));
         project | files | self.machines.tick(now) | self.engines.tick(now)
     }
 
@@ -145,6 +156,7 @@ impl Sheets {
             self.council.due(),
             self.rules.due(),
             self.files.due(),
+            self.trees.due(),
             self.file.as_ref().and_then(|f| f.1.due()),
             self.machines.due(),
             self.engines.due(),
@@ -159,6 +171,7 @@ impl Sheets {
         let file = file.map(|f| Read::Source(of.clone(), f.0.clone()));
         let all = [
             (self.files.load.is_offline(), Read::Files(of.clone())),
+            (self.trees.load.is_offline(), Read::Trees(of.clone())),
             (self.machines.load.is_offline(), Read::Machines),
             (self.engines.load.is_offline(), Read::Engines),
             (self.watchers.load.is_offline(), Read::Watchers(of.clone())),

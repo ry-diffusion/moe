@@ -102,13 +102,13 @@ fn runs_and_what_was_done_on_the_board_are_cards() {
     says(&rt, &["Fazendo", "Pronto pra integrar", "conferido"]);
     says(
         &rt,
-        &["Testing", "1116/2232", "1m 12s", "-p proj-a", "Clippy"],
+        &["Testando", "1116/2232", "1m 12s", "-p proj-a", "Clippy"],
     );
     says(&rt, &["Na fila de Test: 2º (atrás do PRB-31)", "+2"]);
     says(
         &rt,
         &[
-            "2212 passed, 20 skipped",
+            "2212 passaram, 20 pulados",
             "error[E0308]: mismatched types",
             "e mais 1",
         ],

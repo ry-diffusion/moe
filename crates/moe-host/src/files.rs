@@ -17,7 +17,13 @@ pub fn list(dir: &Path) -> Vec<String> {
 
 /// What "@" finds in `dir`: its files and the folders above them, the best matches for `query` first.
 pub fn mentions(dir: &Path, bots: &[&str], query: &str, badge: &str) -> Vec<moe_core::Cmd> {
-    moe_core::mention::items(bots, &moe_core::mention::with_dirs(list(dir)), query, badge)
+    let mut all = moe_core::mention::items(bots, &moe_core::mention::with_dirs(list(dir)), query, badge);
+    // Fewer letters are in the name of almost everything.
+    if query.len() >= 3 && query.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        let declared = crate::project_files::symbols(dir, query).symbols.into_iter().take(6);
+        all.extend(declared.map(|s| moe_core::Cmd { name: format!("{}:{}", s.path, s.line), description: s.text, hint: String::new() }));
+    }
+    all
 }
 
 /// `/map`: the symbols of the files of `dir`, short enough for a prompt.

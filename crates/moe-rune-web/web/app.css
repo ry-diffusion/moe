@@ -1,0 +1,7 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; overscroll-behavior: none; }
+/* Until the interface draws: a shape that turns, as its own loader. */
+#wait { position: fixed; inset: 0; display: grid; place-items: center; }
+#wait span { width: 40px; height: 40px; border-radius: 12px; background: #0353e9; animation: turn 1.6s cubic-bezier(.5, .2, 0, .8) infinite; }
+@keyframes turn { 50% { border-radius: 50%; } 100% { transform: rotate(180deg); } }
+@media (prefers-color-scheme: dark) { html, body { background: #161616; } #wait span { background: #78a9ff; } }
+@media (prefers-reduced-motion: reduce) { #wait span { animation: none; } }

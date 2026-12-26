@@ -176,16 +176,33 @@ pub fn set_cookies(token: &str) -> [String; 2] {
     ]
 }
 
-/// The pairing page: a form with no script and no style, so the CSP can forbid both.
-pub const PAIR_PAGE: &str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Pair with Moe</title>\
-<h1>Pair this browser with Moe</h1>\
-<form method=\"post\" action=\"/pair\">\
-<p><label>Code from the host console <input name=\"code\" autocomplete=\"off\" required></label></p>\
-<p><label>Name of this device <input name=\"name\" maxlength=\"64\" required></label></p>\
-<p><button>Pair</button></p></form></html>";
+/// The look of the pairing page. It has no script, and this is the only style its CSP lets in, by its hash.
+const PAIR_STYLE: &str = ":root{color-scheme:light dark;--s:#fff;--c:#eceff6;--t:#161616;--m:#4d5358;--p:#0353e9;--o:#fff;--e:#c92368}@media(prefers-color-scheme:dark){:root{--s:#161616;--c:#282828;--t:#f2f4f8;--m:#a2a9b0;--p:#78a9ff;--o:#161616;--e:#f2609f}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--s);color:var(--t);font:16px/24px system-ui,sans-serif}main{width:100%;max-width:400px;padding:32px 24px;border-radius:28px;background:var(--c)}h1{margin:0 0 8px;font-size:28px;line-height:36px;font-weight:500}p{margin:0 0 24px;color:var(--m)}label{display:block;margin-bottom:16px;font-size:14px;color:var(--m)}input{display:block;width:100%;height:56px;margin-top:4px;padding:0 16px;border:1px solid var(--m);border-radius:16px;background:var(--s);color:var(--t);font:inherit;font-size:16px}input:focus{outline:2px solid var(--p);outline-offset:-1px}button{width:100%;height:56px;margin-top:8px;border:0;border-radius:28px;background:var(--p);color:var(--o);font:inherit;font-weight:600;transition:border-radius .2s}button:active{border-radius:12px}.bad{color:var(--e)}";
 
-/// The CSP of the pairing answers: the page's own form and nothing else.
-pub const PAIR_CSP: &str = "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+fn pair_screen(body: &str) -> String {
+    format!(
+        "<!doctype html><html lang=\"pt-BR\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>Moe</title><style>{PAIR_STYLE}</style><main>{body}</main></html>"
+    )
+}
+
+/// The form. `wrong` says why the last try did not work; it is ours, never what was typed.
+pub fn pair_page(wrong: Option<&str>) -> String {
+    let why = wrong.map_or_else(|| "<p>Digite o código que o Moe mostra em Configurações, Acesso remoto. Ele vale por poucos minutos.</p>".to_string(), |w| format!("<p class=\"bad\" role=\"alert\">{w}</p>"));
+    pair_screen(&format!(
+        "<h1>Conectar este aparelho</h1>{why}<form method=\"post\" action=\"/pair\">\
+         <label>Código<input name=\"code\" autocomplete=\"one-time-code\" autocapitalize=\"characters\" spellcheck=\"false\" autofocus required></label>\
+         <label>Nome deste aparelho<input name=\"name\" maxlength=\"64\" placeholder=\"Meu celular\" required></label>\
+         <button>Conectar</button></form>"
+    ))
+}
+
+pub fn paired_page() -> String {
+    pair_screen("<h1>Conectado</h1><p>Este aparelho já pode abrir o Moe. Feche esta aba e abra o endereço do Moe.</p>")
+}
+
+/// The CSP of the pairing answers: the page's own form and look, and nothing else.
+pub const PAIR_CSP: &str = "default-src 'none'; style-src 'sha256-989LitWXGbwX5TxRDEMY3LeFDXwsHFPUh/ta4HRRi3E='; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 /// `application/x-www-form-urlencoded` into (key, value) pairs.
 pub fn parse_form(body: &str) -> Vec<(String, String)> {
@@ -213,6 +230,18 @@ pub fn parse_form(body: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_policy_of_the_pairing_page_lets_in_its_own_look_and_no_script() {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+        let hash = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(PAIR_STYLE));
+        assert!(PAIR_CSP.contains(&format!("style-src 'sha256-{hash}'")), "the style changed: its hash is {hash}");
+        assert!(!PAIR_CSP.contains("script-src") && PAIR_CSP.starts_with("default-src 'none'"));
+        for page in [pair_page(None), pair_page(Some("não")), paired_page()] {
+            assert!(!page.contains("<script") && page.contains("width=device-width"), "{page}");
+        }
+    }
 
     #[test]
     fn nothing_is_allowed_by_default() {

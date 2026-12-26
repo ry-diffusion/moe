@@ -187,6 +187,12 @@ pub fn loader(k: &Kit, label: &str) -> El {
         .label(label.to_string())
 }
 
+/// One of the shapes of Material, still: what stands behind an icon that has a page for itself. The same name has always the same one.
+pub(crate) fn shape_of(name: &str) -> &'static Icon {
+    let n = name.bytes().fold(0usize, |n, b| n.wrapping_mul(31) ^ usize::from(b));
+    &STEPS[(n % SHAPES.len()) * WAY.len() + WAY.len() - 1].0
+}
+
 /// The shape alone, for beside words that say what goes on.
 pub(crate) fn morphing(k: &Kit, size: f32, ink: rune::Color) -> El {
     let shapes = if moves(k).reduced {

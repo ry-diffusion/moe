@@ -6,8 +6,8 @@ use moe_proto::{
     Blocker, BoardSettings, CardLog, CardLogEntry, CardStart, CardView, Command,
     CouncilDecisionView, CouncilDecisions, DesignFrame, DesignFrames, Engine, Engines, ErrorCode,
     FrameRef, Lane, MachineTask, MachineWorkers, MachineWorkersList, Markdown, ModelOpt,
-    PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, StartState, WatcherView,
-    Watchers,
+    PersonaRef, ProjectFiles, ProjectRules, ProtoError, Reason, Reply, StartState, SymbolAt,
+    Symbols, WatcherView, Watchers, Worktree, Worktrees,
 };
 
 use super::{PROJECTS, Scenario, ago, cards};
@@ -204,6 +204,8 @@ pub(super) fn is_of_sheets(cmd: &Command) -> bool {
             | Command::ListCouncilDecisions { .. }
             | Command::ListProjectFiles { .. }
             | Command::GetProjectFile { .. }
+            | Command::FindSymbols { .. }
+            | Command::ListWorktrees { .. }
             | Command::GetProjectRules { .. }
             | Command::ListEngines
     )
@@ -319,6 +321,37 @@ impl Sheets {
                 more: false,
             }
             .into(),
+            Command::ListWorktrees { .. } => {
+                let tree = |name: &str, branch: &str, said: &str, main| Worktree {
+                    name: name.into(),
+                    branch: Some(branch.into()),
+                    said: said.into(),
+                    at: 1_780_000_000,
+                    main,
+                };
+                let worktrees = vec![
+                    tree("card-12", "cards/exa-12", "Mede a lista inteira", false),
+                    tree("proj-a", "main", "Os preços vêm do servidor", true),
+                    tree("teste", "teste-de-rolagem", "Um rascunho", false),
+                ];
+                Worktrees { worktrees }.into()
+            }
+            Command::FindSymbols { query, .. } => {
+                let at = SymbolAt {
+                    path: "src/loja.rs".into(),
+                    line: 12,
+                    text: format!("pub fn {query}_da_loja(itens: &[Item]) -> u64 {{"),
+                };
+                // As the real one, it knows only names.
+                let is_name = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+                let named = query.bytes().all(is_name);
+                let symbols: Vec<_> = named.then_some(at).into_iter().collect();
+                Symbols {
+                    symbols,
+                    more: false,
+                }
+                .into()
+            }
             Command::GetProjectFile { path, .. } => {
                 let markdown = if path.ends_with(".md") {
                     "# Os preços vêm do servidor\n\nDuas telas mostravam totais diferentes.\n\n## Decisão\n\nO servidor soma, e as telas só mostram.\n"

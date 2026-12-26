@@ -1,0 +1,26 @@
+[package]
+name = "moe-rune-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The new interface (moe-rune) in a browser, reading a daemon's /v1 over a WebSocket (MOE-1278, ADR 0185). Not linked by the daemon or the native app."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+moe-i18n.workspace = true
+moe-proto.workspace = true
+moe-rune.workspace = true
+rune.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["WebSocket", "BinaryType", "MessageEvent", "CloseEvent", "Window", "Document", "HtmlDocument", "Navigator"] }
+
+[lints]
+workspace = true

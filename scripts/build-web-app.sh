@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds moe-web-app for the browser (ADR 0099, card #722) and packs the bundle the daemon serves (ADR 0100, card #723).
+# Builds moe-rune-web, the interface in a browser (ADR 0185), and packs the bundle the daemon serves (ADR 0100, card #723).
 #
 #   scripts/build-web-app.sh   -> target/web-app/bundle/   (what `moe-daemon run --listen --web-bundle <dir>` serves)
 #                                 target/web-app/sizes.md  (the measurement)
@@ -16,8 +16,10 @@ out=target/web-app
 rm -rf "$out"
 mkdir -p "$out/bindgen" "$out/bundle/assets"
 
-CARGO_INCREMENTAL=0 cargo build --profile web-release --target wasm32-unknown-unknown -p moe-web-app
-wasm=target/wasm32-unknown-unknown/web-release/moe_web_app.wasm
+# WEB_PROFILE=dev is quick to build and slow to run: for looking, not for serving.
+profile=${WEB_PROFILE:-web-release}
+CARGO_INCREMENTAL=0 cargo build --profile "$profile" --target wasm32-unknown-unknown -p moe-rune-web
+wasm=target/wasm32-unknown-unknown/$([ "$profile" = dev ] && echo debug || echo "$profile")/moe_rune_web.wasm
 
 want=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/[version = "]/, ""); print; exit}' Cargo.lock)
 have=$(wasm-bindgen --version | awk '{print $2}')
@@ -27,7 +29,7 @@ if [ "$want" != "$have" ]; then
 fi
 wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out/bindgen" "$wasm"
 
-raw="$out/bindgen/moe_web_app_bg.wasm"
+raw="$out/bindgen/moe_rune_web_bg.wasm"
 size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1"; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
 row() { printf '| %s | %s |\n' "$1" "$2"; }
@@ -37,27 +39,27 @@ shipped="$raw"
   echo "| artifact | bytes |"
   echo "|---|---|"
   row "wasm (wasm-bindgen output)" "$(size "$raw")"
-  row "js glue" "$(size "$out/bindgen/moe_web_app.js")"
+  row "js glue" "$(size "$out/bindgen/moe_rune_web.js")"
   if command -v brotli >/dev/null; then
-    brotli -q 11 -f -o "$out/raw.wasm.br" "$raw"
-    row "wasm, brotli -q 11" "$(size "$out/raw.wasm.br")"
+    brotli -q "${WEB_BROTLI:-11}" -f -o "$out/raw.wasm.br" "$raw"
+    row "wasm, brotli -q "${WEB_BROTLI:-11}"" "$(size "$out/raw.wasm.br")"
   else
-    row "wasm, brotli -q 11" "not measured: brotli not installed"
+    row "wasm, brotli -q "${WEB_BROTLI:-11}"" "not measured: brotli not installed"
   fi
-  if command -v wasm-opt >/dev/null; then
+  # It takes minutes, so it runs only for the bundle that ships what comes out of it.
+  if [ "${WEB_WASM_OPT:-0}" != 1 ]; then
+    row "wasm, wasm-opt -Oz" "not asked (WEB_WASM_OPT=1)"
+  elif command -v wasm-opt >/dev/null; then
     wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types -o "$out/opt.wasm" "$raw"
     row "wasm, wasm-opt -Oz" "$(size "$out/opt.wasm")"
     if command -v brotli >/dev/null; then
-      brotli -q 11 -f -o "$out/opt.wasm.br" "$out/opt.wasm"
-      row "wasm, wasm-opt -Oz + brotli -q 11" "$(size "$out/opt.wasm.br")"
+      brotli -q "${WEB_BROTLI:-11}" -f -o "$out/opt.wasm.br" "$out/opt.wasm"
+      row "wasm, wasm-opt -Oz + brotli -q "${WEB_BROTLI:-11}"" "$(size "$out/opt.wasm.br")"
     fi
-    if [ "${WEB_WASM_OPT:-0}" = 1 ]; then shipped="$out/opt.wasm"; row "shipped" "the wasm-opt output (WEB_WASM_OPT=1)"; fi
+    shipped="$out/opt.wasm"; row "shipped" "the wasm-opt output"
   else
     row "wasm, wasm-opt -Oz" "not measured: wasm-opt (binaryen) not installed"
   fi
-  fonts=$(cat assets/fonts/AtkinsonHyperlegibleNext-{Regular,Medium,SemiBold,Bold}.ttf | wc -c | tr -d ' ')
-  row "fonts embedded in the wasm (4 x ttf, part of the rows above)" "$fonts"
-  row "icons directory (served at /icons/, not embedded)" "$(du -sk assets/icons | awk '{print $1*1024}')"
 } | tee "$out/sizes.md"
 
 command -v brotli >/dev/null || { echo "brotli is required to pack the bundle" >&2; exit 1; }
@@ -71,17 +73,21 @@ add() {
   cp "$1" "$b/assets/$name"
   echo "$name"
 }
-wasm_name=$(add "$shipped" moe_web_app_bg wasm)
-glue_name=$(add "$out/bindgen/moe_web_app.js" moe_web_app js)
-sed -e "s|__GLUE__|$glue_name|" -e "s|__WASM__|$wasm_name|" crates/moe-web-app/web/boot.js > "$out/boot.js"
+wasm_name=$(add "$shipped" moe_rune_web_bg wasm)
+glue_name=$(add "$out/bindgen/moe_rune_web.js" moe_rune_web js)
+sed -e "s|__GLUE__|$glue_name|" -e "s|__WASM__|$wasm_name|" crates/moe-rune-web/web/boot.js > "$out/boot.js"
 boot_name=$(add "$out/boot.js" boot js)
-css_name=$(add crates/moe-web-app/web/app.css app css)
-sed -e "s|__BOOT__|$boot_name|" -e "s|__CSS__|$css_name|" crates/moe-web-app/web/index.html > "$b/index.html"
-mkdir -p "$b/icons" && cp -R assets/icons/. "$b/icons/"
+css_name=$(add crates/moe-rune-web/web/app.css app css)
+icon_name=$(add crates/moe-rune-web/web/icon.png icon png)
+sed -e "s|__ICON__|$icon_name|" crates/moe-rune-web/web/app.json > "$out/app.json"
+app_name=$(add "$out/app.json" app json)
+sed -e "s|__BOOT__|$boot_name|" -e "s|__CSS__|$css_name|" -e "s|__APP__|$app_name|" -e "s|__ICON__|$icon_name|g" crates/moe-rune-web/web/index.html > "$b/index.html"
+# What Rune's own glue imports, by a path beside it: each folder already has a hash of its content in its name.
+[ ! -d "$out/bindgen/snippets" ] || cp -R "$out/bindgen/snippets" "$b/assets/snippets"
 
-# Compress what compresses (everything but the icons' tiny svgs would also do; the page, js, css, wasm are what count), then the manifest.
+# Compress what counts, then the manifest.
 for f in "$b/index.html" "$b/assets/$wasm_name" "$b/assets/$glue_name" "$b/assets/$boot_name" "$b/assets/$css_name"; do
-  brotli -q 11 -f -o "$f.br" "$f"
+  brotli -q "${WEB_BROTLI:-11}" -f -o "$f.br" "$f"
 done
 {
   printf '{"files":['

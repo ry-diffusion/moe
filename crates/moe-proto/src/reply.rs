@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::{
     Adrs, BoardSettings, CardLog, CardStart, CouncilDecisions, DesignFrames, GithubPreview,
-    GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, Symbols, Watchers,
+    GithubStatus, MachineWorkersList, Migrating, ProjectFiles, ProjectRules, Symbols, Watchers, Worktrees,
 };
 use crate::devices::{Connections, DeviceHistory, PairingCode, RemoteAccess};
 use crate::group::{Group, ProjectCreated, ProjectPlan, ProjectSetup};
@@ -57,6 +57,7 @@ pub enum Reply {
     Adrs(Adrs),
     ProjectFiles(ProjectFiles),
     Symbols(Symbols),
+    Worktrees(Worktrees),
     Migrating(Migrating),
     GithubStatus(GithubStatus),
     GithubPreview(GithubPreview),
@@ -153,6 +154,7 @@ impl Reply {
         "adrs",
         "project_files",
         "symbols",
+        "worktrees",
         "migrating",
         "github_status",
         "github_preview",
@@ -245,6 +247,7 @@ impl Reply {
             Reply::Adrs(_) => "adrs",
             Reply::ProjectFiles(_) => "project_files",
             Reply::Symbols(_) => "symbols",
+            Reply::Worktrees(_) => "worktrees",
             Reply::Migrating(_) => "migrating",
             Reply::GithubStatus(_) => "github_status",
             Reply::GithubPreview(_) => "github_preview",
@@ -368,6 +371,7 @@ responses! {
     Adrs(Adrs) = "adrs",
     ProjectFiles(ProjectFiles) = "project_files",
     Symbols(Symbols) = "symbols",
+    Worktrees(Worktrees) = "worktrees",
     Migrating(Migrating) = "migrating",
     MachineWorkers(MachineWorkersList) = "machine_workers",
     Engines(Engines) = "engines",

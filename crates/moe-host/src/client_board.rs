@@ -69,6 +69,7 @@ pub(crate) fn is_board_command(cmd: &Command) -> bool {
             | Command::ListProjectFiles { .. }
             | Command::GetProjectFile { .. }
             | Command::FindSymbols { .. }
+            | Command::ListWorktrees { .. }
             | Command::SetBaseBranch { .. }
             | Command::MigrateSessions { .. }
             | Command::GetGithubBoard { .. }
@@ -337,6 +338,10 @@ pub async fn board_command(h: &HostHandle, cmd: &Command) -> Answer {
             let dir = on(h, move |h| h.listed(&project)).await?;
             let (files, more) = smol::unblock(move || crate::project_files::list(&dir)).await;
             Ok(ProjectFiles { files, more }.into())
+        }
+        Command::ListWorktrees { project } => {
+            let dir = on(h, move |h| h.listed(&project)).await?;
+            Ok(smol::unblock(move || crate::project_files::worktrees(&dir)).await.into())
         }
         Command::FindSymbols { project, query } => {
             let dir = on(h, move |h| h.listed(&project)).await?;

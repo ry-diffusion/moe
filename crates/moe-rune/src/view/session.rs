@@ -1,7 +1,7 @@
 //! What can be done to a session, on screen: the "+", the title that becomes a field, the folder's button, the bar of the selection and the
 //! questions before what does not come back.
 
-use moe_kit::button::{button, quiet_icon};
+use moe_kit::button::{button, danger, quiet_icon};
 use moe_kit::dialog::dialog;
 use moe_kit::tree::selection_bar;
 use moe_kit::{GLYPH_MD, IC_SM, IC_XS, RENAME_W, SP_2, SP_5, icons};
@@ -15,7 +15,13 @@ use crate::session;
 
 /// Beside the search, or in the bar when the sidebar is hidden: what can be started.
 pub(super) fn new_button(s: &State, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
-    menu_button(s, k, layer, Surface::New, "new", "new-menu", &icons::PLUS)
+    let any = actions::menu("new").iter().any(|a| a.is_listed(s));
+    let name = s.i18n.t("new-menu");
+    let look = IconButton::new(&icons::PLUS)
+        .label(name.clone())
+        .on_press(|s: &mut State| s.toggle(Surface::New));
+    let button = moe_kit::button::fab(k, "new", look).help(name);
+    any.then(|| crate::commands::action_menu(s, k, layer, Surface::New, "new", button))
 }
 
 /// The "+" of a project's row, which starts a conversation in it. The keyboard has the action's own shortcut on that row.
@@ -197,18 +203,19 @@ pub(super) fn question(
     let i = &s.i18n;
     let open = s.surface == Some(ask.surface) && about;
     let shut = |s: &mut State| crate::board::shut(s);
-    let look = if ask.danger {
-        ButtonVariant::Danger
-    } else {
-        ButtonVariant::Submit
-    };
     dialog(k, layer, window, ask.key, &ask.title, open, |d| {
         let no = Button::new(i.t("ask-cancel")).on_press(shut);
-        let yes = Button::new(ask.yes).variant(look).on_press(ask.act);
+        let yes = Button::new(ask.yes).on_press(ask.act);
+        let key = format!("{}-yes", ask.key);
+        let yes = if ask.danger {
+            danger(k, &key, yes)
+        } else {
+            button(k, &key, yes.variant(ButtonVariant::Submit))
+        };
         let ends = row()
             .gap(SP_2)
             .child(button(k, &format!("{}-no", ask.key), no).press_on_return())
-            .child(button(k, &format!("{}-yes", ask.key), yes).press_on_return());
+            .child(yes.press_on_return());
         d.role("alertdialog")
             .description(ask.lost)
             .footer(ends)

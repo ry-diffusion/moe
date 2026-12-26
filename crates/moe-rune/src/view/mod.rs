@@ -5,10 +5,11 @@ use moe_kit::containers::failure as failed;
 use moe_kit::controls::Tone;
 use moe_kit::dialog::{Notice, notice_action, notice_body, notice_close, notices};
 use moe_kit::motion::{self, Moves};
+use moe_kit::swipe::EDGE;
 use moe_kit::tree::summary;
 use moe_kit::{SP_2, SP_4, Width, width};
 use moe_proto::{PlanStatus, Reason, SessionInfo};
-use rune::{Cx, El, Tx, col, row, text};
+use rune::{Cx, El, SwipeEdge, Tx, col, row, text};
 use rune_kit::{Button, Kit, Toast, TooltipAppearance, TooltipStyle, root};
 
 use crate::app::State;
@@ -32,7 +33,7 @@ mod group;
 mod hub;
 mod inbox;
 mod panel;
-mod phone;
+pub(crate) mod phone;
 mod plugins;
 mod progress;
 mod project;
@@ -65,6 +66,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut k = moe_kit::kit(settings::dark(s, cx.system_dark()), moves);
     let wide = Width::of(cx.window_size().0);
     k.set_ext(wide);
+    // A finger is wider than a pointer.
+    if wide == Width::Compact {
+        k = k.with_touch_controls(true);
+    }
     let [above, _, under, _] = cx.safe_area();
     let high = |key| cx.layout_size(key).map_or(0.0, |[_, h]| h);
     let float = conversation::Float {
@@ -140,6 +145,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .fill(k.c.bg_base)
             .child(base.grow(1.0).min_h(0.0))
             .children(phone::places(s, &k, under))
+            .on_edge_drag(SwipeEdge::Left, EDGE, crate::swipe::edge)
     } else {
         base
     };
@@ -465,17 +471,17 @@ fn again(s: &State, k: &Kit, key: &'static str, read: Read) -> El {
 
 /// It takes long: what is waited for, and the way to ask again.
 pub(super) fn waiting(s: &State, k: &Kit, key: &'static str, words: &str, read: Read) -> El {
-    let said = text(s.i18n.t(words))
-        .font(k.ty.ui)
-        .color(k.c.text_muted)
-        .wrap()
-        .w_full();
+    let name = s.i18n.t(words);
+    let turns = moe_kit::feedback::loader(k, &name);
+    let said = text(name).font(k.ty.ui).color(k.c.text_muted).wrap();
+    let said = said.grow(1.0).shrink().min_w(0.0);
+    let line = row().w_full().gap(SP_2).items_center();
     col()
         .key(key)
         .w_full()
         .padding(SP_4)
         .gap(SP_2)
-        .child(said)
+        .child(line.child(turns).child(said))
         .child(row().child(again(s, k, retry_key(&read), read)))
 }
 
@@ -522,7 +528,9 @@ fn retry_key(read: &Read) -> &'static str {
         | Read::Watchers(_)
         | Read::Council(_)
         | Read::Files(_)
+        | Read::Trees(_)
         | Read::Source(..)
+        | Read::Symbols(..)
         | Read::Rules(_)
         | Read::Machines
         | Read::Engines

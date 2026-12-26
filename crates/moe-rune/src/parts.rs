@@ -19,6 +19,7 @@ const OTHERS: &[Part] = &[
     Part::new("issues-clear"),
     Part::new("card-who"),
     Part::new("files-up"),
+    Part::new("file-whole"),
     Part::new("files-close"),
     Part::new("card-before"),
     Part::new("card-after"),
@@ -195,6 +196,9 @@ const MANY: &[Part] = &[
     Part::theirs("hub-card-"),
     Part::theirs("hub-chat-"),
     Part::theirs("hub-project-"),
+    Part::theirs("server-"),
+    Part::theirs("tree-"),
+    Part::theirs("hub-to-"),
     Part::new("hub-"),
     // The settings: the fields of a project, a plugin, a bot or a rule are called by it, and the rest have words of ours.
     Part::theirs("set-of-"),

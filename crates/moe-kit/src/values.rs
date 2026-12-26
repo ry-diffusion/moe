@@ -5,7 +5,7 @@ use rune::{Color, PillStyle, Shadow, TextStyle};
 use rune_kit::{
     BadgeMetrics, ButtonMetrics, BySize, DialogMetrics, FieldMetrics, IconButtonMetrics,
     KeybindMetrics, Kit, KitExt, PopoverMetrics, PopupRowMetrics, ProgressMetrics, SegmentedLook,
-    SegmentedMetrics, StateColors, SwitchLook, SwitchMetrics, over,
+    SegmentedMetrics, StateColors, SwitchLook, SwitchMetrics, TextAreaMetrics, over,
 };
 
 use crate::icons;
@@ -435,12 +435,19 @@ pub const SET_MENU_W: f32 = z(200.0);
 pub const QR_MODULE: f32 = 4.0;
 pub const QR_QUIET: f32 = 4.0;
 
+/// The handle of a sheet at the foot, and how strong it is.
+pub const HANDLE: (f32, f32) = (32.0, 4.0);
+pub const HANDLE_INK: f32 = 0.4;
+
 /// The bar at the foot of a phone: its height, the pill of the place in use, the dot of what waits and its words ("label medium").
 pub const NAV_BAR_H: f32 = 72.0;
 pub const NAV_PILL: (f32, f32) = (56.0, 32.0);
 pub const NAV_DOT: f32 = 8.0;
 pub const TXT_NAV: f32 = 12.0;
 pub const LEAD_NAV: f32 = 16.0;
+
+/// The shape behind the icon of a page with nothing on it.
+pub const EMPTY_SHAPE: f32 = z(80.0);
 
 /// The start of the app: its column, the card of a project and the greeting ("headline medium", emphasized).
 pub const HUB_W: f32 = z(760.0);
@@ -887,6 +894,11 @@ fn painted(p: Colours, dark: bool, moves: Moves) -> Kit {
         focus_width: 2.0,
         focus_offset: 0.0,
     });
+    // The words start where the ones of a single line do.
+    m.text_area = Some(TextAreaMetrics {
+        style: base,
+        padding: (ROW_LIST - LEAD_BASE) / 2.0,
+    });
     m.segmented = Some(SegmentedMetrics {
         height: ROW_LIST,
         padding_x: TAB_PAD,
@@ -963,320 +975,6 @@ mod tests {
         let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../moe-ui/src");
         std::fs::read_to_string(ui.join(file)).ok()
     }
-
-    /// The number written after `before` in one of the current interface's files.
-    fn written(file: &str, before: &str) -> f32 {
-        let source = old(file).unwrap_or_else(|| panic!("no {file}"));
-        let at = source
-            .find(before)
-            .unwrap_or_else(|| panic!("{file} no longer has {before}"));
-        let rest = &source[at + before.len()..];
-        let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.');
-        let n = rest[..end.unwrap_or(rest.len())].trim_end_matches('.');
-        n.parse()
-            .unwrap_or_else(|_| panic!("{file}: no number after {before}"))
-    }
-
-    /// The table of ADR 0149: (what, the file, what is before its number there, ours in points). They go away with the old interface; until then
-    /// the two must not drift apart. `--no-capture` prints it.
-    const TABLE: &[(&str, &str, &str, f32)] = &[
-        ("space 1", "scale.rs", "SP_1: f32 = ", SP_1),
-        ("space 2", "scale.rs", "SP_2: f32 = ", SP_2),
-        ("space 3", "scale.rs", "SP_3: f32 = ", SP_3),
-        ("space 4", "scale.rs", "SP_4: f32 = ", SP_4),
-        ("space 5", "scale.rs", "SP_5: f32 = ", SP_5),
-        ("space 6", "scale.rs", "SP_6: f32 = ", SP_6),
-        ("radius small", "scale.rs", "RAD_SM: f32 = ", RAD_SM),
-        ("radius medium", "scale.rs", "RAD_MD: f32 = ", RAD_MD),
-        ("radius large", "scale.rs", "RAD_LG: f32 = ", RAD_LG),
-        ("row", "scale.rs", "ROW_LIST: f32 = ", ROW_LIST),
-        ("search row", "scale.rs", "ROW_MAIN: f32 = ", ROW_MAIN),
-        ("text small", "scale.rs", "TXT_SM: f32 = ", TXT_SM),
-        ("text medium", "scale.rs", "TXT_MD: f32 = ", TXT_MD),
-        ("text base", "scale.rs", "TXT_BASE: f32 = ", TXT_BASE),
-        ("text title", "scale.rs", "TXT_TITLE: f32 = ", TXT_TITLE),
-        ("text head", "scale.rs", "TXT_HEAD: f32 = ", TXT_HEAD),
-        ("line small", "scale.rs", "LEAD_SM: f32 = ", LEAD_SM),
-        ("line medium", "scale.rs", "LEAD_MD: f32 = ", LEAD_MD),
-        ("line base", "scale.rs", "LEAD_BASE: f32 = ", LEAD_BASE),
-        ("line title", "scale.rs", "LEAD_TITLE: f32 = ", LEAD_TITLE),
-        ("icon slot", "scale.rs", "GLYPH_MD: f32 = ", GLYPH_MD),
-        ("icon button", "scale.rs", "GLYPH_LG: f32 = ", GLYPH_LG),
-        ("icon extra small", "kit.rs", "IC_XS: f32 = ", IC_XS),
-        ("icon small", "kit.rs", "IC_SM: f32 = ", IC_SM),
-        ("icon medium", "kit.rs", "IC_MD: f32 = ", IC_MD),
-        ("switch height", "kit.rs", "SEG_H: f32 = ", SEG_H),
-        ("switch segment", "kit.rs", "SEG_ICON_W: f32 = ", SEG_ICON_W),
-        ("switch radius", "kit.rs", "SEG_RADIUS: f32 = ", SEG_RADIUS),
-        ("bar height", "chrome.rs", "BAR_H: f32 = ", BAR_H),
-        ("sidebar width", "chrome.rs", "SIDEBAR_W: f32 = ", SIDEBAR_W),
-        (
-            "progress chip",
-            "progress_chip.rs",
-            "max_w(z(",
-            PROGRESS_CHIP_W,
-        ),
-        (
-            "progress list",
-            "progress_chip.rs",
-            "v_flex()\n            .w(z(",
-            PROGRESS_LIST_W,
-        ),
-        (
-            "slow I/O list",
-            "popovers.rs",
-            "let p = Pal::of(cx);\n        v_flex()\n            .w(z(",
-            SLOW_IO_W,
-        ),
-        (
-            "tasks line",
-            "tasks_chip.rs",
-            "let mut line = h_flex().min_w_0().max_w(z(",
-            TASKS_FULL_W,
-        ),
-        ("group column", "group_column.rs", "COL_W: f32 = ", GCOL_W),
-        ("group tile", "group_column.rs", "TILE: f32 = ", GCOL_TILE),
-        ("group gap", "group_column.rs", "TILE_GAP: f32 = ", GCOL_GAP),
-        (
-            "group dot",
-            "group_column.rs",
-            "const DOT: f32 = ",
-            GCOL_DOT,
-        ),
-        (
-            "group ring",
-            "group_column.rs",
-            "DOT_RING: f32 = ",
-            GCOL_RING,
-        ),
-        (
-            "bar start",
-            "chrome.rs",
-            if cfg!(target_os = "macos") {
-                "target_os = \"macos\")]\n        let left_pad = "
-            } else {
-                "not(target_os = \"macos\"))]\n        let left_pad = "
-            },
-            BAR_LEFT,
-        ),
-        (
-            "bar gap",
-            "chrome.rs",
-            "\"tb-left\".into()).flex_none().h_full().gap(z(",
-            BAR_GAP,
-        ),
-        (
-            "bar project",
-            "chrome.rs",
-            "\"tb-project\".into()).min_w_0().max_w(z(",
-            BAR_PROJECT_W,
-        ),
-        (
-            "title field",
-            "chrome.rs",
-            "= if m.renaming {\n            div().w(z(",
-            RENAME_W,
-        ),
-        (
-            "row gap",
-            "sidebar_measures.rs",
-            "ITEM_GAP: f32 = ",
-            ROW_GAP,
-        ),
-        (
-            "row radius",
-            "sidebar_measures.rs",
-            "ITEM_RADIUS: f32 = ",
-            RAD_ROW,
-        ),
-        (
-            "project icon",
-            "sidebar_measures.rs",
-            "PROJECT_ICON: f32 = ",
-            PROJECT_ICON,
-        ),
-        (
-            "section",
-            "sidebar_measures.rs",
-            "SECTION_H: f32 = ",
-            SECTION_H,
-        ),
-        ("agent row", "sidebar.rs", "AGENT_ROW_H: f32 = ", ROW_AGENT),
-        (
-            "agent start",
-            "sidebar.rs",
-            "self.session_row(reads, w, ",
-            PAD_AGENT,
-        ),
-        (
-            "session start",
-            "sidebar.rs",
-            "self.session_row(reads, s, if b == NO_BRANCH && main { ",
-            PAD_SESSION,
-        ),
-        (
-            "more start",
-            "sidebar.rs",
-            "\"agents-more\", cid))\n                            .w_full()\n                            .h(z(ROW_H))\n                            .pl(z(",
-            PAD_MORE,
-        ),
-        ("caret", "sidebar.rs", "ph!(\"caret-down\") }, ", IC_CARET),
-        (
-            "chat icon",
-            "sidebar.rs",
-            "icon(ph!(\"chat-circle\"), ",
-            CHAT_ICON,
-        ),
-        (
-            "mark start",
-            "sidebar.rs",
-            "div().absolute().left(z(",
-            MARK_LEFT,
-        ),
-        (
-            "selected check",
-            "sidebar.rs",
-            "icon(ph!(\"check\"), ",
-            PICK_CHECK,
-        ),
-        ("mark width", "sidebar.rs", "bottom(z(SP_2)).w(z(", MARK_W),
-        (
-            "footer row",
-            "sidebar_footer.rs",
-            "FOOTER_ROW_H: f32 = ",
-            FOOTER_ROW_H,
-        ),
-        ("avatar", "sidebar_footer.rs", "AVATAR: f32 = ", AVATAR),
-        (
-            "reset icon",
-            "sidebar.rs",
-            "icon(ph!(\"clock\"), ",
-            RESET_ICON,
-        ),
-        (
-            "avatar radius",
-            "sidebar_footer.rs",
-            "AVATAR_RADIUS: f32 = ",
-            AVATAR_RADIUS,
-        ),
-        (
-            "avatar letters",
-            "sidebar_footer.rs",
-            "AVATAR_TEXT: f32 = ",
-            AVATAR_TEXT,
-        ),
-        (
-            "project dialog",
-            "dialogs.rs",
-            ".title(t_title.clone())\n            .w(z(",
-            DIALOG_PROJECT_W,
-        ),
-        ("session menu", "chrome.rs", "menu.min_w(z(", MENU_SESSION_W),
-        ("new menu", "sidebar_top.rs", "menu.min_w(z(", MENU_NEW_W),
-        ("notice width", "toast.rs", "TOAST_W: f32 = ", TOAST_W),
-        (
-            "notice bottom",
-            "toast.rs",
-            ".right(z(SP_4)).bottom(z(",
-            TOAST_BOTTOM,
-        ),
-        (
-            "notice detail",
-            "toast.rs",
-            ".pl(z(SP_2) + z(",
-            TOAST_INDENT - SP_2,
-        ),
-        (
-            "talk top",
-            "chat.rs",
-            "-> f32 {\n    if first {\n        ",
-            TALK_TOP,
-        ),
-        (
-            "find bar",
-            "chat.rs",
-            ".right(z(SP_4))\n                .w(z(",
-            FIND_W,
-        ),
-        ("bubble", "chat_look.rs", "USER_MAX_W: f32 = ", BUBBLE_W),
-        (
-            "command",
-            "tools.rs",
-            "div().w_full().min_w_0().max_h(z(",
-            INPUT_H,
-        ),
-        ("output", "tools.rs", "t.id), ", OUTPUT_H),
-        ("subagent", "tools.rs", ".max_h(z(", STEPS_H),
-        ("thought", "items.rs", ".max_h(z(", THOUGHT_H),
-        ("picture", "iobox.rs", "IMAGE_MAX_H: f32 = ", IMAGE_H),
-        ("strip", "iobox.rs", "STRIP_H: f32 = ", STRIP_H),
-        (
-            "no picture, wide",
-            "iobox.rs",
-            "PLACEHOLDER_W: f32 = ",
-            PICTURE_W,
-        ),
-        (
-            "no picture, high",
-            "iobox.rs",
-            "PLACEHOLDER_H: f32 = ",
-            PICTURE_H,
-        ),
-        ("drawing", "items.rs", "svg_view(svg, ", DRAWING_H),
-        ("chart", "artifacts.rs", "div().w_full().h(z(", CHART_H),
-        ("thumb", "chat_look.rs", "THUMB_MAX_W: f32 = ", THUMB_W),
-        ("file", "present.rs", ".max_w(z(", FILE_W),
-        ("artifact", "artifacts.rs", ".w(z(", ARTIFACT_W),
-        (
-            "artifact drawing",
-            "artifacts.rs",
-            "svg_view(&a.content, ",
-            ARTIFACT_DRAWING_H,
-        ),
-        ("file icon", "present.rs", ".size(z(", FILE_ICON),
-        (
-            "plan bar",
-            "items.rs",
-            "\"plan-track\".into()).relative().overflow_hidden().w(z(",
-            PLAN_W,
-        ),
-        ("design", "design_chip.rs", ".size(z(", DESIGN_ICON),
-        ("members", "group_view.rs", "MEMBERS_W: f32 = ", MEMBERS_W),
-        ("create column", "create.rs", ".max_w(z(", CREATE_W),
-        (
-            "quote face",
-            "group_view.rs",
-            "QUOTE_FACE: f32 = ",
-            QUOTE_FACE,
-        ),
-        (
-            "whole step",
-            "iobox.rs",
-            "open_dialog(window, cx, title, ",
-            WHOLE_W,
-        ),
-        (
-            "whole step, high",
-            "iobox.rs",
-            "format!(\"io-dlg-{k}-{n}\"), ",
-            WHOLE_H,
-        ),
-        ("queue place", "tasks_chip.rs", "SQ: f32 = ", SQUARE),
-        ("run icon", "task_card.rs", "const IC: f32 = ", GLYPH),
-        ("lane", "board_view.rs", "d.flex_1().min_w(z(", LANE_W),
-        (
-            "paused",
-            "board_view.rs",
-            "PAUSED_STRIP_W: f32 = ",
-            PAUSED_W,
-        ),
-        (
-            "dragged card",
-            "board.rs",
-            "v_flex()\n            .w(z(",
-            DRAG_W,
-        ),
-    ];
 
     #[test]
     fn the_chat_style_has_the_numbers_of_the_current_interface() {

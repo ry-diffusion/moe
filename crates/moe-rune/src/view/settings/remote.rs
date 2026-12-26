@@ -1,10 +1,10 @@
 //! Whether other devices reach this Moe, the devices that may, what they did, and pairing a new one.
 
 use moe_kit::controls::{Tone, switch, tag};
-use moe_kit::settings::{code, ends, group, line, qr};
+use moe_kit::settings::{code, command, ends, group, line, qr};
 use moe_kit::{SP_2, SP_3};
 use moe_proto::{Command, DeviceAction, DeviceInfo, RemoteAccess, WebAccess};
-use rune::{El, Tx, col};
+use rune::{El, Tx, col, row};
 use rune_kit::{Kit, Switch};
 
 use super::{
@@ -18,6 +18,10 @@ const CONTROL: &str = "control";
 const READ: &str = "read";
 const ORIGINS: &str = "web/origins";
 const HOSTS: &str = "web/hosts";
+const PHONE: &str = "web/phone";
+/// What brings a phone here through the person's own network. The ports are the server's and, after it, the pairing's (`service.rs`, `remote.rs`
+/// of moe-daemon).
+const TUNNEL: &str = "tailscale serve --bg 47421 && tailscale serve --bg --set-path /pair http://127.0.0.1:47422/pair";
 
 pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
     let set = &s.model.set;
@@ -33,8 +37,9 @@ pub(super) fn page(s: &State, k: &Kit) -> Vec<El> {
         stale(s, k, &set.remote, Ask::Remote).or_else(|| stale(s, k, &set.devices, Ask::Devices));
     let mut out: Vec<El> = stale.into_iter().collect();
     out.push(access(s, k, of));
-    out.push(pairing(s, k));
+    out.push(pairing(s, k, of));
     out.push(paired(s, k, of, devices));
+    out.push(phone(s, k, of));
     out.push(web(s, k, of));
     out.extend(history(s, k));
     out
@@ -77,8 +82,75 @@ fn access(s: &State, k: &Kit, of: &RemoteAccess) -> El {
     group(k, "set-remote", i.t("set-remote-conn"), hint, lines)
 }
 
+/// The address a phone opens, once the person said it.
+fn at(of: &RemoteAccess) -> Option<&str> {
+    let mut all = of.web.origins.iter().filter(|_| of.web.enabled);
+    all.find(|o| o.starts_with("https://")).map(String::as_str)
+}
+
+/// `https://name` of what was typed: with or without the start, or with what comes after the name.
+fn origin(typed: &str) -> Option<(String, String)> {
+    let typed = typed.trim().to_lowercase();
+    let name = typed.strip_prefix("https://").unwrap_or(&typed);
+    let name = name.split('/').next()?.to_string();
+    let good = name.contains('.') && !name.contains([' ', ',', '@']);
+    good.then(|| (format!("https://{name}"), name))
+}
+
+/// The three steps that bring Moe to a phone. One address there is an origin and a host here.
+fn phone(s: &State, k: &Kit, of: &RemoteAccess) -> El {
+    let i = &s.i18n;
+    let had = at(of).unwrap_or_default().to_string();
+    let to = origin(&s.settings.now(PHONE, &had));
+    let off = to.as_ref().is_none_or(|(origin, _)| *origin == had);
+    let web = of.web.clone();
+    let keep = press(
+        s,
+        k,
+        "set-phone-save",
+        i.t("set-phone-use"),
+        off,
+        move |s, tx| {
+            let Some((origin, host)) = to.clone() else {
+                return;
+            };
+            let mut access = web.clone();
+            access.enabled = true;
+            access.origins.retain(|o| *o != origin);
+            access.origins.insert(0, origin);
+            if !access.hosts.contains(&host) {
+                access.hosts.push(host);
+            }
+            save(s, tx.clock(), "web/", Command::SetWebAccess { access });
+        },
+    );
+    let step = |id: &str| faint(k, i.t(id));
+    let copy = copies(k, "set-phone-copy", i.t("set-copy-cmd"), TUNNEL.into());
+    let line = row().w_full().gap(SP_2).items_center();
+    let line = line.child(command(k, TUNNEL.into())).child(copy);
+    let field = input(
+        s,
+        k,
+        PHONE,
+        &i.t("set-phone-at"),
+        at(of).unwrap_or_default(),
+        |t| t.placeholder("https://mac.example.ts.net"),
+    );
+    let steps = [
+        col().child(step("set-phone-1")).child(line),
+        col()
+            .child(step("set-phone-2"))
+            .child(field)
+            .child(ends([keep])),
+        col().child(step("set-phone-3")),
+    ];
+    let steps = steps.map(|e| e.w_full().gap(SP_2)).into();
+    let hint = Some(i.t("set-phone-hint"));
+    group(k, "set-phone", i.t("set-phone-title"), hint, steps)
+}
+
 /// The start: one click pairs a device, with what it may do. The other scope makes another code.
-fn pairing(s: &State, k: &Kit) -> El {
+fn pairing(s: &State, k: &Kit, of: &RemoteAccess) -> El {
     let i = &s.i18n;
     let set = &s.model.set;
     let busy = s
@@ -108,7 +180,7 @@ fn pairing(s: &State, k: &Kit) -> El {
     });
     let mut lines: Vec<El> = scopes.into();
     if let Some(code) = &set.code {
-        lines.push(waits(s, k, code));
+        lines.push(waits(s, k, code, at(of)));
     }
     let end = set.paired.as_ref().map(|end| match end {
         Paired::Done(d) => {
@@ -125,8 +197,14 @@ fn pairing(s: &State, k: &Kit) -> El {
 }
 
 /// The code, while it is worth something.
-fn waits(s: &State, k: &Kit, of: &Code) -> El {
+fn waits(s: &State, k: &Kit, of: &Code, at: Option<&str>) -> El {
     let i = &s.i18n;
+    // The camera of a phone opens a page; what has no page has an address of ours, for a program.
+    let page = at.map(|at| format!("{at}/pair"));
+    let (uri, address) = match &page {
+        Some(page) => (page, page),
+        None => (&of.it.uri, &of.it.address),
+    };
     let left = format!("{}:{:02}", of.left / 60, of.left % 60);
     let left = i.ta("set-pair-expires", &[("left", left.into())]);
     let copy = copies(k, "set-pair-copy", i.t("set-pair-copy"), of.it.code.clone());
@@ -143,10 +221,17 @@ fn waits(s: &State, k: &Kit, of: &Code) -> El {
         .w_full()
         .gap(SP_3)
         .items_center()
-        .child(faint(k, i.t("set-pair-point")))
-        .children(qr(i.t("set-pair-qr"), &of.it.uri))
+        .child(faint(
+            k,
+            i.t(if at.is_some() {
+                "set-pair-open"
+            } else {
+                "set-pair-point"
+            }),
+        ))
+        .children(qr(i.t("set-pair-qr"), uri))
         .child(code(k, &of.it.code).key("set-pair-text"))
-        .child(faint(k, of.it.address.clone()))
+        .child(faint(k, address.clone()))
         .child(faint(k, waiting).key("set-pair-left"))
         .child(ends([copy, stop]))
 }
@@ -340,4 +425,27 @@ fn history(s: &State, k: &Kit) -> Vec<El> {
     );
     let stale = stale(s, k, &s.model.set.history, Ask::History);
     stale.into_iter().chain([of]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin;
+
+    #[test]
+    fn an_address_is_read_as_a_person_writes_it() {
+        let good = Some((
+            "https://mac.example.ts.net".into(),
+            "mac.example.ts.net".into(),
+        ));
+        for typed in [
+            "mac.example.ts.net",
+            " https://Mac.example.ts.net/ ",
+            "https://mac.example.ts.net/pair",
+        ] {
+            assert_eq!(origin(typed), good, "{typed}");
+        }
+        for typed in ["", "mac", "http://mac.example.ts.net", "a.b, c.d", "eu@a.b"] {
+            assert_eq!(origin(typed), None, "{typed}");
+        }
+    }
 }

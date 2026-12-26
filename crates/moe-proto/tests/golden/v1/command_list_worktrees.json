@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "id": "c-1",
+  "type": "list_worktrees",
+  "data": {
+    "project": "/work/demo"
+  }
+}

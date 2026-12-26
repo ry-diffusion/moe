@@ -14,7 +14,7 @@ use moe_kit::tree::{
 use moe_kit::{
     BAR_GAP, BAR_H, BAR_LEFT, FOOTER_ROW_H, GCOL_GAP, GCOL_RULE, GCOL_W, GLYPH_LG, GLYPH_MD, IC_MD,
     LINE, PROJECT_ICON, ROW_GAP, ROW_LIST, ROW_MAIN, SIDEBAR_W, SP_1, SP_2, SP_3, SP_4, Width,
-    code_pill, icons, width,
+    code_pill, icons, roles, width,
 };
 use rune::{
     El, GrowthSpec, Key, KeyEvent, KeyPlatform, Mods, PayloadHover, ScrollSpec, Tx, col, el, icon,
@@ -66,7 +66,7 @@ pub(super) fn sidebar(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             row()
                 .w_full()
                 .px(SP_2)
-                .gap(SP_1)
+                .gap(SP_2)
                 .items_center()
                 .children(find(s, k))
                 .children(new_button(s, k, layer)),
@@ -178,7 +178,7 @@ pub(super) fn rail(s: &State, k: &Kit) -> Option<El> {
             let to = path.clone();
             tiles.push(group_tile(k, &key, tile, |b| {
                 b.on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.send(tx.clock(), Event::Focus(Some(to.clone())));
+                    crate::kept::go(s, tx, &to);
                 })
                 .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
                     project::ask(s, &of, Some((at.x, at.y)));
@@ -249,8 +249,12 @@ fn lists(s: &State, k: &Kit) -> El {
 fn find(s: &State, k: &Kit) -> Option<El> {
     let a = actions::find("search")?;
     let name = a.name(&s.i18n);
-    let keys = a.keycaps(KeyPlatform::current()).concat();
-    let (label, small, faint) = (name.clone(), k.ty.small, k.c.text_faint);
+    let mut keys = a.keycaps(KeyPlatform::current()).concat();
+    if width(k) == Width::Compact {
+        keys.clear();
+    }
+    // The keys of some systems are long: the bar says the short word, and its name the whole.
+    let (label, small, faint) = (s.i18n.t("nav-search"), k.ty.small, k.c.text_faint);
     let look = Button::new(name)
         .label_with(move |font, ink| {
             let glass = icon(&icons::MAGNIFYING_GLASS, IC_MD).color(ink);
@@ -269,7 +273,9 @@ fn find(s: &State, k: &Kit) -> Option<El> {
             a.press(s, tx);
         });
     let line = quiet(k, a.path.last()?, look);
-    Some(line.grow(1.0).shrink().min_w(0.0).h(ROW_MAIN).px(SP_2))
+    // The search bar of Material: a filled pill.
+    let line = line.grow(1.0).shrink().min_w(0.0).h(ROW_MAIN).px(SP_2);
+    Some(line.fill(roles(k).container_highest))
 }
 
 /// The name of the list, which opens the choice of what it shows, and how many are at work.
@@ -556,6 +562,8 @@ fn tool_icon(tool: Tool) -> &'static str {
         Tool::Machines => "laptop",
         Tool::Shelf(Shelf::Source) => "code",
         Tool::Shelf(Shelf::Skills) => "lightning",
+        Tool::Shelf(Shelf::Trees) => "git-fork",
+        Tool::Shelf(Shelf::Servers) => "wrench",
         Tool::Shelf(Shelf::Decisions) => "bookmark-simple",
         Tool::Shelf(Shelf::Specs) => "file-text",
         Tool::Shelf(Shelf::Plans) => "pencil-simple",

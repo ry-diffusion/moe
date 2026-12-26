@@ -296,6 +296,36 @@ fn failed(errors: &[String]) -> Body {
     }
 }
 
+/// What the tools say of a run in English, in the person's language: the step it is on and its count at the end. A word it does not know stays.
+pub fn in_words(i: &I18n, said: &str) -> String {
+    if i.lang != moe_i18n::Lang::PtBr {
+        return said.to_string();
+    }
+    let one = |w: &str| {
+        let bare = w.trim_end_matches([',', '.', ';']);
+        let own = match bare {
+            "passed" => "passaram",
+            "failed" => "falharam",
+            "skipped" => "pulados",
+            "ignored" => "ignorados",
+            "slow" => "lentos",
+            "Testing" => "Testando",
+            "Building" | "Compiling" => "Compilando",
+            "Checking" => "Conferindo",
+            "Linting" => "Revisando",
+            "Formatting" => "Formatando",
+            "Bundling" => "Montando",
+            "Deploying" => "Publicando",
+            "Migrating" => "Migrando",
+            "Benchmarking" => "Medindo",
+            "Running" => "Rodando",
+            _ => return w.to_string(),
+        };
+        format!("{own}{}", &w[bare.len()..])
+    };
+    said.split(' ').map(one).collect::<Vec<_>>().join(" ")
+}
+
 /// The card of a run the Host's view has: live, or ended in the last minutes.
 pub fn from_item(i: &I18n, t: &TaskItem, c: &SessionTasks) -> TaskCard {
     let body = match t.state {

@@ -55,6 +55,38 @@ pub fn read(dir: &Path, path: &str) -> Result<String, NoFile> {
     std::fs::read_to_string(file).map_err(|_| NoFile::NotText)
 }
 
+/// The copies of the project git keeps, the one worked on last first. The project itself is one of them.
+pub fn worktrees(dir: &Path) -> moe_proto::Worktrees {
+    let said = git(dir, &["worktree", "list", "--porcelain"]).unwrap_or_default();
+    // One paragraph each, and the first is the project.
+    let all = said.split("\n\n").enumerate().filter_map(|(n, one)| {
+        let of = |key: &str| one.lines().find_map(|l| l.strip_prefix(key));
+        let head = of("HEAD ")?.to_string();
+        let name = Path::new(of("worktree ")?).file_name()?.to_string_lossy().into_owned();
+        let branch = of("branch refs/heads/").map(str::to_string);
+        Some((head, moe_proto::Worktree { name, branch, said: String::new(), at: 0, main: n == 0 }))
+    });
+    let mut all: Vec<_> = all.collect();
+    let mut ask = vec!["log", "--no-walk=unsorted", "--format=%H%x09%ct%x09%s"];
+    ask.extend(all.iter().map(|(head, _)| head.as_str()));
+    let told = if all.is_empty() { String::new() } else { git(dir, &ask).unwrap_or_default() };
+    let told: std::collections::HashMap<&str, (i64, &str)> = told
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.splitn(3, '\t');
+            Some((parts.next()?, (parts.next()?.parse().ok()?, parts.next()?)))
+        })
+        .collect();
+    for (head, tree) in &mut all {
+        if let Some((at, said)) = told.get(head.as_str()) {
+            (tree.at, tree.said) = (*at, (*said).to_string());
+        }
+    }
+    let mut worktrees: Vec<_> = all.into_iter().map(|(_, tree)| tree).collect();
+    worktrees.sort_by_key(|t| std::cmp::Reverse(t.at));
+    moe_proto::Worktrees { worktrees }
+}
+
 /// Where something with these letters in its name is declared. `query` comes from a client: only the letters of a name are looked for.
 pub fn symbols(dir: &Path, query: &str) -> moe_proto::Symbols {
     let letters: String = query.trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(80).collect();
@@ -105,6 +137,14 @@ mod tests {
         let found = symbols(&dir, "Price");
         let at = moe_proto::SymbolAt { path: "a.rs".into(), line: 2, text: "pub(crate) async fn get_price() {}".into() };
         assert_eq!((found.symbols, found.more), (vec![at], false), "a word in a comment is no declaration, and what is ignored is not there");
+        let offered = crate::files::mentions(&dir, &[], "get_pr", "").into_iter().map(|c| c.name);
+        assert_eq!(offered.collect::<Vec<_>>(), ["a.rs:2"], "a function is cited by where it is");
+        for args in [&["config", "user.email", "a@b.c"][..], &["config", "user.name", "a"], &["add", "a.rs"], &["commit", "-qm", "Preço"], &["worktree", "add", "-q", "-b", "cards/7", "copia"]] {
+            git(&dir, args).unwrap();
+        }
+        let trees = worktrees(&dir).worktrees;
+        let there: Vec<_> = trees.iter().map(|t| (t.branch.as_deref() == Some("cards/7"), t.main, t.said.as_str())).collect();
+        assert!(there.contains(&(true, false, "Preço")) && there.contains(&(false, true, "Preço")), "{trees:?}");
         assert!(symbols(&dir, ".*").symbols.is_empty() && symbols(&dir, "").symbols.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }

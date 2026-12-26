@@ -1,0 +1,27 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Worktrees(
+            Worktrees {
+                worktrees: [
+                    Worktree {
+                        name: "card-7",
+                        branch: Some(
+                            "cards/7",
+                        ),
+                        said: "Add a flag",
+                        at: 1780000000,
+                        main: false,
+                    },
+                ],
+            },
+        ),
+    },
+}

@@ -29,6 +29,8 @@ pub struct Seen {
     pub scroll: Option<ScrollMark>,
     /// The project the list is narrowed to.
     pub focus: Option<String>,
+    /// How the pages were left (`kept.rs`), in its own words. `None` until the list came.
+    pub pages: Option<String>,
 }
 
 pub type Watch = Box<dyn Fn(&Seen)>;
@@ -64,6 +66,7 @@ impl State {
         };
         Seen {
             focus: m.focus.clone(),
+            pages: (!m.rows.is_empty()).then(|| crate::kept::write(self)),
             scroll: scroll.filter(|_| !m.rows.is_empty()),
             writing: m.writes() || typed.into_iter().any(|t| !t.text.trim().is_empty()),
             busy: self.surface.is_some() || self.renaming.is_some() || self.finding.is_some(),
@@ -72,6 +75,7 @@ impl State {
     }
 
     pub(crate) fn tell(&mut self) {
+        crate::kept::note(self);
         let Some(watch) = &self.watch else { return };
         let now = self.seen();
         if now != self.told_last {
@@ -113,6 +117,10 @@ impl State {
     pub(crate) fn come_back(&mut self, now: f64) -> bool {
         if self.model.rows.is_empty() {
             return false;
+        }
+        // Against the line of the start it says how long opening takes (MOE-1274).
+        if !std::mem::replace(&mut self.listed, true) {
+            tracing::info!(rows = self.model.rows.len(), "the list is on screen");
         }
         let Some(place) = self.back_to.take() else {
             return false;

@@ -2,19 +2,20 @@
 //! conversation.
 
 use moe_kit::board::{chip, notice, part};
-use moe_kit::button::{button, quiet};
+use moe_kit::button::{button, quiet, small};
 use moe_kit::controls::Tone;
 use moe_kit::hub as look;
-use moe_kit::{SP_2, SP_5};
+use moe_kit::{SP_1, SP_2, SP_5, Width, icons, width};
 use moe_proto::{Lane, SessionInfo};
 use rune::{El, ScrollSpec, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextInput};
 
 use super::conversation::bar_of;
 use super::inbox::{Waits, waits};
 use super::sidebar::logo_of;
 use crate::actions;
 use crate::app::{State, Surface};
+use crate::commands::action_button;
 use crate::model::Event;
 use crate::project;
 use crate::tree::{Tab, archived, folder, hidden, in_chats, project_of, unix_now};
@@ -26,7 +27,9 @@ const LINES: usize = 6;
 
 pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let i = &s.i18n;
-    let bar = bar_of(s, k, layer, Vec::new(), Vec::new());
+    // It moves the window, and a phone has none to move.
+    let bar = width(k) != Width::Compact;
+    let bar = bar.then(|| bar_of(s, k, layer, Vec::new(), Vec::new()));
     let all = waits(s, None);
     let person = s.model.grouped().and_then(|p| p.person.clone());
     let hello = match person {
@@ -34,10 +37,20 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         None => i.t("hub-hello"),
     };
     let calls = all.asks.len() + all.cards.len();
-    let said = i.ta(
-        "hub-now",
-        &[("waits", calls.into()), ("works", all.works.len().into())],
-    );
+    // Before the first answer nobody knows whether something waits.
+    let said = if s.model.grouped().is_some() {
+        i.ta(
+            "hub-now",
+            &[("waits", calls.into()), ("works", all.works.len().into())],
+        )
+    } else {
+        i.t("hub-looking")
+    };
+    let hello = look::hello(k, hello, said, calls > 0).grow(1.0).shrink();
+    // With no list beside it, the settings are at the top, as in any app of a phone.
+    let gear = width(k) == Width::Compact;
+    let gear = gear.then(|| action_button(s, k, "settings", &icons::GEAR_SIX));
+    let gear = gear.flatten();
     let ways = [
         ("session-new", true),
         ("board-orchestrator", false),
@@ -57,7 +70,8 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .scroll(ScrollSpec::default())
         .child(
             look::column()
-                .child(look::hello(k, hello, said, calls > 0))
+                .child(row().w_full().items_start().child(hello).children(gear))
+                .children(asks(s, k))
                 .child(row().w_full().flex_wrap().gap(SP_2).children(ways))
                 .children(calling(s, k, &all))
                 .children(projects(s, k))
@@ -72,13 +86,52 @@ pub(super) fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .child(bar)
+        .children(bar)
         .children(
             super::alone(s, k)
                 .then(|| crate::connection::bar(s, k))
                 .flatten(),
         )
         .child(body)
+}
+
+/// Where anything is asked for: the words, and the project whose orchestrator makes issues of them.
+fn asks(s: &State, k: &Kit) -> Option<El> {
+    let to = crate::board::asks_of(s)?;
+    let i = &s.i18n;
+    let name = i.t("hub-ask");
+    let field = TextInput::new(&s.board.ask)
+        .label(name.clone())
+        .placeholder(i.t("board-ask-hint"))
+        .width(None)
+        .plain()
+        .on_edit(|s: &mut State| &mut s.board.ask)
+        .on_submit(crate::board::ask_from_hub);
+    let empty = s.board.ask.text.trim().is_empty();
+    let send = IconButton::new(&icons::PAPER_PLANE_TILT)
+        .label(name.clone())
+        .disabled(empty)
+        .on_press(crate::board::ask_from_hub);
+    let send = moe_kit::button::send(k, "hub-ask-send", send).help(name);
+    let field = field.build(k).key("hub-ask");
+    let line = moe_kit::board::ask(k, "hub-ask-line", field, Some(send));
+    // The projects show once there is something to send to one of them.
+    let chips = crate::board::asked_projects(s).into_iter().map(|path| {
+        let on = path == to;
+        let look = if on {
+            ButtonVariant::Neutral
+        } else {
+            ButtonVariant::GhostMuted
+        };
+        let name = project::name(s, &path);
+        let key = format!("hub-to-{path}");
+        small(k, &key, name, |b| {
+            b.variant(look)
+                .on_press(move |s: &mut State| s.board.hub_to = Some(path.clone()))
+        })
+    });
+    let chips = (!empty).then(|| row().w_full().flex_wrap().gap(SP_1).children(chips));
+    Some(col().w_full().gap(SP_2).child(line).children(chips))
 }
 
 /// The greeting of this time of the day.

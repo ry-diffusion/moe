@@ -35,6 +35,7 @@ moe-plugins = { path = "../moe-plugins" }
 moe-proto = { path = "../moe-proto" }
 moe-rune = { path = "../moe-rune" }
 moe-rune-app = { path = "../moe-rune-app" }
+moe-rune-web = { path = "../moe-rune-web" }
 moe-snapshot = { path = "../moe-snapshot" }
 moe-term = { path = "../moe-term" }
 moe-tmp = { path = "../moe-tmp" }

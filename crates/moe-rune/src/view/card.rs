@@ -519,7 +519,9 @@ fn act(s: &State, k: &Kit, id: &'static str) -> Option<El> {
     // One step is the next one; the others are there without calling.
     let main = ["card-start", "card-integrate", "card-decide", "card-retry"];
     let key = format!("open-{id}");
-    let drawn = if on || main.contains(&id) {
+    // Words alone do not look like buttons without a pointer over them.
+    let touch = width(k) == Width::Compact;
+    let drawn = if on || touch || main.contains(&id) {
         button(k, &key, look)
     } else {
         quiet(k, &key, look)

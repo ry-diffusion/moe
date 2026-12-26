@@ -8,8 +8,9 @@ use crate::check::LINE_OF_LIST;
 use crate::controls::{Tone, ink};
 use crate::icons;
 use crate::motion::{fade, grow, moves};
+use crate::nav::{Width, width};
 use crate::values::{
-    DIALOG_W, GLYPH_LG, IC_MD, LEAD_MD, LEAD_TITLE, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4,
+    DIALOG_W, GLYPH_LG, HANDLE, HANDLE_INK, IC_MD, LEAD_MD, LEAD_TITLE, RAD_LG, RAD_MD, RAD_SM, SP_1, SP_2, SP_3, SP_4,
     TOAST_BOTTOM, TOAST_INDENT, TOAST_W,
 };
 
@@ -51,17 +52,46 @@ pub fn dialog(
             anchor
         }
     };
-    dress(Dialog::new(key, title).width(DIALOG_W).fit())
-        .open(true)
-        .build(k, layer);
+    let phone = width(k) == Width::Compact;
+    let made = dress(Dialog::new(key, title).width(DIALOG_W).fit());
+    let made = if phone { made.width(window.0).layer_margin(0.0) } else { made };
+    made.open(true).build(k, layer);
     // The last thing it puts in the layer is the box that centres the panel, as large as the window, and the panel is that box's only child.
     // The box carries the motion: it is what leaves the tree, and Rune plays the exit of nothing under it.
     if let Some(mut frame) = layer.pop() {
         if let Some(panel) = frame.children.last_mut() {
             align_close(panel);
         }
-        layer.push(frame.transition(grow(k, FROM, anchor)));
+        layer.push(if phone {
+            from_below(k, frame)
+        } else {
+            frame.transition(grow(k, FROM, anchor))
+        });
     }
+}
+
+/// On a phone it is a sheet at the foot, where the thumb is (`BottomSheetTokens`, androidx): as wide as the screen, with a handle that says it
+/// goes back down.
+fn from_below(k: &Kit, mut frame: El) -> El {
+    if let Some(mut panel) = frame.children.pop() {
+        let handle = el()
+            .size(HANDLE.0, HANDLE.1)
+            .radius(HANDLE.1 / 2.0)
+            .fill(k.c.text_muted.alpha(HANDLE_INK));
+        let handle = row()
+            .w_full()
+            .pt(SP_2)
+            .justify_center()
+            .a11y_hidden()
+            .child(handle);
+        panel.children.insert(0, handle);
+        let panel = panel.corners([RAD_LG, RAD_LG, 0.0, 0.0]);
+        frame.children.push(panel);
+    }
+    let base = moves(k).base();
+    let rise = rune::Transition::move_edge(rune::Edge::Bottom);
+    let rise = rise.springs(rune::SpringPair::new(base, base));
+    frame.justify_end().transition(rise)
 }
 
 /// `rune-kit` puts the edge of the X's button, which is not drawn, where the footer's button ends. Here the X itself ends there, on the middle of

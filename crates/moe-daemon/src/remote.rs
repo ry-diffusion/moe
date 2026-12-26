@@ -229,7 +229,7 @@ impl Remote {
             }
         }
         // `open_listener` checks the devices again: the prompt can take a while and a device may have been revoked meanwhile.
-        match self.listen(self.port, crate::streams::StreamsConfig::default(), None) {
+        match self.listen(self.port, crate::streams::StreamsConfig::default(), crate::web::of_this_app()) {
             Ok(addr) => {
                 tracing::info!(%addr, "remote listener on (loopback only)");
                 self.audit("remote_enable", AuditResult::Ok, Some(addr.to_string()));
@@ -289,9 +289,15 @@ impl Remote {
         Ok(d)
     }
 
+    /// The port after the server's own, so a tunnel is told once where the pairing page is; any free one while another program has it.
+    fn pairing_port(&self) -> u16 {
+        let next = self.port.checked_add(1).filter(|_| self.port > 0);
+        next.filter(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()).unwrap_or(0)
+    }
+
     /// Opens a pairing window (card #749): the same code and loopback listener as `moe-daemon pair`, open until the window is dropped.
     pub fn open_pairing(&self, scope: Scope) -> Result<PairingWindow, String> {
-        PairingWindow::open(&self.auth, scope, 0)
+        PairingWindow::open(&self.auth, scope, self.pairing_port())
     }
 
     fn pairing_slot(&self) -> std::sync::MutexGuard<'_, Option<(PairingWindow, Vec<String>)>> {
@@ -301,6 +307,8 @@ impl Remote {
     /// Opens the pairing of a client, in place of the one that was open. It closes by itself once a device paired or the code expired.
     pub(crate) fn pair(self: &Arc<Self>, scope: Scope) -> Result<PairingCodeView, String> {
         let known = self.devices().into_iter().map(|d| d.id).collect();
+        // The old one has the port.
+        self.stop_pairing();
         let window = self.open_pairing(scope)?;
         let view = PairingCodeView { code: window.code().to_string(), uri: window.uri(), addr: window.addr(), expires_at_ms: window.expires_at_ms() };
         let old = self.pairing_slot().replace((window, known));

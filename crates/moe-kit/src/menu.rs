@@ -4,6 +4,7 @@ use rune::{El, Tx, Vec2, el};
 use rune_kit::{Keybind, Kit, Menu, MenuItem, Placement};
 
 use crate::motion::grow_last;
+use crate::{Width, width};
 
 #[derive(Default)]
 pub struct Choice {
@@ -99,7 +100,7 @@ pub fn pick_one<S: 'static>(
             if let Some(on) = c.on {
                 item = item.radio(on);
             }
-            if !c.keys.is_empty() {
+            if !c.keys.is_empty() && width(k) != Width::Compact {
                 item = item.shortcut_keybind(Keybind::new(&c.keys));
             }
             menu.item(match c.off {
