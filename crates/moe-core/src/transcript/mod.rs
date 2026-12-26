@@ -130,20 +130,12 @@ impl Transcript {
     }
 
     fn images_mut(&mut self) -> impl Iterator<Item = &mut Img> {
-        self.items.iter_mut().flat_map(|i| match i {
-            Item::User { images, .. } | Item::Agent { images, .. } => images.iter_mut(),
-            Item::Tool(t) => t.images.iter_mut(),
-            _ => [].iter_mut(),
-        })
+        self.items.iter_mut().flat_map(Item::pictures_mut)
     }
 
     /// The picture with this hash, when its bytes are here. The one that stands for a lost picture is not it.
     pub fn picture(&self, sha256: &str) -> Option<&Img> {
-        let mut all = self.items.iter().flat_map(|i| match i {
-            Item::User { images, .. } | Item::Agent { images, .. } => images.as_slice(),
-            Item::Tool(t) => t.images.as_slice(),
-            _ => &[],
-        });
+        let mut all = self.items.iter().flat_map(Item::pictures);
         all.find(|i| !i.bytes.is_empty() && i.sha256() == sha256).filter(|i| i.bytes != Img::unavailable().bytes)
     }
 
@@ -155,21 +147,13 @@ impl Transcript {
     /// Lets go of the bytes of the pictures with these hashes, which stay named: the store has them. Returns how many bytes.
     pub fn release_pictures(&mut self, saved: &std::collections::HashSet<String>) -> usize {
         let held = |i: &Img| !i.bytes.is_empty() && saved.contains(i.sha256());
-        let of = |i: &Item| match i {
-            Item::User { images, .. } | Item::Agent { images, .. } => images.iter().any(held),
-            Item::Tool(t) => t.images.iter().any(held),
-            _ => false,
-        };
+        let of = |i: &Item| i.pictures().any(held);
         // Only the items that have one are touched: a block is copied when it is written while somebody else holds it.
         let at: Vec<usize> = self.items.iter().enumerate().filter(|(_, i)| of(i)).map(|(n, _)| n).collect();
         let mut freed = 0;
         for n in at {
-            let images = match self.items.get_mut(n) {
-                Some(Item::User { images, .. } | Item::Agent { images, .. }) => images,
-                Some(Item::Tool(t)) => &mut t.images,
-                _ => continue,
-            };
-            for i in images.iter_mut().filter(|i| held(i)) {
+            let Some(item) = self.items.get_mut(n) else { continue };
+            for i in item.pictures_mut().filter(|i| held(i)) {
                 freed += i.bytes.len();
                 i.bytes = Arc::from([]);
             }

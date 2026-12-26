@@ -621,3 +621,28 @@ fn with_nothing_to_go_back_to_the_conversation_opens_at_its_end() {
         assert!(at_end(&restarted(&host, 200, mark)), "{mark:?}");
     }
 }
+
+/// MOE-1306: the card of a View says how it went and who says so, and its pictures are walked step by step.
+#[test]
+fn a_view_is_drawn_with_its_steps_and_their_pictures_are_walked() {
+    let mut rt = whole(Scenario::Views);
+    says(
+        &rt,
+        &[
+            "Compra com cupom",
+            "2 passaram",
+            "1 falhou",
+            "4 passos",
+            "Relato do Claude Code; o Moe não executou",
+            "1. Abrir a loja",
+            "3. Esperar o frete",
+            "Falhou",
+        ],
+    );
+    rt.click("picture-open-view-1-0");
+    run(&mut rt, 1.0);
+    says(&rt, &["1 de 3"]);
+    rt.click("picture-next");
+    run(&mut rt, 1.0);
+    says(&rt, &["2 de 3", "2. Pôr um item no carrinho"]);
+}

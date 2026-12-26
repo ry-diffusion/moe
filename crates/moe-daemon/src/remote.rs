@@ -96,6 +96,9 @@ pub enum EnableError {
     Bind(String),
 }
 
+/// The setting with the name of the machine this Moe is opened through, kept between two starts.
+const THROUGH: &str = "open_through";
+
 pub struct Remote {
     auth: Arc<Auth>,
     hub: Hub,
@@ -148,7 +151,7 @@ impl Remote {
 
     /// Closes the listener because the process ends: nobody turned it off.
     pub fn stop(&self) {
-        self.withdraw();
+        self.hang_up();
         let server = self.slot().take();
         drop(server);
     }
@@ -161,23 +164,63 @@ impl Remote {
         self.offer.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Lets the devices of the Moe at `machine` open this one through it, once the person here confirms. It lasts until it is turned off or
-    /// this Moe closes, like the listener. Blocks while the prompt is up.
+    /// Lets the devices of the Moe at `machine` open this one through it, once the person here confirms. It lasts until it is turned off, also
+    /// when Moe is closed and opened ([`Remote::resume`]). Blocks while the prompt is up.
     pub fn offer(self: &Arc<Self>, machine: &str, reach: crate::links::Reach) -> Result<(), EnableError> {
         let _one_at_a_time = self.enabling.try_lock().map_err(|_| EnableError::AlreadyOn)?;
         if !self.available {
             return Err(EnableError::Unavailable);
         }
         self.confirmed("Let the devices of another computer's Moe open this one", "offer_through")?;
-        self.withdraw();
-        let offer = Offer::start(Arc::downgrade(self), machine.into(), reach).map_err(|e| EnableError::Bind(e.to_string()))?;
-        *self.offer_slot() = Some(offer);
-        self.audit("offer_through", AuditResult::Ok, Some(machine.into()));
+        self.hang_up();
+        self.go_through(machine, reach, machine.into())?;
+        moe_host::store::set_setting("keep the machine this Moe opens through", THROUGH, machine);
         Ok(())
     }
 
-    /// Hangs up, and closes what came through. No prompt, as with the listener.
+    fn go_through(self: &Arc<Self>, machine: &str, reach: crate::links::Reach, said: String) -> Result<(), EnableError> {
+        let offer = Offer::start(Arc::downgrade(self), machine.into(), reach).map_err(|e| EnableError::Bind(e.to_string()))?;
+        *self.offer_slot() = Some(offer);
+        self.audit("offer_through", AuditResult::Ok, Some(said));
+        Ok(())
+    }
+
+    /// At the start of Moe: opens through the machine the person left on, without asking again. `reach` is the way there, and `None` when this
+    /// Moe has no token of that machine: only what was confirmed and paired before comes back by itself.
+    pub fn resume(self: &Arc<Self>, reach: impl FnOnce(&str) -> Option<crate::links::Reach>) {
+        let Some(machine) = moe_host::store::setting(THROUGH).filter(|m| self.available && !m.is_empty()) else { return };
+        let Ok(_one_at_a_time) = self.enabling.try_lock() else { return };
+        if self.offer_slot().is_some() {
+            return;
+        }
+        match reach(&machine) {
+            Some(reach) => {
+                if let Err(error) = self.go_through(&machine, reach, format!("{machine} (at the start)")) {
+                    tracing::warn!(?error, %machine, "could not open through the other machine again");
+                }
+            }
+            None => {
+                tracing::info!(%machine, "not paired with the machine this Moe opened through; it stays off");
+                self.forget_through(&machine);
+            }
+        }
+    }
+
+    /// The next start does not go through `machine` by itself.
+    pub(crate) fn forget_through(&self, machine: &str) {
+        if moe_host::store::setting(THROUGH).as_deref() == Some(machine) {
+            moe_host::store::set_setting("forget the machine this Moe opens through", THROUGH, "");
+        }
+    }
+
+    /// Turns it off for good. No prompt, as with the listener.
     pub fn withdraw(&self) {
+        moe_host::store::set_setting("forget the machine this Moe opens through", THROUGH, "");
+        self.hang_up();
+    }
+
+    /// Hangs up, and closes what came through.
+    fn hang_up(&self) {
         let offer = self.offer_slot().take();
         if offer.is_some() {
             drop(offer);

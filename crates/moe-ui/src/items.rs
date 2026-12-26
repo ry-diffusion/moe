@@ -228,7 +228,8 @@ impl Ui {
                 self.presented_files(i, k, caption, files, crate::chat::COLUMN, shell.files_local(), shell.files_by_blob(), on, &p)
             }
             // An item of a kind a newer build wrote: nothing to draw.
-            Item::Unknown => div().into_any_element(),
+            // shortcut: this app is being replaced by moe-rune and draws no View.
+            Item::Unknown | Item::View { .. } => div().into_any_element(),
             Item::Compact { done: false, idle, .. } => h_flex()
                 .gap(z(SP_2))
                 .text_size(z(TXT_BASE))

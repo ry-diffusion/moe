@@ -1089,11 +1089,7 @@ fn images_in<'a>(slices: &[&'a [moe_core::Item]]) -> Vec<&'a moe_core::Img> {
     slices
         .iter()
         .flat_map(|c| c.iter())
-        .flat_map(|i| match i {
-            Item::User { images, .. } | Item::Agent { images, .. } => images.iter(),
-            Item::Tool(t) => t.images.iter(),
-            _ => [].iter(),
-        })
+        .flat_map(Item::pictures)
         .filter(|i| !i.bytes.is_empty())
         .collect()
 }
@@ -2287,6 +2283,19 @@ mod tests {
         assert_eq!(n, 2);
         assert_eq!(db.gc_blobs().unwrap(), 0, "both sessions reference the one blob");
         let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn gc_keeps_the_pictures_of_a_view() {
+        let (mut db, _p) = temp_db("view-gc");
+        let img = moe_core::Img::new("image/png", vec![3; 500]);
+        let (mut row, mut t) = with_images("a", vec![]);
+        let step = moe_core::ViewStep { label: "open".into(), picture: Some(img.clone()), ok: Some(true) };
+        t.items.push(moe_core::Item::View { title: "t".into(), by: "Codex".into(), at: 1, steps: vec![step] });
+        write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
+        assert_eq!(db.gc_blobs().unwrap(), 0);
+        assert_eq!(db.get_blob(img.sha256()).unwrap().as_deref(), Some(&*img.bytes));
+        assert_eq!(load(&db, "a").picture(img.sha256()), Some(&img));
     }
 
     #[test]

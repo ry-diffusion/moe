@@ -24,6 +24,7 @@ pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Op
         // ADR 0190: nor do they drive a page of this computer.
         BOT | BOT_BOARD | UNTRUSTED if tool.starts_with("browser_") => Err(format!("a {role} cannot use the browser")),
         // Card #824: a bot or an unproven caller runs no commands.
+        BOT | BOT_BOARD | UNTRUSTED if tool == "view_save" => Err(format!("a {role} cannot record a View")),
         BOT | BOT_BOARD | UNTRUSTED if tool == "run_task" => Err(format!("a {role} cannot run tasks")),
         BOT if tool == "send_message" => Err("this bot has no board tools and cannot send messages".into()),
         "worker" | "reviewer" | UNTRUSTED if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_bundle" | "board_link_design" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),

@@ -46,6 +46,7 @@ pub mod text;
 pub mod tiles;
 pub mod transcript;
 pub mod version;
+pub mod view;
 pub mod web;
 
 pub use artifact::{Artifact, ChartKind, ChartSpec, Segment, parse_chart, segments};

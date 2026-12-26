@@ -33,3 +33,16 @@ fn an_unknown_item_kind_is_unknown_in_json_and_messagepack_and_in_an_update() {
     assert_eq!(rmp_serde::from_slice::<Event>(&rmp_serde::to_vec_named(&ev).unwrap()).unwrap(), ev);
     let _ = std::any::type_name::<Envelope>();
 }
+
+/// MOE-1306: a View crosses the wire with its pictures named by hash; a build without the kind reads it as [`Item::Unknown`], as above.
+#[test]
+fn a_view_item_crosses_the_wire_with_its_pictures_named_by_hash() {
+    let picture = moe_core::Img::new("image/png", b"px".to_vec());
+    let step = moe_core::ViewStep { label: "open".into(), picture: Some(picture.clone()), ok: Some(false) };
+    let item = Item::View { title: "Login".into(), by: "Codex".into(), at: 3, steps: vec![step] };
+    let ev = Event::ItemAppended { session_id: "k".into(), index: 1, item };
+    let sent = serde_json::to_string(&ev).unwrap();
+    assert!(sent.contains(picture.sha256()) && !sent.contains("data\":\""), "{sent}");
+    assert_eq!(Event::decode(&sent).unwrap(), ev);
+    assert_eq!(rmp_serde::from_slice::<Event>(&rmp_serde::to_vec_named(&ev).unwrap()).unwrap(), ev);
+}

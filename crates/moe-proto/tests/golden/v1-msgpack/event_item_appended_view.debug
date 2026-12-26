@@ -1,0 +1,39 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: ItemAppended {
+        session_id: "a1b2c3",
+        index: 6,
+        item: View {
+            title: "Checkout with coupon",
+            by: "Claude Code",
+            at: 1700000000,
+            steps: [
+                ViewStep {
+                    label: "Open the store",
+                    picture: Some(
+                        Img {
+                            mime: "image/png",
+                            bytes: [],
+                            design: None,
+                            hash: OnceLock(
+                                "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81",
+                            ),
+                        },
+                    ),
+                    ok: None,
+                },
+                ViewStep {
+                    label: "Apply the coupon",
+                    picture: None,
+                    ok: Some(
+                        false,
+                    ),
+                },
+            ],
+        },
+    },
+}

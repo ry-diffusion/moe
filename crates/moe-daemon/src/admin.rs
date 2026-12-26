@@ -192,7 +192,7 @@ fn access(remote: &Remote) -> RemoteAccess {
 // ---- the other Moes ----------------------------------------------------------------------------------------------------------
 
 /// The client half of a remote Moe is in debug builds only until its security review (ADR 0049 phase D), here as on the current screen.
-fn may_connect() -> Result<(), ProtoError> {
+pub(crate) fn may_connect() -> Result<(), ProtoError> {
     if cfg!(debug_assertions) { Ok(()) } else { Err(refuse(ErrorCode::NotAvailable, Reason::RemoteUnavailable, "connecting to another Moe is not in this version yet")) }
 }
 

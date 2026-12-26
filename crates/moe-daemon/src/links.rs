@@ -327,6 +327,9 @@ impl Offer {
                 }
                 tracing::info!(%machine, %why, refused, "off the line of the other Moe");
                 if refused {
+                    if let Some(remote) = remote.upgrade() {
+                        remote.forget_through(&machine);
+                    }
                     return (reach.forget)();
                 }
                 if began.elapsed() > SILENCE {
@@ -398,6 +401,21 @@ pub(crate) fn by_ssh(remote: &Weak<Remote>, host: String) -> Reach {
         Ok(Reached { addr: SocketAddr::from(([127, 0, 0, 1], tunnel.local_port)), token, tunnel: Some(tunnel) })
     };
     Reach { to: Box::new(to), forget: Box::new(forget) }
+}
+
+/// At the start of Moe, away from its thread: the keychain may take a moment. See [`Remote::resume`].
+pub(crate) fn resume(remote: &Arc<Remote>) {
+    let remote = remote.clone();
+    let start = move || {
+        remote.resume(|machine| {
+            let host = crate::machines::address(machine).ok()?;
+            let known = devbox::saved_token(&remote.tokens(), remote.data_dir(), &host).ok()?.0.is_some();
+            known.then(|| by_ssh(&Arc::downgrade(&remote), host))
+        });
+    };
+    if let Err(error) = std::thread::Builder::new().name("moe-link-start".into()).spawn(start) {
+        tracing::warn!(%error, "no thread to open through the other machine again");
+    }
 }
 
 /// Dials `path` of the hub. The answer to the upgrade is the last thing the hub says before what `path` is for.

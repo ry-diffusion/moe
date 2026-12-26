@@ -130,7 +130,7 @@ pub(super) fn picture(t: Talk<'_>, of: &Picture, name: &str, high: f32) -> El {
 }
 
 /// The same, and a press shows it large.
-fn opens(t: Talk<'_>, which: String, of: &Picture, name: &str, high: f32) -> El {
+pub(super) fn opens(t: Talk<'_>, which: String, of: &Picture, name: &str, high: f32) -> El {
     let shown = picture(t, of, name, high);
     let broken = t.s.images.get(of).is_some_and(|i| i.error().is_some());
     let load = t.s.model.pictures.get(of);

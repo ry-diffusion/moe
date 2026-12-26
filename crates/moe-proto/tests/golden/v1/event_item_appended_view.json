@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "item_appended",
+  "data": {
+    "session_id": "a1b2c3",
+    "index": 6,
+    "item": {
+      "View": {
+        "title": "Checkout with coupon",
+        "by": "Claude Code",
+        "at": 1700000000,
+        "steps": [
+          {
+            "label": "Open the store",
+            "picture": {
+              "mime": "image/png",
+              "sha256": "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"
+            }
+          },
+          {
+            "label": "Apply the coupon",
+            "ok": false
+          }
+        ]
+      }
+    }
+  }
+}

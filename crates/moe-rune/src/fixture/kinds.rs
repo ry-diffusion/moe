@@ -8,10 +8,12 @@ use moe_core::tasks::record::{Progress, State, Why};
 use moe_core::tasks::view::{QueueSum, SessionTasks, TaskItem};
 use moe_core::{
     Artifact, Cmd, Decision, DesignMeta, Diff, FileKind, FileRef, Img, Next, Permission, RpcId,
-    Step, StepStatus, SubagentStep, Tool, ToolInput, ToolStatus,
+    Step, StepStatus, SubagentStep, Tool, ToolInput, ToolStatus, ViewStep,
 };
 use moe_proto::{BlobData, Composer, Engine, Item, ModelOpt, QueuedMessage};
 use serde_json::json;
+
+use crate::talk::drawing;
 
 const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" fill="#d97757"/><circle cx="160" cy="90" r="54" fill="#faf9f5"/></svg>"##;
 
@@ -124,6 +126,36 @@ pub(super) fn tall_picture() -> Img {
 
 pub(super) fn small_picture() -> Img {
     Img::new("image/png", b"small".to_vec())
+}
+
+pub(super) fn views() -> Vec<Item> {
+    // A small drawn screen per step, each with more of its bar filled, so that no two are the same picture.
+    let screen = |done: u32| {
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#dfe3ea"/><rect x="40" y="40" width="560" height="56" rx="12" fill="#4a5568"/><rect x="40" y="130" width="{}" height="200" rx="16" fill="#7aa2f7"/></svg>"##,
+            done * 140
+        );
+        drawing(&svg)
+    };
+    let step = |label: &str, shown: Option<u32>, ok| ViewStep {
+        label: label.into(),
+        picture: shown.map(screen),
+        ok,
+    };
+    vec![
+        asked("Teste o carrinho e guarde o que viu"),
+        Item::View {
+            title: "Compra com cupom".into(),
+            by: "Claude Code".into(),
+            at: 1_700_000_000,
+            steps: vec![
+                step("Abrir a loja", Some(1), None),
+                step("Pôr um item no carrinho", Some(2), Some(true)),
+                step("Esperar o frete", None, Some(true)),
+                step("Aplicar o cupom: o total não mudou", Some(3), Some(false)),
+            ],
+        },
+    ]
 }
 
 /// Pictures whose bytes are only at the Host: alone, and several together.

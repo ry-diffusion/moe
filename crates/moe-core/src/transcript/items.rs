@@ -278,6 +278,16 @@ pub enum Item {
         caption: String,
         files: Vec<FileRef>,
     },
+    /// A recording of what was tried (the `view_save` tool, `docs/plans/2026-12-26-views.md`). The agent reports it: Moe did not run it.
+    /// The pictures are named here by hash, which is what keeps the blob GC from deleting them.
+    View {
+        title: String,
+        /// The agent that saved it, as it is called.
+        by: String,
+        /// Unix seconds.
+        at: u64,
+        steps: Vec<ViewStep>,
+    },
     /// An item a newer build wrote and this one does not know ([`lenient_item`]): kept so the indices stay the same, drawn as nothing.
     Unknown,
     Error { text: String },
@@ -294,6 +304,40 @@ pub enum Item {
     /// Session migrated from one model/engine to another without losing the visible transcript.
     Migrated { from: String, to: String },
     TurnEnd { secs: u64, stop: String },
+}
+
+impl Item {
+    /// The pictures the item holds.
+    pub fn pictures(&self) -> impl Iterator<Item = &Img> {
+        let (plain, steps): (&[Img], &[ViewStep]) = match self {
+            Item::User { images, .. } | Item::Agent { images, .. } => (images, &[]),
+            Item::Tool(t) => (&t.images, &[]),
+            Item::View { steps, .. } => (&[], steps),
+            _ => (&[], &[]),
+        };
+        plain.iter().chain(steps.iter().filter_map(|s| s.picture.as_ref()))
+    }
+
+    pub fn pictures_mut(&mut self) -> impl Iterator<Item = &mut Img> {
+        let (plain, steps): (&mut [Img], &mut [ViewStep]) = match self {
+            Item::User { images, .. } | Item::Agent { images, .. } => (images, &mut []),
+            Item::Tool(t) => (&mut t.images, &mut []),
+            Item::View { steps, .. } => (&mut [], steps),
+            _ => (&mut [], &mut []),
+        };
+        plain.iter_mut().chain(steps.iter_mut().filter_map(|s| s.picture.as_mut()))
+    }
+}
+
+/// One step of an [`Item::View`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ViewStep {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Img>,
+    /// Passed, failed, or not a check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

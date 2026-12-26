@@ -806,6 +806,7 @@ pub fn app(state: State) -> App<State> {
             ("ready", |s| fixture::scene(s, Scenario::Ready, false)),
             ("computers", fixture::computers),
             ("conversation", |s| fixture::scene(s, Scenario::Ready, true)),
+            ("view", |s| fixture::scene(s, Scenario::Views, true)),
             ("card", |s| {
                 fixture::talk(s, Scenario::Ready, |s, _| {
                     s.surface = Some(Surface::Card(12));

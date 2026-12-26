@@ -232,6 +232,42 @@ fn a_revoke_at_the_hub_ends_the_device_and_the_offer() {
     until("the laptop knows it was taken off", || laptop.remote.through().is_some_and(|t| t.stopped && t.problem.is_some()));
     std::thread::sleep(Duration::from_millis(2500));
     assert_eq!(hub.peer("Laptop"), None);
+    Moe::new("/laptop").remote.resume(|_| panic!("it was taken off: the next start does not try"));
+}
+
+/// Card MOE-1311.
+#[test]
+fn what_was_left_on_comes_back_at_the_next_start_and_nothing_else_does() {
+    let (hub, _) = hub();
+    let start = || {
+        let moe = Moe::new("/laptop");
+        // Nobody is at the prompt when Moe starts.
+        *moe.prompt.0.lock().unwrap() = LocalAuthResult::Cancelled;
+        moe
+    };
+    start().remote.resume(|_| panic!("nobody ever turned it on"));
+
+    let laptop = Moe::new("/laptop");
+    laptop.joins(&hub, "Laptop");
+    laptop.remote.stop();
+    until("the hub sees it go", || hub.peer("Laptop").is_none());
+
+    let (next, token, addr) = (start(), hub.pair(Scope::Control, "Laptop again"), hub.remote.addr().unwrap());
+    next.remote.resume(|machine| {
+        assert_eq!(machine, "hub");
+        Some(reach(addr, &token))
+    });
+    until("it is on the line again", || hub.peer("Laptop again").is_some());
+
+    next.remote.withdraw();
+    start().remote.resume(|_| panic!("the person turned it off"));
+
+    // With no token of that machine it would have to pair, and that is only done at the person's word.
+    Moe::new("/laptop").joins(&hub, "Once more");
+    let unpaired = start();
+    unpaired.remote.resume(|_| None);
+    assert_eq!(unpaired.remote.through(), None);
+    unpaired.remote.resume(|_| panic!("it stays off"));
 }
 
 #[test]

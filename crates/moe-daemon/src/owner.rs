@@ -125,7 +125,13 @@ pub fn start(owner: Ownership, who: As) -> Result<Running, DaemonError> {
     let remote = auth.map(|auth| {
         let roots = remote::roots_of(&handle);
         match local_auth {
-            Some(ask) => Remote::new(auth, hub.clone(), roots, crate::service::DEFAULT_LISTEN_PORT, ask, true),
+            Some(ask) => {
+                let remote = Remote::new(auth, hub.clone(), roots, crate::service::DEFAULT_LISTEN_PORT, ask, true);
+                if crate::admin::may_connect().is_ok() {
+                    crate::links::resume(&remote);
+                }
+                remote
+            }
             None => Remote::headless(auth, hub.clone(), roots),
         }
     });

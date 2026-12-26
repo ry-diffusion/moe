@@ -1017,7 +1017,7 @@ set-remote-state-on = Aberto em { $addr }, só com um aparelho já pareado
 set-remote-state-off = Só neste computador (127.0.0.1) e só com um aparelho já pareado
 set-remote-asking = Aguardando o Touch ID ou a sua senha…
 set-through = Abrir por outra máquina
-set-through-hint = Quem já entra no Moe de uma máquina sua abre este computador por ela. Nenhuma porta se abre aqui: é este Moe que liga para lá. Fica desligado toda vez que o Moe abre.
+set-through-hint = Quem já entra no Moe de uma máquina sua abre este computador por ela. Nenhuma porta se abre aqui: é este Moe que liga para lá. Fica ligado até você desligar, também quando o Moe reinicia.
 set-through-off = Os aparelhos do Moe de lá não chegam a este computador
 set-through-trying = Ligando…
 set-through-on = Ligado: os aparelhos do Moe de lá abrem este computador
@@ -1380,6 +1380,21 @@ bundle-select-tip = Ctrl/⌘ + clique seleciona issues para juntar
 present-open = Abrir
 present-download = Baixar
 present-download-all = Baixar tudo
+view-steps = { $n ->
+    [one] { $n } passo
+   *[other] { $n } passos
+}
+view-passed = { $n ->
+    [one] { $n } passou
+   *[other] { $n } passaram
+}
+view-failed = { $n ->
+    [one] { $n } falhou
+   *[other] { $n } falharam
+}
+view-reported = Relato do { $who }; o Moe não executou
+view-step-passed = Passou
+view-step-failed = Falhou
 present-missing = Arquivo não encontrado
 present-remote = Abrir e baixar precisam que este computador tenha o arquivo; conecte-se ao host que o guarda para usar aqui.
 present-remote-short = Indisponível em uma conexão remota

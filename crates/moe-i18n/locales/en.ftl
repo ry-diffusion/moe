@@ -1017,7 +1017,7 @@ set-remote-state-on = Open on { $addr }, only to a device already paired
 set-remote-state-off = Only on this computer (127.0.0.1) and only to a device already paired
 set-remote-asking = Waiting for Touch ID or your password…
 set-through = Open through another machine
-set-through-hint = Whoever already enters the Moe of one of your machines opens this computer through it. No port opens here: this Moe calls that one. It is off every time Moe starts.
+set-through-hint = Whoever already enters the Moe of one of your machines opens this computer through it. No port opens here: this Moe calls that one. It stays on until you turn it off, also when Moe restarts.
 set-through-off = The devices of the Moe there do not reach this computer
 set-through-trying = Connecting…
 set-through-on = On: the devices of the Moe there open this computer
@@ -1380,6 +1380,15 @@ bundle-select-tip = Ctrl/⌘-click selects issues to bundle
 present-open = Open
 present-download = Download
 present-download-all = Download all
+view-steps = { $n ->
+    [one] { $n } step
+   *[other] { $n } steps
+}
+view-passed = { $n } passed
+view-failed = { $n } failed
+view-reported = { $who } reports this; Moe did not run it
+view-step-passed = Passed
+view-step-failed = Failed
 present-missing = File not found
 present-remote = Open and download need this computer to hold the file; connect to the host that owns it to use them here.
 present-remote-short = Not available from a remote connection

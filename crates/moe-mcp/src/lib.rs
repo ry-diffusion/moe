@@ -187,6 +187,13 @@ pub fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {
             "paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 20, "description": "Files to show: absolute, or relative to your working folder, without '..'"},
             "caption": {"type": "string", "maxLength": 500, "description": "Optional one-line text under the files"}}, "required": ["paths"]}},
+        {"name": "view_save", "description": "Record what you tested as a View: a card in the conversation with the steps in order, which passed or failed, and a picture of each, kept so the person can look at it again. Use it after you tried an app, a UI or a page and have pictures of it (headless renders, Playwright or simulator screenshots); it does not take pictures and never capture the screen for it. The card says that you report it and that Moe did not run it, so put in only what you really ran and mark ok=false what failed. Pictures (png, jpg, gif, webp, svg) must be files inside the folder your session works in (no '..', no symlinks that leave it; copy them there first); Moe keeps a copy. At most 200 steps, 8 MiB a picture and 50 MB in all.",
+         "inputSchema": {"type": "object", "properties": {
+            "title": {"type": "string", "maxLength": 120, "description": "What was tested"},
+            "steps": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"type": "object", "properties": {
+                "label": {"type": "string", "maxLength": 200, "description": "What was done or seen; no passwords or secrets"},
+                "picture": {"type": "string", "description": "Path of the picture of this step"},
+                "ok": {"type": "boolean", "description": "true passed, false failed; leave out when the step checks nothing"}}, "required": ["label"]}}}, "required": ["title", "steps"]}},
         {"name": "snapshot_ui", "description": "A picture of Moe's own UI, drawn by Moe itself: it renders the real screens offscreen from fictitious data (projects proj-a, Pessoal, Loja; user EU; example.com) and returns the PNG's path in a temp folder. Use it whenever you need an image of the UI (before/after of a UI card); never take a system screen or window capture (forbidden). No window opens and no focus is taken. mode is \"scene\" (the default) or \"window\": the screen, size and theme of the user's open Moe window, drawn from the same fictitious data; only when the user asked for it in words, with user_asked: true (refused otherwise). Read the file, then delete it; never commit it.",
          "inputSchema": {"type": "object", "properties": {
             "mode": {"type": "string", "enum": ["scene", "window"], "description": "scene (default): the screen you name, fictitious data. window: the open window's own screen, size and theme (screen, size and theme are ignored); needs user_asked"},
@@ -267,8 +274,9 @@ pub fn tools() -> Value {
 }
 
 /// The version of the tools' surface (ADR 0016), apart from the app's. 2.0.0 (card #1123): the answers write a card as `MOE-1099`, no longer
-/// `#1099`; the arguments and the numeric fields of 1.x still work. 2.1.0 (MOE-1289): the `browser_*` tools. 2.2.0: the ones that act and wait.
-pub const TOOLS_API: &str = "2.2.0";
+/// `#1099`; the arguments and the numeric fields of 1.x still work. 2.1.0 (MOE-1289): the `browser_*` tools. 2.2.0: the ones that act and wait. 2.3.0 (MOE-1306):
+/// `view_save`.
+pub const TOOLS_API: &str = "2.3.0";
 
 /// One JSON-RPC message of the stdio server → the line to answer with (`None` for a notification,
 /// which has no id). `call(tool, args)` forwards a tool call to the app: `Ok(text)` or `Err(text)`
@@ -457,7 +465,7 @@ mod tests {
         assert!(handle_rpc(&json!({"method": "bogus"}), None, &mut call).is_none(), "no id: never answered");
         let init = handle_rpc(&json!({"id": 2, "method": "initialize", "params": {"protocolVersion": "x"}}), None, &mut call).unwrap();
         assert_eq!(init["result"]["serverInfo"]["version"], moe_db::version::short(), "the app's version, not Cargo's 0.0.0");
-        assert_eq!(init["result"]["_meta"]["moe/api"], "2.2.0", "ADR 0016: the answers' card codes broke 1.x");
+        assert_eq!(init["result"]["_meta"]["moe/api"], "2.3.0", "ADR 0016: the answers' card codes broke 1.x");
         assert_eq!(init["result"]["protocolVersion"], "x");
         assert_eq!(handle_rpc(&json!({"id": 3, "method": "ping"}), None, &mut call).unwrap()["result"], json!({}));
     }

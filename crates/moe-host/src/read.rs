@@ -209,22 +209,14 @@ fn page_extras(s: &crate::session::Session, items: &[IndexedItem]) -> Transcript
     let mut out = TranscriptPage::default();
     let mut mine = Vec::new();
     for IndexedItem { index, item } in items {
-        let pictures: &[moe_core::Img] = match item {
-            moe_core::Item::User { images, system, .. } => {
-                if system.is_none() {
-                    mine.push(*index);
-                }
-                images
-            }
-            moe_core::Item::Agent { images, .. } => images,
-            moe_core::Item::Tool(t) => &t.images,
+        match item {
+            moe_core::Item::User { system: None, .. } => mine.push(*index),
             moe_core::Item::Artifact { id, version } => {
                 out.artifacts.extend(s.t.artifacts.iter().find(|a| a.id == *id && a.version == *version).cloned());
-                &[]
             }
-            _ => &[],
-        };
-        for img in pictures {
+            _ => {}
+        }
+        for img in item.pictures() {
             if let Some(size) = crate::store::picture_size(img) {
                 out.image_sizes.insert(img.sha256().to_string(), size);
             }

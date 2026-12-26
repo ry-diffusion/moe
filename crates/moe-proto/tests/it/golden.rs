@@ -828,7 +828,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     let kinds: Vec<_> = events().iter().map(Event::kind).collect();
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
-    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "reply_projects_layout",
+    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_get_blob_file", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply", "event_item_appended_view", "reply_projects_layout",
         "command_promote_orchestrator_plain", "command_edit_project_clear", "command_edit_sidebar_create_group", "command_edit_sidebar_toggle_fold", "event_error_reason", "reply_projects_names", "command_edit_project_code", "event_error_code_taken", "reply_projects_codes", "reply_card_code",
         "command_open_artifact_newest", "command_set_session_model_effort", "command_set_task_place_here", "command_migrate_session_agent", "event_error_files_not_restored",
         "command_term_open_session", "command_run_task_plain", "reply_term_screen_same", "event_error_task_needs_approval",
@@ -888,6 +888,17 @@ fn a_bot_reply_is_a_new_item_variant() {
     assert!(serde_json::to_value(&no_avatar).unwrap()["BotReply"].get("at").is_none() && serde_json::to_value(&no_avatar).unwrap()["BotReply"].get("tools").is_none());
     let timed: Item = serde_json::from_str(r#"{"BotReply":{"bot":"project:/p","name":"Projeto A","text":"ok","at":1700000000,"tools":5}}"#).unwrap();
     assert_eq!(timed, Item::BotReply { bot: s("project:/p"), name: s("Projeto A"), avatar: None, text: s("ok"), at: 1_700_000_000, tools: 5 });
+}
+
+/// Card MOE-1306: what an agent saved of a test. Its pictures go by hash, and what a step does not say is not written.
+#[test]
+fn a_view_is_a_new_item_variant() {
+    let step = |label: &str, picture: Option<Vec<u8>>, ok| moe_core::ViewStep { label: s(label), picture: picture.map(|b| moe_core::Img::new("image/png", b)), ok };
+    let steps = vec![step("Open the store", Some(vec![1, 2, 3]), None), step("Apply the coupon", None, Some(false))];
+    let item = Item::View { title: s("Checkout with coupon"), by: s("Claude Code"), at: 1_700_000_000, steps };
+    golden("event_item_appended_view", &ev(Event::ItemAppended { session_id: s("a1b2c3"), index: 6, item: item.clone() }));
+    let v = &serde_json::to_value(&item).unwrap()["View"]["steps"];
+    assert!(v[0]["picture"].get("data").is_none() && v[0].get("ok").is_none() && v[1].get("picture").is_none(), "{v}");
 }
 
 /// Card #478: the board extras are additive. A card from before them decodes with the defaults, a card without them

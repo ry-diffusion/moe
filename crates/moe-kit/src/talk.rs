@@ -9,6 +9,8 @@ use rune_kit::{Kit, Markdown, MarkdownStyle};
 
 use crate::button::pressable;
 use crate::check::CUT;
+use crate::containers;
+use crate::controls::{Tone, ink};
 use crate::icons;
 use crate::motion::{fade, moves};
 use crate::values::*;
@@ -1169,6 +1171,47 @@ pub fn strip(key: String, pictures: Vec<El>) -> El {
         .items_start()
         .scroll_x()
         .children(pictures)
+}
+
+/// A recording of what was tried: its title, how the checks went, who says so, and the steps.
+pub fn view(k: &Kit, title: String, chips: Vec<El>, said: String, steps: El) -> El {
+    let title = text(title)
+        .font(k.ty.ui_medium)
+        .color(k.c.text_base)
+        .wrap()
+        .w_full();
+    let chips = row().w_full().flex_wrap().gap(SP_1).children(chips);
+    let said = text(said)
+        .font(k.ty.small)
+        .color(k.c.text_muted)
+        .wrap()
+        .w_full();
+    let parts = col().w_full().min_w(0.0).gap(SP_2).child(title);
+    containers::card(k, parts.child(chips).child(said).child(steps)).min_w(0.0)
+}
+
+/// One step of a [`view`]: its picture, what was done, and whether it passed, in a mark that a screen reader says as `ok.1`.
+pub fn view_step(k: &Kit, picture: Option<El>, label: String, ok: Option<(bool, String)>) -> El {
+    let mark = ok.map(|(passed, said)| {
+        let (drawn, tone) = if passed {
+            (&icons::CHECK, Tone::Success)
+        } else {
+            (&icons::X, Tone::Danger)
+        };
+        icon(drawn, IC_SM).color(ink(k, tone)).label(said)
+    });
+    let words = text(label)
+        .font(k.ty.small)
+        .color(k.c.text_base)
+        .wrap()
+        .grow(1.0)
+        .min_w(0.0);
+    col()
+        .w(PICTURE_W)
+        .min_w(PICTURE_W)
+        .gap(SP_1)
+        .children(picture)
+        .child(row().gap(SP_1).items_start().children(mark).child(words))
 }
 
 /// A picture that is pressed to be seen large. The caller adds `on_press`.

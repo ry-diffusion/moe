@@ -1,5 +1,6 @@
 //! What is neither words nor a step: the plan, what went wrong, what Moe says to the agent, breaks and delivered files.
 
+use moe_core::ViewStep;
 use moe_core::moe_cards::moved_cards;
 use moe_core::tasks::card::{StateIcon, note_line};
 use moe_core::tasks::record::notes;
@@ -8,13 +9,14 @@ use moe_core::{
     text as words_of,
 };
 use moe_kit::button::small;
+use moe_kit::controls::Tone;
 use moe_kit::talk::{self as look, Going, Word};
-use moe_kit::{LINE, RULE, SP_1, SP_2, icons};
+use moe_kit::{LINE, PICTURE_H, RULE, SP_1, SP_2, board, icons};
 use moe_proto::{Command, Item};
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::ButtonVariant;
 
-use super::words::{Sent, copy, file_of, markdown, pictures, sent};
+use super::words::{Sent, copy, file_of, markdown, opens, pictures, sent};
 use super::{Talk, acts, artifact, going_of, plain, steps, thought, turn};
 use crate::app::State;
 use crate::model::Event;
@@ -54,6 +56,12 @@ pub(super) fn item(t: Talk<'_>, at: usize, item: &Item) -> El {
         Item::Orchestrator { decision, sent } => decided(t, at, decision, *sent),
         Item::Artifact { id, version } => artifact::card(t, at, id, *version),
         Item::Files { caption, files } => delivered(t, at, caption, files),
+        Item::View {
+            title,
+            by,
+            at: when,
+            steps,
+        } => recorded(t, at, title, by, *when, steps),
         Item::Error { text } => trouble(t, at, text),
         Item::Compact {
             done: false, idle, ..
@@ -274,6 +282,53 @@ pub(super) fn trouble(t: Talk<'_>, at: usize, said: &str) -> El {
             "u-copy",
             said.trim().into(),
         )),
+    )
+}
+
+/// A View: how its checks went, who says so, and the steps with their pictures.
+fn recorded(t: Talk<'_>, at: usize, title: &str, by: &str, when: u64, steps: &[ViewStep]) -> El {
+    let (k, i) = (t.k, t.i());
+    let count = |ok| steps.iter().filter(|s| s.ok == Some(ok)).count();
+    let of = |key: &str, n: usize| i.ta(key, &[("n", n.into())]);
+    let chip =
+        |drawn, key, n: usize, tone| (n > 0).then(|| board::chip(k, Some(drawn), of(key, n), tone));
+    let chips = [
+        chip(&icons::CHECK, "view-passed", count(true), Tone::Success),
+        chip(&icons::X, "view-failed", count(false), Tone::Danger),
+    ];
+    let all = Some(board::chip(
+        k,
+        None,
+        of("view-steps", steps.len()),
+        Tone::Neutral,
+    ));
+    let said = i.ta("view-reported", &[("who", by.into())]);
+    let said = match say::sent_now(i, when) {
+        Some(date) => format!("{said} · {date}"),
+        None => said,
+    };
+    let cells = steps.iter().enumerate().map(|(n, step)| {
+        let label = format!("{}. {}", n + 1, step.label);
+        let shown = step.picture.as_ref().map(|p| {
+            let key = format!("view-{at}-{n}");
+            opens(t, key, &Picture::of(p), &label, PICTURE_H)
+        });
+        let ok = step.ok.map(|ok| {
+            let word = if ok {
+                "view-step-passed"
+            } else {
+                "view-step-failed"
+            };
+            (ok, i.t(word))
+        });
+        look::view_step(k, shown, label, ok)
+    });
+    look::view(
+        k,
+        title.to_string(),
+        chips.into_iter().chain([all]).flatten().collect(),
+        said,
+        look::strip(format!("view-{at}"), cells.collect()),
     )
 }
 

@@ -296,6 +296,16 @@ impl Host {
         Ok(format!("{n} file{} shown in the chat.", if n == 1 { "" } else { "s" }))
     }
 
+    /// `view_save` once its pictures are read ([`moe_core::view::read`]): puts the item in the calling session's chat.
+    pub fn view_save(&mut self, sid: u64, view: moe_core::view::Recorded) -> Result<String, String> {
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let s = self.session_mut(sid).ok_or("calling session is gone")?;
+        let n = view.steps.len();
+        tracing::info!(sid, steps = n, "view saved");
+        s.t.items.push(Item::View { title: view.title, by: s.agent.name().into(), at, steps: view.steps });
+        Ok(format!("View saved and shown in the chat: {n} step{}.", if n == 1 { "" } else { "s" }))
+    }
+
     /// `update_plan`, `mark_chapter` and `wrap_up`: they edit the calling session's transcript.
     pub fn transcript_tool(&mut self, tool: &str, from: Option<u64>, a: &Value) -> Result<String, String> {
         let sid = from.ok_or("this tool only works from inside a Moe session")?;

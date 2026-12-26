@@ -181,10 +181,10 @@ impl Conversation {
                 old != Some(new) && self.artifact(id, *version).is_none()
             }
             _ => {
-                let had = old.map_or(&[][..], images);
-                images(new).iter().any(|i| {
+                let had = || old.into_iter().flat_map(Item::pictures);
+                new.pictures().any(|i| {
                     !self.details.sizes.contains_key(i.sha256())
-                        && !had.iter().any(|h| h.sha256() == i.sha256())
+                        && !had().any(|h| h.sha256() == i.sha256())
                 })
             }
         }
@@ -350,12 +350,13 @@ impl Conversation {
                 (Picture::of(img), here)
             };
             match item {
-                Item::User { images, .. } => images.iter().map(of).collect(),
+                Item::User { .. } | Item::Tool(_) | Item::View { .. } => {
+                    item.pictures().map(of).collect()
+                }
                 Item::Agent { images, text } => {
                     let drawings = drawings(text);
                     images.iter().chain(&drawings).map(of).collect::<Vec<_>>()
                 }
-                Item::Tool(t) => t.images.iter().map(of).collect(),
                 Item::Files { files, .. } => files
                     .iter()
                     .filter(|f| present::is_image(&f.name))
@@ -399,14 +400,6 @@ fn details(page: &TranscriptPage) -> Details {
         copies: mine
             .map(|i| (i.index, page.checkpoints.contains(&i.index)))
             .collect(),
-    }
-}
-
-fn images(item: &Item) -> &[Img] {
-    match item {
-        Item::User { images, .. } | Item::Agent { images, .. } => images,
-        Item::Tool(t) => &t.images,
-        _ => &[],
     }
 }
 

@@ -17,7 +17,7 @@ use crate::orchestra::cards::{CardMoved, MoveArgs, move_precheck, move_write, mo
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 27] = [
+pub const SERVED: [&str; 28] = [
     "send_message", "list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session", "chat_reply",
     // Card #561: the board and admin tools and `start_session`, served over the Host for the app and the daemon.
     "present_files", "board_list", "board_add", "board_bundle", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate", "start_session", "spawn_task",
@@ -25,6 +25,7 @@ pub const SERVED: [&str; 27] = [
     "snapshot_ui",
     // Card #824: run_task, for the app and the daemon alike.
     "run_task",
+    "view_save",
 ];
 
 /// What only a window does after a tool ran. The daemon ignores them (and logs them at debug).
@@ -63,6 +64,22 @@ pub fn serves(tool: &str) -> bool {
 }
 
 const CLOSING: &str = "moe is closing";
+
+async fn view_save(h: &HostHandle, from: Option<u64>, args: Value) -> Result<String, String> {
+    let sid = from.ok_or("view_save works from inside a Moe session")?;
+    let root = h.call_async("mcp_view_root", move |host| host.session(sid).map(|s| s.cwd.clone())).await.ok_or(CLOSING)?.ok_or("calling session is gone")?;
+    // Up to 50 MB read and hashed: not on the actor, which on the desktop is also the UI.
+    let view = smol::unblock(move || moe_core::view::read(&root, &args)).await.map_err(|e| e.to_string())?;
+    h.call_async("mcp_view_save", move |host| {
+        let r = host.view_save(sid, view);
+        if r.is_ok() {
+            host.save(sid);
+        }
+        r
+    })
+    .await
+    .ok_or(CLOSING)?
+}
 
 /// Runs `tool` for a caller the Host already proved. `None` when this handler does not serve the tool.
 pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpPrepared) -> Option<Served> {
@@ -108,6 +125,7 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
             .await
             .unwrap_or_else(|| Err(CLOSING.into())),
         ),
+        "view_save" => Served::text(view_save(&h, from, args).await),
         "update_plan" | "mark_chapter" | "wrap_up" => {
             let tool = tool.to_string();
             Served::text(h.call_async("mcp_transcript_tool", move |host| host.transcript_tool(&tool, from, &args)).await.unwrap_or_else(|| Err(CLOSING.into())))

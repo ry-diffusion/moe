@@ -472,7 +472,7 @@ pub(crate) fn gallery(s: &State) -> Vec<(Picture, Option<String>)> {
         return Vec::new();
     };
     let mut all: Vec<(Picture, Option<String>)> = Vec::new();
-    let mut add = |of: Picture, name: Option<String>| {
+    let add = |all: &mut Vec<(Picture, Option<String>)>, of: Picture, name: Option<String>| {
         if !all.iter().any(|(p, _)| *p == of) {
             all.push((of, name));
         }
@@ -481,13 +481,24 @@ pub(crate) fn gallery(s: &State) -> Vec<(Picture, Option<String>)> {
         match item {
             Item::User { images, .. } | Item::Agent { images, .. } => {
                 for i in images {
-                    add(Picture::of(i), None);
+                    add(&mut all, Picture::of(i), None);
                 }
             }
             Item::Tool(t) => {
                 let name = file_name_of(&t.title).filter(|n| present::is_image(n));
                 for i in &t.images {
-                    add(Picture::of(i), name.clone());
+                    add(&mut all, Picture::of(i), name.clone());
+                }
+            }
+            Item::View { steps, .. } => {
+                let all_of = steps
+                    .iter()
+                    .filter_map(|s| Some((Picture::of(s.picture.as_ref()?), s.label.clone())));
+                let all_of: Vec<_> = all_of.collect();
+                // The agent may have opened the same file before: the steps still go one after the other, here.
+                all.retain(|(p, _)| all_of.iter().all(|(of, _)| of != p));
+                for (of, label) in all_of {
+                    add(&mut all, of, Some(label));
                 }
             }
             Item::Files { files, .. } => {
@@ -495,7 +506,7 @@ pub(crate) fn gallery(s: &State) -> Vec<(Picture, Option<String>)> {
                     let of = Picture::file(session, &f.path);
                     let load = s.model.pictures.get(&of);
                     if load.is_none_or(|p| p.error().is_none()) {
-                        add(of, Some(f.name.clone()));
+                        add(&mut all, of, Some(f.name.clone()));
                     }
                 }
             }

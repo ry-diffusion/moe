@@ -138,6 +138,7 @@ const PHONE: &[&str] = &[
     "board",
     "card",
     "conversation",
+    "view",
     "question",
     "permission",
     "inbox",
@@ -193,6 +194,7 @@ fn part_of(scene: &str) -> &'static str {
         "beside"
     } else if starts(&[
         "conversation",
+        "view",
         "steps",
         "cards",
         "things",
@@ -276,6 +278,7 @@ fn every_state_is_drawn(of: &str) {
         ("ready", "3", "session-s0"),
         ("computers", "3", "connection-2 + Oficina"),
         ("conversation", "3", "item-4999"),
+        ("view", "3", "Compra com cupom + picture-open-view-1-0"),
         ("card", "3", "card-state + Comentários e atividade"),
         ("no-answer", "1", "sessions-skeleton"),
         ("no-answer", "11", "sessions-waiting"),

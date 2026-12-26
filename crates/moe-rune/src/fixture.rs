@@ -66,6 +66,8 @@ pub enum Scenario {
     ThinkingLong,
     /// An artifact of each kind.
     Artifacts,
+    /// A recording with a step that failed and one without a picture.
+    Views,
     /// The agent failed, and the error is not in what is here of the conversation.
     Broken,
     /// The pictures never come.
@@ -140,6 +142,7 @@ pub fn transcript(scenario: Scenario) -> Vec<Item> {
         Scenario::Things | Scenario::OldThings => kinds::things(),
         Scenario::Working => kinds::working(),
         Scenario::Artifacts => kinds::artifacts(),
+        Scenario::Views => kinds::views(),
         Scenario::PicturesNoAnswer => kinds::pictures(),
         Scenario::Thinking
         | Scenario::ThinkingLong
